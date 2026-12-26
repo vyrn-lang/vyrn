@@ -2,6 +2,7 @@
 
 Non-cryptographic byte hashing, and SHA-1 for the
 WebSocket handshake.
+For a digest or a secret, use `std/crypto`.
 
 FNV-1a-64 mixes in `UInt64` with wrapping multiply and xor, so every engine
 agrees bit for bit. It is not collision-resistant against an adversary: use
@@ -22,6 +23,23 @@ fn fnv1aStr(s: String) -> UInt64
 ```
 
 The FNV-1a-64 hash of a String's UTF-8 bytes.
+
+## shaPadding
+
+```vyrn
+fn shaPadding(length: Int64) -> Array<UInt8>
+```
+
+What SHA-1 and SHA-256 hash after a message of `length` bytes, so that the
+whole fills blocks of 64: one set bit, zeros, and the length in bits.
+
+## bigEndian
+
+```vyrn
+fn bigEndian(words: Array<UInt32>) -> Array<UInt8>
+```
+
+The bytes of `words`, each word's most significant first.
 
 ## sha1
 

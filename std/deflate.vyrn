@@ -1,0 +1,931 @@
+/// Compression: DEFLATE (RFC 1951) and its gzip form (RFC 1952), which
+/// browsers, archives and `gzip` read. `compressed` of std/compress answers a
+/// request with it.
+///
+/// `gzip` and `gunzip` turn bytes into bytes. `deflate` and `inflate` do the
+/// same without the header and the checksum, as formats that hold compressed
+/// data need them.
+
+import { assert, assertEq } from "std/assert"
+import { isSome } from "std/option"
+
+/// The bytes are no compressed data, or were changed or cut.
+export type Damaged = {}
+
+/// The data holds more bytes than the caller takes.
+export type TooLarge = {}
+
+/// Why data did not decompress.
+export type InflateError = Damaged | TooLarge
+
+impl InflateError {
+    /// This failure in words.
+    fn reason(self) -> String {
+        return match self {
+            Damaged => "the compressed data is damaged",
+            TooLarge => "the data is larger than allowed",
+        }
+    }
+}
+
+// ---- the tables of RFC 1951 ----
+
+/// The shortest match of each length symbol from 257 on.
+let lengthBase: Array<Int64> = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+
+/// How many bits after each length symbol add to its base.
+let lengthMore: Array<Int64> = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+
+/// The nearest distance of each distance symbol.
+let distanceBase: Array<Int64> = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
+
+/// How many bits after each distance symbol add to its base.
+let distanceMore: Array<Int64> = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+
+/// The order in which a block states the lengths of its length codes.
+let lengthOrder: Array<Int64> = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+/// The code lengths of a block with fixed codes.
+fn fixedLengths() -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    for s in 0..288 {
+        out.push(if s < 144 { 8 } else if s < 256 { 9 } else if s < 280 { 7 } else { 8 })
+    }
+    return out
+}
+
+/// `n` times `v`.
+export fn filled(n: Int64, v: Int64) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    for i in 0..n {
+        out.push(v)
+    }
+    return out
+}
+
+// ---- codes ----
+
+/// The code of each symbol, its first bit lowest, for symbols of these code
+/// lengths: codes of one length count up in symbol order (section 3.2.2).
+fn codesOf(lengths: Array<Int64>) -> Array<Int64> {
+    let mut next = filled(16, 0)
+    for l in lengths {
+        next[l] = next[l] + 1
+    }
+    let mut code = 0
+    let mut count = 0
+    for l in 1..16 {
+        code = (code + count) << 1
+        count = next[l]
+        next[l] = code
+    }
+    let mut out: Array<Int64> = []
+    for l in lengths {
+        out.push(if l == 0 { 0 } else { reversed(next[l], l) })
+        next[l] = next[l] + 1
+    }
+    return out
+}
+
+/// The lowest `n` bits of `v` in the other order.
+fn reversed(v: Int64, n: Int64) -> Int64 {
+    let mut out = 0
+    let mut left = v
+    for i in 0..n {
+        out = out << 1 | left & 1
+        left = left >> 1
+    }
+    return out
+}
+
+/// The lengths of a Huffman code of symbols that occur `counts` times, none
+/// longer than `most` bits.
+export fn lengthsOf(counts: Array<Int64>, most: Int64) -> Array<Int64> {
+    let mut weights = counts.copy()
+    while true {
+        let lengths = huffman(weights)
+        if lengths.all(l -> l <= most) {
+            return lengths
+        }
+        // Counts that differ less make a flatter code.
+        for i in 0..weights.length {
+            if weights[i] > 0 {
+                weights[i] = weights[i] / 2 + 1
+            }
+        }
+    }
+    return []
+}
+
+fn huffman(counts: Array<Int64>) -> Array<Int64> {
+    let mut lengths = filled(counts.length, 0)
+    // The symbols that occur, rarest first.
+    let mut order: Array<Int64> = []
+    for s in 0..counts.length {
+        if counts[s] > 0 {
+            order.push(s)
+            let mut j = order.length - 1
+            while j > 0 && counts[order[j - 1]] > counts[s] {
+                order[j] = order[j - 1]
+                j = j - 1
+            }
+            order[j] = s
+        }
+    }
+    let leaves = order.length
+    if leaves == 1 {
+        lengths[order[0]] = 1
+    }
+    if leaves < 2 {
+        return lengths
+    }
+    // The leaves, then each pair of the two lightest nodes left. Both lists
+    // are in order of weight, so the lightest is at the head of one.
+    let mut weight: Array<Int64> = []
+    for s in order {
+        weight.push(counts[s])
+    }
+    let mut parent = filled(2 * leaves - 1, 0)
+    let mut leaf = 0
+    let mut pair = leaves
+    while weight.length < 2 * leaves - 1 {
+        let mut sum = 0
+        for k in 0..2 {
+            let mut at = pair
+            if leaf < leaves && (pair >= weight.length || weight[leaf] <= weight[pair]) {
+                at = leaf
+                leaf = leaf + 1
+            } else {
+                pair = pair + 1
+            }
+            sum = sum + weight[at]
+            parent[at] = weight.length
+        }
+        weight.push(sum)
+    }
+    // The depth of each node, from the root down.
+    let mut depth = filled(2 * leaves - 1, 0)
+    let mut i = 2 * leaves - 3
+    while i >= 0 {
+        depth[i] = depth[parent[i]] + 1
+        if i < leaves {
+            lengths[order[i]] = depth[i]
+        }
+        i = i - 1
+    }
+    return lengths
+}
+
+// ---- compression ----
+
+/// Bytes under way: the whole ones, and the bits that fill no byte yet.
+export type BitWriter = { export out: Array<UInt8>, held: Int64, count: Int64 }
+
+impl BitWriter {
+    /// Writes on after the bytes `out`.
+    fn after(out: consume Array<UInt8>) -> BitWriter {
+        return BitWriter { out: out, held: 0, count: 0 }
+    }
+
+    /// Writes the lowest `n` bits of `v`, at most 55, the first one lowest.
+    fn put(modify self, v: Int64, n: Int64) {
+        self.held = self.held | v << self.count
+        self.count = self.count + n
+        while self.count >= 8 {
+            self.out.push(UInt8(self.held & 255))
+            self.held = self.held >> 8
+            self.count = self.count - 8
+        }
+    }
+
+    /// Fills the last byte with zero bits.
+    fn flush(modify self) {
+        if self.count > 0 {
+            self.put(0, 8 - self.count)
+        }
+    }
+}
+
+/// How many symbols a block holds at most: codes fit the data near them.
+fn blockSize() -> Int64 {
+    return 32768
+}
+
+/// Where the bytes seen so far started, for the search of matches: the last
+/// place of each hash of the first `least` bytes, and for each place in the
+/// window the one before it with its hash.
+export type Matches = { heads: Array<Int64>, before: Array<Int64>, least: Int64, most: Int64, tries: Int64 }
+
+impl Matches {
+    /// Finds matches of `least` to `most` bytes that start at most `window`
+    /// bytes back, a power of two. A search looks at `tries` places.
+    fn within(window: Int64, least: Int64, most: Int64, tries: Int64) -> Matches {
+        // As many heads as places, up to where the table costs more than it finds.
+        return Matches { heads: filled(if window < 131072 { window } else { 131072 }, 0 - 1), before: filled(window, 0 - 1), least: least, most: most, tries: tries }
+    }
+
+    fn hashAt(self, data: Array<UInt8>, i: Int64) -> Int64 {
+        let h = Int64(data[i]) | Int64(data[i + 1]) << 8 | Int64(data[i + 2]) << 16
+        let all = if self.least > 3 { h | Int64(data[i + 3]) << 24 } else { h }
+        return all * 0x9e37_79b1 >> 15 & self.heads.length - 1
+    }
+
+    /// Remembers the place `i`, and answers the one before it with its hash,
+    /// or -1.
+    fn enter(modify self, data: Array<UInt8>, i: Int64) -> Int64 {
+        if i + self.least > data.length {
+            return 0 - 1
+        }
+        let h = self.hashAt(data, i)
+        let last = self.heads[h]
+        self.before[i & self.before.length - 1] = last
+        self.heads[h] = i
+        return last
+    }
+
+    /// The longest match for the bytes at `i` among the places from `from`
+    /// back that is longer than `than`, as `length << 32 | distance`, or 0 for
+    /// none.
+    fn longest(self, data: Array<UInt8>, i: Int64, from: Int64, than: Int64) -> Int64 {
+        let window = self.before.length
+        let most = if data.length - i < self.most { data.length - i } else { self.most }
+        let mut best = if than >= self.least { than } else { self.least - 1 }
+        let mut token = 0
+        let mut at = from
+        let mut left = if than >= 32 { self.tries / 4 } else { self.tries }
+        while at >= 0 && i - at <= window && left > 0 && best < most {
+            if data[at + best] == data[i + best] && data[at] == data[i] {
+                let mut n = 1
+                while n < most && data[at + n] == data[i + n] {
+                    n = n + 1
+                }
+                if n > best {
+                    best = n
+                    token = n << 32 | i - at
+                }
+            }
+            let next = self.before[at & window - 1]
+            // An older place wrote over this one.
+            at = if next < at { next } else { 0 - 1 }
+            left = left - 1
+        }
+        return token
+    }
+}
+
+/// The symbol of each match length, and of each distance: `near` by the
+/// distance less 1 below 256, `far` by its 128th part.
+type Symbols = { length: Array<Int64>, near: Array<Int64>, far: Array<Int64> }
+
+fn symbols() -> Symbols {
+    let mut length = filled(259, 0)
+    for s in 0..29 {
+        for k in 0..1 << lengthMore[s] {
+            if lengthBase[s] + k < 259 {
+                length[lengthBase[s] + k] = s
+            }
+        }
+    }
+    let mut near = filled(256, 0)
+    let mut far = filled(256, 0)
+    for s in 0..30 {
+        let from = distanceBase[s] - 1
+        for k in 0..1 << distanceMore[s] {
+            if from + k < 256 {
+                near[from + k] = s
+            } else {
+                far[(from + k) >> 7] = s
+            }
+        }
+    }
+    return Symbols { length: length, near: near, far: far }
+}
+
+fn distanceSymbol(y: Symbols, distance: Int64) -> Int64 {
+    let d = distance - 1
+    return if d < 256 { y.near[d] } else { y.far[d >> 7] }
+}
+
+/// Compresses `data` with no header.
+export fn deflate(data: Array<UInt8>) -> Array<UInt8> {
+    let mut b = BitWriter.after([])
+    compress(b, data)
+    return consume b.out
+}
+
+fn compress(b: modify BitWriter, data: Array<UInt8>) {
+    let y = symbols()
+    let mut seen = Matches.within(32768, 3, 258, 64)
+    // A literal as its byte, a match as `length << 32 | distance`.
+    let mut tokens: Array<Int64> = []
+    tokens.reserve(blockSize())
+    let mut start = 0
+    let mut i = 0
+    // The match that starts at the byte before `i`, 0 for none: it stands
+    // unless the one at `i` is longer.
+    let mut held = 0
+    while i < data.length {
+        let found = seen.longest(data, i, seen.enter(data, i), held >> 32)
+        if held > 0 && held >> 32 >= found >> 32 {
+            tokens.push(held)
+            let end = i - 1 + (held >> 32)
+            held = 0
+            i = i + 1
+            while i < end {
+                seen.enter(data, i)
+                i = i + 1
+            }
+        } else {
+            if held > 0 {
+                tokens.push(Int64(data[i - 1]))
+            }
+            if found == 0 {
+                tokens.push(Int64(data[i]))
+            }
+            held = found
+            i = i + 1
+        }
+        if tokens.length >= blockSize() - 1 && held == 0 {
+            block(b, data, start, i, tokens, y, false)
+            tokens.clear()
+            start = i
+        }
+    }
+    block(b, data, start, data.length, tokens, y, true)
+    b.flush()
+}
+
+/// Writes the bytes `start` to `end` of `data`, whose tokens are `tokens`, as
+/// the shortest of the three kinds of block.
+fn block(b: modify BitWriter, data: Array<UInt8>, start: Int64, end: Int64, tokens: Array<Int64>, y: Symbols, last: Bool) {
+    let mut literals = filled(286, 0)
+    let mut distances = filled(30, 0)
+    let mut more = 0
+    for t in tokens {
+        if t < 256 {
+            literals[t] = literals[t] + 1
+        } else {
+            let l = y.length[t >> 32]
+            let d = distanceSymbol(y, t & 65535)
+            literals[257 + l] = literals[257 + l] + 1
+            distances[d] = distances[d] + 1
+            more = more + lengthMore[l] + distanceMore[d]
+        }
+    }
+    literals[256] = 1
+    let own = lengthsOf(literals, 15)
+    let far = lengthsOf(distances, 15)
+    let nl = used(own, 257)
+    let nd = used(far, 1)
+    let head = lengthTokens(own, nl, far, nd)
+    let mut counts = filled(19, 0)
+    for t in head {
+        counts[t & 31] = counts[t & 31] + 1
+    }
+    let codeLengths = lengthsOf(counts, 7)
+    let mut nc = 19
+    while nc > 4 && codeLengths[lengthOrder[nc - 1]] == 0 {
+        nc = nc - 1
+    }
+    let fixed = fixedLengths()
+    let same = filled(30, 5)
+    let ownSize = 14 + 3 * nc + size(counts, codeLengths) + 2 * counts[16] + 3 * counts[17] + 7 * counts[18] + size(literals, own) + size(distances, far)
+    let fixedSize = size(literals, fixed) + size(distances, same)
+    let raw = end - start
+    let rawSize = raw * 8 + 40 * (raw / 65535 + 1)
+    let final = if last { 1 } else { 0 }
+    if rawSize <= ownSize + more && rawSize <= fixedSize + more {
+        stored(b, data, start, end, last)
+    } else if fixedSize <= ownSize {
+        b.put(final | 2, 3)
+        coded(b, tokens, y, fixed, same)
+    } else {
+        b.put(final | 4, 3)
+        b.put(nl - 257, 5)
+        b.put(nd - 1, 5)
+        b.put(nc - 4, 4)
+        for k in 0..nc {
+            b.put(codeLengths[lengthOrder[k]], 3)
+        }
+        let codes = codesOf(codeLengths)
+        for t in head {
+            let s = t & 31
+            b.put(codes[s], codeLengths[s])
+            if s > 15 {
+                b.put(t >> 5, if s == 16 { 2 } else if s == 17 { 3 } else { 7 })
+            }
+        }
+        coded(b, tokens, y, own, far)
+    }
+}
+
+/// How many of `lengths` a block states: all up to the last that is not 0,
+/// and at least `least`.
+fn used(lengths: Array<Int64>, least: Int64) -> Int64 {
+    let mut n = lengths.length
+    while n > least && lengths[n - 1] == 0 {
+        n = n - 1
+    }
+    return n
+}
+
+/// The bits of symbols that occur `counts` times in codes of these lengths.
+fn size(counts: Array<Int64>, lengths: Array<Int64>) -> Int64 {
+    let mut n = 0
+    for s in 0..counts.length {
+        n = n + counts[s] * lengths[s]
+    }
+    return n
+}
+
+/// The code lengths of a block, runs folded: a length, or `count << 5` with 16
+/// for the last length 3 to 6 times more, 17 for 3 to 10 zeros and 18 for 11
+/// to 138, each count less its least.
+fn lengthTokens(own: Array<Int64>, nl: Int64, far: Array<Int64>, nd: Int64) -> Array<Int64> {
+    let mut all: Array<Int64> = []
+    for k in 0..nl {
+        all.push(own[k])
+    }
+    for k in 0..nd {
+        all.push(far[k])
+    }
+    let mut out: Array<Int64> = []
+    let mut i = 0
+    while i < all.length {
+        let v = all[i]
+        let mut run = 1
+        while i + run < all.length && all[i + run] == v {
+            run = run + 1
+        }
+        i = i + run
+        if v > 0 {
+            out.push(v)
+            run = run - 1
+        }
+        while run > 2 {
+            let most = if v > 0 { 6 } else { 138 }
+            let n = if run < most { run } else { most }
+            out.push(if v > 0 { 16 | n - 3 << 5 } else if n < 11 { 17 | n - 3 << 5 } else { 18 | n - 11 << 5 })
+            run = run - n
+        }
+        while run > 0 {
+            out.push(v)
+            run = run - 1
+        }
+    }
+    return out
+}
+
+/// Writes `tokens` and the end of the block in codes of these lengths.
+fn coded(b: modify BitWriter, tokens: Array<Int64>, y: Symbols, own: Array<Int64>, far: Array<Int64>) {
+    let codes = codesOf(own)
+    let farCodes = codesOf(far)
+    for t in tokens {
+        if t < 256 {
+            b.put(codes[t], own[t])
+        } else {
+            let length = t >> 32
+            let distance = t & 65535
+            let l = y.length[length]
+            b.put(codes[257 + l], own[257 + l])
+            b.put(length - lengthBase[l], lengthMore[l])
+            let d = distanceSymbol(y, distance)
+            b.put(farCodes[d], far[d])
+            b.put(distance - distanceBase[d], distanceMore[d])
+        }
+    }
+    b.put(codes[256], own[256])
+}
+
+/// Writes the bytes `start` to `end` of `data` as they are, in blocks of at
+/// most 65,535.
+fn stored(b: modify BitWriter, data: Array<UInt8>, start: Int64, end: Int64, last: Bool) {
+    let mut from = start
+    let mut more = true
+    while more {
+        let n = if end - from < 65535 { end - from } else { 65535 }
+        more = from + n < end
+        b.put(if last && !more { 1 } else { 0 }, 3)
+        b.flush()
+        b.put(n, 16)
+        b.put(65535 - n, 16)
+        for k in from..from + n {
+            b.out.push(data[k])
+        }
+        from = from + n
+    }
+}
+
+// ---- decompression ----
+
+/// Compressed bytes under way: the next one to take, and the bits taken and
+/// not read.
+export type BitReader = { export at: Int64, held: Int64, count: Int64 }
+
+impl BitReader {
+    /// Reads from the byte `at` on.
+    fn from(at: Int64) -> BitReader {
+        return BitReader { at: at, held: 0, count: 0 }
+    }
+
+    /// Takes bytes until `n` bits are held: whether there were enough.
+    fn need(modify self, data: Array<UInt8>, n: Int64) -> Bool {
+        while self.count < n {
+            if self.at >= data.length {
+                return false
+            }
+            self.held = self.held | Int64(data[self.at]) << self.count
+            self.at = self.at + 1
+            self.count = self.count + 8
+        }
+        return true
+    }
+
+    /// The next `n` bits as a number, at most 55, the first one lowest, or -1
+    /// at the end.
+    fn take(modify self, data: Array<UInt8>, n: Int64) -> Int64 {
+        if !self.need(data, n) {
+            return 0 - 1
+        }
+        let v = self.held & (1 << n) - 1
+        self.held = self.held >> n
+        self.count = self.count - n
+        return v
+    }
+
+    /// Leaves out the rest of a byte that was read in part.
+    fn align(modify self) {
+        self.at = self.at - self.count / 8
+        self.held = 0
+        self.count = 0
+    }
+}
+
+/// A code to read: the longest length, and for each value of that many bits
+/// `symbol << 4 | length` of the code they start with, 0 for none.
+type HuffmanCode = { longest: Int64, entries: Array<Int64> }
+
+/// The code of symbols of these lengths, or `None` where they are none: two
+/// codes start alike, or some bits start none. One code of 1 bit may stand
+/// alone, and no code at all.
+fn codeOf(lengths: Array<Int64>) -> Option<HuffmanCode> {
+    let mut longest = 0
+    let mut room = 32768
+    let mut count = 0
+    for l in lengths {
+        if l > 0 {
+            longest = if l > longest { l } else { longest }
+            room = room - (32768 >> l)
+            count = count + 1
+        }
+    }
+    if room < 0 || room > 0 && count > 1 || count == 1 && longest > 1 {
+        return None
+    }
+    let codes = codesOf(lengths)
+    let mut entries = filled(1 << longest, 0)
+    for s in 0..lengths.length {
+        if lengths[s] > 0 {
+            let mut k = codes[s]
+            while k < entries.length {
+                entries[k] = s << 4 | lengths[s]
+                k = k + (1 << lengths[s])
+            }
+        }
+    }
+    return Some(HuffmanCode { longest: longest, entries: entries })
+}
+
+/// The next symbol in code `c`, or -1 where the bits are none.
+fn symbol(s: modify BitReader, data: Array<UInt8>, c: HuffmanCode) -> Int64 {
+    // The last code of the data may be shorter than the longest.
+    s.need(data, c.longest)
+    let e = c.entries[s.held & c.entries.length - 1]
+    let n = e & 15
+    if n == 0 || n > s.count {
+        return 0 - 1
+    }
+    s.held = s.held >> n
+    s.count = s.count - n
+    return e >> 4
+}
+
+/// Decompresses `data`, which has no header, to at most `most` bytes. A few
+/// compressed bytes can hold a thousand times as many, so choose `most` for
+/// data from outside.
+export fn inflate(data: Array<UInt8>, most: Int64) -> Result<Array<UInt8>, InflateError> {
+    let mut s = BitReader.from(0)
+    let mut out: Array<UInt8> = []
+    if let Some(e) = expand(s, data, out, most) {
+        return Err(e)
+    }
+    return Ok(out)
+}
+
+/// Adds the data from `s` on to `out`, which may grow to `most` bytes, and
+/// leaves `s` at the byte after it. Answers what went wrong.
+fn expand(s: modify BitReader, data: Array<UInt8>, out: modify Array<UInt8>, most: Int64) -> Option<InflateError> {
+    // A distance reaches no byte that was there before.
+    let floor = out.length
+    let mut last = false
+    while !last {
+        let head = s.take(data, 3)
+        if head < 0 || head >> 1 == 3 {
+            return Some(Damaged)
+        }
+        last = head & 1 == 1
+        let failed = if head >> 1 == 0 {
+            copied(s, data, out, most)
+        } else if head >> 1 == 1 {
+            spelled(s, data, out, most, floor, fixedLengths(), filled(32, 5))
+        } else {
+            described(s, data, out, most, floor)
+        }
+        if isSome(failed) {
+            return failed
+        }
+    }
+    // Whole bytes that were taken and not read.
+    s.align()
+    return None
+}
+
+/// Adds a stored block.
+fn copied(s: modify BitReader, data: Array<UInt8>, out: modify Array<UInt8>, most: Int64) -> Option<InflateError> {
+    s.take(data, s.count % 8)
+    let n = s.take(data, 16)
+    if n < 0 || s.take(data, 16) != 65535 - n {
+        return Some(Damaged)
+    }
+    if out.length + n > most {
+        return Some(TooLarge)
+    }
+    for k in 0..n {
+        let v = s.take(data, 8)
+        if v < 0 {
+            return Some(Damaged)
+        }
+        out.push(UInt8(v))
+    }
+    return None
+}
+
+/// Adds a block that states its codes.
+fn described(s: modify BitReader, data: Array<UInt8>, out: modify Array<UInt8>, most: Int64, floor: Int64) -> Option<InflateError> {
+    let counts = s.take(data, 14)
+    if counts < 0 {
+        return Some(Damaged)
+    }
+    let nl = (counts & 31) + 257
+    let nd = (counts >> 5 & 31) + 1
+    let nc = (counts >> 10) + 4
+    if nl > 286 || nd > 30 {
+        return Some(Damaged)
+    }
+    let mut lengths = filled(19, 0)
+    for k in 0..nc {
+        let l = s.take(data, 3)
+        if l < 0 {
+            return Some(Damaged)
+        }
+        lengths[lengthOrder[k]] = l
+    }
+    let Some(c) = codeOf(lengths) else {
+        return Some(Damaged)
+    }
+    let mut own: Array<Int64> = []
+    let mut far: Array<Int64> = []
+    let mut old = 0 - 1
+    while own.length + far.length < nl + nd {
+        let v = symbol(s, data, c)
+        let mut n = 1
+        if v < 0 {
+            return Some(Damaged)
+        } else if v < 16 {
+            old = v
+        } else if v == 16 {
+            n = s.take(data, 2) + 3
+        } else {
+            n = if v == 17 { s.take(data, 3) + 3 } else { s.take(data, 7) + 11 }
+            old = 0
+        }
+        if old < 0 || own.length + far.length + n > nl + nd {
+            return Some(Damaged)
+        }
+        for k in 0..n {
+            if own.length < nl {
+                own.push(old)
+            } else {
+                far.push(old)
+            }
+        }
+    }
+    if own[256] == 0 {
+        return Some(Damaged)
+    }
+    return spelled(s, data, out, most, floor, own, far)
+}
+
+/// Adds the symbols of a block in codes of these lengths, up to its end.
+fn spelled(s: modify BitReader, data: Array<UInt8>, out: modify Array<UInt8>, most: Int64, floor: Int64, own: Array<Int64>, far: Array<Int64>) -> Option<InflateError> {
+    let Some(c) = codeOf(own) else {
+        return Some(Damaged)
+    }
+    let Some(d) = codeOf(far) else {
+        return Some(Damaged)
+    }
+    while true {
+        let v = symbol(s, data, c)
+        if v == 256 {
+            return None
+        }
+        if v < 0 || v > 285 {
+            return Some(Damaged)
+        }
+        if v < 256 {
+            if out.length >= most {
+                return Some(TooLarge)
+            }
+            out.push(UInt8(v))
+        } else {
+            let a = s.take(data, lengthMore[v - 257])
+            let far = symbol(s, data, d)
+            if a < 0 || far < 0 || far > 29 {
+                return Some(Damaged)
+            }
+            let e = s.take(data, distanceMore[far])
+            let n = lengthBase[v - 257] + a
+            let from = out.length - distanceBase[far] - e
+            if e < 0 || from < floor {
+                return Some(Damaged)
+            }
+            if out.length + n > most {
+                return Some(TooLarge)
+            }
+            // A match may reach into itself, which repeats its bytes.
+            for k in from..from + n {
+                out.push(out[k])
+            }
+        }
+    }
+    return None
+}
+
+// ---- gzip ----
+
+/// The CRC-32 of `data`, which gzip, zip and PNG carry as their checksum. It
+/// finds damage, not an attack.
+export fn crc32(data: Array<UInt8>) -> UInt32 {
+    return crcOf(data, 0)
+}
+
+/// The CRC-32 of the bytes of `data` from `from` on.
+fn crcOf(data: Array<UInt8>, from: Int64) -> UInt32 {
+    let mut table: Array<UInt32> = []
+    for i in 0..256 {
+        let mut c = UInt32(i)
+        for k in 0..8 {
+            c = if c & 1 == 1 { 0xedb8_8320 ^ c >> 1 } else { c >> 1 }
+        }
+        table.push(c)
+    }
+    let mut c: UInt32 = 0xffff_ffff
+    for i in from..data.length {
+        c = table[Int64((c ^ UInt32(data[i])) & 255)] ^ c >> 8
+    }
+    return c ^ 0xffff_ffff
+}
+
+/// Compresses `data` as `gzip` does, with no name and no time.
+export fn gzip(data: Array<UInt8>) -> Array<UInt8> {
+    let mut b = BitWriter.after([31, 139, 8, 0, 0, 0, 0, 0, 0, 255])
+    compress(b, data)
+    let crc = Int64(crc32(data))
+    b.put(crc & 65535, 16)
+    b.put(crc >> 16, 16)
+    b.put(data.length & 65535, 16)
+    b.put(data.length >> 16 & 65535, 16)
+    return consume b.out
+}
+
+/// Decompresses a gzip file to at most `most` bytes, its parts joined where it
+/// has several. See `inflate` for `most`.
+export fn gunzip(data: Array<UInt8>, most: Int64) -> Result<Array<UInt8>, InflateError> {
+    let mut s = BitReader.from(0)
+    let mut out: Array<UInt8> = []
+    let mut more = true
+    while more {
+        let start = out.length
+        if !header(s, data) {
+            return Err(Damaged)
+        }
+        if let Some(e) = expand(s, data, out, most) {
+            return Err(e)
+        }
+        let crc = s.take(data, 32)
+        let size = s.take(data, 32)
+        if crc != Int64(crcOf(out, start)) || size != (out.length - start & 0xffff_ffff) {
+            return Err(Damaged)
+        }
+        more = s.at < data.length
+    }
+    return Ok(out)
+}
+
+/// Reads the header of a gzip file: whether it is one.
+fn header(s: modify BitReader, data: Array<UInt8>) -> Bool {
+    if s.take(data, 24) != 0x08_8b1f {
+        return false
+    }
+    let flags = s.take(data, 8)
+    if flags < 0 || flags > 31 || s.take(data, 48) < 0 {
+        return false
+    }
+    if flags & 4 != 0 {
+        let n = s.take(data, 16)
+        for k in 0..n {
+            s.take(data, 8)
+        }
+    }
+    // A name and a comment, each up to a zero byte.
+    for flag in [8, 16] {
+        if flags & flag != 0 {
+            let mut c = 1
+            while c > 0 {
+                c = s.take(data, 8)
+            }
+        }
+    }
+    return flags & 2 == 0 || s.take(data, 16) >= 0
+}
+
+/// What `data` decompresses to, `None` where that fails.
+fn back(data: Array<UInt8>) -> Option<Array<UInt8>> {
+    return match gunzip(data, 1000000) {
+        Ok(b) => Some(b),
+        Err(_) => None,
+    }
+}
+
+/// `n` bytes in no order.
+fn noise(n: Int64) -> Array<UInt8> {
+    let mut out: Array<UInt8> = []
+    let mut x: UInt64 = 88172645463325252
+    for i in 0..n {
+        x = x ^ x << 13
+        x = x ^ x >> 7
+        x = x ^ x << 17
+        out.push(UInt8(x & 255))
+    }
+    return out
+}
+
+test "data comes back as it was" {
+    let line = "the quick brown fox jumps over the lazy dog\n"
+    let mut mixed = bytes(line.repeat(4000))
+    mixed.append(noise(70000))
+    mixed.append(bytes(line.repeat(900)))
+    let empty: Array<UInt8> = []
+    for data in [empty, bytes("a"), bytes("abc"), bytes("a".repeat(100000)), bytes(line), noise(3000), noise(200000), mixed] {
+        let got = back(gzip(data)) ?? [0]
+        assertEq(got.length, data.length)
+        let mut wrong = 0
+        for i in 0..got.length {
+            wrong = if got[i] == data[i] { wrong } else { wrong + 1 }
+        }
+        assertEq(wrong, 0)
+    }
+    assert(gzip(bytes("a".repeat(100000))).length < 150)
+    assert(gzip(noise(200000)).length < 200100)
+}
+
+test "the checksum is the common one" {
+    assertEq(crc32(bytes("123456789")), 0xcbf4_3926)
+}
+
+test "a file of the gzip program opens" {
+    // `printf 'hello hello hello hello\n' > a; gzip -9 a`: its header holds the name.
+    let packed: Array<UInt8> = [31, 139, 8, 8, 248, 40, 47, 107, 2, 3, 97, 0, 203, 72, 205, 201, 201, 87, 200, 64, 39, 185, 0, 0, 136, 89, 11, 24, 0, 0, 0]
+    assertEq(String.fromBytesOr(back(packed) ?? [], "?"), "hello hello hello hello\n")
+}
+
+test "damaged and oversized data is refused" {
+    let good = gzip(bytes("some text, some text, some text"))
+    for i in 0..good.length {
+        let mut cut: Array<UInt8> = []
+        for k in 0..i {
+            cut.push(good[k])
+        }
+        assert(isNone(back(cut)))
+        let mut bent = good.copy()
+        bent[i] = bent[i] ^ 1
+        // The text flag, the time, the level and the system in the header say nothing of the content.
+        let free = i > 2 && i < 10
+        assert(free || isNone(back(bent)))
+    }
+    let big = gzip(bytes("a".repeat(100000)))
+    match gunzip(big, 99999) {
+        Ok(_) => assert(false),
+        Err(e) => assertEq(e.reason(), "the data is larger than allowed"),
+    }
+}

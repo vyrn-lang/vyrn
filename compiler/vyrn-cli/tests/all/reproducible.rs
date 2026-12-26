@@ -195,7 +195,7 @@ fn a_program_compiled_after_another_in_one_process_is_the_same_bytes() {
         let (program, world) = vyrn_lower::load_warned(&src, &key, &opts, &Disk, Some(&*engine))
             .0
             .expect("the example loads");
-        vyrn_codegen::check_instantiations(&world).expect("the example instantiates");
+        vyrn_codegen::check_instantiations(&program, &world).expect("the example instantiates");
         vyrn_codegen::direct::compile(&program, world).expect("the example compiles")
     };
     let first = build("fnvalarg.vyrn");
@@ -268,7 +268,7 @@ fn a_helper_thread_carries_nothing_from_one_compile_to_the_next() {
         let (program, world) = vyrn_lower::load_warned(&src, &key, &opts, &Disk, Some(&*engine))
             .0
             .expect("the root loads");
-        vyrn_codegen::check_instantiations(&world).expect("the root instantiates");
+        vyrn_codegen::check_instantiations(&program, &world).expect("the root instantiates");
         vyrn_codegen::direct::compile(&program, world).expect("the root compiles")
     };
     let fresh = |path: &PathBuf| -> Vec<u8> {

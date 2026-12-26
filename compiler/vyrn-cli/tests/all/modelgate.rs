@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use vyrn_frontend::ast::Type;
+use vyrn_frontend::ast::{Capability, Type};
 use vyrn_lower::bodyproof::run::{self, Ended};
 use vyrn_lower::{model, vcgen};
 
@@ -81,6 +81,8 @@ fn gate_root(rel: &str, t: &mut Tally) {
                 && f.name != "main"
                 && scalar(&f.ret)
                 && f.params.iter().all(|p| scalar(&p.ty))
+                // A `modify` parameter crosses as an address, which no sample is.
+                && f.params.iter().all(|p| p.capability != Capability::Modify)
                 // The harness exports each toy function, and the host checks
                 // no parameter clause, so the checker refuses one there.
                 && f.params.iter().all(|p| p.clause.is_none());

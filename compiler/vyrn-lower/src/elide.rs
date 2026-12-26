@@ -5652,9 +5652,15 @@ impl<'a> Walk<'a> {
                     let mut s = outs[0].clone();
                     for b in &a.binds {
                         self.slot[b.index()].origin = self.origin_of_val(on);
-                        self.fresh(&mut s, *b);
+                        s.kill(*b);
                     }
                     self.unwrapped(&mut s, on, a);
+                    // After the definitions: a term takes one while no fact names it.
+                    for b in &a.binds {
+                        if self.slot[b.index()].relevant {
+                            self.span(&mut s, *b);
+                        }
+                    }
                     outs.push(self.block(s, &mut a.body));
                 }
                 self.open.extend(opened);

@@ -296,49 +296,58 @@ fn a_fork_over_any_two_result_types_runs_on_both_engines() {
     }
 }
 
-/// What the program `<from>/<name>` prints under `vyrn run`, with its exit code, once the native build
-/// and, where node runs, the browser shim printed the same. Every build carries the free audit.
-pub fn on_every_host(from: &std::path::Path, name: &str) -> String {
-    let dir = scratch(&format!("hosts-{}", name.trim_end_matches(".vyrn")));
-    let say = |o: &std::process::Output| {
-        let out = (o.status.code(), norm(&o.stdout), norm(&o.stderr));
-        format!(
-            "exit {:?}
-{}{}",
-            out.0, out.1, out.2
-        )
-    };
-    let build = |target: &[&str], out: &std::path::Path| {
-        let built = vyrn()
-            .arg("build")
-            .args(target)
-            .args([name, "-o"])
-            .arg(out)
-            .env("VYRN_LEAK_CHECK", "1")
-            .current_dir(from)
-            .output()
-            .expect("run vyrn build");
-        assert!(built.status.success(), "{name}: {}", norm(&built.stderr));
-    };
-    let engine = vyrn()
-        .args(["run", name])
+/// The exit code and the output of `o`.
+fn say(o: &std::process::Output) -> String {
+    let out = (o.status.code(), norm(&o.stdout), norm(&o.stderr));
+    format!("exit {:?}\n{}{}", out.0, out.1, out.2)
+}
+
+/// Builds `<from>/<name>` for `target` with the free audit.
+fn audited_build(from: &std::path::Path, name: &str, target: &[&str], out: &std::path::Path) {
+    let built = vyrn()
+        .arg("build")
+        .args(target)
+        .args([name, "-o"])
+        .arg(out)
         .env("VYRN_LEAK_CHECK", "1")
         .current_dir(from)
+        .output()
+        .expect("run vyrn build");
+    assert!(built.status.success(), "{name}: {}", norm(&built.stderr));
+}
+
+/// What the program `<from>/<name>` prints under `vyrn run`, with its exit code, once the native
+/// build printed the same. Both carry the free audit.
+pub fn on_both_engines(from: &std::path::Path, name: &str) -> String {
+    let dir = scratch(&format!("hosts-{}", name.trim_end_matches(".vyrn")));
+    let engine = vyrn()
+        .arg("run")
+        .arg(from.join(name))
+        .env("VYRN_LEAK_CHECK", "1")
+        .current_dir(&dir)
         .output()
         .expect("run vyrn run");
     let engine = say(&engine);
     let exe = dir.join("native.exe");
-    build(&[], &exe);
+    audited_build(from, name, &[], &exe);
     let native = std::process::Command::new(&exe)
+        .current_dir(&dir)
         .output()
         .expect("run the binary");
     assert_eq!(say(&native), engine, "{name} native");
+    engine
+}
+
+/// [`on_both_engines`], and the browser shim prints the same where node runs.
+pub fn on_every_host(from: &std::path::Path, name: &str) -> String {
+    let engine = on_both_engines(from, name);
+    let dir = scratch(&format!("hosts-{}", name.trim_end_matches(".vyrn")));
     let Some(node) = node() else {
         eprintln!("NOTE: no node, so the shim's run of {name} is unverified on this machine");
         return engine;
     };
     let wasm = dir.join("module.wasm");
-    build(&["--target", "wasm"], &wasm);
+    audited_build(from, name, &["--target", "wasm"], &wasm);
     let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/wasi-min.js");
     std::fs::copy(web, dir.join("wasi-min.mjs")).expect("copy the shim");
     std::fs::write(dir.join("run.mjs"), SHIM_RUN).expect("write the runner");
@@ -413,6 +422,14 @@ joined u
     }
 }
 
+/// A ring wakes every task that waits at the bell, one that finds no news waits again, and a
+/// cancelled wait leaves nothing at a bell nobody rings.
+#[test]
+fn a_bell_wakes_the_tasks_that_wait_at_it_on_every_host() {
+    let want = "exit Some(3)\ngave up\n1 woke\n2 woke\n";
+    assert_eq!(on_every_host(&waits_dir(), "bell.vyrn"), want);
+}
+
 /// Cancellation is explicit: a cancelled `timeout` cancels its branch in `std/task`'s code, and
 /// a task cancelled under a plain await releases its handle, whose task runs on. Each frees
 /// every value on every host.
@@ -483,6 +500,20 @@ fn a_fork_of_a_call_whose_result_crosses_in_words_runs_on_every_host() {
         on_every_host(&waits_dir(), "forkwords.vyrn"),
         "exit Some(0)
 1 2 xy 3 4 8
+"
+    );
+}
+
+/// A fork whose argument is a temporary, in a function that does not wait, puts the argument in
+/// the task's block on every host.
+#[test]
+fn a_fork_takes_a_temporary_argument_on_every_host() {
+    assert_eq!(
+        on_every_host(&waits_dir(), "forkcopied.vyrn"),
+        "exit Some(0)
+main ends
+ab 3 7
+shown ab
 "
     );
 }
@@ -565,4 +596,36 @@ fn a_group_with_no_room_traps_at_its_making() {
         norm(&out.stderr),
         "error: validation failed for parameter `limit` of `group`\n"
     );
+}
+
+/// A program that waits shows what it printed before, though its output is a pipe: this one
+/// waits for ten minutes after two lines.
+#[test]
+fn printed_lines_show_while_the_program_waits() {
+    let _end = deadline("printed_lines_show_while_the_program_waits", 120);
+    let dir = scratch("shown");
+    let exe = dir.join("native.exe");
+    let built = vyrn()
+        .args(["build", "shown.vyrn", "-o"])
+        .arg(&exe)
+        .current_dir(waits_dir())
+        .output()
+        .expect("run vyrn build");
+    assert!(built.status.success(), "{}", norm(&built.stderr));
+    let mut engine = vyrn();
+    engine.args(["run", "shown.vyrn"]).current_dir(waits_dir());
+    for mut c in [engine, std::process::Command::new(&exe)] {
+        let mut child = c
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("start the program");
+        let out = std::io::BufReader::new(child.stdout.take().expect("its output"));
+        let two: Vec<String> = std::io::BufRead::lines(out)
+            .take(2)
+            .map(|l| l.expect("a line"))
+            .collect();
+        assert_eq!(two, ["main waits", "the task ends"]);
+        child.kill().expect("stop it");
+        child.wait().expect("its end");
+    }
 }

@@ -332,7 +332,8 @@ fn finish(
     imported: bool,
 ) -> (Program, Vec<Diagnostic>, Vec<SkimmedBody>) {
     let (mut program, bodies) = build(tokens, &mut run, answers, imported);
-    let errors = run.errors;
+    let mut errors = run.errors;
+    errors.extend(crate::foreign::expand(&mut program));
     // The prelude: the declarations every program gets, stated in `prelude.vyrn`.
     // Only the root's parse carries them, so a linked program holds one copy.
     if !imported {
@@ -416,6 +417,23 @@ pub(crate) fn binop(tok: &Tok) -> Option<BinOp> {
         Tok::Star => BinOp::Mul,
         Tok::Slash => BinOp::Div,
         Tok::Percent => BinOp::Rem,
+        _ => return None,
+    })
+}
+
+/// The operator a store's token applies: `+` of `a += b`.
+pub(crate) fn stored_op(tok: &Tok) -> Option<BinOp> {
+    Some(match tok {
+        Tok::PlusEq => BinOp::Add,
+        Tok::MinusEq => BinOp::Sub,
+        Tok::StarEq => BinOp::Mul,
+        Tok::SlashEq => BinOp::Div,
+        Tok::PercentEq => BinOp::Rem,
+        Tok::AmpEq => BinOp::BitAnd,
+        Tok::PipeEq => BinOp::BitOr,
+        Tok::CaretEq => BinOp::BitXor,
+        Tok::ShlEq => BinOp::Shl,
+        Tok::ShrEq => BinOp::Shr,
         _ => return None,
     })
 }
@@ -617,8 +635,8 @@ pub(crate) fn push_has_place(view: View<'_>, open: usize, answers: &HashSet<Stri
 /// The place a rebuild call such as `x.push(v)` writes back to when its value
 /// is discarded, or the push lands on a copy: its root's name and id, and the
 /// step below the root. `sq.push(v)` is `sq = @push(sq, v)`, `r.f.push(v)` is
-/// `r.f = @push(r.f, v)`, `a[i].push(v)` is `a[i] = @push(a[i], v)`; the index
-/// is evaluated on both the read and the store. `pop`, `swapRemove` and
+/// `r.f = @push(r.f, v)`, `a[i].push(v)` is `a[i] = @push(a[i], v)`; an
+/// index that calls runs once ([`hoist_operands`]). `pop`, `swapRemove` and
 /// `remove` return a value and mutate, so they stay calls over their place.
 /// `None` where `e` is no rebuild call over one of these places.
 fn write_back(e: &Expr) -> Option<(&str, Id, Option<At<'_>>)> {
@@ -652,13 +670,14 @@ fn write_back(e: &Expr) -> Option<(&str, Id, Option<At<'_>>)> {
     }
 }
 
-/// The statement of `e` in statement position, whose value is discarded. A
-/// [`write_back`] call stores at the receiver's root, as `r = ..` does. A
-/// `match` there may have block arms, and the checker reads the mark. An arm
-/// that is a write-back call is the block arm of its store, so
-/// `Some(x) => b.push(x)` and `Some(x) => { b.push(x) }` are one statement.
-fn discarded(mut e: Expr, line: usize) -> Stmt {
-    if let Some(s) = stored(&mut e, line) {
+/// The statement of `e` in statement position, whose value is discarded, after
+/// the `let`s it pushes to `once`. A [`write_back`] call stores at the
+/// receiver's root, as `r = ..` does. A `match` there may have block arms, and
+/// the checker reads the mark. An arm that is a write-back call is the block
+/// arm of its store, so `Some(x) => b.push(x)` and `Some(x) => { b.push(x) }`
+/// are one statement.
+fn discarded(mut e: Expr, line: usize, once: &mut Vec<Stmt>) -> Stmt {
+    if let Some(s) = stored(&mut e, line, once) {
         return s;
     }
     if let Expr::Match { stmt_pos, arms, .. } = &mut e {
@@ -668,15 +687,16 @@ fn discarded(mut e: Expr, line: usize) -> Stmt {
                 continue;
             };
             let line = x.line();
+            let mut stmts = Vec::new();
             let made = match x {
-                Expr::Match { nest: Some(n), .. } if n.within.is_some() => Some(discarded(
-                    std::mem::replace(x, Expr::Bool(false, Id::NEW)),
-                    line,
-                )),
-                _ => stored(x, line),
+                Expr::Match { nest: Some(n), .. } if n.within.is_some() => {
+                    let x = std::mem::replace(x, Expr::Bool(false, Id::NEW));
+                    Some(discarded(x, line, &mut stmts))
+                }
+                _ => stored(x, line, &mut stmts),
             };
             if let Some(s) = made {
-                let stmts = vec![s];
+                stmts.push(s);
                 arm.body = ArmBody::Block(Block { id: Id::NEW, stmts });
             }
         }
@@ -684,9 +704,57 @@ fn discarded(mut e: Expr, line: usize) -> Stmt {
     Stmt::expr(e)
 }
 
-/// The store of the [`write_back`] call `e`, which it moves out of `e`; `None`,
-/// with `e` untouched, where `e` is no such call.
-fn stored(e: &mut Expr, line: usize) -> Option<Stmt> {
+/// `place op value`, what `place op= value` stores.
+fn applied(op: BinOp, place: Expr, value: Expr, line: usize) -> Expr {
+    let (start, end) = (place.start(), value.end());
+    let mut e = Expr::Binary {
+        id: Id::NEW,
+        op,
+        lhs: Box::new(place),
+        rhs: Box::new(value),
+        line,
+    };
+    e.starts(start);
+    e.ends(end);
+    e
+}
+
+/// Binds each operand of an index in the place `e` that a second reading would
+/// evaluate again, root first, so `xs[next()] += 1` calls `next` once: `e`
+/// reads the name, which `once` binds. A name, a field of one and a constant
+/// stay as written.
+fn hoist_operands(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) {
+    fn still(e: &Expr) -> bool {
+        match e {
+            Expr::Var { .. } | Expr::Int(..) | Expr::Str(..) | Expr::Byte(..) => true,
+            Expr::Field { expr, .. } => still(expr),
+            _ => false,
+        }
+    }
+    match e {
+        Expr::Field { expr, .. } => hoist_operands(expr, line, once),
+        Expr::Call { args, .. } => {
+            let [root, index] = &mut args[..] else { return };
+            hoist_operands(root, line, once);
+            if !still(index) {
+                // No name a source spells, and one per place, line and operand.
+                let name = format!("@at{line}_{}", once.len());
+                let read = Expr::var(&name, line);
+                once.push(Stmt::let_(name, std::mem::replace(index, read), line));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The store of the [`write_back`] call `e`, which it moves out of `e`, after
+/// the `let`s of [`hoist_operands`] it pushes to `once`; `None`, with `e`
+/// untouched, where `e` is no such call.
+fn stored(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) -> Option<Stmt> {
+    write_back(e)?;
+    if let Expr::Call { args, .. } = e {
+        hoist_operands(&mut args[0], line, once);
+    }
     let (recv, id, step) = write_back(e)?;
     let (recv, at, step) = (recv.to_string(), id.col(), step.map(At::to_step));
     let e = std::mem::replace(e, Expr::Bool(false, Id::NEW));
@@ -924,6 +992,7 @@ impl Params {
 static NO_TOKEN: Tok = Tok::Eof;
 /// What a split leaves of a `>=`.
 static REST_EQ: Tok = Tok::Eq;
+static REST_GE: Tok = Tok::GtEq;
 /// What a split leaves of a `>>`.
 static REST_GT: Tok = Tok::Gt;
 
@@ -1001,6 +1070,7 @@ impl<'a> Build<'a> {
         match self.event() {
             Event::Token(i)
             | Event::Rest(i)
+            | Event::Tail(i)
             | Event::Word(i)
             | Event::Bound(i)
             | Event::Open(_, i) => &self.toks()[i as usize],
@@ -1015,8 +1085,10 @@ impl<'a> Build<'a> {
             Event::Token(i) | Event::Word(i) | Event::Bound(i) => &self.toks()[i as usize].tok,
             Event::Rest(i) => match self.toks()[i as usize].tok {
                 Tok::GtEq => &REST_EQ,
+                Tok::ShrEq => &REST_GE,
                 _ => &REST_GT,
             },
+            Event::Tail(_) => &REST_EQ,
             _ => &NO_TOKEN,
         }
     }
@@ -1088,9 +1160,9 @@ impl<'a> Build<'a> {
         self.eat(&Tok::Semi);
     }
 
-    /// Takes the `>` that closes a generic list, which may be half a `>>` or `>=`.
+    /// Takes the `>` that closes a generic list, which may be part of a `>>`, `>=` or `>>=`.
     fn eat_close(&mut self) -> bool {
-        let hit = matches!(self.peek(), Tok::Gt | Tok::Shr | Tok::GtEq);
+        let hit = matches!(self.peek(), Tok::Gt | Tok::Shr | Tok::GtEq | Tok::ShrEq);
         self.at += hit as usize;
         hit
     }
@@ -1155,9 +1227,11 @@ impl<'a> Build<'a> {
     fn last_token(&self) -> Option<&Token> {
         let events = &self.events[..self.at.min(self.events.len())];
         (events.iter().rev()).find_map(|e| match *e {
-            Event::Token(i) | Event::Word(i) | Event::Bound(i) | Event::Rest(i) => {
-                Some(&self.toks()[i as usize])
-            }
+            Event::Token(i)
+            | Event::Word(i)
+            | Event::Bound(i)
+            | Event::Rest(i)
+            | Event::Tail(i) => Some(&self.toks()[i as usize]),
             _ => None,
         })
     }
@@ -1323,6 +1397,25 @@ impl<'a> Build<'a> {
                 c.exported = exported;
                 c.export_to = export_to;
                 program.contracts.push(c);
+            }
+            _ if self.at_word("extern") && matches!(self.peek_next(), Tok::Str(_)) => {
+                self.at += 1;
+                let library = self.plain_str();
+                if matches!(self.peek(), Tok::Type) {
+                    let line = self.line();
+                    self.at += 1;
+                    let mut t = crate::foreign::type_decl(self.ident(), line);
+                    t.doc = doc;
+                    self.eat_semi();
+                    program.type_decls.push(t);
+                    return;
+                }
+                // `extern_function` steps over two words, and one stands here.
+                self.at -= 1;
+                let mut f = self.extern_function(false);
+                f.doc = doc;
+                f.foreign = Some(Box::new(crate::foreign::Foreign::new(library, &f.name)));
+                program.functions.push(f);
             }
             _ if self.at_word("extern") => {
                 let mut f = self.extern_function(exported);
@@ -2051,6 +2144,7 @@ impl<'a> Build<'a> {
                 line,
                 col,
                 is_extern: false,
+                foreign: None,
                 is_export_extern: false,
                 is_gen: false,
                 is_mut: false,
@@ -2323,6 +2417,7 @@ impl<'a> Build<'a> {
                     proved: false,
                     written: None,
                     sum: None,
+                    released: false,
                     exported: false,
                     export_to: Vec::new(),
                     module: None,
@@ -2346,6 +2441,7 @@ impl<'a> Build<'a> {
                 proved: false,
                 written: None,
                 sum: None,
+                released: false,
                 name,
                 exported: false,
                 export_to: Vec::new(),
@@ -2791,6 +2887,7 @@ impl<'a> Build<'a> {
             line,
             col,
             is_extern: false,
+            foreign: None,
             is_export_extern: false,
             // The caller sets these when `gen` or `mut` preceded `fn`.
             is_gen: false,
@@ -2875,6 +2972,7 @@ impl<'a> Build<'a> {
             line,
             col,
             is_extern: false,
+            foreign: None,
             is_export_extern: false,
             is_gen: false,
             is_mut: false,
@@ -3001,6 +3099,7 @@ impl<'a> Build<'a> {
             line,
             col,
             is_extern: !exported,
+            foreign: None,
             is_export_extern: exported,
             is_gen: false,
             is_mut: false,
@@ -3586,8 +3685,19 @@ impl<'a> Build<'a> {
                     Tok::Ident(name) => name.into(),
                     _ => "self".to_string(),
                 };
-                self.eat(&Tok::Eq);
+                let op = self.store_op();
                 let value = self.expr();
+                let value = match op {
+                    Some(op) => {
+                        let read = Expr::Var {
+                            name: name.clone(),
+                            line,
+                            id,
+                        };
+                        applied(op, read, value, line)
+                    }
+                    None => value,
+                };
                 self.eat_semi();
                 Stmt::Assign {
                     id,
@@ -3604,14 +3714,24 @@ impl<'a> Build<'a> {
     /// `=` the grammar let through makes the place a store target. Otherwise the
     /// expression's value is [`discarded`].
     fn expr_stmt(&mut self, line: usize) -> Stmt {
-        let e = self.expr();
-        if self.eat(&Tok::Eq) {
+        let mut e = self.expr();
+        let stores = matches!(self.peek(), Tok::Eq) || stored_op(self.peek()).is_some();
+        if stores {
+            let op = self.store_op();
+            let mut once = Vec::new();
+            if op.is_some() {
+                hoist_operands(&mut e, line, &mut once);
+            }
             let Some((id, name, base, leaf)) = store_target(&e) else {
-                unreachable!("the recognizer lets `=` through after a place")
+                unreachable!("the recognizer lets a store through after a place")
             };
             let value = self.expr();
             self.eat_semi();
-            return Stmt::Store {
+            let value = match op {
+                Some(op) => applied(op, e, value, line),
+                None => value,
+            };
+            let store = Stmt::Store {
                 id,
                 name,
                 base,
@@ -3619,9 +3739,30 @@ impl<'a> Build<'a> {
                 value,
                 line,
             };
+            return self.after(once, store);
         }
         self.eat_semi();
-        discarded(e, line)
+        let mut once = Vec::new();
+        let last = discarded(e, line, &mut once);
+        self.after(once, last)
+    }
+
+    /// The first of `once` then `last`, which one source statement reads as;
+    /// the block takes the rest after it.
+    fn after(&mut self, mut once: Vec<Stmt>, last: Stmt) -> Stmt {
+        if once.is_empty() {
+            return last;
+        }
+        self.extra_stmts.extend(once.drain(1..));
+        self.extra_stmts.push(last);
+        once.remove(0)
+    }
+
+    /// A store's token: `None` for `=`, or the operator of `a += b`.
+    fn store_op(&mut self) -> Option<BinOp> {
+        let op = stored_op(self.peek());
+        self.at += 1;
+        op
     }
 
     // Expressions.
@@ -5705,6 +5846,39 @@ test \"t\" {{ assert(c(1) == 1) }}"
         assert!(matches!(leaf, Step::Field(f) if f == "c"));
         assert!(place("a").is_none(), "a name is no store target");
         assert!(place("f()[0]").is_none(), "a call result has no address");
+    }
+
+    /// `t op= x` builds the tree of `t = t op x`, with each call in the place's
+    /// indexes bound once before it.
+    #[test]
+    fn a_compound_assignment_is_the_assignment_it_abbreviates() {
+        let body = |src: &str| {
+            let p = parse_src(&format!("fn main() -> Int64 {{ {src} return 0 }}"));
+            format!("{:?}", p.functions[0].block().stmts)
+        };
+        for op in ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"] {
+            for place in ["n", "p.x", "xs[i]", "p.xs[2].y"] {
+                let short = body(&format!("{place} {op}= a - 1"));
+                let long = body(&format!("{place} = {place} {op} (a - 1)"));
+                assert_eq!(short, long, "{place} {op}=");
+            }
+        }
+        let once = body("rows[f()][i + 1].x += g()");
+        for (name, times) in [("f", 1), ("g", 1), ("@at1_0", 3), ("@at1_1", 3)] {
+            let found = once.matches(&format!("{name:?}")).count();
+            assert_eq!(found, times, "{name}: {once}");
+        }
+        assert!(once.find("\"f\"") < once.find("\"g\""), "{once}");
+    }
+
+    /// `>>=` gives a type its two `>` and leaves the `=`.
+    #[test]
+    fn a_nested_generic_may_touch_the_equals() {
+        let body = |src: &str| parse_src(src).functions[0].block().stmts.clone();
+        assert_eq!(
+            body("fn f() { let x: Array<Array<Int64>>=[] }"),
+            body("fn f() { let x: Array<Array<Int64>> = [] }"),
+        );
     }
 
     /// A target no store reaches is refused by its shape, before the value parses.

@@ -133,6 +133,51 @@ pub struct Manifest {
     /// The `languages` key, in order: the last entry whose glob names a file
     /// decides which module reads it.
     pub languages: Vec<Language>,
+    /// The `c` key: the C libraries an `extern "name" fn` may call. Only the
+    /// root project's counts, so no dependency calls C the project did not name.
+    pub libraries: Vec<Library>,
+}
+
+/// One entry of the `c` key. Every path is absolute or under the manifest's
+/// directory.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Library {
+    pub name: String,
+    /// The headers that declare what the program calls, as `#include` takes them.
+    pub headers: Vec<String>,
+    /// The project's own C files, compiled into the program.
+    pub sources: Vec<String>,
+    /// The directories searched for headers.
+    pub include: Vec<String>,
+    /// The directories searched for libraries.
+    pub search: Vec<String>,
+    /// The system's libraries, as `-l` takes them.
+    pub link: Vec<String>,
+    /// The macros defined before the headers, `NAME` or `NAME=VALUE`.
+    pub define: Vec<String>,
+}
+
+impl Library {
+    /// What clang takes to compile a file that includes the headers.
+    pub fn flags(&self) -> Vec<String> {
+        let include = self.include.iter().map(|d| format!("-I{d}"));
+        include
+            .chain(self.define.iter().map(|d| format!("-D{d}")))
+            .collect()
+    }
+
+    /// What clang takes to link the library.
+    pub fn link_args(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for d in &self.search {
+            out.push(format!("-L{d}"));
+            if !cfg!(windows) {
+                out.push(format!("-Wl,-rpath,{d}"));
+            }
+        }
+        out.extend(self.link.iter().map(|l| format!("-l{l}")));
+        out
+    }
 }
 
 /// One `languages` entry: the files a glob relative to the manifest's
@@ -244,6 +289,7 @@ impl Manifest {
         opts.audience = self.audience.clone();
         opts.artifacts = self.artifacts.clone();
         opts.proved = self.proved.clone();
+        opts.libraries = self.libraries.iter().map(|l| l.name.clone()).collect();
     }
 }
 
@@ -476,6 +522,70 @@ fn languages(
         .collect()
 }
 
+/// Reads the `c` key of a manifest whose directory is `base`: an object of
+/// libraries by name, each an object of string arrays.
+fn libraries(key: Option<&Json>, base: &str) -> Result<Vec<Library>, String> {
+    let entries = match key {
+        None => return Ok(Vec::new()),
+        Some(Json::Obj(entries)) => entries,
+        Some(other) => {
+            return Err(format!(
+                "`c` must be an object of C libraries by name, found {}",
+                json_kind(other)
+            ))
+        }
+    };
+    let mut out = Vec::new();
+    for (name, v) in entries {
+        let Json::Obj(keys) = v else {
+            return Err(format!(
+                "`c.{name}` must be an object, found {}",
+                json_kind(v)
+            ));
+        };
+        let mut lib = Library {
+            name: name.clone(),
+            ..Library::default()
+        };
+        for (k, v) in keys {
+            let (to, path) = match k.as_str() {
+                "headers" => (&mut lib.headers, false),
+                "sources" => (&mut lib.sources, true),
+                "include" => (&mut lib.include, true),
+                "search" => (&mut lib.search, true),
+                "link" => (&mut lib.link, false),
+                "define" => (&mut lib.define, false),
+                _ => {
+                    return Err(format!(
+                        "`c.{name}.{k}` is no key of a C library (headers, sources, include, \
+                         search, link, define)"
+                    ))
+                }
+            };
+            let Json::Arr(items) = v else {
+                return Err(format!(
+                    "`c.{name}.{k}` must be an array of strings, found {}",
+                    json_kind(v)
+                ));
+            };
+            for item in items {
+                let Json::Str(s) = item else {
+                    return Err(format!(
+                        "`c.{name}.{k}` must be an array of strings, found {} in it",
+                        json_kind(item)
+                    ));
+                };
+                to.push(match path && !Path::new(s).is_absolute() {
+                    true => format!("{}/{s}", base.trim_end_matches('/')),
+                    false => s.clone(),
+                });
+            }
+        }
+        out.push(lib);
+    }
+    Ok(out)
+}
+
 /// Builds a [`Manifest`] from a parsed document rooted at `slash_dir`: the
 /// one place the audience base is formed, testable without a file. `Err` is a
 /// contradictory declaration (an artifact), which travels with an unparseable
@@ -565,6 +675,7 @@ fn from_doc(doc: Json, slash_dir: String) -> Result<Manifest, String> {
     // rules.
     let artifacts =
         crate::artifacts::from_manifest(&doc, &audience_base)?.map(|m| m.with_realpath(real_path));
+    let libraries = libraries(doc.get("c"), &audience_base)?;
     let proved = Proved {
         base: audience_base,
         globs: proved,
@@ -576,6 +687,7 @@ fn from_doc(doc: Json, slash_dir: String) -> Result<Manifest, String> {
         inputs,
         proved,
         languages,
+        libraries,
         dependencies,
         toolchain,
         audience,
@@ -1594,6 +1706,44 @@ mod tests {
                 e.contains("`stylesheets` must be an array of glob strings"),
                 "{e}"
             );
+        }
+    }
+
+    #[test]
+    fn the_c_key_names_libraries_by_arrays_of_strings() {
+        let read = |c: &str| {
+            let doc = crate::schema::parse_json(&format!("{{\"c\":{c}}}")).unwrap();
+            from_doc(doc, "/p".to_string()).map(|m| m.libraries)
+        };
+        let all = read(
+            r#"{"z":{"headers":["zlib.h"],"sources":["c/z.c"],"include":["c"],
+                "search":["/lib"],"link":["z"],"define":["A=1"]}}"#,
+        )
+        .unwrap();
+        assert_eq!(all[0].name, "z");
+        assert_eq!(all[0].headers, ["zlib.h"]);
+        assert_eq!(all[0].sources, ["/p/c/z.c"]);
+        assert_eq!(all[0].flags(), ["-I/p/c", "-DA=1"]);
+        assert_eq!(all[0].link_args().first().unwrap(), "-L/lib");
+        assert_eq!(all[0].link_args().last().unwrap(), "-lz");
+        for (c, says) in [
+            ("[]", "`c` must be an object of C libraries by name"),
+            (r#"{"z":1}"#, "`c.z` must be an object"),
+            (
+                r#"{"z":{"link":"z"}}"#,
+                "`c.z.link` must be an array of strings",
+            ),
+            (
+                r#"{"z":{"link":[1]}}"#,
+                "`c.z.link` must be an array of strings",
+            ),
+            (
+                r#"{"z":{"libs":[]}}"#,
+                "`c.z.libs` is no key of a C library",
+            ),
+        ] {
+            let e = read(c).err().expect(c);
+            assert!(e.starts_with(says), "{c}: {e}");
         }
     }
 
