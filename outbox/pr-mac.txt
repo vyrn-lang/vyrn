@@ -1,0 +1,22 @@
+kind: pr
+head: fix-writes-stall-on-macos
+base: main
+title: fix(sockets): two tasks that write to one connection do not stall on macOS
+
+Since #573 the macOS test job hangs on each push to main. When two tasks write to one connection, both waited on the same socket. The poll of macOS tells only one of two such rows, so the write whose turn it was never heard of room. A program hung the same way, under `vyrn run` and native.
+
+## What changed
+
+- Only the first write watches the socket. Its end wakes the next.
+- A program that a test runs on both engines has 300 s, so a hang fails.
+
+## Numbers
+
+With a poll that answers as macOS does, preloaded on Linux, `tests/net/lost.vyrn` hung on both hosts. It now ends in 0.5 s and 0.2 s.
+
+## Gates
+
+- [x] 104 socket, server, TLS, fetch, wait, process and C library tests, with and without that poll
+- [x] census pins, none moved
+- [x] `cargo check` for Windows
+- [ ] macOS: the push to main after the merge runs it
