@@ -19,6 +19,10 @@ A single file needs no project. For more, `vyrn new shop` makes a directory with
 
 `main` is the file that `vyrn run`, `check` and `build` use when you name none.
 
+## C libraries {#c}
+
+The manifest's `c` key names each C library a program may call: its headers, your own C files and what to link. A module then declares a function as `extern "sqlite3" fn`, and clang checks the declaration against the header. Only the root project's key counts, so a dependency cannot start to call C on its own.
+
 ## Add a dependency {#deps}
 
 There is no package server. A dependency is an address on GitHub or any `https:` address:

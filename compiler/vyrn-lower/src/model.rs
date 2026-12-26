@@ -5376,11 +5376,12 @@ impl Arrays<'_> {
             }
             Place::Key(..) | Place::Global(_) => return None,
         };
-        let Type::Named(d) = &ty else { return Some(ty) };
-        let decl = types.get(d.as_str());
         let array = |t: &Type| t.array_of().is_some() || t.as_intrinsic().is_some();
-        let named = decl.filter(|d| array(&d.base) && d.type_params.is_empty());
-        Some(named.map_or(ty.clone(), |d| d.base.clone()))
+        let base = vyrn_frontend::types::resolved(&ty, types);
+        Some(match array(&base) {
+            true => base.into_owned(),
+            false => ty,
+        })
     }
 
     /// The declaration of the record whose field place `p` writes, where
@@ -6265,9 +6266,10 @@ impl Arrays<'_> {
 
     /// The length the type of the array at `p` states.
     fn stated_length(&self, p: &Place) -> Option<usize> {
-        let ty = match p {
-            Place::Name(n) => self.body.names[n.index()].ty.clone(),
-            p => self.place_type(p)?,
+        let ty = match (self.place_type(p), p) {
+            (Some(ty), _) => ty,
+            (None, Place::Name(n)) => self.body.names[n.index()].ty.clone(),
+            _ => return None,
         };
         let (k, _, n) = ty.as_inline()?;
         (k == vyrn_frontend::ast::Intrinsic::ArrayN).then_some(n)

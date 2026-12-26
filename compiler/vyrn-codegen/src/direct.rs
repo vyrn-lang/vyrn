@@ -45,6 +45,7 @@ use vyrn_lower::core::Spec;
 
 use vyrn_frontend::prelude;
 use vyrn_frontend::prelude::layouts::{array, map, small_array};
+use vyrn_frontend::prelude::{host_op_import, HOST_OPS};
 
 use crate::wasm::{
     self, mem_arg, BlockType, Frame, Instruction, MemArg, Module, ValType, MEMORY_COPY, SITE,
@@ -205,7 +206,7 @@ struct Ext {
 fn extern_abi_sig(f: &Function) -> (Vec<ValType>, Vec<ValType>) {
     let mut params = Vec::new();
     for p in &f.params {
-        if p.ty.is_bytes() {
+        if p.ty.is_bytes() || f.foreign.is_some() && p.ty.array_of().is_some() {
             params.push(ValType::I32);
             params.push(ValType::I64);
         } else {
@@ -236,8 +237,8 @@ pub fn compile(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec<u
     if !program.expansions.is_shared() {
         return Err("a compile needs the load's shared projection expansions".to_string());
     }
-    crate::check_instantiations(&world)?;
-    compile_inner(program, world)
+    crate::check_instantiations(program, &world)?;
+    compile_inner(program, world).map_err(|e| program.spellings.unlinked(e))
 }
 
 /// Returns the module [`compile`] emits, as WAT (`vyrn emit-wat`), so a test can pin its shape.
@@ -310,7 +311,14 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     let mut externs: HashMap<String, Ext> = HashMap::new();
     for f in program.functions.iter().filter(|f| f.is_extern) {
         let (params, results) = extern_abi_sig(f);
-        let index = m.import("vyrn", &f.name, &params, &results);
+        let from = match f.foreign {
+            Some(_) => crate::cglue::IMPORTS,
+            None => "vyrn",
+        };
+        let index = m.import(from, &f.name, &params, &results);
+        if let Some(c) = &f.foreign {
+            m.describe(index, crate::cglue::SECTION, crate::cglue::row(f, c));
+        }
         externs.insert(
             f.name.to_string(),
             Ext {
@@ -325,18 +333,15 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // function; every other module is as it was.
     let waits = world.waits(program).then(|| Waits {
         sleep: m.import(WAIT_IMPORTS, "sleep", &[ValType::I64], &[ValType::I64]),
-        fetch: m.import(
-            WAIT_IMPORTS,
-            "fetch",
-            &[ValType::I32, ValType::I64],
-            &[ValType::I64],
-        ),
-        serve: m.import(
-            WAIT_IMPORTS,
-            "serve",
-            &[ValType::I32, ValType::I64],
-            &[ValType::I64],
-        ),
+        ops: HOST_OPS.map(|name| {
+            let params = [ValType::I32, ValType::I64];
+            m.import(
+                WAIT_IMPORTS,
+                &host_op_import(name),
+                &params,
+                &[ValType::I64],
+            )
+        }),
         cancel: m.import(WAIT_IMPORTS, "cancel", &[ValType::I64], &[]),
         done: m.import(
             WAIT_IMPORTS,
@@ -359,16 +364,18 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         })
         .collect();
 
-    // A program that sends a request or serves gets each reply as bytes the host writes into
-    // it. One that serves runs on after a trap in a task, so its host restores what the trapped
-    // call left behind.
+    // A program that starts one of the host's operations gets each reply as bytes the host
+    // writes into it. One that serves runs on after a trap in a task, so its host restores
+    // what the trapped call left behind.
     let reaches = |e: vyrn_frontend::effects::Effect| {
         (program.functions.iter())
             .filter_map(|f| world.state_use(world.fn_id(&f.name)?))
             .any(|u| u.effects.has(e))
     };
-    let serves = reaches(vyrn_frontend::effects::Effect::Serve);
-    let replied = serves || reaches(vyrn_frontend::effects::Effect::Net);
+    let serves = reaches(vyrn_frontend::effects::Effect::Socket);
+    let replied = serves
+        || reaches(vyrn_frontend::effects::Effect::Net)
+        || reaches(vyrn_frontend::effects::Effect::Process);
 
     // The oracle's counter function is reserved with the other functions, after the last import;
     // its body waits for the table's address.
@@ -756,13 +763,8 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // What follows `main`, with its exit code on the stack: `_start` runs it after a `main`
     // that does not wait, and `$mainDone` after one that does, wherever it finishes.
     let tail = |b: &mut Frame| {
-        // Flush what `print` buffered: a zero-length write to a descriptor other than fd 1
-        // flushes and writes nothing. Both trap paths write to fd 2 first, so need no flush.
-        b.ins(&Instruction::I32Const(2))
-            .ins(&Instruction::I32Const(0))
-            .ins(&Instruction::I32Const(0))
-            .ins(&Instruction::Call(cx.rt.write_all))
-            .ins(&Instruction::Drop);
+        // Both trap paths write to fd 2 first, so need no flush.
+        flush(b, cx.rt.write_all);
         if let Some((at, ..)) = log_open {
             b.ins(&Instruction::I32Const(at as i32))
                 .ins(&Instruction::I32Load(word()))
@@ -1033,8 +1035,9 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
                 .ins(&Instruction::LocalGet(1))
                 .ins(&Instruction::LocalGet(2))
                 .ins(&Instruction::Call(wake))
-                .ins(&Instruction::LocalSet(n))
-                .ins(&Instruction::Call(due))
+                .ins(&Instruction::LocalSet(n));
+            flush(b, cx.rt.write_all);
+            b.ins(&Instruction::Call(due))
                 .ins(&Instruction::LocalTee(code))
                 .ins(&Instruction::I64Const(0))
                 .ins(&Instruction::I64GeS)
@@ -1194,7 +1197,9 @@ fn abi_section(
         }
     }
     let exports: Vec<&&Function> = user.iter().filter(|f| f.is_export_extern).collect();
-    let imports: Vec<&Function> = (program.functions.iter()).filter(|f| f.is_extern).collect();
+    let imports: Vec<&Function> = (program.functions.iter())
+        .filter(|f| f.is_host_import())
+        .collect();
     if exports.is_empty() && imports.is_empty() {
         return;
     }
@@ -2039,6 +2044,16 @@ fn word_type(ty: &Type) -> ValType {
     }
 }
 
+/// Writes what `print` buffered: a zero-length write to a descriptor other than fd 1 flushes
+/// the buffer and writes nothing.
+fn flush(b: &mut Frame, write_all: u32) {
+    b.ins(&Instruction::I32Const(2))
+        .ins(&Instruction::I32Const(0))
+        .ins(&Instruction::I32Const(0))
+        .ins(&Instruction::Call(write_all))
+        .ins(&Instruction::Drop);
+}
+
 /// The export a host calls after a trap in a module that waits: `std/task`'s `taskTrapped`,
 /// which forgets the task that trapped and returns the host's id for it.
 pub const TRAPPED_EXPORT: &str = "__vyrn_trapped";
@@ -2048,12 +2063,10 @@ pub const TRAPPED_EXPORT: &str = "__vyrn_trapped";
 struct Waits {
     /// `vyrn_wait.sleep(ms) -> id`: the host starts a timer and wakes its id when it fires.
     sleep: u32,
-    /// `vyrn_wait.fetch(request, length) -> id`: the host copies the packed request, sends it,
-    /// and wakes its id with the address of the packed reply, a String it wrote into the module.
-    fetch: u32,
-    /// `vyrn_wait.serve(request, length) -> id`: as `fetch`, for one operation on the server's
-    /// sockets.
-    serve: u32,
+    /// `vyrn_wait.x(request, length) -> id` for each `hostX` of [`HOST_OPS`]: the host copies
+    /// the packed request, starts the operation, and wakes its id with the address of the
+    /// packed reply, a String it wrote into the module.
+    ops: [u32; HOST_OPS.len()],
     /// `vyrn_wait.cancel(id)`: the host drops the operation, which no wait waits for.
     cancel: u32,
     /// `vyrn_wait.done(task, status, result)`: the task the host started as `task` ended.
@@ -2962,6 +2975,7 @@ fn f_shell(line: usize) -> Function {
         line,
         col: 0,
         is_extern: false,
+        foreign: None,
         is_export_extern: false,
         is_gen: false,
         is_mut: false,
@@ -6452,7 +6466,9 @@ impl<'p> Fn_<'_, 'p> {
         }
         for (i, p) in ext.params.iter().enumerate() {
             self.core_arg(m, b, name, args, i, Some(p), line)?;
-            if self.cx.resolved(p).is_bytes() {
+            // The checker lets no other array cross to the `vyrn` namespace.
+            let t = self.cx.resolved(p);
+            if t.is_bytes() || t.array_of().is_some() {
                 // (ptr, len): the host copies or decodes the bytes and needs the length. One scratch per
                 // argument, or a later string's length would overwrite an earlier one's.
                 let s = self.scratch(b, ValType::I32, 20 + i as u8);
@@ -9721,8 +9737,17 @@ impl<'p> Fn_<'_, 'p> {
                 h
             }
         };
-        let tag = self.scratch(b, ValType::I32, 0);
+        // A local of its own: the release below may take the scratch.
+        let tag = b.local(ValType::I32);
         b.ins(&Instruction::LocalSet(tag));
+        // The row consumed the operand, and `None` holds nothing, so a refused value ends here.
+        if let Some(rel) = self.rel_for(&base, line)? {
+            b.ins(&Instruction::LocalGet(tag))
+                .ins(&Instruction::I32Eqz)
+                .ins(&Instruction::If(BlockType::Empty));
+            self.emit_rel(m, b, Place::Local(held), &rel, line)?;
+            b.ins(&Instruction::End);
+        }
         let d = dest(b, &l);
         let to = d.base(b, l.fields[0]);
         b.ins(&Instruction::LocalGet(tag));
@@ -13279,8 +13304,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
 
     /// A host wait, awaited: the start asks the host for the operation and its id, and the
     /// running task waits on the id, so the frame always suspends; a resume asks the run queue
-    /// for the id's delivery. `hostSleep` passes its milliseconds; `hostFetch` and
-    /// `hostServe` pass their bytes as an address and a length and answer the bytes the host wrote into the
+    /// for the id's delivery. `hostSleep` passes its milliseconds; each of [`HOST_OPS`] passes
+    /// its bytes as an address and a length and answers the bytes the host wrote into the
     /// module, the wake's payload.
     fn host_wait(
         &mut self,
@@ -13298,6 +13323,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
             self.cx.task("delivery", line)?,
         );
         let r = self.await_open(b, line)?;
+        // What was printed shows before the host starts the operation, which may write too.
+        flush(b, self.cx.rt.write_all);
         let (import, ret) = match (callee, args) {
             ("task$hostSleep", [(ms, _)]) => {
                 self.core_val(m, b, ms, &Type::Int, line)?;
@@ -13307,7 +13334,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 self.core_val(m, b, op, &Type::Int, line)?;
                 (None, Type::Unit)
             }
-            ("hostFetch" | "hostServe", [(req, _)]) => {
+            (_, [(req, _)]) if HOST_OPS.contains(&callee) => {
                 let packed = Type::array(Type::IntN {
                     bits: 8,
                     signed: false,
@@ -13318,11 +13345,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 str_bytes(b);
                 b.ins(&Instruction::LocalGet(at));
                 str_len(b);
-                let import = match callee {
-                    "hostFetch" => w.fetch,
-                    _ => w.serve,
-                };
-                (Some(import), packed)
+                let op = HOST_OPS.iter().position(|n| *n == callee);
+                (op.map(|i| w.ops[i]), packed)
             }
             _ => return unsupported(&format!("the host wait `{callee}`"), line),
         };
@@ -13512,7 +13536,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(Spec::Typed(_, ret) | Spec::Renders(ret) | Spec::Effect(ret)) => {
                     Ok(ret.clone())
                 }
-                Some(Spec::Traps) => Ok(Type::Never),
+                Some(Spec::Traps(_)) => Ok(Type::Never),
                 Some(Spec::HostWait(ret)) => Ok(ret.clone()),
                 Some(Spec::Resumes) => Ok(INT32),
                 Some(Spec::Joins) => Ok(Type::string()),
@@ -14099,8 +14123,19 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
                 return Ok(ret.clone());
             }
+            // `exit(code)`: the runtime function it names ends the program.
+            Some(Spec::Traps(Some(run))) => {
+                let Some(sig) = self.cx.sigs.get(*run).cloned() else {
+                    return internal(&format!("`{callee}` with no `{run}`"), line);
+                };
+                for ((v, _), p) in args.iter().zip(&sig.params) {
+                    self.core_val(m, b, v, p, line)?;
+                }
+                b.ins(&Instruction::Call(sig.index));
+                return Ok(Type::Never);
+            }
             // `panic(msg)` and `@panicAt(msg, site)`: the next row emits the `unreachable`.
-            Some(Spec::Traps) => {
+            Some(Spec::Traps(None)) => {
                 let [(v, _), site @ ..] = args else {
                     return unsupported("`panic` with other than one argument", line);
                 };
@@ -17359,8 +17394,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// operand stack can be carrying for it. None for an aggregate call, a
     /// variant, a closure and a store into a place, whose destination goes on
     /// the stack before their parts, for a quote, whose first push is a part's pointer
-    /// or a hole's tag, and for a call through a stored value, whose value goes
-    /// there first.
+    /// or a hole's tag, for a call through a stored value, whose value goes
+    /// there first, and for a fork, whose block does.
     fn core_first_read(&self, s: Option<&St>) -> Option<Name> {
         let body = self.body();
         match s? {
@@ -17369,7 +17404,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             | St::Do {
                 rhs: Rhs::Call { kind, .. },
                 ..
-            } if self.core_through(*kind).is_some() => None,
+            } if matches!(kind, Callee::Fork(_)) || self.core_through(*kind).is_some() => None,
             St::Let(_, rhs)
                 if self.core_ctor(rhs)
                     || self.core_agg_call(rhs)
@@ -17454,7 +17489,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 | Spec::Blocks
                 | Spec::Kernels(_)
                 | Spec::Logs
-                | Spec::Traps,
+                | Spec::Traps(_),
             ) => true,
             // A build into a slot is an aggregate call ([`Fn_::core_agg_call`]); one that
             // hands back a word, an `Array`, leaves it on the stack.

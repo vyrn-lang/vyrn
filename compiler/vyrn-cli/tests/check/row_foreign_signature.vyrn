@@ -1,0 +1,12 @@
+type Port = Int64 where value > 0
+extern "z" type z_stream
+extern "z" fn words(xs: Array<String>) -> Int32
+extern "z" fn flags(xs: Array<Bool>)
+extern "z" fn port(p: Port)
+extern "z" fn call(f: fn(Int64) -> Int64)
+extern "z" fn maybe(xs: Option<Array<UInt8>>)
+extern "z" fn numbers() -> Array<Int32>
+extern "z" fn record() -> Option<Int64>
+extern "z" fn fill(s: modify String)
+extern "z" fn take(s: consume String)
+fn main() -> Int64 { return 0 }

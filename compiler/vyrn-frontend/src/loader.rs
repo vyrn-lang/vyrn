@@ -662,6 +662,8 @@ pub struct LoadOptions {
     pub artifacts: Option<crate::artifacts::ArtifactMap>,
     /// The modules the manifest's `proved` key names ([`Program::proved`]).
     pub proved: crate::manifest::Proved,
+    /// The C libraries the manifest names.
+    pub libraries: Vec<String>,
     /// The projection expansions of this compile, stamped on the program the
     /// load links. A compile passes [`crate::project::Expansions::shared`].
     pub expansions: std::sync::Arc<crate::project::Expansions>,
@@ -753,11 +755,12 @@ fn same_file(
     opts: &LoadOptions,
     real_paths: &mut HashMap<String, Option<String>>,
 ) -> bool {
-    a == b
-        || matches!(
-            (real_path(a, opts, real_paths), real_path(b, opts, real_paths)),
-            (Some(x), Some(y)) if x == y
-        )
+    if a == b {
+        return true;
+    }
+    learn_real_path(a, opts, real_paths);
+    learn_real_path(b, opts, real_paths);
+    matches!((&real_paths[a], &real_paths[b]), (Some(x), Some(y)) if x == y)
 }
 
 /// What the filesystem calls `p`, from the host's session or the disk, asked
@@ -769,15 +772,19 @@ fn real_path(
     opts: &LoadOptions,
     real_paths: &mut HashMap<String, Option<String>>,
 ) -> Option<String> {
-    if let Some(real) = real_paths.get(p) {
-        return real.clone();
+    learn_real_path(p, opts, real_paths);
+    real_paths[p].clone()
+}
+
+fn learn_real_path(p: &str, opts: &LoadOptions, real_paths: &mut HashMap<String, Option<String>>) {
+    if real_paths.contains_key(p) {
+        return;
     }
     let real = match &opts.session {
         Some(s) => s.real_path(p),
         None => crate::manifest::real_path(p),
     };
-    real_paths.insert(p.to_string(), real.clone());
-    real
+    real_paths.insert(p.to_string(), real);
 }
 
 /// The module an `export to` judgment reads an importer as. Only [`author_of`]
@@ -861,6 +868,33 @@ fn author_of(m: &Module, line: usize, col: usize) -> Judged<'_> {
     }
 }
 
+/// The text of each span of the call site's in module `m`, none in a
+/// hand-written module.
+fn call_site_spans(m: &Module) -> impl Iterator<Item = &str> {
+    let text = m.generated.as_ref().map_or("", |g| &*g.source);
+    let rows = m.spans.as_deref().filter(|_| !text.is_empty());
+    let rows = rows.unwrap_or_default();
+    (rows.iter().enumerate())
+        .filter(|(_, r)| r.author == Author::CallSite)
+        .map(move |(i, r)| &text[r.offset..rows.get(i + 1).map_or(text.len(), |n| n.offset)])
+}
+
+/// Whether module `m` names `name` where only a protocol, or a constant's kind,
+/// may stand.
+fn bounds_by(m: &Module, name: &str) -> bool {
+    let p = &m.program;
+    let bound = |bs: &crate::ast::Bounds| bs.values().flatten().any(|b| b.protocol == name);
+    let methods = p.impls.iter().flat_map(|i| &i.methods);
+    let laws = p.protocols.iter().flat_map(|p| &p.theorems);
+    let mut theorems = p.theorems.iter().chain(&p.lemmas).chain(laws);
+    (p.functions.iter().chain(methods)).any(|f| bound(&f.type_bounds))
+        || p.impls.iter().any(|i| i.protocol == name)
+        || (p.protocols.iter()).any(|p| {
+            p.requires.iter().any(|r| r == name) || p.methods.iter().any(|s| bound(&s.type_bounds))
+        })
+        || theorems.any(|t| bound(&t.type_bounds))
+}
+
 /// Whether the call site wrote `name` on generated line `line` of module `m`:
 /// a span of the call site's whose text is `name`. False for a hand-written
 /// module.
@@ -931,15 +965,27 @@ pub(crate) fn spoken(importer: &str, key: &str, opts: &LoadOptions) -> String {
 }
 
 /// The modules the compiler keeps from a program, each with the modules that may
-/// import it: the raw-memory primitives, and the runtime, whose exports
-/// `std/task` and `std/par` build on.
-pub const FENCES: [(&str, &[&str]); 2] = [
-    (MEM_SPEC, &[RUNTIME_SPEC, PAR_SPEC]),
-    (RUNTIME_SPEC, &[TASK_SPEC, PAR_SPEC]),
+/// import it and what a program uses instead: the raw-memory primitives, the
+/// runtime, whose exports `std/task` and `std/par` build on, and what the
+/// compiler writes around a C declaration.
+pub const FENCES: [(&str, &[&str], &str); 3] = [
+    (MEM_SPEC, &[RUNTIME_SPEC, PAR_SPEC], SURFACE),
+    (RUNTIME_SPEC, &[TASK_SPEC, PAR_SPEC], SURFACE),
+    (
+        crate::foreign::SPEC,
+        &[],
+        "a C function whose signature says String, Array<UInt8> or a C type goes through it",
+    ),
 ];
+
+const SURFACE: &str = "the safe surface over `std/mem` is what `std/runtime` exports, and the \
+                       compiler links that into every program";
 
 /// The modules of a [`FENCES`] row, as a message names them.
 pub fn fence_audience(readers: &[&str]) -> String {
+    if readers.is_empty() {
+        return "no module".to_string();
+    }
     let named: Vec<String> = readers.iter().map(|r| format!("`{r}`")).collect();
     named.join(" and ")
 }
@@ -949,19 +995,26 @@ pub fn fence_audience(readers: &[&str]) -> String {
 /// The compiler states this audience, not `vyrn.json`, so no manifest widens it
 /// and it runs whether or not the project opts into audiences. The diagnostic
 /// keeps the audience wording. Identity is by resolved path, so a
-/// project file named `std/runtime.vyrn` gets no primitives.
+/// project file named `std/runtime.vyrn` gets no primitives. `fences` holds the file of each
+/// row, which one load resolves once.
 fn runtime_fence(
     importer: &str,
     imported: &str,
     line: usize,
     opts: &LoadOptions,
+    fences: &[Option<String>],
     real_paths: &mut HashMap<String, Option<String>>,
 ) -> Option<Diagnostic> {
-    let mut is = |key: &str, spec: &str| {
-        resolve_spec(spec, importer, opts).is_ok_and(|k| same_file(key, &k, opts, real_paths))
-    };
-    let (fenced, readers) = *FENCES.iter().find(|(spec, _)| is(imported, spec))?;
-    if readers.iter().any(|r| is(importer, r)) {
+    let mut is =
+        |key: &str, file: Option<&str>| file.is_some_and(|k| same_file(key, k, opts, real_paths));
+    let at = fences.iter().position(|k| is(imported, k.as_deref()))?;
+    let (fenced, readers, instead) = FENCES[at];
+    // `foreign::expand` writes the import of `std/c`, at no line.
+    if line == 0 && fenced == crate::foreign::SPEC {
+        return None;
+    }
+    let mut reads = |r: &&str| is(importer, resolve_spec(r, importer, opts).ok().as_deref());
+    if readers.iter().any(&mut reads) {
         return None;
     }
     let shown = match &opts.audience {
@@ -970,9 +1023,7 @@ fn runtime_fence(
     };
     let d = refuse!("audience", line, 0, AudienceRuntime, shown, fenced);
     Some(d.with_note(format!(
-        "audience `{RUNTIME_SPEC}` is declared by the compiler, not by \
-         vyrn.json; the safe surface over `std/mem` is what `{RUNTIME_SPEC}` exports, \
-         and the compiler links that into every program"
+        "audience `{RUNTIME_SPEC}` is declared by the compiler, not by vyrn.json; {instead}"
     )))
 }
 
@@ -1163,6 +1214,8 @@ struct Work {
     /// `key -> manifest::real_path(key)`. A file's identity does not change
     /// during a load, and [`runtime_fence`] asks for the same keys on every edge.
     real_paths: HashMap<String, Option<String>>,
+    /// The file of each [`FENCES`] row.
+    fences: Vec<Option<String>>,
     /// Each generation input's hash as this load read it ([`current_input_hash`]),
     /// which the linked program carries on ([`Seen`]).
     inputs: HashMap<String, Option<String>>,
@@ -1627,13 +1680,13 @@ pub const RT_MODULES: &[RtModule] = &[
         entries: Entries::Named(&[F64_STR, F32_STR]),
     },
     // The run queue, in every program that waits: such a program imports
-    // `std/task`, whose `sleep` waits for a timer, or mentions `hostFetch`
-    // through `std/fetch` or `hostServe` through `std/serve`. The emitter
-    // calls its queue by these spellings.
+    // `std/task`, whose `sleep` waits for a timer, or mentions a host operation
+    // through the std module that declares it. The emitter calls its queue by
+    // these spellings.
     RtModule {
         spec: TASK_SPEC,
         prefix: TASK_PREFIX,
-        desugared: &["hostFetch", "hostServe"],
+        desugared: &crate::prelude::HOST_OPS,
         always: false,
         global: true,
         entries: Entries::Named(&[
@@ -1682,6 +1735,14 @@ pub const RT_MODULES: &[RtModule] = &[
     RtModule {
         spec: "std/env",
         prefix: "env$",
+        desugared: &[],
+        always: false,
+        global: true,
+        entries: Entries::Named(&[]),
+    },
+    RtModule {
+        spec: "std/crypto",
+        prefix: "crypto$",
         desugared: &[],
         always: false,
         global: true,
@@ -2109,6 +2170,9 @@ fn load_modules(
         warnings: Vec::new(),
         stack: Vec::new(),
         real_paths: HashMap::new(),
+        fences: (FENCES.iter())
+            .map(|(spec, ..)| resolve_spec(spec, "", opts).ok())
+            .collect(),
         inputs: HashMap::new(),
         checked: Vec::new(),
         unlinked: BTreeMap::new(),
@@ -2374,7 +2438,9 @@ fn load_modules(
                 // An import may not widen audience. Checked before the
                 // target is visited, so the first illegal edge is the one reported.
                 if let Some(d) = audience_objection(key, &target, imp.line, opts, &mut w.real_paths)
-                    .or_else(|| runtime_fence(key, &target, imp.line, opts, &mut w.real_paths))
+                    .or_else(|| {
+                        runtime_fence(key, &target, imp.line, opts, &w.fences, &mut w.real_paths)
+                    })
                 {
                     return Err(vec![in_module(d, key, root_key)]);
                 }
@@ -6320,7 +6386,7 @@ fn decls(p: &Program) -> impl Iterator<Item = Decl<'_>> {
             ..d(&t.name, DeclKind::Type, t.exported, &t.export_to, t.line)
         })
         .chain(p.functions.iter().map(|f| Decl {
-            is_extern: f.is_extern,
+            is_extern: f.is_host_import(),
             ..d(&f.name, DeclKind::Fn, f.exported, &f.export_to, f.line)
         }))
         .chain(p.protocols.iter().map(|pr| {
@@ -6594,12 +6660,23 @@ fn resolve_aliases(
             .filter(|d| !d.injected)
             .map(|d| d.name.to_string())
             .collect();
+        // A protocol starts the flattened names of its members, which end it at
+        // their first `$` (`types::impl_method_name`), so it is renamed as
+        // another module's would be.
+        for p in m
+            .program
+            .protocols
+            .iter()
+            .filter(|p| names.contains(&p.name))
+        {
+            rename_apart(&mut foreign_renames, key, &p.name);
+        }
         // No `minted` entry: `rename_apart` mints only `x__fromN`, which has
         // no `$`, and touching `minted` here would defeat its lazy fill.
         let into = foreign_renames.entry(key.clone()).or_default();
         for n in names {
             let linked = format!("{prefix}{n}");
-            into.insert(n, linked);
+            into.entry(n).or_insert(linked);
         }
     }
 
@@ -6883,14 +6960,35 @@ fn resolve_aliases(
 
     // Every module names a prelude type without an import, and only the root's
     // parse holds the declarations. A module that declares the name means its
-    // own by it, as for two modules' types.
+    // own by it, as for two modules' types. A generation type has no
+    // declaration, and a protocol is no type, so a type of such a name is
+    // renamed apart only where another module means the compiler's by it.
+    // Its own module does so where a bound or an impl names it.
+    // `no_protocols` holds the linked names of those no bound may name: a bound
+    // means the protocol in any module.
+    let mut no_protocols: HashSet<String> = HashSet::new();
     for m in modules.iter().filter(|m| m.injected.is_none()) {
-        for d in decls(&m.program).filter(|d| !d.injected) {
-            if crate::prelude::type_decls()
-                .iter()
-                .any(|t| t.name == d.name)
+        for d in decls(&m.program).filter(|d| !d.injected && !d.is_extern) {
+            let means_compilers = |o: &&Module| {
+                o.key != m.key
+                    && (o.spells(d.name) || bounds_by(o, d.name))
+                    && !decls(&o.program).any(|x| x.name == d.name)
+                    && !import_locals(&o.program).contains(d.name)
+            };
+            let asked = || bounds_by(m, d.name) || modules.iter().any(|o| means_compilers(&o));
+            let bound = d.kind != DeclKind::Protocol
+                && crate::prelude::PROTOCOLS.iter().any(|p| p.name == d.name)
+                && asked();
+            let generation =
+                || crate::ast::is_gen_handle(d.name) || crate::ast::is_gen_record(d.name);
+            if bound
+                || (crate::prelude::type_decls().iter()).any(|t| t.name == d.name)
+                || (generation() && asked())
             {
                 rename_apart(&mut foreign_renames, &m.key, d.name);
+            }
+            if bound && crate::ctor::kind_of(&m.program.type_decls, d.name).is_none() {
+                no_protocols.insert(resolved_name(&foreign_renames, &m.key, d.name));
             }
         }
     }
@@ -6909,6 +7007,17 @@ fn resolve_aliases(
                 } else if let Some(resolved) = renamed.filter(|r| **r != n.original) {
                     // A bare importer of a co-named decl follows the rename.
                     mine.insert(n.original.clone(), resolved.clone());
+                }
+            }
+        }
+        // A name of its importer's that the call site wrote into a generated
+        // module needs no import there (`the_importers`), and follows its rename.
+        let importer = generated_importer(&m.key).map(normalize);
+        if let Some(renamed) = importer.and_then(|k| foreign_renames.get(&k)) {
+            let own = module_decls.get(m.key.as_str()).unwrap_or(&no_names);
+            for n in call_site_spans(m).filter(|n| !own.contains(n)) {
+                if let Some(linked) = renamed.get(n) {
+                    mine.entry(n.to_string()).or_insert_with(|| linked.clone());
                 }
             }
         }
@@ -6934,7 +7043,13 @@ fn resolve_aliases(
             let Some(k) = crate::types::type_key(&im.ty) else {
                 continue;
             };
-            let (p, k_linked) = (links.name(&im.protocol), links.name(&k));
+            let p = links.name(&im.protocol);
+            let p = if no_protocols.contains(p) {
+                &im.protocol
+            } else {
+                p
+            };
+            let k_linked = links.name(&k);
             for me in &im.methods {
                 // Both keys the name holds follow their types' renames.
                 let by = im.selector(&me.name);
@@ -6969,7 +7084,7 @@ fn resolve_aliases(
         ns
     };
 
-    let arms = Arms::of(modules, &rewrites, &foreign_renames);
+    let arms = Arms::of(modules, &rewrites, &foreign_renames, no_protocols);
 
     // Pass 3: apply the foreign-decl renames to the definition and its module's
     // references. The module's own namespace bindings keep its `ns.member(..)`
@@ -7210,7 +7325,7 @@ fn spellings(
 
 /// Hands every head name in `ty` to `f`, outermost first. `Named` and `App`
 /// are the two constructors that carry one.
-pub(crate) fn type_heads(ty: &Type, f: &mut impl FnMut(&Name)) {
+pub fn type_heads(ty: &Type, f: &mut impl FnMut(&Name)) {
     crate::types::walk_type(ty, &mut |t| {
         if let Type::Named(n) | Type::App(Head::Decl(n), _) = t {
             f(n)
@@ -7866,7 +7981,7 @@ fn link(
     let mut two_sigs: HashSet<String> = HashSet::new();
     let extern_names: HashSet<&str> = (modules.iter())
         .flat_map(|m| &m.program.functions)
-        .filter(|f| f.is_extern && !f.exported)
+        .filter(|f| f.is_host_import() && !f.exported)
         .map(|f| f.name.as_str())
         .collect();
     for m in &modules {
@@ -7874,7 +7989,7 @@ fn link(
             if !f.exported && extern_names.contains(f.name.as_str()) {
                 let e = extern_totals.entry(f.name.to_string()).or_default();
                 e.0 += 1;
-                if f.is_extern {
+                if f.is_host_import() {
                     e.1 += 1;
                     let sig = (f.params.iter().map(|p| &p.ty).collect(), &f.ret);
                     if *extern_sigs
@@ -8036,6 +8151,17 @@ fn link(
                     let rule = rule!(UnknownEffect, name = sig.name, word);
                     errors.push(load_error(&m.key, root_key, sig.line, rule));
                 }
+            }
+        }
+        for f in &m.program.functions {
+            let Some(c) = &f.foreign else { continue };
+            let named = match c.library == crate::foreign::HOST {
+                true => !outside_std(),
+                false => opts.libraries.contains(&c.library),
+            };
+            if crate::guard!(ForeignLibrary, !named) {
+                let rule = rule!(ForeignLibrary, library = c.library);
+                errors.push(load_error(&m.key, root_key, f.line, rule));
             }
         }
         for f in (m.program.functions.iter()).filter(|f| f.is_intrinsic) {
@@ -8271,7 +8397,7 @@ fn link(
             .program
             .functions
             .iter()
-            .filter(|f| f.is_extern && !f.exported)
+            .filter(|f| f.is_host_import() && !f.exported)
             .map(|f| f.name.as_str())
             .collect();
         // A module shadows a surface builtin when it sees a
@@ -8553,8 +8679,9 @@ fn link(
     // second wasm import is waste. One per impl method name too, as in one
     // module: the checker refuses the second impl. The root's copy, or the
     // first imported, wins.
-    let once =
-        |f: &Function| (f.is_extern && !f.exported) || impl_methods.contains(f.name.as_str());
+    let once = |f: &Function| {
+        (f.is_host_import() && !f.exported) || impl_methods.contains(f.name.as_str())
+    };
     let mut seen: HashSet<String> = (program.functions.iter())
         .filter(|f| once(f))
         .map(|f| f.name.to_string())
@@ -10207,7 +10334,7 @@ pub(crate) fn rewrite_names(p: &mut Program, map: &HashMap<String, String>) {
     rewrite_module_refs(p, rn);
 }
 
-/// The types a pattern may name, which decide whether it follows a rename. A
+/// What decides whether a pattern or a bound follows a rename. A
 /// pattern names a union's record or a case of a union every module sees
 /// ([`is_ambient_arm`]), and its module may see a type of a case's name that no
 /// union holds.
@@ -10215,6 +10342,10 @@ struct Arms {
     /// The linked names of the types the declared unions name, where a map
     /// renames a type named like a case every module sees.
     members: HashSet<String>,
+    /// The linked names of the declarations that share a prelude protocol's name
+    /// and are neither a protocol nor a constant's kind: a bound of that name
+    /// means the prelude's.
+    no_protocols: HashSet<String>,
 }
 
 impl Arms {
@@ -10222,6 +10353,7 @@ impl Arms {
         modules: &[Module],
         rewrites: &HashMap<String, HashMap<String, String>>,
         foreign_renames: &Renames,
+        no_protocols: HashSet<String>,
     ) -> Arms {
         let mut names = (rewrites.values().chain(foreign_renames.values())).flat_map(HashMap::keys);
         let asked = names.any(|n| is_ambient_arm(n));
@@ -10246,7 +10378,10 @@ impl Arms {
                 });
             }
         }
-        Arms { members }
+        Arms {
+            members,
+            no_protocols,
+        }
     }
 
     /// Whether a pattern written `name` follows its rename to `linked`.
@@ -10340,7 +10475,7 @@ impl BodyVisitMut for Renamer<'_> {
                 ..
             } => {
                 if let CallForm::Protocol(p) = form {
-                    ren(self.map, p);
+                    self.protocol(p);
                 }
                 // A type argument is renamed too: `fromJson<Pt>(s)` names a type
                 // this module may have renamed for privacy.
@@ -10374,6 +10509,15 @@ impl BodyVisitMut for Renamer<'_> {
 }
 
 impl Renamer<'_> {
+    /// Renames a name that stands where only a protocol may.
+    fn protocol(&self, p: &mut String) {
+        let linked = self.map.get(p.as_str());
+        let hidden = |r: &&String| self.arms.is_some_and(|a| a.no_protocols.contains(*r));
+        if let Some(r) = linked.filter(|r| !hidden(r)) {
+            p.clone_from(r);
+        }
+    }
+
     fn rename_variant(&self, v: &mut String) {
         let renamed = self.map.get(v.as_str());
         let renamed = renamed.filter(|r| self.arms.is_none_or(|a| a.follows(v, r)));
@@ -10394,7 +10538,7 @@ fn rewrite_function(f: &mut Function, rn: &mut Renamer) {
     // A `<T: P>` bound naming an aliased protocol resolves through `map` too.
     for bounds in f.type_bounds.values_mut() {
         for b in bounds.iter_mut() {
-            ren(rn.map, &mut b.protocol);
+            rn.protocol(&mut b.protocol);
         }
     }
     for t in f.type_bounds.types_mut() {
@@ -10454,7 +10598,7 @@ impl TheoremRefs for Renamer<'_> {
     }
 
     fn bound(&mut self, b: &mut String, _line: usize) {
-        ren(self.map, b);
+        self.protocol(b);
     }
 
     fn ctor(&mut self, c: &mut String) {
@@ -10563,7 +10707,7 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
         rewrite_function(f, rn);
     }
     for im in &mut p.impls {
-        ren(map, &mut im.protocol);
+        rn.protocol(&mut im.protocol);
         im.types_mut().for_each(|t| rewrite_type(t, map));
         for m in &mut im.methods {
             rewrite_function(m, rn);
@@ -10577,6 +10721,14 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
     // The prelude's types name each other, whatever the module calls its own.
     for t in p.type_decls.iter_mut().filter(|t| !is_injected(t)) {
         rewrite_type(&mut t.base, map);
+        for tp in &mut t.type_params {
+            if let Some(kind) = &mut tp.refined {
+                rn.protocol(kind);
+            }
+            if let Kind::Value(ty) = &mut tp.kind {
+                rewrite_type(ty, map);
+            }
+        }
         // A refinement predicate and an annotation have no locals of their own.
         let anns = t.annotations.iter_mut().map(|a| &mut a.expr);
         for e in t.predicate.iter_mut().chain(anns) {
@@ -10592,7 +10744,7 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
     }
     for pr in &mut p.protocols {
         pr.bounds_mut().for_each(|b| {
-            ren(map, b);
+            rn.protocol(b);
         });
         pr.types_mut().for_each(|t| rewrite_type(t, map));
     }
