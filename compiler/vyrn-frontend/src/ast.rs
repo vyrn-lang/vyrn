@@ -3374,8 +3374,8 @@ impl<'a> Speech<'a> {
     }
 
     /// The declaration `linked` as this sentence spells it: an impl method
-    /// `Filterable$Array$filter` as `Array.filter`, and a short function
-    /// ([`short_name`]) as its full one.
+    /// `Filterable$Array$filter` as `Array.filter`, with no operand's key, and
+    /// a short function ([`short_name`]) as its full one.
     pub fn name(&self, linked: &str) -> String {
         let linked = full_name(linked).unwrap_or(linked);
         let written = self.table.written(linked);
@@ -3385,6 +3385,7 @@ impl<'a> Speech<'a> {
             (parts.next(), parts.next(), parts.next(), parts.next())
         {
             if p.starts_with(|c: char| c.is_ascii_uppercase()) {
+                let key = key.split(BY).next().unwrap_or(key);
                 return format!("{key}.{method}");
             }
         }
