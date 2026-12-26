@@ -48,7 +48,7 @@ An item is checked only with the pull request that did it and the file or comman
 - [x] B1, loop form. #458 (`examples/sumoddloop.vyrn`).
 - [x] B4: binary search returns an index holding the target, or none exists (`examples/search.vyrn`).
 - [x] B5: `maxOf` over an array, with its loop invariant. #460 (`examples/maxof.vyrn`).
-- [ ] B6: a generic call's result carries its instance's clause (`stamp(redact(users), 7)`). Open: no root in `examples/` or the CLI tests holds the program (`git grep -n 'stamp(redact'`).
+- [x] B6: a generic call's result carries its instance's clause, `stamp(redact(users), 7)` (`examples/directory.vyrn`).
 - [ ] Houdini's facts become checked candidates. Open: `vcgen.rs` uses Houdini for its own candidates; the walk's facts in `elide.rs` are not candidates the kernel checks.
 
 ## Stage 5: facts as theorems
