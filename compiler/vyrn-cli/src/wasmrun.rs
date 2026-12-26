@@ -11,6 +11,7 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 use vyrn_codegen::paths;
+use vyrn_frontend::prelude::{host_op_import, HOST_OPS};
 use vyrn_frontend::trap;
 use vyrn_genwasm::wasi;
 use vyrn_lower::profile::{Func as Function, Line, Node, Profile};
@@ -692,16 +693,17 @@ fn open(
                 "sleep",
                 |mut c: Caller<'_, Host>, ms: i64| -> i64 { c.data_mut().x.waits.sleep(ms) },
             )?;
-            // `fetch` and `serve` take a packed request at an address.
-            type Start = fn(&mut Waits, Vec<u8>) -> i64;
-            let starts: [(&str, Start); 2] = [
-                ("fetch", |w, request| w.fetch(request)),
-                ("serve", |w, request| w.serve(&request)),
-            ];
-            for (name, start) in starts {
+            // Each operation takes a packed request at an address.
+            for name in HOST_OPS {
+                type Start = fn(&mut Waits, Vec<u8>) -> i64;
+                let start: Start = match name {
+                    "hostFetch" => |w, request| w.fetch(request),
+                    "hostServe" => |w, request| w.serve(&request),
+                    _ => unreachable!("this host has no operation `{name}`"),
+                };
                 linker.func_wrap(
                     vyrn_codegen::direct::WAIT_IMPORTS,
-                    name,
+                    &host_op_import(name),
                     move |mut c: Caller<'_, Host>, at: i32, len: i64| -> wasmtime::Result<i64> {
                         let mem =
                             (c.data().wasi.mem).ok_or_else(|| wasmtime::Error::msg("no memory"))?;

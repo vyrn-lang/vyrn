@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use vyrn_frontend::prelude::{host_op_import, HOST_OPS};
 
 /// Step 1 of every tool's order: a variable naming a path, honoured only when
 /// the path exists.
@@ -283,16 +284,13 @@ pub fn runs_kernels(w2c_header: &str) -> bool {
 /// the operations of `vyrn-cli/src/sockets.rs`.
 pub const WASI_SERVE_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_serve.c"));
 
-/// Whether the module whose wasm2c header is `w2c_header` sends requests: it imports
-/// `vyrn_wait.fetch`, so its host defines `VYRN_FETCH` and links [`WASI_NET_C`].
-pub fn sends_requests(w2c_header: &str) -> bool {
-    w2c_header.contains("w2c_vyrn__wait_fetch(")
-}
-
-/// Whether the module whose wasm2c header is `w2c_header` serves: it imports
-/// `vyrn_wait.serve`, so its host defines `VYRN_SERVE` and links [`WASI_SERVE_C`].
-pub fn serves(w2c_header: &str) -> bool {
-    w2c_header.contains("w2c_vyrn__wait_serve(")
+/// The operations of [`HOST_OPS`] the module whose wasm2c header is `w2c_header` imports, by
+/// the field of `vyrn_wait`. Its host defines `VYRN_OPS`, which lists them, and links
+/// [`WASI_OPS_C`] and each one's own source.
+pub fn host_ops(w2c_header: &str) -> Vec<String> {
+    let mut ops: Vec<String> = HOST_OPS.iter().map(|n| host_op_import(n)).collect();
+    ops.retain(|x| w2c_header.contains(&format!("w2c_vyrn__wait_{x}(")));
+    ops
 }
 
 /// Whether the module whose wasm2c header is `w2c_header` starts jobs on worker instances: it
@@ -383,15 +381,13 @@ pub fn wasi_host_c(w2c_header: &str) -> String {
     if wakes {
         block.push_str("#define VYRN_WAKE 1\n");
     }
-    let (sends, serves) = (sends_requests(w2c_header), serves(w2c_header));
-    if sends {
-        block.push_str("#define VYRN_FETCH 1\n");
+    let ops = host_ops(w2c_header);
+    if !ops.is_empty() {
+        let each: String = ops.iter().map(|x| format!(" OP({x})")).collect();
+        block.push_str(&format!("#define VYRN_OPS(OP){each}\n"));
     }
-    if serves {
+    if ops.iter().any(|x| x == "serve") {
         block.push_str("#define VYRN_SERVE 1\n");
-    }
-    if sends || serves {
-        block.push_str("#define VYRN_OPS 1\n");
     }
     if starts_jobs(w2c_header) {
         let stack = vyrn_frontend::trap::RUN_STACK_BYTES;

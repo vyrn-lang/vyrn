@@ -1,6 +1,6 @@
 /* Outbound HTTP for the native host: the requests a module starts through
    `vyrn_wait.fetch`. The driver links this object only into a program whose
-   module imports that function; `wasi_host.c` calls it under `VYRN_FETCH`.
+   module imports that function; `wasi_host.c` calls it as an operation of `VYRN_OPS`.
 
    It does what `vyrn-cli/src/fetch.rs` does, byte for byte, because
    `tests/all/fetch.rs` compares this binary's output with the embedded engine's:
@@ -535,8 +535,13 @@ static int exchange_on(struct rd* r, const struct url* uu, struct span* f, int64
     return read_response(r, f[0].n == 4 && !memcmp(f[0].p, "HEAD", 4), reply);
 }
 
-/* The operation of `vyrn_wait.fetch`. */
-void vyrn_net_run(struct op* q) {
+/* The operation of `vyrn_wait.fetch`, which always waits. */
+int vyrn_fetch_now(struct op* q) {
+    (void)q;
+    return 0;
+}
+
+void vyrn_fetch_run(struct op* q) {
     int rc = exchange(q);
     if (rc) {
         q->reply.n = 0;
