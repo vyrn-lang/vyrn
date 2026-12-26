@@ -2323,9 +2323,8 @@ fn element_scan<'b>(b: &'b Body, decls: &HashMap<String, TypeDecl>) -> ElementSc
         else {
             continue;
         };
-        // The checker passes a field or an element `modify` only to a
-        // builtin (`@pop`, `@swapRemove`); a row it may admit later that
-        // moves elements in place loses the field's facts.
+        // A function handed a field or an element `modify` may move its
+        // elements, so the field loses its facts.
         let builtin = matches!(kind, Callee::Builtin | Callee::Reserved);
         let map = match builtin {
             true => prelude::shape_map(callee, args),
@@ -5648,9 +5647,15 @@ impl<'a> Walk<'a> {
                     let mut s = outs[0].clone();
                     for b in &a.binds {
                         self.slot[b.index()].origin = self.origin_of_val(on);
-                        self.fresh(&mut s, *b);
+                        s.kill(*b);
                     }
                     self.unwrapped(&mut s, on, a);
+                    // After the definitions: a term takes one while no fact names it.
+                    for b in &a.binds {
+                        if self.slot[b.index()].relevant {
+                            self.span(&mut s, *b);
+                        }
+                    }
                     outs.push(self.block(s, &mut a.body));
                 }
                 self.open.extend(opened);
@@ -6022,7 +6027,7 @@ impl<'a> Walk<'a> {
                 match (kind, frame) {
                     (Callee::Ctor, _) => {}
                     (Callee::Fn(_), Some(u)) if !u.effects.has(Effect::Extern) => {
-                        gs.extend(u.writes.iter().map(String::as_str))
+                        gs.extend(u.writes.iter().map(|g| g.as_str()))
                     }
                     _ => return every(),
                 }

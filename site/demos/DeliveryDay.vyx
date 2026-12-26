@@ -1,0 +1,6 @@
+<template>
+<div>
+    <DateInput label="Delivery" name="delivery" value="2027-02-10" min="2027-02-01" max="2027-04-30"/>
+    <Calendar label="Delivery" start="delivery"/>
+</div>
+</template>

@@ -21,7 +21,7 @@ use std::process::Command;
 const MACOS_MIN: &str = "11.0";
 
 fn main() {
-    gpu_host();
+    shared_hosts();
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let workspace = manifest.join("../Cargo.toml");
     let lock = manifest.join("../Cargo.lock");
@@ -91,23 +91,31 @@ fn main() {
     println!("cargo:rustc-env=VYRN_TLS_KEY={key:016x}");
 }
 
-/// Compiles the GPU host `vyrn run` uses from the text a native program's build compiles
-/// (`toolchain::GPU_C`).
-fn gpu_host() {
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vyrn-codegen/src");
-    let mut text = String::new();
-    for name in ["gpu.h", "gpu_vk.h", "gpu.c"] {
-        let part = from.join(name);
-        println!("cargo:rerun-if-changed={}", part.display());
-        text += &std::fs::read_to_string(&part).expect("read the GPU host");
-    }
-    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
-    let whole = out.join("gpu.c");
-    std::fs::write(&whole, text).expect("write the GPU host");
-    cc::Build::new().file(&whole).compile("vyrn_gpu");
+/// Compiles the parts of the native host that `vyrn run` uses too, each from the text a
+/// native program's build compiles: `toolchain::GPU_C`, and `toolchain::WASI_PROCESS_C`
+/// without its end, which ties it to the native host's operations.
+fn shared_hosts() {
+    shared_host("gpu", &["gpu.h", "gpu_vk.h", "gpu.c"]);
+    shared_host("process", &["wasi_ops.h", "process.h", "process.c"]);
     if cfg!(target_os = "linux") {
         println!("cargo:rustc-link-lib=dl");
     }
+}
+
+fn shared_host(name: &str, parts: &[&str]) {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vyrn-codegen/src");
+    let mut text = String::new();
+    for part in parts {
+        let part = from.join(part);
+        println!("cargo:rerun-if-changed={}", part.display());
+        text += &std::fs::read_to_string(&part).expect("read a part of the host");
+    }
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
+    let whole = out.join(format!("{name}.c"));
+    std::fs::write(&whole, text).expect("write a part of the host");
+    cc::Build::new()
+        .file(&whole)
+        .compile(&format!("vyrn_{name}"));
 }
 
 /// Every root of `webpki-root-certs`, PEM-encoded, one after another.

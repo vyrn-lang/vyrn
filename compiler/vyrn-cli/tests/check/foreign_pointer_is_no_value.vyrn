@@ -1,0 +1,12 @@
+extern "z" type z_stream
+type Held = { at: z_stream, n: Int64 }
+
+fn made() -> z_stream { return z_stream { address: 1 } }
+fn read(z: z_stream) -> Int64 { return z.address }
+fn same(a: z_stream, b: z_stream) -> Bool { return a == b }
+fn shown(z: z_stream) -> String { return "\{z}" }
+fn sent(h: Held) -> String { return toJson(h) }
+fn received(s: String) -> Bool {
+    return match fromJson<Held>(s) { Valid(h) => true, Invalid(e) => false }
+}
+fn main() -> Int64 { return 0 }

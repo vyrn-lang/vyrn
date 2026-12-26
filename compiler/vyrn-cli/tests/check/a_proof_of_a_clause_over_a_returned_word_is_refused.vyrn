@@ -1,0 +1,12 @@
+fn five(xs: Array<Int64>) -> Int64 where value >= 5 ==> xs[0] >= 99 {
+    if xs.length > 0 {
+        return 5
+    }
+    return 0
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

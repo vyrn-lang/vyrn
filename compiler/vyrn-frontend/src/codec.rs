@@ -89,6 +89,11 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
     if is_validation(ty) {
         return Err(ty.clone());
     }
+    // Which type an `any P` holds is for its members alone, and text that names
+    // one could name any.
+    if crate::any::of(ty).is_some() {
+        return Err(ty.clone());
+    }
     // A `lazy T` field encodes as `T`: the read forces the thunk. It does not
     // decode: decoded data has no computation to defer.
     if let Type::Lazy(inner) = ty {
@@ -106,6 +111,11 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
         }
     }
     let r = crate::types::resolve(ty, types);
+    // A pointer means nothing outside the process, and one read from text would
+    // be an address the program made.
+    if crate::foreign::is_pointer(&r) {
+        return Err(ty.clone());
+    }
     // `resolve` answers `Enum` for both built-in sums, which keep their own wire
     // forms: an `Option` is `null` or the value, and a `Result` names its case.
     if let Some(inner) = crate::types::option_payload(&r) {
@@ -143,8 +153,8 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
                 _ => Err(r),
             }
         }
-        Type::Record(fields) => Ok(Wire::Record(fields)),
-        // Everything else has no wire form: the vectors, `Ref`, `Task`, `Stream`,
+        Type::Record(fields) if !crate::ast::positional(&fields) => Ok(Wire::Record(fields)),
+        // Everything else has no wire form: a tuple, the vectors, `Ref`, `Task`, `Stream`,
         // `SmallArray`, `Template`, `Logger`, `Fn`, `Param`, `Unit`, `Never`,
         // `Err`, and an unresolved name. An `Array<T, N>` decodes to none.
         other => match other.as_inline() {
@@ -484,6 +494,7 @@ mod tests {
             proved: false,
             written: None,
             sum: None,
+            released: false,
             name: name.to_string(),
             exported: false,
             export_to: Vec::new(),
@@ -633,6 +644,7 @@ mod tests {
                 proved: false,
                 written: None,
                 sum: None,
+                released: false,
                 name: "MaybeInt".to_string(),
                 exported: false,
                 export_to: Vec::new(),
@@ -671,6 +683,7 @@ mod tests {
                 proved: false,
                 written: None,
                 sum: None,
+                released: false,
                 name: "L".to_string(),
                 exported: false,
                 export_to: Vec::new(),

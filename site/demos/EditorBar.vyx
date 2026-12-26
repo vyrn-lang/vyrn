@@ -1,0 +1,15 @@
+<template>
+<Menubar label="Editor">
+    <Submenu id="editor-file" label="File">
+        <MenuItem href="/play.html">New program</MenuItem>
+        <Submenu id="editor-recent" label="Recent">
+            <MenuItem href="/guide/values.html">Values</MenuItem>
+            <MenuItem href="/web/views.html">Views</MenuItem>
+        </Submenu>
+    </Submenu>
+    <Submenu id="editor-help" label="Help">
+        <MenuItem href="/vyx.html">All components</MenuItem>
+    </Submenu>
+    <MenuItem href="/play.html">Run</MenuItem>
+</Menubar>
+</template>

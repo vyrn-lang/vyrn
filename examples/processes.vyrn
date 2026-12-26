@@ -1,0 +1,18 @@
+// Other programs, and the end of this one.
+
+import { print } from "std/io"
+import { Command, exit, runCommand } from "std/process"
+
+/// What `program` answers to `--version`, or why it did not start.
+fn version(program: String) -> String {
+    return match await runCommand(Command.of(program, ["--version"])) {
+        Ok(done) => done.text(),
+        Err(e) => e.reason(),
+    }
+}
+
+fn main() -> Int64 {
+    print("a program that is not there: \{await version("no-such-program")}")
+    // The code after an `exit` never runs, and what was printed is written first.
+    exit(3)
+}

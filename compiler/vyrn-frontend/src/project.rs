@@ -213,6 +213,24 @@ fn memo<T>(
     Ok(tree)
 }
 
+/// The operands of each `x[i]` step of the place `recv` a program wrote, the
+/// last step first, with the number of steps after it.
+fn indexed(recv: &Expr) -> impl Iterator<Item = (usize, &[Expr])> {
+    fn base<'e>(e: &&'e Expr) -> Option<&'e Expr> {
+        match *e {
+            Expr::Field { expr, .. } => Some(expr),
+            Expr::Call { name, args, .. } if (name == AT || name == ELEM) && args.len() == 2 => {
+                args.first()
+            }
+            _ => None,
+        }
+    }
+    (std::iter::successors(Some(recv), base).enumerate()).filter_map(|(after, e)| match e {
+        Expr::Call { name, args, .. } if name == AT && args.len() == 2 => Some((after, &args[..])),
+        _ => None,
+    })
+}
+
 impl Expansions {
     /// Returns the expansion an access site lowers through. `None` means the site keeps its
     /// own nodes: no user projection answers, the projection is optional
@@ -432,26 +450,31 @@ impl Expansions {
         ty: impl Fn(&Expr) -> Option<Type>,
         line: usize,
     ) -> Result<Option<(usize, &'static Projection)>, String> {
-        let (mut e, mut after) = (recv, 0);
-        loop {
-            match e {
-                Expr::Field { expr, .. } => e = expr,
-                Expr::Call { name, args, .. }
-                    if (name == AT || name == ELEM) && args.len() == 2 =>
-                {
-                    if let (AT, Some(t)) = (name.as_str(), ty(&args[0])) {
-                        let site =
-                            self.site(impls, Some(&t), "atSet", &args[0], &args[1..], line)?;
-                        if let Some(p) = site {
-                            return Ok(Some((after, p)));
-                        }
-                    }
-                    e = &args[0];
+        for (after, args) in indexed(recv) {
+            if let Some(t) = ty(&args[0]) {
+                let site = self.site(impls, Some(&t), "atSet", &args[0], &args[1..], line)?;
+                if let Some(p) = site {
+                    return Ok(Some((after, p)));
                 }
-                _ => return Ok(None),
             }
-            after += 1;
         }
+        Ok(None)
+    }
+
+    /// The expansion [`Expansions::modify_site`] made for `recv`, if any: a
+    /// reader that does not know whether a call writes its argument `recv`
+    /// makes none.
+    pub fn modified(
+        &self,
+        impls: &Impls,
+        recv: &Expr,
+        ty: impl Fn(&Expr) -> Option<Type>,
+    ) -> Option<&'static Projection> {
+        indexed(recv).find_map(|(_, args)| {
+            let (key, _) = member(impls, Some(&ty(&args[0])?), "atSet")?;
+            let at = (args[0].id(), key, "atSet".to_string());
+            self.read().sites.get(&at).copied()
+        })
     }
 
     /// Returns the store expansion the checker built for `index`, for a reader
@@ -759,7 +782,7 @@ fn rename_bindings(b: &mut Block, map: &HashMap<String, String>) {
         fn expr(&mut self, e: &mut Expr, _: &std::collections::HashSet<String>) -> bool {
             if let Expr::Lambda { params, .. } = e {
                 for p in params.iter_mut() {
-                    self.put(&mut p.name);
+                    self.put(&mut p.binder.name);
                 }
             }
             true
@@ -1189,7 +1212,11 @@ mod tests {
                 Expr::Lambda { params, body, .. } => {
                     seen_lambda = true;
                     assert_eq!(params.len(), 1);
-                    assert!(params[0].starts_with("@b"), "binder renamed: {}", params[0]);
+                    assert!(
+                        params[0].name.starts_with("@b"),
+                        "binder renamed: {}",
+                        params[0].name
+                    );
                     if let crate::ast::LambdaBody::Expr(inner) = body {
                         assert!(
                             matches!(inner.as_ref(), Expr::Binary { .. }),

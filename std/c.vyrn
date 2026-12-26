@@ -1,0 +1,97 @@
+/// Text and pointers a C library hands back, for the code the compiler writes.
+///
+/// The compiler writes the calls of this module around a C declaration whose
+/// signature says String, bytes or a C type, so no program imports it.
+
+import { assertEq, panic } from "std/assert"
+import { stringFromBytes } from "std/text"
+
+/// How many bytes stand before the NUL of the text at `at`.
+extern "vyrn" fn vyrn_text_length(at: Int64) -> Int64
+
+/// Fills `to` with the bytes at `at`.
+extern "vyrn" fn vyrn_text_copy(at: Int64, to: modify Array<UInt8>)
+
+/// Ends the program where `s`, which the C function `name` takes, holds a NUL:
+/// C would read the text up to it.
+export fn textForC(s: String, name: String) {
+    if s.contains("\u{0}") {
+        panic("\{name} takes a text that holds a NUL, where C would end it")
+    }
+}
+
+/// The bytes of `s`, which the C function `name` takes, and a NUL.
+export fn bytesForC(s: String, name: String) -> Array<UInt8> {
+    textForC(s, name)
+    let mut b = bytes(s)
+    b.push(0)
+    return b
+}
+
+/// A copy of the bytes at `at` up to their NUL, or `None` for NULL.
+export fn bytesFromC(at: Int64) -> Option<Array<UInt8>> {
+    if at == 0 {
+        return None
+    }
+    let mut b = zeros(vyrn_text_length(at))
+    vyrn_text_copy(at, b)
+    return Some(b)
+}
+
+/// `n` bytes for C to fill: a few pushed, then the array doubled, a copy of a
+/// block at a time.
+fn zeros(n: Int64) -> Array<UInt8> {
+    let mut doublings = 0
+    while n >> doublings > 64 {
+        doublings = doublings + 1
+    }
+    let mut b: Array<UInt8> = []
+    b.reserve(n)
+    for i in 0..n >> doublings {
+        b.push(0)
+    }
+    while doublings > 0 {
+        doublings = doublings - 1
+        b.append(b.copy())
+        if (n >> doublings) & 1 == 1 {
+            b.push(0)
+        }
+    }
+    return b
+}
+
+/// `bytesFromC` as text. Bytes that are not UTF-8 end the program: a signature
+/// that says `Array<UInt8>` takes them as they are.
+export fn textFromC(at: Int64) -> Option<String> {
+    return match bytesFromC(at) {
+        Some(b) => match stringFromBytes(b) {
+            Ok(s) => Some(s),
+            Err(e) => panic("a C library's text is not UTF-8: \{e}"),
+        },
+        None => None,
+    }
+}
+
+/// `at`, where the C function `name` promised a pointer.
+export fn needPointer(at: Int64, name: String) -> Int64 {
+    if at == 0 {
+        panic("\{name} gave NULL, and its declaration has no Option")
+    }
+    return at
+}
+
+/// `bytesFromC`, where the C function `name` promised text.
+export fn needBytesFromC(at: Int64, name: String) -> Array<UInt8> {
+    return bytesFromC(needPointer(at, name)) ?? []
+}
+
+/// `textFromC`, where the C function `name` promised text.
+export fn needTextFromC(at: Int64, name: String) -> String {
+    return textFromC(needPointer(at, name)) ?? ""
+}
+
+test "zeros answers as many bytes as it is asked for" {
+    for n in [0, 1, 63, 64, 65, 127, 128, 129, 1000, 4097] {
+        assertEq(zeros(n).length, n)
+    }
+}

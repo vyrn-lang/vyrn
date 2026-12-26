@@ -1,0 +1,21 @@
+<script>
+import { CheckNode } from "std/components"
+
+props {
+    /// The question, which names the group.
+    label: String,
+    /// The name the form sends, once for each row that is checked. A group is not sent.
+    name: String,
+    /// The rows. A row with children is a group.
+    nodes: Array<CheckNode>,
+    /// The values that start checked.
+    values: Array<String> = [],
+}
+</script>
+<template>
+<fieldset>
+    <legend>{{ label }}</legend>
+    <CheckRows :name="name" :nodes="nodes" :values="values"/>
+    <slot/>
+</fieldset>
+</template>

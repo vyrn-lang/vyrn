@@ -1,0 +1,1 @@
+a_compound_assignment_needs_a_place.vyrn:7:15: the left side of an index assignment `[i] = ..` must be an array variable, a record field, or an array element

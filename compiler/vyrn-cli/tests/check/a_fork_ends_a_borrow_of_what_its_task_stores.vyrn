@@ -1,0 +1,18 @@
+import { sleep } from "std/task"
+
+let mut names: Array<String> = ["ada", "grace"]
+
+fn rename() {
+    names = ["edsger"]
+    await sleep(1)
+}
+
+export fn letters() -> Int64 {
+    let mut n = 0
+    for name in names {
+        let t = fork rename()
+        drop t
+        n = n + name.byteLength
+    }
+    return n
+}

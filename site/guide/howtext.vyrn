@@ -1,0 +1,30 @@
+// Text jobs: lines into fields, a table with even columns, a slug.
+
+/// "Ada, 41" as its trimmed fields.
+fn fields(line: String) -> Array<String> {
+    return line.split(",").map(part -> part.trim())
+}
+
+/// Each row with its first column padded to the widest one.
+fn table(rows: Array<Array<String>>) -> String {
+    let widest = rows.fold(0, (w, r) -> if r.length > 0 && r[0].byteLength > w { r[0].byteLength } else { w })
+    let mut out: Array<String> = []
+    for r in rows {
+        if r.length > 1 {
+            out.push(r[0].padEnd(widest, " ") + "  " + r[1].padStart(4, " "))
+        }
+    }
+    return String.join(out, "\n")
+}
+
+/// "Hello, World!" as "hello-world", for an address.
+fn slug(title: String) -> String {
+    let words = title.toLower().replace(",", " ").replace("!", " ").splitWhitespace()
+    return String.join(words, "-")
+}
+
+export fn demo() -> String {
+    let input = "Ada, 41\nGrace, 187\nAlan, 6"
+    let rows = input.split("\n").map(line -> fields(line))
+    return table(rows) + "\n" + slug("Hello, World!")
+}

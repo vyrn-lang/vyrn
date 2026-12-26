@@ -9,7 +9,7 @@ four are for, when they run, and how to do the jobs people actually need to do.
 | workflow | what it proves | when it runs |
 | --- | --- | --- |
 | `ci.yml` | the compiler builds, the tests pass, and the wasm and native runs agree | every pull request, every push to `main` that changes more than Markdown or `editor/`, and on demand |
-| `site.yml` | the site builds and every route answers | on a pull request, after CI passes on `main`, when a release is published or edited, daily, and on demand |
+| `site.yml` | the site builds and every route answers | on a pull request, on a push to `main`, when a release is published or edited, daily, and on demand |
 | `release.yml` | a tagged commit becomes a published release with binaries | when a tag starting with `v` is pushed |
 | `outbox.yml` | no claim: it delivers the pull requests, issues and comments queued on the `outbox` branch | every push to `outbox` |
 

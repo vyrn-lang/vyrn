@@ -298,17 +298,18 @@ export fn par<A, B>(a: fn() -> A effects alloc + trap + unbounded, b: fn() -> B 
     return Pair { first: first, second: b() }
 }
 
+// How many pieces run here and how many land from a worker changes with each
+// call, so the heap may take its last step at any turn. A call holds the
+// result, the runs it is built from and pieces of both, below three results;
+// a hundred calls that each kept one piece would pass that.
 test "a repeated call holds the memory of one" {
     let mut xs: Array<Int64> = []
     for i in 0..100000 {
         xs.push(i)
     }
-    let mut held: Int32 = 0
-    for turn in 0..12 {
+    let before = memorySize()
+    for _ in 0..100 {
         assert(parMap(xs, x -> x + 1)[99999] == 100000)
-        if turn == 3 {
-            held = memorySize()
-        }
     }
-    assert(memorySize() == held)
+    assert(Int64(memorySize() - before) * 65536 < 3 * 8 * xs.length)
 }

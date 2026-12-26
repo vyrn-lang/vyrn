@@ -1,0 +1,10 @@
+<template>
+<NavMenu label="Example">
+    <NavMenuPanel id="example-docs" label="Docs">
+        <NavMenuLink href="/vyx/using.html">Use the kit <small>Imports, styles and the script</small></NavMenuLink>
+        <NavMenuLink href="/vyx/theming.html">Theming <small>Colours, sizes and variants</small></NavMenuLink>
+    </NavMenuPanel>
+    <NavMenuLink href="/vyx.html" :current="true">Components</NavMenuLink>
+    <NavMenuLink href="/play.html">Play</NavMenuLink>
+</NavMenu>
+</template>

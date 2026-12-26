@@ -51,14 +51,18 @@ pub struct Objects {
 }
 
 /// What a program's link needs beside its objects.
-#[derive(Clone, Copy)]
 pub struct Uses {
-    /// The module sends requests ([`Native::net`]).
-    pub sends: bool,
+    /// The host operations the module starts ([`vyrn_codegen::toolchain::host_ops`]).
+    pub ops: Vec<String>,
     /// The module runs kernels ([`vyrn_codegen::toolchain::GPU_C`]).
     pub kernels: bool,
-    /// The module serves ([`vyrn_codegen::toolchain::WASI_SERVE_C`]).
-    pub serves: bool,
+}
+
+impl Uses {
+    /// Whether the module starts the host operation `x`.
+    pub fn op(&self, x: &str) -> bool {
+        self.ops.iter().any(|o| o == x)
+    }
 }
 
 /// One cache directory and the flags its entries were built with.
@@ -183,7 +187,12 @@ impl Native {
 
     /// Returns the objects of `module`, the program's wasm: its own code and
     /// the WASI host written for it.
-    pub fn program(&self, module: &[u8]) -> Result<Objects, ()> {
+    /// `foreign` are the C functions it calls.
+    pub fn program(
+        &self,
+        module: &[u8],
+        foreign: &[vyrn_codegen::cglue::Row],
+    ) -> Result<Objects, ()> {
         let pch = self.pch()?;
         // Headers that cannot be listed get a key no other build has.
         let deps = self.dir.join("pre.h.d");
@@ -196,7 +205,7 @@ impl Native {
         if let Some(hit) = self.listed(&list) {
             return Ok(hit);
         }
-        let (texts, host, uses) = self.translated(module)?;
+        let (texts, host, uses) = self.translated(module, foreign)?;
         let pch = show_path(&pch);
         let built = vyrn_frontend::par::in_parallel(
             &texts,
@@ -210,7 +219,7 @@ impl Native {
         let mut paths = built.into_iter().collect::<Result<Vec<_>, ()>>()?;
         let stem = named("host", &[headers, host.as_bytes()]);
         paths.push(self.compiled(&stem, &host, &[])?);
-        let mut text = format!("{} {} {}\n", uses.sends, uses.serves, uses.kernels);
+        let mut text = format!("{} {}\n", uses.kernels, uses.ops.join(" "));
         for p in &paths {
             text.push_str(&p.file_name().unwrap_or_default().to_string_lossy());
             text.push('\n');
@@ -226,15 +235,9 @@ impl Native {
         let path = self.dir.join(name);
         let text = std::fs::read_to_string(&path).ok()?;
         let mut lines = text.lines();
-        let [sends, serves, kernels] = lines
-            .next()?
-            .split(' ')
-            .collect::<Vec<_>>()
-            .try_into()
-            .ok()?;
+        let (kernels, ops) = lines.next()?.split_once(' ')?;
         let uses = Uses {
-            sends: sends.parse().ok()?,
-            serves: serves.parse().ok()?,
+            ops: ops.split_whitespace().map(str::to_string).collect(),
             kernels: kernels.parse().ok()?,
         };
         let paths = lines
@@ -246,18 +249,21 @@ impl Native {
 
     /// Runs wasm2c on `module` and returns the program's C, one text per
     /// object, the host's C, and what the module's link needs.
-    fn translated(&self, module: &[u8]) -> Result<(Vec<String>, String, Uses), ()> {
+    fn translated(
+        &self,
+        module: &[u8],
+        foreign: &[vyrn_codegen::cglue::Row],
+    ) -> Result<(Vec<String>, String, Uses), ()> {
         let tmp = std::env::temp_dir().join(format!("vyrn-w2c-{}", tmp_suffix()));
         std::fs::create_dir_all(&tmp)
             .map_err(|e| eprintln!("error: cannot create {}: {e}", tmp.display()))?;
         let c = self.wasm2c(module, &tmp);
         let _ = std::fs::remove_dir_all(&tmp);
         let c = c?;
-        let host = vyrn_codegen::toolchain::wasi_host_c(&c.header);
+        let host = vyrn_codegen::toolchain::wasi_host_c(&c.header, foreign);
         let uses = Uses {
-            sends: vyrn_codegen::toolchain::sends_requests(&c.header),
+            ops: vyrn_codegen::toolchain::host_ops(&c.header),
             kernels: vyrn_codegen::toolchain::runs_kernels(&c.header),
-            serves: vyrn_codegen::toolchain::serves(&c.header),
         };
         Ok((c.texts(), host, uses))
     }
@@ -316,11 +322,12 @@ impl Native {
         self.compiled(&stem, text, &[])
     }
 
-    /// Returns what a module that sends requests links beside its host: the client
-    /// ([`vyrn_codegen::toolchain::WASI_NET_C`]), rustls-ffi's static library, and the
-    /// roots' object. `extra` is a PEM certificate the roots end with: the test harness's
+    /// Returns what a module that speaks TLS links beside its host: the client
+    /// ([`vyrn_codegen::toolchain::WASI_TLS_C`]), the one of its requests where it
+    /// `fetches` ([`vyrn_codegen::toolchain::WASI_NET_C`]), rustls-ffi's static library,
+    /// and the roots' object. `extra` is a PEM certificate the roots end with: the test harness's
     /// (`VYRN_TEST_TLS_ROOT`), which names entries of its own.
-    pub fn net(&self, extra: Option<&str>) -> Result<Vec<PathBuf>, ()> {
+    pub fn tls(&self, extra: Option<&str>, fetches: bool) -> Result<Vec<PathBuf>, ()> {
         use std::fmt::Write;
         let key = env!("VYRN_TLS_KEY");
         let lib = format!("rustls-{key}.{}", if cfg!(windows) { "lib" } else { "a" });
@@ -329,12 +336,15 @@ impl Native {
         std::fs::create_dir_all(&include)
             .map_err(|e| eprintln!("error: cannot create {}: {e}", include.display()))?;
         self.placed(&format!("rustls-{key}/rustls.h"), TLS_H.as_bytes())?;
-        let text = vyrn_codegen::toolchain::WASI_NET_C;
-        let stem = format!(
-            "net-{}",
-            &sha256_hex(format!("{key}{text}").as_bytes())[..32]
-        );
-        let net = self.compiled(&stem, text, &[&format!("-I{}", show_path(&include))])?;
+        let include = format!("-I{}", show_path(&include));
+        let part = |name: &str, text: &str| {
+            let sum = &sha256_hex(format!("{key}{text}").as_bytes())[..32];
+            self.compiled(&format!("{name}-{sum}"), text, &[&include])
+        };
+        let mut all = vec![part("tls", vyrn_codegen::toolchain::WASI_TLS_C)?];
+        if fetches {
+            all.push(part("net", vyrn_codegen::toolchain::WASI_NET_C)?);
+        }
         let pem = format!("{TLS_ROOTS}{}", extra.unwrap_or_default());
         let mut c = format!(
             "#include <stddef.h>\nconst size_t vyrn_roots_pem_len = {};\n\
@@ -346,8 +356,9 @@ impl Native {
         }
         c.push_str("};\n");
         let stem = format!("roots-{}", &sha256_hex(pem.as_bytes())[..32]);
-        let roots = self.compiled(&stem, &c, &[])?;
-        Ok(vec![net, roots, lib])
+        all.push(self.compiled(&stem, &c, &[])?);
+        all.push(lib);
+        Ok(all)
     }
 
     /// Returns the object `<stem>.o` of the C source `text`. Clang reads the

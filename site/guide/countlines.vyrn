@@ -1,0 +1,14 @@
+// Counts the lines and words of its standard input:
+// `vyrn run countlines.vyrn < notes.txt`
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    let mut lines = 0
+    let mut words = 0
+    while let Some(line) = readLine() {
+        lines = lines + 1
+        words = words + line.splitWhitespace().length
+    }
+    print("\{lines} lines, \{words} words")
+    return 0
+}

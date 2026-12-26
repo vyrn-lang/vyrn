@@ -1,0 +1,19 @@
+type Two = { a: Array<String>, m: Array<Array<String>> }
+
+let mut xs: Array<String> = ["x"]
+let mut one: Two = Two { a: ["a"], m: [["c"], ["d"]] }
+
+fn grow(b: modify Two, i: Int64) {
+    b.a = b.a.push("k")
+    b.m[i + 1] = b.m[i + 1].push("k")
+}
+
+fn main() -> Int64 {
+    xs = xs.push("k").push("l")
+    one.a = one.a.reserve(100)
+    one.m[0] = one.m[0].push("k")
+    grow(one, 0)
+    let l = Two { a: ["a"], m: [] }
+    let z = l.a.push("k")
+    return z.length
+}

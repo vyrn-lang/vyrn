@@ -1,0 +1,27 @@
+// A type with no impl, a type parameter, a list of one type and the way back.
+protocol Area {
+    fn area(self) -> Int64
+}
+type A = { s: String, n: Int64 }
+type B = { n: Int64 }
+impl Area for A { fn area(self) -> Int64 { return self.n } }
+impl Area for B { fn area(self) -> Int64 { return self.n } }
+
+fn param<T: Area>(x: T) -> Int64 {
+    let a: any Area = x
+    return a.area()
+}
+
+fn list(xs: Array<any Area>) -> Int64 {
+    return xs.length
+}
+
+fn back(a: any Area) -> B {
+    return a
+}
+
+fn main() -> Int64 {
+    let none: any Area = "text"
+    let bs: Array<B> = [B { n: 1 }]
+    return list(bs)
+}

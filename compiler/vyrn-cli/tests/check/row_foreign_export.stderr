@@ -1,0 +1,1 @@
+row_foreign_export.vyrn:2:8: a C declaration cannot be exported: the module that declares it holds what the program trusts about the library. Export a function that calls it

@@ -1,0 +1,24 @@
+// What a calculation is, and what it comes to.
+export type Number = { export n: Int64 }
+
+export type Op = { export sign: String, export left: Expr, export right: Expr }
+
+export type Expr = Number | Op
+
+export fn eval(e: Expr) -> Result<Int64, String> {
+    return match e {
+        Number(n) => Ok(n),
+        Op(sign, left, right) => apply(sign, eval(left)?, eval(right)?),
+    }
+}
+
+fn apply(sign: String, a: Int64, b: Int64) -> Result<Int64, String> {
+    if sign == "/" && b == 0 {
+        return Err("division by zero")
+    }
+    return Ok(if sign == "+" { a + b } else if sign == "-" { a - b } else if sign == "*" { a * b } else { a / b })
+}
+
+test "a tree is worked out from its leaves" {
+    assertEq(eval(Op("*", Number(2), Number(4))) ?? 0, 8)
+}

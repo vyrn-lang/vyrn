@@ -290,6 +290,8 @@ struct Walk<'a> {
     work: usize,
     /// How many they may.
     most: usize,
+    /// [`Claim::every`].
+    every: bool,
     /// The splits left to the leaf's search.
     tries: usize,
 }
@@ -1541,6 +1543,18 @@ impl<'a> Walk<'a> {
         }))
     }
 
+    /// Whether the walk names the goal's row and goes on where no search
+    /// shows it. No build runs a proof row, so that one is shown.
+    fn names_row(&self) -> bool {
+        let runs = matches!(self.ob, Ob::Check(rule) if !rule.proof());
+        self.every && runs && self.row.is_some()
+    }
+
+    /// Whether a goal of the same check row failed before.
+    fn named(&self) -> bool {
+        self.names_row() && self.failed.iter().any(|m| m.row == self.row)
+    }
+
     /// Notes that no search shows `goal`, and stands in for its proof where
     /// it is a candidate's. Any other ends the walk: with fewer candidates
     /// there is only less to show it from.
@@ -1564,6 +1578,10 @@ impl<'a> Walk<'a> {
             self.lost.insert((n, j));
             self.failed.push(miss(self, String::new(), Vec::new()));
             return Some(self.n.refl);
+        }
+        if self.every {
+            self.failed.push(miss(self, String::new(), Vec::new()));
+            return self.names_row().then_some(self.n.refl);
         }
         // Spelled once to learn which atoms it reads, then with each value of
         // one name told from the others.
@@ -2304,10 +2322,10 @@ impl<'a> Walk<'a> {
     /// The proof of `a <= b`, or a refusal it records.
     fn close(&mut self, a: &Val, b: &Val) -> Res<ExprId> {
         // A round that dropped a candidate proves nothing: only the other
-        // candidates' goals still tell it something.
-        if !self.lost.is_empty() && !matches!(self.ob, Ob::Inv { cand: Some(_), .. })
-            || self.names()
-        {
+        // candidates' goals still tell it something, and a row's goal, as what
+        // the candidates do not show together, fewer do not.
+        let cand = matches!(self.ob, Ob::Inv { cand: Some(_), .. });
+        if !self.lost.is_empty() && !cand && !self.every || self.named() || self.names() {
             return Some(self.n.refl);
         }
         // What a fact says needs no search and counts against no cap: a loop
@@ -3253,7 +3271,11 @@ impl Lower<'_> {
             }
             Stmt::Check(ls, rule, row) => {
                 self.claim(ls, &[], &[]);
-                out.push(Do::Check(ls.clone(), Ob::Check(*rule), *row));
+                out.push(Do::Check(
+                    ls.clone(),
+                    Ob::Check(*rule),
+                    row.first().copied(),
+                ));
             }
             Stmt::Store(a, i, e) => {
                 let j = vcgen::ex_poly(i)?;
@@ -3379,8 +3401,8 @@ pub struct Miss {
 pub enum Answer {
     Proved,
     /// The model has no step for a statement, or the body has more goals
-    /// than a proof may: the first goal no search closed until then.
-    Unread(Option<Miss>),
+    /// than a proof may: the goals no search closed until then.
+    Unread(Vec<Miss>),
     /// The goals no search closed.
     Open(Vec<Miss>),
     /// The kernel refuses the proof.
@@ -3400,6 +3422,9 @@ pub struct Claim<'a> {
     pub tags: &'a [Vec<Option<usize>>],
     /// The most its searches may read, at most [`WORK`].
     pub most: usize,
+    /// Whether the walk goes past a check row it cannot show, as past a
+    /// candidate, so that one walk names each.
+    pub every: bool,
     /// What a certificate for an obligation may read.
     pub reach: &'a dyn Fn(Ob) -> Reach,
     /// How a refusal spells the body's names.
@@ -3419,10 +3444,10 @@ pub fn prove(c: &Claim) -> Answer {
         match whole.map(|(ty, proof)| w.lg.check(ty, proof)) {
             Some(Ok(())) => Answer::Proved,
             Some(Err(why)) => Answer::Refused(why),
-            None => Answer::Unread(w.failed.drain(..).next()),
+            None => Answer::Unread(std::mem::take(&mut w.failed)),
         }
     });
-    walked.unwrap_or(Answer::Unread(None))
+    walked.unwrap_or(Answer::Unread(Vec::new()))
 }
 
 /// The obligations of `c`, in the order a walk meets them; `None` where the
@@ -3515,6 +3540,7 @@ impl<'a> Walk<'a> {
             guess: false,
             work: 0,
             most: c.most,
+            every: c.every,
             slots,
             arrays,
             atoms: Vec::new(),
@@ -3631,7 +3657,7 @@ mod tests {
         let ends = [set.clone(), ret.clone()];
         let checks = [
             set,
-            Stmt::Check(vec![Poly::var(0, -1).shift(8)], row, None),
+            Stmt::Check(vec![Poly::var(0, -1).shift(8)], row, Vec::new()),
             ret,
         ];
         refuses_tampering(&ends, &[Quant::plain(most(), Vec::new())]);
@@ -3648,6 +3674,7 @@ mod tests {
             tags: &[],
             reach: &|_| Reach::Linear,
             most: WORK,
+            every: false,
             say: &|_| None,
             length: &|_| false,
         };

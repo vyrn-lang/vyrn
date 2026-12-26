@@ -1,0 +1,22 @@
+<script>
+props {
+    /// The id of the list, which the item names.
+    id: String,
+    /// The text of the item that opens the list, which names the list too.
+    label: String,
+}
+</script>
+<template>
+<div>
+    <slot name="item"><MenuItem :menu="id">{{ label }}</MenuItem></slot>
+    <div class="submenu" role="menu" popover="auto" :id="id" :aria-label="label"><slot/></div>
+</div>
+</template>
+<style>
+.submenu {
+    inset: auto;
+    margin: 0;
+    position-area: inline-end span-block-end;
+    position-try-fallbacks: flip-inline, flip-block, flip-inline flip-block, block-end span-inline-end;
+}
+</style>

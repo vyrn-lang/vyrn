@@ -5,15 +5,50 @@ A device that runs one function over many indexes, and the CPU's threads as one.
 ## Kernels
 
 ```vyrn
-protocol Kernels { fn fill(self, Int64, fn(Int64) -> T effects trap) -> Array<T> }
+protocol Kernels { fn fill(self, Int64, fn(Int64) -> T effects trap) -> Array<T>; fn map(self, Array<T>, fn(T) -> R effects trap) -> Array<R>; fn reduce(self, Array<T>, T, fn(T, T) -> T effects trap) -> T }
 ```
 
-A device that computes an array by one function of the index. Each device
-gives the same array.
+A device that computes arrays by one function of an index or an element. Each
+device gives the same results.
 
 ### `fn fill(self, Int64, fn(Int64) -> T effects trap) -> Array<T>`
 
 `f` of each index from 0 up to `n`, in order.
+
+### `fn map(self, Array<T>, fn(T) -> R effects trap) -> Array<R>`
+
+`f` of each element of `xs`, in order.
+
+### `fn reduce(self, Array<T>, T, fn(T, T) -> T effects trap) -> T`
+
+`xs` folded by `f` from `zero`: each run of 256 elements from its first,
+then `zero` and those answers in order. So a rounding `f` gives one answer
+on every device, and an associative `f` the fold of `xs`.
+
+## reduceSize
+
+```vyrn
+fn reduceSize() -> Int64
+```
+
+How many elements a device folds in one run of `reduce`. The answer depends on
+it where `f` rounds.
+
+## reduceRuns
+
+```vyrn
+fn reduceRuns<T>(xs: Array<T>, from: Int64, out: consume Array<T>, f: fn(T, T) -> T effects alloc + trap + unbounded) -> Array<T>
+```
+
+Each run of `xs` from element `from` on folded by `f` from its first, after `out`.
+
+## reduceEnd
+
+```vyrn
+fn reduceEnd<T>(runs: Array<T>, zero: T, f: fn(T, T) -> T effects alloc + trap + unbounded) -> T
+```
+
+The answers of the runs folded by `f` from `zero`: what `reduce` answers.
 
 ## Cpu
 

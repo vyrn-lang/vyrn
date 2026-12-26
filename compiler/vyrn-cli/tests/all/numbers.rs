@@ -1,4 +1,4 @@
-//! Pins the numeric conversions: text to `Int64`, `%f`, saturating
+//! Pins the numeric conversions: text to `Int64`, saturating
 //! float to integer, wrapping narrowings, and `std/num`'s formatter and parser
 //! against Rust's.
 
@@ -38,134 +38,186 @@ fn number_conversion_pins_hold() {
     unit_tests_green("examples/numbytes.vyrn", "8 passed, 0 failed");
 }
 
-/// `%f`'s six places are the exact decimal value of a binary fraction, up to
-/// 1074 digits, and any implementation in floating point is wrong somewhere. The
-/// corpus is bit patterns, so it reaches values no literal can name.
-#[test]
-fn f64str_is_byte_identical_to_rusts_own_formatter() {
-    let mut corpus: Vec<u64> = vec![
-        0.0f64,
-        -0.0,
-        1.0,
-        -1.0,
-        1.5,
-        -1.5,
-        0.1,
-        0.2,
-        0.3,
-        2.0,
-        10.0,
-        100.0,
-        // Exact ties at the sixth place: half-to-even keeps the even digit and
-        // rounds the odd one up.
-        0.0078125,
-        0.0234375,
-        0.5,
-        0.05,
-        0.005,
-        0.0005,
-        0.00005,
-        0.000005,
-        0.0000005,
-        0.00000005,
-        // A carry that runs out of the top of the number.
-        0.9999999,
-        -0.9999999,
-        0.99999949999,
-        9.9999995,
-        1e300,
-        1e-300,
-        1e22,
-        1e23,
-        1e100,
-        123456789.123456789,
-        3.141592653589793,
-        2.718281828459045,
-        9007199254740992.0,
-        9007199254740993.0,
-        4503599627370495.5,
-        f64::MAX,
-        f64::MIN,
-        f64::MIN_POSITIVE,
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-        f64::NAN,
-        f64::EPSILON,
-        2.2250738585072011e-308,
-    ]
-    .into_iter()
-    .map(f64::to_bits)
-    .collect();
-    // The bottom of the subnormal range and the top of the finite one, by bits.
-    corpus.extend([
-        1u64,
-        2,
-        3,
-        0x000F_FFFF_FFFF_FFFF,
-        0x0010_0000_0000_0000,
-        0x7FEF_FFFF_FFFF_FFFF,
-    ]);
-    corpus.extend([
-        0x8000_0000_0000_0001u64,
-        0xFFF0_0000_0000_0000,
-        0xFFF8_0000_0000_0000,
-    ]);
+/// The text `f64Str` and `f32Str` write for a value whose `{:e}` text is `sci`:
+/// the layout is `layout`'s in `std/num`.
+fn float_text(sci: &str) -> String {
+    let Some((mantissa, exp)) = sci.split_once('e') else {
+        return sci.into();
+    };
+    let (sign, mantissa) = match mantissa.strip_prefix('-') {
+        Some(m) => ("-", m),
+        None => ("", mantissa),
+    };
+    let digits = mantissa.replace('.', "");
+    // `digits` are the ones after the point of `0.ddd * 10^point`.
+    let point = exp.parse::<i32>().unwrap() + 1;
+    let n = digits.len() as i32;
+    let body = if point > 16 || point < -3 {
+        let rest = if n == 1 { "0" } else { &digits[1..] };
+        format!("{}.{rest}e{}", &digits[..1], point - 1)
+    } else if point <= 0 {
+        format!("0.{}{digits}", "0".repeat(-point as usize))
+    } else if point >= n {
+        format!("{digits}{}.0", "0".repeat((point - n) as usize))
+    } else {
+        let (whole, part) = digits.split_at(point as usize);
+        format!("{whole}.{part}")
+    };
+    format!("{sign}{body}")
+}
 
-    // A fixed LCG, so a failure reproduces. Random bit patterns reach every
-    // exponent; the scaled half concentrates on the range programs print.
+/// The `{:e}` text of `$x` with the fewest digits that read back, and of those
+/// the nearest. Rust takes the upper of two equally near ones and `std/num` the
+/// even one, which `{:.n e}` gives wherever it reads back too.
+macro_rules! shortest {
+    ($x:expr) => {{
+        let x = $x;
+        let up = format!("{x:e}");
+        let digits = up.bytes().take_while(|b| *b != b'e');
+        let n = digits.filter(u8::is_ascii_digit).count().max(1) - 1;
+        let even = format!("{x:.n$e}");
+        if even.parse() == Ok(x) {
+            even
+        } else {
+            up
+        }
+    }};
+}
+
+/// A fixed LCG, so a failure reproduces.
+fn random() -> impl FnMut() -> u64 {
     let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
-    let mut next = || {
+    move || {
         seed = seed
             .wrapping_mul(6364136223846793005)
             .wrapping_add(1442695040888963407);
         seed
-    };
-    for _ in 0..400 {
-        corpus.push(next());
     }
-    for _ in 0..400 {
-        let m = (next() >> 11) as f64 / (1u64 << 53) as f64;
-        let e = (next() % 61) as i32 - 30;
-        corpus.push((m * 10f64.powi(e)).to_bits());
-    }
+}
 
-    let calls: String = corpus
-        .iter()
-        .map(|b| format!("    print(f64Str(float64FromBits({b})))\n"))
-        .collect();
+/// Runs `each`, a statement over the bits `b`, on every entry of `corpus` and
+/// compares the lines it prints with `want`.
+fn check_floats(tag: &str, each: &str, corpus: &[u64], want: impl Fn(u64) -> String) {
+    let bytes: Vec<u8> = corpus.iter().flat_map(|b| b.to_be_bytes()).collect();
     let src = format!(
-        "import {{ f64Str, float64FromBits }} from \"std/num\"\nimport {{ print }} from \"std/io\"\nfn main() -> Int64 {{\n{calls}    return 0\n}}\n"
+        r#"import {{ f64Str, f32Str, toFixed, float64FromBits, float32FromBits }} from "std/num"
+import {{ readFileBytes }} from "std/fs"
+import {{ panic }} from "std/assert"
+import {{ print }} from "std/io"
+fn main() -> Int64 {{
+    let all = match readFileBytes("bits") {{ Ok(x) => x, Err(e) => panic(e) }}
+    let mut b: UInt64 = 0
+    let mut i = 0
+    for byte in all {{
+        b = (b << 8) | UInt64(byte)
+        i = i + 1
+        if i % 8 == 0 {{ {each} }}
+    }}
+    return 0
+}}
+"#
     );
-    let dir = common::scratch("m1-f64str");
-    let file = dir.join("f64str.vyrn");
-    std::fs::write(&file, &src).unwrap();
-    let out = vyrn().arg("run").arg(&file).output().expect("vyrn run");
-    assert!(
-        out.status.success(),
-        "differential program failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let got: Vec<String> = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(|l| l.trim_end().to_string())
-        .collect();
+    let dir = common::scratch(tag);
+    std::fs::write(dir.join("floats.vyrn"), &src).unwrap();
+    std::fs::write(dir.join("bits"), &bytes).unwrap();
+    let out = (vyrn()
+        .args(["run", "floats.vyrn"])
+        .current_dir(&dir)
+        .output())
+    .expect("vyrn run");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{tag} failed:\n{err}");
+    let got: Vec<&str> = text.lines().collect();
     assert_eq!(got.len(), corpus.len(), "one line per input");
+    let bad: Vec<String> = (corpus.iter().zip(&got))
+        .filter(|(b, g)| want(**b) != **g)
+        .map(|(b, g)| format!("{b}: {g}, Rust {}", want(*b)))
+        .collect();
+    let (n, of) = (bad.len(), corpus.len());
+    assert!(bad.is_empty(), "{n} of {of} disagree:\n{}", bad.join("\n"));
+}
 
-    let mut bad: Vec<String> = Vec::new();
-    for (bits, mine) in corpus.iter().zip(&got) {
-        let x = f64::from_bits(*bits);
-        let oracle = format!("{x:.6}");
-        if *mine != oracle {
-            bad.push(format!("{bits} ({x:e}): f64Str {mine}, Rust {oracle}"));
-        }
+/// Every exponent with the mantissas at its ends, where the interval is
+/// narrower and where a carry starts, then random bit patterns and random
+/// values of the sizes programs print. 7836143207619277836 is the one
+/// `Float64` whose product `scaled` cannot tell from an integer.
+#[test]
+fn a_float_prints_the_shortest_text_that_reads_back() {
+    let mut next = random();
+    let mut wide: Vec<u64> = vec![7836143207619277836, 1 << 63, u64::MAX, 0xFFF << 52];
+    let mut narrow: Vec<u64> = vec![1 << 31, u32::MAX as u64, 0x1FF << 23];
+    for e in 0..2048u64 {
+        wide.extend([0, 1, (1 << 52) - 1].map(|m| e << 52 | m));
     }
-    assert!(
-        bad.is_empty(),
-        "{} of {} disagree:\n{}",
-        bad.len(),
-        corpus.len(),
-        bad.join("\n")
+    for e in 0..256u64 {
+        narrow.extend([0, 1, (1 << 23) - 1].map(|m| e << 23 | m));
+    }
+    for _ in 0..3000 {
+        wide.push(next());
+        narrow.push(next() >> 32);
+        let m = (next() >> 11) as f64 / (1u64 << 53) as f64;
+        let x = m * 10f64.powi((next() >> 32) as i32 % 21);
+        wide.push(x.to_bits());
+        narrow.push((x as f32).to_bits() as u64);
+        // Short decimals, whose digits must come back unchanged.
+        let cents = (next() >> 40) as f64 / 100.0;
+        wide.push(cents.to_bits());
+        narrow.push((cents as f32).to_bits() as u64);
+    }
+    check_floats("f64str", "print(f64Str(float64FromBits(b)))", &wide, |b| {
+        float_text(&shortest!(f64::from_bits(b)))
+    });
+    check_floats(
+        "f32str",
+        "print(f32Str(float32FromBits(UInt32(b))))",
+        &narrow,
+        |b| float_text(&shortest!(f32::from_bits(b as u32))),
     );
+}
+
+/// The places are the exact decimal value of a binary fraction, up to 1074
+/// digits, and any implementation in floating point is wrong somewhere.
+#[test]
+fn to_fixed_rounds_the_exact_value() {
+    let mut next = random();
+    let mut corpus: Vec<u64> = [
+        0.0,
+        -0.0,
+        // Exact ties: half to even keeps the even digit and rounds the odd one up.
+        0.5,
+        1.5,
+        -2.5,
+        0.125,
+        0.375,
+        0.0078125,
+        0.0234375,
+        // A carry that runs out of the top of the number.
+        0.9999999,
+        -0.9999999,
+        9.9999995,
+        1e300,
+        4503599627370495.5,
+        f64::MAX,
+        f64::MIN_POSITIVE,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+    ]
+    .map(f64::to_bits)
+    .into();
+    corpus.extend([1, (1 << 52) - 1, 1 << 63 | 1]);
+    for _ in 0..300 {
+        corpus.push(next());
+        let m = (next() >> 11) as f64 / (1u64 << 53) as f64;
+        corpus.push((m * 10f64.powi((next() >> 32) as i32 % 31)).to_bits());
+    }
+    for places in [0usize, 1, 2, 6, 7, 30, 1100] {
+        let each = format!("print(toFixed(float64FromBits(b), {places}))");
+        check_floats(&format!("tofixed{places}"), &each, &corpus, |b| {
+            format!("{:.places$}", f64::from_bits(b))
+        });
+    }
 }
 
 /// `parseFloat64` and `parseFloat32` against an implementation known to be

@@ -1,5 +1,5 @@
 <script>
-import { Choice, Tab } from "std/components"
+import { CheckNode, Choice, ChoiceGroup, Tab } from "std/components"
 import { Moment, TableRow } from "std/uikit"
 </script>
 <template>
@@ -17,16 +17,33 @@ import { Moment, TableRow } from "std/uikit"
 <section data-of="DateInput"><DateInput label="Start" name="start" value="2026-12-26" min="2026-01-01"/></section>
 <section data-of="NumberInput"><NumberInput label="Seats" name="seats" :value="Some(2)" :min="Some(1)" :max="Some(9)"/></section>
 <section data-of="RadioGroup"><RadioGroup label="View" name="view" look="segments" value="b" :choices='[Choice { value: "a", label: "Art" }, Choice { value: "b", label: "Books" }]'/></section>
+<section data-of="Carousel"><Carousel id="tour-2" label="Tour"><p>One</p><p>Two</p><p>Three</p></Carousel></section>
+<section data-of="Splitter"><Splitter id="files-pane-2" label="Files" share="1/4" :min="20"><p slot="start">Left</p><p>Right</p></Splitter></section>
+<section data-of="CheckTree"><form><CheckTree label="Where" name="where-2" :values='["ee"]' :nodes='[CheckNode { value: "eu", label: "Europe", open: true, children: [CheckNode { value: "ee", label: "Estonia", open: false, children: [] }, CheckNode { value: "lv", label: "Latvia", open: false, children: [] }] }, CheckNode { value: "sea", label: "At sea", open: false, children: [] }, CheckNode { value: "am", label: "Americas", open: true, children: [CheckNode { value: "ca", label: "Canada", open: false, children: [] }, CheckNode { value: "us", label: "United States", open: false, children: [] }, CheckNode { value: "mx", label: "Mexico", open: false, children: [] }, CheckNode { value: "south", label: "South", open: true, children: [CheckNode { value: "br", label: "Brazil", open: false, children: [] }, CheckNode { value: "pe", label: "Peru", open: false, children: [] }] }] }]'/></form></section>
+<section data-of="TagsInput"><form><TagsInput label="Labels" name="labels-2" :values='["art", "books"]' hint="A comma ends one."/></form></section>
+<section data-of="PinInput"><PinInput label="Code" name="code" hint="From the message."/></section>
+<section data-of="Rating"><form><Rating label="Stay" name="stay-rating" :value="3"/></form></section>
 <section data-of="TimeInput"><TimeInput label="At" name="at" value="09:30"/></section>
+<section data-of="Toasts Toast"><Button command="--show" target="saved">Save it</Button><Toasts><Toast id="saved" label="Saved" color="success"><p>The page is public.</p></Toast><Toast id="failed" label="Not sent" color="error" :seconds="0"/></Toasts></section>
 <section data-of="TipButton"><TipButton id="save-tip-2" tip="Keeps a draft">Store</TipButton></section>
+<section data-of="DatePicker Calendar"><DatePicker label="Due" name="due" value="2026-12-24"/></section>
+<section data-of="DateRange"><form><DateRange label="Stay" name="stay" min="2026-12-01" max="2027-02-28" :taken='["2026-12-26"]' hint="Up to the last day of February"/></form></section>
 <section data-of="Dialog DialogButton"><DialogButton dialog="terms-2">Read the terms</DialogButton><Dialog id="terms-2" label="Terms"><p>Be kind.</p></Dialog></section>
+<section data-of="CommandPalette CommandGroup CommandItem"><DialogButton dialog="palette-2" shortcut="Control+Shift+K">Find</DialogButton><CommandPalette id="palette-2" label="Commands"><CommandGroup label="Pages"><CommandItem href="#first">First part</CommandItem><CommandItem href="#second">Second part</CommandItem></CommandGroup><CommandGroup label="Actions"><CommandItem command="show-modal" target="terms-2">Read the terms</CommandItem></CommandGroup></CommandPalette></section>
 <section data-of="Drawer"><Button command="show-modal" target="cart">Cart</Button><Drawer id="cart" label="Your cart"><p>Two books.</p></Drawer></section>
 <section data-of="Empty"><Empty title="No posts" body="Write the first one."/></section>
 <section data-of="Input Field"><Input label="Email" name="mail" kind="email" hint="Used to sign in" error="Not an address" value="ada"/></section>
 <section data-of="FileInput"><FileInput label="Photo" name="photo" accept="image/*"/></section>
 <section data-of="Kbd"><Kbd>Ctrl</Kbd></section>
-<section data-of="Menu MenuItem"><Menu id="page-menu-2" label="Page"><MenuItem>Copy page</MenuItem><MenuItem href="#first">Open source</MenuItem><MenuItem>Copy link</MenuItem></Menu></section>
+<section data-of="Listbox"><Listbox label="Regions" name="regions" several :values='["lv"]' :rows="4" :groups='[ChoiceGroup { label: "Baltic", choices: [Choice { value: "ee", label: "Estonia" }, Choice { value: "lv", label: "Latvia" }] }, ChoiceGroup { label: "Nordic", choices: [Choice { value: "no", label: "Norway" }, Choice { value: "ax", label: "\u{c5}land" }] }]'/></section>
+<section data-of="Menu MenuItem MenuLook"><Menu id="page-menu-2" label="Page"><MenuItem>Copy page</MenuItem><MenuItem href="#first">Open source</MenuItem><MenuItem>Copy link</MenuItem></Menu></section>
+<section data-of="Submenu"><Menu id="file-menu-2" label="File"><MenuItem>New</MenuItem><Submenu id="share-menu-2" label="Share"><MenuItem>By mail</MenuItem><MenuItem>As a link</MenuItem></Submenu><MenuItem>Print</MenuItem></Menu></section>
+<section data-of="ContextMenu"><ContextMenu id="row-menu-2" label="Row"><Button slot="area" href="#first">Invoice 12</Button><MenuItem>Copy</MenuItem><MenuItem>Delete</MenuItem></ContextMenu></section>
+<section data-of="Menubar"><Menubar label="Editor"><Submenu id="bar-file-2" label="Files"><MenuItem>New file</MenuItem><Submenu id="bar-recent-2" label="Recent"><MenuItem>One</MenuItem></Submenu></Submenu><Submenu id="bar-edit-2" label="Edit"><MenuItem>Undo</MenuItem></Submenu><MenuItem href="#first">Help</MenuItem></Menubar></section>
+<section data-of="NavMenu NavMenuLink NavMenuPanel"><NavMenu label="Main"><NavMenuPanel id="nav-docs-2" label="Docs"><NavMenuLink href="#first">Guide</NavMenuLink><NavMenuLink href="/std">Library</NavMenuLink></NavMenuPanel><NavMenuLink href="/blog" :current="true">News</NavMenuLink></NavMenu></section>
+<section data-of="HoverCard"><HoverCard id="ada-card-2" href="/ada" label="Ada"><strong>Ada Lovelace</strong> <a href="/posts">Her posts</a></HoverCard></section>
 <section data-of="Pagination"><Pagination :page="5" :count="10" href="/posts?page=" label="Posts"/></section>
+<section data-of="Picker"><form><Picker label="Countries" name="countries" several :values='["no"]' hint="Any number" :groups='[ChoiceGroup { label: "Baltic", choices: [Choice { value: "ee", label: "Estonia" }, Choice { value: "lv", label: "Latvia" }] }, ChoiceGroup { label: "Nordic", choices: [Choice { value: "no", label: "Norway" }, Choice { value: "ax", label: "\u{c5}land" }] }]'/></form></section>
 <section data-of="Popover"><Popover id="share" label="Share"><p>Copy the address of this page.</p></Popover></section>
 <section data-of="Progress"><Progress label="Upload" :value="Some(40)"/></section>
 <section data-of="Select"><Select label="Size" name="size" :choices='[Choice { value: "s", label: "Small" }, Choice { value: "l", label: "Large" }]'/></section>

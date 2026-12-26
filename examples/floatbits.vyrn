@@ -27,7 +27,7 @@ fn main() -> Int64 {
     print(float32Bits(negZero)) // 2147483648
     let one: Float32 = 1.0
     print(float32Bits(one)) // 1065353216
-    print(float32FromBits(1069547520)) // 1.500000
+    print(float32FromBits(1069547520)) // 1.5
     return 0
 }
 import { float32Bits, float32FromBits, float64Bits, float64FromBits } from "std/num"

@@ -1,0 +1,14 @@
+<script>
+import * as base from components("std/components")
+import { components } from "std/vyx"
+
+props {
+    /// The id of the panel, which the button names.
+    id: String,
+    /// The text of the button, which names the list in the panel too.
+    label: String,
+}
+</script>
+<template>
+<base.NavMenuPanel :id="id" :label="label"><slot/></base.NavMenuPanel>
+</template>

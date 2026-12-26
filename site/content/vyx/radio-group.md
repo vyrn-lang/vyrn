@@ -2,7 +2,7 @@
 title: "Radio group"
 description: "A question with a few answers, of which the reader picks one: a list, a row or one bar."
 group: "Forms"
-order: 9
+order: 13
 ---
 
 ## Example {#example}

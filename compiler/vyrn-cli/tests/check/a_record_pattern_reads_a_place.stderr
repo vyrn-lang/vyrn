@@ -1,0 +1,6 @@
+a_record_pattern_reads_a_place.vyrn:7:12: `name` may not be returned: it is a second name for the `read` parameter `p`, and a return is owned
+  fix: declare the parameter `p: consume ..` if this function should own it
+  fix: `name.copy()` if both sides need a value
+a_record_pattern_reads_a_place.vyrn:13:0: `p.name` is written here while `name` still reads out of it
+line 14: ... and `name` is used again here
+  fix: `p.name.copy()` on line 12, so `name` is a value of its own

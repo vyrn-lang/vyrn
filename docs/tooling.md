@@ -50,8 +50,8 @@ wrote with the module's `__vyrn_malloc`, which the module owns. A cancelled
 request is aborted. The embedded wasmtime and the native host speak HTTP/1.1
 over sockets, one request per connection, each on a thread of its own; a native
 binary links that client (`wasi_net.c`) only when its module imports
-`vyrn_wait.fetch`, and the server's sockets (`wasi_serve.c`) only when it
-imports `vyrn_wait.serve`. Both speak `https://` through rustls with the `ring`
+`vyrn_wait.fetch`, and sockets (`wasi_socket.c`) only when it
+imports `vyrn_wait.socket`. Both speak `https://` through rustls with the `ring`
 provider and trust the Mozilla roots of `webpki-root-certs` alone: the embedded
 wasmtime through the crate, a native binary through rustls-ffi's static
 library, which `vyrn` carries. On Windows that binary links the static C
@@ -164,8 +164,8 @@ serving app.vyrn on http://localhost:8080
 profiling: `vyrn profile app.vyrn` answers while this runs
 ```
 
-Its `run` line counts the `requests`: the connections the server took, each of
-which carries one. The server is `std/serve` and runs in the program, so its
+Its `run` line counts the `requests`. One that a client sent before the answer
+to its last is not counted. The server is `std/serve` and runs in the program, so its
 functions and those of `std/http1` are rows beside `handle`. The time in which
 the server waits for a request is in no row. A row under `live` that grows with
 the requests is a leak. The server saves when it next waits, and rests 19 times
@@ -576,7 +576,7 @@ compile, except `--contract`.
   means no position reads a parameter, and `unknown` gives the reason. A
   generic function is reported through its first instance in the file. The
   report accepts and refuses nothing.
-- `vyrn why --capability <fs|stdin|args|extern> <entry-or-artifact>`: every
+- `vyrn why --capability <fs|stdin|args|env|extern|foreign|net|socket|process> <entry-or-artifact>`: every
   import chain that pulls that capability into an artifact's closure.
 
 ### `vyrn routes [file] [--json]`
@@ -640,6 +640,21 @@ policy.
 | `inputs` | globs naming the generator inputs the editor sends the language server, beside the `.vyx` files the VS Code extension sends |
 | `languages` | an array of `{ "files": glob, "module": specifier }`, read in order: the last entry whose glob names a file decides which module reads it (`[{ "files": "*.calc", "module": "./calc" }]`). The toolchain's defaults, `**/*.syntax` to `std/grammar`, are entries before the project's, so a project's entry overrides one. `"module": null` leaves the files it matches plain text, served by no module. An entry may name `"icon"`, an svg the playground shows on the files it reads (see The playground). A relative module that does not exist is refused at its entry. `vyrn check` and the editor warn of an entry that reads no file because later entries take every file it matches, naming both by index and glob |
 | `proved` | globs naming the modules where every check must be proved (language.md, Proofs); `vyrn check`, `build`, `run`, `why` and the editor read it, and no flag replaces it |
+| `c` | the C libraries an `extern "name"` declaration may name (below) |
+
+A C library is an object of string arrays under its name:
+
+```json
+"c": {
+  "sqlite3": { "headers": ["sqlite3.h", "bind.h"], "include": ["c"], "sources": ["c/bind.c"], "link": ["sqlite3"] }
+}
+```
+
+`headers` are included in order and declare what the program calls. `sources`
+are C files compiled into the program. `include` and `search` are directories
+for headers and libraries, `link` holds names as `-l` takes them, and `define`
+holds macros, `NAME` or `NAME=VALUE`. A relative path starts at the manifest.
+Only the root project's `c` counts.
 
 An unknown tool name under `toolchain` is refused and the error lists the known
 tools. With no `audience` key every module is universal. With no artifacts
@@ -680,6 +695,10 @@ pin.
   header, and the objects of the client and of its roots. The programs' objects
   keep to 256 MB, least recently used first, and a directory no build uses for
   seven days is removed. Safe to delete; the next `vyrn build` refills it.
+- `~/.vyrn/cache/c/<key>/`: the objects of a program's C libraries and the
+  shared library `vyrn run` loads, for one clang. A changed header or source
+  compiles its object again. A directory no build uses for seven days is
+  removed.
 - `~/.vyrn/tools/<sha>/`: downloaded toolchain archives.
 
 Commands:

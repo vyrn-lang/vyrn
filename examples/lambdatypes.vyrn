@@ -1,0 +1,70 @@
+// A lambda that writes its parameter types needs no slot to give them, and a
+// block body gives its return type wherever none is asked for.
+
+import { print } from "std/io"
+
+type Pair = { name: String, n: Int64 }
+type Group = { key: String, rows: Array<Pair> }
+
+fn apply<T, U>(x: T, f: fn(T) -> U) -> U {
+    return f(x)
+}
+
+fn kept<T, U>(xs: Array<T>, f: fn(T) -> Option<U>) -> Array<U> {
+    let mut out: Array<U> = []
+    for x in xs {
+        if let Some(v) = f(x) {
+            out.push(v)
+        }
+    }
+    return out
+}
+
+let half = (x: Int64) -> x / 2
+
+fn next(n: modify Int64) -> Int64 {
+    n += 1
+    return n - 1
+}
+
+fn main() -> Int64 {
+    let inc = (x: Int64) -> x + 1
+    print(inc(2))
+    print(half(9))
+
+    // The `return`s of a block join as the arms of a `match` do.
+    let word = "n"
+    let label = (x: Int64) -> {
+        if x > 2 {
+            return "many \{word}"
+        }
+        return "\{x} \{word}"
+    }
+    print(label(1))
+    print(label(5))
+    print(apply(3, x -> {
+        let y = x * 2
+        return y + 1
+    }))
+
+    let pairs = [Pair { name: "a", n: 1 }, Pair { name: "b", n: 5 }, Pair { name: "c", n: 7 }]
+    let big = kept(pairs, p -> {
+        if p.n < 3 {
+            return None
+        }
+        return Some("\{p.name}\{p.n}")
+    })
+    for b in big {
+        print(b)
+    }
+
+    // A push writes to a place of any depth, and reads its index once.
+    let mut groups = [Group { key: "x", rows: [] }, Group { key: "y", rows: [] }]
+    let mut at = 0
+    groups[next(at)].rows.push(Pair { name: "d", n: 9 })
+    groups[next(at)].rows.push(Pair { name: "e", n: 8 })
+    print(at)
+    print(groups[0].rows[0].name)
+    print(groups[1].rows.length)
+    return 0
+}

@@ -265,8 +265,8 @@ test "a plate is the page's own data" {
         assert(json.body.contains(markupString(e.sig)))
     }
     let first = plateOf("/guide/getting-started")
-    assertEq(first.name, "hello.vyrn")
-    assert(first.body.contains("hello, world"))
+    assertEq(first.name, "first.vyrn")
+    assert(first.body.contains("Ada"))
     assert(plateOf("/explore/shelf").body.contains("github:"))
     assertEq(plateOf("/guide").name, areaChapters("/guide").length.toString() + " chapters")
 }

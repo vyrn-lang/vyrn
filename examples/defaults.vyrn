@@ -1,0 +1,90 @@
+// A parameter's default stands for an argument the call leaves out. It runs at
+// the call, after the arguments before it, and may read them.
+
+import { print } from "std/io"
+
+type Counter = { n: Int64 }
+
+let mut asked = 0
+
+fn port() -> Int64 {
+    asked += 1
+    return 80
+}
+
+fn connect(host: String, port: Int64 = port(), path: String = "/\{port}") -> String {
+    return "\{host}:\{port}\{path}"
+}
+
+// A `modify` and a `consume` parameter come before the defaults.
+fn fill(xs: modify Array<Int64>, value: Int64 = 0, count: Int64 = xs.length) {
+    let mut i = 0
+    while i < count {
+        xs.push(value)
+        i += 1
+    }
+}
+
+fn shout(s: consume String, end: String = "!") -> String {
+    return s + end
+}
+
+// A generic function, a function-typed parameter and a clause.
+fn total<T>(xs: Array<T>, of: fn(T) -> Int64 = x -> 1) -> Int64 {
+    let mut sum = 0
+    for x in xs {
+        sum += of(x)
+    }
+    return sum
+}
+
+fn half(n: Int64 where value > 0 = 8) -> Int64 {
+    return n / 2
+}
+
+fn countdown(n: Int64, steps: Int64 = 0) -> Int64 {
+    if n == 0 {
+        return steps
+    }
+    return countdown(n - 1, steps + 1)
+}
+
+impl Counter {
+    fn of(n: Int64 = 10) -> Counter {
+        return Counter { n: n }
+    }
+
+    fn add(modify self, by: Int64 = 1) {
+        self.n += by
+    }
+
+    fn scaled(self, by: Int64 = self.n) -> Int64 {
+        return self.n * by
+    }
+}
+
+fn main() -> Int64 {
+    print(connect("a"))
+    print(connect("a", 1))
+    print(connect("a", 1, "/x"))
+    print("asked \{asked} time")
+
+    let mut xs = [1, 2]
+    fill(xs)
+    fill(xs, 7, 1)
+    print("\{xs.length} values, the last \{xs[4]}")
+    print(shout("hey".copy()))
+    print("\{total(["a", "b"])} and \{total(xs, x -> x)}")
+    print("\{half()} and \{half(2)}")
+    print("\{countdown(3)} steps")
+
+    let mut c = Counter.of()
+    c.add()
+    c.add(4)
+    print("\{c.n}, \{c.scaled()}, \{c.scaled(2)}, \{Counter.of(3).n}")
+
+    // As a value it takes every argument.
+    let f = countdown
+    print("\{f(2, 5)}")
+    return 0
+}

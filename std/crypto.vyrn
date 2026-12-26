@@ -1,0 +1,332 @@
+/// Hashes, signatures and random bytes for keys, tokens and other secrets.
+///
+/// ```vyrn
+/// import { hmac, randomBytes, timingSafeEqual, Hmac, Sha256 } from "std/crypto"
+///
+/// let KEY = randomBytes(32)
+///
+/// fn signed(message: String) -> Array<UInt8> {
+///     let mut mac: Hmac<Sha256> = hmac(KEY)
+///     mac.update(bytes(message))
+///     return mac.finish()
+/// }
+///
+/// fn genuine(message: String, sent: Array<UInt8>) -> Bool {
+///     return timingSafeEqual(signed(message), sent)
+/// }
+/// ```
+///
+/// To store a password, use `std/password`: a guesser computes a plain hash
+/// too fast.
+
+import { assert, assertEq } from "std/assert"
+import { hexEncodeBytes } from "std/codecs"
+import { bigEndian, sha1, shaPadding } from "std/hash"
+
+/// `n` unpredictable bytes from the host's CSPRNG: a key, a salt or a session
+/// id takes 16 or more. Each call answers other bytes, and `VYRN_FIXED_SEED`
+/// does not fix them. A negative `n`, and a host with no random source, stop
+/// the program.
+export intrinsic fn randomBytes(n: Int64) -> Array<UInt8> effects random
+
+/// A hash function that takes its input in parts. `hmac` works with any
+/// type that implements it.
+export protocol Hasher {
+    /// The bytes of one block, which `hmac` pads its key to.
+    let BLOCK: Int64
+    /// The state before any input.
+    fn start() -> Self
+    /// Takes `data` as the next part of the input.
+    fn update(modify self, data: Array<UInt8>)
+    /// The hash of every part, in order.
+    fn finish(consume self) -> Array<UInt8>
+}
+
+/// The hash of `data`, from a `hasher` that has taken no input.
+fn hashed<H: Hasher>(hasher: consume H, data: Array<UInt8>) -> Array<UInt8> {
+    let mut h = hasher
+    h.update(data)
+    return h.finish()
+}
+
+/// An HMAC (RFC 2104) with the hash `H`: only a holder of the key can make the
+/// one of a message. Compare two with `timingSafeEqual`.
+export type Hmac<H> = { inner: H, outer: H }
+
+/// The HMAC under `key` before any input. `key` has any length, and one as long
+/// as the hash gives its full strength.
+export fn hmac<H: Hasher>(key: Array<UInt8>) -> Hmac<H> {
+    let block = H.BLOCK
+    let short = if key.length > block { hashed(H.start(), key) } else { key.copy() }
+    let mut inner = H.start()
+    inner.update(padded(short, block, 0x36))
+    let mut outer = H.start()
+    outer.update(padded(short, block, 0x5c))
+    return Hmac { inner: inner, outer: outer }
+}
+
+impl<H: Hasher> Hmac<H> {
+    /// Takes `data` as the next part of the message.
+    fn update(modify self, data: Array<UInt8>) {
+        self.inner.update(data)
+    }
+
+    /// The HMAC of every part, in order.
+    fn finish(consume self) -> Array<UInt8> {
+        let both = self
+        let mut outer = consume both.outer
+        let inner = consume both.inner
+        outer.update(inner.finish())
+        return outer.finish()
+    }
+}
+
+/// `key` with zeros up to `size` bytes, each byte xored with `mask`.
+fn padded(key: Array<UInt8>, size: Int64, mask: UInt8) -> Array<UInt8> {
+    let mut out: Array<UInt8> = []
+    out.reserve(size)
+    for b in key {
+        out.push(b ^ mask)
+    }
+    while out.length < size {
+        out.push(mask)
+    }
+    return out
+}
+
+/// Whether `a` and `b` hold the same bytes, in a time that depends on their
+/// lengths alone. A comparison that stops at the first byte that differs tells
+/// an attacker by its time how much of a guess is right.
+export fn timingSafeEqual(a: Array<UInt8>, b: Array<UInt8>) -> Bool {
+    if a.length != b.length {
+        return false
+    }
+    let mut diff: UInt8 = 0
+    for i in 0..a.length {
+        diff = diff | (a[i] ^ b[i])
+    }
+    return diff == 0
+}
+
+/// SHA-256 (FIPS 180-4), 32 bytes: the chained words, the input's bytes that
+/// fill no block yet, and how many bytes the input had.
+export type Sha256 = { words: Words, held: Array<UInt8>, taken: Int64 }
+
+/// The words each block is mixed into.
+type Words = Array<UInt32, 8>
+
+/// The last 16 words of the message schedule: word `t` is at `t & 15`.
+type Schedule = Array<UInt32, 16>
+
+/// The first 32 bits of the fractional parts of the cube roots of the first 64
+/// primes.
+let SHA256_K: Array<UInt32, 64> = [
+    0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5, 0x3956_c25b, 0x59f1_11f1,
+    0x923f_82a4, 0xab1c_5ed5, 0xd807_aa98, 0x1283_5b01, 0x2431_85be, 0x550c_7dc3,
+    0x72be_5d74, 0x80de_b1fe, 0x9bdc_06a7, 0xc19b_f174, 0xe49b_69c1, 0xefbe_4786,
+    0x0fc1_9dc6, 0x240c_a1cc, 0x2de9_2c6f, 0x4a74_84aa, 0x5cb0_a9dc, 0x76f9_88da,
+    0x983e_5152, 0xa831_c66d, 0xb003_27c8, 0xbf59_7fc7, 0xc6e0_0bf3, 0xd5a7_9147,
+    0x06ca_6351, 0x1429_2967, 0x27b7_0a85, 0x2e1b_2138, 0x4d2c_6dfc, 0x5338_0d13,
+    0x650a_7354, 0x766a_0abb, 0x81c2_c92e, 0x9272_2c85, 0xa2bf_e8a1, 0xa81a_664b,
+    0xc24b_8b70, 0xc76c_51a3, 0xd192_e819, 0xd699_0624, 0xf40e_3585, 0x106a_a070,
+    0x19a4_c116, 0x1e37_6c08, 0x2748_774c, 0x34b0_bcb5, 0x391c_0cb3, 0x4ed8_aa4a,
+    0x5b9c_ca4f, 0x682e_6ff3, 0x748f_82ee, 0x78a5_636f, 0x84c8_7814, 0x8cc7_0208,
+    0x90be_fffa, 0xa450_6ceb, 0xbef9_a3f7, 0xc671_78f2,
+]
+
+/// The 16 big-endian words of `data` from `at`.
+fn loaded(data: Array<UInt8>, at: Int64 where value >= 0 && value <= data.length - 64) -> Schedule {
+    let mut w: Schedule = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for t in 0..16 {
+        let p = at + t * 4
+        w[t] = (UInt32(data[p]) << 24) | (UInt32(data[p + 1]) << 16) | (UInt32(data[p + 2]) << 8) | UInt32(data[p + 3])
+    }
+    return w
+}
+
+/// Mixes a block of the input, the first 16 words of the schedule, into `words`.
+fn mix(words: modify Words, w: modify Schedule) {
+    let mut a = words[0]
+    let mut b = words[1]
+    let mut c = words[2]
+    let mut d = words[3]
+    let mut e = words[4]
+    let mut f = words[5]
+    let mut g = words[6]
+    let mut h = words[7]
+    for t in 0..64 {
+        if t >= 16 {
+            let x = w[(t + 1) & 15]
+            let y = w[(t + 14) & 15]
+            let s0 = ((x >> 7) | (x << 25)) ^ ((x >> 18) | (x << 14)) ^ (x >> 3)
+            let s1 = ((y >> 17) | (y << 15)) ^ ((y >> 19) | (y << 13)) ^ (y >> 10)
+            w[t & 15] = w[t & 15] + s0 + w[(t + 9) & 15] + s1
+        }
+        let s1 = ((e >> 6) | (e << 26)) ^ ((e >> 11) | (e << 21)) ^ ((e >> 25) | (e << 7))
+        let t1 = h + s1 + ((e & f) ^ (~e & g)) + SHA256_K[t] + w[t & 15]
+        let s0 = ((a >> 2) | (a << 30)) ^ ((a >> 13) | (a << 19)) ^ ((a >> 22) | (a << 10))
+        let t2 = s0 + ((a & b) ^ (a & c) ^ (b & c))
+        h = g
+        g = f
+        f = e
+        e = d + t1
+        d = c
+        c = b
+        b = a
+        a = t1 + t2
+    }
+    words[0] = words[0] + a
+    words[1] = words[1] + b
+    words[2] = words[2] + c
+    words[3] = words[3] + d
+    words[4] = words[4] + e
+    words[5] = words[5] + f
+    words[6] = words[6] + g
+    words[7] = words[7] + h
+}
+
+impl Hasher for Sha256 {
+    let BLOCK: Int64 = 64
+
+    fn start() -> Sha256 {
+        // The first 32 bits of the fractional parts of the square roots of the
+        // first 8 primes.
+        let words: Words = [
+            0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a,
+            0x510e_527f, 0x9b05_688c, 0x1f83_d9ab, 0x5be0_cd19,
+        ]
+        return Sha256 { words: words, held: [], taken: 0 }
+    }
+
+    fn update(modify self, data: Array<UInt8>) {
+        self.taken = self.taken + data.length
+        let mut at = 0
+        if self.held.length > 0 {
+            while at < data.length && self.held.length < 64 {
+                self.held.push(data[at])
+                at = at + 1
+            }
+            if self.held.length < 64 {
+                return
+            }
+            let mut w = loaded(self.held, 0)
+            mix(self.words, w)
+            self.held.clear()
+        }
+        while at <= data.length - 64 {
+            let mut w = loaded(data, at)
+            mix(self.words, w)
+            at = at + 64
+        }
+        while at < data.length {
+            self.held.push(data[at])
+            at = at + 1
+        }
+    }
+
+    fn finish(consume self) -> Array<UInt8> {
+        let mut state = self
+        state.update(shaPadding(state.taken))
+        let mut words: Array<UInt32> = []
+        for w in state.words {
+            words.push(w)
+        }
+        return bigEndian(words)
+    }
+}
+
+/// The SHA-256 of `data`.
+export fn sha256(data: Array<UInt8>) -> Array<UInt8> {
+    return hashed(Sha256.start(), data)
+}
+
+/// SHA-1, 20 bytes, for an `Hmac` that a protocol fixes, such as the one of
+/// one-time login codes. Different inputs with one SHA-1 are known, so never
+/// sign a bare SHA-1 or name content by it. It holds its input until `finish`.
+export type Sha1 = { held: Array<UInt8> }
+
+impl Hasher for Sha1 {
+    let BLOCK: Int64 = 64
+
+    fn start() -> Sha1 {
+        return Sha1 { held: [] }
+    }
+
+    fn update(modify self, data: Array<UInt8>) {
+        self.held.append(data.copy())
+    }
+
+    fn finish(consume self) -> Array<UInt8> {
+        return sha1(self.held)
+    }
+}
+
+fn repeated(unit: String, times: Int64) -> Array<UInt8> {
+    let mut out: Array<UInt8> = []
+    for i in 0..times {
+        out.append(bytes(unit))
+    }
+    return out
+}
+
+fn macHex(key: Array<UInt8>, data: String) -> String {
+    let mut mac: Hmac<Sha256> = hmac(key)
+    mac.update(bytes(data))
+    return hexEncodeBytes(mac.finish())
+}
+
+test "SHA-256 matches FIPS 180-4's examples" {
+    assertEq(hexEncodeBytes(sha256([])), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+    assertEq(hexEncodeBytes(sha256(bytes("abc"))), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    assertEq(
+        hexEncodeBytes(sha256(bytes("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"))),
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+    )
+    assertEq(hexEncodeBytes(sha256(repeated("a", 1000000))), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0")
+}
+
+test "a hash is of the whole input, however it is cut" {
+    let data = repeated("0123456789", 20)
+    let whole = sha256(data)
+    for cut in 0..data.length + 1 {
+        let mut h = Sha256.start()
+        let mut head: Array<UInt8> = []
+        let mut tail: Array<UInt8> = []
+        for i in 0..data.length {
+            if i < cut {
+                head.push(data[i])
+            } else {
+                tail.push(data[i])
+            }
+        }
+        h.update(head)
+        h.update(tail)
+        assert(timingSafeEqual(h.finish(), whole))
+    }
+}
+
+test "HMAC-SHA-256 matches RFC 4231's cases" {
+    // Cases 1, 2 and 6, whose key is longer than a block.
+    assertEq(macHex(repeated("\u{b}", 20), "Hi There"), "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")
+    assertEq(macHex(bytes("Jefe"), "what do ya want for nothing?"), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
+    let mut long: Array<UInt8> = []
+    for i in 0..131 {
+        long.push(0xaa)
+    }
+    assertEq(macHex(long, "Test Using Larger Than Block-Size Key - Hash Key First"), "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54")
+}
+
+test "HMAC takes another hash" {
+    // RFC 2202, case 2.
+    let mut mac: Hmac<Sha1> = hmac(bytes("Jefe"))
+    mac.update(bytes("what do ya want for nothing?"))
+    assertEq(hexEncodeBytes(mac.finish()), "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79")
+}
+
+test "timingSafeEqual is equality" {
+    assert(timingSafeEqual([], []))
+    assert(timingSafeEqual([1, 2], [1, 2]))
+    assert(!timingSafeEqual([1, 2], [1, 3]))
+    assert(!timingSafeEqual([1, 2], [0, 2]))
+    assert(!timingSafeEqual([1, 2], [1]))
+}

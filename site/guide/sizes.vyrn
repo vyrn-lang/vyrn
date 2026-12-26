@@ -1,0 +1,28 @@
+// `N` is a number known while the program compiles, so the size of the buffer
+// is part of the type.
+type Recent<T, N: UInt32> = { items: SmallArray<T, N>, next: Int64 }
+
+fn recent<T, N: UInt32>() -> Recent<T, N> {
+    return Recent { items: [], next: 0 }
+}
+
+fn remember<N: UInt32>(r: modify Recent<Int64, N>, x: Int64) {
+    if r.items.length < N {
+        r.items.push(x)
+    } else {
+        r.items[r.next % N] = x
+    }
+    r.next = r.next + 1
+}
+
+export fn demo() -> String {
+    let mut last: Recent<Int64, 3> = recent()
+    for x in 1..6 {
+        remember(last, x * 10)
+    }
+    let mut out: Array<String> = []
+    for x in last.items {
+        out.push(x.toString())
+    }
+    return String.join(out, " ")
+}

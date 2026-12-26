@@ -1,0 +1,5 @@
+{
+    "title": "Ваш кошик",
+    "greeting": "Привіт, {$name}!",
+    "items": ".input {$count :number}\n.match $count\none {{{$count} товар}}\nfew {{{$count} товари}}\n* {{{$count} товарів}}"
+}

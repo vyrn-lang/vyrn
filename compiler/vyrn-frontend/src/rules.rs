@@ -335,6 +335,19 @@ rules! {
     UnionNotForwarded { protocol, ty, why }
         "`impl {protocol} for {ty}` writes no member, so each call would go to the \
         type `{ty}` holds, and {why}; write the members";
+    AnyNoProtocol { p } "`any {p}` names no protocol: `any` stands before a protocol, and there is no \
+        protocol `{p}`";
+    AnyInUnion { p }
+        "`any {p}` is no case of a union: a value of a type with an impl of `{p}` could be either"
+        fix "write `any {p}` alone, and `impl {p}` for the other types";
+    AnyUnfit { p, through, why }
+        "`any {p}` cannot be a type: {through}{why}, and a call on an `any {p}` does not \
+        know which type it holds"
+        fix "take a type parameter, `<T: {p}>`, where one type at a time is enough"
+        fix "declare a union of the types, `type U = A | B`, and match on it";
+    AnyHolds { p, why }
+        "`any {p}` cannot hold every value given to it: {why}"
+        fix "return what changes from a member that takes `self` or `consume self`";
     MethodMismatchesProtocol { head, protocol, want, got }
         "`{head}` does not match protocol `{protocol}`: it declares `{want}`, this \
         provides `{got}`";
@@ -504,6 +517,8 @@ rules! {
         it has no constructor: a `let` of the type checks a value";
     TransformerBaseNotRecord {} "the transformer's base must be a record type";
     TransformerFieldMissing { k } "field `{k}` is not in the transformer's base record";
+    MergeTuple {}
+        "`Merge` joins two records by the names of their fields, and a tuple's parts have none";
     MergeNeedsRecords {} "`Merge` requires two record types";
     PartialNeedsRecord {} "`Partial` requires a record type";
     MapKeyNeedsHashable { key }
@@ -617,8 +632,10 @@ rules! {
         found {vt}";
     LambdaNeedsFnType {}
         "a lambda `x -> ..` needs a function type from context: \
-        pass it to a `fn`-typed parameter, or give the binding a function \
-        type (e.g. `let f: fn(Int64) -> Int64 = x -> x * 2`)";
+        pass it to a `fn`-typed parameter, or write its parameter types \
+        (e.g. `let f = (x: Int64) -> x * 2`)";
+    LambdaParamType { name, t, pty }
+        "the lambda writes `{name}: {t}`, but the function type it is used as passes {pty}";
     RecordFailsPredicate { name, pred } "`{name} {{ .. }}` violates `where {pred}`";
     InferRecordParam { tp, name, shape }
         "cannot infer type parameter `{tp}` of `{name}`; no field \
@@ -636,7 +653,7 @@ rules! {
         "`?` propagates a failure of `Unit`, which has no value to hand on, but \
         the function returns {ret}, whose failure carries one";
     MatchScrutinee { form, sty }
-        "`{form}` reads an Option, a Result, a union, an integer, a Bool or a String, found {sty}";
+        "`{form}` reads a union, a record, an integer, a Bool or a String, found {sty}";
     PatternLiteral { l, sty } "the literal {l} never matches a value of type {sty}";
     BlockArmAsValue {}
         "a `match` used as a value has single-expression arms; a block arm needs statement position";
@@ -645,6 +662,11 @@ rules! {
         "`??` works on an Option or a Result, not on {sty}: \
         `match` names the variant to fall back on";
     NotAVariant { vname, sty } "`{vname}` is not a variant of {sty}";
+    AnyMatched { ty, p }
+        "a pattern cannot ask which type a value of {ty} holds: any type with an impl of `{p}` \
+        may be in it"
+        fix "add a member to `{p}` that answers what the arms do"
+        fix "declare a union of the types, `type U = A | B`, and match on it";
     VariantNotImported { vname, ty, name, module }
         "`{vname}` is a variant of `{ty}`, which this module does not import: \
         add `import {{ {name} }} from \"{module}\"`";
@@ -654,6 +676,10 @@ rules! {
     PatternUnbound { name }
         "each side of `|` binds the same names: this one does not bind `{name}`, or the \
         first does not";
+    TupleRule { name }
+        "the parts of a tuple have no names for a rule to read: make `{name}` a record, \
+        `type {name} = {{ low: Int64, high: Int64 }} where low <= high`";
+    PatternNameTwice { name } "the pattern binds `{name}` twice, and a name holds one value";
     BinderIsVariant { name, ty }
         "`{name}` is a variant of {ty}, and a lone name here binds the payload: write \
         `{name}()` for the variant, or rename the binder";
@@ -666,13 +692,26 @@ rules! {
     PatternCases { count, limit }
         "these patterns stand for {count} cases, and the limit is {limit}: write an arm for \
         each variant and tell its payloads apart in a function of their own";
+    PatternOneValue { field, name, l }
+        "`{field}` is {l} in every `{name}`, so a pattern does not read it: leave it out";
+    PatternNoFields { name }
+        "`{name}`'s fields have no names here: write its patterns in order, `{name}(x)`";
+    PatternFieldTwice { field } "the pattern names the field `{field}` twice";
     PatternArity { vname, want, got }
         "variant `{vname}` has {want} payload(s), but the pattern binds {got}";
+    TupleArity { ty, want, got } "{ty} has {want} parts, and the pattern names {got}";
+    NotTuple { ty } "a pattern `(a, b)` takes a tuple apart, and this value is {ty}";
     IfNeedsElse {}
         "`if` used as an expression needs an `else` (every branch \
         must yield a value)";
     OtherCase { union, a, b }
         "write `{union}` as the type, which holds both {a} and {b}";
+    AnyOfParam { p, t }
+        "take `any {p}` here in place of `{t}`: only each call knows the type `{t}` stands for";
+    AnyByImpl { p, ty } "write `impl {p} for {ty}`: a type enters `any {p}` by its impl of `{p}`";
+    AnyInside { p, to }
+        "build the {to} from its values: a value enters `any {p}` by itself, never inside another";
+    AnyStays { p } "ask it through a member of `{p}`: an `any {p}` does not turn back into its type";
     ArmMismatch { form, rt, bty } "{form} have differing types: {rt} vs {bty}";
     ParamOperand { t, r } "cannot combine type parameter `{t}` with {r}";
     ParamTakes { t, sign, r, bound, assoc }
@@ -699,6 +738,13 @@ rules! {
     NeverEqual { cv, name, pred, verdict }
         "a `{name}` is never {cv} (predicate `where {pred}` is false), so this comparison is \
         always `{verdict}`";
+    AnyCompared { op, ty, p, role, member }
+        "`{op}` has no meaning for two values of {ty}: each may hold a value of another type, \
+        and `{p}` does not say how they compare"
+        fix "compare what `{p}` declares, `{member}`"
+        fix "write `impl {role} for {ty}`, whose member reads both values through `{p}`"
+        fix "declare a union of the types, `type U = A | B`, with an `impl {role}`, where you know \
+        them all";
     LogicOperands { l, r } "`&&`/`||` needs Bool operands, found {l} and {r}";
     BitwiseMismatch { l, r }
         "bitwise operators need matching integer operands, \
@@ -861,13 +907,12 @@ rules! {
     UnknownFunction { name } "call to unknown function `{name}`";
     BoundUnsatisfied { shown, tp, b, concrete }
         "`{shown}` requires `{tp}: {b}`, but {concrete} does not satisfy `{b}`";
-    InferLambdaReturn {}
-        "cannot infer the return type of a \
-        block-bodied lambda passed to a generic `fn` parameter; \
-        use an expression body `x -> expr`";
     ArgNotFn { callee, arg, vn }
         "`{callee}` argument {arg} expects a function; `{vn}` is \
         neither a lambda nor a known function";
+    LambdaTuple { got, ty, names }
+        "this lambda takes {got} parameters, and it is passed one tuple, {ty}: write \
+        `(({names})) -> ..` to name the parts";
     LambdaArity { got, exp, want }
         "this lambda takes {got} parameter(s), but the expected \
         function type `{exp}` takes {want}";
@@ -1098,6 +1143,10 @@ rules! {
     ModifyTemporary { fname, arg }
         "`{fname}` argument {arg} is `modify`; pass a mutable \
         variable, not a temporary";
+    ModifyEntry { root }
+        "a call cannot change an entry of the map in `{root}` where it lies, because the \
+        key may be missing"
+        fix "change a copy of the value, and store it with `[key] = ..`";
     RefinedHandoff { fname, arg, aty, pty }
         "`{fname}` argument {arg} takes {pty} to write, and a write could break the rule of \
         `{aty}`"
@@ -1111,6 +1160,9 @@ rules! {
     ExpectedOption { aty } "expected Option, found {aty}";
     ExpectedResult { aty } "expected Result, found {aty}";
     Expected { pty, aty } "expected {pty}, found {aty}";
+    StateLiteralInline { name, found, want }
+        "`{name}` is module state of type {found}, an array of fixed length, and this use needs {want}"
+        fix "write its type: `let {name}: {want} = ..`";
     ArgExpected { pty, aty } "argument expects {pty}, found {aty}";
     ArrayOpReceiver { op } "`{op}` needs a plain array variable as its receiver";
     GenImpure { name, reason } "`gen fn {name}` is not comptime-pure: it {reason} ({HINT})";
@@ -1161,6 +1213,11 @@ rules! {
         same call: a `modify` borrow is exclusive"
         fix "`{root}.copy()` for the second argument"
         fix "or split the call so the two accesses do not overlap";
+    StateLent { state, callee, user }
+        "`{callee}` is given `{state}` as `modify`, and {user} uses `{state}` during the \
+        call: a `modify` borrow is exclusive"
+        fix "use the parameter of `{callee}` in place of `{state}`"
+        fix "or take the parameter away and write `{state}` by its name";
     UnterminatedString {} "unterminated string literal";
     UnterminatedEscape {} "unterminated escape in string";
     UnterminatedInterpString {} "unterminated string in interpolation";
@@ -1170,8 +1227,9 @@ rules! {
     UnknownEscape { other } "unknown escape `\\{other}`";
     IntOutOfRange { text } "integer literal out of range: {text}";
     NumberTail {}
-        "a number is decimal digits, `0x` and hex digits, or `0b` and binary digits, \
-        with a single `_` allowed between two digits";
+        "a number is decimal digits with an optional fraction and exponent (`1.5e-9`), \
+        `0x` and hex digits, or `0b` and binary digits, with a single `_` allowed between \
+        two digits";
     UnexpectedChar { c } "unexpected character {c}";
     ExpectedIdent { found } "expected identifier, found {found}";
     DuplicateLogging {} "duplicate `logging` config block";
@@ -1306,6 +1364,9 @@ rules! {
     LetMutPattern { variant }
         "`let mut {variant}(..)`: a pattern binder is a borrow of the \
         scrutinee's payload; bind it, then `copy()` what you mutate";
+    LetMutTuple {}
+        "a pattern binds names that do not change: write `let (a, b) = ..`, then \
+        `let mut` for the one you change";
     LetAlternatives {}
         "a `let` pattern takes no `|`: the rest of the block is its one body, so ask with \
         `if let` or `match`";
@@ -1324,9 +1385,9 @@ rules! {
     PushNoPlace {}
         "this `push` has no place to write back to, so it \
         would silently do nothing. Its receiver must be an \
-        assignable place: a variable (`xs.push(v)`), a \
-        record field (`r.xs.push(v)`), or an array element \
-        (`a[i].push(v)`), not a temporary or a deeper chain.";
+        assignable place: a variable (`xs.push(v)`), or a \
+        record field or an array element of one (`r.xs.push(v)`, \
+        `a[i].xs.push(v)`), not a temporary.";
     TemplateNoHole { name }
         "a tagged template `{name}\"..\"` needs at least one `\\{{ }}` \
         interpolation; use a plain string otherwise";
@@ -1410,9 +1471,32 @@ rules! {
         `extern fn`, `gen fn`, `mut fn`, or `theorem`";
     ExportToExtern {}
         "an `extern fn` takes no `export to`: the JS host imports it, not a module";
+    ForeignExport {}
+        "a C declaration cannot be exported: the module that declares it holds what the \
+        program trusts about the library. Export a function that calls it";
+    ForeignParamType { func, param, ty }
+        "C function `{func}` parameter `{param}` has type {ty}, which has no C form (allowed: \
+        integers, Float64, Float32, Bool, String, Option<String>, an Array of integers or \
+        floats, a C type of this module and an Option of one)";
+    ForeignReturnType { func, ty }
+        "C function `{func}` returns {ty}, which has no C form (allowed: integers, Float64, \
+        Float32, Bool, String, Array<UInt8>, a C type of this module, an Option of the last \
+        three, and nothing)";
+    ForeignModify { func, param, ty }
+        "C function `{func}` parameter `{param}` may not be `modify` of {ty}: C has no way to \
+        replace a String. Take `modify Array<UInt8>`, a buffer C fills";
+    ForeignConsume { func, param }
+        "C function `{func}` parameter `{param}` may not be `consume`: C borrows the bytes for \
+        the call and does not free them";
+    ForeignLibrary { library }
+        "no C library `{library}`: name it under `c` in vyrn.json, with the headers that \
+        declare it";
     AnnotationTarget {}
         "an annotation sits on a `type` declaration, a field, a variant, a function \
         or a parameter of one";
+    ParamDefault {}
+        "only a function with a body gives a parameter a default: an `extern fn`, an \
+        `intrinsic fn`, a protocol's member and an impl of one take every argument";
     DocAnonymous {}
         "a `///` doc on a field needs the outermost record of a `type` declaration; \
         name this record type and document it there, or write `//`";
@@ -1669,6 +1753,10 @@ rules! {
         place to leave a hole in"
         fix "drop the `consume`: the value is already owned";
     ConsumedBorrow { root, what } "`{root}` may not be consumed: it is {what}";
+    ModifyLeftEmpty { s, at }
+        "`{s}` holds no value where {at}: `consume` took it, and the caller reads the place \
+        of a `modify` parameter after the call"
+        fix "store a value into `{s}` first";
     // A declared release takes its value whole, so only the module that
     // declares the type takes one apart.
     TakenApart { what, t }
@@ -1775,12 +1863,23 @@ rules! {
     FieldSetTwice { field } "field `{field}` set twice";
     MissingField { field, name } "missing field `{field}` for `{name}`";
     CallArity { shown, want, got } "`{shown}` expects {want} argument(s), got {got}";
+    DefaultBeforeRequired { name, later }
+        "`{name}` has a default and `{later}` after it has none: a call leaves out its last \
+        arguments, so a parameter after one with a default has a default too";
+    DefaultModify { name }
+        "`{name}` is a `modify` parameter, so it takes no default: the function writes \
+        through it to a place the caller names";
     NoTypeParams { shown }
         "`{shown}` declares no type parameters, so it takes no type arguments";
     ReceiverType { shown, pty, aty } "the receiver of `{shown}` expects {pty}, found {aty}";
     SchemaOfParam { name, t }
         "`{name}` reads the declaration of its type, and `{t}` is a type parameter; write the type \
         itself";
+    AnyUncoded { shown, p, ty }
+        "`{shown}` has no JSON for {ty}: an `any {p}` may hold a value of any type with an `impl \
+        {p}`, and JSON cannot say which"
+        fix "write a record of what `{p}` answers"
+        fix "declare a union of the types, `type U = A | B`, whose JSON names each";
     NotCodable { shown, off } "`{shown}` cannot decode into `{off}` (not a codable type)";
     LambdaArgArity { got, callee, n, want }
         "this lambda takes {got} parameter(s), but `{callee}` argument {n} expects {want}";

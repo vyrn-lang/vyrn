@@ -2,7 +2,7 @@
 title: "Files"
 description: "Read a file, write one so that a crash leaves no torn copy, and list a directory. Every call returns a `Result`, so no failure is silent."
 group: "Programs"
-order: 5
+order: 3
 ---
 
 ## Read and write {#read}

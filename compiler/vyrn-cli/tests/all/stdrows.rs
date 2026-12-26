@@ -132,6 +132,25 @@ impl Tree {
     }
 }
 
+/// A default in a std function reaches the functions it names, which no other text of the
+/// program does: with no entry, by the entries, with no cache, and in a build.
+#[test]
+fn a_std_functions_default_reaches_what_it_names() {
+    let root = "import { scaled } from \"std/math\"\n\
+                fn main() -> Int64 {\n    return scaled(3) + scaled(1, 2)\n}\n";
+    let t = tree_of("std-default", root);
+    let math = t.std.join("math.vyrn");
+    let text = std::fs::read_to_string(&math).expect("read std/math");
+    let more = "\nfn stepOf(n: Int64) -> Int64 {\n    return n + 1\n}\n\n\
+                /// `n` by a step.\nexport fn scaled(\n    n: Int64,\n    \
+                by: Int64 = stepOf(n),\n) -> Int64 {\n    return n * by\n}\n";
+    std::fs::write(&math, text + more).expect("write std/math");
+    for no_cache in [false, false, true] {
+        assert_eq!(t.check(no_cache), (Some(0), String::new()));
+    }
+    assert_eq!(t.build().0, Some(0));
+}
+
 #[test]
 fn an_entry_whose_import_changed_is_written_again() {
     let t = tree("stdrows-stale");
@@ -463,6 +482,51 @@ fn a_std_body_whose_calls_open_is_judged_with_the_programs_callbacks() {
             "{entry} is given"
         );
     }
+}
+
+/// A member of an `any P` runs the program's impls, so a std body that calls one
+/// is judged with them: `fire` writes the state the body reads across the call,
+/// or waits where the body has no `await`.
+#[test]
+fn a_std_body_that_takes_an_any_protocol_is_judged_with_the_programs_impls() {
+    let module = "\
+export protocol Hook {
+    fn fire(self) -> Int64
+}
+
+let mut names: Array<String> = [\"a\", \"b\"]
+
+export fn bump() {
+    names.push(\"c\")
+}
+
+export fn viaAny(hook: any Hook) -> Int64 {
+    let s = names[0]
+    let n = hook.fire()
+    return s.byteLength + n
+}
+";
+    let tree = |fire: &str| {
+        let root = format!(
+            "import {{ bump, viaAny, Hook }} from \"std/sgstate\"\n\
+             import {{ sleep }} from \"std/task\"\n\n\
+             type Mine = {{ n: Int64 }}\n\n\
+             impl Hook for Mine {{\n    fn fire(self) -> Int64 {{\n        {fire}\n        \
+             return self.n\n    }}\n}}\n\n\
+             fn main() -> Int64 {{\n    return viaAny(Mine {{ n: 1 }})\n}}\n"
+        );
+        let t = tree_of("stdrows-any", &root);
+        std::fs::write(t.std.join("sgstate.vyrn"), module).expect("write sgstate");
+        t
+    };
+    agree(&tree("print(\"q\")"), "viaAny", 0);
+    let bumps = tree("bump()");
+    let err = agree(&bumps, "viaAny", 1);
+    assert!(err.contains("`names` is written here while"), "{err}");
+    let closed = bumps.entries("closed-");
+    assert!(closed.iter().all(|(_, text)| !text.contains("viaAny")));
+    let err = agree(&tree("await sleep(1)"), "viaAny", 1);
+    assert!(err.contains("`any Hook.fire` waits"), "{err}");
 }
 
 /// A body whose calls all have one answer in every program keeps its verdict

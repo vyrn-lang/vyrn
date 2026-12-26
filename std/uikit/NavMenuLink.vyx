@@ -1,0 +1,14 @@
+<script>
+import * as base from components("std/components")
+import { components } from "std/vyx"
+
+props {
+    /// The address to go to.
+    href: String,
+    /// Marks the page being read.
+    current: Bool = false,
+}
+</script>
+<template>
+<base.NavMenuLink :href="href" :current="current"><slot/></base.NavMenuLink>
+</template>

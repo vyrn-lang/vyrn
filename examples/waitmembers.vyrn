@@ -1,0 +1,58 @@
+// A member that waits, called on a union whose impl writes no members and on
+// `any P`: each call is marked `await`, whichever type the value holds.
+import { print } from "std/io"
+import { sleep } from "std/task"
+
+protocol Handler {
+    fn handle(self, path: String) -> String
+    fn last(consume self) -> String
+}
+
+type Slow = { ms: Int64 }
+type Quick = { status: Int64 }
+type Known = Slow | Quick
+type Chain = { name: String, steps: Array<any Handler> }
+
+impl Handler for Slow {
+    fn handle(self, path: String) -> String {
+        await sleep(self.ms)
+        return "slow \{path}"
+    }
+    fn last(consume self) -> String {
+        await sleep(self.ms)
+        return "slow ends"
+    }
+}
+
+impl Handler for Quick {
+    fn handle(self, path: String) -> String { return "\{self.status} \{path}" }
+    fn last(consume self) -> String { return "quick ends" }
+}
+
+impl Handler for Known {}
+
+impl Handler for Chain {
+    fn handle(self, path: String) -> String {
+        let mut out = "\{self.name}:"
+        for s in self.steps { out += " \{await s.handle(path)}" }
+        return out
+    }
+    fn last(consume self) -> String {
+        await sleep(1)
+        return consume self.name
+    }
+}
+
+fn serve(handlers: Array<any Handler>, path: String) {
+    for h in handlers { print(await h.handle(path)) }
+}
+
+fn main() -> Int64 {
+    let known: Array<Known> = [Slow { ms: 2 }, Quick { status: 200 }]
+    for k in known { print(await k.handle("/known")) }
+    let chain = Chain { name: "c\{1}", steps: [Quick { status: 201 }, Slow { ms: 1 }] }
+    let handlers: Array<any Handler> = [Slow { ms: 1 }, chain, Quick { status: 404 }]
+    await serve(handlers, "/any")
+    for h in consume handlers { print(await h.last()) }
+    return 0
+}

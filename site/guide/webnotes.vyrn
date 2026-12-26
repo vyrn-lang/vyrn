@@ -1,0 +1,42 @@
+// A small JSON API. The body's type carries its rules, so a bad body is
+// answered with every problem in it.
+import { Request, Response } from "std/message"
+
+type NewNote = { text: String where value.byteLength > 0 && value.byteLength <= 80 }
+
+type Note = { id: Int64, text: String }
+
+let mut notes: Array<Note> = []
+
+fn add(body: String) -> Response {
+    return match fromJson<NewNote>(body) {
+        Valid(n) => stored(n.text),
+        Invalid(issues) => Response.text(422, "application/json", toJson(issues)),
+    }
+}
+
+fn stored(text: String) -> Response {
+    let note = Note { id: notes.length + 1, text: text.copy() }
+    let body = toJson(note)
+    notes.push(note)
+    return Response.text(201, "application/json", body)
+}
+
+fn handle(req: Request) -> Response {
+    if req.path != "/notes" {
+        return Response.text(404, "text/plain", "no such page")
+    }
+    if req.method == "POST" {
+        return add(req.bodyText() ?? "")
+    }
+    return Response.text(200, "application/json", toJson(notes))
+}
+
+fn send(method: String, body: String) -> String {
+    let r = handle(Request { method: method.copy(), path: "/notes", headers: [:], body: bytes(body) })
+    return "\{method} \{r.status} \{r.bodyText() ?? ""}"
+}
+
+export fn demo() -> String {
+    return String.join([send("POST", "{\"text\":\"buy milk\"}"), send("POST", "{\"text\":\"\"}"), send("GET", "")], "\n")
+}

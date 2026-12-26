@@ -61,7 +61,7 @@ fn main() -> Int64 {
     lanes(a * b) // 0.5 1.0
     lanes(a / b) // 2.0 4.0
 
-    lanes(F64x2.splat(16777217.0)) // 16777217.000000 x2
+    lanes(F64x2.splat(16777217.0)) // 16777217.0 x2
     print(9007199254740993.0)
     lanes(F64x2.splat(9007199254740993.0))
 
@@ -80,9 +80,9 @@ fn main() -> Int64 {
     let e256 = e128 * e128
     let sub = e256 * e64
 
-    lanes(F64x2(nzero, inf)) // -0.000000 inf
-    lanes(F64x2(ninf, sub)) // -inf 0.000000
-    print(sub / sub) // 1.000000  (no flush to zero)
+    lanes(F64x2(nzero, inf)) // -0.0 inf
+    lanes(F64x2(ninf, sub)) // -inf 1.0e-320
+    print(sub / sub) // 1.0  (no flush to zero)
 
     let ones = F64x2.splat(1.0)
     lanes(F64x2(nan, o) + ones) // NaN 2
@@ -120,10 +120,10 @@ fn main() -> Int64 {
     lanes(F64x2.max(F64x2(inf, ninf), F64x2(ninf, inf))) // inf inf
     lanes(F64x2.min(F64x2(inf, ninf), F64x2(ninf, inf))) // -inf -inf
 
-    lanes(F64x2.sqrt(F64x2(2.0, 4.0))) // 1.414214 2
+    lanes(F64x2.sqrt(F64x2(2.0, 4.0))) // 1.4142135623730951 2
     lanes(F64x2.sqrt(F64x2(nzero, z))) // -0 0
     lanes(F64x2.sqrt(F64x2(neg, inf))) // NaN inf
-    lanes(F64x2.sqrt(F64x2(nan, sub))) // NaN 0.000000
+    lanes(F64x2.sqrt(F64x2(nan, sub))) // NaN 9.99994433575849e-161
 
     let pair = F64x2(o, 2.0)
     let m = pair < F64x2.splat(1.5)

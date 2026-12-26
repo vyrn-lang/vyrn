@@ -2,7 +2,7 @@
 /// `hexEncode`, `hexDecode`, `base64Encode`, `base64Decode`, `urlEncode` and
 /// `urlDecode` builtins on every engine; `tests/all/codecs.rs` pins their output.
 
-import { assertEq } from "std/assert"
+import { assert, assertEq } from "std/assert"
 
 fn hexDigit(n: UInt8) -> UInt8 {
     if n < 10 {
@@ -52,7 +52,11 @@ fn ascii(b: Array<UInt8>) -> String {
 
 /// A string's UTF-8 bytes as lowercase hex, two digits per byte.
 export fn hexEncode(s: String) -> String {
-    let b = bytes(s)
+    return hexEncodeBytes(bytes(s))
+}
+
+/// Bytes that are not text, such as a digest, as lowercase hex.
+export fn hexEncodeBytes(b: Array<UInt8>) -> String {
     let mut out: Array<UInt8> = []
     let mut i = 0
     while i < b.length {
@@ -66,6 +70,15 @@ export fn hexEncode(s: String) -> String {
 /// Hex text back to a `String`; `None` on an odd length, a non-hex digit, or
 /// bytes that are not valid UTF-8. Reads either case.
 export fn hexDecode(s: String) -> Option<String> {
+    return match hexDecodeBytes(s) {
+        Some(b) => decoded(b),
+        None => None,
+    }
+}
+
+/// The bytes hex text names; `None` on an odd length or a non-hex digit. Reads
+/// either case.
+export fn hexDecodeBytes(s: String) -> Option<Array<UInt8>> {
     let b = bytes(s)
     if b.length % 2 != 0 {
         return None
@@ -81,7 +94,7 @@ export fn hexDecode(s: String) -> Option<String> {
         out.push(UInt8(hi * 16 + lo))
         i = i + 2
     }
-    return decoded(out)
+    return Some(out)
 }
 
 /// The standard base64 alphabet (RFC 4648 section 4).
@@ -149,6 +162,14 @@ export fn base64EncodeBytes(b: Array<UInt8>) -> String {
 /// every digit is in the alphabet, padding is `=` or `==` in the final group only,
 /// and the bytes are valid UTF-8.
 export fn base64Decode(s: String) -> Option<String> {
+    return match base64DecodeBytes(s) {
+        Some(b) => decoded(b),
+        None => None,
+    }
+}
+
+/// The bytes base64 text names, under the rules of `base64Decode` but the last.
+export fn base64DecodeBytes(s: String) -> Option<Array<UInt8>> {
     let b = bytes(s)
     if b.length % 4 != 0 {
         return None
@@ -183,7 +204,39 @@ export fn base64Decode(s: String) -> Option<String> {
         }
         i = i + 4
     }
-    return decoded(out)
+    return Some(out)
+}
+
+/// Bytes as base64 that a URL, a cookie and a file name take as they are: `-`
+/// and `_` for `+` and `/`, and no padding (RFC 4648 section 5).
+export fn base64UrlEncode(b: Array<UInt8>) -> String {
+    let mut out: Array<UInt8> = []
+    for c in bytes(base64EncodeBytes(b)) {
+        if c == '+' {
+            out.push('-')
+        } else if c == '/' {
+            out.push('_')
+        } else if c != '=' {
+            out.push(c)
+        }
+    }
+    return ascii(out)
+}
+
+/// The bytes `base64UrlEncode` wrote as `s`; `None` on any other digit, padding
+/// included, or a length no bytes have.
+export fn base64UrlDecode(s: String) -> Option<Array<UInt8>> {
+    let mut out: Array<UInt8> = []
+    for c in bytes(s) {
+        if c == '+' || c == '/' || c == '=' {
+            return None
+        }
+        out.push(if c == '-' { '+' } else if c == '_' { '/' } else { c })
+    }
+    while out.length % 4 != 0 {
+        out.push('=')
+    }
+    return base64DecodeBytes(ascii(out))
 }
 
 /// The unreserved set (RFC 3986 section 2.3). `+` is not a space in either direction.
@@ -276,6 +329,17 @@ test "base64 pads at all three residues, and refuses misplaced padding" {
     assertEq(match base64Decode("Q=QQ") { Some(s) => s, None => "None" }, "None")
     assertEq(match base64Decode("QQ==QQ==") { Some(s) => s, None => "None" }, "None")
     assertEq(match base64Decode("////") { Some(s) => s, None => "None" }, "None")
+}
+
+test "URL base64 has no digit a URL reads" {
+    assertEq(base64UrlEncode([251, 255, 254]), "-__-")
+    assertEq(base64UrlEncode([255]), "_w")
+    for text in ["-__-", "_w", "", "AAEC"] {
+        assertEq(base64UrlEncode(base64UrlDecode(text) ?? [0]), text)
+    }
+    for bad in ["+__-", "/w", "_w==", "_", "_w ", "_ww_w"] {
+        assert(match base64UrlDecode(bad) { Some(_) => false, None => true })
+    }
 }
 
 test "percent-encoding keeps the unreserved set and nothing else" {

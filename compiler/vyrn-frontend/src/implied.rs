@@ -11,7 +11,8 @@
 //! with a case that writes its own impl, which the derivation, reading the
 //! case's fields, would pass over; for a type that writes its own impl of a
 //! protocol this one requires, as a hand-written `Eq` asks for its own `hash`;
-//! and for a protocol that states theorems, whose proof is asked for by name.
+//! for a protocol that states theorems, whose proof is asked for by name; and
+//! for an `any P`, whose two values may hold different types.
 //!
 //! The checker answers each question by [`Implied::holds`] and records the
 //! impls the answer rests on; [`add`] puts them into the program, which is then
@@ -195,6 +196,10 @@ impl Implied<'_> {
         if let Some(imp) = written_home(protocol, &base) {
             asks.push((protocol.to_string(), base.clone().into_owned()));
             return self.fits(imp, &base, here, asks, depth);
+        }
+        // Which type an `any P` holds is for `P`'s members alone.
+        if crate::any::of(ty).is_some() {
+            return false;
         }
         let Some(needs) = needs(self.protocols, protocol) else {
             return false;

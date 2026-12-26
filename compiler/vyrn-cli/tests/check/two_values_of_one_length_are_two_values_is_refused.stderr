@@ -1,0 +1,9 @@
+two_values_of_one_length_are_two_values_is_refused.vyrn:6:4: the proof of `ordered` does not hold: `vcgen` reads no clause with a result quantifier outside the fragment
+two_values_of_one_length_are_two_values_is_refused.vyrn:19:4: the proof of `elements` does not hold: `vcgen` reads no clause with a result quantifier outside the fragment
+two_values_of_one_length_are_two_values_is_refused.vyrn:34:0: the proof of `equalTexts` does not hold: the return does not show `value == 1`: `omega` finds no linear proof of `result`, at the goal `a.byteLength >= 0, b.byteLength >= 0, b.byteLength == a.byteLength, the value of line 31 <= 0 |- -1 >= 0`
+two_values_of_one_length_are_two_values_is_refused.vyrn:41:4: the proof of `names` does not hold: `vcgen` reads no clause with a result quantifier outside the fragment
+two_values_of_one_length_are_two_values_is_refused.vyrn:57:4: the proof of `inner` does not hold: `vcgen` reads no clause with a result quantifier outside the fragment
+two_values_of_one_length_are_two_values_is_refused.vyrn:71:4: the proof of `people` does not hold: `vcgen` reads no clause with a result quantifier outside the fragment
+two_values_of_one_length_are_two_values_is_refused.vyrn:82:4: the proof of `byAge` does not hold: `vcgen` reads no clause with a result quantifier outside the fragment
+two_values_of_one_length_are_two_values_is_refused.vyrn:92:4: the proof of `person` does not hold: `vcgen` reads no clause with a result quantifier outside the fragment
+two_values_of_one_length_are_two_values_is_refused.vyrn:108:4: the proof of `unions` does not hold: `vcgen` reads no clause with a result quantifier outside the fragment

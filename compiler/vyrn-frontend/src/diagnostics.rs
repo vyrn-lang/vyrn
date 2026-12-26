@@ -122,13 +122,18 @@ impl Diagnostic {
     }
 
     /// Where the rule names two types and they are cases of one union
-    /// ([`crate::types::other_case`]), adds the fix that names the union.
+    /// ([`crate::types::other_case`]), adds the fix that names the union, and
+    /// where one holds an `any P`, the way into or out of it.
     /// [`Diagnostic::speak`] spells it.
     pub fn name_union(&mut self, decls: &Vec<crate::ast::TypeDecl>) {
         let types = self.rule.as_ref().map(Rule::types).unwrap_or_default();
         let [a, b] = types[..] else {
             return;
         };
+        if let Some(way) = crate::any::way(a, b) {
+            self.more.push(way);
+            return;
+        }
         if let Some(u) = crate::types::other_case(
             a,
             b,
@@ -143,13 +148,15 @@ impl Diagnostic {
     }
 
     /// Renders the rule's sentence again, as `spellings` spell it in the
-    /// diagnostic's module. A diagnostic without a rule keeps its message.
+    /// diagnostic's module. A name a rule holds as text, and one in a diagnostic
+    /// without a rule, reads as written ([`crate::ast::Spellings::unlink`]).
     pub fn speak(&mut self, spellings: &crate::ast::Spellings) {
         if let Some(rule) = &self.rule {
             let speech = spellings.speech(self.file.as_deref());
             let more = self.more.iter().map(|r| r.render_in(&speech));
             self.message = menu(rule.render_in(&speech), more);
         }
+        spellings.unlink(&mut self.message);
     }
 
     /// The file a reader sees the diagnostic in, `root` when it names none, as

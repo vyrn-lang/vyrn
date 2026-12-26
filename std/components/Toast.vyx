@@ -1,0 +1,28 @@
+<script>
+import { ToastSeconds } from "std/components"
+
+props {
+    /// The id that a button's `target` names, to show the message with the command `--show`.
+    id: String,
+    /// The first line, which names the message.
+    label: String,
+    /// Whether the page starts with the message shown, as after a form was sent.
+    open: Bool = false,
+    /// How long it stays, or 0 to stay until it is closed. The time stops while the pointer or the focus is on a message.
+    seconds: ToastSeconds = 6,
+    /// The accessible name of the button that closes it.
+    close: String = "Dismiss",
+}
+</script>
+<template>
+<div role="group" :id="id" :aria-labelledby='"\{id}-label"' :data-lasts="seconds" :hidden="!open">
+    <p :id='"\{id}-label"'>{{ label }}</p>
+    <slot/>
+    <slot name="close"><button class="close" type="button" command="--hide" :commandfor="id">{{ close }}</button></slot>
+</div>
+</template>
+<style>
+@media (scripting: none) {
+    .close { display: none; }
+}
+</style>

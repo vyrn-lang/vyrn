@@ -126,11 +126,11 @@ test "integers are exact and unsigned stays unsigned" {
         toJson(n),
         "{\"i\":-9223372036854775807,\"i8v\":-128,\"u8v\":255,\"i16v\":-32768,"
         + "\"u32v\":4294967295,\"u64v\":18446744073709551615,"
-        + "\"f\":0.000000,\"f32v\":1.500000}",
+        + "\"f\":0.0,\"f32v\":1.5}",
     )
 }
 
-test "floats are fixed-point %f, six places, never an exponent" {
+test "a float is the shortest text that reads back, at its own width" {
     let n = Nums {
         i: 0,
         i8v: Int8(0),
@@ -139,12 +139,12 @@ test "floats are fixed-point %f, six places, never an exponent" {
         u32v: UInt32(0),
         u64v: UInt64(0),
         f: -1.0 / 3.0,
-        f32v: Float32(-0.25),
+        f32v: Float32(0.1),
     }
     assertEq(
         toJson(n),
         "{\"i\":0,\"i8v\":0,\"u8v\":0,\"i16v\":0,\"u32v\":0,\"u64v\":0,"
-        + "\"f\":-0.333333,\"f32v\":-0.250000}",
+        + "\"f\":-0.3333333333333333,\"f32v\":0.1}",
     )
 }
 

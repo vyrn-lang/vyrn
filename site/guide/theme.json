@@ -1,0 +1,7 @@
+{
+    "colors": { "ink": "#1b1f24", "paper": "#ffffff", "brand": { "500": "#4f46e5" } },
+    "spacing": { "0": "0", "2": "0.5rem", "4": "1rem" },
+    "radius": { "DEFAULT": "0.5rem" },
+    "fontSize": { "sm": "0.875rem", "lg": "1.125rem" },
+    "breakpoints": { "md": "768px" }
+}

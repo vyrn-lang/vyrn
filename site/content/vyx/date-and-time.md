@@ -13,7 +13,7 @@ The reader sees the format of their language. The form sends `2026-12-31` and `0
 
 ## Props {#props}
 
-`value`, `min` and `max` take a date as `YYYY-MM-DD` and a time as `HH:MM`. Any other text, such as `31.12.2026`, does not compile.
+The calendar is the browser's own. For one in your styles, take a [date picker](/vyx/date-picker.html). `value`, `min` and `max` take a date as `YYYY-MM-DD` and a time as `HH:MM`. Any other text, such as `31.12.2026`, does not compile.
 
 [DateInput](../../../std/uikit/DateInput.vyx)
 

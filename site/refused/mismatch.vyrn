@@ -1,0 +1,10 @@
+import { print } from "std/io"
+
+fn area(width: Int64, height: Int64) -> Int64 {
+    return width * height
+}
+
+fn main() -> Int64 {
+    print(area(3, "4"))
+    return 0
+}

@@ -1,0 +1,12 @@
+{
+  "main": "main.vyrn",
+  "c": {
+    "shapes": {
+      "headers": ["shapes.h"],
+      "include": ["c"],
+      "sources": ["c/shapes.c"],
+      "define": ["SHAPES_SCALE=2"]
+    },
+    "text": { "headers": ["string.h"] }
+  }
+}

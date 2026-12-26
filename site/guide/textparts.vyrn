@@ -1,0 +1,30 @@
+// Offsets into a String are byte offsets. `slice` refuses to cut a character
+// in half, and `chars` walks the characters.
+import { OutOfRange, SplitsCharacter } from "std/strings"
+
+fn firstWord(s: String) -> String {
+    return match s.indexOf(" ") {
+        Some(at) => s.substring(0, at),
+        None => s.copy(),
+    }
+}
+
+fn cut(s: String, from: Int64, to: Int64) -> String {
+    return match s.slice(from, to) {
+        Ok(part) => part,
+        Err(OutOfRange(at)) => "\{at} is outside the text",
+        Err(SplitsCharacter(at)) => "\{at} is inside a character",
+    }
+}
+
+export fn demo() -> String {
+    let line = "  naïve plan  ".trim()
+    return String.join([
+        firstWord(line),
+        cut(line, 0, 3),
+        cut(line, 0, 2),
+        "byte 0 is \{line[0]}, and there are \{line.chars().length} characters",
+        "7".padStart(3, "0"),
+        "plan" + "s",
+    ], "\n")
+}

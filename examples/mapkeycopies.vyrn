@@ -1,0 +1,26 @@
+// A generic function that stores a copy of each key: a record that owns no heap
+// is packed into the map from storage the loop has not written again.
+import { print } from "std/io"
+
+type Cell = { row: Int64, col: Int64 }
+
+impl Eq for Cell {}
+
+impl Hashable for Cell {}
+
+fn seen<K: Hashable>(xs: Array<K>) -> Map<K, Bool> {
+    let mut out: Map<K, Bool> = [:]
+    for x in xs {
+        out[x.copy()] = true
+    }
+    return out
+}
+
+fn main() -> Int64 {
+    let cells: Array<Cell> = [Cell { row: 1, col: 1 }, Cell { row: 3, col: 0 }, Cell { row: 1, col: 1 }]
+    let m = seen(cells)
+    for c in m {
+        print("\{c.row} \{c.col}")
+    }
+    return m.length
+}

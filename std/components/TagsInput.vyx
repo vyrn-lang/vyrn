@@ -1,0 +1,38 @@
+<script>
+import { Tag, tagText } from "std/components"
+
+props {
+    /// The text beside the field, which is its accessible name.
+    label: String,
+    /// The name the form sends, and the id of the field.
+    name: String,
+    /// The tags the field starts with.
+    values: Array<Tag> = [],
+    /// The accessible name of the button that removes a tag, with `#` for the tag.
+    remove: String = "Remove #",
+    /// What a screen reader says of a new tag, with `#` for the tag.
+    added: String = "Added: #",
+    /// What a screen reader says of a tag that is gone, with `#` for the tag.
+    removed: String = "Removed: #",
+    /// Marks the field as holding a wrong value.
+    wrong: Option<String> = None,
+    /// The ids of the texts that describe the field.
+    about: Option<String> = None,
+}
+</script>
+<template>
+<div>
+    <label :id='"\{name}-label"' :for='"\{name}-entry"'>{{ label }}</label>
+    <input class="all" type="text" :id="name" :name="name" :value="tagText(values)" :aria-labelledby='"\{name}-label"' :aria-invalid="wrong" :aria-describedby="about"/>
+    <div class="box"><ul role="list" :aria-labelledby='"\{name}-label"'></ul><input type="text" autocomplete="off" :id='"\{name}-entry"' :data-tags="name" :data-remove="remove" :data-added="added" :data-removed="removed" :aria-invalid="wrong" :aria-describedby="about"/></div>
+    <slot/>
+</div>
+</template>
+<style>
+.all { display: none; }
+.box { display: flex; flex-wrap: wrap; }
+@media (scripting: none) {
+    .all { display: revert; }
+    .box { display: none; }
+}
+</style>

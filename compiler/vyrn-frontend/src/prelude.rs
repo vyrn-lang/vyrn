@@ -1378,7 +1378,7 @@ fn table() -> Vec<Builtin> {
         // user can spell because `@panicAt` does not lex. A desugar writes it
         // with the message alone, for the loader to stamp.
         b(crate::ast::PANIC_AT)
-            .spec(Spec::Traps)
+            .spec(Spec::Traps(None))
             .effect(Trap)
             .takes(&[1, 2], panic_arity)
             .typed(vec![str_(), str_()], Type::Never, Some(panic_type)),
@@ -1863,12 +1863,6 @@ pub fn built_in_place(
     })
 }
 
-/// Whether a call of `name` writes its one argument as text, through the
-/// argument's `impl Show` where it has one.
-pub fn renders(name: &str) -> bool {
-    matches!(name, "print" | "@str" | "value")
-}
-
 /// Whether some prelude protocol declares the projection `member`, which a
 /// built-in impl may give a type: `nth`, `at`.
 pub fn projects(member: &str) -> bool {
@@ -1930,7 +1924,7 @@ pub struct IntrinsicOp {
     /// `task$name` and `fs$name`.
     pub name: &'static str,
     /// What the call emits; [`Spec::Routes`] names the `std/runtime` function
-    /// a run calls.
+    /// a run calls, and [`Spec::Traps`] may name one.
     pub spec: Spec,
     /// The function a generator host calls instead, which reads through the
     /// loader's resolver; `None` where the run's route serves both.
@@ -1942,7 +1936,7 @@ impl IntrinsicOp {
     /// written, else the run's. `None` for an operation that is no route.
     pub fn route(&self, gen_host: bool) -> Option<&'static str> {
         let run = match self.spec {
-            Spec::Routes(r) => Some(r),
+            Spec::Routes(r) | Spec::Traps(Some(r)) => Some(r),
             _ => None,
         };
         self.gen_route.filter(|_| gen_host).or(run)
@@ -1971,7 +1965,9 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             spec: Spec::Routes(run),
             gen_route,
         };
-        vec![
+        let bytes = Type::array(uint(8));
+        let waits = HOST_OPS.map(|name| op(name, Spec::HostWait(bytes.clone())));
+        let mut rows = vec![
             op("print", Spec::Renders(Unit)),
             op("num$float32Bits", Spec::Typed(vec![Float32], uint(32))),
             op("num$float32FromBits", Spec::Typed(vec![uint(32)], Float32)),
@@ -1981,22 +1977,9 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             // `std/inline`'s `concat`: the elements of both operands, moved
             // bitwise into the result's slot. Neither operand is released.
             op("concat", Spec::Builds),
-            op("panic", Spec::Traps),
+            op("panic", Spec::Traps(None)),
+            op("exit", Spec::Traps(Some("runtime$exitV"))),
             op("task$hostSleep", Spec::HostWait(Unit)),
-            op(
-                "hostFetch",
-                Spec::HostWait(Type::array(Type::IntN {
-                    bits: 8,
-                    signed: false,
-                })),
-            ),
-            op(
-                "hostServe",
-                Spec::HostWait(Type::array(Type::IntN {
-                    bits: 8,
-                    signed: false,
-                })),
-            ),
             op("task$hostCancel", Spec::Effect(Unit)),
             op("task$hostDone", Spec::Effect(Unit)),
             op("task$taskId", Spec::Tasks),
@@ -2025,6 +2008,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             routed("Hashable$Int64$hash", "runtime$hashInt64V", None),
             routed("Hashable$String$hash", "runtime$hashStringV", None),
             routed("env$env", "runtime$envV", None),
+            routed("crypto$randomBytes", "runtime$randomBytesV", None),
             routed("printError", "runtime$printErrorV", None),
             routed("fs$writeFile", "runtime$writeFileV", None),
             routed("fs$writeFileBytes", "runtime$writeFileBytesV", None),
@@ -2046,8 +2030,23 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
                 "runtime$listDirKindsV",
                 Some("runtime$listDirKindsGenV"),
             ),
-        ]
+        ];
+        rows.extend(waits);
+        rows
     })
+}
+
+/// The host's operations: each intrinsic passes packed fields (`std/packed`), waits, and
+/// answers packed fields. `hostX` is the import `vyrn_wait.x` ([`host_op_import`]), and each
+/// host has code for `x`.
+pub const HOST_OPS: [&str; 4] = ["hostFetch", "hostSocket", "hostProcess", "hostTls"];
+
+/// The field of the import module `vyrn_wait` that the host operation `name` calls.
+pub fn host_op_import(name: &str) -> String {
+    (name
+        .strip_prefix("host")
+        .expect("a host operation is `hostX`"))
+    .to_ascii_lowercase()
 }
 
 /// The row of [`intrinsic_ops`] for the intrinsic `name`, by its linked name.
@@ -2198,9 +2197,9 @@ pub enum Spec {
     /// union; the emitter picks the rendering by the operand's type.
     Renders(Type),
     /// A message at `String`, and for `@panicAt` the site as a string
-    /// literal. The call never returns; the `St::Trap` after it ends the
-    /// path.
-    Traps,
+    /// literal; or the operands of the `std/runtime` function it names. The
+    /// call never returns; the `St::Trap` after it ends the path.
+    Traps(Option<&'static str>),
     /// A receiver first, rebuilt in place by the runtime; the store after the
     /// call puts the result back into the name.
     ///
@@ -2662,7 +2661,7 @@ mod tests {
                 .any(|(_, spec)| *spec == format!("std/{stem}"))
             {
                 let owned = (program.functions.iter())
-                    .filter(|f| !declares_method(f))
+                    .filter(|f| !declares_method(f) && !f.is_short())
                     .filter_map(|f| crate::ast::owner_of(&f.name));
                 fresh.extend(owned.map(|(t, f)| (t.to_string(), f.to_string())));
                 for imp in program.impls.iter().filter(|i| !i.is_built_in()) {

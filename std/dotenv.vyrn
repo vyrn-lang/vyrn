@@ -1,0 +1,194 @@
+/// `.env` files: the settings of a development machine, one `NAME=value` a
+/// line, read into a `Map`.
+///
+/// ```vyrn
+/// import { print } from "std/io"
+/// import { env } from "std/env"
+/// import { readEnvFile } from "std/dotenv"
+///
+/// fn main() -> Int64 {
+///     let file: Map<String, String> = match readEnvFile(".env") {
+///         Ok(m) => m,
+///         Err(_) => [:],
+///     }
+///     let port = file["PORT"] ?? "8080"
+///     print(env("PORT") ?? port.copy())
+///     return 0
+/// }
+/// ```
+///
+/// A blank line and one that starts with `#` say nothing, and `export` before a
+/// name is skipped. A value ends at the line's end or at a `#` after a blank,
+/// without the blanks around it. In `'..'` it is taken as it stands, and in
+/// `".."` `\n`, `\r`, `\t`, `\"` and `\\` are escapes; either may span lines. A
+/// `$` is a `$`: no value reads another variable. A name set twice has its last
+/// value.
+
+import { assert, assertEq } from "std/assert"
+import { readFile } from "std/fs"
+
+/// The variables `text` sets, or a sentence with the number of the first line
+/// that sets none.
+export fn parseEnvFile(text: String) -> Result<Map<String, String>, String> {
+    let mut out: Map<String, String> = [:]
+    // Some editors on Windows start a file with a byte order mark.
+    let mut at = if text.startsWith("\u{FEFF}") { 3 } else { 0 }
+    let mut row = 1
+    while at < text.byteLength {
+        let start = row
+        at = blanks(text, at)
+        let end = lineEnd(text, at)
+        if at < end && text[at] != '#' {
+            let mut from = at
+            if from + 6 < end && (text.slice(from, from + 6) ?? "") == "export" && blank(text[from + 6]) {
+                from = blanks(text, from + 6)
+            }
+            let mut to = from
+            while to < end && text[to] != '=' {
+                to = to + 1
+            }
+            let name = (text.slice(from, to) ?? "").trim()
+            if to == end || !named(name) {
+                return Err("line \{start}: expected `NAME=value`")
+            }
+            let v = valueAt(text, blanks(text, to + 1))
+            if v.next < 0 {
+                return Err("line \{start}: the quote is not closed")
+            }
+            let rest = blanks(text, v.next)
+            if rest < text.byteLength && text[rest] != '\n' && text[rest] != '\r' && text[rest] != '#' {
+                return Err("line \{start}: text after the closing quote")
+            }
+            while at < v.next {
+                if text[at] == '\n' {
+                    row = row + 1
+                }
+                at = at + 1
+            }
+            out[name] = consume v.text
+        }
+        at = lineEnd(text, at) + 1
+        row = row + 1
+    }
+    return Ok(out)
+}
+
+/// The variables the file at `path` sets, or why it cannot be read or parsed.
+export fn readEnvFile(path: String) -> Result<Map<String, String>, String> {
+    let text = readFile(path)?
+    return match parseEnvFile(text) {
+        Ok(m) => Ok(m),
+        Err(e) => Err("\{path}, \{e}"),
+    }
+}
+
+/// A value and the byte after it, -1 where its quote is not closed.
+type Value = { text: String, next: Int64 }
+
+/// The value that starts at byte `at`.
+fn valueAt(text: String, at: Int64) -> Value {
+    if at < text.byteLength && (text[at] == '\'' || text[at] == '"') {
+        return quoted(text, at)
+    }
+    let end = lineEnd(text, at)
+    let mut to = at
+    while to < end && !(text[to] == '#' && (to == at || blank(text[to - 1]))) {
+        to = to + 1
+    }
+    return Value { text: (text.slice(at, to) ?? "").trim(), next: to }
+}
+
+/// The value in the quotes that open at byte `at`.
+fn quoted(text: String, at: Int64) -> Value {
+    let quote = text[at]
+    let mut out: Array<UInt8> = []
+    let mut i = at + 1
+    while i < text.byteLength {
+        let c = text[i]
+        if c == quote {
+            return Value { text: String.fromBytesOr(out, ""), next: i + 1 }
+        }
+        i = i + 1
+        if c == '\\' && quote == '"' && i < text.byteLength {
+            let e = text[i]
+            i = i + 1
+            if e == 'n' {
+                out.push('\n')
+            } else if e == 'r' {
+                out.push('\r')
+            } else if e == 't' {
+                out.push('\t')
+            } else if e == '"' || e == '\\' {
+                out.push(e)
+            } else {
+                out.push(c)
+                out.push(e)
+            }
+        } else {
+            out.push(c)
+        }
+    }
+    return Value { text: "", next: -1 }
+}
+
+/// Whether `s` may name a variable: letters, digits, `_`, `.` and `-`, with no
+/// digit first.
+fn named(s: String) -> Bool {
+    let mut i = 0
+    while i < s.byteLength {
+        let c = s[i]
+        let digit = c >= '0' && c <= '9'
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        if !(letter || c == '_' || i > 0 && (digit || c == '.' || c == '-')) {
+            return false
+        }
+        i = i + 1
+    }
+    return i > 0
+}
+
+fn blank(c: UInt8) -> Bool {
+    return c == ' ' || c == '\t'
+}
+
+/// The first byte from `at` on that is no blank.
+fn blanks(text: String, at: Int64) -> Int64 {
+    let mut i = at
+    while i < text.byteLength && blank(text[i]) {
+        i = i + 1
+    }
+    return i
+}
+
+/// The end of the line that holds byte `at`, without its newline.
+fn lineEnd(text: String, at: Int64) -> Int64 {
+    let mut i = at
+    while i < text.byteLength && text[i] != '\n' {
+        i = i + 1
+    }
+    return i
+}
+
+/// `NAME=[value]` of each variable `text` sets, or why it sets none.
+fn told(text: String) -> String {
+    return match parseEnvFile(text) {
+        Ok(m) => String.join(m.keys().map(k -> k + "=[" + (m[k] ?? "") + "]"), " "),
+        Err(e) => e.copy(),
+    }
+}
+
+test "names, values, comments and quotes" {
+    assertEq(told("# c\n\nA=1\r\n  B = two words # note\nexport C=\nD=a#b"), "A=[1] B=[two words] C=[] D=[a#b]")
+    assertEq(told("A='x \\n # y' # c\nB=\"q\\\"\\n\\$z\"\nA=2"), "A=[2] B=[q\"\n\\$z]")
+    assertEq(told("K=\"one\ntwo\"\nL=3"), "K=[one\ntwo] L=[3]")
+    assertEq(told(""), "")
+    assertEq(told("\u{FEFF}A=1"), "A=[1]")
+}
+
+test "a line that sets nothing is refused by its number" {
+    assertEq(told("A=1\n\nnope"), "line 3: expected `NAME=value`")
+    assertEq(told("1A=1"), "line 1: expected `NAME=value`")
+    assertEq(told("A=\"x\ny\"\nB='open\n"), "line 3: the quote is not closed")
+    assertEq(told("A='x' y"), "line 1: text after the closing quote")
+    assert(match readEnvFile("no/such.env") { Ok(_) => false, Err(_) => true })
+}

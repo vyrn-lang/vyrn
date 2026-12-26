@@ -1,0 +1,59 @@
+// The shortest way through a graph. The nodes are named, and each name has the
+// list of its neighbours.
+fn shortest(roads: Map<String, Array<String>>, from: String, to: String) -> Option<Array<String>> {
+    let mut cameFrom: Map<String, String> = [:]
+    cameFrom[from.copy()] = from.copy()
+    let mut queue: Array<String> = [from.copy()]
+    let mut next = 0
+    while next < queue.length {
+        let here = queue[next].copy()
+        next = next + 1
+        if here == to {
+            return Some(path(cameFrom, from, to))
+        }
+        let Some(near) = roads[here] else { continue }
+        for there in near {
+            if !cameFrom.has(there) {
+                cameFrom[there.copy()] = here.copy()
+                queue.push(there.copy())
+            }
+        }
+    }
+    return None
+}
+
+/// The steps back from `to`, turned round.
+fn path(cameFrom: Map<String, String>, from: String, to: String) -> Array<String> {
+    let mut back: Array<String> = [to.copy()]
+    let mut at = to.copy()
+    while at != from {
+        at = match cameFrom[at] {
+            Some(before) => before.copy(),
+            None => from.copy(),
+        }
+        back.push(at.copy())
+    }
+    let mut steps: Array<String> = []
+    while let Some(step) = back.pop() {
+        steps.push(step)
+    }
+    return steps
+}
+
+fn shown(way: Option<Array<String>>) -> String {
+    return match way {
+        Some(steps) => String.join(steps, " > "),
+        None => "no way",
+    }
+}
+
+export fn demo() -> String {
+    let mut roads: Map<String, Array<String>> = [:]
+    roads["home"] = ["shop", "park"]
+    roads["shop"] = ["station"]
+    roads["park"] = ["lake"]
+    roads["lake"] = ["station"]
+    let there = shortest(roads, "home", "station")
+    let nowhere = shortest(roads, "station", "home")
+    return "\{shown(there)}\n\{shown(nowhere)}"
+}

@@ -1,0 +1,2 @@
+row_foreign_library.vyrn:1:0: no C library `z`: name it under `c` in vyrn.json, with the headers that declare it
+row_foreign_library.vyrn:2:0: no C library `vyrn`: name it under `c` in vyrn.json, with the headers that declare it

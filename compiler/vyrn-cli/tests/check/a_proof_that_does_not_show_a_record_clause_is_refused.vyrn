@@ -1,0 +1,14 @@
+type P = { a: Int64, n: Int64 }
+
+fn five(xs: Array<Int64>) -> P where value.n >= 5 ==> xs[0] >= 99 {
+    if xs.length > 0 {
+        return P { a: 1, n: 5 }
+    }
+    return P { a: 1, n: 0 }
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

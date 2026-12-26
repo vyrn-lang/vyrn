@@ -18,7 +18,7 @@ fn main() -> Int64 {
     lanes(a * b) // 0.5 1.0 1.5 2.0
     lanes(a / b) // 2.0 4.0 6.0 8.0
 
-    lanes(F32x4.splat(16777217.0)) // 16777216.000000 x4
+    lanes(F32x4.splat(16777217.0)) // 16777216.0 x4
 
     let z: Float32 = 0.0
     let o: Float32 = 1.0
@@ -30,8 +30,8 @@ fn main() -> Int64 {
     let e: Float32 = 0.00000000000000000001
     let sub = e * e
 
-    lanes(F32x4(nzero, inf, ninf, sub)) // -0.000000 inf -inf 0.000000
-    print(sub / sub) // 1.000000  (no flush to zero)
+    lanes(F32x4(nzero, inf, ninf, sub)) // -0.0 inf -inf 1.0e-40
+    print(sub / sub) // 1.0  (no flush to zero)
 
     let ones = F32x4.splat(1.0)
     lanes(F32x4(nan, o, o, o) + ones) // NaN 2 2 2

@@ -1,0 +1,6 @@
+a_fork_ends_a_borrow_of_what_its_task_stores.vyrn:13:0: `names` is written here while `names` still reads out of it
+line 12: ... and `names` is used again here
+  fix: `names.copy()` on line 12, so `names` is a value of its own
+a_fork_ends_a_borrow_of_what_its_task_stores.vyrn:13:0: `names` is written here while `name` still reads out of it
+line 15: ... and `name` is used again here
+  fix: `names[..].copy()` on line 12, so `name` is a value of its own

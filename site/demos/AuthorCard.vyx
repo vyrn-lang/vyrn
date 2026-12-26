@@ -1,0 +1,3 @@
+<template>
+<p>Written with <HoverCard id="card-of-kit" href="/vyx/using.html" label="the component kit"><strong>std/uikit</strong><br/>Styled components with a theme file.</HoverCard> in an afternoon.</p>
+</template>

@@ -1,0 +1,17 @@
+// What was printed shows while the program waits: `main`'s line before its first wait, and
+// the line of a task that ends while `main` waits on.
+import { print } from "std/io"
+import { sleep } from "std/task"
+
+fn soon() {
+    await sleep(1)
+    print("the task ends")
+}
+
+fn main() -> Int64 {
+    let t = fork soon()
+    print("main waits")
+    await sleep(600000)
+    drop t
+    return 0
+}

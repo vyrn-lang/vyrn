@@ -1,0 +1,1 @@
+error: std/gpu.vyrn: a GPU cannot run the lambda of line 93: it has a `fn(Int64) -> Int64` it calls as a value, and a kernel calls a function known at the call

@@ -1,0 +1,11 @@
+a_premise_of_one_text_is_not_another_s_is_refused.vyrn:8:0: the result clause of `pair` needs `same(a, c) ==> (value == 1)`, and nothing shows it holds here
+a_premise_of_one_text_is_not_another_s_is_refused.vyrn:10:0: the result clause of `pair` needs `same(a, c) ==> (value == 1)`, and nothing shows it holds here
+a_premise_of_one_text_is_not_another_s_is_refused.vyrn:12:0: the result clause of `pair` needs `same(a, c) ==> (value == 1)`, and nothing shows it holds here
+a_premise_of_one_text_is_not_another_s_is_refused.vyrn:20:0: the result clause of `single` needs `isName(a) ==> (value == 1)`, and nothing shows it holds here
+a_premise_of_one_text_is_not_another_s_is_refused.vyrn:23:0: the result clause of `single` needs `isName(a) ==> (value == 1)`, and nothing shows it holds here
+a_premise_of_one_text_is_not_another_s_is_refused.vyrn:25:0: the result clause of `single` needs `isName(a) ==> (value == 1)`, and nothing shows it holds here
+a_premise_of_one_text_is_not_another_s_is_refused.vyrn:37:0: the result clause of `key` needs `has(m, a) ==> (value == 1)`, and nothing shows it holds here
+a_premise_of_one_text_is_not_another_s_is_refused.vyrn:40:0: the result clause of `key` needs `has(m, a) ==> (value == 1)`, and nothing shows it holds here
+a_premise_of_one_text_is_not_another_s_is_refused.vyrn:42:0: the result clause of `key` needs `has(m, a) ==> (value == 1)`, and nothing shows it holds here
+a_premise_of_one_text_is_not_another_s_is_refused.vyrn:51:0: the result clause of `maybe` needs `sameMaybe(a, c) ==> (value == 1)`, and nothing shows it holds here
+a_premise_of_one_text_is_not_another_s_is_refused.vyrn:53:0: the result clause of `maybe` needs `sameMaybe(a, c) ==> (value == 1)`, and nothing shows it holds here

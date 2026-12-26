@@ -1,8 +1,8 @@
 # Devices: a GPU, an NPU or CPU threads as a value
 
 Decided by Max on 2026-12-25. Built so far: one Vulkan host, and `Kernels` with
-`fill` on `Gpu`, `FloatGpu` and `Cpu.threads()` (`std/kernels`, `std/gpu`). `map`
-and `reduce` wait for a measurement of `fill`. Everything under "Not built" waits
+`fill`, `map` and `reduce` on `Gpu`, `FloatGpu` and `Cpu.threads()`
+(`std/kernels`, `std/gpu`). Everything under "Not built" waits
 for a program that needs it and a measurement.
 
 ## A device is a value, and a protocol is what it can do
@@ -43,9 +43,52 @@ zeros and to round to nearest even, and only such a GPU runs a kernel of it.
 `--native-float` gives that up for a build. A GPU may run integers exactly and
 not `Float32`, so there are two to open: `FloatGpu.open()` is `None` where the
 driver does not promise it, and a `Float32` kernel on a `Gpu` is refused by
-`vyrn check`. A reduction has a fixed order, or a reduction of floats is refused
-until it has one. Precision is the element's type, `Tensor<Float16>`, and
+`vyrn check`. `reduce` has one fixed order on every device: each run of 256
+elements from its first, then `zero` and the runs' answers in order. So a sum of
+`Float32` is one value, though not the one of a fold from left to right. Precision is the element's type, `Tensor<Float16>`, and
 nothing converts down unasked.
+
+## What it costs
+
+`fill` on 2026-12-26 at e5895108, on a Tesla T4 (driver 580, Vulkan) against 4
+threads of a 2.0 GHz Xeon, best of 11 interleaved runs, in microseconds:
+
+| Kernel | Elements | GPU | 4 threads | 1 thread |
+|---|---|---|---|---|
+| collatz | 4,000 | 1,035 | 545 | 681 |
+| collatz | 16,000 | 1,163 | 1,683 | 2,940 |
+| collatz | 4,000,000 | 44,367 | 407,634 | 902,386 |
+| mandelbrot, `--native-float` | 16,000 | 1,995 | 1,357 | 1,861 |
+| mandelbrot, `--native-float` | 64,000 | 2,424 | 5,014 | 7,385 |
+| mandelbrot, `--native-float` | 4,000,000 | 17,168 | 363,089 | 1,000,376 |
+| `i * k + 1` | 256,000 | 1,918 | 2,615 | 1,176 |
+| `i * k + 1` | 4,000,000 | 29,587 | 42,756 | 20,062 |
+
+The same day at d32e2a1b, with `reduce`, on an RTX 3060 (driver 610.88) and the
+Radeon GPU inside a Ryzen 5 9600X against 12 threads of that CPU, the fastest
+of three runs of 11 turns, in microseconds. The threads and the one thread are
+those of the RTX runs:
+
+| Kernel | Elements | RTX 3060 | Radeon | 12 threads | 1 thread |
+|---|---|---|---|---|---|
+| collatz | 16,000 | 553 | 1,677 | 392 | 1,221 |
+| collatz | 64,000 | 566 | 4,989 | 828 | 5,136 |
+| collatz | 4,000,000 | 4,028 | 293,844 | 49,435 | 371,431 |
+| mandelbrot, `--native-float` | 256,000 | 2,193 | 2,661 | 1,963 | 8,066 |
+| mandelbrot, `--native-float` | 1,000,000 | 4,874 | 8,450 | 9,350 | 51,938 |
+| mandelbrot, `--native-float` | 4,000,000 | 16,117 | 31,926 | 48,615 | 361,199 |
+| `i * k + 1` | 1,000,000 | 1,495 | 1,904 | 2,359 | 1,245 |
+| `i * k + 1` | 4,000,000 | 4,302 | 5,109 | 10,706 | 5,085 |
+| `reduce` of `a + b` | 64,000 | 1,099 | 1,042 | 374 | 5 |
+| `reduce` of `a + b` | 4,000,000 | 21,726 | 23,098 | 12,686 | 476 |
+
+A small `fill` takes the T4 1 to 2 ms and the RTX 0.5 to 0.8 ms, so either wins
+where the threads need more than about 2 ms. The Radeon loses `collatz` to the
+threads at every size. A `fill` of a few operations is fastest on one thread,
+because the array has to cross to the GPU or to a thread; of the three GPUs only
+the RTX passed it, at 4,000,000 elements. A `reduce` with one addition belongs
+on one thread, which took a twenty-sixth of the threads' time and a forty-fifth
+of the RTX's. A program chooses its device by that: no `open` measures it.
 
 ## What the language has, and lacks
 

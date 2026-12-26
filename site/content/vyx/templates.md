@@ -27,7 +27,7 @@ An attribute whose value is `None` is left out. One that HTML reads by its prese
 
 ## Lists {#for}
 
-`v-for` repeats an element over an array. It needs a `:key`, a value that tells one item from another, so a row that moves keeps its element, its focus and its [state](/vyx/state.html).
+`v-for` repeats an element over an array. It needs a `:key`, a value that tells one item from another, so a row that moves keeps its element, its focus and its [state](/vyx/state.html). Put it on the element that repeats: on a `<template>` it does not compile, since a browser shows nothing a `<template>` holds.
 
 ```html
 <li v-for="post in posts" :key="post.id">{{ post.title }}</li>

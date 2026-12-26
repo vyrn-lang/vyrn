@@ -1,0 +1,36 @@
+// Answers each line of its input.
+import { read } from "./calcread"
+import { eval } from "./calctree"
+import { print } from "std/io"
+
+fn calculate(text: String) -> Result<Int64, String> {
+    return eval(read(text)?)
+}
+
+fn answer(text: String) -> String {
+    return match calculate(text) {
+        Ok(n) => "\{text} = \{n}",
+        Err(why) => "\{text}: \{why}",
+    }
+}
+
+test "products come before sums" {
+    assertEq(answer("1 + 2 * 3"), "1 + 2 * 3 = 7")
+    assertEq(answer("(1 + 2) * 3"), "(1 + 2) * 3 = 9")
+}
+
+test "a mistake says where it is" {
+    assertEq(answer("1 +"), "1 +: expected a number at 3")
+    assertEq(answer("4 / (2 - 2)"), "4 / (2 - 2): division by zero")
+}
+
+export fn demo() -> String {
+    return String.join([answer("1 + 2 * 3"), answer("(8 - 2) / 3"), answer("2 * (3"), answer("7 & 1")], "\n")
+}
+
+fn main() -> Int64 {
+    while let Some(line) = readLine() {
+        print(answer(line))
+    }
+    return 0
+}

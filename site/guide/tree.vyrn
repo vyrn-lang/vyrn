@@ -1,0 +1,31 @@
+// A union may hold itself, and may take a type parameter.
+type Leaf = {}
+
+type Node<T> = { left: Tree<T>, value: T, right: Tree<T> }
+
+type Tree<T> = Leaf | Node<T>
+
+fn insert(t: consume Tree<Int64>, x: Int64) -> Tree<Int64> {
+    return match consume t {
+        Leaf => Node(Leaf, x, Leaf),
+        Node(l, v, r) => if x < v { Node(insert(l, x), v, r) } else { Node(l, v, insert(r, x)) },
+    }
+}
+
+fn walk(t: Tree<Int64>, out: modify Array<String>) {
+    if let Node(l, v, r) = t {
+        walk(l, out)
+        out.push(v.toString())
+        walk(r, out)
+    }
+}
+
+export fn demo() -> String {
+    let mut t: Tree<Int64> = Leaf
+    for x in [5, 2, 8, 1, 9] {
+        t = insert(t, x)
+    }
+    let mut out: Array<String> = []
+    walk(t, out)
+    return String.join(out, " ")
+}

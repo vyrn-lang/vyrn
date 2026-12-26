@@ -684,6 +684,7 @@ import { Request, Response } from "std/message"
 const LIVE_ROOT: &str = "\
 import { mount, surface, event, Frames, Live, Route, Socket, Wire } from \"std/http\"
 import { sse, ws } from \"std/live\"
+import { WebSocket } from \"std/websocket\"
 import * as api from \"./notes.http\"
 import * as stream from \"std/stream\"
 
@@ -704,12 +705,16 @@ fn feed(req: Request, ps: Map<String, String>, since: Int64) -> Stream<String> {
     return stream.unfold(since, feedStep)
 }
 
+fn talk(client: WebSocket, req: Request, ps: Map<String, String>) {
+    await client.sendText(\"hi\")
+}
+
 fn feeds() -> Array<Live> {
     return [sse(\"/notes/live\", feed).retryAfter(2500).resumable()]
 }
 
 fn sockets() -> Array<Socket> {
-    return [ws(\"/notes/socket\", feed).closeCode(1001).subprotocol(\"notes.v1\").maxFrame(4096)]
+    return [ws(\"/notes/socket\", talk).closeCode(1001).subprotocol(\"notes.v1\").maxFrame(4096)]
 }
 
 fn hit(path: String, lastId: String) -> String {

@@ -262,10 +262,10 @@ test "every chapter and every module publishes a markdown twin" {
 test "a chapter's markdown carries its programs and its prose" {
     let md = markdownOf("/guide/getting-started")
     assert(md.startsWith("# Getting started\n"))
-    assert(md.contains("\n## Install and check\n"))
+    assert(md.contains("\n## Install\n"))
     assert(md.contains("```vyrn\n"))
     assert(md.contains("fn main() -> Int64"))
-    assert(md.contains("Built output:\n\n```\nhello, world\n```"))
+    assert(md.contains("Built output:\n\n```\n3 by 4 is 12\n```"))
     assert(!md.contains("\n\n\n"))
     assert(!md.contains("<code>"))
     assert(!md.contains("<a href"))

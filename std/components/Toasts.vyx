@@ -1,0 +1,19 @@
+<script>
+props {
+    /// The accessible name of the place where messages appear.
+    label: String = "Notifications",
+    /// The key that moves the focus here.
+    hotkey: String = "F8",
+}
+</script>
+<template>
+<section class="toasts" popover="manual" tabindex="-1" data-toasts :aria-label="label" :data-hotkey="hotkey"><slot/></section>
+</template>
+<style>
+.toasts {
+    position: fixed;
+    inset: auto 0 0 auto;
+    margin: 0;
+}
+.toasts:has(> :not([hidden])) { display: grid; }
+</style>

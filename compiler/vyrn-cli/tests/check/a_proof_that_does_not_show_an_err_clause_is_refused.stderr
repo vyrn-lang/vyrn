@@ -1,0 +1,1 @@
+a_proof_that_does_not_show_an_err_clause_is_refused.vyrn:1:4: the proof of `first` does not hold: `omega` finds no linear proof of `result`, at the goal `xs.length >= 1 |- xs[0] >= 99`

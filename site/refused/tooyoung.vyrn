@@ -1,0 +1,6 @@
+type Age = Int64 where value >= 18
+
+fn main() -> Int64 {
+    let a = Age(5)
+    return a
+}

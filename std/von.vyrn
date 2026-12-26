@@ -250,16 +250,17 @@ fn colOffset(src: Array<UInt8>, start: Int64, col: Int64) -> Int64 {
 }
 
 /// The source text of the number at `line`/`col`, to the first byte that is no
-/// digit, letter, `_` or `.`. The one place the reader looks past `lex()`:
+/// digit, letter, `_`, `.` or sign of a float's exponent. The one place the reader looks past `lex()`:
 /// `0777`, `777` and `0x309` lex to the same integer.
-fn rawNumber(p: modify VonP, line: Int64, col: Int64) -> String {
+fn rawNumber(p: modify VonP, line: Int64, col: Int64, isFloat: Bool) -> String {
     let from = lineStartOffset(p, line)
     let start = colOffset(p.src, from, col)
     let mut out: Array<UInt8> = []
     let mut i = start
     while i < p.src.length {
         let b = p.src[i]
-        if isDecimalByte(b) || b == '_' || (b | 0x20 >= 'a' && b | 0x20 <= 'z') {
+        let signed = isFloat && i > start && isExponentByte(p.src[i - 1])
+        if isDecimalByte(b) || b == '_' || (b | 0x20 >= 'a' && b | 0x20 <= 'z') || (signed && isSignByte(b)) {
             out.push(b)
             i = i + 1
         } else {
@@ -276,12 +277,20 @@ fn isDecimalByte(b: UInt8) -> Bool {
     return (b >= '0' && b <= '9') || b == '.'
 }
 
-/// The refusal of a number no VON document holds, which Vyrn may read (`0xff`,
-/// `1_000`) or not (`1e9`), or `""` where `raw` is decimal digits.
-fn notDecimal(raw: String, line: Int64, col: Int64) -> String {
+fn isExponentByte(b: UInt8) -> Bool {
+    return b == 'e' || b == 'E'
+}
+
+fn isSignByte(b: UInt8) -> Bool {
+    return b == '+' || b == '-'
+}
+
+/// The refusal of a number Vyrn reads and no VON document holds (`0xff`,
+/// `1_000`), or `""` where `raw` is written in decimal.
+fn notDecimal(raw: String, line: Int64, col: Int64, isFloat: Bool) -> String {
     for b in bytes(raw) {
-        if !isDecimalByte(b) {
-            return "line " + line.toString() + ", col " + col.toString() + ": `" + raw + "` is not a VON number \u{2014} VON writes decimal digits and nothing else: no hex, no exponent, no digit separator"
+        if !(isDecimalByte(b) || (isFloat && (isExponentByte(b) || isSignByte(b)))) {
+            return "line " + line.toString() + ", col " + col.toString() + ": `" + raw + "` is not a VON number \u{2014} VON writes a number in decimal: no hex, no binary, no digit separator"
         }
     }
     return ""
@@ -302,8 +311,8 @@ fn readNumber(p: modify VonP, sign: String) -> Result<Von, String> {
     let isFloat = kindAt(p) == "float"
     let nline = tokLine(p)
     let ncol = tokCol(p)
-    let raw = rawNumber(p, nline, ncol)
-    let bad = notDecimal(raw, nline, ncol)
+    let raw = rawNumber(p, nline, ncol, isFloat)
+    let bad = notDecimal(raw, nline, ncol, isFloat)
     if bad != "" {
         return Err(bad)
     }
@@ -702,9 +711,9 @@ fn firstErrorToken(p: modify VonP) -> String {
         if p.toks[i].kind == "error" {
             let line = p.toks[i].line
             let col = p.toks[i].col
-            let raw = rawNumber(p, line, col)
+            let raw = rawNumber(p, line, col, true)
             if raw != "" && raw[0] >= '0' && raw[0] <= '9' {
-                let bad = notDecimal(raw, line, col)
+                let bad = notDecimal(raw, line, col, true)
                 if bad != "" {
                     return bad
                 }
@@ -796,8 +805,8 @@ fn requireName(kind: String, n: String) {
 }
 
 /// Whether `raw` is a VON number of `kind` (`integer` or `float`): an optional
-/// `-`, digits with no leading zero, and for a float a `.` and at least one
-/// digit. Exactly what the reader accepts.
+/// `-`, digits with no leading zero, and for a float a `.` with digits, an
+/// exponent, or both. Exactly what the reader accepts.
 fn numberOk(raw: String, kind: String) -> Bool {
     let ba = bytes(raw)
     let mut i = 0
@@ -814,10 +823,11 @@ fn numberOk(raw: String, kind: String) -> Bool {
     if i - intStart > 1 && ba[intStart] == '0' {
         return false
     }
-    if kind == "float" {
-        if i >= ba.length || ba[i] != '.' {
-            return false
-        }
+    if kind != "float" {
+        return i == ba.length
+    }
+    let intEnd = i
+    if i < ba.length && ba[i] == '.' {
         i = i + 1
         let fracStart = i
         while i < ba.length && ba[i] >= '0' && ba[i] <= '9' {
@@ -827,7 +837,20 @@ fn numberOk(raw: String, kind: String) -> Bool {
             return false
         }
     }
-    return i == ba.length
+    if i < ba.length && isExponentByte(ba[i]) {
+        i = i + 1
+        if i < ba.length && isSignByte(ba[i]) {
+            i = i + 1
+        }
+        let expStart = i
+        while i < ba.length && ba[i] >= '0' && ba[i] <= '9' {
+            i = i + 1
+        }
+        if i == expStart {
+            return false
+        }
+    }
+    return i > intEnd && i == ba.length
 }
 
 /// A `VInt` or `VFloat`'s raw text; panics if it is not a VON number. The
@@ -835,7 +858,7 @@ fn numberOk(raw: String, kind: String) -> Bool {
 /// emits.
 fn emitNumber(kind: String, raw: String) -> String {
     if numberOk(raw, kind) == false {
-        panic("von: `" + raw + "` is not a usable " + kind + " \u{2014} a `VInt`/`VFloat` holds the RAW text of a decimal literal (an optional `-`, then digits with no leading zero, and for a float a `.` and more digits); VON has no hex, no exponent and no digit separator")
+        panic("von: `" + raw + "` is not a usable " + kind + " \u{2014} a `VInt`/`VFloat` holds the RAW text of a decimal literal (an optional `-`, then digits with no leading zero, and for a float a `.` and more digits, an exponent, or both); VON has no hex and no digit separator")
     }
     return raw.copy()
 }
@@ -1062,20 +1085,10 @@ fn isIdent(s: String) -> Bool {
     return isKeyword(s) == false
 }
 
-/// Whether a JSON number's raw text has an exponent, which VON cannot spell.
-fn hasExponent(raw: String) -> Bool {
+/// Whether a JSON number's raw text is a float: it has a `.` or an exponent.
+fn isFloatText(raw: String) -> Bool {
     for b in bytes(raw) {
-        if b == 'e' || b == 'E' {
-            return true
-        }
-    }
-    return false
-}
-
-/// Whether a JSON number's raw text is a float (it has a `.`).
-fn hasPoint(raw: String) -> Bool {
-    for b in bytes(raw) {
-        if b == '.' {
+        if b == '.' || isExponentByte(b) {
             return true
         }
     }
@@ -1087,22 +1100,11 @@ fn jsonValueToVon(j: Json, path: String) -> Result<Von, String> {
     return match j {
         JNull => Err(path + ": VON has no null \u{2014} a value that may be absent is an `Option` field, and an absent field is `None`"),
         JBool(b) => Ok(VBool(b)),
-        JNum(raw) => jsonNumberToVon(raw, path),
+        JNum(raw) => if isFloatText(raw) { Ok(VFloat(raw.copy())) } else { Ok(VInt(raw.copy())) },
         JStr(s) => Ok(VStr(s.copy())),
         JArr(items) => jsonArrayToVon(items, path),
         JObj(fields) => jsonObjectToVon(fields, path),
     }
-}
-
-/// One JSON number as VON; an exponent is refused.
-fn jsonNumberToVon(raw: String, path: String) -> Result<Von, String> {
-    if hasExponent(raw) {
-        return Err(path + ": `" + raw + "` is written with an exponent, and VON has no exponent form \u{2014} write the digits out")
-    }
-    if hasPoint(raw) {
-        return Ok(VFloat(raw.copy()))
-    }
-    return Ok(VInt(raw.copy()))
 }
 
 fn jsonArrayToVon(items: Array<Json>, path: String) -> Result<Von, String> {
@@ -1226,6 +1228,8 @@ N {
     exact: 9007199254740993,
     neg: -3,
     f: 1.50,
+    tiny: 2.5e-7,
+    huge: -1E+30,
 }
 """
     assertEq(roundTrip(src), src)
@@ -1242,10 +1246,10 @@ N { mode: 0777 }
 """), "line 3, col 11: `0777` has a leading zero; write it as a decimal number, or quote it if it is text")
 }
 
-test "a number is decimal digits and nothing else" {
-    let want = " is not a VON number \u{2014} VON writes decimal digits and nothing else: no hex, no exponent, no digit separator"
+test "a number is written in decimal" {
+    let want = " is not a VON number \u{2014} VON writes a number in decimal: no hex, no binary, no digit separator"
     assertEq(parseErr("import type { N } from \"./n\"\n\nN { a: 0xff }\n"), "line 3, col 8: `0xff`" + want)
-    assertEq(parseErr("import type { N } from \"./n\"\n\nN { a: 1e9 }\n"), "line 3, col 8: `1e9`" + want)
+    assertEq(parseErr("import type { N } from \"./n\"\n\nN { a: 0xe5 }\n"), "line 3, col 8: `0xe5`" + want)
     assertEq(parseErr("import type { N } from \"./n\"\n\nN { a: 1_000 }\n"), "line 3, col 8: `1_000`" + want)
     // `+1` applies an operator, and VON has none.
     assertEq(parseErr("import type { N } from \"./n\"\n\nN { a: +1 }\n"), "line 3, col 8: `+` is not a VON value \u{2014} a VON document is pure data: no operators, no calls, no bindings")
@@ -1351,7 +1355,7 @@ test "a JSON document converts to a VON starting point" {
     let j: Json = JObj([
         JsonField { key: "name", value: JStr("shelf") },
         JsonField { key: "port", value: JNum("8443") },
-        JsonField { key: "ratio", value: JNum("1.5") },
+        JsonField { key: "ratio", value: JNum("1.5e-9") },
         JsonField { key: "debug", value: JBool(false) },
         JsonField { key: "audience", value: JObj([JsonField { key: "server", value: JArr([JStr("server")]) }]) },
     ])
@@ -1360,7 +1364,7 @@ test "a JSON document converts to a VON starting point" {
 Manifest {
     name: "shelf",
     port: 8443,
-    ratio: 1.5,
+    ratio: 1.5e-9,
     debug: false,
     audience: [
         "server": ["server"],
@@ -1374,7 +1378,6 @@ Manifest {
 
 test "the conversion refuses what VON has no spelling for" {
     assertEq(converted(JObj([JsonField { key: "main", value: JNull }])), "ERR: main: VON has no null \u{2014} a value that may be absent is an `Option` field, and an absent field is `None`")
-    assertEq(converted(JObj([JsonField { key: "size", value: JNum("1e9") }])), "ERR: size: `1e9` is written with an exponent, and VON has no exponent form \u{2014} write the digits out")
     assertEq(converted(JObj([JsonField { key: "a-b", value: JNum("1") }])), "ERR: `a-b` is not a Vyrn identifier, so it cannot be a field of `Manifest` \u{2014} hold those members in a `Map<String, V>` field instead")
     assertEq(converted(JArr([])), "ERR: a VON document's top value is a named record, and this JSON document is not an object")
 }

@@ -19,14 +19,6 @@ type FieldKind = String where value =~ "text|email|password|search|tel|url"
 
 The kinds of `<input>` that take typed text.
 
-## DateText
-
-```vyrn
-type DateText = String where value =~ "|[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-```
-
-A date as `YYYY-MM-DD`, or "" for none.
-
 ## TimeText
 
 ```vyrn
@@ -51,6 +43,14 @@ type GroupLook = String where value =~ "list|row|segments"
 
 How the answers of a `<Group>` stand.
 
+## Corner
+
+```vyrn
+type Corner = String where value =~ "(top|bottom)-(start|end)"
+```
+
+The corner of the window where `<Toasts>` stands.
+
 ## Side
 
 ```vyrn
@@ -67,6 +67,38 @@ type ButtonCommand = String where value =~ "|show-modal|close|request-close|show
 
 What a `<Button>` tells the element its `target` names, "" for nothing: a command the
 browser runs, or `--name` for a script's own.
+
+## PinLength
+
+```vyrn
+type PinLength = Int64 where value >= 4 && value <= 8
+```
+
+How many characters a `<PinInput>` takes.
+
+## pinPattern
+
+```vyrn
+fn pinPattern(length: PinLength, letters: Bool) -> String
+```
+
+The `pattern` of a code of `length` digits, or of digits and Latin letters.
+
+## pinKeys
+
+```vyrn
+fn pinKeys(letters: Bool) -> String
+```
+
+The keyboard a phone shows for a code.
+
+## ratingChoices
+
+```vyrn
+fn ratingChoices(labels: Array<String>) -> Array<Choice>
+```
+
+`labels` as the answers of a `<Rating>`, whose values count from 1.
 
 ## hintId
 

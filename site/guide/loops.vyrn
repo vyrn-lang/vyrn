@@ -1,0 +1,51 @@
+// Three loops: over the elements of an array, over a range of numbers, and
+// while a condition holds.
+fn sum(xs: Array<Int64>) -> Int64 {
+    let mut total = 0
+    for x in xs {
+        total = total + x
+    }
+    return total
+}
+
+fn indexOfFirst(xs: Array<String>, wanted: String) -> Int64 {
+    for i in 0..xs.length {
+        if xs[i] == wanted {
+            return i
+        }
+    }
+    return -1
+}
+
+fn digits(n: Int64) -> Int64 {
+    let mut left = n
+    let mut count = 1
+    while left >= 10 {
+        left = left / 10
+        count = count + 1
+    }
+    return count
+}
+
+fn oddsBelow(limit: Int64) -> String {
+    let mut out: Array<String> = []
+    for i in 0..100 {
+        if i >= limit {
+            break
+        }
+        if i % 2 == 0 {
+            continue
+        }
+        out.push(i.toString())
+    }
+    return String.join(out, " ")
+}
+
+export fn demo() -> String {
+    return String.join([
+        "sum        \{sum([3, 4, 5])}",
+        "index      \{indexOfFirst(["a", "b", "c"], "c")}",
+        "digits     \{digits(40960)}",
+        "odd        \{oddsBelow(10)}",
+    ], "\n")
+}

@@ -1,4 +1,4 @@
-// How long a fill takes on the GPU, on CPU threads and on one thread. Run by hand, as a native
+// How long a fill and a sum take on the GPU, on CPU threads and on one thread. Run by hand, as a native
 // program; `VYRN_GPU_LOG=1` names the GPU.
 // Each row is the fastest and the middle of 11 turns, and a turn times all three in order. The
 // first GPU turn also makes the kernel ready, and stands alone.
@@ -92,6 +92,30 @@ fn compare<D: Kernels, R: Eq>(dev: D, name: String, n: Int64, f: fn(Int64) -> R 
     print("\{name} \{n}: gpu \{row(gpu)}, threads \{row(threads)}, one thread \{row(one)}, first gpu \{first} us, same results: \{same}")
 }
 
+fn sums<D: Kernels>(dev: D, n: Int64) {
+    let cpu = Cpu.threads()
+    let xs = oneFill(n, i -> i * 7 % 1009)
+    let mut gpu: Array<Int64> = []
+    let mut threads: Array<Int64> = []
+    let mut one: Array<Int64> = []
+    let mut same = true
+    for turn in 0..11 {
+        let a = monotonic()
+        let x = dev.reduce(xs, turn, (a, b) -> a + b)
+        let b = monotonic()
+        let y = cpu.reduce(xs, turn, (a, b) -> a + b)
+        let c = monotonic()
+        let mut z = turn
+        for v in xs { z = z + v }
+        let d = monotonic()
+        gpu.push(b - a)
+        threads.push(c - b)
+        one.push(d - c)
+        if x != z || y != z { same = false }
+    }
+    print("sum \{n}: gpu \{row(gpu)}, threads \{row(threads)}, one thread \{row(one)}, same results: \{same}")
+}
+
 fn main() -> Int64 {
     let k = 3
     print("\{workers()} workers; microseconds, fastest (middle) of 11")
@@ -100,6 +124,7 @@ fn main() -> Int64 {
         for n in sizes {
             compare(dev, "cheap", n, i -> i * k + 1)
             compare(dev, "collatz", n, collatz)
+            sums(dev, n)
         }
     } else {
         print("no GPU")

@@ -471,6 +471,7 @@ fn in_unit(r: &Recorded, unit: u32) -> Recorded {
         trapped: r.trapped.iter().map(at).collect(),
         owned: (r.owned.iter()).map(|(k, c)| (at(k), c.clone())).collect(),
         coercions: r.coercions.clone(),
+        entered: r.entered.clone(),
     }
 }
 

@@ -1,0 +1,12 @@
+fn first(xs: Array<Int64>, key: Int64) -> Option<Int64> where (value == Some(i) ==> 0 <= i && i < xs.length && xs[i] == key) && (value == None ==> xs.length >= 0) {
+    if xs.length == 1 && xs[0] == key {
+        return Some(0)
+    }
+    return None
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

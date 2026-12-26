@@ -1,0 +1,117 @@
+// The proof holds a text or an inner array by its length and a record in an
+// array by its fields apart, so what a call says of one value says nothing
+// of another with that length or that field.
+import { Asc, before } from "std/order"
+
+fn ordered(xs: Array<String>, c: String) -> Bool where value ==> all(k in 0..1, before<Asc<String>>(xs[k], c)) {
+    if xs.length < 2 {
+        return false
+    }
+    if xs[0].byteLength == xs[1].byteLength {
+        return before<Asc<String>>(xs[1], c)
+    }
+    return false
+}
+
+fn sameText(a: String, b: String) -> Bool {
+    return a == b
+}
+fn elements(xs: Array<String>, c: String) -> Bool where value ==> all(k in 0..1, sameText(xs[k], c)) {
+    if xs.length < 2 {
+        return false
+    }
+    if xs[0].byteLength == xs[1].byteLength {
+        return sameText(xs[1], c)
+    }
+    return false
+}
+
+fn equalTexts(a: String, b: String) -> Int64 where value == 1 {
+    if a.byteLength == b.byteLength {
+        if a == b {
+        return 1
+    }
+        return 0
+    }
+    return 1
+} proof {
+    case result => omega
+}
+
+fn names(a: String, b: String, c: String) -> Bool where value ==> all(k in 0..1, sameText(a, c)) {
+    if a.byteLength != b.byteLength {
+        return false
+    }
+    if a.byteLength != c.byteLength {
+        return false
+    }
+    return sameText(b, c)
+}
+
+fn sameFirst(a: Array<Int64>, b: Array<Int64>) -> Bool {
+    if a.length == 0 || b.length == 0 {
+        return true
+    }
+    return a[0] == b[0]
+}
+fn inner(xs: Array<Array<Int64>>, c: Array<Int64>) -> Bool where value ==> all(k in 0..1, sameFirst(xs[k], c)) {
+    if xs.length < 2 {
+        return false
+    }
+    if xs[0].length == xs[1].length {
+        return sameFirst(xs[1], c)
+    }
+    return false
+}
+
+type P = { id: Int64, name: String }
+fn sameName(a: P, b: P) -> Bool {
+    return a.name == b.name
+}
+fn people(xs: Array<P>, c: P) -> Bool where value ==> all(k in 0..1, sameName(xs[k], c)) {
+    if xs.length < 2 {
+        return false
+    }
+    if xs[0].id == xs[1].id {
+        return sameName(xs[1], c)
+    }
+    return false
+}
+
+type Q = { id: Int64, age: Int64 }
+fn byAge(xs: Array<Q>, c: Q) -> Bool where value ==> all(k in 0..1, before<Asc<Q, age>>(xs[k], c)) {
+    if xs.length < 2 {
+        return false
+    }
+    if xs[0].id == xs[1].id {
+        return before<Asc<Q, age>>(xs[1], c)
+    }
+    return false
+}
+
+fn person(a: P, b: P, c: P) -> Bool where value ==> all(k in 0..1, sameName(a, c)) {
+    if a.id != b.id {
+        return false
+    }
+    if a.name.byteLength != b.name.byteLength {
+        return false
+    }
+    return sameName(b, c)
+}
+
+type A = { s: String }
+type B = {}
+type U = A | B
+fn sameUnion(a: U, b: U) -> Bool {
+    return true
+}
+fn unions(xs: Array<U>, a: U, c: U) -> Bool where value ==> all(k in 0..1, sameUnion(xs[k], c)) {
+    if xs.length < 2 {
+        return false
+    }
+    return sameUnion(xs[1], c)
+}
+
+fn main() -> Int64 {
+    return 0
+}

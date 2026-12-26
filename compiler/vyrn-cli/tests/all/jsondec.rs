@@ -17,7 +17,7 @@ use vyrn_frontend::hash::sha256_hex;
 use crate::common;
 
 /// The transcript's SHA-256.
-const CORPUS_DIGEST: &str = "0faf52a96e701fbe47ee43a69712bc8720a502e94d6e53ac05caec7e3f8047da";
+const CORPUS_DIGEST: &str = "33a2a22b6faed5baf7b6601d7cc8696215280e4e14ec6f7c6b2fb5e18fd446b7";
 
 fn repo_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -569,8 +569,8 @@ fn the_decode_corpus_answers_exactly_this() {
         row("i64", "{\"v\":1.0}"),
         "json.type@v: expected integer, found number"
     );
-    assert_eq!(row("f64", "{\"v\":1}"), "ok {\"v\":1.000000}");
-    assert_eq!(row("f64", "{\"v\":-0.5}"), "ok {\"v\":-0.500000}");
+    assert_eq!(row("f64", "{\"v\":1}"), "ok {\"v\":1.0}");
+    assert_eq!(row("f64", "{\"v\":-0.5}"), "ok {\"v\":-0.5}");
     // A base-type failure suppresses the predicate: one issue, not two.
     assert_eq!(
         row("age", "{\"v\":0}"),

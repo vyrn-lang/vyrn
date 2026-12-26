@@ -1,0 +1,10 @@
+// Each named glyph becomes a function that returns the drawing.
+import { print } from "std/io"
+import { toHtmlString } from "std/html"
+import { icons } from "std/icons"
+import * as icon from icons("bytesize", "search book")
+
+fn main() -> Int64 {
+    print(toHtmlString(icon.search()))
+    return 0
+}

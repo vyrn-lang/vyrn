@@ -1,0 +1,22 @@
+// A generator annotation. It receives the declaration it stands on and writes
+// code beside it: here a header line and a function that writes a row.
+import { join } from "std/code"
+
+export gen fn csv(t: TypeCode, iface: ModuleInterface) -> Code {
+    let mut titles: Array<String> = []
+    let mut cells: Array<Code> = []
+    for field in t.info.shape[0].members {
+        titles.push(field.name.copy())
+        cells.push(vyrn"row.\{name(field.name)}.toString()")
+    }
+    let made = name("csvOf" + t.info.name)
+    return vyrn"""
+        fn \{made}(rows: Array<\{name(t.info.name)}>) -> String {
+            let mut lines: Array<String> = [\{String.join(titles, ",")}]
+            for row in rows {
+                lines.push(String.join([\{join(cells, vyrn", ")}], ","))
+            }
+            return String.join(lines, "\\n")
+        }
+        """
+}

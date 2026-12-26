@@ -1,0 +1,14 @@
+<script>
+import * as base from components("std/components")
+import { components } from "std/vyx"
+
+props {
+    /// The id of the list.
+    id: String,
+    /// The accessible name of the list.
+    label: String,
+}
+</script>
+<template>
+<MenuLook><base.ContextMenu :id="id" :label="label"><slot name="area" slot="area"/><slot/></base.ContextMenu></MenuLook>
+</template>

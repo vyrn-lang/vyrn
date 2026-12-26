@@ -1,0 +1,19 @@
+// What a browser sends for a form: `name=Ada+L&words=hi%21`.
+import { urlDecode } from "std/codecs"
+
+/// The value of one field of a form, as a browser sends it.
+export fn formValue(body: String, name: String) -> String {
+    for pair in body.split("&") {
+        if pair.startsWith(name + "=") {
+            let raw = pair.substring(name.byteLength + 1, pair.byteLength)
+            return urlDecode(raw.replace("+", " ")) ?? ""
+        }
+    }
+    return ""
+}
+
+test "a field of a form is decoded" {
+    assertEq(formValue("name=Ada+L&words=hi%21", "name"), "Ada L")
+    assertEq(formValue("name=Ada+L&words=hi%21", "words"), "hi!")
+    assertEq(formValue("name=Ada", "words"), "")
+}

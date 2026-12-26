@@ -400,6 +400,7 @@ fn helper(name: impl Into<String>, base: Type, predicate: Option<Expr>) -> TypeD
         proved: false,
         written: None,
         sum: None,
+        released: false,
         name: name.into(),
         exported: false,
         export_to: Vec::new(),

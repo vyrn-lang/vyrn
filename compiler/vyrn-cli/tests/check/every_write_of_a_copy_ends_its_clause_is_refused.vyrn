@@ -1,0 +1,233 @@
+// Each write of a copy, a pop included, ends what a clause said of its source.
+
+type In = { n: Int64 }
+type Box = { n: Int64, xs: Array<Int64>, m: Map<Int64, Int64>, inner: In }
+
+fn ok(b: Box) -> Bool {
+    return b.n < 4 && b.xs.length > 2 && b.m.has(1) && b.inner.n == 0
+}
+
+fn need(b: Box where ok(value)) -> Int64 {
+    return b.n
+}
+
+fn okx(b: Array<In>) -> Bool {
+    return b.length > 0 && b[0].n == 0
+}
+
+fn needx(b: Array<In> where okx(value)) -> Int64 {
+    return b.length
+}
+
+fn oki(b: Array<Int64>) -> Bool {
+    return b.length > 0 && b[0] == 0
+}
+
+fn needi(b: Array<Int64> where oki(value)) -> Int64 {
+    return b.length
+}
+
+fn setn(n: modify Int64) {
+    n = 9
+}
+
+fn nine() -> Array<Int64> {
+    return [9]
+}
+
+fn cut(xs: modify Array<Int64>) {
+    let gone = xs.pop()
+}
+
+fn w1(b: Box) -> Int64 {
+    if ok(b) {
+        let mut c = b.copy()
+        c.n = 9
+        return need(c)
+    }
+    return 0
+}
+
+fn w2(b: Box) -> Int64 {
+    if ok(b) {
+        let mut c = b.copy()
+        c.xs[0] = 9
+        return need(c)
+    }
+    return 0
+}
+
+fn w3(b: Box) -> Int64 {
+    if ok(b) {
+        let mut c = b.copy()
+        c.xs.push(9)
+        return need(c)
+    }
+    return 0
+}
+
+fn w4(b: Box) -> Int64 {
+    if ok(b) {
+        let mut c = b.copy()
+        let gone = c.xs.pop()
+        return need(c)
+    }
+    return 0
+}
+
+fn w5(b: Box) -> Int64 {
+    if ok(b) {
+        let mut c = b.copy()
+        c.m[2] = 9
+        return need(c)
+    }
+    return 0
+}
+
+fn w6(b: Box) -> Int64 {
+    if ok(b) {
+        let mut c = b.copy()
+        let gone = c.m.remove(1)
+        return need(c)
+    }
+    return 0
+}
+
+fn w7(b: Box) -> Int64 {
+    if ok(b) {
+        let mut c = b.copy()
+        c.inner.n = 9
+        return need(c)
+    }
+    return 0
+}
+
+fn w8(b: Box) -> Int64 {
+    if ok(b) {
+        let mut c = b.copy()
+        c.inner = In { n: 9 }
+        return need(c)
+    }
+    return 0
+}
+
+fn w9(b: Box) -> Int64 {
+    if ok(b) {
+        let mut c = b.copy()
+        setn(c.n)
+        return need(c)
+    }
+    return 0
+}
+
+fn w10(b: Box) -> Int64 {
+    if ok(b) {
+        let mut c = b.copy()
+        cut(c.xs)
+        return need(c)
+    }
+    return 0
+}
+
+fn w11(b: Box) -> Int64 {
+    if ok(b) {
+        let mut c = b.copy()
+        c.xs = []
+        return need(c)
+    }
+    return 0
+}
+
+fn w12(b: Box) -> Int64 {
+    if ok(b) {
+        let mut c = b.copy()
+        c.n += 9
+        return need(c)
+    }
+    return 0
+}
+
+fn w13(b: Array<In>) -> Int64 {
+    if okx(b) {
+        let mut c = b.copy()
+        c[0].n = 9
+        return needx(c)
+    }
+    return 0
+}
+
+fn w14(b: Array<In>) -> Int64 {
+    if okx(b) {
+        let mut c = b.copy()
+        c[0] = In { n: 9 }
+        return needx(c)
+    }
+    return 0
+}
+
+fn w16(b: Array<In>) -> Int64 {
+    if okx(b) {
+        let mut c = b.copy()
+        c.push(In { n: 9 })
+        return needx(c)
+    }
+    return 0
+}
+
+fn w17(b: Array<In>) -> Int64 {
+    if okx(b) {
+        let mut c = b.copy()
+        let gone = c.pop()
+        return needx(c)
+    }
+    return 0
+}
+
+fn w18(b: Array<Int64>) -> Int64 {
+    if oki(b) {
+        let mut c = b.copy()
+        c[0] += 9
+        return needi(c)
+    }
+    return 0
+}
+
+fn w19(b: Array<Int64>) -> Int64 {
+    if oki(b) {
+        let mut c = b.copy()
+        c.push(9)
+        return needi(c)
+    }
+    return 0
+}
+
+fn w20(b: Array<Int64>) -> Int64 {
+    if oki(b) {
+        let mut c = b.copy()
+        c = nine()
+        return needi(c)
+    }
+    return 0
+}
+
+fn w21(b: Array<Int64>) -> Int64 {
+    if oki(b) {
+        let mut c = b.copy()
+        let gone = c.swapRemove(0)
+        return needi(c)
+    }
+    return 0
+}
+
+fn w23(b: Array<Int64>) -> Int64 {
+    if oki(b) {
+        let mut c = b.copy()
+        cut(c)
+        return needi(c)
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    return 0
+}

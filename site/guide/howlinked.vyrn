@@ -1,0 +1,25 @@
+// A list where an element is removed from the middle in one step. `std/slots`
+// holds the elements, and a handle names one without borrowing it.
+import { Slots, Handle, newSlots, insert, get, remove, alive } from "std/slots"
+
+type Job = { name: String, after: Option<Handle<Job>> }
+
+export fn demo() -> String {
+    let mut jobs: Slots<Job> = newSlots()
+    let fetch = insert(jobs, Job { name: "fetch", after: None })
+    let build = insert(jobs, Job { name: "build", after: Some(fetch) })
+
+    let mut lines: Array<String> = []
+    if let Some(job) = get(jobs, build) {
+        if let Some(h) = job.after {
+            if let Some(first) = get(jobs, h) {
+                lines.push("\{job.name} waits for \{first.name}")
+            }
+        }
+    }
+
+    let _ = remove(jobs, fetch)
+    let test = insert(jobs, Job { name: "test", after: None }) // takes the free place
+    lines.push("fetch is there: \{alive(jobs, fetch)}, test is there: \{alive(jobs, test)}")
+    return String.join(lines, "\n")
+}

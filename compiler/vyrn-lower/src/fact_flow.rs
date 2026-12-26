@@ -1045,6 +1045,11 @@ impl State {
         }
         self.atoms
             .retain(|a| a.lo != Term::Last(n) && a.hi != Term::Last(n));
+        self.changed(n, write, line);
+    }
+
+    /// Drops each opaque atom that reads `n`, which the row on `line` writes.
+    fn changed(&mut self, n: Name, write: Write, line: usize) {
         let gone: Vec<Opaque> = self.opaque.iter().filter(|o| o.reads(n)).cloned().collect();
         self.forget(n);
         self.broken
@@ -1930,7 +1935,7 @@ impl<'a> Judge<'a> {
                     _ => self.writes(st, args, line),
                 },
                 (Flow::Truncate { arr }, Some(some)) => match args[arr].0.root() {
-                    Some(xs) => self.truncate(st, xs, t, some),
+                    Some(xs) => self.truncate(st, xs, (t, some), line),
                     None => self.writes(st, args, line),
                 },
                 (Flow::Same { from }, _) => match &args[from].0 {
@@ -2029,7 +2034,8 @@ impl<'a> Judge<'a> {
     /// ([`Flow::Truncate`]): `xs` keeps each fact a law of prefixes keeps,
     /// and each law of adjacent elements relates its new last and that
     /// element.
-    fn truncate(&mut self, st: &mut State, xs: Name, t: Name, some: u64) {
+    fn truncate(&mut self, st: &mut State, xs: Name, (t, some): (Name, u64), line: usize) {
+        st.changed(xs, Write::Call, line);
         self.give(Given::Pop { xs, t });
         let held = self.held(st, xs);
         st.rename(Term::Last(xs), Term::Taken(t));
@@ -2233,7 +2239,12 @@ impl<'a> Judge<'a> {
             0 => n.map(Val::Name),
             j => arg(j - 1),
         };
-        let kept = self.framed(st, c, &result, solved);
+        // A frame keeps what holds at a key, not at what the call makes of it.
+        let taken: Vec<Name> = (args.iter())
+            .filter(|(_, cap)| *cap != Capability::Read)
+            .filter_map(|(a, _)| a.root())
+            .collect();
+        let kept = self.framed(st, c, &result, solved, &taken);
         let same = self.same_kept(st, c, &result, solved);
         let written = self.wrote(st, args, line);
         kept.into_iter().for_each(|o| st.state(o));
@@ -2304,13 +2315,15 @@ impl<'a> Judge<'a> {
     /// writes: each held atom of a frame's function over the same arguments
     /// but the key, where its key is a literal other than the call's, or the
     /// callee's result clause states it at the call's key. Both cases of
-    /// `j == k` then give it after the call.
+    /// `j == k` then give it after the call. The call writes the names `taken`,
+    /// so nothing holds at a key one of them names.
     fn framed(
         &self,
         st: &State,
         c: &Clauses,
         result: &dyn Fn(usize) -> Option<Val>,
         solved: &[(String, Bound)],
+        taken: &[Name],
     ) -> Vec<Opaque> {
         let stated: Vec<Opaque> = (c.opaque.iter().filter(|(k, _)| k.is_none()))
             .filter_map(|(_, s)| Some(self.typed(&s.atom.with(result)?, solved)))
@@ -2327,7 +2340,8 @@ impl<'a> Judge<'a> {
             {
                 let mut at_k = o.clone();
                 at_k.args[fr.key] = t.args[fr.key].clone();
-                if at_k.args != t.args {
+                let moved = taken.iter().any(|n| o.args[fr.key].reads(*n));
+                if at_k.args != t.args || moved {
                     continue;
                 }
                 // std/seqmodel's `everyKeep`, `frameKeep`, or the callee's clause.
@@ -2861,9 +2875,8 @@ fn literal<'b>(body: &'b Body, r: Name, program: &Program) -> Option<&'b str> {
     variant_of(let_of(body, r)?, program).map(|(c, _)| c)
 }
 
-/// What the `let` of `r` in `body` binds, where no row stores into `r`.
 /// The name `n` is a structural copy of (`let n = @copy(read m)`), where the
-/// body never writes `m` and binds `n` once: the two hold one value.
+/// body writes neither: the two hold one value.
 fn copied_from(body: &Body, n: Name) -> Option<Name> {
     let Rhs::Call {
         kind: Callee::Reserved,
@@ -2880,11 +2893,15 @@ fn copied_from(body: &Body, n: Name) -> Option<Name> {
     let (true, Some(Val::Name(m))) = (callee == crate::core::COPY, arg_val(a)) else {
         return None;
     };
-    let state = vyrn_frontend::own::StateCallees::new();
-    let on = crate::kernel::Root::N(m);
-    (!crate::kernel::writes(&body.stmts, on, "", &body.names, None, &state)).then_some(m)
+    let written = |x: Name| {
+        let stored = vyrn_frontend::core::rows(&body.stmts)
+            .any(|(s, _)| matches!(s, St::Store { place, .. } if place.root() == Some(x)));
+        stored || crate::kernel::modifies(&body.stmts, crate::kernel::Root::N(x), &body.names)
+    };
+    (!written(n) && !written(m)).then_some(m)
 }
 
+/// What the `let` of `r` in `body` binds, where no row stores into `r`.
 fn let_of(body: &Body, r: Name) -> Option<&Rhs> {
     let mut made = None;
     for (s, _) in vyrn_frontend::core::rows(&body.stmts) {

@@ -1,0 +1,22 @@
+// The same call as a browser would make it, run in this process.
+import { print } from "std/io"
+import { rpcInProcess } from "std/rpc"
+import { byId, RpcReply, Done, Rejected, Failed } from rpcInProcess("./booksapi")
+import { ByIdReq, Found } from "./booksapi"
+
+fn show(reply: RpcReply<Found>) {
+    print(match reply {
+        Done(found) => match found {
+            Ok(book) => "book \{book.id}: \{book.title}",
+            Err(why) => why.copy(),
+        },
+        Rejected(issues) => "refused: \{toJson(issues)}",
+        Failed(why) => "no answer: \{why}",
+    })
+}
+
+fn main() -> Int64 {
+    byId(ByIdReq { id: 1 }, show)
+    byId(ByIdReq { id: 9 }, show)
+    return 0
+}

@@ -1,0 +1,8 @@
+a_value_enters_an_any_protocol_by_its_impl.vyrn:11:9: `a` declared any Area but initializer is T
+  fix: take `any Area` here in place of `T`: only each call knows the type `T` stands for
+a_value_enters_an_any_protocol_by_its_impl.vyrn:20:12: return type mismatch: expected B, found any Area
+  fix: ask it through a member of `Area`: an `any Area` does not turn back into its type
+a_value_enters_an_any_protocol_by_its_impl.vyrn:24:9: `none` declared any Area but initializer is String
+  fix: write `impl Area for String`: a type enters `any Area` by its impl of `Area`
+a_value_enters_an_any_protocol_by_its_impl.vyrn:26:12: `list` argument 1 expects Array<any Area>, found Array<B>
+  fix: build the Array<any Area> from its values: a value enters `any Area` by itself, never inside another

@@ -1,0 +1,35 @@
+<script>
+import * as base from components("std/components")
+import { components } from "std/vyx"
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    /// The id of the row of slides.
+    id: String,
+    /// What the slides show, which names the row.
+    label: String,
+    /// The accessible name of the button that goes back.
+    previous: String = "Previous slide",
+    /// The accessible name of the button that goes on.
+    next: String = "Next slide",
+    /// The text between the buttons, with `#` for the slide shown and a second `#` for how many there are.
+    place: String = "# of #",
+}
+</script>
+<template>
+<base.Carousel class="carousel" :id="id" :label="label" :previous="previous" :next="next" :place="place"><slot/></base.Carousel>
+</template>
+<style>
+.carousel { color: var(--ui-text); }
+.carousel > :global([data-slides]) { border: 1px solid var(--ui-line); border-radius: var(--ui-radius); }
+.carousel > :global([data-slides]:focus-visible) { outline: 2px solid var(--ui-text); outline-offset: 2px; }
+.carousel > :global([data-slides] > *) { padding: 1rem; }
+.carousel > :global(div:last-child) { align-items: center; justify-content: center; gap: 0.75rem; margin-top: 0.5rem; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+@media not (scripting: none) {
+    .carousel > :global(div:last-child) { display: flex; }
+}
+.carousel :global(button) { width: 2.25rem; height: 2.25rem; border: 1px solid var(--ui-control); border-radius: 50%; background: var(--ui-page); color: var(--ui-text); font: inherit; font-size: 1.125rem; line-height: 1; cursor: pointer; }
+.carousel :global(button[aria-disabled="true"]) { opacity: 0.4; cursor: default; }
+.carousel :global(button:focus-visible) { outline: 2px solid var(--ui-text); outline-offset: 2px; }
+</style>

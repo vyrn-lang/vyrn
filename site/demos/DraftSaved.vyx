@@ -1,0 +1,10 @@
+<template>
+<div>
+    <Button command="--show" target="draft-saved">Save the draft</Button>
+    <Button command="--show" target="not-sent" variant="outline" color="error">Send without a network</Button>
+    <Toasts>
+        <Toast id="draft-saved" label="Draft saved" color="success"><p>Only you can see it.</p></Toast>
+        <Toast id="not-sent" label="Not sent" color="error" :seconds="0"><p>Check the connection and send it again.</p></Toast>
+    </Toasts>
+</div>
+</template>

@@ -1,0 +1,22 @@
+// The usual work on an array. Each call that returns an array leaves the one it
+// reads alone; `append` takes its argument.
+type Player = { name: String, points: Int64 }
+
+export fn demo() -> String {
+    let players: Array<Player> = [Player("Ada", 41), Player("Grace", 87), Player("Alan", 63)]
+    let byPoints = players.sortBy(p -> 0 - p.points)
+    let names = byPoints.map(p -> p.name.copy())
+    let passed = players.filter(p -> p.points > 50)
+    let best = players.fold(0, (top, p) -> if p.points > top { p.points } else { top })
+
+    let mut queue: Array<String> = ["first"]
+    queue.append(["second", "third"])
+    let taken = queue.swapRemove(0) // the last element fills the hole
+
+    return String.join([
+        String.join(names, ", "),
+        "\{passed.length} passed, best \{best}",
+        "all named: \{players.all(p -> p.name.byteLength > 0)}",
+        "took \{taken}, left \{String.join(queue, ", ")}",
+    ], "\n")
+}

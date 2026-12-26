@@ -1,0 +1,42 @@
+// A pattern may hold a literal, a choice between patterns, or another case.
+type Method = "GET" | "POST" | "DELETE"
+
+type Found = { path: String }
+
+type Moved = { path: String, forever: Bool }
+
+type Missing = {}
+
+type Answer = Found | Moved | Missing
+
+fn writes(m: Method) -> Bool {
+    return match m {
+        "GET" => false,
+        "POST" | "DELETE" => true,
+    }
+}
+
+fn status(a: Option<Answer>) -> Int64 {
+    return match a {
+        Some(Found(_)) => 200,
+        Some(Moved(_, true)) => 308,
+        Some(Moved(_, false)) => 307,
+        Some(Missing) | None => 404,
+    }
+}
+
+fn plural(n: Int64) -> String {
+    return match n {
+        0 => "no files",
+        1 => "one file",
+        _ => "\{n} files",
+    }
+}
+
+export fn demo() -> String {
+    return String.join([
+        "POST writes: \{writes("POST")}",
+        "\{status(Some(Found("/a")))} \{status(Some(Moved("/b", true)))} \{status(None)}",
+        "\{plural(0)}, \{plural(1)}, \{plural(7)}",
+    ], "\n")
+}

@@ -289,7 +289,7 @@ fn the_stack_row_survives_a_wider_exception_frame() {
     assert!(translated.status.success(), "{}", norm(&translated.stderr));
     let header = std::fs::read_to_string(c.with_extension("h")).expect("wasm2c's header");
     let host = scratch.join("stack.host.c");
-    std::fs::write(&host, vyrn_codegen::toolchain::wasi_host_c(&header)).unwrap();
+    std::fs::write(&host, vyrn_codegen::toolchain::wasi_host_c(&header, &[])).unwrap();
     let wide = scratch.join("wide.exe");
     let link = std::process::Command::new(clang)
         .arg(&c)
@@ -301,7 +301,7 @@ fn the_stack_row_survives_a_wider_exception_frame() {
         .arg(format!("-I{}", w2c.runtime.display()))
         .arg(format!("-I{}", simde.display()))
         .arg("-DWASM_RT_NONCONFORMING_UNCHECKED_STACK_EXHAUSTION=1")
-        .arg("-Dmain=vyrn_host_main")
+        .arg("-Dwmain=vyrn_host_main")
         .arg("-O2")
         .arg("-lbcrypt")
         .arg("-o")

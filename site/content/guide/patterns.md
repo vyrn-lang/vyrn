@@ -2,7 +2,7 @@
 title: "Regular expressions"
 description: "`=~` matches a whole string against a pattern checked at build time. `std/regex` searches, captures and replaces, in linear time."
 group: "Programs"
-order: 6
+order: 5
 ---
 
 ## Match a whole string {#match}

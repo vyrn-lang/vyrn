@@ -1,0 +1,86 @@
+// Tuples: records whose fields are positions.
+import { print } from "std/io"
+
+type Circle = { r: Int64 }
+
+type Square = { w: Int64 }
+
+type Shape = Circle | Square
+
+type Entry = (String, Int64)
+
+fn divmod(a: Int64, b: Int64) -> (Int64, Int64) where b != 0 {
+    return (a / b, a % b)
+}
+
+fn zip<A, B>(xs: Array<A>, ys: Array<B>) -> Array < (A, B) > where xs.length == ys.length {
+    let mut out: Array < (A, B) > = []
+    for i in 0..xs.length {
+        out.push((xs[i].copy(), ys[i].copy()))
+    }
+    return out
+}
+
+fn swap<A, B>(t: consume(A, B)) -> (B, A) {
+    let (a, b) = consume t
+    return (b, a)
+}
+
+fn area(pair: (Shape, Shape)) -> Int64 {
+    return match pair {
+        (Circle(a), Circle(b)) => a + b,
+        (Circle(a), Square(b)) => a * b,
+        (Square(a), _) => a,
+    }
+}
+
+fn extremes(xs: Array<Int64>) -> Option < (Int64, Int64) > {
+    if xs.length == 0 {
+        return None
+    }
+    let mut m = (xs[0], xs[0])
+    for x in xs {
+        if x < m.0 {
+            m.0 = x
+        }
+        if x > m.1 {
+            m.1 = x
+        }
+    }
+    return Some(m)
+}
+
+fn label(name: Option<String>, count: Result<Int64, String>) -> String {
+    return match (name, count) {
+        (Some(s), Ok(n)) => "\{s} \{n}",
+        (Some(s), Err(e)) => "\{s}: \{e}",
+        (None, _) => "nobody",
+    }
+}
+
+fn main() -> Int64 {
+    let (q, r) = divmod(17, 5)
+    print("\{q} \{r}")
+
+    let entries = zip(["a", "b"], [1, 2])
+    for (name, n) in entries {
+        print("\{name}=\{n}")
+    }
+    let labels = entries.map(((name, n)) -> "\{name}\{n * 10}")
+    print(labels[1])
+
+    let named: Entry = ("ada", 36)
+    print("\{named.0} \{named.1}")
+    let (age, who) = swap(named)
+    print("\{who} \{age}")
+
+    let deep = ((1, 2.5), "x")
+    print(deep.0.1)
+
+    print(area((Circle(2), Square(3))))
+    if let Some((low, high)) = extremes([3, 1, 2]) {
+        print("\{low}..\{high}")
+    }
+    print(label(Some("eve"), Err("late")))
+    return 0
+}

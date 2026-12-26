@@ -1,0 +1,7 @@
+<template>
+<ContextMenu id="invoice-menu" label="Invoice 12">
+    <Card slot="area"><strong slot="head">Invoice 12</strong><p>Right-click here, or hold a finger on it.</p></Card>
+    <MenuItem href="/vyx/table.html">Open as a table</MenuItem>
+    <MenuItem href="/vyx/badge.html">See its status</MenuItem>
+</ContextMenu>
+</template>

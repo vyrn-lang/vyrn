@@ -1,0 +1,13 @@
+<script>
+import * as base from components("std/components")
+
+props {
+    /// The id of the list, which the item names.
+    id: String,
+    /// The text of the item that opens the list, which names the list too.
+    label: String,
+}
+</script>
+<template>
+<base.Submenu :id="id" :label="label"><MenuItem slot="item" :menu="id">{{ label }}</MenuItem><slot/></base.Submenu>
+</template>

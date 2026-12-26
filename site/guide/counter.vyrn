@@ -1,0 +1,14 @@
+// A top-level `let mut` is state of the module. Other modules reach it only
+// through the functions this one exports.
+let mut next = 100
+
+export fn freshId() -> Int64 {
+    next = next + 1
+    return next
+}
+
+export fn demo() -> String {
+    let a = freshId()
+    let b = freshId()
+    return "\{b - a} apart"
+}

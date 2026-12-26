@@ -1,0 +1,13 @@
+// `let .. else` takes a value out of one case and leaves the function on every
+// other, so the rest of the body is not indented.
+fn portOf(address: String) -> Int64 {
+    let Some(colon) = address.lastIndexOf(":") else { return 80 }
+    let Some(port) = Int64.parse(address.substring(colon + 1, address.byteLength)) else {
+        return 80
+    }
+    return port
+}
+
+export fn demo() -> String {
+    return "\{portOf("localhost:8080")} \{portOf("localhost")} \{portOf("localhost:web")}"
+}

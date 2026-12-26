@@ -1,0 +1,3 @@
+<template>
+<DateRange label="Your trip" name="trip" start="2027-06-07" end="2027-06-11" min="2027-05-01" max="2027-09-30" :taken='["2027-06-16"]' hint="From May to September."/>
+</template>

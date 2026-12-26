@@ -370,10 +370,13 @@ fn a_moved_body_is_replayed_on_its_new_lines() {
         "the moved program: {:?}",
         rechecked[2]
     );
-    // An analysis that ends in a refusal types the functions twice.
-    let twice = 2 * always + 1;
+    // The program holds an `any P`, so each analysis types it twice, the second
+    // time with the types that enter it. One that ends in a refusal types the
+    // functions a third time, without the refused body.
+    let bodies = always / 2;
     assert_eq!(
-        rechecked[4].0, twice,
+        rechecked[4].0,
+        2 * (bodies + 1) + bodies,
         "the moved refusal: {:?}",
         rechecked[4]
     );

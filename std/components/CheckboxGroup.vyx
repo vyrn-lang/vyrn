@@ -15,7 +15,7 @@ props {
 <template>
 <fieldset>
     <legend>{{ label }}</legend>
-    <label v-for="c in choices" :key="c.value"><input type="checkbox" :name="name" :value="c.value" :checked="values.any(v -> v == c.value)"/>{{ c.label }}</label>
+    <label v-for="c in choices" :key="c.value"><input type="checkbox" :name="name" :value="c.value" :checked="values.includes(c.value)"/>{{ c.label }}</label>
     <slot/>
 </fieldset>
 </template>

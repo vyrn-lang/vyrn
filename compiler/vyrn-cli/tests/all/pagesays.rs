@@ -60,7 +60,8 @@ fn a_page_prints_what_its_command_prints() {
             let ran = vyrn().current_dir(&root).args(cmd.split(' ')).output();
             let ran = ran.expect("vyrn runs");
             let got = norm(&ran.stdout) + &norm(&ran.stderr);
-            if !reads(&want, &got.lines().collect::<Vec<_>>()) {
+            // A page shows no blank line at the end of a block.
+            if !reads(&want, &got.trim_end().lines().collect::<Vec<_>>()) {
                 let page = page.strip_prefix(&root).unwrap_or(page).display();
                 wrong += &format!("{page}: `vyrn {cmd}` prints\n{got}\n");
             }

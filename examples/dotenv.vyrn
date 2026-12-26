@@ -1,0 +1,21 @@
+// The settings of a `.env` file.
+
+import { print } from "std/io"
+import { parseEnvFile } from "std/dotenv"
+
+fn main() -> Int64 {
+    let text = "# the development machine\nexport PORT=8080\nGREETING=\"hello\\nthere\" # two lines\nRAW='\\n $HOME'\n"
+    match parseEnvFile(text) {
+        Ok(settings) => {
+            for name in settings.keys() {
+                print("\{name}: \{settings[name] ?? ""}")
+            }
+        }
+        Err(e) => print(e),
+    }
+    match parseEnvFile("PORT 8080\n") {
+        Ok(_) => print("read"),
+        Err(e) => print(e),
+    }
+    return 0
+}

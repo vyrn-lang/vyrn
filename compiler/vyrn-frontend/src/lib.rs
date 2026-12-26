@@ -1,6 +1,7 @@
 //! Vyrn front end: the lexer, the parser, the checker, the module loader, and
 //! the editor queries over a checked program.
 
+pub mod any;
 pub mod artifacts;
 pub mod ast;
 pub mod audience;
@@ -19,6 +20,7 @@ pub mod effects;
 pub mod finite;
 pub mod floor;
 pub mod fmt;
+pub mod foreign;
 pub mod gen;
 pub mod hash;
 pub mod implied;
@@ -147,12 +149,13 @@ pub fn check_and_synthesize(
         (order::name(program).into_iter())
             .map(|(line, r)| diagnostics::Diagnostic::refusal(line, 0, "check", r)),
     );
-    let ((mut diags, derived, mut refused), binders, record) = checker::check_implied(program);
+    let ((mut diags, derived, mut refused), binders, record) =
+        checker::check_accum_with_sites(program);
     if let Some((_, opts, resolver)) = linker {
         loader::name_std_homes(&mut diags, opts, resolver);
     }
     // Every pass after the check sees a dot call as the call it resolved to.
-    loader::resolve_owned_calls(program, &record.owned);
+    loader::resolve_owned_calls(program, &record);
     diags.splice(0..0, unordered);
     let mut record = Some(record);
     // What a `toJson` or `fromJson` generator writes joins the program and is checked

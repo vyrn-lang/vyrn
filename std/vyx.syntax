@@ -71,16 +71,18 @@ quoted = '"' ('\\' . / [^"])* '"'? / '\'' ('\\' . / [^'])* '\''?
 
 // A style block's extent: a comment or a string hides a close tag. Its rules: a
 // rule's selector is the text before its `{`, an at-rule's block holds rules or
-// declarations, and a rule's block holds declarations only.
+// declarations, and a rule's block holds declarations only. A rule that has read a byte
+// refuses what does not follow, so a declaration looks ahead for its end first.
 css = (cssComment / quoted / !'</style>' .)*
 VyxCss = cssGap (items:VyxCssItem cssGap)* (eof / ^CssStray)
 VyxCssItem = VyxCssAt / VyxCssRule
 VyxCssAt = '@' name:cssName prelude:cssText? (';' / block:VyxCssBlock)
 VyxCssBlock = open:'{' cssGap (items:VyxCssInner cssGap)* ('}' / ^CssUnclosed@open)
-VyxCssInner = VyxCssAt / VyxCssRule / VyxCssDecl
+VyxCssInner = VyxCssAt / VyxCssDecl / VyxCssRule
 VyxCssRule = selector:cssText open:'{' decls:cssDecls
              ('}' / &'{' ^CssNested / ^CssUnclosed@open)
-VyxCssDecl = text:cssText (';' / &'}')
+VyxCssDecl = &cssDeclEnd text:cssText (';' / &'}')
+cssDeclEnd = cssText [;}]
 cssText = (cssComment / quoted / [^{};"'/] / '/' !'*')+
 cssDecls = (cssComment / quoted / [^{}"'/] / '/' !'*')*
 cssName = [A-Za-z0-9_-]+

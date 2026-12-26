@@ -1,0 +1,23 @@
+// A server is one function from a request to a response, so a test or `demo`
+// can call it with no network.
+import { Request, Response } from "std/message"
+
+fn handle(req: Request) -> Response {
+    if req.path == "/" {
+        return Response.text(200, "text/plain", "hello")
+    }
+    if req.path.startsWith("/greet/") {
+        let name = req.path.substring(7, req.path.byteLength)
+        return Response.text(200, "text/plain", "hello, \{name}")
+    }
+    return Response.text(404, "text/plain", "no page at \{req.path}")
+}
+
+fn get(path: String) -> String {
+    let r = handle(Request { method: "GET", path: path.copy(), headers: [:], body: [] })
+    return "\{r.status} \{r.bodyText() ?? ""}"
+}
+
+export fn demo() -> String {
+    return String.join([get("/"), get("/greet/Ada"), get("/nope")], "\n")
+}

@@ -1,0 +1,26 @@
+// Counts the different words of a text, the slow way: it looks through every
+// word it has seen for each new one.
+import { print } from "std/io"
+
+fn wordAt(i: Int64) -> String {
+    return "w\{i * 7919 % 1500}"
+}
+
+fn different(words: Array<String>) -> Int64 {
+    let mut seen: Array<String> = []
+    for w in words {
+        if !seen.includes(w) {
+            seen.push(w.copy())
+        }
+    }
+    return seen.length
+}
+
+fn main() -> Int64 {
+    let mut words: Array<String> = []
+    for i in 0..3000 {
+        words.push(wordAt(i))
+    }
+    print("\{different(words)} different words")
+    return 0
+}

@@ -1,0 +1,72 @@
+/* The helpers of the C that calls a program's libraries (`cglue.rs`). */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#define VYRN_UNUSED __attribute__((unused))
+#ifdef _WIN32
+#define VYRN_EXPORT __declspec(dllexport)
+#else
+#define VYRN_EXPORT __attribute__((visibility("default")))
+#endif
+#define VYRN_MEMORY "out of memory"
+#define VYRN_LONG "an Array passed to C holds more than 2147483647 elements"
+#define VYRN_IS_TEXT(e) \
+    _Generic((e), char*: 1, const char*: 1, unsigned char*: 1, const unsigned char*: 1, \
+             signed char*: 1, const signed char*: 1, default: 0)
+
+_Static_assert(sizeof(void*) == 8, "a C pointer crosses as 64 bits");
+
+/* A text of the module as C takes one: in `small`, 256 bytes, where it fits,
+   else in a block `vyrn_drop_text` frees; NULL where there is no memory for
+   it. The byte before the text says which it is. `std/c` checked that it holds
+   no NUL. */
+VYRN_UNUSED static const char* vyrn_text(const unsigned char* p, uint64_t n, char* small) {
+    char* to = n < 255 ? small : malloc(n + 2);
+    if (!to) return 0;
+    *to = to != small;
+    to++;
+    memcpy(to, p, n);
+    to[n] = 0;
+    return to;
+}
+
+VYRN_UNUSED static void vyrn_drop_text(const char** p) {
+    if (*p && (*p)[-1]) free((char*)*p - 1);
+}
+
+/* A copy of the text `p`, or NULL for NULL, which stands until this thread's
+   next one: the module copies it before it calls C again. */
+VYRN_UNUSED static const char* vyrn_keep(const char* p) {
+    static _Thread_local char* kept;
+    free(kept);
+    size_t n = p ? strlen(p) + 1 : 0;
+    kept = p ? malloc(n) : 0;
+    if (p && !kept) abort();
+    return p ? memcpy(kept, p, n) : 0;
+}
+
+VYRN_UNUSED static double vyrn_double(uint64_t s) {
+    double d;
+    memcpy(&d, &s, 8);
+    return d;
+}
+
+VYRN_UNUSED static float vyrn_float(uint64_t s) {
+    uint32_t w = (uint32_t)s;
+    float f;
+    memcpy(&f, &w, 4);
+    return f;
+}
+
+VYRN_UNUSED static uint64_t vyrn_bits64(double d) {
+    uint64_t s;
+    memcpy(&s, &d, 8);
+    return s;
+}
+
+VYRN_UNUSED static uint64_t vyrn_bits32(float f) {
+    uint32_t w;
+    memcpy(&w, &f, 4);
+    return w;
+}

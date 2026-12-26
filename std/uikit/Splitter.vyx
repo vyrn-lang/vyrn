@@ -1,0 +1,36 @@
+<script>
+import * as base from components("std/components")
+import { components } from "std/vyx"
+import { Share } from "std/components"
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    /// The id of the first pane, which the bar moves.
+    id: String,
+    /// The accessible name of the bar, such as what the first pane holds.
+    label: String,
+    /// The share of the first pane at the start.
+    share: Share = "1/2",
+    /// The least share of the first pane, in percent.
+    min: Int64 = 10,
+    /// The greatest share of the first pane, in percent.
+    max: Int64 = 90,
+    /// Puts the second pane under the first, not beside it.
+    stacked: Bool = false,
+}
+</script>
+<template>
+<base.Splitter class="splitter" :id="id" :label="label" :share="share" :min="min" :max="max" :stacked="stacked"><slot name="start" slot="start"/><slot/></base.Splitter>
+</template>
+<style>
+.splitter { border: 1px solid var(--ui-line); border-radius: var(--ui-radius); background: var(--ui-page); color: var(--ui-text); overflow: hidden; }
+.splitter > :global(div:not([role])) { padding: 0.75rem; }
+.splitter > :global([role="separator"]) { display: grid; place-items: center; background: var(--ui-tint); }
+.splitter > :global([role="separator"]::before) { content: ""; width: 2px; height: 1.5rem; border-radius: 1px; background: var(--ui-control); }
+.splitter[data-stacked="true"] > :global([role="separator"]::before) { width: 1.5rem; height: 2px; }
+.splitter > :global([role="separator"]:focus-visible) { outline: 2px solid var(--ui-text); outline-offset: -2px; }
+@media (forced-colors: active) {
+    .splitter > :global([role="separator"]::before) { background: CanvasText; }
+}
+</style>

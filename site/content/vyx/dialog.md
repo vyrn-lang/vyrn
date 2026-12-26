@@ -2,7 +2,7 @@
 title: "Dialog"
 description: "A window over the page that holds focus until the reader closes it, opened by a button and with no script of its own."
 group: "Actions"
-order: 3
+order: 5
 ---
 
 ## Example {#example}

@@ -1,0 +1,2 @@
+extern "z" fn zlibVersion() -> String { return "1" }
+fn main() -> Int64 { return 0 }

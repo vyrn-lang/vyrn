@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { instantiatePlay } from "../public/play-wasm.js";
 
@@ -19,4 +20,23 @@ test("the playground compiles every template it offers", async () => {
     const answer = play.compile(project.files["main.vyrn"], project);
     assert.ok(answer.module, `${id}: ${JSON.stringify(answer.diagnostics)}`);
   }
+});
+
+test("the playground compiles every program a page can run", async () => {
+  const play = await instantiatePlay(await readFile(out("play.wasm")));
+  const refused = [];
+  let programs = 0;
+  for (const name of await readdir(out(""), { recursive: true })) {
+    // The playground's own box holds a template, which the test above compiles whole.
+    if (!name.endsWith(".html") || name === "play.html") continue;
+    const page = await readFile(join(out(""), name), "utf8");
+    for (const [, text] of page.matchAll(/<textarea data-play-src[^>]*>([\s\S]*?)<\/textarea>/g)) {
+      programs += 1;
+      const source = unescape(text);
+      const answer = play.compile(source, { path: "main.vyrn", files: { "main.vyrn": source } });
+      if (!answer.module) refused.push(`${name}: ${JSON.stringify(answer.diagnostics)}`);
+    }
+  }
+  assert.ok(programs > 0);
+  assert.deepEqual(refused, []);
 });

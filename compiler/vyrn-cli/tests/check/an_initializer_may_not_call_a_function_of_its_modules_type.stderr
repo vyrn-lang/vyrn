@@ -1,0 +1,1 @@
+an_initializer_may_not_call_a_function_of_its_modules_type.vyrn:9:0: initializer of `p` may not call `P.of`: a module-state initializer runs before `main`, so it may use only literals, operators, built-ins, and functions imported from another module (whose state initializes first)

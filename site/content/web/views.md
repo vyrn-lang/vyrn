@@ -1,20 +1,40 @@
 ---
-title: "Views and HTML"
-description: "A view is a function that returns a tree. The server renders it to markup; the browser gets the same tree, and a differ applies what changed."
+title: "Views"
+description: "A view is a function that returns a tree of elements. The server writes it as HTML, and the browser updates the page from it."
 group: "The page"
 order: 1
 ---
 
-## The view tree {#html}
-
-[std/html](/docs/std/html.html) builds the tree. `toHtmlString` renders it for the server. Text is escaped. A tag or attribute name lands outside the quotes, so it is checked rather than escaped, and a bad one is refused.
-
-The same tree crosses to the browser as JSON, and `web/vyrn-dom.js` applies the difference between the old tree and the new one. Keys carry list identity.
+## Build a tree {#html}
 
 [html](../../guide/html.vyrn)
 
-## Server and browser {#twice}
+`el` takes a tag, its attributes and its children. `text` is always escaped, so text from a user cannot become markup. Most pages are written as [.vyx files](/vyx/files.html), which look like HTML and compile to these calls.
 
-One view function serves both sides. The server calls it and writes a document, so the page exists before any script runs and works with none. The browser calls the same function after an event and hands the new tree to the differ, which touches only the nodes that changed.
+## Lists and conditions {#lists}
 
-A link between pages does the same in miniature: the next page arrives as a payload, the differ swaps the content, and form drafts and scroll survive. When anything about that goes wrong, the browser navigates for real — the failure mode is a normal page load.
+A view is ordinary code, so a list is a `map` and a condition is an `if`.
+
+[viewlist](../../guide/viewlist.vyrn)
+
+`Key` names a row. When the list changes order, the browser moves that row and keeps what the user typed in it.
+
+## HTML you trust {#raw}
+
+A string never becomes markup by accident. `Raw` takes only a `Markup`: a tree you rendered with `toMarkup`, or text you mark with `TrustedMarkup`. Mark only text your program owns.
+
+## On the server and in the browser {#twice}
+
+The same function runs on both sides. The server writes a full document, so the page is there before a script runs, and works without one. In the browser, the program calls the function again after an event and changes only the parts that differ.
+
+A small browser program exports three functions for that:
+
+```vyrn
+import { fireEvent, mountedView, patchView } from "std/dom"
+
+export extern fn vyrnPatch() -> String { return patchView(view()) }
+export extern fn vyrnView() -> String { return mountedView() }
+export extern fn vyrnEvent(event: String) -> Bool { return fireEvent(event) }
+```
+
+`web/vyrn-dom.js` calls them. `vyrn dev` builds the browser program and serves both. [State](/vyx/state.html) shows a component that changes.

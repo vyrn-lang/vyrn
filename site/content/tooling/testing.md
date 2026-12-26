@@ -1,22 +1,56 @@
 ---
-title: "Testing and bench"
-description: "Tests and benchmarks live in the file they are about. `vyrn run` and `vyrn build` strip them."
+title: "Tests and benchmarks"
+description: "Write a test beside the code, run one or all, and time a function."
 group: "Commands"
 order: 2
 ---
 
-## test blocks {#tests}
-
-A `test` block sits beside the code it tests. `vyrn test <file>` runs the blocks and reports each one; `--name` selects a subset. `assert` and `assertEq` exist inside a test block and nowhere else.
-
-A file can hold tests and a `main` at once. The tests are checked, then stripped, so the program is unchanged by having them.
+## Write a test {#tests}
 
 [tests](../../guide/tests.vyrn)
 
-## bench blocks {#bench}
+```
+$ vyrn test site/guide/tests.vyrn
+test "clamp holds the bounds" ... ok
+test "clamp leaves a value inside them alone" ... ok
 
-A `bench` block is a body the timer runs. `vyrn bench` reports the minimum, median and mean over many samples. It uses the native build, because that is what a shipped program is.
+2 passed, 0 failed
+```
 
-`blackBox` hides a value from the optimizer. Around the input it stops the compiler from precomputing the answer; around the result it keeps the work live. `vyrn bench --check` runs each body once, compiled, which is what CI does.
+`assertEq` prints both sides when they differ. A test is not part of the program you ship: `vyrn run` and `vyrn build` leave it out.
+
+## Run some or all {#run}
+
+- `vyrn test file.vyrn --name bounds` runs the tests with that word in their name.
+- `vyrn test` in a project runs every file that has a test.
+
+A failed test makes the command exit with 1, so CI needs nothing more.
+
+## Code that waits {#time}
+
+In a test the clock jumps to the next timer. A test of a one-hour timeout ends at once, and the order of events is the same in every run.
+
+A server needs no network in a test: [call `handle`](/web/server.html#hello) with a request.
+
+## Test a rule for all values {#laws}
+
+A test tries a few values. A [theorem](/guide/theorems.html) covers all of them, and a [law](/guide/laws.html) states what every implementation of a protocol must do.
+
+## Time a function {#bench}
 
 [benches](../../guide/benches.vyrn)
+
+`vyrn bench file.vyrn` runs the native build many times and prints the fastest, middle and average time:
+
+```
+bench "hash to 1000"   min 4.03 µs   median 4.06 µs   mean 4.08 µs
+```
+
+`blackBox` keeps the compiler from working the answer out in advance, or from dropping work whose answer nobody uses.
+
+## Benchmarks in CI {#compare}
+
+- `--check` runs each once and times nothing.
+- `--json` prints the numbers. Save them and pass them later with `--compare old.json`, which fails when one is more than half as slow again. `--threshold 1.2` is stricter.
+
+To find out why something is slow, use the [profiler](/guide/profiling.html).

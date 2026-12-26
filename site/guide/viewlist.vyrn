@@ -1,0 +1,25 @@
+// A list with keys, an event and a condition. The same function draws the page
+// on the server and again in the browser.
+import { el, text, cls, toHtmlString, A, Attr, Html, Key } from "std/html"
+
+type Todo = { id: Int64, title: String, done: Bool }
+
+fn row(t: Todo) -> Html {
+    let state = if t.done { "done" } else { "open" }
+    return el("li", [Key("\{t.id}"), cls(state)], [text(t.title.copy())])
+}
+
+fn view(tasks: Array<Todo>) -> Html {
+    if tasks.length == 0 {
+        return el("p", [], [text("Nothing to do.")])
+    }
+    return el("ul", [A("aria-label", "Tasks")], tasks.map(row))
+}
+
+export fn demo() -> String {
+    let tasks: Array<Todo> = [
+        Todo { id: 1, title: "Buy milk", done: true },
+        Todo { id: 2, title: "Read <the> book", done: false },
+    ]
+    return toHtmlString(view(tasks)) + "\n" + toHtmlString(view([]))
+}

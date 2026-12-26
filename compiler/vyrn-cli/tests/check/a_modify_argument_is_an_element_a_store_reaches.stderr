@@ -1,0 +1,7 @@
+a_modify_argument_is_an_element_a_store_reaches.vyrn:21:0: a call cannot change an entry of the map in `m` where it lies, because the key may be missing
+  fix: change a copy of the value, and store it with `[key] = ..`
+a_modify_argument_is_an_element_a_store_reaches.vyrn:25:0: `s[i] = ..` needs an Array, a Map, or a type whose impl declares the `atSet` projection (`fn atSet(modify self, ..) -> modify T`), found String
+a_modify_argument_is_an_element_a_store_reaches.vyrn:29:0: `r[i] = ..` needs an Array, a Map, or a type whose impl declares the `atSet` projection (`fn atSet(modify self, ..) -> modify T`), found Ring<Int64>
+a_modify_argument_is_an_element_a_store_reaches.vyrn:33:5: cannot write into `f` in place: a write could break the rule of `Few`
+  fix: assign `f` a whole new value, which proves the rule
+a_modify_argument_is_an_element_a_store_reaches.vyrn:38:5: `set` argument 1 is `modify`, so `xs` must be declared `mut`

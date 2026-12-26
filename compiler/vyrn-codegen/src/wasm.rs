@@ -115,6 +115,8 @@ struct Imported {
     field: String,
     params: Vec<ValType>,
     results: Vec<ValType>,
+    /// The custom section [`Module::describe`] adds to, and what it adds.
+    about: Option<(&'static str, Vec<u8>)>,
 }
 
 /// A defined function; `body` is `None` while a reservation is outstanding.
@@ -242,8 +244,15 @@ impl Module {
             field: field.to_string(),
             params: params.to_vec(),
             results: results.to_vec(),
+            about: None,
         });
         self.imports.len() as u32 - 1
+    }
+
+    /// Adds `payload` to the custom section `section` if the module keeps the
+    /// import at `index`. The section holds the payloads in the imports' order.
+    pub fn describe(&mut self, index: u32, section: &'static str, payload: Vec<u8>) {
+        self.imports[index as usize].about = Some((section, payload));
     }
 
     /// Places `bytes` in the data segment at an `align`-aligned address and
@@ -550,6 +559,15 @@ impl Module {
     pub fn finish(mut self) -> Result<Vec<u8>, String> {
         if self.sweep {
             self.prune();
+        }
+        for i in &mut self.imports {
+            let Some((name, payload)) = i.about.take() else {
+                continue;
+            };
+            match self.custom.iter_mut().find(|(n, _)| n == name) {
+                Some((_, all)) => all.extend(payload),
+                None => self.custom.push((name.to_string(), payload)),
+            }
         }
         if self.data_end() > STATICS_LIMIT {
             let room = STATICS_LIMIT - DATA_BASE;

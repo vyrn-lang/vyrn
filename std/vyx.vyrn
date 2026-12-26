@@ -66,7 +66,9 @@
 ///                                 v-else-if/v-else must be the next element
 ///                                 sibling (whitespace and comments between are
 ///                                 fine)
-///   v-for="x in expr"  (+ required :key="expr")   -> keyed loop
+///   v-for="x in expr"  (+ required :key="expr")   -> keyed loop; neither it nor a
+///                                 `v-if` goes on a `<template>`, which a browser
+///                                 does not show
 ///   :name="expr"  (incl. :class, :value)          -> dynamic attribute: the text of
 ///                                 any `std/attr:AttrText`, and nothing for `None`;
 ///                                 a `Bool` for one HTML reads by presence (`disabled`)
@@ -751,6 +753,11 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool) -> VyxOne {
         errs = consume g.errs
     }
     let vfor = vyxDir(src.bytes, e.attrs, "v-for")
+    for a in e.attrs {
+        if tag == "template" && ["v-for", "v-if", "v-else-if", "v-else"].includes(a.name.text) {
+            errs.push(vyxErr(src.path, line, "`<template>` is an element here, and a browser shows nothing it holds \u{2014} put `\{a.name.text}` on each element inside it"))
+        }
+    }
     if vfor.found {
         let key = vyxDir(src.bytes, e.attrs, "key")
         if key.found == false {

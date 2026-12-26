@@ -1,0 +1,9 @@
+<script>
+props {
+    /// The accessible name of the navigation.
+    label: String,
+}
+</script>
+<template>
+<nav :aria-label="label"><ul role="list"><slot/></ul></nav>
+</template>

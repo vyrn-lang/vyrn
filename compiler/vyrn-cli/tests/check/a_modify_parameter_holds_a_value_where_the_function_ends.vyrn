@@ -1,0 +1,65 @@
+import { sleep } from "std/task"
+
+type Bag = { s: String, t: String }
+
+fn checked(s: String) -> Result<Int64, String> {
+    if s == "" {
+        return Err("empty")
+    }
+    return Ok(1)
+}
+
+fn whole(b: modify Bag) -> Int64 {
+    let o = consume b
+    return o.s.byteLength
+}
+
+fn part(b: modify Bag, c: Bool) {
+    let o = consume b.s
+    if c {
+        return
+    }
+    b.s = o + "!"
+}
+
+fn propagated(b: modify Bag) -> Result<Int64, String> {
+    let o = consume b.s
+    let n = checked(o)?
+    b.s = o
+    return Ok(n)
+}
+
+fn branch(b: modify Bag, c: Bool) {
+    if c {
+        let o = consume b
+    }
+}
+
+fn handed(b: modify Bag) -> Bag {
+    let o = consume b.s
+    b.s = o
+    return b
+}
+
+fn waits(b: modify Bag) {
+    let o = consume b.s
+    await sleep(1)
+    b.s = o
+}
+
+fn read(b: modify Bag) -> Int64 {
+    let o = consume b
+    let n = b.s.byteLength
+    b = o
+    return n
+}
+
+fn right(b: modify Bag, c: Bool) {
+    let mut o = consume b
+    o.s = o.s + "!"
+    if c {
+        b = o
+        return
+    }
+    b = Bag { s: "other", t: consume o.t }
+}

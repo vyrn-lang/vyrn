@@ -1,6 +1,6 @@
 /* Outbound HTTP for the native host: the requests a module starts through
    `vyrn_wait.fetch`. The driver links this object only into a program whose
-   module imports that function; `wasi_host.c` calls it under `VYRN_FETCH`.
+   module imports that function; `wasi_host.c` calls it as an operation of `VYRN_OPS`.
 
    It does what `vyrn-cli/src/fetch.rs` does, byte for byte, because
    `tests/all/fetch.rs` compares this binary's output with the embedded engine's:
@@ -10,16 +10,9 @@
    combined. Each request is an operation of `wasi_ops.c`. It knows nothing of
    the program.
 
-   `https://` is TLS through rustls-ffi with the `ring` provider, the same
-   rustls the embedded engine runs. It trusts the PEM bundle the driver links
-   as `vyrn_roots_pem`: the Mozilla roots of `webpki-root-certs`, the embedded
-   engine's set. Nothing turns the verification off. */
-#include "rustls.h"
-
-/* The roots, PEM: an object the driver compiles from its bundle. */
-extern const unsigned char vyrn_roots_pem[];
-extern const size_t vyrn_roots_pem_len;
-
+   `https://` is TLS through the client of `wasi_tls.c`, which trusts the Mozilla
+   roots of `webpki-root-certs`, the embedded engine's set. Nothing turns the
+   verification off. */
 /* Whether `p` is UTF-8, as Rust's `str::from_utf8` decides it. */
 static int utf8(const uint8_t* p, size_t n) {
     size_t i = 0;
@@ -402,41 +395,11 @@ static int send_on(struct op* q, struct span* f, size_t nf);
 static int exchange_on(struct rd* r, const struct url* u, struct span* f, int64_t n,
                        struct buf* reply);
 
-/* The TLS client every `https://` request shares, built by the first that
-   needs it; NULL when the roots do not load. Called with the lock held. */
-static const struct rustls_client_config* g_tls;
-static const struct rustls_client_config* tls_config(void) {
-    static int tried;
-    if (tried) return g_tls;
-    tried = 1;
-    struct rustls_root_cert_store_builder* rb = rustls_root_cert_store_builder_new();
-    const struct rustls_root_cert_store* roots = NULL;
-    struct rustls_web_pki_server_cert_verifier_builder* vb = NULL;
-    struct rustls_server_cert_verifier* v = NULL;
-    if (rustls_root_cert_store_builder_add_pem(rb, vyrn_roots_pem, vyrn_roots_pem_len, false) ==
-            RUSTLS_RESULT_OK &&
-        rustls_root_cert_store_builder_build(rb, &roots) == RUSTLS_RESULT_OK) {
-        vb = rustls_web_pki_server_cert_verifier_builder_new(roots);
-        if (rustls_web_pki_server_cert_verifier_builder_build(vb, &v) == RUSTLS_RESULT_OK) {
-            struct rustls_client_config_builder* cb = rustls_client_config_builder_new();
-            rustls_client_config_builder_set_server_verifier(cb, v);
-            if (rustls_client_config_builder_build(cb, &g_tls) != RUSTLS_RESULT_OK) g_tls = NULL;
-        }
-    }
-    rustls_server_cert_verifier_free(v);
-    rustls_web_pki_server_cert_verifier_builder_free(vb);
-    rustls_root_cert_store_free(roots);
-    rustls_root_cert_store_builder_free(rb);
-    return g_tls;
-}
-
 /* The TLS handshake to `host` over `r->s`, as the embedded engine's `secure`
    runs it: a certificate that does not verify is UNTRUSTED, a name rustls
    refuses BAD_URL, any other failure UNREACHABLE. */
 static int handshake(struct rd* r, const char* host) {
-    vyrn_ops_lock();
-    const struct rustls_client_config* config = tls_config();
-    vyrn_ops_unlock();
+    const struct rustls_client_config* config = vyrn_tls_client(NULL, 0);
     if (!config) return UNTRUSTED;
     rustls_result rr = rustls_client_connection_new(config, host, &r->tls);
     if (rr != RUSTLS_RESULT_OK)
@@ -449,9 +412,7 @@ static int handshake(struct rd* r, const char* host) {
         rr = rustls_connection_process_new_packets(r->tls);
         if (rr != RUSTLS_RESULT_OK) {
             tls_flush(r);
-            return rustls_result_is_cert_error(rr) || rr == RUSTLS_RESULT_NO_CERTIFICATES_PRESENTED
-                       ? UNTRUSTED
-                       : UNREACHABLE;
+            return untrusted(rr) ? UNTRUSTED : UNREACHABLE;
         }
     }
     return tls_flush(r) ? UNREACHABLE : OK;
@@ -535,8 +496,13 @@ static int exchange_on(struct rd* r, const struct url* uu, struct span* f, int64
     return read_response(r, f[0].n == 4 && !memcmp(f[0].p, "HEAD", 4), reply);
 }
 
-/* The operation of `vyrn_wait.fetch`. */
-void vyrn_net_run(struct op* q) {
+/* The operation of `vyrn_wait.fetch`, which always waits. */
+int vyrn_fetch_now(struct op* q) {
+    (void)q;
+    return 0;
+}
+
+void vyrn_fetch_run(struct op* q) {
     int rc = exchange(q);
     if (rc) {
         q->reply.n = 0;

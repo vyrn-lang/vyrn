@@ -1,0 +1,29 @@
+// Counts primes on every CPU thread the machine offers.
+import { print } from "std/io"
+import { parMap, parReduce } from "std/par"
+
+fn primesFrom(from: Int64) -> Int64 {
+    let mut found = 0
+    for n in from..from + 1000 {
+        let mut prime = n > 1
+        let mut d = 2
+        while prime && d * d <= n {
+            prime = n % d != 0
+            d = d + 1
+        }
+        if prime {
+            found = found + 1
+        }
+    }
+    return found
+}
+
+fn main() -> Int64 {
+    let mut starts: Array<Int64> = []
+    for k in 0..100 {
+        starts.push(k * 1000)
+    }
+    let counts = parMap(starts, primesFrom)
+    print("primes below 100000: \{parReduce(counts, 10, 0, (a, b) -> a + b)}")
+    return 0
+}

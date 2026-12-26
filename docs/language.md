@@ -29,7 +29,7 @@ Literals:
 | Form | Type | Notes |
 |---|---|---|
 | `42`, `0x2a`, `0b10_1010` | `Int64` | Adapts to a sized integer sibling: `x + 5` with `x: Int32`. |
-| `2.5` | `Float64` | Adapts to a `Float32` sibling. Decimal only, with no exponent form. |
+| `2.5` | `Float64` | Adapts to a `Float32` sibling. Decimal only; `1.5e-9` and `1e9` are floats too. |
 | `'a'`, `'\n'`, `'\x7f'` | `UInt8` | A byte. Escapes: `\n \t \r \' \\ \0 \xNN`. |
 | `true`, `false` | `Bool` | |
 | `"text \{expr}"` | `String` | Escapes: `\n \t \r \\ \" \u{HEX}`. A raw newline is text. |
@@ -159,9 +159,11 @@ Every number type states its width. There is no unsized `Int`.
 - `x.clz()`, `x.ctz()` and `x.popcount()` count leading zeros, trailing zeros and set bits of an `Int32`, `UInt32`, `Int64` or `UInt64`, at the operand's type. Each is one wasm instruction. On zero, `clz` and `ctz` answer the width.
 - `x.sqrt()` is the correctly rounded square root of a `Float64` or `Float32`, one wasm instruction. [std/math](std.md#numbers) holds the other float functions.
 - `std/num`'s `float32Bits(x)` and `float64Bits(x)` give a float's IEEE-754 bits as the `UInt32` or `UInt64` of its width, and `float32FromBits(b)` and `float64FromBits(b)` read them back. Each is one wasm instruction and keeps every bit: a NaN's sign and payload, `-0.0` and the subnormals. `Float64(x)` of a `Float32` NaN gives a NaN whose payload is the engine's.
-- `print` and interpolation render a float with six decimals: `0.1 + 0.2` prints `0.300000`.
+- `print` and interpolation write the shortest text that reads back as the same float of its width: `0.1 + 0.2` prints `0.30000000000000004`, `1.0` prints `1.0`. From 10^16 up and below 10^-4 the text has an exponent, `1.0e-9`. `std/num`'s `toFixed(x, 2)` writes a chosen number of decimals.
 
 Operator precedence, loosest first: `||`, `&&`, `== != =~`, `< <= > >=`, `??`, `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`, then unary `- ! ~`. Bitwise binds tighter than comparison, so `flags & mask == mask` is `(flags & mask) == mask`. `??` is right-associative.
+
+`total += x` is `total = total + x`, and so are `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=` and `>>=`. The left side is any place an assignment takes: a name, a field or an element, and the calls in its indexes run once, before the right side, so `xs[next()] += 1` calls `next` once. The right side is one operand: `n *= a + b` is `n = n * (a + b)`. A type with `impl Add` has `+=`, and [`AddAssign`](#generics-and-protocols) runs it in place on a name. It is a statement with no value, so `let y = x += 1` is refused (`examples/compound.vyrn`).
 
 ### Strings
 
@@ -196,9 +198,10 @@ A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(
 | Type | Storage |
 |---|---|
 | `Array<T>` | Growable, on the heap. |
-| `Array<T, N>` | Fixed length `N`, inline. The type of an array literal; `[]` is an `Array<T, 0>`. |
+| `Array<T, N>` | Fixed length `N`, inline. `[]` is an `Array<T, 0>` where one is expected. |
 | `SmallArray<T, N>` | The `Array<T>` interface, with the first `N` elements inline. Spills to the heap past `N` and stays spilled; with `N` of 0 the first `push` spills. A local whose inline elements pass the frame limit, `trap::FRAME_LIMIT`, is refused (`InlineTooLarge`). |
 
+- An array literal is the array its place expects. `let xs = [1, 2]` states no type, so the uses of `xs` in the body decide: it is an `Array<Int64>` where one needs a growable array, as `xs.push(3)`, `sum(xs)` for a parameter `Array<Int64>`, `return xs` and `xs = [1, 2, 3]` and `xs.map(f)` do, and an inline `Array<Int64, 2>`, with no allocation, where none does. `let mut out = []` takes its element from the first such use, `out.push(1)`, and is refused where none fixes one. The elements keep their own type: a use that needs an `Array<UInt8>` is refused, so annotate the `let`. Rows of several lengths, `[[1, 2], [3]]`, are growable (`examples/growable.vyrn`).
 - `xs[i]` reads and `xs[i] = v` writes in place on a `mut` binding. The index is checked, and an out-of-range index traps.
 - `xs.length` is the element count.
 - `xs.push(v)` appends. `xs.pop()` answers `Option<T>`. `xs.swapRemove(i)` removes element `i` and moves the last one into its place. `xs.replace(i, v)` stores `v` at element `i` and answers the element it displaced, which the caller owns; an out-of-range `i` traps as `xs[i]` does.
@@ -206,7 +209,7 @@ A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(
 - `for x in xs { .. }` visits each element. `for x in consume xs` takes each element as an owned value and leaves `xs` dead after the loop.
 - `push` on a fixed `Array<T, N>` is refused, because its length is part of its type. `std/inline`'s `concat(a, b)` consumes two and answers an `Array<T, N + M>`, and `append(a, x)` an `Array<T, N + 1>`.
 
-A nested store writes through a field or an element: `r.a.b = v`, `xs[i] = v`, `xs[i].f = v` and `t.xs[k] = v` are legal, to any depth: `xs[i].f.g = v` too. A user container's `atSet` answers its step wherever the step sits: `h.bag[0] = v`, `bs[0][0].f = v`.
+A nested store writes through a field or an element: `r.a.b = v`, `xs[i] = v`, `xs[i].f = v` and `t.xs[k] = v` are legal, to any depth: `xs[i].f.g = v` and `xs[i].f.push(v)` too. An index runs once, also where the statement reads the place it stores to: `xs[next()].push(v)` and `xs[next()] += 1` call `next` once. The index runs first, then the argument, and then the push takes the array out of its place, so `ys[i].push(ys[0][0].copy())` reads the table it changes (`examples/pushorder.vyrn`). A user container's `atSet` answers its step wherever the step sits: `h.bag[0] = v`, `bs[0][0].f = v`.
 
 ### Map
 
@@ -219,7 +222,7 @@ scores["ada"] = 6          // an update keeps the key's slot
 let ada = scores["ada"]    // Option<Int64>
 ```
 
-- `m[k]` answers `Option<V>`. `m[k] = v` inserts or updates. A remove and a later insert move the key to the end.
+- `m[k]` answers `Option<V>`, which reads the value in place. `m[k].copy() ?? []` is a value of its own, to change and store back with `m[k] = row`. `m[k] = v` inserts or updates. A remove and a later insert move the key to the end.
 - `m.has(k)`, `m.remove(k)` (answers whether a key was removed), `m.keys()` (an `Array<K>` in order) and `m.length`.
 - `type Key<m: Contains> = m.Key where m.has(value)` is a key `m` holds, with no run-time check, for a `Map` and for any type that implements `Contains`; `std/keys` declares it (`import { Key } from "std/keys"`), and a program may declare its own: a branch on `m.has(k)`, an insert `m[k] = v` and a parameter of the type prove it, and `m.remove(k)` drops it. A remove keeps a key that is another literal, or a name whose one `let` binds another literal: `Map.remove` states `!self.has(k)` and the frame over every other key (`examples/mapkeys.vyrn`). `m.get(k)` takes a `Key<m>` and hands back a copy of its value, with no `None` to handle; `m[k]` reads it in place as an `Option` (`compiler/vyrn-cli/tests/check/a_map_get_takes_a_key_the_map_holds.vyrn`).
 - `for k in m` walks a snapshot of the keys in order, the array `m.keys()` hands back, so the body may store into `m`.
@@ -247,6 +250,27 @@ next.age = next.age + 1
 - A field of a `mut` binding is assigned in place.
 - `Omit<T, f, ..>`, `Pick<T, f, ..>`, `Merge<A, B>` (B wins a conflict) and `Partial<T>` (every field an `Option`) derive record types at compile time.
 - `==` and `!=` compare two records, two values of a union, two arrays or two maps by what they hold, through an `impl Eq` that is written or [implied](#implied-impls).
+
+### Tuples
+
+A tuple is a record whose fields are positions: `(Int64, String)` is the type, `(1, "one")` the value, and `t.0` its first part.
+
+```vyrn
+fn divmod(a: Int64, b: Int64) -> (Int64, Int64) where b != 0 {
+    return (a / b, a % b)
+}
+
+let (q, r) = divmod(17, 5)
+let squares = [1, 2, 3].map(n -> (n, n * n))
+for (n, square) in squares { print("\{n} \{square}") }
+```
+
+- A tuple has two parts or more. `(a)` is `a` in parentheses, in a type, a value and a pattern alike, and `()` is refused: `Unit` is the type with nothing in it.
+- A tuple is built, stored, copied and freed as a record is. A part of a `mut` binding is assigned in place, `t.0 = 5`, and `t.1.0` reads a part of a part.
+- A tuple fits only a tuple with the same number of parts, each fitting the one in its place: width drops a named field that nothing asks for, and `(1, 2, 3)` is refused for `(Int64, Int64)`.
+- `type Pair = (Int64, String)` names one. `(1, "one")` and `Pair(1, "one")` both build it, and a union may list `Pair`.
+- The parts have no names, so a tuple takes no `where` rule and no `Merge`, and it has no JSON form. `==` and `print` refuse it, as they refuse any record with no impl. Where a reader needs names, write a record.
+- Patterns take a tuple apart: see [Pattern matching](#pattern-matching).
 
 ### Unions of records
 
@@ -277,7 +301,7 @@ fn area(s: Shape) -> Int64 {
 ```
 
 - A value of a member is a value of the union, with nothing written: `area(Circle(2))`, `let s: Shape = Square(3)`. It fits by its name, so a record with the same fields under another name does not. A union fits a larger one that has each of its members.
-- A pattern names the member and binds its fields in order, leaving out a field whose type is one literal: `Circle(r)`. A `match` covers every member.
+- A pattern names the member and binds its fields in order, leaving out a field whose type is one literal, `Circle(r)`, or names the fields it reads, `Circle { r }`. A `match` covers every member.
 - Branches of an `if`, arms of a `match` and elements of an array join to the union a declaration names: `if ok { Cons(1, Nil) } else { Nil }` is a `List<Int64>`. Two records no declaration joins are refused there, unless the type is written.
 - A union is the set of its members: the order they are written in matters to a derived member alone, which counts them in it, and a union inside a union gives its own. Two members with one name, as in `Some<Int64> | Some<String>`, are refused, and so is a bare type parameter.
 - A record without its own method answers with the one union that lists it: `Circle(2).area()` calls the `area` of `impl Shape`. Two unions that both have the member leave the call refused, and so does a method that takes `modify self`, because it could write another member into the record's place.
@@ -286,6 +310,58 @@ fn area(s: Shape) -> Int64 {
 - `impl Run for Device {}` with no members gives the union `Device = Gpu | Cpu` each member type's own: a call matches on the value and calls the `run` of the record it holds (`examples/unionimpls.vyrn`). It is refused where a member type has no impl of the protocol, and where the protocol fixes an associated type or constant, states a `where` clause, declares a projection or a member without `self`, or names `Self` other than as the receiver or the whole result. The records' private fields stay private: no module that calls a given member needs them. A member that only reads or modifies `self` is given for records whose fields own no memory, because the call would copy them. A protocol that derives its members, such as `Eq`, derives them for the union as before.
 - A union takes impls, derived ones too, and may be recursive and generic. `Array<Circle>` is no `Array<Shape>`, because the elements are stored differently.
 - Crossing into a union moves the record's fields beside a tag, so a value that is only read is refused where it would be kept, as in any other move: write `.copy()`. A `read` parameter takes it as it is.
+
+### Values of any type behind a protocol
+
+`any P` is a value of any type with an `impl P`. No declaration lists the types, so a list holds values of types from several modules, and a library takes a type its users write later.
+
+```vyrn
+protocol Area {
+    fn area(self) -> Int64
+}
+
+type Circle = { r: Int64 }
+type Square = { side: Int64 }
+
+impl Area for Circle {
+    fn area(self) -> Int64 { return 3 * self.r * self.r }
+}
+
+impl Area for Square {
+    fn area(self) -> Int64 { return self.side * self.side }
+}
+
+fn total(shapes: Array<any Area>) -> Int64 {
+    let mut sum = 0
+    for s in shapes {
+        sum += s.area()
+    }
+    return sum
+}
+
+fn main() -> Int64 {
+    return total([Circle { r: 1 }, Square { side: 2 }])
+}
+```
+
+- A value enters `any P` where that type is expected, with nothing written: an argument, a `let` with the type, a field, an element, a return. It moves in, as into a union.
+- It has the members of `P` and of each protocol `P` requires, and it satisfies the bound: `fn f<T: P>(x: T)` takes one. An `any P` enters `any Q` where `P` requires `Q`.
+- A call runs the member of the type the value holds. It reads, modifies or consumes `self` as `P` says.
+- The compiler builds it as a union of the types that enter it in the program (`vyrn-frontend/src/any.rs`), so there is no pointer to a function, and a program that writes no `any` pays nothing. A call costs one `match`. An `Int64` or a `String` lies in place, and a record is put in a heap block of its own when it enters (unless it is two `Int64`s), which a union of records does not need.
+- `any P` or a union: write a union where you know every type, because `match`, a derived `==` and JSON need the whole list. Write `any P` where you do not.
+
+Limits:
+
+- `==` and `!=` are refused, because two values may hold different types. Compare what `P` answers, `a.area() == b.area()`, or write `impl Eq for any Area`. The same holds for `print` and `impl Show for any Area`, unless `P` requires `Show`.
+- `match` cannot ask which type a value holds, and nothing turns it back into that type. Add a member to `P` that answers what the arms would do.
+- It has no JSON form: `toJson` and `fromJson` refuse it and each type that holds one.
+- A value enters by itself and not inside another: an `Array<Circle>` is no `Array<any Area>`. Build the array with a loop that pushes each.
+- A value whose type is a type parameter does not enter: `fn f<T: Area>(x: T)` cannot store `x` as an `any Area`. Take `any Area` there.
+- `any P` is no case of a union.
+- A protocol cannot be used where a call would need to know the type: one with an associated type or constant, a projection, a `where` clause, a member with no `self`, or `Self` other than as the receiver or the whole result. So there is no `any Eq`. The refusal names the member.
+- A member that takes `modify self` and waits is refused for a type that enters, because a cancelled wait would leave the value empty. Take `self` or `consume self` and answer what changes.
+- A call may wait where a member of one entering type does, so it is marked `await` as a call through a function value is ([Tasks](#waiting)), and the mark is never refused.
+- `.copy()` of a value that may hold another `any P` is refused as a recursive union's is, until its type has an `impl Copy`.
 
 ### Option and Result
 
@@ -333,7 +409,7 @@ fn step(x: Int64) -> Int64 where small(x) ==> small(value) {
 - Between a group's first store and its check, nothing reads the record whole. When the record is a `modify` parameter, the group also calls no function the program declares and no function value, and has no `?`, because the caller would see the record with the rule unchecked. A `?` or a trap inside the group leaves a record the function owns unobserved, so both are allowed there. A `return` statement ends the group, so the check runs before it.
 - An element of an array field the rule reads only as `.length` is assigned in place with no check: `c.xs[i] = v` keeps every length. A store into a field of module state, or into a field of a nested record with its own rule, is refused; rebuild the record.
 - A refinement type takes no type parameter: `type Small<T> = Array<T> where value.length <= 3` is refused. A record with a `where` over its fields may take one.
-- A value of a refinement type decays to its base type, so a `Port` is usable as an `Int64`. A refinement type over any base is a type of its own: `type Small = Array<Int64> where value.length <= 3` too.
+- A value of a refinement type decays to its base type, so a `Port` is usable as an `Int64`. `let mut n: Int64 = port` holds an `Int64`, and with no type written `n` is a `Port`, whose rule each store checks. A refinement type over any base is a type of its own: `type Small = Array<Int64> where value.length <= 3` too.
 - A value of a refinement type is read through its base, never written through it. Handing it to a `modify` parameter of its base is refused unless the callee's result clause states each conjunct of the rule over that parameter, so each return proves it again: `` `grow` argument 1 takes Array<Int64> to write, and a write could break the rule of `Small` ``. A store into its elements and a removal such as `pop` are refused; an assignment of a whole value, which `s.push(v)` is, proves the rule. A `consume` parameter of the base takes it: the caller holds no value of the refinement type after the call.
 - In a generic body `v + v` over `v: T` is a `T`. An instance whose `T` is a refinement type checks the rule at the operator and traps where it fails: with `type Port = Int64 where value < 10`, `twice(Port(8))` traps in `fn twice<T: Num>(v: T) -> T { return v + v }`.
 - Branches of an `if` or arms of a `match` of different scalar refinement types over one base join to their union. `if fast { Port(8080) } else { Age(30) }` is a `Port | Age`: an `Int64` where `Port`'s rule or `Age`'s holds. Each branch proved its own side, so the join adds no check.
@@ -424,7 +500,7 @@ fn twice(ms: Int64) -> Result<Int64, String> {
 - `sleep(ms)` is due `ms` milliseconds after the deadline of the wake its task runs in, or after the start of the program or of the request: the time the task computes before it counts against the sleep. So a loop of work and `sleep` keeps its rate, and the order of wakes is the same on every host and machine.
 - `await` marks the call after it, as `consume` marks a place. `await f(x)?` is `(await f(x))?`. It takes no name from programs: `let await = 1` is a binding, and `await(x)` is a call of it.
 - A waiting call without `await` or `fork` is refused, and its fix says to write `await` to wait for it there or `fork` to run it in a task of its own. `await` before a call that does not wait is refused too, so the mark stands exactly where other code may run.
-- A call through a function value, or one that passes a function value into a body that calls through one, waits or not by the value. Its `await` is never refused: where the value does not wait, the call finishes at its start. So `twice(x, f)` with `await f(x)` takes a waiting function and a lambda alike.
+- A call through a function value, one that passes a function value into a body that calls through one, a call of a member on an `any P` and a call of a function that awaits any of these wait or not by the value. Its `await` is never refused: where the value does not wait, the call finishes at its start. So `twice(x, f)` with `await f(x)` takes a waiting function and a lambda alike.
 - A `gen fn`, a module-state initializer and a `where` predicate cannot wait: a build is deterministic, state is set before `main` runs, and a predicate calls only comptime-pure functions.
 - Other tasks may run while one waits, so an `await` may write every global. It ends every borrow of module state and every fact about it, as a call that writes the global does: a borrow of a module-state field held across an `await` and read after it is refused.
 - `vyrn why --cost` shows `waits` in a function's effect set, and the editor's hover of a function that waits says so.
@@ -433,6 +509,10 @@ Waiting code runs the same on every engine. A `main` that waits is the first tas
 
 - A cancelled wait ends its task where it waited. Each function on the task's path releases what a `return` there would release, its callers do the same, and a cancelled `main` exits 1 once every task that still runs has ended.
 - `fetch(req)` from `std/fetch` sends an HTTP request and waits for the whole response: `Ok` of a `std/message` `Response`, or `Err` of a `FetchError` (`BadUrl`, `Unreachable`, `Untrusted`, `BadResponse`). A fetch that a `race` or `timeout` cancels is aborted on the host and, as any cancelled wait, yields no value. `fetchText(url)` is the body of a `GET`.
+- `std/net` waits for sockets: `Connection.open(host, port)`, `c.read(most)`, `c.write(bytes)`, `Listener.open(host, port)` and `l.accept()` for TCP, `openPath(path)` for a Unix socket, `Datagrams` for UDP and `lookupHost(name)`. Each answers a `Result` whose error is a `NetError`. A read that a `timeout` cancels, or `c.readWithin(ms, most)`, leaves the connection and its bytes as they were. `c.directions()` gives the two directions to two tasks. The release of a connection, a listener or a `Datagrams` closes it.
+- `runCommand(c)` from `std/process` starts a program and waits until it ends: `Ok` of a `CommandOutput` with its exit code and what it wrote, or `Err` of a `CommandError` (`CommandMissing`, `CommandDenied`, `CommandFailed`) where it did not start. No shell reads the arguments. A cancelled wait kills the program.
+- `stopSignal()` from `std/process` waits until the program is asked to stop, by Ctrl+C or SIGTERM. While a task waits there, the request does not end the program; the next one does, unless a task waits again.
+- What `print` wrote shows before the program waits, and after each wake.
 
 #### Tasks
 
@@ -459,7 +539,7 @@ fn main() -> Int64 {
 - A task holds nothing it could outlive, so `fork` is refused through a function value, over a call specialized on one, inside a `region`, and of a call whose result holds a `Scoped` value: ``fork` cannot start a task inside a `region`: the task may outlive the region's arena``.
 - The task owns every argument, as a `consume` parameter does: a named heap argument moves into it, and a `modify` argument is refused, because the task may outlive the place.
 - A call that does not wait is refused: ``fork` starts a call that waits, and `square` does not wait``.
-- Forking does not wait, so a function that only forks does not wait. A forker that joins waits, by `join`.
+- Forking does not wait, so a function that only forks does not wait. The task runs to its first wait and no other one runs meanwhile, so a `fork` ends only the borrows of what its task may store. A forker that joins waits, by `join`.
 - A `Task<T>` is an owned value, not a must-use one. `drop t`, a store over it, `clear` and the end of its scope release it, and the task runs to its end: only `cancel(t)` ends a task early, so a task with no handle cannot be cancelled. A copy is refused, because two handles would release one task twice. Module state cannot hold a task, and a lambda cannot consume one it captures.
 - `main`'s exit waits for every task that still runs, as Node's does, and the exit code is `main`'s.
 - `joinOr(t)` from `std/task` is the cancel-aware wait: `fn joinOr<T>(t: consume Task<T>) -> Joined<T>`, where `Joined<T>` is `Done<T> | Cancelled<T>`. It waits for `t` as `join` does and answers `Done` of its result. If the caller is cancelled while it waits there, it answers `Cancelled(t)` instead of ending the caller: the code decides to cancel, keep or hand on `t`, and returns, and any other wait it reaches after that ends it there. If `t` was cancelled, the caller is cancelled where it waits, as by `join`.
@@ -597,6 +677,7 @@ fn area(width: Int64, height: Int64) -> Int64 {
 - `x.f(a)` reaches only a function of `x`'s type's blocks or a member of a protocol the calling module sees, never a plain function: write `f(x, a)`. A generic receiver reaches only its bounds' members.
 - Two functions of one name in the blocks of one type, an `impl T` outside the module that declares `T`, and a method named like a field of `T` are refused.
 - `f<T>(..)` passes type arguments explicitly. A partial list is legal; the rest are inferred.
+- A parameter may have a default, `fn connect(host: String, port: Int64 = 80)`, and a call may leave out its last arguments: `connect("a")`. The default is an expression of the function's own module. It runs at each call that leaves the argument out, after the arguments before it, and may read them: `path: String = "/\{port}"`. A `where` clause comes before it, `n: Int64 where value > 0 = 4`, and checks it. Every parameter after one with a default has a default, and a `modify` parameter has none. A type's own functions and std's take defaults too (`s.slice(3)`); an `extern fn`, an `intrinsic fn`, a protocol's member and an impl of one do not. A call that leaves an argument out has the clauses of the call that writes it, except that an implication or an `all(..)` in the result's clause is a fact of the caller only where each default left out is a number or a `Bool`. As a value the function takes every argument (`examples/defaults.vyrn`).
 - `mut fn` declares that a function changes state. Nothing checks it; `std/graphql` reads it to tell a mutation from a query.
 
 ### Capabilities
@@ -606,7 +687,7 @@ A parameter states what the function does with its argument.
 | Word | Meaning |
 |---|---|
 | `read` (the default) | Observes the value. The caller keeps it. |
-| `modify` | Changes it in place. The argument must be a `mut` binding or a field of one, and the change is visible to the caller. |
+| `modify` | Changes it in place. The argument must be a `mut` binding, or a field or an element of one (`up(p.pos)`, `up(xs[i])`, `xs[i].grow(2)`), and the change is visible to the caller. |
 | `consume` | Takes ownership. The caller may not name the value again. |
 
 ```vyrn
@@ -620,19 +701,22 @@ fn redeem(t: consume Ticket) -> Int64 {
 
 - A method receiver takes the same words: `read self` (a bare `self`), `modify self`, `consume self`.
 - Using a consumed value is refused, naming the line that took it.
-- A `modify` or `consume` argument is exclusive: another argument of the same call that names it or an overlapping path is refused, because the callee could write or free it before it reads the other argument. Paths compare field by field: `f(p.a, p.b)` is accepted; `f(p, p.a)` and `f(p.a, p.a.b)` are refused.
+- A `modify` or `consume` argument is exclusive: another argument of the same call that names it or an overlapping path is refused, because the callee could write or free it before it reads the other argument. Paths compare field by field: `f(p.a, p.b)` is accepted; `f(p, p.a)` and `f(p.a, p.a.b)` are refused. All elements of an array are one path, so `f(xs[0], xs[1])` is refused too. Module state given as `modify`, whole or a part of it, is exclusive for the whole call: with `let mut g`, `f(g)` is refused where `f`, or anything it runs, reads or stores into `g` by its name.
+- An index in a `modify` argument runs once, before the call, and is checked as in `xs[i] = v`. An element of a user type is the place its `atSet` gives. An entry of a map is no place, because the key may be missing: change a copy and store it with `m[k] = v`. Neither is a byte of a `String`.
 - The words are erased before the program runs.
 
 `consume place` in an expression moves a value out of a binding or a field chain; the place is dead afterwards. `drop x` releases a value and ends the binding. `region { .. }` frees every allocation made inside it at its closing brace; storing a heap value made inside into a binding that outlives the region is refused. [memory.md](memory.md) states when the compiler releases each value.
 
 ### Lambdas and closures
 
-A lambda is `x -> expr`, `(a, b) -> expr`, `() -> expr`, or `x -> { statements }` with `return`. Its parameter types come from the expected `fn` type.
+A lambda is `x -> expr`, `(a, b) -> expr`, `() -> expr`, or `x -> { statements }` with `return`. A parameter's type is written, `(x: Int64) -> x + 1`, or comes from the `fn` type expected where the lambda stands. With every parameter typed the lambda needs no expected type: `let inc = (x: Int64) -> x + 1`.
 
 - A lambda that reads an outer local captures a copy of it, taken where the lambda is evaluated. A later assignment to the local does not change the capture.
 - Where the body reads nothing of a record but fields that own no heap (`book.id`, `book.name.byteLength`), it captures those fields and not the record. So a closure that outlives the call may read `book.id` of a parameter or a loop variable, which only lend the record ([capture_field.vyrn](../examples/capture_field.vyrn)). A `String` field owns heap: copy it into a binding first.
+- The body gives the return type where none is expected, as in the binding above or for the `U` of `xs.map(f)`. The `return`s of a block join as the arms of a `match` do.
+- A written type is the expected one, or the lambda is refused: it converts nothing.
 - Module state is not captured: a lambda reads it live.
-- A `fn`-typed parameter is resolved per call site at compile time. A stored function value becomes one enum per signature with one variant per lambda, so every call is a direct call and no function pointer exists at run time.
+- A `fn`-typed parameter is resolved per call site at compile time, and so is one that a lambda captures where the lambda is passed on: `each(n, i -> f(f(i)))` in a function that takes `f` calls `f` directly and makes no function value. A function that passes itself a lambda over its own parameter makes a value of it after the first turn. A stored function value becomes one tagged value per signature, with one case per lambda, so every call is a direct call and no function pointer exists at run time.
 
 ```vyrn
 let evens = nums.filter(x -> x % 2 == 0)
@@ -660,7 +744,9 @@ let text = match s {
 ```
 
 - A pattern is a case's name with one pattern per field it stores. A field's pattern is a binder, `_`, or another case, as in `Some(Circle(r))`. A lone name on a field binds it, unless it starts with a capital letter: then it is a record with no field, as in `Some(Red)`. A record spelled in lower case takes parentheses there, `Some(red())`, and a binder that spells a case of the field's own union is refused.
-- A literal is a pattern for the value it spells, on an integer, a `Bool` or a `String`, alone or in a payload: `0 =>`, `"GET" | "HEAD" =>`, `Some(true) =>`. A literal the type never holds is refused. A float, a record and an array have no literal patterns.
+- A pattern may name the fields it reads: `P { name, at: Some(n) }` binds `name` and matches `at`. The fields it leaves out are any value. A field it names twice, one the record does not have and one whose type is a single literal are refused. `Some`, `Ok` and `Err` take the form `Some(x)` alone.
+- A record is matched as a union of itself alone, so one arm covers it: `match p { P { n: 0 } => "zero", P { name } => name }`. A pattern binds no private field of another module's record.
+- A literal is a pattern for the value it spells, on an integer, a `Bool` or a `String`, alone or in a payload: `0 =>`, `"GET" | "HEAD" =>`, `Some(true) =>`. A literal the type never holds is refused. A float and an array have no literal patterns.
 - Where the values of a type can be listed, each has an arm: a `Bool`, and a type whose rule names its values, such as `type Method = "GET" | "POST"`. A missing one is refused by its value: `` `match` is missing `"POST"` ``. Any other integer or `String` ends in an arm `_`, which takes every value the arms above leave.
 - A literal arm is the branch of an `if` that compares: in `0 | 3 => xs[n]` a proof knows that `n` is 0 or 3, and after it `_` knows that `n` is neither. In the logic, `true` and `false` are the only literal patterns, because the others spell no constructor.
 - `|` separates alternatives, at any depth: `Some(Red | Green) => .., Some(Blue) | None => ..`. Each side binds the same names, to the same types. The body is compiled once per alternative, so a long body belongs in a function. Alternatives in several payloads multiply, and the patterns of one `match` may stand for at most 1024 cases, counted before any is compiled.
@@ -696,6 +782,31 @@ fn widthOf(o: Option<Shape>) -> Int64 {
 
 With no `else` the `let` traps: `let Tagged(tag, n) = entry` stops with ``let `Tagged(..)` did not match (file:line)`` on another variant. The binders borrow the payload the value still owns. A `let` pattern binds something, or has an `else`, and holds no `|`.
 
+A tuple's pattern is its parts in parentheses, `(a, b)`, and stands wherever a pattern does. `match (x, y) { .. }` tells two values apart at once and builds no tuple: it reads `x` and `y` as a `match` on each alone does.
+
+```vyrn
+fn area(pair: (Shape, Shape)) -> Int64 {
+    return match pair {
+        (Circle(a), Circle(b)) => a + b,
+        (Circle(a), Square(b)) => a * b,
+        (Square(a), _) => a,
+    }
+}
+```
+
+A `for` and a lambda's parameter take such a pattern, or a record's: `for (key, n) in entries`, `for User { name } in users`, `entries.map(((key, n)) -> key)`. One that a value may not match is refused there. `(a, b) -> ..` is a lambda of two parameters, so a pattern has parentheses of its own, and a lambda of two parameters where one tuple is passed is refused with that advice. A pattern binds a name once.
+
+A record always matches its own name, so a `let` takes it apart. The binders read a place's fields, as `p.name` does, and take those of a value nothing else holds, a call's result or `consume p`. What the pattern leaves out is freed.
+
+```vyrn
+type User = { name: String, age: Int64 }
+
+fn nameOf(u: consume User) -> String {
+    let User { name } = consume u
+    return name
+}
+```
+
 ## Failure
 
 - `expr?` resolves through `Fallible`: it yields the operand's success payload, or returns its failure from the enclosing function. The function's result type implements `Fallible` too, with a `Failure` the operand's is assignable to, and its `fail` builds the returned value. The failure itself is never converted.
@@ -706,7 +817,7 @@ With no `else` the `let` traps: `let Tagged(tag, n) = entry` stops with ``let `T
 - A trap (an index out of range, a division by zero, a failed validation) ends the program with `error: <reason>` on standard error and exit code 1. Every engine prints the same bytes.
 - Recursion has no fixed limit. A recursion that outgrows the stack traps `call stack exhausted`; the depth at which that happens depends on the engine and on the frames.
 - `Validation<T> = Valid<T> | Invalid` reports every problem at once: `Valid` holds the `value` and `Invalid` its `issues`. An `Issue` is `{ key, path, message }`, where `key` is a translation key. `fromJson` and `std/cli` answer in this form.
-- Every module names the prelude's types, such as `Valid`, `Issue` and `Value`, without an import. A module that declares or imports a type of one of those names means that type by it, and every other module still means the prelude's. A `match` arm `Valid(x)` still reads a `Validation`, unless some union has the module's own `Valid` as a case: then the arm means that case, and a `Validation` is matched in another module.
+- Every module names the prelude's types, such as `Valid`, `Issue` and `Value`, without an import. A module that declares or imports a type of one of those names means that type by it, and every other module still means the prelude's. The generation types `Code`, `Name`, `Token`, `VyrnNode` and `AnnotationInfo` follow the same rule. A type may also share a prelude protocol's name: a bound `<T: Num>` still means the protocol, unless the type is a constant's kind, as `type Num = UInt32 where value >= 1` is. A name the type grammar spells, such as `Float64` or `Task`, is no name to declare. A `match` arm `Valid(x)` still reads a `Validation`, unless some union has the module's own `Valid` as a case: then the arm means that case, and a `Validation` is matched in another module.
 
 ```vyrn
 fn quadrupled(text: String) -> Result<Int64, String> {
@@ -758,7 +869,7 @@ fn label<T: Pretty>(x: T) -> String {
 - An impl must provide every method with the protocol's signature. It may demand less of an argument than the protocol does, never more: `read self` where the protocol says `consume self` is accepted, because a generic body is judged per instance. A projection and `Owned.release` match their capabilities exactly. A missing method, an extra method or a stronger demand is refused. A helper that is not a protocol member goes in an `impl T` block.
 - Dispatch keys on the type constructor, so a protocol has at most one impl per constructor: `impl Show for Option<Int64>` beside `impl<T> Show for Option<T>` is refused.
 - A record dispatches by its static type, so a value assigned into a slot of another record type with the same shape uses that type's impl.
-- A protocol method and a function of one name do not clash. `x.m()` is the method and `m(x)` the function, at a built-in type too: `xs.size()` is `Iterate`'s where the program declares a `size`. In a generic the bound answers `x.m()` in every instance. A dot call reaches a protocol member only where the module declares or imports the protocol, or the protocol is in the prelude, such as `Show`, or bounds the receiver.
+- A protocol method and a function of one name do not clash. `x.m()` is the method and `m(x)` the function, at a built-in type too: `xs.size()` is `Iterate`'s where the program declares a `size`. The members the language gives a type follow the same rule: `xs.push(v)` and `ages.remove(k)` stay theirs in a file that declares a `push` or imports a `remove`. In a generic the bound answers `x.m()` in every instance. A dot call reaches a protocol member only where the module declares or imports the protocol, or the protocol is in the prelude, such as `Show`, or bounds the receiver.
 - Where two protocols the receiver implements, or two of its bounds, declare one method name, `x.m()` is refused as ambiguous. `x::P.m(args)` calls `m` as protocol `P` declares it, on receiver `x`: `P` is named as an impl head names it, declared or imported flat, and `x`'s type implements `P` by an impl or a bound. The form is allowed where `x.m()` is not ambiguous, and means the same call. `x::P` alone is no value.
 - `impl<T> P for Box<T>` is a generic impl, specialized per instantiation.
 - An associated type of a protocol may have a default, `type Output = Self`, which holds in an impl that neither writes the type nor has a member that fixes another, and for a type parameter bounded by the protocol: `x * x` of a `T: Mul` is a `T`.
@@ -896,7 +1007,7 @@ import type { User, Port } from "./user.schema.json"
 - `import { a as b }` binds `a` under the local name `b`. `import * as ns` reaches the exports as `ns.name`.
 - Importing a name the module does not export is refused. An import cycle is refused.
 - `export to "./editor", "std/ui" fn f()` names the only modules that may import `f`. Each path resolves as an import written in the exporting module would; one that does not resolve is refused. Any other import of `f`, a namespace use of it, or a generator call of it is refused with a sentence naming the permitted importers. An import a generator writes is judged as whoever wrote its `import` keyword: the module that holds the quote for quote text, and the input file for text `codeAt` copied. The declaration is still an export everywhere else: in `moduleInterface`, a contract and the module's own uses. `vyrn doc` leaves it off the module's page, and editor completion offers it only where it may be imported. `to` is a word only after `export`, before a path; an `extern fn` takes none.
-- Every module links into one program. Two modules may export one name; a module that imports both flat, even under an alias, is refused. Import one of them as a namespace instead. A private name stays private to its module.
+- Every module links into one program. Two modules may export one name; a module that imports both under the same name is refused. Rename one with `as`, or import it as a namespace. A private name stays private to its module.
 - An `impl` applies program-wide, wherever it is written.
 - `print` comes from `std/io`, and `panic`, `assert` and `assertEq` from `std/assert`. A module that calls one without the import is refused with the import line to add.
 - `main` and `logging` are root-module only. Module state exists in every module and is private to it; `export let` is refused, so export accessor functions.
@@ -1064,6 +1175,47 @@ An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `
 
 `intrinsic type Name<T>` declares a type the compiler supplies: its spelling, layout and operations are the compiler's, and the declaring module is its home. Only a std module may declare one; any other is refused at the declaration. `std/int64`, `std/strings` and `std/arrays` declare `Int64`, `String` and `Array<T>`.
 
+### C libraries
+
+`extern "name" fn f(..) -> R` declares the C function `f` of the library `name`, and `extern "name" type T` a C type the program holds by pointer. `vyrn.json` says what `name` is under its `c` key ([tooling.md](tooling.md), Packages): the headers, the project's own C files and what to link. Only the root project's manifest counts, so a dependency calls no library the project does not name.
+
+```vyrn
+extern "sqlite3" type sqlite3
+extern "sqlite3" fn sqlite3_open(path: String, db: modify Option<sqlite3>) -> Int32
+extern "sqlite3" fn sqlite3_errmsg(db: sqlite3) -> String
+extern "sqlite3" fn sqlite3_close(db: sqlite3) -> Int32
+
+export type Database = { at: sqlite3 }
+
+impl Owned for Database {
+    fn release(consume self) {
+        sqlite3_close(self.at)
+    }
+}
+```
+
+The declaration is what the program trusts, so it is never exported: one module holds it and exports functions that call it. `Database` above is such a surface, whose field no other module reads and whose `release` closes it once.
+
+| In the declaration | In C |
+|---|---|
+| `Int8` to `UInt64`, `Int64`, `Bool`, `Float32`, `Float64` | the type of that size |
+| `String` | `const char*`, a copy that ends in a NUL. A text that holds a NUL ends the program |
+| `Option<String>` | the same, and `None` is `NULL` |
+| `Array<T>` of a number | two arguments, `const T*` and the number of elements |
+| `modify Array<T>` | two arguments, `T*` and the number of elements. C writes in place and cannot change the length |
+| `modify` of a scalar | `T*`, read and written |
+| `T`, a C type | `T*`, never `NULL` |
+| `Option<T>` | `T*`, and `None` is `NULL` |
+| `modify T`, `modify Option<T>` | `T**` |
+| a result `String`, `Array<UInt8>` or an `Option` of one | `const char*`, copied up to its NUL. A `String` must be UTF-8, and `NULL` needs the `Option` |
+
+- clang compiles each call against the library's own header and refuses, at the declaration's line, a wrong number of arguments, another pointer type, an integer the parameter or the result cannot hold, and a missing or invented result. It does not tell the elements of an `Array<Int64>` or an `Array<UInt64>`, or what a `modify Int64` points at, from another pointer: C has two 64-bit integers and the declaration does not say which.
+- A program cannot read through a C type, make one, compare two or write one as text or JSON.
+- What stays trusted: C keeps inside the memory it is lent, does not keep it after the call, and a pointer is still open when it is passed.
+- A signature takes no function and no struct by value. A few lines of the project's own C, under `sources`, stand between.
+- A C call holds its thread, so other tasks wait. Its effect is `foreign`: `std/par` and a generator refuse it.
+- `vyrn build` links the library, and `vyrn run`, `test`, `bench` and `serve` load it; both need clang. A `wasi` or `browser` artifact and `vyrn build --target wasm` refuse a program that reaches one.
+
 ## Input and output
 
 `print(x)`, imported from `std/io`, writes `x` and a newline to standard output. The file calls are `std/fs`'s and a module imports them; the other calls below are builtins and need no import. Paths are relative to the working directory.
@@ -1073,6 +1225,7 @@ An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `
 | `writeStdout(bytes)` | Writes raw bytes. |
 | `args()` | `Array<String>`: the arguments after the program name. |
 | `env(name)`, from `std/env` | `Option<String>`: an environment variable, `None` where it is not set. An artifact for a page may not read one. |
+| `exit(code)`, from `std/process` | `Never`: ends the program with `code` modulo 256. No later code runs, and what was printed is written first. |
 | `readLine()` | `Option<String>`: the next line of standard input, `None` at the end. |
 | `readFile(p)`, `readFileBytes(p)` | `Result<String, String>`, `Result<Array<UInt8>, String>`. |
 | `writeFile(p, s)`, `writeFileBytes(p, b)` | `Result<Bool, String>`. `writeFile` truncates first. |
@@ -1135,6 +1288,7 @@ Each line is a program the compiler refuses, and the reason.
 - A `fork` of a call that does not wait, with a `modify` argument, through a function value, or inside a `region`: a task may outlive its forker, so it owns everything it holds.
 - A `Scoped` value kept in module state, such as a `Task<T>` or a `Stream<T>`: it stays in the scope that made it.
 - A constant that breaks a `where` clause: the type cannot hold it.
+- A parameter with a default before one without: a call leaves out its last arguments only.
 - A parameter's `where` clause that names a later or a `modify` parameter: it would not hold for the whole call.
 - A value type such as `Index<xs>` inside another type than a result's `Option`, or on a field, or at a parameter over a name that is no `read` parameter written before it: only a parameter's, a result's or a `let`'s clause carries its rule.
 - A write of a name a live `let` promise reads, where the compiler cannot prove the promise after it: nothing checks a value the write did not touch.
@@ -1148,6 +1302,7 @@ Each line is a program the compiler refuses, and the reason.
 - A heap value stored out of a `region`: it would dangle.
 - A float `Map` key, or a user key type with no `Hashable`, written or implied, such as one that holds a float or a function.
 - `==` on a type with no `Eq`, written or implied, such as a record that holds a function: nothing says when two are equal.
+- `==`, `match` and JSON on an `any P`: which type it holds is for its members alone ([Values of any type behind a protocol](#values-of-any-type-behind-a-protocol)).
 - A `gen fn` that reaches an effect: a build must be deterministic.
 - A waiting call without `await`, and `await` before a call that does not wait: the mark shows where other code may run.
 - A module-state initializer that waits: state is set before `main` runs.
@@ -1158,4 +1313,5 @@ Each line is a program the compiler refuses, and the reason.
 - `T.f(..)` where no `impl T` declares `f`, and `x.f()` where `f` is static.
 - `x.f()` where only a plain function `f` exists: write `f(x)`.
 - `x.f()` where an `impl T` function and a visible protocol member both declare `f`: name one, `x::T.f()` or `x::P.f()`.
-- An extern signature with a type the host boundary cannot carry.
+- An extern signature with a type the host boundary or C cannot carry.
+- An exported C declaration, and one of a library the root project's `vyrn.json` does not name.

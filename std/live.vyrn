@@ -1,11 +1,12 @@
-/// Streams at a URL: `sse` mounts a feed as server-sent events, `ws` as a
-/// WebSocket, for `std/http`'s `mount`.
+/// Streams at a URL: `sse` mounts a feed as server-sent events, `ws` a function
+/// that talks with each client as a WebSocket, for `std/http`'s `mount`.
 ///
 /// A module of its own, because a stream needs the server's half of `std/answer`,
 /// and with it the run queue: a program with routes alone loads neither.
 
 import { Live, Socket, httpEvents, httpSocket } from "std/http"
 import { serveStream } from "std/answer"
+import { Talk, openSocket } from "std/websocket"
 import { Request } from "std/message"
 
 /// What a mounted stream runs: the request, the bindings, and the cursor, which
@@ -20,8 +21,8 @@ export fn sse(pattern: String, feed: consume Feed) -> Live {
     return httpEvents(pattern, (req, ps, seed) -> serveStream(feed(req, ps, seed)))
 }
 
-/// Mounts `feed` as a WebSocket at `pattern`. Its policy is `std/http`'s
-/// `Frames`.
-export fn ws(pattern: String, feed: consume Feed) -> Socket {
-    return httpSocket(pattern, (req, ps, seed) -> serveStream(feed(req, ps, seed)))
+/// Mounts `talk` as a WebSocket at `pattern`: it runs in a task of its own for
+/// each client (`std/websocket`). Its policy is `std/http`'s `Frames`.
+export fn ws(pattern: String, talk: consume Talk) -> Socket {
+    return httpSocket(pattern, (req, ps, seed) -> openSocket(talk, req, ps))
 }

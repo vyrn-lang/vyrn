@@ -1,0 +1,73 @@
+<script>
+import { PinLength, invalid, noted, pinKeys, pinPattern } from "std/uikit"
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    /// The text beside the field, which is its accessible name.
+    label: String,
+    /// The name the form sends, and the id of the field.
+    name: String,
+    /// How many characters the code has, 4 to 8.
+    length: PinLength = 6,
+    /// The code holds Latin letters too, not digits alone.
+    letters: Bool = false,
+    /// What the browser may fill in. `one-time-code` offers the code of a message.
+    autocomplete: String = "one-time-code",
+    /// A line of help under the field.
+    hint: String = "",
+    /// What is wrong with the code. It marks the field invalid and is read with it.
+    error: String = "",
+    /// The browser refuses to send the form while the field is empty.
+    required: Bool = false,
+    /// The field takes no input and is not sent.
+    disabled: Bool = false,
+}
+</script>
+<template>
+<Field :label="label" :name="name" :hint="hint" :error="error">
+<input class="pin" type="text" spellcheck="false" autocapitalize="characters" :data-length="length" :maxlength="length" :pattern="pinPattern(length, letters)" :inputmode="pinKeys(letters)" :autocomplete="autocomplete" :id="name" :name="name" :required="required" :disabled="disabled" :aria-invalid="invalid(error)" :aria-describedby="noted(name, hint, error)"/>
+</Field>
+</template>
+<style>
+/* One field drawn as boxes: each character takes a cell, by its letter spacing. */
+.pin {
+    --edge: var(--ui-control);
+    --box: 2.25rem;
+    --cell: 2.75rem;
+    --side: calc((var(--box) - 1ch) / 2);
+    box-sizing: content-box;
+    width: calc(var(--count) * var(--cell) + 2px);
+    max-width: none;
+    height: 2.75rem;
+    padding: 0;
+    padding-left: var(--side);
+    border: 0;
+    outline: 2px solid transparent;
+    background:
+        linear-gradient(to right, var(--edge) var(--box), transparent 0) 0 0 / var(--cell) 1px repeat-x,
+        linear-gradient(to right, var(--edge) var(--box), transparent 0) 0 100% / var(--cell) 1px repeat-x,
+        linear-gradient(to right, var(--edge) 1px, transparent 0 calc(var(--box) - 1px), var(--edge) 0 var(--box), transparent 0) 0 0 / var(--cell) 100% repeat-x;
+    color: var(--ui-text);
+    font-family: ui-monospace, monospace;
+    font-size: 1.25rem;
+    letter-spacing: calc(var(--cell) - 1ch);
+    direction: ltr;
+    clip-path: inset(0 calc(var(--side) + 2px) 0 0);
+}
+.pin[data-length="4"] { --count: 4; }
+.pin[data-length="5"] { --count: 5; }
+.pin[data-length="6"] { --count: 6; }
+.pin[data-length="7"] { --count: 7; }
+.pin[data-length="8"] { --count: 8; }
+.pin[aria-invalid] { --edge: var(--ui-fault); }
+.pin:focus { --edge: var(--ui-text); background-size: var(--cell) 2px, var(--cell) 2px, var(--cell) 100%; }
+.pin:disabled { opacity: 0.5; cursor: not-allowed; }
+@media (max-width: 26rem) {
+    .pin { --box: 1.75rem; --cell: 2rem; }
+}
+@media (forced-colors: active) {
+    .pin { --edge: CanvasText; }
+    .pin:focus { --edge: Highlight; }
+}
+</style>

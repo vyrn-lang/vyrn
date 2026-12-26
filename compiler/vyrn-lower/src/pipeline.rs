@@ -197,10 +197,9 @@ fn check(
         diags.extend(found);
         seen = traced;
     }
-    let linked = diags
-        .iter()
-        .find_map(|d| program.spellings.linked_in(&d.message));
-    debug_assert!(linked.is_none(), "a refusal names the linked `{linked:?}`");
+    for d in &mut diags {
+        d.speak(&program.spellings);
+    }
     let out = symbols::Judged {
         diagnostics: diags,
         binders,

@@ -1,0 +1,30 @@
+// A use that needs a growable array makes the literal one of its own
+// elements, and never of others; a written type is kept.
+fn raw(xs: Array<UInt8>) -> Int64 {
+    return xs.length
+}
+
+fn sum(xs: Array<Int64>) -> Int64 {
+    return xs.length
+}
+
+fn main() -> Int64 {
+    let xs = [1, 2]
+    let a = raw(xs)
+    let written: Array<Int64, 2> = [1, 2]
+    let b = sum(written)
+    let mut never = []
+    let mut mixed = []
+    mixed.push(1)
+    mixed.push("a")
+    return a + b
+}
+
+fn silent() -> Int64 {
+    let open = []
+    let mut n = 0
+    for x in open {
+        n += x
+    }
+    return n + open.length
+}

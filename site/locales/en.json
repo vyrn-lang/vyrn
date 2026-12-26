@@ -1,0 +1,5 @@
+{
+    "title": "Your cart",
+    "greeting": "Hello, {$name}!",
+    "items": ".input {$count :number}\n.match $count\none {{{$count} item}}\n* {{{$count} items}}"
+}

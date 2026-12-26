@@ -2,7 +2,7 @@
 title: "Waiting and tasks"
 description: "`await` waits, `fork` starts a call in a task of its own, and `std/task` joins tasks, races them, and limits how many run at once."
 group: "Programs"
-order: 4
+order: 7
 ---
 
 ## await and fork {#await}

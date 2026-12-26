@@ -664,14 +664,26 @@ impl<I: Item> grammar::Hooks for Items<'_, I> {
     fn number(&mut self, start: usize, end: usize) -> Result<(), Box<Diagnostic>> {
         let at = self.lines.of(self.src, start);
         let text = &self.src[start..end];
+        // `t.0.1` reads a part of a part, so digits right after a `.` are no float.
+        let before = self.src[..start].strip_suffix('.');
+        if let (Some((whole, _)), Some(b)) = (text.split_once('.'), before) {
+            if !b.ends_with('.') && text.bytes().all(|c| c == b'.' || c.is_ascii_digit()) {
+                let dot = start + whole.len();
+                self.number(start, dot)?;
+                let at = self.lines.of(self.src, dot);
+                self.push(TrivKind::Tok(Tok::Dot), at, dot..dot + 1, dot + 1);
+                return self.number(dot + 1, end);
+            }
+        }
         let digits = match text.contains('_') {
             true => Cow::Owned(text.replace('_', "")),
             false => Cow::Borrowed(text),
         };
-        let tok = if digits.contains('.') {
-            // Every `digits.digits` text is in f64::from_str's grammar, which rounds a
-            // text too large to infinity, so the parse never fails.
-            Tok::Float(digits.parse().expect("digits.digits parses as f64"))
+        let decimal = !matches!(digits.as_bytes(), [b'0', b'x', ..]);
+        let tok = if decimal && digits.contains(['.', 'e', 'E']) {
+            // Every such text is in f64::from_str's grammar, which rounds one too large
+            // to infinity, so the parse never fails.
+            Tok::Float(digits.parse().expect("the grammar's float parses as f64"))
         } else {
             let value = match digits.as_bytes() {
                 [b'0', b'x', ..] => u64::from_str_radix(&digits[2..], 16),
@@ -1025,13 +1037,16 @@ mod tests {
         ] {
             assert_eq!(lex(src).unwrap()[0].tok, Tok::Int(want), "{src}");
         }
-        assert_eq!(lex("1_0.2_5").unwrap()[0].tok, Tok::Float(10.25));
+        for (src, want) in [("1_0.2_5", 10.25), ("1.5e-3", 0.0015), ("2E+1_0", 2e10)] {
+            assert_eq!(lex(src).unwrap()[0].tok, Tok::Float(want), "{src}");
+        }
+        assert_eq!(lex("0x1e5").unwrap()[0].tok, Tok::Int(0x1e5));
     }
 
     #[test]
     fn a_number_that_runs_into_a_word_is_refused_at_its_start() {
         for src in [
-            "0x", "0xg", "0b", "0b12", "1_", "1__0", "1.5_", "1e5", "0X1F",
+            "0x", "0xg", "0b", "0b12", "1_", "1__0", "1.5_", "1e", "1e+", "1.0e5x", "0X1F",
         ] {
             let d = lex(src).err().unwrap_or_else(|| panic!("{src} lexes"));
             assert!(d.message.contains("a number is"), "{src}: {}", d.message);

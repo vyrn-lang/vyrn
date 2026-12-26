@@ -1,0 +1,6 @@
+a_lambda_writes_its_parameter_types.vyrn:8:23: the lambda writes `x: String`, but the function type it is used as passes Int64
+a_lambda_writes_its_parameter_types.vyrn:9:34: the lambda writes `x: UInt8`, but the function type it is used as passes Int64
+a_lambda_writes_its_parameter_types.vyrn:10:13: a lambda `x -> ..` needs a function type from context: pass it to a `fn`-typed parameter, or write its parameter types (e.g. `let f = (x: Int64) -> x * 2`)
+a_lambda_writes_its_parameter_types.vyrn:11:13: unknown type `Missing`
+a_lambda_writes_its_parameter_types.vyrn:16:16: return type mismatch: expected String, found Int64
+a_lambda_writes_its_parameter_types.vyrn:19:16: cannot infer the element type of `[]`; annotate it, e.g. `let a: Array<Int64> = [];`

@@ -45,6 +45,10 @@ wasmtime = { version = "51", default-features = false, features = [
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-root-certs = "1"
 
+# The sockets of `std/net` on the embedded engine: a connect that does not
+# block, and Unix sockets on Windows, which the standard library lacks.
+socket2 = "0.6.7"
+
 # The native host's TLS: `build.rs` builds rustls-ffi's static library with a
 # cargo of its own on this workspace (`cargo rustc -p rustls-ffi`). That cargo
 # finds the package's features only on a normal dependency: as a build- or

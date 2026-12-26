@@ -1,0 +1,58 @@
+<script>
+import * as base from components("std/components")
+import { components } from "std/vyx"
+import { Tag } from "std/components"
+import { invalid, noted } from "std/uikit"
+import { Size, defaultSize, vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    /// The text beside the field, which is its accessible name.
+    label: String,
+    /// The name the form sends, and the id of the field.
+    name: String,
+    /// The tags the field starts with.
+    values: Array<Tag> = [],
+    /// A line of help under the field.
+    hint: String = "",
+    /// What is wrong with the value. It marks the field invalid and is read with it.
+    error: String = "",
+    /// The height, the padding and the text size.
+    size: Size = defaultSize(),
+    /// The accessible name of the button that removes a tag, with `#` for the tag.
+    remove: String = "Remove #",
+    /// What a screen reader says of a new tag, with `#` for the tag.
+    added: String = "Added: #",
+    /// What a screen reader says of a tag that is gone, with `#` for the tag.
+    removed: String = "Removed: #",
+}
+</script>
+<template>
+<base.TagsInput class="tags" :data-size="size" :label="label" :name="name" :values="values" :remove="remove" :added="added" :removed="removed" :wrong="invalid(error)" :about="noted(name, hint, error)"><Notes :name="name" :hint="hint" :error="error"/></base.TagsInput>
+</template>
+<style>
+.tags { display: grid; gap: 0.375rem; color: var(--ui-text); }
+.tags > :global(label) { font-size: 0.875rem; line-height: 1.25; font-weight: 500; }
+.tags > :global(:is(input, div:has(> ul))) {
+    align-items: center;
+    gap: 0.375rem;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: var(--ui-high);
+    padding: 0.25rem var(--ui-pad);
+    border: 1px solid var(--ui-control);
+    border-radius: var(--ui-radius);
+    background: var(--ui-page);
+    color: var(--ui-text);
+    font: inherit;
+    font-size: var(--ui-type);
+}
+.tags > :global(:is(input[aria-invalid], div:has(> input[aria-invalid]))) { border-color: var(--ui-fault); }
+.tags > :global(:is(input:focus-visible, div:has(> input:focus-visible))) { outline: 2px solid var(--ui-text); outline-offset: 1px; }
+.tags :global(ul) { display: contents; list-style: none; }
+.tags :global(li) { display: inline-flex; align-items: center; max-width: 100%; border-radius: 0.25rem; background: var(--ui-tint); overflow-wrap: anywhere; }
+.tags :global(li > span) { padding-inline-start: 0.5rem; }
+.tags :global(li > button) { flex: none; width: 1.5rem; height: 1.5rem; padding: 0; border: 0; border-radius: 0.25rem; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.tags :global(li > button:focus-visible) { outline: 2px solid var(--ui-text); outline-offset: -2px; }
+.tags :global(div > input) { flex: 1; min-width: 6rem; min-height: 1.5rem; padding: 0; border: 0; outline: 2px solid transparent; background: transparent; color: inherit; font: inherit; }
+</style>

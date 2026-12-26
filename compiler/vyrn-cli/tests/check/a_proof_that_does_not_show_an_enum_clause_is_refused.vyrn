@@ -1,0 +1,12 @@
+fn first(xs: Array<Int64>) -> Option<Int64> where value == Some(i) ==> xs[i] == 99 {
+    if xs.length > 0 {
+        return Some(0)
+    }
+    return None
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

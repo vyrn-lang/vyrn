@@ -1,0 +1,32 @@
+// REST addresses for the procedures of booksapi.vyrn.
+import { print } from "std/io"
+import { http, mount, Policy, Route, GET, POST } from "std/http"
+import { Request, Response } from "std/message"
+import { add, byId, list } from http("./booksapi")
+
+fn routes() -> Array<Route> {
+    return [
+        GET(list("/")).cacheFor(10),
+        GET(byId("/{id}")).notFoundWhen(why -> why == "no such book"),
+        POST(add("/")).createdAt("/booksapi/{id}"),
+    ]
+}
+
+fn handle(req: Request) -> Response {
+    return mount(req, [routes()], [], []) ?? Response.text(404, "text/plain", "no such page")
+}
+
+fn send(method: String, path: String, body: String) {
+    let r = handle(Request { method: method.copy(), path: path.copy(), headers: [:], body: bytes(body) })
+    print("\{method} \{path} -> \{r.status} \{r.header("Location") ?? ""}\{r.bodyText() ?? ""}")
+}
+
+fn main() -> Int64 {
+    send("GET", "/booksapi", "")
+    send("GET", "/booksapi/2", "")
+    send("GET", "/booksapi/9", "")
+    send("GET", "/booksapi/zero", "")
+    send("POST", "/booksapi", "{\"title\":\"Ulysses\"}")
+    send("POST", "/booksapi", "{\"title\":\"\"}")
+    return 0
+}

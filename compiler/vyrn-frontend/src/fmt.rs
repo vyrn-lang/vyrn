@@ -208,25 +208,15 @@ fn compute_roles(items: &[Triv]) -> Vec<Roles> {
                     generic_depth += 1;
                 }
             }
-            Tok::Gt => {
-                // A tight `>` after a type end closes a generic while one is open. The opener
-                // and closer lists must agree, or the count stays raised and a later comparison
-                // prints tight.
+            // A tight run of `>` after a type end closes as many generics, where that many
+            // are open; otherwise it is a comparison or a shift. The opener and closer lists
+            // must agree, or the count stays raised and a later comparison prints tight.
+            tok @ (Tok::Gt | Tok::GtEq | Tok::Shr | Tok::ShrEq) => {
+                let closes = 1 + i32::from(matches!(tok, Tok::Shr | Tok::ShrEq));
                 let tight_before = !items[idx].space_before;
-                let prev_ok = is_type_end(prev);
-                if generic_depth > 0 && tight_before && prev_ok {
+                if generic_depth >= closes && tight_before && is_type_end(prev) {
                     roles[idx].generic_angle = true;
-                    generic_depth -= 1;
-                }
-            }
-            // `>>` closes two generics when two are open (`Array<Array<T>>`); otherwise it
-            // is a shift.
-            Tok::Shr => {
-                let tight_before = !items[idx].space_before;
-                let prev_ok = is_type_end(prev);
-                if generic_depth >= 2 && tight_before && prev_ok {
-                    roles[idx].generic_angle = true;
-                    generic_depth -= 2;
+                    generic_depth -= closes;
                 }
             }
             Tok::Minus => {
@@ -275,7 +265,7 @@ fn wants_space(
     }
     // Generic brackets are tight. The space after a generic `>` follows the rules
     // below, so `Box<T> =` never fuses to `>=`.
-    if matches!(next, Lt | Gt | Shr) && next_generic {
+    if matches!(next, Lt | Gt | GtEq | Shr | ShrEq) && next_generic {
         return false;
     }
     if matches!(prev, Lt) && prev_generic {
@@ -641,6 +631,12 @@ mod tests {
         assert_eq!(f("let x=a<<b\n"), "let x = a << b\n");
         assert_eq!(f("let x=a>>b\n"), "let x = a >> b\n");
         assert_eq!(f("let x = ~ a\n"), "let x = ~a\n");
+        for op in ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="] {
+            assert_eq!(f(&format!("x{op}-1\n")), format!("x {op} -1\n"));
+        }
+        // The `>` before a `=` close generics where that many are open.
+        let grid = "let x: Array<Array<T>>= [[]]\n";
+        assert_eq!(f("let x: Array<Array<T>>=[[]]\n"), grid);
         // `= ~a` keeps its space (not `=~`); `& ~a` hugs.
         assert_eq!(f("let x = b & ~a\n"), "let x = b & ~a\n");
         assert_eq!(f("return ~a & b\n"), "return ~a & b\n");

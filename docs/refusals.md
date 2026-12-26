@@ -13,7 +13,7 @@ change the table, not the page.
 
 cannot redefine built-in type `{name}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_type_cannot_take_the_name_of_option.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_type_cannot_take_the_name_of_a_built_in_type.vyrn)
 
 ## TypeDefinedTwice
 
@@ -94,6 +94,37 @@ projection `{name}` does not match protocol `{protocol}`: it declares `{want}`, 
 `impl {protocol} for {ty}` writes no member, so each call would go to the type `{ty}` holds, and {why}; write the members
 
 [Example](../compiler/vyrn-cli/tests/check/a_union_takes_no_impl_a_member_lacks.vyrn)
+
+## AnyNoProtocol
+
+`any {p}` names no protocol: `any` stands before a protocol, and there is no protocol `{p}`
+
+[Example](../compiler/vyrn-cli/tests/check/an_any_protocol_needs_members_that_tell_no_type.vyrn)
+
+## AnyInUnion
+
+`any {p}` is no case of a union: a value of a type with an impl of `{p}` could be either
+
+- Fix: write `any {p}` alone, and `impl {p}` for the other types
+
+[Example](../compiler/vyrn-cli/tests/check/an_any_protocol_needs_members_that_tell_no_type.vyrn)
+
+## AnyUnfit
+
+`any {p}` cannot be a type: {through}{why}, and a call on an `any {p}` does not know which type it holds
+
+- Fix: take a type parameter, `<T: {p}>`, where one type at a time is enough
+- Fix: declare a union of the types, `type U = A | B`, and match on it
+
+[Example](../compiler/vyrn-cli/tests/check/an_any_protocol_needs_members_that_tell_no_type.vyrn)
+
+## AnyHolds
+
+`any {p}` cannot hold every value given to it: {why}
+
+- Fix: return what changes from a member that takes `self` or `consume self`
+
+[Example](../compiler/vyrn-cli/tests/check/an_any_protocol_holds_no_member_that_changes_it_and_waits.vyrn)
 
 ## MethodMismatchesProtocol
 
@@ -262,8 +293,6 @@ duplicate {noun} name {name:?} (already declared on line {prev})
 ## MapKeyFloat
 
 `{key}` holds a float, and a `Map` key must hash and compare by equality: `NaN != NaN`, and `+0.0 == -0.0` would hash apart
-
-[Example](../compiler/vyrn-cli/tests/check/an_implied_impl_needs_every_field_and_reads_it.vyrn)
 
 ## MapKeyNeedsEq
 
@@ -515,6 +544,12 @@ field `{k}` is not in the transformer's base record
 
 [Example](../compiler/vyrn-cli/tests/check/rejects_unknown_transformer_key.vyrn)
 
+## MergeTuple
+
+`Merge` joins two records by the names of their fields, and a tuple's parts have none
+
+[Example](../compiler/vyrn-cli/tests/check/a_tuple_has_no_rule_and_no_wire_form.vyrn)
+
 ## MergeNeedsRecords
 
 `Merge` requires two record types
@@ -526,8 +561,6 @@ field `{k}` is not in the transformer's base record
 ## MapKeyNeedsHashable
 
 `{key}` can be a `Map` key once it declares the obligation: `impl Hashable for {key}`; equal values must return equal hashes
-
-[Example](../compiler/vyrn-cli/tests/check/a_key_with_its_own_eq_writes_its_hash.vyrn)
 
 ## MapKeyType
 
@@ -777,7 +810,7 @@ cannot infer the type of `{name}`; add an annotation
 
 cannot infer the element type of `[]`; annotate it, e.g. `let a: Array<Int64> = [];`
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/an_array_literal_grows_only_to_its_own_elements.vyrn)
 
 ## ArrayElementMismatch
 
@@ -811,9 +844,15 @@ map values must share a type: expected {val_ty}, found {vt}
 
 ## LambdaNeedsFnType
 
-a lambda `x -> ..` needs a function type from context: pass it to a `fn`-typed parameter, or give the binding a function type (e.g. `let f: fn(Int64) -> Int64 = x -> x * 2`)
+a lambda `x -> ..` needs a function type from context: pass it to a `fn`-typed parameter, or write its parameter types (e.g. `let f = (x: Int64) -> x * 2`)
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_lambda_writes_its_parameter_types.vyrn)
+
+## LambdaParamType
+
+the lambda writes `{name}: {t}`, but the function type it is used as passes {pty}
+
+[Example](../compiler/vyrn-cli/tests/check/a_lambda_writes_its_parameter_types.vyrn)
 
 ## RecordFailsPredicate
 
@@ -855,7 +894,7 @@ cannot infer type parameter `{tp}` of `{name}`; no field value determines it, so
 
 ## MatchScrutinee
 
-`{form}` reads an Option, a Result, a union, an integer, a Bool or a String, found {sty}
+`{form}` reads a union, a record, an integer, a Bool or a String, found {sty}
 
 [Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
 
@@ -883,6 +922,15 @@ a block arm needs a function body around it
 
 [Example](../compiler/vyrn-cli/tests/check/rejects_wrong_pattern_for_scrutinee.vyrn)
 
+## AnyMatched
+
+a pattern cannot ask which type a value of {ty} holds: any type with an impl of `{p}` may be in it
+
+- Fix: add a member to `{p}` that answers what the arms do
+- Fix: declare a union of the types, `type U = A | B`, and match on it
+
+[Example](../compiler/vyrn-cli/tests/check/a_match_asks_no_type_of_an_any_protocol.vyrn)
+
 ## VariantNotImported
 
 `{vname}` is a variant of `{ty}`, which this module does not import: add `import {{ {name} }} from "{module}"`
@@ -898,6 +946,18 @@ the `{vname}` this module names is not the one {sty} holds, which "{module}" dec
 each side of `|` binds the same names: this one does not bind `{name}`, or the first does not
 
 [Example](../compiler/vyrn-cli/tests/check/row_pattern_unbound.vyrn)
+
+## TupleRule
+
+the parts of a tuple have no names for a rule to read: make `{name}` a record, `type {name} = {{ low: Int64, high: Int64 }} where low <= high`
+
+[Example](../compiler/vyrn-cli/tests/check/a_tuple_has_no_rule_and_no_wire_form.vyrn)
+
+## PatternNameTwice
+
+the pattern binds `{name}` twice, and a name holds one value
+
+[Example](../compiler/vyrn-cli/tests/check/a_tuple_pattern_names_each_part.vyrn)
 
 ## BinderIsVariant
 
@@ -923,11 +983,41 @@ these patterns stand for {count} cases, and the limit is {limit}: write an arm f
 
 [Example](../compiler/vyrn-cli/tests/check/row_pattern_cases.vyrn)
 
+## PatternOneValue
+
+`{field}` is {l} in every `{name}`, so a pattern does not read it: leave it out
+
+[Example](../compiler/vyrn-cli/tests/check/a_pattern_names_the_fields_a_record_has.vyrn)
+
+## PatternNoFields
+
+`{name}`'s fields have no names here: write its patterns in order, `{name}(x)`
+
+[Example](../compiler/vyrn-cli/tests/check/a_pattern_names_the_fields_a_record_has.vyrn)
+
+## PatternFieldTwice
+
+the pattern names the field `{field}` twice
+
+[Example](../compiler/vyrn-cli/tests/check/a_pattern_names_the_fields_a_record_has.vyrn)
+
 ## PatternArity
 
 variant `{vname}` has {want} payload(s), but the pattern binds {got}
 
 [Example](../compiler/vyrn-cli/tests/check/rejects_payload_variant_without_binding.vyrn)
+
+## TupleArity
+
+{ty} has {want} parts, and the pattern names {got}
+
+[Example](../compiler/vyrn-cli/tests/check/a_tuple_pattern_names_each_part.vyrn)
+
+## NotTuple
+
+a pattern `(a, b)` takes a tuple apart, and this value is {ty}
+
+[Example](../compiler/vyrn-cli/tests/check/a_tuple_pattern_names_each_part.vyrn)
 
 ## IfNeedsElse
 
@@ -940,6 +1030,30 @@ variant `{vname}` has {want} payload(s), but the pattern binds {got}
 write `{union}` as the type, which holds both {a} and {b}
 
 [Example](../compiler/vyrn-cli/tests/check/a_case_is_not_read_as_another_of_its_union.vyrn)
+
+## AnyOfParam
+
+take `any {p}` here in place of `{t}`: only each call knows the type `{t}` stands for
+
+[Example](../compiler/vyrn-cli/tests/check/a_value_enters_an_any_protocol_by_its_impl.vyrn)
+
+## AnyByImpl
+
+write `impl {p} for {ty}`: a type enters `any {p}` by its impl of `{p}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_value_enters_an_any_protocol_by_its_impl.vyrn)
+
+## AnyInside
+
+build the {to} from its values: a value enters `any {p}` by itself, never inside another
+
+[Example](../compiler/vyrn-cli/tests/check/a_value_enters_an_any_protocol_by_its_impl.vyrn)
+
+## AnyStays
+
+ask it through a member of `{p}`: an `any {p}` does not turn back into its type
+
+[Example](../compiler/vyrn-cli/tests/check/a_value_enters_an_any_protocol_by_its_impl.vyrn)
 
 ## ArmMismatch
 
@@ -1020,6 +1134,16 @@ comparison needs matching numeric or String operands, or a type with `impl Ord`,
 a `{name}` is never {cv} (predicate `where {pred}` is false), so this comparison is always `{verdict}`
 
 [Example](../compiler/vyrn-cli/tests/check/a_comparison_that_never_holds_is_refused.vyrn)
+
+## AnyCompared
+
+`{op}` has no meaning for two values of {ty}: each may hold a value of another type, and `{p}` does not say how they compare
+
+- Fix: compare what `{p}` declares, `{member}`
+- Fix: write `impl {role} for {ty}`, whose member reads both values through `{p}`
+- Fix: declare a union of the types, `type U = A | B`, with an `impl {role}`, where you know them all
+
+[Example](../compiler/vyrn-cli/tests/check/two_values_of_an_any_protocol_have_no_equality.vyrn)
 
 ## LogicOperands
 
@@ -1473,15 +1597,15 @@ call to unknown function `{name}`
 
 [Example](../compiler/vyrn-cli/tests/check/rejects_bound_violation_at_call.vyrn)
 
-## InferLambdaReturn
-
-cannot infer the return type of a block-bodied lambda passed to a generic `fn` parameter; use an expression body `x -> expr`
-
-[Example](../compiler/vyrn-cli/tests/check/a_block_lambda_to_a_generic_parameter_needs_its_return_type.vyrn)
-
 ## ArgNotFn
 
 `{callee}` argument {arg} expects a function; `{vn}` is neither a lambda nor a known function
+
+## LambdaTuple
+
+this lambda takes {got} parameters, and it is passed one tuple, {ty}: write `(({names})) -> ..` to name the parts
+
+[Example](../compiler/vyrn-cli/tests/check/a_lambda_names_a_tuples_parts_in_its_own_parentheses.vyrn)
 
 ## LambdaArity
 
@@ -1957,6 +2081,14 @@ a module-state initializer cannot wait, and `{callee}` waits: state is set befor
 
 [Example](../compiler/vyrn-cli/tests/check/rejects_modify_with_temporary_argument.vyrn)
 
+## ModifyEntry
+
+a call cannot change an entry of the map in `{root}` where it lies, because the key may be missing
+
+- Fix: change a copy of the value, and store it with `[key] = ..`
+
+[Example](../compiler/vyrn-cli/tests/check/a_modify_argument_is_an_element_a_store_reaches.vyrn)
+
 ## RefinedHandoff
 
 `{fname}` argument {arg} takes {pty} to write, and a write could break the rule of `{aty}`
@@ -1990,6 +2122,14 @@ expected Result, found {aty}
 expected {pty}, found {aty}
 
 [Example](../compiler/vyrn-cli/tests/check/row_expected.vyrn)
+
+## StateLiteralInline
+
+`{name}` is module state of type {found}, an array of fixed length, and this use needs {want}
+
+- Fix: write its type: `let {name}: {want} = ..`
+
+[Example](../compiler/vyrn-cli/tests/check/module_state_names_the_growable_type_a_use_needs.vyrn)
 
 ## ArgExpected
 
@@ -2061,7 +2201,7 @@ extern fn `{func}` parameter `{param}` may not be `consume`: the caller across t
 
 `{shown}` needs a number, Bool, or String, found {found}: say how it renders with `impl Show for {key}`
 
-[Example](../compiler/vyrn-cli/tests/check/an_implied_impl_needs_every_field_and_reads_it.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/foreign_pointer_is_no_value.vyrn)
 
 ## LambdaAssignsCapture
 
@@ -2107,6 +2247,15 @@ a lambda body may not contain another lambda literal in v1 (line {line})
 - Fix: or split the call so the two accesses do not overlap
 
 [Example](../compiler/vyrn-cli/tests/check/a_modify_of_module_state_beside_its_element_is_refused.vyrn)
+
+## StateLent
+
+`{callee}` is given `{state}` as `modify`, and {user} uses `{state}` during the call: a `modify` borrow is exclusive
+
+- Fix: use the parameter of `{callee}` in place of `{state}`
+- Fix: or take the parameter away and write `{state}` by its name
+
+[Example](../compiler/vyrn-cli/tests/check/a_host_import_may_use_the_module_state_a_call_is_given.vyrn)
 
 ## UnterminatedString
 
@@ -2158,7 +2307,7 @@ integer literal out of range: {text}
 
 ## NumberTail
 
-a number is decimal digits, `0x` and hex digits, or `0b` and binary digits, with a single `_` allowed between two digits
+a number is decimal digits with an optional fraction and exponent (`1.5e-9`), `0x` and hex digits, or `0b` and binary digits, with a single `_` allowed between two digits
 
 [Example](../compiler/vyrn-cli/tests/check/row_number_tail.vyrn)
 
@@ -2196,7 +2345,7 @@ theorem `{name}` is not proved: {why}
 
 the proof of `{name}` does not hold: {why}
 
-[Example](../compiler/vyrn-cli/tests/refusals/r301_bounds_needs_a_bound_on_each_factor.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_proof_of_a_clause_over_a_returned_word_is_refused.vyrn)
 
 ## ProofEmpty
 
@@ -2478,6 +2627,12 @@ module state `{name}` needs an initializer: write `let {name} = <value>` (top-le
 
 [Example](../compiler/vyrn-cli/tests/check/a_refutable_let_refuses_mut.vyrn)
 
+## LetMutTuple
+
+a pattern binds names that do not change: write `let (a, b) = ..`, then `let mut` for the one you change
+
+[Example](../compiler/vyrn-cli/tests/check/a_let_mut_takes_no_tuple.vyrn)
+
 ## LetAlternatives
 
 a `let` pattern takes no `|`: the rest of the block is its one body, so ask with `if let` or `match`
@@ -2510,7 +2665,7 @@ the left side of `[i].field = ..` must be an array variable, a record field, or 
 
 ## PushNoPlace
 
-this `push` has no place to write back to, so it would silently do nothing. Its receiver must be an assignable place: a variable (`xs.push(v)`), a record field (`r.xs.push(v)`), or an array element (`a[i].push(v)`), not a temporary or a deeper chain.
+this `push` has no place to write back to, so it would silently do nothing. Its receiver must be an assignable place: a variable (`xs.push(v)`), or a record field or an array element of one (`r.xs.push(v)`, `a[i].xs.push(v)`), not a temporary.
 
 [Example](../compiler/vyrn-cli/tests/check/push_on_a_temporary_is_rejected_not_silently_dropped.vyrn)
 
@@ -2575,6 +2730,8 @@ a `toJson` or `fromJson` generator wrote a `toJson` or `fromJson` call
 ## AudienceRuntime
 
 `{shown}` cannot import `{fenced}`, whose audience is the runtime
+
+[Example](../compiler/vyrn-cli/tests/check/foreign_c_helpers_are_fenced.vyrn)
 
 ## AwayFromHome
 
@@ -2754,11 +2911,53 @@ an `extern fn` takes no `export to`: the JS host imports it, not a module
 
 [Example](../compiler/vyrn-cli/tests/check/row_export_to_extern.vyrn)
 
+## ForeignExport
+
+a C declaration cannot be exported: the module that declares it holds what the program trusts about the library. Export a function that calls it
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_export.vyrn)
+
+## ForeignParamType
+
+C function `{func}` parameter `{param}` has type {ty}, which has no C form (allowed: integers, Float64, Float32, Bool, String, Option<String>, an Array of integers or floats, a C type of this module and an Option of one)
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
+
+## ForeignReturnType
+
+C function `{func}` returns {ty}, which has no C form (allowed: integers, Float64, Float32, Bool, String, Array<UInt8>, a C type of this module, an Option of the last three, and nothing)
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
+
+## ForeignModify
+
+C function `{func}` parameter `{param}` may not be `modify` of {ty}: C has no way to replace a String. Take `modify Array<UInt8>`, a buffer C fills
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
+
+## ForeignConsume
+
+C function `{func}` parameter `{param}` may not be `consume`: C borrows the bytes for the call and does not free them
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
+
+## ForeignLibrary
+
+no C library `{library}`: name it under `c` in vyrn.json, with the headers that declare it
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_library.vyrn)
+
 ## AnnotationTarget
 
 an annotation sits on a `type` declaration, a field, a variant, a function or a parameter of one
 
 [Example](../compiler/vyrn-cli/tests/check/row_annotation_target.vyrn)
+
+## ParamDefault
+
+only a function with a body gives a parameter a default: an `extern fn`, an `intrinsic fn`, a protocol's member and an impl of one take every argument
+
+[Example](../compiler/vyrn-cli/tests/check/a_default_needs_a_function_with_a_body.vyrn)
 
 ## DocAnonymous
 
@@ -2983,7 +3182,7 @@ line {here}: ... and `{s}` is {what} again here
 
 - Fix: `{src}.copy()` on line {at}, so `{s}` is a value of its own
 
-[Example](../compiler/vyrn-cli/tests/check/a_renamed_global_reads_as_written_in_an_import.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_push_onto_a_row_refuses_a_borrow_of_the_row.vyrn)
 
 ## ConsumedAndPassed
 
@@ -3301,6 +3500,14 @@ line {here}: ... and {by} takes `{s}`, so `{s}` must be a value of its own
 
 [Example](../compiler/vyrn-cli/tests/refusals/r87_a_for_over_a_read_stream_parameter.vyrn)
 
+## ModifyLeftEmpty
+
+`{s}` holds no value where {at}: `consume` took it, and the caller reads the place of a `modify` parameter after the call
+
+- Fix: store a value into `{s}` first
+
+[Example](../compiler/vyrn-cli/tests/check/a_modify_parameter_holds_a_value_where_the_function_ends.vyrn)
+
 ## TakenApart
 
 {what} takes apart a `{t}`, and another module declares the release of `{t}`
@@ -3447,6 +3654,8 @@ internal error: the core cannot state {what}, so `{body}` is not judged
 ## CoreGapAt
 
 internal error: the core cannot state {what} `{detail}`, so `{body}` is not judged
+
+[Example](../compiler/vyrn-cli/tests/check/an_any_protocol_needs_members_that_tell_no_type.vyrn)
 
 ## FunctionFallsThrough
 
@@ -3607,6 +3816,18 @@ missing field `{field}` for `{name}`
 
 [Example](../compiler/vyrn-cli/tests/check/call_args.vyrn)
 
+## DefaultBeforeRequired
+
+`{name}` has a default and `{later}` after it has none: a call leaves out its last arguments, so a parameter after one with a default has a default too
+
+[Example](../compiler/vyrn-cli/tests/check/a_default_stands_for_the_last_arguments.vyrn)
+
+## DefaultModify
+
+`{name}` is a `modify` parameter, so it takes no default: the function writes through it to a place the caller names
+
+[Example](../compiler/vyrn-cli/tests/check/a_default_stands_for_the_last_arguments.vyrn)
+
 ## NoTypeParams
 
 `{shown}` declares no type parameters, so it takes no type arguments
@@ -3622,6 +3843,15 @@ the receiver of `{shown}` expects {pty}, found {aty}
 `{name}` reads the declaration of its type, and `{t}` is a type parameter; write the type itself
 
 [Example](../compiler/vyrn-cli/tests/check/json_schema_of_a_type_parameter_is_refused.vyrn)
+
+## AnyUncoded
+
+`{shown}` has no JSON for {ty}: an `any {p}` may hold a value of any type with an `impl {p}`, and JSON cannot say which
+
+- Fix: write a record of what `{p}` answers
+- Fix: declare a union of the types, `type U = A | B`, whose JSON names each
+
+[Example](../compiler/vyrn-cli/tests/check/an_any_protocol_has_no_json.vyrn)
 
 ## NotCodable
 
@@ -3663,7 +3893,7 @@ this lambda returns {t}, but `{callee}` expects it to return {r}
 
 `{vn}` takes {got} argument(s), but `{callee}` argument {n} expects a {want}-argument function
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_default_stands_for_the_last_arguments.vyrn)
 
 ## NotFnArg
 
@@ -3755,7 +3985,7 @@ field `{field}` is {fty} but assigned {vty}
 
 `{name}[i] = ..` needs an Array, a Map, or a type whose impl declares the `atSet` projection (`fn atSet(modify self, ..) -> modify T`), found {other}
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_modify_argument_is_an_element_a_store_reaches.vyrn)
 
 ## ArrayIndexType
 
@@ -3821,7 +4051,7 @@ unknown variable `{name}`
 
 duplicate `{v}` arm
 
-[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_record_has_one_arm.vyrn)
 
 ## MissingVariant
 
@@ -3839,10 +4069,10 @@ duplicate `{v}` arm
 
 `_` cannot stand for a value that can be listed: write an arm for `{v}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_record_has_one_arm.vyrn)
 
 ## MatchOpen
 
 the values of {sty} cannot be listed, so this `match` needs an arm `{v}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_record_has_one_arm.vyrn)

@@ -1,4 +1,5 @@
 <script>
+import { Shortcut, given } from "std/components"
 import { Color, Variant, Size, defaultColor, defaultSize, vyxCss } from theme("./ui.json")
 import { theme } from "std/theme"
 
@@ -11,8 +12,10 @@ props {
     variant: Variant = "solid",
     /// The height, the padding and the text size.
     size: Size = defaultSize(),
+    /// The keys that press the button from anywhere on the page, such as `Control+K Meta+K`.
+    shortcut: Shortcut = "",
 }
 </script>
 <template>
-<Button command="show-modal" :target="dialog" aria-haspopup="dialog" :color="color" :variant="variant" :size="size"><slot/></Button>
+<Button command="show-modal" :target="dialog" aria-haspopup="dialog" :aria-keyshortcuts="given(shortcut)" :color="color" :variant="variant" :size="size"><slot/></Button>
 </template>

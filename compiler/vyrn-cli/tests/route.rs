@@ -57,12 +57,11 @@ fn every_example_agrees_between_the_wasm2c_route_and_the_wasm_engine() {
 
     let mut failures: Vec<String> = Vec::new();
     let (mut checked, mut skipped) = (0usize, 0usize);
-    let waiting = waiting();
     for path in &names {
         let name = path.file_name().unwrap().to_string_lossy().to_string();
         // Each exclusion is a program that cannot be compared: two lists that
-        // never build, one whose imports only a browser page supplies, one
-        // whose trap the `wasmtime` CLI words itself, and one that waits.
+        // never build, one whose imports only a browser page supplies, and one
+        // whose trap the `wasmtime` CLI words itself.
         let skip = KNOWN_DIVERGENT
             .iter()
             .map(|(n, why)| (*n, *why))
@@ -73,7 +72,6 @@ fn every_example_agrees_between_the_wasm2c_route_and_the_wasm_engine() {
                     .chain(ENGINE_TRAP)
                     .map(|(n, why)| (*n, *why)),
             )
-            .chain(waiting.iter().map(|n| (n.as_str(), WAITS)))
             .find(|(n, _)| *n == name);
         if let Some((_, why)) = skip {
             eprintln!("SKIP  {name}  ({why})");
@@ -104,10 +102,23 @@ fn every_example_agrees_between_the_wasm2c_route_and_the_wasm_engine() {
         let r = run_io(route_cmd, &dir, &stdin_fixture);
 
         let module = exe.with_extension("wasm");
-        let mut wasm_cmd = Command::new(&wasmtime);
-        // The guest sees the environment the native binary does, fixed clock and seed included.
-        wasm_cmd.args(["run", "--dir", ".", "-S", "inherit-env"]);
-        wasm_cmd.arg(&module);
+        // The `wasmtime` CLI supplies neither the host's waits nor an event loop, so
+        // `vyrn run` is the reference for a module that imports them.
+        let waits = std::fs::read(&module).is_ok_and(|bytes| {
+            let import = vyrn_codegen::direct::WAIT_IMPORTS.as_bytes();
+            bytes.windows(import.len()).any(|w| w == import)
+        });
+        let mut wasm_cmd = if waits {
+            let mut run = vyrn();
+            run.arg("run").arg(path);
+            run
+        } else {
+            let mut run = Command::new(&wasmtime);
+            // The guest sees the environment the native binary does, fixed clock and seed included.
+            run.args(["run", "--dir", ".", "-S", "inherit-env"]);
+            run.arg(&module);
+            run
+        };
         wasm_cmd.args(&prog_args);
         let w = run_io(wasm_cmd, &dir, &stdin_fixture);
 
@@ -134,9 +145,9 @@ fn every_example_agrees_between_the_wasm2c_route_and_the_wasm_engine() {
 
 /// The examples the `wasmtime` CLI cannot stand in for: a `WASM_ONLY` example
 /// calls an `extern fn` whose `vyrn` import namespace only a browser page
-/// supplies, an `ENGINE_TRAP` example ends in a stack overflow the CLI words
-/// itself, and a `WAITING` example needs the host's event loop. `vyrn run` is
-/// the reference for all three; `examples/expected` pins each exit code.
+/// supplies, and an `ENGINE_TRAP` example ends in a stack overflow the CLI words
+/// itself. `vyrn run` is the reference for both; `examples/expected` pins each
+/// exit code.
 #[test]
 #[ignore = "needs clang, wasm2c and simde; run explicitly: cargo test -p vyrn-cli --release --test route -- --ignored"]
 fn the_examples_the_cli_cannot_run_agree_between_the_route_and_vyrn_run() {
@@ -146,9 +157,7 @@ fn the_examples_the_cli_cannot_run_agree_between_the_route_and_vyrn_run() {
     }
     let dir = examples_dir();
     let out_dir = scratch("route-trap");
-    let waiting = waiting();
-    let names = (WASM_ONLY.iter().chain(ENGINE_TRAP)).map(|(n, _)| *n);
-    for name in names.chain(waiting.iter().map(String::as_str)) {
+    for (name, _) in WASM_ONLY.iter().chain(ENGINE_TRAP) {
         let path = dir.join(name);
         let engine = vyrn().arg("run").arg(&path).output().expect("vyrn run");
 

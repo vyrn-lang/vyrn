@@ -1,0 +1,65 @@
+// A cancelled operation loses no byte and no connection, and two writes on one
+// connection never mix.
+import { print } from "std/io"
+import { askSocket } from "std/net"
+import { Fields, field, fieldBytes, fieldText } from "std/packed"
+import { First, Second, join, race, sleep } from "std/task"
+
+fn ask(head: consume String, last: consume Array<UInt8>) -> Fields {
+    return await askSocket(head, last)
+}
+
+/// What `c` reads at once.
+fn read(c: String) -> Array<UInt8> {
+    return fieldBytes(await ask(field("read") + field(c), bytes("1000000")), 1)
+}
+
+/// `n` bytes of `b`.
+fn full(b: UInt8, n: Int64) -> Array<UInt8> {
+    let mut out: Array<UInt8> = []
+    for i in 0..n {
+        out.push(b)
+    }
+    return out
+}
+
+fn main() -> Int64 {
+    let on = await ask(field("listen") + field("127.0.0.1"), bytes("0"))
+    let l = fieldText(on, 1)
+    let mut near: Array<String> = []
+    for i in 0..3 {
+        near.push(fieldText(await ask(field("connect") + field("127.0.0.1"), bytes(fieldText(on, 2))), 1))
+    }
+    await sleep(20)
+    // Both accepts are done before `race` cancels one of them.
+    let mut far: Array<String> = []
+    match await race(fork ask(field("accept"), bytes(l)), fork ask(field("accept"), bytes(l))) {
+        First(f) => { far.push(fieldText(f, 1)) },
+        Second(f) => { far.push(fieldText(f, 1)) },
+    }
+    far.push(fieldText(await ask(field("accept"), bytes(l)), 1))
+    far.push(fieldText(await ask(field("accept"), bytes(l)), 1))
+    for c in near {
+        await ask(field("write") + field(c), bytes("whole"))
+    }
+    await sleep(20)
+    await race(fork ask(field("read") + field(far[0]), bytes("2")), fork ask(field("read") + field(far[1]), bytes("5")))
+    for c in far {
+        print(String.fromBytesOr(await read(c), "?"))
+    }
+
+    // More than the sockets hold, so both writes wait.
+    let n = 6000000
+    let a = fork ask(field("write") + field(near[0]), full(1, n))
+    let b = fork ask(field("write") + field(near[0]), full(2, n))
+    let mut came = 0
+    let mut mixed = false
+    while came < 2 * n {
+        for x in await read(far[0]) {
+            mixed = mixed || x != (if came < n { UInt8(1) } else { UInt8(2) })
+            came = came + 1
+        }
+    }
+    print("\{fieldText(await join(a), 0)} \{fieldText(await join(b), 0)} mixed: \{mixed}")
+    return 0
+}

@@ -1,0 +1,59 @@
+// A program that starts itself: its first argument is the path of its native build, and a
+// second one says what the child does.
+import { env } from "std/env"
+import { print, printError } from "std/io"
+import { Command, CommandError, CommandOutput, Piped, Shared, exit, runCommand } from "std/process"
+import { sleep, timeout } from "std/task"
+
+fn child(given: Array<String>) -> Int64 {
+    if given[0] == "sleep" {
+        await sleep(600000)
+    }
+    for a in given {
+        print("[\{a}]")
+    }
+    print("SET=\{env("SET") ?? "unset"}")
+    while let Some(line) = readLine() {
+        print("read \{line}")
+    }
+    printError("to standard error")
+    exit(7)
+}
+
+fn say(r: Result<CommandOutput, CommandError>) {
+    match r {
+        Ok(done) => print("\{done.code} \{done.text()} / \{done.errorText()}"),
+        Err(e) => print(e.reason()),
+    }
+}
+
+fn main() -> Int64 {
+    let given = args()
+    let me = given[0].copy()
+    if me == "child" || me == "sleep" {
+        return await child(given)
+    }
+    let mut c = Command.of(me, ["child", "a b", "", "q\"q", "back\\", "sp ace\\", "*", "é"])
+    c.variables["SET"] = "x=y z"
+    c.streams = Piped { input: bytes("one\ntwo\n") }
+    say(await runCommand(c))
+    let mut big = Command.of(me, ["child"])
+    big.streams = Piped { input: bytes("\{"x".repeat(300000)}\n") }
+    match await runCommand(big) {
+        Ok(done) => print("\{done.stdout.length > 300000}"),
+        Err(e) => print(e.reason()),
+    }
+    print("before a shared one")
+    let mut s = Command.of(me, ["child", "shared"])
+    s.streams = Shared
+    say(await runCommand(s))
+    let mut lost = Command.of(me, ["child"])
+    lost.folder = Some("no-such-folder")
+    say(await runCommand(lost))
+    say(await runCommand(Command.of("no-such-program", [])))
+    print(match await timeout(300, fork runCommand(Command.of(me, ["sleep"]))) {
+        Some(_) => "it ended",
+        None => "killed",
+    })
+    return 0
+}

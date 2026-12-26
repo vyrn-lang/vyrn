@@ -1,0 +1,34 @@
+// The page: the form, and every entry under it.
+import { Html, attr, cls, document, el, text, toHtmlString } from "std/html"
+import { Entry } from "./guestentries"
+
+fn field(name: String, label: String) -> Html {
+    return el("label", [], [text(label.copy()), el("input", [attr("name", name.copy()), attr("required", "")], [])])
+}
+
+fn shown(e: Entry) -> Html {
+    return el("li", [], [el("b", [], [text("\{e.name}: ")]), text("\{e.words}")])
+}
+
+export fn page(all: Array<Entry>, problem: String) -> String {
+    let mut list: Array<Html> = []
+    for e in all {
+        list.push(shown(e))
+    }
+    let form = el("form", [attr("method", "post")], [
+        field("name", "Name"),
+        field("words", "Message"),
+        el("button", [], [text("Sign")]),
+    ])
+    let body = el("main", [], [
+        el("h1", [], [text("Guest book")]),
+        el("p", [cls("problem")], [text(problem.copy())]),
+        form,
+        el("ul", [], list),
+    ])
+    return document("Guest book", [attr("lang", "en")], [], body)
+}
+
+test "what a visitor writes is text, not markup" {
+    assert(toHtmlString(shown(Entry { name: "Eve", words: "<script>" })).contains("&lt;script&gt;"))
+}

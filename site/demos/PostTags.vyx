@@ -1,0 +1,3 @@
+<template>
+<TagsInput label="Topics" name="topics-of-post" :values='["compilers", "proofs"]' hint="Enter or a comma ends a topic."/>
+</template>

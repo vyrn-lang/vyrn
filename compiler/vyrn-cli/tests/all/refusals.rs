@@ -3933,7 +3933,7 @@ fn a_std_parameter_clause_may_not_strengthen() {
     assert!(!ok, "accepted");
     assert_eq!(
         err,
-        "std/num.vyrn:578:0: `parseInt64Range` requires `value < 9` of `start`, which `laws.lock` \
+        "std/num.vyrn:579:0: `parseInt64Range` requires `value < 9` of `start`, which `laws.lock` \
          does not record and a caller outside the build may not prove\n  \
          fix: `vyrn laws accept` records the stronger requirement\n"
     );

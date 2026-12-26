@@ -1,0 +1,5 @@
+a_pattern_names_the_fields_a_record_has.vyrn:11:16: record `P` has no field `size`
+a_pattern_names_the_fields_a_record_has.vyrn:16:19: the pattern names the field `n` twice
+a_pattern_names_the_fields_a_record_has.vyrn:21:31: `kind` is "circle" in every `Circle`, so a pattern does not read it: leave it out
+a_pattern_names_the_fields_a_record_has.vyrn:25:12: `Some`'s fields have no names here: write its patterns in order, `Some(x)`
+a_pattern_names_the_fields_a_record_has.vyrn:29:22: `Square` is not a variant of P

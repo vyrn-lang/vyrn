@@ -47,6 +47,9 @@ pub enum Trap {
     Unbuilt(String),
     /// A call into a function that is not trap-free.
     Callee(String),
+    /// A call that leaves an argument of a trap-free function to a default
+    /// that is not.
+    Default(String),
     /// A `=~` over a pattern no DFA matches, whose backtracking search traps
     /// past its step budget.
     Backtracks,
@@ -71,6 +74,10 @@ impl Cause {
             Trap::Extern(f) => (format!("it calls the extern `{f}`"), ""),
             Trap::Unbuilt(f) => (format!("it calls `{f}`"), ", which has no body to judge"),
             Trap::Callee(f) => (format!("it calls `{f}`"), ", which is not trap-free"),
+            Trap::Default(f) => (
+                format!("it leaves an argument of `{f}` to its default"),
+                ", which is not trap-free",
+            ),
             Trap::Backtracks => ("it matches a pattern that backtracks".into(), ""),
         };
         match at && self.line > 0 {
@@ -211,7 +218,7 @@ pub struct Verdicts {
 pub fn table(program: &Program, world: &World) -> Vec<Verdicts> {
     let frames = crate::insight::root_frames(program, world).into_iter();
     let tops: Vec<(FnId, &Body)> = frames
-        .filter(|(_, b)| !b.name.contains("@lambda"))
+        .filter(|(id, b)| !b.name.contains("@lambda") && !program.functions[id.index()].is_short())
         .collect();
     let erased = erased(program, world);
     let graph = Graph::of(program, world, &tops, Some(&erased));
@@ -379,13 +386,19 @@ impl<'w> Graph<'w> {
                 (None, Some(d)) => {
                     // At the fixpoint a distance is one more than a callee's,
                     // the one whose join set it last.
-                    let Call(name, line, _) = (self.calls[i].iter())
+                    let Call(name, line, to) = (self.calls[i].iter())
                         .find(|c| dist[c.2].0 == Some(d - 1))
                         .expect("a frame at distance d calls one at d - 1");
-                    Some(Cause {
-                        trap: Trap::Callee(name.clone()),
-                        line: *line,
-                    })
+                    let full = vyrn_frontend::ast::full_name(&self.frames[*to].1.name);
+                    let free = full.is_some_and(|full| {
+                        (self.frames.iter().zip(&dist))
+                            .any(|((_, b), d)| b.name == full && d.0.is_none())
+                    });
+                    let trap = match free {
+                        true => Trap::Default(name.clone()),
+                        false => Trap::Callee(name.clone()),
+                    };
+                    Some(Cause { trap, line: *line })
                 }
             })
             .collect()

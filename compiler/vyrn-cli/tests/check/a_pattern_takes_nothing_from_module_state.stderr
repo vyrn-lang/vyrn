@@ -1,0 +1,9 @@
+a_pattern_takes_nothing_from_module_state.vyrn:18:13: `a` may not be stored into the literal: it is module state, which nothing may take
+  fix: `a.copy()`: the callee releases what it is handed
+a_pattern_takes_nothing_from_module_state.vyrn:23:13: `a` may not be stored into the literal: it is module state, which nothing may take
+  fix: `a.copy()`: the callee releases what it is handed
+a_pattern_takes_nothing_from_module_state.vyrn:28:13: `s` may not be stored into the literal: it is module state, which nothing may take
+  fix: `s.copy()`: the callee releases what it is handed
+a_pattern_takes_nothing_from_module_state.vyrn:33:0: `rows[..].p` is written here while `a` still reads out of it
+line 34: ... and `a` is used again here
+  fix: `rows[..].p.a.copy()` on line 32, so `a` is a value of its own

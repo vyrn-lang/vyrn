@@ -1,0 +1,9 @@
+// The left side of `op=` is a place an assignment takes.
+fn made() -> Array<Int64> {
+    return [1]
+}
+
+fn main() -> Int64 {
+    made()[0] += 1
+    return 0
+}

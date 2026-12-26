@@ -1,4 +1,5 @@
-/// Text -> number, correctly rounded, and `Float64` -> `%f` text.
+/// Text to number, correctly rounded, and a float to the shortest text that
+/// reads back as it.
 ///
 /// A library, not a builtin: the direct wasm backend has no `strtod`, so one
 /// Vyrn implementation serves every engine. The only primitives are the
@@ -653,41 +654,218 @@ export fn parseUInt64Range(
     return Some(acc)
 }
 
-/// A `Float64` as exactly `%f`'s six decimal places. `@str` and `print` on a
-/// float lower to this on both compiled backends; the interpreter's `{:.6}` is
-/// the oracle `tests/all/numbers.rs` compares it against.
+/// The shortest decimal that `parseFloat64` reads back as `x`, and of those the
+/// nearest to it. `print` and `.toString()` on a `Float64` call it.
 ///
-/// The value is `M * 2^E` with `M < 2^53`, so `x * 10^6` is the exact integer
-/// `M * 10^6 * 2^E` when `E >= 0`, and `M * 10^6 * 5^k / 10^k` with `k = -E`
-/// otherwise, whose last `k` digits are the fraction to round away. Limbs are
-/// base 10^6, so the `* 10^6` is a zero limb. Each pass multiplies by the
-/// largest chunk of the power that fits an `Int64`, so the cost follows the
-/// size of the answer, not the exponent.
-///
-/// Every answer is a fresh allocation, the non-finite words included: the
-/// ownership analysis frees an `@str` result, so a `.rodata` literal must never
-/// reach it.
+/// The text always has a point, so it reads as a float: `1.0`. From 10^16 up
+/// and below 10^-4 it takes an exponent: `1.0e16`, `2.5e-7`. Every text of a
+/// finite float is a Vyrn literal and a JSON number.
 export fn f64Str(x: Float64) -> String {
+    let b = float64Bits(x)
+    return shortest((b >> 63) != 0, b & 4503599627370495, Int64((b >> 52) & 2047), 4503599627370496, 1075, 2047)
+}
+
+/// The shortest decimal that `parseFloat32` reads back as `x`, written as
+/// `f64Str` writes: `Float32(0.1)` is `0.1`, not the digits of its `Float64`.
+export fn f32Str(x: Float32) -> String {
+    let b = UInt64(float32Bits(x))
+    return shortest((b >> 31) != 0, b & 8388607, Int64((b >> 23) & 255), 8388608, 150, 255)
+}
+
+/// The text of a float from its fields: the fraction `frac`, the exponent
+/// field `ef` with its `bias` and its `top` value, and the implicit bit `one`.
+///
+/// Schubfach (Giulietti, 2020). The value is `c * 2^q`; the decimals that read
+/// back as it lie between the midpoints to its neighbors, the midpoints
+/// included when `c` is even. With `10^k` the largest power of ten no wider
+/// than that interval, it holds at most one multiple of `10^(k+1)`, and else
+/// one or two of `10^k` next to the value. Scaled by `4 / 10^k`, the value and
+/// the midpoints are integers after `scaled` rounds them.
+fn shortest(neg: Bool, frac: UInt64, ef: Int64, one: UInt64, bias: Int64, top: Int64) -> String {
+    if ef == top {
+        return if frac != 0 { "NaN".copy() } else if neg { "-inf".copy() } else { "inf".copy() }
+    }
+    if ef == 0 && frac == 0 {
+        return if neg { "-0.0".copy() } else { "0.0".copy() }
+    }
+    // A subnormal has no implicit bit and the exponent of field 1.
+    let c = if ef == 0 { frac } else { frac + one }
+    let q = if ef == 0 { 1 - bias } else { ef - bias }
+    // Below a power of two the neighbor is half as far.
+    let closer = frac == 0 && ef > 1
+    // floor(log10(2^q)), or floor(log10(3/4 * 2^q)) for the narrower interval.
+    let k = (q * 1262611 - if closer { 524031 } else { 0 }) >> 22
+    let g = pow10Bits(0 - k)
+    let h = UInt64((q + log2Pow10(0 - k) + 1) & 63)
+    let odd = c & 1
+    let below: UInt64 = if closer { 1 } else { 2 }
+    let low = scaled(g, (4 * c - below) << h) + odd
+    let mid = scaled(g, (4 * c) << h)
+    let high = scaled(g, (4 * c + 2) << h) - odd
+    let s = mid / 4
+    let t = s / 10
+    let tIn = low <= 40 * t
+    if s >= 10 && tIn != (40 * t + 40 <= high) {
+        return layout(neg, if tIn { t } else { t + 1 }, k + 1)
+    }
+    let sIn = low <= 4 * s
+    if sIn != (4 * s + 4 <= high) {
+        return layout(neg, if sIn { s } else { s + 1 }, k)
+    }
+    let up = mid > 4 * s + 2 || (mid == 4 * s + 2 && (s & 1) == 1)
+    return layout(neg, if up { s + 1 } else { s }, k)
+}
+
+/// `floor(log2(10^e))`, for `|e|` up to 1233.
+fn log2Pow10(e: Int64) -> Int64 {
+    return (e * 1741647) >> 19
+}
+
+/// `floor(g * n / 2^128)`, with bit 0 set when a bit below was: enough to
+/// compare the product with an even integer. `g` is above its power by at most
+/// 3 units, which adds less than one to the 64 bits read here, and a product
+/// that is no integer has at least one there. The one exception is
+/// 8887055249355788 * 2^664, whose digits a test in `tests/all/numbers.rs` pins.
+fn scaled(g: U128, n: UInt64) -> UInt64 {
+    let x = mul128(g.lo, n)
+    let y = mul128(g.hi, n)
+    let rest = y.lo + x.hi
+    let top = if rest < y.lo { y.hi + 1 } else { y.hi }
+    return if rest != 0 { top | 1 } else { top }
+}
+
+/// The 128 leading bits of `10^e` for `e` in `[-292, 324]`, at most 3 above the
+/// exact value and never below it. Every 27th power is in `pow10Row`; the ones
+/// between are its product with a `5^r` below `2^64`.
+fn pow10Bits(e: Int64) -> U128 {
+    let row = (e + 292) / 27
+    let r = (e + 292) % 27
+    let b = pow10Row(row)
+    if r == 0 {
+        return b
+    }
+    let p = pow5(r)
+    let x = mul128(b.lo, p)
+    let y = mul128(b.hi, p)
+    let mid = y.lo + x.hi
+    let top = if mid < y.lo { y.hi + 1 } else { y.hi }
+    // The product has between 1 and 63 bits past the 128 kept.
+    let a = UInt64((log2Pow10(e) - log2Pow10(e - r) - r) & 63)
+    let z = (64 - a) & 63
+    return U128 { hi: (top << z) | (mid >> a), lo: ((mid << z) | (x.lo >> a)) + 1 }
+}
+
+/// `10^(27 * row - 292)` as its 128 leading bits, rounded up.
+fn pow10Row(row: Int64) -> U128 {
+    return match row {
+        0 => U128 { hi: 18408377700990114895, lo: 2731688931043774331 },
+        1 => U128 { hi: 14870169084777830627, lo: 18089338065998320272 },
+        2 => U128 { hi: 12012026926087520367, lo: 17595469498610763807 },
+        3 => U128 { hi: 9703238076879430844, lo: 12564479580947296664 },
+        4 => U128 { hi: 15676426594103495798, lo: 4300328673033783640 },
+        5 => U128 { hi: 12663316555422952143, lo: 16560178516298602747 },
+        6 => U128 { hi: 10229345649675443343, lo: 14595392310871352258 },
+        7 => U128 { hi: 16526399219756214973, lo: 14718337982853350678 },
+        8 => U128 { hi: 13349918974505688014, lo: 17872785872372055658 },
+        9 => U128 { hi: 10783978666860255917, lo: 15989749085647424169 },
+        10 => U128 { hi: 17422457186352049329, lo: 5991131704928854841 },
+        11 => U128 { hi: 14073748835532800000, lo: 0 },
+        12 => U128 { hi: 11368683772161602973, lo: 17302829768357445632 },
+        13 => U128 { hi: 18367099231598242312, lo: 212292400617608629 },
+        14 => U128 { hi: 14836824602749685542, lo: 17099044250493808519 },
+        15 => U128 { hi: 11985091468012027717, lo: 9573389772656088349 },
+        16 => U128 { hi: 9681479787123295682, lo: 831516194300602803 },
+        17 => U128 { hi: 15641274181117975972, lo: 1957835834444274181 },
+        18 => U128 { hi: 12634920662350609083, lo: 4069786015789754291 },
+        19 => U128 { hi: 10206407629923909156, lo: 6695424375237764563 },
+        20 => U128 { hi: 16489340850168661269, lo: 1129188820640936779 },
+        21 => U128 { hi: 13319983461951343127, lo: 4425478360848884292 },
+        _ => U128 { hi: 10759796952395615435, lo: 1096485900831157193 },
+    }
+}
+
+/// The text of `m * 10^e`, `m` not zero. Written from its last byte, because
+/// that is the order division gives the digits in, and reversed at the end.
+fn layout(neg: Bool, mIn: UInt64, eIn: Int64) -> String {
+    let mut m = mIn
+    let mut e = eIn
+    while m % 10 == 0 {
+        m = m / 10
+        e = e + 1
+    }
+    let mut n = 0
+    let mut left = m
+    while left > 0 {
+        left = left / 10
+        n = n + 1
+    }
+    let mut out: Array<UInt8> = []
+    out.reserve(24)
+    // Digits right of the point; negative for zeros left of it.
+    let mut places = 0 - e
+    let point = n + e
+    if point > 16 || point < 0 - 3 {
+        places = n - 1
+        let mut x = if point > 0 { point - 1 } else { 1 - point }
+        while x > 0 {
+            out.push(UInt8(48 + x % 10))
+            x = x / 10
+        }
+        if point < 0 {
+            out.push('-')
+        }
+        out.push('e')
+    }
+    if places <= 0 {
+        out.push('0')
+        out.push('.')
+        while places < 0 {
+            out.push('0')
+            places = places + 1
+        }
+        places = 0 - 1
+    }
+    let mut i = 0
+    while m > 0 || i <= places {
+        if i == places {
+            out.push('.')
+        }
+        out.push(UInt8(48 + m % 10))
+        m = m / 10
+        i = i + 1
+    }
+    if neg {
+        out.push('-')
+    }
+    let mut a = 0
+    let mut z = out.length - 1
+    while a < z {
+        let t = out[a]
+        out[a] = out[z]
+        out[z] = t
+        a = a + 1
+        z = z - 1
+    }
+    return asciiStr(out)
+}
+
+/// `x` with exactly `places` digits after the point, rounded half to even on
+/// the float's exact value, and no point for 0 places: `toFixed(2.0 / 3.0, 2)`
+/// is `0.67`. Never an exponent. A NaN or an infinity is written as `f64Str`
+/// writes it.
+///
+/// The value is `M * 2^E` with `M < 2^53`: an integer when `E >= 0`, and
+/// `M * 5^k / 10^k` with `k = -E` otherwise, whose last `k` digits are the
+/// fraction. Limbs are base 10^6. Each pass multiplies by the largest chunk of
+/// the power that fits an `Int64`, so the cost follows the size of the answer,
+/// not the exponent.
+export fn toFixed(x: Float64, places: Int64 where value >= 0) -> String {
     let bits = float64Bits(x)
     let neg = (bits >> 63) != 0
     let mut mant = Int64(bits & 4503599627370495) // 2^52 - 1: the fraction field
     let ef = Int64((bits >> 52) & 2047)
     if ef == 2047 {
-        // Spelled out here: UCRT's `%f` prints `-nan(ind)`.
-        let mut w: Array<UInt8> = []
-        if mant != 0 {
-            w.push('N')
-            w.push('a')
-            w.push('N')
-        } else {
-            if neg {
-                w.push('-')
-            }
-            w.push('i')
-            w.push('n')
-            w.push('f')
-        }
-        return asciiStr(w)
+        return f64Str(x)
     }
     // `M * 2^E`: a subnormal has no implicit bit and a fixed exponent.
     let mut e = -1074
@@ -696,8 +874,7 @@ export fn f64Str(x: Float64) -> String {
         e = ef - 1075
     }
     if mant == 0 {
-        // Zero would otherwise multiply nothing by five a thousand times. Its
-        // sign survives: `%f` of `-0.0` is `-0.000000`.
+        // Zero would otherwise multiply nothing by five a thousand times.
         e = 0
     }
     let mut k = 0
@@ -709,8 +886,8 @@ export fn f64Str(x: Float64) -> String {
         mul = 5
     }
     let m6 = 1000000
-    // Least significant limb first; the zero limb at the bottom is the `* 10^6`.
-    let mut limbs: Array<Int64> = [0]
+    // Least significant limb first.
+    let mut limbs: Array<Int64> = []
     let mut v = mant
     while v > 0 {
         limbs.push(v % m6)
@@ -750,11 +927,10 @@ export fn f64Str(x: Float64) -> String {
         }
         reps = reps - take
     }
-    // Six digits per limb, most significant first, behind a pad of zeros. The
-    // pad removes the edge cases: there is always a digit before the one
-    // examined, a seventh kept digit before the point, and a spare zero for a
-    // rounding carry. Leading zeros are stripped at the end.
-    let mut pad = k + 7 - limbs.length * 6
+    // Six digits per limb, most significant first, behind a pad of zeros: there
+    // is always a digit left of the point and a spare zero for a rounding carry.
+    // Leading zeros are stripped at the end.
+    let mut pad = k + 1 - limbs.length * 6
     if pad < 0 {
         pad = 0
     }
@@ -775,12 +951,16 @@ export fn f64Str(x: Float64) -> String {
         }
         j = j - 1
     }
-    // Digits left of `ke` are kept; the `k` digits from it are the fraction.
-    let ke = d.length - k
+    while k < places {
+        d.push(0)
+        k = k + 1
+    }
+    // Digits left of `ke` are kept.
+    let ke = d.length - (k - places)
     // Half to even, as all three references round. `0.0078125` separates it
     // from half up.
     let mut up = false
-    if k > 0 {
+    if ke < d.length {
         if d[ke] > 5 {
             up = true
         } else if d[ke] == 5 {
@@ -809,34 +989,30 @@ export fn f64Str(x: Float64) -> String {
             }
         }
     }
-    // At least seven digits, so the point always has an integer digit.
-    let mut st = 0
-    while st < ke - 7 && d[st] == 0 {
-        st = st + 1
+    let units = ke - places - 1
+    let mut c = 0
+    while c < units && d[c] == 0 {
+        c = c + 1
     }
     let mut out: Array<UInt8> = []
     if neg {
         out.push('-')
     }
-    let mut c = st
-    while c < ke - 6 {
-        out.push(UInt8(48 + d[c]))
-        c = c + 1
-    }
-    out.push('.')
     while c < ke {
+        if c == units + 1 {
+            out.push('.')
+        }
         out.push(UInt8(48 + d[c]))
         c = c + 1
     }
     return asciiStr(out)
 }
 
-/// The ASCII bytes as a String. The `Err` arm panics rather than returning a
-/// `.rodata` empty literal, which `f64Str`'s callers would free.
+/// The ASCII bytes as a String.
 fn asciiStr(out: Array<UInt8>) -> String {
     return match stringFromBytes(out) {
         Ok(s) => s,
-        Err(e) => panic("f64Str: the bytes it builds are ASCII digits and punctuation"),
+        Err(e) => panic("std/num: the text of a float is ASCII"),
     }
 }
 
@@ -883,35 +1059,33 @@ test "the exact UInt64 above Int64.max comes back whole" {
 }
 
 test "floats round to the nearest double, ties to even" {
-    assertEq(match parseFloat64("1.5") { Some(v) => v.toString(), None => "None" }, "1.500000")
-    assertEq(match parseFloat64("-0.5") { Some(v) => v.toString(), None => "None" }, "-0.500000")
-    assertEq(match parseFloat64("0") { Some(v) => v.toString(), None => "None" }, "0.000000")
-    assertEq(match parseFloat64("-0") { Some(v) => v.toString(), None => "None" }, "-0.000000")
-    // Neither is exact in binary, so `%f` shows the rounded double.
-    assertEq(match parseFloat64("0.1") { Some(v) => v.toString(), None => "None" }, "0.100000")
+    assertEq(match parseFloat64("1.5") { Some(v) => v.toString(), None => "None" }, "1.5")
+    assertEq(match parseFloat64("-0.5") { Some(v) => v.toString(), None => "None" }, "-0.5")
+    assertEq(match parseFloat64("0") { Some(v) => v.toString(), None => "None" }, "0.0")
+    assertEq(match parseFloat64("-0") { Some(v) => v.toString(), None => "None" }, "-0.0")
+    assertEq(match parseFloat64("0.1") { Some(v) => v.toString(), None => "None" }, "0.1")
     assertEq(
         match parseFloat64("123456789.123456789") { Some(v) => v.toString(), None => "None" },
-        "123456789.123457",
+        "123456789.12345679",
     )
     assertEq(
         match parseFloat64("1e3") { Some(v) => v.toString(), None => "None" },
-        "1000.000000",
+        "1000.0",
     )
     assertEq(
         match parseFloat64("-2.5E-1") { Some(v) => v.toString(), None => "None" },
-        "-0.250000",
+        "-0.25",
     )
     assertEq(match parseFloat64("1e400") { Some(v) => v.toString(), None => "None" }, "inf")
     assertEq(match parseFloat64("-1e400") { Some(v) => v.toString(), None => "None" }, "-inf")
-    assertEq(match parseFloat64("1e-400") { Some(v) => v.toString(), None => "None" }, "0.000000")
+    assertEq(match parseFloat64("1e-400") { Some(v) => v.toString(), None => "None" }, "0.0")
     assertEq(match parseFloat64("x") { Some(v) => v.toString(), None => "None" }, "None")
     assertEq(match parseFloat64("") { Some(v) => v.toString(), None => "None" }, "None")
     assertEq(match parseFloat64("1.2.3") { Some(v) => v.toString(), None => "None" }, "None")
     assertEq(match parseFloat64("1e") { Some(v) => v.toString(), None => "None" }, "None")
 }
 
-/// The bit patterns: `%f` hides everything below the sixth decimal, and a
-/// rounding bug shows in the last mantissa bit.
+/// The bit patterns: a rounding bug shows in the last mantissa bit.
 test "the mantissa bits are the correctly rounded ones" {
     assertEq(
         match parseFloat64("0.1") { Some(v) => float64Bits(v).toString(), None => "None" },
@@ -1030,54 +1204,49 @@ test "the fast path is the correctly rounded one, at its borders" {
     )
 }
 
-/// `f64Str` against the builtin's output. The randomized comparison lives in
-/// `tests/all/numbers.rs`.
-test "the six places are the exact ones, rounded half to even" {
-    assertEq(f64Str(0.0), "0.000000")
-    assertEq(f64Str(1.5), "1.500000")
-    assertEq(f64Str(-1.5), "-1.500000")
-    assertEq(f64Str(0.1), "0.100000")
-    assertEq(f64Str(123456789.123456789), "123456789.123457")
-    // The two exact ties: half-to-even keeps the even `2` and rounds the odd `7`
-    // up.
-    assertEq(f64Str(0.0078125), "0.007812")
-    assertEq(f64Str(0.0234375), "0.023438")
-    // A carry that runs the whole way out of the number.
-    assertEq(f64Str(0.9999999), "1.000000")
-    assertEq(f64Str(-0.9999999), "-1.000000")
-    // The sign of a zero survives.
-    assertEq(f64Str(float64FromBits(9223372036854775808)), "-0.000000")
-}
-
-test "the extremes print as the backends spell them" {
-    // 301 integer digits, the exact expansion of the double. Pinned whole: a
-    // carry bug in the multiply loop is a wrong digit in the middle.
-    let big = match parseFloat64("1e300") { Some(v) => f64Str(v), None => "None" }
-    assertEq(big.charCount(), 308)
-    assertEq(
-        big,
-        "1000000000000000052504760255204420248704468581108159154915854115511802457988"
-        + "9081957863713750804478640437044438328838781769425232353604305756447921847867"
-        + "0698284838720092657580373783023379478809005936895323497079994508111903896764"
-        + "0880074652742780142494579258788820056842838115669472196386865459400540160"
-        + ".000000",
-    )
-    // The smallest positive double: 1074 halvings, all below the sixth place.
-    assertEq(match parseFloat64("5e-324") { Some(v) => f64Str(v), None => "None" }, "0.000000")
-    assertEq(match parseFloat64("1e400") { Some(v) => f64Str(v), None => "None" }, "inf")
-    assertEq(match parseFloat64("-1e400") { Some(v) => f64Str(v), None => "None" }, "-inf")
+/// `tests/all/numbers.rs` compares both formatters with Rust's on many values.
+test "a float prints the shortest text that reads back" {
+    assertEq(f64Str(0.0), "0.0")
+    assertEq(f64Str(-1.5), "-1.5")
+    assertEq(f64Str(0.1 + 0.2), "0.30000000000000004")
+    assertEq(f64Str(1500.0), "1500.0")
+    assertEq(f64Str(float64FromBits(9223372036854775808)), "-0.0")
+    // The ends of the plain form.
+    assertEq(f64Str(0.0001), "0.0001")
+    assertEq(f64Str(0.00001), "1.0e-5")
+    assertEq(f64Str(9999999999999998.0), "9999999999999998.0")
+    assertEq(f64Str(1e16), "1.0e16")
+    // The ends of the range.
+    assertEq(f64Str(5e-324), "5.0e-324")
+    assertEq(f64Str(1.7976931348623157e308), "1.7976931348623157e308")
+    assertEq(f64Str(1e400), "inf")
+    assertEq(f64Str(-1e400), "-inf")
     // A runtime division, so `consteval` cannot fold the NaN.
     let zero = 0.0
     assertEq(f64Str(zero / zero), "NaN")
-    // A `Float32` widens: its six places are the double's.
-    let small: Float32 = 0.1
-    assertEq(f64Str(Float64(small)), small.toString())
+}
+
+test "a Float32 prints the digits of its own width" {
+    assertEq(f32Str(Float32(0.1)), "0.1")
+    assertEq(f32Str(Float32(16777216.0)), "16777216.0")
+    assertEq(f32Str(Float32(3.4028235e38)), "3.4028235e38")
+}
+
+test "toFixed rounds the exact value, half to even" {
+    assertEq(toFixed(2.0 / 3.0, 2), "0.67")
+    assertEq(toFixed(1234.5, 0), "1234")
+    assertEq(toFixed(1.5, 4), "1.5000")
+    assertEq(toFixed(0.0078125, 6), "0.007812")
+    assertEq(toFixed(0.0234375, 6), "0.023438")
+    // A carry that runs the whole way out of the number.
+    assertEq(toFixed(-0.9999999, 6), "-1.000000")
+    assertEq(toFixed(5e-324, 3), "0.000")
 }
 
 test "single precision rounds once, not twice" {
-    assertEq(match parseFloat32("0.1") { Some(v) => v.toString(), None => "None" }, "0.100000")
+    assertEq(match parseFloat32("0.1") { Some(v) => v.toString(), None => "None" }, "0.1")
     assertEq(match parseFloat32("1e40") { Some(v) => v.toString(), None => "None" }, "inf")
-    assertEq(match parseFloat32("1e-50") { Some(v) => v.toString(), None => "None" }, "0.000000")
+    assertEq(match parseFloat32("1e-50") { Some(v) => v.toString(), None => "None" }, "0.0")
 }
 
 /// The IEEE-754 bits of `x`: one instruction that keeps every bit, a NaN's

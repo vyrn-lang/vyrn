@@ -1,0 +1,55 @@
+<script>
+import * as base from components("std/components")
+import { components } from "std/vyx"
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    /// The id a `<DialogButton>` names.
+    id: String,
+    /// The accessible name of the dialog.
+    label: String,
+    /// The accessible name of the search field.
+    search: String = "Search",
+    /// What the dialog says when nothing matches the search.
+    empty: String = "Nothing matches.",
+    /// What a screen reader says after a search, with `#` for how many commands match.
+    count: String = "Matches: #",
+    /// The text of the button that closes the dialog.
+    close: String = "Close",
+}
+</script>
+<template>
+<base.CommandPalette class="palette" :id="id" :label="label" :search="search" :empty="empty" :count="count"><Button slot="close" variant="outline" color="neutral" command="close" :target="id">{{ close }}</Button><slot/></base.CommandPalette>
+</template>
+<style>
+.palette {
+    box-sizing: border-box;
+    width: min(36rem, calc(100vw - 2rem));
+    margin-block-start: min(6rem, 10vh);
+    padding: 0;
+    border: 1px solid var(--ui-line);
+    border-radius: var(--ui-radius);
+    background: var(--ui-page);
+    color: var(--ui-text);
+    font-size: 0.875rem;
+}
+.palette::backdrop { background: rgb(0 0 0 / 0.5); }
+.palette > :global(header) { display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0.5rem; border-bottom: 1px solid var(--ui-line); }
+.palette :global([type="search"]) {
+    flex: 1;
+    box-sizing: border-box;
+    min-width: 0;
+    margin: 0;
+    padding: 0.375rem 0.625rem;
+    border: 1px solid var(--ui-control);
+    border-radius: 0.25rem;
+    background: var(--ui-page);
+    color: var(--ui-text);
+    font: inherit;
+}
+.palette :global(::placeholder) { color: var(--ui-muted); opacity: 1; }
+.palette :global([type="search"]:focus-visible) { outline: 2px solid var(--ui-text); outline-offset: 1px; }
+.palette > :global(div) { padding: 0.5rem; }
+.palette > :global(p) { margin: 0; padding: 0 1.125rem 1.125rem; color: var(--ui-muted); }
+</style>

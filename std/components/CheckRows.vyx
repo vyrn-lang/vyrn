@@ -1,0 +1,27 @@
+<script>
+import { CheckNode } from "std/components"
+
+props {
+    /// The name the form sends for each row that is checked.
+    name: String,
+    /// The rows. A row with children is a group.
+    nodes: Array<CheckNode>,
+    /// The values that start checked.
+    values: Array<String>,
+}
+</script>
+<template>
+<ul role="list">
+    <li v-for="n in nodes" :key="n.value">
+        <label v-if="n.children.length == 0"><input type="checkbox" :name="name" :value="n.value" :checked="values.includes(n.value)"/>{{ n.label }}</label>
+        <div v-else class="group"><label class="all"><input type="checkbox" data-all :aria-label="n.label"/></label><details :open="n.open"><summary>{{ n.label }}</summary><CheckRows :name="name" :nodes="n.children" :values="values"/></details></div>
+    </li>
+</ul>
+</template>
+<style>
+.group { display: flex; align-items: start; }
+.group > details { flex: 1; min-width: 0; }
+@media (scripting: none) {
+    .all { display: none; }
+}
+</style>
