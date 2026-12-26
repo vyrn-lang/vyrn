@@ -1,0 +1,55 @@
+import { print } from "std/io"
+import { advance, counterFrom, nameOf, valueOf } from "./counter"
+
+extern "shapes" fn narrow(a: Int8, b: UInt8, c: Int16, d: UInt16, e: Int32, f: UInt32, g: UInt64) -> Int8
+extern "shapes" fn flip(on: Bool) -> Bool
+extern "shapes" fn half(x: Float32) -> Float32
+extern "shapes" fn both(c_a1: modify Int32, c_call: modify Bool, x: modify Float64)
+extern "shapes" fn total(xs: Array<Float64>) -> Float64
+extern "shapes" fn scale(xs: modify Array<Int32>)
+extern "shapes" fn sum(xs: Array<Int64>) -> Int64
+extern "shapes" fn length(c_v: Option<String>) -> Int32
+extern "text" fn strlen(text: String) -> UInt64
+extern "shapes" fn latin() -> Array<UInt8>
+extern "shapes" fn missing() -> Option<Array<UInt8>>
+extern "text" fn strstr(c_r: String, c_a0: String) -> Option<String>
+
+fn main() -> Int64 {
+    print(narrow(-1, 255, -2, 65535, -3, 4294967295, 18446744073709551615))
+    print("\{flip(true)} \{flip(false)} \{half(3.0)}")
+    let mut n: Int32 = 41
+    let mut on = false
+    let mut x = 1.25
+    both(n, on, x)
+    print("\{n} \{on} \{x}")
+
+    let none: Array<Float64> = []
+    print("\{total([1.5, 2.5, 3.0])} \{total(none)}")
+    let mut xs: Array<Int32> = [1, 2, 3]
+    scale(xs)
+    print("\{xs[0]} \{xs[1]} \{xs[2]} \{sum([1, 2, 1 << 40])}")
+
+    print("\{length(None)} \{length(Some(""))} \{length(Some("abc"))}")
+    print("\{latin().length} \{latin()[0]} \{(missing() ?? []).length}")
+    // The result lies in the copy of the first argument.
+    print(strstr("hello world", "wor") ?? "none")
+    print(strstr("hello world", "x") ?? "none")
+    let mut long = ""
+    for i in 0..400 {
+        long = "\{long}a"
+    }
+    print((strstr("\{long}b", "ab") ?? "none"))
+
+    if let Some(c) = counterFrom(7) {
+        let mut counter = c
+        print("\{valueOf(counter)} \{nameOf(counter)}")
+        advance(counter, 35)
+        print("\{valueOf(counter)} \{nameOf(counter)}")
+    }
+    print(match counterFrom(-1) { Some(c) => "a counter", None => "none" })
+
+    let turned: fn(Bool) -> Bool = flip
+    let wide: Array<Float32> = [3.0, 5.0]
+    print("\{wide.map(half)[1]} \{[true].map(flip)[0]} \{turned(false)} \{["abc"].map(strlen)[0]}")
+    return 0
+}

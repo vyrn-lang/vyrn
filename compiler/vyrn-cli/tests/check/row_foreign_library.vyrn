@@ -1,0 +1,3 @@
+extern "z" fn zlibVersion() -> String
+extern "vyrn" fn vyrn_text_length(at: Int64) -> Int64
+fn main() -> Int64 { return 0 }

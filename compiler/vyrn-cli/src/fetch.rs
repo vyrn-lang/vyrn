@@ -1,7 +1,9 @@
-//! Outbound HTTP for the embedded engine: the requests a module starts through
-//! `vyrn_wait.fetch`. Each runs on a thread of its own and posts its packed
-//! reply ([`crate::wire`]) to the event loop, which wakes the module with it
-//! ([`crate::wasmrun`]). A cancelled request is aborted and never posted.
+//! The operations a module starts at the embedded engine's host and the event
+//! loop that waits for them ([`Net`]), and outbound HTTP: the requests a module
+//! starts through `vyrn_wait.fetch`. Each request runs on a thread of its own
+//! and posts its packed reply ([`crate::wire`]) to the event loop, which wakes
+//! the module with it ([`crate::wasmrun`]). A cancelled request is aborted and
+//! never posted.
 //!
 //! HTTP/1.1 with one request per connection: `Connection: close`, no
 //! redirect followed, no compression asked for. `https://` is TLS through
@@ -12,64 +14,82 @@
 //! names lower-case and sorted by bytes, the values of one name joined by
 //! `, `, and `set-cookie` left out.
 
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
 
-/// The requests in flight and the channel their replies come back on.
+use crate::poll::{poll, For, Waker, Watch};
+use crate::sockets::{Act, Sockets, Step, Undo, Wait};
+use crate::tls::{Clients, Sessions};
+
+/// The operations in flight and the channel their threads' replies come back on.
 pub struct Net {
-    tx: mpsc::Sender<(i64, Vec<u8>)>,
+    post: Post,
     rx: mpsc::Receiver<(i64, Vec<u8>)>,
-    /// Each request in flight, by its operation's id, in start order.
-    flying: Vec<(i64, Arc<Abort>)>,
-    /// The replies taken off the channel and not yet delivered, in arrival order.
-    held: Vec<(i64, Vec<u8>)>,
+    /// Each operation in flight by its id, which counts up, so in start order:
+    /// what reaches its thread, for one that has a thread.
+    flying: BTreeMap<i64, Option<Arc<Abort>>>,
+    /// The operations that wait for a socket. Row `k + 1` of `watched` is what
+    /// the operation at `k` waits for; row 0 is the waker's.
+    parked: Vec<Parked>,
+    watched: Vec<Watch>,
+    /// The replies not yet delivered, in arrival order.
+    held: VecDeque<(i64, Vec<u8>, Undo)>,
+    /// The replies delivered since the sockets were last looked at.
+    since: u32,
     /// Whether a [`Bell`] rang since [`Net::rang`] was last asked.
     rung: bool,
-    /// The sockets the module serves on.
-    pub sockets: crate::sockets::Sockets,
-    tls: Arc<Tls>,
+    /// The sockets the module holds.
+    pub sockets: Sockets,
+    tls: Arc<Clients>,
+    /// The TLS sessions the module holds.
+    sessions: Sessions,
 }
 
-/// The TLS client every `https://` request of one run shares, built by the
-/// first that needs it.
-struct Tls {
-    /// DER certificates trusted beside `webpki-root-certs`: only a test harness
-    /// adds one ([`crate::wasmrun::Run::test_roots`]).
-    extra: Vec<Vec<u8>>,
-    config: std::sync::OnceLock<Result<Arc<rustls::ClientConfig>, String>>,
+/// An operation that waits for its socket, or until a time.
+struct Parked {
+    id: i64,
+    until: Option<Instant>,
+    act: Act,
 }
 
-impl Tls {
-    fn config(&self) -> Result<Arc<rustls::ClientConfig>, Fail> {
-        let built = self.config.get_or_init(|| {
-            let mut roots = rustls::RootCertStore::empty();
-            roots.add_parsable_certificates(
-                webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().cloned(),
-            );
-            for der in &self.extra {
-                roots
-                    .add(rustls::pki_types::CertificateDer::from(der.clone()))
-                    .map_err(|e| e.to_string())?;
-            }
-            let provider = Arc::new(rustls::crypto::ring::default_provider());
-            let config = rustls::ClientConfig::builder_with_provider(provider)
-                .with_safe_default_protocol_versions()
-                .map_err(|e| e.to_string())?
-                .with_root_certificates(roots)
-                .with_no_client_auth();
-            Ok(Arc::new(config))
-        });
-        built.clone().map_err(|_| Fail::Untrusted)
+/// Where a thread posts a reply. It wakes an event loop that polls.
+#[derive(Clone)]
+pub struct Post {
+    tx: mpsc::Sender<(i64, Vec<u8>)>,
+    waker: Arc<Waker>,
+}
+
+impl Post {
+    /// The operation ids that no operation takes: a bell's ring, and word that
+    /// connections were given back to a door.
+    const RING: i64 = 0;
+    const BACK: i64 = -1;
+
+    fn send(&self, id: i64, reply: Vec<u8>) {
+        if self.tx.send((id, reply)).is_ok() {
+            self.waker.wake();
+        }
+    }
+
+    /// Connections came back to a door ([`crate::sockets::Door`]): the event
+    /// loop tries the operations that wait for one again.
+    pub fn back(&self) {
+        self.send(Post::BACK, Vec::new());
     }
 }
 
+/// What unblocks an operation's thread.
+type Stop = Box<dyn Fn() + Send>;
+
 /// What a cancellation reaches of an operation's thread: the flag it reads
-/// before it posts, and the connection, which a shutdown unblocks.
+/// before it posts, and what unblocks it.
 #[derive(Default)]
 pub struct Abort {
     cancelled: AtomicBool,
-    stream: Mutex<Option<std::net::TcpStream>>,
+    stop: Mutex<Option<Stop>>,
 }
 
 impl Abort {
@@ -81,42 +101,68 @@ impl Abort {
     /// The operation blocks on `stream`: a cancellation, one that came already
     /// included, shuts it down.
     pub fn on(&self, stream: &std::net::TcpStream) {
-        let mut held = vyrn_frontend::session::locked(&self.stream);
-        if self.cancelled() {
-            let _ = stream.shutdown(std::net::Shutdown::Both);
+        if let Ok(s) = stream.try_clone() {
+            self.blocks(Box::new(move || {
+                let _ = s.shutdown(std::net::Shutdown::Both);
+            }));
         }
-        *held = stream.try_clone().ok();
+    }
+
+    /// The operation blocks until `stop` runs: a cancellation, one that came
+    /// already included, runs it.
+    pub fn blocks(&self, stop: Stop) {
+        let mut held = vyrn_frontend::session::locked(&self.stop);
+        if self.cancelled() {
+            stop();
+        }
+        *held = Some(stop);
+    }
+
+    /// The operation blocks no more: once this returns, no cancellation runs what
+    /// [`Abort::blocks`] was given.
+    pub fn runs(&self) {
+        *vyrn_frontend::session::locked(&self.stop) = None;
     }
 }
 
 /// Wakes an event loop that waits in [`Net::next`], from any thread.
 #[derive(Clone)]
-pub struct Bell(mpsc::Sender<(i64, Vec<u8>)>);
+pub struct Bell(Post);
 
 impl Bell {
-    /// The operation id of a ring, which no operation takes.
-    const RING: i64 = 0;
-
     pub fn ring(&self) {
-        let _ = self.0.send((Bell::RING, Vec::new()));
+        self.0.send(Post::RING, Vec::new());
     }
 }
 
+/// An operation that blocks, to run on a thread of its own.
+pub type Job = Box<dyn FnOnce(&Abort) -> Vec<u8> + Send>;
+
 impl Net {
+    /// How many replies are delivered before the sockets are looked at again
+    /// while more replies are there: operations that never wait hold up none
+    /// that do.
+    const TURNS: u32 = 16;
+
     /// No request in flight; `test_roots` are trusted beside `webpki-root-certs`.
     pub fn new(test_roots: Vec<Vec<u8>>) -> Self {
         let (tx, rx) = mpsc::channel();
-        Net {
+        let post = Post {
             tx,
+            waker: Arc::default(),
+        };
+        Net {
+            sockets: Sockets::new(post.clone()),
+            post,
             rx,
-            flying: Vec::new(),
-            held: Vec::new(),
+            flying: BTreeMap::new(),
+            parked: Vec::new(),
+            watched: Vec::new(),
+            held: VecDeque::new(),
+            since: 0,
             rung: false,
-            sockets: crate::sockets::Sockets::default(),
-            tls: Arc::new(Tls {
-                extra: test_roots,
-                config: std::sync::OnceLock::new(),
-            }),
+            tls: Arc::new(Clients::new(test_roots)),
+            sessions: Sessions::default(),
         }
     }
 
@@ -126,33 +172,98 @@ impl Net {
         self.run(id, Box::new(move |abort| send(&request, abort, &tls)));
     }
 
-    /// Starts the packed `request` on the server's sockets as operation `id`.
-    pub fn serve(&mut self, id: i64, request: &[u8]) {
-        match self.sockets.start(request) {
-            crate::sockets::Op::Waits(job) => self.run(id, job),
-            crate::sockets::Op::Done(reply) => {
-                self.flying.push((id, Arc::default()));
-                let _ = self.tx.send((id, reply));
+    /// Starts the packed `request` for a child process or a stop signal as operation `id`.
+    pub fn process(&mut self, id: i64, request: Vec<u8>) {
+        self.begin(id, crate::process::start(request));
+    }
+
+    /// Starts the packed `request` on the module's sockets as operation `id`.
+    pub fn socket(&mut self, id: i64, request: &[u8]) {
+        let step = self.sockets.start(request);
+        self.begin(id, step);
+        if let Some(conn) = self.sockets.closed.take() {
+            self.again(|p| p.act.of() == Some(conn));
+        }
+    }
+
+    /// Answers the packed `request` on the module's TLS sessions as operation `id`.
+    pub fn tls(&mut self, id: i64, request: Vec<u8>) {
+        let (reply, session) = self.sessions.call(&self.tls, &request);
+        self.begin(id, Step::Done(reply, Undo::Tls(session)));
+    }
+
+    /// Operation `id` began and came to `step`.
+    fn begin(&mut self, id: i64, step: Step) {
+        match step {
+            Step::Runs(job) => self.run(id, job),
+            step => {
+                self.flying.insert(id, None);
+                self.step(id, step);
             }
         }
     }
 
+    /// What operation `id`, which has no thread, came to.
+    fn step(&mut self, id: i64, step: Step) {
+        match step {
+            Step::Done(reply, undo) => self.held.push_back((id, reply, undo)),
+            Step::Waits(Wait { on, until, act }) => {
+                if self.watched.is_empty() {
+                    self.watched
+                        .push(Watch::new(self.post.waker.fd(), For::Input));
+                }
+                self.watched.push(match on {
+                    Some((fd, what)) => Watch::new(fd, what),
+                    None => self.watched[0].never(),
+                });
+                self.parked.push(Parked { id, until, act });
+            }
+            Step::Runs(_) => unreachable!("only a start runs on a thread"),
+        }
+    }
+
+    /// Tries each parked operation that `due` names again.
+    fn again(&mut self, due: impl Fn(&Parked) -> bool) {
+        for k in (0..self.parked.len()).rev() {
+            if due(&self.parked[k]) {
+                self.retry(k);
+            }
+        }
+    }
+
+    /// Tries the parked operation at `k` again. The last one takes its place.
+    fn retry(&mut self, k: usize) {
+        let Parked { id, act, .. } = self.unpark(k);
+        let step = self.sockets.go(act);
+        self.step(id, step);
+    }
+
+    fn unpark(&mut self, k: usize) -> Parked {
+        self.watched.swap_remove(k + 1);
+        self.parked.swap_remove(k)
+    }
+
     /// Runs `job` as operation `id` on a thread of its own.
-    fn run(&mut self, id: i64, job: crate::sockets::Job) {
+    fn run(&mut self, id: i64, job: Job) {
         let abort = Arc::new(Abort::default());
-        self.flying.push((id, Arc::clone(&abort)));
-        let tx = self.tx.clone();
+        self.flying.insert(id, Some(Arc::clone(&abort)));
+        let post = self.post.clone();
         std::thread::spawn(move || {
             let reply = job(&abort);
             if !abort.cancelled() {
-                let _ = tx.send((id, reply));
+                post.send(id, reply);
             }
         });
     }
 
+    /// Whether an operation waits for a socket.
+    pub fn sockets_wait(&self) -> bool {
+        !self.parked.is_empty()
+    }
+
     /// A bell that wakes [`Net::next`].
     pub fn bell(&self) -> Bell {
-        Bell(self.tx.clone())
+        Bell(self.post.clone())
     }
 
     /// Whether a bell rang since the last call.
@@ -160,28 +271,84 @@ impl Net {
         std::mem::take(&mut self.rung)
     }
 
-    /// Aborts request `id`: its reply is never posted.
+    /// Aborts operation `id`: its reply is never posted. What came for it already
+    /// goes to the next operation that asks for it.
     pub fn cancel(&mut self, id: i64) {
-        let Some(at) = self.flying.iter().position(|f| f.0 == id) else {
-            return;
-        };
-        let (_, abort) = self.flying.remove(at);
-        abort.cancelled.store(true, Ordering::SeqCst);
-        let stream = vyrn_frontend::session::locked(&abort.stream);
-        if let Some(s) = stream.as_ref() {
-            let _ = s.shutdown(std::net::Shutdown::Both);
+        match self.flying.remove(&id) {
+            None => {}
+            Some(Some(abort)) => {
+                abort.cancelled.store(true, Ordering::SeqCst);
+                if let Some(stop) = vyrn_frontend::session::locked(&abort.stop).as_ref() {
+                    stop();
+                }
+            }
+            Some(None) => {
+                if let Some(k) = self.parked.iter().rposition(|p| p.id == id) {
+                    let p = self.unpark(k);
+                    self.sockets.cancelled(&p.act);
+                }
+            }
         }
-        drop(stream);
-        self.sockets.cancelled();
+        let done = self.held.iter().position(|h| h.0 == id);
+        if let Some((_, reply, undo)) = done.and_then(|k| self.held.remove(k)) {
+            if let Undo::Tls(n) = undo {
+                self.sessions.undo(&reply, n);
+            } else if let Some(n) = self.sockets.undo(reply, undo) {
+                self.again(|p| p.act.of() == Some(n));
+            }
+        }
     }
 
-    /// Whether a reply of a request in flight came, without waiting for one.
-    pub fn arrived(&mut self) -> bool {
-        self.held.extend(self.rx.try_iter());
-        self.rung |= self.held.iter().any(|h| h.0 == Bell::RING);
-        let flying = &self.flying;
-        self.held.retain(|h| flying.iter().any(|f| f.0 == h.0));
-        !self.held.is_empty()
+    /// Takes in what came on the channel.
+    fn gather(&mut self) {
+        while let Ok(got) = self.rx.try_recv() {
+            self.took(got);
+        }
+    }
+
+    fn took(&mut self, (id, reply): (i64, Vec<u8>)) {
+        match id {
+            Post::RING => self.rung = true,
+            Post::BACK => self.again(|p| matches!(p.act, Act::Accept(_))),
+            // A cancellation may have come after the thread looked.
+            _ if self.flying.contains_key(&id) => self.held.push_back((id, reply, Undo::Nothing)),
+            _ => {}
+        }
+    }
+
+    /// Waits at most `left` for a post or a socket, and takes in what came.
+    fn wait(&mut self, left: Option<Duration>) {
+        if self.parked.is_empty() {
+            let got = match left {
+                Some(left) => self.rx.recv_timeout(left).ok(),
+                None => self.rx.recv().ok(),
+            };
+            if let Some(got) = got {
+                self.took(got);
+            }
+            return;
+        }
+        self.since = 0;
+        let now = Instant::now();
+        let until = self.parked.iter().filter_map(|p| p.until).min();
+        let due = until.map(|t| t.saturating_duration_since(now));
+        let left = left.into_iter().chain(due).min();
+        self.post.waker.arm();
+        // A post from before the waker was armed sent it nothing.
+        match self.rx.try_recv() {
+            Ok(got) => {
+                self.post.waker.disarm();
+                return self.took(got);
+            }
+            Err(_) => poll(&mut self.watched, left),
+        }
+        self.post.waker.disarm();
+        let now = Instant::now();
+        for k in (0..self.parked.len()).rev() {
+            if self.watched[k + 1].came() || self.parked[k].until.is_some_and(|t| t <= now) {
+                self.retry(k);
+            }
+        }
     }
 
     /// The next reply, waited for at most `left`, or until one comes when
@@ -190,39 +357,35 @@ impl Net {
     /// module that would take one.
     /// `first` waits for the earliest request in start order alone, the
     /// virtual clock's rule.
-    pub fn next(
-        &mut self,
-        left: Option<std::time::Duration>,
-        first: bool,
-    ) -> Option<(i64, Vec<u8>)> {
-        let until = left.map(|d| std::time::Instant::now() + d);
+    pub fn next(&mut self, left: Option<Duration>, first: bool) -> Option<(i64, Vec<u8>)> {
+        let until = left.filter(|_| !first).map(|d| Instant::now() + d);
+        let mut last = false;
         loop {
-            self.arrived();
+            self.gather();
+            if self.since >= Net::TURNS && !self.parked.is_empty() {
+                self.wait(Some(Duration::ZERO));
+            }
             if self.rung {
                 return None;
             }
-            let want = if first {
-                let id = self.flying.first()?.0;
-                self.held.iter().position(|h| h.0 == id)
-            } else {
-                (!self.held.is_empty()).then_some(0)
+            let at = match first {
+                true => {
+                    let (id, _) = self.flying.first_key_value()?;
+                    self.held.iter().position(|h| h.0 == *id)
+                }
+                false => (!self.held.is_empty()).then_some(0),
             };
-            if let Some(at) = want {
-                let (id, reply) = self.held.remove(at);
-                self.flying.retain(|f| f.0 != id);
-                return Some((id, reply));
+            if let Some(got) = at.and_then(|at| self.held.remove(at)) {
+                self.flying.remove(&got.0);
+                self.since += 1;
+                return Some((got.0, got.1));
             }
-            if self.flying.is_empty() {
+            if self.flying.is_empty() || last {
                 return None;
             }
-            let got = match until {
-                Some(t) if !first => {
-                    let left = t.saturating_duration_since(std::time::Instant::now());
-                    self.rx.recv_timeout(left).ok()?
-                }
-                _ => self.rx.recv().ok()?,
-            };
-            self.held.push(got);
+            let left = until.map(|t| t.saturating_duration_since(Instant::now()));
+            last = left.is_some_and(|d| d.is_zero());
+            self.wait(left);
         }
     }
 }
@@ -231,7 +394,7 @@ impl Drop for Net {
     /// Aborts every request in flight: an instance that ends, as a `vyrn dev` rebuild ends
     /// the one it replaces, leaves no connection open.
     fn drop(&mut self) {
-        while let Some(&(id, _)) = self.flying.first() {
+        while let Some((&id, _)) = self.flying.first_key_value() {
             self.cancel(id);
         }
     }
@@ -271,7 +434,7 @@ impl From<std::io::Error> for Fail {
 }
 
 /// Sends the packed `request` and returns the packed reply.
-fn send(request: &[u8], abort: &Abort, tls: &Tls) -> Vec<u8> {
+fn send(request: &[u8], abort: &Abort, tls: &Clients) -> Vec<u8> {
     match exchange(request, abort, tls) {
         Ok(reply) => reply,
         Err(f) => failed(f.outcome()),
@@ -342,18 +505,17 @@ impl<T: Read + Write + Send> Conn for T {}
 
 /// TLS over `tcp` to `host`, its handshake done: a certificate that does not
 /// verify is `Untrusted`, any other failure `Unreachable`.
-fn secure(tcp: std::net::TcpStream, host: &str, tls: &Tls) -> Result<Box<dyn Conn>, Fail> {
+fn secure(tcp: std::net::TcpStream, host: &str, tls: &Clients) -> Result<Box<dyn Conn>, Fail> {
     let name =
         rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|_| Fail::BadUrl)?;
-    let conn = rustls::ClientConnection::new(tls.config()?, name).map_err(|_| Fail::Unreachable)?;
+    let config = tls.trusting("").map_err(|_| Fail::Untrusted)?;
+    let conn = rustls::ClientConnection::new(config, name).map_err(|_| Fail::Unreachable)?;
     let mut s = rustls::StreamOwned::new(conn, tcp);
     while s.conn.is_handshaking() {
         if let Err(e) = s.conn.complete_io(&mut s.sock) {
             let cert = e.get_ref().and_then(|i| i.downcast_ref::<rustls::Error>());
             return Err(match cert {
-                Some(
-                    rustls::Error::InvalidCertificate(_) | rustls::Error::NoCertificatesPresented,
-                ) => Fail::Untrusted,
+                Some(e) if crate::tls::untrusted(e) => Fail::Untrusted,
                 _ => Fail::Unreachable,
             });
         }
@@ -362,7 +524,7 @@ fn secure(tcp: std::net::TcpStream, host: &str, tls: &Tls) -> Result<Box<dyn Con
 }
 
 /// One request and its response over a connection of its own.
-fn exchange(request: &[u8], abort: &Abort, tls: &Tls) -> Result<Vec<u8>, Fail> {
+fn exchange(request: &[u8], abort: &Abort, tls: &Clients) -> Result<Vec<u8>, Fail> {
     let f = crate::wire::fields(request).ok_or(Fail::BadUrl)?;
     let text = |b: &[u8]| {
         std::str::from_utf8(b)
@@ -379,7 +541,7 @@ fn exchange(request: &[u8], abort: &Abort, tls: &Tls) -> Result<Vec<u8>, Fail> {
     }
     let url = parse_url(&url)?;
     let tcp = std::net::TcpStream::connect((url.host, url.port))?;
-    *vyrn_frontend::session::locked(&abort.stream) = Some(tcp.try_clone()?);
+    abort.on(&tcp);
     if abort.cancelled.load(Ordering::SeqCst) {
         return Err(Fail::Unreachable);
     }
@@ -543,7 +705,8 @@ mod tests {
     fn a_bell_comes_before_a_reply_that_waits() {
         let mut net = Net::new(Vec::new());
         net.run(1, Box::new(|_| b"one".to_vec()));
-        while !net.arrived() {
+        while net.held.is_empty() {
+            net.gather();
             std::thread::yield_now();
         }
         net.bell().ring();

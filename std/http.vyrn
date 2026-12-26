@@ -25,6 +25,7 @@ import { parseJson } from "std/jsonread"
 import { fieldsOf, hasField } from "std/jsondec"
 import { fnv1a, sha1 } from "std/hash"
 import { importBlock, procImports } from "std/imports"
+import { CloseCode } from "std/http1"
 import { HeaderValue, Request, Response } from "std/message"
 import { join } from "std/code"
 // A path segment is wire text and a placeholder binds a value: `httpMatch`
@@ -387,16 +388,14 @@ fn sseOneLine(s: String) -> String {
     return String.fromBytesOr(out, "")
 }
 
-/// A mounted WebSocket; not a `Route`. Server-push only: the host parses inbound
-/// frames to honour a close and the masking rule, and delivers no message.
-/// No heartbeat: between frames the host is blocked in the producer, and a
-/// failed write already detects a vanished peer.
+/// A mounted WebSocket; not a `Route`. `std/serve` asks a client that is silent
+/// for 30 seconds for a sign of life.
 export type Socket = {
     pattern: String,
     opens: Opens,
-    // The close code the host sends when the feed ends (`closeCode`); 1000 is
+    // The close code the server sends when the function returns (`closeCode`); 1000 is
     // normal closure.
-    closing: Int64,
+    closing: CloseCode,
     // Echoed as `Sec-WebSocket-Protocol` only when the client offered it
     // (`subprotocol`); `""` negotiates none.
     subproto: String,
@@ -407,9 +406,7 @@ export type Socket = {
 }
 
 /// A WebSocket at `pattern`, which `opens` starts; `std/live`'s `ws` is the one
-/// to call. The element is the message payload, not a frame: Vyrn owns what the
-/// user chooses (SSE's fields), and the host owns what the protocol fixes
-/// (opcode, length, mask).
+/// to call.
 export fn httpSocket(pattern: String, opens: consume Opens) -> Socket {
     return Socket {
         pattern: httpTidy(pattern),
@@ -423,13 +420,13 @@ export fn httpSocket(pattern: String, opens: consume Opens) -> Socket {
 
 /// A socket's policy.
 export protocol Frames {
-    fn closeCode(self, code: Int64) -> Socket
+    fn closeCode(self, code: CloseCode) -> Socket
     fn subprotocol(self, name: String) -> Socket
     fn maxFrame(self, size: Int64) -> Socket
 }
 
 impl Frames for Socket {
-    fn closeCode(self, code: Int64) -> Socket {
+    fn closeCode(self, code: CloseCode) -> Socket {
         return Socket {
             pattern: self.pattern.copy(),
             opens: self.opens.copy(),
@@ -476,7 +473,7 @@ fn httpOpenSocket(w: Socket, req: Request, ps: Map<String, String>) -> Response 
         return Response.text(426, "text/plain", "this endpoint speaks WebSocket version 13").with("Sec-WebSocket-Version", "13")
     }
     let key = httpHeader(req, "sec-websocket-key")
-    if key == "" || httpHasToken(httpHeader(req, "upgrade"), "websocket") == false || httpHasToken(httpHeader(req, "connection"), "upgrade") == false {
+    if !(key =~ "[A-Za-z0-9+/]{22}==") || httpHasToken(httpHeader(req, "upgrade"), "websocket") == false || httpHasToken(httpHeader(req, "connection"), "upgrade") == false {
         return Response.text(400, "text/plain", "not a WebSocket upgrade")
     }
     let accept = base64EncodeBytes(sha1(bytes(key + httpWsGuid())))

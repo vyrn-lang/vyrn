@@ -3,14 +3,30 @@
 The stream a handler answers a request with: `serveStream` hands it over, and
 `std/serve` writes it to the client.
 
+## ClientAddress
+
+```vyrn
+type ClientAddress = { host: String, port: Int64 }
+```
+
+Where a client connected from. A Unix socket's has "" and 0.
+
 ## answerBegin
 
 ```vyrn
-fn answerBegin(id: Int64) -> Unit
+fn answerBegin(id: Int64, client: ClientAddress) -> Unit
 ```
 
-The running task answers request `id`: `std/serve` calls it before the
-handler.
+The running task answers request `id` of `client`: `std/serve` calls it
+before the handler.
+
+## answerClient
+
+```vyrn
+fn answerClient() -> Option<ClientAddress>
+```
+
+The client of the request the running task answers.
 
 ## answerStreams
 

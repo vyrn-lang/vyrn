@@ -1107,6 +1107,7 @@ pub(crate) fn field_text<'a>(
             proved: false,
             written: None,
             sum: None,
+            released: false,
             base,
             predicate: Some(p),
             ..

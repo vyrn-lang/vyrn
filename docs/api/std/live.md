@@ -1,7 +1,7 @@
 # std/live
 
-Streams at a URL: `sse` mounts a feed as server-sent events, `ws` as a
-WebSocket, for `std/http`'s `mount`.
+Streams at a URL: `sse` mounts a feed as server-sent events, `ws` a function
+that talks with each client as a WebSocket, for `std/http`'s `mount`.
 
 A module of its own, because a stream needs the server's half of `std/answer`,
 and with it the run queue: a program with routes alone loads neither.
@@ -29,8 +29,8 @@ Mounts `feed` as an event stream at `pattern`. Its policy is `std/http`'s
 ## ws
 
 ```vyrn
-fn ws(pattern: String, feed: consume Feed) -> Socket
+fn ws(pattern: String, talk: consume Talk) -> Socket
 ```
 
-Mounts `feed` as a WebSocket at `pattern`. Its policy is `std/http`'s
-`Frames`.
+Mounts `talk` as a WebSocket at `pattern`: it runs in a task of its own for
+each client (`std/websocket`). Its policy is `std/http`'s `Frames`.
