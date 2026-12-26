@@ -4,7 +4,7 @@
 /// signature says String, bytes or a C type, so no program imports it.
 
 import { assertEq, panic } from "std/assert"
-import { stringFromBytes } from "std/text"
+import { stringFromBytes, zeros } from "std/text"
 
 /// How many bytes stand before the NUL of the text at `at`.
 extern "vyrn" fn vyrn_text_length(at: Int64) -> Int64
@@ -36,28 +36,6 @@ export fn bytesFromC(at: Int64) -> Option<Array<UInt8>> {
     let mut b = zeros(vyrn_text_length(at))
     vyrn_text_copy(at, b)
     return Some(b)
-}
-
-/// `n` bytes for C to fill: a few pushed, then the array doubled, a copy of a
-/// block at a time.
-fn zeros(n: Int64) -> Array<UInt8> {
-    let mut doublings = 0
-    while n >> doublings > 64 {
-        doublings = doublings + 1
-    }
-    let mut b: Array<UInt8> = []
-    b.reserve(n)
-    for i in 0..n >> doublings {
-        b.push(0)
-    }
-    while doublings > 0 {
-        doublings = doublings - 1
-        b.append(b.copy())
-        if (n >> doublings) & 1 == 1 {
-            b.push(0)
-        }
-    }
-    return b
 }
 
 /// `bytesFromC` as text. Bytes that are not UTF-8 end the program: a signature

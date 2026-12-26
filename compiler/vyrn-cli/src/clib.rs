@@ -42,7 +42,9 @@ pub fn build(rows: &[Row], root: &str) -> Result<Built, String> {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
         _ => PathBuf::from("."),
     };
-    let named = manifest::find(&dir)?.map_or_else(Vec::new, |m| m.libraries);
+    // The loader lets std alone name a library the project does not.
+    let mut named = manifest::find(&dir)?.map_or_else(Vec::new, |m| m.libraries);
+    named.extend(manifest::std_libraries()?);
     let clang = Clang::find()?;
     let mut names: Vec<&str> = rows.iter().map(|r| r.library.as_str()).collect();
     names.sort_unstable();

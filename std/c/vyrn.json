@@ -1,0 +1,5 @@
+{
+    "c": {
+        "sqlite": { "headers": ["sqlite.h"], "include": ["."], "sources": ["sqlite.c"], "link": ["sqlite3"] }
+    }
+}

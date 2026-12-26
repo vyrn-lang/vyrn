@@ -138,6 +138,12 @@ pub struct Manifest {
     pub libraries: Vec<Library>,
 }
 
+/// The C libraries std calls, which `std/c/vyrn.json` names beside their C.
+pub fn std_libraries() -> Result<Vec<Library>, String> {
+    let root = std_root().ok_or_else(std_root_missing)?;
+    Ok(find(&Path::new(&root).join("c"))?.map_or_else(Vec::new, |m| m.libraries))
+}
+
 /// One entry of the `c` key. Every path is absolute or under the manifest's
 /// directory.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

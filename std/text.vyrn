@@ -162,6 +162,28 @@ export fn showCps(a: Array<UInt32>) -> String {
     return out
 }
 
+/// `n` zero bytes for C to fill: a few pushed, then the array doubled, a copy of a
+/// block at a time.
+export to "./c", "./sqlite" fn zeros(n: Int64) -> Array<UInt8> {
+    let mut doublings = 0
+    while n >> doublings > 64 {
+        doublings = doublings + 1
+    }
+    let mut b: Array<UInt8> = []
+    b.reserve(n)
+    for i in 0..n >> doublings {
+        b.push(0)
+    }
+    while doublings > 0 {
+        doublings = doublings - 1
+        b.append(b.copy())
+        if (n >> doublings) & 1 == 1 {
+            b.push(0)
+        }
+    }
+    return b
+}
+
 test "every malformed shape the validator distinguishes is refused" {
     assertEq(match decodeUtf8(['\xc0', '\xaf']) { Some(cs) => "?", None => "reject" }, "reject")
     assertEq(match decodeUtf8(['\x80']) { Some(cs) => "?", None => "reject" }, "reject")

@@ -1,0 +1,350 @@
+/// SQLite databases: a file, or memory, that the program reads and writes with
+/// SQL.
+///
+/// ```vyrn
+/// import { print } from "std/io"
+/// import { FromRow, SqlError, row, sql } from "std/sql"
+/// import { Sqlite } from "std/sqlite"
+///
+/// @row
+/// type User = { id: Int64, name: String }
+///
+/// fn greet() -> Result<Int64, SqlError> {
+///     let db = Sqlite.open("app.db")?
+///     db.query(sql"CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")?
+///     db.query(sql"INSERT INTO users (name) VALUES (\{"Ada"})")?
+///     for u in db.query(sql"SELECT id, name FROM users ORDER BY id")?.all<User>()? {
+///         print("\{u.id} \{u.name}")
+///     }
+///     return Ok(0)
+/// }
+///
+/// fn main() -> Int64 {
+///     match greet() {
+///         Ok(_) => {},
+///         Err(e) => print("no answer: \{e}"),
+///     }
+///     return 0
+/// }
+/// ```
+///
+/// A query holds the thread that runs every task until it ends, so a server
+/// keeps its queries short. A native program or `vyrn run` opens a database; a
+/// page and a wasm module do not.
+
+import { assert, assertEq } from "std/assert"
+import {
+    FromRow, Query, RowReader, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull,
+    SqlOffline, SqlRefused, SqlText, SqlValue, answered, listed, sql, sqlName,
+} from "std/sql"
+import { stringFromBytes, zeros } from "std/text"
+
+extern "sqlite" type sqlite3
+extern "sqlite" type sqlite3_stmt
+extern "sqlite" fn vyrn_sqlite_open(path: String, flags: Int32, db: modify Option<sqlite3>) -> Int32
+extern "sqlite" fn vyrn_sqlite_close(db: sqlite3)
+extern "sqlite" fn vyrn_sqlite_prepare(db: sqlite3, sql: Array<UInt8>, used: modify Int64, st: modify Option<sqlite3_stmt>) -> Int32
+extern "sqlite" fn vyrn_sqlite_done(db: sqlite3, st: sqlite3_stmt)
+extern "sqlite" fn vyrn_sqlite_text(st: sqlite3_stmt, at: Int32, text: Array<UInt8>) -> Int32
+extern "sqlite" fn vyrn_sqlite_blob(st: sqlite3_stmt, at: Int32, data: Array<UInt8>) -> Int32
+extern "sqlite" fn vyrn_sqlite_column(st: sqlite3_stmt, at: Int32, to: modify Array<UInt8>)
+extern "sqlite" fn sqlite3_busy_timeout(db: sqlite3, ms: Int32) -> Int32
+extern "sqlite" fn sqlite3_errmsg(db: sqlite3) -> Array<UInt8>
+extern "sqlite" fn sqlite3_errstr(code: Int32) -> Array<UInt8>
+extern "sqlite" fn sqlite3_total_changes(db: sqlite3) -> Int32
+extern "sqlite" fn sqlite3_changes(db: sqlite3) -> Int32
+extern "sqlite" fn sqlite3_bind_null(st: sqlite3_stmt, at: Int32) -> Int32
+extern "sqlite" fn sqlite3_bind_int64(st: sqlite3_stmt, at: Int32, n: Int64) -> Int32
+extern "sqlite" fn sqlite3_bind_double(st: sqlite3_stmt, at: Int32, x: Float64) -> Int32
+extern "sqlite" fn sqlite3_step(st: sqlite3_stmt) -> Int32
+extern "sqlite" fn sqlite3_column_count(st: sqlite3_stmt) -> Int32
+extern "sqlite" fn sqlite3_column_name(st: sqlite3_stmt, at: Int32) -> Option<Array<UInt8>>
+extern "sqlite" fn sqlite3_column_type(st: sqlite3_stmt, at: Int32) -> Int32
+extern "sqlite" fn sqlite3_column_int64(st: sqlite3_stmt, at: Int32) -> Int64
+extern "sqlite" fn sqlite3_column_double(st: sqlite3_stmt, at: Int32) -> Float64
+extern "sqlite" fn sqlite3_column_bytes(st: sqlite3_stmt, at: Int32) -> Int32
+
+/// `sqlite3_step` has a row, or no more.
+let ROW: Int32 = 100
+let DONE: Int32 = 101
+
+/// How long a query waits for another program's lock, in milliseconds.
+let PATIENCE: Int32 = 5000
+
+/// An open database. Its release closes it.
+export type Sqlite = { at: sqlite3 }
+
+impl Owned for Sqlite {
+    fn release(consume self) {
+        vyrn_sqlite_close(self.at)
+    }
+}
+
+/// A statement being run. Its release makes it ready for the next query of its
+/// text.
+type Running = { db: sqlite3, at: sqlite3_stmt }
+
+impl Owned for Running {
+    fn release(consume self) {
+        vyrn_sqlite_done(self.db, self.at)
+    }
+}
+
+fn said(b: Array<UInt8>) -> String {
+    return String.fromBytesOr(b, "SQLite's reason is not UTF-8")
+}
+
+/// The failure `code` of the last call on `db`.
+fn failed(db: sqlite3, code: Int32) -> SqlError {
+    let why = said(sqlite3_errmsg(db))
+    // The low byte is the kind, 19 a constraint.
+    if code & 255 == 19 {
+        return SqlConstraint(code.toString(), why)
+    }
+    return SqlRefused(code.toString(), why)
+}
+
+fn opened(path: String, flags: Int32) -> Result<Sqlite, SqlError> {
+    let mut at: Option<sqlite3> = None
+    let code = vyrn_sqlite_open(path, flags, at)
+    let Some(p) = at else {
+        return Err(SqlOffline(said(sqlite3_errstr(code))))
+    }
+    let db = Sqlite { at: p }
+    if code != 0 {
+        return Err(SqlOffline("\{path}: \{said(sqlite3_errmsg(db.at))}"))
+    }
+    sqlite3_busy_timeout(db.at, PATIENCE)
+    db.query(sql"PRAGMA foreign_keys = ON")?
+    return Ok(db)
+}
+
+/// Gives parameter `k` the value `v`.
+fn bound(st: Running, k: Int32, v: SqlValue) -> Result<Bool, SqlError> {
+    let code = match v {
+        SqlNull => sqlite3_bind_null(st.at, k),
+        SqlBool(b) => sqlite3_bind_int64(st.at, k, if b { 1 } else { 0 }),
+        SqlInt(n) => sqlite3_bind_int64(st.at, k, n),
+        SqlFloat(x) => sqlite3_bind_double(st.at, k, x),
+        SqlText(s) => vyrn_sqlite_text(st.at, k, bytes(s)),
+        SqlBytes(b) => vyrn_sqlite_blob(st.at, k, b),
+    }
+    return if code == 0 { Ok(true) } else { Err(failed(st.db, code)) }
+}
+
+/// The value of column `k` of the row `st` stands at.
+fn column(st: sqlite3_stmt, k: Int32) -> SqlValue {
+    let kind = sqlite3_column_type(st, k)
+    if kind == 1 {
+        return SqlInt(sqlite3_column_int64(st, k))
+    }
+    if kind == 2 {
+        return SqlFloat(sqlite3_column_double(st, k))
+    }
+    if kind == 5 {
+        return SqlNull
+    }
+    let mut b = zeros(Int64(sqlite3_column_bytes(st, k)))
+    vyrn_sqlite_column(st, k, b)
+    if kind == 4 {
+        return SqlBytes(b)
+    }
+    // SQLite keeps whatever bytes a program stored as text.
+    return match stringFromBytes(b) {
+        Ok(s) => SqlText(s),
+        Err(_) => SqlBytes(b),
+    }
+}
+
+/// The first statement of `text` from byte `from`, and where the next starts.
+fn prepared(db: sqlite3, text: Array<UInt8>, next: modify Int64) -> Result<Option<Running>, SqlError> {
+    let mut at: Option<sqlite3_stmt> = None
+    let code = vyrn_sqlite_prepare(db, text, next, at)
+    if code != 0 {
+        return Err(failed(db, code))
+    }
+    return Ok(match at { Some(st) => Some(Running { db: db, at: st }), None => None })
+}
+
+/// Runs `st` and gathers what it answers.
+fn ran(st: Running) -> Result<Rows, SqlError> {
+    let width = sqlite3_column_count(st.at)
+    let mut columns: Array<String> = []
+    for k in 0..Int64(width) {
+        columns.push(said(sqlite3_column_name(st.at, Int32(k)) ?? []))
+    }
+    let before = sqlite3_total_changes(st.db)
+    let mut cells: Array<SqlValue> = []
+    let mut code = sqlite3_step(st.at)
+    while code == ROW {
+        for k in 0..Int64(width) {
+            cells.push(column(st.at, Int32(k)))
+        }
+        code = sqlite3_step(st.at)
+    }
+    if code != DONE {
+        return Err(failed(st.db, code))
+    }
+    // A statement that writes no row leaves the count of the one before it.
+    let wrote = sqlite3_total_changes(st.db) != before
+    return Ok(answered(columns, cells, if wrote { Int64(sqlite3_changes(st.db)) } else { 0 }))
+}
+
+impl Sqlite {
+    /// Opens the database file at `path`, and makes it where there is none.
+    /// `:memory:` is a database that goes with the value. Foreign keys are
+    /// checked, which SQLite leaves off by itself, and a query waits up to 5
+    /// seconds for a lock that another program holds.
+    fn open(path: String) -> Result<Sqlite, SqlError> {
+        return opened(path, 6)
+    }
+
+    /// Opens the file at `path` to read it alone.
+    fn openToRead(path: String) -> Result<Sqlite, SqlError> {
+        return opened(path, 1)
+    }
+
+    /// Runs one statement. SQLite keeps no truth value, so a `Bool` is 1 or 0.
+    fn query(self, q: Query) -> Result<Rows, SqlError> {
+        let text = bytes(q.marked("?", false))
+        let mut end = 0
+        let first = prepared(self.at, text, end)?
+        let Some(st) = first else {
+            return Ok(answered([], [], 0))
+        }
+        for k in 0..q.values.length {
+            bound(st, Int32(k + 1), q.values[k])?
+        }
+        return ran(st)
+    }
+
+    /// Runs `work` as one change: every query of it holds, or none does where
+    /// it answers `Err`. It takes the lock for writing at its start, so it waits
+    /// its turn there and not in the middle. A `work` that waits for anything
+    /// else is refused, so no other task's query joins the change.
+    ///
+    /// ```vyrn
+    /// import { SqlError, sql } from "std/sql"
+    /// import { Sqlite } from "std/sqlite"
+    ///
+    /// fn move(db: Sqlite, from: Int64, to: Int64, n: Int64) -> Result<Int64, SqlError> {
+    ///     return db.transaction(() -> {
+    ///         db.query(sql"UPDATE accounts SET held = held - \{n} WHERE id = \{from}")?
+    ///         return Ok(db.query(sql"UPDATE accounts SET held = held + \{n} WHERE id = \{to}")?.changed)
+    ///     })
+    /// }
+    /// ```
+    fn transaction<T>(self, work: fn() -> Result<T, SqlError>) -> Result<T, SqlError> {
+        self.query(sql"BEGIN IMMEDIATE")?
+        let done = work()
+        if done.isSuccess() {
+            let kept = self.query(sql"COMMIT")
+            // A commit that is refused, for a row another table still needs or
+            // for a busy file, leaves the transaction open.
+            if let Err(why) = kept {
+                let _ = self.query(sql"ROLLBACK")
+                return Err(why)
+            }
+        } else {
+            let _ = self.query(sql"ROLLBACK")
+        }
+        return done
+    }
+}
+
+type Item = { id: Int64, name: String, x: Option<Float64>, b: Array<UInt8>, on: Bool }
+
+impl FromRow for Item {
+    fn columns() -> Array<String> {
+        return ["id", "name", "x", "b", "on"]
+    }
+    fn fromRow(r: modify RowReader) -> Result<Item, SqlError> {
+        return Ok(Item {
+            id: r.take<Int64>()?, name: r.take<String>()?, x: r.take<Option<Float64>>()?,
+            b: r.take<Array<UInt8>>()?, on: r.take<Bool>()?,
+        })
+    }
+}
+
+fn made() -> Result<Sqlite, SqlError> {
+    let db = Sqlite.open(":memory:")?
+    db.query(sql"CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT UNIQUE, x REAL, b BLOB, \{sqlName("on")} INTEGER)")?
+    return Ok(db)
+}
+
+fn roundTrip() -> Result<Array<Item>, SqlError> {
+    let db = made()?
+    let none: Option<Float64> = None
+    let blob: Array<UInt8> = [0, 255, 0]
+    let nothing: Array<UInt8> = []
+    db.query(sql"INSERT INTO t VALUES (\{1}, \{"it's \u{0} \u{e9}"}, \{1.5}, \{blob}, \{true}), (\{2}, \{""}, \{none}, \{nothing}, \{false})")?
+    return db.query(sql"SELECT * FROM t WHERE id IN (\{listed([1, 2, 3])}) ORDER BY id")?.all<Item>()
+}
+
+test "every kind of value comes back as it went" {
+    let items = roundTrip() ?? []
+    assertEq(items.length, 2)
+    assertEq(items[0].name, "it's \u{0} \u{e9}")
+    assertEq(items[0].b.length, 3)
+    assertEq(items[0].b[1], 255)
+    assert(items[0].on && !items[1].on)
+    assertEq(items[1].name.byteLength + items[1].b.length, 0)
+    assert(match items[1].x { None => true, Some(_) => false })
+}
+
+fn refusal(r: Result<Rows, SqlError>) -> String {
+    return match r { Ok(_) => "", Err(e) => e.toString() }
+}
+
+fn doubled() -> Result<Int64, SqlError> {
+    let db = made()?
+    for i in 0..200 {
+        db.query(sql"INSERT INTO t (name) VALUES (\{i.toString()})")?
+    }
+    let twice = db.query(sql"INSERT INTO t (name) VALUES (\{"7"})")
+    if refusal(twice) != "UNIQUE constraint failed: t.name (2067)" {
+        return Ok(-2)
+    }
+    if refusal(db.query(sql"SELEC 1")) != "near \"SELEC\": syntax error (1)" {
+        return Ok(-3)
+    }
+    return db.query(sql"SELECT count(*) FROM t")?.value<Int64>()
+}
+
+fn halves() -> Result<Int64, SqlError> {
+    let db = made()?
+    let kept = db.transaction(() -> db.query(sql"INSERT INTO t (name) VALUES (\{"a"})"))
+    let lost = db.transaction(() -> {
+        db.query(sql"INSERT INTO t (name) VALUES (\{"b"})")?
+        return db.query(sql"INSERT INTO t (name) VALUES (\{"a"})")
+    })
+    if !kept.isSuccess() || lost.isSuccess() {
+        return Ok(-1)
+    }
+    return db.query(sql"SELECT count(*) FROM t")?.value<Int64>()
+}
+
+test "a transaction that fails leaves nothing behind" {
+    assertEq(halves() ?? -2, 1)
+}
+
+/// How many rows a change left whose commit a foreign key refused, once
+/// another change held.
+fn refusedLate() -> Result<Int64, SqlError> {
+    let db = Sqlite.open(":memory:")?
+    db.query(sql"CREATE TABLE t (id INTEGER PRIMARY KEY, up INTEGER REFERENCES t(id) DEFERRABLE INITIALLY DEFERRED)")?
+    let late = db.transaction(() -> Ok(db.query(sql"INSERT INTO t VALUES (1, 9)")?.changed))
+    let Err(SqlConstraint(_, _)) = late else {
+        return Ok(-1)
+    }
+    db.transaction(() -> Ok(db.query(sql"INSERT INTO t VALUES (1, 1)")?.changed))?
+    return db.query(sql"SELECT count(*) FROM t")?.value<Int64>()
+}
+
+test "a commit that is refused ends its transaction" {
+    assertEq(refusedLate() ?? -1, 1)
+}
+
+test "a refused query says why and leaves the database in use" {
+    assertEq(doubled() ?? -1, 200)
+}

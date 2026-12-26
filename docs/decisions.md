@@ -153,7 +153,7 @@ pull request.
 - Once-only work at run time is module state. No `once` keyword, because grammar is the most expensive thing to add.
 - `extern fn` is the only way into the wasm host, under the import namespace `vyrn`. On a target with no host, a call traps with `extern \`name\` is not available on this target`; it is never stubbed.
 - A C library is called by `extern "library" fn` and held by `extern "library" type`, an opaque pointer. The word `extern "library"` is the whole mark of trust, so such a declaration is never exported and there is no `unsafe` block. clang holds it to the library's own header, so no binding is generated and none is written twice (measured 2026-12-26: wrong counts, pointer types and lossy integers are refused at the Vyrn line). Callbacks and structs by value go through the project's own C, because each would need a second calling convention.
-- Only the root project's `vyrn.json` names C libraries: a dependency that calls C must be granted it by name.
+- Only the root project's `vyrn.json` names C libraries: a dependency that calls C must be granted it by name. std is no dependency: `std/c/vyrn.json` names the ones it calls, so a program that imports `std/sqlite` writes nothing.
 - A socket is a host wait, not a C call: a C call holds the thread that runs every task.
 - Every wasm export and `vyrn.*` import declares its signature in the `vyrn:exports` custom section. A host reads types from it and never infers them from the ABI.
 - An artifact is an entry plus a target (`native`, `wasi`, `browser`). The target is a capability set; `wasi` and `browser` are the same bytes.

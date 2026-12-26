@@ -1,0 +1,533 @@
+/// SQL queries whose values never become SQL text, and typed rows from what
+/// a database answers. `std/sqlite` and `std/postgres` run them.
+
+import { assertEq, panic } from "std/assert"
+import { join } from "std/code"
+
+/// SQL's `NULL`.
+export type SqlNull = {}
+
+/// A truth value.
+export type SqlBool = { export value: Bool }
+
+/// An integer.
+export type SqlInt = { export value: Int64 }
+
+/// A floating-point number.
+export type SqlFloat = { export value: Float64 }
+
+/// Text, and every value with no form of its own here, such as a date or a
+/// `numeric`, as the database writes it.
+export type SqlText = { export value: String }
+
+/// Bytes.
+export type SqlBytes = { export value: Array<UInt8> }
+
+/// One value a query sends or a database answers.
+export type SqlValue = SqlNull | SqlBool | SqlInt | SqlFloat | SqlText | SqlBytes
+
+/// The database cannot be reached, or the connection to it ended.
+export type SqlOffline = { export why: String }
+
+/// The query breaks a rule of a table: a unique, foreign key, not null or check
+/// constraint. `code` is the database's own.
+export type SqlConstraint = { export code: String, export why: String }
+
+/// The database refuses the query. `code` is its own.
+export type SqlRefused = { export code: String, export why: String }
+
+/// The answer does not fit the type it is read as.
+export type SqlMismatch = { export why: String }
+
+/// Why a query gave no answer.
+export type SqlError = SqlOffline | SqlConstraint | SqlRefused | SqlMismatch
+
+impl Show for SqlError {
+    fn toString(self) -> String {
+        return match self {
+            SqlOffline(why) => why.copy(),
+            SqlConstraint(code, why) => "\{why} (\{code})",
+            SqlRefused(code, why) => "\{why} (\{code})",
+            SqlMismatch(why) => why.copy(),
+        }
+    }
+}
+
+/// A query or a part of one: its SQL, the byte where each value goes, and the
+/// values. `sql` makes one.
+export type Query = { text: String, places: Array<Int64>, export values: Array<SqlValue> }
+
+/// A type that a hole of a `sql` literal takes. A type of your own writes the
+/// SQL that stands for it: `return sql"\{self.id}"`.
+export protocol ToSql {
+    fn toSql(self) -> Query
+}
+
+/// A type that a column is read as, or why the value is none.
+export protocol FromSql {
+    fn fromSql(v: consume SqlValue) -> Result<Self, String>
+}
+
+/// A type that a row is read as. `@row` before a record writes its impl.
+export protocol FromRow {
+    /// The columns it reads, in the order it takes them.
+    fn columns() -> Array<String>
+    /// The value of the row that `r` stands at.
+    fn fromRow(r: modify RowReader) -> Result<Self, SqlError>
+}
+
+/// The query that is the value `v` alone.
+fn valued(v: consume SqlValue) -> Query {
+    return Query { text: "", places: [0], values: [v] }
+}
+
+/// The query of a `sql` literal. A hole is data: the database gets it beside
+/// the SQL, so no input changes what the query does. A hole that holds a
+/// `Query` puts that query there with its values.
+///
+/// ```vyrn
+/// import { Query, sql } from "std/sql"
+///
+/// fn adults(city: Option<String>) -> Query {
+///     let place = match city { Some(c) => sql"city = \{c}", None => sql"true" }
+///     return sql"SELECT name FROM users WHERE age >= \{18} AND \{place}"
+/// }
+/// ```
+export fn sql(parts: Array<String>, holes: consume Array<Query>) -> Query {
+    let mut out = Query { text: parts[0].copy(), places: [], values: [] }
+    let mut k = 1
+    for h in consume holes {
+        out.add(h)
+        out.text = out.text + parts[k]
+        k = k + 1
+    }
+    return out
+}
+
+impl Query {
+    /// What the hole of a `sql` literal makes of `x`.
+    fn hole<T: ToSql>(x: T) -> Query {
+        return x.toSql()
+    }
+
+    /// Adds `more` at the end.
+    fn add(modify self, more: consume Query) {
+        let mut q = more
+        let at = self.text.byteLength
+        for p in q.places {
+            self.places.push(at + p)
+        }
+        self.text = self.text + q.text
+        self.values.append(consume q.values)
+    }
+
+    /// The SQL as a database reads it: `mark` stands for each value, with its
+    /// number from 1 where `numbered`.
+    fn marked(self, mark: String, numbered: Bool) -> String {
+        let mut out = ""
+        let mut from = 0
+        for i in 0..self.places.length {
+            let to = self.places[i]
+            out = out + self.text.substring(from, to) + mark
+            if numbered {
+                out = out + (i + 1).toString()
+            }
+            from = to
+        }
+        return out + self.text.substring(from, self.text.byteLength)
+    }
+}
+
+/// `items` with a comma between each two, for `IN (\{listed(ids)})` or a list
+/// of columns. An empty list is `NULL`, which `IN` finds nothing in.
+export fn listed<T: ToSql>(items: Array<T>) -> Query {
+    let mut out = Query { text: if items.length == 0 { "NULL" } else { "" }, places: [], values: [] }
+    for i in 0..items.length {
+        if i > 0 {
+            out.text = out.text + ", "
+        }
+        out.add(items[i].toSql())
+    }
+    return out
+}
+
+/// `name` as the name of a table or a column, quoted, for a name the program
+/// chooses as it runs.
+export fn sqlName(name: String) -> Query {
+    return Query { text: "\"" + name.replace("\"", "\"\"") + "\"", places: [], values: [] }
+}
+
+impl ToSql for Query {
+    fn toSql(self) -> Query {
+        return self.copy()
+    }
+}
+
+impl ToSql for SqlValue {
+    fn toSql(self) -> Query {
+        return valued(self.copy())
+    }
+}
+
+impl ToSql for Int64 {
+    fn toSql(self) -> Query {
+        return valued(SqlInt(self))
+    }
+}
+
+impl ToSql for Bool {
+    fn toSql(self) -> Query {
+        return valued(SqlBool(self))
+    }
+}
+
+impl ToSql for Float64 {
+    fn toSql(self) -> Query {
+        return valued(SqlFloat(self))
+    }
+}
+
+impl ToSql for String {
+    fn toSql(self) -> Query {
+        return valued(SqlText(self.copy()))
+    }
+}
+
+impl ToSql for Array<UInt8> {
+    fn toSql(self) -> Query {
+        return valued(SqlBytes(self.copy()))
+    }
+}
+
+impl<T: ToSql> ToSql for Option<T> {
+    fn toSql(self) -> Query {
+        return match self {
+            Some(x) => x.toSql(),
+            None => valued(SqlNull),
+        }
+    }
+}
+
+/// What `v` is, for a refusal.
+fn kindOf(v: SqlValue) -> String {
+    return match v {
+        SqlNull => "NULL",
+        SqlBool(_) => "a truth value",
+        SqlInt(_) => "an integer",
+        SqlFloat(_) => "a floating-point number",
+        SqlText(_) => "text",
+        SqlBytes(_) => "bytes",
+    }
+}
+
+/// Why `v` is not `wanted`.
+fn unlike(v: SqlValue, wanted: String) -> String {
+    return "\{kindOf(v)} is not \{wanted}"
+}
+
+impl FromSql for SqlValue {
+    fn fromSql(v: consume SqlValue) -> Result<SqlValue, String> {
+        return Ok(v)
+    }
+}
+
+impl FromSql for Int64 {
+    fn fromSql(v: consume SqlValue) -> Result<Int64, String> {
+        let SqlInt(n) = v else {
+            return Err(unlike(v, "an Int64"))
+        }
+        return Ok(n)
+    }
+}
+
+impl FromSql for Bool {
+    /// SQLite has no truth values: it keeps 0 and 1.
+    fn fromSql(v: consume SqlValue) -> Result<Bool, String> {
+        if let SqlBool(b) = v {
+            return Ok(b)
+        }
+        if let SqlInt(n) = v {
+            if n == 0 || n == 1 {
+                return Ok(n == 1)
+            }
+        }
+        return Err(unlike(v, "a Bool"))
+    }
+}
+
+impl FromSql for Float64 {
+    fn fromSql(v: consume SqlValue) -> Result<Float64, String> {
+        if let SqlInt(n) = v {
+            return Ok(Float64(n))
+        }
+        let SqlFloat(x) = v else {
+            return Err(unlike(v, "a Float64"))
+        }
+        return Ok(x)
+    }
+}
+
+impl FromSql for String {
+    fn fromSql(v: consume SqlValue) -> Result<String, String> {
+        let SqlText(s) = v else {
+            return Err(unlike(v, "a String"))
+        }
+        return Ok(s.copy())
+    }
+}
+
+impl FromSql for Array<UInt8> {
+    fn fromSql(v: consume SqlValue) -> Result<Array<UInt8>, String> {
+        let SqlBytes(b) = v else {
+            return Err(unlike(v, "bytes"))
+        }
+        return Ok(b.copy())
+    }
+}
+
+impl<T: FromSql> FromSql for Option<T> {
+    fn fromSql(v: consume SqlValue) -> Result<Option<T>, String> {
+        if let SqlNull = v {
+            return Ok(None)
+        }
+        return Ok(Some(T.fromSql(v)?))
+    }
+}
+
+/// What a query answered. `changed` is how many rows it wrote.
+export type Rows = {
+    export columns: Array<String>,
+    cells: Array<SqlValue>,
+    export changed: Int64,
+}
+
+/// The answer of a database: `cells` holds each row's values, one row after
+/// another, as many as there are `columns`.
+export to "./sqlite", "./postgres" fn answered(columns: consume Array<String>, cells: consume Array<SqlValue>, changed: Int64) -> Rows {
+    return Rows { columns: columns, cells: cells, changed: changed }
+}
+
+impl Length for Rows {
+    fn length(self) -> Int64 {
+        return if self.columns.length == 0 { 0 } else { self.cells.length / self.columns.length }
+    }
+}
+
+impl Rows {
+    /// Each row as a `T`. The query names the columns that `T` reads, in any
+    /// order, and may answer more.
+    fn all<T: FromRow>(consume self) -> Result<Array<T>, SqlError> {
+        let mut r = RowReader { rows: self, order: [], at: 0, next: 0 }
+        for name in T.columns() {
+            r.order.push(placeOf(r.rows.columns, name)?)
+        }
+        let mut out: Array<T> = []
+        let n = r.rows.length
+        out.reserve(n)
+        while r.at < n {
+            r.next = 0
+            out.push(T.fromRow(r)?)
+            r.at = r.at + 1
+        }
+        return Ok(out)
+    }
+
+    /// The first row as a `T`, or `None` where the query found none.
+    fn first<T: FromRow>(consume self) -> Result<Option<T>, SqlError> {
+        let mut every = self.all<T>()?
+        return Ok(if every.length > 0 { Some(every.swapRemove(0)) } else { None })
+    }
+
+    /// The values of the only column.
+    fn values<T: FromSql>(consume self) -> Result<Array<T>, SqlError> {
+        if self.columns.length != 1 {
+            return Err(SqlMismatch("the query answers \{self.columns.length} columns, not one"))
+        }
+        let mut r = RowReader { rows: self, order: [0], at: 0, next: 0 }
+        let mut out: Array<T> = []
+        while r.at < r.rows.cells.length {
+            r.next = 0
+            out.push(r.take<T>()?)
+            r.at = r.at + 1
+        }
+        return Ok(out)
+    }
+
+    /// The only value of the only row, as `SELECT count(*)` answers.
+    fn value<T: FromSql>(consume self) -> Result<T, SqlError> {
+        let mut every = self.values<T>()?
+        if every.length != 1 {
+            return Err(SqlMismatch("the query answers \{every.length} rows, not one"))
+        }
+        return Ok(every.swapRemove(0))
+    }
+}
+
+/// The column of `columns` that is `name`.
+fn placeOf(columns: Array<String>, name: String) -> Result<Int64, SqlError> {
+    for k in 0..columns.length {
+        if columns[k] == name {
+            return Ok(k)
+        }
+    }
+    return Err(SqlMismatch("the query answers no column `\{name}`"))
+}
+
+/// A row being read, for a `FromRow` impl: it hands out the columns in the
+/// order `FromRow.columns` lists them.
+export type RowReader = { rows: Rows, order: Array<Int64>, at: Int64, next: Int64 }
+
+impl RowReader {
+    /// The next column's value.
+    fn take<T: FromSql>(modify self) -> Result<T, SqlError> {
+        let k = self.order[self.next]
+        self.next = self.next + 1
+        let cell = self.at * self.rows.columns.length + k
+        return match T.fromSql(self.rows.cells.replace(cell, SqlNull)) {
+            Ok(x) => Ok(x),
+            Err(why) => Err(self.refused(why)),
+        }
+    }
+
+    /// The value `x` of the column taken last, or that it breaks the rule of
+    /// its type.
+    fn kept<T>(self, x: consume Option<T>) -> Result<T, SqlError> {
+        return match x {
+            Some(v) => Ok(v),
+            None => Err(self.refused("the value breaks the rule of its type")),
+        }
+    }
+
+    fn refused(self, why: String) -> SqlError {
+        return SqlMismatch("column `\{self.rows.columns[self.order[self.next - 1]]}`: \{why}")
+    }
+}
+
+/// The name of the column that a field is read from, where it is not the
+/// field's own.
+export type Column = { export name: String }
+
+/// The column of field `f` of `t`.
+gen fn columnOf(t: TypeInfo, f: String) -> String {
+    for a in t.annotations {
+        if a.member == f && a.name == "Column" && a.module == "std/sql" {
+            if let Valid(c) = fromJson<Column>(a.value) {
+                return c.name.copy()
+            }
+        }
+    }
+    return f.copy()
+}
+
+/// The base that the type `named` refines, or `None` where it is no
+/// refinement type.
+gen fn refinedOf(named: String, iface: ModuleInterface) -> Option<Name> {
+    for t in iface.types {
+        if t.name == named && t.schema.base != "record" && t.shape[0].kind != "union" {
+            return Some(name(t.schema.base))
+        }
+    }
+    return None
+}
+
+/// The expression that takes field `node` of a record from `r`.
+gen fn takeOf(t: TypeCode, node: Int64, iface: ModuleInterface) -> Code {
+    let shape = t.nodes[node].shape
+    let inner = if shape.kind == "option" { shape.args[0] } else { node }
+    let named = t.nodes[inner].shape.name
+    if let Some(base) = refinedOf(named, iface) {
+        let ty = name(named)
+        if inner == node {
+            return vyrn"r.kept(\{ty}?(r.take<\{base}>()?))?"
+        }
+        return vyrn"match r.take<Option<\{base}>>()? { Some(x) => Some(r.kept(\{ty}?(x))?), None => None }"
+    }
+    return vyrn"r.take<\{t.nodes[node].code}>()?"
+}
+
+/// Reads a row into the record it stands before: each field from the column of
+/// its name, or of the name that a `@Column` before the field gives. A field of
+/// a refinement type takes the values its rule accepts, and `Option` takes
+/// `NULL`.
+///
+/// ```vyrn
+/// import { Column, row } from "std/sql"
+///
+/// @row
+/// type User = {
+///     id: Int64,
+///     email: Option<String>,
+///     @Column { name: "created_at" }
+///     created: String,
+/// }
+/// ```
+export gen fn row(t: TypeCode, iface: ModuleInterface) -> Code {
+    if t.info.schema.base != "record" {
+        panic("std/sql: `@row` sits on `\{t.info.name}`, which is no record type. Its fields are the columns, so annotate a record.")
+    }
+    let n = name(t.info.name)
+    let mut names: Array<Code> = []
+    let mut takes: Array<Code> = []
+    for f in t.info.shape[0].members {
+        names.push(vyrn"\{columnOf(t.info, f.name)}")
+        takes.push(vyrn"\{name(f.name)}: \{takeOf(t, f.args[0], iface)}")
+    }
+    return vyrn"""
+        import { FromRow, RowReader, SqlError } from "std/sql"
+        impl FromRow for \{n} {
+            fn columns() -> Array<String> {
+                return [\{join(names, vyrn", ")}]
+            }
+            fn fromRow(r: modify RowReader) -> Result<\{n}, SqlError> {
+                return Ok(\{n} { \{join(takes, vyrn", ")} })
+            }
+        }
+        """
+}
+
+test "a value stays out of the text" {
+    let name = "'; DROP TABLE users; --"
+    let q = sql"SELECT * FROM users WHERE name = \{name} AND age >= \{18}"
+    assertEq(q.marked("$", true), "SELECT * FROM users WHERE name = $1 AND age >= $2")
+    assertEq(q.values.length, 2)
+    assertEq(sql"SELECT 1".marked("$", true), "SELECT 1")
+    let both = sql"\{q} OR \{true} LIMIT \{Some(3)}"
+    assertEq(both.marked("?", true), "SELECT * FROM users WHERE name = ?1 AND age >= ?2 OR ?3 LIMIT ?4")
+    assertEq(sql"\{sqlName("a\"b")} IN (\{listed([1, 2])})".marked("?", true), "\"a\"\"b\" IN (?1, ?2)")
+}
+
+fn people() -> Rows {
+    let cells: Array<SqlValue> = [
+        SqlText("Ada"), SqlInt(1), SqlNull, SqlText("Bo"), SqlInt(2), SqlText("b@x"),
+    ]
+    return answered(["name", "id", "email"], cells, 0)
+}
+
+type Person = { id: Int64, email: Option<String> }
+
+impl FromRow for Person {
+    fn columns() -> Array<String> {
+        return ["id", "email"]
+    }
+    fn fromRow(r: modify RowReader) -> Result<Person, SqlError> {
+        return Ok(Person { id: r.take<Int64>()?, email: r.take<Option<String>>()? })
+    }
+}
+
+fn said<T>(r: consume Result<T, SqlError>) -> String {
+    return match r { Ok(_) => "", Err(e) => e.toString() }
+}
+
+test "rows are read by the names of their columns" {
+    let ps = people().all<Person>() ?? []
+    assertEq(ps.length, 2)
+    assertEq(ps[1].id, 2)
+    assertEq(ps[1].email ?? "", "b@x")
+    assertEq(ps[0].email ?? "none", "none")
+    assertEq(answered(["n"], [SqlInt(7)], 0).value<Int64>() ?? 0, 7)
+}
+
+test "an answer of another shape says so" {
+    assertEq(said(answered(["id"], [SqlInt(7)], 0).all<Person>()), "the query answers no column `email`")
+    assertEq(said(answered(["n"], [SqlText("7")], 0).value<Int64>()), "column `n`: text is not an Int64")
+}
