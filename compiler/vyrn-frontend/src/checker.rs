@@ -4870,6 +4870,19 @@ impl<'a> Checker<'a> {
 
     fn stmt(&self, stmt: &Stmt, ret: &Type, scope: &mut Scope) -> Result<(), Diagnostic> {
         *self.stmt_line.borrow_mut() = stmt.line();
+        if let Some(
+            e @ Expr::Call {
+                name, args, line, ..
+            },
+        ) = stmt.stored_call()
+        {
+            let name = crate::prelude::method_surface(name);
+            if self.owned.by.contains_key(name)
+                && (self.owned_callee(name, &args[0], scope, Some(ret), *line)?).is_some()
+            {
+                return self.discarded(e, ret, scope);
+            }
+        }
         if let Stmt::Assign { name, line, id, .. }
         | Stmt::Store { name, line, id, .. }
         | Stmt::Drop { name, line, id } = stmt
@@ -5180,19 +5193,23 @@ impl<'a> Checker<'a> {
                 }
                 Ok(())
             }
-            Stmt::Expr(e, _) => {
-                let ty = self.expr(e, scope, None, Some(ret))?;
-                match self.failure_of(&ty) {
-                    None | Some(Type::Unit | Type::Never | Type::Err) => Ok(()),
-                    Some(failure) => Err(cerr!(e.line(), FailureUnread, ty, failure)),
-                }
-            }
+            Stmt::Expr(e, _) => self.discarded(e, ret, scope),
             Stmt::Region { body, .. } => {
                 self.region_floor.borrow_mut().push(scope.len());
                 self.block(body, ret, scope);
                 self.region_floor.borrow_mut().pop();
                 Ok(())
             }
+        }
+    }
+
+    /// Types the statement `e`, whose value nothing reads: refused where the
+    /// value may be a failure.
+    fn discarded(&self, e: &Expr, ret: &Type, scope: &Scope) -> Result<(), Diagnostic> {
+        let ty = self.expr(e, scope, None, Some(ret))?;
+        match self.failure_of(&ty) {
+            None | Some(Type::Unit | Type::Never | Type::Err) => Ok(()),
+            Some(failure) => Err(cerr!(e.line(), FailureUnread, ty, failure)),
         }
     }
 

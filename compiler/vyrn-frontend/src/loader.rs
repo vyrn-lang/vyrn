@@ -9595,28 +9595,43 @@ fn drop_unreached(
 
 /// Writes the callee of each dot call the checker resolved to a type's own
 /// function, by call node, into the call: `x.f()` calls `T.f` or `x::T.f()`
-/// does, which a `Method` call then names.
+/// does, which a `Method` call then names. A statement the parser made a store
+/// of the call ([`Stmt::stored_call`]) is the call.
 pub(crate) fn resolve_owned_calls(p: &mut Program, callees: &HashMap<NodeId, String>) {
     if callees.is_empty() {
         return;
     }
-    let mut write = |e: &mut Expr| {
-        if let Expr::Call { form, name, id, .. } = e {
-            if let Some(callee) = callees.get(&id.0) {
-                name.clone_from(callee);
-                *form = match form {
-                    CallForm::Static(_) => CallForm::Plain,
-                    _ => CallForm::Method,
-                };
+    crate::body_scope_descent!(OwnedVisit, owned_block, owned_stmt, owned_expr, mut);
+    struct Write<'a>(&'a HashMap<NodeId, String>);
+    impl OwnedVisit for Write<'_> {
+        const SCOPED: bool = false;
+        fn stmt(&mut self, s: &mut Stmt, _: &HashSet<String>) {
+            if (s.stored_call()).is_some_and(|e| self.0.contains_key(&e.id())) {
+                if let Stmt::Assign { value, id, .. } | Stmt::Store { value, id, .. } = s {
+                    let e = std::mem::replace(value, Expr::Bool(false, Id::NEW));
+                    *s = Stmt::Expr(e, *id);
+                }
             }
         }
-    };
+        fn after_expr(&mut self, e: &mut Expr, _: &HashSet<String>) {
+            if let Expr::Call { form, name, id, .. } = e {
+                if let Some(callee) = self.0.get(&id.0) {
+                    name.clone_from(callee);
+                    *form = match form {
+                        CallForm::Static(_) => CallForm::Plain,
+                        _ => CallForm::Method,
+                    };
+                }
+            }
+        }
+    }
+    let write = |b: &mut Block| owned_block(b, &mut HashSet::new(), &mut Write(callees));
     let impls = (p.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
     for b in (p.functions.iter_mut().chain(impls)).filter_map(|f| f.body.written_mut()) {
-        crate::project::walk_block(b, &mut write);
+        write(b);
     }
     for t in p.tests.iter_mut().chain(&mut p.benches) {
-        crate::project::walk_block(&mut t.body, &mut write);
+        write(&mut t.body);
     }
 }
 

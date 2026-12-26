@@ -335,10 +335,11 @@ IMethod = &('intrinsic' 'fn') 'intrinsic' ISig ';'? / ISig SkimBody
 ISig = 'fn' MName TypeBinder? '(' MParams ')' ('->' RCap? Type ('where' Guard? +nostruct(Expr))?)?
 // A type's own function: a method takes `self` first, a static takes none.
 OItem = doc* (&'}' / &'@' ^AnnotationTarget / OIntrinsic / OFn)
-// A builtin's declaration: as an Intrinsic's, its name is no DeclName.
+// A builtin's declaration. No name in an `impl` is a DeclName: a method answers its own
+// receivers alone, so it takes the builtin's spelling from no other type.
 OIntrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' Param)* / list Param sep ',' until ')') ')'
              Ret? ('where' Guard? Expr)? ';'?
-OFn = 'fn' name:DeclName TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' Param)* / list Param sep ',' until ')') ')'
+OFn = 'fn' name:Ident TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' Param)* / list Param sep ',' until ')') ')'
       Ret? ('where' Guard? +nostruct(Expr))? SkimBody
 
 // ------------------------------------------------------------------ types

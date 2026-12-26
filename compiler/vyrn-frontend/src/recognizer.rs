@@ -843,9 +843,9 @@ impl<'t> Recognizer<'t> {
     ///
     /// The test is scope, not type: the flat namespace is program-wide unique, so
     /// one lookup answers it. A module that declares `remove` and calls `.remove(k)`
-    /// on a `Map` gets a type error at the call. Impl methods are absent: `impl Copy
-    /// for T { fn copy(..) }` overrides `@copy` for receivers of type `T` only, and
-    /// counting it would take the builtin from every other receiver in the module.
+    /// on a `Map` gets a type error at the call. Methods of an `impl` are absent: a
+    /// type's own `remove` answers for receivers of that type only, and counting it
+    /// would take the builtin from every other receiver in the module.
     fn answers_to(&mut self, name: &str) {
         if crate::prelude::method_builtin(name).is_some() {
             self.answered.push(name.to_string());

@@ -4076,6 +4076,36 @@ impl Stmt {
         stmt_slot!(self, &).0
     }
 
+    /// The call `x.push(v)` where the parser made this statement its store,
+    /// `x = @push(x, v)`, from the name alone: the target is spelled where
+    /// the receiver is. A type's own `push` stores nothing, so the check
+    /// reads the statement as the call.
+    pub fn stored_call(&self) -> Option<&Expr> {
+        let (Stmt::Assign { value, .. } | Stmt::Store { value, .. }) = self else {
+            return None;
+        };
+        let Expr::Call {
+            form: CallForm::Method,
+            args,
+            ..
+        } = value
+        else {
+            return None;
+        };
+        let mut root = args.first()?;
+        loop {
+            root = match root {
+                Expr::Field { expr, .. } => expr,
+                Expr::Call { name, args, .. } if name == crate::project::AT => args.first()?,
+                _ => break,
+            };
+        }
+        let at = stmt_slot!(self, &).col();
+        let made =
+            matches!(root, Expr::Var { line, id, .. } if *line == self.line() && id.col() == at);
+        (at != 0 && made).then_some(value)
+    }
+
     /// The line and column the statement starts at ([`Id::start`]).
     pub fn start(&self) -> (usize, usize) {
         stmt_slot!(self, &).start()
