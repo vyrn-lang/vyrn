@@ -3,12 +3,12 @@ imports	2	53	0	0	0	6	1	62
 type_decls	3	30	7	1	0	14	1	56
 intrinsic_types	1	1	0	0	0	3	0	5
 functions	9	74	32	2	0	11	17	145
-protocols	1	25	33	0	0	7	0	66
+protocols	1	25	34	0	0	8	0	68
 contracts	1	11	4	0	0	1	1	18
 impls	2	40	57	3	0	7	0	109
-globals	1	22	14	1	0	2	0	40
+globals	1	23	14	1	0	2	0	41
 tests	1	13	2	1	0	1	4	22
 benches	1	13	2	1	0	1	5	23
 theorems	2	16	2	0	0	3	3	26
 lemmas	4	16	0	0	0	0	0	20
-all	28	314	153	9	0	56	32	592
+all	28	315	154	9	0	57	32	595
