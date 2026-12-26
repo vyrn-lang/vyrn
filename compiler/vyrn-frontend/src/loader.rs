@@ -4029,8 +4029,8 @@ struct Interface {
     /// A `line:col` line per import the module's parse keeps: the text still
     /// holds the ones only its tests use ([`parser::test_only_imports`]).
     imports: String,
-    /// The names each given body spells ([`Body::Given`]), a line per given
-    /// function: the rows', then the flattened impl methods', each in source
+    /// The names each given body spells ([`Body::Given`]), a language type's
+    /// function called on a value of it as `T.f`, a line per given function: the rows', then the flattened impl methods', each in source
     /// order.
     spells: std::sync::Arc<str>,
     /// The cut functions, as [`Bodies::table`] holds them.
@@ -4073,6 +4073,7 @@ impl Interface {
         // the rows run in source order.
         cut.sort_unstable_by_key(|f| (f.line, f.col));
         let mut stateful = HashSet::new();
+        let homes = Keys::default();
         for f in cut.into_iter().chain(flat) {
             let row = b
                 .row(f)
@@ -4082,8 +4083,20 @@ impl Interface {
                 None => None,
             };
             let mut names: Vec<&str> = Vec::new();
+            // A call on a value of a language type that has the function names
+            // it `T.f`, so no other type's `f` is reached.
+            let mut owned: Vec<(&str, &str)> = Vec::new();
             if let Some(body) = parsed.as_ref().or(f.body.written()) {
-                spelled_calling(body, &mut names);
+                crate::ast::spelled_keyed(body, &mut names, &mut |n, recv| {
+                    let key = homes.receiver(&f.params, body, recv);
+                    let row = key.and_then(|k| {
+                        let rows = crate::prelude::TYPE_HOME_FNS;
+                        rows.iter().find(|(t, g)| *t == k && *g == n)
+                    });
+                    owned.extend(row);
+                    row.is_some()
+                });
+                calls_only(body, &mut names, 0);
             }
             // The program's callbacks may decide where a call ends a borrow
             // of the state, and a given body keeps its own load's verdict.
@@ -4103,6 +4116,12 @@ impl Interface {
             spells.push(' ');
             for n in names {
                 spells.push_str(n);
+                spells.push(' ');
+            }
+            owned.sort_unstable();
+            owned.dedup();
+            for (t, g) in owned {
+                spells.push_str(&crate::ast::owned_name(t, g));
                 spells.push(' ');
             }
             spells.push('\n');
@@ -8880,7 +8899,9 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
                         let (f, recv) = (f?, args.first()?);
                         match own_bound(m, f, recv) {
                             true => Some(None),
-                            false => keys.receiver(f, recv).filter(|k| homed(k)).map(Some),
+                            false => (keys.receiver(&f.params, b, recv))
+                                .filter(|k| homed(k))
+                                .map(Some),
                         }
                     });
                     k.as_ref().map(|k| k.as_deref() != Some(t))
@@ -9030,10 +9051,10 @@ fn reach_keyed(
 ) {
     let mut take = |n: &str| {
         let at = waiting.get(n).map_or(&[][..], |r| &rows[r.clone()]);
-        work.extend(
-            at.iter()
-                .filter(|at| keys.rows.get(at).is_none_or(|k| keys.meet(k, key))),
-        );
+        let meets = |at: &&(usize, usize)| keys.rows.get(at).map(|k| keys.meet(k, key));
+        // No row of `key` has the name, so the call is of another type's.
+        let every = !at.iter().any(|at| meets(&at) == Some(true));
+        work.extend(at.iter().filter(|at| every || meets(at) != Some(false)));
     };
     take(n);
     for r in routes_of(n) {
@@ -9109,6 +9130,9 @@ impl<'a> Keys<'a> {
     fn of(modules: &'a [Module], bodies: &[Option<&'a Bodies>]) -> Keys<'a> {
         let mut keys = Keys::default();
         let member = |b: &'a Bodies, r: &Row| -> Option<(&'a str, &'a str)> {
+            if let Some(own) = crate::ast::owner_of(b.name(r)) {
+                return Some(own);
+            }
             let (rest, f) = b.name(r).rsplit_once('$')?;
             Some((rest.rsplit_once('$')?.1, f))
         };
@@ -9144,14 +9168,26 @@ impl<'a> Keys<'a> {
                 }
             }
         }
-        // A block the interface cut whole keys its rows by their names.
+        // A type's own function, and a row of a block the interface cut
+        // whole, is keyed by its name.
         for (mi, b) in bodies.iter().enumerate() {
             let Some(b) = b else { continue };
-            for &ri in b.deferred.iter().flat_map(|(_, at)| at) {
+            let own = (0..b.rows.len()).filter(|&ri| {
+                let owner = crate::ast::owner_of(b.name(&b.rows[ri]));
+                owner.is_some_and(|(k, _)| crate::prelude::TYPE_HOMES.iter().any(|(t, _)| *t == k))
+            });
+            for ri in b
+                .deferred
+                .iter()
+                .flat_map(|(_, at)| at.iter().copied())
+                .chain(own)
+            {
                 let Some((rk, f)) = member(b, &b.rows[ri]) else {
                     continue;
                 };
-                if keys.nominal.get(rk) != Some(&false) {
+                if keys.nominal.get(rk) != Some(&false)
+                    || crate::prelude::ambient_type(rk).is_some()
+                {
                     keys.rows.insert((mi, ri), rk);
                     note(&mut first, rk, f);
                 }
@@ -9189,7 +9225,7 @@ impl<'a> Keys<'a> {
             if !self.contested.contains(n) {
                 return false;
             }
-            let Some(k) = self.receiver(f, recv) else {
+            let Some(k) = self.receiver(&f.params, b, recv) else {
                 return false;
             };
             pairs.push((k, n));
@@ -9198,12 +9234,13 @@ impl<'a> Keys<'a> {
         calls_only(b, names, from);
     }
 
-    /// The nominal key of the receiver `recv` in `f` where its syntax decides
+    /// The nominal key of the receiver `recv` in the body `b` of a function of
+    /// `params` where its syntax decides
     /// its type: a local ([`Keys::local`]), a type's name (`T.f(..)`) or a
     /// literal ([`Keys::literal`]).
-    fn receiver(&self, f: &Function, recv: &Expr) -> Option<String> {
+    fn receiver(&self, params: &[Param], b: &Block, recv: &Expr) -> Option<String> {
         match recv {
-            Expr::Var { name: v, .. } if binds(f, v) => self.local(f, v),
+            Expr::Var { name: v, .. } if binds(params, b, v) => self.local(params, b, v),
             Expr::Var { name: t, .. } => self.key(&Type::Named(t.clone().into())),
             e => self.literal(e),
         }
@@ -9236,10 +9273,10 @@ impl<'a> Keys<'a> {
         }
     }
 
-    /// The nominal key of the type of local `v` in `f`, where every binding of
+    /// The nominal key of the type of local `v` in `b`, where every binding of
     /// `v` names the same one: a parameter's type, a `let`'s annotation or the
     /// literal a `let` holds.
-    fn local(&self, f: &Function, v: &str) -> Option<String> {
+    fn local(&self, params: &[Param], b: &Block, v: &str) -> Option<String> {
         // `None` before a binding, `Some(None)` after one names no key or
         // another key.
         let mut key: Option<Option<String>> = None;
@@ -9249,10 +9286,10 @@ impl<'a> Keys<'a> {
                 Some(prev) => prev.filter(|p| k.as_ref() == Some(p)),
             });
         };
-        for p in f.params.iter().filter(|p| p.name == v) {
+        for p in params.iter().filter(|p| p.name == v) {
             saw(self.key(&p.ty));
         }
-        crate::ast::each_binding_of(f.body.written()?, v, &mut |declared, value| {
+        crate::ast::each_binding_of(b, v, &mut |declared, value| {
             saw(match (declared, value) {
                 (Some(t), _) => self.key(t),
                 (None, Some(e)) => self.literal(e),
@@ -9263,10 +9300,10 @@ impl<'a> Keys<'a> {
     }
 }
 
-/// Whether a parameter or a `let` of `f` binds `v`.
-fn binds(f: &Function, v: &str) -> bool {
-    let mut bound = f.params.iter().any(|p| p.name == v);
-    if let Some(b) = f.body.written().filter(|_| !bound) {
+/// Whether one of `params` or a `let` of `b` binds `v`.
+fn binds(params: &[Param], b: &Block, v: &str) -> bool {
+    let mut bound = params.iter().any(|p| p.name == v);
+    if !bound {
         crate::ast::each_binding_of(b, v, &mut |_, _| bound = true);
     }
     bound
@@ -9534,7 +9571,10 @@ fn parse_reached(
             let kept = spelled.filter(|_| std_given(opts));
             if let Some(g) = gift.or(kept) {
                 for n in g.iter() {
-                    reach(n, &mut waiting, &mut work);
+                    match crate::ast::owner_of(n) {
+                        Some((k, f)) => reach_keyed(k, f, &waiting, &keys, &mut work),
+                        None => reach(n, &mut waiting, &mut work),
+                    }
                 }
                 let list = if giving { &mut given } else { &mut stored };
                 list.push((mi, ri, g));
