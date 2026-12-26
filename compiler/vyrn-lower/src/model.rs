@@ -981,6 +981,11 @@ impl Slots {
         }
     }
 
+    /// The tag of variant `c` of sum name `x`.
+    fn variant(&self, x: usize, c: &str) -> Option<usize> {
+        self.sum(x)?.1.iter().position(|(v, ..)| v == c)
+    }
+
     /// The [`window`] literal `v` returned reads in; `Err` for a negative
     /// one where no `return` names the result's type, which could be a
     /// `UInt64` past `Int64`.
@@ -1250,8 +1255,15 @@ impl Slots {
     }
 
     /// The slot a clause's `x.f` reads: field `f` of record name `x`, or for
-    /// `g.length` that of its list field `g`, which holds the length.
+    /// `g.length` that of its list field `g`, which holds the length. A value
+    /// a variant of sum name `x` holds is one the slot has only where `x` is
+    /// that variant.
     fn part(&self, x: usize, f: &str) -> Option<usize> {
+        use vyrn_frontend::core::check::payload_of;
+        if let Some((c, i)) = payload_of(f) {
+            let (_, first, ps) = &self.sum(x)?.1[self.variant(x, c)?];
+            return bounds(ps.get(i)?).map(|_| first + i);
+        }
         self.field(x, f).or_else(|| {
             let (g, _) = f.rsplit_once('.').filter(|(_, l)| is_length(l))?;
             let y = self.field(x, g)?;
@@ -3660,8 +3672,8 @@ fn model_of(
         .filter(|(_, r)| !**r)
         .map(|(n, _)| n)
         .collect();
-    // An implication that names an array result is checked at each return
-    // over the array it hands back.
+    // An implication that names the result is checked at each return over the
+    // value it hands back.
     let result = Name(0);
     let names_result = (body.implied.iter())
         .flat_map(|i| i.when.iter().chain(&i.then))
@@ -3995,6 +4007,18 @@ struct Held {
     polys: Vec<Poly>,
 }
 
+impl Held {
+    /// The atom whose value slot `slot` holds, `1` or `0`, where it is
+    /// `truth`.
+    fn word(slot: usize, truth: bool) -> Held {
+        let polys = vec![match truth {
+            true => Poly::var(slot, 1).shift(-1),
+            false => Poly::var(slot, -1),
+        }];
+        Held { slot, truth, polys }
+    }
+}
+
 /// The statements that set the value of atom `o`, over the body's names,
 /// into the next slot from `next`, onto `out`, and how the atom holds.
 fn clause_atom(
@@ -4040,7 +4064,21 @@ fn clause_atom(
     };
     let (callee, ts) = match &o.head {
         Head::Call(callee, ts) => (callee, ts),
-        Head::Is { .. } => return Err("a variant of an enum outside the fragment"),
+        Head::Is { variant, .. } => {
+            let n = match o.args.first() {
+                Some(Term::Side(s)) => s.alone().filter(|o| o.part.is_none()),
+                _ => None,
+            };
+            let is = n.and_then(|n| match n.of {
+                Val::Name(n) => Some((slots.sum(n.index())?.0, slots.variant(n.index(), variant)?)),
+                Val::Lit(_) => None,
+            });
+            let (tag, v) = is.ok_or("a variant of an enum outside the fragment")?;
+            let t = take();
+            let is = Ex::Op(Calc::Eq, vec![Ex::Var(tag), Ex::Lit(v as i128)]);
+            out.push(Stmt::Set(t, is));
+            return Ok(Held::word(t, !o.neg));
+        }
         Head::Compare(op) => {
             let [l, r] = &o.args[..] else {
                 return Err("a comparison of other than two sides");
@@ -4064,7 +4102,16 @@ fn clause_atom(
                 (BinOp::Gt, false) | (BinOp::LtEq, true) => {
                     (Ex::Op(lt, vec![r, l]), vec![lp.plus(&rp, -1).shift(-1)])
                 }
-                _ => return Err("a comparison other than an order in an implication"),
+                (BinOp::Eq, false) | (BinOp::NotEq, true) => {
+                    let up = rp.plus(&lp, -1);
+                    (Ex::Op(Calc::Eq, vec![l, r]), vec![up.scale(-1), up])
+                }
+                (BinOp::Eq, true) | (BinOp::NotEq, false) => {
+                    let t = take();
+                    out.push(Stmt::Set(t, Ex::Op(Calc::Eq, vec![l, r])));
+                    return Ok(Held::word(t, false));
+                }
+                _ => return Err("an operator other than a comparison in an implication"),
             };
             let t = take();
             out.push(Stmt::Set(t, e));
@@ -4137,14 +4184,7 @@ fn clause_atom(
             None => call_stmts(k, arrays, words, &slot, b, slots, out)?,
         }
     }
-    Ok(Held {
-        slot: b,
-        truth: !o.neg,
-        polys: vec![match o.neg {
-            true => Poly::var(b, -1),
-            false => Poly::var(b, 1).shift(-1),
-        }],
-    })
+    Ok(Held::word(b, !o.neg))
 }
 
 /// Sets slot `b` to call `k`'s value on `arrays` and `words` (`slot` each
@@ -6691,7 +6731,8 @@ impl Arrays<'_> {
             );
         }
         for a in e.payload_over(result, &param, &old).flatten() {
-            after.extend(n.and_then(|n| self.of_variant(n, &a)));
+            let assume = |ps| Stmt::Assume(ps, Vec::new());
+            after.extend(n.and_then(|n| self.of_variant(n, &a, assume)));
         }
         // One of several cases holds, and the oracle's Boolean picks it, so
         // every run is the model's. Where one says nothing the model reads,
@@ -6718,28 +6759,21 @@ impl Arrays<'_> {
         Val::Name(Name(self.root[n.index()] as u32))
     }
 
-    /// Atom `a` over what a variant of the sum name `n` holds, assumed where
-    /// `n` is that variant; `None` where the model does not read it.
-    fn of_variant(&self, n: Name, a: &Atom) -> Option<Stmt> {
+    /// Atom `a` over what a variant of the sum name `n` holds, as `state` puts
+    /// it, where `n` is that variant; `None` where the model does not read it.
+    fn of_variant(&self, n: Name, a: &Atom, state: impl FnOnce(Vec<Poly>) -> Stmt) -> Option<Stmt> {
         use vyrn_frontend::core::check::payload_of;
-        let (tag, variants) = self.slots.sum(n.index())?;
-        let mut sides = a.l.terms().chain(a.r.terms());
-        let (c, _) = sides.find_map(|(_, o)| payload_of(o.part.as_deref()?))?;
-        let t = variants.iter().position(|(v, ..)| v == c)?;
-        let (_, first, ps) = &variants[t];
-        let a = a.map(&|o| match o.part.as_deref().and_then(payload_of) {
-            None => Some(o.clone()),
-            Some((d, i)) => (d == c && bounds(ps.get(i)?).is_some())
-                .then(|| Operand::of(Val::Name(Name((first + i) as u32)))),
-        })?;
-        let ps = self.view_lengths(atom_polys(&a, self.slots)?).ok()?;
-        let spare = self.spare();
+        let (tag, _) = self.slots.sum(n.index())?;
+        let sides = || a.l.terms().chain(a.r.terms());
+        let mut of = sides().filter_map(|(_, o)| payload_of(o.part.as_deref()?));
+        let (c, _) = of.next()?;
+        if of.any(|(d, _)| d != c) {
+            return None;
+        }
+        let t = self.slots.variant(n.index(), c)?;
+        let ps = self.view_lengths(atom_polys(a, self.slots)?).ok()?;
         let is = Ex::Op(Calc::Eq, vec![Ex::Var(tag), Ex::Lit(t as i128)]);
-        let then = vec![Stmt::Assume(ps, Vec::new())];
-        Some(Stmt::Block(vec![
-            Stmt::Set(spare, is),
-            Stmt::Ite(Ex::Var(spare), then, Vec::new()),
-        ]))
+        Some(self.by_test(is, vec![state(ps)], Vec::new()))
     }
 
     /// The elements of array literal `vs` that array name `x` takes, each a
@@ -7770,18 +7804,23 @@ impl Arrays<'_> {
                 let Stmt::Block(mut sets) = self.copy(self.slots.r, *o) else {
                     return Err("a return of no parts");
                 };
+                if let Some(body) = self.returned {
+                    let (_, at) = implied(body, self.slots, self.ghosts, Some(o.index()))?;
+                    sets.extend(at);
+                }
                 sets.push(Stmt::Ret(Ex::Lit(0)));
                 Stmt::Block(sets)
             }
             St::Return {
-                value: Some(Val::Name(o)),
+                value: Some(v),
                 is_try: false,
                 ..
             } if self.returned.is_some() => {
                 let body = self.returned.expect("matched above");
-                if !self.array(*o) {
-                    return Err("an implication that names a result other than an array");
-                }
+                let o = match v {
+                    Val::Name(o) if self.array(*o) => o,
+                    _ => return Err("an implication that names a result of one word"),
+                };
                 let (_, mut at) =
                     implied(body, self.slots, self.ghosts, Some(self.root[o.index()]))?;
                 at.push(Stmt::Ret(Ex::Lit(0)));
@@ -7825,6 +7864,21 @@ impl Arrays<'_> {
             St::Check(c) => match &c.guard {
                 Guard::Clause { atoms, .. } if matches!(c.rule, Raises::Measure { .. }) => {
                     self.measure(atoms, c.rule, c.site)?
+                }
+                Guard::Clause { atoms, .. } if c.rule == Raises::Payload => {
+                    let goal = |ps| Stmt::Check(ps, c.rule, vec![c.site]);
+                    let shown = atoms.iter().map(|a| {
+                        let mut sides = a.l.terms().chain(a.r.terms());
+                        let n = sides.find_map(|(_, o)| match (&o.of, o.part.as_deref()) {
+                            (Val::Name(n), Some(p)) => {
+                                vyrn_frontend::core::check::payload_of(p).map(|_| *n)
+                            }
+                            _ => None,
+                        })?;
+                        self.of_variant(n, a, goal)
+                    });
+                    let shown: Option<Vec<Stmt>> = shown.collect();
+                    Stmt::Block(shown.ok_or("a clause over a variant it does not read")?)
                 }
                 Guard::Clause {
                     atoms,
