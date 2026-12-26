@@ -699,13 +699,14 @@ fn applied(t: &mut Type, named: &HashSet<String>) {
 }
 
 /// Runs the rewrites the checker reads the written program through, in
-/// order: kinds, module constants, defaults, value types, records by position,
-/// then unions.
+/// order: kinds, the positions projections return, module constants, defaults,
+/// value types, records by position, then unions.
 /// Returns the value types it refuses, by line, which the check reports
 /// before its own.
 pub fn before_check(program: &mut Program) -> Vec<crate::diagnostics::Diagnostic> {
     refine_kinds(program);
     assoc_params(program);
+    crate::project::positions(program);
     named_consts(program);
     fill_defaults(program);
     value_ctors(program);

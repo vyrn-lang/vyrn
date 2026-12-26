@@ -681,7 +681,7 @@ fn place_guards(body: &Body, tys: &Types<'_>, p: &Place, out: &mut Vec<(Rule, Gu
         Place::Elem(b, i) => {
             place_guards(body, tys, b, out);
             let rule = match place_ty(body, tys, b) {
-                Some(t) if t.is_seq() => Rule::ArrayIndex,
+                Some(t) if t.is_seq() || t.map_of().is_some() => Rule::ArrayIndex,
                 Some(ref t) if t.is_string() => Rule::StringIndex,
                 _ => return,
             };
@@ -701,7 +701,7 @@ fn place_ty(body: &Body, tys: &Types<'_>, p: &Place) -> Option<Type> {
             _ => return None,
         },
         Place::Elem(b, _) => match place_ty(body, tys, b)? {
-            t if t.is_seq() => t.elem()?.clone(),
+            t if t.nth().is_some() => t.nth()?.clone(),
             t if t.stream_of().is_some() => t.stream_of()?.clone(),
             t => match prelude::keyed(Role::Index, &t)? {
                 (key, item) if !key.names_entry() => item.of(&t),

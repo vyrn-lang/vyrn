@@ -849,6 +849,7 @@ impl Index for Window {
 // w[2] reads self.data[self.start + 2] in place
 ```
 
+- A projection may return `x.nth(i)`, the element of an array or the key of a `Map` in place, so a container that holds one is walked by `for` without a copy: `fn nth(self, i: Int64) -> read K { return self.items.nth(i) }`. An `nth` that computes its value is no place, and is refused there.
 - A projection may compute before its `return`; those statements run in the caller's frame, and the index expression runs once.
 - `at` answers `x[i]` for `Index`, `atSet` (`modify self` to `-> modify T`) answers `x[i] = v` for `IndexStore`, and `nth` serves `Iterate`. Any other name dispatches at a method call: `ledger.tag(i)`.
 - A result `-> read Option<T>` is optional. It is consumed only by `if let Some(v) = x.tryAt(h) { .. } else { .. }`, which reads the element in place on a hit and builds no `Option`.

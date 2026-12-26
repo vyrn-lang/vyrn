@@ -2848,6 +2848,12 @@ impl Type {
         }
     }
 
+    /// Returns the type `x.nth(i)` reads in place: an array's element or a
+    /// `Map`'s key.
+    pub fn nth(&self) -> Option<&Type> {
+        self.elem().or(self.map_of().map(|(k, _)| k))
+    }
+
     /// Returns the declaration `name` applied to the types `args`.
     pub fn app(name: impl Into<String>, args: impl IntoIterator<Item = Type>) -> Type {
         Type::App(

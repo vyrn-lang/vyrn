@@ -8108,36 +8108,49 @@ impl<'a> Checker<'a> {
             return Ok(rebuild(elem));
         }
         // `a[i]` parses to `@at`, which dispatches to the receiver's `place at`.
-        // `@slot` is the element-place primitive the seeded row bottoms out in.
-        // The two type alike; only `@at` dispatches.
-        if name == crate::project::AT || name == crate::project::ELEM {
+        if name == crate::project::AT {
             if args.len() != 2 {
                 return Err(cerr!(line, TakesTwo, name = "at", got = args.len()));
             }
             let at = self.expr(&args[0], scope, None, fn_ret)?;
             // A user container: the projection's declared return type, with
             // the impl head's type variables solved from the receiver.
-            if name == crate::project::AT {
-                if let Some(t) = self.place_result(&at, "at", args, scope, fn_ret, line)? {
-                    self.refuse_chained_projection(&args[0], scope, line)?;
-                    // Record the nodes the site lowers through: the
-                    // projection's body inlined here ([`record_desugar`]).
-                    if self.recording() {
-                        if let Ok(Some(p)) = self.expansions.site(
-                            self.impls,
-                            Some(&at),
-                            "at",
-                            &args[0],
-                            &args[1..],
-                            line,
-                        ) {
-                            self.record_projection(p, scope, fn_ret);
-                        }
+            if let Some(t) = self.place_result(&at, "at", args, scope, fn_ret, line)? {
+                self.refuse_chained_projection(&args[0], scope, line)?;
+                // Record the nodes the site lowers through: the
+                // projection's body inlined here ([`record_desugar`]).
+                if self.recording() {
+                    if let Ok(Some(p)) = self.expansions.site(
+                        self.impls,
+                        Some(&at),
+                        "at",
+                        &args[0],
+                        &args[1..],
+                        line,
+                    ) {
+                        self.record_projection(p, scope, fn_ret);
                     }
-                    return Ok(t);
                 }
+                return Ok(t);
             }
             return self.builtin_at(&at, &args[1], scope, fn_ret, line);
+        }
+        // `x.nth(i)` a projection returns ([`crate::project::positions`]).
+        if name == crate::project::ELEM {
+            let at = self.expr(&args[0], scope, None, fn_ret)?;
+            let base = self.base(&at);
+            let Some(item) = base.nth() else {
+                let name = Role::Iterate.member(1);
+                return match base {
+                    Type::Err => Ok(Type::Err),
+                    _ => Err(cerr!(line, ProjectionReturnsValue, name)),
+                };
+            };
+            let i = self.expr(&args[1], scope, Some(&Type::Int), fn_ret)?;
+            if !self.coercible(&i, &Type::Int) {
+                return Err(cerr!(line, ArrayOpIndex, op = "nth", i));
+            }
+            return Ok(item.clone());
         }
         // `boxStream(s)` moves a stream into a heap box and answers its address,
         // `unboxStream(a)` takes it back out, `pullAt(a)` pulls one element;

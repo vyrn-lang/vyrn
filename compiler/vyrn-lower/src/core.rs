@@ -9339,6 +9339,11 @@ impl<'a> Builder<'a> {
                     Ok(Place::Elem(Box::new(base), i))
                 }
             }
+            Expr::Call { name, args, .. } if name == vyrn_frontend::project::ELEM => {
+                let base = self.place(&args[0], out)?;
+                let i = self.read_val(&args[1], out)?;
+                Ok(Place::Elem(Box::new(base), i))
+            }
             _ => {
                 let v = self.val(e, out)?;
                 match v {
@@ -9620,35 +9625,9 @@ impl<'a> Builder<'a> {
             // `Fallible` are the switch `?` makes, the other arm trapping.
             return self.fallible_member(m, &args[0], d, line, out);
         } else if let Some([recv, i]) = self.stepped(name, args) {
-            // `nth` called by name reads the element a `for` over the
-            // receiver binds at `i`.
-            let mut receiver = None;
-            let rty = self.ty_of(recv)?.into_owned();
-            let decls = self.proto.types();
-            let keyed = vyrn_frontend::types::resolved(&rty, &decls)
-                .map_of()
-                .map(|(k, v)| (k.clone(), v.clone()));
-            let place = match keyed.clone() {
-                // A map's walk is over the snapshot of its keys, as a `for`'s.
-                Some(kv) => {
-                    let made = self.body.names.len();
-                    let m = self.val(recv, out)?;
-                    let held = self.minted(&m, made, recv);
-                    let snapshot = self.keys_of(m, kv, line, out);
-                    if let Some((r, malloc)) = held {
-                        self.drop_receiver(r, malloc, Vec::new(), out);
-                    }
-                    if let Some(d) = dest {
-                        self.keyed(snapshot, d.id());
-                    }
-                    Place::Name(snapshot)
-                }
-                None => {
-                    let (place, held) = self.received(recv, out)?;
-                    receiver = held;
-                    place
-                }
-            };
+            // `nth` called by name reads the element at `i` in place, a map's
+            // key in its column.
+            let (place, receiver) = self.received(recv, out)?;
             let i = self.val(i, out)?;
             let read = Rhs::Read(Place::Elem(Box::new(place), i));
             // An unnamed receiver is released after the call, so an element
@@ -9663,17 +9642,7 @@ impl<'a> Builder<'a> {
                 let copy = self.copy_rhs(Val::Name(t), d)?;
                 return Ok(self.read_out(copy, item, receiver, line, out));
             }
-            // A map's snapshot is released after the call, so a key that owns
-            // heap is handed back as a copy, as `m.keys()[i]` is.
-            let (Some(d), Some(k)) = (dest, keyed.as_ref().map(|(k, _)| k)) else {
-                return Ok(read);
-            };
-            if !self.owns(k) {
-                return Ok(read);
-            }
-            let t = self.borrow_temp(k.clone(), line);
-            out.push(St::Let(t, read));
-            return self.copy_rhs(Val::Name(t), d);
+            return Ok(read);
         } else if let Some(recv) = self.walked(name, args) {
             // `size` called by name is the length a `for` over the receiver
             // walks to.

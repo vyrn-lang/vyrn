@@ -7739,6 +7739,26 @@ impl<'p> Fn_<'_, 'p> {
                     byte: false,
                 }
             }
+            // A map's keys stand in one column, in insertion order.
+            ref t if let Some((key, _)) = t.map_of() => {
+                let l = self.cx.layout(t, line)?;
+                let mk = self.map_key(key, line)?;
+                let data = b.local(ValType::I32);
+                b.ins(&Instruction::LocalGet(addr));
+                b.ins(&Instruction::I32Load(word_at(l.fields[map::KEYS])));
+                b.ins(&Instruction::LocalSet(data));
+                b.ins(&Instruction::LocalGet(addr));
+                b.ins(&Instruction::I64Load(at(l.fields[map::LEN])));
+                b.ins(&Instruction::LocalSet(len));
+                Walk {
+                    data,
+                    skip: mk.at() as u32,
+                    len,
+                    stride: mk.stride() as u32,
+                    elem: key.clone(),
+                    byte: false,
+                }
+            }
             other => return unsupported(&format!("indexing `{other}`"), line),
         })
     }
@@ -14663,7 +14683,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             At::Elem(base, _) => self
                 .cx
                 .represented(&self.core_place_ty(base)?)
-                .elem()
+                .nth()
                 .cloned(),
             At::Key(..) => None,
         }
