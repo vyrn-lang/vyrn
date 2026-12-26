@@ -2358,6 +2358,11 @@ fn a_field_has_a_name_and_points_at_its_notes() {
             "does not satisfy `DateText`",
         ),
         (
+            "uikitseconds",
+            r#"<Toast id="a" label="b" :seconds="2"/>"#,
+            "does not satisfy `ToastSeconds`",
+        ),
+        (
             "uikitcolor",
             r#"<ColorInput label="a" name="b" value="red"/>"#,
             "does not satisfy `ColorText`",

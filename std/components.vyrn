@@ -85,6 +85,9 @@ export fn choiceInput(several: Bool) -> String {
     return if several { "checkbox" } else { "radio" }
 }
 
+/// How long a `<Toast>` stays, in seconds: long enough to read, or 0 for until it is closed.
+export type ToastSeconds = Int64 where value == 0 || value >= 5
+
 /// `value` as a list of at most one row, which a template loops over.
 export fn optionRows<T>(value: consume Option<T>) -> Array<T> {
     return match value {

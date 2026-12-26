@@ -13,6 +13,12 @@
 //                       word typed; arrow keys move through them, Enter picks the first, and
 //                       the panel around the list closes once one of a set of radios is picked
 //   data-chosen         an element shows the labels of what is checked in the list it names
+//   command             the commands --show and --hide of a button show and hide the element
+//                       its commandfor names
+//   data-toasts         a box shows its messages over the page and has them read out; one with
+//                       data-lasts goes after that many seconds, which stop while the pointer
+//                       or the focus is in the box, and sends a close event. The key in
+//                       data-hotkey moves the focus to the box, and Escape closes a message
 //   data-cycle          a button steps the attribute it names on <html> through the
 //                       data-value of its children, and keeps the choice in data-store
 //   data-copy           a button copies the nearest data-copy-source, says data-done or
@@ -26,6 +32,8 @@
 // their panes, and the copy and theme buttons are hidden.
 
 const SPOKEN_MS = 1600;
+const TICK_MS = 200;
+const HEARD_MS = 100;
 const SPY_LINE = 0.25;
 
 const modified = (e) => e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
@@ -289,17 +297,26 @@ export function nearestSource(btn) {
 }
 
 let region = null;
+let saying = 0;
 
-// A region has to stand in the page before its text changes for a reader to say it.
+// A region has to stand in the page before its text changes for a reader to say it, and a
+// modal dialog silences every region outside it.
 function announce(message) {
-  if (!region?.isConnected) {
+  const host = [...document.querySelectorAll("dialog:modal")].at(-1) ?? document.body;
+  clearTimeout(saying);
+  if (region?.parentElement === host) {
+    region.textContent = message;
+    return;
+  }
+  if (!region) {
     region = document.createElement("div");
     region.setAttribute("role", "status");
     // Styles set from a script pass a policy that refuses style attributes in markup.
     Object.assign(region.style, { position: "absolute", width: "1px", height: "1px", overflow: "hidden", clipPath: "inset(50%)" });
-    document.body.append(region);
   }
-  region.textContent = message;
+  region.textContent = "";
+  host.append(region);
+  saying = setTimeout(() => (region.textContent = message), HEARD_MS);
 }
 
 const labels = new WeakMap();
@@ -321,6 +338,74 @@ async function copy(btn) {
     labels.delete(btn);
   }, SPOKEN_MS);
   labels.set(btn, was);
+}
+
+// --- messages ----------------------------------------------------------------
+
+// The seconds each shown message has left, Infinity for one that stays.
+const left = new Map();
+const watched = new WeakSet();
+let ticking = 0;
+let before = null;
+
+function hide(el) {
+  const held = el.contains(document.activeElement);
+  el.hidden = true;
+  el.dispatchEvent(new Event("close"));
+  if (held && before?.isConnected) before.focus();
+}
+
+// The text of `toast` without its buttons', a space between two elements.
+function saidBy(toast) {
+  const texts = document.createTreeWalker(toast, NodeFilter.SHOW_TEXT);
+  const said = [];
+  while (texts.nextNode()) {
+    if (!texts.currentNode.parentElement.closest("button")) said.push(texts.currentNode.data.trim());
+  }
+  return said.filter(Boolean).join(" ");
+}
+
+function tick() {
+  for (const [toast, seconds] of left) {
+    if (document.hidden || toast.closest("[data-toasts]")?.matches(":hover, :focus-within")) continue;
+    left.set(toast, seconds - TICK_MS / 1000);
+    if (seconds <= 0) hide(toast);
+  }
+}
+
+function syncToasts() {
+  const said = [];
+  for (const toast of left.keys()) {
+    if (toast.hidden || !toast.isConnected) left.delete(toast);
+  }
+  for (const box of document.querySelectorAll("[data-toasts]")) {
+    if (!watched.has(box)) {
+      watched.add(box);
+      new MutationObserver(syncToasts).observe(box, { childList: true, subtree: true, attributeFilter: ["hidden"] });
+    }
+    const shown = [...box.querySelectorAll("[data-lasts]:not([hidden])")];
+    const fresh = shown.filter((toast) => !left.has(toast));
+    for (const toast of fresh) {
+      left.set(toast, Number(toast.dataset.lasts) || Infinity);
+      said.push(saidBy(toast));
+    }
+    // Opened again, the box stands over a dialog that was opened after it.
+    if (box.matches(":popover-open") && (shown.length === 0 || (fresh.length > 0 && !box.matches(":focus-within")))) box.hidePopover();
+    if (shown.length > 0 && !box.matches(":popover-open")) box.showPopover();
+  }
+  if (said.length > 0) announce(said.join(". "));
+  if (left.size > 0) ticking ||= setInterval(tick, TICK_MS);
+  else ticking = clearInterval(ticking) ?? 0;
+}
+
+function toastKey(e) {
+  const box = [...document.querySelectorAll("[data-toasts]:popover-open")].find((b) => b.dataset.hotkey === e.key);
+  if (box) {
+    e.preventDefault();
+    box.focus();
+  }
+  const toast = e.key === "Escape" && e.target.closest?.("[data-toasts] [data-lasts]");
+  if (toast) hide(toast);
 }
 
 // --- the section being read --------------------------------------------------
@@ -363,6 +448,7 @@ function refresh() {
   syncTabs();
   syncChoices();
   syncChosen();
+  syncToasts();
   spy();
 }
 
@@ -411,6 +497,7 @@ if (typeof document !== "undefined") {
   );
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") closeTips();
+    toastKey(e);
     if (e.target.matches?.("[data-filter]")) return filterKey(e, e.target);
     const field = e.target.matches?.(CONTROL) && filteredBy(e.target);
     if (field) return rowKey(e, e.target, field);
@@ -423,6 +510,18 @@ if (typeof document !== "undefined") {
   });
   document.addEventListener("pointerover", reopenTips);
   document.addEventListener("focusin", reopenTips);
+  document.addEventListener("focusin", (e) => {
+    if (e.target.closest("[data-toasts]") && !e.relatedTarget?.closest("[data-toasts]")) before = e.relatedTarget;
+  });
+  // A command event does not bubble either.
+  document.addEventListener(
+    "command",
+    (e) => {
+      if (e.command === "--show") e.target.hidden = false;
+      else if (e.command === "--hide") hide(e.target);
+    },
+    true
+  );
   let asked = false;
   const soon = () => {
     if (asked) return;

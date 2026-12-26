@@ -39,6 +39,7 @@ const expected = {
     "Collapsible": [],
     "RadioGroup": ["radio Free", "radio Pro checked"],
     "Picker": ["button Country None"],
+    "Toasts Toast": ["button Send"],
     "CheckboxGroup": ["checkbox Art", "checkbox Books checked"],
     "TipButton": ["button Store (Keeps a draft)"],
     "CodeBlock CopyButton": ["button Copy"],
@@ -80,6 +81,7 @@ const expected = {
     "Textarea": ["textbox Message required"],
     "Timeline": ["list"],
     "TimeInput": ["InputTime At"],
+    "Toasts Toast": ["button Save it"],
     "TipButton": ["button Store (Keeps a draft)"],
     "User": [],
   },
@@ -131,7 +133,7 @@ const server = createServer((req, res) => {
 await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
 const url = `http://127.0.0.1:${server.address().port}/`;
 
-const CODES = { Tab: 9, Enter: 13, Escape: 27, " ": 32, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
+const CODES = { Tab: 9, Enter: 13, Escape: 27, F8: 119, " ": 32, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
 
 try {
   const skip = mayLackChrome();
@@ -208,7 +210,7 @@ try {
 
     await test("a control of the styled kit is at least 24 pixels wide and high", async () => {
       // What a dialog or a menu holds has no size until it opens.
-      await run('document.head.append(Object.assign(document.createElement("style"), { id: "all", textContent: "dialog, [popover], .pane { display: block !important }" }))');
+      await run('document.head.append(Object.assign(document.createElement("style"), { id: "all", textContent: "dialog, [popover], [data-lasts], .pane { display: block !important }" }))');
       assert.deepEqual(await run(`[...document.querySelectorAll("[data-kit=uikit] :is(a[href], button, input, select, textarea)")]
         .map((el) => (el.closest("label") ?? el))
         .filter((el) => el.getBoundingClientRect().width < 24 || el.getBoundingClientRect().height < 24)
@@ -329,6 +331,7 @@ try {
       });
     }
 
+    const spoken = () => run(`new Promise((done) => setTimeout(() => done(document.querySelector("body > [role=status]")?.textContent), 200))`);
     const rowsIn = (list) => run(`[...document.querySelectorAll("${list} label")].filter((l) => l.checkVisibility()).map((l) => l.textContent.trim())`);
     const write = (text) => send("Input.insertText", { text });
     const chosen = (name) => run(`document.querySelector("#${name}-chosen").textContent`);
@@ -345,7 +348,7 @@ try {
       ]);
       await write("al");
       assert.deepEqual(await rowsIn("#country-list"), ["Åland"]);
-      assert.equal(await run('document.querySelector("body > [role=status]").textContent'), "Matches: 1");
+      assert.equal(await spoken(), "Matches: 1");
       assert.deepEqual(await run('[...document.querySelectorAll("#country-list fieldset")].map((g) => g.checkVisibility())'), [false, true]);
       await press("Enter");
       assert.equal(await shown("#country-panel"), false);
@@ -383,6 +386,56 @@ try {
       await run('document.querySelector("#countries").closest("form").reset()');
       await settled();
       assert.equal(await chosen("countries"), "Norway");
+    });
+
+    const later = (ms) => run(`new Promise((done) => setTimeout(done, ${ms}))`);
+
+    await test("a message is shown, read out, held by the focus and gone after its time", async () => {
+      await goto(url);
+      await run('document.querySelector("#saved").dataset.lasts = "0.6"');
+      await focus("[commandfor=saved][command='--show']");
+      await press("Enter");
+      assert.equal(await spoken(), "Saved The page is public.");
+      assert.equal(await shown("#saved"), true);
+      assert.equal(await run("document.activeElement.textContent.trim()"), "Save it", "a message takes no focus");
+      await press("F8");
+      assert.equal(await run('document.activeElement.getAttribute("aria-label")'), "Notifications");
+      await later(1200);
+      assert.equal(await shown("#saved"), true, "the time stops while the focus is on it");
+      await focus("[commandfor=saved][command='--show']");
+      await run('window.closes = 0; document.querySelector("#saved").addEventListener("close", () => (window.closes += 1))');
+      await later(1200);
+      assert.deepEqual([await shown("#saved"), await run("window.closes")], [false, 1]);
+    });
+
+    await test("a message shown over a dialog is read out and is not hidden by it", async () => {
+      await goto(url);
+      await run('document.querySelector("#failed").hidden = false');
+      await later(100);
+      await run('document.querySelector("#terms").showModal(); document.querySelector("#saved").hidden = false');
+      await later(300);
+      assert.equal(await run('document.querySelector("dialog:modal > [role=status]").textContent'), "Saved The page is public.");
+      const over = await run(`(() => { const box = document.querySelector("#saved").parentElement; box.style.pointerEvents = "auto"; return box.matches(":popover-open"); })()`);
+      assert.equal(over, true);
+    });
+
+    await test("a message is closed with the keyboard and gives the focus back", async () => {
+      await goto(url);
+      await run('document.querySelector("#failed").hidden = false');
+      await later(100);
+      const inCorner = await run(`(() => { const r = document.querySelector("#failed").getBoundingClientRect(); return innerWidth - r.right < 40 && innerHeight - r.bottom < 40; })()`);
+      assert.equal(inCorner, true);
+      for (const key of ["Enter", "Escape"]) {
+        await run('document.querySelector("#failed").hidden = false');
+        await later(50);
+        await focus("#mail");
+        await press("F8");
+        await press("Tab");
+        assert.equal(await focused(), "Dismiss");
+        await press(key);
+        assert.equal(await shown("#failed"), false, key);
+        assert.equal(await run("document.activeElement.id"), "mail", key);
+      }
     });
 
     await test("a drawer stands at its edge, takes the focus and gives it back", async () => {
@@ -433,7 +486,7 @@ try {
       const said = await run(`new Promise((done) => {
         const look = () => {
           const region = document.querySelector("body > [role=status]");
-          return region ? done(region.textContent === document.querySelector("[data-copy]").textContent) : requestAnimationFrame(look);
+          return region?.textContent ? done(region.textContent === document.querySelector("[data-copy]").textContent) : requestAnimationFrame(look);
         };
         look();
       })`);

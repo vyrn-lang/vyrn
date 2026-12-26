@@ -34,6 +34,8 @@ The goal is what Reka UI v3 and Nuxt UI offer Vue, written in `.vyx`, with the f
 
 11. **A picker is radios or checkboxes with a search over them.** `<Picker>` has no combobox role: its choices are the form's own controls in a popover, so they are sent, reset and read with no script, and the search only hides those that do not match. `data-filter` works on any list of controls.
 
+12. **A message is in the page before it is shown.** `<Toast>` is markup with `hidden`, so its text is checked and translated as any other, and `--show` on a button, `open` from the server or a client program shows it. No function takes a text and builds a message.
+
 ## Limits of the platform layer
 
 - `.vyx` state in a `let mut` is shared by every copy of a component.
@@ -43,6 +45,8 @@ The goal is what Reka UI v3 and Nuxt UI offer Vue, written in `.vyx`, with the f
 
 - `<Combobox>` is a text field with a `<datalist>`, so its list has the browser's look and no icons or groups.
 - `<Picker>` has no `required`: a browser cannot show its message on a control in a closed panel, and then holds the form back without a word.
+
+- A `<Toast>` shown while a modal dialog is open is read out, and cannot be clicked until the dialog closes.
 
 ## Slices
 
