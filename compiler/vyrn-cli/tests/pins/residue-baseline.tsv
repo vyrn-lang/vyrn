@@ -134,6 +134,7 @@ patchdemo	clean
 patterns	other
 pidigits	clean
 placeorder	clean
+processes	other
 projection	clean
 protocol	clean
 protoplace	clean
