@@ -1,0 +1,231 @@
+//! `extern "library" fn` over the C library of `tests/clib`: `vyrn run` and the
+//! native binary print the same bytes, clang holds each declaration to the
+//! header, and a target with no C refuses the program. The refusals of a
+//! signature are in `tests/check`.
+//!
+//! Each test needs clang, and skips without it, loudly under
+//! `VYRN_REQUIRE_TOOLS`.
+
+use crate::common;
+use common::*;
+use std::path::Path;
+
+/// What `tests/clib/main.vyrn` prints.
+const PRINTS: &str = "\
+-7
+false true 1.500000
+42 true 2.500000
+7.000000 0.000000
+2 4 6 1099511627779
+-1 0 3
+3 233 0
+world
+none
+ab
+7 unnamed
+42 café
+free 42
+none
+2.500000 false true 3
+";
+
+fn library() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/clib")
+}
+
+fn clang() -> Option<()> {
+    let found = vyrn_codegen::toolchain::find_clang();
+    require_tools("clang", "CLANG", found).map(drop)
+}
+
+/// A program over `c/shapes.h`, in a directory of its own, and what the command
+/// `args` says of it: whether it succeeded, and stderr.
+fn said(tag: &str, program: &str, args: &[&str]) -> (bool, String) {
+    let dir = scratch(tag);
+    let manifest = std::fs::read_to_string(library().join("vyrn.json")).expect("read vyrn.json");
+    let c = library().join("c").to_string_lossy().replace('\\', "/");
+    let manifest = (manifest.replace("[\"c\"]", &format!("[{c:?}]")))
+        .replace("\"c/shapes.c\"", &format!("{:?}", format!("{c}/shapes.c")));
+    std::fs::write(dir.join("vyrn.json"), manifest).expect("write vyrn.json");
+    std::fs::write(dir.join("main.vyrn"), program).expect("write main.vyrn");
+    let out = (vyrn().args(args).arg("main.vyrn"))
+        .current_dir(&dir)
+        .output()
+        .expect("run vyrn");
+    (out.status.success(), norm(&out.stderr))
+}
+
+#[test]
+fn a_run_calls_the_library() {
+    let Some(()) = clang() else { return };
+    let out = (vyrn().args(["run", "main.vyrn"]))
+        .env("VYRN_LEAK_CHECK", "1")
+        .current_dir(library())
+        .output()
+        .expect("run vyrn");
+    assert_eq!(norm(&out.stderr), "");
+    assert_eq!(norm(&out.stdout), PRINTS);
+}
+
+#[test]
+#[ignore = "needs clang, wasm2c and simde"]
+fn a_native_binary_calls_the_library() {
+    let Some(()) = clang() else { return };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let w2c = vyrn_codegen::toolchain::wasm2c_from(&root).expect("a readable toolchain");
+    let simde = vyrn_codegen::toolchain::simde_from(&root).map(|(p, _)| p);
+    let (Some(w2c), Some(simde)) = (
+        require_tools("wasm2c", "VYRN_WASM2C", w2c.map(|t| t.exe)),
+        require_tools("simde", "VYRN_SIMDE", simde),
+    ) else {
+        return;
+    };
+    let dir = scratch("clib-native");
+    let exe = dir.join("main.exe");
+    let built = (vyrn().args(["build", "main.vyrn", "-o"]).arg(&exe))
+        .env("VYRN_WASM2C", w2c)
+        .env("VYRN_SIMDE", simde)
+        .current_dir(library())
+        .output()
+        .expect("run vyrn build");
+    assert!(built.status.success(), "{}", norm(&built.stderr));
+    let out = std::process::Command::new(&exe).output().expect("run it");
+    assert_eq!(norm(&out.stderr), "");
+    assert_eq!(norm(&out.stdout), PRINTS);
+}
+
+/// Each declaration that disagrees with the header is refused at its line.
+#[test]
+fn clang_holds_a_declaration_to_the_header() {
+    let Some(()) = clang() else { return };
+    let rows = [
+        (
+            "half(x: Float32, y: Float32) -> Float32",
+            "let r = half(1.0, 2.0)",
+            "too many arguments",
+        ),
+        (
+            "half(x: Array<Float32>) -> Float32",
+            "let r = half([1.0])",
+            "too many arguments",
+        ),
+        ("narrow2() -> Int8", "let r = narrow2()", "undeclared"),
+        (
+            "length(text: Int64) -> Int32",
+            "let r = length(1)",
+            "integer to pointer conversion",
+        ),
+        (
+            "sum(xs: Array<Int64>) -> Int32",
+            "let r = sum([1])",
+            "loses integer precision",
+        ),
+        (
+            "total(xs: Array<Int32>) -> Float64",
+            "let r = total([1])",
+            "incompatible pointer types",
+        ),
+        (
+            "flip(on: Bool)",
+            "flip(true)",
+            "flip returns a value, and its declaration none",
+        ),
+        (
+            "flip(on: Bool) -> String",
+            "let r = flip(true)",
+            "flip returns no text",
+        ),
+        (
+            "counter_free(c: other)",
+            "if let Some(o) = made() { counter_free(o) }",
+            "'other'",
+        ),
+    ];
+    for (k, (sig, call, says)) in rows.iter().enumerate() {
+        let program = format!(
+            "extern \"shapes\" type other\n\
+             extern \"shapes\" fn made() -> Option<other>\n\
+             extern \"shapes\" fn {sig}\n\
+             fn main() -> Int64 {{\n    {call}\n    return 0\n}}\n"
+        );
+        let (ok, said) = said("clib-header", &program, &["run"]);
+        assert!(!ok, "{sig} runs");
+        assert!(
+            said.starts_with("error: C library `shapes`: clang refused it\n"),
+            "row {k}, {sig}:\n{said}"
+        );
+        assert!(said.contains(says), "row {k}, {sig}:\n{said}");
+        assert!(said.contains("main.vyrn:"), "row {k}, {sig}:\n{said}");
+    }
+}
+
+/// A NULL the declaration does not admit, a text that is not UTF-8 and one that
+/// holds a NUL each end the program, and name the function.
+#[test]
+fn a_value_that_breaks_its_declaration_ends_the_program() {
+    let Some(()) = clang() else { return };
+    let rows = [
+        (
+            "shapes",
+            "missing() -> String",
+            "missing()",
+            "missing gave NULL, and its declaration has no Option",
+        ),
+        (
+            "shapes",
+            "latin() -> String",
+            "latin()",
+            "a C library's text is not UTF-8",
+        ),
+        (
+            "text",
+            "strstr(a: String, b: String) -> Option<String>",
+            "strstr(\"a\\u{0}b\", \"b\") ?? \"\"",
+            "strstr takes a text that holds a NUL, where C would end it",
+        ),
+    ];
+    for (library, sig, call, says) in rows {
+        let program = format!(
+            "extern \"{library}\" fn {sig}\n\
+             fn main() -> Int64 {{\n    print({call})\n    return 0\n}}\n\
+             import {{ print }} from \"std/io\"\n"
+        );
+        let (ok, said) = said("clib-value", &program, &["run"]);
+        assert!(!ok, "{sig} runs");
+        assert!(said.contains(says), "{sig}:\n{said}");
+    }
+}
+
+/// A build is deterministic, so a generator calls no C.
+#[test]
+fn a_generator_calls_no_c() {
+    let program = "extern \"shapes\" fn half(x: Float32) -> Float32\n\
+                   gen fn g() -> String { return \"\\{half(1.0)}\" }\n\
+                   fn main() -> Int64 { return 0 }\n";
+    let (ok, said) = said("clib-gen", program, &["check"]);
+    assert!(!ok);
+    assert!(said.contains("which calls the C function `half`"), "{said}");
+}
+
+/// A wasm module has no C. A declaration it does not reach costs it nothing.
+#[test]
+fn a_wasm_build_that_reaches_c_is_refused() {
+    let program = |call: &str| {
+        format!(
+            "extern \"shapes\" fn half(x: Float32) -> Float32\n\
+             fn main() -> Int64 {{\n    {call}\n    return 0\n}}\n"
+        )
+    };
+    let build = ["build", "--target", "wasm"];
+    let (ok, refused) = said("clib-wasm", &program("half(1.0)"), &build);
+    assert!(!ok);
+    assert_eq!(
+        refused,
+        "error: `half` calls the C library `shapes`, and a wasm module has none: build it \
+         without `--target`, or run it with `vyrn run`\n"
+    );
+    assert_eq!(
+        said("clib-wasm", &program(""), &build),
+        (true, String::new())
+    );
+}

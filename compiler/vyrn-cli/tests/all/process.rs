@@ -99,7 +99,11 @@ fn main() -> Int64 {
         let at = line.trim().rsplit("http://").next().expect("an address");
         let ask = |path: &str| {
             let mut s = std::net::TcpStream::connect(at).expect("connect");
-            write!(s, "GET {path} HTTP/1.1\r\nHost: {at}\r\n\r\n").expect("ask");
+            write!(
+                s,
+                "GET {path} HTTP/1.1\r\nHost: {at}\r\nConnection: close\r\n\r\n"
+            )
+            .expect("ask");
             let mut reply = String::new();
             let _ = s.read_to_string(&mut reply);
             reply

@@ -14,8 +14,9 @@ from "Where the rules live", is for a person who changes the compiler.
 A type owns heap when a value of it holds an allocation: `String`, `Array<T>`,
 `SmallArray<T, n>`, `Map<K, V>`, `Stream<T>`, a function value, a type that
 reaches itself (its recursive field is boxed), and every record, union or fixed
-array with such a part. `declared::owns_heap` in `vyrn-frontend` states the
-rule.
+array with such a part. A type with an `impl Owned` counts too, one of numbers
+alone included: its release ends what the number names, such as a socket.
+`declared::owns_heap` in `vyrn-frontend` states the rule.
 
 A value that owns heap moves when it is bound to another name, returned,
 passed to a `consume` parameter or stored into a place. After a move the

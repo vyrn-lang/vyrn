@@ -1,0 +1,512 @@
+/* The module's sockets for the native host: the operations it starts through
+   `vyrn_wait.socket`, which `std/net` packs. The driver links this object only
+   into a program whose module imports that function; `wasi_host.c` calls it as an
+   operation of `VYRN_OPS`.
+
+   It does what `vyrn-cli/src/sockets.rs` does for the embedded engine, which says
+   what each operation takes and answers. No socket blocks: an operation that has
+   to wait says for what (`wait_for`), and the event loop asks it again when that
+   came. Only the event loop's thread reaches the table of sockets. */
+#ifndef _WIN32
+#include <netinet/tcp.h>
+#include <sys/un.h>
+#else
+/* `afunix.h`, which not every SDK has. */
+struct sockaddr_un {
+    ADDRESS_FAMILY sun_family;
+    char sun_path[108];
+};
+#endif
+
+/* How long a closed connection is read on, and how long without a byte; how
+   long an operation waits where the system can say no time. Milliseconds. */
+#define LINGER 2000
+#define SILENCE 500
+#define PAUSE 10
+/* The most bytes one read answers, and the largest datagram. */
+#define MOST (1 << 20)
+#define DATAGRAM (1 << 16)
+
+enum kind { FREE, STREAM, LISTENER, DATAGRAMS };
+
+/* A socket the module holds. Its number is its row in the low bits and how many
+   came before it in the rest, so no number comes twice. */
+struct held {
+    size_t id;
+    enum kind kind;
+    sock_t s;
+    char* file; /* what a Unix listener leaves behind */
+};
+#define ROWS 24
+static struct held* g_held;
+static size_t g_nheld, g_serial;
+/* A row that is free, and those after it, by `id`. */
+static size_t g_spare;
+static int g_listened;
+/* What the last read answered lies here before it is copied. */
+static char* g_buffer;
+
+int vyrn_serving(void) {
+    return g_listened;
+}
+
+static void answer(struct op* q, const char* s) {
+    field(&q->reply, s, strlen(s));
+}
+
+static void answer_number(struct op* q, size_t n) {
+    char num[24];
+    snprintf(num, sizeof num, "%zu", n);
+    answer(q, num);
+}
+
+static int ok(struct op* q) {
+    answer(q, "ok");
+    return OP_DONE;
+}
+
+static int refuse(struct op* q, const char* word, const char* why) {
+    q->reply.n = 0;
+    answer(q, "error");
+    answer(q, word);
+    answer(q, why);
+    return OP_DONE;
+}
+
+static int gone(struct op* q) {
+    return refuse(q, "closed", "the socket is closed");
+}
+
+/* The error `e` of the system as a reply. */
+static int failed_as(struct op* q, int e) {
+    const char* word = "other";
+#ifdef _WIN32
+#define SAYS(name) WSA##name
+    char why[160];
+    if (!FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, (DWORD)e, 0, why, sizeof why, NULL))
+        snprintf(why, sizeof why, "socket error %d", e);
+    why[strcspn(why, "\r\n")] = 0;
+#else
+#define SAYS(name) name
+    const char* why = strerror(e);
+    /* A path with no socket behind it has no server either. */
+    if (e == ENOENT) word = "refused";
+    if (e == EPIPE) word = "closed";
+    if (e == EPERM) word = "denied";
+#endif
+    if (e == SAYS(ECONNREFUSED)) word = "refused";
+    if (e == SAYS(ECONNRESET) || e == SAYS(ECONNABORTED) || e == SAYS(ENOTCONN)) word = "closed";
+    if (e == SAYS(EADDRINUSE)) word = "inUse";
+    if (e == SAYS(EACCES)) word = "denied";
+    if (e == SAYS(EHOSTUNREACH) || e == SAYS(ENETUNREACH) || e == SAYS(ETIMEDOUT)) word = "unreachable";
+    return refuse(q, word, why);
+}
+
+static int sock_error(void) {
+#ifdef _WIN32
+    return WSAGetLastError();
+#else
+    return errno;
+#endif
+}
+
+static int failed(struct op* q) {
+    return failed_as(q, sock_error());
+}
+
+/* `q` waits for `events` on `s`. */
+static int wait_for(struct op* q, sock_t s, short events) {
+    q->at = s;
+    q->events = events;
+    return OP_WAITS;
+}
+
+static int is(struct span s, const char* word) {
+    return s.n == strlen(word) && !memcmp(s.p, word, s.n);
+}
+
+/* `s` as a string of the C library, in `out`. */
+static int text(struct span s, char* out, size_t cap) {
+    if (s.n >= cap || memchr(s.p, 0, s.n)) return 0;
+    memcpy(out, s.p, s.n);
+    out[s.n] = 0;
+    return 1;
+}
+
+static size_t number(struct span s) {
+    char num[24];
+    return text(s, num, sizeof num) ? (size_t)strtoull(num, NULL, 10) : 0;
+}
+
+static size_t hold(enum kind kind, sock_t s) {
+    if (!g_spare) {
+        size_t n = g_nheld ? g_nheld * 2 : 16;
+        g_held = realloc(g_held, n * sizeof *g_held);
+        if (!g_held) oom();
+        for (size_t k = g_nheld; k < n; k++) g_held[k] = (struct held){k + 1 < n ? k + 2 : 0, FREE, NO_SOCK, NULL};
+        g_spare = g_nheld + 1;
+        g_nheld = n;
+    }
+    size_t row = g_spare - 1;
+    struct held* h = &g_held[row];
+    g_spare = h->id;
+    h->id = ++g_serial << ROWS | row;
+    h->kind = kind;
+    h->s = s;
+    return h->id;
+}
+
+static struct held* find(size_t id, enum kind kind) {
+    size_t row = id & (((size_t)1 << ROWS) - 1);
+    struct held* h = row < g_nheld ? &g_held[row] : NULL;
+    return h && h->kind != FREE && h->id == id && (kind == FREE || h->kind == kind) ? h : NULL;
+}
+
+static void let_go(struct held* h) {
+    size_t row = (size_t)(h - g_held);
+    h->kind = FREE;
+    h->id = g_spare;
+    g_spare = row + 1;
+}
+
+/* An address of any family. */
+union address {
+    struct sockaddr any;
+    struct sockaddr_in v4;
+    struct sockaddr_in6 v6;
+    struct sockaddr_un un;
+    struct sockaddr_storage all;
+};
+
+/* The address of the fields `f`, a host as digits and a port or a path and no
+   port. Returns its length, 0 with the refusal in `q` where it is none. */
+static socklen_t address(struct op* q, struct span host, struct span port, union address* a) {
+    memset(a, 0, sizeof *a);
+    if (!port.n) {
+        if (!text(host, a->un.sun_path, sizeof a->un.sun_path)) return refuse(q, "other", "the path is too long"), 0;
+        a->un.sun_family = AF_UNIX;
+        return sizeof a->un;
+    }
+    char h[80], p[8];
+    struct addrinfo hints = {0}, *ai = NULL;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV;
+    if (!text(host, h, sizeof h) || !text(port, p, sizeof p) || getaddrinfo(h, p, &hints, &ai) || !ai)
+        return refuse(q, "other", "that is no address"), 0;
+    socklen_t n = (socklen_t)ai->ai_addrlen;
+    memcpy(a, ai->ai_addr, n);
+    freeaddrinfo(ai);
+    return n;
+}
+
+/* `a` as its host and its port in the reply. The two are empty for a Unix
+   socket's. An IPv4 address that an IPv6 socket wrote as its own is IPv4. */
+static void named(struct op* q, union address* a, socklen_t n) {
+    char h[80] = "", p[8] = "";
+    if (a->any.sa_family == AF_INET6 && IN6_IS_ADDR_V4MAPPED(&a->v6.sin6_addr)) {
+        struct sockaddr_in v4 = {0};
+        v4.sin_family = AF_INET;
+        v4.sin_port = a->v6.sin6_port;
+        memcpy(&v4.sin_addr, (const char*)&a->v6.sin6_addr + 12, 4);
+        a->v4 = v4;
+        n = sizeof v4;
+    }
+    if (a->any.sa_family == AF_INET || a->any.sa_family == AF_INET6)
+        getnameinfo(&a->any, n, h, sizeof h, p, sizeof p, NI_NUMERICHOST | NI_NUMERICSERV);
+    answer(q, h);
+    answer(q, p);
+}
+
+static void close_held(intptr_t s) {
+    sock_close((sock_t)s);
+}
+
+/* No packet waits for the next one's bytes. A Unix socket has no such switch. */
+static void no_delay(sock_t s) {
+    int on = 1;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof on);
+}
+
+static int op_connect(struct op* q, struct span* f) {
+    union address a;
+    socklen_t n = address(q, f[1], f[2], &a);
+    if (!n) return OP_DONE;
+    if (!q->began) {
+        sock_t s = socket(a.any.sa_family, SOCK_STREAM, 0);
+        if (s == NO_SOCK) return failed(q);
+        vyrn_sock_open(s);
+        q->on = (intptr_t)s;
+        q->end = close_held;
+    }
+    sock_t s = (sock_t)q->on;
+    /* A connect that failed says so here; asking again says whether one that
+       began is done. */
+    int e = 0;
+    socklen_t size = sizeof e;
+    getsockopt(s, SOL_SOCKET, SO_ERROR, (char*)&e, &size);
+    if (e) return failed_as(q, e);
+    if (connect(s, &a.any, n)) {
+        e = sock_error();
+#ifdef _WIN32
+        /* An older Windows says WSAEINVAL for a connect that goes on. */
+        int goes_on = e == WSAEWOULDBLOCK || e == WSAEALREADY || e == WSAEINPROGRESS || e == WSAEINVAL;
+        int done = e == WSAEISCONN;
+#else
+        if (e == EAGAIN && a.any.sa_family == AF_UNIX) {
+            /* The server has too many connections waiting. */
+            q->until = vyrn_ms() + PAUSE;
+            return OP_WAITS;
+        }
+        int goes_on = e == EINPROGRESS || e == EALREADY || e == EINTR || e == EAGAIN;
+        int done = e == EISCONN;
+#endif
+        if (goes_on) return wait_for(q, s, POLLOUT);
+        if (!done) return failed_as(q, e);
+    }
+    q->end = NULL;
+    if (a.any.sa_family != AF_UNIX) no_delay(s);
+    ok(q);
+    answer_number(q, hold(STREAM, s));
+    return OP_DONE;
+}
+
+/* Listens at the address of `f`, or takes its port for datagrams. The reply names
+   the port, which the system chose where the module asked for 0. */
+static int op_open(struct op* q, struct span* f, enum kind kind) {
+    union address a;
+    socklen_t n = address(q, f[1], f[2], &a);
+    if (!n) return OP_DONE;
+    sock_t s = socket(a.any.sa_family, kind == LISTENER ? SOCK_STREAM : SOCK_DGRAM, 0);
+    if (s == NO_SOCK) return failed(q);
+    vyrn_sock_open(s);
+#ifndef _WIN32
+    /* A port whose last connections still close is free. On Windows the option
+       would let a second program take a port that is in use. */
+    int on = 1;
+    if (kind == LISTENER) setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+#endif
+    if (bind(s, &a.any, n) || (kind == LISTENER && listen(s, SOMAXCONN))) {
+        failed(q);
+        sock_close(s);
+        return OP_DONE;
+    }
+    size_t port = 0, id = hold(kind, s);
+    if (a.any.sa_family == AF_UNIX) {
+        char* file = malloc(f[1].n + 1);
+        if (!file) oom();
+        text(f[1], file, f[1].n + 1);
+        find(id, kind)->file = file;
+    } else if (!getsockname(s, &a.any, &n)) {
+        port = ntohs(a.any.sa_family == AF_INET6 ? a.v6.sin6_port : a.v4.sin_port);
+    }
+    if (kind == LISTENER) g_listened = 1;
+    ok(q);
+    answer_number(q, id);
+    answer_number(q, port);
+    return OP_DONE;
+}
+
+static int op_accept(struct op* q) {
+    if (q->sent) return failed_as(q, (int)q->sent);
+    struct held* h = find(q->of, LISTENER);
+    if (!h) return gone(q);
+    union address a;
+    memset(&a, 0, sizeof a);
+    socklen_t n = sizeof a;
+    sock_t s = accept(h->s, &a.any, &n);
+    if (s == NO_SOCK) {
+        int e = sock_error();
+#ifdef _WIN32
+        int left = e == WSAECONNRESET;
+#else
+        int left = e == ECONNABORTED;
+#endif
+        /* A client that left already is none. */
+        if (left || vyrn_sock_waits()) return wait_for(q, h->s, POLLIN);
+        /* Out of descriptors: the module asks again, but not at once. */
+        q->sent = (size_t)e;
+        q->until = vyrn_ms() + PAUSE;
+        return OP_WAITS;
+    }
+    vyrn_sock_open(s);
+    if (a.any.sa_family == AF_INET || a.any.sa_family == AF_INET6) no_delay(s);
+    ok(q);
+    answer_number(q, hold(STREAM, s));
+    named(q, &a, n);
+    return OP_DONE;
+}
+
+/* `g_buffer`, for a read of at most `most` bytes. */
+static char* room(size_t most) {
+    static size_t cap;
+    if (cap < most) {
+        free(g_buffer);
+        if (!(g_buffer = malloc(cap = most))) oom();
+    }
+    return g_buffer;
+}
+
+static int op_read(struct op* q, size_t most) {
+    struct held* h = find(q->of, STREAM);
+    if (!h) return gone(q);
+    if (!most || most > MOST) most = MOST;
+    char* b = room(most);
+    int n = (int)recv(h->s, b, (int)most, 0);
+    if (n < 0) return vyrn_sock_waits() ? wait_for(q, h->s, POLLIN) : failed(q);
+    ok(q);
+    field(&q->reply, b, (size_t)n);
+    return OP_DONE;
+}
+
+static int op_write(struct op* q, struct span b) {
+    struct held* h = find(q->of, STREAM);
+    if (!h) return gone(q);
+    while (q->sent < b.n) {
+        size_t left = b.n - q->sent;
+        int n = (int)send(h->s, (const char*)b.p + q->sent, (int)(left > 1u << 30 ? 1u << 30 : left), SEND_FLAGS);
+        if (n < 0) return vyrn_sock_waits() ? wait_for(q, h->s, POLLOUT) : failed(q);
+        q->sent += (size_t)n;
+    }
+    return ok(q);
+}
+
+static int op_receive(struct op* q) {
+    struct held* h = find(q->of, DATAGRAMS);
+    if (!h) return gone(q);
+    char* b = room(DATAGRAM);
+    union address a;
+    memset(&a, 0, sizeof a);
+    socklen_t size = sizeof a;
+    int n = (int)recvfrom(h->s, b, DATAGRAM, 0, &a.any, &size);
+#ifdef _WIN32
+    /* Windows says here that an earlier datagram reached nobody. */
+    if (n < 0 && WSAGetLastError() == WSAECONNRESET) return wait_for(q, h->s, POLLIN);
+#endif
+    if (n < 0) return vyrn_sock_waits() ? wait_for(q, h->s, POLLIN) : failed(q);
+    ok(q);
+    named(q, &a, size);
+    field(&q->reply, b, (size_t)n);
+    return OP_DONE;
+}
+
+static int op_send(struct op* q, struct span* f) {
+    struct held* h = find(q->of, DATAGRAMS);
+    if (!h) return gone(q);
+    union address a;
+    socklen_t n = address(q, f[2], f[3], &a);
+    if (!n) return OP_DONE;
+    /* A full queue drops a datagram, as the network may. */
+    if (sendto(h->s, (const char*)f[4].p, (int)f[4].n, SEND_FLAGS, &a.any, n) < 0 && !vyrn_sock_waits()) return failed(q);
+    return ok(q);
+}
+
+/* Reads a closed connection to its end: a client that still sends, such as a body
+   that was refused, reads the answer before it sees the end. The system resets a
+   connection closed with bytes unread. */
+static int linger(struct op* q) {
+    sock_t s = (sock_t)q->on;
+    char b[4096];
+    uint64_t now = vyrn_ms();
+    int came = !q->began, n = 1;
+    if (came) q->deadline = now + LINGER;
+    while (now < q->deadline && (n = (int)recv(s, b, sizeof b, 0)) > 0) came = 1;
+    if (now >= q->deadline || !n || !came || !vyrn_sock_waits()) return ok(q);
+    q->until = now + SILENCE < q->deadline ? now + SILENCE : q->deadline;
+    return wait_for(q, s, POLLIN);
+}
+
+/* Ends the socket. What waits on its number ends as closed. */
+static int op_close(struct op* q) {
+    if (q->began) return linger(q);
+    struct held* h = find(q->of, FREE);
+    if (!h) return gone(q);
+    struct held was = *h;
+    let_go(h);
+    vyrn_ops_closed(q->of);
+    if (was.kind == STREAM) {
+        shutdown(was.s, SHUT_SEND);
+        q->on = (intptr_t)was.s;
+        q->end = close_held;
+        q->of = 0;
+        return linger(q);
+    }
+    sock_close(was.s);
+    if (was.file) {
+        remove(was.file);
+        free(was.file);
+        h->file = NULL;
+    }
+    return ok(q);
+}
+
+/* Adds the addresses of the host in `f` to the reply, in the system's order. */
+static void lookup(struct op* q, struct span* f) {
+    char host[256];
+    struct addrinfo hints = {0}, *ai = NULL;
+    hints.ai_socktype = SOCK_STREAM;
+    int e = text(f[1], host, sizeof host) ? getaddrinfo(host, NULL, &hints, &ai) : EAI_NONAME;
+    if (e || !ai) {
+        char why[400];
+        snprintf(why, sizeof why, "%.255s: %s", host, gai_strerror(e));
+        refuse(q, "noHost", why);
+        return;
+    }
+    ok(q);
+    for (struct addrinfo* a = ai; a; a = a->ai_next) {
+        int twice = 0;
+        for (struct addrinfo* b = ai; b != a; b = b->ai_next)
+            twice |= b->ai_addrlen == a->ai_addrlen && !memcmp(b->ai_addr, a->ai_addr, a->ai_addrlen);
+        char h[80];
+        if (!twice && !getnameinfo(a->ai_addr, (socklen_t)a->ai_addrlen, h, sizeof h, NULL, 0, NI_NUMERICHOST)) answer(q, h);
+    }
+    freeaddrinfo(ai);
+}
+
+static int step_on(struct op* q, struct span* f, size_t nf) {
+    if (nf == 2 && is(f[0], "lookup")) {
+        /* An address is its own: only a name may block. */
+        union address a;
+        if (!address(q, f[1], (struct span){(const uint8_t*)"0", 1}, &a)) {
+            q->reply.n = 0;
+            return OP_BLOCKS;
+        }
+        ok(q);
+        field(&q->reply, f[1].p, f[1].n);
+        return OP_DONE;
+    }
+    if (nf == 3 && is(f[0], "connect")) return op_connect(q, f);
+    if (nf == 3 && is(f[0], "listen")) return op_open(q, f, LISTENER);
+    if (nf == 3 && is(f[0], "bind")) return op_open(q, f, DATAGRAMS);
+    /* Only a command that hosts a module has one. */
+    if (nf && is(f[0], "door")) return answer(q, "none"), OP_DONE;
+    if (nf < 2) return refuse(q, "other", "no operation");
+    if (!q->began) q->of = number(f[1]);
+    if (is(f[0], "accept")) return op_accept(q);
+    if (is(f[0], "read")) return op_read(q, nf > 2 ? number(f[2]) : 0);
+    if (nf > 2 && is(f[0], "write")) return op_write(q, f[2]);
+    if (is(f[0], "receive")) return op_receive(q);
+    if (nf > 4 && is(f[0], "send")) return op_send(q, f);
+    if (is(f[0], "close")) return op_close(q);
+    if (is(f[0], "finish")) {
+        struct held* h = find(q->of, STREAM);
+        if (!h) return gone(q);
+        return shutdown(h->s, SHUT_SEND) ? failed(q) : ok(q);
+    }
+    return refuse(q, "other", "no such operation");
+}
+
+/* The operation of `vyrn_wait.socket`, as far as it can go without waiting. */
+int vyrn_socket_now(struct op* q) {
+    struct span* f;
+    size_t nf = fields(q->bytes, q->len, &f);
+    int how = step_on(q, f, nf);
+    free(f);
+    return how;
+}
+
+/* A lookup, the one that blocks. */
+void vyrn_socket_run(struct op* q) {
+    struct span* f;
+    if (fields(q->bytes, q->len, &f)) lookup(q, f);
+    free(f);
+}

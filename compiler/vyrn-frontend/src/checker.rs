@@ -430,7 +430,7 @@ pub const RESERVED: &[&str] = &[
     "unboxStream",
     "pullAt",
     "hostFetch",
-    "hostServe",
+    "hostSocket",
     "hostProcess",
     "orderBefore",
     "Int64",
@@ -4535,7 +4535,10 @@ impl<'a> Checker<'a> {
             // An `extern` import has no body; an `export extern` has one. Both
             // signatures must fit the host ABI.
             if f.is_extern {
-                self.check_extern_sig(f)?;
+                // `foreign::expand` judged a C signature as written.
+                if f.foreign.is_none() {
+                    self.check_extern_sig(f)?;
+                }
             } else {
                 if f.is_export_extern {
                     self.check_extern_sig(f)?;

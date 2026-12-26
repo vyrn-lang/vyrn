@@ -8,6 +8,7 @@
 - [std/attr](std/attr.md) — What a bound `.vyx` attribute may hold, and how it lands on an element.
 - [std/bench](std/bench.md) — The runtime the `vyrn bench` transform links against.
 - [std/bodymodel](std/bodymodel.md) — The model of a function body: what a run of its statements does, what must
+- [std/c](std/c.md) — Text and pointers a C library hands back, for the code the compiler writes.
 - [std/cli](std/cli.md) — The command line is a record type, and `@cli` writes its parser and help.
 - [std/code](std/code.md) — The `Code` helpers a generator writes in Vyrn: list forms over code quotes.
 - [std/codecs](std/codecs.md) — Hex, base64 and percent encoding over UTF-8 bytes. These are the
@@ -64,6 +65,7 @@
 - [std/message](std/message.md) — An HTTP request and response: what `vyrn serve` hands `handle`, what
 - [std/metrics](std/metrics.md) — Numbers a running program keeps about itself, in the text form Prometheus
 - [std/narrow](std/narrow.md) — Narrow number formats for storage: `Float16`, `BFloat16`, the two FP8
+- [std/net](std/net.md) — Sockets: TCP connections, listeners, Unix sockets, UDP datagrams and name
 - [std/num](std/num.md) — Text -> number, correctly rounded, and `Float64` -> `%f` text.
 - [std/openapi](std/openapi.md) — The contract as an OpenAPI 3.1 document, built from
 - [std/option](std/option.md) — Absence as a value: `Option<T>` is `Some(T)` or `None`, and no type has

@@ -2145,7 +2145,7 @@ fn why_audience(flags: GlobalFlags, file: &str) -> Outcome {
         let is = |spec: &str| {
             real_path(&format!("{root}/{}.vyrn", &spec["std/".len()..])).as_deref() == Some(&*path)
         };
-        let (_, readers) = FENCES.iter().find(|(spec, _)| is(spec))?;
+        let (_, readers, _) = FENCES.iter().find(|(spec, ..)| is(spec))?;
         let who = fence_audience(readers);
         Some(format!("{who}, declared by the compiler"))
     });
@@ -5564,6 +5564,15 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool, native: bool
     // same bytes.
     if wasm {
         let bytes = failed(vyrn_codegen::direct::compile(&program, world))?;
+        let c = failed(vyrn_cli::clib::rows(&bytes))?;
+        if let Some(r) = (c.iter()).find(|r| r.library != vyrn_frontend::foreign::HOST) {
+            return failed(Err(format!(
+                "`{}` calls the C library `{}`, and a wasm module has none: build it without \
+                 `--target`, or run it with `vyrn run`",
+                vyrn_frontend::foreign::spoken(&r.import),
+                r.library
+            )));
+        }
         place_wasm(p, path, bytes, Path::new(&out_path)).map_err(|()| ExitCode::FAILURE)?;
     } else {
         let target = native_target.unwrap_or(DEFAULT_NATIVE_TARGET);
@@ -5715,7 +5724,10 @@ fn build_wasm2c(
             .map_err(|e| eprintln!("error: cannot read {}: {e}", wasm_path.display()))?;
     }
     let native = nativec::Native::open(&clang, &w2c, &simde, native_target)?;
-    let nativec::Objects { paths, uses } = native.program(&bytes)?;
+    let said = |e: String| eprintln!("error: {e}");
+    let foreign = vyrn_cli::clib::rows(&bytes).map_err(said)?;
+    let c = vyrn_cli::clib::build(&foreign, path).map_err(said)?;
+    let nativec::Objects { paths, uses } = native.program(&bytes, &foreign)?;
     let stage = vyrn_frontend::manifest::stage_beside(&out);
     // The link order fixes where the program's functions land.
     let mut cmd = native.cc();
@@ -5729,7 +5741,7 @@ fn build_wasm2c(
     for x in &uses.ops {
         match x.as_str() {
             "fetch" => cmd.args(native.net(trusted_test_root()?.as_deref())?),
-            "serve" => cmd.arg(native.host_part(x, vyrn_codegen::toolchain::WASI_SERVE_C)?),
+            "socket" => cmd.arg(native.host_part(x, vyrn_codegen::toolchain::WASI_SOCKET_C)?),
             "process" => cmd.arg(native.host_part(x, vyrn_codegen::toolchain::WASI_PROCESS_C)?),
             _ => unreachable!("the host operation `{x}` has no native source"),
         };
@@ -5737,6 +5749,7 @@ fn build_wasm2c(
     if uses.kernels {
         cmd.arg(native.host_part("gpu", vyrn_codegen::toolchain::GPU_C)?);
     }
+    cmd.args(&c.objects).args(&c.link);
     cmd.arg("-o").arg(&stage);
     native_link_flags(&mut cmd, &uses);
     let linked = match cmd.status() {

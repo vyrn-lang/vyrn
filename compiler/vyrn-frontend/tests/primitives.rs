@@ -72,7 +72,7 @@ const CENSUS: &[(&str, Why, &str)] = &[
     ("close", Memory, "Stream: variant-aware reclamation (a buffer, or the step's own release)"),
     ("task$hostSleep", Syscall, "the host's timer: wait while the host runs other tasks"),
     ("hostFetch", Syscall, "the host's socket: send a packed request and wait for its packed reply"),
-    ("hostServe", Syscall, "the host's sockets: listen, accept, read, write and close, each a wait"),
+    ("hostSocket", Syscall, "the host's sockets: listen, accept, read, write and close, each a wait"),
     ("task$hostCancel", Syscall, "the host's wait: drop the operation of a cancelled wait, aborting a request"),
     ("task$hostDone", Syscall, "the host's task: deliver the end of a task the host started, with its result"),
     ("task$hostResume", Compiler, "a step of a task: a call of the dispatcher over the roots the emitter numbered"),

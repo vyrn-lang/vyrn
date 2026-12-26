@@ -112,7 +112,7 @@ static struct w2c_vyrn__gpu g_vyrn__gpu;
    signatures cannot disagree with the module's imports. It defines
    `VYRN_INSTANTIATE`, whose arguments are the namespaces the module imports,
    `VYRN_WAKE` when the module waits, `VYRN_OPS` when it starts operations of
-   the host, each an `OP(name)`, `VYRN_SERVE` when it serves, `VYRN_PAR` when it
+   the host, each an `OP(name)`, `VYRN_SOCKET` when it opens sockets, `VYRN_PAR` when it
    starts jobs on workers, and `VYRN_GPU` when it runs kernels. */
 /*@VYRN_EXTERN_STUBS@*/
 
@@ -132,6 +132,8 @@ struct desc {
 static struct desc* g_desc;
 static uint32_t g_ndesc;
 static w2c_prog g_inst;
+/* The module's C libraries, `vyrn_c`: a call per function it imports. */
+/*@VYRN_FOREIGN_CALLS@*/
 static int g_argc;
 static char** g_argv;
 static uint64_t g_started;
@@ -218,8 +220,8 @@ VYRN_OPS(OP)
 #undef OP
 #endif
 
-#ifdef VYRN_SERVE
-int vyrn_serving(void); /* wasi_serve.c */
+#ifdef VYRN_SOCKET
+int vyrn_serving(void); /* wasi_socket.c */
 
 /* Whether a wake runs that a trap or an exit gives up instead of the process
    (`guarded_wake`), and the exit's code. */
@@ -544,7 +546,7 @@ void w2c_wasi__snapshot__preview1_proc_exit(struct w2c_wasi__snapshot__preview1*
                                             uint32_t code) {
     (void)w;
     if (t_worker) wasm_rt_trap(WASM_RT_TRAP_UNREACHABLE);
-#ifdef VYRN_SERVE
+#ifdef VYRN_SOCKET
     if (g_guarded) {
         g_exit = (int)code;
         WASM_RT_LONGJMP(g_wasm_rt_jmp_buf, EXITED);
@@ -827,7 +829,7 @@ static int overflowed(int trap) {
 }
 
 #ifdef VYRN_WAKE
-#ifdef VYRN_SERVE
+#ifdef VYRN_SOCKET
 /* A wake once the module listens: a trap ends the task it came in, and the rest
    run on, as `settle_waits` and `guarded` in `wasmrun.rs` do. One in `main`'s
    task, or in the last, ends the process. */
@@ -868,7 +870,7 @@ static void guarded_wake(int64_t id, u64 payload) {
 #endif
 
 static void wake(int64_t id, u64 payload) {
-#ifdef VYRN_SERVE
+#ifdef VYRN_SOCKET
     if (vyrn_serving()) {
         guarded_wake(id, payload);
         return;

@@ -156,6 +156,16 @@ impl Recognizer<'_> {
             })
             || ({
                 let p0 = me.save();
+                (me.word("extern")
+                    && (me.eat_if(matches!(me.peek(), Tok::Str(_))) || (me.committed(p0) && me.expected("\"\\\"\"")?))
+                    && ((
+                    me.eat(&Tok::Fn)
+                    || me.eat(&Tok::Type)
+                ) || (me.committed(p0) && me.expected("Type")?)))
+                || { me.back(p0); false }
+            })
+            || ({
+                let p0 = me.save();
                 (me.word("intrinsic")
                     && ((
                     me.eat(&Tok::Fn)
@@ -405,6 +415,17 @@ impl Recognizer<'_> {
                     && (me.refuse((me.here().0, me.here().1), |me| rule!(ModuleStateExport))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(ModuleStateExport))?)))
                 || { me.back(p0); false }
             })
+            || ({
+                let p0 = me.save();
+                (({ let from = me.cur; ({
+                    let p0 = me.save();
+                    (me.word("extern")
+                        && (me.eat_if(matches!(me.peek(), Tok::Str(_))) || (me.committed(p0) && me.expected("\"\\\"\"")?)))
+                    || { me.back(p0); false }
+                }) && ({ let l_q = Capture { from, to: me.cur };
+                    (me.refuse((me.line_of(l_q), me.col_of(l_q)), |me| rule!(ForeignExport))? || (me.committed(p0) && me.refuse((me.line_of(l_q), me.col_of(l_q)), |me| rule!(ForeignExport))?)) }) }))
+                || { me.back(p0); false }
+            })
             || me.refuse((me.here().0, me.here().1), |me| rule!(ExportNeedsDecl))?;
         Ok(hit)
     }
@@ -422,6 +443,7 @@ impl Recognizer<'_> {
             || me._impl()?
             || me._global()?
             || me._extern()?
+            || me._foreign()?
             || me._intrinsic()?
             || me._intrinsic_type()?
             || me._axiom()?
@@ -1127,6 +1149,49 @@ impl Recognizer<'_> {
                 })
                 || ({ let _ = me.eat(&Tok::Semi); true })
             ) || (me.committed(p0) && me.expected("\"\"")?)))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _foreign(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            ((matches!(me.peek(), Tok::Ident(w) if w == "extern") && matches!(me.ahead(1), Tok::Str(_)) && (matches!(me.ahead(2), Tok::Fn) || matches!(me.ahead(2), Tok::Type)))
+                && (me.word("extern") || (me.committed(p0) && me.expected("\"extern\"")?))
+                && (me.eat_if(matches!(me.peek(), Tok::Str(_))) || (me.committed(p0) && me.expected("\"\\\"\"")?))
+                && ((
+                ({
+                    let p0 = me.save();
+                    (me.eat(&Tok::Type)
+                        && (me._decl_name()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                        && ({ let _ = me.eat(&Tok::Semi); true }))
+                    || { me.back(p0); false }
+                })
+                || ({
+                    let p0 = me.save();
+                    (me.eat(&Tok::Fn)
+                        && (me._decl_name()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                        && (me._params()? || (me.committed(p0) && me.expected("LParen")?))
+                        && ({ let _ = ({
+                        let p0 = me.save();
+                        (me.eat(&Tok::Arrow)
+                            && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                        || { me.back(p0); false }
+                    }); true })
+                        && ((
+                        ({
+                            let p0 = me.save();
+                            (matches!(me.peek(), Tok::LBrace)
+                                && (me.refuse((me.here().0, me.here().1), |me| rule!(ExternBody))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(ExternBody))?)))
+                            || { me.back(p0); false }
+                        })
+                        || ({ let _ = me.eat(&Tok::Semi); true })
+                    ) || (me.committed(p0) && me.expected("\"\"")?)))
+                    || { me.back(p0); false }
+                })
+            ) || (me.committed(p0) && me.expected("Fn")?)))
             || { me.back(p0); false }
         });
         Ok(hit)

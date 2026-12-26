@@ -1,7 +1,7 @@
 //! Child processes and stop signals for the embedded engine: `process.c`, which a native
 //! program's host links too, called as an operation of [`crate::fetch::Net`].
 
-use crate::sockets::Op;
+use crate::sockets::Step;
 use std::ffi::c_void;
 
 /// `struct buf` of `wasi_ops.h`.
@@ -73,14 +73,14 @@ impl At {
 
 /// Starts the operation the packed `request` names. It starts before this returns, so a
 /// signal that comes right after a task waits for one finds it waiting.
-pub fn start(request: Vec<u8>) -> Op {
+pub fn start(request: Vec<u8>) -> Step {
     let mut reply = Buf::EMPTY;
     // SAFETY: the operation keeps `request`, whose bytes the job reads, until the job ended.
     let job = At(unsafe { vyrn_job_start(request.as_ptr(), request.len(), &mut reply) });
     if job.0.is_null() {
-        return Op::Done(reply.take());
+        return Step::Done(reply.take());
     }
-    Op::Waits(Box::new(move |abort| {
+    Step::Runs(Box::new(move |abort| {
         abort.blocks(Box::new(move || job.stop()));
         let reply = job.wait(abort);
         drop(request);

@@ -191,7 +191,7 @@ fn a_body_is_bytes_and_a_header_repeats() {
         let mut stream = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
         stream
             .write_all(
-                b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\n\r\n\x00\x89P\xff",
+                b"POST / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 4\r\n\r\n\x00\x89P\xff",
             )
             .expect("write request");
         let mut got = Vec::new();

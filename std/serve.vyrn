@@ -24,13 +24,14 @@
 /// it has, and `serve` returns 0. A handler that waits after 10 seconds is
 /// cancelled and answers 503. A second Ctrl+C ends the program at once.
 ///
-/// A program that calls `serve` needs the `serve` and `process` capabilities,
+/// A program that calls `serve` needs the `socket` and `process` capabilities,
 /// which a page's artifact lacks.
 
 import { Request, Response } from "std/message"
 import { RequestHead, Refused, foreign, headEnd, headLimit, malformed, parseHead, part, responseBytes, streamBytes } from "std/http1"
-import { Fields, field, fieldBytes, fieldText, noFields, packed, unpacked } from "std/packed"
-import { answerBegin, answerEnd, answerNext, answerStreams } from "std/answer"
+import { NetError, askSocket, lookupHost, netReply } from "std/net"
+import { Fields, field, fieldBytes, fieldText } from "std/packed"
+import { ClientAddress, answerBegin, answerClient, answerEnd, answerNext, answerStreams } from "std/answer"
 import { exit, stopSignal } from "std/process"
 import { WebSocket, asksSocket, closeSockets, dropOpening, runTalk, socketBegin, socketEnd, socketGone, socketHears, socketSays, socketsBeat } from "std/websocket"
 import { cancel, race, runningTask, settled, sleep, stopTask, timeout } from "std/task"
@@ -38,10 +39,6 @@ import { printError } from "std/io"
 import { stringFromBytes } from "std/text"
 import { cli, opt, positionals } from "std/args"
 import { monotonic } from "std/time"
-
-/// Sends the host one packed operation of the server's sockets and waits for
-/// its packed reply while the host runs other tasks.
-intrinsic fn hostServe(request: Array<UInt8>) -> Array<UInt8> effects serve
 
 /// Where to listen. `host` is an address of this machine: `127.0.0.1` reaches
 /// it from this machine alone, `0.0.0.0` from the network. Port 0 takes a free
@@ -54,7 +51,7 @@ export type Listen = { export host: String, export port: Int64 where value >= 0 
 /// to stop waits for its handlers.
 ///
 /// A larger body is refused with 413 on its announced length, before a byte of
-/// it is read. A connection that waits costs the host a thread.
+/// it is read. A connection that waits costs no thread.
 export type Limits = {
     export body: Int64 where value >= 0,
     export request: Int64 where value > 0,
@@ -62,10 +59,11 @@ export type Limits = {
     export stop: Int64 where value >= 0,
 }
 
-/// The limits of `serve`: 8 MiB of body, 30 seconds to send a request, and 10
-/// seconds for an idle connection and for the stop.
+/// The limits of `serve`: 8 MiB of body, 30 seconds to send a request, 65 for an
+/// idle connection, since a proxy in front often keeps one for 60, and 10 for the
+/// stop.
 export fn usualLimits() -> Limits {
-    return Limits { body: 8388608, request: 30000, idle: 10000, stop: 10000 }
+    return Limits { body: 8388608, request: 30000, idle: 65000, stop: 10000 }
 }
 
 /// What the server knows for every connection: the handler, its limits, whether
@@ -78,9 +76,10 @@ type Server = { run: fn(Request) -> Response, limits: Limits, local: Bool, front
 /// starts takes no function value.
 let mut server: Server = Server { run: req -> Response.bytes(503, "", []), limits: Limits { body: 0, request: 1, idle: 1, stop: 0 }, local: true, front: false, tail: "" }
 
-/// A connection: the task that reads and answers its requests, whether that one
-/// waits for the next request, and the task that runs the handler, 0 for none.
-type Held = { talk: Int64, idle: Bool, handler: Int64 }
+/// A connection: the client's address, the task that reads and answers its
+/// requests, whether that one waits for the next request, and the task that runs
+/// the handler, 0 for none.
+type Held = { client: ClientAddress, talk: Int64, idle: Bool, handler: Int64 }
 
 /// The open connections, by the host's name for each.
 let mut held: Map<String, Held> = [:]
@@ -126,29 +125,30 @@ export fn serverStats() -> ServerStats {
     return ServerStats { connections: held.length, active: active, answered: answered.copy(), handled: handled, nanos: spent }
 }
 
-/// The host's reply to the operation `head`, whose fields are packed, on `body`.
-fn ask(head: String, body: consume Array<UInt8>) -> Fields {
-    let reply = await hostServe(packed(head, body))
-    return match unpacked(reply) {
-        Some(f) => f,
-        None => noFields(),
-    }
-}
-
 /// The bytes that came on connection `c`: none once the client sends no more.
-fn receive(c: String) -> Array<UInt8> {
-    return fieldBytes(await ask(field("read") + field(c), []), 1)
-}
-
-/// The first bytes of the next request on connection `c`, as `receive` gives
-/// them.
-fn receiveNext(c: String) -> Array<UInt8> {
-    return fieldBytes(await ask(field("read") + field(c) + field("next"), []), 1)
+/// `begins` says that they are a request's first, which the host counts and
+/// answers itself where a rebuild ends this server before it does.
+fn receive(c: consume String, begins: Bool) -> Array<UInt8> {
+    let f = await askSocket(field("read") + field(c) + field(""), bytes(if begins { "request" } else { "" }))
+    return if fieldText(f, 0) == "ok" { fieldBytes(f, 1) } else { [] }
 }
 
 /// Writes `b` to connection `c`: whether the client still takes it.
 fn send(c: String, b: consume Array<UInt8>) -> Bool {
-    return fieldText(await ask(field("write") + field(c), b), 0) == "ok"
+    return fieldText(await askSocket(field("write") + field(c), b), 0) == "ok"
+}
+
+/// The door that the command opened, or a listener of this program's own at
+/// `at`: its number, its port, who speaks for the server, "" for this module,
+/// and what each HTML page ends with.
+fn listening(at: Listen) -> Result<Fields, NetError> {
+    let door = await askSocket("", bytes("door"))
+    if fieldText(door, 0) == "ok" {
+        return Ok(door)
+    }
+    let hosts = await lookupHost(at.host)?
+    let host = if hosts.length > 0 { hosts[0].copy() } else { at.host.copy() }
+    return netReply(await askSocket(field("listen") + field(host), bytes(at.port.toString())))
 }
 
 /// Listens at `at` and answers each request with `handler` until the program is
@@ -160,33 +160,42 @@ export fn serve(handler: consume fn(Request) -> Response, at: Listen) -> Int64 {
 
 /// `serve` with limits of the program's own, such as a larger body for uploads.
 export fn serveWithin(handler: consume fn(Request) -> Response, at: Listen, limits: Limits) -> Int64 {
-    let on = await ask(field("listen") + field(at.host), bytes(at.port.toString()))
-    if fieldText(on, 0) != "ok" {
-        printError("error: cannot listen on \{at.host}:\{at.port}: \{fieldText(on, 1)}")
-        return 1
+    match await listening(at) {
+        Ok(on) => { await answerAll(handler, at, limits, on) },
+        Err(why) => {
+            printError("error: cannot listen on \{at.host}:\{at.port}: \{why}")
+            return 1
+        },
     }
-    let local = at.host.startsWith("127.") || at.host == "::1" || at.host == "localhost"
-    server = Server { run: handler, limits: limits.copy(), local: local, front: fieldText(on, 2) == "front", tail: fieldText(on, 3) }
-    if fieldText(on, 2) == "" {
-        printError("listening on http://\{at.host}:\{fieldText(on, 1)}")
-    }
-    if server.front {
-        // `vyrn dev` holds nothing worth an answer once it is stopped.
-        await accepting()
-        return 0
-    }
-    let asked = await race(fork accepting(), fork stopSignal())
-    drop asked
-    await finish()
     return 0
 }
 
-/// Takes one connection after another, each a task.
-fn accepting() {
+/// Answers each request that comes to the door `on` with `handler` until the
+/// program is asked to stop.
+fn answerAll(handler: consume fn(Request) -> Response, at: Listen, limits: Limits, on: Fields) {
+    let local = at.host.startsWith("127.") || at.host == "::1" || at.host == "localhost"
+    server = Server { run: handler, limits: limits.copy(), local: local, front: fieldText(on, 3) == "front", tail: fieldText(on, 4) }
+    if fieldText(on, 3) == "" {
+        printError("listening on http://\{at.host}:\{fieldText(on, 2)}")
+    }
+    let door = fieldText(on, 1)
+    if server.front {
+        // `vyrn dev` holds nothing worth an answer once it is stopped.
+        await accepting(door)
+        return
+    }
+    let asked = await race(fork accepting(door.copy()), fork stopSignal())
+    drop asked
+    await askSocket(field("close"), bytes(door))
+    await finish()
+}
+
+/// Takes one connection of the listener `door` after another, each a task.
+fn accepting(door: consume String) {
     while true {
-        let c = await ask(field("accept"), [])
+        let c = await askSocket(field("accept"), bytes(door))
         if fieldText(c, 0) == "ok" {
-            let t = fork connection(fieldText(c, 1))
+            let t = fork connection(fieldText(c, 1), ClientAddress { host: fieldText(c, 2), port: Int64.parse(fieldText(c, 3)) ?? 0 })
             drop t
         }
     }
@@ -242,11 +251,11 @@ export fn serveArgs(handler: consume fn(Request) -> Response) -> Int64 {
 }
 
 /// One connection, closed whatever ends its last request.
-fn connection(c: consume String) {
+fn connection(c: consume String, client: consume ClientAddress) {
     let mut sent: Array<UInt8> = []
     let mut limit = server.limits.request
     let mut open = true
-    held[c.copy()] = Held { talk: 0, idle: false, handler: 0 }
+    held[c.copy()] = Held { client: client, talk: 0, idle: false, handler: 0 }
     while open && !stopping {
         requests = requests + 1
         let id = requests
@@ -269,13 +278,15 @@ fn connection(c: consume String) {
         limit = server.limits.idle
     }
     held.remove(c)
-    await ask(field("close") + field(c), [])
+    await askSocket(field("close"), bytes(c))
 }
 
 /// The running task reads and answers the requests of connection `c`, and waits
 /// for the next one where `idle`.
 fn talks(c: String, idle: Bool) {
-    held[c.copy()] = Held { talk: runningTask(), idle: idle, handler: 0 }
+    if let Some(h) = held[c] {
+        held[c.copy()] = Held { client: h.client.copy(), talk: runningTask(), idle: idle, handler: 0 }
+    }
 }
 
 /// Reads the next request of connection `c`, which starts with the bytes `sent`,
@@ -285,7 +296,7 @@ fn converse(c: consume String, id: Int64, sent: consume Array<UInt8>, limit: Int
     let mut first = sent
     talks(c, first.length == 0)
     if first.length == 0 {
-        first = await timeout(limit, fork receiveNext(c.copy())) ?? []
+        first = await timeout(limit, fork receive(c.copy(), true)) ?? []
         talks(c, false)
         if first.length == 0 {
             return None
@@ -331,7 +342,7 @@ fn readRequest(c: consume String, sent: consume Array<UInt8>) -> Result<Whole, R
             return Err(malformed())
         }
         from = if b.length > 3 { b.length - 3 } else { 0 }
-        let more = await receive(c)
+        let more = await receive(c.copy(), false)
         if more.length == 0 {
             return Err(malformed())
         }
@@ -363,7 +374,7 @@ fn readRest(c: String, head: consume RequestHead, b: Array<UInt8>, at: Int64) ->
         await send(c, bytes("HTTP/1.1 100 Continue\r\n\r\n"))
     }
     while body.length < head.length {
-        let more = await receive(c)
+        let more = await receive(c.copy(), false)
         if more.length == 0 {
             return Err(malformed())
         }
@@ -378,15 +389,28 @@ fn readRest(c: String, head: consume RequestHead, b: Array<UInt8>, at: Int64) ->
     return Ok(Whole { request: Request { method: consume head.method, path: consume head.path, headers: consume head.headers, body: body }, keeps: head.keeps, rest: rest })
 }
 
+/// The running task runs the program's code for request `id` of connection `c`.
+fn handles(c: String, id: Int64) {
+    if let Some(h) = held[c] {
+        answerBegin(id, h.client)
+        held[c.copy()] = Held { client: h.client.copy(), talk: h.talk, idle: false, handler: runningTask() }
+    }
+}
+
+/// The address and port of the client whose request the running handler or
+/// socket answers, `None` in a task it started and outside a server. Behind a
+/// proxy it is the proxy's: the header the proxy writes names the client then,
+/// and is worth no more than the promise that nobody else reaches the server.
+export fn clientAddress() -> Option<ClientAddress> {
+    return answerClient()
+}
+
 /// Calls the handler for request `id`, in a task of its own. The wait makes the
 /// call a step of its own too: a trap ends the whole step it comes in, and the
 /// task that starts this one answers for it.
 fn answer(req: consume Request, id: Int64, c: consume String) -> Response {
-    if let Some(h) = held[c] {
-        held[c.copy()] = Held { talk: h.talk, idle: false, handler: runningTask() }
-    }
+    handles(c, id)
     await sleep(0)
-    answerBegin(id)
     let run = server.run.copy()
     return await call(run, req)
 }
@@ -415,7 +439,7 @@ fn respond(c: String, id: Int64, req: consume Request, keeps: Bool) -> Bool {
         }
     }
     if server.front {
-        let f = await ask(field("front") + field(c) + field(method) + field(req.path), [])
+        let f = await askSocket(field("front") + field(c) + field(method), bytes(req.path))
         if fieldText(f, 0) == "taken" {
             return false
         }
@@ -436,7 +460,7 @@ fn respond(c: String, id: Int64, req: consume Request, keeps: Bool) -> Bool {
     if let Some(r) = got {
         if r.status == 101 && asksSocket(by) {
             answers(line, 101, " (socket)")
-            await socket(c, by, r)
+            await socket(c, id, by, r)
             return false
         }
         dropOpening(by)
@@ -499,7 +523,7 @@ fn stream(c: String, id: Int64, r: Response) {
 /// for: a task reads the client, one writes to it, and one runs the program's
 /// function, whose end closes it. The body of `r` holds the code that closes it
 /// then and the most bytes a frame may take, 0 for any. A trap closes with 1011.
-fn socket(c: String, by: Int64, r: Response) {
+fn socket(c: String, id: Int64, by: Int64, r: Response) {
     let limits = String.fromBytesOr(r.body, "").split(" ")
     let code = Int64.parse(limits[0]) ?? 1000
     let most = if limits.length > 1 { Int64.parse(limits[1]) ?? 0 } else { 0 }
@@ -517,18 +541,18 @@ fn socket(c: String, by: Int64, r: Response) {
     }
     let ears = fork hears(c.copy(), client.copy())
     let mouth = fork says(c.copy(), client.copy())
-    let t = fork speaks(c.copy(), by, client.copy())
+    let t = fork speaks(c.copy(), id, by, client.copy())
     let ended = await settled(t)
     client.close(match ended { Some(_) => code, None => 1011 })
     // A client that takes nothing more is not waited for.
-    await timeout(server.limits.idle, mouth)
+    await timeout(server.limits.stop, mouth)
     cancel(ears)
     socketEnd(client)
 }
 
 /// Hands on what the client sends until the socket closes.
 fn hears(c: consume String, client: WebSocket) {
-    while await socketHears(client, await receive(c)) {}
+    while await socketHears(client, await receive(c.copy(), false)) {}
 }
 
 /// Writes what waits for the client until the socket closes.
@@ -541,10 +565,9 @@ fn says(c: consume String, client: WebSocket) {
 }
 
 /// Runs the program's function, as `answer` runs its handler.
-fn speaks(c: consume String, by: Int64, client: WebSocket) {
-    if let Some(h) = held[c] {
-        held[c.copy()] = Held { talk: h.talk, idle: false, handler: runningTask() }
-    }
+fn speaks(c: consume String, id: Int64, by: Int64, client: WebSocket) {
+    answerEnd(id)
+    handles(c, id)
     await runTalk(by, client)
 }
 

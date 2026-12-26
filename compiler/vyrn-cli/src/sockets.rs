@@ -1,51 +1,50 @@
-//! The server's sockets for the embedded engine: the operations a module starts
-//! through `vyrn_wait.serve`, which `std/serve` packs ([`crate::wire`]). HTTP is
-//! the module's: this host moves bytes. `vyrn-codegen`'s `wasi_serve.c` does the
-//! same for a native binary.
+//! The module's sockets for the embedded engine: the operations it starts
+//! through `vyrn_wait.socket`, which `std/net` packs ([`crate::wire`]). This host
+//! moves bytes; a protocol is the module's. `vyrn-codegen`'s `wasi_socket.c` does
+//! the same for a native binary.
 //!
-//! An operation is its name and its arguments: `listen` a host and a port,
-//! `accept`, and `read`, `poll`, `write`, `close` and `front` a connection's
-//! number first. A `read` whose second argument is `next` waits for the
-//! connection's next request. A connection has one operation at a time.
+//! An operation is its name and its arguments. A socket is a number; an address
+//! is a host as digits and a port, or a path and no port for a Unix socket. A
+//! reply is `ok` and the answer, or `error`, a word for the program and the
+//! system's sentence.
+//!
+//! No socket blocks. An operation runs as far as it can ([`Sockets::go`]); where
+//! it has to wait it says for what ([`Wait`]), and the event loop
+//! ([`crate::fetch::Net`]) runs it again when that came. So a read may wait while
+//! a write on the same connection does.
 
 use std::collections::{HashMap, VecDeque};
-use std::io::{ErrorKind, Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::io::{Error, ErrorKind, Read, Write};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
+use socket2::{Domain, SockAddr, Socket, Type};
 use vyrn_frontend::session::locked;
 
-/// A port that is listened on, and the connections no instance has taken yet.
+use crate::fetch::{Job, Post};
+use crate::poll::{fd, Fd, For};
+
+/// A port that a command listens on, and the connections an instance gave back.
 /// Instances that share it each take the next one when they are free.
 pub struct Door {
     port: u16,
-    queue: Mutex<VecDeque<TcpStream>>,
-    ready: Condvar,
+    listener: Socket,
+    back: Mutex<VecDeque<(Socket, SockAddr)>>,
+    /// The event loops that take from it.
+    loops: Mutex<Vec<Post>>,
 }
 
 impl Door {
-    /// Listens on `listener` from a thread of its own, for the process's life.
     pub fn open(listener: TcpListener) -> std::io::Result<Arc<Door>> {
-        let door = Arc::new(Door {
+        listener.set_nonblocking(true)?;
+        Ok(Arc::new(Door {
             port: listener.local_addr()?.port(),
-            queue: Mutex::default(),
-            ready: Condvar::new(),
-        });
-        let fill = Arc::clone(&door);
-        std::thread::spawn(move || loop {
-            match listener.accept() {
-                Ok((s, _)) => {
-                    let _ = s.set_nodelay(true);
-                    locked(&fill.queue).push_back(s);
-                    // Every waiter: one whose wait was cancelled takes none.
-                    fill.ready.notify_all();
-                }
-                // Out of descriptors, or a client gone already.
-                Err(_) => std::thread::sleep(Duration::from_millis(10)),
-            }
-        });
-        Ok(door)
+            listener: listener.into(),
+            back: Mutex::default(),
+            loops: Mutex::default(),
+        }))
     }
 
     /// The port, which the system chose where the program asked for 0.
@@ -55,26 +54,20 @@ impl Door {
 
     /// Puts back connections an instance took and did not read, in the order
     /// they came, before the ones that wait.
-    fn give_back(&self, taken: Vec<TcpStream>) {
-        let mut queue = locked(&self.queue);
+    fn give_back(&self, taken: Vec<(Socket, SockAddr)>) {
+        let mut back = locked(&self.back);
         for s in taken.into_iter().rev() {
-            queue.push_front(s);
+            back.push_front(s);
         }
-        self.ready.notify_all();
+        drop(back);
+        for l in locked(&self.loops).iter() {
+            l.back();
+        }
     }
 
-    /// The next connection, or `None` once `cancelled` answers true.
-    fn next(&self, cancelled: impl Fn() -> bool) -> Option<TcpStream> {
-        let mut queue = locked(&self.queue);
-        loop {
-            if cancelled() {
-                return None;
-            }
-            if let Some(s) = queue.pop_front() {
-                return Some(s);
-            }
-            queue = (self.ready.wait(queue)).unwrap_or_else(std::sync::PoisonError::into_inner);
-        }
+    fn next(&self) -> std::io::Result<(Socket, SockAddr)> {
+        let back = locked(&self.back).pop_front();
+        back.map_or_else(|| self.listener.accept(), Ok)
     }
 }
 
@@ -102,34 +95,113 @@ pub struct Hosted {
 }
 
 /// A connection the module holds.
-struct Open {
-    stream: TcpStream,
-    /// Whether the module asked for its bytes: a read that waits ends with the
-    /// module and takes the connection along.
-    asked: bool,
-    /// The first bytes of its last request.
-    first: Vec<u8>,
-    /// Whether an answer to that request began.
-    answered: bool,
+struct Stream {
+    socket: Socket,
+    peer: SockAddr,
+    /// The door it came through.
+    door: Option<Arc<Door>>,
+    request: Request,
 }
 
-/// The connections the module holds, by number.
-#[derive(Default)]
-struct Held {
-    next: u64,
-    /// The requests whose first bytes a read brought.
-    requests: u64,
-    open: HashMap<u64, Open>,
-    /// Whether a newer build replaced the module, which then takes none.
-    replaced: bool,
+/// How far the module is with a request on a connection it answers.
+enum Request {
+    /// It read nothing yet, so another instance may take the connection.
+    Unread,
+    /// It waits for a request's first bytes.
+    Awaited,
+    /// It read these first and wrote nothing since.
+    Read(Vec<u8>),
+    /// It began to answer, or the connection carries no requests.
+    Answered,
 }
 
-/// One module's server.
-#[derive(Default)]
+/// What a number of the module's stands for.
+enum Handle {
+    Stream(Stream),
+    /// A listener, and the file it leaves behind.
+    Listener(Socket, Option<PathBuf>),
+    Door(Arc<Door>),
+    Datagrams(UdpSocket),
+}
+
+/// An operation that began: what it still has to do.
+pub enum Act {
+    Connect(Socket, SockAddr),
+    Accept(u64),
+    Read {
+        conn: u64,
+        most: usize,
+        /// Whether what comes begins a request, which the module says.
+        request: bool,
+    },
+    Write {
+        conn: u64,
+        bytes: Vec<u8>,
+        sent: usize,
+    },
+    Receive(u64),
+    /// Reads a closed connection to its end: a client that still sends, such as
+    /// a body that was refused, reads the answer before it sees the end. The
+    /// system resets a connection closed with bytes unread.
+    /// `began` once it waited: a silence then ends it.
+    Linger {
+        socket: Socket,
+        end: Instant,
+        began: bool,
+    },
+    /// Answers this after the pause.
+    Answer(Vec<u8>),
+}
+
+impl Act {
+    /// The number it is on.
+    pub fn of(&self) -> Option<u64> {
+        match self {
+            Act::Accept(n) | Act::Receive(n) => Some(*n),
+            Act::Read { conn, .. } | Act::Write { conn, .. } => Some(*conn),
+            Act::Connect(..) | Act::Linger { .. } | Act::Answer(_) => None,
+        }
+    }
+}
+
+/// An operation that waits, for its socket or until a time.
+pub struct Wait {
+    pub on: Option<(Fd, For)>,
+    pub until: Option<Instant>,
+    pub act: Act,
+}
+
+/// What an operation came to.
+pub enum Step {
+    Done(Vec<u8>),
+    Waits(Wait),
+    /// The system has no way to ask without blocking.
+    Runs(Job),
+}
+
+/// How long a closed connection is read on, and how long without a byte.
+const LINGER: Duration = Duration::from_secs(2);
+const SILENCE: Duration = Duration::from_millis(500);
+/// How long an operation waits where the system can say no time: out of
+/// descriptors, or a Unix socket's queue is full.
+const PAUSE: Duration = Duration::from_millis(10);
+/// The most bytes one read answers, and the largest datagram.
+const MOST: usize = 1 << 20;
+const DATAGRAM: usize = 1 << 16;
+
+/// One module's sockets.
 pub struct Sockets {
     pub hosted: Option<Hosted>,
-    door: Option<Arc<Door>>,
-    held: Arc<Mutex<Held>>,
+    /// The number a close ended, whose waiting operations end too.
+    pub closed: Option<u64>,
+    post: Post,
+    next: u64,
+    open: HashMap<u64, Handle>,
+    listened: bool,
+    requests: u64,
+    /// Whether a newer build replaced the module, which then takes none.
+    replaced: bool,
+    buffer: Vec<u8>,
 }
 
 /// The reply of these fields.
@@ -141,209 +213,448 @@ fn reply(fields: &[&[u8]]) -> Vec<u8> {
     out
 }
 
-/// An operation that waits, to run on a thread. It gets a test of its own
-/// cancellation and a place for the connection a cancellation shuts down.
-pub type Job = Box<dyn FnOnce(&crate::fetch::Abort) -> Vec<u8> + Send>;
+fn ok() -> Vec<u8> {
+    reply(&[b"ok"])
+}
 
-/// An operation as it starts: a reply when nothing had to wait, else the rest.
-/// Most of a request's operations find their bytes there, so they cost no thread.
-pub enum Op {
-    Done(Vec<u8>),
-    Waits(Job),
+fn refusal(word: &str, why: &str) -> Vec<u8> {
+    reply(&[b"error", word.as_bytes(), why.as_bytes()])
+}
+
+/// `e` as a reply: the word `std/net` reads, and the sentence.
+fn failed(e: &Error) -> Vec<u8> {
+    let word = match e.kind() {
+        // A path with no socket behind it has no server either.
+        ErrorKind::ConnectionRefused | ErrorKind::NotFound => "refused",
+        ErrorKind::ConnectionReset
+        | ErrorKind::ConnectionAborted
+        | ErrorKind::BrokenPipe
+        | ErrorKind::NotConnected => "closed",
+        ErrorKind::AddrInUse => "inUse",
+        ErrorKind::PermissionDenied => "denied",
+        ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable | ErrorKind::TimedOut => {
+            "unreachable"
+        }
+        _ => "other",
+    };
+    let why = e.to_string();
+    refusal(word, why.split(" (os error").next().unwrap_or(&why))
+}
+
+fn closed() -> Vec<u8> {
+    refusal("closed", "the socket is closed")
+}
+
+/// The address of `host` as digits and `port`.
+fn internet(host: &str, port: &str) -> Result<SocketAddr, Vec<u8>> {
+    let written = match host.contains(':') {
+        true => format!("[{host}]:{port}"),
+        false => format!("{host}:{port}"),
+    };
+    let none = |_| refusal("other", &format!("`{host}` port `{port}` is no address"));
+    written.parse().map_err(none)
+}
+
+/// The address that a host and a port name, or a path and no port.
+fn address(host: &str, port: &str) -> Result<SockAddr, Vec<u8>> {
+    match port {
+        "" => SockAddr::unix(host).map_err(|e| failed(&e)),
+        _ => internet(host, port).map(SockAddr::from),
+    }
+}
+
+/// `a` as its host and its port. The two are empty for a Unix socket's.
+fn named(a: Option<SocketAddr>) -> [String; 2] {
+    match a {
+        None => [String::new(), String::new()],
+        Some(SocketAddr::V6(a)) if a.scope_id() != 0 => {
+            [format!("{}%{}", a.ip(), a.scope_id()), a.port().to_string()]
+        }
+        Some(a) => [a.ip().to_canonical().to_string(), a.port().to_string()],
+    }
+}
+
+/// Whether the call would have had to wait. An interrupted one is tried again.
+fn waits(e: &Error) -> bool {
+    matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted)
 }
 
 impl Sockets {
-    /// Whether the module listens: a trap then ends one task, not the program.
-    pub fn listening(&self) -> bool {
-        self.door.is_some()
+    pub fn new(post: Post) -> Sockets {
+        Sockets {
+            hosted: None,
+            closed: None,
+            post,
+            next: 0,
+            open: HashMap::new(),
+            listened: false,
+            requests: 0,
+            replaced: false,
+            buffer: Vec::new(),
+        }
     }
 
-    /// How many requests came. One that a client sent before the answer to its
-    /// last came with that one's bytes, and is not counted.
+    /// Whether the module listens: a trap then ends one task, not the program.
+    pub fn listening(&self) -> bool {
+        self.listened
+    }
+
+    /// How many requests came: the module says which reads begin one.
     pub fn requests(&self) -> u64 {
-        locked(&self.held).requests
+        self.requests
+    }
+
+    fn hold(&mut self, h: Handle) -> String {
+        self.next += 1;
+        self.open.insert(self.next, h);
+        self.next.to_string()
     }
 
     /// Starts the operation that `packed` names.
-    pub fn start(&mut self, packed: &[u8]) -> Op {
-        let refuse = |why: &str| Op::Done(reply(&[b"error", why.as_bytes()]));
-        let Some(f) = crate::wire::fields(packed) else {
-            return refuse("no operation");
-        };
+    pub fn start(&mut self, packed: &[u8]) -> Step {
+        let f = crate::wire::fields(packed).unwrap_or_default();
         let text = |k: usize| String::from_utf8_lossy(f.get(k).copied().unwrap_or_default());
-        let held = Arc::clone(&self.held);
-        let conn: u64 = text(1).parse().unwrap_or(0);
-        let stream = || {
-            let held = locked(&self.held);
-            held.open.get(&conn).and_then(|o| o.stream.try_clone().ok())
-        };
+        let n: u64 = text(1).parse().unwrap_or(0);
+        let done = |r: Result<Vec<u8>, Vec<u8>>| Step::Done(r.unwrap_or_else(|e| e));
         match &*text(0) {
-            "listen" => match self.listen(&text(1), &text(2)) {
-                Ok(r) => Op::Done(r),
-                Err(why) => refuse(&why),
-            },
-            "accept" => {
-                let Some(door) = self.door.clone() else {
-                    return refuse("not listening");
-                };
-                let back = Arc::clone(&door);
-                let hold = move |stream| {
-                    let mut held = locked(&held);
-                    if held.replaced {
-                        back.give_back(vec![stream]);
-                        return Vec::new();
-                    }
-                    held.next += 1;
-                    let id = held.next;
-                    held.open.insert(
-                        id,
-                        Open {
-                            stream,
-                            asked: false,
-                            first: Vec::new(),
-                            answered: false,
-                        },
-                    );
-                    reply(&[b"ok", id.to_string().as_bytes()])
-                };
-                let came = locked(&door.queue).pop_front();
-                match came {
-                    Some(s) => Op::Done(hold(s)),
-                    None => Op::Waits(Box::new(move |abort| {
-                        door.next(|| abort.cancelled()).map_or(Vec::new(), hold)
-                    })),
+            "lookup" => {
+                let host = text(1).into_owned();
+                match host.parse::<std::net::IpAddr>() {
+                    Ok(_) => Step::Done(reply(&[b"ok", host.as_bytes()])),
+                    Err(_) => Step::Runs(Box::new(move |_| lookup(&host))),
                 }
             }
-            how @ ("read" | "poll") => {
-                let Some(mut s) = stream() else {
-                    return refuse("closed");
-                };
-                if let Some(o) = locked(&held).open.get_mut(&conn) {
-                    o.asked = true;
-                    if text(2) == "next" {
-                        o.first.clear();
-                        o.answered = false;
-                    }
-                }
-                let took = move |b: &[u8]| {
-                    let mut held = locked(&held);
-                    if let Some(o) = held.open.get_mut(&conn) {
-                        if o.first.is_empty() && !b.is_empty() {
-                            o.first = b.to_vec();
-                            held.requests += 1;
-                        }
-                    }
-                    reply(&[b"ok", b])
-                };
-                let mut b = vec![0; 16 * 1024];
-                match at_once(&s, |mut s| s.read(&mut b)) {
-                    Err(e) if e.kind() == ErrorKind::WouldBlock && how == "read" => {
-                        Op::Waits(Box::new(move |abort| {
-                            abort.on(&s);
-                            let n = s.read(&mut b).unwrap_or(0);
-                            took(&b[..n])
-                        }))
-                    }
-                    got => Op::Done(took(&b[..got.unwrap_or(0)])),
-                }
-            }
-            "write" => {
-                let Some(mut s) = stream() else {
-                    return refuse("closed");
-                };
-                if let Some(o) = locked(&held).open.get_mut(&conn) {
-                    o.answered = true;
-                }
-                let bytes = f.get(2).copied().unwrap_or_default();
-                let mut at = 0;
-                let sent = at_once(&s, |mut s| {
-                    while at < bytes.len() {
-                        match s.write(&bytes[at..])? {
-                            0 => return Err(ErrorKind::WriteZero.into()),
-                            n => at += n,
-                        }
-                    }
-                    Ok(())
+            "connect" => {
+                let (host, port) = (text(1), text(2));
+                let socket = address(&host, &port).and_then(|a| {
+                    let s = Socket::new(a.domain(), Type::STREAM, None);
+                    let s = s.and_then(|s| s.set_nonblocking(true).map(|()| s));
+                    Ok((s.map_err(|e| failed(&e))?, a))
                 });
-                let said = |ok| reply(&[if ok { b"ok" } else { b"gone" }]);
-                match sent {
-                    Err(e) if e.kind() == ErrorKind::WouldBlock => {
-                        let rest = bytes[at..].to_vec();
-                        Op::Waits(Box::new(move |abort| {
-                            abort.on(&s);
-                            said(s.write_all(&rest).is_ok())
-                        }))
-                    }
-                    sent => Op::Done(said(sent.is_ok())),
+                match socket {
+                    Ok((s, a)) => self.go(Act::Connect(s, a)),
+                    Err(e) => Step::Done(e),
                 }
             }
-            "close" => {
-                let Some(o) = locked(&held).open.remove(&conn) else {
-                    return refuse("closed");
-                };
-                Op::Waits(Box::new(move |abort| {
-                    abort.on(&o.stream);
-                    finish(o.stream);
-                    reply(&[b"ok"])
-                }))
-            }
-            "front" => {
-                let (method, path) = (text(2), text(3));
-                let front = self.hosted.as_ref().and_then(|h| h.dev.as_ref());
-                let r = match front.zip(stream()) {
-                    Some(((_, front), s)) => front(&s, &method, &path),
-                    None => Front::Pass,
-                };
-                let r = match r {
-                    Front::Pass => reply(&[b"pass"]),
-                    Front::Taken => {
-                        locked(&held).open.remove(&conn);
-                        reply(&[b"taken"])
-                    }
-                    Front::Answer(status, kind, body) => {
-                        reply(&[b"ok", status.to_string().as_bytes(), kind.as_bytes(), &body])
-                    }
-                };
-                Op::Done(r)
-            }
-            _ => refuse("no such operation"),
+            "listen" => done(self.listen(&text(1), &text(2))),
+            "door" => Step::Done(self.door()),
+            "bind" => done(self.bind(&text(1), &text(2))),
+            "accept" => self.go(Act::Accept(n)),
+            "read" => self.go(Act::Read {
+                conn: n,
+                most: text(2).parse().unwrap_or(MOST).clamp(1, MOST),
+                request: &*text(3) == "request",
+            }),
+            "write" => self.go(Act::Write {
+                conn: n,
+                bytes: f.get(2).copied().unwrap_or_default().to_vec(),
+                sent: 0,
+            }),
+            "receive" => self.go(Act::Receive(n)),
+            "send" => done(match self.open.get(&n) {
+                Some(Handle::Datagrams(s)) => {
+                    let bytes = f.get(4).copied().unwrap_or_default();
+                    internet(&text(2), &text(3)).and_then(|to| match s.send_to(bytes, to) {
+                        // A full queue drops a datagram, as the network may.
+                        Err(e) if !waits(&e) => Err(failed(&e)),
+                        _ => Ok(ok()),
+                    })
+                }
+                _ => Err(closed()),
+            }),
+            "finish" => done(match self.open.get(&n) {
+                Some(Handle::Stream(s)) => {
+                    let ended = s.socket.shutdown(Shutdown::Write);
+                    ended.map(|()| ok()).map_err(|e| failed(&e))
+                }
+                _ => Err(closed()),
+            }),
+            "close" => self.close(n),
+            "front" => Step::Done(self.front(n, &text(2), &text(3))),
+            what => Step::Done(refusal("other", &format!("no operation `{what}`"))),
         }
     }
 
-    /// Listens at `host` and `port`, or on the door the command opened. The
-    /// reply names the port, who speaks for the server ("" for the module) and
-    /// what each HTML page ends with.
-    fn listen(&mut self, host: &str, port: &str) -> Result<Vec<u8>, String> {
-        if self.door.is_some() {
-            return Err("this program listens already".to_string());
+    /// Runs `act` as far as it can without waiting.
+    pub fn go(&mut self, act: Act) -> Step {
+        let wait = |on: Fd, what, act| {
+            Step::Waits(Wait {
+                on: Some((on, what)),
+                until: None,
+                act,
+            })
+        };
+        let pause = |act| {
+            Step::Waits(Wait {
+                on: None,
+                until: Some(Instant::now() + PAUSE),
+                act,
+            })
+        };
+        match act {
+            Act::Connect(s, a) => {
+                // A connect that failed says so here; asking again says whether
+                // one that began is done.
+                if let Ok(Some(e)) = s.take_error() {
+                    return Step::Done(failed(&e));
+                }
+                match s.connect(&a) {
+                    Err(e) if unix_queue_full(&e, &a) => pause(Act::Connect(s, a)),
+                    Err(e) if connecting(&e) => wait(fd(&s), For::Room, Act::Connect(s, a)),
+                    Err(e) if !connected(&e) => Step::Done(failed(&e)),
+                    _ => {
+                        let _ = s.set_tcp_nodelay(true);
+                        let id = self.hold(Handle::Stream(Stream {
+                            socket: s,
+                            peer: a,
+                            door: None,
+                            request: Request::Answered,
+                        }));
+                        Step::Done(reply(&[b"ok", id.as_bytes()]))
+                    }
+                }
+            }
+            Act::Accept(n) => {
+                let (came, on, door) = match self.open.get(&n) {
+                    _ if self.replaced => return Step::Done(closed()),
+                    Some(Handle::Listener(s, _)) => (s.accept(), fd(s), None),
+                    Some(Handle::Door(d)) => (d.next(), fd(&d.listener), Some(Arc::clone(d))),
+                    _ => return Step::Done(closed()),
+                };
+                let (s, peer) = match came {
+                    Ok(came) => came,
+                    // The client left already.
+                    Err(e) if waits(&e) || e.kind() == ErrorKind::ConnectionAborted => {
+                        return wait(on, For::Input, Act::Accept(n))
+                    }
+                    Err(e) => return pause(Act::Answer(failed(&e))),
+                };
+                let _ = s.set_tcp_nodelay(true);
+                if let Err(e) = s.set_nonblocking(true) {
+                    return Step::Done(failed(&e));
+                }
+                let [host, port] = named(peer.as_socket());
+                let id = self.hold(Handle::Stream(Stream {
+                    socket: s,
+                    peer,
+                    door,
+                    request: Request::Unread,
+                }));
+                Step::Done(reply(&[
+                    b"ok",
+                    id.as_bytes(),
+                    host.as_bytes(),
+                    port.as_bytes(),
+                ]))
+            }
+            Act::Read {
+                conn,
+                most,
+                request,
+            } => {
+                let Some(Handle::Stream(s)) = self.open.get_mut(&conn) else {
+                    return Step::Done(closed());
+                };
+                if request {
+                    s.request = Request::Awaited;
+                }
+                if self.buffer.len() < most {
+                    self.buffer.resize(most, 0);
+                }
+                let act = Act::Read {
+                    conn,
+                    most,
+                    request,
+                };
+                match (&s.socket).read(&mut self.buffer[..most]) {
+                    Ok(k) => {
+                        let got = &self.buffer[..k];
+                        if request && k > 0 {
+                            s.request = Request::Read(got.to_vec());
+                            self.requests += 1;
+                        }
+                        Step::Done(reply(&[b"ok", got]))
+                    }
+                    Err(e) if waits(&e) => wait(fd(&s.socket), For::Input, act),
+                    Err(e) => Step::Done(failed(&e)),
+                }
+            }
+            Act::Write {
+                conn,
+                bytes,
+                mut sent,
+            } => {
+                let Some(Handle::Stream(s)) = self.open.get_mut(&conn) else {
+                    return Step::Done(closed());
+                };
+                s.request = Request::Answered;
+                while sent < bytes.len() {
+                    match (&s.socket).write(&bytes[sent..]) {
+                        Ok(k) => sent += k,
+                        Err(e) if waits(&e) => {
+                            let on = fd(&s.socket);
+                            return wait(on, For::Room, Act::Write { conn, bytes, sent });
+                        }
+                        Err(e) => return Step::Done(failed(&e)),
+                    }
+                }
+                Step::Done(ok())
+            }
+            Act::Receive(n) => {
+                let Some(Handle::Datagrams(s)) = self.open.get(&n) else {
+                    return Step::Done(closed());
+                };
+                if self.buffer.len() < DATAGRAM {
+                    self.buffer.resize(DATAGRAM, 0);
+                }
+                loop {
+                    match s.recv_from(&mut self.buffer) {
+                        Ok((k, from)) => {
+                            let [host, port] = named(Some(from));
+                            return Step::Done(reply(&[
+                                b"ok",
+                                host.as_bytes(),
+                                port.as_bytes(),
+                                &self.buffer[..k],
+                            ]));
+                        }
+                        // Windows says here that an earlier datagram reached nobody.
+                        Err(e) if e.kind() == ErrorKind::ConnectionReset => {}
+                        Err(e) if waits(&e) => return wait(fd(s), For::Input, Act::Receive(n)),
+                        Err(e) => return Step::Done(failed(&e)),
+                    }
+                }
+            }
+            Act::Linger { socket, end, began } => {
+                let mut b = [0; 4096];
+                let now = Instant::now();
+                let mut came = !began;
+                loop {
+                    match (&socket).read(&mut b) {
+                        Ok(1..) if now < end => came = true,
+                        Err(e) if waits(&e) && came && now < end => {
+                            return Step::Waits(Wait {
+                                on: Some((fd(&socket), For::Input)),
+                                until: Some(end.min(now + SILENCE)),
+                                act: Act::Linger {
+                                    socket,
+                                    end,
+                                    began: true,
+                                },
+                            })
+                        }
+                        _ => return Step::Done(ok()),
+                    }
+                }
+            }
+            Act::Answer(r) => Step::Done(r),
         }
-        let (door, who, tail) = match &self.hosted {
-            Some(h) => match &h.dev {
-                Some((tail, _)) => (Arc::clone(&h.door), "front", tail.as_str()),
-                None => (Arc::clone(&h.door), "host", ""),
-            },
-            None => {
-                let port: u16 = port.parse().map_err(|_| "no such port".to_string())?;
-                let door = TcpListener::bind((host, port)).and_then(Door::open);
-                (door.map_err(|e| e.to_string())?, "", "")
+    }
+
+    /// Listens at an address of this machine. The reply names the port, which
+    /// the system chose where the module asked for 0.
+    fn listen(&mut self, host: &str, port: &str) -> Result<Vec<u8>, Vec<u8>> {
+        let (s, port, file) = match port {
+            "" => {
+                let a = address(host, port)?;
+                let s = Socket::new(Domain::UNIX, Type::STREAM, None).and_then(|s| {
+                    s.bind(&a)?;
+                    s.listen(1024)?;
+                    Ok(s)
+                });
+                (s, 0, Some(PathBuf::from(host)))
+            }
+            _ => {
+                let s = TcpListener::bind(internet(host, port)?);
+                let port = s.as_ref().ok().and_then(|s| s.local_addr().ok());
+                (s.map(Socket::from), port.map_or(0, |a| a.port()), None)
             }
         };
-        let port = door.port().to_string();
-        self.door = Some(door);
-        Ok(reply(&[
+        let s = s.and_then(|s| s.set_nonblocking(true).map(|()| s));
+        let s = s.map_err(|e| failed(&e))?;
+        self.listened = true;
+        let id = self.hold(Handle::Listener(s, file));
+        Ok(reply(&[b"ok", id.as_bytes(), port.to_string().as_bytes()]))
+    }
+
+    /// The door the command opened, `none` without one: its number and port, who
+    /// speaks for the server and what each HTML page ends with.
+    fn door(&mut self) -> Vec<u8> {
+        let Some(h) = &self.hosted else {
+            return reply(&[b"none"]);
+        };
+        let (door, port) = (Arc::clone(&h.door), h.door.port().to_string());
+        let (who, tail) = match &h.dev {
+            Some((tail, _)) => ("front", tail.clone()),
+            None => ("host", String::new()),
+        };
+        locked(&door.loops).push(self.post.clone());
+        self.listened = true;
+        let id = self.hold(Handle::Door(door));
+        reply(&[
             b"ok",
+            id.as_bytes(),
             port.as_bytes(),
             who.as_bytes(),
             tail.as_bytes(),
-        ]))
+        ])
     }
 
-    /// Wakes the operations that wait for a connection, one of which was
-    /// cancelled.
-    pub fn cancelled(&self) {
-        if let Some(door) = &self.door {
-            let _queue = locked(&door.queue);
-            door.ready.notify_all();
+    /// Takes a port of this machine for datagrams.
+    fn bind(&mut self, host: &str, port: &str) -> Result<Vec<u8>, Vec<u8>> {
+        let s = UdpSocket::bind(internet(host, port)?);
+        let s = s.and_then(|s| s.set_nonblocking(true).map(|()| s));
+        let s = s.map_err(|e| failed(&e))?;
+        let port = s.local_addr().map_or(0, |a| a.port()).to_string();
+        let id = self.hold(Handle::Datagrams(s));
+        Ok(reply(&[b"ok", id.as_bytes(), port.as_bytes()]))
+    }
+
+    /// Ends the number `n`. What waits on it ends as closed.
+    fn close(&mut self, n: u64) -> Step {
+        self.closed = Some(n);
+        match self.open.remove(&n) {
+            None => Step::Done(closed()),
+            Some(Handle::Stream(s)) => {
+                let _ = s.socket.shutdown(Shutdown::Write);
+                self.go(Act::Linger {
+                    socket: s.socket,
+                    end: Instant::now() + LINGER,
+                    began: false,
+                })
+            }
+            Some(Handle::Listener(_, Some(file))) => {
+                let _ = std::fs::remove_file(file);
+                Step::Done(ok())
+            }
+            Some(_) => Step::Done(ok()),
+        }
+    }
+
+    /// What the command answers itself for a request on connection `n`.
+    fn front(&mut self, n: u64, method: &str, path: &str) -> Vec<u8> {
+        let front = self.hosted.as_ref().and_then(|h| h.dev.as_ref());
+        let (Some((_, front)), Some(Handle::Stream(s))) = (front, self.open.get(&n)) else {
+            return reply(&[b"pass"]);
+        };
+        let Ok(lent) = s.socket.try_clone() else {
+            return reply(&[b"pass"]);
+        };
+        // The host keeps a connection that waits, and the two share the switch.
+        let _ = lent.set_nonblocking(false);
+        let r = front(&TcpStream::from(lent), method, path);
+        if !matches!(r, Front::Taken) {
+            let _ = s.socket.set_nonblocking(true);
+        }
+        match r {
+            Front::Pass => reply(&[b"pass"]),
+            Front::Taken => {
+                self.open.remove(&n);
+                reply(&[b"taken"])
+            }
+            Front::Answer(status, kind, body) => {
+                reply(&[b"ok", status.to_string().as_bytes(), kind.as_bytes(), &body])
+            }
         }
     }
 
@@ -351,76 +662,101 @@ impl Sockets {
     /// to read goes back for the new build to take; one whose request it read
     /// and did not begin to answer gets a 503.
     pub fn replaced(&mut self) {
-        let mut held = locked(&self.held);
-        held.replaced = true;
-        let mut open: Vec<_> = held.open.drain().collect();
-        drop(held);
+        self.replaced = true;
+        let mut open: Vec<_> = self.open.drain().collect();
         open.sort_by_key(|(id, _)| *id);
-        let (asked, unread): (Vec<_>, Vec<_>) =
-            (open.into_iter().map(|(_, o)| o)).partition(|o| o.asked);
-        if let Some(door) = &self.door {
-            door.give_back(unread.into_iter().map(|o| o.stream).collect());
-        }
-        for mut o in asked {
-            if o.answered || o.first.is_empty() {
-                continue;
+        let mut unread = Vec::new();
+        let mut door = None;
+        for (_, h) in open {
+            let Handle::Stream(s) = h else { continue };
+            match s.request {
+                Request::Unread if s.door.is_some() => {
+                    door = s.door;
+                    unread.push((s.socket, s.peer));
+                }
+                Request::Read(first) => rebuilt(&s.socket, &first),
+                _ => {}
             }
-            let line = String::from_utf8_lossy(&o.first);
-            let line = line.lines().next().unwrap_or_default();
-            let request = line.rsplit_once(' ').map_or(line, |(r, _)| r);
-            eprintln!("{request} -> 503 (rebuilt)");
-            let why = "the server was rebuilt";
-            let _ = write!(
-                o.stream,
-                "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\n\
-                 Content-Length: {}\r\nConnection: close\r\n\r\n{why}",
-                why.len()
-            );
-            let _ = o.stream.shutdown(Shutdown::Both);
+        }
+        if let Some(door) = door {
+            door.give_back(unread);
         }
     }
 }
 
-/// What `io` does on `s` without waiting. A connection has one operation at a
-/// time, so none blocks on it meanwhile. An interrupted call waits, which
-/// tries it again.
-fn at_once<T>(
-    s: &TcpStream,
-    io: impl FnOnce(&TcpStream) -> std::io::Result<T>,
-) -> std::io::Result<T> {
-    s.set_nonblocking(true)?;
-    let done = io(s);
-    s.set_nonblocking(false)?;
-    done.map_err(|e| match e.kind() {
-        ErrorKind::Interrupted => ErrorKind::WouldBlock.into(),
-        _ => e,
-    })
+/// Answers the request that begins with `first` on `s` with a 503.
+fn rebuilt(mut s: &Socket, first: &[u8]) {
+    let line = String::from_utf8_lossy(first);
+    let line = line.lines().next().unwrap_or_default();
+    let request = line.rsplit_once(' ').map_or(line, |(r, _)| r);
+    eprintln!("{request} -> 503 (rebuilt)");
+    let why = "the server was rebuilt";
+    let _ = write!(
+        s,
+        "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{why}",
+        why.len()
+    );
+    let _ = s.shutdown(Shutdown::Both);
 }
 
-/// Closes `s` after its last bytes: a client that still sends, such as a body
-/// that was refused, reads the answer before it sees the end. The system resets
-/// a connection closed with bytes unread.
-fn finish(mut s: TcpStream) {
-    let _ = s.shutdown(Shutdown::Write);
-    let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
-    let mut b = [0; 16 * 1024];
-    let until = std::time::Instant::now() + Duration::from_secs(2);
-    while matches!(s.read(&mut b), Ok(1..)) && std::time::Instant::now() < until {}
+/// The addresses of `host`, in the system's order.
+fn lookup(host: &str) -> Vec<u8> {
+    let found = match (host, 0).to_socket_addrs() {
+        Ok(found) => found,
+        Err(e) => {
+            let why = e.to_string();
+            let why = why.rsplit(": ").next().unwrap_or(&why);
+            return refusal("noHost", &format!("{host}: {why}"));
+        }
+    };
+    let mut hosts: Vec<String> = Vec::new();
+    for a in found {
+        let [host, _] = named(Some(a));
+        if !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+    let mut fields: Vec<&[u8]> = vec![b"ok"];
+    fields.extend(hosts.iter().map(|h| h.as_bytes()));
+    reply(&fields)
+}
+
+/// The system's numbers for a connect that goes on, that goes on already, and
+/// that is done. An older Windows says WSAEINVAL for the second.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const CONNECT: ([i32; 4], i32) = ([11, 4, 115, 114], 106);
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+const CONNECT: ([i32; 4], i32) = ([35, 4, 36, 37], 56);
+#[cfg(windows)]
+const CONNECT: ([i32; 4], i32) = ([10035, 10036, 10037, 10022], 10056);
+
+/// Whether a connect that said `e` goes on.
+fn connecting(e: &Error) -> bool {
+    e.raw_os_error().is_some_and(|n| CONNECT.0.contains(&n))
+}
+
+/// Whether `e` says that the socket is connected already.
+fn connected(e: &Error) -> bool {
+    e.raw_os_error() == Some(CONNECT.1)
+}
+
+/// Whether a Unix socket's server has too many connections waiting, for which
+/// a Unix tells no time to ask again.
+fn unix_queue_full(e: &Error, a: &SockAddr) -> bool {
+    cfg!(unix) && a.as_socket().is_none() && e.kind() == ErrorKind::WouldBlock
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The connection number an `accept` that found one replies with.
-    fn accepted(s: &mut Sockets) -> String {
-        match s.start(&reply(&[b"accept"])) {
-            Op::Done(r) => {
-                let f = crate::wire::fields(&r).expect("a reply");
-                String::from_utf8_lossy(f[1]).into_owned()
-            }
-            Op::Waits(_) => panic!("no connection waits"),
-        }
+    /// The second field of the reply to `op` on `n`, which has to come without a wait.
+    fn now(s: &mut Sockets, op: &[&[u8]]) -> Vec<u8> {
+        let Step::Done(r) = s.start(&reply(op)) else {
+            panic!("it waits")
+        };
+        crate::wire::fields(&r).expect("a reply")[1].to_vec()
     }
 
     #[test]
@@ -428,38 +764,36 @@ mod tests {
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("listen");
         let door = Door::open(listener).expect("a door");
         let mut clients = Vec::new();
-        for n in 1..=3 {
+        for n in 1..=4 {
             let mut c = TcpStream::connect(("127.0.0.1", door.port())).expect("connect");
             write!(c, "{n}").expect("write");
             clients.push(c);
-            while locked(&door.queue).len() < n {
-                std::thread::yield_now();
-            }
         }
-        let on = |door: &Arc<Door>| Sockets {
-            door: Some(Arc::clone(door)),
-            ..Sockets::default()
+        let on = |door: &Arc<Door>| {
+            let mut net = crate::fetch::Net::new(Vec::new());
+            net.sockets.hosted = Some(Hosted {
+                door: Arc::clone(door),
+                dev: None,
+            });
+            let n = now(&mut net.sockets, &[b"door"]);
+            (net, n)
         };
-        let mut old = on(&door);
-        let read = accepted(&mut old);
-        let _ = accepted(&mut old);
-        let Op::Done(_) = old.start(&reply(&[b"read", read.as_bytes()])) else {
-            panic!("the first connection's byte came")
-        };
+        let (mut old, at) = on(&door);
+        let old = &mut old.sockets;
+        let read = now(old, &[b"accept", &at]);
+        let _ = now(old, &[b"accept", &at]);
+        let _ = now(old, &[b"accept", &at]);
+        assert_eq!(now(old, &[b"read", &read, b"", b"request"]), b"1");
+        assert_eq!(old.requests(), 1);
         old.replaced();
         // An `accept` that raced with the swap takes nothing either.
-        let Op::Done(late) = old.start(&reply(&[b"accept"])) else {
-            panic!("two connections wait")
-        };
-        assert!(late.is_empty());
+        assert_eq!(now(old, &[b"accept", &at]), b"closed");
 
-        let mut new = on(&door);
-        for want in [b"2", b"3"] {
-            let conn = accepted(&mut new);
-            let Op::Done(r) = new.start(&reply(&[b"read", conn.as_bytes()])) else {
-                panic!("the byte came")
-            };
-            assert_eq!(crate::wire::fields(&r).expect("a reply")[1], want);
+        let (mut new, at) = on(&door);
+        let new = &mut new.sockets;
+        for want in [b"2", b"3", b"4"] {
+            let conn = now(new, &[b"accept", &at]);
+            assert_eq!(now(new, &[b"read", &conn, b"", b"request"]), want);
         }
         let mut said = String::new();
         let _ = clients[0].read_to_string(&mut said);

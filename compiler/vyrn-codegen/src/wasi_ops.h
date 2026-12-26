@@ -1,24 +1,30 @@
 /* What the objects of the native host's operations share: the sockets of each
    system, the packed fields that cross the host boundary, and the operations of
    `wasi_ops.c`. The driver writes this text before each of `wasi_ops.c`,
-   `wasi_net.c` and `wasi_serve.c`. */
+   `wasi_net.c` and `wasi_socket.c`. */
 #ifdef _WIN32
 #define _CRT_SECURE_NO_WARNINGS
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
 typedef SOCKET sock_t;
+typedef WSAPOLLFD poll_t;
+#define sock_poll WSAPoll
 #define NO_SOCK INVALID_SOCKET
 #define sock_close closesocket
 #define SHUT_BOTH SD_BOTH
 #define SHUT_SEND SD_SEND
 #else
 #include <netdb.h>
+#include <netinet/in.h>
+#include <poll.h>
 #include <pthread.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
 typedef int sock_t;
+typedef struct pollfd poll_t;
+#define sock_poll poll
 #define NO_SOCK (-1)
 #define sock_close close
 #define SHUT_BOTH SHUT_RDWR
@@ -31,6 +37,7 @@ typedef int sock_t;
 #define SEND_FLAGS 0
 #endif
 #include <errno.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -102,22 +109,39 @@ SHARED size_t fields(const uint8_t* p, size_t n, struct span** out) {
     return k;
 }
 
+/* How far an operation came without waiting: it is done, it has to block on a
+   thread, or it waits for its socket and is asked again when that is ready. */
+enum { OP_BLOCKS, OP_DONE, OP_WAITS };
+
 /* One operation: the event loop's id for it, its packed bytes, what a
    cancellation does while it blocks (`vyrn_op_blocks`), and the reply once it
-   finished. `run` answers it on a thread and fills `reply`. */
+   finished. `now` runs it as far as it can on the event loop and answers one of
+   the three above; `run` answers it on a thread. Both fill `reply`. */
 struct op {
     int64_t id;
     uint8_t* bytes;
     size_t len;
+    int (*now)(struct op*);
     void (*run)(struct op*);
-    size_t sent; /* how much of a write went out before it had to wait */
+    /* What an operation that waits keeps between two calls of `now`. */
+    size_t sent;       /* how much of a write went out */
+    int began;         /* whether `now` ran before */
+    uint64_t deadline; /* when what it does ends, in `vyrn_ms` */
+    /* What it waits for: `at` becomes ready for `events`, where `at` is one, or
+       the time is `until`, where that is not 0. `of` is the number it is on. */
+    sock_t at;
+    short events;
+    uint64_t until;
+    size_t of;
+    size_t place; /* where it is parked, from 1 */
     void (*stop)(intptr_t);
     void (*end)(intptr_t);
     intptr_t on;
     int cancelled;
-    uint64_t finished; /* 0 while it runs, then its place in finishing order */
+    int finished;
     struct buf reply;
-    struct op *next, *todo;
+    struct op *before, *next; /* in flight, in start order */
+    struct op* then;          /* the next that waits for a thread, or that finished */
 };
 
 /* Guards the operations and whatever an operation shares. */
@@ -133,3 +157,16 @@ int vyrn_op_blocks(struct op* q, void (*stop)(intptr_t), void (*end)(intptr_t), 
 /* `vyrn_op_blocks` on the connection `s`, which a cancellation shuts down and
    which is closed at the end where `close` says so. */
 int vyrn_op_on(struct op* q, sock_t s, int close);
+
+/* Asks each operation that waits on the number `of` again: it was closed. */
+void vyrn_ops_closed(size_t of);
+
+/* Milliseconds that only grow. */
+uint64_t vyrn_ms(void);
+
+/* No call on `s` waits from here, and no child process inherits it. */
+void vyrn_sock_open(sock_t s);
+
+/* Whether the last call on a socket would have had to wait, or was interrupted:
+   it is asked again either way. */
+int vyrn_sock_waits(void);

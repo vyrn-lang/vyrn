@@ -8,6 +8,7 @@
 use crate::fetch::Net;
 use crate::sampler::{self, Sampler, Ticker};
 use crate::workers::{self, Crew, Hand, Image};
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
@@ -167,8 +168,8 @@ struct Waits {
     next: i64,
     /// Each pending timer's deadline and id.
     due: Vec<(u64, i64)>,
-    /// Each pending request's id, in start order.
-    fetches: Vec<i64>,
+    /// Each pending request's id, which counts up.
+    fetches: BTreeSet<i64>,
     /// The requests in flight; a replay sends none.
     net: Net,
     /// The completions still to replay, last first ([`Run::replay`]).
@@ -196,7 +197,7 @@ impl Waits {
             now: 0,
             next: 1,
             due: Vec::new(),
-            fetches: Vec::new(),
+            fetches: BTreeSet::new(),
             net: Net::new(run.test_roots.clone()),
             replay: run.replay.clone().map(|mut r| {
                 r.reverse();
@@ -233,19 +234,19 @@ impl Waits {
     fn start(&mut self, run: fn(&mut Net, i64, Vec<u8>), request: Vec<u8>) -> i64 {
         let id = self.next;
         self.next += 1;
-        self.fetches.push(id);
+        self.fetches.insert(id);
         if self.replay.is_none() {
             run(&mut self.net, id, request);
         }
         id
     }
 
-    /// `vyrn_wait.serve(request)`: one operation on the server's sockets.
-    fn serve(&mut self, request: &[u8]) -> i64 {
+    /// `vyrn_wait.socket(request)`: one operation on the module's sockets.
+    fn socket(&mut self, request: &[u8]) -> i64 {
         let id = self.next;
         self.next += 1;
-        self.fetches.push(id);
-        self.net.serve(id, request);
+        self.fetches.insert(id);
+        self.net.socket(id, request);
         id
     }
 
@@ -253,7 +254,7 @@ impl Waits {
     /// its request is aborted.
     fn cancel(&mut self, id: i64) {
         self.due.retain(|d| d.1 != id);
-        self.fetches.retain(|&f| f != id);
+        self.fetches.remove(&id);
         self.net.cancel(id);
     }
 
@@ -267,9 +268,7 @@ impl Waits {
         if let Some(w) = self.replay.as_mut().and_then(|r| r.pop()) {
             if let Some(i) = self.due.iter().position(|d| d.1 == w.id) {
                 self.now = self.due.remove(i).0;
-            } else if let Some(i) = self.fetches.iter().position(|&f| f == w.id) {
-                self.fetches.remove(i);
-            } else {
+            } else if !self.fetches.remove(&w.id) {
                 return Err(format!("a replayed wake names no pending wait: {}", w.id));
             }
             self.delivered.push(w.clone());
@@ -277,17 +276,18 @@ impl Waits {
         }
         let timer = (0..self.due.len()).min_by_key(|&i| self.due[i]);
         if !self.fetches.is_empty() {
-            let left = match timer {
-                Some(i) if self.wall => Some(std::time::Duration::from_millis(
-                    self.due[i].0.saturating_sub(self.real()),
-                )),
-                _ => None,
-            };
+            // A socket's peer keeps no virtual clock, so a timer takes its time beside one.
+            let real = self.wall || self.net.sockets_wait();
+            let began = std::time::Instant::now();
+            let from = if self.wall { self.real() } else { self.now };
+            let left = timer
+                .filter(|_| real)
+                .map(|i| std::time::Duration::from_millis(self.due[i].0.saturating_sub(from)));
             let short = limit.filter(|l| left.is_none_or(|t| *l < t));
-            if let Some((id, reply)) = self.net.next(short.or(left), !self.wall) {
-                self.fetches.retain(|&f| f != id);
-                if self.wall {
-                    self.now = self.real();
+            if let Some((id, reply)) = self.net.next(short.or(left), !real) {
+                self.fetches.remove(&id);
+                if real {
+                    self.now = from + began.elapsed().as_millis() as u64;
                 }
                 return Ok(Next::Wake(self.deliver(id, Some(reply))));
             }
@@ -660,6 +660,7 @@ fn open(
     gen: Option<vyrn_genwasm::GenState>,
     crew: Option<Crew>,
 ) -> Result<(Store<Host>, wasmtime::Instance), String> {
+    let foreign = module.foreign(run)?;
     let policy = wasi::Policy {
         ambient: Some(std::env::current_dir().map_err(|e| format!("cwd: {e}"))?),
         capture_stdout: run.capture_stdout,
@@ -699,7 +700,7 @@ fn open(
                 type Start = fn(&mut Waits, Vec<u8>) -> i64;
                 let start: Start = match name {
                     "hostFetch" => |w, request| w.start(Net::start, request),
-                    "hostServe" => |w, request| w.serve(&request),
+                    "hostSocket" => |w, request| w.socket(&request),
                     "hostProcess" => |w, request| w.start(Net::process, request),
                     _ => unreachable!("this host has no operation `{name}`"),
                 };
@@ -736,6 +737,7 @@ fn open(
             )?;
             link_workers(linker)?;
             link_gpu(linker)?;
+            link_foreign(linker, module, foreign.as_ref())?;
             // After `sweep`, a `vyrn` import is an `extern fn` the program reaches.
             // Only a browser page supplies that namespace. A terminal answers each
             // name with `trap::extern_unavailable`'s sentence on fd 2, then exit 1,
@@ -780,6 +782,57 @@ fn open(
     )?;
     store.data_mut().x.sampler = ticker.map(|t| (Sampler::new(), t));
     Ok((store, inst))
+}
+
+/// The imports of the C functions `module` calls, over `loaded`.
+fn link_foreign(
+    linker: &mut wasmtime::Linker<Host>,
+    module: &Compiled,
+    loaded: Option<&Arc<crate::clib::Loaded>>,
+) -> wasmtime::Result<()> {
+    let Some(loaded) = loaded else { return Ok(()) };
+    for imp in module.module.imports() {
+        if imp.module() != vyrn_codegen::cglue::IMPORTS {
+            continue;
+        }
+        let (Some(k), Some(ty)) = (
+            (module.foreign.0.iter()).position(|r| r.import == imp.name()),
+            imp.ty().func().cloned(),
+        ) else {
+            continue;
+        };
+        let loaded = loaded.clone();
+        let ret = ty.results().next();
+        linker.func_new(imp.module(), imp.name(), ty, move |mut c, args, out| {
+            use wasmtime::{Val, ValType};
+            // One slot at least, for the result.
+            let mut slots: Vec<u64> = (args.iter())
+                .map(|v| match *v {
+                    Val::I32(n) => u64::from(n as u32),
+                    Val::I64(n) => n as u64,
+                    Val::F32(n) => u64::from(n),
+                    Val::F64(n) => n,
+                    _ => 0,
+                })
+                .chain([0])
+                .collect();
+            let mem = (c.data().wasi.mem).ok_or_else(|| wasmtime::Error::msg("no memory"))?;
+            if let Err(why) = loaded.call(k, mem.data_mut(&mut c), &mut slots) {
+                c.data_mut().wasi.write_err(trap::line(&why).as_bytes());
+                return Err(wasi::Exit(1).into());
+            }
+            if let Some(o) = out.first_mut() {
+                *o = match ret {
+                    Some(ValType::I32) => Val::I32(slots[0] as i32),
+                    Some(ValType::F32) => Val::F32(slots[0] as u32),
+                    Some(ValType::F64) => Val::F64(slots[0]),
+                    _ => Val::I64(slots[0] as i64),
+                };
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
 }
 
 /// The sampler of a guest under [`Gauge::Time`].
@@ -898,11 +951,30 @@ pub struct Compiled {
     translate: std::time::Duration,
     checks: Arc<Vec<String>>,
     info: Arc<Info>,
+    /// The C functions it calls, and their libraries once an instance opened them.
+    foreign: Arc<(
+        Vec<vyrn_codegen::cglue::Row>,
+        std::sync::OnceLock<Arc<crate::clib::Loaded>>,
+    )>,
     /// Each export that waits, by name, with its declared result kind ([`waiting_exports`]).
     waiting: Arc<std::collections::HashMap<String, String>>,
 }
 
 impl Compiled {
+    /// The C libraries it calls, compiled and loaded by the first instance.
+    fn foreign(&self, run: &Run) -> Result<Option<Arc<crate::clib::Loaded>>, String> {
+        let (rows, loaded) = &*self.foreign;
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        if let Some(l) = loaded.get() {
+            return Ok(Some(l.clone()));
+        }
+        let root = run.argv.first().map_or("", |a| a.as_str());
+        let l = Arc::new(crate::clib::Loaded::open(rows, root)?);
+        Ok(Some(loaded.get_or_init(|| l).clone()))
+    }
+
     /// The crew for one instance of a module that starts jobs. A measured run has none, because
     /// it looks at one instance: `std/par` then runs each job where it is started.
     fn crew(&self, run: &Run) -> Option<Crew> {
@@ -939,6 +1011,7 @@ pub fn compile(bytes: &[u8], gauge: Gauge) -> Result<Compiled, String> {
             Err(_) => format!("wasm: {e:?}"),
         }
     })?;
+    let foreign = Arc::new((crate::clib::rows(bytes)?, Default::default()));
     let info = Arc::new(Info::read(bytes, sites.clone(), &module));
     Ok(Compiled {
         module,
@@ -950,6 +1023,7 @@ pub fn compile(bytes: &[u8], gauge: Gauge) -> Result<Compiled, String> {
                 .map_or_else(Vec::new, |c| c.split('\n').map(str::to_string).collect()),
         ),
         info,
+        foreign,
         waiting: Arc::new(waiting_exports(bytes)),
     })
 }

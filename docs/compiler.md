@@ -191,7 +191,8 @@ the playground serves an embedded `std/`. The loader:
   imports it, and `std/json` and similar modules when a builtin that lives in
   one is mentioned;
 - enforces the fences: only `std/runtime` may import `std/mem`, and nothing
-  may import `std/runtime` (`runtime_fence`). The audience (`audience.rs`)
+  may import `std/runtime` (`runtime_fence`), or `std/c`, whose import
+  `foreign::expand` writes. The audience (`audience.rs`)
   and the floor (`floor.rs`) fence the rest.
 
 A thread's later loads reuse what one text alone decides: a module's parse and
@@ -391,10 +392,10 @@ The kernel knows no surface syntax. It judges core bodies.
   rules.
 - Effect (`vyrn_lower::effects`). A body's effect set is the join of its own
   atoms and its callees' sets, taken to a fixpoint by `fixpoint::solve`,
-  callees first. The lattice is `vyrn_frontend::effects::Effect`, twenty
-  effects: `alloc`, the I/O effects, `extern`, `serve`, `process`, module state, `trap`,
+  callees first. The lattice is `vyrn_frontend::effects::Effect`, twenty-one
+  effects: `alloc`, the I/O effects, `extern`, `foreign`, `socket`, `process`, module state, `trap`,
   generation-only, `waits`, `net` and `unbounded`, which no atom has: a loop
-  that may not end (`verdict::unbounded_loop`) or a cycle of calls gives it. An atom of `net`, `serve` or `process` also waits
+  that may not end (`verdict::unbounded_loop`) or a cycle of calls gives it. An atom of `net`, `socket` or `process` also waits
   (`Effect::set`). The floor asks it what an artifact reaches
   (`effects::reaches`), and the kernel asks it which globals a call may
   write (`effects::writes_state`), because such a call ends every borrow of
@@ -989,9 +990,9 @@ of about `PART` bytes that compile in parallel. A call into another text cannot
 inline, so each text holds `gnu_inline` copies of the small functions it
 calls, and only the declarations it names.
 
-A module that imports a host wait but `sleep` also links `wasi_ops.c`, the
-threads its operations run on, and one that imports `vyrn_wait.serve` the
-sockets `wasi_serve.c`. One that imports `vyrn_wait.fetch` links the client `wasi_net.c`,
+A module that imports a host wait but `sleep` also links `wasi_ops.c`, which
+polls the operations that wait for a socket and runs the ones that block on
+threads, and one that imports `vyrn_wait.socket` links `wasi_socket.c`. One that imports `vyrn_wait.fetch` links the client `wasi_net.c`,
 rustls-ffi's static library and an object of the roots. `vyrn-cli/build.rs`
 builds the library with fat LTO through a cargo of its own, takes `rustls.h`
 from rustls-ffi's include directory and writes the roots of
@@ -1002,14 +1003,34 @@ roots' object name hashes the PEM, so a `VYRN_TEST_TLS_ROOT` build gets an
 entry of its own. `wasi_net.c` loads the PEM through rustls-ffi's
 `rustls_root_cert_store_builder_add_pem`.
 
+### C libraries
+
+`foreign.rs` holds what an `extern "library"` declaration means. A C type is a
+record of one private field no source can spell. `foreign::expand` runs at the
+end of a module's parse and keeps a bodiless function that takes only scalars,
+byte blocks and arrays. A Vyrn function around it, parsed from text, has the
+signature as written and is what the module's calls and function values reach.
+So the checker, the memory judgment and the emitter see an extern and an
+ordinary function. The program's names stand in that text by number, so none is
+taken for a generated one.
+
+The emitter imports the bodiless one from `vyrn_c`, and `cglue.rs` writes its
+C into the custom section `vyrn:c`, for each import the sweep keeps. Every C
+function has one shape: the module's memory and an array of 64-bit slots in,
+the result in slot 0, and an error text or `NULL` out. `clib.rs` compiles the
+text beside the library's headers with the flags that hold a declaration to
+them (`cglue::FLAGS`). A native build links the objects, and `wasi_host_c`
+writes each import's call; `vyrn run` links them into a shared library and
+calls it through `dlopen`, one call at a time.
+
 ### Host waits
 
 A host wait is an `intrinsic fn` whose `prelude::intrinsic_ops` row is
 `Spec::HostWait`: `hostSleep` (`std/task`), `hostFetch` (`std/fetch`),
-`hostServe` (`std/serve`) and `hostProcess` (`std/process`), each an import of `vyrn_wait`. Its call starts the operation, takes the host's id
+`hostSocket` (`std/net`) and `hostProcess` (`std/process`), each an import of `vyrn_wait`. Its call starts the operation, takes the host's id
 and waits on it; the wake's payload is its result. `hostFetch` declares `net`,
-so it is the floor's `net` carrier (`floor::declared_carriers`), as `hostServe`
-is the `serve` one and `hostProcess` the `process` one. `print`'s buffer is
+so it is the floor's `net` carrier (`floor::declared_carriers`), as `hostSocket`
+is the `socket` one and `hostProcess` the `process` one. `print`'s buffer is
 written before the call and after each wake, so what was printed shows while the
 program waits.
 
@@ -1034,14 +1055,27 @@ hosts, `process.c`: `vyrn run` links it as `gpu.c` (`vyrn-cli/build.rs`). A job
 starts before the import returns and is waited for on a thread, and a
 cancellation runs what unblocks it (`vyrn_op_blocks`, `Abort::blocks`).
 
-`hostServe`'s request is an operation on the server's sockets: `listen`, a host
-and a port; `accept`; or `read`, `poll`, `write` or `close`, and a connection's
-number. `read` waits for bytes and `poll` answers those there now. A reply is
-`ok` and what the operation gives, `gone` for a write to a client that left, or
-`error` and why. HTTP is `std/http1`'s and the server `std/serve`'s, so a host
-holds no HTTP: the embedded one is `vyrn-cli/src/sockets.rs`, the native one
-`wasi_serve.c`. `vyrn serve` and `vyrn dev` open the port before the program
-starts, for their workers and rebuilds to share, and answer `listen` with it.
+`hostSocket`'s request is an operation on the module's sockets: `lookup` a
+host's addresses; `connect`, `listen` or `bind` an address, a host as digits and
+a port, or a path and no port for a Unix socket; `accept`; `read`, `write` and
+`finish` a connection; `receive` and `send` datagrams; or `close`. A socket is a
+number. A reply is `ok` and what the operation gives, or `error`, the word that
+`std/net` reads as a `NetError`, and the system's sentence. `std/net` packs them
+all, `std/serve` stands on it and `std/http1` reads HTTP, so a host holds no
+protocol: the embedded one is `vyrn-cli/src/sockets.rs`, the native one
+`wasi_socket.c`.
+
+No socket blocks. An operation runs as far as it can when it starts; one that has
+to wait says for what, and the event loop polls all of those at once
+(`fetch::Net::wait`, `vyrn_op_wait`) and runs each again when its socket is ready
+or its time came. So a connection that waits costs no thread, a read waits beside
+a write, and a cancelled read leaves its bytes for the next. A name lookup alone
+takes a thread, whose reply wakes the poll through a socket of the loop's own.
+
+`vyrn serve` and `vyrn dev` open the port before the program starts, for their
+workers and rebuilds to share, and answer the operation `door` with it. A `read`
+that ends in `request` begins a request: the host counts it, and answers 503
+where a rebuild ends the program before it does.
 `dev` also puts its front, the page's files and `/__reload`, before `handle`
 (the operation `front`). `tests/all/serve.rs` runs its stream, WebSocket, wait
 and trap tests on both hosts. Once a module listens, both hosts give a trapped

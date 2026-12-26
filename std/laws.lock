@@ -36,6 +36,13 @@ bench	formatDuration
 bench	benchMeasure
 bench	benchOne
 bench	benchJson
+c	textForC
+c	bytesForC
+c	bytesFromC
+c	textFromC
+c	needPointer
+c	needBytesFromC
+c	needTextFromC
 cli	readArgv
 cli	cliFlag
 cli	cliValue
