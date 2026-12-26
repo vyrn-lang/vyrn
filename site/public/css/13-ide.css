@@ -108,9 +108,9 @@
 .idewrap.splitzone .idemain:not(.second) > .welcome::after { content: ""; position: absolute; background: color-mix(in oklab, var(--accent) 12%, transparent); inset: 0 0 0 60%; border-left: 1px dashed var(--accent); pointer-events: none; }
 .idewrap .idemain > .welcome { position: relative; }
 
-.ctxmenu { position: fixed; z-index: 70; min-width: 12rem; background: var(--paper); border: 1px solid var(--rule); box-shadow: 0 10px 30px color-mix(in oklab, var(--ink) 22%, transparent); padding: 4px; }
+.ctxmenu { position: fixed; inset: auto; margin: 0; min-width: 12rem; background: var(--paper); border: 1px solid var(--rule); box-shadow: 0 10px 30px color-mix(in oklab, var(--ink) 22%, transparent); padding: 4px; }
 .ctxmenu .mi { display: flex; align-items: center; gap: var(--s3); width: 100%; text-align: left; border: 0; background: none; cursor: pointer; padding: 6px 10px; font: var(--t-meta)/1.3 var(--sans); color: var(--ink); }
-.ctxmenu .mi:hover { background: color-mix(in oklab, var(--accent) 12%, transparent); }
+.ctxmenu .mi:is(:hover, :focus-visible) { outline: 0; background: color-mix(in oklab, var(--accent) 12%, transparent); }
 .ctxmenu .sep { height: 1px; margin: 4px 6px; background: var(--hair); }
 
 @media (max-width: 900px) {
