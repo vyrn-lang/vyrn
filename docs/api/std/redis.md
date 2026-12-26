@@ -18,9 +18,11 @@ fn greeting(name: String) -> Result<String, RedisError> {
 }
 ```
 
-A `Redis` keeps its connections open and hands each command a free one, so a
-program makes one and shares it. A command that waits lets other tasks run.
-`all` sends many commands at once and waits once.
+A `Redis` keeps its connections open, so a program makes one and shares it. A
+command that waits lets other tasks run, and the commands that several tasks
+ask for in the meantime go to the server together, on one connection. One that
+may wait at the server, such as `BLPOP`, and one that sends much get a
+connection of their own. `all` sends many commands at once and waits once.
 
 ## RedisOffline
 
@@ -98,7 +100,7 @@ value, or a list, a refusal or bytes that are not UTF-8.
 ## Redis
 
 ```vyrn
-type Redis = { pool: Int64 }
+type Redis = { pool: Int64, lane: Int64 }
 ```
 
 A Redis server. It is a plain value, so module state, a record and a forked

@@ -16,13 +16,15 @@
 /// }
 /// ```
 ///
-/// A `Redis` keeps its connections open and hands each command a free one, so a
-/// program makes one and shares it. A command that waits lets other tasks run.
-/// `all` sends many commands at once and waits once.
+/// A `Redis` keeps its connections open, so a program makes one and shares it. A
+/// command that waits lets other tasks run, and the commands that several tasks
+/// ask for in the meantime go to the server together, on one connection. One that
+/// may wait at the server, such as `BLPOP`, and one that sends much get a
+/// connection of their own. `all` sends many commands at once and waits once.
 
 import { assert, assertEq, panic } from "std/assert"
 import { Listener, NetError } from "std/net"
-import { join, sleep } from "std/task"
+import { Bell, awaitBell, cancel, join, newBell, ringBell, sleep } from "std/task"
 import { stringFromBytes } from "std/text"
 import {
     Encrypted, Fault, Inbox, Line, Place, Speaks, Wire, closePool, enterApart, keep, lineOf, newPool,
@@ -80,16 +82,21 @@ impl RedisReply {
 
 /// A Redis server. It is a plain value, so module state, a record and a forked
 /// task may hold it, and each copy means the same connections.
-export type Redis = { pool: Int64 }
+export type Redis = { pool: Int64, lane: Int64 }
 
 /// Commands that change what a connection is for. The next command would meet
 /// the change, because connections are shared.
-fn unshared() -> Array<String> {
-    return [
-        "AUTH", "DISCARD", "EXEC", "HELLO", "MONITOR", "MULTI", "PSUBSCRIBE", "QUIT", "RESET", "SELECT",
-        "SSUBSCRIBE", "SUBSCRIBE", "UNWATCH", "WATCH",
-    ]
-}
+let unshared: Array<String> = [
+    "AUTH", "DISCARD", "EXEC", "HELLO", "MONITOR", "MULTI", "PSUBSCRIBE", "QUIT", "RESET", "SELECT",
+    "SSUBSCRIBE", "SUBSCRIBE", "UNWATCH", "WATCH",
+]
+
+/// Commands that the server may answer late, when another client adds an element
+/// or a replica answers.
+let late: Array<String> = [
+    "BLMOVE", "BLMPOP", "BLPOP", "BRPOP", "BRPOPLPUSH", "BZMPOP", "BZPOPMAX", "BZPOPMIN", "WAIT",
+    "WAITAOF",
+]
 
 /// Writes `n` and the end of a line after `mark`.
 fn putCount(out: modify Array<UInt8>, mark: UInt8, n: Int64) {
@@ -286,13 +293,145 @@ fn placed(address: String, roots: String) -> Result<Place, String> {
     })
 }
 
-/// Sends the `n` commands in `out` on a free connection of `db`.
-fn sent(db: Redis, out: Array<UInt8>, n: Int64) -> Result<Array<RedisReply>, RedisError> {
+/// Sends the `n` commands in `out` on a connection of `db` that no other command
+/// uses meanwhile.
+fn sentApart(db: Redis, out: Array<UInt8>, n: Int64) -> Result<Array<RedisReply>, RedisError> {
     let permit = held(await seatIn(db.pool))?
-    let mut line = held(await lineOf(db, Redis { pool: db.pool }))?
+    let mut line = held(await lineOf(db, Redis { pool: db.pool, lane: db.lane }))?
     let r = await exchanged(line, out, n)
     keep(db.pool, line)
     return r
+}
+
+/// A task that waits for the answers to `count` commands.
+type Ask = { number: Int64, count: Int64, bell: Bell }
+
+/// The commands that tasks asked for since the last ones left, and whether a task
+/// takes them to the server.
+type Lane = { out: Array<UInt8>, asks: Array<Ask>, busy: Bool }
+
+let mut lanes: Array<Lane> = []
+let mut asked: Int64 = 0
+/// The answers to ask `number`, which its task did not take yet.
+type Ready = { number: Int64, came: Result<Array<RedisReply>, RedisError> }
+
+let mut ready: Array<Ready> = []
+/// The asks whose task was cancelled before the answers came.
+let mut left: Map<Int64, Bool> = [:]
+
+/// The wait for the answers to ask `number`. Where it is cancelled, its release
+/// says that nobody takes them.
+type Wait = { number: Int64, over: Bool }
+
+impl Owned for Wait {
+    fn release(consume self) {
+        if self.over {
+            return
+        }
+        match takeReady(self.number) { Some(_) => {}, None => { left[self.number] = true } }
+    }
+}
+
+/// The answers to ask `number`, once they came.
+fn takeReady(number: Int64) -> Option<Result<Array<RedisReply>, RedisError>> {
+    for i in 0..ready.length {
+        if ready[i].number == number {
+            let r = ready.swapRemove(i)
+            return Some(consume r.came)
+        }
+    }
+    return None
+}
+
+/// Hands `r` to the task that asked.
+fn answer(ask: Ask, r: consume Result<Array<RedisReply>, RedisError>) {
+    if left.has(ask.number) {
+        left.remove(ask.number)
+        return
+    }
+    ready.push(Ready { number: ask.number, came: r })
+    ringBell(ask.bell)
+}
+
+/// Sends `out`, the commands of `asks`, and hands each task its answers as they
+/// come. `done` counts the asks served.
+fn served(db: Redis, out: Array<UInt8>, asks: Array<Ask>, done: modify Int64) -> Result<Bool, RedisError> {
+    let permit = held(await seatIn(db.pool))?
+    let mut line = held(await lineOf(db, Redis { pool: db.pool, lane: db.lane }))?
+    line.state = 0
+    online(await line.wire.write(out))?
+    for ask in asks {
+        let mut got: Array<RedisReply> = []
+        for _ in 0..ask.count {
+            got.push(await taken(line)?)
+        }
+        done = done + 1
+        answer(ask, Ok(got))
+    }
+    line.state = 'I'
+    keep(db.pool, line)
+    return Ok(true)
+}
+
+/// Takes what tasks ask for to the server until nobody asks. It is a task of its
+/// own, so cancelling one that asked takes nothing from the others.
+fn carried(db: consume Redis) -> Int64 {
+    let lane = db.lane
+    while lanes[lane].asks.length > 0 {
+        let now = lanes.replace(lane, Lane { out: [], asks: [], busy: true })
+        let mut done = 0
+        if let Err(e) = await served(db, now.out, now.asks, done) {
+            for i in done..now.asks.length {
+                answer(now.asks[i], Err(e.copy()))
+            }
+        }
+        // The tasks that got an answer run first, so what they ask next leaves
+        // together.
+        if now.asks.length > 1 {
+            await sleep(0)
+        }
+    }
+    lanes[lane].busy = false
+    return 0
+}
+
+/// The most bytes that commands on the shared connection send at once: more would
+/// hold up the commands of other tasks.
+fn mostShared() -> Int64 {
+    return 65536
+}
+
+/// Sends the `n` commands in `out` with those of other tasks. `apart` asks for a
+/// connection of their own.
+fn sent(db: Redis, out: consume Array<UInt8>, n: Int64, apart: Bool) -> Result<Array<RedisReply>, RedisError> {
+    if apart || out.length > mostShared() {
+        return await sentApart(db, out, n)
+    }
+    asked = asked + 1
+    let mut wait = Wait { number: asked, over: false }
+    let bell = newBell()
+    let lane = db.lane
+    lanes[lane].out.append(out)
+    lanes[lane].asks.push(Ask { number: wait.number, count: n, bell: bell.copy() })
+    if !lanes[lane].busy {
+        lanes[lane].busy = true
+        let carrier = fork carried(Redis { pool: db.pool, lane: lane })
+        drop carrier
+    }
+    while true {
+        if let Some(r) = takeReady(wait.number) {
+            wait.over = true
+            return r
+        }
+        await awaitBell(bell)
+    }
+    return Err(strange())
+}
+
+/// Whether the server may answer `parts` late.
+fn mayWait(parts: Array<String>) -> Bool {
+    let word = parts[0].toUpper()
+    return late.includes(word) || (word == "XREAD" || word == "XREADGROUP") && parts.any(p -> p.toUpper() == "BLOCK")
 }
 
 /// Why `parts` is no command for a shared connection.
@@ -301,7 +440,7 @@ fn refusedPart(parts: Array<String>) -> Option<RedisError> {
         return Some(RedisRefused("a command has a name"))
     }
     let word = parts[0].toUpper()
-    if unshared().includes(word) {
+    if unshared.includes(word) {
         return Some(RedisRefused("`\{word}` changes the connection, which other commands share"))
     }
     return None
@@ -330,7 +469,8 @@ impl Redis {
     /// and lead to a public authority or to one of the PEM certificates
     /// `roots`. `redis+unix:///run/redis.sock?db=1` names a Unix socket.
     fn at(address: String, most: Int64 where value >= 1 = 10, roots: String = "") -> Redis {
-        return Redis { pool: newPool(placed(address, roots), most) }
+        lanes.push(Lane { out: [], asks: [], busy: false })
+        return Redis { pool: newPool(placed(address, roots), most), lane: lanes.length - 1 }
     }
 
     /// Runs any command. Each part is one argument, so no value becomes a
@@ -349,23 +489,25 @@ impl Redis {
         }
         let mut out: Array<UInt8> = []
         putCommand(out, parts)
-        return only(await sent(self, out, 1))
+        return only(await sent(self, out, 1, mayWait(parts)))
     }
 
     /// Runs each of `commands`, sent together, and answers in their order. One
     /// that the server refuses has a `RedisRefused` for its answer.
     fn all(self, commands: Array<Array<String>>) -> Result<Array<RedisReply>, RedisError> {
         let mut out: Array<UInt8> = []
+        let mut waits = false
         for c in commands {
             if let Some(e) = refusedPart(c) {
                 return Err(e)
             }
+            waits = waits || mayWait(c)
             putCommand(out, c)
         }
         if commands.length == 0 {
             return Ok([])
         }
-        return await sent(self, out, commands.length)
+        return await sent(self, out, commands.length, waits)
     }
 
     /// Runs `commands` as one step: no other client's command runs between
@@ -380,7 +522,7 @@ impl Redis {
             putCommand(out, c)
         }
         putCommand(out, ["EXEC"])
-        let mut got = await sent(self, out, commands.length + 2)?
+        let mut got = await sent(self, out, commands.length + 2, false)?
         let done = got.swapRemove(commands.length + 1)
         for r in got {
             if let RedisRefused(why) = r {
@@ -434,7 +576,7 @@ impl Redis {
             putPart(out, bytes("EX"))
             putPart(out, bytes(seconds.toString()))
         }
-        only(await sent(self, out, 1))?
+        only(await sent(self, out, 1, false))?
         return Ok(true)
     }
 
@@ -492,7 +634,7 @@ impl Redis {
         if channels.length == 0 {
             return Err(RedisRefused("a subscription names a channel"))
         }
-        let mut line = held(await enterApart(self, Redis { pool: self.pool }))?
+        let mut line = held(await enterApart(self, Redis { pool: self.pool, lane: self.lane }))?
         let mut words = ["SUBSCRIBE"]
         for c in channels {
             words.push(c.copy())
@@ -566,7 +708,7 @@ test "an address names the server" {
 
 /// A server that answers each piece it reads with the next of `says`, a few
 /// bytes at a time, and then closes.
-fn served(l: consume Listener, says: consume Array<String>) -> Result<String, NetError> {
+fn serving(l: consume Listener, says: consume Array<String>) -> Result<String, NetError> {
     let c = await l.accept()?
     let mut heard = ""
     for s in says {
@@ -588,7 +730,7 @@ test "answers in pieces, a refusal and a lost connection" {
         panic("no port")
     }
     let port = l.port
-    let server = fork served(l, [
+    let server = fork serving(l, [
         "+PONG\r\n",
         "$5\r\na\r\nbc\r\n",
         "*3\r\n:1\r\n$-1\r\n*1\r\n+x\r\n-ERR no\r\n",
@@ -610,4 +752,67 @@ test "answers in pieces, a refusal and a lost connection" {
     assertEq(shown(await db.command([])), "a command has a name")
     db.close()
     assertEq(shown(await db.command(["GET", "k"])), "the database was closed")
+}
+
+/// Tells whether each of `n` keys reads back as this task wrote it.
+fn kept(db: consume Redis, task: Int64, n: Int64) -> Bool {
+    for i in 0..n {
+        let want = "\{task}:\{i}"
+        if shown(await db.command(["ECHO", want.copy()])) != want {
+            return false
+        }
+    }
+    return true
+}
+
+/// A server that answers `ECHO` and `PING`, and counts the pieces it reads.
+fn echoes(l: consume Listener) -> Int64 {
+    let mut pieces = 0
+    let Ok(c) = await l.accept() else {
+        return 0
+    }
+    while true {
+        let b = await c.read(65536) ?? []
+        if b.length == 0 {
+            return pieces
+        }
+        pieces = pieces + 1
+        let mut out = ""
+        let lines = String.fromBytesOr(b, "?").split("\r\n")
+        for i in 0..lines.length {
+            if lines[i] == "PING" {
+                out = out + "+PONG\r\n"
+            } else if lines[i] == "ECHO" && i + 2 < lines.length {
+                out = out + "\{lines[i + 1]}\r\n\{lines[i + 2]}\r\n"
+            }
+        }
+        if let Err(_) = await c.write(bytes(out)) {
+            return pieces
+        }
+    }
+    return pieces
+}
+
+test "the commands of many tasks leave together, and a cancelled one takes nothing" {
+    let Ok(l) = await Listener.open("127.0.0.1", 0) else {
+        panic("no port")
+    }
+    let db = Redis.at("redis://127.0.0.1:\{l.port}", 1)
+    let server = fork echoes(l)
+    let mut tasks: Array<Task<Bool>> = []
+    let mut gone: Array<Task<Bool>> = []
+    for i in 0..20 {
+        tasks.push(fork kept(db.copy(), i, 10))
+        gone.push(fork kept(db.copy(), 100 + i, 1000))
+    }
+    for t in consume gone {
+        await sleep(0)
+        cancel(t)
+    }
+    for t in consume tasks {
+        assert(await join(t))
+    }
+    db.close()
+    // 20 tasks ask 10 times: far fewer pieces than their 200 commands.
+    assert(await join(server) < 100)
 }
