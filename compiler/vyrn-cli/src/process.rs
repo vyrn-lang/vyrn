@@ -78,7 +78,7 @@ pub fn start(request: Vec<u8>) -> Step {
     // SAFETY: the operation keeps `request`, whose bytes the job reads, until the job ended.
     let job = At(unsafe { vyrn_job_start(request.as_ptr(), request.len(), &mut reply) });
     if job.0.is_null() {
-        return Step::Done(reply.take());
+        return Step::done(reply.take());
     }
     Step::Runs(Box::new(move |abort| {
         abort.blocks(Box::new(move || job.stop()));

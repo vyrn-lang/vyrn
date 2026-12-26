@@ -37,3 +37,14 @@ done
 "
     );
 }
+
+/// A read or an accept that is cancelled when its reply is ready gives back what came, and two
+/// writes that wait on one connection send one after the other.
+#[test]
+fn a_cancelled_operation_loses_nothing_on_both_engines() {
+    let said = on_both_engines(&net_dir(), "lost.vyrn");
+    assert_eq!(
+        said,
+        "exit Some(0)\nole\nwhole\nwhole\nok ok mixed: false\n"
+    );
+}

@@ -21,7 +21,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::poll::{poll, For, Waker, Watch};
-use crate::sockets::{Act, Sockets, Step, Wait};
+use crate::sockets::{Act, Sockets, Step, Undo, Wait};
 
 /// The operations in flight and the channel their threads' replies come back on.
 pub struct Net {
@@ -35,7 +35,7 @@ pub struct Net {
     parked: Vec<Parked>,
     watched: Vec<Watch>,
     /// The replies not yet delivered, in arrival order.
-    held: VecDeque<(i64, Vec<u8>)>,
+    held: VecDeque<(i64, Vec<u8>, Undo)>,
     /// The replies delivered since the sockets were last looked at.
     since: u32,
     /// Whether a [`Bell`] rang since [`Net::rang`] was last asked.
@@ -232,7 +232,7 @@ impl Net {
     /// What operation `id`, which has no thread, came to.
     fn step(&mut self, id: i64, step: Step) {
         match step {
-            Step::Done(reply) => self.held.push_back((id, reply)),
+            Step::Done(reply, undo) => self.held.push_back((id, reply, undo)),
             Step::Waits(Wait { on, until, act }) => {
                 if self.watched.is_empty() {
                     self.watched
@@ -297,8 +297,8 @@ impl Net {
         std::mem::take(&mut self.rung)
     }
 
-    /// Aborts operation `id`: its reply is never posted. One that waits for a
-    /// connection's bytes leaves the connection as it was.
+    /// Aborts operation `id`: its reply is never posted. What came for it already
+    /// goes to the next operation that asks for it.
     pub fn cancel(&mut self, id: i64) {
         match self.flying.remove(&id) {
             None => {}
@@ -310,11 +310,17 @@ impl Net {
             }
             Some(None) => {
                 if let Some(k) = self.parked.iter().rposition(|p| p.id == id) {
-                    self.unpark(k);
+                    let p = self.unpark(k);
+                    self.sockets.cancelled(&p.act);
                 }
             }
         }
-        self.held.retain(|h| h.0 != id);
+        let done = self.held.iter().position(|h| h.0 == id);
+        if let Some((_, reply, undo)) = done.and_then(|k| self.held.remove(k)) {
+            if let Some(n) = self.sockets.undo(reply, undo) {
+                self.again(|p| p.act.of() == Some(n));
+            }
+        }
     }
 
     /// Takes in what came on the channel.
@@ -329,7 +335,7 @@ impl Net {
             Post::RING => self.rung = true,
             Post::BACK => self.again(|p| matches!(p.act, Act::Accept(_))),
             // A cancellation may have come after the thread looked.
-            _ if self.flying.contains_key(&id) => self.held.push_back((id, reply)),
+            _ if self.flying.contains_key(&id) => self.held.push_back((id, reply, Undo::Nothing)),
             _ => {}
         }
     }
@@ -396,7 +402,7 @@ impl Net {
             if let Some(got) = at.and_then(|at| self.held.remove(at)) {
                 self.flying.remove(&got.0);
                 self.since += 1;
-                return Some(got);
+                return Some((got.0, got.1));
             }
             if self.flying.is_empty() || last {
                 return None;

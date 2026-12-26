@@ -101,6 +101,11 @@ struct Stream {
     /// The door it came through.
     door: Option<Arc<Door>>,
     request: Request,
+    /// The bytes that a read brought which was cancelled before its reply came.
+    back: Vec<u8>,
+    /// The writes that wait, in start order: the first goes on, so the bytes of
+    /// two never mix.
+    writes: VecDeque<u64>,
 }
 
 /// How far the module is with a request on a connection it answers.
@@ -118,10 +123,35 @@ enum Request {
 /// What a number of the module's stands for.
 enum Handle {
     Stream(Stream),
-    /// A listener, and the file it leaves behind.
-    Listener(Socket, Option<PathBuf>),
-    Door(Arc<Door>),
+    Listener(Listener),
     Datagrams(UdpSocket),
+}
+
+/// What takes connections.
+struct Listener {
+    from: From,
+    /// The replies of the accepts that were cancelled before their reply came: the
+    /// next accept answers one.
+    back: VecDeque<Vec<u8>>,
+}
+
+/// Where a listener's connections come from.
+enum From {
+    /// A port or a path of the module's own, and the file that goes with it.
+    Own(Socket, Option<PathBuf>),
+    Door(Arc<Door>),
+}
+
+/// What to do with the reply of an operation that was cancelled when it was done,
+/// so that no byte and no connection is lost.
+pub enum Undo {
+    Nothing,
+    /// The bytes go back to this connection. The flag says that they began a request.
+    Read(u64, bool),
+    /// The next accept of this listener takes the reply.
+    Accept(u64),
+    /// Nobody knows the new socket's number, so it closes.
+    Open(u64),
 }
 
 /// An operation that began: what it still has to do.
@@ -138,6 +168,8 @@ pub enum Act {
         conn: u64,
         bytes: Vec<u8>,
         sent: usize,
+        /// Its place in the connection's `writes`, 0 before it waited.
+        ticket: u64,
     },
     Receive(u64),
     /// Reads a closed connection to its end: a client that still sends, such as
@@ -173,7 +205,7 @@ pub struct Wait {
 
 /// What an operation came to.
 pub enum Step {
-    Done(Vec<u8>),
+    Done(Vec<u8>, Undo),
     Waits(Wait),
     /// The system has no way to ask without blocking.
     Runs(Job),
@@ -196,6 +228,7 @@ pub struct Sockets {
     pub closed: Option<u64>,
     post: Post,
     next: u64,
+    tickets: u64,
     open: HashMap<u64, Handle>,
     listened: bool,
     requests: u64,
@@ -279,6 +312,19 @@ fn waits(e: &Error) -> bool {
     matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted)
 }
 
+impl Step {
+    /// It is done, and a cancellation loses nothing.
+    pub fn done(reply: Vec<u8>) -> Step {
+        Step::Done(reply, Undo::Nothing)
+    }
+}
+
+/// The number that the reply of an accept gives.
+fn opened(r: &[u8]) -> u64 {
+    let n = crate::wire::fields(r).and_then(|f| std::str::from_utf8(f.get(1)?).ok()?.parse().ok());
+    n.unwrap_or(0)
+}
+
 impl Sockets {
     pub fn new(post: Post) -> Sockets {
         Sockets {
@@ -286,6 +332,7 @@ impl Sockets {
             closed: None,
             post,
             next: 0,
+            tickets: 0,
             open: HashMap::new(),
             listened: false,
             requests: 0,
@@ -315,12 +362,12 @@ impl Sockets {
         let f = crate::wire::fields(packed).unwrap_or_default();
         let text = |k: usize| String::from_utf8_lossy(f.get(k).copied().unwrap_or_default());
         let n: u64 = text(1).parse().unwrap_or(0);
-        let done = |r: Result<Vec<u8>, Vec<u8>>| Step::Done(r.unwrap_or_else(|e| e));
+        let done = |r: Result<Vec<u8>, Vec<u8>>| Step::done(r.unwrap_or_else(|e| e));
         match &*text(0) {
             "lookup" => {
                 let host = text(1).into_owned();
                 match host.parse::<std::net::IpAddr>() {
-                    Ok(_) => Step::Done(reply(&[b"ok", host.as_bytes()])),
+                    Ok(_) => Step::done(reply(&[b"ok", host.as_bytes()])),
                     Err(_) => Step::Runs(Box::new(move |_| lookup(&host))),
                 }
             }
@@ -333,12 +380,12 @@ impl Sockets {
                 });
                 match socket {
                     Ok((s, a)) => self.go(Act::Connect(s, a)),
-                    Err(e) => Step::Done(e),
+                    Err(e) => Step::done(e),
                 }
             }
-            "listen" => done(self.listen(&text(1), &text(2))),
-            "door" => Step::Done(self.door()),
-            "bind" => done(self.bind(&text(1), &text(2))),
+            "listen" => self.opens(|s| s.listen(&text(1), &text(2))),
+            "door" => Step::done(self.door()),
+            "bind" => self.opens(|s| s.bind(&text(1), &text(2))),
             "accept" => self.go(Act::Accept(n)),
             "read" => self.go(Act::Read {
                 conn: n,
@@ -349,6 +396,7 @@ impl Sockets {
                 conn: n,
                 bytes: f.get(2).copied().unwrap_or_default().to_vec(),
                 sent: 0,
+                ticket: 0,
             }),
             "receive" => self.go(Act::Receive(n)),
             "send" => done(match self.open.get(&n) {
@@ -370,8 +418,8 @@ impl Sockets {
                 _ => Err(closed()),
             }),
             "close" => self.close(n),
-            "front" => Step::Done(self.front(n, &text(2), &text(3))),
-            what => Step::Done(refusal("other", &format!("no operation `{what}`"))),
+            "front" => Step::done(self.front(n, &text(2), &text(3))),
+            what => Step::done(refusal("other", &format!("no operation `{what}`"))),
         }
     }
 
@@ -396,12 +444,12 @@ impl Sockets {
                 // A connect that failed says so here; asking again says whether
                 // one that began is done.
                 if let Ok(Some(e)) = s.take_error() {
-                    return Step::Done(failed(&e));
+                    return Step::done(failed(&e));
                 }
                 match s.connect(&a) {
                     Err(e) if unix_queue_full(&e, &a) => pause(Act::Connect(s, a)),
                     Err(e) if connecting(&e) => wait(fd(&s), For::Room, Act::Connect(s, a)),
-                    Err(e) if !connected(&e) => Step::Done(failed(&e)),
+                    Err(e) if !connected(&e) => Step::done(failed(&e)),
                     _ => {
                         let _ = s.set_tcp_nodelay(true);
                         let id = self.hold(Handle::Stream(Stream {
@@ -409,17 +457,24 @@ impl Sockets {
                             peer: a,
                             door: None,
                             request: Request::Answered,
+                            back: Vec::new(),
+                            writes: VecDeque::new(),
                         }));
-                        Step::Done(reply(&[b"ok", id.as_bytes()]))
+                        Step::Done(reply(&[b"ok", id.as_bytes()]), Undo::Open(self.next))
                     }
                 }
             }
             Act::Accept(n) => {
-                let (came, on, door) = match self.open.get(&n) {
-                    _ if self.replaced => return Step::Done(closed()),
-                    Some(Handle::Listener(s, _)) => (s.accept(), fd(s), None),
-                    Some(Handle::Door(d)) => (d.next(), fd(&d.listener), Some(Arc::clone(d))),
-                    _ => return Step::Done(closed()),
+                let l = match self.open.get_mut(&n) {
+                    Some(Handle::Listener(l)) if !self.replaced => l,
+                    _ => return Step::done(closed()),
+                };
+                if let Some(back) = l.back.pop_front() {
+                    return Step::Done(back, Undo::Accept(n));
+                }
+                let (came, on, door) = match &l.from {
+                    From::Own(s, _) => (s.accept(), fd(s), None),
+                    From::Door(d) => (d.next(), fd(&d.listener), Some(Arc::clone(d))),
                 };
                 let (s, peer) = match came {
                     Ok(came) => came,
@@ -431,7 +486,7 @@ impl Sockets {
                 };
                 let _ = s.set_tcp_nodelay(true);
                 if let Err(e) = s.set_nonblocking(true) {
-                    return Step::Done(failed(&e));
+                    return Step::done(failed(&e));
                 }
                 let [host, port] = named(peer.as_socket());
                 let id = self.hold(Handle::Stream(Stream {
@@ -439,13 +494,11 @@ impl Sockets {
                     peer,
                     door,
                     request: Request::Unread,
+                    back: Vec::new(),
+                    writes: VecDeque::new(),
                 }));
-                Step::Done(reply(&[
-                    b"ok",
-                    id.as_bytes(),
-                    host.as_bytes(),
-                    port.as_bytes(),
-                ]))
+                let r = reply(&[b"ok", id.as_bytes(), host.as_bytes(), port.as_bytes()]);
+                Step::Done(r, Undo::Accept(n))
             }
             Act::Read {
                 conn,
@@ -453,7 +506,7 @@ impl Sockets {
                 request,
             } => {
                 let Some(Handle::Stream(s)) = self.open.get_mut(&conn) else {
-                    return Step::Done(closed());
+                    return Step::done(closed());
                 };
                 if request {
                     s.request = Request::Awaited;
@@ -466,43 +519,72 @@ impl Sockets {
                     most,
                     request,
                 };
-                match (&s.socket).read(&mut self.buffer[..most]) {
+                let got = match s.back.len() {
+                    0 => (&s.socket).read(&mut self.buffer[..most]),
+                    k => (&s.back[..k.min(most)]).read(&mut self.buffer),
+                };
+                match got {
                     Ok(k) => {
                         let got = &self.buffer[..k];
+                        s.back.drain(..k.min(s.back.len()));
                         if request && k > 0 {
                             s.request = Request::Read(got.to_vec());
                             self.requests += 1;
                         }
-                        Step::Done(reply(&[b"ok", got]))
+                        Step::Done(reply(&[b"ok", got]), Undo::Read(conn, request))
                     }
                     Err(e) if waits(&e) => wait(fd(&s.socket), For::Input, act),
-                    Err(e) => Step::Done(failed(&e)),
+                    Err(e) => Step::done(failed(&e)),
                 }
             }
             Act::Write {
                 conn,
                 bytes,
                 mut sent,
+                mut ticket,
             } => {
                 let Some(Handle::Stream(s)) = self.open.get_mut(&conn) else {
-                    return Step::Done(closed());
+                    return Step::done(closed());
                 };
                 s.request = Request::Answered;
-                while sent < bytes.len() {
+                let mut said = match s.writes.front() {
+                    Some(&first) if first != ticket => None,
+                    _ => Some(ok()),
+                };
+                while said.is_some() && sent < bytes.len() {
                     match (&s.socket).write(&bytes[sent..]) {
                         Ok(k) => sent += k,
-                        Err(e) if waits(&e) => {
-                            let on = fd(&s.socket);
-                            return wait(on, For::Room, Act::Write { conn, bytes, sent });
+                        Err(e) if waits(&e) => said = None,
+                        Err(e) => {
+                            said = Some(failed(&e));
+                            break;
                         }
-                        Err(e) => return Step::Done(failed(&e)),
                     }
                 }
-                Step::Done(ok())
+                if let Some(said) = said {
+                    s.writes.retain(|t| *t != ticket);
+                    return Step::done(said);
+                }
+                if ticket == 0 {
+                    self.tickets += 1;
+                    ticket = self.tickets;
+                    s.writes.push_back(ticket);
+                }
+                let on = fd(&s.socket);
+                wait(
+                    on,
+                    For::Room,
+                    Act::Write {
+                        conn,
+                        bytes,
+                        sent,
+                        ticket,
+                    },
+                )
             }
             Act::Receive(n) => {
                 let Some(Handle::Datagrams(s)) = self.open.get(&n) else {
-                    return Step::Done(closed());
+                    return Step::done(closed());
                 };
                 if self.buffer.len() < DATAGRAM {
                     self.buffer.resize(DATAGRAM, 0);
@@ -511,7 +593,7 @@ impl Sockets {
                     match s.recv_from(&mut self.buffer) {
                         Ok((k, from)) => {
                             let [host, port] = named(Some(from));
-                            return Step::Done(reply(&[
+                            return Step::done(reply(&[
                                 b"ok",
                                 host.as_bytes(),
                                 port.as_bytes(),
@@ -521,7 +603,7 @@ impl Sockets {
                         // Windows says here that an earlier datagram reached nobody.
                         Err(e) if e.kind() == ErrorKind::ConnectionReset => {}
                         Err(e) if waits(&e) => return wait(fd(s), For::Input, Act::Receive(n)),
-                        Err(e) => return Step::Done(failed(&e)),
+                        Err(e) => return Step::done(failed(&e)),
                     }
                 }
             }
@@ -543,11 +625,52 @@ impl Sockets {
                                 },
                             })
                         }
-                        _ => return Step::Done(ok()),
+                        _ => return Step::done(ok()),
                     }
                 }
             }
-            Act::Answer(r) => Step::Done(r),
+            Act::Answer(r) => Step::done(r),
+        }
+    }
+
+    /// `make` adds a socket.
+    fn opens(&mut self, make: impl FnOnce(&mut Self) -> Result<Vec<u8>, Vec<u8>>) -> Step {
+        match make(self) {
+            Ok(r) => Step::Done(r, Undo::Open(self.next)),
+            Err(e) => Step::done(e),
+        }
+    }
+
+    /// The operation whose `reply` was `undo`'s was cancelled before the reply came.
+    /// Answers the number whose waiting operations go on with it.
+    pub fn undo(&mut self, reply: Vec<u8>, undo: Undo) -> Option<u64> {
+        let n = match undo {
+            Undo::Nothing => return None,
+            Undo::Read(n, _) | Undo::Accept(n) | Undo::Open(n) => n,
+        };
+        match (undo, self.open.get_mut(&n)) {
+            (Undo::Read(_, request), Some(Handle::Stream(s))) => {
+                let bytes = crate::wire::fields(&reply).and_then(|f| f.get(1).copied());
+                let bytes = bytes.unwrap_or_default();
+                if request && !bytes.is_empty() {
+                    s.request = Request::Awaited;
+                    self.requests -= 1;
+                }
+                s.back.splice(..0, bytes.iter().copied());
+            }
+            (Undo::Accept(_), Some(Handle::Listener(l))) => l.back.push_back(reply),
+            (Undo::Accept(_), _) => drop(self.open.remove(&opened(&reply))),
+            _ => drop(self.open.remove(&n)),
+        }
+        Some(n)
+    }
+
+    /// `act` was cancelled while it waited: the writes after it go on.
+    pub fn cancelled(&mut self, act: &Act) {
+        if let Act::Write { conn, ticket, .. } = act {
+            if let Some(Handle::Stream(s)) = self.open.get_mut(conn) {
+                s.writes.retain(|t| t != ticket);
+            }
         }
     }
 
@@ -573,7 +696,10 @@ impl Sockets {
         let s = s.and_then(|s| s.set_nonblocking(true).map(|()| s));
         let s = s.map_err(|e| failed(&e))?;
         self.listened = true;
-        let id = self.hold(Handle::Listener(s, file));
+        let id = self.hold(Handle::Listener(Listener {
+            from: From::Own(s, file),
+            back: VecDeque::new(),
+        }));
         Ok(reply(&[b"ok", id.as_bytes(), port.to_string().as_bytes()]))
     }
 
@@ -590,7 +716,10 @@ impl Sockets {
         };
         locked(&door.loops).push(self.post.clone());
         self.listened = true;
-        let id = self.hold(Handle::Door(door));
+        let id = self.hold(Handle::Listener(Listener {
+            from: From::Door(door),
+            back: VecDeque::new(),
+        }));
         reply(&[
             b"ok",
             id.as_bytes(),
@@ -614,7 +743,7 @@ impl Sockets {
     fn close(&mut self, n: u64) -> Step {
         self.closed = Some(n);
         match self.open.remove(&n) {
-            None => Step::Done(closed()),
+            None => Step::done(closed()),
             Some(Handle::Stream(s)) => {
                 let _ = s.socket.shutdown(Shutdown::Write);
                 self.go(Act::Linger {
@@ -623,11 +752,16 @@ impl Sockets {
                     began: false,
                 })
             }
-            Some(Handle::Listener(_, Some(file))) => {
-                let _ = std::fs::remove_file(file);
-                Step::Done(ok())
+            Some(Handle::Listener(l)) => {
+                if let From::Own(_, Some(file)) = l.from {
+                    let _ = std::fs::remove_file(file);
+                }
+                for r in l.back {
+                    self.open.remove(&opened(&r));
+                }
+                Step::done(ok())
             }
-            Some(_) => Step::Done(ok()),
+            Some(_) => Step::done(ok()),
         }
     }
 
@@ -753,7 +887,7 @@ mod tests {
 
     /// The second field of the reply to `op` on `n`, which has to come without a wait.
     fn now(s: &mut Sockets, op: &[&[u8]]) -> Vec<u8> {
-        let Step::Done(r) = s.start(&reply(op)) else {
+        let Step::Done(r, _) = s.start(&reply(op)) else {
             panic!("it waits")
         };
         crate::wire::fields(&r).expect("a reply")[1].to_vec()
