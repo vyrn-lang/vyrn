@@ -209,7 +209,7 @@ A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(
 - `for x in xs { .. }` visits each element. `for x in consume xs` takes each element as an owned value and leaves `xs` dead after the loop.
 - `push` on a fixed `Array<T, N>` is refused, because its length is part of its type. `std/inline`'s `concat(a, b)` consumes two and answers an `Array<T, N + M>`, and `append(a, x)` an `Array<T, N + 1>`.
 
-A nested store writes through a field or an element: `r.a.b = v`, `xs[i] = v`, `xs[i].f = v` and `t.xs[k] = v` are legal, to any depth: `xs[i].f.g = v` too. An index runs once, also where the statement reads the place it stores to: `xs[next()].push(v)` and `xs[next()] += 1` call `next` once. A user container's `atSet` answers its step wherever the step sits: `h.bag[0] = v`, `bs[0][0].f = v`.
+A nested store writes through a field or an element: `r.a.b = v`, `xs[i] = v`, `xs[i].f = v` and `t.xs[k] = v` are legal, to any depth: `xs[i].f.g = v` and `xs[i].f.push(v)` too. An index runs once, also where the statement reads the place it stores to: `xs[next()].push(v)` and `xs[next()] += 1` call `next` once. A user container's `atSet` answers its step wherever the step sits: `h.bag[0] = v`, `bs[0][0].f = v`.
 
 ### Map
 

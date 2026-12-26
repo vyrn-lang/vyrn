@@ -633,39 +633,37 @@ pub(crate) fn push_has_place(view: View<'_>, open: usize, answers: &HashSet<Stri
 
 /// The place a rebuild call such as `x.push(v)` writes back to when its value
 /// is discarded, or the push lands on a copy: its root's name and id, and the
-/// step below the root. `sq.push(v)` is `sq = @push(sq, v)`, `r.f.push(v)` is
-/// `r.f = @push(r.f, v)`, `a[i].push(v)` is `a[i] = @push(a[i], v)`; an
-/// index that calls runs once ([`hoist_operands`]). `pop`, `swapRemove` and
-/// `remove` return a value and mutate, so they stay calls over their place.
-/// `None` where `e` is no rebuild call over one of these places.
-fn write_back(e: &Expr) -> Option<(&str, Id, Option<At<'_>>)> {
+/// steps below the root, root first. `sq.push(v)` is `sq = @push(sq, v)`,
+/// `r.f.push(v)` is `r.f = @push(r.f, v)`, `a[i].f.push(v)` is
+/// `a[i].f = @push(a[i].f, v)`; [`hoist_operands`] keeps an index that calls to
+/// one evaluation. `pop`, `swapRemove` and `remove` return a value and mutate, so
+/// they stay calls over their place. `None` where `e` is no rebuild call over
+/// one of these places.
+fn write_back(e: &Expr) -> Option<(&str, Id, Vec<At<'_>>)> {
     let Expr::Call { name, args, .. } = e else {
         return None;
     };
     if !crate::prelude::rebuilds(name) {
         return None;
     }
-    fn root(e: &Expr) -> Option<(&str, Id)> {
-        match e {
-            Expr::Var { name, id, .. } => Some((name.as_str(), *id)),
-            _ => None,
-        }
-    }
-    match args.first()? {
-        Expr::Field { expr, field, .. } => {
-            let (name, id) = root(expr)?;
-            Some((name, id, Some(At::Field(field))))
-        }
-        Expr::Call {
-            name: at, args: i, ..
-        } if at == crate::project::AT && i.len() == 2 => {
-            let (name, id) = root(&i[0])?;
-            Some((name, id, Some(At::Index(&i[1]))))
-        }
-        recv => {
-            let (name, id) = root(recv)?;
-            Some((name, id, None))
-        }
+    let mut steps = Vec::new();
+    let mut place = args.first()?;
+    loop {
+        place = match place {
+            Expr::Var { name, id, .. } => {
+                steps.reverse();
+                return Some((name.as_str(), *id, steps));
+            }
+            Expr::Field { expr, field, .. } => {
+                steps.push(At::Field(field));
+                expr
+            }
+            Expr::Call { name, args, .. } if name == crate::project::AT && args.len() == 2 => {
+                steps.push(At::Index(&args[1]));
+                &args[0]
+            }
+            _ => return None,
+        };
     }
 }
 
@@ -754,17 +752,26 @@ fn stored(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) -> Option<Stmt> {
     if let Expr::Call { args, .. } = e {
         hoist_operands(&mut args[0], line, once);
     }
-    let (recv, id, step) = write_back(e)?;
-    let (recv, at, step) = (recv.to_string(), id.col(), step.map(At::to_step));
+    let (recv, id, steps) = write_back(e)?;
+    let (recv, at) = (recv.to_string(), id.col());
+    let mut steps: Vec<Step> = steps.into_iter().map(At::to_step).collect();
+    let leaf = steps.pop();
     let e = std::mem::replace(e, Expr::Bool(false, Id::NEW));
-    Some(match step {
+    Some(match leaf {
         None => Stmt::Assign {
             id: Id::at(at),
             name: recv,
             value: e,
             line,
         },
-        Some(step) => Stmt::store(recv, step, e, (line, at)),
+        Some(leaf) => Stmt::Store {
+            id: Id::at(at),
+            name: recv,
+            base: steps,
+            leaf,
+            value: e,
+            line,
+        },
     })
 }
 
@@ -5950,10 +5957,9 @@ test \"t\" {{ assert(c(1) == 1) }}"
     }
 
     #[test]
-    fn push_on_a_deeper_field_chain_is_rejected() {
-        // `r.a.b.push(x)` is a parse error, never a silent copy.
-        let src =
-            "fn main() -> Int64 { let mut r: R = R { a: A { b: [] } }  r.a.b.push(1)  return 0 }";
+    fn push_on_a_field_of_a_temporary_is_rejected() {
+        // `make().a.b.push(x)` is a parse error, never a silent copy.
+        let src = "fn main() -> Int64 { make().a.b.push(1)  return 0 }";
         let e = parse(lex(src).unwrap()).unwrap_err();
         assert!(
             e.message.contains("no place to write back to"),

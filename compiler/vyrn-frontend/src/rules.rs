@@ -1325,9 +1325,9 @@ rules! {
     PushNoPlace {}
         "this `push` has no place to write back to, so it \
         would silently do nothing. Its receiver must be an \
-        assignable place: a variable (`xs.push(v)`), a \
-        record field (`r.xs.push(v)`), or an array element \
-        (`a[i].push(v)`), not a temporary or a deeper chain.";
+        assignable place: a variable (`xs.push(v)`), or a \
+        record field or an array element of one (`r.xs.push(v)`, \
+        `a[i].xs.push(v)`), not a temporary.";
     TemplateNoHole { name }
         "a tagged template `{name}\"..\"` needs at least one `\\{{ }}` \
         interpolation; use a plain string otherwise";

@@ -4042,24 +4042,6 @@ impl Stmt {
         }
     }
 
-    /// Returns the store `name <leaf> = value` at `line`, with `name` spelled
-    /// at column `col` and no node id yet.
-    pub fn store(
-        name: impl Into<String>,
-        leaf: Step,
-        value: Expr,
-        (line, col): (usize, usize),
-    ) -> Self {
-        Stmt::Store {
-            name: name.into(),
-            base: Vec::new(),
-            leaf,
-            value,
-            line,
-            id: Id::at(col),
-        }
-    }
-
     /// Returns `return value` at `line`, with no id yet.
     pub fn ret(value: Expr, line: usize) -> Self {
         Stmt::Return {
