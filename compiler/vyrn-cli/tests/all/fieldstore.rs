@@ -679,12 +679,13 @@ fn a_handed_over_slot_keeps_what_the_call_reads_and_the_result() {
 }
 
 /// Module state that may hold an argument, and a callee for each way it can change under the
-/// argument: a store, a store two calls down, one through a function value, one in one generic
-/// instance, and a read of the module state a `modify` argument is.
+/// argument: a store, a store two calls down, one through a function value and one in one generic
+/// instance. `renamed` writes module state through its `modify` parameter.
 const ALIASED: &str = r#"type P = { a: Int64, b: Int64 }
 
 let mut g: P = P { a: 1, b: 2 }
-let mut xs: Array<Int64> = [1, 2, 3]
+let mut names: Array<String> = ["a".copy()]
+let mut turns: Int64 = 0
 
 protocol Note {
     fn note(read self)
@@ -712,8 +713,10 @@ fn mid() {
     bump()
 }
 
-fn peek() -> Int64 {
-    return g.a
+fn renamed(x: modify Array<String>) -> Int64 {
+    turns = turns + 1
+    x.push("b\{turns}")
+    return x.length
 }
 
 fn direct(x: P) -> Int64 {
@@ -736,27 +739,18 @@ fn noted<T: Note>(x: P, t: T) -> Int64 {
     return x.a
 }
 
-fn modified(x: modify P) -> Int64 {
-    x.a = x.a + 1000
-    return peek()
-}
-
-fn grown(x: modify Array<Int64>) -> Int64 {
-    x.push(9)
-    return xs.length
-}
-
 fn main() -> Int64 {
     print("\{direct(g)} \{twoDown(g)} \{through(g, calm)} \{through(g, bump)}")
-    print("\{noted(g, true)} \{noted(g, 100)} \{modified(g)} \{g.a}")
-    print("\{grown(xs)} \{xs.length}")
+    print("\{noted(g, true)} \{noted(g, 100)} \{g.a}")
+    print("\{renamed(names)} \{renamed(names)} \{names[2]}")
     return 0
 }
 import { print } from "std/io"
 "#;
 
-/// An argument module state may hold is copied in when the callee may store into that state, or,
-/// for `modify`, read it: each callee prints what the copy prints, under the free audit.
+/// An argument module state may hold is copied in when the callee may store into that state:
+/// each callee prints what the copy prints, under the free audit. A `modify` one is written where
+/// it lies, though the callee stores into other module state.
 #[test]
 fn an_argument_module_state_may_hold_keeps_its_entry_copy() {
     let dir = scratch("aliased");
@@ -773,10 +767,7 @@ fn an_argument_module_state_may_hold_keeps_its_entry_copy() {
             out.status.code(),
             String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
         ),
-        (
-            Some(0),
-            "1 101 201 201\n301 301 401 1401\n3 4\n".to_string()
-        ),
+        (Some(0), "1 101 201 201\n301 301 401\n2 3 b2\n".to_string()),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -1450,5 +1441,47 @@ fn main() -> Int64 {
              2 r3 s3 v3\nnone\nsaw why 3\nno: why 3\nno: why 3\nno: why 3\n",
             ""
         )
+    );
+}
+
+/// A generic parameter of a record type written in place binds by the fields of
+/// the argument, whatever its name and its other fields, and so does a payload.
+#[test]
+fn a_generic_record_parameter_binds_by_the_fields_of_the_argument() {
+    let dir = scratch("record-parameter");
+    let file = dir.join("s.vyrn");
+    std::fs::write(
+        &file,
+        r##"import { print } from "std/io"
+type Box<T> = { value: T }
+type Two<T> = { tag: String, value: T }
+type Deep<T> = { box: Box<T>, value: Array<T> }
+type W<T> = { value: { v: T } }
+type Empty = {}
+type Wrap<T> = Empty | W<T>
+type Name = { n: Bool, v: String }
+fn said<T: Show>(x: Wrap<T>) -> String { return match x { Empty => "none", W(c) => "\{c.v}" } }
+fn both<T: Copy, U: Show>(b: { value: Array<T> }, c: { tag: U }) -> String { return "\{b.value.length} \{c.tag}" }
+fn main() -> Int64 {
+    print(both(Deep { box: Box { value: "q" }, value: ["a", "b"] }, Two { tag: "tt" + "x", value: 3 }))
+    let f: fn(Box<Int64>) -> Int64 = b -> b.value
+    print("\{f(Box { value: 9 })}")
+    print(said(W(Name { n: true, v: "a" + "b" })))
+    return 0
+}
+"##,
+    )
+    .unwrap();
+    let out = vyrn()
+        .arg("run")
+        .arg(&file)
+        .env("VYRN_LEAK_CHECK", "1")
+        .output()
+        .expect("vyrn run");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        (out.status.code(), text.as_ref(), err.as_ref()),
+        (Some(0), "2 ttx\n9\nab\n", "")
     );
 }

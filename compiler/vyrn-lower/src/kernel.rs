@@ -257,7 +257,7 @@ enum Write<'s> {
     Modify(&'s Arg),
     /// The callee may store into these globals
     /// ([`crate::effects::writes_state`]).
-    State(Vec<String>),
+    State(Vec<vyrn_frontend::ast::Name>),
 }
 
 /// Whether a store at `rel`, a path under a container's header, lands in an
@@ -317,13 +317,21 @@ fn writes_of<'s>(
 }
 
 /// The globals the call row `r` may store into: its callee's.
-fn writes_state_of(state: &StateCallees, frame: Option<FnId>, r: &Rhs) -> Vec<String> {
+fn writes_state_of(
+    state: &StateCallees,
+    frame: Option<FnId>,
+    r: &Rhs,
+) -> Vec<vyrn_frontend::ast::Name> {
     state_of(r.callees(), frame, state)
 }
 
 /// The globals the declared releases `runs` may store into, by the effect
 /// judgment of the frame `frame`.
-fn release_state(runs: &[String], frame: Option<FnId>, state: &StateCallees) -> Vec<String> {
+fn release_state(
+    runs: &[String],
+    frame: Option<FnId>,
+    state: &StateCallees,
+) -> Vec<vyrn_frontend::ast::Name> {
     state_of(runs.iter().map(String::as_str), frame, state)
 }
 
@@ -333,7 +341,7 @@ fn state_of<'c>(
     callees: impl IntoIterator<Item = &'c str>,
     frame: Option<FnId>,
     state: &StateCallees,
-) -> Vec<String> {
+) -> Vec<vyrn_frontend::ast::Name> {
     let mut gs = (callees.into_iter())
         .map(|c| crate::effects::writes_state(state, frame, c))
         .reduce(|mut gs, more| {
@@ -494,7 +502,7 @@ impl Writes<'_> {
                 Write::Release(k) => self.alias.contains(&k),
                 Write::State(gs) => match &self.on {
                     Root::N(_) => true,
-                    Root::G(g) => gs.contains(g),
+                    Root::G(g) => gs.iter().any(|w| **w == *g),
                 },
             });
         if hit {
@@ -1163,7 +1171,7 @@ impl<'b> Kernel<'b> {
         // under a global.
         if let Write::State(gs) = w {
             for g in gs {
-                let whole = Arg::Place(Place::Global(g));
+                let whole = Arg::Place(Place::Global(g.to_string()));
                 self.end(st, Write::Modify(&whole));
             }
             return;
@@ -1335,7 +1343,7 @@ impl<'b> Kernel<'b> {
         &self,
         st: &State,
         args: &[(Arg, Capability)],
-        gs: &[String],
+        gs: &[vyrn_frontend::ast::Name],
     ) -> Result<(), Refusal> {
         let mut after = st.clone();
         self.end(&mut after, Write::State(gs.to_vec()));
@@ -1345,7 +1353,7 @@ impl<'b> Kernel<'b> {
                 Arg::Val(Val::Name(n)) => *n,
                 Arg::Place(p) => match root(p) {
                     (Root::N(n), _) => n,
-                    (Root::G(g), _) if guard!(StateRead, gs.contains(&g)) => {
+                    (Root::G(g), _) if guard!(StateRead, gs.iter().any(|w| **w == *g)) => {
                         let s = self.place_text(p);
                         let place = self.body.spelled(&g);
                         let here = self.here;

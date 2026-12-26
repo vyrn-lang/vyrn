@@ -1963,10 +1963,10 @@ struct Base<'a> {
     /// Module state: name -> its fixed address and declared type. Every body sees all
     /// of them; the checker forbids an initializer reading a later global.
     globals: HashMap<String, (Place, Type)>,
-    /// The module state that may hold a `read` or `modify` aggregate argument: each binding that
-    /// is an aggregate or owns heap other than a `String`'s bytes. No other storage can: the
-    /// checker refuses a `modify` argument that overlaps another, and nothing else names the
-    /// caller's storage during the call. [`lower_body`] reads it.
+    /// The module state that may hold a `read` aggregate argument: each binding that is an
+    /// aggregate or owns heap other than a `String`'s bytes. No other storage can: the checker
+    /// refuses a `modify` argument that overlaps another, and nothing else names the caller's
+    /// storage during the call. [`lower_body`] reads it.
     aliasing: std::collections::HashSet<String>,
     /// Module-state `String` accumulators: name -> the address of its ownership word. Present only
     /// for a global [`vyrn_frontend::own::Ownership::accumulators`] holds, so `g = g + ...`
@@ -3317,35 +3317,27 @@ fn lower_body(
 
     // An aggregate parameter arrives as the caller's address. The one [`Sig::in_place`] names is
     // used there. A `read` one is used there unless the callee may store into [`Cx::aliasing`]
-    // state, which could hold the argument and change under it. A `modify` one is used there
-    // unless the callee may read or store module state at all, which would then see the write
-    // before the return. A host import may call an export back, so it counts as both. A
-    // `consume` one is used there: during the call only the callee reads or writes that storage
+    // state, which could hold the argument and change under it. A host import may call an export
+    // back, so it counts as such a store. A `modify` one is used there: the judgment refuses a
+    // callee that may use the module state it is given (`StateLent`, `StateRead`). A `consume`
+    // one is used there: during the call only the callee reads or writes that storage
     // (no module state holds it, no other argument overlaps it, and every call this module
     // emits passes an out-pointer apart from it, [`Fn_::dest_apart`]), and the caller never
     // reads it after. The callee may write it: `let mut a = p` can take `p`'s storage over. The
     // host and a generator's driver pass their own out-pointer, so an `export` or `gen` function
     // with an aggregate result copies it. Otherwise
-    // the prologue copies the parameter into a slot of its own, and a `modify` parameter is
-    // copy-in/copy-out: copied in here and back out at the epilogue.
-    let (stores, touches) = match core.as_ref().and_then(|c| cx.world.state_use(c.id?)) {
-        _ if cx.aliasing.is_empty() => (false, false),
+    // the prologue copies the parameter into a slot of its own. A `modify` parameter that is one
+    // word is loaded into a local here and stored back at the epilogue.
+    let stores = match core.as_ref().and_then(|c| cx.world.state_use(c.id?)) {
+        _ if cx.aliasing.is_empty() => false,
         // A frame the effect judgment did not answer for may do anything.
-        None => (true, true),
+        None => true,
         Some(u) => {
-            let stores = u.writes.iter().any(|g| cx.aliasing.contains(g));
-            let has = |e| u.effects.has(e);
-            use vyrn_lower::effects::Effect::{Extern, ModuleState};
-            (has(Extern) || stores, has(Extern) || has(ModuleState))
+            u.effects.has(vyrn_lower::effects::Effect::Extern)
+                || u.writes.iter().any(|g| cx.aliasing.contains(g.as_str()))
         }
     };
-    // The fourth part: the caller's value is released before the copy-out stores over it.
-    let deep_in = |t: &Type| {
-        touches
-            && !cx.resolve(t).is_string()
-            && vyrn_frontend::declared::owns_heap(&cx.sub(t), &cx.types)
-    };
-    let mut copy_out: Vec<(u32, Place, Repr, Type, bool)> = Vec::new();
+    let mut copy_out: Vec<(u32, u32, Type)> = Vec::new();
     // A waiting frame takes its parameters in on its first call only; a later one restores them.
     if resume.is_some() {
         let frame = params.len() as u32 - 1;
@@ -3361,38 +3353,21 @@ fn lower_body(
         let in_place = matches!(r, Repr::Agg(_))
             && match p.capability {
                 Capability::Read => !stores,
-                Capability::Modify => !touches,
+                Capability::Modify => true,
                 Capability::Consume => sig.ret.out().is_none() || !f.is_export_extern && !f.is_gen,
             };
         let place = if sig.in_place == Some(i) || in_place {
             Place::Local(local)
         } else if p.capability == Capability::Modify {
-            let place = match &r {
-                Repr::Agg(l) => {
-                    let off = b.alloc(l.size, l.align);
-                    b.slot(off);
-                    b.ins(&Instruction::LocalGet(local));
-                    b.copy(l.size);
-                    Place::Slot(off)
-                }
-                Repr::Scalar(v) => {
-                    let own = b.local(*v);
-                    b.ins(&Instruction::LocalGet(local));
-                    b.ins(&cx.load(&p.ty, 0));
-                    // A word that owns heap names the caller's block, which a growth
-                    // frees; a callee that reads module state reads the caller's value
-                    // whole, so it gets a copy of its own.
-                    if deep_in(&p.ty) {
-                        cx_fn.copy_stack(m, &mut b, &p.ty, f.line)?;
-                    }
-                    b.ins(&Instruction::LocalSet(own));
-                    Place::Local(own)
-                }
-                Repr::Unit => return unsupported("a `modify` parameter of Unit", f.line),
+            let Repr::Scalar(v) = &r else {
+                return unsupported("a `modify` parameter of Unit", f.line);
             };
-            let deep = matches!(r, Repr::Scalar(_)) && deep_in(&p.ty);
-            copy_out.push((local, place, r.clone(), p.ty.clone(), deep));
-            place
+            let own = b.local(*v);
+            b.ins(&Instruction::LocalGet(local));
+            b.ins(&cx.load(&p.ty, 0));
+            b.ins(&Instruction::LocalSet(own));
+            copy_out.push((local, own, p.ty.clone()));
+            Place::Local(own)
         } else {
             match &r {
                 Repr::Agg(l) => {
@@ -3492,32 +3467,10 @@ fn lower_body(
 
     // The `modify` copy-out, once, at the one exit. Stack-neutral, so a scalar result on the
     // stack survives it.
-    for (arg, place, r, ty, deep) in &copy_out {
-        let rel = if *deep {
-            cx_fn.rel_for(ty, f.line)?
-        } else {
-            None
-        };
-        if let Some(rel) = rel {
-            let old = b.local(ValType::I32);
-            b.ins(&Instruction::LocalGet(*arg));
-            b.ins(&cx.load(ty, 0));
-            b.ins(&Instruction::LocalSet(old));
-            cx_fn.emit_rel(m, &mut b, Place::Local(old), &rel, f.line)?;
-        }
-        match (place, r) {
-            (Place::Local(own), _) => {
-                b.ins(&Instruction::LocalGet(*arg));
-                b.ins(&Instruction::LocalGet(*own));
-                b.ins(&cx.store(ty, 0));
-            }
-            (Place::Slot(off), Repr::Agg(l)) => {
-                b.ins(&Instruction::LocalGet(*arg));
-                b.slot(*off);
-                b.copy(l.size);
-            }
-            _ => return unsupported("a `modify` parameter of this shape", f.line),
-        }
+    for (arg, own, ty) in &copy_out {
+        b.ins(&Instruction::LocalGet(*arg));
+        b.ins(&Instruction::LocalGet(*own));
+        b.ins(&cx.store(ty, 0));
     }
     // A waiting frame's done exit frees it and returns its status; a suspension keeps every
     // local in it and returns its address.

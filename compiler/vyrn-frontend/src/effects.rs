@@ -376,8 +376,9 @@ pub struct Walked {
     pub name: crate::ast::Name,
     /// The atoms of the frame's own statements, calls left out.
     pub own: Effects,
-    /// The globals the frame's own statements store into.
-    pub writes: std::collections::BTreeSet<String>,
+    /// The `mut` globals the frame's own statements use, each with whether one
+    /// stores into it.
+    pub state: Vec<(crate::ast::Name, bool)>,
     pub calls: Vec<Call>,
     /// The frames of the lambdas it builds, as offsets forward in
     /// `Body::frames` order.
@@ -427,6 +428,8 @@ pub struct Call {
     /// call; `false` on a call with no mark.
     pub passes: bool,
     pub mark: Mark,
+    /// The globals the call is given as `modify`, whole or a part.
+    pub lends: Vec<crate::ast::Name>,
 }
 
 /// How the source marked a [`Call`].
