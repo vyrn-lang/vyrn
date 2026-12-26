@@ -1,15 +1,18 @@
 import { print } from "std/io"
+import { Asc, sort, sorted } from "std/order"
 
 /// The index of `key` in the sorted `xs`, by halving the run that may hold
-/// it. The result clause states that the index holds `key`. The proof shows
-/// that, each read in range, and that the run shrinks on each turn: `/ 2`
-/// rounds toward zero, which the model states of the quotient, and the
-/// measure kept where a turn starts falls where it ends.
-fn search(xs: Array<Int64>, key: Int64) -> Option<Int64>
-where value == Some(i) ==> 0 <= i && i < xs.length && xs[i] == key {
+/// it. The result clause states both answers: the index holds `key`, and
+/// `None` says that no element is `key`. The proof shows that, each read in
+/// range, and that the run shrinks on each turn: `/ 2` rounds toward zero,
+/// which the model states of the quotient, and the measure kept where a turn
+/// starts falls where it ends. The loop's rule states what each turn leaves
+/// behind: all before `lo` is below `key` and all from `hi` on is above it.
+fn search(xs: Array<Int64> where sorted<Asc<Int64>>(value), key: Int64) -> Option<Int64>
+where (value == Some(i) ==> 0 <= i && i < xs.length && xs[i] == key) && (value == None ==> all(k in 0..xs.length, xs[k] != key)) {
     let mut lo = 0
     let mut hi = xs.length
-    while lo < hi where 0 <= lo && lo <= hi && hi <= xs.length && decreases(hi - lo) {
+    while lo < hi where 0 <= lo && lo <= hi && hi <= xs.length && all(k in 0..lo, xs[k] < key) && all(k in hi..xs.length, xs[k] > key) && decreases(hi - lo) {
         let mid = lo + (hi - lo) / 2
         if xs[mid] < key {
             lo = mid + 1
@@ -22,11 +25,11 @@ where value == Some(i) ==> 0 <= i && i < xs.length && xs[i] == key {
     return None
 } proof {
     case index => omega
-    case result => omega
+    case result => omega bounds
 }
 
 fn main() -> Int64 {
-    let xs: Array<Int64> = [1, 3, 4, 7, 9, 12]
+    let xs = sort<Asc<Int64>>([9, 1, 12, 4, 3, 7])
     match search(xs, 9) {
         Some(i) => print(i.toString()),
         None => print("none"),
