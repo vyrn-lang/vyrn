@@ -7,12 +7,29 @@
 //   role="tablist"      a tab shows the pane its aria-controls names; arrow keys, Home
 //                       and End move along aria-orientation and the text direction
 //   role="menu"         a popover menu takes focus when it opens; arrow keys, Home, End
-//                       and letters move, Tab and a chosen item close it
-//   role="tooltip"      Escape closes a shown tip until the pointer or the focus leaves it
+//                       and letters move, Tab and a chosen item close it. An item that opens
+//                       a list of its own does so with the arrow key along the text and under
+//                       a resting pointer
+//   data-menu           a right click, a long press and the menu key open the menu it names
+//                       at the pointer
+//   aria-keyshortcuts   the keys press the button from anywhere on the page
+//   role="menubar"      one stop of the Tab key; arrow keys move along it and into its lists
+//   role="tooltip"      Escape closes a shown tip, or a card with data-card, until the
+//                       pointer or the focus leaves it
 //   data-filter         a search field shows the choices of the list it names that hold every
 //                       word typed; arrow keys move through them, Enter picks the first, and
-//                       the panel around the list closes once one of a set of radios is picked
+//                       the panel around the list closes once one of a set of radios is picked,
+//                       and the dialog around it once a link or a button is
 //   data-chosen         an element shows the labels of what is checked in the list it names
+//   data-tags           what is typed into a field becomes tags in the list beside it, on Enter,
+//                       a comma or when the focus leaves, and the field it names holds them with
+//                       a comma between two. Backspace goes back to a tag and removes it
+//   data-slides         the buttons beside a row of slides go to the slide before and after, and
+//                       the text between them says which one is shown
+//   role="separator"    one with an aria-valuenow moves with the arrow keys, Home, End and the
+//                       pointer, and its parent's --at is the share of the pane before it
+//   data-all            a checkbox stands for all those in its list item: it checks them all,
+//                       and is half checked when some of them are
 //   command             the commands --show and --hide of a button show and hide the element
 //                       its commandfor names
 //   data-toasts         a box shows its messages over the page and has them read out; one with
@@ -39,6 +56,7 @@
 const SPOKEN_MS = 1600;
 const TICK_MS = 200;
 const HEARD_MS = 100;
+const REST_MS = 150;
 const SPY_LINE = 0.25;
 
 const modified = (e) => e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
@@ -123,7 +141,101 @@ function tabKey(e, tab) {
 
 // --- menu --------------------------------------------------------------------
 
-const itemsOf = (menu) => own(menu, '[role="menuitem"]', '[role="menu"]');
+const MENU = '[role="menu"], [role="menubar"]';
+const isBar = (menu) => menu?.getAttribute("role") === "menubar";
+const itemsOf = (menu) => own(menu, '[role="menuitem"]', MENU);
+
+const menuAround = (menu) => menu.parentElement.closest(MENU);
+const openerOf = (menu) => document.querySelector(`[popovertarget="${CSS.escape(menu.id)}"]`);
+
+function outermost(menu) {
+  let top = menu;
+  while (menuAround(top) && !isBar(menuAround(top))) top = menuAround(top);
+  return top;
+}
+
+function closeMenus(menu) {
+  const top = outermost(menu);
+  if (top.matches(":popover-open")) top.hidePopover();
+}
+
+// A bar is one stop of the Tab key, which stays at the item last used.
+function stopAt(bar, item) {
+  for (const other of itemsOf(bar)) other.tabIndex = other === item ? 0 : -1;
+}
+
+function syncBars() {
+  for (const bar of document.querySelectorAll('[role="menubar"]')) {
+    const items = itemsOf(bar);
+    stopAt(bar, items.find((item) => item.getAttribute("tabindex") === "0") ?? items[0]);
+  }
+}
+
+// Moves along a bar from `item`, and opens the next list when one was open.
+function alongBar(bar, item, by) {
+  const items = itemsOf(bar);
+  const next = items[(items.indexOf(item) + by + items.length) % items.length];
+  const open = bar.querySelector(":popover-open");
+  open?.hidePopover();
+  next.focus();
+  if (open && next.popoverTargetElement) openSub(next);
+}
+
+// A click, and not showPopover, makes the item the anchor of the list it opens.
+function openSub(item) {
+  if (!item.popoverTargetElement.matches(":popover-open")) item.click();
+}
+
+let resting = 0;
+
+// The pointer opens a list by resting on its item. It may cross other items on its way into
+// the list, so nothing closes until it rests on one.
+function restOn(e) {
+  if (e.pointerType !== "mouse") return;
+  clearTimeout(resting);
+  const item = e.target.closest?.('[role="menuitem"]');
+  const menu = item?.closest(MENU);
+  if (isBar(menu)) {
+    if (item.popoverTargetElement && menu.querySelector(":popover-open")) openSub(item);
+    return;
+  }
+  if (!menu?.matches(":popover-open")) return;
+  resting = setTimeout(() => {
+    if (!menu.matches(":popover-open")) return;
+    if (item.popoverTargetElement) return openSub(item);
+    const open = menu.querySelector('[role="menu"]:popover-open');
+    if (open) {
+      open.hidePopover();
+      item.focus();
+    }
+  }, REST_MS);
+}
+
+let pressing = false;
+let asking = null;
+
+function menuAt(e, area) {
+  const menu = document.getElementById(area.dataset.menu);
+  if (!menu) return;
+  e.preventDefault();
+  asking = () => {
+    if (menu.matches(":popover-open")) menu.hidePopover();
+    menu.showPopover();
+    const { width, height } = menu.getBoundingClientRect();
+    const x = getComputedStyle(menu).direction === "rtl" ? e.clientX - width : e.clientX;
+    const within = (at, size, room) => `${Math.max(0, Math.min(at, room - size))}px`;
+    Object.assign(menu.style, { left: within(x, width, innerWidth), top: within(e.clientY, height, innerHeight) });
+  };
+  if (!pressing) answer();
+}
+
+// Some systems ask for the menu while the button is down, and a popover that opens then is
+// closed as the button comes up.
+function answer() {
+  const open = asking;
+  asking = null;
+  if (open) setTimeout(open);
+}
 
 // The first of `texts` after `at` that starts with `letter`, or -1.
 export function nextWith(letter, at, texts) {
@@ -136,10 +248,27 @@ export function nextWith(letter, at, texts) {
 
 function menuKey(e, item) {
   if (modified(e) && e.key !== "Tab") return;
-  const menu = item.closest('[role="menu"]');
-  if (e.key === "Tab") {
-    if (menu.matches(":popover-open")) menu.hidePopover();
-    return;
+  const menu = item.closest(MENU);
+  if (e.key === "Tab") return isBar(menu) || closeMenus(menu);
+  const [into, out] = getComputedStyle(menu).direction === "rtl" ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
+  const top = outermost(menu);
+  const bar = isBar(menu) ? menu : menuAround(top);
+  if (isBar(menu) && ["ArrowDown", "ArrowUp"].includes(e.key) && item.popoverTargetElement) {
+    e.preventDefault();
+    return openSub(item);
+  }
+  // From a list the bar opened, the arrow keys go on along the bar.
+  if (bar && ((e.key === into && !item.popoverTargetElement) || (e.key === out && (menu === bar || menu === top)) || (e.key === into && menu === bar))) {
+    e.preventDefault();
+    return alongBar(bar, menu === bar ? item : openerOf(top), e.key === into ? 1 : -1);
+  }
+  if (e.key === into && item.popoverTargetElement) {
+    e.preventDefault();
+    return openSub(item);
+  }
+  if (e.key === out && menuAround(menu)) {
+    e.preventDefault();
+    return menu.hidePopover();
   }
   const items = itemsOf(menu);
   const at = items.indexOf(item);
@@ -160,14 +289,14 @@ function openMenu(e, btn) {
 // --- tooltip -----------------------------------------------------------------
 
 function closeTips() {
-  for (const tip of document.querySelectorAll('[role="tooltip"]')) {
+  for (const tip of document.querySelectorAll('[role="tooltip"], [data-card]')) {
     if (getComputedStyle(tip).visibility === "visible") tip.setAttribute("data-state", "closed");
   }
 }
 
 // A tip closed by Escape may show again once neither the pointer nor the focus is on its holder.
 function reopenTips() {
-  for (const tip of document.querySelectorAll('[role="tooltip"][data-state="closed"]')) {
+  for (const tip of document.querySelectorAll('[data-state="closed"]:is([role="tooltip"], [data-card])')) {
     if (!tip.parentElement.matches(":hover, :focus-within")) tip.removeAttribute("data-state");
   }
 }
@@ -195,7 +324,7 @@ function filter(field) {
     row.hidden = !holds(row.textContent, field.value);
   }
   for (const group of list.querySelectorAll("fieldset, ul")) {
-    group.hidden = !group.querySelector(":is(label, li):not([hidden])");
+    group.hidden = [...group.querySelectorAll(CONTROL)].every((control) => rowOf(control).hidden);
   }
   const shown = rowsShown(list).length;
   const none = document.querySelector(`[data-empty="${CSS.escape(list.id)}"]`);
@@ -253,6 +382,185 @@ const filteredBy = (control) => {
   }
   return null;
 };
+
+// --- keys that press a button ------------------------------------------------
+
+// Whether the key event `e` is one of `keys`, such as "Control+K Meta+K". A keyboard that
+// types no Latin letters is read by the place of the key.
+export function isShortcut(keys, e) {
+  return keys.split(" ").some((one) => {
+    const parts = one.split("+");
+    const key = parts.pop();
+    const typed = /^[\x21-\x7e]$/.test(e.key) ? e.key.toUpperCase() === key : e.code === `Key${key}` || e.code === `Digit${key}`;
+    return typed && [["Control", e.ctrlKey], ["Alt", e.altKey], ["Meta", e.metaKey], ["Shift", e.shiftKey]].every(([name, on]) => parts.includes(name) === on);
+  });
+}
+
+function pressShortcut(e) {
+  const button = !e.repeat && [...document.querySelectorAll("button[aria-keyshortcuts]")].find((b) => isShortcut(b.getAttribute("aria-keyshortcuts"), e));
+  if (!button) return false;
+  e.preventDefault();
+  button.click();
+  return true;
+}
+
+// --- a list of tags ----------------------------------------------------------
+
+// The tags in `text`, each once, with a comma between two.
+export function tagsIn(text) {
+  return [...new Set(text.split(",").map((tag) => tag.trim()).filter(Boolean))];
+}
+
+const heldBy = (entry) => document.getElementById(entry.dataset.tags);
+const listAt = (entry) => entry.parentElement.querySelector("ul");
+
+function drawTags(entry) {
+  const row = (tag) => element("li", {}, element("span", {}, tag), element("button", { type: "button", "aria-label": entry.dataset.remove.replace("#", () => tag), "data-tag": tag }, "\u00d7"));
+  listAt(entry).replaceChildren(...tagsIn(heldBy(entry).value).map(row));
+}
+
+function syncTags() {
+  for (const entry of document.querySelectorAll("[data-tags]")) drawTags(entry);
+}
+
+function setTags(entry, tags, said, which) {
+  fill(heldBy(entry), tags.join(", "));
+  drawTags(entry);
+  announce(said.replace("#", () => which.join(", ")));
+}
+
+function addTags(entry) {
+  const had = tagsIn(heldBy(entry).value);
+  const fresh = tagsIn(entry.value).filter((tag) => !had.includes(tag));
+  entry.value = "";
+  if (fresh.length > 0) setTags(entry, [...had, ...fresh], entry.dataset.added, fresh);
+}
+
+function removeTag(button) {
+  const entry = button.closest("ul").parentElement.querySelector("[data-tags]");
+  const tags = tagsIn(heldBy(entry).value);
+  const at = tags.indexOf(button.dataset.tag);
+  setTags(entry, tags.toSpliced(at, 1), entry.dataset.removed, [button.dataset.tag]);
+  (listAt(entry).querySelectorAll("button")[at] ?? entry).focus();
+}
+
+function tagKey(e, at) {
+  if (e.isComposing || modified(e)) return;
+  const box = at.closest("ul")?.parentElement ?? at.parentElement;
+  const stops = [...box.querySelectorAll("[data-tag], [data-tags]")];
+  const entry = stops.at(-1);
+  if (at === entry) {
+    if (e.key === "Enter" && entry.value.trim()) {
+      e.preventDefault();
+      return addTags(entry);
+    }
+    const back = getComputedStyle(box).direction === "rtl" ? "ArrowRight" : "ArrowLeft";
+    if (entry.value || stops.length < 2 || (e.key !== "Backspace" && e.key !== back)) return;
+    e.preventDefault();
+    return stops.at(-2).focus();
+  }
+  if (e.key === "Backspace" || e.key === "Delete") {
+    e.preventDefault();
+    return removeTag(at);
+  }
+  if (e.key.length === 1 && e.key !== " ") return entry.focus();
+  const to = moveBy(e.key, stops.indexOf(at), stops.length, { rtl: getComputedStyle(box).direction === "rtl" });
+  if (to < 0) return;
+  e.preventDefault();
+  stops[to].focus();
+}
+
+// --- slides ------------------------------------------------------------------
+
+// The slides are as wide as their row, which the browser scrolls, right to left as below zero.
+function slideAt(row) {
+  return Math.min(row.children.length - 1, Math.round(Math.abs(row.scrollLeft) / row.clientWidth || 0));
+}
+
+function drawSlides(row) {
+  const at = slideAt(row);
+  const all = row.children.length;
+  const box = row.parentElement;
+  for (const button of box.querySelectorAll("[data-slide]")) {
+    const to = at + Number(button.dataset.slide);
+    // A button that turns disabled under the focus would lose it.
+    button.setAttribute("aria-disabled", String(to < 0 || to >= all));
+  }
+  const place = box.querySelector("[data-place]");
+  const text = place.dataset.place.replace("#", at + 1).replace("#", all);
+  if (place.textContent === text) return;
+  const first = !place.textContent;
+  place.textContent = text;
+  if (!first) announce(text);
+}
+
+function syncSlides() {
+  for (const row of document.querySelectorAll("[data-slides]")) drawSlides(row);
+}
+
+function slide(button) {
+  const row = document.getElementById(button.getAttribute("aria-controls"));
+  if (button.getAttribute("aria-disabled") === "true") return;
+  row.children[slideAt(row) + Number(button.dataset.slide)].scrollIntoView({ block: "nearest", inline: "start" });
+}
+
+// --- two panes ---------------------------------------------------------------
+
+const BAR = '[role="separator"][aria-valuenow]';
+const BAR_STEP = 5;
+
+function moveBar(bar, percent) {
+  const [min, max] = ["min", "max"].map((name) => Number(bar.getAttribute(`aria-value${name}`)));
+  const at = Math.round(Math.max(min, Math.min(max, percent)));
+  bar.setAttribute("aria-valuenow", at);
+  bar.parentElement.style.setProperty("--at", `${at}%`);
+}
+
+const isAcross = (bar) => bar.getAttribute("aria-orientation") === "horizontal";
+const isRtl = (el) => getComputedStyle(el).direction === "rtl";
+
+function barKey(e, bar) {
+  if (modified(e)) return;
+  const [back, on] = isAcross(bar) ? ["ArrowUp", "ArrowDown"] : isRtl(bar) ? ["ArrowRight", "ArrowLeft"] : ["ArrowLeft", "ArrowRight"];
+  const at = Number(bar.getAttribute("aria-valuenow"));
+  const to = { [back]: at - BAR_STEP, [on]: at + BAR_STEP, Home: 0, End: 100 }[e.key];
+  if (to === undefined) return;
+  e.preventDefault();
+  moveBar(bar, to);
+}
+
+function dragBar(e, bar) {
+  const box = bar.parentElement.getBoundingClientRect();
+  if (isAcross(bar)) moveBar(bar, (100 * (e.clientY - box.top)) / box.height);
+  else moveBar(bar, (100 * (isRtl(bar) ? box.right - e.clientX : e.clientX - box.left)) / box.width);
+}
+
+// --- a tree of checkboxes ----------------------------------------------------
+
+const partsOf = (all) => [...all.closest("li").querySelectorAll('[type="checkbox"]:not([data-all], :disabled)')];
+
+function syncAlls() {
+  for (const all of document.querySelectorAll("[data-all]")) {
+    const parts = partsOf(all);
+    const on = parts.filter((part) => part.checked).length;
+    all.checked = on > 0 && on === parts.length;
+    all.indeterminate = on > 0 && on < parts.length;
+  }
+}
+
+let telling = false;
+
+// Every box is set before any change is told, so a listener meets the group as it ends up,
+// and the boxes of the groups are drawn once and not once for each row.
+function checkAll(all) {
+  const { checked } = all;
+  const moved = partsOf(all).filter((part) => part.checked !== checked);
+  for (const part of moved) part.checked = checked;
+  syncAlls();
+  telling = true;
+  for (const part of moved) part.dispatchEvent(new Event("change", { bubbles: true }));
+  telling = false;
+}
 
 // --- a choice kept on the document -------------------------------------------
 
@@ -645,10 +953,14 @@ function keepInView(link) {
 
 function refresh() {
   syncTabs();
+  syncBars();
   syncChoices();
   syncChosen();
   syncToasts();
   syncDates();
+  syncTags();
+  syncSlides();
+  syncAlls();
   spy();
 }
 
@@ -661,15 +973,18 @@ if (typeof document !== "undefined") {
       checkDates(box);
       drawDates(box);
     }
+    if (e.target.matches("[data-tags]") && e.target.value.includes(",")) addTags(e.target);
     if (!e.target.matches("[data-filter]")) return;
     const shown = filter(e.target);
     if (e.target.dataset.count) announce(e.target.dataset.count.replace("#", shown));
   });
   document.addEventListener("change", (e) => {
     if (e.target.matches("input") && filteredBy(e.target)) syncChosen();
+    if (e.target.matches("[data-all]")) checkAll(e.target);
+    else if (e.target.matches('[type="checkbox"]') && !telling) syncAlls();
   });
   // The controls hold their first values only after the event.
-  document.addEventListener("reset", () => setTimeout(() => (syncChosen(), syncDates())));
+  document.addEventListener("reset", () => setTimeout(() => (syncChosen(), syncDates(), syncTags(), syncAlls())));
   document.addEventListener("click", (e) => {
     // A radio that is picked already sends no change event, and closes its panel all the same.
     if (e.target.matches('[type="radio"]') && filteredBy(e.target)) e.target.closest(":popover-open")?.hidePopover();
@@ -682,14 +997,24 @@ if (typeof document !== "undefined") {
       drawDates(box);
       return announce(box.querySelector("h2").textContent);
     }
+    const turned = e.target.closest("[data-slide]");
+    if (turned) return slide(turned);
+    const tag = e.target.closest("[data-tag]");
+    if (tag) return removeTag(tag);
     const tab = e.target.closest('[role="tab"][aria-controls]');
     if (tab) return tabClick(e, tab);
     const btn = e.target.closest("[data-copy]");
     if (btn) return copy(btn);
     const step = e.target.closest("[data-cycle]");
     if (step) return cycle(step);
-    const menu = e.target.closest('[role="menuitem"]')?.closest('[role="menu"]');
-    if (menu?.matches(":popover-open")) menu.hidePopover();
+    const item = e.target.closest('[role="menuitem"]');
+    const list = item?.popoverTargetElement;
+    // The pointer has opened the list by resting here, so its click does not close it again.
+    if (list && e.detail > 0 && item.closest('[role="menu"]') && list.matches(":popover-open")) e.preventDefault();
+    else if (item && !list && item.closest('[role="menu"]')) closeMenus(item.closest('[role="menu"]'));
+    const chosen = e.target.closest("a[href], button");
+    if (chosen && !modified(e) && filteredBy(chosen)) chosen.closest("dialog[open]")?.close();
+    if (chosen?.matches("a") && !modified(e)) chosen.closest('[popover="auto"]:popover-open')?.hidePopover();
   });
   // A toggle event does not bubble, so the document hears it on the way down.
   document.addEventListener(
@@ -704,6 +1029,8 @@ if (typeof document !== "undefined") {
   document.addEventListener(
     "beforetoggle",
     (e) => {
+      // Only the outermost popover gives the focus back by itself.
+      if (e.newState === "closed" && e.target.matches('[role="menu"] [role="menu"]') && e.target.contains(document.activeElement)) openerOf(e.target)?.focus();
       const field = e.newState === "open" && e.target.querySelector("[data-filter]");
       if (field?.value) {
         field.value = "";
@@ -715,22 +1042,42 @@ if (typeof document !== "undefined") {
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") closeTips();
     toastKey(e);
+    if (pressShortcut(e)) return;
     const day = e.target.closest?.("[data-dates] [data-day]");
     if (day) return dayKey(e, day);
+    if (e.target.matches?.(BAR)) return barKey(e, e.target);
+    if (e.target.matches?.("[data-tag], [data-tags]")) return tagKey(e, e.target);
     if (e.target.matches?.("[data-filter]")) return filterKey(e, e.target);
     const field = e.target.matches?.(CONTROL) && filteredBy(e.target);
     if (field) return rowKey(e, e.target, field);
     const tab = e.target.closest?.('[role="tab"][aria-controls]');
     if (tab) return tabKey(e, tab);
     const item = e.target.closest?.('[role="menuitem"]');
-    if (item?.closest('[role="menu"]')) return menuKey(e, item);
+    if (item?.closest(MENU)) return menuKey(e, item);
     const opener = e.target.closest?.('[aria-haspopup="menu"][popovertarget]');
     if (opener) openMenu(e, opener);
   });
   document.addEventListener("pointerover", reopenTips);
+  document.addEventListener("pointerover", restOn);
+  document.addEventListener("contextmenu", (e) => {
+    const area = e.target.closest?.("[data-menu]");
+    if (area) menuAt(e, area);
+  });
+  document.addEventListener("pointerdown", () => (pressing = true), true);
+  for (const name of ["pointerup", "pointercancel"]) {
+    document.addEventListener(name, () => ((pressing = false), answer()), true);
+  }
   document.addEventListener("focusin", reopenTips);
   document.addEventListener("focusin", (e) => {
+    const bar = e.target.matches('[role="menuitem"]') ? e.target.closest(MENU) : null;
+    if (isBar(bar)) stopAt(bar, e.target);
+  });
+  document.addEventListener("focusin", (e) => {
     if (e.target.closest("[data-toasts]") && !e.relatedTarget?.closest("[data-toasts]")) before = e.relatedTarget;
+  });
+  // What is typed and not yet a tag would be lost with the form.
+  document.addEventListener("focusout", (e) => {
+    if (e.target.matches("[data-tags]")) addTags(e.target);
   });
   // A command event does not bubble either.
   document.addEventListener(
@@ -752,6 +1099,16 @@ if (typeof document !== "undefined") {
   };
   addEventListener("scroll", soon, { passive: true });
   addEventListener("resize", soon, { passive: true });
+  addEventListener("resize", syncSlides, { passive: true });
+  // A scroll of an element does not bubble.
+  document.addEventListener("scroll", (e) => e.target.matches?.("[data-slides]") && drawSlides(e.target), { capture: true, passive: true });
+  document.addEventListener("pointerdown", (e) => {
+    const bar = !e.button && e.target.closest?.(BAR);
+    if (bar) bar.setPointerCapture(e.pointerId);
+  });
+  document.addEventListener("pointermove", (e) => {
+    if (e.target.matches?.(BAR) && e.target.hasPointerCapture(e.pointerId)) dragBar(e, e.target);
+  });
   addEventListener("hashchange", () => syncTabs());
   document.addEventListener("vyrn:nav-end", refresh);
   refresh();

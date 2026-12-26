@@ -63,6 +63,10 @@ components	looseChoices
 components	headedGroups
 components	chosenLabels
 components	choiceInput
+components	percentOf
+components	barOrientation
+components	tagText
+components	tagsOf
 components	dayList
 components	optionRows
 components	given
@@ -712,6 +716,9 @@ ui	pages
 ui	pagesWith
 ui	pagesClient
 ui	pagesClientWith
+uikit	pinPattern
+uikit	pinKeys
+uikit	ratingChoices
 uikit	hintId
 uikit	errorId
 uikit	listId
