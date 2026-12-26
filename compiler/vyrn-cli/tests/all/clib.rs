@@ -26,6 +26,7 @@ ab
 42 café
 free 42
 none
+2.500000 false true 3
 ";
 
 fn library() -> std::path::PathBuf {
@@ -203,10 +204,7 @@ fn a_generator_calls_no_c() {
                    fn main() -> Int64 { return 0 }\n";
     let (ok, said) = said("clib-gen", program, &["check"]);
     assert!(!ok);
-    assert!(
-        said.contains("`gen fn g` is not comptime-pure: it calls the C function `half`"),
-        "{said}"
-    );
+    assert!(said.contains("which calls the C function `half`"), "{said}");
 }
 
 /// A wasm module has no C. A declaration it does not reach costs it nothing.
