@@ -113,7 +113,8 @@ pub(crate) fn ask(
     drop(have);
     let mut asking = Asking(&key, None);
     let records = RECORDS.load(Ordering::Relaxed);
-    let disk = !records && !loader::gen_cache_off();
+    // A page has no disk (`vyrn-play`).
+    let disk = !records && !cfg!(target_os = "unknown") && !loader::gen_cache_off();
     let stored = || std_answer(&key).or_else(|| disk.then(|| cached(&key)).flatten());
     let found = match (!records).then(stored).flatten() {
         Some(found) => found,
