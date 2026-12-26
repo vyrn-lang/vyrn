@@ -1,0 +1,36 @@
+<script>
+import { invalid, noted } from "std/uikit"
+import { ChoiceGroup, headedGroups, looseChoices, picked } from "std/components"
+import { Size, defaultSize, vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    /// The text beside the field, which is its accessible name.
+    label: String,
+    /// The name the form sends, once for each choice, and the id of the field.
+    name: String,
+    /// A line of help under the field.
+    hint: String = "",
+    /// What is wrong with the value. It marks the field invalid and is read with it.
+    error: String = "",
+    /// The padding and the text size.
+    size: Size = defaultSize(),
+    /// The browser refuses to send the form while nothing is chosen.
+    required: Bool = false,
+    /// The field takes no input and is not sent.
+    disabled: Bool = false,
+    /// The choices, in groups with a heading each, after those of the groups without one.
+    groups: Array<ChoiceGroup>,
+    /// The values that start chosen.
+    values: Array<String> = [],
+    /// Lets the reader pick any number of choices, not one.
+    several: Bool = false,
+    /// How many lines are shown before the list scrolls.
+    rows: Int64 where value >= 2 = 6,
+}
+</script>
+<template>
+<Field :label="label" :name="name" :hint="hint" :error="error">
+<select class="control" :size="rows" :multiple="several" :id="name" :name="name" :required="required" :disabled="disabled" :data-size="size" :aria-invalid="invalid(error)" :aria-describedby="noted(name, hint, error)"><option v-for="c in looseChoices(groups)" :key="c.value" :value="c.value" :selected="picked(values, c.value)">{{ c.label }}</option><optgroup v-for="g in headedGroups(groups)" :key="g.label" :label="g.label"><option v-for="c in g.choices" :key="c.value" :value="c.value" :selected="picked(values, c.value)">{{ c.label }}</option></optgroup></select>
+</Field>
+</template>

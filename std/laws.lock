@@ -58,6 +58,11 @@ codecs	base64Decode
 codecs	urlEncode
 codecs	urlDecode
 columns	columns
+components	oneGroup
+components	looseChoices
+components	headedGroups
+components	chosenLabels
+components	choiceInput
 components	optionRows
 components	given
 components	currentPage

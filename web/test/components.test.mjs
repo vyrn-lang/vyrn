@@ -19,7 +19,7 @@ const html = execFileSync(fileURLToPath(new URL(`../compiler/target/release/${ex
 
 // What assistive technology reads of each section, one row per node of a role in `READ`.
 const READ = new Set([
-  "ColorWell", "Date", "InputTime", "alert", "button", "checkbox", "columnheader", "combobox", "dialog", "image", "link", "list", "menu", "menuitem",
+  "ColorWell", "Date", "InputTime", "alert", "button", "checkbox", "columnheader", "combobox", "dialog", "image", "link", "list", "listbox", "menu", "menuitem",
   "navigation", "note", "option", "progressbar", "radio", "region", "rowheader", "separator", "slider", "spinbutton", "status",
   "switch", "tab", "table", "tablist", "tabpanel", "textbox",
 ]);
@@ -38,6 +38,7 @@ const expected = {
     "Dialog DialogButton": ["button Read the terms"],
     "Collapsible": [],
     "RadioGroup": ["radio Free", "radio Pro checked"],
+    "Picker": ["button Country None"],
     "CheckboxGroup": ["checkbox Art", "checkbox Books checked"],
     "TipButton": ["button Store (Keeps a draft)"],
     "CodeBlock CopyButton": ["button Copy"],
@@ -61,9 +62,11 @@ const expected = {
     "Input Field": ["textbox Email invalid (Not an address Used to sign in)"],
     "FileInput": ["button Photo"],
     "Kbd": [],
+    "Listbox": ["listbox Regions", "option Estonia", "option Latvia selected", "option Norway", "option Åland"],
     "Menu MenuItem": ["button Page"],
     "Pagination": ["navigation Posts", "list", "link 1", "link 4", "link 5", "link 6", "link 10"],
     "NumberInput": ["spinbutton Seats"],
+    "Picker": ["button Countries Norway"],
     "Popover": ["button Share"],
     "Progress": ["progressbar Upload"],
     "RadioGroup": ["radio Art", "radio Books checked"],
@@ -326,6 +329,62 @@ try {
       });
     }
 
+    const rowsIn = (list) => run(`[...document.querySelectorAll("${list} label")].filter((l) => l.checkVisibility()).map((l) => l.textContent.trim())`);
+    const write = (text) => send("Input.insertText", { text });
+    const chosen = (name) => run(`document.querySelector("#${name}-chosen").textContent`);
+    const sent = (name) => run(`new FormData(document.querySelector("#${name}").closest("form")).getAll("${name}")`);
+
+    await test("a picker of one is searched and answered with the keyboard", async () => {
+      await goto(url);
+      await focus("#country");
+      await press("Enter");
+      await settled();
+      assert.equal(await run("document.activeElement.type"), "search");
+      assert.deepEqual((await read("#country-panel")).filter((n) => READ.has(n.role.value)).map(stated), [
+        "dialog Country", "radio Estonia", "radio Latvia", "radio Norway", "radio Åland",
+      ]);
+      await write("al");
+      assert.deepEqual(await rowsIn("#country-list"), ["Åland"]);
+      assert.equal(await run('document.querySelector("body > [role=status]").textContent'), "Matches: 1");
+      assert.deepEqual(await run('[...document.querySelectorAll("#country-list fieldset")].map((g) => g.checkVisibility())'), [false, true]);
+      await press("Enter");
+      assert.equal(await shown("#country-panel"), false);
+      assert.equal(await run("document.activeElement.id"), "country");
+      assert.equal(await chosen("country"), "Åland");
+      assert.deepEqual(await sent("country"), ["ax"]);
+      await press("Enter");
+      await settled();
+      assert.equal((await rowsIn("#country-list")).length, 4, "the search starts empty again");
+      await write("zz");
+      assert.deepEqual([await rowsIn("#country-list"), await shown("[data-empty=country-list]")], [[], true]);
+      await press("Escape");
+      if (await shown("#country-panel")) await press("Escape");
+      assert.equal(await shown("#country-panel"), false);
+      assert.deepEqual(await sent("country"), ["ax"]);
+    });
+
+    await test("a picker of several stays open, and arrow keys pick nothing", async () => {
+      await goto(url);
+      await focus("#countries");
+      await press("Enter");
+      await settled();
+      const met = [];
+      for (const key of ["ArrowDown", "ArrowDown", "End", "Home"]) {
+        await press(key);
+        met.push(await run('document.activeElement.closest("label").textContent.trim()'));
+      }
+      assert.deepEqual(met, ["Estonia", "Latvia", "Åland", "Estonia"]);
+      assert.deepEqual(await sent("countries"), ["no"]);
+      await press("Enter");
+      assert.equal(await shown("#countries-panel"), true);
+      assert.equal(await chosen("countries"), "Estonia, Norway");
+      await press("ArrowUp");
+      assert.equal(await run("document.activeElement.type"), "search");
+      await run('document.querySelector("#countries").closest("form").reset()');
+      await settled();
+      assert.equal(await chosen("countries"), "Norway");
+    });
+
     await test("a drawer stands at its edge, takes the focus and gives it back", async () => {
       await goto(url);
       await focus("[commandfor=cart]");
@@ -417,6 +476,7 @@ try {
       assert.deepEqual([await shown("[data-copy]"), await shown("[data-cycle]")], [false, false]);
       await click("[aria-haspopup=menu]");
       assert.equal(await shown("#page-menu"), true);
+      assert.deepEqual([await shown("#country"), await rowsIn("#country-list")], [false, ["Estonia", "Latvia", "Norway", "Åland"]]);
       await press("Escape");
       await click("[command=show-modal]");
       assert.equal(await query("#terms:modal"), true);

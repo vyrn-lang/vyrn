@@ -47,6 +47,55 @@ type Choice = { value: String, label: String }
 
 One of a set of values a reader picks from.
 
+## ChoiceGroup
+
+```vyrn
+type ChoiceGroup = { label: String, choices: Array<Choice> }
+```
+
+Choices under a heading, or under none when `label` is "".
+
+## oneGroup
+
+```vyrn
+fn oneGroup(choices: consume Array<Choice>) -> Array<ChoiceGroup>
+```
+
+`choices` as one group without a heading.
+
+## looseChoices
+
+```vyrn
+fn looseChoices(groups: Array<ChoiceGroup>) -> Array<Choice>
+```
+
+The choices of the groups in `groups` that have no heading.
+
+## headedGroups
+
+```vyrn
+fn headedGroups(groups: Array<ChoiceGroup>) -> Array<ChoiceGroup>
+```
+
+The groups in `groups` that have a heading.
+
+## chosenLabels
+
+```vyrn
+fn chosenLabels(groups: Array<ChoiceGroup>, values: Array<String>, none: String) -> String
+```
+
+The labels of the choices whose value is in `values`, in the order they are listed, or
+`none` when there is no such choice.
+
+## choiceInput
+
+```vyrn
+fn choiceInput(several: Bool) -> String
+```
+
+The type of the input of a choice, of which a reader picks one, or any number when `several`.
+
 ## optionRows
 
 ```vyrn
