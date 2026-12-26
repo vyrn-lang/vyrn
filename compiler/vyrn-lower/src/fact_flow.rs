@@ -158,8 +158,20 @@ fn unfolded(
         let Head::Call(h, _) = &s.atom.head else {
             return None;
         };
+        let arg = |j: usize| match s.atom.args.get(j.checked_sub(1)?)? {
+            Element::Side(side) => side.alone().cloned(),
+            _ => None,
+        };
+        // A role's member, `self.has(k)`, is the one the receiver's impl declares.
+        let member = prelude::row_role(h).and_then(|role| {
+            let recv = arg(1).filter(|a| a.part.is_none())?;
+            let Val::Name(n) = recv.of else { return None };
+            let ty = &f.params.get(n.index().checked_sub(1)?)?.ty;
+            program.impls.method(role.name(), ty, role.member(0))
+        });
+        let h = member.as_ref().unwrap_or(h);
         let g = (program.functions.iter()).find(|g| g.name.as_str() == h.as_str())?;
-        if s.atom.neg || g.module != f.module || g.ret != Type::Bool {
+        if g.module != f.module || g.ret != Type::Bool {
             return None;
         }
         let params = (g.params.iter())
@@ -175,16 +187,19 @@ fn unfolded(
             ..g.clone()
         };
         let atoms = opaques(&synth, decls, orders).ok()?;
-        let arg = |j: usize| match s.atom.args.get(j.checked_sub(1)?)? {
-            Element::Side(side) => side.alone().cloned(),
-            _ => None,
-        };
+        // The body's falsehood is one atom's.
+        if s.atom.neg && atoms.len() != 1 {
+            return None;
+        }
         (atoms.into_iter())
             .map(|(k, a)| match k {
-                None => Some(Stated {
-                    atom: a.atom.at(&arg)?,
-                    says: s.says.clone(),
-                }),
+                None => {
+                    let atom = a.atom.at(&arg)?;
+                    Some(Stated {
+                        atom: if s.atom.neg { atom.negated() } else { atom },
+                        says: s.says.clone(),
+                    })
+                }
                 Some(_) => None,
             })
             .collect()
@@ -1566,28 +1581,12 @@ impl<'a> Judge<'a> {
                     }
                     p => {
                         if let Some(r) = p.root() {
-                            // A store into a map, or into a map a field of a
-                            // name holds, calls the map's `atSet`.
+                            // A store into a map, or into a map a field holds,
+                            // calls the map's `atSet`.
                             let stored = match p {
-                                Place::Key(m, k) => match &**m {
-                                    Place::Name(x) => self
-                                        .facts
-                                        .store(&self.body.names[x.index()].ty)
-                                        .map(|(d, solved)| (d, solved, Arg::Val(Val::Name(*x)), k)),
-                                    Place::Field(r, f) => match &**r {
-                                        Place::Name(x) => {
-                                            let ty = &self.body.names[x.index()].ty;
-                                            let ty = self.field_ty(ty, f);
-                                            (ty.and_then(|t| self.facts.store(&t))).map(
-                                                |(d, solved)| {
-                                                    (d, solved, Arg::Place((**m).clone()), k)
-                                                },
-                                            )
-                                        }
-                                        _ => None,
-                                    },
-                                    _ => None,
-                                },
+                                Place::Key(m, k) => (self.place_ty(m))
+                                    .and_then(|t| self.facts.store(&t))
+                                    .map(|(d, solved)| (d, solved, Arg::Place((**m).clone()), k)),
                                 _ => None,
                             };
                             if let Some((d, solved, m, k)) = stored {
@@ -2696,18 +2695,23 @@ impl<'a> Judge<'a> {
         self.refused.push((at, rule));
     }
 
-    /// The type arguments of a call of `f`: `solved`, and where it binds no
-    /// parameter of the impl a member comes from, the receiver's type
-    /// arguments, which bind the impl's parameters, the last of `f`'s.
-    /// The type of the field `f` of a value of type `ty`, where `ty` is a
-    /// record that has one.
-    fn field_ty(&self, ty: &Type, f: &str) -> Option<Type> {
+    /// The type of the place `p`, a name or a field below one.
+    fn place_ty(&self, p: &Place) -> Option<Type> {
+        let (at, f) = match p {
+            Place::Name(n) => return Some(self.body.names[n.index()].ty.clone()),
+            Place::Field(at, f) => (at, f),
+            _ => return None,
+        };
         let decls = vyrn_frontend::types::decl_map(self.facts.program);
-        let fields = vyrn_frontend::types::record_fields(ty, &decls)?;
-        let t = &fields.iter().find(|x| x.name == f)?.ty;
+        let of = self.place_ty(at)?;
+        let fields = vyrn_frontend::types::record_fields(&of, &decls)?;
+        let t = &fields.iter().find(|x| x.name == *f)?.ty;
         Some(vyrn_frontend::types::resolve(t, &decls))
     }
 
+    /// The type arguments of a call of `f`: `solved`, and where it binds no
+    /// parameter of the impl a member comes from, the receiver's type
+    /// arguments, which bind the impl's parameters, the last of `f`'s.
     fn receiver_args(
         &self,
         f: &Function,
@@ -2715,11 +2719,12 @@ impl<'a> Judge<'a> {
         args: &[(Arg, Capability)],
     ) -> Vec<(String, Bound)> {
         let mut out = solved.to_vec();
-        let recv = match args.first().and_then(|(a, _)| arg_val(a)) {
-            Some(Val::Name(n)) => Some(&self.body.names[n.index()].ty),
+        let recv = match args.first() {
+            Some((Arg::Val(Val::Name(n)), _)) => self.place_ty(&Place::Name(*n)),
+            Some((Arg::Place(p), _)) => self.place_ty(p),
             _ => None,
         };
-        if let Some(Type::App(_, targs)) = recv {
+        if let Some(Type::App(_, targs)) = &recv {
             let at = f.type_params.len().saturating_sub(targs.len());
             for (p, a) in f.type_params[at..].iter().zip(targs) {
                 if let (false, Some(t)) = (out.iter().any(|(q, _)| *q == p.name), a.ty()) {
