@@ -475,6 +475,26 @@ pub enum Arm {
 }
 
 impl Bounded {
+    /// The quantifier in an instance of its function: each call it makes at
+    /// the type arguments `subst` gives.
+    pub fn instance(&mut self, subst: &std::collections::HashMap<String, crate::ast::Bound>) {
+        fn arm(t: &mut Arm, subst: &std::collections::HashMap<String, crate::ast::Bound>) {
+            match t {
+                Arm::Call(_, ts, xs) => {
+                    for t in ts {
+                        *t = crate::types::substitute_bound(t, subst);
+                    }
+                    xs.iter_mut().for_each(|x| arm(x, subst));
+                }
+                Arm::At(_, i) => i.iter_mut().for_each(|(_, t)| arm(t, subst)),
+                Arm::Bound | Arm::Of(_) => {}
+            }
+        }
+        for (l, _, r) in &mut self.atoms {
+            l.iter_mut().chain(r).for_each(|(_, t)| arm(t, subst));
+        }
+    }
+
     /// The quantifier with each name replaced as [`Atom::with`] replaces it.
     pub fn with(&self, by: &dyn Fn(usize) -> Option<Val>) -> Option<Bounded> {
         let name = |o: &Operand| Some(Side::one(o.clone()).with(by)?.first.1);

@@ -1619,11 +1619,13 @@ fn seeded<'a>(
                     &func,
                 )
                 .unwrap_or(None);
-                b.body.post = vyrn_frontend::core::check::Ensures::bounded(
+                let mut post = vyrn_frontend::core::check::Ensures::bounded(
                     f,
                     b.proto.types(),
                     &program.orders,
                 );
+                b.instance(&mut post);
+                b.body.post = post;
                 b.body.bounded = !b.body.post.is_empty();
             }
             b.olds(&mut out);
@@ -3265,6 +3267,16 @@ impl<'a> Builder<'a> {
         names
     }
 
+    /// Gives each call of the quantifiers `qs` the type arguments of the
+    /// instance the body is.
+    fn instance(&self, qs: &mut [vyrn_frontend::core::check::Bounded]) {
+        let Some(subst) = self.statics.filter(|s| !s.is_empty() && !qs.is_empty()) else {
+            return;
+        };
+        let subst = subst.iter().map(|(p, b)| (p.clone(), b.clone())).collect();
+        qs.iter_mut().for_each(|q| q.instance(&subst));
+    }
+
     /// The invariant `e` of the `while` on `line` with body `body`, over the
     /// names in scope at the loop's head; `None` where the checker refused it.
     fn invariant(&mut self, e: &Expr, body: &Block, line: usize) -> Option<Box<Invariant>> {
@@ -3288,7 +3300,8 @@ impl<'a> Builder<'a> {
         )
         .ok()?;
         let at = |j: usize| names.get(j).map(|(_, n)| Val::Name(*n));
-        let inv = inv.with(&at).map(Box::new)?;
+        let mut inv = inv.with(&at).map(Box::new)?;
+        self.instance(&mut inv.bounded);
         self.body.bounded |= !inv.bounded.is_empty();
         Some(inv)
     }
@@ -11539,7 +11552,7 @@ fn typed(
     top: &Body,
     file: &Option<vyrn_frontend::ast::Name>,
     as_written: bool,
-    decl: Option<FnId>,
+    decl: Option<&vyrn_frontend::ast::Function>,
 ) -> bool {
     let global_mutable = |g: &str| program.globals.iter().any(|d| d.name == g && d.mutable);
     let global_ty = |g: &str| global_ty(program, own, g);
@@ -11582,14 +11595,17 @@ fn typed(
     let std = file
         .as_deref()
         .is_some_and(|k| std_keys(program).contains(k));
-    let clause = !std && proves(top, &ruled);
     let mut unshown: Vec<(Diagnostic, Raises)> = Vec::new();
     // A quantifier is no run-time check, so a body that states one is
     // proved by `vcgen` as a body with a `proof` block is.
-    // A generic function's body as written has no row of its own: its
-    // declaration names the function.
-    let written = (decl.or(top.id)).and_then(|g| program.functions.get(g.index()));
-    let cased = written.filter(|f| as_written && !std && (!f.proof.is_empty() || top.bounded));
+    let named = || program.functions.get(top.id?.index());
+    let written = decl.or_else(named);
+    let cased = written.filter(|f| !std && (!f.proof.is_empty() || top.bounded));
+    // The proof of a generic body as written knows nothing of its type
+    // arguments, so it is the proof of every instance.
+    let instance = cased.is_some() && !as_written;
+    let cased = cased.filter(|_| as_written);
+    let clause = !std && !instance && proves(top, &ruled);
     // A call that breaks the result clause, refused with the call, which the
     // logic kernel confirms.
     let falsified = |r: crate::vcgen::Refuted| {
@@ -11617,7 +11633,8 @@ fn typed(
         for f in body.frames() {
             for (s, _) in rows(&f.stmts) {
                 let St::Check(c) = s else { continue };
-                if c.verdict == Verdict::Proved || !(proved || c.rule.proof()) {
+                let asked = if c.rule.proof() { !instance } else { proved };
+                if c.verdict == Verdict::Proved || !asked {
                     continue;
                 }
                 let why = crate::insight::said(&c.why, f, &named);
@@ -12308,7 +12325,15 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             &mut r.kernel,
             trace,
         );
-        let refused = typed(program, own, &mut r, &top, j.module(), j.as_written(), None);
+        let refused = typed(
+            program,
+            own,
+            &mut r,
+            &top,
+            j.module(),
+            j.as_written(),
+            j.func(),
+        );
         let b = j.built(&top, &unsolved);
         if let Some(facts) = &facts {
             facts.judge(&b, &mut r.kernel);
@@ -12341,7 +12366,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     &top,
                     &inst.func.module,
                     true,
-                    Some(inst.func_id),
+                    Some(&inst.func),
                 );
                 for body in top.frames() {
                     if let Err(rs) = crate::kernel::placement(body, &own.state_callees) {
@@ -12594,6 +12619,14 @@ impl Job<'_, '_> {
         match self {
             Job::Inst(inst) => inst.func_id,
             Job::Outside(ob) => ob.id,
+        }
+    }
+
+    /// The declared function the body is of.
+    fn func(&self) -> Option<&vyrn_frontend::ast::Function> {
+        match self {
+            Job::Inst(inst) => Some(&inst.func),
+            Job::Outside(_) => None,
         }
     }
 
