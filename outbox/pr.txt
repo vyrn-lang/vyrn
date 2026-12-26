@@ -1,0 +1,37 @@
+kind: pr
+head: playground-tree-changes-palette
+title: feat(play): a file tree, changes, find and a command palette
+
+The playground's editor takes the ideas of pierrecomputer/pierre that fit it, on the component library and the compiler's own answers, with no new package.
+
+## What changed
+
+- `site/play/commands.json` is the one table of the editor's 28 commands: name, group, keys and where each applies. The page, the help panel and the command palette are rendered from it. `COMMANDS` in `play-edit.js` is deleted.
+- The explorer is a tree with the arrow keys, Home, End and a filter. A chain of folders that hold one folder is one row.
+- The Changes pane compares each file with its text when it was opened, and takes back one change or a whole file. Changed lines are marked in the gutter.
+- Find and replace, by text or by pattern. Go to a line. Comment, indent, duplicate, delete and move lines.
+- The comment sign, the bracket pairs and the closing bracket the editor types come from the VS Code language configuration, which `play_files` now returns as `editing`.
+- `play_names` colours a name by what it resolves to: function, type, parameter, field or `let mut` variable. It reads the semantic tokens `vyrn-lsp` serves.
+- The menus of the explorer and the tabs answer the keyboard through `web/vyrn-ui.js`.
+- The playground fits a screen 390 px wide.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| page scripts, gzipped | 24.9 KB | 37.0 KB |
+| `play.wasm`, gzipped | 3.261 MB | 3.265 MB |
+| colour roles | 6 | 10 |
+| site and web node tests | 284 | 299 |
+| refusals lost / gained | 0 | 0 |
+
+The pins of `canon`, `fn-verdicts` and `parse-diagnostics` move for `site/app/play.vyrn` alone.
+
+## Gates
+
+- [x] `cargo fmt --all --check`, also in `vyrn-play`
+- [x] `cargo test --release` in `vyrn-play`: 30 of 30
+- [x] `cargo nextest run --release -p vyrn-cli -p vyrn-frontend -p vyrn-lower`: all pass, 32 of them on a second run with `VYRN_WASM2C` set
+- [x] `node --test "site/test/*.test.mjs" "web/test/*.mjs"`: 299 of 299
+- [x] `vyrn test site/export.vyrn`: 27 of 27
+- [x] The page in Chromium: each command, a split editor, a reload and 390 px
