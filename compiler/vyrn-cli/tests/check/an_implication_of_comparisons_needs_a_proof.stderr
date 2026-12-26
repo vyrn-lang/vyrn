@@ -1,0 +1,4 @@
+an_implication_of_comparisons_needs_a_proof.vyrn:11:0: the result clause of `record` needs `value.n >= 5 ==> (xs.length > 90)`, and nothing shows it holds here
+an_implication_of_comparisons_needs_a_proof.vyrn:15:0: the result clause of `array` needs `value.length > 0 ==> (xs.length > 90)`, and nothing shows it holds here
+an_implication_of_comparisons_needs_a_proof.vyrn:19:0: the result clause of `word` needs `value >= 5 ==> (xs.length > 90)`, and nothing shows it holds here
+an_implication_of_comparisons_needs_a_proof.vyrn:22:0: the result clause of `unit` needs `xs.length > 0 ==> (xs.length > 90)`, and nothing shows it holds here

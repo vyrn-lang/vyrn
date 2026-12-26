@@ -2081,15 +2081,28 @@ pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> V
     out
 }
 
-/// Whether the clause `e` may state an opaque atom: some part of it is one
-/// ([`is_opaque`]), where `orders` names the fact words. Allocates nothing.
+/// Whether the clause `e` may state an opaque atom or an implication: some
+/// part of it is an atom ([`is_opaque`]), where `orders` names the fact
+/// words, or a `==>`, whose sides may only compare integers. Allocates
+/// nothing.
 pub fn opaque_in(e: &Expr, orders: &crate::order::Names) -> bool {
     let mut found = false;
     crate::ast::each_expr_in(e, &mut |x| {
-        found |= is_opaque(x, orders) || names_eq(x);
+        found |= is_opaque(x, orders) || names_eq(x) || implies(x);
         !found
     });
     found
+}
+
+/// Whether `e` is `p ==> q`.
+fn implies(e: &Expr) -> bool {
+    matches!(
+        e,
+        Expr::Binary {
+            op: BinOp::Implies,
+            ..
+        }
+    )
 }
 
 /// Whether `e` is `l == r` of two names, either under `old(..)`: an opaque
