@@ -1,0 +1,74 @@
+/// Colours the code blocks of the Markdown files while the site is built.
+import { colouredIn } from "./languages"
+import { branch, entriesOf, lookup } from "./gensrc"
+import { fenceKey } from "./markdown"
+import { assertEq } from "std/assert"
+import { reportHere, Error } from "std/diag"
+import { readFile } from "std/fs"
+
+/// A code block: the language after its opening fence, and the text.
+type Fence = { lang: String, text: String }
+
+/// `fenceHtml(key)`: each code block of the Markdown files in the directories of `pages`
+/// and of `readmes`, coloured, by its [`fenceKey`]. A block that names no language, or one that
+/// `colouredIn` does not know, stops the build.
+export gen fn fenceCode(pages: String, readmes: String) -> Code {
+    let mut keys: Array<String> = []
+    let mut arms: Array<Code> = []
+    for dir in [pages.copy(), readmes.copy()] {
+        for area in entriesOf(dir) {
+            for entry in entriesOf(dir + "/" + area) {
+                if !entry.endsWith(".md") {
+                    continue
+                }
+                let file = area + "/" + entry
+                for f in fencesOf(readFile(dir + "/" + file) ?? "") {
+                    let key = fenceKey(f.lang, f.text)
+                    if keys.includes(key) {
+                        continue
+                    }
+                    if let Some(html) = colouredIn(f.lang, f.text) {
+                        arms.push(branch("key", key, vyrn"Some(\{html})"))
+                        keys.push(key)
+                    } else {
+                        return reportHere(Error, "`" + file + "`: a code block needs a language that site/app/languages.vyrn colours, not `" + f.lang + "`: " + f.text)
+                    }
+                }
+            }
+        }
+    }
+    let pick = lookup("fenceHtml", "key", vyrn"Option<String>", arms, vyrn"None")
+    return vyrn"""
+        /// A code block, coloured.
+        \{pick}
+        """
+}
+
+fn fencesOf(md: String) -> Array<Fence> {
+    let mut out: Array<Fence> = []
+    let mut held: Array<String> = []
+    let mut lang: Option<String> = None
+    for line in md.lines() {
+        let flat = line.trim()
+        if let Some(name) = lang {
+            if flat.startsWith("```") {
+                out.push(Fence { lang: name, text: String.join(held, "\n") })
+                held = []
+                lang = None
+            } else {
+                held.push(line.copy())
+            }
+        } else if flat.startsWith("```") {
+            lang = Some(flat.substring(3, flat.byteLength))
+        }
+    }
+    return out
+}
+
+test "a file's code blocks have their language and their text" {
+    let found = fencesOf("a\n\n```json\n{\n\n}\n```\n\n```\nb\n```\n")
+    assertEq(found.length, 2)
+    assertEq(found[0].lang, "json")
+    assertEq(found[0].text, "{\n\n}")
+    assertEq(found[1].lang, "")
+}

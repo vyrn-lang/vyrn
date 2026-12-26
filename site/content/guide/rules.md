@@ -21,7 +21,7 @@ Inside the body, a parameter's rule is a known fact. That is why `get` below rea
 
 So a program that compiles may still hold rules that nothing proved. `vyrn why --cost` names each check that stays, and what would remove it:
 
-```
+```console
 $ vyrn why --cost site/guide/rules.vyrn
 ...
 fn peek(xs: Array<Int64>, i: Int64) -> Int64

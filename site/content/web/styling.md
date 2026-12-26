@@ -9,7 +9,7 @@ order: 4
 
 [std/tw](/docs/std/tw.html) makes utility classes, in the style of Tailwind, from a small JSON file. This is `site/guide/theme.json`:
 
-```
+```json
 {
     "colors": { "ink": "#1b1f24", "paper": "#ffffff", "brand": { "500": "#4f46e5" } },
     "spacing": { "0": "0", "2": "0.5rem", "4": "1rem" },
@@ -21,7 +21,7 @@ order: 4
 
 [styled](../../guide/styled.vyrn)
 
-```
+```console
 $ vyrn run site/guide/styled.vyrn
 <div class="p-4 bg-paper text-ink rounded md:p-2">Order 12</div>
 ```
@@ -44,6 +44,6 @@ A name the collection lacks fails the build with the nearest one. The icon is an
 
 A collection is a dependency like any other. Add one with its name:
 
-```
+```sh
 vyrn add github:iconify/icon-sets@<commit>/json/lucide.json --name icons
 ```

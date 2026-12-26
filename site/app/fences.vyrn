@@ -1,0 +1,10 @@
+/// The code blocks of the pages and of the example projects, coloured while the site is
+/// built.
+import { fenceCode } from "./fencecode"
+import { fenceHtml } from fenceCode("../content", "../../examples")
+
+/// The HTML of a code block, by its `fenceKey` in markdown.vyrn. None for a block of a
+/// README from outside the repository.
+export fn colouredFence(key: String) -> Option<String> {
+    return fenceHtml(key)
+}

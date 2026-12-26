@@ -27,13 +27,13 @@ One function for each level: a sum is made of products, and a product of single 
 
 Give it lines on standard input:
 
-```
+```sh
 echo "1 + 2 * 3" | vyrn run site/guide/calc.vyrn
 ```
 
 `vyrn test` runs the two tests:
 
-```
+```console
 $ vyrn test site/guide/calc.vyrn
 test "products come before sums" ... ok
 test "a mistake says where it is" ... ok

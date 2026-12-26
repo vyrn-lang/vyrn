@@ -2,7 +2,7 @@
 import { Head } from "std/ui"
 import { InstallTarget } from "../shape"
 import { pageHeadOf } from "../nav"
-import { shellHtml } from "../code"
+import { shellHtml } from "../languages"
 import { hasRelease, releaseTag } from "../repo"
 import { installTargets } from "../site"
 import { Markup } from "std/html"

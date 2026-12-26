@@ -17,7 +17,7 @@ The proof is by induction. The claim holds for zero, and if it holds for `k`, it
 
 A goal is what is left to prove. The known facts stand before `|-`, and the claim stands after it. `vyrn why --goals` prints the goal at each tactic:
 
-```
+```console
 $ vyrn why --goals site/guide/firsttheorem.vyrn
 site/guide/firsttheorem.vyrn
 theorem `oddSumSquare` is proved
@@ -34,7 +34,7 @@ summary: 2 closed, 0 kept as checks, 0 refused, 0 open
 
 Here is the same theorem without `ring`. The error is the goal that is still open:
 
-```
+```console
 $ vyrn check site/refused/unproved.vyrn
 site/refused/unproved.vyrn:10:9: theorem `oddSumSquare` is not proved: no tactic closes the goal, at the goal `k: Nat, ih: oddSum(k) == k * k |- k * k + 2 * k + 1 == Succ(k) * Succ(k)`
 ```

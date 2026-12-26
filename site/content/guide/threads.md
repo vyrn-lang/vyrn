@@ -11,7 +11,7 @@ order: 2
 
 [threads](../../guide/threads.vyrn)
 
-```
+```console
 $ vyrn run site/guide/threads.vyrn
 primes below 100000: 9592
 ```

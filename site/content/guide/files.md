@@ -13,7 +13,7 @@ order: 3
 
 [files](../../guide/files.vyrn)
 
-```
+```console
 $ vyrn run site/guide/files.vyrn
 3 lines
 error: cannot read `missing.txt`
@@ -33,7 +33,7 @@ error: cannot read `missing.txt`
 
 [savedvalue](../../guide/savedvalue.vyrn)
 
-```
+```console
 $ vyrn run site/guide/savedvalue.vyrn
 no file yet
 shop on port 8080

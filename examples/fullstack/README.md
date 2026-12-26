@@ -2,7 +2,7 @@
 
 A server and a browser client that share one set of wire types, with no hand-written route or validation.
 
-```
+```sh
 cd examples/fullstack
 vyrn dev
 ```

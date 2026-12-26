@@ -58,7 +58,7 @@ export fn vyxHtml(key: String) -> String {
 /// The same block in a page's Markdown twin.
 export fn vyxMarkdown(key: String) -> String {
     if let Some(id) = demoOf(key) {
-        return "```html\n" + demoSource(id).trimEnd() + "\n```\n\n"
+        return "```vyx\n" + demoSource(id).trimEnd() + "\n```\n\n"
     }
     return match partAt(key) {
         Some(part) => partMarkdown(part),

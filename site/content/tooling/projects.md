@@ -9,7 +9,7 @@ order: 1
 
 A single file needs no project. For more, `vyrn new shop` makes a directory with three files: `src/main.vyrn`, a `.gitignore` and this `vyrn.json`:
 
-```
+```json
 {
     "name": "shop",
     "main": "src/main.vyrn",
@@ -27,7 +27,7 @@ The manifest's `c` key names each C library a program may call: its headers, you
 
 There is no package server. A dependency is an address on GitHub or any `https:` address:
 
-```
+```sh
 vyrn add github:owner/repo@v1.2.0/src/parse.vyrn
 ```
 
@@ -47,7 +47,7 @@ Only `vyrn update` changes a pin. `vyrn update parse` does it for one dependency
 
 The `toolchain` key sets the versions of the tools the compiler uses, such as `wabt` for native builds:
 
-```
+```json
 "toolchain": { "wabt": "1.0.41", "simde": "0.8.2" }
 ```
 
@@ -57,7 +57,7 @@ The `toolchain` key sets the versions of the tools the compiler uses, such as `w
 
 `audience` says which directories belong to which side:
 
-```
+```json
 "audience": { "server": ["server"], "client": ["client"], "universal": ["shared"] }
 ```
 

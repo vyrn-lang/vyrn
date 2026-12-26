@@ -8,6 +8,7 @@ import { ghSpec } from "./github"
 import { staticHref } from "std/static"
 import { blurbFrom } from "./meta"
 import { entriesOf } from "./gensrc"
+import { colouredFence } from "./fences"
 import { readmeHtml } from "./markdown"
 import { Markup, markupString, TrustedMarkup } from "std/html"
 import { assert, assertEq } from "std/assert"
@@ -145,7 +146,7 @@ fn firstSentence(prose: String) -> String {
 /// Returns the package's README.md as HTML, with links into the repository.
 export fn packageReadme(slug: String) -> Markup {
     let dir = examplesDir() + "/" + slug
-    return TrustedMarkup(readmeHtml(fileText(dir + "/README.md"), dir))
+    return TrustedMarkup(readmeHtml(fileText(dir + "/README.md"), dir, colouredFence))
 }
 
 export fn packageDeps(slug: String) -> Array<PkgLink> {

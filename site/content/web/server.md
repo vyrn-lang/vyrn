@@ -11,7 +11,7 @@ order: 1
 
 A file with a `handle` function is a server. Start it:
 
-```
+```sh
 vyrn serve site/guide/webhello.vyrn
 ```
 
@@ -62,7 +62,7 @@ If a handler traps, that request gets a 500 and the server runs on.
 
 `vyrn build app.vyrn -o app` makes one native file, with nothing to install beside it. The server above is about 220 KB. Start it with the address it should listen on:
 
-```
+```sh
 ./app --port 8080 --host 0.0.0.0
 ```
 

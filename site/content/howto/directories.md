@@ -11,7 +11,7 @@ order: 1
 
 [howwalk](../../guide/howwalk.vyrn)
 
-```
+```console
 $ vyrn run site/guide/howwalk.vyrn
 walk.tmp/a.txt 5
 walk.tmp/notes/b.txt 12

@@ -23,7 +23,7 @@ This module knows nothing of files or arguments, so its test needs neither.
 
 ## Try it {#run}
 
-```
+```sh
 vyrn run site/guide/todo.vyrn --add milk
 vyrn run site/guide/todo.vyrn --add bread
 vyrn run site/guide/todo.vyrn --done 1
@@ -31,14 +31,14 @@ vyrn run site/guide/todo.vyrn --done 1
 
 The last one prints:
 
-```
+```text
 1. [x] milk
 2. [ ] bread
 ```
 
 A wrong value is refused before the list is read:
 
-```
+```console
 $ vyrn run site/guide/todo.vyrn --add=
 add: option `--add` expects text, 1 to 80 bytes long
 ```

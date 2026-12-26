@@ -13,7 +13,7 @@ The root module alone sets the threshold and the sink, because they hold for the
 
 [logging](../../guide/logging.vyrn)
 
-```
+```console
 $ vyrn run site/guide/logging.vyrn
 [INFO] billing: charged 500
 true

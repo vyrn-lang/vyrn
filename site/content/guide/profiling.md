@@ -13,12 +13,13 @@ This program counts the different words of a text, and it is slower than it shou
 
 Run it with `--profile`. The program runs as usual, and a report follows. This is the start of it:
 
-```
-vyrn run --profile site/guide/slowwords.vyrn
-
+```console
+$ vyrn run --profile site/guide/slowwords.vyrn
+...
  operations   self  with callees             calls  blocks    bytes  function
 208,081,856  76.7%   208,081,856  76.7%  2,250,000       0        0  runtime$strCmp
  58,542,000  21.6%   266,623,856  98.3%      3,000       0        0  Array.includes
+...
 ```
 
 `self` is the function's own work, and `with callees` adds what it called. Here 98% of the work is in `includes`, which compares each word with every word seen before it. A `Map` finds a word in one step: `seen[w] = true` in place of the search.

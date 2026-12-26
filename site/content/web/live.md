@@ -13,7 +13,7 @@ A feed is a [stream](/guide/streams.html) of text. `sse` puts it at an address.
 
 Start it with `vyrn serve site/guide/ticker.vyrn` and read it with `curl -N localhost:8080/ticks`:
 
-```
+```http
 retry: 2000
 
 id: 1
@@ -23,7 +23,7 @@ data: {"n":1}
 
 In the browser, no library is needed:
 
-```
+```js
 const ticks = new EventSource("/ticks")
 ticks.addEventListener("tick", e => console.log(JSON.parse(e.data)))
 ```

@@ -13,7 +13,7 @@ A function waits when it calls `sleep`, `fetch`, or another function that waits.
 
 [tasks](../../guide/tasks.vyrn)
 
-```
+```console
 $ vyrn run site/guide/tasks.vyrn
 start user
 start settings
@@ -46,7 +46,7 @@ A `Task<T>` is an owned value, and so are the arguments you fork with: they move
 
 [groups](../../guide/groups.vyrn)
 
-```
+```console
 $ vyrn run site/guide/groups.vyrn
 300 bytes
 100 bytes

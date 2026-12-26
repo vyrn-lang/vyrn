@@ -30,7 +30,7 @@ A GPU inside the processor gains less: the one in this Ryzen was slower than the
 
 It can compute with integers, `Bool` and `Float32`, and read arrays of them. It cannot allocate memory, so it cannot build a string or an array. `Float64` is not supported. The compiler checks this:
 
-```
+```console
 $ vyrn check site/refused/gputext.vyrn
 site/refused/gputext.vyrn:10:0: `fill` takes a `f` whose effects are at most `trap`, and the function given here also has `alloc`; the lambda calls `digits` at line 10, which allocates at line 5 via `toString`
   fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own

@@ -17,7 +17,7 @@ In a type, `=~` is a rule like any other. The compiler proves `Slug("first-post"
 
 [patterns](../../guide/patterns.vyrn)
 
-```
+```console
 $ vyrn run site/guide/patterns.vyrn
 first-post
 2026

@@ -1,7 +1,7 @@
 <script>
 import { Head } from "std/ui"
 import { pageHeadOf } from "../../nav"
-import { shellHtml } from "../../code"
+import { shellHtml } from "../../languages"
 import { editors, features, implHref } from "../../editors"
 import { filled, say } from "../../say"
 import { areaTree } from "../../docshell"

@@ -19,7 +19,7 @@ The sections below make four kinds of API from this one file. In each, a request
 
 [booksrpc](../../guide/booksrpc.vyrn)
 
-```
+```console
 $ vyrn run site/guide/booksrpc.vyrn
 book 1: Dune
 no such book
@@ -38,7 +38,7 @@ When other people call your API, you choose the addresses:
 
 [booksrest](../../guide/booksrest.vyrn)
 
-```
+```console
 $ vyrn run site/guide/booksrest.vyrn
 GET /booksapi -> 200 {"books":[{"id":1,"title":"Dune"},{"id":2,"title":"Emma"}]}
 GET /booksapi/2 -> 200 {"Ok":{"id":2,"title":"Emma"}}
@@ -54,7 +54,7 @@ The start of the address is the file's name. `{id}` must be a field of the reque
 
 [booksgraphql](../../guide/booksgraphql.vyrn)
 
-```
+```console
 $ vyrn run site/guide/booksgraphql.vyrn
 {"data":{"list":{"books":[{"title":"Dune"},{"title":"Emma"}]}}}
 ...

@@ -23,7 +23,7 @@ A tag passes text as `title="Keep a copy"`, an expression as `:title="heading"`,
 
 A prop named `on` and a name is an event. The component calls it as a function, and the caller writes code after `@`:
 
-```html
+```vyx
 <Hint title="Keep a copy" @close="dismiss()">..</Hint>
 <Stepper label="Guests" @change="setGuests(event)"/>
 ```

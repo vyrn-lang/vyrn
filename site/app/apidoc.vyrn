@@ -1,5 +1,6 @@
 import { escapeHtml } from "./code"
 import { highlightSrc, lineStarts } from "./hl"
+import { colouredIn } from "./languages"
 import { quotedList, branch, lookup, vyrnStems, fenced } from "./gensrc"
 import { join } from "std/code"
 import { assertEq } from "std/assert"
@@ -247,7 +248,7 @@ fn inlineHtml(s: String) -> String {
     return out
 }
 
-gen fn blockHtml(kind: String, rows: Array<String>) -> String {
+gen fn blockHtml(kind: String, lang: String, rows: Array<String>) -> String {
     if rows.length == 0 {
         return ""
     }
@@ -264,7 +265,7 @@ gen fn blockHtml(kind: String, rows: Array<String>) -> String {
             body = body + inner + "\n"
         }
         let src = body.trimEnd() + "\n"
-        return "<pre class=\"doccode\">" + highlightSrc(src) + "</pre>"
+        return "<pre class=\"doccode\">" + (colouredIn(lang, src) ?? highlightSrc(src)) + "</pre>"
     }
     if kind == "list" {
         let mut out = "<ul class=\"docprose\">"
@@ -291,6 +292,7 @@ gen fn proseHtml(doc: String) -> String {
     }
     let mut out = ""
     let mut kind = ""
+    let mut lang = "vyrn"
     let mut rows: Array<String> = []
     let mut fenced = false
     let mut margin = 0
@@ -300,7 +302,7 @@ gen fn proseHtml(doc: String) -> String {
         let line = ls[i]
         let flat = line.trim()
         if !fenced && isBanner(flat) && i + 2 < ls.length && ls[i + 1].trim().byteLength > 0 && isBanner(ls[i + 2].trim()) {
-            out = out + blockHtml(kind, rows)
+            out = out + blockHtml(kind, lang, rows)
             rows = []
             kind = ""
             out = out + "<h3>" + inlineHtml(ls[i + 1].trim()) + "</h3>"
@@ -309,24 +311,25 @@ gen fn proseHtml(doc: String) -> String {
         }
         if flat.startsWith("```") {
             if fenced {
-                out = out + blockHtml("code", rows)
+                out = out + blockHtml("code", lang, rows)
                 rows = []
                 kind = ""
             } else {
-                out = out + blockHtml(kind, rows)
+                out = out + blockHtml(kind, lang, rows)
                 rows = []
                 kind = "code"
+                lang = flat.substring(3, flat.byteLength)
             }
             fenced = !fenced
         } else if fenced {
             rows.push(line.copy())
         } else if flat.byteLength == 0 {
-            out = out + blockHtml(kind, rows)
+            out = out + blockHtml(kind, lang, rows)
             rows = []
             kind = ""
         } else if flat.startsWith("- ") {
             if kind != "list" {
-                out = out + blockHtml(kind, rows)
+                out = out + blockHtml(kind, lang, rows)
                 rows = []
                 kind = "list"
             }
@@ -335,16 +338,17 @@ gen fn proseHtml(doc: String) -> String {
             rows[rows.length - 1] = rows[rows.length - 1] + " " + flat
         } else if indentOf(line) >= 2 && (kind != "para" || rows[rows.length - 1].endsWith(":")) {
             if kind != "code" {
-                out = out + blockHtml(kind, rows)
+                out = out + blockHtml(kind, lang, rows)
                 rows = []
                 kind = "code"
+                lang = "vyrn"
                 margin = indentOf(line)
             }
             let cut = if indentOf(line) < margin { indentOf(line) } else { margin }
             rows.push(line.substring(cut, line.byteLength))
         } else {
             if kind == "code" {
-                out = out + blockHtml(kind, rows)
+                out = out + blockHtml(kind, lang, rows)
                 rows = []
             }
             kind = "para"
@@ -352,7 +356,7 @@ gen fn proseHtml(doc: String) -> String {
         }
         i = i + 1
     }
-    return out + blockHtml(kind, rows)
+    return out + blockHtml(kind, lang, rows)
 }
 
 fn isBanner(t: String) -> Bool {

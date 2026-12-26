@@ -17,7 +17,7 @@ A pattern names the case and then its fields in order. Use `_` for a field you d
 
 Add a case to a union, and the compiler lists every `match` that does not handle it:
 
-```
+```console
 $ vyrn check site/refused/missingarm.vyrn
 site/refused/missingarm.vyrn:10:12: `match` is missing variant `Voucher`
 ```

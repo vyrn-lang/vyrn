@@ -31,7 +31,7 @@ Start without a word. Add `modify` if the function changes the value. Add `consu
 
 You cannot use a value after you gave it away:
 
-```
+```console
 $ vyrn check site/refused/usedafter.vyrn
 site/refused/usedafter.vyrn:8:0: `list.length` is used here but was already consumed by `finish(..)` on line 7
   (a `consume` parameter takes ownership; the value can't be used afterward)
@@ -65,7 +65,7 @@ A string or an array made in a region cannot leave it. The compiler refuses that
 
 `vyrn why --cost` lists each line that allocates or copies:
 
-```
+```console
 $ vyrn why --cost site/guide/moves.vyrn
 site/guide/moves.vyrn
 fn main() -> Int64

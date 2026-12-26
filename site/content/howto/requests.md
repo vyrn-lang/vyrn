@@ -13,7 +13,7 @@ This program talks to [webnotes](/web/server.html#json), the server of another p
 
 Start the server, then run the program in a second terminal:
 
-```
+```sh
 vyrn serve site/guide/webnotes.vyrn
 vyrn run site/guide/howfetch.vyrn
 ```

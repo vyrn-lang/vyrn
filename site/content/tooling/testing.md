@@ -9,7 +9,7 @@ order: 2
 
 [tests](../../guide/tests.vyrn)
 
-```
+```console
 $ vyrn test site/guide/tests.vyrn
 test "clamp holds the bounds" ... ok
 test "clamp leaves a value inside them alone" ... ok
@@ -42,7 +42,7 @@ A test tries a few values. A [theorem](/guide/theorems.html) covers all of them,
 
 `vyrn bench file.vyrn` runs the native build many times and prints the fastest, middle and average time:
 
-```
+```console
 bench "hash to 1000"   min 4.03 µs   median 4.06 µs   mean 4.08 µs
 ```
 

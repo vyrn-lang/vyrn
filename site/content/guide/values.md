@@ -51,7 +51,7 @@ An `Age` is an `Int64` of at least 18:
 
 `admit` does not check its argument, because no `Age` below 18 can exist. If the number is in the source, the compiler checks it:
 
-```
+```console
 $ vyrn check site/refused/tooyoung.vyrn
 site/refused/tooyoung.vyrn:4:13: 5 does not satisfy `Age` (predicate `where value >= 18` is false)
 ```

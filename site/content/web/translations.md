@@ -9,7 +9,7 @@ order: 5
 
 A directory has one file for each language. This is `site/locales/en.json`:
 
-```
+```json
 {
     "title": "Your cart",
     "greeting": "Hello, {$name}!",
@@ -21,7 +21,7 @@ A directory has one file for each language. This is `site/locales/en.json`:
 
 [translate](../../guide/translate.vyrn)
 
-```
+```console
 $ vyrn run site/guide/translate.vyrn
 Your cart: Hello, Ada! 1 item, 3 items, 5 items
 Ваш кошик: Привіт, Ada! 1 товар, 3 товари, 5 товарів

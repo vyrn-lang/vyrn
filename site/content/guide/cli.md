@@ -11,7 +11,7 @@ Declare the options as a record and put `@cli` before it. [std/cli](/docs/std/cl
 
 [greetcli](../../guide/greetcli.vyrn)
 
-```
+```console
 $ vyrn run site/guide/greetcli.vyrn --name Ada -n 2 --loud
 HELLO, ADA
 HELLO, ADA
@@ -24,7 +24,7 @@ HELLO, ADA
 
 Every problem is reported at once:
 
-```
+```console
 $ vyrn run site/guide/greetcli.vyrn --times 9
 name: required option `--name` is missing
 times: option `--times` expects a whole number, 1 to 5
@@ -32,7 +32,7 @@ times: option `--times` expects a whole number, 1 to 5
 
 The help comes from the doc comments:
 
-```
+```console
 $ vyrn run site/guide/greetcli.vyrn --help
 Greets someone.
 

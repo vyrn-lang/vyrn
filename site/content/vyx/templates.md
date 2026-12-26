@@ -9,7 +9,7 @@ order: 2
 
 `{{ name }}` puts a value into the text, escaped. Any type with a text form will do. An attribute takes text as it stands, and an expression after a colon:
 
-```html
+```vyx
 <a class="card" :href="hrefPostsId(post.id)">{{ post.title }}</a>
 ```
 
@@ -19,7 +19,7 @@ An attribute whose value is `None` is left out. One that HTML reads by its prese
 
 `v-if`, `v-else-if` and `v-else` stand on elements that follow each other, and one of them is written.
 
-```html
+```vyx
 <p v-if="posts.length == 0">Nothing here yet.</p>
 <p v-else-if="posts.length == 1">One post.</p>
 <p v-else>{{ posts.length }} posts.</p>
@@ -29,7 +29,7 @@ An attribute whose value is `None` is left out. One that HTML reads by its prese
 
 `v-for` repeats an element over an array. It needs a `:key`, a value that tells one item from another, so a row that moves keeps its element, its focus and its [state](/vyx/state.html). Put it on the element that repeats: on a `<template>` it does not compile, since a browser shows nothing a `<template>` holds.
 
-```html
+```vyx
 <li v-for="post in posts" :key="post.id">{{ post.title }}</li>
 ```
 

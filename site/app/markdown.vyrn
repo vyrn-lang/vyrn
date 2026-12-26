@@ -7,11 +7,18 @@ import { ghBlob, ghRaw } from "./github"
 import { escapeHtml, escapeText } from "./code"
 import { assertEq } from "std/assert"
 
+/// The name of a code block among those `fenceCode` coloured.
+export fn fenceKey(lang: String, text: String) -> String {
+    return lang + "\n" + text
+}
+
 /// Returns `md` as HTML. `address(target, image)` is the address of a link's target, or
-/// of an image's.
-export fn markdownHtml(md: String, address: fn(String, Bool) -> String) -> String {
+/// of an image's. `coloured(key)` is the HTML of a code block by its [`fenceKey`]; a block
+/// it does not have is plain text.
+export fn markdownHtml(md: String, address: fn(String, Bool) -> String, coloured: fn(String) -> Option<String>) -> String {
     let mut out = ""
     let mut kind = ""
+    let mut lang = ""
     let mut rows: Array<String> = []
     for line in md.lines() {
         let flat = line.trim()
@@ -24,9 +31,10 @@ export fn markdownHtml(md: String, address: fn(String, Bool) -> String) -> Strin
         let level = headingLevel(flat)
         let row = flat.startsWith("|")
         if fence || flat.byteLength == 0 || level > 0 || row != (kind == "table") || (list.byteLength > 0 && list != kind) {
-            out = out + blockHtml(kind, rows, address)
+            out = out + if kind == "code" { codeHtml(lang, rows, coloured) } else { blockHtml(kind, rows, address) }
             rows = []
             kind = if fence && kind != "code" { "code" } else { "" }
+            lang = if kind == "code" { flat.substring(3, flat.byteLength) } else { "" }
         }
         if level > 0 {
             let tag = "h" + (if level < 6 { level + 1 } else { 6 }).toString()
@@ -44,7 +52,12 @@ export fn markdownHtml(md: String, address: fn(String, Bool) -> String) -> Strin
             rows.push(flat.copy())
         }
     }
-    return out + blockHtml(kind, rows, address)
+    return out + if kind == "code" { codeHtml(lang, rows, coloured) } else { blockHtml(kind, rows, address) }
+}
+
+fn codeHtml(lang: String, rows: Array<String>, coloured: fn(String) -> Option<String>) -> String {
+    let text = String.join(rows, "\n")
+    return "<pre class=\"code\">" + (coloured(fenceKey(lang, text)) ?? escapeHtml(text)) + "</pre>"
 }
 
 fn headingLevel(flat: String) -> Int64 {
@@ -78,9 +91,6 @@ fn markerEnd(flat: String) -> Int64 {
 fn blockHtml(kind: String, rows: Array<String>, address: fn(String, Bool) -> String) -> String {
     if rows.length == 0 {
         return ""
-    }
-    if kind == "code" {
-        return "<pre class=\"code\">" + escapeHtml(String.join(rows, "\n")) + "</pre>"
     }
     if kind == "p" {
         return "<p>" + inlineHtml(String.join(rows, " "), address) + "</p>"
@@ -233,8 +243,8 @@ fn quoted(s: String) -> String {
 }
 
 /// The README `md` of the directory `dir` as HTML.
-export fn readmeHtml(md: String, dir: String) -> String {
-    return markdownHtml(md, (target, image) -> readmeUrl(dir, target, image))
+export fn readmeHtml(md: String, dir: String, coloured: fn(String) -> Option<String>) -> String {
+    return markdownHtml(md, (target, image) -> readmeUrl(dir, target, image), coloured)
 }
 
 /// The address of `target` in the README of the directory `dir`, from the repository's
@@ -250,29 +260,29 @@ fn readmeUrl(dir: String, target: String, raw: Bool) -> String {
 
 test "a README's blocks render in source order" {
     let md = "# shelf\n\nA **book** list.\nSecond line.\n\n- one\n  wrapped\n- `two`\n\n1. first\n\n```vyrn\nfn main() {}\n```\n"
-    assertEq(readmeHtml(md, "x"), "<h2>shelf</h2><p>A <strong>book</strong> list. Second line.</p><ul><li>one wrapped</li><li><code>two</code></li></ul><ol><li>first</li></ol><pre class=\"code\">fn main() {}</pre>")
+    assertEq(readmeHtml(md, "x", key -> None), "<h2>shelf</h2><p>A <strong>book</strong> list. Second line.</p><ul><li>one wrapped</li><li><code>two</code></li></ul><ol><li>first</li></ol><pre class=\"code\">fn main() {}</pre>")
 }
 
 test "a table has a heading row, its other rows, and ends at the next text" {
-    let html = readmeHtml("| A | B |\n|---|---|\n| `x` | 2 |\nafter", "o/r")
+    let html = readmeHtml("| A | B |\n|---|---|\n| `x` | 2 |\nafter", "o/r", key -> None)
     assertEq(html, "<div class=\"scroller\" role=\"region\" tabindex=\"0\" aria-label=\"Table\"><table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td><code>x</code></td><td>2</td></tr></tbody></table></div><p>after</p>")
 }
 
 test "a span and bold text hold what stands between their marks" {
-    assertEq(readmeHtml("**no `a` b** c", "d"), "<p><strong>no <code>a</code> b</strong> c</p>")
-    assertEq(readmeHtml("say `` `t` is `` and `a ** b`", "d"), "<p>say <code>`t` is</code> and <code>a ** b</code></p>")
+    assertEq(readmeHtml("**no `a` b** c", "d", key -> None), "<p><strong>no <code>a</code> b</strong> c</p>")
+    assertEq(readmeHtml("say `` `t` is `` and `a ** b`", "d", key -> None), "<p>say <code>`t` is</code> and <code>a ** b</code></p>")
 }
 
 test "a relative link opens on GitHub and a relative image loads raw" {
-    assertEq(readmeHtml("[run](server.vyrn) ![shot](img/a.png)", "examples/bin"), "<p><a href=\"https://github.com/vyrn-lang/vyrn/blob/main/examples/bin/server.vyrn\">run</a> <img src=\"https://raw.githubusercontent.com/vyrn-lang/vyrn/main/examples/bin/img/a.png\" alt=\"shot\"></p>")
-    assertEq(readmeHtml("[guide](https://vyrn.dev/guide) [up](#top) [root](/docs/std.md)", "d"), "<p><a href=\"https://vyrn.dev/guide\">guide</a> <a href=\"#top\">up</a> <a href=\"https://github.com/vyrn-lang/vyrn/blob/main/docs/std.md\">root</a></p>")
+    assertEq(readmeHtml("[run](server.vyrn) ![shot](img/a.png)", "examples/bin", key -> None), "<p><a href=\"https://github.com/vyrn-lang/vyrn/blob/main/examples/bin/server.vyrn\">run</a> <img src=\"https://raw.githubusercontent.com/vyrn-lang/vyrn/main/examples/bin/img/a.png\" alt=\"shot\"></p>")
+    assertEq(readmeHtml("[guide](https://vyrn.dev/guide) [up](#top) [root](/docs/std.md)", "d", key -> None), "<p><a href=\"https://vyrn.dev/guide\">guide</a> <a href=\"#top\">up</a> <a href=\"https://github.com/vyrn-lang/vyrn/blob/main/docs/std.md\">root</a></p>")
 }
 
 test "source markup is escaped and stray markers stay text" {
-    assertEq(readmeHtml("<b>x</b> a ** b [c] `d", "d"), "<p>&lt;b&gt;x&lt;/b&gt; a ** b [c] `d</p>")
-    assertEq(readmeHtml("", "d"), "")
+    assertEq(readmeHtml("<b>x</b> a ** b [c] `d", "d", key -> None), "<p>&lt;b&gt;x&lt;/b&gt; a ** b [c] `d</p>")
+    assertEq(readmeHtml("", "d", key -> None), "")
 }
 
 test "a fence that never closes still renders its code" {
-    assertEq(readmeHtml("```\na < b", "d"), "<pre class=\"code\">a &lt; b</pre>")
+    assertEq(readmeHtml("```\na < b", "d", key -> None), "<pre class=\"code\">a &lt; b</pre>")
 }

@@ -9,7 +9,7 @@ order: 1
 
 The [install page](/install.html) has one command for each system. When it is done, this prints the version:
 
-```
+```console
 $ vyrn --version
 vyrn 0.1.0-indev
 ```
@@ -42,7 +42,7 @@ You can change this program here on the page. Press Run to see what it prints. M
 
 Pass a string where `area` wants a number, and the program does not run:
 
-```
+```console
 $ vyrn check site/refused/mismatch.vyrn
 site/refused/mismatch.vyrn:8:11: `area` argument 2 expects Int64, found String
 ```

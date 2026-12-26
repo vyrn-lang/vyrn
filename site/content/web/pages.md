@@ -9,12 +9,12 @@ order: 3
 
 [std/ui](/docs/std/ui.html) reads a directory when the program is built and writes the router:
 
-```
-pages/index.vyx          /
-pages/about.vyx          /about
-pages/users/index.vyx    /users
-pages/users/[id].vyx     /users/7
-```
+| File | Address |
+|---|---|
+| `pages/index.vyx` | `/` |
+| `pages/about.vyx` | `/about` |
+| `pages/users/index.vyx` | `/users` |
+| `pages/users/[id].vyx` | `/users/7` |
 
 ```vyrn
 import { pages } from "std/ui"
@@ -60,7 +60,7 @@ The router writes one function for each page, such as `hrefUsersId(7)`. Rename a
 
 `vyrn dev` builds the program, serves it and reloads the page when you save. When a build fails, the page shows the errors and the last good version keeps running. It needs a `vyrn.json` that names the server and the client:
 
-```
+```json
 {
     "server": "server.vyrn",
     "client": "client/boot.vyrn",

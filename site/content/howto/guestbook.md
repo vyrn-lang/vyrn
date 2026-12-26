@@ -35,7 +35,7 @@ After a new entry the server answers 303. The browser then loads the page again,
 
 ## Run it {#run}
 
-```
+```sh
 vyrn serve site/guide/guestbook.vyrn
 ```
 
