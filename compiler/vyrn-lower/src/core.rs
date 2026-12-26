@@ -1297,7 +1297,8 @@ fn misfit(
 }
 
 /// The refusal of a call to `name` whose `fn` argument does not fit its
-/// parameter. `solved` is the instance as far as the checker solved it; for
+/// parameter. `impl_member` is the function the checker chose for a call
+/// through an impl, `xs.map(f)`. `solved` is the instance as far as the checker solved it; for
 /// a body as written it names its own type parameters. `bound` answers
 /// whether a name is a binding, which a function of that name does not
 /// shadow.
@@ -1305,7 +1306,7 @@ fn misfit(
 fn fn_slot(
     program: &Program,
     fns: &Fns,
-    name: &str,
+    (name, impl_member): (&str, Option<&str>),
     args: &[Expr],
     line: usize,
     solved: &[(String, Bound)],
@@ -1316,7 +1317,7 @@ fn fn_slot(
 ) -> Option<Said> {
     use vyrn_frontend::types::{resolve, substitute};
     let recorded = |e: &Expr| types.get(&e.id()).filter(|t| **t != Type::Err);
-    let (_, f) = fns.declared(program, name)?;
+    let (_, f) = (fns.declared(program, name)).or_else(|| fns.declared(program, impl_member?))?;
     let ([], [callee]) = sp.say([], [prelude::method_surface(name).trim_start_matches('@')]);
     let subst: HashMap<String, Bound> = solved.iter().cloned().collect();
     let mut slots = f.params.iter().zip(args).enumerate();
@@ -8673,10 +8674,11 @@ impl<'a> Builder<'a> {
                     self.lookup(v).is_some() || self.program.globals.iter().any(|g| g.name == v)
                 };
                 let decls = self.proto.types();
+                let member = self.own.record.node_substs.get(&id);
                 let at = fn_slot(
                     self.program,
                     self.fns,
-                    name,
+                    (name, member.map(|(f, _)| f.as_str())),
                     args,
                     *line,
                     solved,
