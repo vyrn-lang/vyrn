@@ -412,6 +412,7 @@ examples/dot_call_through_a_local_fn_value.vyrn	count	yes	yes, emulated Int64
 examples/dot_call_through_a_local_fn_value.vyrn	shout	yes	no, its effect set is gen-only
 examples/dot_call_through_a_local_fn_value.vyrn	step	no, it calls a function value	no, its effect set is alloc
 examples/dot_call_through_a_local_fn_value.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output
+examples/dotenv.vyrn	main	no, it calls `parseEnvFile`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/dotsize.vyrn	size	yes	no, `b` is Box, not an integer, Float32, Bool or a read array of one
 examples/dotsize.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/dotsize.vyrn	Ring.size	yes	no, `self` is Ring, not an integer, Float32, Bool or a read array of one
@@ -1248,6 +1249,8 @@ examples/placeorder.vyrn	main	no, it keeps an index check	no, its effect set is 
 examples/polyrecursion.vyrn	main	no, it calls `f`, which is not trap-free	no, its effect set is alloc, write-output
 examples/polyrecursion.vyrn	f	no, it calls `f`, which is not trap-free	no, its effect set is alloc
 examples/polyrecursion.vyrn	mk	yes	no, `x` is E, not an integer, Float32, Bool or a read array of one
+examples/processes.vyrn	version	no, it calls `runCommand`, which is not trap-free	no, its effect set is alloc, waits, process
+examples/processes.vyrn	main	no, it calls `exit`	no, its effect set is alloc, write-output, trap, waits, process
 examples/projection.vyrn	build	yes	no, its effect set is alloc
 examples/projection.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/projection_generator_site.vyrn	probe	yes	no, `q` is Q, not an integer, Float32, Bool or a read array of one
@@ -2748,6 +2751,15 @@ std/dom.vyrn	preventDefault	yes	no, its effect set is module-state
 std/dom.vyrn	fireEvent	no, it calls `runHandler`, which is not trap-free	no, its effect set is alloc, module-state, trap
 std/dom.vyrn	climb	no, it keeps an index check	no, its effect set is alloc, module-state, trap
 std/dom.vyrn	hear	yes	no, its effect set is alloc, module-state
+std/dotenv.vyrn	parseEnvFile	no, it keeps an index check	no, its effect set is alloc, trap
+std/dotenv.vyrn	readEnvFile	no, it calls `parseEnvFile`, which is not trap-free	no, its effect set is alloc, fs-read, trap
+std/dotenv.vyrn	valueAt	no, it keeps an index check	no, its effect set is alloc, trap
+std/dotenv.vyrn	quoted	no, it keeps an index check	no, its effect set is alloc
+std/dotenv.vyrn	named	yes	no, `s` is String, not an integer, Float32, Bool or a read array of one
+std/dotenv.vyrn	blank	yes	yes, packed UInt8
+std/dotenv.vyrn	blanks	no, it keeps an index check	no, it is not trap-free
+std/dotenv.vyrn	lineEnd	yes	no, `text` is String, not an integer, Float32, Bool or a read array of one
+std/dotenv.vyrn	told	no, it calls `parseEnvFile`, which is not trap-free	no, its effect set is alloc, trap
 std/embed.vyrn	embedFile	no, it calls `reportHere`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/event.vyrn	onPlain	yes	no, its effect set is alloc
 std/event.vyrn	onMouse	yes	no, its effect set is alloc, trap
@@ -3490,6 +3502,14 @@ std/par.vyrn	send	no, it calls `heapEnd`, which is not trap-free	no, its effect 
 std/par.vyrn	workers	yes	yes, emulated Int64
 std/par.vyrn	share	no, it keeps a division check	no, it is not trap-free
 std/par.vyrn	min	yes	yes, emulated Int64
+std/process.vyrn	Command.of	yes	no, its effect set is alloc
+std/process.vyrn	CommandOutput.text	yes	no, its effect set is alloc
+std/process.vyrn	CommandOutput.errorText	yes	no, its effect set is alloc
+std/process.vyrn	line	yes	no, its effect set is alloc
+std/process.vyrn	CommandError.reason	yes	no, its effect set is alloc
+std/process.vyrn	runCommand	no, it calls `fieldBytes`, which is not trap-free	no, its effect set is alloc, waits, process
+std/process.vyrn	replied	no, it calls `unpacked`, which is not trap-free	no, its effect set is alloc
+std/process.vyrn	stopSignal	no, it calls `fieldText`, which is not trap-free	no, its effect set is alloc, waits, process
 std/random.vyrn	randomSeed	yes	no, its effect set is random
 std/random.vyrn	seededRng	yes	no, the value of line 29 is Rng, not an integer, Float32, Bool or a read array of one
 std/random.vyrn	nextInt	yes	no, `rng` is Rng, not an integer, Float32, Bool or a read array of one
@@ -3739,6 +3759,8 @@ std/runtime.vyrn	writeAll	no, it calls `load32`	no, its effect set is trap
 std/runtime.vyrn	printStr	no, it calls `store8`	no, its effect set is trap
 std/runtime.vyrn	printErrorV	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	envGet	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	exitV	no, it calls `store8`	no, its effect set is trap
+std/runtime.vyrn	exited	no, it calls `load8`	no, its effect set is trap
 std/runtime.vyrn	envV	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	injected	no, it calls `load8`	no, its effect set is alloc, trap
 std/runtime.vyrn	nowMillis	no, it calls `clockTimeGet`	no, its effect set is alloc, trap
