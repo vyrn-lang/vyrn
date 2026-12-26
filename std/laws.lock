@@ -51,10 +51,15 @@ code	arm
 code	ifChain
 code	ifChainOr
 codecs	hexEncode
+codecs	hexEncodeBytes
 codecs	hexDecode
+codecs	hexDecodeBytes
 codecs	base64Encode
 codecs	base64EncodeBytes
 codecs	base64Decode
+codecs	base64DecodeBytes
+codecs	base64UrlEncode
+codecs	base64UrlDecode
 codecs	urlEncode
 codecs	urlDecode
 columns	columns
@@ -72,6 +77,12 @@ contract	suppliesMember
 contract	matchedMember
 cookies	cookie
 cookies	cookies
+crypto	randomBytes
+crypto	hmac
+crypto	timingSafeEqual
+crypto	sha256
+csrf	csrfToken
+csrf	csrfValid
 diag	report
 diag	reportHere
 dom	every
@@ -142,6 +153,8 @@ graphql	gqlAnswer
 graphql	graphqlServer
 hash	fnv1a
 hash	fnv1aStr
+hash	shaPadding
+hash	bigEndian
 hash	sha1
 hash	sha1Hex
 hints	noPolicy
@@ -436,6 +449,11 @@ par	parMap
 par	parFilter
 par	parReduce
 par	par
+password	hashCost
+password	hashPassword
+password	hashPasswordAt
+password	verifyPassword
+password	needsRehash
 random	hostRandomSeed
 random	randomSeed
 random	seededRng
@@ -500,6 +518,7 @@ runtime	envGet
 runtime	envV
 runtime	nowMillis
 runtime	monoNanos
+runtime	randomBytesV
 runtime	randomSeedV
 runtime	argsV
 runtime	readLineV

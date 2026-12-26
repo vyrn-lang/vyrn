@@ -2005,6 +2005,7 @@ examples/rpcsplit.vyrn	0	cbf29ce484222325	20	19	a0f7e413a46ae540
 examples/scan.vyrn	0	cbf29ce484222325	20	15	0e35a657b03279b4
 examples/schemaimport.vyrn	0	cbf29ce484222325	20	19	fe7ab2dd00acf38b
 examples/search.vyrn	0	cbf29ce484222325	20	16	18fb8b05e6340034
+examples/secrets.vyrn	0	cbf29ce484222325	20	17	3c57fffe4519eff3
 examples/server.vyrn	0	cbf29ce484222325	20	20	9cc668de97a3a514
 examples/sha1.vyrn	0	cbf29ce484222325	20	19	2c3a390bf3340380
 examples/shadowbuiltin.vyrn	0	cbf29ce484222325	20	18	baf4f0b25fba4958
@@ -2205,13 +2206,15 @@ std/bodymodel.vyrn	0	cbf29ce484222325	20	19	a2f46debb1f216b6
 std/builtins.vyrn	0	cbf29ce484222325	20	18	bc87353f3dd83ead
 std/cli.vyrn	0	cbf29ce484222325	20	16	9b031c56db0e4a33
 std/code.vyrn	0	cbf29ce484222325	20	17	986b0b90fcea1b34
-std/codecs.vyrn	0	cbf29ce484222325	20	18	813a80fd25fde0e0
+std/codecs.vyrn	0	cbf29ce484222325	20	20	b7f09f44a442b72a
 std/columns.vyrn	0	cbf29ce484222325	20	18	747fb140e9173e78
 std/components.vyrn	0	cbf29ce484222325	20	19	2bebf37e97c7b5b0
 std/connect.vyrn	0	cbf29ce484222325	20	16	fe95bbbbde23730f
 std/content.vyrn	0	cbf29ce484222325	20	18	29e0a1bb5661b776
 std/contract.vyrn	0	cbf29ce484222325	20	17	2b25f77f72f61453
 std/cookies.vyrn	0	cbf29ce484222325	20	17	25c30578f791ef65
+std/crypto.vyrn	0	cbf29ce484222325	20	16	d8f19b7129cac019
+std/csrf.vyrn	0	cbf29ce484222325	20	16	dfc6eae67ccde1a7
 std/diag.vyrn	0	cbf29ce484222325	20	18	bd3d4d2b148bbaaa
 std/dom.vyrn	0	cbf29ce484222325	20	18	161d0614e6a7c5a4
 std/embed.vyrn	0	cbf29ce484222325	20	15	f91a3426863a90ba
@@ -2225,7 +2228,7 @@ std/gpu.vyrn	0	cbf29ce484222325	20	19	a5e6c166197643f2
 std/grammar.editor.vyrn	0	cbf29ce484222325	20	15	52dccf4e0b3c30d5
 std/grammar.vyrn	0	cbf29ce484222325	20	17	16c0aac849403116
 std/graphql.vyrn	0	cbf29ce484222325	20	14	edaa809dd1e1700f
-std/hash.vyrn	0	cbf29ce484222325	20	17	9cf406511b888d38
+std/hash.vyrn	0	cbf29ce484222325	20	18	556db131990333a4
 std/hints.vyrn	0	cbf29ce484222325	20	16	e53178394f99a9b2
 std/html.vyrn	0	cbf29ce484222325	20	19	c50d752da5d15b9a
 std/htmldiff.vyrn	0	cbf29ce484222325	20	18	7b1fc7d354d670f6
@@ -2263,12 +2266,13 @@ std/option.vyrn	0	cbf29ce484222325	20	17	7b5293f9a9a7ae63
 std/order.vyrn	0	cbf29ce484222325	20	13	c9a80a45da0e8fdc
 std/packed.vyrn	0	cbf29ce484222325	20	17	9364fbe7ccead96e
 std/par.vyrn	0	cbf29ce484222325	20	18	70659e0ddab66cd3
+std/password.vyrn	0	cbf29ce484222325	20	17	562c439a99b6b33d
 std/random.vyrn	0	cbf29ce484222325	20	18	3f706e66329bb964
 std/regex.vyrn	0	cbf29ce484222325	20	19	e86ca214bda98ba2
 std/result.vyrn	0	cbf29ce484222325	20	19	94aa01e3c4f6977e
 std/rpc.editor.vyrn	0	cbf29ce484222325	20	15	575d7f57c01048cb
 std/rpc.vyrn	0	cbf29ce484222325	20	18	0440c3143a561364
-std/runtime.vyrn	0	cbf29ce484222325	20	18	d5fadb029cf59856
+std/runtime.vyrn	0	cbf29ce484222325	20	20	387ebb38ec72588e
 std/scan.vyrn	0	cbf29ce484222325	20	17	04863d6da8951dac
 std/seqmodel.vyrn	0	cbf29ce484222325	20	16	a1315d7a92db5783
 std/serve.vyrn	0	cbf29ce484222325	20	18	65e29472246f0d86
@@ -2294,6 +2298,7 @@ std/ui.vyrn	0	cbf29ce484222325	20	19	d212db7f9b19f4b8
 std/uikit.vyrn	0	cbf29ce484222325	20	19	7c7982df55cefcd0
 std/uint32.vyrn	0	cbf29ce484222325	20	16	222440e8aa692d75
 std/uint64.vyrn	0	cbf29ce484222325	20	16	e41e5cb8a72265bb
+std/uuid.vyrn	0	cbf29ce484222325	20	19	2a1c1a1a29f66f38
 std/viewstate.vyrn	0	cbf29ce484222325	20	19	3609487e4ba5a629
 std/von.vyrn	0	cbf29ce484222325	20	18	e66eecc63675d1c6
 std/vyx-hints.vyrn	0	cbf29ce484222325	20	16	3c2d50da16416cf7
