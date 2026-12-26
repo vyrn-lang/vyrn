@@ -1008,9 +1008,11 @@ entry of its own. `wasi_net.c` loads the PEM through rustls-ffi's
 `foreign.rs` holds what an `extern "library"` declaration means. A C type is a
 record of one private field no source can spell. `foreign::expand` runs at the
 end of a module's parse and keeps a bodiless function that takes only scalars,
-byte blocks and arrays; a signature that says more gets a Vyrn function around
-it, parsed from text, which the module's calls reach. So the checker, the
-memory judgment and the emitter see an extern and an ordinary function.
+byte blocks and arrays. A Vyrn function around it, parsed from text, has the
+signature as written and is what the module's calls and function values reach.
+So the checker, the memory judgment and the emitter see an extern and an
+ordinary function. The program's names stand in that text by number, so none is
+taken for a generated one.
 
 The emitter imports the bodiless one from `vyrn_c`, and `cglue.rs` writes its
 C into the custom section `vyrn:c`, for each import the sweep keeps. Every C
