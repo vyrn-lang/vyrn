@@ -1,0 +1,113 @@
+/// Compressed answers: `compressed` gives a response the coding its client
+/// takes, zstd or gzip.
+///
+/// ```vyrn
+/// import { compressed } from "std/compress"
+/// import { Request, Response } from "std/message"
+///
+/// fn handle(req: Request) -> Response {
+///     return compressed(req, Response.text(200, "text/plain", "hello".repeat(1000)))
+/// }
+/// ```
+
+import { assertEq } from "std/assert"
+import { gzip } from "std/deflate"
+import { Request, Response } from "std/message"
+import { parseFloat64 } from "std/num"
+import { zstd } from "std/zstd"
+
+/// `r` with its body compressed where that helps: the client of `req` takes
+/// zstd or gzip, the body is text of at least 1 KiB, and no coding is stated yet.
+///
+/// Leave a page alone that repeats what the request sent beside a secret, such
+/// as a token: its size then tells an attacker about the secret (BREACH).
+export fn compressed(req: Request, r: consume Response) -> Response {
+    let mut out = r
+    if !isText(out.contentType) || out.header("content-encoding") ?? "" != "" {
+        return out
+    }
+    // A cache keeps one answer for each coding.
+    let vary = out.header("vary") ?? ""
+    out = out.set("Vary", if vary == "" { "Accept-Encoding" } else { "\{vary}, Accept-Encoding" })
+    let coding = chosen(req.header("accept-encoding") ?? "")
+    if out.body.length < 1024 || coding == "" {
+        return out
+    }
+    out.body = if coding == "zstd" { zstd(out.body) } else { gzip(out.body) }
+    // The tag named other bytes; a weak one names the same content.
+    let tag = out.header("etag") ?? ""
+    if tag.startsWith("\"") {
+        out = out.set("ETag", "W/\{tag}")
+    }
+    return out.set("Content-Encoding", coding)
+}
+
+/// The codings there are, the one to prefer first.
+let codings: Array<String> = ["zstd", "gzip"]
+
+/// The coding an `Accept-Encoding` value prefers (RFC 9110, section 12.5.3),
+/// the first of `codings` where it prefers none, or "" where it takes none.
+fn chosen(accept: String) -> String {
+    let mut best = ""
+    let mut most = 0.0
+    for c in codings {
+        let q = weight(accept, c)
+        if q > most {
+            best = c.copy()
+            most = q
+        }
+    }
+    return best
+}
+
+/// How much an `Accept-Encoding` value wants `coding`, from 0 for not at all
+/// to 1.
+fn weight(accept: String, coding: String) -> Float64 {
+    let mut any = 0.0
+    for item in accept.toAsciiLower().split(",") {
+        let parts = item.split(";")
+        let name = parts[0].trimAscii()
+        let mut q = 1.0
+        for p in parts {
+            let v = p.trimAscii()
+            if v.startsWith("q=") {
+                q = parseFloat64(v.substring(2, v.byteLength)) ?? 0.0
+            }
+        }
+        if name == coding {
+            return q
+        }
+        if name == "*" {
+            any = q
+        }
+    }
+    return any
+}
+
+/// Whether data of the content type `kind` is text, which compresses well.
+fn isText(kind: String) -> Bool {
+    let name = kind.split(";")[0].trimAscii().toAsciiLower()
+    return name.startsWith("text/") || name.endsWith("+json") || name.endsWith("+xml") || ["application/json", "application/javascript", "application/xml", "application/wasm"].includes(name)
+}
+
+/// The headers and the size `compressed` gives `r` for a client that takes `accept`.
+fn sent(accept: String, r: consume Response) -> String {
+    let req = Request { method: "GET", path: "/", headers: ["accept-encoding": accept.copy()], body: [] }
+    let out = compressed(req, r)
+    let coding = out.header("content-encoding") ?? "-"
+    let vary = out.header("vary") ?? "-"
+    let tag = out.header("etag") ?? "-"
+    return "\{coding} \{vary} \{tag} \{out.body.length < 1000}"
+}
+
+test "a response is compressed for a client that takes it" {
+    let page = Response.text(200, "text/html; charset=utf-8", "<p>".repeat(1000)).with("ETag", "\"a\"")
+    assertEq(sent("deflate, gzip;q=0.5", page.copy()), "gzip Accept-Encoding W/\"a\" true")
+    assertEq(sent("gzip, deflate, br, zstd", page.copy()), "zstd Accept-Encoding W/\"a\" true")
+    assertEq(sent("gzip, zstd;q=0.9", page.copy()), "gzip Accept-Encoding W/\"a\" true")
+    assertEq(sent("*", page.copy().with("Vary", "Cookie")), "zstd Cookie, Accept-Encoding W/\"a\" true")
+    assertEq(sent("br, gzip;q=0, zstd;q=0, *", page.copy()), "- Accept-Encoding \"a\" false")
+    assertEq(sent("gzip", page.copy().with("Content-Encoding", "br")), "br - \"a\" false")
+    assertEq(sent("gzip", Response.text(200, "image/png", "x".repeat(2000))), "- - - false")
+    assertEq(sent("gzip", Response.text(200, "text/plain", "short")), "- Accept-Encoding - true")
+}
