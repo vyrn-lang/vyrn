@@ -1,0 +1,15 @@
+<script>
+import { Choice } from "std/components"
+
+fn views() -> Array<Choice> {
+    return [
+        Choice { value: "day", label: "Day" },
+        Choice { value: "week", label: "Week" },
+        Choice { value: "month", label: "Month" },
+    ]
+}
+</script>
+
+<template>
+<RadioGroup label="Calendar view" name="view" :choices="views()" value="week" look="segments"/>
+</template>

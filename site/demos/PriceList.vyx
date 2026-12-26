@@ -1,0 +1,16 @@
+<script>
+type Fruit = { name: String, cents: Int64, sale: Bool }
+
+fn fruits() -> Array<Fruit> {
+    return [
+        Fruit { name: "Apples", cents: 249, sale: false },
+        Fruit { name: "Pears", cents: 305, sale: true },
+    ]
+}
+</script>
+
+<template>
+<ul>
+    <li v-for="f in fruits()" :key="f.name">{{ f.name }}: <PriceTag :cents="f.cents" :sale="f.sale"/></li>
+</ul>
+</template>

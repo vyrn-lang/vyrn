@@ -1,15 +1,11 @@
 import { $, $$ } from "./dom.js";
 
-export function navOwns(href, path) {
+// Whether the masthead link to `href` speaks for the page at `path`. `owns` holds the
+// paths it speaks for, its own first; what stands before that in `href` is the mount point.
+export function navOwns(href, path, owns) {
   const stem = href.replace(/\.html$/, "");
-  if (path === href || path.startsWith(stem + "/")) return true;
-  if (stem.endsWith("/guide")) {
-    const root = stem.slice(0, -"/guide".length);
-    for (const area of ["/docs", "/web", "/tooling"]) {
-      if (path === root + area + ".html" || path.startsWith(root + area + "/")) return true;
-    }
-  }
-  return false;
+  const root = stem.slice(0, stem.length - owns[0].length);
+  return owns.some((area) => path === `${root}${area}.html` || path.startsWith(`${root}${area}/`));
 }
 
 export function anchorShell() {
@@ -22,7 +18,7 @@ export function markNav() {
   const path = location.pathname;
   for (const link of $$(".masthead .nav a")) {
     const href = new URL(link.getAttribute("href"), location.href).pathname;
-    if (navOwns(href, path)) link.setAttribute("aria-current", "page");
+    if (navOwns(href, path, link.dataset.owns.split(" "))) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
 }

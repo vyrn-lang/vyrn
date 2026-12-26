@@ -1,0 +1,8 @@
+<template>
+<div>
+    <DialogButton dialog="cart">Open the cart</DialogButton>
+    <Drawer id="cart" label="Your cart">
+        <p>Two books, one lamp.</p>
+    </Drawer>
+</div>
+</template>

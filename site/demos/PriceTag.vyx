@@ -1,0 +1,22 @@
+<script>
+props {
+    /// The price in cents.
+    cents: Int64,
+    sale: Bool = false,
+}
+
+fn shown(cents: Int64) -> String {
+    let rest = cents % 100
+    let zero = if rest < 10 { "0" } else { "" }
+    return "€\{cents / 100}.\{zero}\{rest}"
+}
+</script>
+
+<template>
+<span class="price">{{ shown(cents) }}<b v-if="sale"> Sale</b></span>
+</template>
+
+<style>
+.price { font-variant-numeric: tabular-nums; }
+.price b { color: light-dark(#a3260c, #ffa28f); }
+</style>
