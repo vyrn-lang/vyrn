@@ -89,6 +89,7 @@ mod simd;
 mod std_names;
 mod std_suite;
 mod stdnames;
+mod stdproofs;
 mod stdrows;
 mod stdsyntax;
 mod stores;

@@ -73,8 +73,8 @@ An item is checked only with the pull request that did it and the file or comman
 - [x] Every proved check row carries a kernel-checked term. #474.
 - [x] The proof model reads every type. #479, #480, #486.
 - [x] Whole-body proofs: `vyrn why --cost` names a body whose removed checks the kernel proves. #486, #487, #488 (613 of 946 bodies the model reads; 934 of 2,292 removed rows).
-- [ ] The walk is search only, and `elide.rs` and `facts.rs` leave the trusted base. Open: 333 bodies with removed checks are not proved whole.
-- [ ] `verdict::trap_free` is a theorem. Open: no `trapFree` in `std/bodymodel.vyrn`.
+- [x] The walk is search only, and `elide.rs` and `facts.rs` leave the trusted base: a build leaves out a check only where the logic kernel proves the body without it (`World::keep_unproved`; `modelgate` `a_check_removed_without_a_proof_is_kept` marks a check removed by hand and finds it kept).
+- [ ] `verdict::trap_free` is a theorem. Open: `trapFree` in `std/bodymodel.vyrn` states it of one body's checks; the verdict's walk over panics and callees is Rust.
 
 ## Stage 8: export gate
 
