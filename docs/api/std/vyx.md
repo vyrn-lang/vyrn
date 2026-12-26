@@ -68,7 +68,9 @@ Template grammar (Vue-flavored):
                                 v-else-if/v-else must be the next element
                                 sibling (whitespace and comments between are
                                 fine)
-  v-for="x in expr"  (+ required :key="expr")   -> keyed loop
+  v-for="x in expr"  (+ required :key="expr")   -> keyed loop; neither it nor a
+                                `v-if` goes on a `<template>`, which a browser
+                                does not show
   :name="expr"  (incl. :class, :value)          -> dynamic attribute: the text of
                                 any `std/attr:AttrText`, and nothing for `None`;
                                 a `Bool` for one HTML reads by presence (`disabled`)

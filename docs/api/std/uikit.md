@@ -19,14 +19,6 @@ type FieldKind = String where value =~ "text|email|password|search|tel|url"
 
 The kinds of `<input>` that take typed text.
 
-## DateText
-
-```vyrn
-type DateText = String where value =~ "|[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-```
-
-A date as `YYYY-MM-DD`, or "" for none.
-
 ## TimeText
 
 ```vyrn
@@ -50,6 +42,14 @@ type GroupLook = String where value =~ "list|row|segments"
 ```
 
 How the answers of a `<Group>` stand.
+
+## Corner
+
+```vyrn
+type Corner = String where value =~ "(top|bottom)-(start|end)"
+```
+
+The corner of the window where `<Toasts>` stands.
 
 ## Side
 

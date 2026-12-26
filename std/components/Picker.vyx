@@ -1,0 +1,52 @@
+<script>
+import { ChoiceGroup, choiceInput, chosenLabels, given } from "std/components"
+
+props {
+    /// What is picked, which names the field.
+    label: String,
+    /// The name the form sends, once for each choice, and the id of the button.
+    name: String,
+    /// The choices, in groups with a heading each. `oneGroup` makes one of a plain list.
+    groups: Array<ChoiceGroup>,
+    /// The values that start chosen.
+    values: Array<String> = [],
+    /// Lets the reader pick any number of choices, not one.
+    several: Bool = false,
+    /// The text of the button while nothing is chosen.
+    none: String = "None",
+    /// The accessible name of the search field.
+    search: String = "Search",
+    /// What the list says when nothing matches the search.
+    empty: String = "Nothing matches.",
+    /// What a screen reader says after a search, with `#` for how many choices match.
+    count: String = "Matches: #",
+}
+</script>
+<template>
+<div class="picker">
+    <span :id='"\{name}-label"'>{{ label }}</span>
+    <button class="opener" type="button" aria-haspopup="dialog" :id="name" :popovertarget='"\{name}-panel"' :aria-labelledby='"\{name}-label \{name}-chosen"'><span :id='"\{name}-chosen"' :data-chosen='"\{name}-list"' :data-none="none">{{ chosenLabels(groups, values, none) }}</span></button>
+    <div class="panel" popover="auto" role="dialog" :id='"\{name}-panel"' :aria-labelledby='"\{name}-label"'>
+        <input class="search" type="search" autocomplete="off" autofocus :aria-label="search" :data-filter='"\{name}-list"' :data-count="count"/>
+        <div class="list" role="group" :id='"\{name}-list"' :aria-labelledby='"\{name}-label"'>
+            <fieldset v-for="g in groups" :key="g.label"><legend v-if='g.label != ""'>{{ g.label }}</legend><label v-for="c in g.choices" :key="c.value"><input :type="choiceInput(several)" :name="name" :value="c.value" :checked="values.includes(c.value)"/>{{ c.label }}</label></fieldset>
+        </div>
+        <p :data-empty='"\{name}-list"' hidden>{{ empty }}</p>
+    </div>
+    <slot/>
+</div>
+</template>
+<style>
+.panel {
+    inset: auto;
+    margin: 0;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+}
+.list { max-height: 16rem; overflow-y: auto; }
+@media (scripting: none) {
+    .opener, .search { display: none; }
+    .panel { display: block; position: static; }
+    .list { max-height: none; }
+}
+</style>

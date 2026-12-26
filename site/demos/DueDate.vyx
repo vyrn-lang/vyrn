@@ -1,0 +1,3 @@
+<template>
+<DatePicker label="Due" name="due" value="2027-03-15" min="2027-01-01" :taken='["2027-03-17", "2027-03-18"]' hint="17 and 18 March are taken."/>
+</template>
