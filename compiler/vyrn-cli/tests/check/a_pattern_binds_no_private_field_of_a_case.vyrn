@@ -1,0 +1,23 @@
+// A pattern on a union binds a private field of a case only inside the module that
+// declares the case. `_` stands for the field without reading it, in a `let` too.
+import { Dot, Line, Mark, dot } from "../refusals/private/mark"
+
+fn seed(m: Mark) -> Int64 {
+    return match m { Dot(_, seed) => seed, Line(n) => n }
+}
+
+fn tested(m: Mark) -> Int64 {
+    if let Dot(_, 7) = m {
+        return 1
+    }
+    return 0
+}
+
+fn at(m: Mark) -> Int64 {
+    let Dot(x, _) = m
+    return x
+}
+
+fn main() -> Int64 {
+    return at(dot(0))
+}

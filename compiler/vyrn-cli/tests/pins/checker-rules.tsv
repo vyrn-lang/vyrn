@@ -169,4 +169,4 @@ checker-rules.vyrn:582:13: call to unknown function `Label`
 checker-rules.vyrn:862:12: `addPair` is a local of type Int64, not a function
   fix: rename the local to call the function `addPair`
 checker-rules.vyrn:868:14: `clz` needs Int32, UInt32, Int64 or UInt64, found Float64
-checker-rules.vyrn:639:13: `match` reads an Option, a Result, a union, an integer, a Bool or a String, found B
+checker-rules.vyrn:639:13: `match` reads a union, a record, an integer, a Bool or a String, found Float64

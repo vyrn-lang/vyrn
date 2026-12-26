@@ -1,0 +1,34 @@
+// A pattern that names fields names each once, among those a value stores.
+type P = { name: String, n: Int64 }
+
+type Circle = { kind: "circle", r: Int64 }
+
+type Square = { w: Int64 }
+
+type Shape = Circle | Square
+
+fn unknown(p: P) -> Int64 {
+    let P { n, size } = p
+    return n
+}
+
+fn twice(p: P) -> Int64 {
+    let P { n, n: m } = p
+    return n
+}
+
+fn single(s: Shape) -> Int64 {
+    return match s { Circle { kind, r } => r, Square { w } => w }
+}
+
+fn unnamed(o: Option<Int64>) -> Int64 {
+    return match o { Some { value } => value, None => 0 }
+}
+
+fn other(p: P) -> Int64 {
+    return match p { Square { w } => w }
+}
+
+fn main() -> Int64 {
+    return 0
+}

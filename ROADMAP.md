@@ -34,7 +34,9 @@ Open work, one line each, with what blocks it. [docs/decisions.md](docs/decision
 - `any P` protocol values, mutable captures, capture by move. Blocked by a consumer.
 - A call-shaped assignment target (`x.f(i) = v`). Blocked by a program that uses the `setF` form often enough to hurt.
 - A dedicated `Range` type for stored views. Blocked by a program that holds (source, start, length) triples often enough to hurt.
-- Ordered `insert`, `remove` and `truncate` on `Array`; `values()`, `entries()` and `for (k, v)` on `Map`. The last needs tuples.
+- Ordered `insert`, `remove` and `truncate` on `Array`; `values()`, `entries()` and `for (k, v)` on `Map`.
+- A JSON form for tuples, an array in place of the refusal: the codec, its schema and the TypeScript client agree on it together.
+- An array literal inside a generic call's array literal keeps its length, so `has([[1], [2, 3]], ..)` is refused.
 
 ## Standard library and web
 
