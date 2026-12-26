@@ -10,11 +10,14 @@ props {
     choices: Array<Choice>,
     /// The value of the answer that starts chosen.
     value: String = "",
+    /// The browser refuses to send the form while no answer is chosen.
+    required: Bool = false,
 }
 </script>
 <template>
 <fieldset>
     <legend>{{ label }}</legend>
-    <label v-for="c in choices" :key="c.value"><input type="radio" :name="name" :value="c.value" :checked="c.value == value"/>{{ c.label }}</label>
+    <label v-for="c in choices" :key="c.value"><input type="radio" :name="name" :value="c.value" :checked="c.value == value" :required="required"/>{{ c.label }}</label>
+    <slot/>
 </fieldset>
 </template>

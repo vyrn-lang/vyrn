@@ -2334,6 +2334,16 @@ fn a_field_has_a_name_and_points_at_its_notes() {
             r#"<Input label="a" name="b" kind="emial"/>"#,
             "does not satisfy `FieldKind`",
         ),
+        (
+            "uikitdate",
+            r#"<DateInput label="a" name="b" value="31.12.2026"/>"#,
+            "does not satisfy `DateText`",
+        ),
+        (
+            "uikitcolor",
+            r#"<ColorInput label="a" name="b" value="red"/>"#,
+            "does not satisfy `ColorText`",
+        ),
     ] {
         let (ok, out) = kit_page(tag, "std/uikit", "", call);
         assert!(!ok, "{call} compiled:\n{out}");
