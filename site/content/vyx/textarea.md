@@ -13,6 +13,6 @@ The label, the hint and the error belong to the field: a screen reader reads all
 
 ## Props {#props}
 
-They are the props of an [input](/components/input.html) for longer text.
+They are the props of an [input](/vyx/input.html) for longer text.
 
 [Textarea](../../../std/uikit/Textarea.vyx)

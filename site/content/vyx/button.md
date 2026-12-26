@@ -13,7 +13,7 @@ A button with an `href` is a link, so it opens in a new tab as a link does.
 
 ## Props {#props}
 
-`color`, `variant` and `size` take the values of the [theme](/components/theming.html), and any other value does not compile.
+`color`, `variant` and `size` take the values of the [theme](/vyx/theming.html), and any other value does not compile.
 
 [Button](../../../std/uikit/Button.vyx)
 

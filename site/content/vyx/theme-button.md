@@ -17,6 +17,6 @@ Read the stored value in a script in `<head>`, before the first style sheet, and
 
 ## Props {#props}
 
-The button needs [vyrn-ui.js](/components/using.html#assets), and without it the button is hidden.
+The button needs [vyrn-ui.js](/vyx/using.html#assets), and without it the button is hidden.
 
 [ThemeButton](../../../std/components/ThemeButton.vyx)

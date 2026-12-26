@@ -1,0 +1,22 @@
+<script>
+props {
+    label: String,
+    start: Int64 = 1,
+    /// Told the new number after each press.
+    onChange: fn(Int64) = _ -> {},
+}
+state { count: Int64 = start }
+
+fn add(state: modify State, by: Int64, tell: fn(Int64)) {
+    state.count = state.count + by
+    tell(state.count)
+}
+</script>
+
+<template>
+<div role="group" :aria-label="label">
+    <button :disabled="state.count == 0" @click="add(state, -1, onChange)">Less</button>
+    <output>{{ state.count }}</output>
+    <button @click="add(state, 1, onChange)">More</button>
+</div>
+</template>
