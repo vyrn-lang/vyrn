@@ -5,13 +5,13 @@ and the tools that read its format collect.
 
 ```vyrn
 import { Request, Response } from "std/message"
-import { count, metricsPage } from "std/metrics"
+import { countOne, metricsPage } from "std/metrics"
 
 fn handle(req: Request) -> Response {
     if req.path == "/metrics" {
         return metricsPage()
     }
-    count("page_views_total", ["page": "home"])
+    countOne("page_views_total", ["page": "home"])
     return Response.text(200, "text/plain", "hello")
 }
 ```
@@ -45,10 +45,10 @@ fn describeMetric(name: MetricName, help: String) -> Unit
 
 Says what metric `name` means, for whoever reads it.
 
-## count
+## countOne
 
 ```vyrn
-fn count(name: MetricName, labels: Labels) -> Unit
+fn countOne(name: MetricName, labels: Labels) -> Unit
 ```
 
 Adds 1 to the counter `name`.

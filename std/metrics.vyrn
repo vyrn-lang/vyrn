@@ -3,13 +3,13 @@
 ///
 /// ```vyrn
 /// import { Request, Response } from "std/message"
-/// import { count, metricsPage } from "std/metrics"
+/// import { countOne, metricsPage } from "std/metrics"
 ///
 /// fn handle(req: Request) -> Response {
 ///     if req.path == "/metrics" {
 ///         return metricsPage()
 ///     }
-///     count("page_views_total", ["page": "home"])
+///     countOne("page_views_total", ["page": "home"])
 ///     return Response.text(200, "text/plain", "hello")
 /// }
 /// ```
@@ -94,7 +94,7 @@ export fn describeMetric(name: MetricName, help: String) {
 }
 
 /// Adds 1 to the counter `name`.
-export fn count(name: MetricName, labels: Labels) {
+export fn countOne(name: MetricName, labels: Labels) {
     countBy(name, labels, 1.0)
 }
 
@@ -216,8 +216,8 @@ export fn metricsPage() -> Response {
 
 test "each kind has its text" {
     describeMetric("jobs_total", "Jobs\ndone")
-    count("jobs_total", ["kind": "a\"b", "at": "x"])
-    count("jobs_total", ["at": "x", "kind": "a\"b"])
+    countOne("jobs_total", ["kind": "a\"b", "at": "x"])
+    countOne("jobs_total", ["at": "x", "kind": "a\"b"])
     countBy("jobs_total", [:], 2.5)
     setGauge("depth", [:], 4.0)
     setGauge("depth", [:], 3.0)

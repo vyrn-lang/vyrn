@@ -343,10 +343,10 @@ fn handle(req: Request) -> Response {
     if req.path == "/metrics" {
         return metricsPage()
     }
-    count("views_total", [:])
+    countOne("views_total", [:])
     return Response.text(if req.path == "/" { 200 } else { 404 }, "text/plain", "")
 }
-import { count, metricsPage } from "std/metrics"
+import { countOne, metricsPage } from "std/metrics"
 import { Request, Response } from "std/message"
 "#;
     let s = start_server_on(src, &[]);

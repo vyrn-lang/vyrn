@@ -79,6 +79,12 @@ contract	suppliesMember
 contract	matchedMember
 cookies	cookie
 cookies	cookies
+deflate	deflate
+deflate	inflate
+deflate	crc32
+deflate	gzip
+deflate	gunzip
+deflate	compressed
 diag	report
 diag	reportHere
 dom	every
@@ -110,6 +116,7 @@ fetch	fetch
 fetch	fetchText
 float32	Float32.sqrt
 float64	Float64.sqrt
+forms	formOf
 fs	readFile
 fs	readFileBytes
 fs	writeFile
@@ -201,7 +208,6 @@ http	httpInput
 http	http
 http	mountedRows
 http1	headLimit
-http1	bodyLimit
 http1	malformed
 http1	headEnd	from: value >= 0
 http1	parseHead
@@ -382,6 +388,13 @@ mem	fdReaddir
 mem	genRead
 mem	genFetch
 message	headerOf
+metrics	describeMetric
+metrics	count
+metrics	countBy
+metrics	setGauge
+metrics	observe
+metrics	metricsText
+metrics	metricsPage
 narrow	toFloat16
 narrow	toFloat16Sat
 narrow	toBFloat16
@@ -583,7 +596,10 @@ seqmodel	boolKey
 seqmodel	bytesBefore
 seqmodel	bytesKey
 serve	hostServe
+serve	usualLimits
+serve	serverStats
 serve	serve
+serve	serveWithin
 serve	serveArgs
 simd	F32x4.lane
 simd	F32x4.replaceLane
@@ -646,6 +662,7 @@ task	joinOr
 task	settled
 task	runningTask
 task	cancel
+task	stopTask
 task	both
 task	race
 task	timeout
