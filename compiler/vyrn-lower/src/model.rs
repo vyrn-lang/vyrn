@@ -3829,9 +3829,9 @@ fn model_of(
     contract: Option<Contract>,
 ) -> Result<Vec<Stmt>, Unfit> {
     // A lambda reads copies of what it captures, so it writes no name of the
-    // body's. Its own rows are another frame's, which a body that shows the
-    // removed ones proves beside its own ([`crate::vcgen::removed`]).
-    if !body.lambdas.is_empty() && contract.is_none_or(|c| c.oblige) {
+    // body's. Its own rows are another frame's, which a body proves beside its
+    // own ([`crate::vcgen::removed`], [`crate::vcgen::obliged`]).
+    if !body.lambdas.is_empty() && contract.is_none() {
         return Err("a lambda");
     }
     if slots.bound() + INNER + FRESH >= WIDE {
@@ -5622,6 +5622,13 @@ impl Arrays<'_> {
                         Arg::Val(_) => {}
                     }
                 }
+            }
+            // A stored lambda reads its captures as they are here.
+            St::Let(_, Rhs::Prim(vyrn_frontend::core::Op::Closure(_), caps, _)) => {
+                names.extend(caps.iter().filter_map(|v| match v {
+                    Val::Name(n) => Some(*n),
+                    Val::Lit(_) => None,
+                }));
             }
             _ => {}
         }

@@ -637,23 +637,46 @@ pub fn removed(body: &Body, types: &Types, contracts: &model::Contracts, part: b
     left
 }
 
+/// A goal of one of a body's frames, with the frame's place among them
+/// ([`Body::frames`]): two frames number unlike values alike.
+pub type Goal = (usize, Poly);
+
 /// What a body shows of the contracts it owes ([`obliged`]).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Owed {
     Shown,
     /// Every goal but these, which nothing else rests on.
-    But(Vec<Poly>),
+    But(Vec<Goal>),
     /// A goal of the body's own stays open.
     Open,
     /// The model cannot read the body, or the proof is past a cap. No search
     /// showed these goals until then.
-    Capped(Vec<Poly>),
+    Capped(Vec<Goal>),
+}
+
+impl Owed {
+    /// What two frames of one body show together.
+    fn and(self, other: Owed) -> Owed {
+        match (self, other) {
+            (Owed::Shown, one) | (one, Owed::Shown) => one,
+            (Owed::But(a), Owed::But(b)) => Owed::But([a, b].concat()),
+            (Owed::Capped(a), Owed::Capped(b) | Owed::But(b)) | (Owed::But(a), Owed::Capped(b)) => {
+                Owed::Capped([a, b].concat())
+            }
+            (Owed::Capped(a), Owed::Open) | (Owed::Open, Owed::Capped(a)) => Owed::Capped(a),
+            (Owed::Open, _) | (_, Owed::Open) => Owed::Open,
+        }
+    }
 }
 
 /// How the logic kernel's proof that `body` shows those of `shows` it must
 /// ([`model::obligations`]) comes out, under what `contracts` gives it, each
 /// operation as `mode` reads it; `part` where `shows` is a part of what it owes
 /// ([`answers::most`]).
+///
+/// Each frame shows its own. A lambda's calls and the records it hands on are
+/// its own rows, and what it captures is an argument of the row that passes it
+/// or an operand of the row that makes it a value.
 pub fn obliged(
     body: &Body,
     types: &Types,
@@ -662,42 +685,53 @@ pub fn obliged(
     mode: model::Mode,
     part: bool,
 ) -> Owed {
-    let Ok(slots) = Slots::of(body, types) else {
-        return Owed::Capped(Vec::new());
+    let of = |(at, frame): (usize, &Body)| {
+        let Ok(slots) = Slots::of(frame, types) else {
+            return Owed::Capped(Vec::new());
+        };
+        let (ss, goals) = match model::obligations(frame, &slots, contracts, shows, types, mode) {
+            Ok(Some(owes)) => owes,
+            Ok(None) => return Owed::Shown,
+            Err(_) => return Owed::Capped(Vec::new()),
+        };
+        let _p = vyrn_frontend::prof::phase("vcgen");
+        let (found, failed) = answered(frame, &slots, &ss, Asks::Owed { part });
+        let open: Vec<Goal> = (failed.iter())
+            .map(|s| (at, goals[s.line].clone()))
+            .collect();
+        match found {
+            Found::Proved(_) if open.is_empty() => Owed::Shown,
+            Found::Proved(_) => Owed::But(open),
+            Found::Open => Owed::Open,
+            Found::Capped(_) => Owed::Capped(open),
+        }
     };
-    let model = |mode| model::obligations(body, &slots, contracts, shows, types, mode);
-    let (ss, goals) = match model(mode) {
-        Ok(Some(owes)) => owes,
-        Ok(None) => return Owed::Shown,
-        Err(_) => return Owed::Capped(Vec::new()),
-    };
-    let _p = vyrn_frontend::prof::phase("vcgen");
-    let (found, failed) = answered(body, &slots, &ss, Asks::Owed { part });
-    let open: Vec<Poly> = failed.iter().map(|s| goals[s.line].clone()).collect();
-    match found {
-        Found::Proved(_) if open.is_empty() => Owed::Shown,
-        Found::Proved(_) => Owed::But(open),
-        Found::Open => Owed::Open,
-        Found::Capped(_) => Owed::Capped(open),
-    }
+    let frames = body.frames().into_iter().enumerate();
+    frames.map(of).fold(Owed::Shown, Owed::and)
 }
 
-/// The goals `body` has of `shows` ([`model::obligations`]), none where the
-/// model cannot read it.
+/// The goals the frames of `body` have of `shows` ([`model::obligations`]),
+/// none where the model cannot read one.
 pub fn owes(
     body: &Body,
     types: &Types,
     contracts: &model::Contracts,
     shows: &model::Contracts,
     mode: model::Mode,
-) -> Vec<Poly> {
-    let read = |slots| model::obligations(body, &slots, contracts, shows, types, mode).ok()?;
-    let of = Slots::of(body, types).ok().and_then(read);
-    of.map(|(_, goals)| goals).unwrap_or_default()
+) -> Vec<Goal> {
+    let of = |(at, frame): (usize, &Body)| {
+        let slots = Slots::of(frame, types).ok()?;
+        let owes = model::obligations(frame, &slots, contracts, shows, types, mode).ok()?;
+        let goals = owes.map(|(_, goals)| goals).unwrap_or_default();
+        Some(goals.into_iter().map(move |g| (at, g)))
+    };
+    let frames = body.frames().into_iter().enumerate();
+    let each: Option<Vec<_>> = frames.map(of).collect();
+    each.into_iter().flatten().flatten().collect()
 }
 
 /// Whether the goals `each` lists are together those of `all`.
-pub fn same_goals(all: &[Poly], each: &[Vec<Poly>]) -> bool {
+pub fn same_goals(all: &[Goal], each: &[Vec<Goal>]) -> bool {
     each.iter().flatten().all(|g| all.contains(g))
         && all.iter().all(|g| each.iter().any(|gs| gs.contains(g)))
 }

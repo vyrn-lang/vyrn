@@ -572,7 +572,7 @@ impl World {
         let types = self.ownership.proto.types();
         let contracts = self.contracts();
         let mut lost = Vec::new();
-        for frame in frames(body) {
+        for frame in body.frames() {
             let mut caps = 0;
             // The rows of the first are every one the walk removed.
             let mut parts = vec![None];
@@ -697,9 +697,9 @@ impl World {
                 let Some(Some(s)) = self.bodies.get(&id) else {
                     continue;
                 };
-                // A lambda's rows count as its function's, which the model
-                // cannot read.
-                let frames = frames(&s.body);
+                // A lambda's rows count as its function's, which shows them
+                // beside its own.
+                let frames = s.body.frames();
                 let of = uses.entry(id).or_default();
                 for n in frames.iter().flat_map(|b| &b.names) {
                     mentions(&n.ty, types, &mut of.decls);
@@ -773,8 +773,8 @@ impl World {
                     let Some(Some(s)) = self.bodies.get(&id) else {
                         continue;
                     };
-                    use crate::model::{Mode, Poly};
-                    use crate::vcgen::Owed;
+                    use crate::model::Mode;
+                    use crate::vcgen::{Goal, Owed};
                     let owed = |under: &Contracts, shows: &Contracts, mode| {
                         let part = !std::ptr::eq(shows, &kept);
                         crate::vcgen::obliged(&s.body, types, under, shows, mode, part)
@@ -784,14 +784,14 @@ impl World {
                     // None where the goals of each alone are not together the
                     // proof's own: one it cannot place may be any item's.
                     let stating = |items: &[Item],
-                                   open: &[Poly],
+                                   open: &[Goal],
                                    under: &Contracts,
                                    shows: &Contracts,
                                    mode| {
                         let owes = |shows: &Contracts| {
                             crate::vcgen::owes(&s.body, types, under, shows, mode)
                         };
-                        let each: Vec<Vec<Poly>> = (items.iter())
+                        let each: Vec<Vec<Goal>> = (items.iter())
                             .map(|i| owes(&Item::only(std::slice::from_ref(i), &kept)))
                             .collect();
                         if !crate::vcgen::same_goals(&owes(shows), &each) {
@@ -834,7 +834,7 @@ impl World {
                     // Takes those of `group` that state one of `open` out of it
                     // where all else a body owes fails to show them.
                     let without = |group: &mut Vec<Item>,
-                                   open: &[Poly],
+                                   open: &[Goal],
                                    under: &Contracts,
                                    shows: &Contracts| {
                         let open = match open.is_empty() {
@@ -1231,7 +1231,7 @@ impl World {
     fn ran(&self, body: &Body) -> Vec<FnId> {
         let sums = self.summaries();
         let mut out = Vec::new();
-        for (st, _) in frames(body).into_iter().flat_map(|b| rows(&b.stmts)) {
+        for (st, _) in body.frames().into_iter().flat_map(|b| rows(&b.stmts)) {
             let (St::Let(_, rhs) | St::Do { rhs, .. }) = st else {
                 continue;
             };
@@ -1272,15 +1272,21 @@ impl World {
             seen
         };
         let reaches: HashMap<FnId, HashSet<FnId>> = ids.iter().map(|f| (*f, reach(*f))).collect();
+        // A lambda's calls are its function's, so they lie in its recursion.
+        let frames = |f: FnId| {
+            let s = self.bodies.get(&f).and_then(Option::as_ref);
+            let ids = s.into_iter().flat_map(|s| s.body.frames());
+            ids.filter_map(|b| b.id).filter(move |g| *g != f)
+        };
         (ids.iter())
-            .map(|f| {
+            .flat_map(|f| {
                 let mine = (reaches[f].iter())
                     .filter(|g| reaches.get(g).is_some_and(|r| r.contains(f)))
                     .map(|g| g.index())
                     .chain([f.index()])
                     .min()
                     .unwrap_or(f.index());
-                (*f, mine)
+                [*f].into_iter().chain(frames(*f)).map(move |g| (g, mine))
             })
             .collect()
     }
@@ -1690,21 +1696,9 @@ fn mentions(
     });
 }
 
-/// The bodies of `body`'s frame and of each lambda it holds.
-fn frames(body: &Body) -> Vec<&Body> {
-    let mut frames = vec![body];
-    let mut at = 0;
-    while let Some(b) = frames.get(at) {
-        let b: &Body = b;
-        frames.extend(&b.lambdas);
-        at += 1;
-    }
-    frames
-}
-
 /// The functions `body`'s rows call by name, its lambdas' included.
 fn callees(body: &Body) -> Vec<FnId> {
-    let mut out: Vec<FnId> = (frames(body).into_iter())
+    let mut out: Vec<FnId> = (body.frames().into_iter())
         .flat_map(|b| rows(&b.stmts))
         .filter_map(|(st, _)| match st {
             St::Let(
