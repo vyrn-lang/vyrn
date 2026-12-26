@@ -3882,14 +3882,14 @@ fn implied(
     body: &Body,
     slots: &Slots,
     ghosts: &Ghosts,
-    result: Option<usize>,
+    result: Option<&Val>,
 ) -> Result<(Vec<Stmt>, Vec<Stmt>), Unfit> {
     let params = body.params.len();
-    // A name of the clause: the result, the array `result` where a return
-    // hands one back, a parameter, or `old(..)` of one, which the body reads
+    // A name of the clause: the result, the value `result` a return hands
+    // back, a parameter, or `old(..)` of one, which the body reads
     // where it starts.
     let by = |n: usize| match n.checked_sub(1) {
-        None => result.map(|r| Val::Name(Name(r as u32))),
+        None => result.cloned(),
         Some(k) if k < params => Some(Val::Name(body.params[k])),
         Some(k) => body.params.get(k - params).map(|p| Val::Name(*p)),
     };
@@ -7823,7 +7823,7 @@ impl Arrays<'_> {
                     return Err("a return of no parts");
                 };
                 if let Some(body) = self.returned {
-                    let (_, at) = implied(body, self.slots, self.ghosts, Some(o.index()))?;
+                    let (_, at) = implied(body, self.slots, self.ghosts, Some(&Val::Name(*o)))?;
                     sets.extend(at);
                 }
                 sets.push(Stmt::Ret(Ex::Lit(0)));
@@ -7835,13 +7835,25 @@ impl Arrays<'_> {
                 ..
             } if self.returned.is_some() => {
                 let body = self.returned.expect("matched above");
-                let o = match v {
-                    Val::Name(o) if self.array(*o) => o,
-                    _ => return Err("an implication that names a result of one word"),
+                // An array is read where its elements stand, and a word where
+                // its slot or its literal does.
+                let (named, e) = match v {
+                    Val::Name(o) if self.array(*o) => (self.rooted(*o), Ex::Lit(0)),
+                    v => {
+                        let w = self.slots.result_window(v)?;
+                        let e = match v {
+                            Val::Name(_) => self.val(v)?,
+                            v => val(v, self.slots, w)?,
+                        };
+                        match (v, &e) {
+                            (Val::Lit(_), Ex::Lit(_)) => (v.clone(), e),
+                            (_, Ex::Var(x)) => (Val::Name(Name(*x as u32)), e),
+                            _ => return Err("an implication that names a result no slot holds"),
+                        }
+                    }
                 };
-                let (_, mut at) =
-                    implied(body, self.slots, self.ghosts, Some(self.root[o.index()]))?;
-                at.push(Stmt::Ret(Ex::Lit(0)));
+                let (_, mut at) = implied(body, self.slots, self.ghosts, Some(&named))?;
+                at.push(Stmt::Ret(e));
                 Stmt::Block(at)
             }
             St::Return {

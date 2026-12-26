@@ -1,0 +1,14 @@
+// The clause says a result from 0 up is below the length, and `find` may
+// return the length itself.
+fn find(xs: Array<Int64>, k: Int64) -> Int64 where value >= 0 ==> value < xs.length {
+    if k >= 0 && k <= xs.length {
+        return k
+    }
+    return -1
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    return find([1], 1)
+}

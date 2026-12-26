@@ -2862,3 +2862,46 @@ fn laterTurn(xs: modify Array<Int64>) -> Int64 {
     }
     proves_none(&src, "implies.vyrn", &names);
 }
+
+/// A caller reads the implication a returned number keeps: the premise a later
+/// test shows, or two premises that one `&&` shows, the first over a name
+/// nothing else in the caller reads.
+#[test]
+fn a_caller_reads_an_implication_over_a_returned_number() {
+    let src = "fn find(xs: Array<Int64>, k: Int64) -> Int64 where value >= 0 ==> value < xs.length {
+    if k >= 0 && k < xs.length {
+        return k
+    }
+    return -1
+} proof {
+    case result => omega
+}
+
+fn pick(xs: Array<Int64>, k: Int64) -> Int64 where k > 0 && xs.length > 0 ==> value < xs.length && value >= 0 {
+    if k > 0 && k < xs.length {
+        return k
+    }
+    return 0
+} proof {
+    case result => omega
+}
+
+fn found(xs: Array<Int64>, k: Int64) -> Int64 {
+    let i = find(xs, k)
+    return if i >= 0 { xs[i] } else { 0 }
+}
+
+fn picked(xs: Array<Int64>, k: Int64) -> Int64 {
+    if k > 0 && xs.length > 0 {
+        return xs[pick(xs, k)]
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [1, 2, 3]
+    return found(xs, 2) + picked(xs, 9)
+}
+";
+    proves_whole(src, "returned.vyrn", &[("found", 1), ("picked", 1)]);
+}

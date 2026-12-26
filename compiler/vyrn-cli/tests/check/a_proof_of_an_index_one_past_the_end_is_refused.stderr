@@ -1,0 +1,1 @@
+a_proof_of_an_index_one_past_the_end_is_refused.vyrn:3:4: the proof of `find` does not hold: `omega` finds no linear proof of `result`, at the goal `xs.length >= 0, k >= 0, xs.length >= k |- xs.length > k`, which is false where `k` is 0 and `xs.length` is 0
