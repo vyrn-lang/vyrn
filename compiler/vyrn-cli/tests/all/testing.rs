@@ -256,3 +256,32 @@ import { print } from \"std/io\"
         "{said}"
     );
 }
+
+/// Only the root's `main` is the entry point: a module with a `main` can be
+/// imported by a file under test, and is not what a root without one runs.
+#[test]
+fn an_imported_main_is_not_the_programs() {
+    let dir = scratch("importedmain");
+    std::fs::write(
+        dir.join("lib.vyrn"),
+        "export fn two() -> Int64 { return 2 }\n\
+         fn main() -> Int64 { print(\"lib\") return 0 }\n\
+         import { print } from \"std/io\"\n",
+    )
+    .unwrap();
+    let root = dir.join("root.vyrn");
+    std::fs::write(
+        &root,
+        "import { two } from \"./lib\"\nimport { assertEq } from \"std/assert\"\n\
+         test \"two\" { assertEq(two(), 2) }\n",
+    )
+    .unwrap();
+    let tested = vyrn().arg("test").arg(&root).output().unwrap();
+    assert_eq!(
+        norm(&tested.stdout),
+        "test \"two\" ... ok\n\n1 passed, 0 failed\n"
+    );
+    let run = vyrn().arg("run").arg(&root).output().unwrap();
+    assert!(!run.status.success());
+    assert_eq!(norm(&run.stdout), "");
+}

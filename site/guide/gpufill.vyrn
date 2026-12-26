@@ -1,0 +1,30 @@
+// Steps of the Collatz walk for each start, on the GPU where there is one and
+// on the CPU's threads otherwise. The answer is the same.
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+
+fn steps(i: Int64) -> Int32 {
+    let mut n = i + 1
+    let mut count: Int32 = 0
+    for turn in 0..500 {
+        if n != 1 {
+            n = if n % 2 == 0 { n / 2 } else { n * 3 + 1 }
+            count = count + 1
+        }
+    }
+    return count
+}
+
+fn main() -> Int64 {
+    let device = Gpu.open() ?? Cpu.threads()
+    let all = device.fill(10000, i -> steps(i))
+    let mut best = 0
+    for i in 0..all.length {
+        if all[i] > all[best] {
+            best = i
+        }
+    }
+    print("\{best + 1} takes \{all[best]} steps")
+    return 0
+}
