@@ -163,6 +163,8 @@ Every number type states its width. There is no unsized `Int`.
 
 Operator precedence, loosest first: `||`, `&&`, `== != =~`, `< <= > >=`, `??`, `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`, then unary `- ! ~`. Bitwise binds tighter than comparison, so `flags & mask == mask` is `(flags & mask) == mask`. `??` is right-associative.
 
+`total += x` is `total = total + x`, and so are `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=` and `>>=`. The left side is any place an assignment takes: a name, a field or an element, and the calls in its indexes run once, before the right side, so `xs[next()] += 1` calls `next` once. The right side is one operand: `n *= a + b` is `n = n * (a + b)`. A type with `impl Add` has `+=`, and [`AddAssign`](#generics-and-protocols) runs it in place on a name. It is a statement with no value, so `let y = x += 1` is refused (`examples/compound.vyrn`).
+
 ### Strings
 
 A `String` is UTF-8 bytes.

@@ -70,6 +70,9 @@ compiler/vyrn-cli/tests/check/a_coalesced_value_ends_with_the_option_it_reads.vy
 compiler/vyrn-cli/tests/check/a_comparison_of_two_strings_answers_any_bool.vyrn	0	cbf29ce484222325	20	16	7bccf4256afc0803
 compiler/vyrn-cli/tests/check/a_comparison_that_never_holds_is_refused.vyrn	0	cbf29ce484222325	20	20	1bb974107a65d686
 compiler/vyrn-cli/tests/check/a_comparisons_member_takes_its_impls_type.vyrn	0	cbf29ce484222325	20	19	71c6f5b370aabd83
+compiler/vyrn-cli/tests/check/a_compound_assignment_has_no_value.vyrn	1	f6446d7cce652fea	20	20	b77054b2ab14e429
+compiler/vyrn-cli/tests/check/a_compound_assignment_is_checked_as_the_assignment.vyrn	0	cbf29ce484222325	20	19	547274691ae60b88
+compiler/vyrn-cli/tests/check/a_compound_assignment_needs_a_place.vyrn	1	8312509190fd3d35	20	20	80178d1bc65199d2
 compiler/vyrn-cli/tests/check/a_concrete_chain_dispatches.vyrn	0	cbf29ce484222325	20	15	3776f0bb386d6d1f
 compiler/vyrn-cli/tests/check/a_constant_argument_builds_a_checked_instance.vyrn	0	cbf29ce484222325	20	20	93ddd4a7cc26ee9c
 compiler/vyrn-cli/tests/check/a_constant_argument_to_a_type_parameter_is_refused.vyrn	0	cbf29ce484222325	20	13	a20039951bea37bd
@@ -1744,6 +1747,7 @@ examples/closures2.vyrn	0	cbf29ce484222325	20	18	3fd4c74376fefc26
 examples/codecbytes.vyrn	0	cbf29ce484222325	20	17	8fb7c4672cb0a848
 examples/columns.vyrn	0	cbf29ce484222325	20	15	a56b60e47dcf90a2
 examples/compare.vyrn	0	cbf29ce484222325	20	16	24034c80a6db557f
+examples/compound.vyrn	0	cbf29ce484222325	20	15	2523c8e905e4b5da
 examples/conamed_variant.vyrn	0	cbf29ce484222325	20	18	34c00750c3074ac8
 examples/concurrent.vyrn	0	cbf29ce484222325	20	17	bf61a9685ebe6ac7
 examples/consume.vyrn	0	cbf29ce484222325	20	18	cf3ebc40ee20ccce
@@ -1846,7 +1850,7 @@ examples/impl_protocols_spelled_alike.vyrn	0	cbf29ce484222325	20	18	998ef5dec65c
 examples/indexbuffer.vyrn	0	cbf29ce484222325	20	18	6ae8adaf8730cc28
 examples/inlineconcat.vyrn	0	cbf29ce484222325	20	19	2757f2eb00c0d200
 examples/inlinewhere.vyrn	0	cbf29ce484222325	20	17	cf14568dbcb19bc1
-examples/inplace.vyrn	0	cbf29ce484222325	20	16	7c68fee73f24691e
+examples/inplace.vyrn	0	cbf29ce484222325	20	17	508bdd8b577db53d
 examples/input.vyrn	0	cbf29ce484222325	20	18	350d92578ff728a7
 examples/intkeys.vyrn	0	cbf29ce484222325	20	17	ff2da1ccdf46b1d6
 examples/isort.vyrn	0	cbf29ce484222325	20	19	8ee4b4d8895b0750

@@ -271,6 +271,9 @@ examples/compare.vyrn	above	yes	no, `a` is Money, not an integer, Float32, Bool 
 examples/compare.vyrn	between	yes	no, `a` is Float64, and WGSL has no 64-bit float
 examples/compare.vyrn	joined	yes	no, its effect set is alloc
 examples/compare.vyrn	same	yes	no, `a` is Money, not an integer, Float32, Bool or a read array of one
+examples/compound.vyrn	next	yes	yes, emulated Int64
+examples/compound.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/compound.vyrn	Money.add	yes	no, `self` is Money, not an integer, Float32, Bool or a read array of one
 examples/conamed_variant.vyrn	name	yes	no, `m` is Msg, not an integer, Float32, Bool or a read array of one
 examples/conamed_variant.vyrn	main	no, it calls `Map.get`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/concurrent.vyrn	pause	yes	no, its effect set is alloc, write-output, waits
