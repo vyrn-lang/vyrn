@@ -1,32 +1,63 @@
 ---
 title: "Values and types"
-description: "Numbers state their width. Text is UTF-8 bytes. A type can carry the rule that makes a value valid, and the compiler checks the rule where it can."
+description: "Names, numbers, text and conversions, and types that carry the rule a value must pass."
 group: "First steps"
 order: 3
 ---
 
+## Names {#names}
+
+`let` names a value once. `let mut` names a place you may assign again. Assigning to a plain `let` is an error, so a reader knows at the declaration whether a value can change.
+
+[bindings](../../guide/bindings.vyrn)
+
+A type comes from the value. Write one where you want another: `let small: Int8 = 100`.
+
 ## Numbers {#numbers}
 
-Every number type states its width: `Int8`, `Int16`, `Int32`, `Int64`, the unsigned pairs, `Float32` and `Float64`. There is no unsized `Int`, because its width would then depend on the machine.
+A number type states its width: `Int8` to `Int64`, `UInt8` to `UInt64`, `Float32` and `Float64`. A plain `42` is an `Int64`, and a plain `2.5` is a `Float64`.
 
-A conversion is written. `Int64(x)` widens, and nothing widens on its own.
+Two numbers in one sum have the same type. A conversion is a call named after the target, so you can see each place where a value may change.
 
 [numbers](../../guide/numbers.vyrn)
 
+Some results may surprise you:
+
+- Integers wrap at their width. There is no overflow error.
+- `/` on integers drops the fraction, and dividing by zero stops the program.
+- A conversion to a smaller type cuts the value.
+
+[integers](../../guide/integers.vyrn)
+
+When a value must not wrap or be cut, give it a type with a rule, as below, or see [Rules the compiler proves](/guide/rules.html).
+
+## True and false {#bool}
+
+A `Bool` is `true` or `false`. Combine them with `&&`, `||` and `!`. A number or a text is never a condition: write `n != 0`.
+
 ## Text {#text}
 
-A `String` is UTF-8 bytes. `byteLength` is a field and counts bytes; `charCount()` walks the string and counts characters. The two agree on ASCII and disagree everywhere else, and the names say which one you asked for.
-
-[std/strings](/docs/std/strings.html) has the rest: split, join, trim, case, search, pad.
+A `String` is UTF-8. `byteLength` counts bytes, and `charCount()` counts characters. They agree on plain English text and differ on the rest.
 
 [text](../../guide/text.vyrn)
 
-## Refinement types {#validated}
+Every position in a string is a count of bytes. `slice` tells you when a cut would fall inside a character, and `substring` is for positions you got from a search.
 
-A `where` clause is part of the type. `Age(30)` is proven while the file compiles, so no check is emitted. `Age(5)` is refused by the compiler, in the same way a type error is refused.
+[textparts](../../guide/textparts.vyrn)
 
-Input from outside the program is not a constant, so it gets the total form. `Age?(n)` answers `Option<Age>`: `Some` when the rule holds, `None` when it does not. Nothing traps, and you cannot forget a check you never wrote.
+[std/strings](/docs/std/strings.html) lists the rest.
 
-The rule is readable by the compiler as well as by you. [Chapter 10](/guide/generators.html#reflection) turns the same declaration into a JSON Schema document.
+## Types with a rule {#validated}
+
+`where` gives a type a rule. `value` is the value being checked.
 
 [validated](../../guide/validated.vyrn)
+
+`Age(30)` is checked while the program compiles. `Age(5)` is refused then too:
+
+```
+$ vyrn check site/refused/tooyoung.vyrn
+site/refused/tooyoung.vyrn:4:13: 5 does not satisfy `Age` (predicate `where value >= 18` is false)
+```
+
+A value the program reads is not known yet, so ask with `Age?(n)`, which gives an `Option<Age>`. After that, no function that takes an `Age` checks it again.

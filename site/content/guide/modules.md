@@ -1,16 +1,47 @@
 ---
 title: "Modules and imports"
-description: "A file is a module. `export` decides what leaves it, and an import names what it takes."
+description: "Each file is a module. `export` shows a name to other files, and an import takes it by name."
 group: "Abstractions"
-order: 3
+order: 5
 ---
 
-## Importing {#imports}
-
-`import { a, b } from "std/strings"` takes two names. `import * as math from "std/math"` takes the module under one name and reaches its exports as `math.min`.
-
-Two linked modules may both export `parse`. A module that imports both flat cannot tell them apart, so the compiler refuses it and suggests the namespace form by name.
-
-A remote import names `github:`, `gist:` or `https:`. It is pinned in `vyrn.lock` and cached under `~/.vyrn`. `--offline` refuses to fetch, and [Projects and dependencies](/tooling/projects.html) covers the rest.
+## Import {#imports}
 
 [imports](../../guide/imports.vyrn)
+
+There are four kinds of address:
+
+- `"./lib/text"` is a file beside this one, without its `.vyrn`.
+- `"std/math"` is the standard library.
+- `"github:owner/repo@v1/file"` is a file on the network. See [Projects](/tooling/projects.html#deps).
+- `"money"` is a name your `vyrn.json` gives to one of these.
+
+Two modules may both export `parse`. If you need both, import one with `* as` or rename it with `as`. An import that goes in a circle is refused.
+
+## Export {#export}
+
+A name is private to its file unless `export` stands before it. The fields of a type are private as well:
+
+```vyrn
+export type Temperature = { celsius: Int64 }
+
+export fn freezing() -> Temperature {
+    return Temperature { celsius: 0 }
+}
+```
+
+Other files can hold a `Temperature`, but only this file can build one or read `celsius`. Write `export celsius: Int64` to open the field.
+
+`export to "./editor" fn f()` shows a name to one module only.
+
+## State of a module {#state}
+
+A `let mut` outside every function lives as long as the program. It belongs to its file and cannot be exported.
+
+[counter](../../guide/counter.vyrn)
+
+Prefer to pass values. State makes a function harder to test, and a server that uses it cannot run several workers. `let` without `mut` has neither problem and is right for constants.
+
+## Tests beside the code {#tests}
+
+A file can hold `test` blocks, and an importer never pays for them. See [Testing](/tooling/testing.html).
