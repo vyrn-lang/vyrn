@@ -1,0 +1,42 @@
+kind: pr
+head: faster-first-proofs
+base: main
+title: One proof names every check it cannot show
+
+A whole-body proof that fails now names the checks and contracts it could not show, so a build asks once instead of halving the list down to one check at a time.
+
+It holds [#565](https://github.com/vyrn-lang/vyrn/pull/565) and lands after it.
+
+## What changed
+
+- **The proof walk goes past a check it cannot show** and names it in its answer. A check left out is one the build still runs; a contract left out is said nowhere, and the rounds after it prove the rest without it.
+- **Facts a body owes its callers and callees** are named the same way. A fact the model cannot state no longer hides the ones beside it.
+- **A part of a body the model reads in no mode** keeps the rest of the body provable.
+- **The logic kernel has a refused term for every way it refuses**, and a test shows that theorems and proof blocks emit no wasm.
+
+## Numbers
+
+First build, best of 5, interleaved:
+
+| | before | after |
+|---|---|---|
+| ecs | 4.94 s | 0.98 s |
+| fannkuch | 4.80 s | 2.28 s |
+| sparseset | 2.65 s | 1.39 s |
+| membench | 3.45 s | 2.64 s |
+| unionfind | 0.37 s | 0.44 s |
+| regexredux, fuel | 30,609,712 | 30,606,184 |
+| build of site/export.vyrn, allocations | | -1.96% |
+
+- slottable, jsondecode and rpc are within noise, and so is every build whose answers are stored.
+- No removed check is lost over every example, std and the site. Six more go: five in `reverse` of std/regex and one in `widen` of std/narrow.
+- The largest rise in allocations is `check options.vyrn`, +0.032%, so there is no budget.
+- `std/proofs.lock`: 1,263 proved, 73 open, 47 capped.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,268 passed
+- [x] ignored suites with `VYRN_WASM_MANIFEST=check`: 25 passed, and the residue and refusal page checks after the last merge
+- [x] corpus diff, one check of every root: no existing root moves
