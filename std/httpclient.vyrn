@@ -210,20 +210,18 @@ fn hexOf(s: String) -> Option<Int64> {
 }
 
 /// `lines` by name, one line per name with repeated values joined by `, `, as
-/// the Fetch standard shows headers to a program; `Set-Cookie` is left out, as
-/// it is there.
+/// the Fetch standard shows headers to a program. A `Set-Cookie` keeps a line of
+/// its own, because its value holds commas (RFC 9110, section 5.3).
 fn combined(lines: Array<Header>) -> Array<Header> {
     let mut out: Array<Header> = []
     let mut values: Array<String> = []
     let mut names: Array<String> = []
     for h in lines.sortBy(h -> h.name.copy()) {
-        if h.name != "set-cookie" {
-            if names.length > 0 && names[names.length - 1] == h.name {
-                values[values.length - 1] = "\{values[values.length - 1]}, \{h.value}"
-            } else {
-                names.push(h.name.copy())
-                values.push(h.value.copy())
-            }
+        if names.length > 0 && names[names.length - 1] == h.name && h.name != "set-cookie" {
+            values[values.length - 1] = "\{values[values.length - 1]}, \{h.value}"
+        } else {
+            names.push(h.name.copy())
+            values.push(h.value.copy())
         }
     }
     for i in 0..names.length {
@@ -243,11 +241,11 @@ test "a chunk's size is hexadecimal" {
     assertEq(seen, "26 255 -1 -1 -1 -1 ")
 }
 
-test "the lines of one name are one, and no cookie is shown" {
-    let lines: Array<Header> = [Header { name: "vary", value: "b" }, Header { name: "set-cookie", value: "s" }, Header { name: "age", value: "1" }, Header { name: "vary", value: "a" }]
+test "the lines of one name are one, but for each cookie" {
+    let lines: Array<Header> = [Header { name: "vary", value: "b" }, Header { name: "set-cookie", value: "s" }, Header { name: "set-cookie", value: "t" }, Header { name: "age", value: "1" }, Header { name: "vary", value: "a" }]
     let mut seen = ""
     for h in combined(lines) {
         seen = seen + "\{h.name}=\{h.value};"
     }
-    assertEq(seen, "age=1;vary=b, a;")
+    assertEq(seen, "age=1;set-cookie=s;set-cookie=t;vary=b, a;")
 }

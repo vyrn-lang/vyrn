@@ -387,6 +387,11 @@ fn keep_answering(s: TcpStream, conn: usize) {
                 while w.write_all(b"HTTP/1.1 103 Early Hints\r\n\r\n").is_ok() {}
                 return;
             }
+            "/cookies" => {
+                "HTTP/1.1 200 OK\r\nSet-Cookie: a=1; Expires=Thu, 01 Jan 2099 00:00:00 GMT\r\n\
+                 Vary: a\r\nset-cookie: b=2\r\nVary: b\r\nContent-Length: 0\r\n\r\n"
+                    .to_string()
+            }
             "/lines" => format!("HTTP/1.1 200 OK\ncontent-length: {n}\n\n{body}"),
             "/early" => format!(
                 "HTTP/1.1 103 Early Hints\r\nlink: </a>\r\n\r\n\
@@ -424,7 +429,11 @@ fn a_connection_carries_the_next_request() {
         GET /again: 200 5.2 /again\n\
         GET /both: 200 5.3 /both\n\
         GET /then: 200 6.1 /then\n\
-        GET /notices: no answer\n";
+        GET /notices: no answer\n\
+        content-length: 0\n\
+        set-cookie: a=1; Expires=Thu, 01 Jan 2099 00:00:00 GMT\n\
+        set-cookie: b=2\n\
+        vary: a, b\n";
     let dir = scratch("fetch-reuse");
     let path = dir.join("reuse.vyrn");
     let place = || {

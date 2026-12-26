@@ -38,5 +38,13 @@ fn main() -> Int64 {
     print(await ask("GET", "/both"))
     print(await ask("GET", "/then"))
     print(await ask("GET", "/notices"))
+    match await fetch(FetchRequest { method: "GET", url: upstream + "/cookies", headers: [], body: [] }) {
+        Ok(r) => {
+            for h in r.headers {
+                print("\{h.name}: \{h.value}")
+            }
+        },
+        Err(_) => print("no answer"),
+    }
     return 0
 }

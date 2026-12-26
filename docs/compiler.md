@@ -1046,7 +1046,7 @@ is `ok`, the status, the header count, each header's name and value and the
 body, or one of `badUrl`, `unreachable`, `untrusted` and `badResponse` alone.
 Its headers are the Fetch standard's sort and combine, which a page's `fetch`
 applies itself: names lower-case and sorted by bytes, the values of one name
-joined by `, `, and `set-cookie` left out. A header that is not UTF-8
+joined by `, `, and `set-cookie` left out, which `std/httpclient` hands out, a line for each. A header that is not UTF-8
 makes the reply `badResponse`; a body is any bytes. `web/wasi-min.js` produces
 these bytes, and the other hosts answer `unreachable`: outside a page `std/fetch`
 runs `std/httpclient`, HTTP/1.1 in Vyrn over `hostSocket` and `hostTls`.
