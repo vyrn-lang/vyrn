@@ -209,7 +209,8 @@ A release takes `self` apart: `consume self.field` takes a part, and one
 `match consume self` takes a union. Every other move of `self` is refused, and
 so is a closure that outlives its call and captures `self`, because a new owner
 would release it by calling this release. The caller frees the boxes of
-`self`'s payloads after the call.
+`self`'s payloads after the call. A part the release does not take is never
+released, and no message says so: `let _ = consume self.field` releases it.
 
 `impl MustUse for T` gives `T` an obligation: its owner discharges it exactly
 once on every path, by passing it to a `consume` parameter, returning it, or
@@ -370,16 +371,17 @@ The target is wasm32. A pointer is 4 bytes.
 - A record's fields sit in descending alignment, then by name, whatever order
   its type declares (`in_layout_order` in `vyrn-codegen`). No field pads
   before another.
-- A `read` or `modify` aggregate argument is passed as its address. Only
-  module state that is an aggregate or owns heap can hold it during the call,
-  so the callee uses that address unless it may store into such state (`read`)
-  or read or store any module state (`modify`); then it copies the argument
-  in, and a `modify` one back out at return. A `modify` array whose elements
-  run a declared `release` has no copy: it moves in and back out, and module
-  state that held it is empty until the return. A `consume` aggregate argument is
-  used at its address: during the call only the callee touches it, because
-  every call passes an out-pointer apart from it, and the caller never reads
-  it after. An `export` or `gen` function with an aggregate result copies it.
+- An aggregate argument is passed as its address and used there. A `modify` one
+  is exclusive: no other argument overlaps it, and a call that lends module
+  state to a callee that reads or stores into the same binding is refused, for
+  every type. A `read` one is copied in where the callee may store into module
+  state that is an aggregate or owns heap, or may call the host. During a call
+  only the callee touches a `consume` one, because every call passes an
+  out-pointer apart from it, and the caller never reads it after. An `export`
+  or `gen` function with an aggregate result copies it.
+- A `modify` argument of one word is loaded at the start and stored back at the
+  return. A callee that may call the host works on a copy of a word that owns
+  heap, because the host may call an export that reads the caller's.
 - A boxed union's record lives in its own block.
 - A function that waits keeps its frame in a heap block, not on the shadow
   stack. The block holds every local and parameter, 8 bytes each and 16 for a

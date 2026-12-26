@@ -1161,6 +1161,10 @@ rules! {
         same call: a `modify` borrow is exclusive"
         fix "`{root}.copy()` for the second argument"
         fix "or split the call so the two accesses do not overlap";
+    ModifyState { path, fname, state }
+        "`{path}` is passed to `{fname}` as `modify`, and `{fname}` reads `{state}`: a \
+        `modify` borrow is exclusive"
+        fix "read what `{fname}` needs of `{state}` before the call, and pass it";
     UnterminatedString {} "unterminated string literal";
     UnterminatedEscape {} "unterminated escape in string";
     UnterminatedInterpString {} "unterminated string in interpolation";

@@ -1,32 +1,93 @@
-// A function that changes an array and reads module state gets the array itself,
-// not a copy, where its elements run a release of their own: each runs once.
+// A function that changes its argument gets the caller's value itself, never a
+// copy, so a value that runs a release of its own is released once.
 import { print } from "std/io"
 
 type Door = { name: String }
+type Hall = { doors: Array<Door>, floor: Int64 }
+type Open = { door: Door }
+type Shut = {}
+type Way = Open | Shut
 
 let mut closed = 0
-
 let mut doors: Array<Door> = []
+let mut hall: Hall = Hall { doors: [], floor: 2 }
+let mut byId: Map<Int64, Door> = [:]
+let mut way: Way = Shut
+let mut rows: Array<Array<Door>> = []
 
 impl Owned for Door {
     fn release(consume self) {
         closed = closed + 1
         print("close \{self.name}")
+        let _ = consume self.name
     }
 }
 
-fn leave(xs: modify Array<Door>, at: Int64 where value >= 0 && value < xs.length) -> Door {
-    print("\{closed} closed, \{doors.length} in the hall")
-    return xs.swapRemove(at)
+fn door(name: String, n: Int64) -> Door {
+    return Door { name: "\{name}\{n}" }
+}
+
+// Each reads and stores module state while it holds its argument.
+fn fill(xs: modify Array<Door>, name: String) {
+    for i in 0..3 {
+        xs.push(door(name, i))
+    }
+    let _ = xs.swapRemove(0)
+    print("\{name}: \{closed} closed, \{xs.length} left")
+}
+
+fn build(h: modify Hall, name: String) {
+    fill(h.doors, name)
+    h.floor = h.floor + closed
+}
+
+fn number(m: modify Map<Int64, Door>, name: String) {
+    for i in 0..3 {
+        m[i % 2] = door(name, i)
+    }
+    print("\{name}: \{closed} closed, \{m.length} left")
+}
+
+fn stack(rs: modify Array<Array<Door>>, name: String) {
+    for i in 0..20 {
+        rs.push([door(name, i)])
+    }
+    while rs.length > 1 {
+        let _ = rs.swapRemove(rs.length - 1)
+    }
+    print("\{name}: \{closed} closed, \{rs[0].length} left")
+}
+
+fn turn(w: modify Way, name: String) {
+    w = Open(door(name, closed))
+    w = Open(door(name, closed))
+}
+
+fn named(w: Way) -> String {
+    return match w {
+        Open(d) => d.name.copy(),
+        Shut => "shut",
+    }
 }
 
 fn main() -> Int64 {
-    let mut own: Array<Door> = [Door { name: "a" }, Door { name: "b" }]
-    let first = leave(own, 0)
-    print("took \{first.name}, \{own.length} left")
-    doors.push(Door { name: "c" })
-    doors.push(Door { name: "d" })
-    let last = leave(doors, 1)
-    print("took \{last.name}, \{doors.length} left")
+    let mut own: Array<Door> = []
+    fill(own, "own")
+    let mut home = Hall { doors: [], floor: 0 }
+    build(home, "home")
+    let mut ids: Map<Int64, Door> = [:]
+    number(ids, "id")
+    let mut gate: Way = Shut
+    turn(gate, "gate")
+    let mut nested: Array<Array<Door>> = []
+    stack(nested, "nested")
+    print("\{own.length} \{home.doors.length} \{home.floor} \{ids.length} \{named(gate)} \{nested.length}")
+
+    fill(doors, "door")
+    build(hall, "hall")
+    number(byId, "byId")
+    turn(way, "way")
+    stack(rows, "row")
+    print("\{doors.length} \{hall.doors.length} \{hall.floor} \{byId.length} \{named(way)} \{rows.length}")
     return 0
 }
