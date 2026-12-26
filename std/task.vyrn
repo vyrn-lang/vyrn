@@ -3,7 +3,7 @@
 /// A function that reaches a wait waits itself, and each call of it is
 /// marked `await` (language.md, Waiting).
 
-import { arenaSwap, regionExit, free } from "std/runtime"
+import { arenaSwap, exited, regionExit, free } from "std/runtime"
 
 /// Waits `ms` milliseconds while the host runs other tasks; `sleep` is the
 /// one to call.
@@ -725,10 +725,13 @@ fn drain() {
 /// running task never ends, nor does a task that was starting it with `fork`:
 /// both were in the call. Forgets each, ends any cancellation the trap cut
 /// short, and returns the host's id for the outermost, 0 for a task no host
-/// names. It returns -1 where the program is over: the task was `main`'s, or
-/// none is left. The tasks that are ready run in the host's next wake, which
+/// names. It returns -1 where the program is over: a task called `exit`, the
+/// task was `main`'s, or none is left. The tasks that are ready run in the host's next wake, which
 /// may name no operation.
 fn taskTrapped() -> Int64 {
+    if exited() {
+        return -1
+    }
     cancelling = 0
     running = 0
     let mut host: Int64 = 0

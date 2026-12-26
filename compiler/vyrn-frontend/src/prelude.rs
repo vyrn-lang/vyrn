@@ -1369,7 +1369,7 @@ fn table() -> Vec<Builtin> {
         // user can spell because `@panicAt` does not lex. A desugar writes it
         // with the message alone, for the loader to stamp.
         b(crate::ast::PANIC_AT)
-            .spec(Spec::Traps)
+            .spec(Spec::Traps(None))
             .effect(Trap)
             .takes(&[1, 2], panic_arity)
             .typed(vec![str_(), str_()], Type::Never, Some(panic_type)),
@@ -1915,7 +1915,7 @@ pub struct IntrinsicOp {
     /// `task$name` and `fs$name`.
     pub name: &'static str,
     /// What the call emits; [`Spec::Routes`] names the `std/runtime` function
-    /// a run calls.
+    /// a run calls, and [`Spec::Traps`] may name one.
     pub spec: Spec,
     /// The function a generator host calls instead, which reads through the
     /// loader's resolver; `None` where the run's route serves both.
@@ -1927,7 +1927,7 @@ impl IntrinsicOp {
     /// written, else the run's. `None` for an operation that is no route.
     pub fn route(&self, gen_host: bool) -> Option<&'static str> {
         let run = match self.spec {
-            Spec::Routes(r) => Some(r),
+            Spec::Routes(r) | Spec::Traps(Some(r)) => Some(r),
             _ => None,
         };
         self.gen_route.filter(|_| gen_host).or(run)
@@ -1968,7 +1968,8 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             // `std/inline`'s `concat`: the elements of both operands, moved
             // bitwise into the result's slot. Neither operand is released.
             op("concat", Spec::Builds),
-            op("panic", Spec::Traps),
+            op("panic", Spec::Traps(None)),
+            op("exit", Spec::Traps(Some("runtime$exitV"))),
             op("task$hostSleep", Spec::HostWait(Unit)),
             op("task$hostCancel", Spec::Effect(Unit)),
             op("task$hostDone", Spec::Effect(Unit)),
@@ -2186,9 +2187,9 @@ pub enum Spec {
     /// union; the emitter picks the rendering by the operand's type.
     Renders(Type),
     /// A message at `String`, and for `@panicAt` the site as a string
-    /// literal. The call never returns; the `St::Trap` after it ends the
-    /// path.
-    Traps,
+    /// literal; or the operands of the `std/runtime` function it names. The
+    /// call never returns; the `St::Trap` after it ends the path.
+    Traps(Option<&'static str>),
     /// A receiver first, rebuilt in place by the runtime; the store after the
     /// call puts the result back into the name.
     ///

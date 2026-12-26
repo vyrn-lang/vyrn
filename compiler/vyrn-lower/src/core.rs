@@ -605,7 +605,11 @@ pub fn builtin_row(name: &str, gen_host: bool) -> Option<&'static Spec> {
     let routed = vyrn_frontend::loader::routed_builtin(name, gen_host);
     builtin_rows()
         .iter()
-        .find(|(n, s)| *n == name && routed.is_none_or(|f| matches!(s, Spec::Routes(g) if *g == f)))
+        .find(|(n, s)| {
+            *n == name
+                && routed
+                    .is_none_or(|f| matches!(s, Spec::Routes(g) | Spec::Traps(Some(g)) if *g == f))
+        })
         .map(|(_, s)| s)
 }
 
@@ -4954,12 +4958,18 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
+    /// Whether a call of `name` never returns: a stamped `panic`, or an intrinsic that
+    /// answers `Never`.
+    fn never_returns(&self, name: &str) -> bool {
+        name == vyrn_frontend::ast::PANIC_AT
+            || (self.program.intrinsics().iter()).any(|f| f.ret == Type::Never && f.name == name)
+    }
+
     /// Whether a statement's unbound value is this frame's to release right
     /// after the statement. The caller has checked that the type owns heap.
-    /// Excluded: a lending call, and a `panic`, which never returns.
+    /// Excluded: a lending call, and one that never returns.
     fn discards(&self, e: &Expr) -> bool {
-        !matches!(e, Expr::Call { name, .. } if vyrn_frontend::ast::is_panic(name))
-            && !self.lends(e)
+        !matches!(e, Expr::Call { name, .. } if self.never_returns(name)) && !self.lends(e)
     }
 
     /// Marks `n`, bound by a `let` of `name`, as a String accumulator where
@@ -8583,7 +8593,7 @@ impl<'a> Builder<'a> {
                 line,
                 type_args: _,
                 id: _,
-            } if builtin_row(name, false) == Some(&Spec::Traps) => {
+            } if self.never_returns(name) => {
                 let mut r = self.call(name, args, *line, self.produced(e), None, out)?;
                 // The loader stamps the file alone, so a body's recheck key
                 // holds no absolute line; the site's line is the call's.

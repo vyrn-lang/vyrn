@@ -1046,6 +1046,7 @@ An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `
 | `writeStdout(bytes)` | Writes raw bytes. |
 | `args()` | `Array<String>`: the arguments after the program name. |
 | `env(name)`, from `std/env` | `Option<String>`: an environment variable, `None` where it is not set. An artifact for a page may not read one. |
+| `exit(code)`, from `std/process` | `Never`: ends the program with `code` modulo 256. No later code runs, and what was printed is written first. |
 | `readLine()` | `Option<String>`: the next line of standard input, `None` at the end. |
 | `readFile(p)`, `readFileBytes(p)` | `Result<String, String>`, `Result<Array<UInt8>, String>`. |
 | `writeFile(p, s)`, `writeFileBytes(p, b)` | `Result<Bool, String>`. `writeFile` truncates first. |

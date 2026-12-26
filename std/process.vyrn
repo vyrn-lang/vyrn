@@ -1,0 +1,8 @@
+/// The program as the system runs it: `exit` ends it with a code.
+
+/// Ends the program here with exit code `code`, taken modulo 256: the code after
+/// the call never runs, no task ends first, and nothing is released. What was
+/// printed is written first. In a server the whole program ends, not one
+/// request. A `main` that returns its code ends the program too, once its tasks
+/// ended.
+export intrinsic fn exit(code: Int64) -> Never effects trap

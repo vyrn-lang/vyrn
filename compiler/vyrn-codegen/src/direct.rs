@@ -13507,7 +13507,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(Spec::Typed(_, ret) | Spec::Renders(ret) | Spec::Effect(ret)) => {
                     Ok(ret.clone())
                 }
-                Some(Spec::Traps) => Ok(Type::Never),
+                Some(Spec::Traps(_)) => Ok(Type::Never),
                 Some(Spec::HostWait(ret)) => Ok(ret.clone()),
                 Some(Spec::Resumes) => Ok(INT32),
                 Some(Spec::Joins) => Ok(Type::string()),
@@ -14094,8 +14094,19 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
                 return Ok(ret.clone());
             }
+            // `exit(code)`: the runtime function it names ends the program.
+            Some(Spec::Traps(Some(run))) => {
+                let Some(sig) = self.cx.sigs.get(*run).cloned() else {
+                    return internal(&format!("`{callee}` with no `{run}`"), line);
+                };
+                for ((v, _), p) in args.iter().zip(&sig.params) {
+                    self.core_val(m, b, v, p, line)?;
+                }
+                b.ins(&Instruction::Call(sig.index));
+                return Ok(Type::Never);
+            }
             // `panic(msg)` and `@panicAt(msg, site)`: the next row emits the `unreachable`.
-            Some(Spec::Traps) => {
+            Some(Spec::Traps(None)) => {
                 let [(v, _), site @ ..] = args else {
                     return unsupported("`panic` with other than one argument", line);
                 };
@@ -17444,7 +17455,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 | Spec::Blocks
                 | Spec::Kernels(_)
                 | Spec::Logs
-                | Spec::Traps,
+                | Spec::Traps(_),
             ) => true,
             // A build into a slot is an aggregate call ([`Fn_::core_agg_call`]); one that
             // hands back a word, an `Array`, leaves it on the stack.
