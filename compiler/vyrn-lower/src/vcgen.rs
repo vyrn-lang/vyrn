@@ -566,7 +566,8 @@ pub fn removed(
     // Most bodies show each operation fits; one that does not tries again
     // with each `Int64` one wrapping, as the wasm does, then with every one
     // wrapping and more tests of where it does not.
-    let (mut capped, mut open) = (false, None);
+    // A body the model reads in no mode is past a cap, as no part of it reads.
+    let (mut capped, mut open) = (true, None);
     for mode in [Mode::Assumes, Mode::Wraps, Mode::WrapsAll] {
         let contract = model::Contract {
             contracts,
