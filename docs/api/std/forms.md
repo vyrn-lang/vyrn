@@ -57,7 +57,7 @@ type NotForm = { status: Int64, why: String }
 ```
 
 Why a request holds no form: the status to answer it with, 415 for another
-content type and 400 for a broken body, and a text that says why.
+content type, 400 for a broken body and 413 for too many fields, and a text that says why.
 
 ## Form.field
 
@@ -82,4 +82,14 @@ no name and no bytes, which is `None` here.
 fn formOf(req: Request) -> Result<Form, NotForm>
 ```
 
-The form in the body of `req`.
+The form in the body of `req`, of at most 1,000 fields and files.
+
+## formWithin
+
+```vyrn
+fn formWithin(req: Request, most: Int64) -> Result<Form, NotForm>
+```
+
+`formOf` for a form of at most `most` fields and files. A short body can
+spell many, and each takes far more memory than its bytes, so more are
+refused with 413.

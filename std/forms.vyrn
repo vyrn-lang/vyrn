@@ -45,7 +45,7 @@ export type FormFile = {
 export type Form = { export texts: Array<FormText>, export files: Array<FormFile> }
 
 /// Why a request holds no form: the status to answer it with, 415 for another
-/// content type and 400 for a broken body, and a text that says why.
+/// content type, 400 for a broken body and 413 for too many fields, and a text that says why.
 export type NotForm = { export status: Int64, export why: String }
 
 impl Form {
@@ -71,19 +71,26 @@ impl Form {
     }
 }
 
-/// The form in the body of `req`.
+/// The form in the body of `req`, of at most 1,000 fields and files.
 export fn formOf(req: Request) -> Result<Form, NotForm> {
+    return formWithin(req, 1000)
+}
+
+/// `formOf` for a form of at most `most` fields and files. A short body can
+/// spell many, and each takes far more memory than its bytes, so more are
+/// refused with 413.
+export fn formWithin(req: Request, most: Int64) -> Result<Form, NotForm> {
     let kind = req.header("content-type") ?? ""
     let name = (kind.split(";")[0]).trimAscii().toAsciiLower()
     if name == "application/x-www-form-urlencoded" {
-        return urlForm(req.body)
+        return urlForm(req.body, most)
     }
     if name == "multipart/form-data" {
         let boundary = parameter(kind, "boundary") ?? ""
         if boundary == "" || boundary.byteLength > 70 {
             return Err(broken("no boundary"))
         }
-        return parts(req.body, bytes("\r\n--" + boundary))
+        return parts(req.body, bytes("\r\n--" + boundary), most)
     }
     return Err(NotForm { status: 415, why: "this address takes a form" })
 }
@@ -92,14 +99,33 @@ fn broken(why: String) -> NotForm {
     return NotForm { status: 400, why: "bad form: \{why}" }
 }
 
+fn tooMany(most: Int64) -> NotForm {
+    return NotForm { status: 413, why: "a form of more than \{most} fields" }
+}
+
+/// The most bytes the header lines of one part may take.
+fn partHeadLimit() -> Int64 {
+    return 8192
+}
+
 /// The form `b` spells as `a=1&b=2`, where a `+` is a space.
-fn urlForm(b: Array<UInt8>) -> Result<Form, NotForm> {
+fn urlForm(b: Array<UInt8>, most: Int64) -> Result<Form, NotForm> {
     let mut texts: Array<FormText> = []
     let Ok(text) = stringFromBytes(b) else {
         return Err(broken("not UTF-8"))
     }
-    for pair in text.split("&") {
+    // One pair at a time: a split makes a string of each before any is counted.
+    let mut from = 0
+    for i in 0..b.length + 1 {
+        if i < b.length && b[i] != 38 {
+            continue
+        }
+        let pair = text.substring(from, i)
+        from = i + 1
         if pair != "" {
+            if texts.length >= most {
+                return Err(tooMany(most))
+            }
             let cut = pair.indexOf("=") ?? pair.byteLength
             let value = if cut < pair.byteLength { pair.substring(cut + 1, pair.byteLength) } else { "" }
             let Some(n) = urlDecode(pair.substring(0, cut).replace("+", " ")) else {
@@ -116,7 +142,7 @@ fn urlForm(b: Array<UInt8>) -> Result<Form, NotForm> {
 
 /// The parts of a multipart body `b`, each after a line that starts with
 /// `mark`, whose first two bytes end the line before it.
-fn parts(b: Array<UInt8>, mark: Array<UInt8>) -> Result<Form, NotForm> {
+fn parts(b: Array<UInt8>, mark: Array<UInt8>, most: Int64) -> Result<Form, NotForm> {
     let mut form = Form { texts: [], files: [] }
     // The first line of the body may be a mark, with no line before it.
     let first = if at(b, 0, mark, 2) { Some(0 - 2) } else { find(b, mark, 0) }
@@ -134,6 +160,12 @@ fn parts(b: Array<UInt8>, mark: Array<UInt8>) -> Result<Form, NotForm> {
         }
         let Some(blank) = find(b, [13, 10, 13, 10], from) else {
             return Err(broken("a part with no end"))
+        }
+        if blank - from > partHeadLimit() {
+            return Err(broken("the headers of a part are too long"))
+        }
+        if form.texts.length + form.files.length >= most {
+            return Err(tooMany(most))
         }
         let Some(end) = find(b, mark, blank + 2) else {
             return Err(broken("a part with no end"))
@@ -293,6 +325,17 @@ test "an empty form, an empty part and an empty file input" {
         },
         Err(_) => assert(false),
     }
+}
+
+test "a form of too many fields is refused" {
+    let kind = "application/x-www-form-urlencoded"
+    assertEq(said(posted(kind, "a&&".repeat(1000))).byteLength, 2999)
+    assertEq(said(posted(kind, "a&".repeat(1001))), "413 a form of more than 1000 fields")
+    let mark = "multipart/form-data; boundary=x"
+    let one = "--x\r\nContent-Disposition: form-data; name=a\r\n\r\n\r\n"
+    assertEq(said(posted(mark, one.repeat(1000) + "--x--")).byteLength, 2999)
+    assertEq(said(posted(mark, one.repeat(1001) + "--x--")), "413 a form of more than 1000 fields")
+    assertEq(said(posted(mark, "--x\r\n" + "a\r\n".repeat(3000) + "\r\n\r\n--x--")), "400 bad form: the headers of a part are too long")
 }
 
 test "a broken form is refused" {
