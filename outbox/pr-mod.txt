@@ -1,0 +1,32 @@
+kind: pr
+head: modify-reads-own-global
+base: main
+title: fix(lower)!: module state is not freed while a call or a push still uses it
+
+Two programs that checked read freed memory or freed it twice. Both used a `mut` top-level variable.
+
+## What changed
+
+- `grow(hall)`, where `grow` takes `hall` as `modify` and it, or anything it calls, also uses `hall` by its name, is refused. The refusal names the function that uses it. A lambda, a function reached through a protocol and an export that the host calls back all count.
+- `let z = xs.push("k")`, `xs = ys.push(..)` and `one.a = one.b.push(..)` with module state, an element or a borrowed value are refused. A push hands its buffer to its result, so the result goes back to the whole place it came from, indices included. `xs.push(v)` and `x.a[i].push(v)` are as before.
+- The copy of a `modify` argument in and out of a callee that touches module state is deleted: with the first rule nothing can see the difference.
+
+BREAKING CHANGE, each in its commit:
+
+- A function given module state as `modify` may not use that state by its name. Use the parameter.
+- A push whose result goes elsewhere needs `x.copy().push(v)`.
+
+It holds #579, which lands first.
+
+## Numbers
+
+- `examples/secrets` is 299 bytes smaller and `examples/tasks` 192.
+- Allocations of a check: no root rises over 0.1%; those that move fall by 0.03% to 7.5%.
+- One old witness returned a push onto a `read` parameter, which was unsound. It is replaced by the same proof from a copy.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] workspace, slow suites, editor server, debug assertions, on the branch before its merges
+- [x] censuses, verdicts, documents, residue, fixtures, field stores and the wasm manifest on the merged tree
