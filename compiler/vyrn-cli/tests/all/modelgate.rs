@@ -854,6 +854,44 @@ fn shows(src: &str, name: &str, srcs: &[&str]) -> Vec<Option<bool>> {
         .collect()
 }
 
+/// A call owes each of its callee's facts whatever the model makes of the
+/// others: one it cannot state hides none of them.
+#[test]
+fn a_call_owes_each_fact_beside_one_it_cannot_state() {
+    use vyrn_frontend::core::Name;
+    use vyrn_lower::facts::{Lin, Term};
+    use vyrn_lower::model::{Contracts, Mode};
+    let src = "fn first(xs: Array<Int64>) -> Int64 {
+    return xs[0]
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [1, 2]
+    return first(xs)
+}
+";
+    let (program, world) = checked(src, "owes.vyrn");
+    let types = vyrn_frontend::types::decl_map(&program);
+    let first = world.body_of("first").and_then(|b| b.id).expect("an id");
+    let body = world.body_of("main").expect("a body");
+    let owes = |facts: &[Term]| {
+        let some = |t: &Term| Lin {
+            c: -1,
+            ..Lin::of(*t)
+        };
+        let shows = Contracts {
+            pre: [(first, facts.iter().map(some).collect())].into(),
+            ..Default::default()
+        };
+        vyrn_lower::vcgen::owes(body, &types, &Default::default(), &shows, Mode::Wraps)
+    };
+    // An array has no field.
+    let (some, field) = (Term::Len(Name(1)), Term::Field(Name(1), 0));
+    let each = [owes(&[some]), owes(&[field])];
+    assert_ne!(each[0], each[1]);
+    assert!(vyrn_lower::vcgen::same_goals(&owes(&[some, field]), &each));
+}
+
 /// Whether the kernel proves each removed check of `body` and of its lambdas.
 fn whole(
     body: &vyrn_frontend::core::Body,

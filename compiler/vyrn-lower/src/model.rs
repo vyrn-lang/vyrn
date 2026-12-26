@@ -5406,8 +5406,7 @@ impl Arrays<'_> {
     }
 
     /// What a call of a body with entry facts shows of its arguments: each
-    /// fact over the argument values and lengths, or a goal no proof closes
-    /// where an argument is one the model cannot state.
+    /// fact over the argument values and lengths.
     fn entry_shown(&self, s: &St) -> Option<Stmt> {
         use crate::facts::Term;
         let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
@@ -5428,13 +5427,7 @@ impl Arrays<'_> {
             };
             self.arg_poly(g, k, t, &a)
         };
-        let polys = facts.iter().map(|f| {
-            (f.terms.iter()).try_fold(Poly::constant(i128::from(f.c)), |p, (t, k)| {
-                Some(p.plus(&arg(t)?.scale(i128::from(*k)), 1))
-            })
-        });
-        let polys: Option<Vec<Poly>> = polys.collect();
-        Some(self.goals(polys.unwrap_or_else(|| vec![Poly::constant(-1)])))
+        Some(self.facts_shown(facts, arg))
     }
 
     /// The array that holds the elements of field slot `y`, if one does.
@@ -6132,19 +6125,26 @@ impl Arrays<'_> {
         self.term_poly(t, v)
     }
 
-    /// Facts `fs` over the values `at` gives each named term, or `None`
-    /// where it gives a term none.
-    fn facts_poly(
+    /// Fact `f` over the values `at` gives each named term, or `None` where it
+    /// gives a term none.
+    fn fact_poly(
+        f: &crate::facts::Lin,
+        at: impl Fn(&crate::facts::Term) -> Option<Poly>,
+    ) -> Option<Poly> {
+        (f.terms.iter()).try_fold(Poly::constant(i128::from(f.c)), |p, (t, k)| {
+            Some(p.plus(&at(t)?.scale(i128::from(*k)), 1))
+        })
+    }
+
+    /// The goals that `fs` hold ([`Arrays::fact_poly`]). One the model cannot
+    /// state is a goal no proof closes, and leaves the others theirs.
+    fn facts_shown(
+        &self,
         fs: &[crate::facts::Lin],
         at: impl Fn(&crate::facts::Term) -> Option<Poly>,
-    ) -> Option<Vec<Poly>> {
-        (fs.iter())
-            .map(|f| {
-                (f.terms.iter()).try_fold(Poly::constant(i128::from(f.c)), |p, (t, k)| {
-                    Some(p.plus(&at(t)?.scale(i128::from(*k)), 1))
-                })
-            })
-            .collect()
+    ) -> Stmt {
+        let goal = |f| Self::fact_poly(f, &at).unwrap_or(Poly::constant(-1));
+        self.goals(fs.iter().map(goal).collect())
     }
 
     /// Whether a call of `g` from this body lies in the body's recursion,
@@ -6275,10 +6275,7 @@ impl Arrays<'_> {
                 Some(k) => self.term_poly(t, &Val::Name(*self.body.params.get(k)?)),
             }
         };
-        let show = |fs: &[Lin]| {
-            let ps = Self::facts_poly(fs, at).unwrap_or_else(|| vec![Poly::constant(-1)]);
-            self.goals(ps)
-        };
+        let show = |fs: &[Lin]| self.facts_shown(fs, at);
         let never = || show(&[Lin::k(-1)]);
         let boolean = match ret {
             Some(Val::Lit(Lit::Bool(_))) => true,
@@ -6382,10 +6379,7 @@ impl Arrays<'_> {
             }
         };
         let each = |fs: &[crate::facts::Lin]| -> Vec<Poly> {
-            (fs.iter())
-                .filter_map(|f| Self::facts_poly(std::slice::from_ref(f), at))
-                .flatten()
-                .collect()
+            (fs.iter()).filter_map(|f| Self::fact_poly(f, at)).collect()
         };
         // What a variant of the result holds is known only where it is that
         // variant.
