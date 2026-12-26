@@ -598,6 +598,7 @@ pub fn removed(body: &Body, types: &Types, contracts: &model::Contracts, part: b
     // Most bodies show each operation fits; one that does not tries again
     // with each `Int64` one wrapping, as the wasm does, then with every one
     // wrapping and more tests of where it does not.
+    let mut reads = false;
     for mode in [Mode::Assumes, Mode::Wraps, Mode::WrapsAll] {
         let contract = model::Contract {
             contracts,
@@ -611,6 +612,7 @@ pub fn removed(body: &Body, types: &Types, contracts: &model::Contracts, part: b
         let Ok(ss) = model::removed(&body, &slots, mode, Some(contract)) else {
             continue;
         };
+        reads = true;
         // What an earlier reading left is a part.
         let part = part || matches!(body, std::borrow::Cow::Owned(_));
         let (found, failed) = answered(&body, &slots, &ss, Asks::Removed { part });
@@ -627,6 +629,10 @@ pub fn removed(body: &Body, types: &Types, contracts: &model::Contracts, part: b
             left.open.retain(|s| !failed.contains(s));
             left.failed = failed;
         }
+    }
+    if !reads {
+        // Nor does a part where no mode reads the whole.
+        left.failed.append(&mut left.open);
     }
     left
 }
