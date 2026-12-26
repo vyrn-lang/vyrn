@@ -894,7 +894,7 @@ impl Quote {
 
 /// The builtin generation-only types a compiled generator holds as an `i64`
 /// handle into the host's code arena: `Code`, and `Name`, which only `name(s)`
-/// makes. A user declaration of the name wins.
+/// makes. The link renames a user's own type of the name apart.
 pub fn is_gen_handle(name: &str) -> bool {
     matches!(name, "Code" | "Name")
 }
@@ -3261,15 +3261,29 @@ impl Spellings {
         self.decls.get(linked).map_or(linked, |(w, _)| w)
     }
 
-    /// The linked name of a renamed declaration that `text` shows as a word:
-    /// a sentence that names one bypassed its [`Speech`].
-    pub fn linked_in(&self, text: &str) -> Option<&str> {
-        let word = |c: char| c.is_alphanumeric() || c == '_';
-        let renamed = self.decls.iter().filter(|(l, (w, _))| *l != w);
-        renamed.map(|(l, _)| l.as_str()).find(|l| {
-            (text.match_indices(l))
-                .any(|(i, _)| !text[..i].ends_with(word) && !text[i + l.len()..].starts_with(word))
-        })
+    /// [`Spellings::unlink`] of a refusal that is one sentence.
+    pub fn unlinked(&self, mut text: String) -> String {
+        self.unlink(&mut text);
+        text
+    }
+
+    /// Writes each linked name `text` shows as a word as its declaration was
+    /// written: what a sentence built without a [`Speech`] is due.
+    pub fn unlink(&self, text: &mut String) {
+        let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$');
+        let mut at = 0;
+        while let Some(start) = text[at..].find(word).map(|i| at + i) {
+            let end = text[start..]
+                .find(|c| !word(c))
+                .map_or(text.len(), |i| start + i);
+            let linked = &text[start..end];
+            at = end;
+            if self.decls.get(linked).is_some_and(|(w, _)| w != linked) {
+                let written = self.speech(None).name(linked);
+                text.replace_range(start..end, &written);
+                at = start + written.len();
+            }
+        }
     }
 }
 

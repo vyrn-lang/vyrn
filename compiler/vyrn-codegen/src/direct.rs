@@ -236,8 +236,8 @@ pub fn compile(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec<u
     if !program.expansions.is_shared() {
         return Err("a compile needs the load's shared projection expansions".to_string());
     }
-    crate::check_instantiations(&world)?;
-    compile_inner(program, world)
+    crate::check_instantiations(program, &world)?;
+    compile_inner(program, world).map_err(|e| program.spellings.unlinked(e))
 }
 
 /// Returns the module [`compile`] emits, as WAT (`vyrn emit-wat`), so a test can pin its shape.
