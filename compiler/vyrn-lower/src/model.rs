@@ -8082,10 +8082,11 @@ fn ex(rhs: &Rhs, slots: &Slots, w: Option<(i128, u128)>) -> Result<Ex, Unfit> {
         Val::Name(n) => Some(slots.window(n.index())),
         Val::Lit(_) => None,
     });
-    // A value of a type parameter is a word that stands for it: only an
-    // equality reads it.
+    // A value of a type parameter is a word that stands for it. Its `==` is
+    // the type's own, which may tell a value from itself, as a `Float64`'s
+    // does, or call two values equal.
     let opaque = |v: &Val| matches!(v, Val::Name(n) if slots.opaque[n.index()]);
-    if args.iter().any(opaque) && !matches!(op, Op::Bin(BinOp::Eq | BinOp::NotEq)) {
+    if args.iter().any(opaque) {
         return Err("an operation on a value of a type parameter");
     }
     let w = match op {
