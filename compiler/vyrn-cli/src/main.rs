@@ -4558,19 +4558,22 @@ fn serve_loop(
     let pool = match served {
         Served::One(res) => {
             up(None);
-            serve_instance(res, live, hosted, gen, |gen| {
+            let stopped = serve_instance(res, live, hosted, gen, |gen| {
                 match live.and_then(|d| d.live.newer(gen)) {
                     Some(Served::One(next)) => Some(next),
                     _ => None,
                 }
             });
-            return Err(ExitCode::FAILURE);
+            return stopped
+                .then_some(ExitCode::SUCCESS)
+                .ok_or(ExitCode::FAILURE);
         }
         Served::Pool(pool) => pool,
     };
     // `build` made a pool, so `--workers` was given.
     let n = workers.map_or(1, usize::from);
-    std::thread::scope(|s| {
+    let stopped = std::thread::scope(|s| {
+        let mut all = Vec::new();
         for i in 0..n {
             let (pool, hosted) = (&pool, &hosted);
             let start = move |(m, run): &(_, _)| match wasmrun::start_on(m, run, None) {
@@ -4584,10 +4587,10 @@ fn serve_loop(
                     None
                 }
             };
-            std::thread::Builder::new()
+            let worker = std::thread::Builder::new()
                 .stack_size(vyrn_frontend::trap::RUN_STACK_BYTES)
                 .spawn_scoped(s, move || {
-                    let Some(res) = start(pool) else { return };
+                    let Some(res) = start(pool) else { return false };
                     serve_instance(res, live, hosted, gen, |gen| {
                         match live.and_then(|d| d.live.newer(gen)) {
                             Some(Served::Pool(next)) => start(&*next),
@@ -4596,14 +4599,20 @@ fn serve_loop(
                     })
                 })
                 .expect("failed to spawn a worker thread");
+            all.push(worker);
         }
         up(Some(n));
+        // Every one is waited for: each answers the requests it has.
+        all.into_iter()
+            .fold(true, |ok, w| w.join().unwrap_or(false) && ok)
     });
-    Err(ExitCode::FAILURE)
+    stopped
+        .then_some(ExitCode::SUCCESS)
+        .ok_or(ExitCode::FAILURE)
 }
 
 /// Runs [`SERVE_DOOR`] on `res`, which `hosted` answers for, until the server
-/// ends: only where it cannot listen.
+/// ends. Returns whether it was asked to stop: else it could not listen.
 ///
 /// Under `vyrn dev`, `newer` hands the instance of a newer build, which replaces
 /// `res` before its next completion; each request `res` has not answered gets a
@@ -4614,7 +4623,7 @@ fn serve_instance(
     hosted: impl Fn(u64) -> sockets::Hosted,
     mut gen: u64,
     mut newer: impl FnMut(&mut u64) -> Option<wasmrun::Resident>,
-) {
+) -> bool {
     loop {
         res.host(hosted(gen));
         if let Some(d) = dev {
@@ -4622,7 +4631,10 @@ fn serve_instance(
         }
         let door = match res.begin("vyrnServe", &[]) {
             Ok(id) => id,
-            Err(e) => return eprintln!("error: {e}"),
+            Err(e) => {
+                eprintln!("error: {e}");
+                return false;
+            }
         };
         let next = loop {
             if let Some(next) = newer(&mut gen) {
@@ -4632,6 +4644,7 @@ fn serve_instance(
                 eprintln!("error: {e}");
             }
             for (id, end) in res.ended() {
+                let stopped = matches!(end, Ok(Some(wasmtime::Val::I64(0))));
                 if let Err(e) = end {
                     // The module said why, unless the engine ended it.
                     if let Some(said) = wasmrun::engine_trap(&e) {
@@ -4639,7 +4652,7 @@ fn serve_instance(
                     }
                 }
                 if id == door {
-                    return;
+                    return stopped;
                 }
             }
         };

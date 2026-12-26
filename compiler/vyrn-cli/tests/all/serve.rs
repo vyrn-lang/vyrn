@@ -268,6 +268,59 @@ import { Request, Response } from "std/message"
     }
 }
 
+/// SIGTERM ends a connection that waits for a request, waits for the handler of
+/// one that has one, cancels a handler that outlasts the limit, and exits with 0.
+#[cfg(unix)]
+#[test]
+fn a_server_that_is_asked_to_stop_answers_what_it_has() {
+    let src = r#"
+fn handle(req: Request) -> Response {
+    if req.path == "/slow" {
+        await sleep(1000)
+    }
+    if req.path == "/never" {
+        await sleep(600000)
+    }
+    return Response.text(200, "text/plain", "done")
+}
+import { sleep } from "std/task"
+import { Request, Response } from "std/message"
+"#;
+    let stops = |mut s: Serve| {
+        let ask = |path: &str| {
+            let mut c = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
+            let limit = Some(Duration::from_secs(60));
+            c.set_read_timeout(limit).expect("a limit");
+            write!(c, "GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").expect("write");
+            c
+        };
+        let mut idle = ask("/");
+        assert!(next_response(&mut idle).ends_with("\r\n\r\ndone"));
+        let (mut slow, mut never) = (ask("/slow"), ask("/never"));
+        std::thread::sleep(Duration::from_millis(300));
+        let id = s.server.child.id().to_string();
+        let sent = Command::new("kill").args(["-TERM", &id]).status();
+        assert!(sent.expect("run kill").success());
+        let rest = |c: &mut TcpStream| {
+            let mut got = String::new();
+            c.read_to_string(&mut got).expect("read to the end");
+            got
+        };
+        assert_eq!(rest(&mut idle), "");
+        let slow = rest(&mut slow);
+        assert!(slow.starts_with("HTTP/1.1 200 "), "{slow}");
+        assert!(slow.contains("\r\nConnection: close\r\n"), "{slow}");
+        let never = rest(&mut never);
+        assert!(never.starts_with("HTTP/1.1 503 "), "{never}");
+        assert_eq!(s.server.child.wait().expect("its end").code(), Some(0));
+    };
+    let [served, native] = servers(src);
+    std::thread::scope(|t| {
+        t.spawn(|| stops(served));
+        t.spawn(|| stops(native));
+    });
+}
+
 #[test]
 fn module_state_persists_across_requests() {
     let s = start_server();

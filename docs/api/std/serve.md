@@ -18,9 +18,16 @@ fn main() -> Int64 {
 ```
 
 Each connection is a task, so a handler that waits holds up no other
-request. A connection stays open for the client's next request. A trap in a handler answers 500 and ends that request alone; what
-it held stays allocated. A program that calls `serve` needs the `serve`
-capability, which a page's artifact lacks.
+request. A connection stays open for the client's next request. A trap in a
+handler answers 500 and ends that request alone; what it held stays
+allocated.
+
+Ctrl+C and SIGTERM stop the server: it takes no more requests, answers those
+it has, and `serve` returns 0. A handler that waits after 10 seconds is
+cancelled and answers 503. A second Ctrl+C ends the program at once.
+
+A program that calls `serve` needs the `serve` and `process` capabilities,
+which a page's artifact lacks.
 
 ## Listen
 
@@ -38,8 +45,9 @@ one, which the line on standard error names.
 fn serve(handler: consume fn(Request) -> Response, at: Listen) -> Int64
 ```
 
-Listens at `at` and answers each request with `handler`, for ever. Where it
-cannot listen, it says why on standard error and returns 1, an exit code.
+Listens at `at` and answers each request with `handler` until the program is
+asked to stop, then returns 0. Where it cannot listen, it says why on
+standard error and returns 1. Both are exit codes.
 
 ## serveArgs
 

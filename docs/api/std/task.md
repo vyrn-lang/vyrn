@@ -113,6 +113,15 @@ fn cancel<T>(t: consume Task<T>) -> Unit
 Ends `t` where it waits, releasing what it holds, or releases its result
 when it returned. Does not wait.
 
+## stopTask
+
+```vyrn
+fn stopTask(task: Int64) -> Unit
+```
+
+Cancels task `task`, whose number `runningTask` answered there, where it
+waits. One that ended is left as it is. Does not wait.
+
 ## both
 
 ```vyrn

@@ -474,6 +474,7 @@ pull request.
 - `std/graphql.syntax` is the query language: one operation, no variable, fragment or directive. Commas and `#` comments are trivia and a name starts with a letter or `_`, as GraphQL states. A response key or an argument written twice and a string or number `std/json` refuses are rows `std/graphql` raises from the tree.
 - A client disconnect is detected when a write fails. No ping; a finished producer answers 204.
 - A connection stays open for the next request for 10 seconds, unless the client says `Connection: close` or speaks HTTP/1.0. A stream ends with its connection, so it needs no chunked framing. The limit is short because a connection that waits costs the host a thread.
+- Ctrl+C and SIGTERM let a server answer the requests it has, for at most 10 seconds, the time `docker stop` gives a container. `vyrn dev` ends at once. A stream ends at its next frame, and a WebSocket closes with 1001.
 - WebSocket support is server push only.
 - An ETag is FNV-1a-64 of content type and body with no seed, so it survives a restart. Cache-Control is a bare `max-age`.
 - `mount` takes the first match. An overlap is a startup trap.

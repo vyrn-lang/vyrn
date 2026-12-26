@@ -16,15 +16,23 @@
 /// ```
 ///
 /// Each connection is a task, so a handler that waits holds up no other
-/// request. A connection stays open for the client's next request. A trap in a handler answers 500 and ends that request alone; what
-/// it held stays allocated. A program that calls `serve` needs the `serve`
-/// capability, which a page's artifact lacks.
+/// request. A connection stays open for the client's next request. A trap in a
+/// handler answers 500 and ends that request alone; what it held stays
+/// allocated.
+///
+/// Ctrl+C and SIGTERM stop the server: it takes no more requests, answers those
+/// it has, and `serve` returns 0. A handler that waits after 10 seconds is
+/// cancelled and answers 503. A second Ctrl+C ends the program at once.
+///
+/// A program that calls `serve` needs the `serve` and `process` capabilities,
+/// which a page's artifact lacks.
 
 import { Request, Response } from "std/message"
 import { RequestHead, Refused, closeFrame, foreign, headEnd, headLimit, inbound, malformed, messageFrames, parseHead, part, pongFrame, responseBytes, streamBytes } from "std/http1"
 import { Fields, field, fieldBytes, fieldText, noFields, packed, unpacked } from "std/packed"
 import { answerBegin, answerEnd, answerNext, answerStreams } from "std/answer"
-import { settled, sleep, timeout } from "std/task"
+import { exit, stopSignal } from "std/process"
+import { race, runningTask, settled, sleep, stopTask, timeout } from "std/task"
 import { printError } from "std/io"
 import { stringFromBytes } from "std/text"
 import { cli, opt, positionals } from "std/args"
@@ -58,6 +66,22 @@ fn idleLimit() -> Int64 {
     return 10000
 }
 
+/// How long a server that was asked to stop waits for its handlers, in
+/// milliseconds.
+fn stopLimit() -> Int64 {
+    return 10000
+}
+
+/// A connection: the task that reads and answers its requests, whether that one
+/// waits for the next request, and the task that runs the handler, 0 for none.
+type Held = { talk: Int64, idle: Bool, handler: Int64 }
+
+/// The open connections, by the host's name for each.
+let mut held: Map<String, Held> = [:]
+
+/// Whether the server was asked to stop.
+let mut stopping = false
+
 /// The number the last request took.
 let mut requests: Int64 = 0
 
@@ -80,8 +104,9 @@ fn send(c: String, b: consume Array<UInt8>) -> Bool {
     return fieldText(await ask(field("write") + field(c), b), 0) == "ok"
 }
 
-/// Listens at `at` and answers each request with `handler`, for ever. Where it
-/// cannot listen, it says why on standard error and returns 1, an exit code.
+/// Listens at `at` and answers each request with `handler` until the program is
+/// asked to stop, then returns 0. Where it cannot listen, it says why on
+/// standard error and returns 1. Both are exit codes.
 export fn serve(handler: consume fn(Request) -> Response, at: Listen) -> Int64 {
     let on = await ask(field("listen") + field(at.host), bytes(at.port.toString()))
     if fieldText(on, 0) != "ok" {
@@ -93,6 +118,19 @@ export fn serve(handler: consume fn(Request) -> Response, at: Listen) -> Int64 {
     if fieldText(on, 2) == "" {
         printError("listening on http://\{at.host}:\{fieldText(on, 1)}")
     }
+    if server.front {
+        // `vyrn dev` holds nothing worth an answer once it is stopped.
+        await accepting()
+        return 0
+    }
+    let asked = await race(fork accepting(), fork stopSignal())
+    drop asked
+    await finish()
+    return 0
+}
+
+/// Takes one connection after another, each a task.
+fn accepting() {
     while true {
         let c = await ask(field("accept"), [])
         if fieldText(c, 0) == "ok" {
@@ -100,7 +138,31 @@ export fn serve(handler: consume fn(Request) -> Response, at: Listen) -> Int64 {
             drop t
         }
     }
-    return 0
+}
+
+/// Ends every connection: one that waits for a request now, one that answers
+/// after its answer, or once the limit passed.
+fn finish() {
+    stopping = true
+    for c in held.keys() {
+        if let Some(h) = held[c] {
+            if h.idle {
+                stopTask(h.talk)
+            }
+        }
+    }
+    let mut left = stopLimit()
+    while held.length > 0 {
+        await sleep(10)
+        left = left - 10
+        if left <= 0 {
+            for c in held.keys() {
+                if let Some(h) = held[c] {
+                    stopTask(if h.handler != 0 { h.handler } else { h.talk })
+                }
+            }
+        }
+    }
 }
 
 /// `serve` where the command line says: `--port N`, 8080 without it, and
@@ -113,7 +175,9 @@ export fn serveArgs(handler: consume fn(Request) -> Response) -> Int64 {
         printError("error: --port takes a number from 0 to 65535")
         return 2
     }
-    return await serve(handler, Listen { host: opt(a, "--host") ?? "127.0.0.1", port: port })
+    let code = await serve(handler, Listen { host: opt(a, "--host") ?? "127.0.0.1", port: port })
+    // The program is the server: a task a handler left running ends with it.
+    exit(code)
 }
 
 /// One connection, closed whatever ends its last request.
@@ -121,7 +185,8 @@ fn connection(c: consume String) {
     let mut sent: Array<UInt8> = []
     let mut limit = requestLimit()
     let mut open = true
-    while open {
+    held[c.copy()] = Held { talk: 0, idle: false, handler: 0 }
+    while open && !stopping {
         requests = requests + 1
         let id = requests
         // A trap in the step below ends that task alone.
@@ -142,7 +207,14 @@ fn connection(c: consume String) {
         answerEnd(id)
         limit = idleLimit()
     }
+    held.remove(c)
     await ask(field("close") + field(c), [])
+}
+
+/// The running task reads and answers the requests of connection `c`, and waits
+/// for the next one where `idle`.
+fn talks(c: String, idle: Bool) {
+    held[c.copy()] = Held { talk: runningTask(), idle: idle, handler: 0 }
 }
 
 /// Reads the next request of connection `c`, which starts with the bytes `sent`,
@@ -150,8 +222,10 @@ fn connection(c: consume String) {
 /// the bytes that came after the request, or `None` where the connection ends.
 fn converse(c: consume String, id: Int64, sent: consume Array<UInt8>, limit: Int64) -> Option<Array<UInt8>> {
     let mut first = sent
+    talks(c, first.length == 0)
     if first.length == 0 {
         first = await timeout(limit, fork receive(c.copy())) ?? []
+        talks(c, false)
         if first.length == 0 {
             return None
         }
@@ -237,7 +311,10 @@ fn readRest(c: String, head: consume RequestHead, b: Array<UInt8>, at: Int64) ->
 /// Calls the handler for request `id`, in a task of its own. The wait makes the
 /// call a step of its own too: a trap ends the whole step it comes in, and the
 /// task that starts this one answers for it.
-fn answer(req: consume Request, id: Int64) -> Response {
+fn answer(req: consume Request, id: Int64, c: consume String) -> Response {
+    if let Some(h) = held[c] {
+        held[c.copy()] = Held { talk: h.talk, idle: false, handler: runningTask() }
+    }
     await sleep(0)
     answerBegin(id)
     let run = server.run.copy()
@@ -271,8 +348,11 @@ fn respond(c: String, id: Int64, req: consume Request, keeps: Bool) -> Bool {
             return await send(c, responseBytes(tailed(r, server.tail), method, keeps)) && keeps
         }
     }
-    let t = fork answer(req, id)
-    if let Some(r) = await settled(t) {
+    let t = fork answer(req, id, c.copy())
+    let answered = await settled(t)
+    talks(c, false)
+    let stays = keeps && !stopping
+    if let Some(r) = answered {
         if answerStreams(id) {
             printError("\{line} \{r.status} (stream)")
             if r.status == 101 {
@@ -283,10 +363,11 @@ fn respond(c: String, id: Int64, req: consume Request, keeps: Bool) -> Bool {
             return false
         }
         printError("\{line} \{r.status}")
-        return await send(c, responseBytes(tailed(r, server.tail), method, keeps)) && keeps
+        return await send(c, responseBytes(tailed(r, server.tail), method, stays)) && stays
     }
-    printError("\{line} 500")
-    return await send(c, responseBytes(Response.text(500, "text/plain", "internal error"), method, keeps)) && keeps
+    let failed = if stopping { Response.text(503, "text/plain", "the server stopped") } else { Response.text(500, "text/plain", "internal error") }
+    printError("\{line} \{failed.status}")
+    return await send(c, responseBytes(failed, method, stays)) && stays
 }
 
 /// Whether the content type `kind` is HTML's, with or without a charset.
@@ -319,7 +400,7 @@ fn stream(c: String, id: Int64, r: Response) {
     if let Some(first) = answerNext(id) {
         let mut b = streamBytes(r)
         b.append(bytes(first))
-        while await send(c, b) {
+        while await send(c, b) && !stopping {
             if let Some(next) = answerNext(id) {
                 b = bytes(next)
             } else {
@@ -345,7 +426,10 @@ fn converseFrames(c: String, id: Int64, r: Response) {
     let mut inbox: Array<UInt8> = []
     let mut open = true
     while open {
-        if let Some(message) = answerNext(id) {
+        if stopping {
+            code = 1001
+            open = false
+        } else if let Some(message) = answerNext(id) {
             if !await send(c, messageFrames(message, most)) {
                 return
             }

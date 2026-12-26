@@ -131,6 +131,12 @@ export fn cancel<T>(t: consume Task<T>) {
     drop t
 }
 
+/// Cancels task `task`, whose number `runningTask` answered there, where it
+/// waits. One that ended is left as it is. Does not wait.
+export fn stopTask(task: Int64) {
+    stop(task)
+}
+
 /// A handle the scheduler gives for a forked call, whose result `join` takes.
 export intrinsic type Task<T>
 
