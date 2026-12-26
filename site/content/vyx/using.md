@@ -1,7 +1,7 @@
 ---
 title: "Using the components"
 description: "Point a router or a components folder at `std/uikit`, write its tags, and link the one script that adds keyboard support."
-group: "Start"
+group: "The component kit"
 order: 1
 ---
 

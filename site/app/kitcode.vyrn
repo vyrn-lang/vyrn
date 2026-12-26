@@ -58,8 +58,8 @@ gen fn partCode(name: String, api: ComponentApi) -> Code {
     return vyrn"Part { name: \{name}, props: [\{join(props, vyrn", ")}], slots: \{quotedList(api.slots)} }"
 }
 
-/// The components of `dir`, each an example that takes nothing and calls those of the
-/// folder `kit`: `demoView(id)`, its source, its coloured lines, and `demoCss()`.
+/// The components of `dir`, which call those of the folder `kit`: `demoView(id)` for one
+/// that takes no props, its source, its coloured lines, and `demoCss()`.
 export gen fn demoCode(dir: String, kit: String) -> Code {
     let mut views: Array<Code> = []
     let mut srcs: Array<Code> = []
@@ -67,21 +67,23 @@ export gen fn demoCode(dir: String, kit: String) -> Code {
     let ids = vyxStems(dir)
     for id in ids {
         let src = readFile(dir + "/" + id + ".vyx") ?? ""
-        views.push(branch("id", id, vyrn"shown.\{name(id.toAsciiLowerFirst())}()"))
+        if componentApi(dir + "/" + id + ".vyx").props.length == 0 {
+            views.push(branch("id", id, vyrn"Some(shown.\{name(id.toAsciiLowerFirst())}())"))
+        }
         srcs.push(branch("id", id, vyrn"\{src}"))
         lines.push(branch("id", id, quotedList(vyxRows(src))))
     }
-    let viewFn = lookup("demoView", "id", vyrn"Html", views, vyrn"Empty")
+    let viewFn = lookup("demoView", "id", vyrn"Option<Html>", views, vyrn"None")
     let srcFn = lookup("demoSource", "id", vyrn"String", srcs, vyrn"\"\"")
     let linesFn = lookup("demoLines", "id", vyrn"Array<String>", lines, vyrn"[]")
     return vyrn"""
-        import { Html, Empty } from "std/html"
+        import { Html } from "std/html"
         import { componentsWith } from "std/vyx"
         import * as shown from componentsWith(\{dir}, \{kit})
 
         /// Every example's name.
         export fn demoIds() -> Array<String> { return \{quotedList(ids)} }
-        /// An example, rendered.
+        /// An example, rendered, and None for a component that waits for its props.
         \{viewFn}
         /// An example's file.
         \{srcFn}

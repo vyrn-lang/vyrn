@@ -1,12 +1,12 @@
 program	fuel
 nbody	4107850
 spectralnorm	23376531
-fannkuch	5114871
+fannkuch	5257311
 binarytrees	27622883
 fasta	1786090
 revcomp	1495065
 knucleotide	16268104
 pidigits	380457
 mandelbrot	49541951
-regexredux	30585464
-jsondecode	78309781
+regexredux	30609712
+jsondecode	78567725

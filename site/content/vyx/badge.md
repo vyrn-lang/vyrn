@@ -13,6 +13,6 @@ A badge is text and not a control.
 
 ## Props {#props}
 
-It takes the colours and the variants a [button](/components/button.html) takes.
+It takes the colours and the variants a [button](/vyx/button.html) takes.
 
 [Badge](../../../std/uikit/Badge.vyx)
