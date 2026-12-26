@@ -632,7 +632,7 @@ A lambda is `x -> expr`, `(a, b) -> expr`, `() -> expr`, or `x -> { statements }
 - A lambda that reads an outer local captures a copy of it, taken where the lambda is evaluated. A later assignment to the local does not change the capture.
 - Where the body reads nothing of a record but fields that own no heap (`book.id`, `book.name.byteLength`), it captures those fields and not the record. So a closure that outlives the call may read `book.id` of a parameter or a loop variable, which only lend the record ([capture_field.vyrn](../examples/capture_field.vyrn)). A `String` field owns heap: copy it into a binding first.
 - Module state is not captured: a lambda reads it live.
-- A `fn`-typed parameter is resolved per call site at compile time. A stored function value becomes one enum per signature with one variant per lambda, so every call is a direct call and no function pointer exists at run time.
+- A `fn`-typed parameter is resolved per call site at compile time. A stored function value becomes one tagged value per signature, with one case per lambda, so every call is a direct call and no function pointer exists at run time.
 
 ```vyrn
 let evens = nums.filter(x -> x % 2 == 0)
@@ -870,7 +870,7 @@ import type { User, Port } from "./user.schema.json"
 - `import { a as b }` binds `a` under the local name `b`. `import * as ns` reaches the exports as `ns.name`.
 - Importing a name the module does not export is refused. An import cycle is refused.
 - `export to "./editor", "std/ui" fn f()` names the only modules that may import `f`. Each path resolves as an import written in the exporting module would; one that does not resolve is refused. Any other import of `f`, a namespace use of it, or a generator call of it is refused with a sentence naming the permitted importers. An import a generator writes is judged as whoever wrote its `import` keyword: the module that holds the quote for quote text, and the input file for text `codeAt` copied. The declaration is still an export everywhere else: in `moduleInterface`, a contract and the module's own uses. `vyrn doc` leaves it off the module's page, and editor completion offers it only where it may be imported. `to` is a word only after `export`, before a path; an `extern fn` takes none.
-- Every module links into one program. Two modules may export one name; a module that imports both flat, even under an alias, is refused. Import one of them as a namespace instead. A private name stays private to its module.
+- Every module links into one program. Two modules may export one name; a module that imports both under the same name is refused. Rename one with `as`, or import it as a namespace. A private name stays private to its module.
 - An `impl` applies program-wide, wherever it is written.
 - `print` comes from `std/io`, and `panic`, `assert` and `assertEq` from `std/assert`. A module that calls one without the import is refused with the import line to add.
 - `main` and `logging` are root-module only. Module state exists in every module and is private to it; `export let` is refused, so export accessor functions.

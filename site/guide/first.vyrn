@@ -1,0 +1,7 @@
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    let name = "Ada"
+    print("hello, \{name}")
+    return 0
+}
