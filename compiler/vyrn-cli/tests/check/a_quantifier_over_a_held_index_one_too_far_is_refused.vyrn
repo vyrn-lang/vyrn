@@ -1,0 +1,15 @@
+// The element at the index found is not below the key.
+fn first(xs: Array<Int64>, key: Int64) -> Option<Int64> where value == Some(i) ==> all(k in 0..i + 1, xs[k] < key) {
+    let mut i = 0
+    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, xs[k] < key) && decreases(xs.length - i) {
+        if xs[i] >= key {
+            return Some(i)
+        }
+        i = i + 1
+    }
+    return None
+}
+
+fn main() -> Int64 {
+    return 0
+}

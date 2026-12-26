@@ -1954,6 +1954,10 @@ fn quant(
                     part: None,
                 } => Some(Ok(j.index())),
                 Operand {
+                    of: Val::Name(j),
+                    part: Some(f),
+                } if !is_length(&f) => Some(Ok(slots.part(j.index(), &f)?)),
+                Operand {
                     of: Val::Lit(Lit::Int(j)),
                     part: None,
                 } => Some(Err(i128::from(j))),

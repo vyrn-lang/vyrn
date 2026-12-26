@@ -850,25 +850,27 @@ impl Implied {
 }
 
 /// What `e`, the premise of a quantifier of the result clause `of`, says the
-/// result is; `None` where it says anything else.
-fn answer(of: Of, e: &Expr, decls: &dyn Decls) -> Option<Answer> {
+/// result is, and the names it gives what the variant holds; `None` where it
+/// says anything else.
+fn answer(of: Of, e: &Expr, decls: &dyn Decls) -> Option<(Answer, Vec<String>)> {
+    let bool = |yes: bool| (Answer::Bool(yes), Vec::new());
     let value = |e: &Expr| matches!(e, Expr::Var { name, .. } if name == "value");
     let of_bool = || crate::types::resolve(of.subject(), decls) == Type::Bool;
     match e {
-        e if value(e) => of_bool().then_some(Answer::Bool(true)),
+        e if value(e) => of_bool().then(|| bool(true)),
         Expr::Unary {
             op: UnOp::Not,
             expr,
             ..
-        } if value(expr) => of_bool().then_some(Answer::Bool(false)),
+        } if value(expr) => of_bool().then(|| bool(false)),
         e => match variant_premise(of, e, decls)? {
             (
                 Opaque {
                     head: Head::Is { variant, .. },
                     ..
                 },
-                _,
-            ) => Some(Answer::Variant(variant)),
+                ys,
+            ) => Some((Answer::Variant(variant), ys)),
             _ => None,
         },
     }
@@ -941,6 +943,26 @@ fn bind_payload(e: &Expr, c: &str, ys: &[String]) -> Expr {
         }
     });
     q
+}
+
+/// The quantifier `e` with each read of a name of `ys` read as what the
+/// result's variant `c` holds ([`bind_payload`]); in its body the name it
+/// binds is its own. `None` where `e` is none or `ys` is empty.
+fn bind_held(e: &Expr, c: &str, ys: &[String]) -> Option<Expr> {
+    let mut q = (!ys.is_empty()).then(|| e.clone())?;
+    let Expr::Bounded {
+        var, lo, hi, body, ..
+    } = &mut q
+    else {
+        return None;
+    };
+    let inner: Vec<String> = (ys.iter())
+        .map(|y| if y == var { String::new() } else { y.clone() })
+        .collect();
+    for (part, ys) in [(lo, ys), (hi, ys), (body, &inner)] {
+        **part = bind_payload(part, c, ys);
+    }
+    Some(q)
 }
 
 /// `@some(value, C, i, n)`: the value the variant `c` of the result, which
@@ -2831,10 +2853,15 @@ fn conj(
         false,
     ) = (e, of, neg, rest.joined)
     {
-        if let Some(when) = answer(of, lhs, decls) {
-            if let Some(q) = bounded(of, rhs, decls)? {
+        if let Some((when, ys)) = answer(of, lhs, decls) {
+            let held = match &when {
+                Answer::Variant(c) => bind_held(rhs, c, &ys),
+                Answer::Bool(_) => None,
+            };
+            if let Some(q) = bounded(of, held.as_ref().unwrap_or(rhs), decls)? {
                 rest.bounded.push(Bounded {
                     when: Some(when),
+                    says: spelled(rhs).into(),
                     ..q
                 });
                 return Ok(());
