@@ -1,6 +1,7 @@
 //! Vyrn front end: the lexer, the parser, the checker, the module loader, and
 //! the editor queries over a checked program.
 
+pub mod any;
 pub mod artifacts;
 pub mod ast;
 pub mod audience;

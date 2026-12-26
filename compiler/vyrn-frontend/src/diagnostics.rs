@@ -122,13 +122,18 @@ impl Diagnostic {
     }
 
     /// Where the rule names two types and they are cases of one union
-    /// ([`crate::types::other_case`]), adds the fix that names the union.
+    /// ([`crate::types::other_case`]), adds the fix that names the union, and
+    /// where one holds an `any P`, the way into or out of it.
     /// [`Diagnostic::speak`] spells it.
     pub fn name_union(&mut self, decls: &Vec<crate::ast::TypeDecl>) {
         let types = self.rule.as_ref().map(Rule::types).unwrap_or_default();
         let [a, b] = types[..] else {
             return;
         };
+        if let Some(way) = crate::any::way(a, b) {
+            self.more.push(way);
+            return;
+        }
         if let Some(u) = crate::types::other_case(
             a,
             b,

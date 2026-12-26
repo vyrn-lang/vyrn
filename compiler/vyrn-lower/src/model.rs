@@ -3205,7 +3205,10 @@ pub fn steady(body: &Body, post: &[crate::facts::Lin]) -> Vec<usize> {
         })
     };
     (body.params.iter().take(MARKED).enumerate())
-        .filter(|(_, p)| body.names[p.index()].releases)
+        .filter(|(_, p)| {
+            let info = &body.names[p.index()];
+            info.releases && !info.is_modify_param()
+        })
         .filter(|(k, _)| {
             (post.iter().flat_map(|f| &f.terms))
                 .any(|(t, _)| matches!(t, Term::Len(n) if n.index() == k + 1))

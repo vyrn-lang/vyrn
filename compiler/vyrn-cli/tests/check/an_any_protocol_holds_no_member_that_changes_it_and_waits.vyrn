@@ -1,0 +1,18 @@
+// A cancelled wait would leave the value taken out of its place.
+import { sleep } from "std/task"
+protocol Step {
+    fn step(modify self) -> Int64
+}
+type A = { n: Int64 }
+impl Step for A {
+    fn step(modify self) -> Int64 {
+        await sleep(1)
+        self.n += 1
+        return self.n
+    }
+}
+
+fn main() -> Int64 {
+    let mut a: any Step = A { n: 1 }
+    return await a.step()
+}

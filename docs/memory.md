@@ -87,8 +87,9 @@ A `modify` or `consume` argument is exclusive: no other argument of the same
 call may name it or a place overlapping it, because the callee could write or
 free the one and then read the other. Places compare by path. `f(p.a, p.b)`
 passes two fields apart; `f(p, p.a)`, `f(p.a, p.a)` and `f(p.a, p.a.b)` overlap.
-A `modify` argument is a `mut` binding or a field of one; an element is not a
-place it reaches. A `.copy()` is a fresh value, not a read: `f(x, x.copy())` is
+A `modify` argument is a `mut` binding, or a field or an element of one. Every
+element of an array is one path, so `f(xs[0], xs[1])` and `f(xs[0], xs)` overlap,
+whatever the indices are. A `.copy()` is a fresh value, not a read: `f(x, x.copy())` is
 accepted. So is a part that owns no heap, which the caller reads before the
 call: `f(xs, xs.length)`. The caller sees the callee's writes after the call
 returns. The receiver of a rebuilding builtin (`xs.copyFrom(xs)`) is put back,
@@ -127,6 +128,13 @@ holds: `take(consume p.name)` moves `p.name` and leaves `p` with a hole at
 is refused while the hole is open. A store into `p.name` fills the hole. An element is not a place a take reaches: `consume xs[0]` is
 refused. A part read as a statement, `p.name` or `xs[0].s`, takes nothing and
 leaves no hole.
+
+A `modify` parameter may be taken too, whole or in part, where a store gives
+its place a value again before the function ends: `let o = consume self`, then
+`self = grown(o)`. So a function can match on a value it changes and hand its
+parts on without a copy. Each way out needs the store: a `return`, a `?`, the
+end of the body, and an `await`, where a cancelled wait ends the function. A
+trap ends the program, and nothing reads the place after it.
 
 ## A result is owned, unless the signature lends it
 
@@ -351,6 +359,7 @@ one owner is not enough:
 | A `modify` argument read again in the same call | `` `a` is passed to `bump` as `modify` and read again in the same call `` |
 | A `consume` argument passed again in the same call | `` `x` is consumed by `g(..)`, and `x` is passed to the same call `` |
 | A whole use of a value with a hole | `` `p.name` was taken out of `p` here `` |
+| A `modify` parameter with no value where the function ends | `` `b.s` holds no value where the function ends `` |
 | A must-use value never disposed, or disposed twice | `` `s` is a `Stream<Int64>` and is never disposed `` |
 | A `break` out of a loop that owns must-use elements | `` `t` does not reach every element of `xs`: a `break` or a `return` leaves the rest undisposed `` |
 | A store over a held must-use value | `` `t` holds a must-use value, and a store over it would release it undisposed `` |

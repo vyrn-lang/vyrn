@@ -31,7 +31,7 @@ Expr::MapLit	2	2	0	0	5	0	0	0	9
 Expr::Lambda	1	8	0	0	19	0	0	0	28
 Expr::Forall	3	4	0	0	3	0	0	1	11
 Expr::Bounded	2	3	0	0	3	0	0	0	8
-Expr::Consume	1	2	0	0	14	0	0	0	17
+Expr::Consume	1	2	0	0	15	0	0	0	18
 Pattern::Variant	0	3	0	0	5	0	0	0	8
 Pattern::Fields	0	2	0	0	1	0	0	0	3
 Pattern::Literals	0	2	0	0	3	0	0	0	5
@@ -39,4 +39,4 @@ Pattern::Wild	0	2	0	0	5	0	0	0	7
 Pattern::Success	1	4	0	0	6	0	0	0	11
 Pattern::Failure	1	3	0	0	3	0	0	0	7
 Pattern::Other	1	3	0	0	3	0	0	0	7
-all	107	201	3	0	399	0	0	11	721
+all	107	201	3	0	400	0	0	11	722

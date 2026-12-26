@@ -117,6 +117,7 @@ mapkeyowned	clean
 matchown	clean
 membench	clean
 modify	other
+modify_element_trap	other
 modifyself	clean
 modules	clean
 mustuse	clean

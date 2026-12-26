@@ -2028,6 +2028,13 @@ pub trait Decls {
     /// `from` where a record of type `to` is expected, by width or by an equal
     /// field set. The checker records each pair ([`record_node`]).
     fn coerced(&self, _from: &Type, _to: &Type) {}
+
+    /// Whether a value of `from` may enter an `any protocol`. The
+    /// checker answers by the impls and records the entry ([`crate::any`]); a
+    /// table answers by the cases the recorded entries gave.
+    fn enters(&self, from: &Type, protocol: &str) -> bool {
+        self.decl(&crate::any::case_name(from, protocol)).is_some()
+    }
 }
 
 impl Decls for HashMap<String, TypeDecl> {
@@ -2085,6 +2092,10 @@ impl<T: Decls + ?Sized> Decls for &T {
     fn coerced(&self, from: &Type, to: &Type) {
         (**self).coerced(from, to)
     }
+
+    fn enters(&self, from: &Type, protocol: &str) -> bool {
+        (**self).enters(from, protocol)
+    }
 }
 
 /// `types` as code in `module` reads them.
@@ -2112,6 +2123,10 @@ impl Decls for Read<'_> {
 
     fn coerced(&self, from: &Type, to: &Type) {
         self.types.coerced(from, to)
+    }
+
+    fn enters(&self, from: &Type, protocol: &str) -> bool {
+        self.types.enters(from, protocol)
     }
 }
 
@@ -2758,6 +2773,14 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
     if matches!(from, Type::Never) {
         return true;
     }
+    // A case of it, which only its own members build, joins it as any union's does.
+    if let Some(p) = crate::any::of(to).filter(|_| crate::any::held(from, types).is_none()) {
+        return width && types.enters(from, p);
+    }
+    // Only the protocol's members read it.
+    if crate::any::of(from).is_some() {
+        return false;
+    }
     if is_union(from, types) || is_union(to, types) {
         if let Some(fits) = joins_cases(from, to, width, depth, types) {
             return fits;
@@ -2930,6 +2953,10 @@ pub fn normalize_fn_sig(t: &Type, types: &HashMap<String, TypeDecl>) -> Type {
 struct Inside<'a>(&'a Type, Option<&'a Inside<'a>>);
 
 fn normalize_in(t: &Type, types: &HashMap<String, TypeDecl>, inside: Option<&Inside<'_>>) -> Type {
+    // An `any P` has one spelling, and a value enters it by its name.
+    if crate::any::of(t).is_some() {
+        return t.clone();
+    }
     let resolved = resolve(t, types);
     let here = Inside(&resolved, inside);
     let named = matches!(t, Type::Named(_) | Type::App(Head::Decl(_), _));

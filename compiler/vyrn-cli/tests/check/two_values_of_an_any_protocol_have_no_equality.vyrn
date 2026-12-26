@@ -1,0 +1,20 @@
+// Two values of `any Area` may hold different types, so `==` needs an impl.
+protocol Area {
+    fn area(self) -> Int64
+}
+type A = { s: String, n: Int64 }
+type B = { n: Int64 }
+impl Area for A { fn area(self) -> Int64 { return self.n } }
+impl Area for B { fn area(self) -> Int64 { return self.n } }
+
+fn same(a: any Area, b: any Area) -> Bool {
+    return a == b
+}
+
+fn differ(a: any Area, b: any Area) -> Bool {
+    return a != b
+}
+
+fn main() -> Int64 {
+    return 0
+}

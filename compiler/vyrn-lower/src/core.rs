@@ -74,6 +74,21 @@ fn param_borrow(cap: Capability, name: &str, lambda: bool) -> Option<BorrowKind>
     })
 }
 
+/// Whether `f` writes a `consume` of `name` or of a part of it.
+fn empties(f: &Function, name: &str) -> bool {
+    let Some(body) = f.body.written() else {
+        return false;
+    };
+    let mut found = false;
+    vyrn_frontend::ast::each_expr(body, &mut |e| {
+        if let Expr::Consume { place, .. } = e {
+            found |= vyrn_frontend::ast::place_path(place).is_some_and(|(root, _)| root == name);
+        }
+        !found
+    });
+    found
+}
+
 /// A `std/mem` header load `load32At(base, "T.f")` or store
 /// `store64At(base, "T.f", v)` whose part [`layout::header_part`] states with
 /// the width the name gives: the load or store, its width, the base, the
@@ -108,6 +123,21 @@ fn lit_of(e: &Expr) -> Option<Lit> {
         Expr::Bool(v, _) => Lit::Bool(*v),
         Expr::Str(s, _) => Lit::Str(s.clone()),
         _ => return None,
+    })
+}
+
+/// The type of the literal `l`; `None` where a literal alone does not say it.
+fn lit_ty(l: &Lit) -> Option<Type> {
+    Some(match l {
+        Lit::Int(_) => Type::Int,
+        Lit::Byte(_) => Type::IntN {
+            bits: 8,
+            signed: false,
+        },
+        Lit::Float(_) => Type::Float,
+        Lit::Bool(_) => Type::Bool,
+        Lit::Str(_) => Type::string(),
+        Lit::Opaque(_) => return None,
     })
 }
 
@@ -1251,6 +1281,9 @@ fn unbound(
     };
     let sentence = |shown: &str, t: &Type, bound: &str| match bound {
         DECODABLE => {
+            if let Some(p) = vyrn_frontend::any::inside(t, decls) {
+                return rule!(AnyUncoded, shown, p, ty = t.clone());
+            }
             // The codec names the offender by its declaration where it has one.
             let off = match vyrn_frontend::codec::decodable(t, decls) {
                 Err(off) => sp.name(&off),
@@ -1574,7 +1607,12 @@ fn seeded<'a>(
             let is_release = b.proto.is_release_fn(&f.name);
             for p in &f.params {
                 let pty = vyrn_frontend::types::substitute(&p.ty, &subst);
-                let owned = p.capability == Capability::Consume && b.owns(&pty) && !is_release;
+                // A `modify` parameter the body empties with a `consume` is the
+                // body's own until the exit, where the kernel asks for a value
+                // in it ([`crate::kernel`]).
+                let kept = p.capability == Capability::Consume && !is_release;
+                let emptied = p.capability == Capability::Modify && empties(f, &p.name);
+                let owned = (kept || emptied) && b.owns(&pty);
                 let n = b.name(&p.name, pty, owned, f.line);
                 if is_release {
                     b.body.released = Some(n);
@@ -1800,15 +1838,7 @@ fn seeded<'a>(
         }
         Source::Globals(_) => {
             for g in &program.globals {
-                // A crossing into a validated declared type is its constructor.
-                let check = match &g.ty {
-                    Some(to) => b.checked(&*b.ty_of(&g.init)?, to, &g.init),
-                    None => None,
-                };
-                let v = match check {
-                    Some(to) => Val::Name(b.checked_temp(&to, &g.init, g.line, &mut out)?),
-                    None => b.val(&g.init, &mut out)?,
-                };
+                let v = b.val_at(&g.init, g.ty.as_ref(), g.line, &mut out)?;
                 out.push(St::Store {
                     place: Place::Global(g.name.clone()),
                     value: v,
@@ -2993,10 +3023,22 @@ impl<'a> Builder<'a> {
         line: usize,
         out: &mut Vec<St>,
     ) -> Result<Val, Gap> {
-        let (Val::Name(n), Some(to)) = (&v, to) else {
-            return Ok(v);
+        let Some(to) = to else { return Ok(v) };
+        let n = match &v {
+            Val::Name(n) => *n,
+            // The case of an `any P` holds a literal under its type.
+            Val::Lit(l) => match lit_ty(l).filter(|_| vyrn_frontend::any::of(to).is_some()) {
+                Some(ty) => {
+                    let t = self.name("@literal", ty, false, line);
+                    self.body.names[t.index()].borrow = false;
+                    self.body.names[t.index()].not_owned = Some(NotOwned::Static);
+                    out.push(St::Let(t, Rhs::Val(v)));
+                    t
+                }
+                None => return Ok(v),
+            },
         };
-        let n = *n;
+        let v = Val::Name(n);
         let decls = self.proto.types();
         if let Some(r) = self.into_union(n, to, line, out)? {
             return Ok(Val::Name(r));
@@ -3081,6 +3123,9 @@ impl<'a> Builder<'a> {
         if from == to || !vyrn_frontend::types::is_union(to, decls) {
             return false;
         }
+        if vyrn_frontend::any::case(from, to, decls).is_some() {
+            return true;
+        }
         let Type::Enum(cases) = &*vyrn_frontend::types::resolved(to, decls) else {
             return false;
         };
@@ -3089,6 +3134,13 @@ impl<'a> Builder<'a> {
             Type::Record(_) => true,
             _ => false,
         }
+    }
+
+    /// The case of `to`, an `any P`, that holds `n`'s value; `None` where `to`
+    /// is none, or `n` is one already.
+    fn any_case(&self, n: Name, to: &Type) -> Option<String> {
+        let from = &self.body.names[n.index()].ty;
+        vyrn_frontend::any::case(from, to, self.proto.types())
     }
 
     /// The value `n` as one of the union of records `to`, where its type is a
@@ -3104,6 +3156,20 @@ impl<'a> Builder<'a> {
         out: &mut Vec<St>,
     ) -> Result<Option<Name>, Gap> {
         use vyrn_frontend::types::{case_fields, decl_name, resolved};
+        if let Some(case) = self.any_case(n, to) {
+            let ty = &self.body.names[n.index()].ty;
+            // A borrow is viewed as the union, as a borrowed record is below.
+            let rhs = match self.owns(ty) && self.body.names[n.index()].borrow {
+                true => Rhs::Val(Val::Name(n)),
+                false => case_value(&case, vec![held(Val::Name(n))], to),
+            };
+            let r = self.temp(to.clone(), line);
+            out.push(St::Let(r, rhs));
+            if let Some(h) = self.frame.held.iter_mut().find(|h| **h == n) {
+                *h = r;
+            }
+            return Ok(Some(r));
+        }
         if !self.crosses(&self.body.names[n.index()].ty, to) {
             return Ok(None);
         }
@@ -4106,7 +4172,41 @@ impl<'a> Builder<'a> {
             }
             Err(e) => return gap_d("a projection this site cannot inline", &e, line),
         };
+        self.elements(&ty, steps, root, line)?;
         self.walk(place, ty, steps, true, &mut root.to_string(), line, out)
+    }
+
+    /// Refuses a `modify` argument whose `steps` from `root`, of type `ty`, pass
+    /// an index that names no element a store may change: a map's entry, which may
+    /// be missing, or a byte of a `String`.
+    fn elements(
+        &mut self,
+        ty: &Type,
+        steps: &[At<'_>],
+        root: &str,
+        line: usize,
+    ) -> Result<(), Gap> {
+        let mut ty = ty.clone();
+        for step in steps {
+            let decls = self.proto.types();
+            if matches!(step, At::Index(_)) && self.program.impls.place(&ty, "atSet").is_none() {
+                let shape = vyrn_frontend::types::resolve(&ty, decls);
+                let refusal = match prelude::keyed(Role::IndexStore, &shape) {
+                    _ if shape == Type::Err => None,
+                    Some((key, _)) => (key.names_entry()).then(|| rule!(ModifyEntry, root)),
+                    None => {
+                        let ([other], []) = self.body.speech().say([&ty], []);
+                        Some(rule!(IndexStoreNoContainer, name = root, other))
+                    }
+                };
+                if let Some(r) = refusal {
+                    self.body.mistyped.push(Said::line(line, r));
+                    return gap("a `modify` argument that is no element", line);
+                }
+            }
+            ty = self.step_ty(&ty, step, line)?;
+        }
+        Ok(())
     }
 
     /// The type of the place `step` names inside a place of type `ty`.
@@ -6245,7 +6345,8 @@ impl<'a> Builder<'a> {
         let info = &self.body.names[n.index()];
         let owned = match takes {
             Takes::Never => false,
-            Takes::Last => info.releases && !info.borrow,
+            // A `modify` parameter leaves only by a written `consume`.
+            Takes::Last => info.releases && !info.borrow && !info.is_modify_param(),
             Takes::Part => self.owns(&info.ty),
         };
         owned && info.heap && !self.frame.reading.contains(&n)
