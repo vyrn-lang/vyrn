@@ -523,6 +523,8 @@ rules! {
     PartialNeedsRecord {} "`Partial` requires a record type";
     MapKeyNeedsHashable { key }
         "`{key}` can be a `Map` key once it declares the obligation: `impl Hashable for {key}`; equal values must return equal hashes";
+    MapKeyPart { key, part }
+        "`{key}` can be a `Map` key once every part of it can, and `{part}` inside it has no `Hashable`";
     MapKeyType { key }
         "a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or union with `impl Hashable`, found `{key}`";
     FnTypeTakesFn {} "a function type may not take another function value";

@@ -3492,7 +3492,11 @@ impl<'a> Checker<'a> {
                         let member = |r: Role| self.impls.method(r.name(), key, r.member(0));
                         let hash = member(Role::Hashable);
                         if hash.is_none() && !self.has_impl(hashable, key) {
-                            return Err(cerr!(line, MapKeyNeedsHashable, key));
+                            let part = self.lacking(Role::Hashable, key, true);
+                            return Err(match part == *key {
+                                true => cerr!(line, MapKeyNeedsHashable, key),
+                                false => cerr!(line, MapKeyPart, key, part),
+                            });
                         }
                         if !packs {
                             let eq = member(Role::Eq);
