@@ -1,0 +1,123 @@
+/// CSRF tokens: proof that a form or a request came from a page this server
+/// wrote for this session.
+///
+/// ```vyrn
+/// import { CsrfKey, csrfToken, csrfValid } from "std/csrf"
+/// import { randomBytes } from "std/crypto"
+///
+/// let KEY: CsrfKey = randomBytes(32)
+///
+/// fn form(session: String) -> String {
+///     return "<input type=hidden name=csrf value=\{csrfToken(KEY, session, 3600)}>"
+/// }
+///
+/// fn accepted(session: String, sent: String) -> Bool {
+///     return csrfValid(KEY, session, sent)
+/// }
+/// ```
+///
+/// The server stores nothing: a token carries its end and an HMAC over that end
+/// and the session. Servers that share the work share the key, and a new key
+/// ends every token.
+
+import { assert, assertEq } from "std/assert"
+import { base64UrlDecode, base64UrlEncode } from "std/codecs"
+import { hmac, randomBytes, timingSafeEqual, Hmac, Sha256 } from "std/crypto"
+import { now } from "std/time"
+
+/// The secret tokens are signed with. A short one could be guessed from a
+/// token, and an empty one is what a missing setting gives.
+export type CsrfKey = Array<UInt8> where value.length >= 32
+
+/// A token for `session`, valid for `seconds`. `session` is what names the
+/// user's session on every request, such as the session cookie's value. Its
+/// characters are letters, digits, `-` and `_`, so it needs no escape in HTML
+/// or a URL.
+export fn csrfToken(key: CsrfKey, session: String, seconds: Int64) -> String {
+    return tokenUntil(key, session, now() + seconds * 1000, randomBytes(16))
+}
+
+/// Whether `token` is one `csrfToken` made with `key` for `session` and its time
+/// has not run out.
+export fn csrfValid(key: CsrfKey, session: String, token: String) -> Bool {
+    return validAt(key, session, token, now())
+}
+
+// A token is base64 of 16 random bytes, which make each token new, 8 bytes of
+// the time it ends in milliseconds, and the 32 of the HMAC.
+
+fn tokenUntil(key: CsrfKey, session: String, end: Int64, nonce: consume Array<UInt8>) -> String {
+    let mut out = nonce
+    for i in 0..8 {
+        out.push(UInt8((end >> (56 - 8 * i)) & 255))
+    }
+    let mac = signature(key, session, out)
+    out.append(mac)
+    return base64UrlEncode(out)
+}
+
+fn validAt(key: CsrfKey, session: String, token: String, at: Int64) -> Bool {
+    let sent = base64UrlDecode(token) ?? []
+    if sent.length != 56 {
+        return false
+    }
+    let mut head: Array<UInt8> = []
+    let mut mac: Array<UInt8> = []
+    let mut end = 0
+    for i in 0..56 {
+        if i < 24 {
+            head.push(sent[i])
+        } else {
+            mac.push(sent[i])
+        }
+        if i >= 16 && i < 24 {
+            end = (end << 8) | Int64(sent[i])
+        }
+    }
+    return timingSafeEqual(signature(key, session, head), mac) && at < end
+}
+
+/// The HMAC over `head`, whose length is fixed, and then the session, so no two
+/// pairs give one input.
+fn signature(key: CsrfKey, session: String, head: Array<UInt8>) -> Array<UInt8> {
+    let mut mac: Hmac<Sha256> = hmac(key)
+    mac.update(head)
+    mac.update(bytes(session))
+    return mac.finish()
+}
+
+fn keyOf(b: UInt8) -> CsrfKey {
+    let mut out: Array<UInt8> = []
+    for i in 0..32 {
+        out.push(b)
+    }
+    return out
+}
+
+test "a token is valid for its key and session until it ends" {
+    let key = keyOf(7)
+    let token = tokenUntil(key, "ann", 5000, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
+    assertEq(token, "AAECAwQFBgcICQoLDA0ODwAAAAAAABOIFWQEZFO_Af0dBqqQFnmGUDu8chA-iRKFTiVHlkibYIM")
+    assert(validAt(key, "ann", token, 4999))
+    assert(!validAt(key, "ann", token, 5000))
+    assert(!validAt(key, "bob", token, 0))
+    assert(!validAt(key, "", token, 0))
+    assert(!validAt(keyOf(8), "ann", token, 0))
+}
+
+test "a changed token is refused" {
+    let key = keyOf(7)
+    let token = csrfToken(key, "ann", 60)
+    assert(csrfValid(key, "ann", token))
+    assert(token != csrfToken(key, "ann", 60))
+    assert(!csrfValid(key, "ann", csrfToken(key, "ann", 0)))
+    let sent = base64UrlDecode(token) ?? []
+    for i in 0..sent.length {
+        let mut other = sent.copy()
+        other[i] = other[i] ^ 1
+        assert(!csrfValid(key, "ann", base64UrlEncode(other)))
+    }
+    for bad in ["", "a", token + "AAAA", "=" + token] {
+        assert(!csrfValid(key, "ann", bad))
+    }
+}
