@@ -23,9 +23,10 @@
 import { Json, JsonField, copyJson, emit, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldsOf, hasField } from "std/jsondec"
-import { fnv1a, sha1 } from "std/hash"
+import { fnv1a } from "std/hash"
 import { importBlock, procImports } from "std/imports"
 import { CloseCode } from "std/http1"
+import { acceptOf } from "std/wsaccept"
 import { HeaderValue, Request, Response } from "std/message"
 import { join } from "std/code"
 // A path segment is wire text and a placeholder binds a value: `httpMatch`
@@ -460,11 +461,6 @@ impl Frames for Socket {
     }
 }
 
-/// RFC 6455 section 4.2.2's public GUID for `Sec-WebSocket-Accept`.
-fn httpWsGuid() -> String {
-    return "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-}
-
 /// The handshake response, with the producer handed to the host. A bad upgrade
 /// answers 426 for another version and 400 otherwise. A 101's `body` carries
 /// the close code and the fragment limit for the host, which writes none of it.
@@ -476,7 +472,7 @@ fn httpOpenSocket(w: Socket, req: Request, ps: Map<String, String>) -> Response 
     if !(key =~ "[A-Za-z0-9+/]{22}==") || httpHasToken(httpHeader(req, "upgrade"), "websocket") == false || httpHasToken(httpHeader(req, "connection"), "upgrade") == false {
         return Response.text(400, "text/plain", "not a WebSocket upgrade")
     }
-    let accept = base64EncodeBytes(sha1(bytes(key + httpWsGuid())))
+    let accept = acceptOf(key)
     let mut answer = Response.text(101, "", "\{w.closing} \{w.fragment}")
     .with("Upgrade", "websocket")
     .with("Connection", "Upgrade")

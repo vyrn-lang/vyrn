@@ -225,7 +225,7 @@ export fn streamBytes(r: Response) -> Array<UInt8> {
     return out
 }
 
-/// One WebSocket frame. A server never masks one (RFC 6455, section 5.1).
+/// One WebSocket frame as a server sends it, not masked (RFC 6455, section 5.1).
 fn frame(opcode: UInt8, last: Bool, payload: Array<UInt8>) -> Array<UInt8> {
     let n = payload.length
     let mut out: Array<UInt8> = [if last { opcode + 128 } else { opcode }]
@@ -293,31 +293,32 @@ export fn part(b: Array<UInt8>, start: Int64, end: Int64) -> Array<UInt8> {
     return out
 }
 
-/// A frame a client sent on a WebSocket: its opcode, whether it ends its
+/// A frame that came on a WebSocket: its opcode, whether it ends its
 /// message, its payload unmasked, and the byte it ends before.
 export type Frame = { export opcode: UInt8, export last: Bool, export payload: Array<UInt8>, export end: Int64 }
 
-/// The most bytes one message from a client may have.
+/// The most bytes one message that comes may have.
 export fn messageLimit() -> Int64 {
     return 16777216
 }
 
 /// The frame of `b` that starts at `from`, `None` while not all of it came, or
 /// the code that closes the socket after a frame RFC 6455 forbids: 1002, and
-/// 1009 for one above `messageLimit`.
-export fn inbound(b: Array<UInt8>, from: Int64) -> Result<Option<Frame>, Int64> {
+/// 1009 for one above `messageLimit`. `masked` says that a client sent it.
+export fn inbound(b: Array<UInt8>, from: Int64, masked: Bool) -> Result<Option<Frame>, Int64> {
     let came = b.length - from
     if came < 2 {
         return Ok(None)
     }
     let kind = b[from]
     let opcode = kind & 15
-    // A client masks every frame and sets no bit an extension would name; a
-    // control frame is whole and short (sections 5.1, 5.2 and 5.5).
-    if b[from + 1] < 128 || kind & 112 != 0 {
+    // A client masks every frame and a server none, neither sets a bit an
+    // extension would name, and a control frame is whole and short (sections
+    // 5.1, 5.2 and 5.5).
+    if b[from + 1] > 127 != masked || kind & 112 != 0 {
         return Err(1002)
     }
-    let short = Int64(b[from + 1]) - 128
+    let short = Int64(b[from + 1] & 127)
     if opcode > 10 || (opcode > 2 && opcode < 8) || (opcode > 7 && (kind < 128 || short > 125)) {
         return Err(1002)
     }
@@ -339,9 +340,12 @@ export fn inbound(b: Array<UInt8>, from: Int64) -> Result<Option<Frame>, Int64> 
         return Err(1009)
     }
     let mask = from + head
-    let start = mask + 4
+    let start = if masked { mask + 4 } else { mask }
     if b.length < start + n {
         return Ok(None)
+    }
+    if !masked {
+        return Ok(Some(Frame { opcode: opcode, last: kind > 127, payload: part(b, start, start + n), end: start + n }))
     }
     let mut payload: Array<UInt8> = []
     payload.reserve(n)
@@ -492,11 +496,11 @@ test "a message is one frame, or frames of the limit" {
 }
 
 fn framed(b: Array<UInt8>, from: Int64) -> Option<Frame> {
-    return match inbound(b, from) { Ok(f) => f, Err(_) => None }
+    return match inbound(b, from, true) { Ok(f) => f, Err(_) => None }
 }
 
 fn refused(b: Array<UInt8>) -> Int64 {
-    return match inbound(b, 0) { Ok(_) => 0, Err(code) => code }
+    return match inbound(b, 0, true) { Ok(_) => 0, Err(code) => code }
 }
 
 test "a client's frame is unmasked, waited for, or refused" {

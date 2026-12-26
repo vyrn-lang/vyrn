@@ -1300,6 +1300,40 @@ fn write_client_frame(s: &mut TcpStream, opcode: u8, payload: &[u8], mask: bool)
     let _ = s.flush();
 }
 
+/// `std/wsclient` talks with `std/websocket` over the frames the tests below write by hand.
+#[test]
+fn a_program_is_a_client_of_a_socket() {
+    let _deadline = common::deadline("a_program_is_a_client_of_a_socket", 240);
+    let server = start_server_on(WS_SRC, &[]);
+    let dir = common::scratch("socket-client");
+    let path = dir.join("client.vyrn");
+    let to = format!("ws://127.0.0.1:{}/", server.server.port);
+    let src = include_str!("../fetch/socketclient.vyrn").replace("ws://127.0.0.1:1/", &to);
+    std::fs::write(&path, src).expect("write the client");
+    let want = format!(
+        "text hello\nbytes 70000\nclosed\nfalse\nno socket\ntext {}\nclosed\n",
+        "0123456789".repeat(10)
+    );
+    let said = |mut cmd: std::process::Command| {
+        let out = cmd.output().expect("run the client");
+        assert_eq!(common::norm(&out.stderr), "");
+        common::norm(&out.stdout)
+    };
+    let mut run = common::vyrn();
+    run.arg("run").arg(&path).env("VYRN_LEAK_CHECK", "1");
+    assert_eq!(said(run), want, "vyrn run");
+    let exe = dir.join("client.exe");
+    let built = common::vyrn()
+        .arg("build")
+        .arg(&path)
+        .arg("-o")
+        .arg(&exe)
+        .output();
+    let built = built.expect("run vyrn build");
+    assert!(built.status.success(), "{}", common::norm(&built.stderr));
+    assert_eq!(said(std::process::Command::new(&exe)), want, "native");
+}
+
 #[test]
 fn a_socket_handshake_answers_101_and_the_frames_carry_the_payload() {
     for s in servers(WS_SRC) {

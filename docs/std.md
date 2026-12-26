@@ -179,6 +179,7 @@ Each of these is a library of `gen fn`s. The compiler knows none of their domain
 | `std/http` | Hand-written REST routes over the same procedures: `http(module)`, `GET`, `POST`, `PUT`, `PATCH`, `DELETE`. |
 | `std/live` | Streams mounted beside those routes: server-sent events (`sse`) and WebSockets (`ws`). A module of its own, so a program with routes alone loads no run queue. |
 | `std/websocket` | The client a `ws` function talks with: `await client.receive()` answers its next `TextMessage` or `BytesMessage`, `None` once it left; `await client.send(m)`, `sendText(s)` and `close(code)`. `client.subscribe(topic)` hears a topic, `publishTo(topic, m)` reaches every client that hears it, `client.publish(topic, m)` every other one. |
+| `std/wsclient` | `await connectWebSocket(url, headers)` opens a `ws://` or `wss://` WebSocket and answers the same `WebSocket`, or a `FetchError`. It keeps the program running until it closes. It runs over `std/net`, so a page's artifact cannot hold it. |
 | `std/connect` | `connectServer` and `connectClient`: Connect's unary JSON protocol over HTTP/1. |
 | `std/openapi` | `openapi(contract)`: an OpenAPI 3.1 document of the procedures. |
 | `std/graphql` | `sdl(contract)` writes the SDL; `graphqlServer` executes queries against the procedures. A query is read by `std/graphql.syntax`, at run time, and refused with its sentence from `std/graphql.errors`. |
