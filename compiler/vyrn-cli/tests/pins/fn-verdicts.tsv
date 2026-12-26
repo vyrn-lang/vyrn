@@ -1402,6 +1402,19 @@ examples/recordorder.vyrn	boxed	yes	no, `b` is Box1<A>, not an integer, Float32,
 examples/recordorder.vyrn	main	no, it calls `callMake`, which is not trap-free	no, its effect set is alloc, write-output
 examples/recordorder.vyrn	A.hash	yes	no, `self` is A, not an integer, Float32, Bool or a read array of one
 examples/recordorder.vyrn	B.hash	yes	no, `self` is B, not an integer, Float32, Bool or a read array of one
+examples/recordpatterns.vyrn	user	yes	no, its effect set is alloc
+examples/recordpatterns.vyrn	about	yes	no, its effect set is alloc
+examples/recordpatterns.vyrn	describe	yes	no, its effect set is alloc
+examples/recordpatterns.vyrn	nameOf	yes	no, `u` is User, not an integer, Float32, Bool or a read array of one
+examples/recordpatterns.vyrn	length	yes	no, `l` is Line, not an integer, Float32, Bool or a read array of one
+examples/recordpatterns.vyrn	at	yes	no, `p` is Point, not an integer, Float32, Bool or a read array of one
+examples/recordpatterns.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/recordpatterns.vyrn	shape	yes	no, its effect set is alloc
+examples/recordpatterns.vyrn	where$p"circle"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/recordpatterns.vyrn	where$c"circle"	no, it calls `panic`	no, its effect set is trap
+examples/recordpatterns.vyrn	where$p"square"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/recordpatterns.vyrn	where$c"square"	no, it calls `panic`	no, its effect set is trap
+examples/recordpatterns.vyrn	swap	yes	no, its effect set is alloc
 examples/recordunions.vyrn	area	yes	no, `s` is Shape, not an integer, Float32, Bool or a read array of one
 examples/recordunions.vyrn	width	yes	no, `s` is Option<Shape>, not an integer, Float32, Bool or a read array of one
 examples/recordunions.vyrn	words	yes	no, its effect set is alloc
@@ -2028,7 +2041,8 @@ examples/validate_sum.vyrn	main	no, it keeps a where rule check	no, its effect s
 examples/validate_sum.vyrn	where$pAge	yes	yes, emulated Int64
 examples/validate_sum.vyrn	where$cAge	no, it calls `panic`	no, its effect set is trap
 examples/validatestr.vyrn	give	yes	no, its effect set is alloc
-examples/validatestr.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/validatestr.vyrn	rooted	no, it keeps a where rule check	no, its effect set is alloc, trap
+examples/validatestr.vyrn	main	no, it calls `rooted`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/validatestr.vyrn	where$pRoot	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
 examples/validatestr.vyrn	where$cRoot	no, it calls `panic`	no, its effect set is trap
 examples/validation.vyrn	validatePerson	yes	no, its effect set is alloc

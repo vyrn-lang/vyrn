@@ -4133,7 +4133,21 @@ impl<'a> Builder<'a> {
                 .extend(refusal.map(|r| Said::at(line, col, r)));
         }
         let ty = self.ty_of(value)?.into_owned();
-        let check = annotation.and_then(|t| self.checked(&ty, t, value));
+        // A crossing gives the value to the type's constructor, and so does a name
+        // this frame owns, which the `let` moves.
+        let moved = match value {
+            Expr::Var { name, .. } => (self.lookup(name)).is_some_and(|n| {
+                let info = &self.body.names[n.index()];
+                info.releases && !info.borrow
+            }),
+            _ => false,
+        };
+        let check = annotation.and_then(|t| match moved {
+            true => vyrn_frontend::validate::required(&ty, t, self.proto.types())
+                .filter(|d| !matches!(d.base, Type::Record(_)))
+                .map(|d| d.name.clone()),
+            false => self.checked(&ty, t, value),
+        });
         let copied = check.is_none() && s.is_some_and(|s| self.copies(s, &ty));
         // Nothing may take module state: `let t = g`, `let t = consume g`
         // and `let t = consume g.f` bind a read of the place.

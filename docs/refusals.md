@@ -857,7 +857,7 @@ cannot infer type parameter `{tp}` of `{name}`; no field value determines it, so
 
 ## MatchScrutinee
 
-`{form}` reads an Option, a Result, a union, an integer, a Bool or a String, found {sty}
+`{form}` reads a union, a record, an integer, a Bool or a String, found {sty}
 
 [Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
 
@@ -924,6 +924,24 @@ this pattern never runs: the patterns above it take every value it matches, and 
 these patterns stand for {count} cases, and the limit is {limit}: write an arm for each variant and tell its payloads apart in a function of their own
 
 [Example](../compiler/vyrn-cli/tests/check/row_pattern_cases.vyrn)
+
+## PatternOneValue
+
+`{field}` is {l} in every `{name}`, so a pattern does not read it: leave it out
+
+[Example](../compiler/vyrn-cli/tests/check/a_pattern_names_the_fields_a_record_has.vyrn)
+
+## PatternNoFields
+
+`{name}`'s fields have no names here: write its patterns in order, `{name}(x)`
+
+[Example](../compiler/vyrn-cli/tests/check/a_pattern_names_the_fields_a_record_has.vyrn)
+
+## PatternFieldTwice
+
+the pattern names the field `{field}` twice
+
+[Example](../compiler/vyrn-cli/tests/check/a_pattern_names_the_fields_a_record_has.vyrn)
 
 ## PatternArity
 
@@ -3843,7 +3861,7 @@ unknown variable `{name}`
 
 duplicate `{v}` arm
 
-[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_record_has_one_arm.vyrn)
 
 ## MissingVariant
 
@@ -3861,10 +3879,10 @@ duplicate `{v}` arm
 
 `_` cannot stand for a value that can be listed: write an arm for `{v}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_record_has_one_arm.vyrn)
 
 ## MatchOpen
 
 the values of {sty} cannot be listed, so this `match` needs an arm `{v}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_record_has_one_arm.vyrn)
