@@ -159,6 +159,8 @@ pub struct Module {
     site: bool,
     /// Whether every body counts into the call tree ([`Module::count_paths`]).
     paths: bool,
+    /// Whether every line counts its runs ([`Module::count_lines`]).
+    lines: bool,
 }
 
 impl Default for Module {
@@ -184,6 +186,7 @@ impl Module {
             nesting: None,
             site: false,
             paths: false,
+            lines: false,
         }
     }
 
@@ -199,6 +202,40 @@ impl Module {
     /// sum to the count of the module without the instrument.
     pub fn count_paths(&mut self) {
         self.paths = true;
+    }
+
+    /// Makes [`Module::finish`] count how often each line runs ([`Frame::line`]), an `i64`
+    /// each, in a memory of the module's own that it exports as [`LINES_EXPORT`]. The custom
+    /// section [`LINES_SECTION`] says whose they are: a function's name and its lines per row,
+    /// tab-separated, the counters in that order. It holds the functions the sweep drops too,
+    /// whose lines never run. Not in a module that counts paths, which has the same memory.
+    pub fn count_lines(&mut self) {
+        self.lines = true;
+    }
+
+    /// Whether [`Module::count_lines`] was asked for.
+    pub fn counts_lines(&self) -> bool {
+        self.lines
+    }
+
+    /// Gives each line of each named body its counter, and returns how many there are.
+    fn place_lines(&mut self) -> u32 {
+        let imports = self.imports.len() as u32;
+        let (mut rows, mut next) = (Vec::new(), 0);
+        for (index, name) in &self.names {
+            let body = (index.checked_sub(imports)).map(|k| &mut self.bodies[k as usize].body);
+            let Some(Some(f)) = body else { continue };
+            if f.lines.is_empty() || f.counters.is_some() {
+                continue;
+            }
+            f.counters = Some(next);
+            next += f.lines.len() as u32;
+            let lines: Vec<String> = f.lines.iter().map(|(_, l)| l.to_string()).collect();
+            rows.push(format!("{name}\t{}", lines.join("\t")));
+        }
+        let rows = rows.join("\n").into_bytes();
+        self.custom.push((LINES_SECTION.to_string(), rows));
+        next
     }
 
     /// Exports the address `nesting` of the region nesting word as
@@ -557,6 +594,7 @@ impl Module {
     ///
     /// If a kept reservation was never filled.
     pub fn finish(mut self) -> Result<Vec<u8>, String> {
+        let counted = self.lines.then(|| self.place_lines());
         if self.sweep {
             self.prune();
         }
@@ -660,6 +698,11 @@ impl Module {
         memories.memory(mem);
         if self.paths {
             memories.memory(MemoryType { minimum: 1, ..mem });
+        }
+        if let Some(n) = counted {
+            let minimum = u64::from(n * 8).div_ceil(0x10000);
+            memories.memory(MemoryType { minimum, ..mem });
+            exports.export(LINES_EXPORT, ExportKind::Memory, paths::MEMORY);
         }
         // A WASI host reads every iovec out of this export.
         exports.export("memory", ExportKind::Memory, 0);
@@ -1005,6 +1048,18 @@ fn encode(mut f: Frame, counter: Option<Counter>) -> (Function, Vec<(usize, u32)
     for (k, i) in body.iter().enumerate() {
         while next < marks.len() && marks[next].0 == k {
             marks[next].0 = out.byte_len();
+            if let Some(first) = f.counters {
+                let at = MemArg {
+                    memory_index: paths::MEMORY,
+                    ..mem_arg(8 * (first + next as u32), 3)
+                };
+                out.instruction(&Instruction::I32Const(0))
+                    .instruction(&Instruction::I32Const(0))
+                    .instruction(&Instruction::I64Load(at))
+                    .instruction(&Instruction::I64Const(1))
+                    .instruction(&Instruction::I64Add)
+                    .instruction(&Instruction::I64Store(at));
+            }
             next += 1;
         }
         out.instruction(i);
@@ -1036,6 +1091,12 @@ pub const SP: u32 = 0;
 /// The export name of [`SP`], which every module exports: a host reads it to
 /// tell a shadow-stack overflow, and restores it after a trap.
 pub const SP_EXPORT: &str = "__stack_pointer";
+
+/// The export name of the memory [`Module::count_lines`] counts in.
+pub const LINES_EXPORT: &str = "__vyrn_line_counts";
+
+/// The custom section that names the lines of [`LINES_EXPORT`]'s counters.
+pub const LINES_SECTION: &str = "vyrn:coverage";
 
 /// The export name of the function a host calls after the engine raised a
 /// stack overflow, with [`SP`] restored: it flushes standard output and traps
@@ -1094,6 +1155,8 @@ pub struct Frame {
     addressed: bool,
     /// The source line of the instructions from each position on ([`Frame::line`]).
     lines: Vec<(usize, u32)>,
+    /// The counter of the first of `lines`, where they count ([`Module::count_lines`]).
+    counters: Option<u32>,
 }
 
 impl Frame {
@@ -1118,6 +1181,7 @@ impl Frame {
             heap: false,
             addressed: false,
             lines: Vec::new(),
+            counters: None,
         }
     }
 

@@ -5,6 +5,7 @@
 //! one child `vyrn test` per file, so files run at the same time and share no
 //! state; each child hands its results back as the `json` reporter's document.
 
+use super::coverage::Coverage;
 use super::*;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
@@ -60,6 +61,8 @@ struct FileRun {
     left_out: usize,
     /// What became of its snapshots, a line each.
     notes: Vec<String>,
+    /// What its tests ran, where the command line asks ([`Asked::covers`]).
+    coverage: Coverage,
 }
 
 impl FileRun {
@@ -150,7 +153,16 @@ const REPORTERS: &[Reporter] = &[
         end: None,
         whole: github,
     },
+    Reporter {
+        name: LCOV,
+        each: NO_CASE,
+        end: None,
+        whole: |runs| runs.iter().map(|r| r.coverage.lcov()).collect(),
+    },
 ];
+
+/// The reporter of what the tests ran, which makes the run count it.
+const LCOV: &str = "lcov";
 
 /// The reporter a run without `--reporter` prints by.
 const DEFAULT: &str = "list";
@@ -229,6 +241,7 @@ fn read_json(text: &str) -> Option<FileRun> {
         left_out: num(f, "leftOut")? as usize,
         // The child printed them.
         notes: Vec::new(),
+        coverage: Coverage::default(),
     })
 }
 
@@ -404,10 +417,32 @@ struct Asked {
     timeout: Option<u64>,
     /// Keeps each snapshot that differs, and removes those no test reads.
     update: bool,
+    /// Whether to print what the tests ran.
+    coverage: bool,
+    /// The percent of the lines that must have run.
+    least: Option<f64>,
     told: Told,
 }
 
 impl Asked {
+    /// Whether the run counts lines.
+    fn covers(&self) -> bool {
+        self.coverage || self.told.documents.iter().any(|d| d.0.name == LCOV)
+    }
+
+    /// Prints `all` where asked, and returns whether enough of it ran.
+    fn covered(&self, all: &Coverage) -> bool {
+        if self.coverage && self.told.live.is_some() {
+            print!("\n{}", all.table());
+        }
+        let short = self.least.filter(|least| all.percent() < *least);
+        if let Some(least) = short {
+            let ran = all.percent();
+            eprintln!("coverage: {ran:.1}% of the lines ran, under --min-coverage {least}");
+        }
+        short.is_none()
+    }
+
     fn of(call: &Call) -> Result<Asked, ExitCode> {
         let positive = |flag| match call.parsed::<u64>(flag, "a positive number")? {
             Some(0) => Err(call.refuse(&format!("{flag} needs a positive number"))),
@@ -420,12 +455,18 @@ impl Asked {
             }
             (seed, _) => seed,
         };
+        let least: Option<f64> = call.parsed("--min-coverage", "a percentage")?;
+        if least.is_some_and(|p| !(0.0..=100.0).contains(&p)) {
+            return Err(call.refuse("--min-coverage needs a percentage from 0 to 100"));
+        }
         Ok(Asked {
             name: call.value("--name").map(str::to_string),
             bail: positive("--bail")?.map_or(usize::MAX, |n| n as usize),
             seed,
             timeout: positive("--timeout")?,
             update: call.has("--update"),
+            coverage: call.has("--coverage") || least.is_some(),
+            least,
             told: Told::of(call)?,
         })
     }
@@ -490,8 +531,9 @@ fn one_file(call: &Call, asked: &Asked, path: &str) -> Outcome {
             false => ended(live, &run, "passed", asked.seed),
         }
     }
+    let enough = asked.covered(&run.coverage);
     Ok(
-        match asked.told.write(std::slice::from_ref(&run)) && run.ok() {
+        match asked.told.write(std::slice::from_ref(&run)) && run.ok() && enough {
             true => ExitCode::SUCCESS,
             false => ExitCode::FAILURE,
         },
@@ -521,6 +563,8 @@ pub(super) fn check_benches(
         seed: None,
         timeout: None,
         update: false,
+        coverage: false,
+        least: None,
         told: Told {
             live,
             documents: Vec::new(),
@@ -697,6 +741,7 @@ fn run_bodies(
     asked: &Asked,
 ) -> Result<FileRun, ExitCode> {
     let mut prog = lift(program, bodies);
+    prog.host.cover = asked.covers();
     // A body that reaches a `gen fn` compiles the module as a generator host;
     // otherwise it pays for no `vyrn_gen` import.
     let world = vyrn_lower::analyze(&prog);
@@ -724,6 +769,7 @@ fn run_bodies(
         vyrn_codegen::direct::compile(&prog, world)
     };
     let bytes = failed(compiled)?;
+    let covered = wasmrun::custom_section(&bytes, vyrn_codegen::wasm::LINES_SECTION);
     let snapshots = Snapshots::of(path, asked.update);
     let mut how = wasmrun::Run {
         env: snapshots.env(),
@@ -894,6 +940,9 @@ fn run_bodies(
         && run.left_out == 0
         && run.cases.len() == tests.len()
         && run.cases.iter().all(|c| c.status == Status::Passed);
+    if let Some(rows) = &covered {
+        run.coverage = Coverage::read(program, path, res.line_counts(rows));
+    }
     run.notes = snapshots.notes(res.opened(), whole);
 
     if let Some(((_, stamp), measured)) = profile.zip(res.profile()) {
@@ -916,10 +965,27 @@ fn say(text: &str) {
     let _ = stderr.flush();
 }
 
+/// Every module of the project in `dir`. A directory below it that holds its own
+/// `vyrn.json` or `Cargo.toml` is another project and is skipped.
+fn modules_under(dir: &str) -> Vec<String> {
+    let base = Path::new(dir);
+    let nested = |f: &str| {
+        let above = Path::new(f).ancestors().skip(1);
+        let apart = |a: &Path| {
+            ["vyrn.json", "Cargo.toml"]
+                .iter()
+                .any(|m| a.join(m).is_file())
+        };
+        above.take_while(|a| *a != base).any(apart)
+    };
+    let mut out = files_under(base, &["vyrn"]);
+    out.retain(|f| !nested(f));
+    out
+}
+
 /// The files `paths` names: each file, and under each directory every module that
-/// declares a `test`. A directory below it that holds its own `vyrn.json` or
-/// `Cargo.toml` is another project and is skipped. A module that does not lex
-/// counts, so its error is reported.
+/// declares a `test` ([`modules_under`]). A module that does not lex counts, so its
+/// error is reported.
 fn test_files(paths: &[String]) -> Vec<String> {
     let declares_test = |f: &str| {
         let src = std::fs::read_to_string(f).unwrap_or_default();
@@ -929,20 +995,11 @@ fn test_files(paths: &[String]) -> Vec<String> {
     };
     let mut out: Vec<String> = Vec::new();
     for path in paths {
-        let base = Path::new(path);
-        if !base.is_dir() {
+        if !Path::new(path).is_dir() {
             out.push(path.clone());
             continue;
         }
-        let nested = |f: &Path| {
-            (f.ancestors().skip(1)).take_while(|a| *a != base).any(|a| {
-                ["vyrn.json", "Cargo.toml"]
-                    .iter()
-                    .any(|m| a.join(m).is_file())
-            })
-        };
-        let under = files_under(base, &["vyrn"]).into_iter();
-        out.extend(under.filter(|f| !nested(Path::new(f)) && declares_test(f)));
+        out.extend(modules_under(path).into_iter().filter(|f| declares_test(f)));
     }
     let mut seen = std::collections::HashSet::new();
     out.retain(|f| seen.insert(f.clone()));
@@ -998,6 +1055,7 @@ fn many(call: &Call, asked: &Asked, paths: &[String]) -> Outcome {
     queue.sort_by_key(|k| std::cmp::Reverse(size(k)));
     let (next, bad) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let flags = child_flags(call, asked);
+    let covers = asked.covers();
     let (send, done) = std::sync::mpsc::channel::<(usize, Child)>();
     let mut runs: Vec<Option<FileRun>> = files.iter().map(|_| None).collect();
     let (mut modules, mut failures) = (0, 0);
@@ -1010,7 +1068,7 @@ fn many(call: &Call, asked: &Asked, paths: &[String]) -> Outcome {
                     if bad.load(Ordering::Relaxed) >= asked.bail {
                         break;
                     }
-                    let child = run_child(exe, flags, &files[k]);
+                    let child = run_child(exe, flags, &files[k], covers);
                     let broken = usize::from(child.run.broken.is_some());
                     bad.fetch_add(child.run.count(Status::Failed) + broken, Ordering::Relaxed);
                     if send.send((k, child)).is_err() {
@@ -1027,8 +1085,8 @@ fn many(call: &Call, asked: &Asked, paths: &[String]) -> Outcome {
             let mut out = std::io::stdout().lock();
             if asked.told.live.is_some() {
                 let _ = writeln!(out, "{}{rel}", if modules == 0 { "" } else { "\n" });
+                let _ = out.write_all(&child.stdout);
             }
-            let _ = out.write_all(&child.stdout);
             let _ = out.flush();
             let _ = std::io::stderr().lock().write_all(&child.stderr);
             modules += 1;
@@ -1050,11 +1108,23 @@ fn many(call: &Call, asked: &Asked, paths: &[String]) -> Outcome {
             print(k, child);
         }
     });
-    let runs: Vec<FileRun> = runs.into_iter().flatten().collect();
+    let mut runs: Vec<FileRun> = runs.into_iter().flatten().collect();
     if asked.told.live.is_some() {
         println!("\n{modules} modules, {failures} failed");
     }
-    Ok(match asked.told.write(&runs) && failures == 0 {
+    // One file may be in the coverage of several runs, so the first holds it all.
+    let mut all = Coverage::default();
+    (runs.iter_mut()).for_each(|r| all.merge(std::mem::take(&mut r.coverage)));
+    if covers {
+        let dirs = paths.iter().filter(|p| Path::new(p).is_dir());
+        dirs.flat_map(|dir| modules_under(dir))
+            .for_each(|f| all.add_unloaded(&f));
+    }
+    let enough = asked.covered(&all);
+    if let Some(first) = runs.first_mut() {
+        first.coverage = all;
+    }
+    Ok(match asked.told.write(&runs) && failures == 0 && enough {
         true => ExitCode::SUCCESS,
         false => ExitCode::FAILURE,
     })
@@ -1064,7 +1134,15 @@ fn many(call: &Call, asked: &Asked, paths: &[String]) -> Outcome {
 /// files and the reporters.
 fn child_flags(call: &Call, asked: &Asked) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    let own = ["--jobs", "--shard", "--reporter", "--shuffle", "--seed"];
+    let own = [
+        "--jobs",
+        "--shard",
+        "--reporter",
+        "--shuffle",
+        "--seed",
+        "--coverage",
+        "--min-coverage",
+    ];
     for (flag, value) in call.given.iter().filter(|g| !own.contains(&g.0)) {
         out.push(flag.to_string());
         out.extend(value.clone());
@@ -1084,20 +1162,27 @@ fn child_flags(call: &Call, asked: &Asked) -> Vec<String> {
     out
 }
 
-fn run_child(exe: &Path, flags: &[String], file: &str) -> Child {
+fn run_child(exe: &Path, flags: &[String], file: &str, covers: bool) -> Child {
     static NTH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let nth = NTH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let results = std::env::temp_dir().join(format!("vyrn-test-{}-{nth}.json", std::process::id()));
-    let ran = Command::new(exe)
-        .arg("test")
-        .arg(file)
-        .args(flags)
-        .arg("--reporter")
-        .arg(format!("json={}", results.display()))
-        .stdin(std::process::Stdio::null())
-        .output();
-    let read = std::fs::read_to_string(&results).ok();
-    let _ = std::fs::remove_file(&results);
+    let document = |name: &str| {
+        let file = format!("vyrn-test-{}-{nth}.{name}", std::process::id());
+        std::env::temp_dir().join(file)
+    };
+    let (results, lines) = (document("json"), document(LCOV));
+    let mut child = Command::new(exe);
+    child.arg("test").arg(file).args(flags);
+    child.args(["--reporter", &format!("json={}", results.display())]);
+    if covers {
+        child.args(["--reporter", &format!("{LCOV}={}", lines.display())]);
+    }
+    let ran = child.stdin(std::process::Stdio::null()).output();
+    let take = |file: &Path| {
+        let text = std::fs::read_to_string(file).ok();
+        let _ = std::fs::remove_file(file);
+        text
+    };
+    let (read, lines) = (take(&results), take(&lines));
     let broken = |why: String| FileRun {
         file: file.to_string(),
         broken: Some(why),
@@ -1110,13 +1195,14 @@ fn run_child(exe: &Path, flags: &[String], file: &str) -> Child {
             run: broken(e.to_string()),
         },
         Ok(out) => {
-            let run = read.and_then(|t| read_json(&t)).unwrap_or_else(|| {
+            let mut run = read.and_then(|t| read_json(&t)).unwrap_or_else(|| {
                 let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
                 broken(match said.is_empty() {
                     true => format!("the test process ended: {}", out.status),
                     false => said,
                 })
             });
+            run.coverage = Coverage::read_lcov(&lines.unwrap_or_default());
             Child {
                 stdout: out.stdout,
                 stderr: out.stderr,

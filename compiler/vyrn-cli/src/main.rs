@@ -19,6 +19,7 @@ use vyrn_lower::provenance;
 
 use vyrn_codegen::toolchain::find_clang;
 
+mod coverage;
 mod nativec;
 mod profile;
 mod remote;
@@ -465,6 +466,8 @@ const COMMANDS: &[Cmd] = &[
     cmd("test", Host::Emit, Pos::Many("file|dir"), testrun::test_cmd, "runs the `test` blocks of a file, or of every file of a directory or the project, several files at a time", &[
         Flag("--name", Some("substring"), "runs the tests whose name holds it"),
         Flag("--update", None, "keeps the snapshots that differ (std/snapshot), and removes those no test reads"),
+        Flag("--coverage", None, "prints which lines the tests ran, per file; `--reporter lcov=file` writes them for an editor or a coverage service"),
+        Flag("--min-coverage", Some("percent"), "prints the coverage, and fails where fewer of the lines ran"),
         Flag("--bail", Some("N"), "stops after N failures"),
         Flag("--timeout", Some("ms"), "fails a test that runs longer, where its `@Timeout` sets no other limit"),
         Flag("--shuffle", None, "runs each file's tests in another order every time, and prints the seed"),
@@ -2372,6 +2375,9 @@ fn rel_to(path: &str, base: &str) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
+/// The directories that hold no source of the project's: build output and vendored trees.
+const SKIPPED: &[&str] = &["target", "vendor", "node_modules"];
+
 /// Every file under `dir` with one of the extensions `exts`, or any file when
 /// `exts` is empty, as sorted slash paths. Hidden directories, build output
 /// and vendored trees are skipped: they are not the project.
@@ -2384,9 +2390,7 @@ fn files_under(dir: &Path, exts: &[&str]) -> Vec<String> {
             let (p, name) = (e.path(), e.file_name());
             let name = name.to_string_lossy();
             if p.is_dir() {
-                if !(name.starts_with('.')
-                    || ["target", "vendor", "node_modules"].contains(&&*name))
-                {
+                if !(name.starts_with('.') || SKIPPED.contains(&&*name)) {
                     walk(&p, exts, out);
                 }
             } else if exts.is_empty() || p.extension().is_some_and(|x| exts.iter().any(|e| x == *e))

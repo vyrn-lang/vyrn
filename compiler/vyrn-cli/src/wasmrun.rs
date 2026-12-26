@@ -13,6 +13,7 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 use vyrn_codegen::paths;
+use vyrn_codegen::wasm::LINES_EXPORT;
 use vyrn_frontend::prelude::{host_op_import, HOST_OPS};
 use vyrn_frontend::trap;
 use vyrn_genwasm::wasi;
@@ -1166,6 +1167,25 @@ impl Resident {
     /// What the calls so far measured ([`Outcome::profile`]).
     pub fn profile(&mut self) -> Option<Profile> {
         self.info.so_far(&self.inst, &mut self.store)
+    }
+
+    /// How often each line of `rows`, the module's [`vyrn_codegen::wasm::LINES_SECTION`], ran: per function its
+    /// name, then a line and its count. A function comes once for each instance of it.
+    pub fn line_counts(&mut self, rows: &str) -> Vec<(String, Vec<(u32, u64)>)> {
+        let mem = self.inst.get_memory(&mut self.store, LINES_EXPORT);
+        let data = mem.map_or(&[][..], |m| m.data(&self.store));
+        let mut counts = data.chunks_exact(8).map(|b| {
+            let mut word = [0; 8];
+            word.copy_from_slice(b);
+            u64::from_le_bytes(word)
+        });
+        let row = |row: &str| {
+            let mut fields = row.split('\t');
+            let name = fields.next().unwrap_or_default().to_string();
+            let line = |l: &str| (l.parse().unwrap_or(0), counts.next().unwrap_or(0));
+            (name, fields.map(line).collect())
+        };
+        rows.lines().map(row).collect()
     }
 
     /// One call of `f` into the instance ([`guarded`]), and each end the module

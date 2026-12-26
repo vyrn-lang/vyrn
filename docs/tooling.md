@@ -334,9 +334,13 @@ holds its own `vyrn.json` or `Cargo.toml`, a hidden directory, and `target`, `ve
 - `--shard <i/n>`: runs the i-th of n equal parts of the files, one part for each CI job.
 - `--reporter <name[=file]>`: how the run is told. `list` (the default) prints a line for
   each test, `failures` only the failed ones and `dots` a character for each. `json`,
-  `junit` and `github` (annotations on a pull request) write one document over every
+  `junit`, `github` (annotations on a pull request) and `lcov` write one document over every
   file, to the file or to standard output. Give it again for a second document:
   `--reporter dots --reporter junit=out.xml`.
+- `--coverage`: prints the percent of the functions and lines the tests ran, per file, and
+  the lines they did not. `--reporter lcov=lcov.info` writes the same for an editor or a
+  coverage service. A run over a directory adds the modules no test loads, at 0.
+- `--min-coverage <percent>`: prints the coverage and exits 1 where fewer lines ran.
 - `--update`: keeps the text of each snapshot that differs and removes the snapshots
   no test reads.
 
@@ -351,6 +355,11 @@ whatever failed before them.
 fails on one that differs and shows the lines that changed. Where the variable `CI` is
 set, a missing file fails too. A snapshot no test read is named only after a run in which
 every test of the file ran and passed. The files must be under the working directory.
+
+Coverage counts the lines the compiled program has code for, in the project's own files:
+not `std`, a dependency, generated code or the `test` blocks. A line that ran in part, such
+as one arm of a `match` on one line, counts as run. `main` counts as never run, because no
+test calls it.
 
 ### `vyrn bench [file] [--name <substring>] [...]`
 

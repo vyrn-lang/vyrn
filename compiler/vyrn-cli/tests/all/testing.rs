@@ -497,7 +497,7 @@ fn each_reporter_tells_the_same_run() {
     );
     let (code, said) = tested("no-reporter", THREE, &["--reporter", "loud"]);
     assert_eq!(code, Some(2));
-    assert!(said.contains("takes one of list, failures, dots, json, junit, github"));
+    assert!(said.contains("takes one of list, failures, dots, json, junit, github, lcov"));
 }
 
 #[test]
@@ -520,6 +520,8 @@ fn a_directory_runs_each_file_and_a_document_covers_them_all() {
         "{said}"
     );
     let xml = std::fs::read_to_string(xml).unwrap();
+    let (_, said) = run(&["--reporter", "junit"]);
+    assert!(said.starts_with("<?xml"), "{said}");
     assert!(
         xml.matches("<testsuite ").count() == 3 && xml.contains("<error message="),
         "{xml}"
@@ -587,4 +589,57 @@ fn a_snapshot_is_written_once_compared_and_updated() {
         "{said}"
     );
     assert!(!old.exists());
+}
+
+#[test]
+fn coverage_adds_up_the_files_and_counts_what_no_test_loads() {
+    let dir = scratch("coverage");
+    let lib = "export fn sign(n: Int64) -> String {\n    if n < 0 {\n        return \"-\"\n    \
+               }\n    return \"+\"\n}\n\nexport fn same<T>(x: consume T) -> T {\n    return x\n}\n";
+    let test = |n: &str| {
+        format!(
+            "import {{ sign }} from \"./lib\"\nimport {{ assert }} from \"std/assert\"\n\
+             test \"t\" {{\n    assert(sign({n}) != \"\")\n}}\n"
+        )
+    };
+    std::fs::write(dir.join("lib.vyrn"), lib).unwrap();
+    std::fs::write(dir.join("a.vyrn"), test("1")).unwrap();
+    std::fs::write(dir.join("b.vyrn"), test("2")).unwrap();
+    std::fs::write(
+        dir.join("unused.vyrn"),
+        "fn f() -> Int64 {\n    return 1\n}\n",
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let mut c = vyrn();
+        let out = c.current_dir(&*dir).arg("test").args(args).output();
+        let out = out.unwrap();
+        (out.status.code(), norm(&out.stdout) + &norm(&out.stderr))
+    };
+    let (code, said) = run(&[".", "--coverage", "--reporter", "lcov=out.info"]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        said.ends_with(
+            "\nfile         % functions  % lines  lines not run\n\
+             lib.vyrn            50.0     50.0  3,9\n\
+             unused.vyrn          0.0      0.0  2\n\
+             all files           33.3     40.0\n"
+        ),
+        "{said}"
+    );
+    let info = std::fs::read_to_string(dir.join("out.info")).unwrap();
+    assert!(
+        info.contains(
+            "SF:lib.vyrn\nFN:1,sign\nFN:8,same\nFNDA:2,sign\nFNDA:0,same\nFNF:2\nFNH:1\n\
+             DA:2,2\nDA:3,0\nDA:5,2\nDA:9,0\nLF:4\nLH:2\nend_of_record\n"
+        ),
+        "{info}"
+    );
+    assert_eq!(run(&["a.vyrn", "--min-coverage", "50"]).0, Some(0));
+    let (code, said) = run(&["a.vyrn", "--min-coverage", "51"]);
+    assert_eq!(code, Some(1));
+    assert!(
+        said.contains("50.0% of the lines ran, under --min-coverage 51"),
+        "{said}"
+    );
 }
