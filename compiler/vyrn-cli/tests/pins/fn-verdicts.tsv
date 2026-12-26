@@ -4238,6 +4238,7 @@ std/ui.vyrn	uiTryFnText	no, it calls `uiEmitTryFn`, which is not trap-free	no, i
 std/ui.vyrn	query	yes	no, its effect set is alloc
 std/uikit.vyrn	hintId	yes	no, its effect set is alloc
 std/uikit.vyrn	errorId	yes	no, its effect set is alloc
+std/uikit.vyrn	listId	yes	no, its effect set is alloc
 std/uikit.vyrn	noted	yes	no, its effect set is alloc
 std/uikit.vyrn	invalid	yes	no, its effect set is alloc
 std/uikit.vyrn	switchRole	yes	no, its effect set is alloc
@@ -4253,10 +4254,20 @@ std/uikit.vyrn	initials	no, it calls `String.split`, which is not trap-free	no, 
 std/uikit.vyrn	placesLine	yes	no, its effect set is alloc
 std/uikit.vyrn	where$pButtonCommand	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
 std/uikit.vyrn	where$cButtonCommand	no, it calls `panic`	no, its effect set is trap
+std/uikit.vyrn	where$pColorText	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/uikit.vyrn	where$cColorText	no, it calls `panic`	no, its effect set is trap
+std/uikit.vyrn	where$pDateText	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/uikit.vyrn	where$cDateText	no, it calls `panic`	no, its effect set is trap
 std/uikit.vyrn	where$pFieldKind	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
 std/uikit.vyrn	where$cFieldKind	no, it calls `panic`	no, its effect set is trap
+std/uikit.vyrn	where$pGroupLook	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/uikit.vyrn	where$cGroupLook	no, it calls `panic`	no, its effect set is trap
+std/uikit.vyrn	where$pSide	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/uikit.vyrn	where$cSide	no, it calls `panic`	no, its effect set is trap
 std/uikit.vyrn	where$pStepState	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
 std/uikit.vyrn	where$cStepState	no, it calls `panic`	no, its effect set is trap
+std/uikit.vyrn	where$pTimeText	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/uikit.vyrn	where$cTimeText	no, it calls `panic`	no, its effect set is trap
 std/viewstate.vyrn	stateOf	yes	no, its effect set is alloc, module-state
 std/viewstate.vyrn	shownState	yes	no, its effect set is alloc, module-state
 std/viewstate.vyrn	keepState	yes	no, its effect set is alloc, module-state
