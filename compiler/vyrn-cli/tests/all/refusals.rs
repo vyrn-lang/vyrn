@@ -1092,13 +1092,13 @@ fn census() -> Vec<Row> {
         row(
             "r203_a_forall_outside_a_result_clause.vyrn",
             "a body holds no forall",
-            "a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a parameter and `s` a `modify` parameter",
+            "a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a parameter and `s` a `modify` parameter, or as what the result has at each key of an argument, `forall j: K, f(s, j) ==> g(value, j)`",
             Kernel::Elsewhere,
         ),
         row(
             "r204_a_forall_that_is_no_frame.vyrn",
             "a result clause's forall is a frame",
-            "a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a parameter and `s` a `modify` parameter",
+            "a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a parameter and `s` a `modify` parameter, or as what the result has at each key of an argument, `forall j: K, f(s, j) ==> g(value, j)`",
             Kernel::Elsewhere,
         ),
         row(

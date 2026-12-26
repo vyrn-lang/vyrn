@@ -2370,15 +2370,18 @@ mod tests {
 
     #[test]
     fn the_method_resizes_are_fresh() {
-        // A frame is the fact judgment's (`Map.remove`), and states no length.
-        let framed = |f: &Function| {
+        // What holds at every key is the fact judgment's (`Map.remove`,
+        // `Map.keys`), and states no length.
+        let keyed = |f: &Function| {
+            use crate::core::check::{carries, frames};
             let (decls, orders) = (
                 std::collections::HashMap::new(),
                 crate::order::Names::default(),
             );
-            crate::core::check::frames(f, &decls, &orders).is_ok_and(|fs| !fs.is_empty())
+            frames(f, &decls, &orders).is_ok_and(|fs| !fs.is_empty())
+                || !carries(f, &decls, &orders).is_empty()
         };
-        let clauses = || methods().filter(|f| f.ret_clause.is_some() && !framed(f));
+        let clauses = || methods().filter(|f| f.ret_clause.is_some() && !keyed(f));
         let names: Vec<&str> = clauses().map(|f| f.name.as_str()).collect();
         assert_eq!(
             names,
