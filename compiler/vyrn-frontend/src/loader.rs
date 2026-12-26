@@ -1621,7 +1621,7 @@ pub const RT_MODULES: &[RtModule] = &[
         desugared: &["@str", "print"],
         always: false,
         global: true,
-        entries: Entries::Named(&[F64_STR]),
+        entries: Entries::Named(&[F64_STR, F32_STR]),
     },
     // The run queue, in every program that waits: such a program imports
     // `std/task`, whose `sleep` waits for a timer, or mentions `hostFetch`
@@ -1718,12 +1718,13 @@ impl RtModule {
     }
 }
 
-/// The reserved spelling of `std/num`'s float formatter, reached from `@str` and
-/// `print`. `the_float_formatter_is_std_nums` checks it against the table.
+/// The reserved spellings of `std/num`'s float formatters, one a width, reached from
+/// `@str` and `print`. `the_float_formatter_is_std_nums` checks them against the table.
 ///
 /// Not a route: a route renames a whole builtin, and only the float case of
 /// `@str` is a call.
 pub const F64_STR: &str = "num$f64Str";
+pub const F32_STR: &str = "num$f32Str";
 
 /// The reserved spelling of `std/text`'s byte check, the one statement of what a
 /// `String` may hold, reached from `stringFromBytes`. It answers 0 for bytes that

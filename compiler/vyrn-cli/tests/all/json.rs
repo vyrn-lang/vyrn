@@ -214,7 +214,7 @@ import { print } from "std/io"
     assert!(out.status.success(), "{text}");
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim(),
-        r#"{"is":[1,2],"u":3,"f":0.500000,"b":true,"s":"x"}"#,
+        r#"{"is":[1,2],"u":3,"f":0.5,"b":true,"s":"x"}"#,
         "{text}"
     );
 }

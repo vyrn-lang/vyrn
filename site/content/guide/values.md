@@ -26,6 +26,7 @@ Some results may surprise you:
 - Integers wrap at their width. There is no overflow error.
 - `/` on integers drops the fraction, and dividing by zero stops the program.
 - A conversion to a smaller type cuts the value.
+- `0.1 + 0.2` prints `0.30000000000000004`. That is what a `Float64` holds, in the fewest digits that read back the same. To print two decimals, call `toFixed(x, 2)` from [std/num](/docs/std/num.html).
 
 [integers](../../guide/integers.vyrn)
 

@@ -1,0 +1,6 @@
+<template>
+<Hint title="Keep a copy">
+    <p>The key is shown once.</p>
+    <a slot="end" href="/guide/files.html">How to save a file</a>
+</Hint>
+</template>

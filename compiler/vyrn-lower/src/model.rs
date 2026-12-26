@@ -261,6 +261,8 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
             {
                 return kind_of(&d.base, types, next);
             }
+            // A name of an integer with a rule holds the integer.
+            Some(_) if bounds(word_of(ty, types)).is_some() => return Ok(Kind::Scalar),
             Some(d) if d.type_params.is_empty() => d.base.clone(),
             _ => return Ok(Kind::Opaque),
         },
@@ -339,6 +341,16 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
             Ok(Kind::Sum { tag, variants })
         }
         _ => Ok(Kind::Opaque),
+    }
+}
+
+/// The integer or `Bool` a value of type `ty` is, where `ty` names one with a
+/// rule of its own; `ty` itself otherwise.
+fn word_of<'t>(ty: &'t Type, types: &'t Types) -> &'t Type {
+    let Type::Named(n) = ty else { return ty };
+    match types.get(n.as_str()) {
+        Some(d) if d.type_params.is_empty() && bounds(&d.base).is_some() => &d.base,
+        _ => ty,
     }
 }
 
@@ -619,8 +631,8 @@ impl Slots {
         let kinds = (body.names.iter())
             .map(|n| kind_of(&n.ty, types, &mut next))
             .collect::<Result<Vec<_>, _>>()?;
-        let windows = body.names.iter().map(|n| window(&n.ty)).collect();
-        let named = body.names.iter().map(|n| bounds(&n.ty)).collect();
+        let words = body.names.iter().map(|n| word_of(&n.ty, types));
+        let (windows, named) = words.map(|t| (window(t), bounds(t))).unzip();
         let opaque = (body.names.iter())
             .map(|n| bounds(&n.ty).is_none() && vyrn_frontend::types::mentions_param(&n.ty))
             .collect();
@@ -1016,13 +1028,13 @@ impl Slots {
             t: self.thens.clone(),
             ..Typing::default()
         };
-        for (x, ty) in names.iter().enumerate() {
+        for x in 0..names.len() {
             // A list name's own slot, where the program writes it, holds a
             // length: of an inner array it took ([`Arrays::views`]), or of
             // the list a havoc made it.
             let length = set(x).then_some((x, (0, MAX + 1)));
             match self.kind(x) {
-                Kind::Scalar => t.v.extend(bounds(ty).map(|b| (x, b))),
+                Kind::Scalar => t.v.extend(self.bounds[x].map(|b| (x, b))),
                 Kind::Array { elem } => {
                     t.a.extend(bounds(elem).map(|b| (x, b)));
                     t.v.extend(length);
@@ -2135,12 +2147,39 @@ pub fn removed(
 ) -> Result<Vec<Stmt>, Unfit> {
     let contract = contract.map(|c| Contract { oblige: false, ..c });
     let whole = contract.is_some();
-    let ss = model_of(body, slots, &std::cell::Cell::new(true), mode, contract)?;
-    let ss = match whole {
-        true => to_its_goals(body, ss),
-        false => ss,
-    };
+    let mut ss = model_of(body, slots, &std::cell::Cell::new(true), mode, contract)?;
+    if whole {
+        // What no value decides is shown before the first row, so no path to
+        // it is walked.
+        let mut fixed = Vec::new();
+        take_fixed(&mut ss, &mut fixed);
+        ss.splice(0..0, fixed);
+        ss = to_its_goals(body, ss);
+    }
     Ok(sliced(ss, slots.test, true))
+}
+
+/// Moves each check of `ss` over literals alone, a shift by a number, into
+/// `out`, one of each.
+fn take_fixed(ss: &mut Vec<Stmt>, out: &mut Vec<Stmt>) {
+    ss.retain_mut(|s| {
+        match s {
+            Stmt::Check(ps, ..) if !ps.is_empty() && ps.iter().all(|p| p.ts.is_empty()) => {
+                let check = std::mem::replace(s, Stmt::Trap);
+                if !out.contains(&check) {
+                    out.push(check);
+                }
+                return false;
+            }
+            Stmt::Block(b) | Stmt::Loop { body: b, .. } => take_fixed(b, out),
+            Stmt::Ite(_, a, b) => {
+                take_fixed(a, out);
+                take_fixed(b, out);
+            }
+            _ => {}
+        }
+        true
+    });
 }
 
 /// `ss`, the model of `body`, [`ended`] where nothing asks of its result.
@@ -2206,27 +2245,17 @@ fn jumps(ss: &[Stmt]) -> bool {
     })
 }
 
-/// Whether a row of `ss` has a goal: a check that states something, a loop's
-/// clause, or an operation that must fit.
+/// Whether a row of `ss` has a goal: a check that states something or a loop's
+/// clause. An operation past its width wraps and stops no run, so that it fits
+/// is a goal only where a check after it reads its value.
 fn asks(ss: &[Stmt]) -> bool {
-    fn fits(e: &Ex) -> bool {
-        match e {
-            Ex::Fit(_, _, e) => !matches!(**e, Ex::Call(..)),
-            Ex::Get(_, e) | Ex::Div(e, _) => fits(e),
-            Ex::Rel(_, a, b) => fits(a) || fits(b),
-            Ex::Op(_, es) => es.iter().any(fits),
-            Ex::Var(_) | Ex::Lit(_) | Ex::Len(_) | Ex::Call(..) => false,
-        }
-    }
     ss.iter().any(|s| match s {
         Stmt::Check(ps, ..) => !ps.is_empty(),
         Stmt::Loop {
             inv, quants, body, ..
         } => !quants.is_empty() || !inv.iter().all(Poly::of_a_length) || asks(body),
-        Stmt::Ite(e, a, b) => fits(e) || asks(a) || asks(b),
+        Stmt::Ite(_, a, b) => asks(a) || asks(b),
         Stmt::Block(b) => asks(b),
-        Stmt::Set(_, e) | Stmt::Push(_, e) | Stmt::Ret(e) => fits(e),
-        Stmt::Store(_, i, v) => fits(i) || fits(v),
         _ => false,
     })
 }
@@ -2278,17 +2307,25 @@ fn leaves_fields(
 ) -> bool {
     let keeps = body.id.and_then(|f| shows.keeps.get(&f));
     (keeps.into_iter().flatten()).all(|k| {
-        let Keep::Fields(k, of) = *k else { return true };
+        let (k, of, longer) = match *k {
+            Keep::Fields(k, of) => (k, of, false),
+            Keep::Longer(k, of) => (k, of, true),
+            _ => return true,
+        };
         let Some(p) = body.params.get(k) else {
             return false;
         };
         // Each name that writes through the parameter.
         let source = &body.names[p.index()].source;
+        // Each return shows how the parameter's own move
+        // ([`Arrays::keeps_shown`]).
         let names = (0..body.names.len()).filter(|n| {
             use vyrn_frontend::core::BorrowKind;
-            *n == p.index()
-                || matches!(&body.names[*n].borrow_kind,
-                    Some(BorrowKind::Param { of, .. }) if of == source)
+            match *n == p.index() {
+                true => !longer,
+                false => matches!(&body.names[*n].borrow_kind,
+                    Some(BorrowKind::Param { of, .. }) if of == source),
+            }
         });
         let lengths = |n: usize| field_lengths(slots, types, &body.names[n].ty, n, "", of);
         let Some(kept) = names.map(lengths).collect::<Option<Vec<_>>>() else {
@@ -2350,6 +2387,18 @@ fn constant(e: &Ex) -> Option<i128> {
     }
 }
 
+/// The model `row` of a check a build runs: what it checks holds past it, in
+/// each branch of the model's own test.
+fn assumed_past(row: Stmt) -> Stmt {
+    let each = |b: Vec<Stmt>| b.into_iter().map(assumed_past).collect();
+    match row {
+        Stmt::Check(ps, ..) => Stmt::Assume(ps, Vec::new()),
+        Stmt::Block(b) => Stmt::Block(each(b)),
+        Stmt::Ite(c, a, b) => Stmt::Ite(c, each(a), each(b)),
+        row => row,
+    }
+}
+
 /// `ss` with each check but an invariant's assumed, each trap a run's end,
 /// and no loop's own invariant: what is left shows the invariants alone.
 fn only_obligations(ss: Vec<Stmt>) -> Vec<Stmt> {
@@ -2407,6 +2456,109 @@ fn var_units(v: usize, out: &mut std::collections::BTreeSet<Unit>) {
             out.insert(Unit::Name(q / WIDE));
         }
     }
+}
+
+/// Atom `c` with each slot it reads as `f` gives it; `None` past `usize`.
+fn atom_moved(c: usize, f: &dyn Fn(usize) -> usize) -> Option<usize> {
+    if let Some((k, x, y)) = rel_parts(c) {
+        return rel_at(k, atom_moved(x, f)?, atom_moved(y, f)?);
+    }
+    match atomic(c) {
+        Atomic::Local(x) => Some(f(x)),
+        Atomic::Read { a, r: 1, j } => code(f(a), f(j), 1),
+        Atomic::Read { a, r, j } => code(f(a), j, r),
+    }
+}
+
+impl Poly {
+    fn moved(&self, f: &dyn Fn(usize) -> usize) -> Option<Poly> {
+        for c in self.ts.keys().flatten() {
+            atom_moved(*c, f)?;
+        }
+        self.rename(|c| atom_moved(c, f).unwrap_or(c))
+    }
+}
+
+impl Quant {
+    /// `self` with each slot as `f` gives it.
+    pub fn moved(&self, f: &dyn Fn(usize) -> usize) -> Option<Quant> {
+        let each = |ps: &[Poly]| ps.iter().map(|p| p.moved(f)).collect::<Option<_>>();
+        let k = match self.k {
+            Quant::NONE => Quant::NONE,
+            k => f(k),
+        };
+        let inner = self.inner.iter().map(|(j, p)| Some((f(*j), p.moved(f)?)));
+        Some(Quant {
+            any: self.any,
+            k,
+            lo: self.lo.moved(f)?,
+            hi: self.hi.moved(f)?,
+            inner: inner.collect::<Option<_>>()?,
+            body: each(&self.body)?,
+            guard: each(&self.guard)?,
+        })
+    }
+}
+
+fn ex_moved(e: &Ex, f: &dyn Fn(usize) -> usize) -> Ex {
+    let sub = |e: &Ex| Box::new(ex_moved(e, f));
+    let each = |xs: &[usize]| xs.iter().map(|x| f(*x)).collect();
+    match e {
+        Ex::Var(x) => Ex::Var(f(*x)),
+        Ex::Lit(i) => Ex::Lit(*i),
+        Ex::Len(a) => Ex::Len(f(*a)),
+        Ex::Get(a, i) => Ex::Get(f(*a), sub(i)),
+        Ex::Div(a, d) => Ex::Div(sub(a), *d),
+        Ex::Fit(lo, m, a) => Ex::Fit(*lo, *m, sub(a)),
+        Ex::Rel(k, a, b) => Ex::Rel(*k, sub(a), sub(b)),
+        Ex::Call(k, arrays, words) => Ex::Call(*k, each(arrays), each(words)),
+        Ex::Op(c, xs) => Ex::Op(*c, xs.iter().map(|x| ex_moved(x, f)).collect()),
+    }
+}
+
+/// `ps` with each slot as `f` gives it; `None` where an atom is past `usize`.
+pub fn polys_moved(ps: &[Poly], f: &dyn Fn(usize) -> usize) -> Option<Vec<Poly>> {
+    ps.iter().map(|p| p.moved(f)).collect()
+}
+
+/// `qs` with each slot as `f` gives it.
+pub fn quants_moved(qs: &[Quant], f: &dyn Fn(usize) -> usize) -> Option<Vec<Quant>> {
+    qs.iter().map(|q| q.moved(f)).collect()
+}
+
+/// `ss` with each slot as `f` gives it. `f` meets every slot `ss` names.
+pub fn moved(ss: &[Stmt], f: &dyn Fn(usize) -> usize) -> Option<Vec<Stmt>> {
+    let one = |s: &Stmt| {
+        Some(match s {
+            Stmt::Set(x, e) => Stmt::Set(f(*x), ex_moved(e, f)),
+            Stmt::Ite(c, a, b) => Stmt::Ite(ex_moved(c, f), moved(a, f)?, moved(b, f)?),
+            Stmt::Loop {
+                inv,
+                quants,
+                body,
+                line,
+                heads,
+                elems,
+            } => Stmt::Loop {
+                inv: polys_moved(inv, f)?,
+                quants: quants_moved(quants, f)?,
+                body: moved(body, f)?,
+                line: *line,
+                heads: polys_moved(heads, f)?,
+                elems: quants_moved(elems, f)?,
+            },
+            Stmt::Block(b) => Stmt::Block(moved(b, f)?),
+            Stmt::Ret(e) => Stmt::Ret(ex_moved(e, f)),
+            Stmt::Check(ps, r, at) => Stmt::Check(polys_moved(ps, f)?, r.clone(), *at),
+            Stmt::Store(a, i, v) => Stmt::Store(f(*a), ex_moved(i, f), ex_moved(v, f)),
+            Stmt::Push(a, v) => Stmt::Push(f(*a), ex_moved(v, f)),
+            Stmt::Pop(a) => Stmt::Pop(f(*a)),
+            Stmt::Forget(a) => Stmt::Forget(f(*a)),
+            Stmt::Assume(ps, qs) => Stmt::Assume(polys_moved(ps, f)?, quants_moved(qs, f)?),
+            Stmt::Brk | Stmt::Cont | Stmt::Trap => s.clone(),
+        })
+    };
+    ss.iter().map(one).collect()
 }
 
 /// What a slice ([`sliced`]) needs or cuts: a local or an array's length,
@@ -2787,6 +2939,8 @@ pub enum Keep {
     /// The length of each field whose bit is set, by the field's place in the
     /// record's declaration, a string or an array.
     Fields(usize, u64),
+    /// The length of none of those fields falls.
+    Longer(usize, u64),
 }
 
 impl Keep {
@@ -2796,7 +2950,8 @@ impl Keep {
         | Keep::Grows(k)
         | Keep::Shrinks(k)
         | Keep::Result(k)
-        | Keep::Fields(k, _)) = self;
+        | Keep::Fields(k, _)
+        | Keep::Longer(k, _)) = self;
         k
     }
 }
@@ -2812,6 +2967,13 @@ struct Marks {
 
 /// The most parameters [`Marks`] are kept for.
 const MARKED: usize = 7;
+
+/// The most `old(..)` operands of a callee's clause a whole-body proof keeps,
+/// and past them the most fields of [`Keep::Longer`] it marks, of the body's
+/// own parameters and of a call's arguments. The slots are the ghosts' that
+/// [`Marks`] leave.
+const OLDS: usize = 8;
+const LONGER: usize = 5;
 
 /// What whole-body proofs assume of a program and every body shows.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -2957,6 +3119,31 @@ fn field_path(p: &Place) -> Option<String> {
     }
 }
 
+/// That each array `ss` pushes to is no longer than [`LENGTHS`], those in its
+/// loops too where `within`.
+fn grown(ss: &[Stmt], within: bool) -> Vec<Poly> {
+    let mut out = Vec::new();
+    for s in ss {
+        match s {
+            Stmt::Push(a, _) => out.extend(len_at(*a).map(|n| Poly::var(n, -1).shift(LENGTHS))),
+            Stmt::Block(b) => out.extend(grown(b, within)),
+            Stmt::Ite(_, a, b) if within => {
+                out.extend([grown(a, within), grown(b, within)].concat())
+            }
+            Stmt::Loop { body, .. } if within => out.extend(grown(body, within)),
+            _ => {}
+        }
+    }
+    let mut kept: Vec<Poly> = Vec::new();
+    out.retain(|p| {
+        !kept.contains(p) && {
+            kept.push(p.clone());
+            true
+        }
+    });
+    out
+}
+
 /// `len a = x`, as pairs `0 <= p`: array `a` has as many elements as slot
 /// `x` says.
 fn tied(a: usize, x: usize) -> Vec<Poly> {
@@ -3026,7 +3213,7 @@ fn needed(body: &Body, c: &Contract, fields: bool) -> Vec<bool> {
         Arg::Place(p) => p.root().map(Val::Name),
     };
     let keeps = body.id.and_then(|f| of.keeps.get(&f));
-    let elems = |k: &&Keep| !matches!(k, Keep::Fields(..));
+    let elems = |k: &&Keep| !matches!(k, Keep::Fields(..) | Keep::Longer(..));
     for k in keeps.into_iter().flatten().filter(elems) {
         let p = body.params.get(k.param());
         need[p.map_or(0, |p| p.index())] |= p.is_some();
@@ -4472,9 +4659,7 @@ impl Arrays<'_> {
             (Calc::Add | Calc::Sub, [a, b]) if self.mode == Mode::WrapsAll => {
                 return Some(self.summed(x, e, *op == Calc::Add, a, b, every));
             }
-            (Calc::Mul, [a, Ex::Lit(c)] | [Ex::Lit(c), a])
-                if self.mode == Mode::WrapsAll && *c > 0 =>
-            {
+            (Calc::Mul, [a, Ex::Lit(c)] | [Ex::Lit(c), a]) if *c > 0 => {
                 let within = [
                     (Ex::Lit(-(-lo).div_euclid(*c)), a.clone()),
                     (a.clone(), Ex::Lit(hi.div_euclid(*c))),
@@ -4491,6 +4676,28 @@ impl Arrays<'_> {
             Stmt::Set(test, room),
             Stmt::Ite(Ex::Var(test), vec![Stmt::Set(x, e.clone())], vec![wrapped]),
         ]))
+    }
+
+    /// The rule of record name `r`'s type, where all it states is which of its
+    /// fields are equally long.
+    fn equal_columns(&self, r: Name) -> Option<Vec<Poly>> {
+        let Type::Named(t) = &self.body.names[r.index()].ty else {
+            return None;
+        };
+        let rule = self.contract?.types.get(t.as_str())?.predicate.as_ref()?;
+        let pairs = vyrn_frontend::types::predicate_equal_lengths(rule);
+        (pairs.len() == crate::elide::conjuncts(rule)).then_some(())?;
+        let mut out = Vec::new();
+        for (a, b) in pairs {
+            let length = |f: &str| {
+                let y = self.slots.field(r.index(), f)?;
+                let y = if self.slots.list(y) { len_at(y)? } else { y };
+                Some(Poly::var(y, 1))
+            };
+            let past = length(&a)?.plus(&length(&b)?, -1);
+            out.extend([past.scale(-1), past]);
+        }
+        Some(out)
     }
 
     /// The rule of the validated integer type `t` over name `n`, where its
@@ -4597,8 +4804,78 @@ impl Arrays<'_> {
             ) if self.mode != Mode::Shows && *c >= 0 && inside(*c) => {
                 Some(Stmt::Set(n.index(), any(Some((0, *c as i128 + 1)))))
             }
+            (BinOp::Rem | BinOp::Shr | BinOp::BitAnd, [Val::Name(a), Val::Name(b)])
+                if self.mode == Mode::WrapsAll =>
+            {
+                Some(self.by_signs(*op, n.index(), a.index(), b.index(), (lo, hi)))
+            }
             _ => None,
         }
+    }
+
+    /// The set of local `x` to the remainder, the shift right or the mask of
+    /// local `a` by local `b`: any value, and what the signs of the two bound
+    /// it by. A value at least zero bounds each from above, and leaves none
+    /// below zero; so does a mask at least zero. A divisor above zero bounds a
+    /// remainder. A shift by at least a literal `c` the body compares its count
+    /// with is at most a `2^c`th.
+    fn by_signs(&self, op: BinOp, x: usize, a: usize, b: usize, every: (i128, i128)) -> Stmt {
+        let var = |y| Poly::var(y, 1);
+        let over = |hi: Poly| hi.plus(&var(x), -1);
+        let assume = |ps: Vec<Poly>| vec![Stmt::Assume(ps, Vec::new())];
+        // `then` where local `y` is at least `c`.
+        let from = |y: usize, c: i128, then: Vec<Stmt>| match c == 0 && self.natural[y] {
+            true => Stmt::Block(then),
+            false => self.by_test(
+                Ex::Op(Calc::Le, vec![Ex::Lit(c), Ex::Var(y)]),
+                then,
+                Vec::new(),
+            ),
+        };
+        let mut out = vec![Stmt::Set(x, any(Some(every)))];
+        let low = vec![var(x), over(var(a))];
+        match op {
+            BinOp::Rem => {
+                let below = over(var(b)).shift(-1);
+                let above = var(x).plus(&var(b), 1).shift(-1);
+                out.push(from(b, 1, assume(vec![below, above])));
+            }
+            BinOp::BitAnd => {
+                out.push(from(b, 0, assume(vec![var(x), over(var(b))])));
+            }
+            _ => {}
+        }
+        if op == BinOp::Shr {
+            for c in self.compared(b) {
+                let part = over(var(a)).plus(&var(x), 1 - (1 << c));
+                let part = from(b, c, assume(vec![part]));
+                out.push(from(a, 0, vec![part]));
+            }
+        }
+        out.push(from(a, 0, assume(low)));
+        Stmt::Block(out)
+    }
+
+    /// The literals of `1..=62` the body compares local `y` with, at most two.
+    fn compared(&self, y: usize) -> Vec<i128> {
+        let mut out = Vec::new();
+        crate::elide::each_row(&self.body.stmts, &mut |s| {
+            let St::Let(_, Rhs::Prim(Op::Bin(op), args, _)) = s else {
+                return;
+            };
+            let ([Val::Name(n), Val::Lit(Lit::Int(c))] | [Val::Lit(Lit::Int(c)), Val::Name(n)]) =
+                &args[..]
+            else {
+                return;
+            };
+            let orders = matches!(op, BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq);
+            let c = i128::from(*c);
+            if orders && n.index() == y && (1..=62).contains(&c) && !out.contains(&c) {
+                out.push(c);
+            }
+        });
+        out.truncate(2);
+        out
     }
 
     /// The set of local `x` to `e` where each `a <= b` of `within` holds, and
@@ -5415,11 +5692,15 @@ impl Arrays<'_> {
                         .into_iter()
                         .flatten(),
                 ),
-                Keep::Fields(..) => {}
+                Keep::Fields(..) | Keep::Longer(..) => {}
                 Keep::Grows(_) | Keep::Shrinks(_) => {
                     ps.extend(self.length_moves(&p, m).into_iter().flatten())
                 }
             }
+        }
+        for (x, m) in self.own_longer().into_iter().flatten().flatten() {
+            let past = Poly::var(x, 1).plus(&Poly::var(m, 1), -1);
+            ps.extend([past.scale(-1), past]);
         }
         for k in 0..self.body.params.len() {
             let p = Place::Name(self.body.params[k]);
@@ -5459,7 +5740,7 @@ impl Arrays<'_> {
         let mut ps = Vec::new();
         for (k, of) in self.keeps() {
             // Its model shows it whole ([`leaves_fields`]).
-            if matches!(k, Keep::Fields(..)) {
+            if matches!(k, Keep::Fields(..) | Keep::Longer(..)) {
                 continue;
             }
             let goal = of.and_then(|(p, m)| {
@@ -5472,15 +5753,56 @@ impl Arrays<'_> {
                     }
                     Keep::Grows(_) => Some(vec![self.length_moves(&p, m)?[0].clone()]),
                     Keep::Shrinks(_) => Some(vec![self.length_moves(&p, m)?[1].clone()]),
-                    Keep::Fields(..) => None,
+                    Keep::Fields(..) | Keep::Longer(..) => None,
                 }
             });
+            ps.extend(goal.unwrap_or_else(|| vec![Poly::constant(-1)]));
+        }
+        for of in self.own_longer() {
+            let past = |(x, m)| Poly::var(x, 1).plus(&Poly::var(m, 1), -1);
+            let goal = of.map(|of| of.into_iter().map(past).collect());
             ps.extend(goal.unwrap_or_else(|| vec![Poly::constant(-1)]));
         }
         match ps.is_empty() {
             true => Vec::new(),
             false => vec![self.goals(ps)],
         }
+    }
+
+    /// The slot of the length of each field a [`Keep::Longer`] of `ks` names,
+    /// in the record at the place `at` says its parameter is, and the slot
+    /// that marks it: of a call's argument where `call`. `None` for one the
+    /// model holds no such slot of, or past [`LONGER`].
+    fn longer(
+        &self,
+        ks: impl IntoIterator<Item = Keep>,
+        at: impl Fn(usize) -> Option<Place>,
+        call: bool,
+    ) -> Vec<Option<Vec<(usize, usize)>>> {
+        let mut marks = 0..LONGER;
+        let first = self.slots.ghost + OLDS + usize::from(call) * LONGER;
+        (ks.into_iter())
+            .filter_map(|k| match k {
+                Keep::Longer(k, of) => Some((k, of)),
+                _ => None,
+            })
+            .map(|(k, of)| {
+                self.ghosts.known.is_empty().then_some(())?;
+                let p = at(k)?;
+                let (n, part) = path(&p)?;
+                let (ty, types) = (self.place_type(&p)?, self.contract?.types);
+                let xs = field_lengths(self.slots, types, &ty, n.index(), &part, of)?;
+                (xs.into_iter())
+                    .map(|x| Some((x, first + marks.next()?)))
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// [`Arrays::longer`] of what this body shows of its parameters.
+    fn own_longer(&self) -> Vec<Option<Vec<(usize, usize)>>> {
+        let at = |k: usize| self.body.params.get(k).copied().map(Place::Name);
+        self.longer(self.keeps().into_iter().map(|(k, _)| k), at, false)
     }
 
     /// What the callee of row `s` keeps of the arrays the call modifies: the
@@ -5550,8 +5872,20 @@ impl Arrays<'_> {
                     after.push(Stmt::Assume(vec![moves[i].clone()], Vec::new()));
                 }
                 // The call writes no slot of it ([`Arrays::modified_any`]).
-                Keep::Fields(..) => {}
+                Keep::Fields(..) | Keep::Longer(..) => {}
             }
+        }
+        let at = |k: usize| match &args.get(k)?.0 {
+            Arg::Val(Val::Name(n)) => Some(Place::Name(*n)),
+            Arg::Place(p) => Some(p.clone()),
+            Arg::Val(Val::Lit(_)) => None,
+        };
+        let longer = self.longer(self.kept(rhs).iter().copied(), at, true);
+        for (x, m) in longer.into_iter().flatten().flatten() {
+            let past = Poly::var(x, 1).plus(&Poly::var(m, 1), -1);
+            before.push(Stmt::Set(m, any(Some((0, LENGTHS + 1)))));
+            before.push(Stmt::Assume(vec![past.scale(-1), past.clone()], Vec::new()));
+            after.push(Stmt::Assume(vec![past], Vec::new()));
         }
         (before, after)
     }
@@ -6115,10 +6449,8 @@ impl Arrays<'_> {
                 }
             };
             let row = match (row, s) {
-                (Some(Stmt::Check(ps, ..)), St::Check(c))
-                    if self.kept && c.runs() || self.obliges() =>
-                {
-                    Some(Stmt::Assume(ps, Vec::new()))
+                (Some(row), St::Check(c)) if self.kept && c.runs() || self.obliges() => {
+                    Some(assumed_past(row))
                 }
                 (row, _) => row,
             };
@@ -6139,6 +6471,7 @@ impl Arrays<'_> {
                     let kept = (0..self.body.names.len()).flat_map(|x| self.invariant(x));
                     let (plain, every) = Quant::split(kept.collect(), self.slots.bound());
                     heads.extend(plain);
+                    heads.extend(grown(&body, true));
                     elems.extend(every);
                     // The elements a slot's length has stay as many.
                     for a in self.fields.iter().chain(&self.fresh) {
@@ -6159,7 +6492,13 @@ impl Arrays<'_> {
             out.extend(before);
             if let Some(s) = row {
                 self.track(&s);
+                let grown = match self.kept && self.contract.is_some() {
+                    true => grown(std::slice::from_ref(&s), false),
+                    false => Vec::new(),
+                };
                 out.push(s);
+                // The allocation of a longer array ends the run.
+                out.extend((!grown.is_empty()).then(|| Stmt::Assume(grown, Vec::new())));
             }
             out.extend(self.ruled(s));
             out.extend(self.elems_after(s));
@@ -6182,9 +6521,13 @@ impl Arrays<'_> {
 
     /// The declared result clause of the callee of row `s`, a direct call
     /// ([`Body::ensured`], or [`Contracts::states`] in a whole-body proof),
-    /// with the name the call binds, its arguments and whether the model
-    /// keeps what the clause reads as `old(..)`.
-    fn stated<'s>(&'s self, s: &'s St) -> Option<(Option<Name>, &'s [Passed], &'s Ensures, bool)> {
+    /// with the name the call binds, its arguments and the first slot that
+    /// keeps what the clause reads as `old(..)`: in a whole-body proof that
+    /// states no ghost, a ghost's.
+    fn stated<'s>(
+        &'s self,
+        s: &'s St,
+    ) -> Option<(Option<Name>, &'s [Passed], &'s Ensures, Option<usize>)> {
         let (n, rhs) = match s {
             St::Let(n, rhs) => (Some(*n), rhs),
             St::Do { rhs, .. } => (None, rhs),
@@ -6201,11 +6544,12 @@ impl Arrays<'_> {
         };
         let own = (self.body.ensured.iter()).find(|e| e.id == *g && e.solved == *solved);
         if let Some(e) = own {
-            return Some((n, args, &e.clause, true));
+            return Some((n, args, &e.clause, Some(self.slots.old)));
         }
         let contracts = self.contract.as_ref()?.contracts;
         let e = contracts.states.get(&contracts.runs(rhs)?)?;
-        Some((n, args, e, false))
+        let room = self.ghosts.known.is_empty() && e.olds().len() <= OLDS;
+        Some((n, args, e, room.then_some(self.slots.ghost)))
     }
 
     /// The value of argument `k` of `args` as the model reads it.
@@ -6220,7 +6564,7 @@ impl Arrays<'_> {
     /// The sets that keep, before the call of row `s`, what its callee's
     /// result clause reads as `old(..)`.
     fn olds_kept(&self, s: &St) -> Vec<Stmt> {
-        let Some((_, args, e, true)) = self.stated(s) else {
+        let Some((_, args, e, Some(first))) = self.stated(s) else {
             return Vec::new();
         };
         let kept = e.olds().into_iter().enumerate().map(|(j, (k, part, _))| {
@@ -6233,7 +6577,7 @@ impl Arrays<'_> {
                     (Val::Lit(_), _) => None,
                 });
             // One the model does not read is any value.
-            Stmt::Set(self.slots.old + j, was.unwrap_or_else(|| any(None)))
+            Stmt::Set(first + j, was.unwrap_or_else(|| any(None)))
         });
         kept.collect()
     }
@@ -6244,15 +6588,15 @@ impl Arrays<'_> {
     /// the clause. A comparison the model does not read is left out, which
     /// assumes less.
     fn ensured(&self, s: &St) -> Vec<Stmt> {
-        let Some((n, args, e, olds_kept)) = self.stated(s) else {
+        let Some((n, args, e, first)) = self.stated(s) else {
             return Vec::new();
         };
         let param = |k: usize| self.passed(args, k);
         let olds = e.olds();
         let old = |k: usize, part: Option<&str>| {
             let at = || (olds.iter()).position(|(m, p, _)| *m == k && p.as_deref() == part);
-            let j = olds_kept.then(at)??;
-            Some(Val::Name(Name((self.slots.old + j) as u32)))
+            let slot = first? + at()?;
+            Some(Val::Name(Name(slot as u32)))
         };
         let result = n.map(|n| self.rooted(n));
         let result = result.as_ref();
@@ -6369,6 +6713,27 @@ impl Arrays<'_> {
         Some(Stmt::Assume(polys, Vec::new()))
     }
 
+    /// That length `len` is `k` past the `k` pushes of a literal, which a
+    /// search would find by reading each.
+    fn filled(&self, len: usize, k: usize) -> Option<Stmt> {
+        let over = Poly::var(len, 1).shift(-(k as i128));
+        (self.contract.is_some() && k > 1)
+            .then(|| Stmt::Assume(vec![over.scale(-1), over], Vec::new()))
+    }
+
+    /// The length array name `place` takes with array `value`, where a slot
+    /// holds the value's length.
+    fn stored_length(&self, place: &Place, value: &Val) -> Option<Stmt> {
+        let (Place::Name(n), Val::Name(m)) = (place, value) else {
+            return None;
+        };
+        let from = self.length_of(*m).ok()?;
+        let a = self.root[n.index()];
+        let to = (self.slots.list(n.index()) && a != self.root[m.index()]).then(|| len_at(a))??;
+        let past = Poly::var(to, 1).plus(&crate::vcgen::ex_poly(&from)?, -1);
+        Some(Stmt::Assume(vec![past.scale(-1), past], Vec::new()))
+    }
+
     /// Row `s`, which the model does not read, as what it may write: a
     /// `let` or a `do` of a right-hand side that writes no other name
     /// ([`pure`]) sets its name to any value ([`Arrays::havoc`]), and a
@@ -6390,7 +6755,11 @@ impl Arrays<'_> {
             // on either way. Any other check stays a goal, so one the model
             // cannot state leaves the body outside: a proof that covered it
             // would remove a check nothing showed.
-            St::Check(c) if self.kept && c.runs() => Some(Stmt::Block(Vec::new())),
+            // A proof row is no check: the program is refused where the prover
+            // leaves one open, so none is removed with it.
+            St::Check(c) if self.kept && (c.runs() || c.rule.proof()) => {
+                Some(Stmt::Block(Vec::new()))
+            }
             // A store of one array into a name that holds its length in
             // its own slot leaves that slot the stored array's length.
             St::Store {
@@ -6403,7 +6772,11 @@ impl Arrays<'_> {
                     Err(_) => self.store_any(&Place::Name(*n)),
                 }
             }
-            St::Store { place, .. } => self.store_any(place),
+            St::Store { place, value, .. } => {
+                let mut out = vec![self.store_any(place)?];
+                out.extend(self.stored_length(place, value));
+                Some(Stmt::Block(out))
+            }
             // A take leaves a hole, which the kernel lets no row read before
             // a store fills it, so what its slots say stands for nothing. The
             // list it takes from a field is as long as the field's slot says.
@@ -6576,7 +6949,7 @@ impl Arrays<'_> {
         let x = n.index();
         Some(match self.slots.kind(x) {
             Kind::Opaque => Stmt::Block(Vec::new()),
-            Kind::Scalar => Stmt::Set(x, any(bounds(&self.body.names[x].ty))),
+            Kind::Scalar => Stmt::Set(x, any(self.slots.bounds[x])),
             Kind::Record { first, fields } => Stmt::Block(
                 (fields.iter().enumerate())
                     .filter_map(|(i, f)| {
@@ -7024,7 +7397,8 @@ impl Arrays<'_> {
                 let elems = self.elements(n.index(), vs).ok_or("matched above")?;
                 let pushes = elems.into_iter().map(|e| Stmt::Push(n.index(), e));
                 self.sized.push(n.index());
-                Stmt::Block(std::iter::once(empty).chain(pushes).collect())
+                let filled = self.filled(len, vs.len());
+                Stmt::Block(std::iter::once(empty).chain(pushes).chain(filled).collect())
             }
             // Any other array literal no loop encloses holds as many
             // elements as it lists, each any value: its slots are read
@@ -7053,7 +7427,8 @@ impl Arrays<'_> {
                     .bytes()
                     .map(|b| Stmt::Push(n.index(), Ex::Lit(b.into())));
                 self.sized.push(n.index());
-                Stmt::Block(std::iter::once(empty).chain(bytes).collect())
+                let filled = self.filled(len, text.len());
+                Stmt::Block(std::iter::once(empty).chain(bytes).chain(filled).collect())
             }
             St::Let(n, _) if self.slots.list(n.index()) => {
                 return Err("an array other than a name's")
@@ -7100,7 +7475,7 @@ impl Arrays<'_> {
                 if let (true, Some(m)) = (self.kept, widened(self.body, *n, rhs)) {
                     let (x, y) = (Poly::var(n.index(), 1), Poly::var(m.index(), 1));
                     return Ok(Some(Stmt::Block(vec![
-                        Stmt::Set(n.index(), any(bounds(&self.body.names[m.index()].ty))),
+                        Stmt::Set(n.index(), any(self.slots.bounds[m.index()])),
                         Stmt::Assume(vec![x.plus(&y, -1), y.plus(&x, -1)], Vec::new()),
                     ])));
                 }
@@ -7419,6 +7794,12 @@ impl Arrays<'_> {
                     let ps = self.scalar(*n, t).ok_or("a rule outside the fragment")?;
                     Stmt::Check(ps, c.rule, self.sited(c.site))
                 }
+                Guard::Rule(r) => {
+                    let ps = self
+                        .equal_columns(*r)
+                        .ok_or("a rule outside the fragment")?;
+                    Stmt::Check(ps, c.rule, self.sited(c.site))
+                }
                 Guard::NonZero(Val::Lit(Lit::Int(k))) if *k != 0 => {
                     Stmt::Check(vec![], c.rule, self.sited(c.site))
                 }
@@ -7471,6 +7852,15 @@ impl Arrays<'_> {
 fn ex(rhs: &Rhs, slots: &Slots, w: Option<(i128, u128)>) -> Result<Ex, Unfit> {
     let (op, args) = match rhs {
         Rhs::Val(v) => return val(v, slots, w),
+        // A value of a type with a rule is the value the rule was asked of.
+        Rhs::Call {
+            kind: Callee::Named | Callee::Proven,
+            args,
+            ..
+        } if matches!(args[..], [(Arg::Val(Val::Name(_)), _)]) => match &args[..] {
+            [(Arg::Val(v), _)] => return val(v, slots, w),
+            _ => return Err("a call"),
+        },
         // An operator on arrays, a string's equality, reads their contents,
         // which no slot holds.
         Rhs::Prim(_, args, _)

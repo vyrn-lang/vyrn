@@ -149,8 +149,7 @@ const CENSUS: &[(&str, Why, &str)] = &[
     ("@clz", Measured, "1.9x native (2.04 ms against 1.05 ms per 4 M counts) / 51x wasm (801 ms against 16 ms per 67 M), against a five-step binary search"),
     ("@ctz", Measured, "1.0x native (0.93 ms against 0.94 ms) / 14x wasm (196 ms against 14 ms), against `popcount((x & -x) - 1)`"),
     ("@popcount", Measured, "1.0x native (0.76 ms against 0.76 ms) / 6.2x wasm (101 ms against 16 ms), against the SWAR sum"),
-    // The interpreter's `{:.6}` float rendering is kept as the differential
-    // oracle; floats render through `std/num`'s `f64Str`. The scalar rendering
+    // Floats render through `std/num`'s `f64Str` and `f32Str`. The scalar rendering
     // is the seed a `Show` declaration overrides, one lowering per engine.
     ("@str", Measured, "integer rendering: a Vyrn digit loop is 150 ns against 60 ns (2.5x), on every print"),
     ("@concat", Measured, "9.7x native / 11x wasm (580 ns against 60 ns): a Vyrn join must revalidate UTF-8"),

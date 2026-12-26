@@ -19,10 +19,12 @@ const html = execFileSync(fileURLToPath(new URL(`../compiler/target/release/${ex
 
 // What assistive technology reads of each section, one row per node of a role in `READ`.
 const READ = new Set([
-  "alert", "button", "checkbox", "columnheader", "combobox", "dialog", "image", "link", "list", "menu", "menuitem",
-  "navigation", "note", "option", "progressbar", "radio", "region", "rowheader", "separator", "slider", "status",
+  "ColorWell", "Date", "InputTime", "alert", "button", "checkbox", "columnheader", "combobox", "dialog", "image", "link", "list", "menu", "menuitem",
+  "navigation", "note", "option", "progressbar", "radio", "region", "rowheader", "separator", "slider", "spinbutton", "status",
   "switch", "tab", "table", "tablist", "tabpanel", "textbox",
 ]);
+// A field the browser builds out of parts of its own, which differ between languages and versions.
+const WHOLE = new Set(["ColorWell", "Date", "InputTime"]);
 const STATES = ["checked", "disabled", "expanded", "invalid", "pressed", "required", "selected"];
 
 const expected = {
@@ -36,6 +38,8 @@ const expected = {
     "Dialog DialogButton": ["button Read the terms"],
     "Collapsible": [],
     "RadioGroup": ["radio Free", "radio Pro checked"],
+    "CheckboxGroup": ["checkbox Art", "checkbox Books checked"],
+    "TipButton": ["button Store (Keeps a draft)"],
     "CodeBlock CopyButton": ["button Copy"],
     "ThemeButton": ["button Theme: System"],
   },
@@ -47,15 +51,22 @@ const expected = {
     "Button": ["button Save", "link Cancel", "button Delete disabled"],
     "Card": [],
     "Checkbox": ["checkbox News checked (Monthly)", "switch Beta"],
+    "CheckboxGroup Group Notes": ["checkbox Art", "checkbox Books checked"],
+    "ColorInput": ["ColorWell Accent"],
+    "Combobox": ["combobox City"],
+    "DateInput": ["Date Start"],
     "Dialog DialogButton": ["button Read the terms"],
+    "Drawer": ["button Cart"],
     "Empty": [],
     "Input Field": ["textbox Email invalid (Not an address Used to sign in)"],
     "FileInput": ["button Photo"],
     "Kbd": [],
     "Menu MenuItem": ["button Page"],
     "Pagination": ["navigation Posts", "list", "link 1", "link 4", "link 5", "link 6", "link 10"],
+    "NumberInput": ["spinbutton Seats"],
     "Popover": ["button Share"],
     "Progress": ["progressbar Upload"],
+    "RadioGroup": ["radio Art", "radio Books checked"],
     "Select": ["combobox Size", "option Small selected", "option Large"],
     "Separator": ["separator"],
     "Skeleton": ["status"],
@@ -65,6 +76,8 @@ const expected = {
     "Tabs TabPane": ["tablist Package manager", "tab npm selected", "tab Bun", "tab pnpm", "tabpanel npm"],
     "Textarea": ["textbox Message required"],
     "Timeline": ["list"],
+    "TimeInput": ["InputTime At"],
+    "TipButton": ["button Store (Keeps a draft)"],
     "User": [],
   },
 };
@@ -152,7 +165,12 @@ try {
       if (!selector) return (await send("Accessibility.getFullAXTree")).nodes.filter((n) => !n.ignored);
       const { result } = await send("Runtime.evaluate", { expression: `document.querySelector(${JSON.stringify(selector)})` });
       const { nodes } = await send("Accessibility.queryAXTree", { objectId: result.objectId });
-      return nodes.filter((n) => !n.ignored);
+      const byId = new Map(nodes.map((n) => [n.nodeId, n]));
+      const inField = (n) => {
+        const up = byId.get(n.parentId);
+        return up !== undefined && (WHOLE.has(up.role?.value) || inField(up));
+      };
+      return nodes.filter((n) => !n.ignored && !inField(n));
     }
     const stated = (node) => {
       const on = (name) => String(node.properties?.find((p) => p.name === name)?.value.value) === "true";
@@ -202,14 +220,17 @@ try {
         return controls.length;
       })()`);
       const stops = [];
-      for (let i = 0; i < controls; i += 1) {
+      // A date field has a stop for each of its parts, so a control may take more than one.
+      for (let i = 0; i < 2 * controls && stops.length < controls; i += 1) {
         await press("Tab");
-        stops.push(await run(`(() => {
+        const stop = await run(`(() => {
           const el = document.activeElement;
           const { outlineStyle, outlineWidth } = getComputedStyle(el);
           return { at: controls.indexOf(el), ring: outlineStyle !== "none" && parseFloat(outlineWidth) > 0, what: el.outerHTML.slice(0, 80) };
-        })()`));
+        })()`);
+        if (stop.at !== stops.at(-1)?.at) stops.push(stop);
       }
+      assert.equal(stops.length, controls);
       assert.deepEqual(stops.map((s) => s.at), stops.map((_, i) => i));
       assert.deepEqual(stops.filter((s) => !s.ring), []);
     });
@@ -278,6 +299,52 @@ try {
         assert.deepEqual(await open(), [false, true]);
       });
     }
+
+    for (const [kit, tip] of [["components", "#save-tip"], ["uikit", "#save-tip-2"]]) {
+      await test(`std/${kit}: a tip shows on focus and under the pointer, and Escape closes it`, async () => {
+        await goto(url);
+        const seen = () => run(`getComputedStyle(document.querySelector("${tip}")).visibility === "visible"`);
+        assert.equal(await seen(), false);
+        await focus(`[aria-describedby="${tip.slice(1)}"]`);
+        assert.equal(await seen(), true);
+        await press("Escape");
+        assert.equal(await seen(), false);
+        await focus("[data-cycle]");
+        await focus(`[aria-describedby="${tip.slice(1)}"]`);
+        assert.equal(await seen(), true);
+        const under = await run(`(() => {
+          const [b, t] = [document.querySelector('[aria-describedby="${tip.slice(1)}"]'), document.querySelector("${tip}")].map((el) => el.getBoundingClientRect());
+          return t.top >= b.bottom - 1 && t.top < b.bottom + 12 && t.left < b.right && t.right > b.left;
+        })()`);
+        assert.equal(under, true, "the tip stands under its button");
+        await focus("[data-cycle]");
+        const at = await run(`(() => { const el = document.querySelector('[aria-describedby="${tip.slice(1)}"]'); el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+        assert.equal(await seen(), true);
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+        assert.equal(await seen(), false);
+      });
+    }
+
+    await test("a drawer stands at its edge, takes the focus and gives it back", async () => {
+      await goto(url);
+      await focus("[commandfor=cart]");
+      await press("Enter");
+      assert.deepEqual((await read()).filter((n) => READ.has(n.role.value)).map(stated), ["dialog Your cart", "button Close"]);
+      const { right, top, high, wide } = await run(`(() => { const r = document.querySelector("#cart").getBoundingClientRect(); return { right: r.right, top: r.top, high: r.height === innerHeight, wide: document.documentElement.clientWidth }; })()`);
+      assert.deepEqual([right, top, high], [wide, 0, true]);
+      await press("Escape");
+      assert.equal(await focused(), "Cart");
+    });
+
+    await test("the browser holds a number to its bounds and an arrow key moves a bar of answers", async () => {
+      await goto(url);
+      await run('document.querySelector("#seats").value = "12"');
+      assert.equal(await run('document.querySelector("#seats").validity.rangeOverflow'), true);
+      await focus("[name=view]:checked");
+      await press("ArrowLeft");
+      assert.equal(await run('document.querySelector("[name=view]:checked").value'), "a");
+    });
 
     await test("a popover closes on Escape and gives the focus back", async () => {
       await goto(url);

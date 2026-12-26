@@ -1,0 +1,25 @@
+<script>
+props {
+    /// The id of the tip.
+    id: String,
+    /// What the tip says. It is read after the button's name.
+    tip: String,
+}
+</script>
+<template>
+<span class="holder"><slot name="button"><button type="button" :aria-describedby="id"><slot/></button></slot><span class="tip" role="tooltip" :id="id">{{ tip }}</span></span>
+</template>
+<style>
+.holder { display: inline-block; anchor-name: --tip; anchor-scope: --tip; }
+.tip {
+    position: absolute;
+    position-anchor: --tip;
+    position-area: block-end;
+    position-try-fallbacks: flip-block;
+    z-index: 1;
+    width: max-content;
+    max-width: min(16rem, 100vw);
+    visibility: hidden;
+}
+.holder:is(:hover, :focus-within) > .tip:not([data-state="closed"]) { visibility: visible; }
+</style>

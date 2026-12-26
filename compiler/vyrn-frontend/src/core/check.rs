@@ -68,6 +68,9 @@ pub enum Why {
     Rule,
     /// A guard with no linear form.
     Nonlinear,
+    /// The fact walk removes it, and the logic kernel has no proof that the
+    /// function never traps without it.
+    NoProof,
 }
 
 /// What a failed check raises.
