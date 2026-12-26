@@ -1052,6 +1052,12 @@ makes the reply `badResponse`; a body is any bytes. The embedded host (`vyrn-cli
 the native host (`wasi_net.c`) and `web/wasi-min.js` each produce these bytes,
 and `tests/all/fetch.rs` holds the three to one output.
 
+A std module `<stem>.page.vyrn` is the page twin of `<stem>`: a load for a page
+reads it wherever the program imports `std/<stem>` (`loader::PAGE_MODULES`,
+`LoadOptions::page`), and the two export the same functions. A load is for a page
+where its root is the entry of a `browser` artifact, where `vyrn build --target
+wasm` builds a root that is no artifact's entry, and in the playground.
+
 `hostProcess`'s request is `run`, with a program, its folder, whether it shares
 the standard streams, its arguments, its variables and its input, or `signal`.
 The reply is `ok`, the exit code and both outputs; `notFound`, `denied` or

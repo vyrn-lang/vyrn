@@ -5503,7 +5503,11 @@ fn build(call: &Call) -> Outcome {
             )))
         }
     };
-    let (p, path) = call.root()?;
+    let (mut p, path) = call.root()?;
+    // A wasm module runs in a page unless its artifact says where else.
+    let artifact = (p.opts.artifacts.as_ref()).and_then(|m| m.artifact_for(&dos_to_slash(&path)));
+    p.opts.page =
+        wasm && artifact.is_none_or(|a| a.target == vyrn_frontend::artifacts::Target::Browser);
     build_to(
         &p,
         &path,

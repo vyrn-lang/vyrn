@@ -78,6 +78,8 @@ fn no_two_std_modules_export_the_same_name() {
         .expect("read std/")
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|x| x == "vyrn"))
+        // A page twin exports the names of the module it stands for.
+        .filter(|p| !p.to_string_lossy().ends_with(".page.vyrn"))
         .collect();
     files.sort();
     assert!(files.len() > 20, "only {} std modules found", files.len());

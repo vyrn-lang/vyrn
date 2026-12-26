@@ -580,7 +580,12 @@ pub fn resolve_spec(spec: &str, importer: &str, opts: &LoadOptions) -> Result<St
             .std_root
             .as_deref()
             .ok_or_else(crate::manifest::std_root_missing)?;
-        return Ok(normalize(&with_ext(format!("{root}/{rest}"))));
+        let twin = if opts.page && PAGE_MODULES.contains(&rest) {
+            ".page"
+        } else {
+            ""
+        };
+        return Ok(normalize(&with_ext(format!("{root}/{rest}{twin}"))));
     }
     if spec.starts_with("http://") {
         return Err(format!(
@@ -644,6 +649,11 @@ pub fn resolve_spec(spec: &str, importer: &str, opts: &LoadOptions) -> Result<St
     ))
 }
 
+/// The std modules with a page twin: `std/<stem>.page.vyrn` stands for `std/<stem>` in a
+/// load for a page ([`LoadOptions::page`]), whose host lacks what the module needs. The two
+/// export the same functions. `build.rs` lists them from the std tree.
+pub const PAGE_MODULES: &[&str] = include!(concat!(env!("OUT_DIR"), "/page_modules.rs"));
+
 /// Options for a load: the std root and the manifest's dependency aliases.
 /// `aliases` maps a bare specifier (`"pad"`) to a real one; a relative target
 /// resolves against `alias_base`, not the importing file.
@@ -660,6 +670,10 @@ pub struct LoadOptions {
     /// The artifacts the manifest declares, or `None`. The floor
     /// ([`crate::floor`]) runs only when the root is one artifact's entry point.
     pub artifacts: Option<crate::artifacts::ArtifactMap>,
+    /// Whether the program runs in a page, so each of [`PAGE_MODULES`] is its page twin. A
+    /// load whose root is the entry of a `browser` artifact sets it itself; a generator
+    /// runs on the machine that compiles, so its load clears it.
+    pub page: bool,
     /// The modules the manifest's `proved` key names ([`Program::proved`]).
     pub proved: crate::manifest::Proved,
     /// The C libraries the manifest names.
@@ -1279,15 +1293,16 @@ pub const LOGIC_SPEC: &str = "std/logic";
 
 /// Whether `spec` has no reader outside the compiler: a module behind the
 /// runtime fence, `std/builtins`, which only the table `prelude::BUILT_IN`
-/// and `prelude::built_in_member` read, and `std/arrayprotocols`, which only
-/// the tables `prelude::methods` writes read. Listings for readers (`vyrn doc --std`, the site's
+/// and `prelude::built_in_member` read, `std/arrayprotocols`, which only the
+/// tables `prelude::methods` writes read, and a page twin ([`PAGE_MODULES`]),
+/// which no import names. Listings for readers (`vyrn doc --std`, the site's
 /// reference) leave these modules out; one predicate keeps the fence and the
 /// listings in agreement.
 pub fn is_fenced(spec: &str) -> bool {
     matches!(
         spec,
         MEM_SPEC | RUNTIME_SPEC | "std/builtins" | "std/arrayprotocols"
-    )
+    ) || spec.ends_with(".page")
 }
 
 /// Returns the one std module that exports the function `name` to every
@@ -2123,6 +2138,14 @@ fn load_modules(
     (Vec<Diagnostic>, crate::origin::OriginMaps),
 > {
     let root_key = normalize(root_path);
+    let paged = (opts.artifacts.as_ref())
+        .and_then(|m| m.artifact_for(&root_key))
+        .filter(|a| a.target == crate::artifacts::Target::Browser)
+        .map(|_| LoadOptions {
+            page: true,
+            ..opts.clone()
+        });
+    let opts = paged.as_ref().unwrap_or(opts);
     let mut w = Work {
         modules: Vec::new(),
         states: HashMap::new(),
@@ -3478,7 +3501,7 @@ fn std_root_file(key: &str, opts: &LoadOptions) -> bool {
 /// outermost load of a host that emits nothing does: an emitting host, a
 /// generator's load and the floor read bodies.
 pub fn std_given(opts: &LoadOptions) -> bool {
-    !crate::movecheck::emitting() && opts.nest.depth == 0 && opts.artifacts.is_none()
+    !crate::movecheck::emitting() && opts.nest.depth == 0 && opts.artifacts.is_none() && !opts.page
 }
 
 /// Whether this load gives each non-generic std function no run reaches
@@ -3492,6 +3515,7 @@ fn gives_unrun(opts: &LoadOptions) -> bool {
     crate::movecheck::host() == crate::movecheck::Host::Emit
         && opts.nest.depth == 0
         && opts.artifacts.is_none()
+        && !opts.page
         && !gen_cache_off()
 }
 
@@ -5519,6 +5543,7 @@ pub(crate) fn generator_opts(opts: &LoadOptions, caller: &str) -> Result<LoadOpt
     }
     let mut inner = opts.clone();
     inner.root_spans = None;
+    inner.page = false;
     inner.nest.depth += 1;
     inner.nest.gen = None;
     inner.nest.importers.push(caller.to_string());
