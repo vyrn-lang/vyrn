@@ -1274,7 +1274,10 @@ fn resolve_token<'a, M>(
     member: impl FnOnce() -> Option<M>,
 ) -> Option<Named<'a, M>> {
     if !is_member_position(analysis, tok) {
-        if let Some(b) = local_at(analysis, tok) {
+        // `n` in `Line { n: n }` labels the field, whatever local has the name.
+        let at = (tok.line, tok.col);
+        let label = analysis.members.fields.contains_key(&at);
+        if let Some(b) = local_at(analysis, tok).filter(|b| !label || (b.line, b.col) == at) {
             return Some(Named::Local(b));
         }
         if let Some(d) = declared_here(analysis, tok) {

@@ -1128,3 +1128,33 @@ fn any(list: Array<any Area>) -> Int64 { return list[0].area() }
         assert_eq!(r.target_line, want, "{line}: {before}");
     }
 }
+
+/// A field's label is the field where a local has its name too, and a binder
+/// that a pattern takes by place is a local, whatever field it is named like.
+#[test]
+fn a_label_is_its_field_beside_a_local_of_that_name() {
+    let src = "type Pair = { a: Int64, b: Int64 }
+type Lone = { c: Int64 }
+type Some2 = Pair | Lone
+fn main() -> Int64 {
+    let a = 4
+    let p = Pair { a: a, b: 2 }
+    let Pair { a: x, b: y } = p
+    let s: Some2 = Pair { a: x, b: y }
+    return match s {
+        Pair(b, a) => b - a,
+        Lone(c) => c,
+    }
+}
+";
+    let an = analyze(src);
+    assert!(an.diagnostics.is_empty(), "{:?}", an.diagnostics);
+    let named = |line, col| {
+        let refs = vyrn_frontend::references(&an, line, col);
+        refs.iter().map(|r| (r.line, r.col)).collect::<Vec<_>>()
+    };
+    assert_eq!(named(1, 15), [(1, 15), (6, 20), (7, 16), (8, 27)]);
+    assert_eq!(named(5, 9), [(5, 9), (6, 23)]);
+    assert_eq!(named(10, 14), [(10, 14), (10, 23)]);
+    assert_eq!(named(10, 17), [(10, 17), (10, 27)]);
+}
