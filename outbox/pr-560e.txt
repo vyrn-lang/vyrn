@@ -10,7 +10,6 @@ The parts of Vyrn that had no page get one, and a new section shows how to do on
 - Web, new: pages and routes, translations, APIs (typed calls, REST, GraphQL, OpenAPI), live updates. Rewritten: views, styling, a web server.
 - Tooling, rewritten: commands, projects, tests.
 - How-to, a new section. Six short pages: text, encodings, sorting and grouping, graphs, a directory walk, requests. Three projects built from small modules with tests: a calculator, a to-do list, a guest book. A last page picks the programs of `examples/` worth reading.
-- An imported module's `main` is no longer the program's. `vyrn test` crashed on a file that imports a module with a `main`, and `vyrn run` on a file without one ran the imported one. It is refused now.
 - The site matched a program to a std function by the bare member name. It now matches `Gpu.open(` by its type, so two types may share a member name.
 - The new programs found a compiler fault, fixed in its own commit: `vyrn test` crashed on a file that imports a module with its own `main`, and `vyrn run` on a file with no `main` ran the imported one. The link now renames every `main` but the root's.
 
@@ -29,7 +28,7 @@ The parts of Vyrn that had no page get one, and a new section shows how to do on
 
 - [x] `cargo fmt --all --check`
 - [x] `cargo build --release -p vyrn-cli`, 0 warnings
-- [x] `cargo nextest run --release --workspace`: 2,254 passed
-- [x] ignored suites: 107 pin tests, wasmhash, and the 25 of fixtures, effects, typed, verdicts, parallel, coretables and kernel; the pins were rewritten, and no wasm row moved
+- [x] `cargo nextest run --release --workspace`: 2,256 passed
+- [x] ignored suites: 117 pin tests, wasmhash, std's proofs, and those of fixtures, effects, typed, verdicts, parallel, coretables and kernel; the pins were rewritten, and no wasm row moved
 - [x] LSP suite: 190 passed
 - [x] the site's own tests, its export and the node tests: 99 passed, with every runnable program compiled by the playground
