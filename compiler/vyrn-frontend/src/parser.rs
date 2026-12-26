@@ -622,48 +622,37 @@ pub(crate) fn may_rebuild(name: &str, answers: &HashSet<String>) -> bool {
 }
 
 /// Whether a statement's call `e` has a place to write its array back to, or
-/// needs none. `sq.push(v)` writes to `sq`, `r.f.push(v)` to `r.f`, `a[i].push(v)`
-/// to `a[i]`. Any other receiver (a temporary, `r.a.b.push(v)`) is a refusal, not
-/// a silent write to a copy.
+/// needs none ([`write_back`]). Any other receiver, a temporary, is a refusal,
+/// not a silent write to a copy.
 pub(crate) fn push_has_place(view: View<'_>, open: usize, answers: &HashSet<String>) -> bool {
-    let e = Build::read(view, open, answers).expr();
+    let mut e = Build::read(view, open, answers).expr();
     !matches!(&e, Expr::Call { name, .. } if crate::prelude::rebuilds(name))
-        || write_back(&e).is_some()
+        || write_back(&mut e).is_some()
 }
 
 /// The place a rebuild call such as `x.push(v)` writes back to when its value
-/// is discarded, or the push lands on a copy: its root's name and id, and the
-/// steps below the root, root first. `sq.push(v)` is `sq = @push(sq, v)`,
-/// `r.f.push(v)` is `r.f = @push(r.f, v)`, `a[i].f.push(v)` is
-/// `a[i].f = @push(a[i].f, v)`; [`hoist_operands`] keeps an index that calls to
-/// one evaluation. `pop`, `swapRemove` and `remove` return a value and mutate, so
-/// they stay calls over their place. `None` where `e` is no rebuild call over
-/// one of these places.
-fn write_back(e: &Expr) -> Option<(&str, Id, Vec<At<'_>>)> {
-    let Expr::Call { name, args, .. } = e else {
-        return None;
-    };
-    if !crate::prelude::rebuilds(name) {
-        return None;
+/// is discarded, or the push lands on a copy. `sq.push(v)` is
+/// `sq = @push(sq, v)`, `r.f.push(v)` is `r.f = @push(r.f, v)`,
+/// `a[i].f.push(v)` is `a[i].f = @push(a[i].f, v)`; [`hoist_operands`] keeps an
+/// index that calls to one evaluation. `pop`, `swapRemove` and `remove` return
+/// a value and mutate, so they stay calls over their place. `None` where `e` is
+/// no rebuild call over a variable, a field or an element of one.
+fn write_back(e: &mut Expr) -> Option<&mut Expr> {
+    fn has_root(e: &Expr) -> bool {
+        match e {
+            Expr::Var { .. } => true,
+            Expr::Field { expr, .. } => has_root(expr),
+            Expr::Call { name, args, .. } => {
+                name == crate::project::AT && args.len() == 2 && has_root(&args[0])
+            }
+            _ => false,
+        }
     }
-    let mut steps = Vec::new();
-    let mut place = args.first()?;
-    loop {
-        place = match place {
-            Expr::Var { name, id, .. } => {
-                steps.reverse();
-                return Some((name.as_str(), *id, steps));
-            }
-            Expr::Field { expr, field, .. } => {
-                steps.push(At::Field(field));
-                expr
-            }
-            Expr::Call { name, args, .. } if name == crate::project::AT && args.len() == 2 => {
-                steps.push(At::Index(&args[1]));
-                &args[0]
-            }
-            _ => return None,
-        };
+    match e {
+        Expr::Call { name, args, .. } if crate::prelude::rebuilds(name) => {
+            args.first_mut().filter(|place| has_root(place))
+        }
+        _ => None,
     }
 }
 
@@ -748,30 +737,32 @@ fn hoist_operands(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) {
 /// the `let`s of [`hoist_operands`] it pushes to `once`; `None`, with `e`
 /// untouched, where `e` is no such call.
 fn stored(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) -> Option<Stmt> {
-    write_back(e)?;
-    if let Expr::Call { args, .. } = e {
-        hoist_operands(&mut args[0], line, once);
-    }
-    let (recv, id, steps) = write_back(e)?;
-    let (recv, at) = (recv.to_string(), id.col());
-    let mut steps: Vec<Step> = steps.into_iter().map(At::to_step).collect();
-    let leaf = steps.pop();
-    let e = std::mem::replace(e, Expr::Bool(false, Id::NEW));
-    Some(match leaf {
-        None => Stmt::Assign {
-            id: Id::at(at),
-            name: recv,
-            value: e,
-            line,
-        },
-        Some(leaf) => Stmt::Store {
-            id: Id::at(at),
-            name: recv,
-            base: steps,
+    let place = write_back(e)?;
+    hoist_operands(place, line, once);
+    let step = store_target(place);
+    let root = match place {
+        Expr::Var { name, id, .. } => Some((name.clone(), Id::at(id.col()))),
+        _ => None,
+    };
+    let value = std::mem::replace(e, Expr::Bool(false, Id::NEW));
+    Some(match (step, root) {
+        (Some((id, name, base, leaf)), _) => Stmt::Store {
+            id,
+            name,
+            base,
             leaf,
-            value: e,
+            value,
             line,
         },
+        (None, root) => {
+            let (name, id) = root.expect("a place with no step is a name");
+            Stmt::Assign {
+                id,
+                name,
+                value,
+                line,
+            }
+        }
     })
 }
 
