@@ -1,0 +1,2 @@
+an_any_protocol_holds_no_member_that_changes_it_and_waits.vyrn:16:0: `any Step` cannot hold every value given to it: `A`'s `step` changes `self` and waits, and a wait that is cancelled would leave nothing in it
+  fix: return what changes from a member that takes `self` or `consume self`

@@ -8874,7 +8874,7 @@ impl<'a> Checker<'a> {
             }
             if let Err(off) = crate::codec::encodable(&at, self) {
                 if let Some(p) = crate::any::inside(&at, self) {
-                    return Err(cerr!(line, AnyUncoded, shown = "toJson", p, ty = at));
+                    return Err(cerr!(line, AnyUncoded, shown = name, p, ty = at));
                 }
                 return Err(cerr!(line, ToJsonUncodable, off));
             }

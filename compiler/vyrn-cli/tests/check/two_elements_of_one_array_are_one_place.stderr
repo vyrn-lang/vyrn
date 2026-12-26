@@ -1,1 +1,6 @@
-a_modify_element_is_refused.vyrn:9:5: `swap` argument 1 is `modify`; pass a mutable variable, not a temporary
+two_elements_of_one_array_are_one_place.vyrn:12:0: `xs[..]` is passed to `swap` as `modify` and read again in the same call: a `modify` borrow is exclusive
+  fix: `xs.copy()` for the second argument
+  fix: or split the call so the two accesses do not overlap
+two_elements_of_one_array_are_one_place.vyrn:13:0: `xs[..]` is passed to `put` as `modify` and read again in the same call: a `modify` borrow is exclusive
+  fix: `xs.copy()` for the second argument
+  fix: or split the call so the two accesses do not overlap
