@@ -26,7 +26,7 @@ Site {
                 heading: "The guide",
                 unit: "Chapter",
                 suffix: "the Vyrn guide",
-                intro: "{pages} chapters, from the first program to a command-line tool, for a developer who knows one other language. Each chapter builds on the ones before it. The web stack and the toolchain have their own sections: [Web](/web.html) and [Tooling](/tooling.html).",
+                intro: "{pages} chapters, from the first program to a command-line tool, for a developer who knows one other language. Each chapter builds on the ones before it. For one job at a time, see [How-to](/howto.html). The web stack and the toolchain have their own sections: [Web](/web.html) and [Tooling](/tooling.html).",
                 notes: [
                     Note { heading: "Code blocks", text: "Every code block in this documentation is a file in `site/guide/`: {programs} programs, each run while the pages were built. The output under a block is what that program printed. The run link opens the whole source in the playground." },
                 ],
@@ -36,7 +36,25 @@ Site {
                 Group { name: "The memory model", icon: "archive", modules: [] },
                 Group { name: "Abstractions", icon: "code", modules: [] },
                 Group { name: "Programs", icon: "activity", modules: [] },
+                Group { name: "Speed", icon: "clock", modules: [] },
                 Group { name: "Proofs", icon: "checkmark", modules: [] },
+            ],
+        },
+        Area {
+            path: "/howto",
+            label: "How-to",
+            icon: "checkmark",
+            shelf: Some(Shelf {
+                heading: "How-to",
+                unit: "Page",
+                suffix: "Vyrn docs",
+                intro: "One job on each page, with a program to copy. Then three small projects, built step by step.",
+                notes: [],
+            }),
+            groups: [
+                Group { name: "Text and data", icon: "file", modules: [] },
+                Group { name: "Files and network", icon: "link", modules: [] },
+                Group { name: "Projects", icon: "code", modules: [] },
             ],
         },
         Area {
@@ -101,6 +119,7 @@ Site {
                 Group { name: "Reference", icon: "activity", modules: [] },
                 Group { name: "Text and bytes", icon: "file", modules: ["codecs", "hash", "num", "scan", "strings", "text"] },
                 Group { name: "Data", icon: "archive", modules: ["arrays", "bigint", "decimal", "json", "jsondec", "jsonread", "map", "math", "random", "set", "slots", "storage", "stream", "symbolmap", "von"] },
+                Group { name: "Security", icon: "bookmark", modules: ["crypto", "csrf", "password", "uuid"] },
                 Group { name: "Web", icon: "link", modules: ["answer", "attr", "components", "compress", "connect", "cookies", "deflate", "dom", "event", "forms", "graphql", "html", "htmldiff", "htmljson", "htmlspec", "http", "http1", "httpclient", "httpwire", "i18n", "icons", "live", "message", "metrics", "openapi", "rpc", "serve", "theme", "tw", "ui", "uikit", "viewstate", "vyx", "vyx-hints", "websocket", "wsaccept", "wsclient", "zstd"] },
                 Group { name: "Programs and tools", icon: "settings", modules: ["args", "arith", "assert", "bench", "bodymodel", "c", "cli", "code", "columns", "content", "contract", "diag", "dotenv", "embed", "env", "fetch", "float32", "float64", "fs", "gpu", "grammar", "grammar.editor", "hints", "http.editor", "imports", "inline", "int32", "int64", "io", "json5", "kernels", "keys", "lawful", "log", "logic", "mapmodel", "narrow", "net", "option", "order", "packed", "par", "process", "regex", "result", "rpc.editor", "seqmodel", "simd", "static", "sum", "syntax", "syntaxreport", "task", "tile", "time", "tls", "tw.editor", "ui.editor", "uint32", "uint64", "vyx.editor", "zone"] },
             ],
@@ -126,6 +145,13 @@ Site {
             title: "Docs — Vyrn",
             description: "The book, in reading order. Every code block in it is a program this site compiled and ran while it built the page.",
             landing: true,
+            place: None,
+        },
+        PageRow {
+            path: "/howto",
+            title: "How-to — Vyrn",
+            description: "Short programs to copy: sort records, walk a directory, call a server. And three projects to build: a calculator, a to-do list and a guest book.",
+            landing: false,
             place: None,
         },
         PageRow {

@@ -723,7 +723,7 @@ fn check_cmd(call: &Call) -> Outcome {
     let (p, path) = call.root()?;
     let source = read_source(&path)?;
     let (program, world) = p.checked(&path, &source)?;
-    failed(vyrn_codegen::check_instantiations(&world))?;
+    failed(vyrn_codegen::check_instantiations(&program, &world))?;
     if vyrn_codegen::spirv::calls(&program) {
         vyrn_frontend::movecheck::hosted(Host::Emit, || {
             let (program, world) = p.checked(&path, &source)?;
@@ -1835,6 +1835,7 @@ fn why_proofs(flags: GlobalFlags, file: &str, uses: Option<&str>) -> Outcome {
     let (mut removed, mut inferred) = (0, 0);
     let mut head = None;
     for (id, body) in insight::root_frames(&program, &world) {
+        let id = insight::declared(&program, id);
         let proofs = body.id.map(|f| world.proofs(f)).unwrap_or_default();
         if proofs.is_empty() {
             continue;
@@ -5281,6 +5282,9 @@ fn place_profile(
     table: &[CostFn],
     spelled: &dyn Fn(&str) -> Option<String>,
 ) {
+    // A default counts in the function it belongs to. A lambda is no part of its own.
+    let full = |f: &str| vyrn_frontend::ast::full_name(f).map(str::to_string);
+    measured.fold(&|f| full(f).filter(|_| !f.starts_with('@')));
     let path = measured.root.clone();
     // A command may run a root with more after it, which is in no file.
     let end = std::fs::read_to_string(&path).map_or(usize::MAX, |s| s.lines().count());
@@ -5325,7 +5329,8 @@ fn place_profile(
         }
     }
     for f in &mut measured.funcs {
-        f.name = spelled(&f.name).unwrap_or(std::mem::take(&mut f.name));
+        let shown = spelled(&f.name).or_else(|| full(&f.name));
+        f.name = shown.unwrap_or(std::mem::take(&mut f.name));
     }
 }
 

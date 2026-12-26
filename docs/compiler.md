@@ -649,6 +649,13 @@ reads are supposed too: `oneWay` for an order's `before`, and `inTurn` for
 the `Step`: that it does what the body does, and that each thing it supposes
 holds of every run.
 
+A slot stands for less than a value where the value is no word: a string or an
+inner array is its length there, and a record in an array is one word for each
+field. A relation reads an argument only where one word is one value
+(`Slots::word`): an integer, a `Bool` or a value of a type parameter. `==` of a
+type parameter is any answer, since the type's own `impl Eq` gives it. A row
+the model does not read sets each word it may write to any value.
+
 `bodyproof::prove` walks the step forward from a state of unknown words and
 arrays and builds the proof of `wp`. A value is held as a term, a shape over
 atoms and a `Poly`, by which the search finds a certificate; the proof it
@@ -682,9 +689,11 @@ Rust: std/logic does not model the state.
 
 A build leaves out a check the walk removed only where the kernel also proves
 the whole body without it. `World::keep_unproved` asks `vcgen::removed` for one
-proof of every removed row, each kept row assumed. Where none closes it asks
-for each half with the rest run, down to a row alone, and keeps a row no proof
-shows (`check::Why::NoProof`). What the walk assumed of callers, callees and
+proof of every removed row, each kept row assumed. A row no search shows is a
+kept one from there on, so that proof names each row it leaves out and shows
+the rest. Where a goal of no row stays open, or the proof runs past its limit,
+it asks for each half with the rest run, down to a row alone. A row no proof
+shows is kept (`check::Why::NoProof`). What the walk assumed of callers, callees and
 types is a `Contracts` each body proves, a greatest fixpoint
 (`World::contracts`). An analysis that feeds no emitter, an editor's, shows
 what the walk removed.
@@ -918,6 +927,12 @@ device, or removes what it lacks where `--native-float` marked the module. A
 program that computes no `Float32` asks for nothing.
 
 ### A kernel called from a program
+
+`Kernels.map` and `Kernels.reduce` are `fill` of a lambda that calls the function
+they take (`std/gpu`). So a kernel calls a function that takes one, a function
+passed on and a function a lambda captured, each known at the call
+(`core::Target`): `spirv::function` writes one function per target. `reduce`
+gives a lane to each full run and folds the last run and the answers on the CPU.
 
 `fill(n, f)` on a `std/gpu` device calls the intrinsic `runLanes(n, f)`, or
 `runFloatLanes` where the device may compute `Float32`, and each `f` gives an

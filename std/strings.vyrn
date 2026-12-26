@@ -98,7 +98,7 @@ impl String {
     }
 
     /// The bytes of `self` from `start` up to `end`, both byte offsets on UTF-8
-    /// character boundaries.
+    /// character boundaries. Without `end`, the rest of `self`.
     ///
     /// `OutOfRange(start)` when `start < 0`; `OutOfRange(end)` when
     /// `end > self.byteLength` or `start > end`. `SplitsCharacter(i)` when cut
@@ -107,7 +107,7 @@ impl String {
     ///
     /// It reads `self[i]` and `self.byteLength`, never `bytes(self)`: `std/scan`
     /// slices once per token, so a whole-string copy per call would be quadratic.
-    fn slice(self, start: Int64, end: Int64) -> Result<String, SliceError> {
+    fn slice(self, start: Int64, end: Int64 = self.byteLength) -> Result<String, SliceError> {
         let n = self.byteLength
         if start < 0 {
             return Err(OutOfRange(start))
@@ -169,7 +169,7 @@ impl String {
     }
 
     /// The elements of `parts` joined with `sep` between them.
-    fn join(parts: Array<String>, sep: String) -> String {
+    fn join(parts: Array<String>, sep: String = "") -> String {
         let mut out = ""
         let mut i = 0
         for p in parts {
@@ -182,11 +182,11 @@ impl String {
         return out
     }
 
-    /// A byte-range substring. An out-of-range offset or a cut inside a multi-byte
+    /// A byte-range substring, to the end of `self` without `end`. An out-of-range offset or a cut inside a multi-byte
     /// character panics, naming the offset. The one place in `std/` that turns a
     /// `SliceError` into a crash; a caller that can receive a bad range calls
     /// `slice` and matches.
-    fn substring(self, start: Int64, end: Int64) -> String {
+    fn substring(self, start: Int64, end: Int64 = self.byteLength) -> String {
         return match self.slice(start, end) {
             Ok(v) => v,
             Err(e) => match e {
@@ -459,7 +459,7 @@ impl String {
     /// `self` left-padded with copies of `fill` to `len` bytes; unchanged when it is
     /// that long or `fill` is empty. A multi-byte `fill` that does not tile the width
     /// stays whole, so the result runs past `len` by less than `fill.byteLength`.
-    fn padStart(self, len: Int64, fill: String) -> String {
+    fn padStart(self, len: Int64, fill: String = " ") -> String {
         if self.byteLength >= len || fill.byteLength == 0 {
             return self.copy()
         }
@@ -467,11 +467,11 @@ impl String {
         while pad.byteLength < len - self.byteLength {
             pad = pad + fill
         }
-        return (pad.slice(0, len - self.byteLength) ?? pad) + self
+        return (String.slice(pad, 0, len - self.byteLength) ?? pad) + self
     }
 
     /// `self` right-padded as `padStart` pads on the left.
-    fn padEnd(self, len: Int64, fill: String) -> String {
+    fn padEnd(self, len: Int64, fill: String = " ") -> String {
         if self.byteLength >= len || fill.byteLength == 0 {
             return self.copy()
         }
@@ -479,7 +479,7 @@ impl String {
         while pad.byteLength < len - self.byteLength {
             pad = pad + fill
         }
-        return self + (pad.slice(0, len - self.byteLength) ?? pad)
+        return self + (String.slice(pad, 0, len - self.byteLength) ?? pad)
     }
 
     /// The optimal-string-alignment edit distance between `self` and `b`, in bytes:
@@ -1284,6 +1284,14 @@ test "a fill that does not tile the width stays whole" {
     assertEq("7".padEnd(4, "\u{e9}"), "7\u{e9}\u{e9}")
     assertEq("7".padStart(3, "\u{e9}"), "\u{e9}7")
     assertEq("long".padStart(2, "x") + "7".padEnd(4, ""), "long7")
+}
+
+test "a call may leave out the end, the fill and the separator" {
+    assertEq("a\u{e9}b".slice(1) ?? "?", "\u{e9}b")
+    assertEq("a\u{e9}b".slice(2) ?? "?", "?")
+    assertEq("abc".substring(3) + "abc".substring(1), "bc")
+    assertEq("7".padStart(3) + "|" + "7".padEnd(3) + "|", "  7|7  |")
+    assertEq(String.join(["a", "b"]), "ab")
 }
 
 test "a scalar count is not a byte count, except on ASCII" {

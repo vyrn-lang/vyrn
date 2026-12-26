@@ -513,13 +513,14 @@ import { Request, Response } from "std/message"
             assert_eq!(status, "HTTP/1.1 500 Internal Server Error");
         }
         let (status, body) = get(s.server.port, "/deep");
-        let err = s.stderr.lock().unwrap().clone();
+        // The server's lines may reach this side after its answers do.
+        let err = wait_for(
+            &s.stderr,
+            vyrn_frontend::trap::STACK_EXHAUSTED,
+            Duration::from_secs(5),
+        );
         assert_eq!(status, "HTTP/1.1 200 OK", "stderr:\n{err}");
         assert_eq!(body, "300");
-        assert!(
-            err.contains(vyrn_frontend::trap::STACK_EXHAUSTED),
-            "stderr:\n{err}"
-        );
     }
 }
 

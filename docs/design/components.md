@@ -32,6 +32,26 @@ The goal is what Reka UI v3 and Nuxt UI offer Vue, written in `.vyx`, with the f
 9. **A field per kind of value.** A number, a date, a time and a colour each have a component, since each takes its own bounds and its own text form. A bound on a text field, or a date in another form, does not compile.
 10. **A tip belongs to its button.** `<TipButton>` writes both, so no tip is left that no element names. CSS shows it, and the script adds Escape.
 
+11. **A picker is radios or checkboxes with a search over them.** `<Picker>` has no combobox role: its choices are the form's own controls in a popover, so they are sent, reset and read with no script, and the search only hides those that do not match. `data-filter` works on any list of controls.
+
+12. **A message is in the page before it is shown.** `<Toast>` is markup with `hidden`, so its text is checked and translated as any other, and `--show` on a button, `open` from the server or a client program shows it. No function takes a text and builds a message.
+
+13. **A calendar fills date fields and holds no value.** The fields carry the value, the bounds and the validity, and work alone. `vyrn-ui.js` writes the month, since the names and the first day of the week are the browser's data for the page's `lang`.
+
+14. **A shortcut belongs to a button.** `shortcut` writes `aria-keyshortcuts`, which the script reads, so what a screen reader says and what the keys do are one fact, and touch has the button. Its type demands Control, Alt or Meta, as WCAG 2.1.4 does.
+
+15. **A command palette is a dialog with a search over links and buttons.** It has the search of `<Picker>` and no list of commands in a script, so its commands are checked, translated and followed as any link.
+
+16. **A code is one field.** `<PinInput>` draws its boxes behind one `<input>`. A field per digit needs a script for paste, for Backspace and for a code from a message, and has as many names to read.
+
+17. **Tags are one text with commas.** `<TagsInput>` keeps them in the field the form sends, and the script draws the list from it, so the server reads one form with a script and without.
+
+18. **A website's navigation is no menu.** `<NavMenu>` is a list of links with popovers, worked by Tab, as the ARIA guide asks for links. `<Menubar>` has the roles and keys of a program, and takes the items of `<Menu>`.
+
+19. **A tree of choices is checkboxes in `<details>`.** `<CheckTree>` has no tree role: each row is a control that a form sends and a screen reader knows. A group's own box is a shortcut over its rows, so the server never reads a group.
+
+20. **Nothing moves by itself.** `<Carousel>` has no timer, so it needs no pause button.
+
 ## Limits of the platform layer
 
 - `.vyx` state in a `let mut` is shared by every copy of a component.
@@ -40,6 +60,17 @@ The goal is what Reka UI v3 and Nuxt UI offer Vue, written in `.vyx`, with the f
 - A kit's `vyxCss()` holds the rules of all its components, so a page that calls one ships the rules of the others.
 
 - `<Combobox>` is a text field with a `<datalist>`, so its list has the browser's look and no icons or groups.
+- `<Picker>` and `<TagsInput>` have no `required`: a browser cannot show its message on a control in a closed panel, and then holds the form back without a word.
+
+- A `<Toast>` shown while a modal dialog is open is read out, and cannot be clicked until the dialog closes.
+
+- `<ContextMenu>` has no long press in Safari on iOS, which sends no `contextmenu` event.
+
+- `<Splitter>` starts at one of five shares, since a primitive writes no inline style, and forgets where the reader put it.
+
+- No component moves rows by drag and drop, or renames them in place.
+
+- `<Calendar>` shows one month, and only the Gregorian calendar.
 
 ## Slices
 

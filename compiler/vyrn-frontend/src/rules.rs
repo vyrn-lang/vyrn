@@ -617,8 +617,10 @@ rules! {
         found {vt}";
     LambdaNeedsFnType {}
         "a lambda `x -> ..` needs a function type from context: \
-        pass it to a `fn`-typed parameter, or give the binding a function \
-        type (e.g. `let f: fn(Int64) -> Int64 = x -> x * 2`)";
+        pass it to a `fn`-typed parameter, or write its parameter types \
+        (e.g. `let f = (x: Int64) -> x * 2`)";
+    LambdaParamType { name, t, pty }
+        "the lambda writes `{name}: {t}`, but the function type it is used as passes {pty}";
     RecordFailsPredicate { name, pred } "`{name} {{ .. }}` violates `where {pred}`";
     InferRecordParam { tp, name, shape }
         "cannot infer type parameter `{tp}` of `{name}`; no field \
@@ -861,10 +863,6 @@ rules! {
     UnknownFunction { name } "call to unknown function `{name}`";
     BoundUnsatisfied { shown, tp, b, concrete }
         "`{shown}` requires `{tp}: {b}`, but {concrete} does not satisfy `{b}`";
-    InferLambdaReturn {}
-        "cannot infer the return type of a \
-        block-bodied lambda passed to a generic `fn` parameter; \
-        use an expression body `x -> expr`";
     ArgNotFn { callee, arg, vn }
         "`{callee}` argument {arg} expects a function; `{vn}` is \
         neither a lambda nor a known function";
@@ -1111,6 +1109,9 @@ rules! {
     ExpectedOption { aty } "expected Option, found {aty}";
     ExpectedResult { aty } "expected Result, found {aty}";
     Expected { pty, aty } "expected {pty}, found {aty}";
+    StateLiteralInline { name, found, want }
+        "`{name}` is module state of type {found}, an array of fixed length, and this use needs {want}"
+        fix "write its type: `let {name}: {want} = ..`";
     ArgExpected { pty, aty } "argument expects {pty}, found {aty}";
     ArrayOpReceiver { op } "`{op}` needs a plain array variable as its receiver";
     GenImpure { name, reason } "`gen fn {name}` is not comptime-pure: it {reason} ({HINT})";
@@ -1329,9 +1330,9 @@ rules! {
     PushNoPlace {}
         "this `push` has no place to write back to, so it \
         would silently do nothing. Its receiver must be an \
-        assignable place: a variable (`xs.push(v)`), a \
-        record field (`r.xs.push(v)`), or an array element \
-        (`a[i].push(v)`), not a temporary or a deeper chain.";
+        assignable place: a variable (`xs.push(v)`), or a \
+        record field or an array element of one (`r.xs.push(v)`, \
+        `a[i].xs.push(v)`), not a temporary.";
     TemplateNoHole { name }
         "a tagged template `{name}\"..\"` needs at least one `\\{{ }}` \
         interpolation; use a plain string otherwise";
@@ -1438,6 +1439,9 @@ rules! {
     AnnotationTarget {}
         "an annotation sits on a `type` declaration, a field, a variant, a function \
         or a parameter of one";
+    ParamDefault {}
+        "only a function with a body gives a parameter a default: an `extern fn`, an \
+        `intrinsic fn`, a protocol's member and an impl of one take every argument";
     DocAnonymous {}
         "a `///` doc on a field needs the outermost record of a `type` declaration; \
         name this record type and document it there, or write `//`";
@@ -1800,6 +1804,12 @@ rules! {
     FieldSetTwice { field } "field `{field}` set twice";
     MissingField { field, name } "missing field `{field}` for `{name}`";
     CallArity { shown, want, got } "`{shown}` expects {want} argument(s), got {got}";
+    DefaultBeforeRequired { name, later }
+        "`{name}` has a default and `{later}` after it has none: a call leaves out its last \
+        arguments, so a parameter after one with a default has a default too";
+    DefaultModify { name }
+        "`{name}` is a `modify` parameter, so it takes no default: the function writes \
+        through it to a place the caller names";
     NoTypeParams { shown }
         "`{shown}` declares no type parameters, so it takes no type arguments";
     ReceiverType { shown, pty, aty } "the receiver of `{shown}` expects {pty}, found {aty}";

@@ -1,0 +1,13 @@
+type P = { x: Int64 }
+
+impl P {
+    fn of(x: Int64) -> P {
+        return P { x: x }
+    }
+}
+
+let p: P = P.of(4)
+
+fn main() -> Int64 {
+    return p.x - 4
+}

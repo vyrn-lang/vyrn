@@ -645,7 +645,7 @@ fn assoc_params(program: &mut Program) {
 
 /// The const kind the bound `name` gives a parameter: `Bool`, a refined
 /// integer type's, or a [`fieldless`] sum's.
-fn kind_of(decls: &[TypeDecl], name: &str) -> Option<Kind> {
+pub(crate) fn kind_of(decls: &[TypeDecl], name: &str) -> Option<Kind> {
     if name == "Bool" {
         return Some(Kind::Bool);
     }
@@ -731,7 +731,7 @@ pub fn before_check(program: &mut Program) -> Vec<crate::diagnostics::Diagnostic
 /// refuse.
 fn derive_members(program: &mut Program) {
     let at = program.functions.len();
-    let mut made: Vec<(usize, usize)> = Vec::new();
+    let mut made: Vec<(usize, usize, Vec<Function>)> = Vec::new();
     for (i, imp) in program.impls.iter().enumerate() {
         if !imp.methods.is_empty() || !imp.places.is_empty() || imp.is_built_in() {
             continue;
@@ -778,12 +778,19 @@ fn derive_members(program: &mut Program) {
                 .collect(),
         };
         let Some(members) = members else { continue };
-        made.push((i, members.len()));
+        let (members, unread) = match &types {
+            Some(types) if derives.is_empty() => {
+                let absent = unread_members(program, imp, &td.base, types);
+                (members.into_iter()).partition(|f| !absent.contains(&&*f.name))
+            }
+            _ => (members, Vec::new()),
+        };
+        made.push((i, members.len(), unread));
         program.functions.extend(members);
     }
     program.number_appended(at);
     let mut next = at;
-    for (i, count) in made {
+    for (i, count, unread) in made {
         let imp = &mut program.impls[i];
         let decl_assoc = (program
             .protocols
@@ -804,13 +811,42 @@ fn derive_members(program: &mut Program) {
         for f in members.iter_mut() {
             f.module = imp.module.clone();
         }
-        imp.methods.extend(members.iter().cloned());
+        imp.methods.extend(members.iter().cloned().chain(unread));
         // Its members may name an impl's operand, so each is flattened after.
         for f in members {
             f.name = imp.member(&f.name).expect("its target has a key").into();
         }
         next += count;
     }
+}
+
+/// The members of `imp`'s protocol that a case of the union `base` implements and
+/// the load left unread, because the program calls none of that name: its impl
+/// lists the member, and the program holds no function of it.
+fn unread_members<'p>(
+    program: &'p Program,
+    imp: &ImplBlock,
+    base: &Type,
+    types: &dyn crate::types::Decls,
+) -> Vec<&'p str> {
+    let Some(cases) = crate::types::written_cases(base, types) else {
+        return Vec::new();
+    };
+    // The root's own members are all read.
+    let of_a_case = |i: &&ImplBlock| {
+        if i.module.is_none() || i.protocol != imp.protocol {
+            return false;
+        }
+        let key = crate::types::type_key(&i.ty);
+        cases.iter().any(|c| crate::types::type_key(c) == key)
+    };
+    (program.impls.iter().filter(of_a_case))
+        .flat_map(|i| i.methods.iter().map(move |m| (i, m)))
+        .filter(|(i, m)| {
+            (i.member(&m.name)).is_some_and(|n| program.functions.iter().all(|f| *f.name != *n))
+        })
+        .map(|(_, m)| &*m.name)
+        .collect()
 }
 
 /// The members of `imp`, an impl that writes none for a union of records: each
@@ -898,6 +934,7 @@ fn forwarded_to(
             id: Id::NEW,
             clause: None,
             effects: None,
+            default: None,
         };
         let mut params = vec![param("self".into(), recv.cap, imp.ty.clone())];
         for (k, (t, cap)) in sig.params.iter().zip(&sig.param_caps).enumerate() {
@@ -1043,6 +1080,7 @@ fn derived_member(
         id: Id::NEW,
         clause: None,
         effects: None,
+        default: None,
     }];
     for (j, t) in sig.params.iter().enumerate() {
         let name = (sig.names.get(j).cloned()).unwrap_or_else(|| match sig.params.len() {
@@ -1062,6 +1100,7 @@ fn derived_member(
             id: Id::NEW,
             clause: None,
             effects: None,
+            default: None,
         });
     }
     // A member of two values pairs the other operand's fields with the
@@ -2428,18 +2467,16 @@ impl TypeSites for Sites<'_> {
             value(e);
         }
         if let Expr::Call {
-            name,
-            type_args,
-            line,
-            ..
+            name, type_args, ..
         } = e
         {
             if let Some(args) = &mut self.args {
                 args(name, type_args);
             }
-            for t in type_args.iter_mut().filter_map(Arg::ty_mut) {
-                self.walk(t, *line);
-            }
+        }
+        let line = e.line();
+        for t in e.types_mut() {
+            self.walk(t, line);
         }
         true
     }

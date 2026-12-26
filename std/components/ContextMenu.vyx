@@ -1,0 +1,17 @@
+<script>
+props {
+    /// The id of the list.
+    id: String,
+    /// The accessible name of the list.
+    label: String,
+}
+</script>
+<template>
+<div>
+    <div :data-menu="id"><slot name="area"/></div>
+    <div class="menu" role="menu" popover="auto" :id="id" :aria-label="label"><slot/></div>
+</div>
+</template>
+<style>
+.menu { inset: auto; margin: 0; }
+</style>

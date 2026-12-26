@@ -123,6 +123,35 @@ fn longer(t: Tone) -> String {
     assert_eq!(said, "-47\nsofter\n");
 }
 
+/// The length a named array type states bounds an index through the name, in a
+/// parameter, a `let mut` and a field.
+#[test]
+fn a_named_array_type_states_its_length() {
+    let src = "type Row = Array<Int64, 4>
+
+type Held = { row: Row }
+
+fn within(w: modify Row, h: modify Held, i: Int64) -> Row {
+    let mut r: Row = [0, 0, 0, 0]
+    w[i & 3] = 1
+    h.row[i & 3] = 2
+    r[i & 3] = 3
+    return r
+}
+
+fn last(w: Row, i: Int64 where value >= 0 && value <= 3) -> Int64 {
+    return w[i]
+}
+
+fn past(w: Row, i: Int64 where value >= 0 && value <= 4) -> Int64 {
+    return w[i]
+}
+";
+    assert_eq!(verdicts(src, "within"), ["proved array-index"; 3]);
+    assert_eq!(verdicts(src, "last"), ["proved array-index"]);
+    assert_eq!(verdicts(src, "past"), ["check array-index"]);
+}
+
 /// A parameter's `where` clause is the body's premise and a check at each call
 /// row: proved where the caller's facts show it, kept and trapping where they
 /// do not. The body is exported, so no inferred entry fact proves it.

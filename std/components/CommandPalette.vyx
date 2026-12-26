@@ -1,0 +1,29 @@
+<script>
+props {
+    /// The id a `<DialogButton>` names.
+    id: String,
+    /// The accessible name of the dialog.
+    label: String,
+    /// The accessible name of the search field.
+    search: String = "Search",
+    /// What the dialog says when nothing matches the search.
+    empty: String = "Nothing matches.",
+    /// What a screen reader says after a search, with `#` for how many commands match.
+    count: String = "Matches: #",
+    /// The text of the button that closes the dialog.
+    close: String = "Close",
+}
+</script>
+<template>
+<dialog closedby="any" :id="id" :aria-label="label">
+    <header><input class="search" type="search" autocomplete="off" autofocus :aria-label="search" :placeholder="search" :data-filter='"\{id}-list"' :data-count="count"/><slot name="close"><button type="button" command="close" :commandfor="id">{{ close }}</button></slot></header>
+    <div class="list" :id='"\{id}-list"'><slot/></div>
+    <p :data-empty='"\{id}-list"' hidden>{{ empty }}</p>
+</dialog>
+</template>
+<style>
+.list { max-height: 60vh; overflow-y: auto; }
+@media (scripting: none) {
+    .search { display: none; }
+}
+</style>

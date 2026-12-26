@@ -1,0 +1,8 @@
+// The first lambda answers no Bool, so the calls after it have no type to judge.
+type It = { item: String, n: Int64 }
+
+fn main() -> Int64 {
+    let all = [It { item: "b", n: 1 }]
+    let found = all.filter(s -> s.item.copy()).sortBy(s -> 0 - s.n)
+    return found.length
+}

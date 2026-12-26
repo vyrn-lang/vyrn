@@ -113,7 +113,7 @@ fn wordEnd(text: String, max: Int64) -> Int64 {
 
 test "every row is a consumer path with a sentence on it" {
     let all = pageRows()
-    assertEq(all.length, 14)
+    assertEq(all.length, 15)
     for m in all {
         assert(m.description.byteLength > 50)
         assert(m.description.byteLength <= blurbLimit())

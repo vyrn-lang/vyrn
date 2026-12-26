@@ -1,0 +1,14 @@
+// `t op= x` is `t = t op x`, so each refusal is that assignment's.
+fn main() -> Int64 {
+    let fixed = 1
+    fixed += 1
+    let mut flag = true
+    flag += 1
+    let mut n = 1
+    n += "x"
+    let mut half = 0.5
+    half %= 2.0
+    let counts: Map<String, Int64> = ["a": 1]
+    counts["a"] += 1
+    return n
+}

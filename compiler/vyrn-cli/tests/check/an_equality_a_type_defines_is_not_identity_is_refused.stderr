@@ -1,0 +1,4 @@
+an_equality_a_type_defines_is_not_identity_is_refused.vyrn:6:4: the proof of `floats` does not hold: `vcgen` reads no clause with a result quantifier outside the fragment
+an_equality_a_type_defines_is_not_identity_is_refused.vyrn:17:0: the proof of `itself` does not hold: the return does not show `value == 1`: `omega` finds no linear proof of `result`, at the goal `the value of line 14 <= 0 |- -1 >= 0`
+an_equality_a_type_defines_is_not_identity_is_refused.vyrn:29:0: the proof of `first<T>` does not hold: the return does not show `value == 1`: `omega` finds no linear proof of `result`, at the goal `xs.length >= 1, the value of line 26 <= 0 |- -1 >= 0`
+an_equality_a_type_defines_is_not_identity_is_refused.vyrn:42:0: the proof of `through<T>` does not hold: the return does not show `value == 1`: `omega` finds no linear proof of `result`, at the goal `the value of line 39 <= 0 |- -1 >= 0`

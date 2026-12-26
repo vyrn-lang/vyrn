@@ -31,6 +31,17 @@ keyword Continue 'continue'
 // Punctuation, longest first. A literal yields to a longer spelling.
 // `==>` is an implication, which only a `where` clause on a result reads.
 token Implies '==>'
+// `a += b` and the rest: a statement's operator, never an expression's.
+token ShlEq '<<='
+token ShrEq '>>='
+token PlusEq '+='
+token MinusEq '-='
+token StarEq '*='
+token SlashEq '/='
+token PercentEq '%='
+token AmpEq '&='
+token PipeEq '|='
+token CaretEq '^='
 token Arrow '->'
 token ColonColon '::'
 token FatArrow '=>'
@@ -196,7 +207,7 @@ PRule = doc* Ident Params? 'where' +nostruct(Expr)
 
 Global = 'let' 'mut'? n:DeclName (':' Type)? ('=' / ^GlobalNeedsInit(name=n)) Expr ';'?
 
-FnDecl = 'fn' name:DeclName TypeBinder? +annotated(Params) Ret? ('where' Guard? +nostruct(Expr))? SkimBody Proof?
+FnDecl = 'fn' name:DeclName TypeBinder? +annotated(+defaults(Params)) Ret? ('where' Guard? +nostruct(Expr))? SkimBody Proof?
 // The tactics that close the body's obligations, each named as `vcgen` names it:
 // `loop.keeps`, `loop2.entry`, `result`, `fits`, `pre(f)`, `promise(x)`.
 Proof = &('proof' '{') 'proof' '{' (&'}' ^ProofEmpty / many PCase until '}') '}'
@@ -228,8 +239,10 @@ Params = '(' (Alone / list Param sep ',' until ')') ')'
 // `where K: LawfulHash => self.has(k)`.
 Guard = &(Ident ':' Ident) Bound (',' Bound)* '=>'
 Bound = Ident ':' Ident ('+' Ident)*
-// A parameter of a `fn` type may bound the effects of the function it takes.
-Param = (?annotated Annotation* / &'@' ^AnnotationTarget)? Ident ':' Cap? Type Effects? ('where' Expr)?
+// A parameter of a `fn` type may bound the effects of the function it takes. A function
+// with a body may give a default, which a call that leaves the argument out passes.
+Param = (?annotated Annotation* / &'@' ^AnnotationTarget)? Ident ':' Cap? Type Effects? ('where' Expr)? Default?
+Default = ?defaults '=' Expr / &'=' ^ParamDefault
 CapWord = 'read' / 'modify' / 'consume'
 Cap = &(CapWord (ident / 'fn')) CapWord
 Ret = '->' ( &('consume' (ident / '(' / 'fn')) ^ConsumeResult
@@ -310,7 +323,7 @@ PName = DeclName
 MName = Ident
 // A member's parameters: `self`, typed or not, first, or none for a static.
 MParams = &(SelfCap? 'self') Recv 'self' (':' Type)? (',' MParam)* / list MParam sep ',' until ')'
-MParam = (&'@' ^AnnotationTarget)? Ident ':' Cap? Type Effects?
+MParam = (&'@' ^AnnotationTarget)? Ident ':' Cap? Type Effects? (&'=' ^ParamDefault)?
 Recv = SelfCap?
 SelfCap = &(CapWord 'self') CapWord
 RCap = &('consume' (ident / '(' / 'fn')) ^ConsumeResult / &(('read' / 'modify') (ident / '(' / 'fn')) ('read' / 'modify')
@@ -344,7 +357,7 @@ OItem = doc* (&'}' / &'@' ^AnnotationTarget / OIntrinsic / OFn)
 // receivers alone, so it takes the builtin's spelling from no other type.
 OIntrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' Param)* / list Param sep ',' until ')') ')'
              Ret? ('where' Guard? Expr)? ';'?
-OFn = 'fn' name:Ident TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' Param)* / list Param sep ',' until ')') ')'
+OFn = 'fn' name:Ident TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' +defaults(Param))* / list +defaults(Param) sep ',' until ')') ')'
       Ret? ('where' Guard? +nostruct(Expr))? SkimBody
 
 // ------------------------------------------------------------------ types
@@ -411,8 +424,9 @@ While = 'while' ('let' Pattern '=' +nostruct(Expr) Block / +nostruct(Expr) ('whe
 For = 'for' Ident 'in' (&('consume' ident) 'consume' +nostruct(Expr) / +nostruct(Expr ('..' Expr)?)) Block
 Region = 'region' Block
 Drop = 'drop' Ident ';'?
-Assign = &((ident / 'self') '=') (Ident / 'self') '=' Expr ';'?
-ExprStmt = StmtExpr (?place '=' Expr ';'? / PlainStmt)
+Assign = &((ident / 'self') Store) (Ident / 'self') Store Expr ';'?
+Store = '=' / '+=' / '-=' / '*=' / '/=' / '%=' / '&=' / '|=' / '^=' / '<<=' / '>>='
+ExprStmt = StmtExpr (?place Store Expr ';'? / PlainStmt)
 // The host checks a call's write-back as this closes.
 PlainStmt = ';'?
 // The host sets `place` as this closes, when a store could follow: whether the
@@ -482,8 +496,9 @@ Fallible = '?'
 TypeArgs = '<' TypeArg (',' TypeArg)* '>'
 StructBody = '{' -nostruct(Alone / list SField sep ',' until '}') '}'
 SField = Ident ':' Expr
-LambdaHead = '(' ')' '->' / '(' ident (',' ident)* ')' '->'
-Lambda = (ident / '(' list Ident sep ',' until ')' ')') '->' (Block / -nostruct(Expr))
+LambdaHead = '(' ')' '->' / '(' ident (',' ident)* (':' / ')' '->')
+Lambda = (ident / '(' list LambdaParam sep ',' until ')' ')') '->' (Block / -nostruct(Expr))
+LambdaParam = Ident (':' Type)?
 ArrayLit = '[' -nostruct( ':' ']' / ']'
                         / Expr ( ':' Expr (',' (&']' / Expr ':' Expr))* ']' / (',' (&']' / Expr))* ']' ) )
 Match = 'match' +nostruct(Expr) '{' (Alone / many Arm until ('}' / eof)) '}'

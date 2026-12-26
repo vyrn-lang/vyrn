@@ -41,13 +41,13 @@ pub fn read(src: &str, start: Start) -> Vec<Node> {
             ..
         } = n;
         // A rule that matched no token, as a receiver with no capability does.
-        if from == to && !split {
+        if from == to && split == 0 {
             continue;
         }
         let (from, to) = (from as usize, to as usize);
         let start = spans[from].start;
-        let stop = if split {
-            spans[to].start + 1
+        let stop = if split > 0 {
+            spans[to].start + split as usize
         } else {
             spans[to - 1].end
         };

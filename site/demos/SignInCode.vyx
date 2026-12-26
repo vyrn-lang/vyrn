@@ -1,0 +1,3 @@
+<template>
+<PinInput label="Code" name="sign-in-code" hint="The six digits we sent to your phone."/>
+</template>

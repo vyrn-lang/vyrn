@@ -28,9 +28,9 @@ still here
 closed: nothing listens there
 before: nothing listens there
 again: the address is in use
-by path true
+by path
 end 0
-file left: false
+the path is free
 no datagram
 ping from 127.0.0.1 true
 empty 0

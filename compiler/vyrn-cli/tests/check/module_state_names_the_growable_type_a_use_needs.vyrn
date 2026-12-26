@@ -1,0 +1,14 @@
+// Every body reads module state, so no use of it gives its literal a type.
+let t = [1, 2]
+
+fn sum(xs: Array<Int64>) -> Int64 {
+    return xs.length
+}
+
+fn main() -> Int64 {
+    let t2 = [3]
+    let mut bytes: Array<UInt8> = []
+    let words = [1, 2]
+    bytes.append(words)
+    return sum(t) + sum(t2)
+}

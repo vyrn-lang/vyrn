@@ -116,7 +116,7 @@ test "the export finds nothing wrong with the site" {
 /// `site/test/search.test.mjs` holds the gzipped index to its ceiling; this program
 /// cannot gzip, so it checks the raw size.
 test "the search index is small" {
-    assert(indexJsonOf(rows()).byteLength <= 153000)
+    assert(indexJsonOf(rows()).byteLength <= 180000)
 }
 
 fn missingHistory() -> Bool {
@@ -405,7 +405,7 @@ test "every page says what it is to a crawler, and no two pages say the same" {
         titles.push(title.copy())
     }
     assertEq(blurbs.length, pagePaths().length)
-    assertEq(websites, 12)
+    assertEq(websites, 13)
     assert(renderedBody(rootPath()).contains("\"@type\":\"SoftwareApplication\""))
     let leaf = renderedBody(hrefDocsStdModule("json"))
     assertEq(titleOf(leaf), "std/json \u{2014} Vyrn")

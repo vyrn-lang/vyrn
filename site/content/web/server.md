@@ -1,20 +1,71 @@
 ---
-title: "Routes, RPC and the dev server"
-description: "`std/ui` turns a routes directory into one function from request to response. `std/rpc` makes a typed call between the two halves. `vyrn dev` serves both while you work."
+title: "A web server"
+description: "One function from a request to a response. Run it, test it without a network, and build it as one file."
 group: "The server"
 order: 1
 ---
 
-## Routes {#routes}
+## Hello {#hello}
 
-[std/ui](/docs/std/ui.html) reads a `routes/` directory and generates one `route(req) -> Response`. Each route gets a typed URL helper, so a link cannot name a page that is not there. A `[param].vyx` file binds a path segment, and the component decides whether the value is a page or a 404.
+[webhello](../../guide/webhello.vyrn)
 
-This site is built with it: `site/export.vyrn` calls that function once per path and writes what comes back. The same table can be served live with `vyrn serve` instead.
+A file with a `handle` function is a server. Start it:
 
-## RPC {#rpc}
+```
+vyrn serve site/guide/webhello.vyrn
+```
 
-[std/rpc](/docs/std/rpc.html) generates the client and server halves of a call from one declaration. The client half runs in the page as wasm; the server half is a route. An answer is typed too: a rejection carries its validation issues attached to the fields they are about, so a form can show each problem where it belongs.
+It listens on `http://localhost:8080`, and `--port 3000` changes that. `handle` is an ordinary function, so a test calls it with a `Request` and needs no network. `demo` above does that.
 
-## vyrn dev {#dev}
+## The request {#request}
 
-`vyrn dev` builds the client to wasm and serves the server, the static files and the runtimes in one process. `vyrn routes` prints the resolved table: every path the router mounts, each with its source. Read it first when a URL does not do what you expected.
+- `req.method` and `req.path` are text. The part after `?` belongs to the path.
+- `req.headers["accept"]` reads a header. The names are in lower case.
+- `req.body` is bytes, and `req.bodyText()` is `None` when they are not text.
+
+## The response {#response}
+
+`Response.text(status, type, body)` answers with text and `Response.bytes` with anything else. `.with(name, value)` adds a header. A header value that would break the response, such as one with a line end in it, is refused.
+
+## JSON in and out {#json}
+
+[webnotes](../../guide/webnotes.vyrn)
+
+The rules are in the type of the body, and `fromJson` checks every one. A bad request gets status 422 and a list of problems with the field each belongs to.
+
+`notes` is module state, which lives as long as the server. One instance answers every request, so it needs no lock.
+
+## Cookies {#cookies}
+
+[websession](../../guide/websession.vyrn)
+
+`cookie` picks the safe settings: scripts cannot read it, and it is sent over HTTPS only. Change a field for anything else. The rest is in [std/cookies](/docs/std/cookies.html).
+
+## Waiting {#waiting}
+
+A handler can wait for a timer or for another server with `await`, and other requests are answered meanwhile. Module state may change during the wait. [Waiting and tasks](/guide/tasks.html) has the rules.
+
+```vyrn
+import { fetchText } from "std/fetch"
+
+fn handle(req: Request) -> Response {
+    return match await fetchText("https://example.com/") {
+        Ok(page) => Response.text(200, "text/html", page),
+        Err(_) => Response.text(502, "text/plain", "no answer"),
+    }
+}
+```
+
+If a handler traps, that request gets a 500 and the server runs on.
+
+## Ship it {#ship}
+
+`vyrn build app.vyrn -o app` makes one native file, with nothing to install beside it. The server above is about 220 KB. Start it with the address it should listen on:
+
+```
+./app --port 8080 --host 0.0.0.0
+```
+
+Without `--host` it answers this machine only. To start the server from your own `main`, call `await serve(handle, Listen { host: "0.0.0.0", port: 8080 })` from [std/serve](/docs/std/serve.html).
+
+It speaks plain HTTP/1.1. Put a proxy such as Caddy or nginx in front for HTTPS.
