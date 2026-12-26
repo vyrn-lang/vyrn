@@ -1302,14 +1302,12 @@ impl State {
                 add(&mut out.opaque, [to.at(j)]);
             }
         }
-        for (o, key) in self.each.iter().filter(|(_, key)| *key == from.key) {
-            let xs = from.key_of(o).filter(|xs| !moved(xs));
-            // The array stands where the element goes, so `to` has it at its
-            // own key.
-            if let Some(xs) = xs {
+        // The array stands where the element goes, so `to` has it at its own
+        // key.
+        for (o, _) in self.each.iter().filter(|(_, key)| *key == from.key) {
+            if let Some(xs) = from.key_of(o).filter(|xs| !moved(xs)) {
                 add(&mut out.each, [(to.at(xs), to.key)]);
             }
-            debug_assert_eq!(*key, from.key);
         }
         let names = from.names().unwrap_or_default();
         if !names.is_empty() && names.iter().all(|n| self.entry.contains(n)) {
