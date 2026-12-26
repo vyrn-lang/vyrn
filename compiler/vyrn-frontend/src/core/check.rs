@@ -434,9 +434,9 @@ impl Side {
 /// body is refused.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bounded {
-    /// Where a result clause guards the quantifier by `value ==>`, `true`,
-    /// or by `!value ==>`, `false`: it holds where the `Bool` result is.
-    pub when: Option<bool>,
+    /// What a result clause guards the quantifier by: it holds where the
+    /// result is so.
+    pub when: Option<Answer>,
     /// The comparisons `C` of `C ==> q`: the quantifier holds where each
     /// does.
     pub pre: Vec<Atom>,
@@ -445,6 +445,15 @@ pub struct Bounded {
     pub hi: Side,
     pub atoms: Vec<(Arms, BinOp, Arms)>,
     pub says: Arc<str>,
+}
+
+/// What a result is where a guarded quantifier of its clause holds.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Answer {
+    /// `value ==>`, or `!value ==>`, of a `Bool`.
+    Bool(bool),
+    /// `value == N ==>`, the variant of an enum.
+    Variant(String),
 }
 
 /// A sum of [`Arm`]s, each with its factor.
@@ -837,6 +846,31 @@ impl Implied {
             part: None,
         };
         (v.alone() == Some(&value)).then_some((variant.as_str(), *arity))
+    }
+}
+
+/// What `e`, the premise of a quantifier of the result clause `of`, says the
+/// result is; `None` where it says anything else.
+fn answer(of: Of, e: &Expr, decls: &dyn Decls) -> Option<Answer> {
+    let value = |e: &Expr| matches!(e, Expr::Var { name, .. } if name == "value");
+    let of_bool = || crate::types::resolve(of.subject(), decls) == Type::Bool;
+    match e {
+        e if value(e) => of_bool().then_some(Answer::Bool(true)),
+        Expr::Unary {
+            op: UnOp::Not,
+            expr,
+            ..
+        } if value(expr) => of_bool().then_some(Answer::Bool(false)),
+        e => match variant_premise(of, e, decls)? {
+            (
+                Opaque {
+                    head: Head::Is { variant, .. },
+                    ..
+                },
+                _,
+            ) => Some(Answer::Variant(variant)),
+            _ => None,
+        },
     }
 }
 
@@ -2783,7 +2817,8 @@ fn conj(
             return Ok(());
         }
     }
-    // `value ==> q` or `!value ==> q` of a `Bool` result.
+    // `value ==> q` or `!value ==> q` of a `Bool` result, or `value == N ==>
+    // q` of an enum's.
     if let (
         Expr::Binary {
             op: BinOp::Implies,
@@ -2796,17 +2831,7 @@ fn conj(
         false,
     ) = (e, of, neg, rest.joined)
     {
-        let when = match &**lhs {
-            Expr::Var { name, .. } if name == "value" => Some(true),
-            Expr::Unary {
-                op: UnOp::Not,
-                expr,
-                ..
-            } if matches!(&**expr, Expr::Var { name, .. } if name == "value") => Some(false),
-            _ => None,
-        };
-        let bool_result = crate::types::resolve(of.subject(), decls) == Type::Bool;
-        if let (Some(when), true) = (when, bool_result) {
+        if let Some(when) = answer(of, lhs, decls) {
             if let Some(q) = bounded(of, rhs, decls)? {
                 rest.bounded.push(Bounded {
                     when: Some(when),

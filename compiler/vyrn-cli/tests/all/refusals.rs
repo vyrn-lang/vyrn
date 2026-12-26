@@ -1029,7 +1029,8 @@ fn census() -> Vec<Row> {
             "a bounded quantifier stands only as a conjunct of a loop invariant or a result clause",
             "a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a conjunct of \
              a loop invariant or a result clause, guarded by `value ==>` or `!value ==>` where \
-             the result is a `Bool`, and `P` is a conjunction of comparisons of `Int64` sums \
+             the result is a `Bool`, or by `value == N ==>` where `N` is a variant of it, as \
+             `None` is of an `Option`, and `P` is a conjunction of comparisons of `Int64` sums \
              and of calls that answer `Bool`, negated or not, whose arguments are names and \
              elements `xs[k]`, `xs[k + 1]` or `xs[k - 1]`",
             Kernel::Elsewhere,

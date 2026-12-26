@@ -1,0 +1,1 @@
+a_result_that_misses_an_element_is_refused.vyrn:3:4: the proof of `find` does not hold: `omega; bounds` finds no polynomial proof of `result`, at the goal `xs.length >= 0, i == 0, xs.length > i, xs[i] >= key, k >= 0, xs.length > k |- key > xs[k]`

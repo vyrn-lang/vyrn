@@ -1,0 +1,1 @@
+a_quantifier_of_the_other_variant_is_refused.vyrn:11:4: the proof of `below` does not hold: `omega; bounds` finds no polynomial proof of `result`, at the goal `xs.length >= 0, the value of line 12.tag >= 1, k >= 0, xs.length > k |- key > xs[k]`

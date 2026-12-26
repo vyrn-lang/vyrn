@@ -29,8 +29,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use vyrn_frontend::ast::{BinOp, Field, FnId, NodeId, Type, TypeDecl, UnOp};
 use vyrn_frontend::core::check::{
-    Arm, Arms, Atom, Bounded, Ensures, Flow, Guard, Head, Implied, Opaque, Operand, Product,
-    Raises, Side, Site, Stated, Term,
+    Answer, Arm, Arms, Atom, Bounded, Ensures, Flow, Guard, Head, Implied, Opaque, Operand,
+    Product, Raises, Side, Site, Stated, Term,
 };
 use vyrn_frontend::core::{
     rows, Arg, Body, Callee, Ctor, HeadTerm, Lit, Name, Op, Place, Rhs, St, Test, Use, Val,
@@ -2038,10 +2038,15 @@ fn quant(
         hi: side(&q.hi)?,
         inner: inner.into_inner(),
         body,
-        guard: match q.when {
+        guard: match &q.when {
             None => Vec::new(),
-            Some(true) => vec![Poly::var(at(Name(0))?, 1).shift(-1)],
-            Some(false) => vec![Poly::var(at(Name(0))?, -1)],
+            Some(Answer::Bool(true)) => vec![Poly::var(at(Name(0))?, 1).shift(-1)],
+            Some(Answer::Bool(false)) => vec![Poly::var(at(Name(0))?, -1)],
+            Some(Answer::Variant(c)) => {
+                let x = at(Name(0))?;
+                let ((tag, _), v) = (slots.sum(x)?, slots.variant(x, c)? as i128);
+                vec![Poly::var(tag, 1).shift(-v), Poly::var(tag, -1).shift(v)]
+            }
         }
         .into_iter()
         .chain(pre?)
@@ -6641,8 +6646,45 @@ impl Arrays<'_> {
             out.extend(self.assumed(s));
             // Past the row, which decides what holds its result's length.
             out.extend(self.ensured(s));
+            out.extend(self.quantified(s));
         }
         Ok(out)
+    }
+
+    /// The quantifiers the result clause of the callee of row `s` states of a
+    /// result of several parts: a call that binds one word assumes its own
+    /// ([`Arrays::call`]). A quantifier over an argument the callee may write,
+    /// or one the model does not read, is left out, which assumes less.
+    fn quantified(&self, s: &St) -> Option<Stmt> {
+        let St::Let(
+            n,
+            Rhs::Call {
+                kind: Callee::Fn(g),
+                args,
+                solved,
+                ..
+            },
+        ) = s
+        else {
+            return None;
+        };
+        let k = self.slots.call(*g, solved).filter(|_| self.whole(*n))?;
+        let at = |p: Name| match p.index().checked_sub(1) {
+            None => Some(n.index()),
+            Some(j) => match args.get(j)? {
+                (
+                    Arg::Val(Val::Name(m)) | Arg::Place(Place::Name(m)),
+                    vyrn_frontend::ast::Capability::Read,
+                ) => Some(self.root[m.index()]),
+                _ => None,
+            },
+        };
+        let c = &self.slots.calls[k];
+        let held = c.post.iter();
+        let held: Vec<Quant> = held
+            .filter_map(|q| quant(q, self.slots, &at, &c.solved))
+            .collect();
+        (!held.is_empty()).then(|| Stmt::Assume(Vec::new(), held))
     }
 
     /// The declared result clause of the callee of row `s`, a direct call
