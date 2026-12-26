@@ -2,7 +2,7 @@
 title: "Logging"
 description: "Five levels, a name on every line, and one setting for the whole program. A call below the threshold is removed while the program compiles."
 group: "Programs"
-order: 7
+order: 6
 ---
 
 ## A logger {#logger}

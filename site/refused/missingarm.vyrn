@@ -1,0 +1,18 @@
+type Card = { last4: String }
+
+type Cash = {}
+
+type Voucher = { code: String }
+
+type Payment = Card | Cash | Voucher
+
+fn label(p: Payment) -> String {
+    return match p {
+        Card(last4) => "card \{last4}",
+        Cash => "cash",
+    }
+}
+
+fn main() -> Int64 {
+    return label(Cash).byteLength
+}

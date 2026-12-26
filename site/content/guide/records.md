@@ -1,30 +1,42 @@
 ---
-title: "Records, unions, match"
-description: "A record is a shape. A union is a choice. `match` covers every case, and the compiler counts them."
+title: "Records and methods"
+description: "Group values in a record, give the type its own functions, and make one record type from another."
 group: "First steps"
-order: 4
+order: 5
 ---
 
 ## Records {#records}
 
-A record type lists fields. Compatibility is by shape: a value with more fields fits where fewer are wanted, with no cast and no base class. This is width subtyping, and it is the whole inheritance story.
-
-Fields of a `mut` binding are assigned in place. A record that owns heap data — a `String` field, for example — is moved by an assignment, so `copy()` is how both sides keep a value.
+A record type lists its fields. Build a value by name, `User { name: "Ada", age: 36 }`, or by position, `User("Ada", 36)`.
 
 [records](../../guide/records.vyrn)
 
-## Unions {#unions}
+`greet` wants a record with a `name`, so a `User` fits: it has that field and one more. You declare no relation between the two types. Inside an array or another record the fields must be the same, because the elements are stored that way.
 
-A union joins records you declared: `type Shape = Circle | Rect | Point`. A value is exactly one of them, and the record's name says which, so there is no tag field to keep in step.
+## Change a field {#change}
 
-`match` must cover every case. Leave one out and the file does not compile. That is what makes a union safe to extend: add a case, and the compiler lists every place that has to answer for it.
+A field changes in place when the record is a `let mut`. `next = u` would move the record out of `u`, because a `User` owns the memory of its name. `u.copy()` makes a second one. [Ownership](/guide/ownership.html) has the whole story.
 
-[unions](../../guide/unions.vyrn)
+## Methods {#methods}
 
-## match expressions {#match}
+Functions that belong to a type go into its `impl` block. A method takes `self`:
 
-`match` answers with a value, so a binding takes it directly and there is no mutable slot to fill in each arm.
+- `self` reads the value.
+- `modify self` may change it, so the caller needs a `let mut`.
+- `consume self` takes it, and the caller cannot use it again.
 
-`if let` reads one case when the others need no arm. `while let` does the same in a loop, and stops when the pattern stops matching.
+A function without `self` is called on the type. `Account.forOwner` is an example, and it is how a type offers a constructor.
 
-[matching](../../guide/matching.vyrn)
+[methods](../../guide/methods.vyrn)
+
+The fields of a type are private to its file unless you write `export` before them. Other files then use its functions.
+
+## A type from another type {#utility}
+
+[derivedrecords](../../guide/derivedrecords.vyrn)
+
+`Merge<A, B>` joins two records, and in `Partial<T>` every field is an `Option`. All four are worked out while the program compiles.
+
+## Compare records {#equality}
+
+`==` works on numbers, `Bool` and `String`. For a record, write `impl Eq for User {}` and the compiler compares field by field. [Protocols](/guide/protocols.html#derive) shows it.

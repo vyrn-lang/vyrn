@@ -1,0 +1,10 @@
+// `@csv` runs once while this module loads, and `csvOfSale` is a function of
+// this module from then on.
+import { csv } from "./csvgen"
+
+@csv
+type Sale = { item: String, cents: Int64, paid: Bool }
+
+export fn demo() -> String {
+    return csvOfSale([Sale("tea", 250, true), Sale("cake", 420, false)])
+}

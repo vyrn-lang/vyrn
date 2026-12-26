@@ -1,0 +1,20 @@
+// `Omit`, `Pick`, `Merge` and `Partial` make a record type from another one, so
+// a field is declared in one place.
+type User = { name: String, email: String, password: String }
+
+type Public = Omit<User, password>
+
+type Login = Pick<User, email, password>
+
+fn card(p: Public) -> String {
+    return "\{p.name} <\{p.email}>"
+}
+
+fn canLogIn(l: Login) -> Bool {
+    return l.password.byteLength >= 8
+}
+
+export fn demo() -> String {
+    let u = User { name: "Ada", email: "ada@example.com", password: "analytical" }
+    return String.join([card(u), "can log in: \{canLogIn(u)}"], "\n")
+}

@@ -1,0 +1,11 @@
+type Ticket = { id: Int64, seat: String }
+
+fn redeem(t: consume Ticket) -> Int64 {
+    return t.id
+}
+
+fn main() -> Int64 {
+    let t = Ticket { id: 7, seat: "12A" }
+    let id = redeem(t)
+    return id + t.id
+}
