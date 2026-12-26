@@ -7790,6 +7790,15 @@ impl<'a> Checker<'a> {
         // receiver is the growable array, as against an `Array<T>` parameter.
         let hint = matches!(args[0], Expr::ArrayLit { .. }).then(growable);
         let recv = self.expr(&args[0], scope, hint, fn_ret)?;
+        // A member the growable array has and the inline one lacks grows it.
+        if let (Expr::Var { name: held, .. }, Some(e)) = (&args[0], recv.elem()) {
+            let grown = Type::array(e.clone());
+            if !self.impls.answers_dot(&recv, name, self)
+                && self.impls.answers_dot(&grown, name, self)
+            {
+                self.grow(held, &recv, &grown, scope);
+            }
+        }
         // A type with no impl of its own is read as its base, as a bound reads it, or as
         // its union.
         let on = match self.impls.read_as(&recv, self, name, via) {
@@ -8901,12 +8910,23 @@ impl<'a> Checker<'a> {
                     ref w => Some(w),
                 };
                 let aty = self.expr(arg, scope, want_hint, fn_ret)?;
+                // A `[]` no use has fixed solves nothing; what the other
+                // arguments solve fixes it below.
+                if aty.array_of() == growable().array_of() {
+                    atys[i] = aty;
+                    continue;
+                }
                 (self.unify(pty, &aty, &mut subst, line)).map_err(|d| argued(d, shown, i))?;
                 // Proved against the solved type, so `f(0)` against a
                 // parameter already pinned to a validated type is refused here.
                 self.prove_coercion(arg, &want, line)?;
                 self.prove_string_interpolation(arg, &want, scope, fn_ret, line)?;
                 atys[i] = aty;
+            }
+            for ((arg, pty), aty) in args.iter().zip(params).zip(&atys) {
+                if let (Expr::Var { name, .. }, Some(_)) = (arg, aty.array_of()) {
+                    self.grow(name, aty, &crate::types::substitute(pty, &subst), scope);
+                }
             }
             self.solve_bounds(d.bounds, &pairs, &mut subst, line);
             // Pass 2: each `fn`-typed argument, against its parameter type with

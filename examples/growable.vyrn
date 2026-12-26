@@ -50,12 +50,16 @@ fn main() -> Int64 {
     replaced = [1, 2, 3]
     print(replaced.length)
 
+    let mapped = [1, 2]
+    print(mapped.map(x -> x * 10)[1])
+
     // The first use of an empty one fixes its element too.
     print(sum(upTo(4)))
     let mut words = []
     if sides.length > 1 {
         words.push("a")
     }
+    words.append(["b", "c"])
     print(words.length)
 
     // Rows of several lengths are growable.

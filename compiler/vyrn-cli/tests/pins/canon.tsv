@@ -4,7 +4,7 @@ roots that do not check	37
 members BoolLambda	21
 members Condition	4937
 members KeyBlockLambda	4
-members KeyLambda	129
+members KeyLambda	130
 members MoreStatements	27
 members OneReturn	96
 unfit Bool functions Effect	15
@@ -64,16 +64,16 @@ every predicate, within one file: L2 complement pairs	0
 every predicate, within one file: most atoms at L2	10
 every predicate, within one file: most diagram nodes at L2	53
 every predicate, within one file: decided at L2 by step Whole	144
-key and other lambdas, across the corpus: members	133
+key and other lambdas, across the corpus: members	134
 key and other lambdas, across the corpus: L0 identities	101
-key and other lambdas, across the corpus: L0 pairs	86
+key and other lambdas, across the corpus: L0 pairs	92
 key and other lambdas, across the corpus: L1 identities	101
-key and other lambdas, across the corpus: L1 pairs	86
+key and other lambdas, across the corpus: L1 pairs	92
 key and other lambdas, across the corpus: L2 identities	100
-key and other lambdas, across the corpus: L2 pairs	87
+key and other lambdas, across the corpus: L2 pairs	93
 key and other lambdas, across the corpus: most atoms at L2	0
 key and other lambdas, across the corpus: most diagram nodes at L2	0
-key and other lambdas, across the corpus: decided at L2 by step Whole	133
+key and other lambdas, across the corpus: decided at L2 by step Whole	134
 conditions, within one function: members	4937
 conditions, within one function: L0 identities	4759
 conditions, within one function: L0 pairs	233
