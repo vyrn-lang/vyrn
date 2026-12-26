@@ -7630,7 +7630,13 @@ impl<'a> Checker<'a> {
             true => self.shorter(called, args.len()),
             false => None,
         };
-        if let Some(callee) = short.as_deref().or(owned) {
+        let member = match form {
+            CallForm::Method if owned.is_none() => {
+                self.protocol_callee(name, &args[0], scope, fn_ret)?
+            }
+            _ => None,
+        };
+        if let Some(callee) = short.as_deref().or(owned).or(member) {
             self.note_callee(node, callee);
             return self.call_declared(callee, (args, dot), written, line, scope, expected, fn_ret);
         }
@@ -7728,6 +7734,32 @@ impl<'a> Checker<'a> {
             ));
         }
         Ok(Some(callee))
+    }
+
+    /// The spelling of the method-form builtin `name` in `recv.name(..)`, where
+    /// the type of `recv` answers it by a protocol of the program: the call is
+    /// that protocol's member. `None` for any other name, and for the protocol
+    /// whose member the builtin answers ([`crate::prelude::row_role`]).
+    fn protocol_callee(
+        &self,
+        name: &str,
+        recv: &Expr,
+        scope: &Scope,
+        fn_ret: Option<&Type>,
+    ) -> Result<Option<&'static str>, Diagnostic> {
+        let Some(member) = crate::prelude::surface_of(name) else {
+            return Ok(None);
+        };
+        let role = crate::prelude::row_role(name).map(|r| r.name());
+        let declares = |p: &str| Some(p) != role;
+        if !(self.protocol_methods.get(member).into_iter()).any(|(p, _)| declares(p)) {
+            return Ok(None);
+        }
+        let ty = self.expr(recv, scope, None, fn_ret)?;
+        let here = self.frame.borrow();
+        let answers = self.impls.answers_dot(&ty, member, self)
+            && (self.spellings).reaches_method(self.protocols, here.here.as_deref(), member);
+        Ok(answers.then_some(member))
     }
 
     /// Refuses a dot call of `callee`, `ty.name`, where it takes no `self`.

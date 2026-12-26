@@ -879,3 +879,47 @@ fn main() -> Int64 {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// A type that has its own `has` or `remove`, by an impl of its own or by a user
+/// protocol, leaves those of the language to maps and strings: the type of `x`
+/// decides whose `x.m()` is, in a generic too.
+#[test]
+fn a_member_takes_a_name_from_its_own_type_alone() {
+    let dir = scratch("own-names");
+    let file = dir.join("s.vyrn");
+    let source = r##"import { print } from "std/io"
+type Cache = { names: Map<String, Int64>, n: Int64 }
+impl Cache {
+    fn has(self, k: String) -> Bool { return self.names.has(k) || k == "any" }
+    fn remove(modify self, k: String) -> Bool {
+        self.n = self.n + 1
+        return self.names.remove(k)
+    }
+}
+protocol Lines { fn contains(self, w: String) -> Bool
+    fn split(self, by: Int64) -> Int64 }
+impl Lines for Cache { fn contains(self, w: String) -> Bool { return self.names.has(w) }
+    fn split(self, by: Int64) -> Int64 { return by + self.n } }
+impl Lines for Int64 { fn contains(self, w: String) -> Bool { return w.byteLength == self }
+    fn split(self, by: Int64) -> Int64 { return self / by } }
+fn go<T: Lines>(x: T, y: String) -> String { return "\{x.contains(y)} \{y.contains("a")} \{x.split(2)} \{y.split(",").length}" }
+fn main() -> Int64 {
+    let mut c = Cache { names: ["a": 1, "b": 2], n: 0 }
+    c.remove("b")
+    let mut m = ["q": 1]
+    m.remove("q")
+    print("\{c.has("any")} \{c.has("b")} \{m.has("q")} \{m.length} \{c.n}")
+    print("\{"abc".contains("b")} \{c.contains("a")} \{3.contains("abc")} \{go(c, "a,b")} \{go(8, "xyz")} \{"a b".split(" ").length} \{c.split(4)}")
+    return 0
+}
+"##;
+    std::fs::write(&file, source).unwrap();
+    let out = vyrn().arg("run").arg(&file).output().expect("vyrn run");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "true false false 0 1\n\
+         true true true false true 3 2 false false 4 1 2 5\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
