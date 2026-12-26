@@ -320,6 +320,12 @@ struct Walk<'a> {
     every: bool,
     /// The splits left to the leaf's search.
     tries: usize,
+    /// What the cases the search is in suppose.
+    supposed: Vec<ExprId>,
+    /// The goals this leaf's search failed to show without another split,
+    /// each with what its cases supposed, sorted: two cases one inside the
+    /// other suppose the same in either order.
+    dead: HashSet<(ExprId, ExprId, Vec<ExprId>)>,
 }
 
 type Res<T> = Option<T>;
@@ -2181,6 +2187,18 @@ impl<'a> Walk<'a> {
         Some(self.apps(h, &args))
     }
 
+    /// [`Walk::given`], in a case of the search.
+    fn supposing(
+        &mut self,
+        p: ExprId,
+        f: impl FnOnce(&mut Self, ExprId) -> Res<ExprId>,
+    ) -> Res<ExprId> {
+        self.supposed.push(p);
+        let out = self.given(p, f);
+        self.supposed.pop();
+        out
+    }
+
     /// The proof of `goal` by `then` where `x <= y` and where `y < x`.
     fn split(
         &mut self,
@@ -2192,11 +2210,11 @@ impl<'a> Walk<'a> {
         self.tries = self.tries.checked_sub(1)?;
         let past = self.next(y);
         let (low, high) = (self.le(x.e, y.e), self.le(past.e, x.e));
-        let left = self.given(low, |w, h| {
+        let left = self.supposing(low, |w, h| {
             w.knows(h, x, y);
             then(w)
         })?;
-        let right = self.given(high, |w, h| {
+        let right = self.supposing(high, |w, h| {
             w.knows(h, &past, x);
             then(w)
         })?;
@@ -2398,6 +2416,7 @@ impl<'a> Walk<'a> {
     /// `find` with one more split each time it fails.
     fn widen<T>(&mut self, mut find: impl FnMut(&mut Self, usize) -> Option<T>) -> Option<T> {
         self.tries = TRIES;
+        self.dead.clear();
         // What holds with no case split holds for the goals after this one
         // too, so the facts it finds stay.
         let first = find(self, 0);
@@ -2405,6 +2424,23 @@ impl<'a> Walk<'a> {
     }
 
     fn search(&mut self, a: &Val, b: &Val, splits: usize) -> Res<ExprId> {
+        if splits > 0 || self.supposed.is_empty() {
+            return self.searched(a, b, splits);
+        }
+        let mut supposed = self.supposed.clone();
+        supposed.sort_unstable();
+        let case = (a.e, b.e, supposed);
+        if self.dead.contains(&case) {
+            return None;
+        }
+        let p = self.searched(a, b, splits);
+        if p.is_none() {
+            self.dead.insert(case);
+        }
+        p
+    }
+
+    fn searched(&mut self, a: &Val, b: &Val, splits: usize) -> Res<ExprId> {
         if let Some(p) = self.linear(a, b) {
             return Some(p);
         }
@@ -2423,7 +2459,7 @@ impl<'a> Walk<'a> {
             let (one, zero, past) = (self.num(1), self.num(0), self.next(b));
             let high = self.le(past.e, a.e);
             let left = self.given(goal, |_, h| Some(h))?;
-            let right = self.given(high, |w, h| {
+            let right = self.supposing(high, |w, h| {
                 w.knows(h, &past, a);
                 let (f, guards) = w.unopened()?;
                 let p = w.opened(f, guards, |w| w.search(&one, &zero, splits))?;
@@ -3893,6 +3929,8 @@ impl<'a> Walk<'a> {
             array_of: HashMap::new(),
             typing: HashSet::new(),
             tries: 0,
+            supposed: Vec::new(),
+            dead: HashSet::new(),
         }
     }
 
