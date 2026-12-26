@@ -1,0 +1,15 @@
+// A store into a name whose `let` was refused adds no sentence of its own,
+// and a refused `Map` key names the part inside it that has no `Hashable`.
+type Tags = { names: Array<String> }
+
+type At = { x: Int64 }
+
+type Page = { at: At, tags: Tags }
+
+fn main() -> Int64 {
+    let mut seen: Map<Page, Int64> = [:]
+    seen[Page { at: At { x: 1 }, tags: Tags { names: [] } }] = 1
+    let mut lost = missing()
+    lost[At { x: 1 }].x = At { x: 2 }.x
+    return 0
+}

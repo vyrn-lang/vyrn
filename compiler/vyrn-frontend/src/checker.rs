@@ -5335,6 +5335,12 @@ impl<'a> Checker<'a> {
                     self.unknown.set(true);
                     return Ok(());
                 };
+                // A name a failed statement bound: its refusals are that
+                // statement's, and nothing types the parts of this one.
+                if b.ty == Type::Err {
+                    self.acc.borrow_mut().trapped.push(stmt.id());
+                    return Ok(());
+                }
                 // The type of the place before each step, then of the place the leaf writes into.
                 let mut tys = vec![b.ty.clone()];
                 for step in base {
