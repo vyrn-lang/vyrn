@@ -21,6 +21,7 @@
 - [std/cookies](std/cookies.md) — Cookies: the ones a request sends, and the `Set-Cookie` line of a response.
 - [std/crypto](std/crypto.md) — Hashes, signatures and random bytes for keys, tokens and other secrets.
 - [std/csrf](std/csrf.md) — CSRF tokens: proof that a form or a request came from a page this server
+- [std/deflate](std/deflate.md) — Compression: DEFLATE (RFC 1951) and its gzip form (RFC 1952), which
 - [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.
 - [std/dom](std/dom.md) — The program's side of a mounted view: what `web/vyrn-dom.js` calls after each
 - [std/dotenv](std/dotenv.md) — `.env` files: the settings of a development machine, one `NAME=value` a
@@ -67,6 +68,7 @@
 - [std/message](std/message.md) — An HTTP request and response: what `vyrn serve` hands `handle`, what
 - [std/metrics](std/metrics.md) — Numbers a running program keeps about itself, in the text form Prometheus
 - [std/narrow](std/narrow.md) — Narrow number formats for storage: `Float16`, `BFloat16`, the two FP8
+- [std/net](std/net.md) — Sockets: TCP connections, listeners, Unix sockets, UDP datagrams and name
 - [std/num](std/num.md) — Text to number, correctly rounded, and a float to the shortest text that
 - [std/openapi](std/openapi.md) — The contract as an OpenAPI 3.1 document, built from
 - [std/option](std/option.md) — Absence as a value: `Option<T>` is `Some(T)` or `None`, and no type has
@@ -74,6 +76,7 @@
 - [std/packed](std/packed.md) — Packed fields: how a request to the host and its reply cross the boundary.
 - [std/par](std/par.md) — Runs pure functions on several CPU threads, with the results a sequential run gives.
 - [std/password](std/password.md) — Password storage: a slow, salted hash that a stolen database does not give
+- [std/process](std/process.md) — Other programs, and the end of this one: `runCommand` starts a program and
 - [std/random](std/random.md) — Deterministic pseudo-randomness with a host-seeded escape.
 - [std/regex](std/regex.md) — A regular expression that searches, counts and replaces.
 - [std/result](std/result.md) — Failure as a value: `Result<T, E>` is `Ok(T)` or `Err(E)`, and nothing
