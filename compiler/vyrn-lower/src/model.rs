@@ -7030,8 +7030,8 @@ impl Arrays<'_> {
     }
 
     /// Place `place` set to any value of its type: a name's slots each so
-    /// ([`Arrays::havoc`]), a field's, and an element of an array no slot
-    /// reads, whose length stays. `None` where the model cannot say so.
+    /// ([`Arrays::havoc`]), a field's, and each word an array holds of an
+    /// element. `None` where the model cannot say so.
     fn store_any(&mut self, place: &Place) -> Option<Stmt> {
         if self.unheld(place) {
             return Some(Stmt::Block(Vec::new()));
@@ -7069,14 +7069,28 @@ impl Arrays<'_> {
                 });
                 Some(Stmt::Block(sets.collect()))
             }
-            Place::Elem(q, _) => {
-                let Place::Name(a) = &**q else { return None };
-                let elem = match self.view(*a) {
-                    Some(t) => t.clone(),
-                    None => self.body.names[a.index()].ty.array_of()?.clone(),
-                };
-                (bounds(&elem).is_none() || self.view(*a).is_some())
-                    .then(|| Stmt::Block(Vec::new()))
+            Place::Elem(q, i) => {
+                let Place::Name(n) = &**q else { return None };
+                if self.view(*n).is_some() {
+                    return Some(Stmt::Block(Vec::new()));
+                }
+                if bounds(self.body.names[n.index()].ty.array_of()?).is_some() {
+                    return None;
+                }
+                // Each array holds a word of the element: a field of it, or
+                // its length.
+                let (i, test) = (self.val(i).ok()?, self.slots.test);
+                let lists = self.slots.lists(self.root[n.index()]).into_iter();
+                let stores = lists.flat_map(|(a, f)| {
+                    let w = match (f, self.slots.kind(n.index())) {
+                        (Some(f), _) => part_window(&f.ty, MAX),
+                        (None, Kind::Nested { .. }) => Some((0, MAX + 1)),
+                        (None, _) => None,
+                    };
+                    let store = Stmt::Store(a, i.clone(), Ex::Var(test));
+                    [Stmt::Set(test, any(w)), store]
+                });
+                Some(Stmt::Block(stores.collect()))
             }
             _ => None,
         }
