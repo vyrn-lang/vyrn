@@ -912,10 +912,16 @@ mod tests {
         let (_, r) = net.next(None, false).expect("a connection");
         let c = opened(&r).to_string();
         let more = vec![0; 64 << 20];
-        let mut write = || net.sockets.start(&reply(&[b"write", c.as_bytes(), &more]));
-        let (Step::Waits(a), Step::Waits(b)) = (write(), write()) else {
-            panic!("a socket held it all")
+        // Windows takes a write of any size while the socket has room, and then none.
+        let mut write = || {
+            (0..9).find_map(
+                |_| match net.sockets.start(&reply(&[b"write", c.as_bytes(), &more])) {
+                    Step::Waits(w) => Some(w),
+                    _ => None,
+                },
+            )
         };
+        let (a, b) = (write().expect("no room"), write().expect("no room"));
         assert!(a.on.is_some() && b.on.is_none());
         net.sockets.cancelled(&a.act);
         assert_eq!(net.sockets.turns, [opened(&r)]);
