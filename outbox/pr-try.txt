@@ -1,0 +1,24 @@
+kind: pr
+head: try-keeps-its-failure
+base: main
+title: fix(core): `?` on a binding keeps the failure it hands on
+
+`let came = next(n)` and then `came?` read freed memory where the failure is a record or a union. An error's text came out empty or wrong with exit 0, and the free audit trapped.
+
+## What changed
+
+- The result that carries the failure is built before the binding is released. `next(n)?` in one step was right already.
+- It ends a leak of 24 bytes for each such failure.
+
+It holds #575, which lands first.
+
+## Numbers
+
+Ten examples move in the wasm manifest. No refusal moves.
+
+## Gates
+
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] vyrn-lower, syntaxgate, modelgate, fieldstore, canon, waits, check, fnverdicts, residue, fixtures, wasm manifest: 176 of 176
+- [x] witnesses under the free audit: records and unions, alone and in a loop, an Option, a borrowed match, a block lambda, an argument, and a failure that owns an array and a map
+- [ ] debug assertions and allocations: this PR's CI
