@@ -177,6 +177,50 @@ pub struct NameInfo {
 }
 
 impl NameInfo {
+    /// A name of `ty` bound on `line` that owns nothing and of which nothing
+    /// else is known.
+    pub fn plain(source: String, ty: Type, line: usize) -> NameInfo {
+        NameInfo {
+            source,
+            ty,
+            line,
+            releases: false,
+            heap: false,
+            borrow: false,
+            linear: None,
+            runs: Vec::new(),
+            hides: 0,
+            borrow_kind: None,
+            most: None,
+            binder: None,
+            value_col: 0,
+            value_span: Span::NONE,
+            stmt: NodeId::NONE,
+            binding: None,
+            receiver: None,
+            producer: None,
+            arg_drop: None,
+            read_from: ReadFrom::Unstated,
+            holes: Vec::new(),
+            payload: None,
+            receiver_malloc: false,
+            grows: false,
+            path: None,
+            for_consume: false,
+            owns_part: false,
+            unreached: None,
+            fields: Vec::new(),
+            loop_var: None,
+            walked: None,
+            bound_by_let: false,
+            annotation: None,
+            implicit_copy: false,
+            mutable: false,
+            closure_reads: None,
+            not_owned: None,
+        }
+    }
+
     /// Whether this name is a `modify` parameter itself: the caller keeps its
     /// slot, and a store into it replaces the value the caller sees.
     pub fn is_modify_param(&self) -> bool {
