@@ -67,6 +67,7 @@ const HOOKS: &[&str] = &[
     "TestBody",
     "OwnBody",
     "DeclName",
+    "MemberName",
     "ImportName",
     "Module",
     "Item",
