@@ -70,6 +70,9 @@ pub(crate) enum Given {
         a: Name,
         b: Name,
     },
+    /// `c` (post) answers whether `xs` (pre) holds the fact: a call of its
+    /// order predicate.
+    Answers { c: Name, xs: Name, held: Held },
     /// `n` (post) holds the fact: a callee's result clause states it, which
     /// the callee's own judgment proves.
     Fact { n: Name, held: Held },
@@ -83,7 +86,8 @@ pub(crate) enum Given {
         held: Held,
         strict: bool,
     },
-    /// The Bool `c` answered `b`: a branch on it.
+    /// The Bool `c` answered `b`: a branch on it, or on a name bound to `!c`
+    /// that answered `!b`.
     Branch { c: Name, b: bool },
     /// The `Option` `t` is `Some` of `bind` (post), or `None`.
     Arm { t: Name, bind: Option<Name> },
@@ -217,6 +221,14 @@ enum P {
     BoolIs {
         c: u32,
         b: bool,
+    },
+    /// `arr x` holds the order predicate `w` at the order `ord` where `c` is
+    /// true.
+    Tells {
+        c: u32,
+        w: usize,
+        ord: usize,
+        x: u32,
     },
     OptSome {
         t: u32,
@@ -371,6 +383,7 @@ fn within(a: &State, b: &State, touched: &dyn Fn(Name) -> bool) -> bool {
         && a.conds.iter().all(|(c, cs)| {
             !touched(*c) && cs.iter().flatten().all(atom) && b.conds.get(c) == Some(cs)
         })
+        && (a.tells.iter()).all(|(c, v)| !touched(*c) && !touched(v.0) && b.tells.get(c) == Some(v))
         && (a.taken.iter()).all(|(t, v)| !touched(*t) && !touched(v.0) && b.taken.get(t) == Some(v))
 }
 
@@ -895,6 +908,11 @@ impl<'e, 's> Ob<'e, 's> {
                 let (bc, ty, lit) = (self.bool_of(c), self.bool_ty(), self.boolean(b));
                 self.eq(ty, bc, lit)
             }
+            P::Tells { c, w, ord, x } => {
+                let h = self.prop(&P::BoolIs { c, b: true })?;
+                let body = self.prop(&P::Word { w, ord, x })?;
+                self.arrow(h, body)
+            }
             P::OptSome { t, y } => {
                 let (o, ty) = (self.opt_of(t), self.opt_ty());
                 let y = self.vars[y as usize];
@@ -962,6 +980,20 @@ impl<'e, 's> Ob<'e, 's> {
                     &[self.v, self.d, x, y, o, h],
                 );
                 self.hyps.push((P::Pop { a, b, t }, e));
+            }
+            P::BoolIs { c, b: true } => {
+                let told: Vec<_> = (self.hyps.iter())
+                    .filter_map(|(p, t)| match *p {
+                        P::Tells { c: c2, w, ord, x } if c2 == c => {
+                            Some((P::Word { w, ord, x }, *t))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                for (word, t) in told {
+                    let e = self.app(t, &[h]);
+                    self.hyps.push((word, e));
+                }
             }
             _ => {}
         }
@@ -1158,6 +1190,15 @@ impl<'e, 's> Ob<'e, 's> {
                 }
             }
         }
+        for (c, (xs, h)) in &st.tells {
+            let (c, x) = (at(*c, self), at(*xs, self));
+            out.push(P::Tells {
+                c,
+                w: h.word,
+                ord: h.order,
+                x,
+            });
+        }
         for (t, (xs, _, none)) in &st.taken {
             let (x, y) = (at(*t, self), at(*xs, self));
             out.push(P::NoneEmpties { t: x, xs: y });
@@ -1206,6 +1247,12 @@ impl<'e, 's> Ob<'e, 's> {
                     b,
                 }]
             }
+            Given::Answers { c, xs, held } => vec![P::Tells {
+                c: qv(c, self, pre),
+                w: held.word,
+                ord: held.order,
+                x: qv(xs, self, pre),
+            }],
             Given::Fact { n, held } => vec![P::Word {
                 w: held.word,
                 ord: held.order,
@@ -1382,6 +1429,9 @@ impl<'e, 's> Ob<'e, 's> {
     }
 
     fn small_of(&mut self, x: u32) -> Option<ExprId> {
+        if let Some(h) = self.find(&P::Small(x)) {
+            return Some(h);
+        }
         let a = self.arr_of(x);
         if let Some(h) = self.nil_of(x) {
             return Some(self.seq("std.seqmodel.atMostOneNil", &[self.v, a, h]));

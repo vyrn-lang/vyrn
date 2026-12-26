@@ -51,12 +51,14 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use vyrn_frontend::ast::{BinOp, Bound, Capability, EnumVariant, FnId, Function, Program, Type};
+use vyrn_frontend::ast::{
+    BinOp, Bound, Capability, EnumVariant, FnId, Function, Program, Type, UnOp,
+};
 use vyrn_frontend::core::check::{
     frames, guarantees, implications, opaques, requirements, Fact, Flow, Frame, Guarantee, Head,
     Implied, Opaque, Operand, Requirement, Side, Stated, Term as Element, Word,
 };
-use vyrn_frontend::core::{Arg, Body, Callee, Ctor, Lit, Name, Place, Rhs, St, Test, Val};
+use vyrn_frontend::core::{Arg, Body, Callee, Ctor, Lit, Name, Op, Place, Rhs, St, Test, Val};
 use vyrn_frontend::diagnostics::Diagnostic;
 use vyrn_frontend::rules::DeclName;
 
@@ -950,6 +952,12 @@ pub(crate) struct State {
     pub(crate) atoms: BTreeSet<Atom>,
     /// Per Bool name, the atoms its truth and its falsehood give.
     pub(crate) conds: BTreeMap<Name, [Vec<Atom>; 2]>,
+    /// Per Bool name a call of an order predicate bound, the array it read
+    /// and the fact of it that the Bool's truth gives.
+    pub(crate) tells: BTreeMap<Name, (Name, Held)>,
+    /// Per Bool name bound to `!c`, the name `c`: a branch on one is a branch
+    /// on the other with its sides exchanged.
+    nots: BTreeMap<Name, Name>,
     /// Per `Option` name a [`Flow::Truncate`] bound, the array it shortened,
     /// the tag of `Some`, and whether the array was known empty, so `Some`
     /// is dead.
@@ -992,6 +1000,8 @@ impl State {
         self.conds.remove(&n);
         let about = |c: &[Atom]| c.iter().any(|a| a.lo.names(n) || a.hi.names(n));
         self.conds.retain(|_, [yes, no]| !about(yes) && !about(no));
+        self.tells.retain(|c, (xs, _)| *c != n && *xs != n);
+        self.nots.retain(|c, of| *c != n && *of != n);
         self.taken.retain(|t, (xs, _, _)| *t != n && *xs != n);
         self.lost.remove(&n);
         self.forget(n);
@@ -1040,6 +1050,7 @@ impl State {
     fn lose(&mut self, n: Name, write: Write, line: usize) {
         self.empty.remove(&n);
         self.full.remove(&n);
+        self.tells.retain(|_, (xs, _)| *xs != n);
         if self.held.remove(&n).is_some_and(|h| !h.is_empty()) | self.single.remove(&n) {
             self.lost.insert(n, (write, line));
         }
@@ -1070,6 +1081,12 @@ impl State {
         }
         if let Some(c) = self.conds.get(&from).cloned() {
             self.conds.insert(to, c);
+        }
+        if let Some(t) = self.tells.get(&from).copied() {
+            self.tells.insert(to, t);
+        }
+        if let Some(c) = self.nots.get(&from).copied() {
+            self.nots.insert(to, c);
         }
         let swap = |t: Term| match t {
             Term::Val(m) if m == from => Term::Val(to),
@@ -1425,6 +1442,14 @@ impl<'a> Judge<'a> {
                 .filter(|(n, c)| b.conds.get(n) == Some(c))
                 .map(|(n, c)| (*n, c.clone()))
                 .collect(),
+            nots: (a.nots.iter())
+                .filter(|(n, c)| b.nots.get(n) == Some(c))
+                .map(|(n, c)| (*n, *c))
+                .collect(),
+            tells: (a.tells.iter())
+                .filter(|(n, x)| b.tells.get(n) == Some(x))
+                .map(|(n, x)| (*n, *x))
+                .collect(),
             taken: (a.taken.iter())
                 .filter(|(n, x)| b.taken.get(n) == Some(x))
                 .map(|(n, x)| (*n, *x))
@@ -1594,32 +1619,47 @@ impl<'a> Judge<'a> {
             St::If {
                 cond, then, els, ..
             } => {
-                let [yes, no] = match cond {
-                    Val::Name(c) => st.conds.get(c).cloned().unwrap_or_default(),
-                    Val::Lit(_) => Default::default(),
+                // The name whose answer the branch reads, and the answer on
+                // its `then` side.
+                let on = match cond {
+                    Val::Name(c) => {
+                        let (mut c, mut b) = (*c, true);
+                        while let Some(of) = st.nots.get(&c) {
+                            (c, b) = (*of, !b);
+                        }
+                        Some((c, b))
+                    }
+                    Val::Lit(_) => None,
                 };
-                let [said_yes, said_no] = match cond {
-                    Val::Name(c) => st.said.get(c).cloned().unwrap_or_default(),
-                    Val::Lit(_) => Default::default(),
-                };
-                let mut t = st.clone();
-                t.atoms.extend(yes);
-                said_yes.into_iter().for_each(|o| t.state(o));
-                let pre = self.certify.then(|| st.clone());
-                let mut f = st;
-                f.atoms.extend(no);
-                said_no.into_iter().for_each(|o| f.state(o));
-                if let (Some(pre), Val::Name(c)) = (&pre, cond) {
-                    for (b, post) in [(true, &t), (false, &f)] {
-                        self.steps.push(Step::Row {
-                            line: 0,
-                            pre: pre.clone(),
-                            writes: Vec::new(),
-                            given: vec![Given::Branch { c: *c, b }],
-                            post: post.clone(),
-                        });
+                let mut sides = [st.clone(), st];
+                if let Some((c, then_is)) = on {
+                    let pre = self.certify.then(|| sides[0].clone());
+                    let conds = sides[0].conds.get(&c).cloned().unwrap_or_default();
+                    let said = sides[0].said.get(&c).cloned().unwrap_or_default();
+                    let told = sides[0].tells.get(&c).copied();
+                    let answers = [then_is, !then_is];
+                    for (post, b) in sides.iter_mut().zip(answers) {
+                        post.atoms.extend(&conds[usize::from(!b)]);
+                        for o in &said[usize::from(!b)] {
+                            post.state(o.clone());
+                        }
+                        if let (true, Some((xs, h))) = (b, told) {
+                            post.held.entry(xs).or_default().insert(h);
+                        }
+                    }
+                    if let Some(pre) = pre {
+                        for (post, b) in sides.iter().zip(answers) {
+                            self.steps.push(Step::Row {
+                                line: 0,
+                                pre: pre.clone(),
+                                writes: Vec::new(),
+                                given: vec![Given::Branch { c, b }],
+                                post: post.clone(),
+                            });
+                        }
                     }
                 }
+                let [t, f] = sides;
                 let t = self.list(t, then);
                 let f = self.list(f, els);
                 let ends = self.certify.then(|| vec![t.clone(), f.clone()]);
@@ -1834,6 +1874,11 @@ impl<'a> Judge<'a> {
                     self.give(Given::Copy { to: n, from: *m });
                 }
             }
+            Rhs::Prim(Op::Un(UnOp::Not), vs, _) => {
+                if let (Some(n), [Val::Name(c)]) = (n, vs.as_slice()) {
+                    st.nots.insert(n, *c);
+                }
+            }
             // `n = 3` after `m[3] = v`: what an atom says of the literal it
             // says of `n`.
             Rhs::Val(lit @ Val::Lit(_)) => {
@@ -1933,22 +1978,24 @@ impl<'a> Judge<'a> {
                     Some(xs) => self.truncate(st, xs, t, some),
                     None => self.writes(st, args, line),
                 },
-                (Flow::Same { from }, _) => match &args[from].0 {
+                // Element for element, a sequence is the one it copies.
+                (Flow::Same { from } | Flow::Copy { from }, _) => match &args[from].0 {
                     Arg::Val(Val::Name(x)) => {
                         st.copy(*x, t);
                         self.give(Given::Copy { to: t, from: *x });
                     }
                     _ => self.writes(st, args, line),
                 },
+                (Flow::Empty, _) => {
+                    self.writes(st, args, line);
+                    st.empty.insert(t);
+                    st.single.insert(t);
+                    self.give(Given::Nil(t));
+                }
                 (Flow::Truncate { .. }, None)
-                | (
-                    Flow::Copy { .. }
-                    | Flow::Empty
-                    | Flow::Append { .. }
-                    | Flow::Write { .. }
-                    | Flow::SwapOut { .. },
-                    _,
-                ) => self.writes(st, args, line),
+                | (Flow::Append { .. } | Flow::Write { .. } | Flow::SwapOut { .. }, _) => {
+                    self.writes(st, args, line)
+                }
             }
         }
         // The atoms each flow states of `t` and the arguments; one that
@@ -2059,6 +2106,7 @@ impl<'a> Judge<'a> {
         };
         let none = st.empty.contains(&xs);
         st.full.remove(&xs);
+        st.tells.retain(|_, (ys, _)| *ys != xs);
         if st.single.contains(&xs) {
             st.empty.insert(xs);
         }
@@ -2142,6 +2190,16 @@ impl<'a> Judge<'a> {
                 }
             }
             return;
+        }
+        // An order predicate's call answers its own fact of the array.
+        let word = self.facts.laws.words.iter().position(|w| w == d.name);
+        if let (Some(word), Some(c), [(a, _)], [(_, o)]) = (word, n, args, solved) {
+            let order = o.ty().and_then(|t| self.order_of(t, &[]));
+            if let (Some(order), Some(Val::Name(xs))) = (order, arg_val(a)) {
+                let held = Held { word, order };
+                st.tells.insert(c, (xs, held));
+                self.give(Given::Answers { c, xs, held });
+            }
         }
         let none = Clauses::default();
         let c = self.facts.stated(d).unwrap_or(&none);

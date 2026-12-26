@@ -1,0 +1,1 @@
+a_write_after_an_order_predicate_drops_its_fact.vyrn:9:0: `lowerBound` needs `sorted<Asc<Int64>>` of `xs`, and nothing shows it holds
