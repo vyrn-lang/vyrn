@@ -86,7 +86,7 @@ export fn findUsers(@Query { name: "q" } text: String) -> Array<String> {
 - An annotation never changes the declaration it sits on, and no judgment of the program reads it.
 - Reflection carries it: `TypeInfo.annotations` and `FnInfo.annotations` list each one as an `AnnotationInfo`, with its declaration's written name and the import specifier of that declaration's module, the field, variant or parameter it sits on (`""` for the declaration), its value as JSON and the `Origin` of its `@`. A generator gets the record back typed: `fromJson<Route>(a.value)`.
 - It needs a reader, because a mark nothing reads does nothing. The module that declares `Name` reads it in one of two ways: a generator annotation of that module sits on the same type, or the module exports a `gen fn` and reflects a module with `moduleInterface` or `moduleCode`. A reflection lists a module's exports, so the second way reads no annotation on a private declaration. Any other annotation is refused.
-- An annotation on a protocol, an impl, a method, a theorem, a statement or a field of an anonymous record is refused.
+- An annotation on a protocol, an impl, a method, a theorem, a `bench` block, a statement or a field of an anonymous record is refused. On a `test` block it is a mark, which `vyrn test` reads ([Tests and benchmarks](#tests-and-benchmarks)).
 
 An annotation whose name is an imported `gen fn g(t: TypeCode, iface: ModuleInterface, ..)` is a generator. It sits on a `type` declaration, takes constants for the parameters after the second, and runs once while its module loads:
 
@@ -1187,6 +1187,7 @@ test "clamp holds the bounds" {
 
 - `assert` and `assertEq` are `std/assert`'s and exist only inside a `test` block.
 - A test name is unique within its file. `vyrn test --name <substring>` selects tests.
+- An annotation before a `test` block is a mark: an expression whose type implements `std/test`'s `TestMark`. `vyrn test` asks each marked block for its plan before any test runs, and the plan says whether, when and how often the block runs. `@Skip`, `@Retry`, `@Timeout` and the hooks `@BeforeAll`, `@BeforeEach`, `@AfterEach` and `@AfterAll` are records of `std/test`; a type of your own is a mark by one member, `mark`. Its fields may be computed, unlike those of other annotations: `@SkipIf { when: appOs() == "windows", reason: ".." }`.
 - Only the root module's `test` and `bench` blocks are parsed and checked. An importer pays nothing for another module's tests, and a broken test fails only its own module.
 
 A `bench` block is a body the timer runs. `vyrn bench` compiles it natively and reports the minimum, median and mean over many samples; `--check` runs each body once. `blackBox(x)` hides a value from the optimizer, so the measured work is not folded away.

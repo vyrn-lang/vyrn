@@ -683,6 +683,9 @@ pub struct NamedBlock {
     pub body: Block,
     pub doc: Option<String>,
     pub line: usize,
+    /// Whether annotations mark it, so its body states its plan where
+    /// `std/test`'s `planning` asks for it.
+    pub marked: bool,
 }
 
 /// `theorem name<T>(params) where claim { tactics }`: a statement over the

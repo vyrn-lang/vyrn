@@ -178,6 +178,8 @@ pull request.
 
 - `assert` and `assertEq` are legal only in a `test` body; tests and benches are checked and then stripped from `run` and `build`.
 - `blackBox` is legal only in a `bench` or `test` body.
+- A mark on a `test` block is an expression of a type that implements `std/test`'s `TestMark`, not constant data: the parser writes the marks into the body, behind `planning()`, so the checker's rule for an argument is the only rule, and a mark may read the machine. The compiler and the runner name no mark. A hook is a marked block, so hooks need no syntax.
+- Files run in processes of their own, not threads: a process start costs 3 ms against 70 ms or more to check a small file, and no state, output or crash crosses from one file to another.
 - Logging is `logger(name)` with five levels, and the level and sink are set in one static `logging { level, sink }` block. Logs go to stderr.
 
 ## Memory

@@ -230,6 +230,29 @@ fn parse_with(
     (program, errors, skimmed)
 }
 
+/// What a test at `line` marked with `marks` does before its body:
+/// `if planning() { planWith(mark) .. return }`, of `std/test`. A mark is an
+/// expression, so what it may be is the checker's rule for the argument.
+fn plan_of(marks: Vec<Annotation>, line: usize) -> Stmt {
+    let call = |name, args, line| Expr::call(name, args, line);
+    let mut stmts: Vec<Stmt> = marks
+        .into_iter()
+        .map(|m| Stmt::expr(call(crate::loader::PLAN_WITH, vec![m.expr], m.line)))
+        .collect();
+    stmts.push(Stmt::Return {
+        value: None,
+        line,
+        id: Id::NEW,
+    });
+    Stmt::If {
+        id: Id::NEW,
+        cond: call(crate::loader::PLANNING, Vec::new(), line),
+        then_block: Block { id: Id::NEW, stmts },
+        else_block: None,
+        line,
+    }
+}
+
 /// The line and column of each braced `import` of `tokens` whose names only
 /// top-level `test` and `bench` blocks spell. An import that nothing spells is
 /// not one. [`parse_imported`] drops these, because it drops the blocks.
@@ -242,12 +265,30 @@ pub fn test_only_imports(tokens: &[Token]) -> HashSet<(usize, usize)> {
     let (mut tests, mut other) = (HashSet::new(), HashSet::new());
     let mut imports: Vec<((usize, usize), Vec<&str>)> = Vec::new();
     let (mut depth, mut in_test, mut i) = (0usize, false, 0);
+    // The names of the annotations before a declaration, which are the declaration's.
+    let mut marks: Option<HashSet<&str>> = None;
     while let Some(t) = tokens.get(i) {
         i += 1;
-        let out = if in_test && depth > 0 {
-            &mut tests
-        } else {
-            &mut other
+        if depth == 0 {
+            let of = match &t.tok {
+                Tok::At => {
+                    marks.get_or_insert_default();
+                    None
+                }
+                Tok::Ident(w) if w == "test" && matches!(tok(i), Some(Tok::Str(_))) => {
+                    Some(&mut tests)
+                }
+                Tok::Fn | Tok::Type => Some(&mut other),
+                _ => None,
+            };
+            if let Some(of) = of {
+                of.extend(marks.take().into_iter().flatten());
+            }
+        }
+        let out = match &mut marks {
+            Some(marks) => marks,
+            None if in_test && depth > 0 => &mut tests,
+            None => &mut other,
         };
         match &t.tok {
             Tok::Import if depth == 0 => {
@@ -1518,11 +1559,17 @@ impl<'a> Build<'a> {
                 self.at += 1;
                 let name = self.plain_str();
                 if !imported {
+                    let mut body = self.block();
+                    let marked = !annotations.is_empty();
+                    if marked {
+                        body.stmts.insert(0, plan_of(annotations, line));
+                    }
                     let block = NamedBlock {
                         name,
-                        body: self.block(),
+                        body,
                         doc,
                         line,
+                        marked,
                     };
                     match test {
                         true => program.tests.push(block),
@@ -4917,6 +4964,14 @@ mod tests {
                    test \"t\" { assertEq(1, 1)\n assert(true) }\n";
         let only = test_only_imports(&lex(src).unwrap());
         assert_eq!(only, HashSet::from([(2, 1)]));
+    }
+
+    #[test]
+    fn an_import_only_a_tests_mark_spells_is_the_tests() {
+        let src = "import { Retry } from \"std/test\"\nimport { cli } from \"std/cli\"\n\
+                   @Retry { times: 2 }\ntest \"a\" {}\n@cli type C = { a: Int64 }\n";
+        let only = test_only_imports(&lex(src).unwrap());
+        assert_eq!(only, HashSet::from([(1, 1)]));
     }
 
     #[test]

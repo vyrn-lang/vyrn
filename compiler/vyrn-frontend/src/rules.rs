@@ -1457,8 +1457,8 @@ rules! {
         "no C library `{library}`: name it under `c` in vyrn.json, with the headers that \
         declare it";
     AnnotationTarget {}
-        "an annotation sits on a `type` declaration, a field, a variant, a function \
-        or a parameter of one";
+        "an annotation sits on a `type` declaration, a field, a variant, a function, \
+        a parameter of one or a `test`";
     ParamDefault {}
         "only a function with a body gives a parameter a default: an `extern fn`, an \
         `intrinsic fn`, a protocol's member and an impl of one take every argument";

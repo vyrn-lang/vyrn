@@ -305,20 +305,44 @@ Tool discovery: clang through `$CLANG`, then `PATH`, then
 through `$VYRN_WASM2C`, `$VYRN_SIMDE` and `$VYRN_WASM_OPT`, then the
 `vyrn.lock` pin, then a `tools/` walk from the source and from the compiler.
 
-### `vyrn test [file] [--name <substring>]`
+### `vyrn test [file|dir ...] [--name <substring>] [...]`
 
-Runs the root file's `test "name" { ... }` blocks in declaration order and exits
-1 if any failed. Timers wake in the order every host gives them without waiting
-out their deadlines, so a test that sleeps an hour ends at once. `assert` and `assertEq` are legal only inside a test body.
-The root's test blocks are type-checked with the program and stripped from
-`run` and `build`; an imported module's are neither parsed nor checked. A file
-with no tests, or none that `--name` selects, prints `no tests` and exits 0.
+Runs `test "name" { ... }` blocks and exits 1 if any failed. One file runs in this
+process, its tests in declaration order in one instance, so a test sees the module
+state the one before it left. A file with no tests, or none that `--name` selects,
+prints `no tests` and exits 0. Timers wake in the order every host gives them without
+waiting out their deadlines, so a test that sleeps an hour ends at once. `assert` and
+`assertEq` are legal only inside a test body. The root's test blocks are type-checked
+with the program and stripped from `run` and `build`; an imported module's are neither
+parsed nor checked.
 
-With no file, inside a project, runs every module under the manifest's
-directory that declares a test, each as its own root under a line naming its
-path, then prints `N modules, F failed`. It skips a directory that holds its own
-`vyrn.json` or `Cargo.toml`, a hidden directory, and `target`, `vendor` and
+With no file, inside a project, it runs every module under the manifest's directory
+that declares a test; with a directory, every one under that. Each file runs in a
+process of its own, `--jobs` at a time, by default as many as the machine has cores. The
+largest start first, and each file's output prints whole, under a line naming it, in the
+order of the paths. The last line is `N modules, F failed`. It skips a directory that
+holds its own `vyrn.json` or `Cargo.toml`, a hidden directory, and `target`, `vendor` and
 `node_modules`. It exits 1 if any module fails to check or any test fails.
+
+- `--name <substring>`: runs the tests whose name holds it. Hooks always run.
+- `--bail <N>`: starts no test after N failures.
+- `--timeout <ms>`: fails a run that takes longer in real time, where the test's
+  `@Timeout` sets no other limit. Without either, a test has no limit. A run under
+  `--profile` has none, because measuring slows it.
+- `--shuffle`: runs each file's tests in another order every time and prints the seed;
+  `--seed <N>` repeats an order. A test that fails only then depends on another.
+- `--shard <i/n>`: runs the i-th of n equal parts of the files, one part for each CI job.
+- `--reporter <name[=file]>`: how the run is told. `list` (the default) prints a line for
+  each test, `failures` only the failed ones and `dots` a character for each. `json`,
+  `junit` and `github` (annotations on a pull request) write one document over every
+  file, to the file or to standard output. Give it again for a second document:
+  `--reporter dots --reporter junit=out.xml`.
+
+A mark on a test, such as `@Skip`, `@Retry` or a hook, comes from
+[`std/test`](api/std/test.md). A marked block states its plan in an instance of its own
+before the tests run. A hook that fails fails the test it ran for, and its message names
+the hook; after a failed `@BeforeAll` no test runs. `@AfterEach` and `@AfterAll` run
+whatever failed before them.
 
 ### `vyrn bench [file] [--name <substring>] [...]`
 

@@ -22,6 +22,7 @@ use vyrn_codegen::toolchain::find_clang;
 mod nativec;
 mod profile;
 mod remote;
+mod testrun;
 mod w2csplit;
 // In the library target because `vyrn-frontend`'s tests run their programs
 // through it too.
@@ -461,7 +462,16 @@ const COMMANDS: &[Cmd] = &[
         Flag("--target", Some("wasm|spirv"), "wasm writes the module itself, with no LLVM, clang or sysroot; spirv writes the root file's kernels for a GPU"),
         Flag("--native-float", None, "a kernel of Float32 runs on a GPU whose driver does not promise the CPU's results too"),
     ]),
-    cmd("test", Host::Emit, Pos::File, test_cmd, "runs the root file's `test` blocks", &[Flag("--name", Some("substring"), "")]).profiled(),
+    cmd("test", Host::Emit, Pos::Many("file|dir"), testrun::test_cmd, "runs the `test` blocks of a file, or of every file of a directory or the project, several files at a time", &[
+        Flag("--name", Some("substring"), "runs the tests whose name holds it"),
+        Flag("--bail", Some("N"), "stops after N failures"),
+        Flag("--timeout", Some("ms"), "fails a test that runs longer, where its `@Timeout` sets no other limit"),
+        Flag("--shuffle", None, "runs each file's tests in another order every time, and prints the seed"),
+        Flag("--seed", Some("N"), "the order --shuffle printed, again"),
+        Flag("--jobs", Some("N"), "how many files run at a time (default: the machine's cores)"),
+        Flag("--shard", Some("i/n"), "runs the i-th of n equal parts of the files, for CI jobs side by side"),
+        Flag("--reporter", Some("name[=file]"), "list, dots or failures print as the tests run; json, junit and github write a document, to the file or standard output. May be given again"),
+    ]).profiled(),
     cmd("bench", Host::Emit, Pos::File, bench_cmd, "times the root file's `bench` blocks natively", &[
         Flag("--name", Some("substring"), ""),
         Flag("--check", None, "runs each once, compiled, with no timing; excludes --json and --compare"),
@@ -3778,81 +3788,6 @@ fn json_pretty(j: &vyrn_frontend::schema::Json, depth: usize) -> String {
     }
 }
 
-/// `vyrn test [file] [--name <substring>]`: runs the root file's `test` blocks
-/// in declaration order and exits 1 if any failed. A file with no tests prints
-/// `no tests` and exits 0. With no file, inside a project, runs the project's
-/// modules ([`test_project`]).
-fn test_cmd(call: &Call) -> Outcome {
-    if call.file.is_none() {
-        let p = Project::of(None, call.flags)?;
-        if let Some(dir) = p.manifest.as_ref().map(|m| m.dir.clone()) {
-            return test_project(call, &p, &dir);
-        }
-    }
-    let (p, path) = call.root()?;
-    test_root(call, &p, &path)
-}
-
-/// Runs each module under `dir` that declares a `test`, as its own root, under
-/// a line naming its path. A directory holding its own `vyrn.json` or
-/// `Cargo.toml` is another project, whose `.vyrn` files are its own, and is
-/// skipped. A module that does not lex counts, so its error is reported. Exits
-/// 1 if any module fails to check or any test fails.
-fn test_project(call: &Call, p: &Project, dir: &str) -> Outcome {
-    let base = Path::new(dir);
-    let nested = |f: &Path| {
-        (f.ancestors().skip(1)).take_while(|a| *a != base).any(|a| {
-            ["vyrn.json", "Cargo.toml"]
-                .iter()
-                .any(|m| a.join(m).is_file())
-        })
-    };
-    let declares_test = |f: &str| {
-        let src = std::fs::read_to_string(f).unwrap_or_default();
-        vyrn_frontend::lexer::lex(&src).map_or(true, |t| {
-            !vyrn_frontend::parser::parse_accum(t).0.tests.is_empty()
-        })
-    };
-    let (mut modules, mut failed) = (0, 0);
-    for f in files_under(base, &["vyrn"]) {
-        if nested(Path::new(&f)) || !declares_test(&f) {
-            continue;
-        }
-        let rel = f.strip_prefix(&format!("{dir}/")).unwrap_or(&f);
-        println!("{}{rel}", if modules == 0 { "" } else { "\n" });
-        modules += 1;
-        if test_root(call, p, &f) != Ok(ExitCode::SUCCESS) {
-            failed += 1;
-        }
-    }
-    println!("\n{modules} modules, {failed} failed");
-    Ok(if failed == 0 {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
-}
-
-/// Runs the `test` blocks of the root `path` ([`test_cmd`]).
-fn test_root(call: &Call, p: &Project, path: &str) -> Outcome {
-    let filter = call.value("--name");
-    let source = read_source(path)?;
-    let (program, _) = p.checked(path, &source)?;
-    let bodies: Vec<_> = program
-        .tests
-        .iter()
-        .filter(|t| filter.is_none_or(|s| t.name.contains(s)))
-        .cloned()
-        .collect();
-    if bodies.is_empty() {
-        println!("no tests");
-        return Ok(ExitCode::SUCCESS);
-    }
-    let stamp = || measured::stamp(&source, &program.module_hashes);
-    let profile = call.flags.profile.map(|how| (how, stamp()));
-    Ok(bodies_wasm(path, &program, "test", &bodies, profile))
-}
-
 /// `vyrn bench`: runs the root file's `bench` blocks in declaration order.
 ///
 /// - default: times each body in a native harness ([`bench_native`]) and
@@ -3895,7 +3830,7 @@ fn bench_cmd(call: &Call) -> Outcome {
             .filter(|b| matches(&b.name))
             .cloned()
             .collect();
-        return Ok(bodies_wasm(&path, &program, "bench", &bodies, None));
+        return testrun::check_benches(&path, &program, &bodies);
     }
     if let Some(baseline) = compare {
         let ungate = call.value("--ungate");
@@ -5380,118 +5315,6 @@ fn profile_cmd(call: &Call) -> Outcome {
     };
     print!("{}", profile::answer(&p, &ask).map_err(refuse)?);
     Ok(ExitCode::SUCCESS)
-}
-
-/// `vyrn test` and `vyrn bench --check`: runs each body once as compiled wasm.
-///
-/// One module and one instance, with each body an exported
-/// `__vyrn_body_<k>`, so body `k+1` sees the module state body `k` wrote.
-/// A trap ends the call, not the store: its message becomes the
-/// `FAILED:` line and the next body runs. Each caller says `no tests` or
-/// `no benches` instead of passing no body. `profile` is the instrument and the source's stamp
-/// ([`keep_profile`]).
-fn bodies_wasm(
-    path: &str,
-    program: &vyrn_frontend::ast::Program,
-    kind: &str,
-    bodies: &[vyrn_frontend::ast::NamedBlock],
-    profile: Option<(Instrument, String)>,
-) -> ExitCode {
-    use vyrn_frontend::bodies::{door, lift};
-    let mut prog = lift(program, bodies);
-    // A body that reaches a `gen fn` compiles the module as a generator host;
-    // otherwise it pays for no `vyrn_gen` import.
-    let world = vyrn_lower::analyze(&prog);
-    let reach = vyrn_codegen::direct::gen_reach(&prog, &world);
-    let generation = (0..bodies.len()).any(|k| reach.contains(&door(k)));
-    let table = match &profile {
-        Some(_) => cost_table(&prog, &world, path, false).0,
-        None => Vec::new(),
-    };
-    let compiled = if generation {
-        vyrn_genwasm::prepare(&mut prog)
-            .ok_or_else(|| "a `test` block calls a generator this route cannot compile".to_string())
-            .and_then(|()| {
-                vyrn_codegen::direct::compile_gen_host(&prog).map_err(|e| match e {
-                    vyrn_frontend::gen::GenError::Failed(e) => e,
-                    vyrn_frontend::gen::GenError::Refused(ds) => {
-                        ds.iter().map(|d| d.render()).collect()
-                    }
-                    vyrn_frontend::gen::GenError::Unchecked => {
-                        "the engine asked to check a checked program".to_string()
-                    }
-                })
-            })
-    } else {
-        vyrn_codegen::direct::compile(&prog, world)
-    };
-    let bytes = match compiled {
-        Ok(b) => b,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-
-    let run = wasmrun::Run {
-        argv: vec![path.to_string()],
-        // Read per body: a trap's wording is the `FAILED:` message.
-        capture_stderr: true,
-        // A body's timers fire at once, in deadline order.
-        virtual_clock: true,
-        sampled: matches!(profile, Some((Instrument::Time, _))),
-        ..Default::default()
-    };
-    let gen = generation.then(|| vyrn_genwasm::GenState::new(&prog));
-    let mut res = match wasmrun::start(&bytes, &run, gen) {
-        Ok((res, _)) => res,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    use std::io::Write;
-    let (mut ok, mut failed) = (0usize, 0usize);
-    {
-        // What the module's initializers wrote.
-        let mut stderr = std::io::stderr().lock();
-        let _ = stderr.write_all(res.drain_err().as_bytes());
-        let _ = stderr.flush();
-    }
-    for (k, b) in bodies.iter().enumerate() {
-        let (rest, message) = res.call_body(&door(k));
-        let mut stderr = std::io::stderr().lock();
-        let _ = stderr.write_all(rest.as_bytes());
-        let _ = stderr.flush();
-        let mut stdout = std::io::stdout().lock();
-        match message {
-            None => {
-                ok += 1;
-                let _ = writeln!(stdout, "{kind} {:?} ... ok", b.name);
-            }
-            Some(msg) => {
-                failed += 1;
-                let _ = writeln!(stdout, "{kind} {:?} ... FAILED: {msg}", b.name);
-            }
-        }
-        let _ = stdout.flush();
-    }
-    if let Some(((_, stamp), measured)) = profile.zip(res.profile()) {
-        let spelled = |name: &str| {
-            let body = &bodies[(0..bodies.len()).find(|k| door(*k) == name)?];
-            Some(format!("{kind} {:?}", body.name))
-        };
-        // No program takes this argument, so a run of `main` never merges with one of tests.
-        let args = [format!("vyrn {kind}")];
-        keep_profile(measured, &prog, &table, &spelled, path, &args, stamp);
-    }
-    let verdict = if kind == "test" { "passed" } else { "ok" };
-    println!("\n{ok} {verdict}, {failed} failed");
-    if failed > 0 {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
-    }
 }
 
 fn build(call: &Call) -> Outcome {

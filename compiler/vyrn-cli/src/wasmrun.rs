@@ -72,6 +72,8 @@ pub struct Run {
     pub meter: bool,
     /// Samples the guest's wall time into [`Outcome::profile`].
     pub sampled: bool,
+    /// Lets [`Resident::limit`] end a call that runs too long.
+    pub limited: bool,
     /// Takes what a module that serves measured so far, again and again while it waits
     /// ([`Record`]).
     pub record: Option<Keep>,
@@ -113,9 +115,10 @@ impl Record {
 
 impl Run {
     fn gauge(&self) -> Gauge {
-        match self.sampled {
-            true => Gauge::Time,
-            false => Gauge::None,
+        match (self.sampled, self.limited) {
+            (true, _) => Gauge::Time,
+            (false, true) => Gauge::Limit,
+            (false, false) => Gauge::None,
         }
     }
 }
@@ -138,6 +141,8 @@ struct Extra {
     waits: Waits,
     /// The samples of a guest under [`Gauge::Time`], and what makes them come.
     sampler: Option<(Sampler, Ticker)>,
+    /// What moves the epoch of a guest under [`Gauge::Limit`].
+    limiter: Option<Ticker>,
     record: Option<Record>,
     info: Arc<Info>,
     /// The worker instances `std/par` starts jobs on; none in a worker, and none in a measured
@@ -178,6 +183,24 @@ struct Waits {
     delivered: Vec<Wake>,
     /// Each end of a task this host started, as `vyrn_wait.done` reported it, until read.
     ended: Vec<Ended>,
+    limit: Option<Limit>,
+}
+
+/// How long the call that runs may take, in real time.
+#[derive(Clone, Copy)]
+struct Limit {
+    until: std::time::Instant,
+    of: std::time::Duration,
+}
+
+impl Limit {
+    /// What is left, or the error that ends the call.
+    fn left(&self) -> Result<std::time::Duration, String> {
+        match self.until.checked_duration_since(std::time::Instant::now()) {
+            Some(left) if !left.is_zero() => Ok(left),
+            _ => Err(format!("timed out after {} ms", self.of.as_millis())),
+        }
+    }
 }
 
 /// The end of a task the host started by calling a waiting export: the host's id for the task,
@@ -205,6 +228,7 @@ impl Waits {
             }),
             delivered: Vec::new(),
             ended: Vec::new(),
+            limit: None,
         }
     }
 
@@ -258,6 +282,14 @@ impl Waits {
         self.net.cancel(id);
     }
 
+    /// Cancels every pending operation.
+    fn abandon(&mut self) {
+        self.due.clear();
+        for id in std::mem::take(&mut self.fetches) {
+            self.net.cancel(id);
+        }
+    }
+
     /// The next completion to deliver: the next one to replay, or else the earliest pending
     /// timer, ties by id, its deadline waited out on the wall clock. `now` moves to the
     /// deadline. Past a replay's end the
@@ -265,6 +297,8 @@ impl Waits {
     ///
     /// It waits at most `limit`, where one is given.
     fn fire(&mut self, limit: Option<std::time::Duration>) -> Result<Next, String> {
+        let left = self.limit.map(|l| l.left()).transpose()?;
+        let limit = limit.into_iter().chain(left).min();
         if let Some(w) = self.replay.as_mut().and_then(|r| r.pop()) {
             if let Some(i) = self.due.iter().position(|d| d.1 == w.id) {
                 self.now = self.due.remove(i).0;
@@ -292,6 +326,7 @@ impl Waits {
                 return Ok(Next::Wake(self.deliver(id, Some(reply))));
             }
             if self.net.rang() || short.is_some() {
+                self.limit.map(|l| l.left()).transpose()?;
                 return Ok(Next::Paused);
             }
         }
@@ -509,16 +544,21 @@ pub enum Gauge {
     Fuel,
     /// The epoch counter a [`Sampler`] samples at.
     Time,
+    /// The epoch counter a [`Limit`] is checked at.
+    Limit,
 }
 
 /// One engine per process and gauge.
 fn engine(gauge: Gauge) -> &'static Engine {
-    static ENGINES: [std::sync::OnceLock<Engine>; 3] = [const { std::sync::OnceLock::new() }; 3];
+    static ENGINES: [std::sync::OnceLock<Engine>; 4] = [const { std::sync::OnceLock::new() }; 4];
     ENGINES[gauge as usize].get_or_init(|| {
         let mut cfg = wasmtime::Config::new();
         cfg.consume_fuel(gauge == Gauge::Fuel);
         if gauge == Gauge::Time {
             Sampler::engine(&mut cfg);
+        }
+        if gauge == Gauge::Limit {
+            cfg.epoch_interruption(true);
         }
         cfg.max_wasm_stack(vyrn_frontend::trap::WASM_STACK_BYTES);
         // wasmtime refuses a wasm stack larger than the async one.
@@ -534,12 +574,12 @@ pub fn engine_trap(e: &wasmtime::Error) -> Option<String> {
 }
 
 /// The wording of a trap the program did not spell: a stack overflow as
-/// [`vyrn_frontend::trap::STACK_EXHAUSTED`], anything else as the engine's
-/// first line.
+/// [`vyrn_frontend::trap::STACK_EXHAUSTED`], anything else as the first line of
+/// its cause, which the engine wraps in a backtrace.
 fn host_trap(e: &wasmtime::Error) -> String {
     match e.downcast_ref::<wasmtime::Trap>() {
         Some(wasmtime::Trap::StackOverflow) => vyrn_frontend::trap::STACK_EXHAUSTED.to_string(),
-        _ => first_line(&format!("{e:?}")).to_string(),
+        _ => first_line(&e.root_cause().to_string()).to_string(),
     }
 }
 
@@ -672,6 +712,7 @@ fn open(
         checks: module.checks.clone(),
         waits: Waits::new(run),
         sampler: None,
+        limiter: None,
         record: run.record.clone().map(|keep| Record {
             keep,
             ran: false,
@@ -681,7 +722,7 @@ fn open(
         crew,
     };
     let gen = gen.unwrap_or_default();
-    let mut ticker = None;
+    let (mut ticker, mut limiter) = (None, None);
     let (mut store, inst) = wasi::instantiate(
         &module.module,
         &policy,
@@ -779,8 +820,20 @@ fn open(
             if module.gauge == Gauge::Time {
                 ticker = Some(sampler::arm(store, sampled));
             }
+            if module.gauge == Gauge::Limit {
+                store.set_epoch_deadline(1);
+                store.epoch_deadline_callback(|c| match c.data().x.waits.limit {
+                    Some(limit) => match limit.left() {
+                        Ok(_) => Ok(wasmtime::UpdateDeadline::Continue(1)),
+                        Err(why) => Err(wasmtime::Error::msg(why)),
+                    },
+                    None => Ok(wasmtime::UpdateDeadline::Continue(1)),
+                });
+                limiter = Some(Ticker::start(store.engine().clone()));
+            }
         },
     )?;
+    store.data_mut().x.limiter = limiter;
     store.data_mut().x.sampler = ticker.map(|t| (Sampler::new(), t));
     Ok((store, inst))
 }
@@ -1324,12 +1377,25 @@ impl Resident {
         out.map(|_| ()).map_err(|e| self.trapped(door, e))
     }
 
+    /// Ends each later call that takes longer than `most` in real time, a wait for a reply
+    /// included; `None` ends none. The run needs [`Run::limited`].
+    pub fn limit(&mut self, most: Option<std::time::Duration>) {
+        self.store.data_mut().x.waits.limit = most.map(|of| Limit {
+            until: std::time::Instant::now() + of,
+            of,
+        });
+    }
+
     /// Calls a nullary door and returns what the guest wrote to standard error
     /// before its last `error: ..` line, and that line if it refused. A test
     /// body's output passes through whether the body passed or failed.
     pub fn call_body(&mut self, door: &str) -> (String, Option<String>) {
         let outcome = match self.call(door, &[]) {
-            Err(e) => Err(e),
+            Err(e) => {
+                // The call ended and its task waits on: nothing wakes it.
+                self.store.data_mut().x.waits.abandon();
+                Err(e)
+            }
             Ok(r) => match wasi::exit_code(r.map(|_| ())) {
                 Ok(0) => Ok(()),
                 Ok(code) => Err(format!("exit {code}")),

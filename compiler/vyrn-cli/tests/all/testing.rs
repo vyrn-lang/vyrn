@@ -285,3 +285,249 @@ fn an_imported_main_is_not_the_programs() {
     assert!(!run.status.success());
     assert_eq!(norm(&run.stdout), "");
 }
+
+/// Runs `vyrn test` with `args` over `source` and returns its exit code and output.
+fn tested(name: &str, source: &str, args: &[&str]) -> (Option<i32>, String) {
+    let dir = scratch(name);
+    let file = dir.join("t.vyrn");
+    std::fs::write(&file, source).unwrap();
+    let out = vyrn().arg("test").arg(&file).args(args).output().unwrap();
+    let said = norm(&out.stdout) + &norm(&out.stderr);
+    (out.status.code(), said)
+}
+
+#[test]
+fn a_passing_tests_output_prints_before_its_line() {
+    let (_, said) = tested(
+        "output",
+        "import { print } from \"std/io\"\ntest \"a\" { print(1) }\ntest \"b\" { print(2) }\n",
+        &[],
+    );
+    assert_eq!(
+        said,
+        "1\ntest \"a\" ... ok\n2\ntest \"b\" ... ok\n\n2 passed, 0 failed\n"
+    );
+}
+
+const HOOKS: &str = r#"import { AfterAll, AfterEach, BeforeAll, BeforeEach } from "std/test"
+import { assert } from "std/assert"
+import { print } from "std/io"
+
+@BeforeAll
+test "open" { print("open") }
+@BeforeEach
+test "in" { print("in") }
+@AfterEach
+test "out" { print("out") }
+@AfterAll
+test "close" { print("close") }
+
+test "a" { print("a") }
+test "b" { assert(false) }
+"#;
+
+#[test]
+fn hooks_run_around_each_test_that_runs_failed_or_not() {
+    let (code, said) = tested("hooks", HOOKS, &[]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        said,
+        "open\nin\na\nout\ntest \"a\" ... ok\nin\nout\n\
+         test \"b\" ... FAILED: assertion failed at line 15\nclose\n\n1 passed, 1 failed\n"
+    );
+    let (_, said) = tested("hooks-filter", HOOKS, &["--name", "nothing"]);
+    assert_eq!(said, "no tests\n");
+}
+
+#[test]
+fn a_failed_hook_fails_what_it_ran_for_and_is_named() {
+    let each = HOOKS.replace("print(\"in\")", "assert(1 == 2)");
+    let (_, said) = tested("hook-each", &each, &["--name", "a"]);
+    assert!(
+        said.contains("test \"a\" ... FAILED: before each \"in\": assertion failed at line 8"),
+        "{said}"
+    );
+    let all = HOOKS.replace("print(\"open\")", "assert(1 == 2)");
+    let (code, said) = tested("hook-all", &all, &[]);
+    assert_eq!(code, Some(1));
+    assert!(
+        said.contains("before all \"open\" ... FAILED: ")
+            && said.contains("test \"a\" ... skipped: before all \"open\": "),
+        "{said}"
+    );
+}
+
+const MARKS: &str = r#"import { Fails, Repeat, Retry, Skip, SkipIf, TestMark, TestPlan, Todo } from "std/test"
+import { assert, assertEq } from "std/assert"
+
+let mut tries = 0
+
+type Planet = { name: String }
+
+impl TestMark for Planet {
+    fn mark(self, plan: modify TestPlan) {
+        if self.name != "mars" {
+            plan.skip = Some("this is \{self.name}")
+        }
+    }
+}
+
+@Retry { times: 3 }
+test "flaky" {
+    tries += 1
+    assertEq(tries, 3)
+}
+@Repeat { times: 2 }
+test "steady" { assert(true) }
+@Skip { reason: "no" }
+test "skipped" { assert(false) }
+@SkipIf { when: 1 == 2, reason: "never" }
+test "runs" { assert(true) }
+@Todo
+test "later" { assert(false) }
+@Fails
+test "known" { assert(false) }
+@Fails
+test "fixed" { assert(true) }
+@Planet { name: "earth" }
+test "mars" { assert(false) }
+"#;
+
+#[test]
+fn a_mark_changes_how_its_test_runs() {
+    let (code, said) = tested("marks", MARKS, &[]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        said,
+        "test \"flaky\" ... ok (3 runs)\n\
+         test \"steady\" ... ok (2 runs)\n\
+         test \"skipped\" ... skipped: no\n\
+         test \"runs\" ... ok\n\
+         test \"later\" ... todo\n\
+         test \"known\" ... ok\n\
+         test \"fixed\" ... FAILED: it passed, and @Fails says it must not\n\
+         test \"mars\" ... skipped: this is earth\n\n\
+         4 passed, 1 failed, 2 skipped, 1 todo\n"
+    );
+}
+
+#[test]
+fn only_leaves_the_other_tests_out() {
+    let (_, said) = tested(
+        "only",
+        "import { Only } from \"std/test\"\ntest \"a\" {}\n@Only\ntest \"b\" {}\n",
+        &[],
+    );
+    assert_eq!(
+        said,
+        "test \"b\" ... ok\n\n1 passed, 0 failed, 1 left out by @Only\n"
+    );
+}
+
+#[test]
+fn a_value_that_is_no_mark_is_refused_at_its_test() {
+    let (code, said) = tested("no-mark", "type Plain = {}\n@Plain\ntest \"a\" {}\n", &[]);
+    assert_eq!(code, Some(1));
+    assert!(
+        said.contains("t.vyrn:2:") && said.contains("TestMark"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_run_past_its_limit_fails_and_the_next_test_runs() {
+    let (code, said) = tested(
+        "timeout",
+        r#"import { Timeout } from "std/test"
+@Timeout { ms: 50 }
+test "spins" {
+    let mut i = 0
+    while i >= 0 { i = i + 1 - 1 }
+}
+test "b" {}
+"#,
+        &["--timeout", "60000"],
+    );
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        said,
+        "test \"spins\" ... FAILED: timed out after 50 ms\ntest \"b\" ... ok\n\n\
+         1 passed, 1 failed\n"
+    );
+}
+
+const THREE: &str = "import { assert } from \"std/assert\"\ntest \"a\" {}\n\
+                     test \"b\" { assert(false) }\ntest \"c\" { assert(false) }\n";
+
+#[test]
+fn bail_starts_no_test_after_that_many_failures() {
+    let (_, said) = tested("bail", THREE, &["--bail", "1"]);
+    assert!(said.ends_with("\n1 passed, 1 failed\n"), "{said}");
+}
+
+#[test]
+fn a_seed_repeats_an_order() {
+    let many: String = (0..20).map(|k| format!("test \"t{k}\" {{}}\n")).collect();
+    let (_, one) = tested("seed-1", &many, &["--seed", "7"]);
+    let (_, two) = tested("seed-2", &many, &["--seed", "7"]);
+    let (_, plain) = tested("seed-3", &many, &[]);
+    assert_eq!(one, two);
+    assert_ne!(one.lines().next(), plain.lines().next());
+    assert!(
+        one.ends_with("shuffled: --seed 7 repeats this order\n"),
+        "{one}"
+    );
+}
+
+#[test]
+fn each_reporter_tells_the_same_run() {
+    let (_, dots) = tested("dots", THREE, &["--reporter", "dots"]);
+    assert!(dots.starts_with(".FF\ntest \"b\" ... FAILED: "), "{dots}");
+    let (_, junit) = tested("junit", THREE, &["--reporter", "junit"]);
+    assert!(
+        junit.contains("tests=\"3\" failures=\"2\" errors=\"0\" skipped=\"0\"")
+            && junit.contains("line=\"3\"")
+            && junit.contains("<failure message=\"assertion failed at line 3\"/>"),
+        "{junit}"
+    );
+    let (_, github) = tested("github", THREE, &["--reporter", "github"]);
+    assert!(
+        github.contains(",line=3,title=b::assertion failed at line 3\n"),
+        "{github}"
+    );
+    let (code, said) = tested("no-reporter", THREE, &["--reporter", "loud"]);
+    assert_eq!(code, Some(2));
+    assert!(said.contains("takes one of list, failures, dots, json, junit, github"));
+}
+
+#[test]
+fn a_directory_runs_each_file_and_a_document_covers_them_all() {
+    let dir = scratch("dir");
+    std::fs::write(dir.join("a.vyrn"), "test \"a\" {}\n").unwrap();
+    std::fs::write(dir.join("b.vyrn"), THREE).unwrap();
+    std::fs::write(dir.join("c.vyrn"), "test \"c\" { nothing() }\n").unwrap();
+    std::fs::write(dir.join("none.vyrn"), "fn f() {}\n").unwrap();
+    let xml = dir.join("out.xml");
+    let run = |more: &[&str]| {
+        let out = vyrn().arg("test").arg(&dir).args(more).output().unwrap();
+        (out.status.code(), norm(&out.stdout))
+    };
+    let (code, said) = run(&["--reporter", &format!("junit={}", xml.display())]);
+    assert_eq!(code, Some(1));
+    assert!(
+        said.starts_with("a.vyrn\ntest \"a\" ... ok\n\n1 passed, 0 failed\n\nb.vyrn\n")
+            && said.ends_with("\n3 modules, 2 failed\n"),
+        "{said}"
+    );
+    let xml = std::fs::read_to_string(xml).unwrap();
+    assert!(
+        xml.matches("<testsuite ").count() == 3 && xml.contains("<error message="),
+        "{xml}"
+    );
+    let shards: Vec<String> = (1..=3)
+        .map(|k| run(&["--shard", &format!("{k}/3")]).1)
+        .collect();
+    for (k, file) in ["a.vyrn", "b.vyrn", "c.vyrn"].iter().enumerate() {
+        assert!(shards[k].starts_with(file), "{}", shards[k]);
+    }
+}

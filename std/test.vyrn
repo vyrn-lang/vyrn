@@ -1,0 +1,256 @@
+/// How `vyrn test` runs a test: marks that skip, retry or time one, and hooks around each.
+///
+/// A mark is an annotation on a `test` block. A test marked with a hook, such as
+/// `@BeforeEach`, is no test of its own: it runs around the others.
+///
+/// ```vyrn
+/// import { AfterEach, BeforeEach, Retry, Skip } from "std/test"
+///
+/// @BeforeEach
+/// test "an empty cart" {
+///     cart = []
+/// }
+///
+/// @Retry { times: 3 }
+/// test "the server answers" { .. }
+///
+/// @Skip { reason: "waits for the new API" }
+/// test "a refund" { .. }
+/// ```
+///
+/// A mark of your own joins in with one member. It may read the machine it runs on:
+///
+/// ```vyrn
+/// type NeedsKey = { name: String }
+///
+/// impl TestMark for NeedsKey {
+///     fn mark(self, plan: modify TestPlan) {
+///         if isNone(env(self.name)) {
+///             plan.skip = Some("\{self.name} is not set")
+///         }
+///     }
+/// }
+/// ```
+
+import { emit, JBool, JNull, JNum, JObj, JStr, JsonField } from "std/json"
+import { assertEq } from "std/assert"
+
+/// Runs once, before the first test. If it fails, no test runs.
+export type BeforeAll = {}
+
+/// Runs before each test. If it fails, the test fails without running.
+export type BeforeEach = {}
+
+/// Runs after each test, whether the test passed or failed.
+export type AfterEach = {}
+
+/// Runs once, after the last test.
+export type AfterAll = {}
+
+/// A test of its own, which a block without a hook's mark is.
+export type OwnTest = {}
+
+/// When a `test` block runs.
+export type TestPhase = OwnTest | BeforeAll | BeforeEach | AfterEach | AfterAll
+
+/// How `vyrn test` runs one `test` block. Each mark on the block changes it.
+export type TestPlan = {
+    export phase: TestPhase,
+    /// Why the test does not run.
+    export skip: Option<String>,
+    /// Whether the test is still to be written or fixed. It does not run.
+    export todo: Bool,
+    /// Whether the test must fail to pass.
+    export fails: Bool,
+    /// Whether the file's tests without this mark are left out.
+    export only: Bool,
+    /// How many times to run it at most, until it passes.
+    export attempts: Int64,
+    /// How many times it must pass in a row.
+    export runs: Int64,
+    /// The most milliseconds of real time a run may take; 0 sets no limit.
+    export timeout: Int64,
+}
+
+/// A value that changes how the `test` block it marks runs.
+export protocol TestMark {
+    fn mark(self, plan: modify TestPlan)
+}
+
+impl TestMark for BeforeAll {
+    fn mark(self, plan: modify TestPlan) {
+        plan.phase = BeforeAll
+    }
+}
+
+impl TestMark for BeforeEach {
+    fn mark(self, plan: modify TestPlan) {
+        plan.phase = BeforeEach
+    }
+}
+
+impl TestMark for AfterEach {
+    fn mark(self, plan: modify TestPlan) {
+        plan.phase = AfterEach
+    }
+}
+
+impl TestMark for AfterAll {
+    fn mark(self, plan: modify TestPlan) {
+        plan.phase = AfterAll
+    }
+}
+
+/// Leaves the test out and prints why.
+export type Skip = { export reason: String }
+
+impl TestMark for Skip {
+    fn mark(self, plan: modify TestPlan) {
+        plan.skip = Some(self.reason.copy())
+    }
+}
+
+/// Leaves the test out where `when` holds.
+export type SkipIf = { export when: Bool, export reason: String }
+
+impl TestMark for SkipIf {
+    fn mark(self, plan: modify TestPlan) {
+        if self.when {
+            plan.skip = Some(self.reason.copy())
+        }
+    }
+}
+
+/// Lists the test as still to do, without running it.
+export type Todo = {}
+
+impl TestMark for Todo {
+    fn mark(self, plan: modify TestPlan) {
+        plan.todo = true
+    }
+}
+
+/// Runs only the tests of the file that carry this mark.
+export type Only = {}
+
+impl TestMark for Only {
+    fn mark(self, plan: modify TestPlan) {
+        plan.only = true
+    }
+}
+
+/// Passes when the test fails, such as one that shows a known bug, and fails when it
+/// passes.
+export type Fails = {}
+
+impl TestMark for Fails {
+    fn mark(self, plan: modify TestPlan) {
+        plan.fails = true
+    }
+}
+
+/// Runs a failed test up to `times` more times and passes once a run does.
+export type Retry = { export times: Int64 }
+
+impl TestMark for Retry {
+    fn mark(self, plan: modify TestPlan) {
+        plan.attempts = self.times + 1
+    }
+}
+
+/// Runs the test `times` times and fails if any run fails.
+export type Repeat = { export times: Int64 }
+
+impl TestMark for Repeat {
+    fn mark(self, plan: modify TestPlan) {
+        plan.runs = self.times
+    }
+}
+
+/// Fails a run that takes longer than `ms` milliseconds of real time.
+export type Timeout = { export ms: Int64 }
+
+impl TestMark for Timeout {
+    fn mark(self, plan: modify TestPlan) {
+        plan.timeout = self.ms
+    }
+}
+
+/// Whether `vyrn test` asks a marked block for its plan, instead of running it.
+let mut asking = false
+
+/// The plan of the block that is asked.
+let mut asked: TestPlan = TestPlan {
+    phase: OwnTest,
+    skip: None,
+    todo: false,
+    fails: false,
+    only: false,
+    attempts: 1,
+    runs: 1,
+    timeout: 0,
+}
+
+/// Whether a marked block states its plan and returns. The compiler writes the call.
+export fn planning() -> Bool {
+    return asking
+}
+
+/// Applies the mark `m` to the plan. The compiler writes the call for each mark of a block,
+/// in source order.
+export fn planWith<T: TestMark>(m: T) {
+    m.mark(asked)
+}
+
+/// Makes the next call of a marked block state its plan. `vyrn test` calls it.
+export fn planBegin() {
+    asking = true
+    asked = TestPlan {
+        phase: OwnTest,
+        skip: None,
+        todo: false,
+        fails: false,
+        only: false,
+        attempts: 1,
+        runs: 1,
+        timeout: 0,
+    }
+}
+
+/// The plan the block stated since [`planBegin`], as JSON.
+export fn planText() -> String {
+    asking = false
+    return emit(JObj([
+        JsonField { key: "phase", value: JStr(phaseName(asked.phase)) },
+        JsonField { key: "skip", value: match asked.skip {
+            Some(why) => JStr(why.copy()),
+            None => JNull,
+        } },
+        JsonField { key: "todo", value: JBool(asked.todo) },
+        JsonField { key: "fails", value: JBool(asked.fails) },
+        JsonField { key: "only", value: JBool(asked.only) },
+        JsonField { key: "attempts", value: JNum("\{asked.attempts}") },
+        JsonField { key: "runs", value: JNum("\{asked.runs}") },
+        JsonField { key: "timeout", value: JNum("\{asked.timeout}") },
+    ]))
+}
+
+fn phaseName(p: TestPhase) -> String {
+    return match p {
+        OwnTest => "test",
+        BeforeAll => "before all",
+        BeforeEach => "before each",
+        AfterEach => "after each",
+        AfterAll => "after all",
+    }
+}
+
+test "marks change the plan in source order" {
+    planBegin()
+    planWith(Retry { times: 2 })
+    planWith(SkipIf { when: false, reason: "no" })
+    planWith(AfterEach)
+    planWith(Timeout { ms: 50 })
+    assertEq(planText(), "{\"phase\":\"after each\",\"skip\":null,\"todo\":false,\"fails\":false,\"only\":false,\"attempts\":3,\"runs\":1,\"timeout\":50}")
+    assertEq(planning(), false)
+}

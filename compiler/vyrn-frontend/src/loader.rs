@@ -1723,6 +1723,15 @@ pub const RT_MODULES: &[RtModule] = &[
         global: false,
         entries: Entries::Named(&[crate::regex::BACKTRACK_MATCH]),
     },
+    // What a marked `test` block calls first. `vyrn test` calls the entries.
+    RtModule {
+        spec: "std/test",
+        prefix: "test$",
+        desugared: &[PLANNING, PLAN_WITH],
+        always: false,
+        global: true,
+        entries: Entries::Named(&[PLANNING, PLAN_WITH, PLAN_BEGIN, PLAN_TEXT]),
+    },
     // The file system, in a program that imports it.
     RtModule {
         spec: "std/fs",
@@ -1781,6 +1790,13 @@ impl RtModule {
             .filter(|(_, f)| f.starts_with(self.prefix))
     }
 }
+
+/// The reserved spellings of the functions of `std/test` that a marked `test`
+/// block and `vyrn test` call.
+pub const PLANNING: &str = "test$planning";
+pub const PLAN_WITH: &str = "test$planWith";
+pub const PLAN_BEGIN: &str = "test$planBegin";
+pub const PLAN_TEXT: &str = "test$planText";
 
 /// The reserved spellings of `std/num`'s float formatters, one a width, reached from
 /// `@str` and `print`. `the_float_formatter_is_std_nums` checks them against the table.

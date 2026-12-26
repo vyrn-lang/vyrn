@@ -737,6 +737,12 @@ pub extern "C" fn play_tests(src_len: usize) -> usize {
 pub extern "C" fn play_test(src_len: usize, project_len: usize) -> usize {
     with_project(src_len, project_len, |src, project| {
         module_or_diags(src, project, |program, _| {
+            if let Some(t) = program.tests.iter().find(|t| t.marked) {
+                return Err(format!(
+                    "the test {:?} carries a mark, which only `vyrn test` reads",
+                    t.name
+                ));
+            }
             let lifted = bodies::lift(program, &program.tests);
             let world = vyrn_lower::analyze(&lifted);
             let reach = vyrn_codegen::direct::gen_reach(&lifted, &world);
