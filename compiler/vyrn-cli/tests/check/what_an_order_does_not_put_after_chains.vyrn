@@ -1,0 +1,22 @@
+// `sorted` and `strict` state neighbours; any order carries them to any
+// distance, and carries `a` before `b` before `c` to `a` before `c`.
+import { Asc, Order, Elem, before, sorted, strict } from "std/order"
+
+fn ends<O: Order>(xs: Array<Elem<O>>) -> Bool where value ==> all(k in 0..xs.length, !before<O>(xs[k], xs[0])) {
+    return sorted<O>(xs)
+}
+
+fn tops<O: Order>(xs: Array<Elem<O>>) -> Bool where value ==> all(k in 0..xs.length, !before<O>(xs[xs.length - 1], xs[k])) {
+    return strict<O>(xs)
+}
+
+fn through<O: Order>(a: Elem<O>, b: Elem<O>, c: Elem<O>) -> Bool where value ==> all(k in 0..1, before<O>(a, c)) {
+    return before<O>(a, b) && before<O>(b, c)
+}
+
+fn main() -> Int64 {
+    if ends<Asc<Int64>>([1, 1, 2]) && tops<Asc<Int64>>([1, 2]) && !tops<Asc<Int64>>([1, 1]) && through<Asc<Int64>>(1, 2, 3) {
+        return 0
+    }
+    return 1
+}

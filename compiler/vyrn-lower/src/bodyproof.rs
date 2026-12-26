@@ -65,12 +65,25 @@ struct Val {
     poly: Poly,
 }
 
-/// What a quantified fact says of neighbours: that each value is at most the
-/// next, or at least where it does not rise, the later one read `high` past
+/// How each value of an array compares with the one before it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Way {
+    /// It is at least that one.
+    Rises,
+    /// It is at most that one.
+    Falls,
+    /// The relation, an order's `before`, does not put it before that one.
+    Level(usize),
+}
+
+/// What a quantified fact says of neighbours, the later one read `high` past
 /// what the fact binds.
 struct Link {
-    rises: bool,
+    way: Way,
     high: i128,
+    /// Whether that is all the fact says: neighbours in strict order say
+    /// more.
+    whole: bool,
 }
 
 /// A condition a word may be the value of.
@@ -113,7 +126,7 @@ enum Fact {
     Apart(Val, Val),
     /// An array each value of which, from the first bound below the second,
     /// is at least the one before it, or at most where it falls.
-    Steps(usize, bool, Val, Val),
+    Steps(usize, Way, Val, Val),
     /// A quantified claim, over the state it was made at.
     Every(Rc<Quant>, Rc<State>, Option<Val>),
     /// Each element of the array is within `[lo, hi)`.
@@ -226,10 +239,12 @@ struct Names {
 }
 
 /// What the relations of every world a proof is of keep.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Law {
     /// The relation holds one way at most.
     OneWay(usize),
+    /// What the relation does not put before chains.
+    Level(usize),
     /// The first is the second, then the third among the pairs that ties.
     InTurn(usize, usize, usize),
 }
@@ -328,6 +343,9 @@ const OPENED: usize = usize::MAX;
 
 /// Marks what an atom itself says, in place of a fact.
 const ATOM: usize = usize::MAX;
+/// The first of `said` for three values an order compares: below every
+/// `ATOM - i`.
+const BETWEEN: usize = usize::MAX / 2;
 
 /// How a refusal spells a value with no name in Vyrn.
 const ANY: &str = "any value";
@@ -2528,6 +2546,7 @@ impl<'a> Walk<'a> {
             self.apart(&mut open);
             self.alike(&reached, &mut open);
             self.far(&reached);
+            self.between(&reached);
             if self.facts.len() == before {
                 break;
             }
@@ -2626,12 +2645,15 @@ impl<'a> Walk<'a> {
                 }
                 Fact::Steps(a, ..) => {
                     let a = *a;
-                    let reads: Vec<Val> = (reached.iter())
-                        .filter_map(|i| match &self.atoms[*i].1 {
-                            What::At(b, at) if *b == a => Some(at.clone()),
-                            _ => None,
-                        })
-                        .collect();
+                    let mut reads: Vec<Val> = Vec::new();
+                    for i in reached {
+                        if let What::At(b, at) = &self.atoms[*i].1 {
+                            // One spelling of a place is enough.
+                            if *b == a && !reads.iter().any(|x| x.poly == at.poly) {
+                                reads.push(at.clone());
+                            }
+                        }
+                    }
                     for (n, x) in reads.iter().enumerate() {
                         for y in reads.iter().skip(n + 1) {
                             self.apart_by(f, x, y);
@@ -2669,13 +2691,32 @@ impl<'a> Walk<'a> {
         };
         q.body.iter().find_map(|p| {
             let mut ts = p.ts.iter();
-            let ((x, up), (y, down)) = (ts.next()?, ts.next()?);
+            let (x, up) = ts.next()?;
+            let Some((y, down)) = ts.next() else {
+                // An order's `before` of the two: false the later one first,
+                // or true the earlier one first.
+                let [c] = x[..] else { return None };
+                let (k, x, y) = model::rel_parts(c)?;
+                let ((a, i), (b, j)) = (read(&vec![x])?, read(&vec![y])?);
+                let (later, says) = match i > j {
+                    true => (i, *up == -1 && p.c <= 0),
+                    false => (j, *up == 1 && p.c <= -1),
+                };
+                let pair = a == b && (i - j).abs() == 1 && self.typing_of.o.contains(&k);
+                let link = Link {
+                    way: Way::Level(k),
+                    high: later,
+                    whole: i > j && p.c == 0 && q.body.len() == 1,
+                };
+                return (pair && says).then_some((a, link));
+            };
             let ((a, i), (b, j)) = (read(x)?, read(y)?);
             let (high, low, sign) = if i > j { (i, j, *up) } else { (j, i, *down) };
             let pair = ts.next().is_none() && a == b && high == low + 1;
             let says = p.c <= 0 && *up == -*down && sign.abs() == 1;
-            let rises = sign == 1;
-            (pair && says).then_some((a, Link { rises, high }))
+            let way = if sign == 1 { Way::Rises } else { Way::Falls };
+            let whole = p.c == 0 && q.body.len() == 1;
+            (pair && says).then_some((a, Link { way, high, whole }))
         })
     }
 
@@ -2706,38 +2747,113 @@ impl<'a> Walk<'a> {
             w.instance(h, &q, &s, given.as_ref(), &at, &mut Vec::new())?;
             // The fact spells each place its own way.
             let (low, top) = (w.read_as(a, &before)?, w.read_as(a, &k_val)?);
-            let (l, r) = if link.rises {
-                (&low, &top)
-            } else {
-                (&top, &low)
-            };
-            w.linear(l, r)
+            match link.way {
+                Way::Rises => w.linear(&low, &top),
+                Way::Falls => w.linear(&top, &low),
+                Way::Level(k) => {
+                    let first = w.related(k, &low, &top);
+                    w.lawful(k, &low, &top, &first);
+                    let (back, zero) = (w.related(k, &top, &low), w.num(0));
+                    // Each spelling of a place compares as the others do.
+                    let reached = w.reached(&back, &zero);
+                    w.alike(&reached, &mut Vec::new());
+                    w.linear(&back, &zero)
+                }
+            }
         })?;
         let step = self.bind(false, &[k, above, below], step);
-        self.facts.push((step, Fact::Steps(a, link.rises, lo, hi)));
+        self.facts.push((step, Fact::Steps(a, link.way, lo, hi)));
         Some(())
     }
 
     /// Adds how the reads at `x` and at a later `y` compare, by the steps
     /// fact `f` states.
     fn apart_by(&mut self, f: usize, x: &Val, y: &Val) -> Res<()> {
-        let (step, Fact::Steps(a, rises, lo, hi)) = self.facts[f].clone() else {
+        let (step, Fact::Steps(a, way, lo, hi)) = self.facts[f].clone() else {
             return None;
         };
+        let later = self.linear(x, y)?;
         let (from, to) = (self.read(a, x), self.read(a, y));
-        let (l, r) = if rises { (&from, &to) } else { (&to, &from) };
-        if self.linear(l, r).is_some() {
+        let (l, r) = match way {
+            Way::Rises => (from, to),
+            Way::Falls => (to, from),
+            Way::Level(k) => (self.related(k, &to, &from), self.num(0)),
+        };
+        if self.linear(&l, &r).is_some() {
             return None;
         }
-        let later = self.linear(x, y)?;
         let (after, end) = (self.next(x), self.next(y));
         let (start, end) = (self.linear(&lo, &after)?, self.linear(&end, &hi)?);
-        let name = if rises { "risesFar" } else { "fallsFar" };
         let xs = self.seqs[a].0;
-        let args = [xs, lo.e, hi.e, x.e, y.e, step, start, later, end];
-        let p = self.model(name, &args);
-        self.knows(p, l, r);
+        let given = [xs, lo.e, hi.e, x.e, y.e, step, start, later, end];
+        let p = match way {
+            Way::Rises => self.model("risesFar", &given),
+            Way::Falls => self.model("fallsFar", &given),
+            Way::Level(k) => {
+                let (level, one_way) = (self.law(Law::Level(k))?, self.law(Law::OneWay(k))?);
+                let (rel, k) = (self.relations(), self.lg.nat(k as u64));
+                let (at, says) = given.split_at(5);
+                let args = [&[rel, k][..], at, &[level, one_way], says].concat();
+                self.model("levelFar", &args)
+            }
+        };
+        self.knows(p, &l, &r);
         Some(())
+    }
+
+    /// The proof of a law of the body's relations.
+    fn law(&self, of: Law) -> Res<ExprId> {
+        self.laws.iter().find(|(l, _)| *l == of).map(|(_, h)| *h)
+    }
+
+    /// Adds, of each three values an order compares pairwise, that it puts
+    /// the outer two in order only by the one between.
+    fn between(&mut self, reached: &[usize]) {
+        let mut pairs: HashMap<(usize, ExprId, ExprId), usize> = HashMap::new();
+        for i in reached {
+            if let What::Flag(_, Cond::Rel(k, a, b)) = &self.atoms[*i].1 {
+                if self.typing_of.o.contains(k) {
+                    pairs.insert((*k, a.e, b.e), *i);
+                }
+            }
+        }
+        let mut found = Vec::new();
+        for ((k, z, x), i) in &pairs {
+            for ((m, w, y), j) in &pairs {
+                if k == m && z == w && x != y && z != y && z != x {
+                    if let Some(n) = pairs.get(&(*k, *y, *x)) {
+                        found.push((*k, *i, *j, *n));
+                    }
+                }
+            }
+        }
+        found.sort_unstable();
+        for (k, i, j, n) in found {
+            let told = (BETWEEN - i, j);
+            if self.said.contains(&told) {
+                continue;
+            }
+            let Some(level) = self.law(Law::Level(k)) else {
+                continue;
+            };
+            self.said.push(told);
+            let flag = |w: &Self, i: usize| match &w.atoms[i].1 {
+                What::Flag(_, Cond::Rel(_, a, b)) => Some((a.clone(), b.clone())),
+                _ => None,
+            };
+            let (Some((z, x)), Some((y, _))) = (flag(self, i), flag(self, n)) else {
+                continue;
+            };
+            let (outer, first, second) = (
+                self.related(k, &z, &x),
+                self.related(k, &z, &y),
+                self.related(k, &y, &x),
+            );
+            let (rel, r) = (self.relations(), self.lg.nat(k as u64));
+            let p = self.model("levelHolds", &[rel, r, x.e, y.e, z.e, level]);
+            let both = self.plus(&first, &second);
+            self.knows(p, &outer, &both);
+        }
     }
 
     /// The read of array `a` at `at`, which each read a fact has at an equal
@@ -3137,6 +3253,16 @@ impl<'a> Walk<'a> {
                         .body
                         .iter()
                         .any(|p| p.ts.keys().flatten().any(|c| self.reads_at(*c, q.k, a, &s)));
+                    // The steps read off a claim of neighbours say all of it,
+                    // and reading it at each value it names would walk down
+                    // the array.
+                    let stepped = self.said.contains(&(f, OPENED));
+                    if stepped && self.link(f).is_some_and(|(_, l)| l.whole) {
+                        if over && self.in_range(&q, &s, given.as_ref(), at, open).is_some() {
+                            self.said.push((f, i));
+                        }
+                        continue;
+                    }
                     if over && self.instance(h, &q, &s, given.as_ref(), at, open).is_some() {
                         self.said.push((f, i));
                     }
@@ -3159,6 +3285,27 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// What a proof of `q` at `s` takes to say its body at `at`, and what
+    /// its locals are: its guards, `at`, and that its range holds `at`.
+    #[allow(clippy::type_complexity)]
+    fn in_range(
+        &mut self,
+        q: &Quant,
+        s: &State,
+        given: Option<&Val>,
+        at: &Val,
+        open: &mut Vec<(Val, Val)>,
+    ) -> Res<(Vec<(usize, Val)>, Vec<ExprId>)> {
+        let binds: Vec<(usize, Val)> = given.map(|v| (self.r, v.clone())).into_iter().collect();
+        let mut args = self.guards(q, s, &binds, open)?;
+        let (lo, hi) = (self.bound(&q.lo, s, &binds)?, self.bound(&q.hi, s, &binds)?);
+        let next = self.next(at);
+        args.push(at.e);
+        args.push(self.asked(&lo, at, open)?);
+        args.push(self.asked(&next, &hi, open)?);
+        Some((binds, args))
+    }
+
     /// Reads `h`, a proof of `q` at `s`, at `at`.
     fn instance(
         &mut self,
@@ -3169,13 +3316,7 @@ impl<'a> Walk<'a> {
         at: &Val,
         open: &mut Vec<(Val, Val)>,
     ) -> Res<()> {
-        let mut binds: Vec<(usize, Val)> = given.map(|v| (self.r, v.clone())).into_iter().collect();
-        let mut args = self.guards(q, s, &binds, open)?;
-        let (lo, hi) = (self.bound(&q.lo, s, &binds)?, self.bound(&q.hi, s, &binds)?);
-        let next = self.next(at);
-        args.push(at.e);
-        args.push(self.asked(&lo, at, open)?);
-        args.push(self.asked(&next, &hi, open)?);
+        let (mut binds, args) = self.in_range(q, s, given, at, open)?;
         let p = self.apps(h, &args);
         binds.push((q.k, at.clone()));
         self.reads_body(p, q, s, &binds)
@@ -3760,12 +3901,14 @@ impl<'a> Walk<'a> {
         let t = self.typing_of;
         let one_way = t.o.iter().map(|k| Law::OneWay(*k));
         let in_turn = t.t.iter().map(|(t, (a, b))| Law::InTurn(*t, *a, *b));
-        let laws: Vec<Law> = one_way.chain(in_turn).collect();
+        let level = t.o.iter().map(|k| Law::Level(*k));
+        let laws: Vec<Law> = one_way.chain(in_turn).chain(level).collect();
         (laws.into_iter())
             .map(|law| {
                 let rel = self.relations();
                 let (name, ks) = match law {
                     Law::OneWay(k) => ("oneWay", vec![k]),
+                    Law::Level(k) => ("level", vec![k]),
                     Law::InTurn(t, a, b) => ("inTurn", vec![t, a, b]),
                 };
                 let ks = ks.into_iter().map(|k| self.lg.nat(k as u64));

@@ -1082,6 +1082,11 @@ fn inTurn(rel: fn(Nat, Int, Int) -> Bool, t: Nat, a: Nat, b: Nat) -> Prop {
     return forall x: Int, forall y: Int, related(rel, t, x, y) == (related(rel, a, x, y) || !related(rel, a, y, x) && related(rel, b, x, y))
 }
 
+/// Relation `k` puts `z` before `x` only where it puts `z` before `y` or `y` before `x`, as an order's `before` does: what is not after chains.
+fn level(rel: fn(Nat, Int, Int) -> Bool, k: Nat) -> Prop {
+    return forall x: Int, forall y: Int, forall z: Int, related(rel, k, y, x) == false ==> related(rel, k, z, y) == false ==> related(rel, k, z, x) == false
+}
+
 /// `w` decides true what holds, and nothing else.
 fn honest(w: World) -> Prop {
     return (forall p: Prop, decided(w.decides, p) == true ==> p) && (forall p: Prop, p ==> decided(w.decides, p) == true)
@@ -2323,6 +2328,73 @@ theorem oneWayHolds(rel: fn(Nat, Int, Int) -> Bool, k: Nat, x: Int, y: Int) wher
     apply oneOfTwo
     apply oneWayAt
     exact h
+}
+
+theorem noneOfTwo(p: Bool, q: Bool, r: Bool) where (p == false ==> q == false ==> r == false) ==> flag(r) <= flag(q) + flag(p) {
+    cases r {
+        false => cases p {
+            true => cases q {
+                true => intro(h) simp(flag),
+                false => intro(h) simp(flag),
+            },
+            false => cases q {
+                true => intro(h) simp(flag),
+                false => intro(h) simp(flag),
+            },
+        },
+        true => cases p {
+            true => cases q {
+                true => intro(h) simp(flag),
+                false => intro(h) simp(flag),
+            },
+            false => cases q {
+                true => intro(h) simp(flag),
+                false => intro(h) apply splitTruth apply h rfl rfl,
+            },
+        },
+    }
+}
+
+theorem levelAt(rel: fn(Nat, Int, Int) -> Bool, k: Nat, x: Int, y: Int, z: Int) where level(rel, k) ==> related(rel, k, y, x) == false ==> related(rel, k, z, y) == false ==> related(rel, k, z, x) == false {
+    intro(h, a, b)
+    apply h
+    exact a
+    exact b
+}
+
+/// Of three values an order's `before` places the outer two only by the one between.
+theorem levelHolds(rel: fn(Nat, Int, Int) -> Bool, k: Nat, x: Int, y: Int, z: Int) where level(rel, k) ==> flag(related(rel, k, z, x)) <= flag(related(rel, k, z, y)) + flag(related(rel, k, y, x)) {
+    intro(h)
+    apply noneOfTwo
+    apply levelAt
+    exact h
+}
+
+theorem addsNone(r: Int, q: Int, p: Int) where r <= q + p ==> p <= 0 ==> q <= 0 ==> r <= 0 {
+    intro(h, a, b)
+    omega
+}
+
+theorem levelChains(rel: fn(Nat, Int, Int) -> Bool, k: Nat) where level(rel, k) ==> chains((a, b) -> flag(related(rel, k, b, a)) <= 0) {
+    simp(chains)
+    intro(l, a, b, c, h, i)
+    exact addsNone(flag(related(rel, k, c, a)), flag(related(rel, k, c, b)), flag(related(rel, k, b, a)), levelHolds(rel, k, a, b, c, l), h, i)
+}
+
+theorem halfNone(p: Int) where p + p <= 1 ==> p <= 0 {
+    intro(h)
+    omega
+}
+
+theorem levelSelf(rel: fn(Nat, Int, Int) -> Bool, k: Nat, a: Int) where oneWay(rel, k) ==> flag(related(rel, k, a, a)) <= 0 {
+    intro(o)
+    exact halfNone(flag(related(rel, k, a, a)), oneWayHolds(rel, k, a, a, o))
+}
+
+/// Values none of which is before the one ahead of it are so at any distance.
+theorem levelFar(rel: fn(Nat, Int, Int) -> Bool, k: Nat, xs: List<Int>, lo: Int, hi: Int, i: Int, j: Int) where level(rel, k) ==> oneWay(rel, k) ==> linked(xs, (a, b) -> flag(related(rel, k, b, a)) <= 0, lo, hi) ==> lo <= i + 1 ==> i <= j ==> j + 1 <= hi ==> flag(related(rel, k, at(xs, j), at(xs, i))) <= 0 {
+    intro(v, w, l, a, o, b)
+    exact chained(xs, (a, b) -> flag(related(rel, k, b, a)) <= 0, lo, hi, i, j, l, levelChains(rel, k, v), levelSelf(rel, k, at(xs, i), w), a, o, b)
 }
 
 theorem lowest(t: Bool) where flag(false) <= flag(t) {
