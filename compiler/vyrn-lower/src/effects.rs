@@ -603,7 +603,8 @@ pub fn judge<'a>(
     // The frame (plus one) whose edges last took a callee's bodies: many calls
     // to one callee add them once.
     let mut taken: Vec<usize> = Vec::new();
-    // Each fork's frame and callee: the forker takes the task's effects but `waits`.
+    // Each fork's frame and callee: the forker takes the task's effects but `waits`,
+    // since the task runs to its first wait there and no other task does.
     let mut forks: Vec<(usize, usize)> = Vec::new();
     let waits = Effects::of(Effect::Waits);
     let mut bounds = Vec::with_capacity(frames.len());
@@ -680,7 +681,7 @@ pub fn judge<'a>(
         to.sort_unstable();
         to.dedup();
         let mut writes = f.writes.clone();
-        if e.has(Effect::Waits) || f.calls.iter().any(|c| writes_any(c.most)) {
+        if f.calls.iter().any(|c| stores_any(c.most)) {
             writes.extend(globals.iter().map(|g| g.to_string()));
         }
         own.push(Fact(e, writes, opens));
@@ -719,13 +720,21 @@ pub fn judge<'a>(
             }
         },
     };
+    let mut solved = solved;
+    for Fact(e, writes, _) in &mut solved {
+        if e.has(Effect::Waits) {
+            writes.extend(globals.iter().map(|g| g.to_string()));
+        }
+    }
     let effects = solved.iter().map(|f| f.0).collect();
     let stores = (callees.iter())
         .map(|c| match c {
             Callee::Bodies(idx) | Callee::Dispatched(idx) => {
                 idx.iter().any(|j| !solved[*j].1.is_empty())
             }
-            Callee::Atom(a) => writes_any(Some(*a)) && !globals.is_empty(),
+            Callee::Atom(a) => {
+                (stores_any(Some(*a)) || a.has(Effect::Waits)) && !globals.is_empty()
+            }
             Callee::Pure | Callee::Empty | Callee::Unknown => false,
         })
         .collect();
@@ -746,9 +755,10 @@ pub fn judge<'a>(
     }
 }
 
-/// Whether a call no body answers for, of the effects `set`, may store into any global.
-fn writes_any(set: Option<Effects>) -> bool {
-    set.is_some_and(|s| s.has(Effect::Waits) || s.has(Effect::ModuleState))
+/// Whether a call no body answers for, of the effects `set`, may store into any global
+/// before it waits.
+fn stores_any(set: Option<Effects>) -> bool {
+    set.is_some_and(|s| s.has(Effect::ModuleState))
 }
 
 fn global_root(p: &Place) -> Option<&String> {
