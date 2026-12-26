@@ -1,0 +1,39 @@
+kind: pr
+head: default-arguments-in-std
+base: main
+title: feat!: typed and block lambdas, default arguments, and a push into a place of any depth
+
+Four things a program had to write the long way are now one line.
+
+## What changed
+
+- `let f = (x: Int64) -> x + 1`: a lambda writes its parameter types. A block body gives its own return type, so `xs.map(x -> { .. return y })` works.
+- `fn connect(host: String, port: Int64 = 80)`: a parameter may have a default. It is written once, may read the parameters before its own, and runs at the call.
+- Std uses them: `s.slice(3)`, `s.substring(3)`, `padStart(5)`, `padEnd(5)`, `String.join(parts)`.
+- `gs[0].rows.push(v)`: a push reaches a place of any depth.
+- `xs.includes(x)` answers for an array of any `T: Eq`.
+- `let limit: Limit = Limit.of(3)` works at the top level of a file.
+- Four refusals name what the reader wrote and what to write.
+
+BREAKING CHANGE: `includes` takes a value of the elements' own type. An array of a refinement type over String no longer answers for a plain String: write `xs.any(x -> x == s)`.
+
+It holds #574, which lands first.
+
+## Numbers
+
+| allocations of a check, worst root | |
+|---|---|
+| lambdas | +0.4% |
+| defaults | +0.5% |
+
+`1aac1261` says `Allocs-Budget: 28%`. It compares with the main before #573, whose servers account for 27% of it. Against today's main the two rows above are what this adds.
+
+An index default out of range keeps its check, and a default no call uses brings back none.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] workspace, slow suites, residue, fuel
+- [x] debug assertions: 2,186 tests
+- [x] editor server 190, API pages verified, std's lock written on the join
