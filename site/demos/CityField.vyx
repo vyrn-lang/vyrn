@@ -1,0 +1,3 @@
+<template>
+<Combobox label="City" name="city" :options='["Dnipro", "Kharkiv", "Kyiv", "Lviv", "Odesa"]' hint="Pick one or write another."/>
+</template>

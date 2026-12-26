@@ -558,7 +558,10 @@ jobs:
     # fnverdicts 170, canon 165, parallel 158, effects 151, typed 148,
     # verdicts 125, kernel 100 after an 80 s build, coretables 98, testsweep
     # 66 and syntaxgate 18. At opt-level 1 under nextest, all at once, one
-    # job runs the twelve; guardmut has its own, for its feature build. Not on a push to main, nor are the
+    # job runs the twelve; guardmut has its own, for its feature build, and
+    # stdproofs its own, a release build: every build trusts the answers
+    # std/proofs.lock holds, so no change of them, of the model or of the
+    # kernel lands unproved. Not on a push to main, nor are the
     # other Linux-only gates below: the merge queue ran them on that commit.
     if: &not-push github.event_name != 'push'
     runs-on: ubuntu-latest
@@ -568,6 +571,7 @@ jobs:
         suites:
           - given fnverdicts coretables canon parallel kernel testsweep effects typed verdicts syntaxgate refusaldoc
           - guardmut
+          - stdproofs
     env:
       # A missing external tool fails a test instead of skipping it.
       VYRN_REQUIRE_TOOLS: "1"
@@ -1069,7 +1073,7 @@ jobs:
         working-directory: compiler
         run: |
           cargo nextest run --release -p vyrn-cli --no-fail-fast --status-level fail --run-ignored only \
-            -E 'binary(shapesweep) | binary(fuel) | (binary(all) & test(/^(kernel|effects|typed|coretables|coredrive|wasmhash|parallel|recheck|testsweep|verdicts|fnverdicts|given|canon|syntaxgate|fixtures|whyproofs|modelgate|leanexport|refusaldoc)::/))'
+            -E 'binary(shapesweep) | binary(fuel) | (binary(all) & test(/^(kernel|effects|typed|coretables|coredrive|wasmhash|parallel|recheck|testsweep|verdicts|fnverdicts|given|canon|syntaxgate|fixtures|whyproofs|modelgate|leanexport|refusaldoc|stdproofs)::/))'
       - name: LSP tests (excluded crate)
         if: success() || failure()
         working-directory: compiler

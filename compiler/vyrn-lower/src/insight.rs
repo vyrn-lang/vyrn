@@ -409,6 +409,11 @@ pub fn said<'n>(why: &Why, body: &Body, named: &dyn Fn(FnId) -> Option<&'n str>)
             )
         }
         Why::Rule => "the compiler proves only `where` rules that state equal lengths".into(),
+        Why::NoProof => {
+            "the compiler sees why it holds, but its logic kernel has no proof of the function \
+             without the check"
+                .into()
+        }
         Why::Nonlinear => {
             "the compiler proves only sums of names and lengths times constants, and this check \
              is no such sum"

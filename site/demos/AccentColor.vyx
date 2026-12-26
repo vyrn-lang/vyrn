@@ -1,0 +1,3 @@
+<template>
+<ColorInput label="Accent colour" name="accent" value="#1d4ed8"/>
+</template>

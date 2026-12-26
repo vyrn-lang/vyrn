@@ -24,7 +24,7 @@ fn printed(dump: &str) -> Rows {
         let w: Vec<&str> = l.split_whitespace().collect();
         let verdict = match w.first() {
             Some(&"proved") => "proved",
-            Some(&"check") => "kept",
+            Some(&"check" | &"unproven") => "kept",
             _ => continue,
         };
         let at = l
