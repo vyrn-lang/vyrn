@@ -1045,6 +1045,11 @@ impl State {
         }
         self.atoms
             .retain(|a| a.lo != Term::Last(n) && a.hi != Term::Last(n));
+        self.changed(n, write, line);
+    }
+
+    /// Drops each opaque atom that reads `n`, which the row on `line` writes.
+    fn changed(&mut self, n: Name, write: Write, line: usize) {
         let gone: Vec<Opaque> = self.opaque.iter().filter(|o| o.reads(n)).cloned().collect();
         self.forget(n);
         self.broken
@@ -1930,7 +1935,7 @@ impl<'a> Judge<'a> {
                     _ => self.writes(st, args, line),
                 },
                 (Flow::Truncate { arr }, Some(some)) => match args[arr].0.root() {
-                    Some(xs) => self.truncate(st, xs, t, some),
+                    Some(xs) => self.truncate(st, xs, (t, some), line),
                     None => self.writes(st, args, line),
                 },
                 (Flow::Same { from }, _) => match &args[from].0 {
@@ -2029,7 +2034,8 @@ impl<'a> Judge<'a> {
     /// ([`Flow::Truncate`]): `xs` keeps each fact a law of prefixes keeps,
     /// and each law of adjacent elements relates its new last and that
     /// element.
-    fn truncate(&mut self, st: &mut State, xs: Name, t: Name, some: u64) {
+    fn truncate(&mut self, st: &mut State, xs: Name, (t, some): (Name, u64), line: usize) {
+        st.changed(xs, Write::Call, line);
         self.give(Given::Pop { xs, t });
         let held = self.held(st, xs);
         st.rename(Term::Last(xs), Term::Taken(t));
