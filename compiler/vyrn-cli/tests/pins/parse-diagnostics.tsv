@@ -1490,7 +1490,7 @@ compiler/vyrn-cli/tests/shapes/a-borrow-of-a-field-whose-root-is-consumed-after-
 compiler/vyrn-cli/tests/shapes/a-borrow-rebound-in-a-let-mut-is-a-copy.vyrn	0	cbf29ce484222325	20	17	8cf1cb4ee6beb43b
 compiler/vyrn-cli/tests/shapes/a-borrow-stored-into-a-modify-parameter-is-a-copy.vyrn	0	cbf29ce484222325	20	18	49f5f7ce0d508649
 compiler/vyrn-cli/tests/shapes/a-borrowed-element-copied-into-an-if-join-an-arm-owns.vyrn	0	cbf29ce484222325	20	18	748066fdf7538fae
-compiler/vyrn-cli/tests/shapes/a-borrowed-layout-bound-by-a-refutable-let.vyrn	0	cbf29ce484222325	20	19	075f59b0843b1ab4
+compiler/vyrn-cli/tests/shapes/a-borrowed-layout-bound-by-a-refutable-let.vyrn	0	cbf29ce484222325	20	19	7e4a1c2f37167886
 compiler/vyrn-cli/tests/shapes/a-borrowed-payload-copied-into-a-join-an-arm-owns.vyrn	0	cbf29ce484222325	20	16	c88c0ed4f4da6f13
 compiler/vyrn-cli/tests/shapes/a-call-through-a-fn-parameter-bound-to-a-named-function.vyrn	0	cbf29ce484222325	20	18	f3d9e5f057a644ab
 compiler/vyrn-cli/tests/shapes/a-call-through-a-stored-value.vyrn	0	cbf29ce484222325	20	18	d75c1045644947c9
@@ -1567,7 +1567,7 @@ compiler/vyrn-cli/tests/shapes/a-parameter-bound-to-a-lambda-with-two-captures.v
 compiler/vyrn-cli/tests/shapes/a-parameter-bound-to-a-stored-value.vyrn	0	cbf29ce484222325	20	19	32c8c0f529081b5d
 compiler/vyrn-cli/tests/shapes/a-part-built-at-its-offset-where-its-own-row-stands.vyrn	0	cbf29ce484222325	20	20	1c27cfaeb020c8eb
 compiler/vyrn-cli/tests/shapes/a-payload-binder-that-is-a-layout.vyrn	0	cbf29ce484222325	20	20	f6338c9d187faae2
-compiler/vyrn-cli/tests/shapes/a-payload-handed-on-from-a-scrutinee-the-frame-keeps.vyrn	0	cbf29ce484222325	20	18	08be4b3eea5bbced
+compiler/vyrn-cli/tests/shapes/a-payload-handed-on-from-a-scrutinee-the-frame-keeps.vyrn	0	cbf29ce484222325	20	18	40b4f30be7643fc9
 compiler/vyrn-cli/tests/shapes/a-pop-and-a-swapremove-the-rows-carry.vyrn	0	cbf29ce484222325	20	18	048d8f5cc5546240
 compiler/vyrn-cli/tests/shapes/a-push-in-a-braceless-match-arm.vyrn	0	cbf29ce484222325	20	18	bdd8ace0999c576b
 compiler/vyrn-cli/tests/shapes/a-push-whose-result-is-returned-not-stored-back.vyrn	0	cbf29ce484222325	20	16	c5973c274f668e9c
@@ -1611,8 +1611,8 @@ compiler/vyrn-cli/tests/shapes/a-string-name-bound-concatenated-and-printed.vyrn
 compiler/vyrn-cli/tests/shapes/a-string-taken-out-of-a-field-on-one-edge-and-in-a-loop.vyrn	0	cbf29ce484222325	20	15	36a32ee0fade060d
 compiler/vyrn-cli/tests/shapes/a-sum-name-handed-on-beside-a-statement-the-arm-emits.vyrn	0	cbf29ce484222325	20	15	24434e5630f76c91
 compiler/vyrn-cli/tests/shapes/a-switch-on-a-name-an-enclosing-list-made.vyrn	0	cbf29ce484222325	20	19	81af80534d1c0498
-compiler/vyrn-cli/tests/shapes/a-unit-join-of-a-match-statement.vyrn	0	cbf29ce484222325	20	19	97d80d092555929e
-compiler/vyrn-cli/tests/shapes/a-user-release-of-a-sum-dropped-whole.vyrn	0	cbf29ce484222325	20	19	1e589cabcc769c6c
+compiler/vyrn-cli/tests/shapes/a-unit-join-of-a-match-statement.vyrn	0	cbf29ce484222325	20	19	ee5e2a67b94a409a
+compiler/vyrn-cli/tests/shapes/a-user-release-of-a-sum-dropped-whole.vyrn	0	cbf29ce484222325	20	19	7d13f96c4d1fe628
 compiler/vyrn-cli/tests/shapes/a-validated-record-literal-checked-where-it-is-made.vyrn	0	cbf29ce484222325	20	15	c6f3ef4c97b78707
 compiler/vyrn-cli/tests/shapes/a-while-over-module-state-and-one-whose-call-replaces-it.vyrn	0	cbf29ce484222325	20	16	b9cb061ffd964756
 compiler/vyrn-cli/tests/shapes/an-aggregate-return-under-a-branch.vyrn	0	cbf29ce484222325	20	17	eb9c73e6b25039e3

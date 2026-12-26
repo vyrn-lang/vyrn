@@ -26,8 +26,8 @@ summary: allocating rows 4 (0 in loops), growing rows 1 (0 in loops), copies 0 (
   make: trap-free: yes; kernel: no, its effect set is alloc
     ensures all(k in 0..result.length, result[k] >= 0) (inferred); each return shows it
   drain: trap-free: yes; kernel: no, its effect set is alloc
-    ensures a keeps each element between two it held (inferred), unproved: a return does not show it
-    ensures a never gets longer (inferred), unproved: a return does not show it
+    ensures a keeps each element between two it held (inferred); each return shows it
+    ensures a never gets longer (inferred); each return shows it
   fromInput: trap-free: no, it keeps an index check at line 15; kernel: no, its effect set is alloc, read-input
   fromCall: trap-free: no, it keeps an index check at line 23; kernel: no, its effect set is alloc
   fromCaller: trap-free: no, it keeps an index check at line 28; kernel: no, it is not trap-free
