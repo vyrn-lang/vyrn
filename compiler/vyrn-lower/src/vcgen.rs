@@ -694,6 +694,12 @@ pub fn owes(
     of.map(|(_, goals)| goals).unwrap_or_default()
 }
 
+/// Whether the goals `each` lists are together those of `all`.
+pub fn same_goals(all: &[Poly], each: &[Vec<Poly>]) -> bool {
+    each.iter().flatten().all(|g| all.contains(g))
+        && all.iter().all(|g| each.iter().any(|gs| gs.contains(g)))
+}
+
 /// What a claim asks of a body.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Asks {
@@ -817,8 +823,9 @@ struct Short {
     failed: Vec<Site>,
 }
 
-/// Whether the kernel accepts the proof of `ss`, each loop's invariant
-/// first grown by the candidates that hold, for what `asks` says, and each goal's certificate within what `reach` gives its obligation.
+/// Whether the kernel accepts the proof of `ss`, each loop's invariant first
+/// grown by the candidates that hold, for what `asks` says, and each goal's
+/// certificate within what `reach` gives its obligation.
 /// Outside a `proof` block a row no search shows leaves the goals, and the
 /// answer names each: every other goal holds without it.
 fn prove(

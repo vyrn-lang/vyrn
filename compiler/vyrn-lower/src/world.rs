@@ -774,24 +774,39 @@ impl World {
                         let part = !std::ptr::eq(shows, &kept);
                         crate::vcgen::obliged(&s.body, types, under, shows, mode, part)
                     };
-                    // Those of `items` that state one of the goals `open`.
-                    let stating = |items: &[Item], open: &[Poly], mode| -> Vec<Item> {
-                        let states = |i: &&Item| {
-                            let one = Item::only(std::slice::from_ref(*i), &kept);
-                            let goals = crate::vcgen::owes(&s.body, types, &kept, &one, mode);
-                            goals.iter().any(|g| open.contains(g))
+                    // Those of `items`, which `shows` holds, that state one of
+                    // the goals `open` of the proof that `under` shows them.
+                    // None where the goals of each alone are not together the
+                    // proof's own: one it cannot place may be any item's.
+                    let stating = |items: &[Item],
+                                   open: &[Poly],
+                                   under: &Contracts,
+                                   shows: &Contracts,
+                                   mode| {
+                        let owes = |shows: &Contracts| {
+                            crate::vcgen::owes(&s.body, types, under, shows, mode)
                         };
-                        items.iter().filter(states).cloned().collect()
+                        let each: Vec<Vec<Poly>> = (items.iter())
+                            .map(|i| owes(&Item::only(std::slice::from_ref(i), &kept)))
+                            .collect();
+                        if !crate::vcgen::same_goals(&owes(shows), &each) {
+                            return Vec::new();
+                        }
+                        let of = items.iter().zip(&each);
+                        of.filter(|(_, goals)| goals.iter().any(|g| open.contains(g)))
+                            .map(|(i, _)| i.clone())
+                            .collect::<Vec<Item>>()
                     };
                     // Exact sums and masks of every width cost each proof
                     // more, so only a fact nothing else shows reads them.
                     let exactly = |items: Vec<Item>| -> Vec<Item> {
                         let mode = Mode::WrapsAll;
-                        let exact = |items: &[Item]| owed(&kept, &Item::only(items, &kept), mode);
-                        match exact(&items) {
+                        let exact = |shows: &Contracts| owed(&kept, shows, mode);
+                        let these = Item::only(&items, &kept);
+                        match exact(&these) {
                             Owed::Shown => return Vec::new(),
                             Owed::But(open) => {
-                                let open = stating(&items, &open, mode);
+                                let open = stating(&items, &open, &kept, &these, mode);
                                 if !open.is_empty() {
                                     return open;
                                 }
@@ -801,7 +816,10 @@ impl World {
                         match items.len() {
                             1 => items,
                             _ => (items.into_iter())
-                                .filter(|i| exact(std::slice::from_ref(i)) != Owed::Shown)
+                                .filter(|i| {
+                                    let one = Item::only(std::slice::from_ref(i), &kept);
+                                    exact(&one) != Owed::Shown
+                                })
                                 .collect(),
                         }
                     };
@@ -810,10 +828,13 @@ impl World {
                     let mut groups = Vec::new();
                     // Takes those of `group` that state one of `open` out of it
                     // where all else a body owes fails to show them.
-                    let without = |group: &mut Vec<Item>, open: &[Poly]| -> Vec<Item> {
+                    let without = |group: &mut Vec<Item>,
+                                   open: &[Poly],
+                                   under: &Contracts,
+                                   shows: &Contracts| {
                         let open = match open.is_empty() {
                             true => Vec::new(),
-                            false => stating(group, open, Mode::Wraps),
+                            false => stating(group, open, under, shows, Mode::Wraps),
                         };
                         group.retain(|i| !open.contains(i));
                         open
@@ -822,7 +843,7 @@ impl World {
                     match owed(&kept, &kept, Mode::Wraps) {
                         Owed::Shown => continue,
                         Owed::But(open) => {
-                            let open = without(&mut group, &open);
+                            let open = without(&mut group, &open, &kept, &kept);
                             if !open.is_empty() {
                                 group.clear();
                                 lost.extend(exactly(open));
@@ -831,7 +852,7 @@ impl World {
                         Owed::Open => {}
                         Owed::Capped(open) => {
                             unread += 1;
-                            lost.extend(without(&mut group, &open));
+                            lost.extend(without(&mut group, &open, &kept, &kept));
                         }
                     }
                     groups.push((group, false));
@@ -854,7 +875,7 @@ impl World {
                             match owed(&these, &these, Mode::Wraps) {
                                 Owed::Shown => continue,
                                 Owed::But(open) => {
-                                    let open = without(&mut group, &open);
+                                    let open = without(&mut group, &open, &these, &these);
                                     failed = !open.is_empty();
                                     if failed {
                                         group = open;
@@ -877,7 +898,7 @@ impl World {
                         match owed(&kept, &these, Mode::Wraps) {
                             Owed::Shown => continue,
                             Owed::But(open) => {
-                                let open = without(&mut group, &open);
+                                let open = without(&mut group, &open, &kept, &these);
                                 if !open.is_empty() {
                                     lost.extend(exactly(open));
                                     continue;
@@ -887,7 +908,7 @@ impl World {
                             Owed::Capped(open) => {
                                 unread += 1;
                                 past = true;
-                                lost.extend(without(&mut group, &open));
+                                lost.extend(without(&mut group, &open, &kept, &these));
                             }
                         }
                         match group.len() {
