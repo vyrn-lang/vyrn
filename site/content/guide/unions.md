@@ -66,4 +66,4 @@ You can call what the protocol declares, and nothing else:
 - An `Array<Button>` is not an `Array<any Widget>`. Put the values in one at a time.
 - A protocol works only when each member takes `self` and names no other `Self` but its result.
 
-When you need one of these and know all the types, use a union. The [reference](/docs/language.html#values-of-any-type-behind-a-protocol) lists every limit.
+When you need one of these and know all the types, use a union. The [reference](https://github.com/vyrn-lang/vyrn/blob/main/docs/language.md#values-of-any-type-behind-a-protocol) lists every limit.
