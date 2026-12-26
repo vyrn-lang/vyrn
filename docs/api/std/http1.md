@@ -106,15 +106,23 @@ fn pongFrame(payload: Array<UInt8>) -> Array<UInt8>
 
 The frame that answers a ping of `payload`.
 
+## pingFrame
+
+```vyrn
+fn pingFrame() -> Array<UInt8>
+```
+
+The frame that asks a client whether it is still there.
+
 ## messageFrames
 
 ```vyrn
-fn messageFrames(s: String, limit: Int64) -> Array<UInt8>
+fn messageFrames(opcode: UInt8, whole: Array<UInt8>, limit: Int64) -> Array<UInt8>
 ```
 
-The text message `s` as one frame, or as frames of at most `limit` bytes
-where `limit` is above 0. A frame may split a character: the whole message
-is what must be UTF-8.
+The message `whole` as one frame of `opcode`, 1 for text and 2 for bytes, or
+as frames of at most `limit` bytes where `limit` is above 0. A frame may
+split a character: the whole message is what must be UTF-8.
 
 ## part
 
@@ -127,20 +135,29 @@ The bytes of `b` from `start` to the one before `end`.
 ## Frame
 
 ```vyrn
-type Frame = { opcode: UInt8, payload: Array<UInt8>, end: Int64 }
+type Frame = { opcode: UInt8, last: Bool, payload: Array<UInt8>, end: Int64 }
 ```
 
-A frame a client sent on a WebSocket: its opcode, its payload unmasked, and
-the byte it ends before.
+A frame a client sent on a WebSocket: its opcode, whether it ends its
+message, its payload unmasked, and the byte it ends before.
+
+## messageLimit
+
+```vyrn
+fn messageLimit() -> Int64
+```
+
+The most bytes one message from a client may have.
 
 ## inbound
 
 ```vyrn
-fn inbound(b: Array<UInt8>) -> Result<Option<Frame>, Int64>
+fn inbound(b: Array<UInt8>, from: Int64) -> Result<Option<Frame>, Int64>
 ```
 
-The frame at the start of `b`, `None` while not all of it came, or the code
-that closes the socket after a frame RFC 6455 forbids.
+The frame of `b` that starts at `from`, `None` while not all of it came, or
+the code that closes the socket after a frame RFC 6455 forbids: 1002, and
+1009 for one above `messageLimit`.
 
 ## foreign
 

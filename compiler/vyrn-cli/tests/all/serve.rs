@@ -1117,6 +1117,7 @@ import { Frames, Live, Route, Socket, mount } from "std/http"
 import { ws } from "std/live"
 import { WebSocket, publishTo } from "std/websocket"
 import { panic } from "std/assert"
+import { clientAddress } from "std/serve"
 import { sleep } from "std/task"
 
 let mut steps: Int64 = 0
@@ -1151,6 +1152,17 @@ fn once(client: WebSocket, req: Request, ps: Map<String, String>) {
     await client.sendText("0123456789".repeat(10))
 }
 
+fn who() -> String {
+    return match clientAddress() {
+        Some(a) => "\{a.host}:\{a.port}",
+        None => "nobody",
+    }
+}
+
+fn greets(client: WebSocket, req: Request, ps: Map<String, String>) {
+    await client.sendText(who())
+}
+
 fn broken(client: WebSocket, req: Request, ps: Map<String, String>) {
     panic("no more")
 }
@@ -1162,12 +1174,16 @@ fn sockets() -> Array<Socket> {
         ws("/chat/{room}", chat).subprotocol("vyrn.v1"),
         ws("/split", once).closeCode(1001).maxFrame(40),
         ws("/broken", broken),
+        ws("/greets", greets),
     ]
 }
 
 fn handle(req: Request) -> Response {
     if req.path == "/steps" {
         return Response.text(200, "text/plain", "\{steps}")
+    }
+    if req.path == "/who" {
+        return Response.text(200, "text/plain", who())
     }
     let groups: Array<Array<Route>> = []
     let live: Array<Live> = []
@@ -1363,6 +1379,24 @@ fn a_topic_carries_a_message_to_every_client_that_hears_it() {
             assert_eq!(read_frame(sock).expect("the message").payload, b"hello");
         }
         assert_eq!(read_frame(&mut blue).expect("its own").payload, b"quiet");
+    }
+}
+
+/// A handler and a talk both read the address the client connected from.
+#[test]
+fn a_program_reads_its_clients_address() {
+    for s in servers(WS_SRC) {
+        let (mut sock, _) = open_socket(s.server.port, "/greets");
+        let at = sock.local_addr().expect("an address").to_string();
+        assert_eq!(
+            read_frame(&mut sock).expect("a greeting").payload,
+            at.as_bytes()
+        );
+        let mut c = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
+        write!(c, "GET /who HTTP/1.1\r\nHost: localhost\r\n\r\n").expect("write");
+        let at = c.local_addr().expect("an address").to_string();
+        let got = next_response(&mut c);
+        assert!(got.ends_with(&format!("\r\n\r\n{at}")), "{got}");
     }
 }
 

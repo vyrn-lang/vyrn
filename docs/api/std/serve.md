@@ -109,3 +109,14 @@ fn serveArgs(handler: consume fn(Request) -> Response) -> Int64
 `serve` where the command line says: `--port N`, 8080 without it, `--host
 ADDRESS`, `127.0.0.1` without it, and `--max-body BYTES`, 8 MiB without it. A program with a `handle` and no
 `main` starts here.
+
+## clientAddress
+
+```vyrn
+fn clientAddress() -> Option<ClientAddress>
+```
+
+The address and port of the client whose request the running handler or
+socket answers, `None` in a task it started and outside a server. Behind a
+proxy it is the proxy's: the header the proxy writes names the client then,
+and is worth no more than the promise that nobody else reaches the server.

@@ -227,10 +227,8 @@ cannot inject an event, and a browser keeps the id: it drops one that holds a NU
 type Socket = { pattern: String, opens: Opens, closing: Int64, subproto: String, fragment: Int64, derived: String }
 ```
 
-A mounted WebSocket; not a `Route`. Server-push only: the host parses inbound
-frames to honour a close and the masking rule, and delivers no message.
-No heartbeat: between frames the host is blocked in the producer, and a
-failed write already detects a vanished peer.
+A mounted WebSocket; not a `Route`. `std/serve` asks a client that is silent
+for 30 seconds for a sign of life.
 
 ## httpSocket
 
@@ -239,9 +237,7 @@ fn httpSocket(pattern: String, opens: consume Opens) -> Socket
 ```
 
 A WebSocket at `pattern`, which `opens` starts; `std/live`'s `ws` is the one
-to call. The element is the message payload, not a frame: Vyrn owns what the
-user chooses (SSE's fields), and the host owns what the protocol fixes
-(opcode, length, mask).
+to call.
 
 ## Frames
 

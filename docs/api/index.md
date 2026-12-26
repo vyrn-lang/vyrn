@@ -57,7 +57,7 @@
 - [std/kernels](std/kernels.md) — A device that runs one function over many indexes, and the CPU's threads as one.
 - [std/keys](std/keys.md) — Keys a container is known to hold, which the compiler proves present, so a
 - [std/lawful](std/lawful.md) — Lawful equality and hashing: the protocols whose impls prove `==` is
-- [std/live](std/live.md) — Streams at a URL: `sse` mounts a feed as server-sent events, `ws` as a
+- [std/live](std/live.md) — Streams at a URL: `sse` mounts a feed as server-sent events, `ws` a function
 - [std/log](std/log.md) — The home of `Logger`, the handle `logger(name)` gives: its levels, which the
 - [std/logic](std/logic.md) — The logic's own types and the definitions theorems read: a value of a
 - [std/mapmodel](std/mapmodel.md) — The logic's model of a `Map<K, V>`: its entries in insertion order, each
@@ -108,3 +108,4 @@
 - [std/vyx](std/vyx.md) — The `.vyx` single-file component compiler, in comptime-pure Vyrn.
 - [std/vyx-hints](std/vyx-hints.md) — Accessibility, security and performance rules for `.vyx` components.
 - [std/vyx.editor](std/vyx.editor.md) — Editor support for the `.vyx` files `std/vyx` claims.
+- [std/websocket](std/websocket.md) — Two-way WebSockets: a function that talks with one client, and topics that
