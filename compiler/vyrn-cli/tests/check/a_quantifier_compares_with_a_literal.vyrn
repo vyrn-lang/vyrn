@@ -1,0 +1,19 @@
+// A read at the last index is the same read under another name: nothing else
+// ties `xs[i]` to `xs[k]` where both are compared with a literal.
+fn low(xs: Array<Int64>) -> Bool where value ==> all(k in 0..xs.length, xs[k] < 7) {
+    let mut i = 0
+    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, xs[k] < 7) && decreases(xs.length - i) {
+        if xs[i] >= 7 {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn main() -> Int64 {
+    if low([1, 6]) && !low([1, 7]) {
+        return 0
+    }
+    return 1
+}

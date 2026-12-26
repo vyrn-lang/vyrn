@@ -2672,7 +2672,7 @@ impl<'a> Walk<'a> {
                 add(&mut seen, h);
             }
         }
-        let mut parts = 0;
+        let (mut parts, mut ks) = (0, Vec::new());
         let mut used = vec![false; self.facts.len()];
         loop {
             let mut grew = false;
@@ -2703,12 +2703,15 @@ impl<'a> Walk<'a> {
                     _ => {}
                 }
             }
-            // A comparison may answer as one of equal values does.
-            let rel = |w: &Self, i: usize| match &w.atoms[i].1 {
-                What::Flag(_, Cond::Rel(k, ..)) => Some(*k),
+            // A comparison may answer as one of equal values does, and a read
+            // of an array as one at an equal index.
+            let like = |w: &Self, i: usize| match &w.atoms[i].1 {
+                What::Flag(_, Cond::Rel(k, ..)) => Some((true, *k)),
+                What::At(a, _) => Some((false, *a)),
                 _ => None,
             };
-            let ks: Vec<usize> = seen.iter().filter_map(|i| rel(self, *i)).collect();
+            ks.clear();
+            ks.extend(seen.iter().filter_map(|i| like(self, *i)));
             if !ks.is_empty() {
                 for (_, f) in &self.facts {
                     let (Fact::Le(l, h, _) | Fact::Apart(l, h)) = f else {
@@ -2716,7 +2719,9 @@ impl<'a> Walk<'a> {
                     };
                     for v in [l, h] {
                         let own = v.poly.ts.keys().flatten().copied();
-                        seen.extend(own.filter(|i| rel(self, *i).is_some_and(|k| ks.contains(&k))));
+                        seen.extend(
+                            own.filter(|i| like(self, *i).is_some_and(|k| ks.contains(&k))),
+                        );
                     }
                 }
             }
