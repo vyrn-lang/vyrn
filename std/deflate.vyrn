@@ -563,12 +563,12 @@ impl BitReader {
 
 /// A code to read: the longest length, and for each value of that many bits
 /// `symbol << 4 | length` of the code they start with, 0 for none.
-type Code = { longest: Int64, entries: Array<Int64> }
+type HuffmanCode = { longest: Int64, entries: Array<Int64> }
 
 /// The code of symbols of these lengths, or `None` where they are none: two
 /// codes start alike, or some bits start none. One code of 1 bit may stand
 /// alone, and no code at all.
-fn codeOf(lengths: Array<Int64>) -> Option<Code> {
+fn codeOf(lengths: Array<Int64>) -> Option<HuffmanCode> {
     let mut longest = 0
     let mut room = 32768
     let mut count = 0
@@ -593,11 +593,11 @@ fn codeOf(lengths: Array<Int64>) -> Option<Code> {
             }
         }
     }
-    return Some(Code { longest: longest, entries: entries })
+    return Some(HuffmanCode { longest: longest, entries: entries })
 }
 
 /// The next symbol in code `c`, or -1 where the bits are none.
-fn symbol(s: modify BitReader, data: Array<UInt8>, c: Code) -> Int64 {
+fn symbol(s: modify BitReader, data: Array<UInt8>, c: HuffmanCode) -> Int64 {
     // The last code of the data may be shorter than the longest.
     s.need(data, c.longest)
     let e = c.entries[s.held & c.entries.length - 1]
