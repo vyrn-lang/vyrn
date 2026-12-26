@@ -2145,9 +2145,22 @@ impl<'a> Builder<'a> {
     /// `None` where the expression names no place.
     fn reader_path(&self, e: &Expr) -> Option<String> {
         let (root, path) = vyrn_frontend::ast::place_path(e)
-            .or_else(|| vyrn_frontend::project::element_path(e, &self.own.place_names))?;
+            .or_else(|| vyrn_frontend::project::element_path(e, &self.own.place_names))
+            .or_else(|| self.stepped_path(e))?;
         // `path` starts with `root`.
         Some(format!("{}{}", self.written(&root), &path[root.len()..]))
+    }
+
+    /// [`vyrn_frontend::ast::place_path`] of a call of `Iterate`'s `nth`
+    /// that reads its element in place.
+    fn stepped_path(&self, e: &Expr) -> Option<(String, String)> {
+        let Expr::Call { name, args, .. } = e else {
+            return None;
+        };
+        let [recv, _] = self.stepped(name, args)?;
+        let (root, path) = vyrn_frontend::ast::place_path(recv)
+            .or_else(|| vyrn_frontend::project::element_path(recv, &self.own.place_names))?;
+        Some((root, format!("{path}.{name}(..)")))
     }
 
     /// The variable `name` as the reader wrote it: a binding as itself, module
@@ -2448,7 +2461,7 @@ impl<'a> Builder<'a> {
             Expr::Var { name: m, .. } => self
                 .lookup(m)
                 .is_some_and(|m| self.body.names[m.index()].borrow),
-            e => is_place_read(e) && !self.forces(e),
+            e => (is_place_read(e) && !self.forces(e)) || self.lends(e),
         };
         *mutable
             && borrow
@@ -2497,11 +2510,16 @@ impl<'a> Builder<'a> {
     }
 
     /// Whether a call's result points into one of its arguments, so the name
-    /// bound to it is a borrow: a lending prelude row (`at`, `bytes`) or a
-    /// projection an `impl` declares.
+    /// bound to it is a borrow: a lending prelude row (`at`, `bytes`), a
+    /// projection an `impl` declares, or `Iterate`'s `nth` of a built-in type
+    /// ([`Self::stepped`]).
     fn lends(&self, e: &Expr) -> bool {
         match e {
             Expr::Call { name, args, .. } => {
+                if let Some([recv, _]) = self.stepped(name, args) {
+                    // An unnamed receiver hands back a copy.
+                    return (is_place_read(recv) && !self.forces(recv)) || self.lends(recv);
+                }
                 (self.lends_name(name) && !self.copies_a_part(e))
                     || self.hands_back_a_borrow(name, args)
             }
@@ -6694,7 +6712,7 @@ impl<'a> Builder<'a> {
 
     /// The receiver and index of a call of `Iterate`'s `nth` on `args`,
     /// where the language gives the receiver's built-in type its `Iterate`.
-    fn stepped(&self, name: &str, args: &'a [Expr]) -> Option<&'a [Expr; 2]> {
+    fn stepped<'e>(&self, name: &str, args: &'e [Expr]) -> Option<&'e [Expr; 2]> {
         let iterate = Role::Iterate;
         let two: &[Expr; 2] = args.try_into().ok()?;
         if name != iterate.member(1) {
@@ -9418,7 +9436,7 @@ impl<'a> Builder<'a> {
                 .ty_of(arg)
                 .is_ok_and(|t| vyrn_frontend::types::resolved(&t, self.proto.types()).is_string());
             if string {
-                let v = if prelude::boxes_a_copy(arg, string) {
+                let v = if prelude::boxes_a_copy(arg, string) || self.lends(arg) {
                     let copy = self.call(COPY, args, line, Some(Type::string()), None, out)?;
                     let c = self.temp(Type::string(), line);
                     self.bind(c, copy, out);
