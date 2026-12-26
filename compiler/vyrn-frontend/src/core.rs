@@ -506,12 +506,25 @@ pub enum Target {
     /// captures first. Each capture is the instance parameter that carries
     /// it, by name and type, in forwarding order. The type is the callee's
     /// `fn` parameter under the call's solved instance; it may name a type
-    /// parameter where the call solved none.
-    Lambda(String, Vec<(String, Type)>, Type),
+    /// parameter where the call solved none. Last, each captured function an
+    /// instance knows, by the capture's name: its frame is specialized over
+    /// them, and their own captures stand among the lambda's.
+    Lambda(String, Vec<(String, Type)>, Type, Vec<(String, Target)>),
     /// A stored value, taken as the named parameter: a call
     /// through it stays a call through the value. A call site passes the
     /// value after its own arguments, as a lambda's captures.
     Value(String),
+}
+
+impl Target {
+    /// The lambda a [`Callee::Bound`] row calls: the row's `targets` hold it, and no
+    /// function the callee takes.
+    pub fn called<'t>(callee: &str, targets: &'t [Target]) -> Option<&'t Target> {
+        match targets {
+            [t @ Target::Lambda(key, ..)] if key == callee => Some(t),
+            _ => None,
+        }
+    }
 }
 
 /// Who a [`Rhs::Call`]'s name resolves to, one case per branch of

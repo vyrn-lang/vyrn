@@ -229,6 +229,16 @@ examples/capturefn.vyrn	shiftAll	no, it calls `Array.map`, which is not trap-fre
 examples/capturefn.vyrn	zipApply	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
 examples/capturefn.vyrn	viaOnward	no, it calls `applyAll`, which is not trap-free	no, its effect set is alloc
 examples/capturefn.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/capturefn_nested.vyrn	each	no, it calls a function value	no, it is not trap-free
+examples/capturefn_nested.vyrn	two	no, it calls `each`, which is not trap-free	no, it is not trap-free
+examples/capturefn_nested.vyrn	twice	no, it calls `each`, which is not trap-free	no, it is not trap-free
+examples/capturefn_nested.vyrn	mixed	no, it calls `two`, which is not trap-free	no, it is not trap-free
+examples/capturefn_nested.vyrn	deep	no, it calls `each`, which is not trap-free	no, it is not trap-free
+examples/capturefn_nested.vyrn	passed	no, it calls `each`, which is not trap-free	no, it is not trap-free
+examples/capturefn_nested.vyrn	kept	yes	no, its effect set is alloc
+examples/capturefn_nested.vyrn	both	no, it calls a function value	no, its effect set is alloc
+examples/capturefn_nested.vyrn	inc	yes	yes, emulated Int64
+examples/capturefn_nested.vyrn	main	no, it calls `both`, which is not trap-free	no, its effect set is alloc, write-output
 examples/clearkeep.vyrn	fill	yes	no, its effect set is alloc
 examples/clearkeep.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/clidemo.vyrn	report	yes	no, its effect set is alloc, write-output
@@ -3344,7 +3354,8 @@ std/jsonread.vyrn	parseJson	no, it calls `parseValue`, which is not trap-free	no
 std/jsonread.vyrn	parseOr	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc
 std/jsonread.vyrn	parseErr	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc
 std/jsonread.vyrn	nest	yes	no, its effect set is alloc
-std/kernels.vyrn	Cpu.threads	yes	no, the value of line 19 is Cpu, not an integer, Float32, Bool or a read array of one
+std/kernels.vyrn	reduceSize	yes	yes, emulated Int64
+std/kernels.vyrn	Cpu.threads	yes	no, the value of line 59 is Cpu, not an integer, Float32, Bool or a read array of one
 std/live.vyrn	sse	no, it calls `httpEvents`, which is not trap-free	no, its effect set is alloc, module-state, trap
 std/live.vyrn	ws	no, it calls `httpSocket`, which is not trap-free	no, its effect set is alloc, module-state, trap
 std/math.vyrn	min	yes	yes, emulated Int64
