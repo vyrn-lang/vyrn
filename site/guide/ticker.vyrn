@@ -1,0 +1,27 @@
+// A feed of three events, sent to the browser as they are made.
+import { print } from "std/io"
+import { event, mount, Live, Wire } from "std/http"
+import { sse } from "std/live"
+import { Request, Response } from "std/message"
+import { Cursor, cursorGet, cursorSet, unfold } from "std/stream"
+
+fn tick(c: Cursor) -> Option<String> {
+    let n = cursorGet(c)
+    if n >= 3 {
+        return None
+    }
+    cursorSet(c, n + 1)
+    return Some(event("\{n + 1}", "tick", "{\"n\":\{n + 1}}"))
+}
+
+fn feed(req: Request, bound: Map<String, String>, since: Int64) -> Stream<String> {
+    return unfold(since, tick)
+}
+
+fn feeds() -> Array<Live> {
+    return [sse("/ticks", feed).resumable().retryAfter(2000)]
+}
+
+fn handle(req: Request) -> Response {
+    return mount(req, [], feeds(), []) ?? Response.text(404, "text/plain", "no such page")
+}

@@ -1,0 +1,16 @@
+// Each message of site/locales is a function, with the arguments it names.
+import { print } from "std/io"
+import { i18n } from "std/i18n"
+import { t, tGreeting, tItems, setLocale, En, Uk } from i18n("../locales")
+
+fn show() {
+    print("\{t("title")}: \{tGreeting("Ada")} \{tItems(1)}, \{tItems(3)}, \{tItems(5)}")
+}
+
+fn main() -> Int64 {
+    setLocale(En)
+    show()
+    setLocale(Uk)
+    show()
+    return 0
+}

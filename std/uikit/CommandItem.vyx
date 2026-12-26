@@ -1,0 +1,44 @@
+<script>
+import * as base from components("std/components")
+import { ButtonCommand } from "std/uikit"
+import { components } from "std/vyx"
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    /// The address to go to. With one, the command is a link, and without one a button.
+    href: String = "",
+    /// What the button tells the element `target` names, such as `show-modal`.
+    command: ButtonCommand = "",
+    /// The id of the element that `command` acts on.
+    target: String = "",
+}
+</script>
+<template>
+<base.CommandItem class="item" :href="href" :command="command" :target="target"><slot/></base.CommandItem>
+</template>
+<style>
+.item {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-gap);
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 2.25rem;
+    padding: 0 0.625rem;
+    border: 0;
+    border-radius: calc(var(--ui-radius) / 2);
+    background: transparent;
+    color: var(--ui-text);
+    font: inherit;
+    text-align: start;
+    text-decoration: none;
+    cursor: pointer;
+}
+.item[hidden] { display: none; }
+.item > :global(kbd) { margin-inline-start: auto; }
+.item:focus-visible { background: var(--ui-tint); outline: 2px solid var(--ui-text); outline-offset: -2px; }
+@media (hover: hover) {
+    .item:hover { background: var(--ui-tint); }
+}
+</style>

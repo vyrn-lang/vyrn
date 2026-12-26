@@ -1,0 +1,16 @@
+<script>
+props {
+    /// The accessible name of the bar.
+    label: String,
+}
+</script>
+<template>
+<div class="bar" role="menubar" :aria-label="label"><slot/></div>
+</template>
+<style>
+.bar { display: flex; flex-wrap: wrap; }
+.bar > :global(div > [role="menu"]) {
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+}
+</style>

@@ -10,12 +10,10 @@
 /// ```
 
 import { assertEq } from "std/assert"
+import { Choice } from "std/components"
 
 /// The kinds of `<input>` that take typed text.
 export type FieldKind = String where value =~ "text|email|password|search|tel|url"
-
-/// A date as `YYYY-MM-DD`, or "" for none.
-export type DateText = String where value =~ "|[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
 
 /// A time of day as `HH:MM`, or "" for none.
 export type TimeText = String where value =~ "|([01][0-9]|2[0-3]):[0-5][0-9]"
@@ -26,12 +24,38 @@ export type ColorText = String where value =~ "#[0-9a-fA-F]{6}"
 /// How the answers of a `<Group>` stand.
 export type GroupLook = String where value =~ "list|row|segments"
 
+/// The corner of the window where `<Toasts>` stands.
+export type Corner = String where value =~ "(top|bottom)-(start|end)"
+
 /// The edge of the window a `<Drawer>` stands at.
 export type Side = String where value =~ "start|end|top|bottom"
 
 /// What a `<Button>` tells the element its `target` names, "" for nothing: a command the
 /// browser runs, or `--name` for a script's own.
 export type ButtonCommand = String where value =~ "|show-modal|close|request-close|show-popover|hide-popover|toggle-popover|--[a-z0-9-]+"
+
+/// How many characters a `<PinInput>` takes.
+export type PinLength = Int64 where value >= 4 && value <= 8
+
+/// The `pattern` of a code of `length` digits, or of digits and Latin letters.
+export fn pinPattern(length: PinLength, letters: Bool) -> String {
+    let one = if letters { "[A-Za-z0-9]" } else { "[0-9]" }
+    return one + "{" + length.toString() + "}"
+}
+
+/// The keyboard a phone shows for a code.
+export fn pinKeys(letters: Bool) -> String {
+    return if letters { "text" } else { "numeric" }
+}
+
+/// `labels` as the answers of a `<Rating>`, whose values count from 1.
+export fn ratingChoices(labels: Array<String>) -> Array<Choice> {
+    let mut out: Array<Choice> = []
+    for label in labels {
+        out.push(Choice { value: (out.length + 1).toString(), label: label.copy() })
+    }
+    return out
+}
 
 /// The id of the hint of the field `name`.
 export fn hintId(name: String) -> String {
@@ -199,6 +223,16 @@ export fn initials(name: String) -> String {
         }
     }
     return (first + last).toUpper()
+}
+
+test "a code's pattern holds its length" {
+    assertEq(pinPattern(6, false), "[0-9]{6}")
+}
+
+test "a rating counts from 1" {
+    let two = ratingChoices(["bad", "good"])
+    assertEq(two[0].value, "1")
+    assertEq(two[1].label, "good")
 }
 
 test "initials are the first and the last word's" {

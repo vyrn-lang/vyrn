@@ -1,0 +1,1 @@
+a_false_clause_of_an_enum_result_removes_no_check.vyrn:26:4: the proof of `pick` does not hold: `omega; bounds` finds no polynomial proof of `result`, at the goal `at.length >= 0, xs.length >= 1 |- `inside(at, xs)` >= 1`

@@ -1,0 +1,70 @@
+<script>
+import { DateText } from "std/components"
+import { noted } from "std/uikit"
+import { Size, defaultSize, vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    /// The question, which names the two fields.
+    label: String,
+    /// The form sends the two dates as this name with `-start` and `-end`.
+    name: String,
+    /// The label of the first field.
+    from: String = "From",
+    /// The label of the second field.
+    until: String = "Until",
+    /// A line of help under the fields.
+    hint: String = "",
+    /// What is wrong with the dates. It is read with the question.
+    error: String = "",
+    /// The height, the padding and the text size.
+    size: Size = defaultSize(),
+    /// The browser refuses to send the form while a field is empty.
+    required: Bool = false,
+    /// The first day before the reader picks one.
+    start: DateText = "",
+    /// The last day before the reader picks one.
+    end: DateText = "",
+    /// The first date that can be picked.
+    min: DateText = "",
+    /// The last date that can be picked.
+    max: DateText = "",
+    /// The days that no range may hold. Your server checks them too.
+    taken: Array<DateText> = [],
+    /// What the browser says of a typed date that is taken.
+    refused: String = "This day is taken.",
+    /// The text of the button that opens the calendar, and the name of the calendar.
+    chooser: String = "Calendar",
+    /// The accessible name of the button to the month before.
+    previous: String = "Previous month",
+    /// The accessible name of the button to the month after.
+    next: String = "Next month",
+}
+</script>
+<template>
+<fieldset class="line" :aria-describedby="noted(name, hint, error)"><legend class="question">{{ label }}</legend><DateInput :label="from" :name='"\{name}-start"' :size="size" :required="required" :value="start" :min="min" :max="max"/><DateInput :label="until" :name='"\{name}-end"' :size="size" :required="required" :value="end" :min="min" :max="max"/><Button variant="outline" color="neutral" :size="size" :popover='"\{name}-calendar"' aria-haspopup="dialog">{{ chooser }}</Button><div class="panel" popover="auto" role="dialog" :id='"\{name}-calendar"' :aria-label="chooser"><Calendar :label="chooser" :start='"\{name}-start"' :end='"\{name}-end"' :taken="taken" :refused="refused" :previous="previous" :next="next"/></div><Notes :name="name" :hint="hint" :error="error"/></fieldset>
+</template>
+<style>
+.line { display: flex; flex-wrap: wrap; gap: 0.375rem 0.5rem; align-items: end; min-width: 0; margin: 0; padding: 0; border: 0; }
+.line > :global(.field) { flex: 1 1 9rem; }
+.line > :global(.notes > p) { flex-basis: 100%; }
+.question { margin-bottom: 0.375rem; padding: 0; color: var(--ui-text); font-size: 0.875rem; font-weight: 600; }
+.panel {
+    inset: auto;
+    margin: 0.25rem 0;
+    padding: 0.75rem;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --ui-middle;
+    border: 1px solid var(--ui-line);
+    border-radius: var(--ui-radius);
+    background: var(--ui-page);
+}
+/* A month is higher than half a small window, so it stands in the middle where neither side holds it. */
+@position-try --ui-middle { position-area: none; inset: 0; width: fit-content; height: fit-content; margin: auto; }
+@media (scripting: none) {
+    .line > :global(button) { display: none; }
+}
+@media (scripting: enabled) {
+    .line :global(::-webkit-calendar-picker-indicator) { display: none; }
+}
+</style>

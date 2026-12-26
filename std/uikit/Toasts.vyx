@@ -1,0 +1,38 @@
+<script>
+import * as base from components("std/components")
+import { components } from "std/vyx"
+import { Corner } from "std/uikit"
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    /// The accessible name of the place where messages appear.
+    label: String = "Notifications",
+    /// The corner of the window. `start` is the left one where text runs to the right.
+    corner: Corner = "bottom-end",
+    /// The key that moves the focus here.
+    hotkey: String = "F8",
+}
+</script>
+<template>
+<base.Toasts class="toasts" :data-corner="corner" :label="label" :hotkey="hotkey"><slot/></base.Toasts>
+</template>
+<style>
+.toasts {
+    box-sizing: border-box;
+    gap: 0.5rem;
+    width: min(24rem, 100vw);
+    max-height: 100vh;
+    padding: 1rem;
+    border: 0;
+    background: transparent;
+    color: var(--ui-text);
+    overflow: auto;
+    pointer-events: none;
+}
+.toasts:focus-visible { outline: 2px solid var(--ui-text); outline-offset: -2px; }
+.toasts[data-corner="bottom-start"] { inset: auto auto 0 auto; inset-inline-start: 0; }
+.toasts[data-corner="bottom-end"] { inset: auto auto 0 auto; inset-inline-end: 0; }
+.toasts[data-corner="top-start"] { inset: 0 auto auto auto; inset-inline-start: 0; }
+.toasts[data-corner="top-end"] { inset: 0 auto auto auto; inset-inline-end: 0; }
+</style>

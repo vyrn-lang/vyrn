@@ -1,18 +1,52 @@
 ---
-title: "The CLI"
-description: "`vyrn` is one binary. `vyrn run` needs no other tool, `vyrn build` writes a native binary, and tests, benchmarks, formatting and docs are subcommands."
+title: "The vyrn command"
+description: "Every command, what it is for, and the ones you use each day."
 group: "Commands"
 order: 1
 ---
 
-## Run, check, build {#build}
+## Every day {#build}
 
-`vyrn run` compiles to WebAssembly and runs it, and needs nothing installed. `vyrn check` diagnoses without running. `vyrn build --target wasm` writes the module; `vyrn build` puts the same bytes through `wasm2c` and `clang` into a native binary. Both are the same program — the route harness runs every example both ways and compares the bytes.
+- `vyrn run app.vyrn` compiles and runs. Words after the file go to the program.
+- `vyrn check app.vyrn` looks for mistakes and runs nothing.
+- `vyrn test app.vyrn` runs its [tests](/tooling/testing.html).
+- `vyrn fmt` writes the one standard layout. It has no options. `--check` changes nothing and fails if a file would change, for CI.
+- `vyrn dev` serves a web project and reloads it when you save.
 
-## Format, document, test {#daily}
+Inside a [project](/tooling/projects.html) you can leave the file name out.
 
-`vyrn fmt` writes the one canonical layout. It has no style options, and `--check` is the CI gate. `vyrn doc` writes Markdown API docs from the `///` comments, and `--verify` fails when they drift from the code. `vyrn test` and `vyrn bench` have [their own page](/tooling/testing.html).
+`vyrn help` lists everything, and `vyrn help build` explains one command.
 
-## vyrn why {#why}
+## Build {#output}
 
-`vyrn why <file>` answers with a module's audience and every import chain that reaches it. `--cost` reports, per function, the lines that allocate, copy, grow a container and keep a check. `--capability fs` lists every chain that pulls the file system into an artifact.
+`vyrn build app.vyrn -o app` writes a native program. It needs `clang`, and `vyrn update --locked` fetches the other tools a project pins.
+
+- `--target wasm` writes a WebAssembly module, with no other tool.
+- `--target spirv` writes the [GPU kernels](/guide/gpu.html).
+- `--wasm-opt` makes the module smaller and slower to build.
+- `--native-target v3` uses newer processor instructions, and `native` those of this machine. The default runs on any x86-64 processor since about 2009.
+
+A second build compiles only what changed.
+
+## Fix a move {#fix}
+
+When a value is used after it was given away, the error offers fixes. `vyrn fix app.vyrn` applies the one that is always safe, which adds `.copy()`. The others change what a function promises, so they are left to you.
+
+## Ask why {#why}
+
+`vyrn why` explains a decision of the compiler:
+
+- `vyrn why file.vyrn`: who imports this file, and whether it is server or browser code.
+- `--cost`: which lines allocate, copy or keep a run-time check.
+- `--proofs`: why a check could be removed.
+- `--capability fs`: which import brings file access into a program.
+
+## Documentation {#doc}
+
+A `///` comment above a declaration documents it. `vyrn doc` writes Markdown pages from them, and `--verify` fails when the pages are out of date.
+
+## Look inside {#emit}
+
+`vyrn emit-gen app.vyrn` prints the code that [generators](/guide/generators.html) wrote. `vyrn emit-wat` prints the compiled module as text. `vyrn routes` lists the addresses of a server.
+
+[Find what is slow](/guide/profiling.html) covers `vyrn profile`.
