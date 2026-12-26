@@ -597,7 +597,7 @@ pub fn builtin_rows() -> &'static [(&'static str, Spec)] {
 /// `@concat`, and every other operator reads its operands the same way.
 const OPERANDS: &str = "@concat";
 /// The reserved callee of a structural copy.
-pub(crate) const COPY: &str = "@copy";
+pub const COPY: &str = "@copy";
 
 /// The row [`builtin_rows`] holds for `name`. A routed name has a row per
 /// route; a generator host's build takes [`vyrn_frontend::loader::routed_builtin`]'s.
