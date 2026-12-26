@@ -17,21 +17,18 @@
 ///
 /// Each connection is a task, so a handler that waits holds up no other
 /// request. A trap in a handler answers 500 and ends that request alone; what
-/// it held stays allocated. A program that calls `serve` needs the `serve`
+/// it held stays allocated. A program that calls `serve` needs the `socket`
 /// capability, which a page's artifact lacks.
 
 import { Request, Response } from "std/message"
 import { RequestHead, Refused, closeFrame, foreign, headEnd, headLimit, inbound, malformed, messageFrames, parseHead, part, pongFrame, responseBytes, streamBytes } from "std/http1"
-import { Fields, field, fieldBytes, fieldText, noFields, packed, unpacked } from "std/packed"
+import { NetError, askSocket, lookupHost, netReply } from "std/net"
+import { Fields, field, fieldBytes, fieldText } from "std/packed"
 import { answerBegin, answerEnd, answerNext, answerStreams } from "std/answer"
 import { settled, sleep, timeout } from "std/task"
 import { printError } from "std/io"
 import { stringFromBytes } from "std/text"
 import { cli, opt, positionals } from "std/args"
-
-/// Sends the host one packed operation of the server's sockets and waits for
-/// its packed reply while the host runs other tasks.
-intrinsic fn hostServe(request: Array<UInt8>) -> Array<UInt8> effects serve
 
 /// Where to listen. `host` is an address of this machine: `127.0.0.1` reaches
 /// it from this machine alone, `0.0.0.0` from the network. Port 0 takes a free
@@ -55,46 +52,57 @@ fn requestLimit() -> Int64 {
 /// The number the last request took.
 let mut requests: Int64 = 0
 
-/// The host's reply to the operation `head`, whose fields are packed, on `body`.
-fn ask(head: String, body: consume Array<UInt8>) -> Fields {
-    let reply = await hostServe(packed(head, body))
-    return match unpacked(reply) {
-        Some(f) => f,
-        None => noFields(),
-    }
-}
-
 /// The bytes that came on connection `c`: none once the client sends no more.
-fn receive(c: String) -> Array<UInt8> {
-    return fieldBytes(await ask(field("read") + field(c), []), 1)
+/// `begins` says that they are a request's first, which the host counts and
+/// answers itself where a rebuild ends this server before it does.
+fn receive(c: String, begins: Bool) -> Array<UInt8> {
+    let f = await askSocket(field("read") + field(c) + field(""), bytes(if begins { "request" } else { "" }))
+    return if fieldText(f, 0) == "ok" { fieldBytes(f, 1) } else { [] }
 }
 
 /// Writes `b` to connection `c`: whether the client still takes it.
 fn send(c: String, b: consume Array<UInt8>) -> Bool {
-    return fieldText(await ask(field("write") + field(c), b), 0) == "ok"
+    return fieldText(await askSocket(field("write") + field(c), b), 0) == "ok"
+}
+
+/// The door that the command opened, or a listener of this program's own at
+/// `at`: its number, its port, who speaks for the server, "" for this module,
+/// and what each HTML page ends with.
+fn listening(at: Listen) -> Result<Fields, NetError> {
+    let door = await askSocket("", bytes("door"))
+    if fieldText(door, 0) == "ok" {
+        return Ok(door)
+    }
+    let hosts = await lookupHost(at.host)?
+    let host = if hosts.length > 0 { hosts[0].copy() } else { at.host.copy() }
+    return netReply(await askSocket(field("listen") + field(host), bytes(at.port.toString())))
 }
 
 /// Listens at `at` and answers each request with `handler`, for ever. Where it
 /// cannot listen, it says why on standard error and returns 1, an exit code.
 export fn serve(handler: consume fn(Request) -> Response, at: Listen) -> Int64 {
-    let on = await ask(field("listen") + field(at.host), bytes(at.port.toString()))
-    if fieldText(on, 0) != "ok" {
-        printError("error: cannot listen on \{at.host}:\{at.port}: \{fieldText(on, 1)}")
-        return 1
+    match await listening(at) {
+        Ok(on) => { await answerAll(handler, at, on) },
+        Err(why) => { printError("error: cannot listen on \{at.host}:\{at.port}: \{why}") },
     }
+    return 1
+}
+
+/// Answers each request that comes to the door `on` with `handler`, for ever.
+fn answerAll(handler: consume fn(Request) -> Response, at: Listen, on: Fields) {
     let local = at.host.startsWith("127.") || at.host == "::1" || at.host == "localhost"
-    server = Server { run: handler, local: local, front: fieldText(on, 2) == "front", tail: fieldText(on, 3) }
-    if fieldText(on, 2) == "" {
-        printError("listening on http://\{at.host}:\{fieldText(on, 1)}")
+    server = Server { run: handler, local: local, front: fieldText(on, 3) == "front", tail: fieldText(on, 4) }
+    if fieldText(on, 3) == "" {
+        printError("listening on http://\{at.host}:\{fieldText(on, 2)}")
     }
+    let door = fieldText(on, 1)
     while true {
-        let c = await ask(field("accept"), [])
+        let c = await askSocket(field("accept"), bytes(door))
         if fieldText(c, 0) == "ok" {
             let t = fork connection(fieldText(c, 1))
             drop t
         }
     }
-    return 0
 }
 
 /// `serve` where the command line says: `--port N`, 8080 without it, and
@@ -117,7 +125,7 @@ fn connection(c: consume String) {
     let t = fork converse(c.copy(), id)
     await settled(t)
     answerEnd(id)
-    await ask(field("close") + field(c), [])
+    await askSocket(field("close"), bytes(c))
 }
 
 /// Reads the one request of connection `c` and answers it.
@@ -157,7 +165,7 @@ fn readRequest(c: consume String) -> Result<Option<Request>, Refused> {
             return Err(malformed())
         }
         from = if b.length > 3 { b.length - 3 } else { 0 }
-        let more = await receive(c)
+        let more = await receive(c, b.length == 0)
         if more.length == 0 {
             return if b.length == 0 { Ok(None) } else { Err(malformed()) }
         }
@@ -179,7 +187,7 @@ fn readRest(c: String, head: consume RequestHead, b: Array<UInt8>, at: Int64) ->
     let have = if b.length - at < head.length { b.length } else { at + head.length }
     let mut body = part(b, at, have)
     while body.length < head.length {
-        let more = await receive(c)
+        let more = await receive(c, false)
         if more.length == 0 {
             return Err(malformed())
         }
@@ -217,7 +225,7 @@ fn respond(c: String, id: Int64, req: consume Request) {
         }
     }
     if server.front {
-        let f = await ask(field("front") + field(c) + field(method) + field(req.path), [])
+        let f = await askSocket(field("front") + field(c) + field(method), bytes(req.path))
         if fieldText(f, 0) == "taken" {
             return
         }
@@ -289,6 +297,11 @@ fn stream(c: String, id: Int64, r: Response) {
     }
 }
 
+/// `receive` for a task of its own.
+fn received(c: consume String) -> Array<UInt8> {
+    return await receive(c, false)
+}
+
 /// Writes the handshake `r`, then each frame of request `id`'s stream as a
 /// WebSocket message. The body of `r` holds the code that closes the socket at
 /// the stream's end and the most bytes a frame may take, 0 for any. Nothing
@@ -307,7 +320,10 @@ fn converseFrames(c: String, id: Int64, r: Response) {
             if !await send(c, messageFrames(message, most)) {
                 return
             }
-            inbox.append(fieldBytes(await ask(field("poll") + field(c), []), 1))
+            // What came already: a read that is given no time leaves the rest.
+            if let Some(more) = await timeout(0, fork received(c.copy())) {
+                inbox.append(more)
+            }
             let mut reading = true
             while reading {
                 match inbound(inbox) {

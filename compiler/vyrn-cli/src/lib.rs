@@ -5,6 +5,7 @@
 pub mod clib;
 pub mod fetch;
 pub mod gpu;
+mod poll;
 mod sampler;
 pub mod sockets;
 pub mod wasmrun;

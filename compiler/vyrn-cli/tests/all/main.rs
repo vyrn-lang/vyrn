@@ -63,6 +63,7 @@ mod lowered_dump;
 mod memory;
 mod modelgate;
 mod mustuse;
+mod net;
 mod nullish;
 mod numbers;
 mod pages;

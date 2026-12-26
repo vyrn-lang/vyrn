@@ -296,49 +296,58 @@ fn a_fork_over_any_two_result_types_runs_on_both_engines() {
     }
 }
 
-/// What the program `<from>/<name>` prints under `vyrn run`, with its exit code, once the native build
-/// and, where node runs, the browser shim printed the same. Every build carries the free audit.
-pub fn on_every_host(from: &std::path::Path, name: &str) -> String {
-    let dir = scratch(&format!("hosts-{}", name.trim_end_matches(".vyrn")));
-    let say = |o: &std::process::Output| {
-        let out = (o.status.code(), norm(&o.stdout), norm(&o.stderr));
-        format!(
-            "exit {:?}
-{}{}",
-            out.0, out.1, out.2
-        )
-    };
-    let build = |target: &[&str], out: &std::path::Path| {
-        let built = vyrn()
-            .arg("build")
-            .args(target)
-            .args([name, "-o"])
-            .arg(out)
-            .env("VYRN_LEAK_CHECK", "1")
-            .current_dir(from)
-            .output()
-            .expect("run vyrn build");
-        assert!(built.status.success(), "{name}: {}", norm(&built.stderr));
-    };
-    let engine = vyrn()
-        .args(["run", name])
+/// The exit code and the output of `o`.
+fn say(o: &std::process::Output) -> String {
+    let out = (o.status.code(), norm(&o.stdout), norm(&o.stderr));
+    format!("exit {:?}\n{}{}", out.0, out.1, out.2)
+}
+
+/// Builds `<from>/<name>` for `target` with the free audit.
+fn audited_build(from: &std::path::Path, name: &str, target: &[&str], out: &std::path::Path) {
+    let built = vyrn()
+        .arg("build")
+        .args(target)
+        .args([name, "-o"])
+        .arg(out)
         .env("VYRN_LEAK_CHECK", "1")
         .current_dir(from)
+        .output()
+        .expect("run vyrn build");
+    assert!(built.status.success(), "{name}: {}", norm(&built.stderr));
+}
+
+/// What the program `<from>/<name>` prints under `vyrn run`, with its exit code, once the native
+/// build printed the same. Both carry the free audit.
+pub fn on_both_engines(from: &std::path::Path, name: &str) -> String {
+    let dir = scratch(&format!("hosts-{}", name.trim_end_matches(".vyrn")));
+    let engine = vyrn()
+        .arg("run")
+        .arg(from.join(name))
+        .env("VYRN_LEAK_CHECK", "1")
+        .current_dir(&dir)
         .output()
         .expect("run vyrn run");
     let engine = say(&engine);
     let exe = dir.join("native.exe");
-    build(&[], &exe);
+    audited_build(from, name, &[], &exe);
     let native = std::process::Command::new(&exe)
+        .current_dir(&dir)
         .output()
         .expect("run the binary");
     assert_eq!(say(&native), engine, "{name} native");
+    engine
+}
+
+/// [`on_both_engines`], and the browser shim prints the same where node runs.
+pub fn on_every_host(from: &std::path::Path, name: &str) -> String {
+    let engine = on_both_engines(from, name);
+    let dir = scratch(&format!("hosts-{}", name.trim_end_matches(".vyrn")));
     let Some(node) = node() else {
         eprintln!("NOTE: no node, so the shim's run of {name} is unverified on this machine");
         return engine;
     };
     let wasm = dir.join("module.wasm");
-    build(&["--target", "wasm"], &wasm);
+    audited_build(from, name, &["--target", "wasm"], &wasm);
     let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/wasi-min.js");
     std::fs::copy(web, dir.join("wasi-min.mjs")).expect("copy the shim");
     std::fs::write(dir.join("run.mjs"), SHIM_RUN).expect("write the runner");

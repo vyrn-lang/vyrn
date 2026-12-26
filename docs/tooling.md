@@ -50,7 +50,7 @@ wrote with the module's `__vyrn_malloc`, which the module owns. A cancelled
 request is aborted. The embedded wasmtime and the native host speak HTTP/1.1
 over sockets, one request per connection, each on a thread of its own; a native
 binary links that client (`wasi_net.c`) only when its module imports
-`vyrn_wait.fetch`, and the server's sockets (`wasi_serve.c`) only when it
+`vyrn_wait.fetch`, and the server's sockets (`wasi_socket.c`) only when it
 imports `vyrn_wait.serve`. Both speak `https://` through rustls with the `ring`
 provider and trust the Mozilla roots of `webpki-root-certs` alone: the embedded
 wasmtime through the crate, a native binary through rustls-ffi's static

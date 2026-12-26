@@ -39,7 +39,7 @@ pub enum Effect {
     /// A C function is called. No atom, as [`Effect::Extern`].
     Foreign,
     /// A stream is handed to the serving host.
-    Serve,
+    Socket,
     /// A module-state binding is read or written. No atom: the core
     /// spells it as a global place, and the body that names one carries it.
     ModuleState,
@@ -73,7 +73,7 @@ impl Effect {
         Effect::Random,
         Effect::Extern,
         Effect::Foreign,
-        Effect::Serve,
+        Effect::Socket,
         Effect::ModuleState,
         Effect::Trap,
         Effect::GenOnly,
@@ -98,7 +98,7 @@ impl Effect {
             Effect::Random => "random",
             Effect::Extern => "extern",
             Effect::Foreign => "foreign",
-            Effect::Serve => "serve",
+            Effect::Socket => "socket",
             Effect::ModuleState => "module-state",
             Effect::Trap => "trap",
             Effect::GenOnly => "gen-only",
@@ -124,7 +124,7 @@ impl Effect {
             Effect::Random => "reads entropy",
             Effect::Extern => "calls a host function",
             Effect::Foreign => "calls a C function",
-            Effect::Serve => "listens for connections",
+            Effect::Socket => "opens a network socket",
             Effect::ModuleState => "uses module state",
             Effect::Trap => "may trap",
             Effect::GenOnly => "reads the compiler's state",
@@ -156,7 +156,7 @@ impl Effect {
     /// `waits` for `net` and `serve`, whose operations are host waits.
     pub fn set(self) -> Effects {
         match self {
-            Effect::Net | Effect::Serve => Effects::of(self).with(Effect::Waits),
+            Effect::Net | Effect::Socket => Effects::of(self).with(Effect::Waits),
             e => Effects::of(e),
         }
     }
@@ -312,7 +312,7 @@ impl Effect {
             | Effect::Random
             | Effect::Extern
             | Effect::Foreign
-            | Effect::Serve
+            | Effect::Socket
             | Effect::ModuleState
             | Effect::Waits
             | Effect::Net => false,
@@ -348,7 +348,7 @@ fn refusal(e: Option<Effect>, name: &str) -> String {
         Some(Effect::Random) => "reads entropy".to_string(),
         Some(Effect::Waits) => "waits".to_string(),
         Some(Effect::Net) => "makes an outbound request".to_string(),
-        Some(Effect::Serve) => "listens for connections".to_string(),
+        Some(Effect::Socket) => "opens a network socket".to_string(),
         Some(Effect::Foreign) => {
             format!("calls the C function `{}`", crate::foreign::spoken(name))
         }

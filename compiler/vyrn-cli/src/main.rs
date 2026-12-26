@@ -5728,7 +5728,7 @@ fn build_wasm2c(
     for x in &uses.ops {
         match x.as_str() {
             "fetch" => cmd.args(native.net(trusted_test_root()?.as_deref())?),
-            "serve" => cmd.arg(native.host_part(x, vyrn_codegen::toolchain::WASI_SERVE_C)?),
+            "socket" => cmd.arg(native.host_part(x, vyrn_codegen::toolchain::WASI_SOCKET_C)?),
             _ => unreachable!("the host operation `{x}` has no native source"),
         };
     }

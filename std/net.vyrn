@@ -1,0 +1,406 @@
+/// Sockets: TCP connections, listeners, Unix sockets, UDP datagrams and name
+/// lookup, for protocols that std does not speak yet.
+///
+/// ```vyrn
+/// import { print } from "std/io"
+/// import { Connection, NetError } from "std/net"
+///
+/// fn greet() -> Result<String, NetError> {
+///     let c = await Connection.open("127.0.0.1", 6379)?
+///     await c.write(bytes("PING\r\n"))?
+///     return Ok(String.fromBytesOr(await c.read(1024)?, ""))
+/// }
+///
+/// fn main() -> Int64 {
+///     match await greet() {
+///         Ok(said) => print(said),
+///         Err(e) => print("no answer: \{e}"),
+///     }
+///     return 0
+/// }
+/// ```
+///
+/// Each operation is a wait (language.md, Waiting): the host runs other tasks
+/// until the socket is ready, and a socket that waits costs no thread. A
+/// connection, a listener and a UDP socket each close when they are released.
+/// A task that a `timeout` or a `race` cancels releases what it holds, so
+/// `readWithin` is the read that gives up and keeps the connection.
+///
+/// A program that opens one needs the `socket` capability, which a page's
+/// artifact lacks.
+
+import { assert, assertEq } from "std/assert"
+import { Fields, field, fieldBytes, fieldCount, fieldText, noFields, packed, unpacked } from "std/packed"
+import { join, timeout } from "std/task"
+
+/// Sends the host one packed operation of the program's sockets and waits for
+/// its packed reply while the host runs other tasks.
+intrinsic fn hostSocket(request: Array<UInt8>) -> Array<UInt8> effects socket
+
+/// No address has that name.
+export type HostNotFound = {}
+
+/// Nothing listens at that address.
+export type ConnectionRefused = {}
+
+/// The other side closed the connection, or this program closed the socket.
+export type ConnectionClosed = {}
+
+/// Another program or listener has that address.
+export type AddressInUse = {}
+
+/// The system does not let this program use that address.
+export type AddressDenied = {}
+
+/// The network has no way there, or nothing answered in the system's time.
+export type NoRoute = {}
+
+/// Anything else, in the system's words.
+export type NetworkFault = { export why: String }
+
+/// Why an operation on a socket failed.
+export type NetError = HostNotFound | ConnectionRefused | ConnectionClosed | AddressInUse | AddressDenied | NoRoute | NetworkFault
+
+impl Show for NetError {
+    fn toString(self) -> String {
+        return match self {
+            HostNotFound => "no address has that name",
+            ConnectionRefused => "nothing listens there",
+            ConnectionClosed => "the connection is closed",
+            AddressInUse => "the address is in use",
+            AddressDenied => "the address is not this program's to use",
+            NoRoute => "the network has no way there",
+            NetworkFault(why) => why.copy(),
+        }
+    }
+}
+
+/// Sends the operation whose fields `head` packs, with `body` as the last one,
+/// and reads the reply. `std/serve` asks the operations a command's server has
+/// beside a program's through it.
+export fn askSocket(head: String, body: consume Array<UInt8>) -> Fields {
+    return match unpacked(await hostSocket(packed(head, body))) {
+        Some(f) => f,
+        None => noFields(),
+    }
+}
+
+/// The reply `f` of `askSocket`, or the error it says.
+export fn netReply(f: consume Fields) -> Result<Fields, NetError> {
+    if fieldText(f, 0) == "ok" {
+        return Ok(f)
+    }
+    let word = fieldText(f, 1)
+    let e: NetError = if word == "noHost" {
+        HostNotFound
+    } else if word == "refused" {
+        ConnectionRefused
+    } else if word == "closed" {
+        ConnectionClosed
+    } else if word == "inUse" {
+        AddressInUse
+    } else if word == "denied" {
+        AddressDenied
+    } else if word == "unreachable" {
+        NoRoute
+    } else {
+        NetworkFault { why: fieldText(f, 2) }
+    }
+    return Err(e)
+}
+
+fn askNumber(op: String, n: Int64, body: consume Array<UInt8>) -> Result<Fields, NetError> {
+    return netReply(await askSocket(field(op) + field(n.toString()), body))
+}
+
+/// The number in field `k` of `f`.
+fn numberAt(f: Fields, k: Int64) -> Int64 {
+    return Int64.parse(fieldText(f, k)) ?? 0
+}
+
+/// Which directions of a socket a value holds: 0 both, 1 the input and 2 the
+/// output of a connection that was split.
+type Side = Int64 where value >= 0 && value <= 2
+
+/// A socket this program holds. Its release closes it, or its direction.
+type Held = { id: Int64, side: Side }
+
+/// The split connections one of whose directions ended.
+let mut halfEnded: Map<Int64, Bool> = [:]
+
+/// Ends the operation `op` on socket `n`, whose failure nobody waits for: a
+/// release forks it, because a release does not wait.
+fn ending(op: String, n: Int64) {
+    let _ = await askNumber(op, n, [])
+}
+
+impl Owned for Held {
+    fn release(consume self) {
+        let whole = self.side == 0 || halfEnded.has(self.id)
+        if whole {
+            halfEnded.remove(self.id)
+        } else {
+            halfEnded[self.id] = true
+        }
+        if whole || self.side == 2 {
+            let t = fork ending(if whole { "close" } else { "finish" }, self.id)
+            drop t
+        }
+    }
+}
+
+fn held(id: Int64) -> Held {
+    return Held { id: id, side: 0 }
+}
+
+/// The addresses of `host` as digits, such as `93.184.216.34` or `::1`, in the
+/// order the system would try them. An address is its own.
+export fn lookupHost(host: String) -> Result<Array<String>, NetError> {
+    let f = netReply(await askSocket(field("lookup"), bytes(host)))?
+    let mut out: Array<String> = []
+    let mut i = 1
+    while i < fieldCount(f) {
+        out.push(fieldText(f, i))
+        i = i + 1
+    }
+    return Ok(out)
+}
+
+/// A connection to another program, over TCP or a Unix socket. `peerHost` and
+/// `peerPort` are the other side's address; "" and 0 for a Unix socket's.
+export type Connection = { socket: Held, export peerHost: String, export peerPort: Int64 }
+
+/// How long one of several addresses may take to answer, in milliseconds,
+/// before the next is tried.
+fn addressLimit() -> Int64 {
+    return 5000
+}
+
+fn opened(address: consume String, port: Int64) -> Result<Connection, NetError> {
+    let f = netReply(await askSocket(field("connect") + field(address), bytes(port.toString())))?
+    return Ok(Connection { socket: held(numberAt(f, 1)), peerHost: address, peerPort: port })
+}
+
+impl Connection {
+    /// Connects to `port` of `host`, a name or an address. Each address of a
+    /// name is tried in turn; the error is the last one's.
+    fn open(host: String, port: Int64 where value >= 0 && value <= 65535) -> Result<Connection, NetError> {
+        let all = await lookupHost(host)?
+        let mut last: NetError = HostNotFound
+        let mut i = 0
+        while i < all.length {
+            let t = fork opened(all[i].copy(), port)
+            i = i + 1
+            let got = if i < all.length { await timeout(addressLimit(), t) } else { Some(await join(t)) }
+            match consume got {
+                Some(r) => {
+                    match consume r {
+                        Ok(c) => { return Ok(c) },
+                        Err(e) => { last = e },
+                    }
+                },
+                None => { last = NoRoute },
+            }
+        }
+        return Err(last)
+    }
+
+    /// Connects to the Unix socket at `path`.
+    fn openPath(path: String) -> Result<Connection, NetError> {
+        let f = netReply(await askSocket(field("connect") + field(path), []))?
+        return Ok(Connection { socket: held(numberAt(f, 1)), peerHost: "", peerPort: 0 })
+    }
+
+    /// The next bytes that came, at most `most` of them: none once the other
+    /// side sends no more.
+    fn read(self, most: Int64 where value > 0) -> Result<Array<UInt8>, NetError> {
+        return await readFrom(self.socket.id, most)
+    }
+
+    /// `read`, or `None` where nothing came within `ms` milliseconds.
+    fn readWithin(self, ms: Int64, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError> {
+        return within(await timeout(ms, fork readFrom(self.socket.id, most)))
+    }
+
+    /// Exactly `n` bytes; `ConnectionClosed` where the other side ends before.
+    fn readExactly(self, n: Int64) -> Result<Array<UInt8>, NetError> {
+        return await readAll(self.socket.id, n)
+    }
+
+    /// Sends `b` whole.
+    fn write(self, b: Array<UInt8>) -> Result<Bool, NetError> {
+        return await writeTo(self.socket.id, b)
+    }
+
+    /// Says that no more bytes follow. The other side's still come.
+    fn finish(self) -> Result<Bool, NetError> {
+        await askNumber("finish", self.socket.id, [])?
+        return Ok(true)
+    }
+
+    /// The two directions as values of their own, so a task may read while
+    /// another writes.
+    fn split(consume self) -> Directions {
+        let mut c = self
+        let id = c.socket.id
+        c.socket.side = Side(1)
+        return Directions { input: Input { socket: consume c.socket }, output: Output { socket: Held { id: id, side: 2 } } }
+    }
+}
+
+/// The two directions of a connection that was split. The connection closes
+/// when both are released.
+export type Directions = { export input: Input, export output: Output }
+
+/// What the other side sends.
+export type Input = { socket: Held }
+
+/// What the other side gets. Its release says that no more bytes follow.
+export type Output = { socket: Held }
+
+impl Input {
+    /// `Connection.read`.
+    fn read(self, most: Int64 where value > 0) -> Result<Array<UInt8>, NetError> {
+        return await readFrom(self.socket.id, most)
+    }
+
+    /// `read`, or `None` where nothing came within `ms` milliseconds.
+    fn readWithin(self, ms: Int64, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError> {
+        return within(await timeout(ms, fork readFrom(self.socket.id, most)))
+    }
+
+    /// `Connection.readExactly`.
+    fn readExactly(self, n: Int64) -> Result<Array<UInt8>, NetError> {
+        return await readAll(self.socket.id, n)
+    }
+}
+
+impl Output {
+    /// `Connection.write`.
+    fn write(self, b: Array<UInt8>) -> Result<Bool, NetError> {
+        return await writeTo(self.socket.id, b)
+    }
+}
+
+/// What takes connections: a port of this machine or a Unix socket.
+export type Listener = { socket: Held, export port: Int64 }
+
+impl Listener {
+    /// Listens on `port` of `host`: `127.0.0.1` reaches it from this machine
+    /// alone, `0.0.0.0` or `::` from the network. Port 0 takes a free one, which
+    /// `port` then names.
+    fn open(host: String, port: Int64 where value >= 0 && value <= 65535) -> Result<Listener, NetError> {
+        let all = await lookupHost(host)?
+        if all.length == 0 {
+            return Err(HostNotFound)
+        }
+        let f = netReply(await askSocket(field("listen") + field(all[0]), bytes(port.toString())))?
+        return Ok(Listener { socket: held(numberAt(f, 1)), port: numberAt(f, 2) })
+    }
+
+    /// Listens on a new Unix socket at `path`, which goes when the listener
+    /// closes. `AddressInUse` where a file is there, such as one that a program
+    /// that was killed left.
+    fn openPath(path: String) -> Result<Listener, NetError> {
+        let f = netReply(await askSocket(field("listen") + field(path), []))?
+        return Ok(Listener { socket: held(numberAt(f, 1)), port: 0 })
+    }
+
+    /// The next connection, waited for.
+    fn accept(self) -> Result<Connection, NetError> {
+        let f = await askNumber("accept", self.socket.id, [])?
+        return Ok(Connection { socket: held(numberAt(f, 1)), peerHost: fieldText(f, 2), peerPort: numberAt(f, 3) })
+    }
+}
+
+/// One message of UDP and the address it came from.
+export type Datagram = { export host: String, export port: Int64, export data: Array<UInt8> }
+
+/// A UDP socket. A datagram arrives whole or not at all, perhaps twice, and in
+/// any order.
+export type Datagrams = { socket: Held, export port: Int64 }
+
+impl Datagrams {
+    /// Takes `port` of this machine at the address `host`, or a free one for 0:
+    /// what a program that only asks passes, with `0.0.0.0`, or `::` where it
+    /// sends to IPv6 addresses.
+    fn open(host: String, port: Int64 where value >= 0 && value <= 65535) -> Result<Datagrams, NetError> {
+        let f = netReply(await askSocket(field("bind") + field(host), bytes(port.toString())))?
+        return Ok(Datagrams { socket: held(numberAt(f, 1)), port: numberAt(f, 2) })
+    }
+
+    /// Sends `b` to `port` at the address `host`, which `lookupHost` finds for a
+    /// name. `Ok` says that it left, not that it arrived.
+    fn send(self, host: String, port: Int64, b: Array<UInt8>) -> Result<Bool, NetError> {
+        let to = field("send") + field(self.socket.id.toString()) + field(host) + field(port.toString())
+        netReply(await askSocket(to, b.copy()))?
+        return Ok(true)
+    }
+
+    /// The next datagram, waited for.
+    fn receive(self) -> Result<Datagram, NetError> {
+        return await receiveOn(self.socket.id)
+    }
+
+    /// `receive`, or `None` where nothing came within `ms` milliseconds.
+    fn receiveWithin(self, ms: Int64) -> Result<Option<Datagram>, NetError> {
+        return within(await timeout(ms, fork receiveOn(self.socket.id)))
+    }
+}
+
+fn receiveOn(id: Int64) -> Result<Datagram, NetError> {
+    let f = await askNumber("receive", id, [])?
+    return Ok(Datagram { host: fieldText(f, 1), port: numberAt(f, 2), data: fieldBytes(f, 3) })
+}
+
+/// What a `timeout` left of an operation that may fail.
+fn within<T>(got: consume Option<Result<T, NetError>>) -> Result<Option<T>, NetError> {
+    return match got {
+        None => Ok(None),
+        Some(r) => match r {
+            Ok(v) => Ok(Some(v)),
+            Err(e) => Err(e),
+        },
+    }
+}
+
+fn readFrom(id: Int64, most: Int64) -> Result<Array<UInt8>, NetError> {
+    let f = await askNumber("read", id, bytes(most.toString()))?
+    return Ok(fieldBytes(f, 1))
+}
+
+fn readAll(id: Int64, n: Int64) -> Result<Array<UInt8>, NetError> {
+    let mut out: Array<UInt8> = []
+    while out.length < n {
+        let more = await readFrom(id, n - out.length)?
+        if more.length == 0 {
+            return Err(ConnectionClosed)
+        }
+        out.append(more)
+    }
+    return Ok(out)
+}
+
+fn writeTo(id: Int64, b: Array<UInt8>) -> Result<Bool, NetError> {
+    await askNumber("write", id, b.copy())?
+    return Ok(true)
+}
+
+fn greeted(l: consume Listener) -> Result<Array<UInt8>, NetError> {
+    let c = await l.accept()?
+    return await c.read(100)
+}
+
+test "a timer beside a socket takes its time" {
+    if let Ok(l) = await Listener.open("127.0.0.1", 0) {
+        let port = l.port
+        let t = fork greeted(l)
+        if let Ok(c) = await Connection.open("127.0.0.1", port) {
+            assert(match await c.readWithin(5, 10) { Ok(None) => true, Ok(Some(_)) => false, Err(_) => false })
+            assert(match await c.write(bytes("hi")) { Ok(_) => true, Err(_) => false })
+            assertEq(match await join(t) { Ok(b) => b.length, Err(_) => -1 }, 2)
+            return
+        }
+    }
+    assert(false)
+}

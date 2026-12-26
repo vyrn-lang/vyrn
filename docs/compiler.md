@@ -992,7 +992,7 @@ calls, and only the declarations it names.
 
 A module that imports a host wait but `sleep` also links `wasi_ops.c`, the
 threads its operations run on, and one that imports `vyrn_wait.serve` the
-sockets `wasi_serve.c`. One that imports `vyrn_wait.fetch` links the client `wasi_net.c`,
+sockets `wasi_socket.c`. One that imports `vyrn_wait.fetch` links the client `wasi_net.c`,
 rustls-ffi's static library and an object of the roots. `vyrn-cli/build.rs`
 builds the library with fat LTO through a cargo of its own, takes `rustls.h`
 from rustls-ffi's include directory and writes the roots of
@@ -1049,7 +1049,7 @@ number. `read` waits for bytes and `poll` answers those there now. A reply is
 `ok` and what the operation gives, `gone` for a write to a client that left, or
 `error` and why. HTTP is `std/http1`'s and the server `std/serve`'s, so a host
 holds no HTTP: the embedded one is `vyrn-cli/src/sockets.rs`, the native one
-`wasi_serve.c`. `vyrn serve` and `vyrn dev` open the port before the program
+`wasi_socket.c`. `vyrn serve` and `vyrn dev` open the port before the program
 starts, for their workers and rebuilds to share, and answer `listen` with it.
 `dev` also puts its front, the page's files and `/__reload`, before `handle`
 (the operation `front`). `tests/all/serve.rs` runs its stream, WebSocket, wait

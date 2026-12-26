@@ -430,7 +430,7 @@ pub const RESERVED: &[&str] = &[
     "unboxStream",
     "pullAt",
     "hostFetch",
-    "hostServe",
+    "hostSocket",
     "orderBefore",
     "Int64",
     "Int32",

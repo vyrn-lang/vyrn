@@ -7,6 +7,7 @@
 
 use crate::sampler::{self, Sampler, Ticker};
 use crate::workers::{self, Crew, Hand, Image};
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
@@ -166,8 +167,8 @@ struct Waits {
     next: i64,
     /// Each pending timer's deadline and id.
     due: Vec<(u64, i64)>,
-    /// Each pending request's id, in start order.
-    fetches: Vec<i64>,
+    /// Each pending request's id, which counts up.
+    fetches: BTreeSet<i64>,
     /// The requests in flight; a replay sends none.
     net: crate::fetch::Net,
     /// The completions still to replay, last first ([`Run::replay`]).
@@ -195,7 +196,7 @@ impl Waits {
             now: 0,
             next: 1,
             due: Vec::new(),
-            fetches: Vec::new(),
+            fetches: BTreeSet::new(),
             net: crate::fetch::Net::new(run.test_roots.clone()),
             replay: run.replay.clone().map(|mut r| {
                 r.reverse();
@@ -232,19 +233,19 @@ impl Waits {
     fn fetch(&mut self, request: Vec<u8>) -> i64 {
         let id = self.next;
         self.next += 1;
-        self.fetches.push(id);
+        self.fetches.insert(id);
         if self.replay.is_none() {
             self.net.start(id, request);
         }
         id
     }
 
-    /// `vyrn_wait.serve(request)`: one operation on the server's sockets.
-    fn serve(&mut self, request: &[u8]) -> i64 {
+    /// `vyrn_wait.socket(request)`: one operation on the module's sockets.
+    fn socket(&mut self, request: &[u8]) -> i64 {
         let id = self.next;
         self.next += 1;
-        self.fetches.push(id);
-        self.net.serve(id, request);
+        self.fetches.insert(id);
+        self.net.socket(id, request);
         id
     }
 
@@ -252,7 +253,7 @@ impl Waits {
     /// its request is aborted.
     fn cancel(&mut self, id: i64) {
         self.due.retain(|d| d.1 != id);
-        self.fetches.retain(|&f| f != id);
+        self.fetches.remove(&id);
         self.net.cancel(id);
     }
 
@@ -266,9 +267,7 @@ impl Waits {
         if let Some(w) = self.replay.as_mut().and_then(|r| r.pop()) {
             if let Some(i) = self.due.iter().position(|d| d.1 == w.id) {
                 self.now = self.due.remove(i).0;
-            } else if let Some(i) = self.fetches.iter().position(|&f| f == w.id) {
-                self.fetches.remove(i);
-            } else {
+            } else if !self.fetches.remove(&w.id) {
                 return Err(format!("a replayed wake names no pending wait: {}", w.id));
             }
             self.delivered.push(w.clone());
@@ -276,17 +275,18 @@ impl Waits {
         }
         let timer = (0..self.due.len()).min_by_key(|&i| self.due[i]);
         if !self.fetches.is_empty() {
-            let left = match timer {
-                Some(i) if self.wall => Some(std::time::Duration::from_millis(
-                    self.due[i].0.saturating_sub(self.real()),
-                )),
-                _ => None,
-            };
+            // A socket's peer keeps no virtual clock, so a timer takes its time beside one.
+            let real = self.wall || self.net.sockets_wait();
+            let began = std::time::Instant::now();
+            let from = if self.wall { self.real() } else { self.now };
+            let left = timer
+                .filter(|_| real)
+                .map(|i| std::time::Duration::from_millis(self.due[i].0.saturating_sub(from)));
             let short = limit.filter(|l| left.is_none_or(|t| *l < t));
-            if let Some((id, reply)) = self.net.next(short.or(left), !self.wall) {
-                self.fetches.retain(|&f| f != id);
-                if self.wall {
-                    self.now = self.real();
+            if let Some((id, reply)) = self.net.next(short.or(left), !real) {
+                self.fetches.remove(&id);
+                if real {
+                    self.now = from + began.elapsed().as_millis() as u64;
                 }
                 return Ok(Next::Wake(self.deliver(id, Some(reply))));
             }
@@ -352,9 +352,9 @@ fn record(store: &mut Store<Host>, inst: &wasmtime::Instance) -> Option<std::tim
     r.ran = false;
     let keep = Arc::clone(&r.keep);
     let info = Arc::clone(&x.info);
-    let taken = x.waits.net.sockets.taken();
+    let requests = x.waits.net.sockets.requests();
     if let Some(mut p) = info.so_far(inst, store) {
-        p.run.push(("requests".to_string(), taken));
+        p.run.push(("requests".to_string(), requests));
         keep(p);
     }
     if let Some(r) = &mut store.data_mut().x.record {
@@ -699,7 +699,7 @@ fn open(
                 type Start = fn(&mut Waits, Vec<u8>) -> i64;
                 let start: Start = match name {
                     "hostFetch" => |w, request| w.fetch(request),
-                    "hostServe" => |w, request| w.serve(&request),
+                    "hostSocket" => |w, request| w.socket(&request),
                     _ => unreachable!("this host has no operation `{name}`"),
                 };
                 linker.func_wrap(

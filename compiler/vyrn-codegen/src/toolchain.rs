@@ -256,7 +256,7 @@ pub fn simde_from(start: &Path) -> Option<(PathBuf, &'static str)> {
 /// doing what the embedded engine does in `vyrn-genwasm/src/wasi.rs`.
 const WASI_HOST_C: &str = include_str!("wasi_host.c");
 
-/// The threads that run the operations of [`WASI_NET_C`] and [`WASI_SERVE_C`]: a module that
+/// The threads that run the operations of [`WASI_NET_C`] and [`WASI_SOCKET_C`]: a module that
 /// links either links this beside the host. `wasi_ops.h` opens each of the three.
 pub const WASI_OPS_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_ops.c"));
 /// The line of [`WASI_HOST_C`] that the header wasm2c wrote replaces.
@@ -280,9 +280,9 @@ pub fn runs_kernels(w2c_header: &str) -> bool {
     w2c_header.contains("w2c_vyrn__gpu_hostLanes(")
 }
 
-/// The server's sockets, which a module that imports `vyrn_wait.serve` links beside the host:
+/// The sockets, which a module that imports `vyrn_wait.socket` links beside the host:
 /// the operations of `vyrn-cli/src/sockets.rs`.
-pub const WASI_SERVE_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_serve.c"));
+pub const WASI_SOCKET_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_socket.c"));
 
 /// The operations of [`HOST_OPS`] the module whose wasm2c header is `w2c_header` imports, by
 /// the field of `vyrn_wait`. Its host defines `VYRN_OPS`, which lists them, and links
@@ -401,8 +401,8 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
         let each: String = ops.iter().map(|x| format!(" OP({x})")).collect();
         block.push_str(&format!("#define VYRN_OPS(OP){each}\n"));
     }
-    if ops.iter().any(|x| x == "serve") {
-        block.push_str("#define VYRN_SERVE 1\n");
+    if ops.iter().any(|x| x == "socket") {
+        block.push_str("#define VYRN_SOCKET 1\n");
     }
     if starts_jobs(w2c_header) {
         let stack = vyrn_frontend::trap::RUN_STACK_BYTES;

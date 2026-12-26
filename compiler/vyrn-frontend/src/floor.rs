@@ -43,7 +43,7 @@ pub enum Capability {
     /// An outbound request: `std/fetch`'s host wait.
     Net,
     /// Connections from outside: `std/serve`'s host waits.
-    Serve,
+    Socket,
 }
 
 /// The vocabulary, for a diagnostic that names it back; it must match
@@ -61,7 +61,7 @@ impl Capability {
             Capability::Extern => "extern",
             Capability::Foreign => "foreign",
             Capability::Net => "net",
-            Capability::Serve => "serve",
+            Capability::Socket => "socket",
         }
     }
 
@@ -76,7 +76,7 @@ impl Capability {
             "extern" => Capability::Extern,
             "foreign" => Capability::Foreign,
             "net" => Capability::Net,
-            "serve" => Capability::Serve,
+            "socket" => Capability::Socket,
             _ => return None,
         })
     }
@@ -92,7 +92,7 @@ impl Capability {
             Capability::Extern => "it imports a host function",
             Capability::Foreign => "it calls a C library",
             Capability::Net => "it makes outbound requests",
-            Capability::Serve => "it listens for connections",
+            Capability::Socket => "it opens a network socket",
         }
     }
 
@@ -107,7 +107,7 @@ impl Capability {
             Capability::Extern => "no host to import from",
             Capability::Foreign => "no C libraries",
             Capability::Net => "no network",
-            Capability::Serve => "no port to listen on",
+            Capability::Socket => "no port to listen on",
         }
     }
 
@@ -126,7 +126,7 @@ impl Capability {
             Effect::Extern => Capability::Extern,
             Effect::Foreign => Capability::Foreign,
             Effect::Net => Capability::Net,
-            Effect::Serve => Capability::Serve,
+            Effect::Socket => Capability::Socket,
             Effect::Alloc
             | Effect::WriteOutput
             | Effect::Clock
@@ -151,8 +151,8 @@ impl Capability {
 pub fn capabilities(target: Target) -> &'static [Capability] {
     use Capability::*;
     match target {
-        Target::Native => &[Fs, Stdin, Args, Env, Foreign, Net, Serve],
-        Target::Wasi => &[Fs, Stdin, Args, Env, Net, Serve],
+        Target::Native => &[Fs, Stdin, Args, Env, Foreign, Net, Socket],
+        Target::Wasi => &[Fs, Stdin, Args, Env, Net, Socket],
         Target::Browser => &[Extern, Net],
         #[cfg(test)]
         Target::Offline => &[Fs, Stdin, Args, Env],
@@ -678,7 +678,7 @@ mod tests {
                     Capability::Stdin,
                     Capability::Args,
                     Capability::Env,
-                    Capability::Serve,
+                    Capability::Socket,
                 ],
             ),
         ] {
@@ -689,7 +689,7 @@ mod tests {
                 Capability::Env,
                 Capability::Extern,
                 Capability::Net,
-                Capability::Serve,
+                Capability::Socket,
             ] {
                 let g = graph(&[("/p/client/boot.vyrn", &[], &[(cap, "x")])]);
                 let got = objection(&g, "/p/client/boot.vyrn", &map(target)).is_some();

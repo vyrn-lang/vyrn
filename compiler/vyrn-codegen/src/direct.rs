@@ -372,7 +372,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
             .filter_map(|f| world.state_use(world.fn_id(&f.name)?))
             .any(|u| u.effects.has(e))
     };
-    let serves = reaches(vyrn_frontend::effects::Effect::Serve);
+    let serves = reaches(vyrn_frontend::effects::Effect::Socket);
     let replied = serves || reaches(vyrn_frontend::effects::Effect::Net);
 
     // The oracle's counter function is reserved with the other functions, after the last import;
