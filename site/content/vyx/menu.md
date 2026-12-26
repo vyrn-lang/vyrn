@@ -33,6 +33,10 @@ An item with an `href` is a link.
 
 [Submenu](../../../std/uikit/Submenu.vyx)
 
+`<MenuLook>` gives the lists inside it their border and their colours. A menu writes it itself, so you need it only around a list of your own.
+
+[MenuLook](../../../std/uikit/MenuLook.vyx)
+
 ## Without styles {#base}
 
 The same menu for your own styles. The slot `button` takes the whole button, and `label` only what is in it.

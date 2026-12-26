@@ -2,7 +2,7 @@
 title: "Button with a tip"
 description: "A button that shows a short text while the pointer or the focus is on it."
 group: "Actions"
-order: 7
+order: 8
 ---
 
 ## Example {#example}

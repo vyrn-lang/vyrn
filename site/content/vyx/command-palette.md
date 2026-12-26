@@ -2,7 +2,7 @@
 title: "Command palette"
 description: "A dialog with a search over links and actions, opened by a button or by keys from anywhere on the page."
 group: "Actions"
-order: 8
+order: 9
 ---
 
 ## Example {#example}
