@@ -205,10 +205,10 @@ fn Connection.finish(self: Connection) -> Result<Bool, NetError>
 
 Says that no more bytes follow. The other side's still come.
 
-## Connection.split
+## Connection.directions
 
 ```vyrn
-fn Connection.split(consume self: Connection) -> Directions
+fn Connection.directions(consume self: Connection) -> Directions
 ```
 
 The two directions as values of their own, so a task may read while

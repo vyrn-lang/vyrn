@@ -47,7 +47,7 @@ fn pour(o: consume Output, n: Int64) -> Result<Bool, NetError> {
 fn both(port: Int64) -> Result<Bool, NetError> {
     let n = 8000000
     let c = await Connection.open("127.0.0.1", port)?
-    let d = c.split()
+    let d = c.directions()
     let t = fork pour(consume d.output, n)
     let back = await d.input.readExactly(n)?
     let sent = await join(t)?

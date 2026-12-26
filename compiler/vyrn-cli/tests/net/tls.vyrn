@@ -68,7 +68,7 @@ fn all() -> Result<Bool, NetError> {
     print(String.fromBytesOr(await c.read(3)?, "?") + "|" + String.fromBytesOr(await c.readExactly(2)?, "?"))
     // More than the sockets hold, so the read and the write wait at the same time.
     let n = 3000000
-    let d = c.split()
+    let d = c.directions()
     let t = fork pour(consume d.output, n)
     let back = await d.input.readExactly(n)?
     let sent = await join(t)?
