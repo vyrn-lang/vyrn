@@ -18,7 +18,7 @@ fn main() -> Int64 {
 ```
 
 Each connection is a task, so a handler that waits holds up no other
-request. A trap in a handler answers 500 and ends that request alone; what
+request. A connection stays open for the client's next request. A trap in a handler answers 500 and ends that request alone; what
 it held stays allocated. A program that calls `serve` needs the `serve`
 capability, which a page's artifact lacks.
 

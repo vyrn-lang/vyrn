@@ -16,7 +16,7 @@
 /// ```
 ///
 /// Each connection is a task, so a handler that waits holds up no other
-/// request. A trap in a handler answers 500 and ends that request alone; what
+/// request. A connection stays open for the client's next request. A trap in a handler answers 500 and ends that request alone; what
 /// it held stays allocated. A program that calls `serve` needs the `serve`
 /// capability, which a page's artifact lacks.
 
@@ -50,6 +50,12 @@ let mut server: Server = Server { run: req -> Response.bytes(503, "", []), local
 /// How long a client may take to send a request, in milliseconds.
 fn requestLimit() -> Int64 {
     return 30000
+}
+
+/// How long a connection may stay open with no request on it, in milliseconds.
+/// A connection that waits costs the host a thread.
+fn idleLimit() -> Int64 {
+    return 10000
 }
 
 /// The number the last request took.
@@ -110,38 +116,71 @@ export fn serveArgs(handler: consume fn(Request) -> Response) -> Int64 {
     return await serve(handler, Listen { host: opt(a, "--host") ?? "127.0.0.1", port: port })
 }
 
-/// One connection, closed whatever ends its request.
+/// One connection, closed whatever ends its last request.
 fn connection(c: consume String) {
-    requests = requests + 1
-    let id = requests
-    let t = fork converse(c.copy(), id)
-    await settled(t)
-    answerEnd(id)
+    let mut sent: Array<UInt8> = []
+    let mut limit = requestLimit()
+    let mut open = true
+    while open {
+        requests = requests + 1
+        let id = requests
+        // A trap in the step below ends that task alone.
+        let t = fork converse(c.copy(), id, sent.copy(), limit)
+        let ended = await settled(t)
+        match consume ended {
+            Some(next) => {
+                if let Some(more) = consume next {
+                    sent = more
+                } else {
+                    open = false
+                }
+            },
+            None => {
+                open = false
+            },
+        }
+        answerEnd(id)
+        limit = idleLimit()
+    }
     await ask(field("close") + field(c), [])
 }
 
-/// Reads the one request of connection `c` and answers it.
-fn converse(c: consume String, id: Int64) {
-    if let Some(got) = await timeout(requestLimit(), fork readRequest(c.copy())) {
+/// Reads the next request of connection `c`, which starts with the bytes `sent`,
+/// and answers it. The client has `limit` milliseconds to start one. Answers
+/// the bytes that came after the request, or `None` where the connection ends.
+fn converse(c: consume String, id: Int64, sent: consume Array<UInt8>, limit: Int64) -> Option<Array<UInt8>> {
+    let mut first = sent
+    if first.length == 0 {
+        first = await timeout(limit, fork receive(c.copy())) ?? []
+        if first.length == 0 {
+            return None
+        }
+    }
+    if let Some(got) = await timeout(requestLimit(), fork readRequest(c.copy(), first)) {
         match consume got {
             Ok(whole) => {
-                if let Some(req) = consume whole {
-                    await respond(c, id, req)
+                let mut next = consume whole
+                if await respond(c, id, consume next.request, next.keeps) {
+                    return Some(consume next.rest)
                 }
             },
             Err(r) => {
                 printError("\{r.method} \{r.path} -> \{r.status}")
-                await send(c, responseBytes(Response.text(r.status, "text/plain", r.why), "GET"))
+                await send(c, responseBytes(Response.text(r.status, "text/plain", r.why), "GET", false))
             },
         }
     }
+    return None
 }
 
-/// Reads one request off connection `c`: its head, then the bytes of body the
-/// head announces. `None` is a client that sent nothing; one that stops before
+/// A request, whether its connection stays open, and the bytes after it.
+type Whole = { request: Request, keeps: Bool, rest: Array<UInt8> }
+
+/// Reads one request off connection `c`, which starts with the bytes `sent`: its
+/// head, then the bytes of body the head announces. A client that stops before
 /// the end sent no request, which is refused.
-fn readRequest(c: consume String) -> Result<Option<Request>, Refused> {
-    let mut b: Array<UInt8> = []
+fn readRequest(c: consume String, sent: consume Array<UInt8>) -> Result<Whole, Refused> {
+    let mut b = sent
     let mut from = 0
     while true {
         if let Some(end) = headEnd(b, from) {
@@ -159,15 +198,15 @@ fn readRequest(c: consume String) -> Result<Option<Request>, Refused> {
         from = if b.length > 3 { b.length - 3 } else { 0 }
         let more = await receive(c)
         if more.length == 0 {
-            return if b.length == 0 { Ok(None) } else { Err(malformed()) }
+            return Err(malformed())
         }
         b.append(more)
     }
-    return Ok(None)
+    return Err(malformed())
 }
 
 /// The request whose head is `text` and whose body starts at byte `at` of `b`.
-fn readBody(c: String, text: String, b: Array<UInt8>, at: Int64) -> Result<Option<Request>, Refused> {
+fn readBody(c: String, text: String, b: Array<UInt8>, at: Int64) -> Result<Whole, Refused> {
     return match parseHead(text) {
         Ok(head) => await readRest(c, head, b, at),
         Err(r) => Err(r),
@@ -175,20 +214,24 @@ fn readBody(c: String, text: String, b: Array<UInt8>, at: Int64) -> Result<Optio
 }
 
 /// The request of `head`, whose body starts at byte `at` of `b`.
-fn readRest(c: String, head: consume RequestHead, b: Array<UInt8>, at: Int64) -> Result<Option<Request>, Refused> {
-    let have = if b.length - at < head.length { b.length } else { at + head.length }
-    let mut body = part(b, at, have)
+fn readRest(c: String, head: consume RequestHead, b: Array<UInt8>, at: Int64) -> Result<Whole, Refused> {
+    let end = if b.length - at < head.length { b.length } else { at + head.length }
+    let mut body = part(b, at, end)
+    let mut rest = part(b, end, b.length)
     while body.length < head.length {
         let more = await receive(c)
         if more.length == 0 {
             return Err(malformed())
         }
-        body.append(more)
+        let left = head.length - body.length
+        if more.length > left {
+            rest = part(more, left, more.length)
+            body.append(part(more, 0, left))
+        } else {
+            body.append(more)
+        }
     }
-    if body.length > head.length {
-        body = part(body, 0, head.length)
-    }
-    return Ok(Some(Request { method: consume head.method, path: consume head.path, headers: consume head.headers, body: body }))
+    return Ok(Whole { request: Request { method: consume head.method, path: consume head.path, headers: consume head.headers, body: body }, keeps: head.keeps, rest: rest })
 }
 
 /// Calls the handler for request `id`, in a task of its own. The wait makes the
@@ -206,26 +249,26 @@ fn call(run: fn(Request) -> Response, req: Request) -> Response {
 }
 
 /// Answers `req` on connection `c`, and says so in a line on standard error.
-fn respond(c: String, id: Int64, req: consume Request) {
+/// Answers whether the connection stays open, which it does where `keeps` says
+/// so, the response's length is known and the client took it.
+fn respond(c: String, id: Int64, req: consume Request, keeps: Bool) -> Bool {
     let method = req.method.copy()
     let line = "\{req.method} \{req.path} ->"
     if server.local {
         if let Some(why) = foreign(req.headers) {
             printError("\{line} 403 (\{why})")
-            await send(c, responseBytes(Response.text(403, "text/plain", "cross-origin request refused"), method))
-            return
+            return await send(c, responseBytes(Response.text(403, "text/plain", "cross-origin request refused"), method, keeps)) && keeps
         }
     }
     if server.front {
         let f = await ask(field("front") + field(c) + field(method) + field(req.path), [])
         if fieldText(f, 0) == "taken" {
-            return
+            return false
         }
         if fieldText(f, 0) == "ok" {
             let r = Response.bytes(Int64.parse(fieldText(f, 1)) ?? 500, fieldText(f, 2), fieldBytes(f, 3))
             printError("\{line} \{r.status} (static)")
-            await send(c, responseBytes(tailed(r, server.tail), method))
-            return
+            return await send(c, responseBytes(tailed(r, server.tail), method, keeps)) && keeps
         }
     }
     let t = fork answer(req, id)
@@ -237,14 +280,13 @@ fn respond(c: String, id: Int64, req: consume Request) {
             } else {
                 await stream(c, id, r)
             }
-            return
+            return false
         }
         printError("\{line} \{r.status}")
-        await send(c, responseBytes(tailed(r, server.tail), method))
-        return
+        return await send(c, responseBytes(tailed(r, server.tail), method, keeps)) && keeps
     }
     printError("\{line} 500")
-    await send(c, responseBytes(Response.text(500, "text/plain", "internal error"), method))
+    return await send(c, responseBytes(Response.text(500, "text/plain", "internal error"), method, keeps)) && keeps
 }
 
 /// Whether the content type `kind` is HTML's, with or without a charset.
@@ -285,7 +327,7 @@ fn stream(c: String, id: Int64, r: Response) {
             }
         }
     } else {
-        await send(c, responseBytes(Response.bytes(204, "", []), "GET"))
+        await send(c, responseBytes(Response.bytes(204, "", []), "GET", false))
     }
 }
 

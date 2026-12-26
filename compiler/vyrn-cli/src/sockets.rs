@@ -106,9 +106,9 @@ struct Open {
     /// Whether the module asked for its bytes: a read that waits ends with the
     /// module and takes the connection along.
     asked: bool,
-    /// The first bytes that came.
+    /// The first bytes of its last request.
     first: Vec<u8>,
-    /// Whether an answer began.
+    /// Whether an answer to that request began. A read after it starts the next.
     answered: bool,
 }
 
@@ -116,6 +116,8 @@ struct Open {
 #[derive(Default)]
 struct Held {
     next: u64,
+    /// The requests whose first bytes a read brought.
+    requests: u64,
     open: HashMap<u64, Open>,
     /// Whether a newer build replaced the module, which then takes none.
     replaced: bool,
@@ -155,9 +157,10 @@ impl Sockets {
         self.door.is_some()
     }
 
-    /// How many connections the module took. Each carries one request.
-    pub fn taken(&self) -> u64 {
-        locked(&self.held).next
+    /// How many requests came. One that a client sent before the answer to its
+    /// last came with that one's bytes, and is not counted.
+    pub fn requests(&self) -> u64 {
+        locked(&self.held).requests
     }
 
     /// Starts the operation that `packed` names.
@@ -216,11 +219,16 @@ impl Sockets {
                 };
                 if let Some(o) = locked(&held).open.get_mut(&conn) {
                     o.asked = true;
+                    if how == "read" && std::mem::take(&mut o.answered) {
+                        o.first.clear();
+                    }
                 }
                 let took = move |b: &[u8]| {
-                    if let Some(o) = locked(&held).open.get_mut(&conn) {
-                        if o.first.is_empty() {
+                    let mut held = locked(&held);
+                    if let Some(o) = held.open.get_mut(&conn) {
+                        if o.first.is_empty() && !b.is_empty() {
                             o.first = b.to_vec();
+                            held.requests += 1;
                         }
                     }
                     reply(&[b"ok", b])

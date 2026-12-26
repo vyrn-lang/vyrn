@@ -164,8 +164,8 @@ serving app.vyrn on http://localhost:8080
 profiling: `vyrn profile app.vyrn` answers while this runs
 ```
 
-Its `run` line counts the `requests`: the connections the server took, each of
-which carries one. The server is `std/serve` and runs in the program, so its
+Its `run` line counts the `requests`. One that a client sent before the answer
+to its last is not counted. The server is `std/serve` and runs in the program, so its
 functions and those of `std/http1` are rows beside `handle`. The time in which
 the server waits for a request is in no row. A row under `live` that grows with
 the requests is a leak. The server saves when it next waits, and rests 19 times

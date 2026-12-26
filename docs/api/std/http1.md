@@ -5,7 +5,8 @@ connection and writes to one.
 
 A request is its line, its headers and `Content-Length` bytes of body; any
 other body is refused with 501. Every response but a stream's announces its
-length, and every one closes its connection.
+length, so the next request may follow on its connection. A stream's end is
+its connection's.
 
 ## headLimit
 
@@ -27,10 +28,11 @@ announced length, before a byte of it is read.
 ## RequestHead
 
 ```vyrn
-type RequestHead = { method: String, path: String, headers: Map<String, String>, length: Int64 }
+type RequestHead = { method: String, path: String, headers: Map<String, String>, length: Int64, keeps: Bool }
 ```
 
-The line and the headers of a request, and how many bytes of body follow.
+The line and the headers of a request, how many bytes of body follow, and
+whether its connection stays open for the next one.
 
 ## Refused
 
@@ -79,12 +81,13 @@ The reason phrase of `status`, "" for one this module does not know.
 ## responseBytes
 
 ```vyrn
-fn responseBytes(r: Response, method: String) -> Array<UInt8>
+fn responseBytes(r: Response, method: String, keeps: Bool) -> Array<UInt8>
 ```
 
-The bytes of the whole response `r` to a request of method `method`. A `HEAD`
-is answered with the length of the body and no body (RFC 9110, section
-9.3.2), and a 204 with neither.
+The bytes of the whole response `r` to a request of method `method`, which
+says where its connection closes after it. A `HEAD` is answered with the
+length of the body and no body (RFC 9110, section 9.3.2), and a 204 or a 304
+with neither (sections 8.6 and 15.4.5).
 
 ## streamBytes
 

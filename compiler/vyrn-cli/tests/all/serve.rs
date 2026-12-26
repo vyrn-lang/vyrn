@@ -206,6 +206,68 @@ fn a_body_is_bytes_and_a_header_repeats() {
     }
 }
 
+/// The next whole response on `s`, which keeps its connection.
+fn next_response(s: &mut TcpStream) -> String {
+    let mut got = Vec::new();
+    let mut b = [0u8; 1];
+    while !got.ends_with(b"\r\n\r\n") {
+        assert_eq!(s.read(&mut b).expect("read a head"), 1, "the end");
+        got.push(b[0]);
+    }
+    let head = String::from_utf8(got).expect("a head");
+    let length = head
+        .lines()
+        .find_map(|l| l.strip_prefix("Content-Length: "))
+        .map_or(0, |n| n.parse().expect("a length"));
+    let mut body = vec![0; length];
+    s.read_exact(&mut body).expect("read a body");
+    head + &String::from_utf8(body).expect("a text")
+}
+
+/// A connection carries one request after another, those sent before the
+/// answer to the last one included, until the client says it is the last.
+#[test]
+fn a_connection_carries_many_requests() {
+    let src = r#"
+fn handle(req: Request) -> Response {
+    if req.path == "/trap" {
+        panic("no")
+    }
+    return Response.text(200, "text/plain", req.path + String.fromBytesOr(req.body, "?"))
+}
+import { panic } from "std/assert"
+import { Request, Response } from "std/message"
+"#;
+    for s in servers(src) {
+        let mut c = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
+        c.set_read_timeout(Some(Duration::from_secs(20)))
+            .expect("a limit");
+        let post = |path: &str, body: &str, more: &str| {
+            format!(
+                "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n{more}\r\n{body}",
+                body.len()
+            )
+        };
+        c.write_all(post("/a", "1", "").as_bytes()).expect("write");
+        let first = next_response(&mut c);
+        assert!(first.ends_with("\r\n\r\n/a1"), "{first}");
+        assert!(!first.contains("Connection:"), "{first}");
+        // Two whole requests and the start of a third in one write.
+        let last = post("/d", "4", "Connection: close\r\n");
+        let (start, rest) = last.split_at(20);
+        let sent = post("/b", "22", "") + &post("/trap", "", "") + start;
+        c.write_all(sent.as_bytes()).expect("write");
+        assert!(next_response(&mut c).ends_with("\r\n\r\n/b22"));
+        let trapped = next_response(&mut c);
+        assert!(trapped.starts_with("HTTP/1.1 500 "), "{trapped}");
+        c.write_all(rest.as_bytes()).expect("write");
+        let mut end = String::new();
+        c.read_to_string(&mut end).expect("read to the end");
+        assert!(end.contains("\r\nConnection: close\r\n"), "{end}");
+        assert!(end.ends_with("\r\n\r\n/d4"), "{end}");
+    }
+}
+
 #[test]
 fn module_state_persists_across_requests() {
     let s = start_server();

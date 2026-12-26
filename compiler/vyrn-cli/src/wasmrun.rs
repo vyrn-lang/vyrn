@@ -353,9 +353,9 @@ fn record(store: &mut Store<Host>, inst: &wasmtime::Instance) -> Option<std::tim
     r.ran = false;
     let keep = Arc::clone(&r.keep);
     let info = Arc::clone(&x.info);
-    let taken = x.waits.net.sockets.taken();
+    let requests = x.waits.net.sockets.requests();
     if let Some(mut p) = info.so_far(inst, store) {
-        p.run.push(("requests".to_string(), taken));
+        p.run.push(("requests".to_string(), requests));
         keep(p);
     }
     if let Some(r) = &mut store.data_mut().x.record {
