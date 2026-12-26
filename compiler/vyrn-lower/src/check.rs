@@ -30,9 +30,9 @@ use vyrn_frontend::prelude::{self, Indexes, Role};
 use vyrn_frontend::trap::Rule;
 
 use vyrn_frontend::core::check::{
-    scalar_arg, Atom, Check, Guard, Invariant, Raises, Site, Verdict, Why,
+    scalar_arg, Atom, Check, Guard, Invariant, Operand, Raises, Site, Verdict, Why,
 };
-use vyrn_frontend::core::{Arg, Body, Callee, Name, Op, Place, Rhs, Span, St, Use, Val};
+use vyrn_frontend::core::{Arg, Body, Callee, Name, NameInfo, Op, Place, Rhs, Span, St, Use, Val};
 
 /// What a build does with its check rows, from the environment variable
 /// `VYRN_CHECKS`, which this function alone reads.
@@ -80,7 +80,11 @@ pub fn state(body: &mut Body, tys: &Types<'_>) {
         continued: &none,
     };
     let mut moves = Moves::new();
-    list(body, tys, &mut stmts, &mut lines, &none, &exits, &mut moves);
+    let mut fresh = Vec::new();
+    list(
+        body, tys, &mut stmts, &mut lines, &none, &exits, &mut moves, &mut fresh,
+    );
+    body.names.append(&mut fresh);
     if let Some(e) = (body.ensures.as_ref()).filter(|e| e.checks() && !crate::core::returns(&stmts))
     {
         let guard = clause_check(body, None);
@@ -100,7 +104,9 @@ pub fn state(body: &mut Body, tys: &Types<'_>) {
 
 /// Inserts the check rows of the list `ss`, past whose end the names
 /// `after` are live, inside the loop whose exits are `exits`. `moves` holds
-/// the moves and consumes of the rows before, in source order.
+/// the moves and consumes of the rows before, in source order, and `fresh`
+/// the names the rows bind past the body's own ([`clause_guards`]).
+#[allow(clippy::too_many_arguments)]
 fn list(
     body: &Body,
     tys: &Types<'_>,
@@ -109,6 +115,7 @@ fn list(
     after: &Names,
     exits: &Exits<'_>,
     moves: &mut Moves,
+    fresh: &mut Vec<NameInfo>,
 ) {
     let mut out = Vec::with_capacity(ss.len());
     let mut taken: Vec<Place> = Vec::new();
@@ -125,13 +132,13 @@ fn list(
     for (k, mut s) in std::mem::take(ss).into_iter().enumerate() {
         let after = afters.get(k).cloned().unwrap_or_default();
         let mut guards = Vec::new();
-        let mut clauses = Vec::new();
+        let mut clauses = (Vec::new(), Vec::new());
         let mut ruled = None;
         let mut returned = [None, None];
         let line = match &s {
             St::Let(n, rhs) => {
                 rhs_guards(body, tys, rhs, &mut guards);
-                clauses.extend(clause_guards(body, tys, rhs));
+                clauses = clause_guards(body, tys, rhs, body.names[n.index()].line, fresh);
                 ruled = scalar_arg(rhs, tys.decls).map(|(n, t)| Guard::Scalar(n, t));
                 if let Rhs::Take(p) = rhs {
                     taken.push(p.clone());
@@ -140,7 +147,7 @@ fn list(
             }
             St::Do { rhs, line, .. } => {
                 rhs_guards(body, tys, rhs, &mut guards);
-                clauses.extend(clause_guards(body, tys, rhs));
+                clauses = clause_guards(body, tys, rhs, *line, fresh);
                 ruled = (rhs.checks_rule(&body.names).map(Guard::Rule))
                     .or_else(|| scalar_arg(rhs, tys.decls).map(|(n, t)| Guard::Scalar(n, t)));
                 *line
@@ -160,11 +167,16 @@ fn list(
         let guards = (guards.into_iter())
             .map(|(r, g)| (Raises::Row(r), g))
             .chain(ruled.map(|g| (ruling(body, tys, &g), g)))
-            .chain(clauses.into_iter().map(|g| (Raises::Clause, g)))
             .chain(returned.into_iter().flatten());
         let span = s.span(&body.names);
         for (rule, guard) in guards {
             out.push(St::Check(row(lines, line, span, rule, guard)));
+        }
+        // The reads stand after the checks of the places they read.
+        let (reads, clauses) = clauses;
+        out.extend(reads);
+        for guard in clauses {
+            out.push(St::Check(row(lines, line, span, Raises::Clause, guard)));
         }
         let kept = promised(body, &s, &after, moves);
         let head = match &s {
@@ -177,8 +189,8 @@ fn list(
         };
         match &mut s {
             St::If { then, els, .. } => {
-                list(body, tys, then, lines, &after, exits, moves);
-                list(body, tys, els, lines, &after, exits, moves);
+                list(body, tys, then, lines, &after, exits, moves, fresh);
+                list(body, tys, els, lines, &after, exits, moves, fresh);
             }
             St::Loop {
                 body: b,
@@ -192,7 +204,7 @@ fn list(
                     };
                     out.extend(proofs(lines, inv, inv.line, entry));
                 }
-                list(body, tys, b, lines, &head, &inner, moves);
+                list(body, tys, b, lines, &head, &inner, moves, fresh);
                 let start = Raises::Measure {
                     line: inv.line,
                     start: true,
@@ -209,11 +221,11 @@ fn list(
                     b.extend(proofs(lines, inv, inv.end, rule));
                 }
             }
-            St::Loop { body: b, .. } => list(body, tys, b, lines, &head, &inner, moves),
-            St::Block { body: b, .. } => list(body, tys, b, lines, &after, exits, moves),
+            St::Loop { body: b, .. } => list(body, tys, b, lines, &head, &inner, moves, fresh),
+            St::Block { body: b, .. } => list(body, tys, b, lines, &after, exits, moves, fresh),
             St::Switch { arms, .. } => {
                 for a in arms {
-                    list(body, tys, &mut a.body, lines, &after, exits, moves);
+                    list(body, tys, &mut a.body, lines, &after, exits, moves, fresh);
                 }
             }
             _ => {}
@@ -592,36 +604,72 @@ fn rhs_guards(body: &Body, tys: &Types<'_>, rhs: &Rhs, out: &mut Vec<(Rule, Guar
 
 /// The checks of the `where` clauses of the parameters of `rhs`'s callee,
 /// a declared function, over the call's arguments: one per parameter with a
-/// clause. A clause the checker refused states none.
-fn clause_guards(body: &Body, tys: &Types<'_>, rhs: &Rhs) -> Vec<Guard> {
+/// clause. A clause the checker refused states none. A clause reads a `modify`
+/// argument that is a place, such as `r.xs`, through a name of its own: the
+/// rows that bind these names come first, and the names go to `fresh`.
+fn clause_guards(
+    body: &Body,
+    tys: &Types<'_>,
+    rhs: &Rhs,
+    line: usize,
+    fresh: &mut Vec<NameInfo>,
+) -> (Vec<St>, Vec<Guard>) {
+    let none = (Vec::new(), Vec::new());
     let Rhs::Call {
         kind: Callee::Fn(g),
         args,
         ..
     } = rhs
     else {
-        return Vec::new();
+        return none;
     };
     let Some(f) = tys.fns.get(g.index()) else {
-        return Vec::new();
+        return none;
     };
     if f.params.iter().all(|p| p.clause.is_none()) {
-        return Vec::new();
+        return none;
     }
     let clauses = vyrn_frontend::core::check::clauses(f, tys.decls, tys.orders).unwrap_or_default();
-    let arg = |k: usize| args.get(k)?.0.val().cloned();
-    (clauses.into_iter())
-        .map(|(k, atoms)| Guard::Clause {
-            atoms: (atoms.iter())
-                // `clauses` names only `read` parameters and refuses a `fn`
-                // one, so argument `k` is parameter `k`'s value.
-                .map(|a| a.with(&arg).expect("a `read` argument is a value"))
-                .collect(),
+    let mut reads: Vec<St> = Vec::new();
+    let mut guards = Vec::with_capacity(clauses.len());
+    for (k, atoms) in clauses {
+        let atoms = (atoms.iter())
+            .map(|a| {
+                let read = std::cell::RefCell::new((&mut *fresh, &mut reads));
+                a.map(&|o| {
+                    let Val::Name(k) = &o.of else {
+                        return Some(o.clone());
+                    };
+                    let place = match &args.get(k.index())?.0 {
+                        Arg::Val(v) => {
+                            return Some(Operand {
+                                of: v.clone(),
+                                part: o.part.clone(),
+                            })
+                        }
+                        Arg::Place(p) => p.clone(),
+                    };
+                    let fields = o.part.iter().flat_map(|p| p.split('.'));
+                    let place = fields.fold(place, |p, f| Place::Field(Box::new(p), f.into()));
+                    let (names, rows) = &mut *read.borrow_mut();
+                    let n = Name((body.names.len() + names.len()) as u32);
+                    // No program spells the name, and an integer owns nothing.
+                    let said = format!("@clause{}", n.index());
+                    names.push(NameInfo::plain(said, a.ty.clone(), line));
+                    rows.push(St::Let(n, Rhs::Read(place)));
+                    Some(Operand::of(Val::Name(n)))
+                })
+                .expect("a call has an argument for each parameter")
+            })
+            .collect();
+        guards.push(Guard::Clause {
+            atoms,
             or: Vec::new(),
             products: Vec::new(),
             says: vyrn_frontend::trap::clause(body.spelled(&f.name), &f.params[k].name).into(),
-        })
-        .collect()
+        });
+    }
+    (reads, guards)
 }
 
 /// The checks of a builtin that indexes its receiver.
@@ -681,7 +729,7 @@ fn place_guards(body: &Body, tys: &Types<'_>, p: &Place, out: &mut Vec<(Rule, Gu
         Place::Elem(b, i) => {
             place_guards(body, tys, b, out);
             let rule = match place_ty(body, tys, b) {
-                Some(t) if t.is_seq() => Rule::ArrayIndex,
+                Some(t) if t.is_seq() || t.map_of().is_some() => Rule::ArrayIndex,
                 Some(ref t) if t.is_string() => Rule::StringIndex,
                 _ => return,
             };
@@ -701,7 +749,7 @@ fn place_ty(body: &Body, tys: &Types<'_>, p: &Place) -> Option<Type> {
             _ => return None,
         },
         Place::Elem(b, _) => match place_ty(body, tys, b)? {
-            t if t.is_seq() => t.elem()?.clone(),
+            t if t.nth().is_some() => t.nth()?.clone(),
             t if t.stream_of().is_some() => t.stream_of()?.clone(),
             t => match prelude::keyed(Role::Index, &t)? {
                 (key, item) if !key.names_entry() => item.of(&t),

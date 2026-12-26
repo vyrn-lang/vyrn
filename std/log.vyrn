@@ -1,6 +1,9 @@
 /// The home of `Logger`, the handle `logger(name)` gives: its levels, which the
-/// machine supplies. A level writes the line, or nothing below the build's
-/// threshold; both operands are evaluated either way.
+/// machine supplies, and `with`, which adds fields to each line. A level writes
+/// the line, or nothing below the build's threshold; both operands are
+/// evaluated either way.
+
+import { stringFromBytes } from "std/text"
 
 /// A named source of log lines.
 export intrinsic type Logger
@@ -20,4 +23,77 @@ impl Logger {
 
     /// Writes `m` at the error level.
     intrinsic fn error(self, m: String)
+}
+
+impl Logger {
+    /// A logger that ends each line with ` key=value`:
+    /// `log.with("user", 42).info("signed in")` writes
+    /// `[INFO] api: signed in user=42`.
+    fn with<V: Show>(self, key: String, value: V) -> FieldLogger {
+        return FieldLogger { to: self, fields: fieldText(key, value.toString()) }
+    }
+}
+
+/// A logger and the fields its lines end with, as logfmt writes them: a value
+/// stands in quotes where it is empty or holds a space, a quote, `=` or a
+/// control character, so no value adds a line or a field of its own.
+export type FieldLogger = { to: Logger, fields: String }
+
+impl FieldLogger {
+    /// This logger with one more field after those it has.
+    fn with<V: Show>(self, key: String, value: V) -> FieldLogger {
+        return FieldLogger { to: self.to, fields: self.fields + fieldText(key, value.toString()) }
+    }
+
+    fn trace(self, m: String) {
+        self.to.trace(m + self.fields)
+    }
+
+    fn debug(self, m: String) {
+        self.to.debug(m + self.fields)
+    }
+
+    fn info(self, m: String) {
+        self.to.info(m + self.fields)
+    }
+
+    fn warn(self, m: String) {
+        self.to.warn(m + self.fields)
+    }
+
+    fn error(self, m: String) {
+        self.to.error(m + self.fields)
+    }
+}
+
+/// ` key=value`, the value in quotes where it needs them: `"` and `\` after a
+/// backslash, a line break as `\n`, and any other control character as `\x1b`.
+fn fieldText(key: String, value: String) -> String {
+    let hex = "0123456789abcdef"
+    let mut bare = value != ""
+    let mut out: Array<UInt8> = []
+    for b in value.bytes() {
+        let control = b < ' ' || b == 127
+        bare = bare && !control && b != ' ' && b != '"' && b != '='
+        if control || b == '"' || b == '\\' {
+            out.push('\\')
+        }
+        if b == '\n' {
+            out.push('n')
+        } else if control {
+            out.push('x')
+            out.push(hex[Int64(b >> 4)])
+            out.push(hex[Int64(b & 15)])
+        } else {
+            out.push(b)
+        }
+    }
+    if bare {
+        return " \{key}=\{value}"
+    }
+    // A String's bytes with ASCII written between them stay UTF-8.
+    return match stringFromBytes(out) {
+        Ok(text) => " \{key}=\"\{text}\"",
+        Err(_) => " \{key}=",
+    }
 }

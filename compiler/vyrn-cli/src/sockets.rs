@@ -10,7 +10,7 @@
 //!
 //! No socket blocks. An operation runs as far as it can ([`Sockets::go`]); where
 //! it has to wait it says for what ([`Wait`]), and the event loop
-//! ([`crate::fetch::Net`]) runs it again when that came. So a read may wait while
+//! ([`crate::ops::Net`]) runs it again when that came. So a read may wait while
 //! a write on the same connection does.
 
 use std::collections::{HashMap, VecDeque};
@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use socket2::{Domain, SockAddr, Socket, Type};
 use vyrn_frontend::session::locked;
 
-use crate::fetch::{Job, Post};
+use crate::ops::{Job, Post};
 use crate::poll::{fd, Fd, For};
 
 /// A port that a command listens on, and the connections an instance gave back.
@@ -907,8 +907,8 @@ mod tests {
     fn a_write_that_is_not_the_first_watches_no_socket() {
         let far = TcpListener::bind(("127.0.0.1", 0)).expect("listen");
         let port = far.local_addr().expect("its port").port().to_string();
-        let mut net = crate::fetch::Net::new(Vec::new());
-        net.socket(1, &reply(&[b"connect", b"127.0.0.1", port.as_bytes()]));
+        let mut net = crate::ops::Net::new(Vec::new());
+        net.socket(1, reply(&[b"connect", b"127.0.0.1", port.as_bytes()]));
         let (_, r) = net.next(None, false).expect("a connection");
         let c = opened(&r).to_string();
         let more = vec![0; 64 << 20];
@@ -942,7 +942,7 @@ mod tests {
             clients.push(c);
         }
         let on = |door: &Arc<Door>| {
-            let mut net = crate::fetch::Net::new(Vec::new());
+            let mut net = crate::ops::Net::new(Vec::new());
             net.sockets.hosted = Some(Hosted {
                 door: Arc::clone(door),
                 dev: None,

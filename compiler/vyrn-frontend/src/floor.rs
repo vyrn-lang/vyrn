@@ -766,13 +766,17 @@ mod tests {
     #[test]
     fn a_target_without_a_network_refuses_a_request() {
         let g = graph(&[
-            ("/p/client/boot.vyrn", &["std/fetch.vyrn"], &[]),
-            ("std/fetch.vyrn", &[], &[(Capability::Net, "hostFetch")]),
+            ("/p/client/boot.vyrn", &["std/httpclient.page.vyrn"], &[]),
+            (
+                "std/httpclient.page.vyrn",
+                &[],
+                &[(Capability::Net, "hostFetch")],
+            ),
         ]);
         let d = objection(&g, "/p/client/boot.vyrn", &map(Target::Offline)).expect("refused");
         assert_eq!(
             d.message,
-            "artifact `app` (offline) cannot include `std/fetch.vyrn`: it makes outbound requests"
+            "artifact `app` (offline) cannot include `std/httpclient.page.vyrn`: it makes outbound requests"
         );
         let note = d.note.unwrap();
         assert!(

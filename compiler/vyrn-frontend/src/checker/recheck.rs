@@ -239,10 +239,10 @@ impl<'a> Session<'a> {
                 let (name, module) = (&t.name, &t.module);
                 let (params, base, predicate) = (&t.type_params, &t.base, &t.predicate);
                 let (exported, predicate) = (t.exported, unplaced(predicate));
-                let measure = &t.measure;
+                let (measure, bounds) = (&t.measure, &t.type_bounds);
                 write!(
                     h,
-                    "{name}|{exported}|{module:?}|{params:?}|{base:?}|{predicate}|{measure:?}"
+                    "{name}|{exported}|{module:?}|{params:?}|{bounds:?}|{base:?}|{predicate}|{measure:?}"
                 )
             }
             Looked::Decl(DeclKind::Global, n) => {
