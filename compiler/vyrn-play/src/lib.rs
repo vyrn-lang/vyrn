@@ -2,9 +2,9 @@
 //! [`play_tokens`] (highlighting with the compiler's classifier, or a grammar's
 //! with `syntax.syntax`), [`play_check`] (diagnostics from the real loader, or the
 //! grammar loader's) and [`play_compile`] (the bytes
-//! `vyrn build --target wasm` writes). [`play_complete`], [`play_hover`] and
-//! [`play_signature`] answer the editor from the analysis `vyrn-lsp` serves,
-//! at a 1-based line and char column, and [`play_definition`],
+//! `vyrn build --target wasm` writes). [`play_names`], [`play_complete`],
+//! [`play_hover`] and [`play_signature`] answer the editor from the analysis
+//! `vyrn-lsp` serves, the last three at a 1-based line and char column, and [`play_definition`],
 //! [`play_rename`], [`play_format`], [`play_tests`], [`play_test`] and
 //! [`play_why`] are its go to definition and rename, `vyrn fmt`, `vyrn test`
 //! and `vyrn why`. `site/public/play-worker.js` runs the
@@ -24,7 +24,7 @@
 use std::cell::RefCell;
 
 use vyrn_frontend::ast::Program;
-use vyrn_frontend::classify::code_runs;
+use vyrn_frontend::classify::{code_runs, Class};
 use vyrn_frontend::diagnostics::{Diagnostic, Severity};
 use vyrn_frontend::lexer::{self, Tok};
 use vyrn_frontend::loader::{normalize, LoadOptions, MapResolver};
@@ -34,8 +34,9 @@ use vyrn_frontend::schema::Json;
 use vyrn_frontend::symbols::{After, ShownGoal};
 use vyrn_frontend::{analyze_judged, bodies, fmt, parser, prelude, prelude_document, rename};
 use vyrn_frontend::{
-    analyze_linked, member_completions, member_context, resolve, scope_completions, string_context,
-    string_literal_completions, Analysis, Completion, Resolution, SymbolKind,
+    analyze_linked, member_completions, member_context, resolve, scope_completions,
+    semantic_tokens, string_context, string_literal_completions, Analysis, Completion, Resolution,
+    SemKind, SemToken, SymbolKind,
 };
 
 thread_local! {
@@ -155,9 +156,10 @@ impl Kind {
 const EDITOR: &str = include_str!("../../../editor/vscode/package.json");
 
 /// What the page shows and asks for each tab of the project, by path:
-/// `{"kind","name","icon"}`. `kind` is what [`play_tokens`] and [`play_check`]
-/// read it as, empty for neither; `icon` is the path of the tab holding its
-/// svg, or null.
+/// `{"kind","name","icon","editing"}`. `kind` is what [`play_tokens`] and
+/// [`play_check`] read it as, empty for neither; `icon` is the path of the tab
+/// holding its svg, or null; `editing` is the language configuration the VS Code
+/// extension gives an editor (its brackets, pairs and comment), or null.
 #[no_mangle]
 pub extern "C" fn play_files(project_len: usize) -> usize {
     with_project(0, project_len, |_, project| {
@@ -179,6 +181,7 @@ fn files_json(project: &Project) -> String {
             Some(SYNTAX) => SYNTAX,
             _ => "",
         };
+        let editing = id.as_deref().and_then(|id| configuration(&editor, id));
         let name = id.and_then(|id| language_name(&editor, &id));
         let icon = own.and_then(|(dir, l)| {
             let icon = normalize(&format!("{dir}/{}", l.icon?))
@@ -191,10 +194,11 @@ fn files_json(project: &Project) -> String {
                 .then_some(icon)
         });
         format!(
-            "{}:{{\"kind\":\"{kind}\",\"name\":{},\"icon\":{}}}",
+            "{}:{{\"kind\":\"{kind}\",\"name\":{},\"icon\":{},\"editing\":{}}}",
             json_str(path),
             json_str(name.as_deref().unwrap_or("Plain text")),
             icon.map_or("null".to_string(), |i| json_str(&i)),
+            editing.unwrap_or("null"),
         )
     });
     format!("{{\"files\":{{{}}}}}", rows.collect::<Vec<_>>().join(","))
@@ -253,6 +257,17 @@ fn language_id(editor: &Json, path: &str) -> Option<String> {
         _ => false,
     };
     (editor_languages(editor).find(|(_, l)| named(l))).map(|(id, _)| id.to_string())
+}
+
+/// The text of the language configuration the extension registers for `id`.
+fn configuration(editor: &Json, id: &str) -> Option<&'static str> {
+    let (_, l) = editor_languages(editor).find(|(i, _)| *i == id)?;
+    let Some(Json::Str(path)) = l.get("configuration") else {
+        return None;
+    };
+    (std_modules::CONFIGURATIONS.iter())
+        .find(|(name, _)| name == path)
+        .map(|(_, text)| *text)
 }
 
 /// The first alias of language `id`, which an editor shows as its name.
@@ -402,7 +417,8 @@ fn spans_json<'a>(src: &str, runs: impl Iterator<Item = (usize, usize, &'a str)>
     format!("{{\"spans\":[{}]}}", spans.join(","))
 }
 
-/// The standard library, as `build.rs` walked it out of `std/`.
+/// The standard library and the extension's language configurations, as
+/// `build.rs` walked them out of `std/` and `editor/vscode/`.
 mod std_modules {
     include!(concat!(env!("OUT_DIR"), "/std_modules.rs"));
 }
@@ -991,6 +1007,58 @@ fn why_json(src: &str, project: &Project) -> String {
     )
 }
 
+/// The names of the tab by what the compiler resolves them to, as spans the page
+/// paints over [`play_tokens`]: `{"spans":[[start,length,class]]}`, or
+/// `{"error":...}` for a text that does not lex. It links the project, so the page
+/// asks at a pause in the typing and not on every key.
+#[no_mangle]
+pub extern "C" fn play_names(src_len: usize, project_len: usize) -> usize {
+    with_project(src_len, project_len, |src, project| {
+        names_json(src, &analysis(src, project)).into_bytes()
+    })
+}
+
+fn names_json(src: &str, analysis: &Analysis) -> String {
+    let lexed = match code_runs(src) {
+        Ok(runs) => runs,
+        Err(d) => return format!("{{\"error\":{}}}", json_str(&d.message)),
+    };
+    let words: Vec<_> = (lexed.iter())
+        .filter(|r| r.class == Class::Keyword)
+        .map(|r| r.start)
+        .collect();
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(src.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let mut runs: Vec<(usize, usize, &str)> = (semantic_tokens(analysis).iter())
+        .filter_map(|t| {
+            let line = &src[*starts.get(t.line - 1)?..];
+            let from = src.len() - line.len();
+            let (start, stop) = (col_byte(line, t.col), col_byte(line, t.col + t.len));
+            // A word of a rule stays a word, whatever else has its name.
+            let written = words.binary_search(&(from + start)).is_err();
+            Some((from + start, from + stop, name_css(t)?)).filter(|_| written)
+        })
+        .collect();
+    runs.sort_unstable();
+    runs.dedup_by_key(|r| r.0);
+    spans_json(src, runs.into_iter())
+}
+
+/// The class of the site's token palette that paints the name `t`. A binding that
+/// never changes has none: it reads as text.
+fn name_css(t: &SemToken) -> Option<&'static str> {
+    Some(match t.kind {
+        SemKind::Namespace => "vo",
+        SemKind::Type => "t",
+        SemKind::Parameter => "vp",
+        SemKind::Variable if t.mods.readonly => return None,
+        SemKind::Variable => "vm",
+        SemKind::Property => "vd",
+        SemKind::Function | SemKind::Method | SemKind::Macro => "f",
+    })
+}
+
 /// Completions at the 1-based `(line, col)` cursor, `col` in chars:
 /// `{"items":[{"label","kind","detail","doc"}]}`, unfiltered; the page
 /// filters by the typed prefix.
@@ -1269,7 +1337,10 @@ mod tests {
 
     /// A span list as `(start, len, class)` triples, parsed back out of the JSON.
     fn spans(src: &str) -> Vec<(usize, usize, String)> {
-        let json = tokens_json(src);
+        spans_of(&tokens_json(src))
+    }
+
+    fn spans_of(json: &str) -> Vec<(usize, usize, String)> {
         let body = json
             .strip_prefix("{\"spans\":[")
             .and_then(|s| s.strip_suffix("]}"))
@@ -1521,6 +1592,27 @@ mod tests {
         );
     }
 
+    /// Each name the compiler resolves, with its class. A hole is code, and a
+    /// binding that never changes has no class.
+    #[test]
+    fn a_name_is_painted_as_what_it_resolves_to() {
+        let src = "import * as io from \"std/io\"\n\ntype P = { x: Int64 }\n\nfn go(é: P) -> Int64 {\n    let mut n = é.x\n    let k = 1\n    n = n + k\n    io.print(\"\u{1f30a}\\{n}\")\n    return n\n}\n\nfn main() -> Int64 {\n    return go(P { x: 1 })\n}\n";
+        let json = names_json(src, &analysis(src, &Project::of("{}")));
+        let got: Vec<(String, String)> = (spans_of(&json).into_iter())
+            .map(|(s, l, c)| (slice16(src, s, l), c))
+            .collect();
+        let has = |name: &str, class: &str| got.iter().any(|(n, c)| n == name && c == class);
+        assert!(
+            has("é", "vp") && has("n", "vm") && has("x", "vd"),
+            "{got:?}"
+        );
+        assert!(
+            has("io", "vo") && has("print", "f") && has("P", "t"),
+            "{got:?}"
+        );
+        assert!(!got.iter().any(|(n, _)| n == "k"), "{got:?}");
+    }
+
     #[test]
     fn a_name_offers_locals_imports_and_keywords() {
         let json = complete_json(FIELD_PATH, &Project::default(), 5, 5);
@@ -1585,8 +1677,8 @@ mod tests {
         assert!(call.contains("\"arg\":0"), "{call}");
     }
 
-    /// The `(kind, name, icon)` [`files_json`] gives `path` in a project of
-    /// `files`.
+    /// The row [`files_json`] gives `path` in a project of `files`, with the
+    /// language configuration cut to whether there is one.
     fn file_row(files: &[(&str, &str)], path: &str) -> String {
         let owned = |(p, t): &(&str, &str)| (p.to_string(), t.to_string());
         let project = Project {
@@ -1596,7 +1688,9 @@ mod tests {
         let json = files_json(&project);
         let at = json.find(&json_str(path)).expect("the file has a row");
         let row = &json[at + json_str(path).len() + 1..];
-        row[..=row.find('}').expect("a row ends")].to_string()
+        let key = ",\"editing\":";
+        let (says, editing) = row.split_once(key).expect("a row says `editing`");
+        format!("{says}{key}{}", !editing.starts_with("null"))
     }
 
     #[test]
@@ -1604,16 +1698,19 @@ mod tests {
         let row = |path| file_row(&[(path, "")], path);
         assert_eq!(
             row("a/m.vyrn"),
-            r#"{"kind":"vyrn","name":"Vyrn","icon":null}"#
+            r#"{"kind":"vyrn","name":"Vyrn","icon":null,"editing":true"#
         );
-        assert_eq!(row("m.von"), r#"{"kind":"vyrn","name":"VON","icon":null}"#);
+        assert_eq!(
+            row("m.von"),
+            r#"{"kind":"vyrn","name":"VON","icon":null,"editing":true"#
+        );
         assert_eq!(
             row("g.syntax"),
-            r#"{"kind":"syntax","name":"Vyrn Syntax","icon":null}"#
+            r#"{"kind":"syntax","name":"Vyrn Syntax","icon":null,"editing":true"#
         );
         assert_eq!(
             row("notes.md"),
-            r#"{"kind":"","name":"Plain text","icon":null}"#
+            r#"{"kind":"","name":"Plain text","icon":null,"editing":false"#
         );
     }
 
@@ -1633,8 +1730,9 @@ mod tests {
             ("p/q/c.calc", ""),
             ("c.calc", ""),
         ];
-        let own = r#"{"kind":"","name":"Vyrn language file","icon":"p/icons/c.svg"}"#;
-        let plain = r#"{"kind":"","name":"Plain text","icon":null}"#;
+        let own =
+            r#"{"kind":"","name":"Vyrn language file","icon":"p/icons/c.svg","editing":false"#;
+        let plain = r#"{"kind":"","name":"Plain text","icon":null,"editing":false"#;
         assert_eq!(file_row(&files, "p/a.calc"), own);
         assert_eq!(file_row(&files, "p/deep/b.calc"), own);
         for path in ["p/g.syntax", "p/q/c.calc", "c.calc"] {

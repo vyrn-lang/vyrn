@@ -44,6 +44,27 @@ export function carry(from, to, spans) {
   return out.filter((s) => s[1] > 0);
 }
 
+// `runs` with each of `names` painted over the run of the same text, or in the gap between two. A name that only
+// partly covers a run was read from an older text and is left out.
+export function overlay(runs, names) {
+  const out = [];
+  let i = 0;
+  let end = 0;
+  for (const name of names) {
+    const [start, len] = name;
+    while (i < runs.length && runs[i][0] + runs[i][1] <= start) out.push(runs[i++]);
+    const run = runs[i];
+    if (start < end) continue;
+    if (run && run[0] < start + len) {
+      if (run[0] !== start || run[1] !== len) continue;
+      i++;
+    }
+    out.push(name);
+    end = start + len;
+  }
+  return out.concat(runs.slice(i));
+}
+
 const painted = new WeakMap();
 
 // Makes `el` hold one block per line and rebuilds only the lines that changed, because a browser lays out the whole
@@ -67,26 +88,34 @@ const HOLD_MS = 60;
 
 // Paints textarea `t` into its layer `code`. `read(src)` promises the text's spans, or null when it has none to give.
 // A keystroke is painted at once with the carried spans. `fresh` says `t` shows another file, whose colours are worth
-// a short wait: painting it plain first would flash.
+// a short wait: painting it plain first would flash. `paint.names(src, spans)` lays what the names of `src` resolve to
+// over them, and an edit carries those too. `paint.runs()` are the spans last read.
 export function painter(t, code, read) {
   let src = "";
   let spans = [];
+  let names = [];
   let latest = 0;
-  const draw = (text, found) => {
+  const draw = (text, found, named) => {
     src = text;
     spans = found;
-    paintLines(code, lineHtml(src, spans));
+    names = named;
+    paintLines(code, lineHtml(src, overlay(spans, names)));
     scrollLayer(t, code);
   };
-  return async (fresh) => {
+  const paint = async (fresh) => {
     const mine = ++latest;
     const text = t.value;
-    if (!fresh) draw(text, carry(src, text, spans));
-    const hold = fresh ? setTimeout(() => mine === latest && draw(text, []), HOLD_MS) : 0;
+    if (!fresh) draw(text, carry(src, text, spans), carry(src, text, names));
+    const hold = fresh ? setTimeout(() => mine === latest && draw(text, [], []), HOLD_MS) : 0;
     const found = await read(text);
     clearTimeout(hold);
-    if (mine === latest && (found || fresh)) draw(text, found || []);
+    if (mine === latest && (found || fresh)) draw(text, found || [], fresh && src !== text ? [] : names);
   };
+  paint.names = (text, found) => {
+    if (src === text && t.value === text) draw(src, spans, found);
+  };
+  paint.runs = () => spans;
+  return paint;
 }
 
 export function scrollLayer(textarea, code) {

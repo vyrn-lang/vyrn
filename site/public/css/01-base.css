@@ -29,6 +29,9 @@
 
   --syn-kw: oklch(0.46 0.0959 223.03);
   --syn-str: oklch(0.44 0.11 150);
+  --syn-fn: oklch(0.45 0.13 300);
+  --syn-param: oklch(0.47 0.12 10);
+  --syn-field: oklch(0.46 0.09 115);
   --syn-com: var(--n1);
   --syn-type: var(--navy);
   --syn-num: var(--amber);
@@ -110,6 +113,9 @@
     --scrim: oklch(0.06 0.01 262 / 0.72);
     --syn-kw: oklch(0.77 0.05 255);
     --syn-str: oklch(0.78 0.1 150);
+    --syn-fn: oklch(0.8 0.1 300);
+    --syn-param: oklch(0.82 0.08 10);
+    --syn-field: oklch(0.83 0.09 115);
     --sr-bun: oklch(0.78 0.12 320);
     --lane-build: oklch(0.5 0.004 60);
     --lane-start: oklch(0.9 0.004 60);
@@ -135,6 +141,9 @@
   --scrim: oklch(0.06 0.01 262 / 0.72);
   --syn-kw: oklch(0.77 0.05 255);
   --syn-str: oklch(0.78 0.1 150);
+  --syn-fn: oklch(0.8 0.1 300);
+  --syn-param: oklch(0.82 0.08 10);
+  --syn-field: oklch(0.83 0.09 115);
   --sr-bun: oklch(0.78 0.12 320);
   --lane-build: oklch(0.5 0.004 60);
   --lane-start: oklch(0.9 0.004 60);
