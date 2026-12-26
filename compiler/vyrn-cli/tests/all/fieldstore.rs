@@ -1177,3 +1177,87 @@ fn main() -> Int64 {
         )
     );
 }
+
+/// `?` on a binding hands on a record or a union the binding holds, before the
+/// binding's release frees it.
+#[test]
+fn a_try_of_a_binding_keeps_its_failure() {
+    let dir = scratch("try-held");
+    let file = dir.join("s.vyrn");
+    std::fs::write(
+        &file,
+        r#"import { print } from "std/io"
+
+type Lost = { why: String }
+type Refused = { code: String, why: String }
+type Fault = Lost | Refused
+
+fn next(n: Int64) -> Result<Int64, Fault> {
+    if n == 3 {
+        return Err(Lost("lost \{n}"))
+    }
+    return if n > 3 { Err(Refused { code: "c\{n}", why: "why \{n}" }) } else { Ok(n) }
+}
+
+fn single(n: Int64) -> Result<Int64, Lost> {
+    return if n > 2 { Err(Lost("one \{n}")) } else { Ok(n) }
+}
+
+fn thru(n: Int64) -> Result<Int64, Fault> {
+    let rows = ["row \{n}"]
+    let came = next(n)
+    let m = came?
+    return Ok(m + rows.length)
+}
+
+fn alone(n: Int64) -> Result<Int64, Lost> {
+    let came = single(n)
+    let m = came?
+    return Ok(m)
+}
+
+fn looped(from: Int64) -> Result<Int64, Fault> {
+    let mut n = from
+    while true {
+        let came = next(n)
+        n += came?
+    }
+    return Ok(n)
+}
+
+fn said(r: Result<Int64, Fault>) -> String {
+    return match r {
+        Ok(n) => "\{n}",
+        Err(e) => match e { Lost(why) => why.copy(), Refused(code, why) => code + " " + why },
+    }
+}
+
+fn main() -> Int64 {
+    let kept = [thru(1), thru(3), thru(4), looped(1), looped(2)]
+    let one = alone(3)
+    for r in kept {
+        print(said(r))
+    }
+    print(match one { Ok(n) => "\{n}", Err(e) => e.why.copy() })
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out = vyrn()
+        .arg("run")
+        .arg(&file)
+        .env("VYRN_LEAK_CHECK", "1")
+        .output()
+        .expect("vyrn run");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        (out.status.code(), text.as_ref(), err.as_ref()),
+        (
+            Some(0),
+            "2\nlost 3\nc4 why 4\nc4 why 4\nc4 why 4\none 3\n",
+            ""
+        )
+    );
+}

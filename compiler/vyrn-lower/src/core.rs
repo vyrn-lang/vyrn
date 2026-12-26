@@ -9057,8 +9057,10 @@ impl<'a> Builder<'a> {
                     borrow_root(&sv, owns),
                     &mut fail,
                 )?;
-                self.leave_try(tid, &mut fail)?;
+                // The value takes the failure before the drops free what holds it:
+                // a record or a union is read where the operand keeps it.
                 let value = self.fail_value(fb.first().copied(), *line, &mut fail)?;
+                self.leave_try(tid, &mut fail)?;
                 fail.push(St::Return {
                     value,
                     site: tid,
