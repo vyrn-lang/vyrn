@@ -1573,7 +1573,7 @@ fn size_go(
 }
 
 /// Calls `f` with each type, constructor and const parameter `ty` names.
-fn each_param(ty: &Type, f: &mut impl FnMut(&str)) {
+pub fn each_param(ty: &Type, f: &mut impl FnMut(&str)) {
     walk_type(ty, &mut |t| match t {
         Type::Param(p) => f(p),
         Type::App(head, args) => {

@@ -2168,25 +2168,24 @@ impl<'a> ProtocolMethods<'a> {
 
     /// Each protocol that declares the method `name` and its signature: the
     /// prelude's first, then the program's.
-    fn get(&self, name: &str) -> Vec<(&'a str, &'a MethodSig)> {
+    fn get<'n>(
+        &'n self,
+        name: &'n str,
+    ) -> impl Iterator<Item = (&'a str, &'a MethodSig)> + use<'a, 'n> {
+        let named = move |m: &str, cap: bool| m == name && !cap;
         let prelude = (0..crate::prelude::PROTOCOLS.len())
-            .filter(|&i| {
+            .filter(move |&i| {
                 let p = &crate::prelude::PROTOCOLS[i];
-                p.members
-                    .iter()
-                    .any(|m| m.name == name && m.result_cap.is_none())
+                (p.members.iter()).any(|m| named(m.name, m.result_cap.is_some()))
                     && crate::prelude::protocol_named(self.declared, p.name).is_some()
             })
-            .map(crate::prelude::protocol);
-        let mut out: Vec<(&'a str, &'a MethodSig)> = prelude
-            .flat_map(|p| {
+            .map(crate::prelude::protocol)
+            .flat_map(move |p| {
                 (p.methods.iter())
-                    .filter(|m| m.name == name && m.result_cap.is_none())
+                    .filter(move |m| named(&m.name, m.result_cap.is_some()))
                     .map(move |m| (p.name.as_str(), m))
-            })
-            .collect();
-        out.extend(self.own.get(name).into_iter().flatten().copied());
-        out
+            });
+        prelude.chain(self.own.get(name).into_iter().flatten().copied())
     }
 }
 
@@ -2409,15 +2408,12 @@ struct DeclaredCall<'a> {
 
 impl DeclaredCall<'_> {
     /// The parameters `written` gives, each with its place in the declaration.
-    fn writable(&self) -> Vec<(usize, &TypeParam)> {
+    fn writable(&self) -> impl Iterator<Item = (usize, &TypeParam)> {
         let given = self.params.first().filter(|_| self.dot);
-        let mut out: Vec<(usize, &TypeParam)> =
-            self.type_params.into_iter().flatten().enumerate().collect();
-        out.truncate(self.type_params.map_or(0, |tps| TypeParam::written(tps)));
-        if let Some(recv) = given {
-            out.retain(|(_, tp)| !crate::types::names_param(recv, &tp.name));
-        }
-        out
+        let written = self.type_params.map_or(0, |tps| TypeParam::written(tps));
+        let params = self.type_params.into_iter().flatten().enumerate();
+        (params.take(written))
+            .filter(move |(_, tp)| !given.is_some_and(|r| crate::types::names_param(r, &tp.name)))
     }
 }
 
@@ -3050,9 +3046,9 @@ impl<'a> Checker<'a> {
     /// `Array<T>` down with `T` unsolved.
     fn mentions_open_param(&self, b: &Bound) -> bool {
         match b {
-            Bound::Type(ty) => !self.open_params(ty).is_empty(),
+            Bound::Type(ty) => self.has_open(ty),
             Bound::Const(n) => self.open_const(n),
-            Bound::Ctor(c) => !self.open_params(&c.apply(Vec::new())).is_empty(),
+            Bound::Ctor(c) => self.has_open(&c.apply(Vec::new())),
             Bound::Bool(_) | Bound::Variant(..) => false,
         }
     }
@@ -3068,32 +3064,32 @@ impl<'a> Checker<'a> {
         open
     }
 
-    /// The open parameters in `ty`, type and const, by written name, in
-    /// order, without repeats.
-    fn open_params(&self, ty: &Type) -> Vec<String> {
+    /// Calls `f` with each open parameter in `ty`, type and const, in order.
+    fn each_open(&self, ty: &Type, f: &mut impl FnMut(&str)) {
         let cur = self.frame.borrow();
         let rigid = self.type_params(&cur.name);
+        crate::types::each_param(ty, &mut |n| {
+            if !rigid.is_some_and(|ps| ps.iter().any(|tp| tp.name == *n)) {
+                f(n);
+            }
+        });
+    }
+
+    /// Whether `ty` mentions an open parameter.
+    fn has_open(&self, ty: &Type) -> bool {
+        let mut open = false;
+        self.each_open(ty, &mut |_| open = true);
+        open
+    }
+
+    /// The open parameters in `ty` by written name, without repeats.
+    fn open_params(&self, ty: &Type) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        let mut note = |n: &str| {
+        self.each_open(ty, &mut |n| {
             let w = crate::ast::written_param(n);
-            let bound = rigid.is_some_and(|ps| ps.iter().any(|tp| tp.name == *n));
-            if !bound && !out.iter().any(|o| o == w) {
+            if !out.iter().any(|o| o == w) {
                 out.push(w.to_string());
             }
-        };
-        walk_type(ty, &mut |t| match t {
-            Type::Param(n) => note(n),
-            Type::App(head, args) => {
-                if let Head::Param(n) = head {
-                    note(n);
-                }
-                for a in args {
-                    if let Arg::Const(c) = a {
-                        c.each_param(&mut |n| note(n));
-                    }
-                }
-            }
-            _ => {}
         });
         out
     }
@@ -3102,7 +3098,7 @@ impl<'a> Checker<'a> {
     /// mentions one (`Array<T>`) is not: a backend builds a literal inside
     /// out, so a nested element's type must be known first.
     fn is_open_param(&self, ty: &Type) -> bool {
-        matches!(ty, Type::Param(_)) && !self.open_params(ty).is_empty()
+        matches!(ty, Type::Param(_)) && self.has_open(ty)
     }
 
     /// Refuses a call of a `let`'s clause that takes `value`, of type `vty`,
@@ -4874,7 +4870,7 @@ impl<'a> Checker<'a> {
         let settled = |t: &Type| {
             let mut err = false;
             walk_type(t, &mut |t| err |= *t == Type::Err);
-            !err && self.open_params(t).is_empty()
+            !err && !self.has_open(t)
         };
         let elem = match (found.as_intrinsic(), found.array_of()) {
             (Some((Intrinsic::ArrayN, e, _)), _) if e == w || self.is_open_param(w) => e,
@@ -6098,9 +6094,7 @@ impl<'a> Checker<'a> {
                 let want = case.as_ref().map(|(_, m)| m).or(expected);
                 let got = self.check_struct_lit(expr, name, fields, *line, scope, want, fn_ret)?;
                 Ok(match case {
-                    Some((u, _)) if self.open_params(u).is_empty() && self.assignable(&got, u) => {
-                        u.clone()
-                    }
+                    Some((u, _)) if !self.has_open(u) && self.assignable(&got, u) => u.clone(),
                     _ => got,
                 })
             }
@@ -7741,7 +7735,7 @@ impl<'a> Checker<'a> {
             },
         };
         self.owned_method(callee, &key, name, line)?;
-        let protocol = (self.protocol_methods.get(name).into_iter())
+        let protocol = (self.protocol_methods.get(name))
             .find(|(p, _)| self.implements(p, &key))
             .filter(|_| {
                 let here = self.frame.borrow();
@@ -7776,8 +7770,11 @@ impl<'a> Checker<'a> {
             return Ok(None);
         };
         let role = crate::prelude::row_role(name).map(|r| r.name());
-        let declares = |p: &str| Some(p) != role;
-        if !(self.protocol_methods.get(member).into_iter()).any(|(p, _)| declares(p)) {
+        // Only an impl or a bound gives a type the member: with neither, the
+        // receiver is not typed again.
+        let bounded = !self.frame.borrow().bounds.is_empty();
+        let declares = |p: &str| Some(p) != role && (bounded || self.impls.any_of(p));
+        if !self.protocol_methods.get(member).any(|(p, _)| declares(p)) {
             return Ok(None);
         }
         let ty = self.expr(recv, scope, None, fn_ret)?;
@@ -7862,7 +7859,7 @@ impl<'a> Checker<'a> {
         fn_ret: Option<&Type>,
         line: usize,
     ) -> Result<Type, Diagnostic> {
-        let mut found = (self.protocol_methods.get(name).into_iter())
+        let mut found = (self.protocol_methods.get(name))
             .filter(|(p, sig)| sig.recv.is_none() && self.param_has_bound(f, p));
         let Some((proto, sig)) = found.next() else {
             let bound = (self.frame.borrow().bounds.get(f))
@@ -7932,7 +7929,7 @@ impl<'a> Checker<'a> {
         fn_ret: Option<&Type>,
         line: usize,
     ) -> Result<Type, Diagnostic> {
-        let mut candidates = self.protocol_methods.get(name);
+        let mut candidates: Vec<_> = self.protocol_methods.get(name).collect();
         let written = receiver_text(args.first());
         if let Some(p) = via {
             candidates.retain(|(q, _)| *q == p);
@@ -9028,7 +9025,7 @@ impl<'a> Checker<'a> {
                         let ps = &self.functions[f.index()].params;
                         ps.iter().filter(|p| p.default.is_some()).count()
                     }),
-                    type_params: d.writable().len(),
+                    type_params: d.writable().count(),
                     recv: recv.is_some(),
                 };
                 *self.pending_call.borrow_mut() = Some(decl);
@@ -9058,14 +9055,10 @@ impl<'a> Checker<'a> {
             // Written type arguments seed the solve in declaration order; the
             // arguments infer the rest. They are the only source for a
             // parameter only in the result, such as `fromJson<T>`'s.
-            if !d.written.is_empty() && d.written.len() > d.writable().len() {
+            if !d.written.is_empty() && d.written.len() > d.writable().count() {
                 return refused();
             }
-            let writable = match d.written {
-                [] => Vec::new(),
-                _ => d.writable(),
-            };
-            for (i, ((at, tp), a)) in writable.into_iter().zip(d.written).enumerate() {
+            for (i, ((at, tp), a)) in d.writable().zip(d.written).enumerate() {
                 let f = &pairs[at].1;
                 self.check_kind(&DeclName(shown), i, tp, a, line)?;
                 if let Arg::Type(ty) = a {
@@ -9529,7 +9522,7 @@ impl<'a> Checker<'a> {
                 let mut inner = self.lambda_scope(params, &ptys, scope)?;
                 let mut locals: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
                 self.check_lambda_body_captures(body, scope, &mut locals, *lline)?;
-                let ret_known = self.open_params(&ret).is_empty();
+                let ret_known = !self.has_open(&ret);
                 let bare = matches!(ret, Type::Param(_) | Type::App(Head::Param(_), _));
                 let body_ty = match body {
                     LambdaBody::Expr(e) => {
@@ -9568,7 +9561,7 @@ impl<'a> Checker<'a> {
                         }
                         _ => {}
                     });
-                } else if !ret_known && self.open_params(&body_ty).is_empty() {
+                } else if !ret_known && !self.has_open(&body_ty) {
                     self.unify(&ret, &body_ty, subst, *lline)?;
                 }
                 let mut sig = crate::types::substitute(expected_fn, subst);
@@ -9671,7 +9664,7 @@ impl<'a> Checker<'a> {
     fn returned(&self, b: &Block, scope: &Scope, want: &Type) -> Type {
         let grown = self.grown();
         let mut joined: Option<Type> = None;
-        let says = |t: &Type| *t != Type::Err && self.open_params(t).is_empty();
+        let says = |t: &Type| *t != Type::Err && !self.has_open(t);
         self.unrecorded(|| {
             self.block(b, want, &mut scope.clone());
             // Joining two members reads declarations, which writes `acc`.
