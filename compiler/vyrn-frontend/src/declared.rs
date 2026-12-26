@@ -241,9 +241,7 @@ impl Owned {
         owns_heap_as(ty, &*self.types, self.params_own)
     }
 
-    /// Whether `name` is a declared `release` body. A consume-match inside one
-    /// must not free its payload boxes: the caller of the release walks them
-    /// afterwards.
+    /// Whether `name` is a declared `release` body.
     pub fn is_release_fn(&self, name: &str) -> bool {
         self.impls.values().any(|f| f == name)
     }
