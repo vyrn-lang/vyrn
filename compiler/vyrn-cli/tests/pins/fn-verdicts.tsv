@@ -2683,6 +2683,8 @@ std/components.vyrn	tabSelected	yes	no, `tabs` is Array<Tab>, not an integer, Fl
 std/components.vyrn	picked	yes	no, `values` is Array<String>, not an integer, Float32, Bool or a read array of one
 std/components.vyrn	where$pDateText	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
 std/components.vyrn	where$cDateText	no, it calls `panic`	no, its effect set is trap
+std/components.vyrn	where$pShortcut	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/components.vyrn	where$cShortcut	no, it calls `panic`	no, its effect set is trap
 std/components.vyrn	where$pToastSeconds	yes	yes, emulated Int64
 std/components.vyrn	where$cToastSeconds	no, it calls `panic`	no, its effect set is trap
 std/connect.vyrn	connectIsNamedType	yes	no, `spelling` is String, not an integer, Float32, Bool or a read array of one
