@@ -6740,9 +6740,8 @@ fn resolve_aliases(
     // even where the root declares none: a `test` host adds its own, and a root
     // without a `main` is no program.
     for m in modules.iter().filter(|m| m.key != root_key) {
-        let clashes = import_locals(&m.program).contains(ENTRY);
         let declares = |f: &Function| f.name == ENTRY && !f.is_extern;
-        if !clashes && m.program.functions.iter().any(declares) {
+        if m.program.functions.iter().any(declares) && !import_locals(&m.program).contains(ENTRY) {
             rename_apart(&mut foreign_renames, &m.key, ENTRY);
         }
     }
