@@ -482,6 +482,7 @@ mod tests {
     fn seed_types() -> HashMap<String, TypeDecl> {
         let d = |name: &str, base: Type, params: Vec<String>| TypeDecl {
             proved: false,
+            type_bounds: Default::default(),
             written: None,
             sum: None,
             name: name.to_string(),
@@ -631,6 +632,7 @@ mod tests {
             "MaybeInt".to_string(),
             TypeDecl {
                 proved: false,
+                type_bounds: Default::default(),
                 written: None,
                 sum: None,
                 name: "MaybeInt".to_string(),
@@ -669,6 +671,7 @@ mod tests {
             "L".to_string(),
             TypeDecl {
                 proved: false,
+                type_bounds: Default::default(),
                 written: None,
                 sum: None,
                 name: "L".to_string(),

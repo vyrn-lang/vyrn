@@ -771,6 +771,7 @@ mod tests {
             "Tree".to_string(),
             TypeDecl {
                 proved: false,
+                type_bounds: Default::default(),
                 written: None,
                 sum: None,
                 name: "Tree".to_string(),

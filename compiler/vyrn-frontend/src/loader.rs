@@ -7503,6 +7503,9 @@ impl NsResolver<'_> {
                 continue;
             }
             self.rewrite_type(&mut t.base);
+            for b in t.type_bounds.values_mut().flatten() {
+                self.resolve_bound(&mut b.protocol, t.line);
+            }
             if let Some(pred) = &mut t.predicate {
                 let locals: HashSet<String> = std::iter::once("value".to_string()).collect();
                 body_expr_mut(pred, &locals, self);
@@ -8418,6 +8421,9 @@ fn link(
             }
             for n in type_names(&t.base) {
                 check_name(&n, t.line, "type", &mut errors);
+            }
+            for b in t.type_bounds.values().flatten() {
+                check_name(&b.protocol, t.line, "protocol", &mut errors);
             }
             for a in &t.annotations {
                 check_name(a.name(), a.line, "annotation", &mut errors);
@@ -9439,6 +9445,7 @@ fn parse_reached(
         let impls = modules.iter().flat_map(|m| m.program.impls.iter());
         let named: HashSet<&str> = (fns.map(|f| &f.type_bounds))
             .chain(impls.map(|i| &i.type_bounds))
+            .chain((modules.iter().flat_map(|m| &m.program.type_decls)).map(|t| &t.type_bounds))
             .flat_map(|b| b.values().flatten().map(|b| b.protocol.as_str()))
             .collect();
         let (now, rest): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|(mi, p, at)| {
@@ -10569,6 +10576,9 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
     // The prelude's types name each other, whatever the module calls its own.
     for t in p.type_decls.iter_mut().filter(|t| !is_injected(t)) {
         rewrite_type(&mut t.base, map);
+        for b in t.type_bounds.values_mut().flatten() {
+            ren(map, &mut b.protocol);
+        }
         // A refinement predicate and an annotation have no locals of their own.
         let anns = t.annotations.iter_mut().map(|a| &mut a.expr);
         for e in t.predicate.iter_mut().chain(anns) {

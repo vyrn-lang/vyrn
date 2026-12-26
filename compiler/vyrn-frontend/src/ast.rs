@@ -1040,6 +1040,9 @@ pub struct TypeDecl {
     pub module: Option<Name>,
     pub doc: Option<String>,
     pub type_params: Vec<TypeParam>,
+    /// As [`Function::type_bounds`]: `K: Hashable` holds in the declaration, and
+    /// each use of its name shows it.
+    pub type_bounds: Bounds,
     pub base: Type,
     /// A predicate over the variable `value`.
     pub predicate: Option<Expr>,

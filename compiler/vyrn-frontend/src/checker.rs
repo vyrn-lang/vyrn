@@ -3258,6 +3258,22 @@ impl<'a> Checker<'a> {
                 for a in args.iter().filter_map(Arg::ty) {
                     self.ensure_type_exists(a, line)?;
                 }
+                for (tp, a) in d.type_params.iter().zip(args) {
+                    let bs = d.type_bounds.get(&tp.name).into_iter().flatten();
+                    for (b, a) in bs.filter_map(|b| Some((b, a.ty()?))) {
+                        if !self.satisfies(a, b) {
+                            let shown = DeclName(name);
+                            return Err(cerr!(
+                                line,
+                                BoundUnsatisfied,
+                                shown,
+                                tp = &tp.name,
+                                b,
+                                concrete = a
+                            ));
+                        }
+                    }
+                }
             }
             // A key implements `Hashable`: a built-in type where std/builtins
             // says so, a parameter by its bound, or a user type by its impl.
@@ -3775,9 +3791,6 @@ impl<'a> Checker<'a> {
     ) -> Result<(), Diagnostic> {
         let mut defaulted = false;
         for (i, tp) in tps.iter().enumerate() {
-            if let (Kind::Type, Some(kind)) = (&tp.kind, &tp.refined) {
-                return Err(cerr!(line, KindNotInteger, tp = &tp.name, kind));
-            }
             match &tp.default {
                 Some(d) => {
                     defaulted = true;
@@ -3795,15 +3808,23 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// Checks a type declaration with its const parameters in scope.
+    /// Checks a type declaration with its const parameters and its bounds in
+    /// scope.
     fn check_type_decl(&self, t: &TypeDecl) -> Result<(), Diagnostic> {
         let outer = std::mem::replace(
             &mut self.frame.borrow_mut().consts,
             consts_of(&t.type_params),
         );
+        for (tp, b) in (t.type_bounds.iter()).flat_map(|(tp, bs)| bs.iter().map(move |b| (tp, b))) {
+            if !self.is_protocol(&b.protocol) {
+                return Err(cerr!(t.line, KindNotInteger, tp, kind = &b.protocol));
+            }
+        }
+        let bounds = std::mem::replace(&mut self.frame.borrow_mut().bounds, t.type_bounds.clone());
         let r = (self.check_type_params(&t.name, &t.type_params, t.line))
             .and_then(|()| self.check_type_decl_body(t));
-        self.frame.borrow_mut().consts = outer;
+        let mut frame = self.frame.borrow_mut();
+        (frame.consts, frame.bounds) = (outer, bounds);
         r
     }
 

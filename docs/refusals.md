@@ -433,7 +433,7 @@ argument {i} of `{name}` is {got}, and the parameter is {want}
 
 ## KindNotInteger
 
-`{tp}` is bounded by `{kind}`, which is no integer type with a `where` clause
+`{tp}` is bounded by `{kind}`, which is no protocol and no integer type with a `where` clause
 
 [Example](../compiler/vyrn-cli/tests/check/row_kind_not_integer.vyrn)
 

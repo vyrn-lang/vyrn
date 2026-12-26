@@ -2335,6 +2335,7 @@ pub fn instance<'a>(ty: &Type, types: &'a dyn Decls) -> Option<Cow<'a, TypeDecl>
         Type::App(..) => Cow::Owned(TypeDecl {
             name: ty.to_string(),
             type_params: Vec::new(),
+            type_bounds: Default::default(),
             base: based(ty, types, |_| true)?,
             sum: None,
             ..d.clone()
