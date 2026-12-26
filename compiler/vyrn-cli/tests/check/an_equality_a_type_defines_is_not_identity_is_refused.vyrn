@@ -1,0 +1,51 @@
+// `==` of a type parameter is the type's own: a `Float64` that is no number
+// is not equal to itself, and an `impl Eq` may answer anything.
+fn same(a: Float64, b: Float64) -> Bool {
+    return a == b
+}
+fn floats(xs: Array<Float64>, c: Float64) -> Bool where value ==> all(k in 0..1, same(xs[k], c)) {
+    if xs.length < 2 {
+        return false
+    }
+    return same(xs[1], c)
+}
+
+fn itself(a: Float64) -> Int64 where value == 1 {
+    if a == a {
+        return 1
+    }
+    return 0
+} proof {
+    case result => omega
+}
+
+fn first<T: Eq>(xs: Array<T>) -> Int64 where value == 1 {
+    if xs.length == 0 {
+        return 1
+    }
+    if xs[0] == xs[0] {
+        return 1
+    }
+    return 0
+} proof {
+    case result => omega
+}
+fn firstOf(x: Float64) -> Int64 {
+    return first<Float64>([x])
+}
+
+fn through<T: Eq>(a: T, b: T, c: T) -> Int64 where value == 1 {
+    if a == b && b == c {
+        if a == c {
+        return 1
+    }
+        return 0
+    }
+    return 1
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

@@ -1,0 +1,45 @@
+// A removed check beside a loop rule the proof cannot show at this order:
+// the search for a proof keeps the check and ends.
+import { Order, Elem, Asc, before } from "std/order"
+
+fn small(idx: Array<Int64>, lo: Int64) -> Bool
+where value ==> all(k in 0..idx.length, idx[k] >= lo) {
+    let mut i = 0
+    while i < idx.length where 0 <= i && all(k in 0..i, idx[k] >= lo) {
+        if idx[i] < lo {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn pick<O: Order>(xs: Array<Elem<O>>, key: Elem<O>, idx: Array<Int64>, ys: Array<Int64>) -> Bool
+where value ==> all(k in 0..xs.length, before<O>(xs[k], key)) {
+    if ys.length < 2 {
+        return false
+    }
+    if !small(idx, 0) {
+        return false
+    }
+    let mut n = 0
+    let mut i = 0
+    while i < xs.length where 0 <= i && all(k in 0..i, before<O>(xs[k], key)) {
+        n = ys[1]
+        if i < idx.length && i < ys.length {
+            n = ys[i]
+        }
+        if !before<O>(xs[i], key) {
+            return false
+        }
+        i = i + 1
+    }
+    return n < 9
+}
+
+fn main() -> Int64 {
+    if pick<Asc<Int64>>([1, 2], 3, [0, 1], [7, 8]) {
+        return 0
+    }
+    return 1
+}

@@ -649,6 +649,13 @@ reads are supposed too: `oneWay` for an order's `before`, and `inTurn` for
 the `Step`: that it does what the body does, and that each thing it supposes
 holds of every run.
 
+A slot stands for less than a value where the value is no word: a string or an
+inner array is its length there, and a record in an array is one word for each
+field. A relation reads an argument only where one word is one value
+(`Slots::word`): an integer, a `Bool` or a value of a type parameter. `==` of a
+type parameter is any answer, since the type's own `impl Eq` gives it. A row
+the model does not read sets each word it may write to any value.
+
 `bodyproof::prove` walks the step forward from a state of unknown words and
 arrays and builds the proof of `wp`. A value is held as a term, a shape over
 atoms and a `Poly`, by which the search finds a certificate; the proof it
