@@ -1,0 +1,43 @@
+<script>
+import { Share, barOrientation, percentOf } from "std/components"
+
+props {
+    /// The id of the first pane, which the bar moves.
+    id: String,
+    /// The accessible name of the bar, such as what the first pane holds.
+    label: String,
+    /// The share of the first pane at the start.
+    share: Share = "1/2",
+    /// The least share of the first pane, in percent.
+    min: Int64 = 10,
+    /// The greatest share of the first pane, in percent.
+    max: Int64 = 90,
+    /// Puts the second pane under the first, not beside it.
+    stacked: Bool = false,
+}
+</script>
+<template>
+<div class="sides" :data-share="share" :data-stacked="stacked">
+    <div class="pane" :id="id"><slot name="start"/></div>
+    <div class="bar" role="separator" tabindex="0" :aria-label="label" :aria-controls="id" :aria-orientation="barOrientation(stacked)" :aria-valuenow="percentOf(share)" :aria-valuemin="min" :aria-valuemax="max"></div>
+    <div class="pane"><slot/></div>
+</div>
+</template>
+<style>
+.sides { display: grid; grid-template: minmax(0, 1fr) / minmax(0, var(--at)) auto minmax(0, 1fr); }
+.sides[data-stacked="true"] { grid-template: minmax(0, var(--at)) auto minmax(0, 1fr) / minmax(0, 1fr); }
+.sides[data-share="1/4"] { --at: 25%; }
+.sides[data-share="1/3"] { --at: 33%; }
+.sides[data-share="1/2"] { --at: 50%; }
+.sides[data-share="2/3"] { --at: 67%; }
+.sides[data-share="3/4"] { --at: 75%; }
+.pane { min-width: 0; min-height: 0; overflow: auto; }
+.bar { position: relative; width: 0.5rem; cursor: col-resize; touch-action: none; }
+.sides[data-stacked="true"] > .bar { width: auto; height: 0.5rem; cursor: row-resize; }
+/* The pointer takes the bar within 24 pixels, as WCAG 2.5.8 asks. */
+.bar::after { content: ""; position: absolute; z-index: 1; inset: 0 -0.5rem; }
+.sides[data-stacked="true"] > .bar::after { inset: -0.5rem 0; }
+@media (scripting: none) {
+    .bar { pointer-events: none; }
+}
+</style>

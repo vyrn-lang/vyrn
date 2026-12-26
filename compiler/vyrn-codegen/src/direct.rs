@@ -12733,7 +12733,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                             self.core_w.slot.set(*n, s);
                         }
                         (Some(d), Some(p))
-                    } else if body.names[n.index()].source.starts_with('@') {
+                    } else if body.names[n.index()].source.starts_with('@') && !core_copy(rhs) {
                         (None, None)
                     } else {
                         let off = self.core_slot(b, *n, &r, line)?;
@@ -17700,6 +17700,13 @@ fn core_lets<'r>(s: &'r St, out: &mut Vec<(Name, &'r Rhs)>) {
         St::Let(n, rhs) => Some((*n, rhs)),
         _ => None,
     }));
+}
+
+/// Whether `rhs` is `x.copy()`. A copy of a layout that owns no heap answers with the
+/// address of `x`, whose slot ends with `x` and whose bytes a later row may write, so
+/// the copy's name takes a slot of its own.
+fn core_copy(rhs: &Rhs) -> bool {
+    matches!(rhs, Rhs::Call { callee, .. } if callee == vyrn_lower::core::COPY)
 }
 
 /// `ss` and every list of rows inside it, each before the lists inside it.

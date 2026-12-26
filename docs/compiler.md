@@ -681,9 +681,11 @@ Rust: std/logic does not model the state.
 
 A build leaves out a check the walk removed only where the kernel also proves
 the whole body without it. `World::keep_unproved` asks `vcgen::removed` for one
-proof of every removed row, each kept row assumed. Where none closes it asks
-for each half with the rest run, down to a row alone, and keeps a row no proof
-shows (`check::Why::NoProof`). What the walk assumed of callers, callees and
+proof of every removed row, each kept row assumed. A row no search shows is a
+kept one from there on, so that proof names each row it leaves out and shows
+the rest. Where a goal of no row stays open, or the proof runs past its limit,
+it asks for each half with the rest run, down to a row alone. A row no proof
+shows is kept (`check::Why::NoProof`). What the walk assumed of callers, callees and
 types is a `Contracts` each body proves, a greatest fixpoint
 (`World::contracts`). An analysis that feeds no emitter, an editor's, shows
 what the walk removed.

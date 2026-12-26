@@ -1,0 +1,3 @@
+<template>
+<Rating label="How was your stay?" name="stay" :value="4"/>
+</template>

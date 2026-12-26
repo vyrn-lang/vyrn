@@ -1504,6 +1504,9 @@ pub const PAR_SPEC: &str = "std/par";
 /// [`crate::gen::REGEX_ISLAND`] ([`backtracking_refs`]).
 pub const REGEX_SPEC: &str = "std/regex";
 
+/// The function a program starts at, where the root module declares it.
+const ENTRY: &str = "main";
+
 /// The reserved prefix of every `std/task` declaration.
 pub const TASK_PREFIX: &str = "task$";
 
@@ -6732,6 +6735,17 @@ fn resolve_aliases(
         }
     }
 
+    // The root's `main` is the entry point, which every backend reaches by that
+    // spelling. An imported module's is an ordinary function, so it is renamed
+    // even where the root declares none: a `test` host adds its own, and a root
+    // without a `main` is no program.
+    for m in modules.iter().filter(|m| m.key != root_key) {
+        let declares = |f: &Function| f.name == ENTRY && !f.is_extern;
+        if m.program.functions.iter().any(declares) && !import_locals(&m.program).contains(ENTRY) {
+            rename_apart(&mut foreign_renames, &m.key, ENTRY);
+        }
+    }
+
     // Name privacy: a non-exported decl is invisible outside its
     // module, so it never forces a consumer to rename. If its name also appears
     // in another module, it is renamed to a fresh symbol; nothing can import it
@@ -6762,10 +6776,8 @@ fn resolve_aliases(
             if imported.contains(name) {
                 continue;
             }
-            // The root's `main` is the entry point every backend reaches by
-            // that spelling, so it never renames, even when an imported module
-            // declares a `main` too. A non-root `main` renames.
-            if m.key == root_key && name == "main" {
+            // The root's never renames, and any other already has.
+            if name == ENTRY {
                 continue;
             }
             // A protocol method name is not a free-function name: `x.m(..)`

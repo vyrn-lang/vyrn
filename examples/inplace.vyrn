@@ -1,7 +1,7 @@
 // A sum of series that builds one new array however many terms it has. `Add`
 // builds a value; `AddAssign` adds into the left operand, and the compiler
 // calls it where nothing reads that operand again: a temporary, and `sum` in
-// `sum = sum + x`.
+// `sum += x`, which is `sum = sum + x`.
 
 import { print } from "std/io"
 
@@ -88,7 +88,7 @@ fn main() -> Int64 {
     print(show(total(a, b, c)))
     let mut sum = series(0)
     for i in 0..3 {
-        sum = sum + a
+        sum += a
     }
     // The right side reads `sum`, so this one builds.
     sum = sum + sum

@@ -1,0 +1,26 @@
+<script>
+import { Choice, ChoiceGroup } from "std/components"
+
+fn regions() -> Array<ChoiceGroup> {
+    return [
+        ChoiceGroup {
+            label: "Europe",
+            choices: [
+                Choice { value: "eu-north", label: "Stockholm" },
+                Choice { value: "eu-west", label: "Dublin" },
+            ],
+        },
+        ChoiceGroup {
+            label: "Asia",
+            choices: [
+                Choice { value: "ap-east", label: "Tokyo" },
+                Choice { value: "ap-south", label: "Mumbai" },
+            ],
+        },
+    ]
+}
+</script>
+
+<template>
+<Listbox label="Regions" name="regions" :groups="regions()" several :values='["eu-north"]'/>
+</template>

@@ -1,0 +1,6 @@
+// `t op= x` is a statement.
+fn main() -> Int64 {
+    let mut n = 1
+    let m = n += 1
+    return m
+}
