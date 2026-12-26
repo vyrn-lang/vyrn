@@ -5083,33 +5083,35 @@ test \"t\" {{ assert(c(1) == 1) }}"
         (crate::prelude::METHODS.iter()).map(|m| (m.name, m.internal()))
     }
 
-    /// A method spelling decides from a name, before any type is known. That is
-    /// safe only while the name means the builtin alone: it is in
-    /// `checker::RESERVED`, or a declaration of the name keeps the written call. `movecheck::every_view_and_sink_name_is_reserved` checks the same
-    /// hazard for its list.
+    /// A member that a type or a protocol of the module declares takes a method-form
+    /// builtin's name; a function or an import of that name takes nothing, since a dot
+    /// call never reaches it.
     #[test]
-    fn every_method_builtin_is_reserved_or_shadowable() {
+    fn only_a_member_takes_a_method_builtin_name() {
+        let main =
+            |surface: &str| format!("\nfn main() -> Int64 {{ let y = 1\n return y.{surface}() }}");
         for (surface, internal) in methods() {
             if crate::checker::RESERVED.contains(&surface) {
                 continue;
             }
-            let p = parse_src(&format!(
-                "fn {surface}(x: Int64) -> Int64 {{ return x }}\n\
-                 fn main() -> Int64 {{ let y = 1\n return y.{surface}() }}"
-            ));
-            assert_eq!(
-                first_call(&p),
-                surface,
-                "`{surface}` is neither reserved nor given back, so a declaration \
-                 of that name is unreachable in method form and `{internal}` \
-                 answers instead"
-            );
-            // An import takes it back too, under its local spelling.
-            let p = parse_src(&format!(
-                "import {{ {surface} }} from \"lib\"\n\
-                 fn main() -> Int64 {{ let y = 1\n return y.{surface}() }}"
-            ));
-            assert_eq!(first_call(&p), surface, "an import of `{surface}`");
+            for (item, called) in [
+                (
+                    format!("fn {surface}(x: Int64) -> Int64 {{ return x }}"),
+                    internal,
+                ),
+                (format!("import {{ {surface} }} from \"lib\""), internal),
+                (
+                    format!("protocol P {{ fn {surface}(self) -> Int64 }}"),
+                    surface,
+                ),
+                (
+                    format!("impl T {{ fn {surface}(self) -> Int64 {{ return 1 }} }}"),
+                    surface,
+                ),
+            ] {
+                let p = parse_src(&(item.clone() + &main(surface)));
+                assert_eq!(first_call(&p), called, "{item}");
+            }
         }
     }
 

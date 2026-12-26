@@ -196,7 +196,6 @@ Decl = Import / PropDecl / TypeDecl / FnDecl / GenFn / MutFn / Protocol / Contra
 Import = i:'import' ( '*' ('as' / ^ImportStarAs(found=found)@(i,here)!) ns:Ident ('from' / ^ImportStarFrom(ns=ns, found=found)@(i,here)!) Source
                     / 'type'? '{' ('}' ^ImportEmpty@(i,here) / list ImportName sep ',' until '}' '}')
                       ('from' / ^ImportFrom(found=found)@(i,here)!) Source ) ';'?
-// The host reads the names a module answers to as these close.
 ImportName = Ident ('as' Ident)?
 DeclName = Ident
 Source = plainStr / &(ident '(') ident Args / ?quote splice / ^ImportPathExpected(found=found)@(i,here)
@@ -256,7 +255,7 @@ Extern = &('extern' 'fn') 'extern' 'fn' DeclName Params ('->' Type)?
 Foreign = &('extern' plainStr ('fn' / 'type')) 'extern' plainStr
           ( 'type' DeclName ';'? / 'fn' DeclName Params ('->' Type)? ( &'{' ^ExternBody / ';'? ) )
 // A function the machine supplies: a signature, a doc, the clause a call assumes and the
-// effects a call has. Its name is no DeclName, so it answers to no method spelling: the
+// effects a call has. Its name is no MemberName, so it answers to no method spelling: the
 // module that declares a builtin's method (std/arrays) still calls the builtin.
 Intrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? Params Ret? ('where' Expr)? Effects? ';'?
 // A type the compiler supplies: its spelling and operations are the compiler's, and the
@@ -320,7 +319,9 @@ POperator = &('operator' (ident / '-' / '~')) 'operator' Expr '=>' Expr ';'?
 PLet = 'let' Ident ':' Type ';'?
 PMethod = 'fn' PName TypeBinder? '(' MParams ')' ('->' RCap? Type)? ('where' Expr)? ';'?
 // A member's name: its binder's names are in scope until the member closes.
-PName = DeclName
+PName = MemberName
+// The host reads the members a module's types and protocols answer to as these close.
+MemberName = DeclName
 MName = Ident
 // A member's parameters: `self`, typed or not, first, or none for a static.
 MParams = &(SelfCap? 'self') Recv 'self' (':' Type)? (',' MParam)* / list MParam sep ',' until ')'
@@ -354,10 +355,10 @@ IMethod = &('intrinsic' 'fn') 'intrinsic' ISig ';'? / ISig SkimBody
 ISig = 'fn' MName TypeBinder? '(' MParams ')' ('->' RCap? Type ('where' Guard? +nostruct(Expr))?)?
 // A type's own function: a method takes `self` first, a static takes none.
 OItem = doc* (&'}' / &'@' ^AnnotationTarget / OIntrinsic / OFn)
-// A builtin's declaration: as an Intrinsic's, its name is no DeclName.
+// A builtin's declaration: as an Intrinsic's, its name is no MemberName.
 OIntrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' Param)* / list Param sep ',' until ')') ')'
              Ret? ('where' Guard? Expr)? ';'?
-OFn = 'fn' name:DeclName TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' +defaults(Param))* / list +defaults(Param) sep ',' until ')') ')'
+OFn = 'fn' name:MemberName TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' +defaults(Param))* / list +defaults(Param) sep ',' until ')') ')'
       Ret? ('where' Guard? +nostruct(Expr))? SkimBody
 
 // ------------------------------------------------------------------ types

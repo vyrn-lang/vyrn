@@ -7536,16 +7536,18 @@ impl<'a> Builder<'a> {
         })
     }
 
-    /// Whether `e` is `x.length` on a type whose `impl Length` answers it,
-    /// which the checker types as the member's call.
-    fn calls_length(&self, e: &Expr) -> bool {
+    /// The function `e` calls where it is `x.length` on a type whose
+    /// `impl Length` answers it, which the checker types as the member's call.
+    /// A function of the program named `length` is another one.
+    fn length_member(&self, e: &Expr) -> Option<String> {
         let Expr::Field { expr, field, .. } = e else {
-            return false;
+            return None;
         };
         let (impls, length) = (&self.program.impls, Role::Length.name());
-        field == prelude::LENGTH
-            && impls.any_of(length)
-            && (self.ty_of(expr)).is_ok_and(|t| impls.has_member(length, &t, field))
+        if field != prelude::LENGTH || !impls.any_of(length) {
+            return None;
+        }
+        impls.method(length, &*self.ty_of(expr).ok()?, field)
     }
 
     /// Whether reading `e` forces a `lazy` field at some step. Such a read
@@ -8139,7 +8141,7 @@ impl<'a> Builder<'a> {
         let fields = field_reads(body, locals, &|root, x| {
             (self.lookup(root)).is_some_and(|n| owner(&Val::Name(n)))
                 && !self.forces(x)
-                && !self.calls_length(x)
+                && self.length_member(x).is_none()
                 && self.ty_of(x).is_ok_and(|t| !self.owns(&t))
         });
         let mut caps = Vec::new();
@@ -8824,9 +8826,9 @@ impl<'a> Builder<'a> {
                 if let Some(inner) = self.deferred_of(e) {
                     return Ok(self.force(e, inner, out)?);
                 }
-                if self.calls_length(e) {
+                if let Some(member) = self.length_member(e) {
                     let recv = std::slice::from_ref(&**expr);
-                    return self.call(field, recv, e.line(), Some(Type::Int), None, out);
+                    return self.call(&member, recv, e.line(), Some(Type::Int), None, out);
                 }
                 if self.copies_a_part(e) {
                     return self.copy_of(e, out);
@@ -9605,7 +9607,7 @@ impl<'a> Builder<'a> {
             // A `lazy` field's place holds the thunk; a read through it is a
             // read of the forced value (`h.f.n`).
             Expr::Field { expr, field, .. }
-                if self.deferred_of(e).is_none() && !self.calls_length(e) =>
+                if self.deferred_of(e).is_none() && self.length_member(e).is_none() =>
             {
                 let base = self.place(expr, out)?;
                 Ok(Place::Field(Box::new(base), field.clone()))
