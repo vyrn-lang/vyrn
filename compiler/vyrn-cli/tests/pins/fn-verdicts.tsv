@@ -2903,9 +2903,19 @@ std/codecs.vyrn	urlDecode	yes	no, its effect set is alloc
 std/columns.vyrn	columns	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
 std/columns.vyrn	columnsOf	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
 std/columns.vyrn	columnsType	yes	no, its effect set is gen-only
+std/components.vyrn	oneGroup	yes	no, its effect set is alloc
+std/components.vyrn	looseChoices	yes	no, its effect set is alloc
+std/components.vyrn	headedGroups	yes	no, its effect set is alloc
+std/components.vyrn	chosenLabels	yes	no, its effect set is alloc
+std/components.vyrn	choiceInput	yes	no, the result is String, not an integer, Float32, Bool or a read array of one
+std/components.vyrn	dayList	yes	no, its effect set is alloc
 std/components.vyrn	given	yes	no, its effect set is alloc
 std/components.vyrn	currentPage	yes	no, its effect set is alloc
 std/components.vyrn	tabSelected	yes	no, `tabs` is Array<Tab>, not an integer, Float32, Bool or a read array of one
+std/components.vyrn	where$pDateText	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/components.vyrn	where$cDateText	no, it calls `panic`	no, its effect set is trap
+std/components.vyrn	where$pToastSeconds	yes	yes, emulated Int64
+std/components.vyrn	where$cToastSeconds	no, it calls `panic`	no, its effect set is trap
 std/connect.vyrn	connectIsNamedType	yes	no, `spelling` is String, not an integer, Float32, Bool or a read array of one
 std/connect.vyrn	connectServiceName	yes	no, its effect set is alloc
 std/connect.vyrn	connectValidateContract	no, it calls `reportHere`, which is not trap-free	no, its effect set is alloc, trap, gen-only
@@ -4496,8 +4506,8 @@ std/uikit.vyrn	where$pButtonCommand	yes	no, `value` is String, not an integer, F
 std/uikit.vyrn	where$cButtonCommand	no, it calls `panic`	no, its effect set is trap
 std/uikit.vyrn	where$pColorText	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
 std/uikit.vyrn	where$cColorText	no, it calls `panic`	no, its effect set is trap
-std/uikit.vyrn	where$pDateText	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
-std/uikit.vyrn	where$cDateText	no, it calls `panic`	no, its effect set is trap
+std/uikit.vyrn	where$pCorner	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/uikit.vyrn	where$cCorner	no, it calls `panic`	no, its effect set is trap
 std/uikit.vyrn	where$pFieldKind	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
 std/uikit.vyrn	where$cFieldKind	no, it calls `panic`	no, its effect set is trap
 std/uikit.vyrn	where$pGroupLook	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
