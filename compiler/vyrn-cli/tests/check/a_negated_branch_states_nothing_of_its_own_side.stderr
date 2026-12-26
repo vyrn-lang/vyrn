@@ -1,0 +1,2 @@
+a_negated_branch_states_nothing_of_its_own_side.vyrn:13:0: the call to `need` needs `m.has(value)`, and nothing shows it holds here
+a_negated_branch_states_nothing_of_its_own_side.vyrn:15:0: this call drops `m.has(value)`, which the call to `need` on line 16 needs

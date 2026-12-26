@@ -1,0 +1,50 @@
+// The requests `tests/all/fetch.rs` counts the connections of. Its server names
+// the connection and the request on it in each answer; the port here is a
+// placeholder the test replaces.
+import { print } from "std/io"
+import { fetch, FetchRequest } from "std/fetch"
+import { sleep } from "std/task"
+
+let upstream = "http://127.0.0.1:1"
+
+fn ask(method: String, path: String) -> String {
+    let body = if method == "POST" { bytes("hi") } else { [] }
+    return match await fetch(FetchRequest { method: method.copy(), url: upstream + path, headers: [], body: body }) {
+        Ok(r) => "\{method} \{path}: \{r.status} \{r.bodyText() ?? "?"}",
+        Err(_) => "\{method} \{path}: no answer",
+    }
+}
+
+fn main() -> Int64 {
+    print(await ask("GET", "/a"))
+    print(await ask("GET", "/b c?d#e"))
+    print(await ask("HEAD", "/head"))
+    print(await ask("GET", "/chunks"))
+    print(await ask("GET", "/lines"))
+    print(await ask("GET", "/early"))
+    // The server closes after this one, and the next request finds that out.
+    print(await ask("GET", "/shut"))
+    await sleep(50)
+    print(await ask("GET", "/after"))
+    // The server takes this one on a used connection and leaves without an answer: a GET
+    // goes again, and a POST does not.
+    print(await ask("GET", "/drop"))
+    print(await ask("POST", "/post"))
+    print(await ask("POST", "/drop"))
+    print(await ask("GET", "/close"))
+    print(await ask("GET", "/more"))
+    print(await ask("GET", "/again"))
+    // An answer with two lengths ends its connection.
+    print(await ask("GET", "/both"))
+    print(await ask("GET", "/then"))
+    print(await ask("GET", "/notices"))
+    match await fetch(FetchRequest { method: "GET", url: upstream + "/cookies", headers: [], body: [] }) {
+        Ok(r) => {
+            for h in r.headers {
+                print("\{h.name}: \{h.value}")
+            }
+        },
+        Err(_) => print("no answer"),
+    }
+    return 0
+}

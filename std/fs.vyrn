@@ -65,7 +65,7 @@ export fn createDir(p: String) -> Result<Bool, String> {
 fn createUnder(p: String, why: String) -> Result<Bool, String> {
     let cut = p.lastIndexOf("/") ?? 0
     if cut > 0 {
-        if let Ok(parent) = p.slice(0, cut) {
+        if let Ok(parent) = String.slice(p, 0, cut) {
             return match createDir(parent) {
                 Ok(made) => makeDir(p),
                 Err(above) => Err(above),

@@ -1,0 +1,440 @@
+/// `BigInt`, an integer of any size: its arithmetic never wraps, traps on
+/// overflow or rounds.
+///
+/// `a + b`, `a * b`, `a < b` and `a == b` work as on `Int64`, so a generic
+/// function over `Num` takes a `BigInt` too. `/` rounds toward zero and `%`
+/// takes the sign of the left operand, as they do there, and both trap at zero.
+
+import { panic, assert, assertEq } from "std/assert"
+
+/// An integer of any size.
+export type BigInt = {
+    negative: Bool,
+    // The magnitude in base 2^32, the lowest digit first and the highest never
+    // zero. Zero has no digits and is not negative, so equal numbers are equal
+    // field by field, and hash alike.
+    digits: Array<UInt32>,
+}
+
+/// A quotient and what is left: `a == quotient * b + remainder`.
+export type Division = { export quotient: BigInt, export remainder: BigInt }
+
+impl Eq for BigInt {
+    fn eq(self, other: BigInt) -> Bool {
+        if self.negative != other.negative || self.digits.length != other.digits.length {
+            return false
+        }
+        for i in 0..self.digits.length {
+            if self.digits[i] != other.digits[i] {
+                return false
+            }
+        }
+        return true
+    }
+}
+
+impl Hashable for BigInt {
+    fn hash(self) -> UInt64 {
+        // FNV-1a's offset and step, over the digits.
+        let mut h: UInt64 = if self.negative { 14695981039346656036 } else { 14695981039346656037 }
+        for d in self.digits {
+            h = (h ^ UInt64(d)) * 1099511628211
+        }
+        return h
+    }
+}
+
+impl Ord for BigInt {
+    fn less(self, other: BigInt) -> Bool {
+        if self.negative != other.negative {
+            return self.negative
+        }
+        return if self.negative { below(other.digits, self.digits) } else { below(self.digits, other.digits) }
+    }
+}
+
+impl Add for BigInt {
+    type Other = BigInt
+    type Output = BigInt
+    fn add(self, other: BigInt) -> BigInt {
+        if self.negative == other.negative {
+            return signed(self.negative, plus(self.digits, other.digits))
+        }
+        if below(self.digits, other.digits) {
+            return signed(other.negative, minus(other.digits, self.digits))
+        }
+        return signed(self.negative, minus(self.digits, other.digits))
+    }
+}
+
+impl Sub for BigInt {
+    type Other = BigInt
+    type Output = BigInt
+    fn sub(self, other: BigInt) -> BigInt {
+        return self + -other
+    }
+}
+
+impl Mul for BigInt {
+    type Other = BigInt
+    type Output = BigInt
+    fn mul(self, other: BigInt) -> BigInt {
+        return signed(self.negative != other.negative, times(self.digits, other.digits))
+    }
+}
+
+impl Div for BigInt {
+    type Other = BigInt
+    type Output = BigInt
+    fn div(self, other: BigInt) -> BigInt {
+        return self.divide(other).quotient
+    }
+}
+
+impl Rem for BigInt {
+    type Other = BigInt
+    type Output = BigInt
+    fn rem(self, other: BigInt) -> BigInt {
+        return self.divide(other).remainder
+    }
+}
+
+impl Neg for BigInt {
+    type Output = BigInt
+    fn neg(self) -> BigInt {
+        return signed(!self.negative, self.digits.copy())
+    }
+}
+
+impl Num for BigInt {}
+
+/// The decimal digits, after a `-` below zero.
+impl Show for BigInt {
+    fn toString(self) -> String {
+        if self.digits.length == 0 {
+            return "0"
+        }
+        // The digits in base 10^9, the lowest first.
+        let mut parts: Array<UInt32> = []
+        let mut left = self.digits.copy()
+        while left.length > 0 {
+            parts.push(shrink(left, 1000000000))
+        }
+        let last = parts.length - 1
+        let mut out = if self.negative { "-\{parts[last]}" } else { "\{parts[last]}" }
+        for k in 1..parts.length {
+            out = out + parts[last - k].toString().padStart(9, "0")
+        }
+        return out
+    }
+}
+
+impl BigInt {
+    /// The number `n`.
+    fn of(n: Int64) -> BigInt {
+        // The magnitude of the least `Int64` is its own bits.
+        let bits = if n < 0 { 0 - UInt64(n) } else { UInt64(n) }
+        return signed(n < 0, [UInt32(bits & 4294967295), UInt32(bits >> 32)])
+    }
+
+    /// The number `s` writes in decimal, with an optional `-` or `+`; `None`
+    /// for any other text.
+    fn parse(s: String) -> Option<BigInt> {
+        let start = if s.startsWith("-") || s.startsWith("+") { 1 } else { 0 }
+        if s.byteLength == start {
+            return None
+        }
+        let mut digits: Array<UInt32> = []
+        for i in start..s.byteLength {
+            let b = s[i]
+            if b < '0' || b > '9' {
+                return None
+            }
+            grow(digits, 10, UInt32(b - '0'))
+        }
+        return Some(signed(s.startsWith("-"), digits))
+    }
+
+    /// The number as an `Int64`, or `None` where it does not fit one.
+    fn toInt64(self) -> Option<Int64> {
+        if self.digits.length > 2 {
+            return None
+        }
+        let low = if self.digits.length > 0 { UInt64(self.digits[0]) } else { 0 }
+        let high = if self.digits.length > 1 { UInt64(self.digits[1]) } else { 0 }
+        let bits = (high << 32) | low
+        let limit: UInt64 = 9223372036854775808
+        if bits < limit {
+            return Some(if self.negative { 0 - Int64(bits) } else { Int64(bits) })
+        }
+        return if self.negative && bits == limit { Some(Int64(bits)) } else { None }
+    }
+
+    /// `/` and `%` in one division. Traps where `other` is zero.
+    fn divide(self, other: BigInt) -> Division {
+        let mut left = self.digits.copy()
+        let quotient = quotientOf(left, other.digits)
+        return Division {
+            quotient: signed(self.negative != other.negative, quotient),
+            remainder: signed(self.negative, left),
+        }
+    }
+
+    /// The number raised to `n`; to 0 it is 1.
+    fn pow(self, n: Int64 where value >= 0) -> BigInt {
+        let mut out = BigInt.of(1)
+        let mut base = self.copy()
+        let mut left = n
+        while left > 0 {
+            if left % 2 == 1 {
+                out = out * base
+            }
+            left = left / 2
+            if left > 0 {
+                base = base * base
+            }
+        }
+        return out
+    }
+
+    /// The number without its sign.
+    fn abs(self) -> BigInt {
+        return signed(false, self.digits.copy())
+    }
+
+    /// Whether the number is below zero.
+    fn isNegative(self) -> Bool {
+        return self.negative
+    }
+}
+
+/// The number of a sign and a magnitude that may end in zeros.
+fn signed(negative: Bool, digits: consume Array<UInt32>) -> BigInt {
+    let mut d = digits
+    trim(d)
+    let some = d.length > 0
+    return BigInt { negative: negative && some, digits: d }
+}
+
+/// Drops the zeros at the high end.
+fn trim(d: modify Array<UInt32>) {
+    while d.length > 0 && d[d.length - 1] == 0 {
+        let _ = d.pop()
+    }
+}
+
+/// Whether `a < b`, for magnitudes that end in no zero.
+fn below(a: Array<UInt32>, b: Array<UInt32>) -> Bool {
+    if a.length != b.length {
+        return a.length < b.length
+    }
+    let mut i = a.length
+    while i > 0 {
+        i = i - 1
+        if a[i] != b[i] {
+            return a[i] < b[i]
+        }
+    }
+    return false
+}
+
+fn plus(a: Array<UInt32>, b: Array<UInt32>) -> Array<UInt32> {
+    let n = if a.length > b.length { a.length } else { b.length }
+    let mut out: Array<UInt32> = []
+    out.reserve(n + 1)
+    let mut carry: UInt64 = 0
+    for i in 0..n {
+        if i < a.length {
+            carry = carry + UInt64(a[i])
+        }
+        if i < b.length {
+            carry = carry + UInt64(b[i])
+        }
+        out.push(UInt32(carry & 4294967295))
+        carry = carry >> 32
+    }
+    out.push(UInt32(carry))
+    return out
+}
+
+/// `a - b`, for `b` at most `a`.
+fn minus(a: Array<UInt32>, b: Array<UInt32>) -> Array<UInt32> {
+    let mut out: Array<UInt32> = []
+    out.reserve(a.length)
+    let mut borrow: UInt64 = 0
+    for i in 0..a.length {
+        let taken = borrow + if i < b.length { UInt64(b[i]) } else { 0 }
+        // The wrapped difference's high half is all ones where it borrows.
+        let d = UInt64(a[i]) - taken
+        out.push(UInt32(d & 4294967295))
+        borrow = (d >> 32) & 1
+    }
+    return out
+}
+
+fn times(a: Array<UInt32>, b: Array<UInt32>) -> Array<UInt32> {
+    let mut out: Array<UInt32> = []
+    out.reserve(a.length + b.length)
+    for _ in 0..a.length + b.length {
+        out.push(0)
+    }
+    for i in 0..a.length {
+        let mut carry: UInt64 = 0
+        let x = UInt64(a[i])
+        for j in 0..b.length {
+            carry = carry + x * UInt64(b[j]) + UInt64(out[i + j])
+            out[i + j] = UInt32(carry & 4294967295)
+            carry = carry >> 32
+        }
+        out[i + b.length] = UInt32(carry)
+    }
+    return out
+}
+
+/// `d = d * by + more`.
+fn grow(d: modify Array<UInt32>, by: UInt32, more: UInt32) {
+    let mut carry = UInt64(more)
+    for i in 0..d.length {
+        carry = carry + UInt64(d[i]) * UInt64(by)
+        d[i] = UInt32(carry & 4294967295)
+        carry = carry >> 32
+    }
+    if carry > 0 {
+        d.push(UInt32(carry))
+    }
+}
+
+/// Divides `d` in place by the one digit `by`, which is not zero, and returns
+/// the remainder.
+fn shrink(d: modify Array<UInt32>, by: UInt32) -> UInt32 {
+    let mut rest: UInt64 = 0
+    let mut i = d.length
+    while i > 0 {
+        i = i - 1
+        let part = (rest << 32) | UInt64(d[i])
+        d[i] = UInt32(part / UInt64(by))
+        rest = part % UInt64(by)
+    }
+    trim(d)
+    return UInt32(rest)
+}
+
+/// Divides the magnitude `a` by `b` and leaves the remainder in `a`: Knuth's
+/// Algorithm D, which guesses each digit of the quotient from the two highest
+/// of the divisor and corrects it, at most twice.
+fn quotientOf(a: modify Array<UInt32>, b: Array<UInt32>) -> Array<UInt32> {
+    if b.length == 0 {
+        panic("a BigInt divided by zero")
+    }
+    if below(a, b) {
+        return []
+    }
+    if b.length == 1 {
+        let mut q = a.copy()
+        let rest = shrink(q, b[0])
+        a.clear()
+        a.push(rest)
+        return q
+    }
+    // Shifted so that the divisor's highest bit is set, the guess is close.
+    let shift = Int64(b[b.length - 1].clz())
+    let v = shifted(b, shift)
+    let mut u = shifted(a, shift)
+    let n = b.length
+    let m = a.length - n
+    let top = UInt64(v[n - 1])
+    let next = UInt64(v[n - 2])
+    let base: UInt64 = 4294967296
+    let mut q: Array<UInt32> = []
+    for _ in 0..m + 1 {
+        q.push(0)
+    }
+    let mut j = m + 1
+    while j > 0 {
+        j = j - 1
+        let part = (UInt64(u[j + n]) << 32) | UInt64(u[j + n - 1])
+        let mut guess = part / top
+        let mut rest = part % top
+        while rest < base && (guess >= base || guess * next > ((rest << 32) | UInt64(u[j + n - 2]))) {
+            guess = guess - 1
+            rest = rest + top
+        }
+        // u[j..] -= guess * v
+        let mut carry: UInt64 = 0
+        let mut borrow: UInt64 = 0
+        for i in 0..n + 1 {
+            carry = carry + if i < n { guess * UInt64(v[i]) } else { 0 }
+            let d = UInt64(u[i + j]) - (carry & 4294967295) - borrow
+            u[i + j] = UInt32(d & 4294967295)
+            borrow = (d >> 32) & 1
+            carry = carry >> 32
+        }
+        if borrow > 0 {
+            // The guess was one too high: add the divisor back.
+            guess = guess - 1
+            let mut over: UInt64 = 0
+            for i in 0..n + 1 {
+                over = over + UInt64(u[i + j]) + if i < n { UInt64(v[i]) } else { 0 }
+                u[i + j] = UInt32(over & 4294967295)
+                over = over >> 32
+            }
+        }
+        q[j] = UInt32(guess & 4294967295)
+    }
+    a.clear()
+    for i in 0..n {
+        let high = UInt64(u[i + 1]) << 32
+        a.push(UInt32(((high | UInt64(u[i])) >> UInt64(shift)) & 4294967295))
+    }
+    return q
+}
+
+/// `d` shifted up by `by` bits, below 32, with one more digit at the high end.
+fn shifted(d: Array<UInt32>, by: Int64) -> Array<UInt32> {
+    let mut out: Array<UInt32> = []
+    out.reserve(d.length + 1)
+    let mut carry: UInt64 = 0
+    for x in d {
+        carry = carry | (UInt64(x) << UInt64(by))
+        out.push(UInt32(carry & 4294967295))
+        carry = carry >> 32
+    }
+    out.push(UInt32(carry))
+    return out
+}
+
+fn big(s: String) -> BigInt {
+    return match BigInt.parse(s) {
+        Some(n) => n,
+        None => panic("not an integer: \{s}"),
+    }
+}
+
+test "text and Int64 go both ways" {
+    for s in ["0", "7", "-1", "4294967296", "-9223372036854775808", "100000000000000000000000000000000000001"] {
+        assertEq(big(s).toString(), s)
+    }
+    assertEq(big("-000").toString(), "0")
+    assertEq(big("+12").toString(), "12")
+    for s in ["", "-", "1.5", "0x1", " 1"] {
+        assert(match BigInt.parse(s) { Some(_) => false, None => true })
+    }
+    let least = -9223372036854775807 - 1
+    assertEq(BigInt.of(least).toString(), "-9223372036854775808")
+    assertEq(BigInt.of(least).toInt64() ?? 0, least)
+    assertEq(big("9223372036854775808").toInt64() ?? 1, 1)
+    assertEq(big("-9223372036854775809").toInt64() ?? 1, 1)
+}
+
+test "arithmetic" {
+    let a = big("123456789012345678901234567890")
+    let b = big("-987654321098765432109")
+    assertEq((a + b).toString(), "123456788024691357802469135781")
+    assertEq((b - a).toString(), "-123456789999999999999999999999")
+    assertEq((a * b).toString(), "-121932631137021795226076817523485749121223746380010")
+    assertEq((a / b).toString(), "-124999998")
+    assertEq((a % b).toString(), "850308642085140432108")
+    assertEq(BigInt.of(2).pow(200).toString(), "1606938044258990275541962092341162602522202993782792835301376")
+    assert(b < a && !(a < b) && a > BigInt.of(0) && b < BigInt.of(0))
+    assert(a - a == BigInt.of(0))
+}

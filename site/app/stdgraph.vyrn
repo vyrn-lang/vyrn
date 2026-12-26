@@ -314,7 +314,7 @@ test "every module is a row, and every row carries its own search text" {
     let mut i = 0
     for r in rows {
         assert(r.name.byteLength > 0)
-        assert(r.count > 0 || mods[i].language)
+        assert(r.count > 0 || mods[i].internal)
         assertEq(r.exports.length, r.count)
         assertEq(r.q, r.q.toLower())
         assert(r.q.byteLength > r.name.byteLength)

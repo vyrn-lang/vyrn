@@ -5,7 +5,7 @@
 //! [`open`]), the check oracle's import, and the resident instance `serve`
 //! answers on.
 
-use crate::fetch::Net;
+use crate::ops::Net;
 use crate::sampler::{self, Sampler, Ticker};
 use crate::workers::{self, Crew, Hand, Image};
 use std::collections::BTreeSet;
@@ -258,8 +258,8 @@ impl Waits {
         id
     }
 
-    /// `vyrn_wait.fetch(request)` and `vyrn_wait.process(request)`: `run` starts the packed
-    /// request, unless this is a replay, which delivers the recorded reply instead.
+    /// `vyrn_wait.x(request)` for each host operation `x`: `run` starts the packed request,
+    /// unless this is a replay, which delivers the recorded reply instead.
     fn start(&mut self, run: fn(&mut Net, i64, Vec<u8>), request: Vec<u8>) -> i64 {
         let id = self.next;
         self.next += 1;
@@ -267,15 +267,6 @@ impl Waits {
         if self.replay.is_none() {
             run(&mut self.net, id, request);
         }
-        id
-    }
-
-    /// `vyrn_wait.socket(request)`: one operation on the module's sockets.
-    fn socket(&mut self, request: &[u8]) -> i64 {
-        let id = self.next;
-        self.next += 1;
-        self.fetches.insert(id);
-        self.net.socket(id, request);
         id
     }
 
@@ -313,6 +304,10 @@ impl Waits {
             self.delivered.push(w.clone());
             return Ok(Next::Wake(w));
         }
+        // A replay sends nothing, so past its end what still waits for a reply is cancelled.
+        if let Some(id) = (self.replay.as_ref()).and_then(|_| self.fetches.pop_first()) {
+            return Ok(Next::Wake(self.deliver(id, 1, None)));
+        }
         let timer = (0..self.due.len()).min_by_key(|&i| self.due[i]);
         if !self.fetches.is_empty() {
             // A socket's peer keeps no virtual clock, so a timer takes its time beside one.
@@ -328,7 +323,7 @@ impl Waits {
                 if real {
                     self.now = from + began.elapsed().as_millis() as u64;
                 }
-                return Ok(Next::Wake(self.deliver(id, Some(reply))));
+                return Ok(Next::Wake(self.deliver(id, 0, Some(reply))));
             }
             if self.net.rang() || short.is_some() {
                 self.limit.map(|l| l.left()).transpose()?;
@@ -344,16 +339,13 @@ impl Waits {
             std::thread::sleep(std::time::Duration::from_millis(at - real));
         }
         self.now = at;
-        Ok(Next::Wake(self.deliver(id, None)))
+        Ok(Next::Wake(self.deliver(id, 0, None)))
     }
 
-    /// Records the completion of operation `id`, with a request's reply.
-    fn deliver(&mut self, id: i64, reply: Option<Vec<u8>>) -> Wake {
-        let w = Wake {
-            id,
-            status: 0,
-            reply,
-        };
+    /// Records the completion of operation `id`, status 1 where it is cancelled, with a
+    /// request's reply.
+    fn deliver(&mut self, id: i64, status: i32, reply: Option<Vec<u8>>) -> Wake {
+        let w = Wake { id, status, reply };
         // A server's completions never end, and no replay sends them.
         if !self.net.sockets.listening() {
             self.delivered.push(w.clone());
@@ -365,7 +357,7 @@ impl Waits {
 /// What a wait of the host's came to.
 enum Next {
     Wake(Wake),
-    /// A bell rang ([`crate::fetch::Bell`]) or the limit passed first.
+    /// A bell rang ([`crate::ops::Bell`]) or the limit passed first.
     Paused,
     /// No operation is pending.
     Nothing,
@@ -747,8 +739,8 @@ fn open(
             for name in HOST_OPS {
                 type Start = fn(&mut Waits, Vec<u8>) -> i64;
                 let start: Start = match name {
-                    "hostFetch" => |w, request| w.start(Net::start, request),
-                    "hostSocket" => |w, request| w.socket(&request),
+                    "hostFetch" => |w, request| w.start(Net::page, request),
+                    "hostSocket" => |w, request| w.start(Net::socket, request),
                     "hostProcess" => |w, request| w.start(Net::process, request),
                     "hostTls" => |w, request| w.start(Net::tls, request),
                     _ => unreachable!("this host has no operation `{name}`"),
@@ -1283,7 +1275,7 @@ impl Resident {
     }
 
     /// A bell that ends [`Resident::wake_next`]'s wait, from any thread.
-    pub fn bell(&self) -> crate::fetch::Bell {
+    pub fn bell(&self) -> crate::ops::Bell {
         self.store.data().x.waits.net.bell()
     }
 

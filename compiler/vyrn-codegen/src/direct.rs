@@ -605,10 +605,28 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     fill_named(&mut m, init_index, init, "module state")?;
     // Before the drain: a global of a declared generic release reaches only the teardown, and its
     // instance must be on a worklist the drain still reads (`vyrn-lower`'s `<teardown>` root).
+    //
+    // In a program that waits, a release may fork, as one that closes a socket does, and what it
+    // forks runs before the report. So the bindings whose release runs a body go first, and
+    // plain memory, the run queue's among it, after those tasks.
+    let forks = |ty: &Type| cx.waits.is_some() && runs_release(&cx, ty);
     if let Some(ti) = teardown_index {
-        let t = emit_here(&mut m, &cx, |log| lower_globals_teardown(log, program, &cx))?;
+        let t = emit_here(&mut m, &cx, |log| {
+            lower_globals_teardown(log, program, &cx, |ty| !forks(ty))
+        })?;
         fill_named(&mut m, ti, t, "module state teardown")?;
     }
+    let first_teardown = match teardown_index {
+        Some(_) if (program.globals.iter()).any(|g| forks(&cx.globals[&g.name].1)) => {
+            let ti = m.reserve_func(&[], &[]);
+            let t = emit_here(&mut m, &cx, |log| {
+                lower_globals_teardown(log, program, &cx, forks)
+            })?;
+            fill_named(&mut m, ti, t, "module state teardown")?;
+            Some(ti)
+        }
+        _ => None,
+    };
 
     // Drain the instances the bodies discovered, then the shapes, then the dispatchers, until
     // none is left. One body may discover more of any kind, so each turn rereads the lists.
@@ -763,11 +781,55 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
             .ins(&Instruction::I64Store(mem_arg(0, 3)));
         m.fill(o.hit, b)?;
     }
+    // The run queue, in a program that waits: each task's root, `main` 0 and each waiting
+    // export from 1, and `$mainDone(code, status)`, the end of a `main` that waits. A cancelled
+    // `main` exits 1.
+    let run_queue = |n: &str| cx.task(n, 0);
+    let queue = match cx.waits {
+        Some(w) => Some((w, run_queue("taskBegin")?, run_queue("taskSettle")?)),
+        None => None,
+    };
+    let finish = match queue {
+        Some(_) => Some(run_queue("taskFinish")?),
+        None => None,
+    };
+    // The end of `main`, with its exit code on the stack. While a task runs, the exit waits
+    // for `__vyrn_wake` to find that none does.
+    let main_end = match queue {
+        Some(_) => Some(run_queue("mainEnd")?),
+        None => None,
+    };
+    // Whether the first teardown ran.
+    let torn = first_teardown.map(|_| m.reserve(4, 4));
     // What follows `main`, with its exit code on the stack: `_start` runs it after a `main`
-    // that does not wait, and `$mainDone` after one that does, wherever it finishes.
-    let tail = |b: &mut Frame| {
+    // that does not wait, and `$mainDone` after one that does, wherever it finishes. `ran` is
+    // the result of the function it ends, where that has one.
+    let tail = |b: &mut Frame, ran: Option<u32>| {
         // Both trap paths write to fd 2 first, so need no flush.
         flush(b, cx.rt.write_all);
+        if let (Some(at), Some(end), Some(ti)) = (torn, main_end, first_teardown) {
+            let code = b.local(ValType::I64);
+            b.ins(&Instruction::LocalSet(code))
+                .ins(&Instruction::I32Const(at as i32))
+                .ins(&Instruction::I32Load(word()))
+                .ins(&Instruction::I32Eqz)
+                .ins(&Instruction::If(BlockType::Empty))
+                .ins(&Instruction::I32Const(at as i32))
+                .ins(&Instruction::I32Const(1))
+                .ins(&Instruction::I32Store(word()))
+                .ins(&Instruction::Call(ti));
+            b.instrument_since(b.here() - 1);
+            b.ins(&Instruction::LocalGet(code))
+                .ins(&Instruction::Call(end))
+                .ins(&Instruction::If(BlockType::Empty));
+            if let Some(ran) = ran {
+                b.ins(&Instruction::LocalGet(ran));
+            }
+            b.ins(&Instruction::Return)
+                .ins(&Instruction::End)
+                .ins(&Instruction::End)
+                .ins(&Instruction::LocalGet(code));
+        }
         if let Some((at, ..)) = log_open {
             b.ins(&Instruction::I32Const(at as i32))
                 .ins(&Instruction::I32Load(word()))
@@ -789,24 +851,6 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
             .ins(&Instruction::I32WrapI64)
             .ins(&Instruction::Call(wasi.at("proc_exit")));
     };
-    // The run queue, in a program that waits: each task's root, `main` 0 and each waiting
-    // export from 1, and `$mainDone(code, status)`, the end of a `main` that waits. A cancelled
-    // `main` exits 1.
-    let run_queue = |n: &str| cx.task(n, 0);
-    let queue = match cx.waits {
-        Some(w) => Some((w, run_queue("taskBegin")?, run_queue("taskSettle")?)),
-        None => None,
-    };
-    let finish = match queue {
-        Some(_) => Some(run_queue("taskFinish")?),
-        None => None,
-    };
-    // The end of `main`, with its exit code on the stack. While a task runs, the exit waits
-    // for `__vyrn_wake` to find that none does.
-    let main_end = match queue {
-        Some(_) => Some(run_queue("mainEnd")?),
-        None => None,
-    };
     let ended = |b: &mut Frame| {
         if let Some(end) = main_end {
             let code = b.local(ValType::I64);
@@ -819,7 +863,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
                 .ins(&Instruction::End)
                 .ins(&Instruction::LocalGet(code));
         }
-        tail(b);
+        tail(b, None);
     };
     let main_done = (finish.filter(|_| main_waits)).map(|finish| {
         m.func(&[ValType::I64, ValType::I32], &[], &[], 0, |b| {
@@ -1046,7 +1090,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
                 .ins(&Instruction::I64GeS)
                 .ins(&Instruction::If(BlockType::Empty))
                 .ins(&Instruction::LocalGet(code));
-            tail(b);
+            tail(b, Some(n));
             b.ins(&Instruction::End).ins(&Instruction::LocalGet(n));
         });
         m.export("__vyrn_wake", export);
@@ -2378,17 +2422,6 @@ impl<'a> Cx<'a> {
         (self.reg.borrow().dispatch.sigs.iter()).any(|(_, s)| s.index == index)
     }
 
-    /// The parameter `name` of `f`'s declaration, which `p` stands for, or `p`
-    /// itself. An instance's shell holds copies ([`instance_shell`],
-    /// [`ho_shell`]), and the plan keys a `consume` parameter's release by the
-    /// declaration's node.
-    fn declared_param<'f>(&'f self, f: &Function, name: &str, p: &'f Param) -> &'f Param {
-        (self.generics.get(f.name.as_str()))
-            .or_else(|| self.higher_order.get(f.name.as_str()))
-            .and_then(|d| d.params.iter().find(|q| q.name == name))
-            .unwrap_or(p)
-    }
-
     /// The function this module defines that `t` calls with no captures, by
     /// the name [`Cx::sigs`] holds it under.
     fn named(&self, t: &FnTarget) -> Option<String> {
@@ -2723,14 +2756,6 @@ fn stream_step_sig(elem: &Type) -> Type {
     )
 }
 
-/// What one owned binding is released with, in this backend's vocabulary. The placement says
-/// which runs at which exit; this says what running one emits.
-#[derive(Clone)]
-struct RelSlot {
-    place: Place,
-    rel: Rel,
-}
-
 /// What a release frame entry reclaims.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Rel {
@@ -3033,10 +3058,6 @@ struct Fn_<'a, 'p> {
     /// followed by the reads that consume it, so one pair suffices however
     /// deeply expressions nest.
     scratch: HashMap<(ValType, u8), u32>,
-    /// What each owned binding is released with, keyed by `own`'s key: the `Stmt::Let`'s node
-    /// address, or the construct's for a temporary it owns. The order is
-    /// [`vyrn_frontend::own::Ownership::releases`]'; this is a lookup table.
-    rel_slots: HashMap<NodeId, RelSlot>,
     /// The release steps placed at every exit of this body, keyed by the node the exit is at.
     /// Read, never derived.
     placed: HashMap<(ExitKind, NodeId), Vec<(NodeId, Option<Vec<String>>)>>,
@@ -3145,7 +3166,6 @@ fn top_level<'a, 'p>(cx: &'a Cx<'p>) -> Fn_<'a, 'p> {
         entry: 0,
         blocks: Vec::new(),
         scratch: HashMap::new(),
-        rel_slots: HashMap::new(),
         placed: HashMap::new(),
         regions: Vec::new(),
         rel_holes: Vec::new(),
@@ -3216,14 +3236,28 @@ fn lower_globals_init(m: &mut Log, program: &Program, cx: &Cx<'_>) -> Result<Fra
     Ok(b)
 }
 
-/// The module-state teardown, emitted only in an audited build: every global released in
-/// reverse declaration order. Module state outlives `main`, so without it every global that
-/// owns heap would count as residue.
-fn lower_globals_teardown(m: &mut Log, program: &Program, cx: &Cx<'_>) -> Result<Frame, String> {
+/// Whether the release of a `ty` runs a declared body, so a value of it has no second copy.
+fn runs_release(cx: &Cx<'_>, ty: &Type) -> bool {
+    let ty = cx.sub(ty);
+    !cx.world.ownership.proto.declared_releases(&ty).is_empty()
+}
+
+/// The module-state teardown, emitted only in an audited build: every global whose type `of`
+/// accepts released in reverse declaration order. Module state outlives `main`, so without it
+/// every global that owns heap would count as residue.
+fn lower_globals_teardown(
+    m: &mut Log,
+    program: &Program,
+    cx: &Cx<'_>,
+    of: impl Fn(&Type) -> bool,
+) -> Result<Frame, String> {
     let mut b = Frame::new(&[], &[], &[], 0);
     let mut f = top_level(cx);
     for g in program.globals.iter().rev() {
         let (place, ty) = cx.globals[&g.name].clone();
+        if !of(&ty) {
+            continue;
+        }
         if let Some(rel) = f.rel_for(&ty, g.line)? {
             f.emit_rel(m, &mut b, place, &rel, g.line)?;
         }
@@ -3351,8 +3385,12 @@ fn lower_body(
     }
     for (i, p) in f.params.iter().enumerate() {
         let local = shift + i as u32;
-        // The declared type, for the same reason as `ret_ty`.
-        let ty = p.ty.clone();
+        // The declared type, for the same reason as `ret_ty`. A declared release holds its
+        // receiver under the type that one stands for, so the exit frees what it left.
+        let ty = (cx_fn.core.as_ref())
+            .filter(|c| c.released.is_some() && c.params.get(i) == c.released.as_ref())
+            .and_then(|c| Some(c.names[c.released?.index()].ty.clone()))
+            .unwrap_or_else(|| p.ty.clone());
         let r = cx.repr(&p.ty, f.line)?;
         let in_place = matches!(r, Repr::Agg(_))
             && match p.capability {
@@ -3384,19 +3422,6 @@ fn lower_body(
                 _ => Place::Local(local),
             }
         };
-        // An owned `consume` parameter the body neither moves nor drops is released at exit.
-        if p.capability == Capability::Consume {
-            // A stored value's capture stands for the `fn` parameter it binds.
-            let name = (cx_fn.fn_binds.iter())
-                .find(|(_, bnd)| bnd.cap_srcs == [p.name.as_str()])
-                .map_or(p.name.as_str(), |(n, _)| n.as_str());
-            let key = cx.declared_param(f, name, p).id();
-            if cx_fn.releases_whole(key) {
-                if let Some(r) = cx_fn.rel_for(&ty, f.line)? {
-                    cx_fn.register_rel(key, place, r);
-                }
-            }
-        }
         cx_fn.scope.push((p.name.to_string(), place, ty));
     }
     if resume.is_some() {
@@ -4242,11 +4267,6 @@ impl<'p> Fn_<'_, 'p> {
         *self.scratch.entry((t, n)).or_insert_with(|| b.local(t))
     }
 
-    /// Record how one owned binding is released; the placement decides where and when.
-    fn register_rel(&mut self, key: NodeId, place: Place, rel: Rel) {
-        self.rel_slots.insert(key, RelSlot { place, rel });
-    }
-
     fn emit_rel(
         &mut self,
         m: &mut Log,
@@ -4313,17 +4333,7 @@ impl<'p> Fn_<'_, 'p> {
                 self.rel_holes.clear();
                 r
             }
-            Rel::Call(f, ty) => {
-                self.release_call(m, b, f, ty, p, line)?;
-                // A user enum's payload boxes are its own storage, which the declared release
-                // cannot reach.
-                let ty = ty.clone();
-                if !matches!(*self.cx.resolved(&ty), Type::Enum(_)) {
-                    return Ok(());
-                }
-                let a = self.addr_local(b, p, 0);
-                self.free_declared_boxes(b, a, &ty, line)
-            }
+            Rel::Call(f, ty) => self.release_call(m, b, f, ty, p, line),
         }
     }
 
@@ -4392,43 +4402,6 @@ impl<'p> Fn_<'_, 'p> {
                 }
             }
             Place::Words(_) => return internal("the address of a value in locals", line),
-        }
-        Ok(())
-    }
-
-    /// Free only the payload boxes of an enum with a declared release. The declared release
-    /// frees the payloads, but no Vyrn surface names the box a wide payload rides in. A
-    /// non-enum answers `Ok(())`.
-    fn free_declared_boxes(
-        &mut self,
-        b: &mut Frame,
-        a: u32,
-        ty: &Type,
-        line: usize,
-    ) -> Result<(), String> {
-        let Type::Enum(vs) = self.cx.resolve(ty) else {
-            return Ok(());
-        };
-        let l = self.cx.layout(ty, line)?;
-        for (tag, var) in vs.iter().enumerate() {
-            let mut boxed = Vec::new();
-            for (j, pty) in var.payload.clone().iter().enumerate() {
-                if matches!(self.word2(pty)?, Word::Boxed) {
-                    boxed.push(self.cx.payload_slot(&var.payload, j));
-                }
-            }
-            if boxed.is_empty() {
-                continue;
-            }
-            tag_eq(b, a, tag as i64);
-            b.ins(&Instruction::If(BlockType::Empty));
-            self.depth += 1;
-            for j in boxed {
-                load_wrapped(b, a, l.fields[j]);
-                b.ins(&Instruction::Call(self.cx.rt.free));
-            }
-            self.depth -= 1;
-            b.ins(&Instruction::End);
         }
         Ok(())
     }
@@ -4549,7 +4522,6 @@ impl<'p> Fn_<'_, 'p> {
                 }
                 _ => a,
             };
-            // `emit_rel`'s `Rel::Call` arm also frees the payload boxes.
             return self.emit_rel(m, b, Place::Local(at), &Rel::Call(f, ty.clone()), line);
         }
         // A stream part closes as a stream binding does: its buffer and the
@@ -7739,6 +7711,26 @@ impl<'p> Fn_<'_, 'p> {
                     len: sl,
                     stride,
                     elem: inner.clone(),
+                    byte: false,
+                }
+            }
+            // A map's keys stand in one column, in insertion order.
+            ref t if let Some((key, _)) = t.map_of() => {
+                let l = self.cx.layout(t, line)?;
+                let mk = self.map_key(key, line)?;
+                let data = b.local(ValType::I32);
+                b.ins(&Instruction::LocalGet(addr));
+                b.ins(&Instruction::I32Load(word_at(l.fields[map::KEYS])));
+                b.ins(&Instruction::LocalSet(data));
+                b.ins(&Instruction::LocalGet(addr));
+                b.ins(&Instruction::I64Load(at(l.fields[map::LEN])));
+                b.ins(&Instruction::LocalSet(len));
+                Walk {
+                    data,
+                    skip: mk.at() as u32,
+                    len,
+                    stride: mk.stride() as u32,
+                    elem: key.clone(),
                     byte: false,
                 }
             }
@@ -11986,31 +11978,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// the core stated them.
     fn core_releases(&mut self, m: &mut Log, b: &mut Frame) -> Result<(), String> {
         for (name, holes) in std::mem::take(&mut self.core_rows) {
-            self.core_release(m, b, name, &holes)?;
+            self.core_drop(m, b, name, &Some(holes), 0)?;
         }
         Ok(())
-    }
-
-    /// Emit the release a core row states, where the row stands, around the row's holes.
-    ///
-    /// A name with no slot releases nothing: the walk registers a slot for every layout it
-    /// makes, and a body it takes holds no other heap-owning value ([`Fn_::core_walkable`]).
-    fn core_release(
-        &mut self,
-        m: &mut Log,
-        b: &mut Frame,
-        name: Name,
-        holes: &[String],
-    ) -> Result<(), String> {
-        let body = self.body();
-        let Some(step) = body.names[name.index()].binding else {
-            return internal("a release row whose binding the plan does not key", 0);
-        };
-        let Some(r) = self.rel_slots.get(&step) else {
-            return Ok(());
-        };
-        let (place, rel) = (r.place, around(r.rel.clone(), holes));
-        self.emit_rel(m, b, place, &rel, 0)
     }
 
     /// Emit a release the core states as a statement (a `drop`, a temporary its reading site
@@ -12200,7 +12170,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     }
                     _ => self.bind_payload(b, addr, &sl, &ptys, i, &ty, line, free_box)?,
                 };
-                self.core_bind(*bn, at, ty)?;
+                self.core_bind(*bn, at, ty);
             }
             if resume.is_some() {
                 b.ins(&Instruction::End);
@@ -12479,31 +12449,50 @@ impl<'a, 'p> Fn_<'a, 'p> {
                             }
                         };
                         self.append_in_place(m, b, place, own, *releases, &rest, line)?;
+                        self.core_w.at[n.index()] = self.core_place(*x);
                     } else {
                         let ty =
                             self.core_call(m, b, callee, *kind, &[], &[], args, None, None, line)?;
-                        match self.core_place(*x) {
-                            // An `Array`'s rebuild leaves the block that holds it: the
-                            // write-back of the in-out receiver.
-                            Some((place, _)) if self.cx.resolved(&ty).array_of().is_some() => {
-                                self.put_place(b, place, &ty, line)?;
-                            }
-                            _ => {
-                                b.ins(&Instruction::Drop);
-                            }
+                        let back = self.core_rebuilt(ss, i + 1 + drops_ahead(ss[i + 1..].iter()));
+                        // A later store writes the receiver's name again, so the result
+                        // takes storage of its own.
+                        if back.is_none() && self.core_restored(*x) {
+                            let r = self.cx.repr(&ty, line)?;
+                            let place = match &r {
+                                Repr::Agg(l) => {
+                                    let off = self.core_slot(b, *n, &r, line)?;
+                                    let from = b.local(ValType::I32);
+                                    b.ins(&Instruction::LocalSet(from));
+                                    b.slot(off);
+                                    b.ins(&Instruction::LocalGet(from));
+                                    agg_landed(b, l.size, false);
+                                    Place::Slot(off)
+                                }
+                                _ => {
+                                    let place = self.place_for(b, &r, line)?;
+                                    self.put_place(b, place, &ty, line)?;
+                                    place
+                                }
+                            };
+                            self.core_bind(*n, place, body.names[n.index()].ty.clone());
+                            continue;
                         }
-                    }
-                    self.core_w.at[n.index()] = self.core_place(*x);
-                    // With no store to put it back, the result holds the
-                    // receiver's slot for its own extent, unless the receiver
-                    // lives on to be stored again: a join after the rebuild
-                    // puts the result back into it.
-                    if self
-                        .core_rebuilt(ss, i + 1 + drops_ahead(ss[i + 1..].iter()))
-                        .is_none()
-                        && !self.core_restored(*x)
-                    {
-                        self.core_hand_slot(&ends, *x, *n);
+                        let Some((place, _)) = self.core_place(*x) else {
+                            return internal("a rebuild of a name with no place", line);
+                        };
+                        // An `Array`'s rebuild leaves the block that holds it: the
+                        // write-back of the in-out receiver.
+                        if self.cx.resolved(&ty).array_of().is_some() {
+                            self.put_place(b, place, &ty, line)?;
+                        } else {
+                            b.ins(&Instruction::Drop);
+                        }
+                        // With no store to put it back, the result holds the receiver's
+                        // slot for its own extent.
+                        if back.is_none() {
+                            self.core_hand_slot(&ends, *x, *n);
+                        }
+                        self.core_bind(*n, place, body.names[n.index()].ty.clone());
                     }
                 }
                 // The head of a `for` over a stream: the element goes into a
@@ -12527,7 +12516,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     let place = self.place_for(b, &r, line)?;
                     let has = self.stream_next(m, b, src, place, &elem, line)?;
                     self.core_w.pulled[n.index()] = Some((place, elem));
-                    self.core_bind(*n, Place::Local(has), Type::Bool)?;
+                    self.core_bind(*n, Place::Local(has), Type::Bool);
                 }
                 St::Let(n, Rhs::Read(vyrn_frontend::core::Place::Elem(s, c)))
                     if self.core_pulls(s) =>
@@ -12539,7 +12528,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     }) else {
                         return internal("an element read of a stream no pull wrote", line);
                     };
-                    self.core_bind(*n, place, ty)?;
+                    self.core_bind(*n, place, ty);
                 }
                 // The store that puts the rebuilt receiver back, which the
                 // rebuild already wrote.
@@ -12570,7 +12559,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                     Place::Local(self.addr_local(b, Place::Local(l), off))
                                 }
                             };
-                            self.core_bind(*n, place, ty)?;
+                            self.core_bind(*n, place, ty);
                         }
                         continue;
                     }
@@ -12591,7 +12580,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         let l = b.local(*v);
                         self.array_word(m, b, &inner, vs, taken, line)?;
                         b.ins(&Instruction::LocalSet(l));
-                        self.core_bind(*n, Place::Local(l), ty)?;
+                        self.core_bind(*n, Place::Local(l), ty);
                         continue;
                     }
                     if !matches!(r, Repr::Agg(_)) {
@@ -12603,7 +12592,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     };
                     let dest = Dest::of(place).expect("a slot is a destination");
                     self.core_make(m, b, dest, &ty, rhs, taken, line)?;
-                    self.core_bind(*n, place, ty)?;
+                    self.core_bind(*n, place, ty);
                 }
                 // A layout taken out of a field in part position: the header moves to the part's
                 // offset, as `consume t.d` in a literal does, and the field is the hole the
@@ -12651,7 +12640,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         return internal("an address with no local", line);
                     };
                     b.ins(&Instruction::LocalSet(l));
-                    self.core_bind(*n, Place::Local(l), ty)?;
+                    self.core_bind(*n, Place::Local(l), ty);
                 }
                 // A literal's growable array: `@list` takes the literal, which was made in its
                 // heap buffer, so the name takes its place.
@@ -12670,7 +12659,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         return internal("a list of a literal with no place", info.line);
                     };
                     self.core_hand_slot(&ends, x, *n);
-                    self.core_bind(*n, place, info.ty.clone())?;
+                    self.core_bind(*n, place, info.ty.clone());
                 }
                 // A move of a layout: the name takes the moved name's place and slot extent.
                 St::Let(n, Rhs::Val(Val::Name(x))) if self.core_renames(*n).is_some() => {
@@ -12679,7 +12668,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         return internal("a move of a name with no place", info.line);
                     };
                     self.core_hand_slot(&ends, *x, *n);
-                    self.core_bind(*n, place, info.ty.clone())?;
+                    self.core_bind(*n, place, info.ty.clone());
                 }
                 St::Let(n, _) if self.core_copies(*n).is_some() => {
                     let line = body.names[n.index()].line;
@@ -12696,7 +12685,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     let (_, off) = self.core_addr(m, b, &p, line)?;
                     self.core_step(b, off);
                     agg_landed(b, l.size, false);
-                    self.core_bind(*n, Place::Slot(slot), ty)?;
+                    self.core_bind(*n, Place::Slot(slot), ty);
                 }
                 // An aggregate call result, written through the out-pointer ([`Fn_::out_ptr`])
                 // into the binding's slot, into the caller's storage when the next `return`
@@ -12795,12 +12784,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
                             self.core_w.slot.set(*n, Some((from, b.mark())));
                             let a = b.local(ValType::I32);
                             b.ins(&Instruction::LocalSet(a));
-                            self.core_bind(*n, Place::Local(a), ty)?;
+                            self.core_bind(*n, Place::Local(a), ty);
                         }
                         (Some(_), place) => {
                             agg_landed(b, l.size, used);
                             match place {
-                                Some(place) => self.core_bind(*n, place, ty)?,
+                                Some(place) => self.core_bind(*n, place, ty),
                                 None if part.is_some() => {}
                                 None => self.core_w.landed = Some(*n),
                             }
@@ -12849,7 +12838,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         return internal("a core `let` of an aggregate", line);
                     };
                     b.ins(&Instruction::LocalSet(l));
-                    self.core_bind(*n, place, info.ty.clone())?;
+                    self.core_bind(*n, place, info.ty.clone());
                     if let (true, Some(site)) = (info.grows, info.binding) {
                         let literal = matches!(rhs, Rhs::Val(Val::Lit(Lit::Str(_))));
                         self.core_word(b, *n, l, site, literal);
@@ -12893,7 +12882,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                             let Place::Local(l) = self.place_for(b, &r, *line)? else {
                                 return internal("a core store of an aggregate", *line);
                             };
-                            self.core_bind(*n, Place::Local(l), ty.clone())?;
+                            self.core_bind(*n, Place::Local(l), ty.clone());
                             (l, ty)
                         }
                     };
@@ -14692,7 +14681,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             At::Elem(base, _) => self
                 .cx
                 .represented(&self.core_place_ty(base)?)
-                .elem()
+                .nth()
                 .cloned(),
             At::Key(..) => None,
         }
@@ -15329,7 +15318,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             _ => return internal("a value in locals this walk does not make", line),
         }
-        self.core_bind(n, Place::Words(first), ty)
+        self.core_bind(n, Place::Words(first), ty);
+        Ok(())
     }
 
     /// Emits the call row `rhs`, whose callee hands its [`Ret::Words`] result over on the
@@ -15366,7 +15356,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
         }
         let first = fl.locals(b);
         fl.set(b, first);
-        self.core_bind(n, Place::Words(first), ty)
+        self.core_bind(n, Place::Words(first), ty);
+        Ok(())
     }
 
     /// Stores the [`Flat`] value `n` holds in locals at the address in local `a`.
@@ -16276,7 +16267,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let ty = self.body().names[n.index()].ty.clone();
         let r = self.cx.repr(&ty, line)?;
         let off = self.core_slot(b, n, &r, line)?;
-        self.core_bind(n, Place::Slot(off), ty)
+        self.core_bind(n, Place::Slot(off), ty);
+        Ok(())
     }
 
     /// The local holding the caller's out-pointer.
@@ -16346,23 +16338,14 @@ impl<'a, 'p> Fn_<'a, 'p> {
     }
 
     /// Binds the core name `n` at `place`. A name with a
-    /// [`NameInfo::binding`] also goes on the scope with the release it
-    /// owes, keyed by that binding and not by its spelling: a projection inlined at its
-    /// access site renames its bindings to `@b<tag>.<name>`.
-    fn core_bind(&mut self, n: Name, place: Place, ty: Type) -> Result<(), String> {
+    /// [`NameInfo::binding`] also goes on the scope.
+    fn core_bind(&mut self, n: Name, place: Place, ty: Type) {
         let body = self.body();
         let info = &body.names[n.index()];
         self.core_w.at[n.index()] = Some((place, ty.clone()));
-        let Some(key) = info.binding else {
-            return Ok(());
-        };
-        self.scope.push((info.source.clone(), place, ty.clone()));
-        if self.releases_whole(key) {
-            if let Some(r) = self.rel_owed(key, &ty, info.line)? {
-                self.register_rel(key, place, r);
-            }
+        if info.binding.is_some() {
+            self.scope.push((info.source.clone(), place, ty));
         }
-        Ok(())
     }
 
     /// The declaration a check row names: `T(v)` of a type with a `where`
@@ -17067,8 +17050,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     })
             }
             // A release is the row's, at every exit, and the walk emits it
-            // where it stands ([`Fn_::core_release`]). What it needs is the
-            // node the plan keys the slot by, which is the name's binding.
+            // where it stands ([`Fn_::core_drop`]).
             St::Row { name, .. } => body.names[name.index()].binding.is_some(),
             // A `?` on an `Option` returns `None` with no value on the row,
             // which is the return type's tag and no value this walk writes.
@@ -17663,7 +17645,8 @@ fn core_taken(rhs: Option<&Rhs>) -> Option<&vyrn_frontend::core::Place> {
 /// Whether the take `n` of `taken` moves on at the next row and nowhere else: the value a
 /// store writes, or a `consume` argument no other argument's root shares. The part then moves
 /// straight to its destination and needs no slot. The store does not write the take's root, so
-/// no row between the take and the move writes the field.
+/// no row between the take and the move writes the field. A rebuild's receiver does not move on:
+/// the result is built in the receiver's own storage and outlives the row.
 fn core_moves_on(
     body: &vyrn_frontend::core::Body,
     taken: &vyrn_frontend::core::Place,
@@ -17690,9 +17673,10 @@ fn core_moves_on(
                 value: Val::Name(v),
                 ..
             }) => *v == n && !rooted(place),
-            Some(St::Let(_, Rhs::Call { args, .. })) => {
-                args.iter()
-                    .any(|a| *a == (Arg::Val(Val::Name(n)), Capability::Consume))
+            Some(St::Let(_, Rhs::Call { callee, args, .. })) => {
+                let moved = (Arg::Val(Val::Name(n)), Capability::Consume);
+                args.contains(&moved)
+                    && !(vyrn_frontend::prelude::rebuilds(callee) && args[0] == moved)
                     && args.iter().all(|(a, _)| match a {
                         Arg::Val(v) => {
                             *v == Val::Name(n) || !matches!(v, Val::Name(m) if *m == root)
@@ -17932,7 +17916,7 @@ fn ho_shell(
         }
         let Some(target) = bound.next() else { break };
         // A stored value's one capture is the value itself, so a `consume` parameter consumes
-        // it and the prologue releases it ([`Cx::declared_param`]). A lambda's captures are read.
+        // it and the prologue releases it. A lambda's captures are read.
         let value = cx.is_dispatcher(target.sig.index);
         let mut cap_srcs = Vec::new();
         for t in &target.sig.params[..target.ncaps] {

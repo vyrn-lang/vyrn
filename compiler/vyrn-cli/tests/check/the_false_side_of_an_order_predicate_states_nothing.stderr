@@ -1,0 +1,2 @@
+the_false_side_of_an_order_predicate_states_nothing.vyrn:8:0: `lowerBound` needs `sorted<Desc<Asc<Int64>>>` of `xs`, and it holds `sorted<Asc<Int64>>`
+the_false_side_of_an_order_predicate_states_nothing.vyrn:10:0: `lowerBound` needs `sorted<Asc<Int64>>` of `xs`, and nothing shows it holds

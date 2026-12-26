@@ -1,5 +1,5 @@
 //! Child processes and stop signals for the embedded engine: `process.c`, which a native
-//! program's host links too, called as an operation of [`crate::fetch::Net`].
+//! program's host links too, called as an operation of [`crate::ops::Net`].
 
 use crate::sockets::Step;
 use std::ffi::c_void;
@@ -59,7 +59,7 @@ impl At {
     }
 
     /// The reply once the job is over, which ends it.
-    fn wait(self, abort: &crate::fetch::Abort) -> Vec<u8> {
+    fn wait(self, abort: &crate::ops::Abort) -> Vec<u8> {
         let mut reply = Buf::EMPTY;
         // SAFETY: the job started and is ended once, here, when no cancellation reaches it.
         unsafe {

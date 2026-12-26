@@ -13,8 +13,9 @@ use crate::ast::{
 use crate::types::Impls;
 use std::collections::{HashMap, HashSet};
 
-/// The element-place primitive `@slot(container, index)`: the only indexing
-/// the backends know by name. Unspellable.
+/// The element-place primitive `@slot(container, index)`: the element or the
+/// key a built-in container's `nth` reads, in place. Unspellable; a projection
+/// that returns `x.nth(i)` returns it ([`positions`]).
 pub const ELEM: &str = "@slot";
 
 /// The element-access dispatch `@at(container, index)` that `a[i]` and
@@ -27,7 +28,9 @@ pub const AT: &str = "@at";
 pub fn is_place_read(e: &Expr) -> bool {
     match e {
         Expr::Field { expr, .. } => is_place_read(expr),
-        Expr::Call { name, args, .. } => name == AT && args.len() == 2 && is_place_read(&args[0]),
+        Expr::Call { name, args, .. } => {
+            (name == AT || name == ELEM) && args.len() == 2 && is_place_read(&args[0])
+        }
         Expr::Var { .. } => true,
         _ => false,
     }
@@ -903,6 +906,32 @@ pub fn walk_bare(e: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
         unreachable!("one statement in, one statement out")
     };
     *e = back;
+}
+
+/// Writes each `x.nth(i)` on the way to the place each projection of `p`
+/// returns as [`ELEM`]: the check refuses one whose `x` has no built-in `nth`.
+pub(crate) fn positions(p: &mut Program) {
+    let nth = crate::prelude::Role::Iterate.member(1);
+    for f in p.impls.iter_mut().flat_map(|i| &mut i.places) {
+        let Some(Stmt::Return { value: Some(e), .. }) =
+            f.body.written_mut().and_then(|b| b.stmts.last_mut())
+        else {
+            continue;
+        };
+        let mut at = e;
+        loop {
+            at = match at {
+                Expr::Field { expr, .. } => expr,
+                Expr::Call { name, args, .. } if args.len() == 2 && (name == AT || name == nth) => {
+                    if name == nth {
+                        *name = ELEM.to_string();
+                    }
+                    &mut args[0]
+                }
+                _ => break,
+            };
+        }
+    }
 }
 
 /// The variable a place is rooted at, e.g. `self` for `self.data[i]`. `None`

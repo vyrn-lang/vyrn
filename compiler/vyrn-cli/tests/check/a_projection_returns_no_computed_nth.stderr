@@ -1,0 +1,1 @@
+a_projection_returns_no_computed_nth.vyrn:16:16: projection `nth` returns a value, not a place: a `read`/`modify` result must be a field or element of `self`; a projection that computes a new value is an ordinary `fn` returning `-> T`
