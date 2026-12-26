@@ -2,7 +2,7 @@
 title: "Listbox"
 description: "A list of choices that is always open, for one or several of them, drawn by the browser."
 group: "Forms"
-order: 8
+order: 10
 ---
 
 ## Example {#example}
