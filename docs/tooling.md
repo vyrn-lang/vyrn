@@ -360,6 +360,12 @@ fails on one that differs and shows the lines that changed. Where the variable `
 set, a missing file fails too. A snapshot no test read is named only after a run in which
 every test of the file ran and passed. The files must be under the working directory.
 
+[`std/screen`](api/std/screen.md) tests a view with no browser. `showView(view)` renders a
+function that returns `Html`, a `.vyx` component included; `clickOn`, `typeInto`, `pressKey`
+and `sendForm` send events to the element a selector finds, and `textOf`, `countOf` and
+`valueOf` read what the view shows then. It has no layout and runs no JavaScript, so what
+depends on those needs a browser.
+
 Coverage counts the lines the compiled program has code for, in the project's own files:
 not `std`, a dependency, generated code or the `test` blocks. A line that ran in part, such
 as one arm of a `match` on one line, counts as run. `main` counts as never run, because no

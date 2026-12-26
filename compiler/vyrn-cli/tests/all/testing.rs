@@ -752,3 +752,60 @@ fn a_mock_stands_for_its_function_until_its_test_ends() {
          FAILED: validation failed for the result of `half`\n\n3 passed, 1 failed\n"
     );
 }
+
+const SCREEN: &str = r##"import { clickOn, countOf, showView, textOf, typeInto, valueOf } from "std/screen"
+import { el, text, attr, cls, on, Html } from "std/html"
+import { onInput, onPlain } from "std/event"
+import { assertEq } from "std/assert"
+
+let mut tasks: Array<String> = []
+let mut draft: String = ""
+
+fn write(s: String) {
+    draft = s.copy()
+}
+
+fn add() {
+    tasks.push(draft.copy())
+    draft = ""
+}
+
+fn view() -> Html {
+    let mut rows: Array<Html> = []
+    for t in tasks {
+        rows.push(el("li", [], [text(t.copy())]))
+    }
+    return el("div", [], [
+        el("input", [attr("name", "title"), attr("value", draft.copy()), on("input", onInput(e -> write(e.value)))], []),
+        el("button", [cls("add"), on("click", onPlain(() -> add()))], [text("Add")]),
+        el("ul", [], rows),
+    ])
+}
+
+test "a new task joins the list" {
+    showView(view)
+    typeInto("input[name=title]", "Milk")
+    clickOn("button.add")
+    assertEq(countOf("li"), 1)
+    assertEq(textOf("li"), "Milk")
+    assertEq(valueOf("input"), "")
+    clickOn("button.gone")
+}
+test "nobody types into a list" { typeInto("ul", "x") }
+"##;
+
+// A view is shown, clicked and typed into with no browser, and a step that finds no one
+// element says so at its line and shows what the view held.
+#[test]
+fn a_view_is_tested_with_no_browser() {
+    let (code, said) = tested("screen", SCREEN, &[]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        said,
+        "test \"a new task joins the list\" ... FAILED: assertion failed at line 37: `button.gone` \
+         finds 0 elements, not one, in:\n  <div><input name=\"title\" value=\"\"><button class=\"add\">\
+         Add</button><ul><li>Milk</li></ul></div>\n\
+         test \"nobody types into a list\" ... FAILED: assertion failed at line 39: nobody types \
+         into `<ul>`\n\n0 passed, 2 failed\n"
+    );
+}

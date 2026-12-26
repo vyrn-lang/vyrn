@@ -118,7 +118,7 @@ test "the export finds nothing wrong with the site" {
 /// `site/test/search.test.mjs` holds the gzipped index to its ceiling; this program
 /// cannot gzip, so it checks the raw size.
 test "the search index is small" {
-    assert(indexJsonOf(rows()).byteLength <= 172000)
+    assert(indexJsonOf(rows()).byteLength <= 174000)
 }
 
 fn missingHistory() -> Bool {
