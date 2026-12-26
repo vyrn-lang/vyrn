@@ -227,7 +227,7 @@ impl TlsConnection {
 
     /// The two directions as values of their own, so a task may read while
     /// another writes.
-    fn split(consume self) -> TlsDirections {
+    fn directions(consume self) -> TlsDirections {
         let mut c = self
         let output = Channel { session: c.channel.session, socket: c.channel.socket, side: 2 }
         c.channel.side = TlsSide(1)

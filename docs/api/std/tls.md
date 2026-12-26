@@ -100,10 +100,10 @@ fn TlsConnection.finish(self: TlsConnection) -> Result<Bool, NetError>
 
 Says that no more bytes follow. The other side's still come.
 
-## TlsConnection.split
+## TlsConnection.directions
 
 ```vyrn
-fn TlsConnection.split(consume self: TlsConnection) -> TlsDirections
+fn TlsConnection.directions(consume self: TlsConnection) -> TlsDirections
 ```
 
 The two directions as values of their own, so a task may read while

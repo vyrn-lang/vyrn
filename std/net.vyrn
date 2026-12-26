@@ -256,7 +256,7 @@ impl Connection {
 
     /// The two directions as values of their own, so a task may read while
     /// another writes.
-    fn split(consume self) -> Directions {
+    fn directions(consume self) -> Directions {
         let mut c = self
         let id = c.socket.id
         c.socket.side = Side(1)
