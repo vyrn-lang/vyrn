@@ -2540,6 +2540,8 @@ module state `{name}` needs an initializer: write `let {name} = <value>` (top-le
 
 a pattern binds names that do not change: write `let (a, b) = ..`, then `let mut` for the one you change
 
+[Example](../compiler/vyrn-cli/tests/check/a_let_mut_takes_no_tuple.vyrn)
+
 ## LetAlternatives
 
 a `let` pattern takes no `|`: the rest of the block is its one body, so ask with `if let` or `match`

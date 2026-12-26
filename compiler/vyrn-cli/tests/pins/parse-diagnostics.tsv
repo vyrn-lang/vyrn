@@ -232,6 +232,7 @@ compiler/vyrn-cli/tests/check/a_let_clause_reads_a_read_parameter.vyrn	0	cbf29ce
 compiler/vyrn-cli/tests/check/a_let_clause_sums_only_int64.vyrn	0	cbf29ce484222325	20	19	5562df7ec7e353ad
 compiler/vyrn-cli/tests/check/a_let_element_promise_needs_a_store.vyrn	0	cbf29ce484222325	20	19	b098f33943398055
 compiler/vyrn-cli/tests/check/a_let_may_promise_again_while_the_facts_hold.vyrn	0	cbf29ce484222325	20	16	c876f6ad6cb20cfd
+compiler/vyrn-cli/tests/check/a_let_mut_takes_no_tuple.vyrn	1	e40b72884f39524c	20	19	5a32465ed6c1b420
 compiler/vyrn-cli/tests/check/a_let_promise_holds_of_the_value_it_binds.vyrn	0	cbf29ce484222325	20	20	3ffa786104771815
 compiler/vyrn-cli/tests/check/a_let_promises_an_element_fact.vyrn	0	cbf29ce484222325	20	16	686dc89f514be514
 compiler/vyrn-cli/tests/check/a_linked_type_assigned_as_a_variable_is_named_as_written.vyrn	0	cbf29ce484222325	20	19	8fb9b0e7e05d69ed
@@ -333,6 +334,7 @@ compiler/vyrn-cli/tests/check/a_pattern_binds_no_private_field_of_a_case.vyrn	0	
 compiler/vyrn-cli/tests/check/a_pattern_names_the_fields_a_record_has.vyrn	0	cbf29ce484222325	20	18	a1466a549aa7e14c
 compiler/vyrn-cli/tests/check/a_pattern_reads_no_private_field_of_another_module.vyrn	0	cbf29ce484222325	20	18	9c35da9e1559221f
 compiler/vyrn-cli/tests/check/a_pattern_refusal_stands_inside_it.vyrn	0	cbf29ce484222325	20	18	a24b4aeb38af008f
+compiler/vyrn-cli/tests/check/a_pattern_takes_nothing_from_module_state.vyrn	0	cbf29ce484222325	20	15	2459032e771d6357
 compiler/vyrn-cli/tests/check/a_payload_of_a_string_proves_the_reads_its_arm_allows.vyrn	0	cbf29ce484222325	20	15	7f49b23050837088
 compiler/vyrn-cli/tests/check/a_payload_of_a_string_read_past_its_bytes_is_refused.vyrn	0	cbf29ce484222325	20	15	059263ec1696b0d2
 compiler/vyrn-cli/tests/check/a_place_may_root_in_a_borrowing_prologue_let.vyrn	0	cbf29ce484222325	20	16	e0afe676386545d0
@@ -2039,7 +2041,7 @@ examples/protocol_scalar.vyrn	0	cbf29ce484222325	20	18	3d7b019f05a9a083
 examples/protocolcall.vyrn	0	cbf29ce484222325	20	17	c0ada2553d07c2fc
 examples/protoplace.vyrn	0	cbf29ce484222325	20	16	c1724f8d7888ead4
 examples/protorec.vyrn	0	cbf29ce484222325	20	18	51d0f4e65ecba148
-examples/pushorder.vyrn	0	cbf29ce484222325	20	17	9bbdb3d209f54a9a
+examples/pushorder.vyrn	0	cbf29ce484222325	20	17	57b51b86ac8445e1
 examples/quotient.vyrn	0	cbf29ce484222325	20	15	2ee08ee762f1e180
 examples/range_refined_fail.vyrn	0	cbf29ce484222325	20	16	985ae0850889c2d5
 examples/ranges.vyrn	0	cbf29ce484222325	20	15	71c210c5889f751c
