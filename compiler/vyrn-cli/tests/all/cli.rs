@@ -40,12 +40,12 @@ fn help_prints_the_usage_screen_and_exits_zero() {
     }
 }
 
-/// `vyrn help test`, `vyrn test --help` and `vyrn test -h` print one command's
+/// `vyrn help check`, `vyrn check --help` and `vyrn check -h` print one command's
 /// part of the usage screen.
 #[test]
 fn help_for_one_command_prints_its_row() {
-    for ask in [["help", "test"], ["test", "--help"], ["test", "-h"]] {
-        let out = vyrn().args(ask).output().expect("vyrn help test");
+    for ask in [["help", "check"], ["check", "--help"], ["check", "-h"]] {
+        let out = vyrn().args(ask).output().expect("vyrn help check");
         assert_eq!(
             out.status.code(),
             Some(0),
@@ -54,7 +54,7 @@ fn help_for_one_command_prints_its_row() {
         );
         assert_eq!(
             String::from_utf8_lossy(&out.stdout),
-            "  vyrn test [file.vyrn] [--name <substring>]\n      runs the root file's `test` blocks\n",
+            "  vyrn check [file.vyrn]\n      loads, checks and judges the program, runs every generator, and prints ok\n",
         );
     }
 }

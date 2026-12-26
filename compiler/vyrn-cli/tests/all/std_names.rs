@@ -50,6 +50,10 @@ const REVIEWED: &[(&str, &str)] = &[
         "Set",
         "std/set's collection and std/bodymodel's assignment statement in proofs",
     ),
+    (
+        "Skip",
+        "std/test's mark of a test and std/bodymodel's empty statement in proofs",
+    ),
     ("cli", "std/args' accessor and std/cli's generator"),
     (
         "join",
