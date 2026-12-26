@@ -80,6 +80,7 @@ fn started<T>(
         r: 0,
         typing: &Typing::default(),
         tags: &[],
+        every: false,
         reach: &|_| Reach::Linear,
         most: super::WORK,
         say: &|_| None,

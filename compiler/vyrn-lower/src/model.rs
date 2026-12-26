@@ -2115,8 +2115,9 @@ pub enum Stmt {
     Brk,
     Cont,
     Ret(Ex),
-    /// The row it is of, where a check row of the body states it.
-    Check(Vec<Poly>, Raises, Option<Site>),
+    /// The rows it is of, where check rows of the body state it: more than one
+    /// where branches that state the same are one.
+    Check(Vec<Poly>, Raises, Vec<Site>),
     Store(usize, Ex, Ex),
     Push(usize, Ex),
     Pop(usize),
@@ -2263,7 +2264,8 @@ fn asks(ss: &[Stmt]) -> bool {
 /// The model of `body` whose goals are those of `shows` it must show, under
 /// what `contracts` gives it ([`Contract`]), each operation wrapping as `mode`
 /// reads it and every other check assumed;
-/// `None` where it shows none.
+/// `None` where it shows none. Each goal is one row, numbered by its place
+/// among the ones handed out beside the model.
 pub fn obligations(
     body: &Body,
     slots: &Slots,
@@ -2271,7 +2273,7 @@ pub fn obligations(
     shows: &Contracts,
     types: &Types,
     mode: Mode,
-) -> Result<Option<Vec<Stmt>>, Unfit> {
+) -> Result<Option<(Vec<Stmt>, Vec<Poly>)>, Unfit> {
     let contract = Contract {
         contracts,
         shows,
@@ -2290,10 +2292,62 @@ pub fn obligations(
     if !left {
         ss.insert(
             0,
-            Stmt::Check(vec![Poly::constant(-1)], Raises::Where, None),
+            Stmt::Check(vec![Poly::constant(-1)], Raises::Where, Vec::new()),
         );
     }
-    Ok(any_obligation(&ss).then(|| sliced(to_its_goals(body, ss), slots.test, false)))
+    if !any_obligation(&ss) {
+        return Ok(None);
+    }
+    let mut goals = Vec::new();
+    let ss = numbered(ss, &mut goals);
+    Ok(Some((
+        sliced(to_its_goals(body, ss), slots.test, false),
+        goals,
+    )))
+}
+
+/// `ss` with each fact of a check a check of its own, its row the fact's
+/// place in `goals`, which it joins where it is new.
+fn numbered(ss: Vec<Stmt>, goals: &mut Vec<Poly>) -> Vec<Stmt> {
+    let mut out = Vec::with_capacity(ss.len());
+    for s in ss {
+        match s {
+            Stmt::Check(ps, rule, _) => {
+                for p in ps {
+                    let n = goals.iter().position(|g| *g == p).unwrap_or_else(|| {
+                        goals.push(p.clone());
+                        goals.len() - 1
+                    });
+                    let row = Site {
+                        line: n,
+                        ordinal: 0,
+                    };
+                    out.push(Stmt::Check(vec![p], rule, vec![row]));
+                }
+            }
+            Stmt::Block(b) => out.push(Stmt::Block(numbered(b, goals))),
+            Stmt::Ite(c, a, b) => {
+                out.push(Stmt::Ite(c, numbered(a, goals), numbered(b, goals)));
+            }
+            Stmt::Loop {
+                inv,
+                quants,
+                body,
+                line,
+                heads,
+                elems,
+            } => out.push(Stmt::Loop {
+                inv,
+                quants,
+                body: numbered(body, goals),
+                line,
+                heads,
+                elems,
+            }),
+            s => out.push(s),
+        }
+    }
+    out
 }
 
 /// Whether no row of `ss`, the model of `body`, gives a new length to a field
@@ -2549,7 +2603,7 @@ pub fn moved(ss: &[Stmt], f: &dyn Fn(usize) -> usize) -> Option<Vec<Stmt>> {
             },
             Stmt::Block(b) => Stmt::Block(moved(b, f)?),
             Stmt::Ret(e) => Stmt::Ret(ex_moved(e, f)),
-            Stmt::Check(ps, r, at) => Stmt::Check(polys_moved(ps, f)?, r.clone(), *at),
+            Stmt::Check(ps, r, at) => Stmt::Check(polys_moved(ps, f)?, r.clone(), at.clone()),
             Stmt::Store(a, i, v) => Stmt::Store(f(*a), ex_moved(i, f), ex_moved(v, f)),
             Stmt::Push(a, v) => Stmt::Push(f(*a), ex_moved(v, f)),
             Stmt::Pop(a) => Stmt::Pop(f(*a)),
@@ -2661,6 +2715,38 @@ fn shows(ss: &[Stmt], all: bool) -> bool {
         Stmt::Ite(_, a, b) => shows(a, all) || shows(b, all),
         _ => false,
     })
+}
+
+/// Whether `a` and `b` state the same, whichever check rows state it.
+fn alike(a: &[Stmt], b: &[Stmt]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| match (a, b) {
+            (Stmt::Check(p, r, _), Stmt::Check(q, t, _)) => p == q && r == t,
+            (Stmt::Block(a), Stmt::Block(b)) => alike(a, b),
+            (Stmt::Ite(c, a, b), Stmt::Ite(d, x, y)) => c == d && alike(a, x) && alike(b, y),
+            _ => a == b,
+        })
+}
+
+/// Makes each check of `a` one of the rows of its like in `b` too.
+fn join_rows(a: &mut [Stmt], b: Vec<Stmt>) {
+    for (a, b) in a.iter_mut().zip(b) {
+        match (a, b) {
+            (Stmt::Check(_, _, at), Stmt::Check(_, _, more)) => {
+                for row in more {
+                    if !at.contains(&row) {
+                        at.push(row);
+                    }
+                }
+            }
+            (Stmt::Block(a), Stmt::Block(b)) => join_rows(a, b),
+            (Stmt::Ite(_, a, b), Stmt::Ite(_, x, y)) => {
+                join_rows(a, x);
+                join_rows(b, y);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Whether a run of `ss` may leave it other than at its end: a return, a
@@ -2816,9 +2902,11 @@ fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
                     }
                 }
                 Stmt::Ite(c, a, b) => {
-                    let (a, b) = (cut(a, need, test), cut(b, need, test));
-                    // Two branches that run the same rows are those rows.
-                    if a == b {
+                    let (mut a, b) = (cut(a, need, test), cut(b, need, test));
+                    // Two branches that state the same are one, whichever rows
+                    // state it.
+                    if alike(&a, &b) {
+                        join_rows(&mut a, b);
                         out.extend(a);
                         continue;
                     }
@@ -3865,7 +3953,7 @@ fn implied(
         inner.push(Stmt::Check(
             then.into_iter().flat_map(|h| h.polys).collect(),
             Raises::Result,
-            None,
+            Vec::new(),
         ));
         let mut check = inner;
         for h in when.iter().rev() {
@@ -4385,12 +4473,12 @@ impl Arrays<'_> {
                 .map(|(l, r)| Ex::Op(Calc::Sub, vec![l, r]))
                 .ok_or("a measure outside the fragment")?;
             return Ok(Stmt::Block(vec![
-                Stmt::Check(polys, rule, self.sited(row)),
+                Stmt::Check(polys, rule, vec![row]),
                 Stmt::Set(x, at),
             ]));
         }
         polys.push(Poly::var(x, 1).plus(&m, -1).shift(-1));
-        Ok(Stmt::Check(polys, rule, self.sited(row)))
+        Ok(Stmt::Check(polys, rule, vec![row]))
     }
 
     fn array(&self, n: Name) -> bool {
@@ -4447,7 +4535,7 @@ impl Arrays<'_> {
                     .ok_or("a requirement over a part")?;
                 let fns = &self.body.implied_fns;
                 let h = clause_atom(&o, self.slots, fns, self.ghosts, &mut next, &mut checks)?;
-                checks.push(Stmt::Check(h.polys, Raises::Clause, None));
+                checks.push(Stmt::Check(h.polys, Raises::Clause, Vec::new()));
             }
         }
         let e = Ex::Call(k, arrays, words);
@@ -5302,7 +5390,11 @@ impl Arrays<'_> {
             .filter_map(|(n, part)| self.showing(n.index(), &part))
             .collect();
         if broken {
-            out.push(Stmt::Check(vec![Poly::constant(-1)], Raises::Where, None));
+            out.push(Stmt::Check(
+                vec![Poly::constant(-1)],
+                Raises::Where,
+                Vec::new(),
+            ));
         }
         out.extend(self.entry_shown(s));
         if let St::Return { value, is_try, .. } = s {
@@ -5958,7 +6050,7 @@ impl Arrays<'_> {
         }
         let mut out = Vec::new();
         if !plain.is_empty() {
-            out.push(Stmt::Check(plain, Raises::Where, None));
+            out.push(Stmt::Check(plain, Raises::Where, Vec::new()));
         }
         for (a, ps) in of {
             let below = Ex::Op(Calc::Lt, vec![Ex::Var(at), Ex::Len(a)]);
@@ -5966,7 +6058,7 @@ impl Arrays<'_> {
                 Stmt::Set(spare, below),
                 Stmt::Ite(
                     Ex::Var(spare),
-                    vec![Stmt::Check(ps, Raises::Where, None)],
+                    vec![Stmt::Check(ps, Raises::Where, Vec::new())],
                     Vec::new(),
                 ),
             ];
@@ -6510,13 +6602,6 @@ impl Arrays<'_> {
             out.extend(self.ensured(s));
         }
         Ok(out)
-    }
-
-    /// The row a check names, which only a `proof` block's refusal reads. A
-    /// contract's model leaves it out, so that two branches that run the same
-    /// checks are the same rows ([`sliced`]).
-    fn sited(&self, row: Site) -> Option<Site> {
-        self.contract.is_none().then_some(row)
     }
 
     /// The declared result clause of the callee of row `s`, a direct call
@@ -7755,14 +7840,14 @@ impl Arrays<'_> {
                 } if or.is_empty() => {
                     let polys = clause_polys(atoms, products, self.slots)
                         .ok_or("a clause outside the fragment")?;
-                    Stmt::Check(self.view_lengths(polys)?, c.rule, self.sited(c.site))
+                    Stmt::Check(self.view_lengths(polys)?, c.rule, vec![c.site])
                 }
                 Guard::Index(p, i) => {
                     let (i, len) = (self.word(i)?, self.place_length(p)?);
                     Stmt::Check(
                         vec![i.clone(), len.plus(&i, -1).shift(-1)],
                         c.rule,
-                        self.sited(c.site),
+                        vec![c.site],
                     )
                 }
                 Guard::Span(p, i, n) => {
@@ -7770,7 +7855,7 @@ impl Arrays<'_> {
                     Stmt::Check(
                         vec![i.clone(), len.plus(&i, -1).shift(-i128::from(*n))],
                         c.rule,
-                        self.sited(c.site),
+                        vec![c.site],
                     )
                 }
                 Guard::Range(Val::Name(s), a, b) => {
@@ -7779,7 +7864,7 @@ impl Arrays<'_> {
                     Stmt::Check(
                         vec![a.clone(), b.plus(&a, -1), len.plus(&b, -1)],
                         c.rule,
-                        self.sited(c.site),
+                        vec![c.site],
                     )
                 }
                 Guard::Shift(k, bits) => {
@@ -7787,30 +7872,30 @@ impl Arrays<'_> {
                     Stmt::Check(
                         vec![k.clone(), k.scale(-1).shift(i128::from(*bits) - 1)],
                         c.rule,
-                        self.sited(c.site),
+                        vec![c.site],
                     )
                 }
                 Guard::Scalar(n, t) => {
                     let ps = self.scalar(*n, t).ok_or("a rule outside the fragment")?;
-                    Stmt::Check(ps, c.rule, self.sited(c.site))
+                    Stmt::Check(ps, c.rule, vec![c.site])
                 }
                 Guard::Rule(r) => {
                     let ps = self
                         .equal_columns(*r)
                         .ok_or("a rule outside the fragment")?;
-                    Stmt::Check(ps, c.rule, self.sited(c.site))
+                    Stmt::Check(ps, c.rule, vec![c.site])
                 }
                 Guard::NonZero(Val::Lit(Lit::Int(k))) if *k != 0 => {
-                    Stmt::Check(vec![], c.rule, self.sited(c.site))
+                    Stmt::Check(vec![], c.rule, vec![c.site])
                 }
                 Guard::NoOverflow(_, Val::Lit(Lit::Int(k)), _) if *k != -1 => {
-                    Stmt::Check(vec![], c.rule, self.sited(c.site))
+                    Stmt::Check(vec![], c.rule, vec![c.site])
                 }
                 // A value other than zero is below it or above it.
                 Guard::NonZero(d @ Val::Name(_)) => {
                     let (at, d) = (self.val(d)?, self.word(d)?);
                     let below = Ex::Op(Calc::Lt, vec![at, Ex::Lit(0)]);
-                    let shown = |p| vec![Stmt::Check(vec![p], c.rule, self.sited(c.site))];
+                    let shown = |p| vec![Stmt::Check(vec![p], c.rule, vec![c.site])];
                     self.by_test(below, shown(d.scale(-1).shift(-1)), shown(d.shift(-1)))
                 }
                 Guard::NoOverflow(a, d @ Val::Name(_), bits) => {
@@ -7818,7 +7903,7 @@ impl Arrays<'_> {
                     let (at, a) = (self.val(d)?, self.word(a)?);
                     let turns = Ex::Op(Calc::Eq, vec![at, Ex::Lit(-1)]);
                     let past = vec![a.shift(-least - 1)];
-                    let shown = Stmt::Check(past, c.rule, self.sited(c.site));
+                    let shown = Stmt::Check(past, c.rule, vec![c.site]);
                     self.by_test(turns, vec![shown], Vec::new())
                 }
                 _ => return Err("a check other than a clause or an index"),
@@ -8134,7 +8219,7 @@ mod tests {
         ss.push(Stmt::Check(
             vec![equal.clone(), equal.scale(-1)],
             Raises::Where,
-            None,
+            Vec::new(),
         ));
         assert_eq!(sliced(ss.clone(), test, false), ss);
     }
@@ -8150,7 +8235,7 @@ mod tests {
                 vec![Stmt::Push(out, Ex::Lit(92)), Stmt::Push(out, Ex::Var(byte))],
                 vec![Stmt::Push(out, Ex::Var(byte))],
             ),
-            Stmt::Check(vec![len], Raises::Where, None),
+            Stmt::Check(vec![len], Raises::Where, Vec::new()),
         ];
         let [Stmt::Block(b), Stmt::Check(..)] = &sliced(ss, test, false)[..] else {
             panic!("the test's own row stays");
@@ -8170,7 +8255,7 @@ mod tests {
         let ite = |a, b| Stmt::Ite(Ex::Var(1), a, b);
         let check = || {
             let at = Poly::var(2, 1);
-            Stmt::Check(vec![at], Raises::Where, None)
+            Stmt::Check(vec![at], Raises::Where, Vec::new())
         };
 
         let early = vec![ite(vec![set(3), ret(3)], vec![]), check(), set(4)];

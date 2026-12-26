@@ -830,21 +830,38 @@ fn main() -> Int64 {
 /// `src` ask of it. Each is `src` with a body edited, so the functions keep
 /// their ids and an edit that breaks a contract meets it as it stood.
 fn shows(src: &str, name: &str, srcs: &[&str]) -> Vec<Option<bool>> {
+    use vyrn_lower::vcgen::Owed;
     let (_, right) = checked(src, "right.vyrn");
     (srcs.iter())
         .map(|src| {
             let (program, world) = checked(src, "edited.vyrn");
             let types = vyrn_frontend::types::decl_map(&program);
             let body = world.body_of(name).expect("the function has a body");
-            vyrn_lower::vcgen::obliged(
+            let owed = vyrn_lower::vcgen::obliged(
                 body,
                 &types,
                 right.contracts(),
                 right.contracts(),
                 vyrn_lower::model::Mode::Wraps,
-            )
+                false,
+            );
+            match owed {
+                Owed::Shown => Some(true),
+                Owed::But(_) | Owed::Open => Some(false),
+                Owed::Capped(_) => None,
+            }
         })
         .collect()
+}
+
+/// Whether the kernel proves each removed check of `body` and of its lambdas.
+fn whole(
+    body: &vyrn_frontend::core::Body,
+    types: &std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl>,
+    contracts: &vyrn_lower::model::Contracts,
+) -> bool {
+    vyrn_lower::vcgen::removed(body, types, contracts, false).none()
+        && body.lambdas.iter().all(|l| whole(l, types, contracts))
 }
 
 /// `src` with `from` replaced by `to`, which it holds once.
@@ -1374,7 +1391,70 @@ fn removable_in(src: &str, name: &str) -> bool {
         .expect("the function has a body")
         .clone();
     removed_all(&mut body.stmts);
-    vyrn_lower::vcgen::removed(&body, &types, &Default::default(), false).is_ok()
+    whole(&body, &types, &Default::default())
+}
+
+/// The lines of the checks of function `at` of `src` that no proof shows,
+/// each check of it removed: those a search failed on, and those none told
+/// apart.
+fn left_of(src: &str) -> (Vec<usize>, Vec<usize>) {
+    let (program, world) = checked(src, "at.vyrn");
+    let types = vyrn_frontend::types::decl_map(&program);
+    let mut body = world.body_of("at").expect("a body").clone();
+    removed_all(&mut body.stmts);
+    let left = vyrn_lower::vcgen::removed(&body, &types, &Default::default(), false);
+    let lines = |at: Vec<vyrn_frontend::core::check::Site>| at.iter().map(|s| s.line).collect();
+    (lines(left.failed), lines(left.open))
+}
+
+/// One proof names every check no search shows and proves the others, so a
+/// build asks no more of the body.
+#[test]
+fn one_proof_names_each_check_it_leaves_out() {
+    let src = "fn at(xs: Array<Int64>, i: Int64, j: Int64) -> Int64 {
+    if i < 0 || i >= xs.length {
+        return 0
+    }
+    let a = xs[i]
+    let b = xs[j]
+    let c = xs[i]
+    let d = xs[j + 1]
+    return max(max(a, b), max(c, d))
+}
+
+fn max(a: Int64, b: Int64) -> Int64 {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+fn main() -> Int64 {
+    return at([1, 2, 3], 1, 0)
+}
+";
+    assert_eq!(left_of(src), (vec![6, 8], vec![]));
+}
+
+/// Two branches that run the same rows are one to the proof: a check it
+/// leaves out there is one of each.
+#[test]
+fn a_check_of_two_like_branches_is_left_out_of_both() {
+    let src = "fn at(xs: Array<Int64>, i: Int64, up: Bool) -> Int64 {
+    let mut a = 0
+    if up {
+        a = xs[i]
+    } else {
+        a = xs[i]
+    }
+    return a
+}
+
+fn main() -> Int64 {
+    return at([1, 2, 3], 1, true)
+}
+";
+    assert_eq!(left_of(src), (vec![4, 6], vec![]));
 }
 
 /// [`removable_in`] of a function `at` that holds `rows`.
@@ -1670,7 +1750,7 @@ fn a_call_keeps_the_lengths_its_callee_leaves_alone() {
         let types = vyrn_frontend::types::decl_map(&program);
         let mut body = world.body_of("reset").expect("the body reads").clone();
         removed_all(&mut body.stmts);
-        vyrn_lower::vcgen::removed(&body, &types, world.contracts(), false).is_ok()
+        whole(&body, &types, world.contracts())
     };
     assert!(index("l.words[0] = 2"));
     assert!(index("l.at.pop()"), "a write of another field");
@@ -2358,10 +2438,7 @@ fn proves_none(src: &str, file: &str, names: &[&str]) {
             .filter(|(s, _)| matches!(s, St::Check(c) if c.runs()));
         assert_eq!(kept.count(), 0, "{name}");
         let none = model::Contracts::default();
-        assert!(
-            vcgen::removed(&body, &types, &none, false).is_err(),
-            "{name}"
-        );
+        assert!(!whole(&body, &types, &none), "{name}");
     }
 }
 
