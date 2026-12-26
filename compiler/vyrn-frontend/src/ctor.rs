@@ -1456,9 +1456,9 @@ fn derived_member(
         }
         let n = parts.len();
         if named_count {
-            stmts.push(index("@count".into(), n));
+            stmts.push(index("@parts".into(), n));
         }
-        let (tag, count) = (Expr::var("@tag", line), Expr::var("@count", line));
+        let (tag, count) = (Expr::var("@tag", line), Expr::var("@parts", line));
         let with = [Expr::str(name), tag, count.clone(), named.clone()];
         stmts.push(bind(0, at(&d.start.body, &d.start.binders, &with)));
         for (k, (a, b, field)) in parts.into_iter().enumerate() {

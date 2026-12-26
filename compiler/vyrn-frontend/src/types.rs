@@ -3003,9 +3003,6 @@ fn normalize_in(t: &Type, types: &HashMap<String, TypeDecl>, inside: Option<&Ins
     }
 }
 
-/// Reduces `ty` to its structural form: a named type to its base, an
-/// application to its substituted base, a transformer to a `Record`, and
-/// `lazy T` to `fn() -> T`. An unknown name is `Unit`.
 /// Whether a `Map` key of the resolved type `ty` is its bytes: integers,
 /// `Bool`, records of such and fieldless enums, which a map packs and hashes
 /// inline. Any other key is hashed and compared through its `Hashable` and
@@ -3022,6 +3019,9 @@ pub fn key_packs(ty: &Type, types: &dyn Decls) -> Option<bool> {
     }
 }
 
+/// Reduces `ty` to its structural form: a named type to its base, an
+/// application to its substituted base, a transformer to a `Record`, and
+/// `lazy T` to `fn() -> T`. An unknown name is `Unit`.
 pub fn resolve(ty: &Type, types: &dyn Decls) -> Type {
     resolved(ty, types).into_owned()
 }

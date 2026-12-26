@@ -973,7 +973,7 @@ This prints `Point { x: 1, name: a }` and `true`. `examples/implied.vyrn` shows 
 - An implied impl reads every field, so a module asks for one only where it may read each, down through the fields of its fields: a record with a private field is compared and printed by its own module, and by others once that module writes the impl.
 - A protocol that states theorems is never implied: `impl LawfulEq for Point {}` asks for its proof.
 - `==` takes two values of one type. A `Circle` and a `Shape` are two: write the `let` with the union's type.
-- A field that is a function has no `Eq` and no `Show`, so a record that holds one is refused, and the message names the part. So is one that holds an `any P` with no `impl Eq for any P`.
+- A field that is a function has no `Eq` and no `Show`, so a record that holds one is refused, and the message names the part. So is one that holds an `any P` with no `impl Eq for any P`. A C library's type (`extern "z" type z_stream`) has none of the three: what its pointer means is for the library.
 
 ## Projections
 

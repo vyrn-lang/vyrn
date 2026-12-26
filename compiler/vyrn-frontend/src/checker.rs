@@ -470,13 +470,17 @@ pub fn check_accum_with_sites(program: &mut Program) -> (Appended, Binders, Reco
         let (mut out, binders, _, derived, mut refused, made) =
             check_accum_inner(program, true, 0, &[]);
         let made = made.unwrap_or_default();
+        // Both grow the program from one check, so it is typed once for them.
         match crate::any::close(program, &made.entered) {
-            Ok(true) => continue,
-            Ok(false) if out.is_empty() && crate::implied::add(program, &made.asks) => {
-                crate::ctor::derive_members(program);
-                continue;
+            Ok(entered) => {
+                let asked = out.is_empty() && crate::implied::add(program, &made.asks);
+                if asked {
+                    crate::ctor::derive_members(program);
+                }
+                if entered || asked {
+                    continue;
+                }
             }
-            Ok(false) => {}
             Err(why) => {
                 let said = |(line, r)| Diagnostic::refusal(line, 0, "check", r);
                 out.extend(why.into_iter().map(said));

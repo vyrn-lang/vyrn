@@ -638,6 +638,11 @@ impl<'a, 'r> Walk<'a, 'r> {
         let Some(key) = key.map(|(k, _)| apply(k, &self.chain)) else {
             return;
         };
+        // A key that is its bytes is hashed and compared inline.
+        let base = vyrn_frontend::types::resolve(&key, self.decls);
+        if vyrn_frontend::types::key_packs(&base, self.decls) == Some(true) {
+            return;
+        }
         for role in [Hashable, Eq] {
             let imp = vyrn_frontend::types::type_key(&key)
                 .and_then(|k| self.impls.get(role.name(), &k))

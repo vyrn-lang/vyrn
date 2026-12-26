@@ -213,8 +213,9 @@ impl Implied<'_> {
             asks.push((protocol.to_string(), base.clone().into_owned()));
             return self.fits(imp, &base, here, asks, depth);
         }
-        // Which type an `any P` holds is for `P`'s members alone.
-        if crate::any::of(ty).is_some() {
+        // Which type an `any P` holds is for `P`'s members alone, and what a
+        // pointer of a C library means is for the library.
+        if crate::any::of(ty).is_some() || crate::foreign::is_pointer(&base) {
             return false;
         }
         let Some(needs) = needs(self.protocols, protocol) else {
