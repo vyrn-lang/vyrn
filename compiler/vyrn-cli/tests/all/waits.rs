@@ -319,6 +319,7 @@ fn audited_build(from: &std::path::Path, name: &str, target: &[&str], out: &std:
 /// What the program `<from>/<name>` prints under `vyrn run`, with its exit code, once the native
 /// build printed the same. Both carry the free audit.
 pub fn on_both_engines(from: &std::path::Path, name: &str) -> String {
+    let _end = deadline("on_both_engines", 300);
     let dir = scratch(&format!("hosts-{}", name.trim_end_matches(".vyrn")));
     let engine = vyrn()
         .arg("run")
