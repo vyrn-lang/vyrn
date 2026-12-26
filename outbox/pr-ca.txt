@@ -1,0 +1,33 @@
+kind: pr
+head: compound-assignment
+base: main
+title: `t op= x` for every arithmetic and bitwise operator
+
+`total += x` works, and so do `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=` and `>>=`, on every place an assignment takes.
+
+It holds [#567](https://github.com/vyrn-lang/vyrn/pull/567) and lands after it.
+
+## What changed
+
+- **The parser writes the long form.** `t op= x` becomes the tree of `t = t op x`, so the checker, the core and the backends have no new case. `impl Add` gives a type `+=`, and `AddAssign` runs it in place on a name, as it does for the long form.
+- **An index with a call in it runs once.** `xs[next()] += 1` calls `next` once, before the right side.
+- **`>>=` is one token.** A type that ends in `>>` and touches the `=` still reads as before.
+- **The language page, the grammar, the formatter and the editor's highlighting** know the ten operators.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| build of site/export.vyrn, allocations | 7,113,783 | 7,114,046 (+0.004%) |
+| frontend and grammar, lines | | +219 net |
+| refusals lost | | 0 |
+
+- One test compares the short and the long tree for ten operators on four places. Three check programs pin the refusals, and `examples/compound.vyrn` runs each form.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,270 passed
+- [x] ignored suites with `VYRN_WASM_MANIFEST=check`
+- [x] corpus diff, one check of every root: no existing root moves
