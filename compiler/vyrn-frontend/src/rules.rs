@@ -1535,6 +1535,17 @@ rules! {
     NotImportedList { what, name, list }
         "{what} `{name}` is defined in `{list}` but not imported here: add \
         it to an `import {{ .. }} from` list";
+    MockOutsideTest { verb, name }
+        "`{verb}` is only available inside a `test` block, and `{name}` calls it";
+    MockNoFunction { verb }
+        "`{verb}` takes the name of a declared function first";
+    MockGen { verb, name }
+        "`{verb}` cannot stand for `{name}`, a `gen fn`: it runs in the compiler, before \
+        any test";
+    MockManyBodies { verb, name }
+        "`{verb}` cannot stand for `{name}`: it is generic or takes a function, so the \
+        program holds a body of it for each use"
+        fix "`{verb}` a function that calls `{name}`";
 
     // The ownership and typed judgments' rules, which `vyrn-lower` states.
     // A hole there is text the site renders: a type as its body speaks it,

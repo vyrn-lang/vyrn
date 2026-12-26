@@ -172,6 +172,8 @@ impl Coverage {
                 covered.add_lines(r);
             }
         }
+        // A file may hold nothing but tests.
+        out.0.retain(|_, c| !c.fns.is_empty());
         out
     }
 

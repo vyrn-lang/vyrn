@@ -33,7 +33,7 @@
 /// ```
 
 import { emit, JBool, JNull, JNum, JObj, JStr, JsonField } from "std/json"
-import { assertEq } from "std/assert"
+import { assertEq, panic } from "std/assert"
 
 /// Runs once, before the first test. If it fails, no test runs.
 export type BeforeAll = {}
@@ -243,6 +243,36 @@ fn phaseName(p: TestPhase) -> String {
         AfterEach => "after each",
         AfterAll => "after all",
     }
+}
+
+/// Runs `with` in place of `f` until the test ends, whoever calls `f`.
+///
+/// ```vyrn
+/// import { calls, mock } from "std/test"
+/// import { sendMail } from "./mail"
+///
+/// test "a new user gets one mail" {
+///     mock(sendMail, (to, text) -> Ok(1))
+///     signUp("ann@example.com")
+///     assertEq(calls(sendMail).length, 1)
+///     assertEq(calls(sendMail)[0].0, "ann@example.com")
+/// }
+/// ```
+///
+/// `f` is a declared function or a method, `Users.find`, of any module, std's too.
+/// `with` is a lambda or a function of `f`'s types that reads its arguments. A second
+/// `mock` of `f` replaces the first. A mock set in a `@BeforeEach` holds for its test.
+///
+/// `mock` stands for no function that is generic, takes a function or belongs to the
+/// host: mock one that calls it.
+export fn mock<F>(f: F, with: F) {
+    panic("`mock` is only available inside a `test` block")
+}
+
+/// The arguments of each call of `f` since the test began, mocked or not: a value for
+/// a function of one parameter, a tuple for one of more, and `true` for one of none.
+export fn calls<F, C>(f: F) -> Array<C> {
+    panic("`calls` is only available inside a `test` block")
 }
 
 test "marks change the plan in source order" {

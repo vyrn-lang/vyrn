@@ -1,0 +1,9 @@
+import { calls, mock } from "std/test"
+
+fn one() -> Int64 {
+    return 1
+}
+
+fn setUp() {
+    mock(one, () -> 2)
+}

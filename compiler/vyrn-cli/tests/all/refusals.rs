@@ -1261,6 +1261,30 @@ fn census() -> Vec<Row> {
             "`Even` is no proposition by its rules: its rule `Next` concludes another claim",
             Kernel::Elsewhere,
         ),
+        row(
+            "r382_a_mock_outside_a_test.vyrn",
+            "a mock is set inside a `test` block",
+            "`mock` is only available inside a `test` block, and `setUp` calls it",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r383_a_mock_of_a_value.vyrn",
+            "a mock names the function it stands for",
+            "`mock` takes the name of a declared function first",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r384_a_mock_of_a_generic_function.vyrn",
+            "a mock stands for a function with one body",
+            "`mock` cannot stand for `same`: it is generic or takes a function, so the program holds a body of it for each use",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r385_a_mock_of_a_generator.vyrn",
+            "a mock stands for a function the tests can call",
+            "`calls` cannot stand for `made`, a `gen fn`: it runs in the compiler, before any test",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

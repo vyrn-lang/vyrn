@@ -7997,7 +7997,7 @@ fn link(
     let alias_span = crate::prof::phase("link: resolve_aliases");
     let homes = linked_homes(&modules, root_key, opts);
     let theorem_imports = theorem_imports(&mut modules, &mut errors, root_key, opts);
-    let spellings = resolve_aliases(
+    let mut spellings = resolve_aliases(
         &mut modules,
         &mut errors,
         root_key,
@@ -8767,6 +8767,7 @@ fn link(
     program.imports.clear(); // consumed
     program.module_hashes = module_hashes;
     program.unclosed = unclosed;
+    crate::mock::weave(&mut program, &mut spellings)?;
     program.spellings = std::sync::Arc::new(spellings);
     program.homes = (homes.into_iter())
         .map(|(t, k)| (t.to_string(), k))

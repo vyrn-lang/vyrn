@@ -1187,6 +1187,7 @@ test "clamp holds the bounds" {
 
 - `assert` and `assertEq` are `std/assert`'s and exist only inside a `test` block.
 - A test name is unique within its file. `vyrn test --name <substring>` selects tests.
+- `mock(f, with)` and `calls(f)` of `std/test` are legal only inside a `test` block. `f` is the name of a declared function or of a method, `Users.find`, and not a value. A function that is generic or takes a function has a body for each use, so neither takes one.
 - An annotation before a `test` block is a mark: an expression whose type implements `std/test`'s `TestMark`. `vyrn test` asks each marked block for its plan before any test runs, and the plan says whether, when and how often the block runs. `@Skip`, `@Retry`, `@Timeout` and the hooks `@BeforeAll`, `@BeforeEach`, `@AfterEach` and `@AfterAll` are records of `std/test`; a type of your own is a mark by one member, `mark`. Its fields may be computed, unlike those of other annotations: `@SkipIf { when: appOs() == "windows", reason: ".." }`.
 - Only the root module's `test` and `bench` blocks are parsed and checked. An importer pays nothing for another module's tests, and a broken test fails only its own module.
 

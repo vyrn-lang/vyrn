@@ -643,3 +643,112 @@ fn coverage_adds_up_the_files_and_counts_what_no_test_loads() {
         "{said}"
     );
 }
+
+/// A module of functions to mock, and tests of it.
+const MOCKED: &str = r#"import { calls, mock } from "std/test"
+import { assertEq } from "std/assert"
+import { readFile } from "std/fs"
+import { sleep } from "std/task"
+import { now } from "std/time"
+
+type Users = { shard: Int64 }
+
+impl Users {
+    fn find(self, id: Int64) -> String {
+        return "user \{id}"
+    }
+}
+
+fn send(to: consume String, text: String) -> Option<Int64> {
+    return None
+}
+
+fn signUp(name: String) -> Int64 {
+    return send(name.copy(), "hello \{name}") ?? 0
+}
+
+fn half(n: Int64) -> Int64 where value <= n || n < 0 {
+    return n / 2
+}
+
+fn slow(n: Int64) -> Int64 {
+    await sleep(1000)
+    return n
+}
+
+fn after(n: Int64) -> Int64 {
+    return await slow(n) + 1
+}
+
+fn config() -> String {
+    return match readFile("/nope") {
+        Ok(text) => text,
+        Err(_) => "none",
+    }
+}
+
+fn next(n: Int64) -> Int64 {
+    return n + 1
+}
+
+fn age() -> Int64 {
+    return now() - 40
+}
+
+fn found() -> String {
+    return Users { shard: 1 }.find(3)
+}
+
+test "a mock answers every caller" {
+    let code = 7
+    mock(send, (to, text) -> Some(code))
+    assertEq(signUp("ann"), 7)
+    assertEq(calls(send).length, 1)
+    assertEq(calls(send)[0].1, "hello ann")
+}
+
+test "it ends with its test" {
+    assertEq(calls(send).length, 0)
+    assertEq(signUp("ann"), 0)
+    assertEq(calls(send)[0].0, "ann")
+}
+
+test "std, the host, a method and a function that waits" {
+    mock(now, () -> 2)
+    assertEq(age(), -38)
+    assertEq(calls(now).length, 1)
+    mock(readFile, path -> Ok("text of \{path}"))
+    assertEq(config(), "text of /nope")
+    mock(Users.find, (users, id) -> "\{users.shard}:\{id}")
+    assertEq(found(), "1:3")
+    mock(slow, n -> n * 10)
+    assertEq(await after(2), 21)
+}
+
+test "a mock keeps its function's promise" {
+    mock(half, next)
+    assertEq(half(2), 3)
+}
+"#;
+
+#[test]
+fn a_mock_stands_for_its_function_until_its_test_ends() {
+    let dir = scratch("mock-check");
+    std::fs::write(dir.join("t.vyrn"), MOCKED).unwrap();
+    let out = vyrn()
+        .arg("check")
+        .arg(dir.join("t.vyrn"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", norm(&out.stderr));
+    let (code, said) = tested("mock", MOCKED, &[]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        said,
+        "test \"a mock answers every caller\" ... ok\n\
+         test \"it ends with its test\" ... ok\n\
+         test \"std, the host, a method and a function that waits\" ... ok\n\
+         test \"a mock keeps its function's promise\" ... \
+         FAILED: validation failed for the result of `half`\n\n3 passed, 1 failed\n"
+    );
+}

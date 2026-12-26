@@ -350,6 +350,10 @@ before the tests run. A hook that fails fails the test it ran for, and its messa
 the hook; after a failed `@BeforeAll` no test runs. `@AfterEach` and `@AfterAll` run
 whatever failed before them.
 
+[`mock(f, with)`](api/std/test.md#mock) puts `with` in place of the function `f` until the
+test ends, for every caller, and `calls(f)` is the arguments of each call of `f` since the
+test began. `f` may be a function of any module, std's and the host's too, or a method.
+
 [`assertSnapshot`](api/std/snapshot.md) compares a text with the file
 `snapshots/<test file>/<name>` beside the test file. A run writes a file that is missing,
 fails on one that differs and shows the lines that changed. Where the variable `CI` is

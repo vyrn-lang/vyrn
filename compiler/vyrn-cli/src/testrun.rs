@@ -11,6 +11,7 @@ use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 use vyrn_frontend::ast::NamedBlock;
 use vyrn_frontend::bodies::{door, lift, plan_door, FLUSH_DOOR};
+use vyrn_frontend::mock::UNMOCK;
 use vyrn_frontend::schema::{parse_json, Json};
 
 /// What became of one block.
@@ -833,8 +834,10 @@ fn run_bodies(
     let runs = |k: &usize| plans[*k].skip.is_none() && !plans[*k].todo;
     let any = tests.iter().any(runs);
 
+    let mocks = prog.functions.iter().any(|f| f.name == UNMOCK);
+
     // The failure of each body, or `None`. A hook's names the hook.
-    let mut enter = |k: usize| {
+    let enter = |res: &mut wasmrun::Resident, k: usize| {
         res.limit(limit(k));
         let (rest, message) = res.call_body(&door(k));
         res.limit(None);
@@ -872,7 +875,7 @@ fn run_bodies(
     let mut stopped = None;
     for &k in hooks[0].iter().filter(|_| any) {
         let from = Instant::now();
-        if let (None, Some(m)) = (&stopped, enter(k)) {
+        if let (None, Some(m)) = (&stopped, enter(&mut res, k)) {
             stopped = Some(m.clone());
             ends(&mut run, k, Status::Failed, m, 1, millis(from));
         }
@@ -894,9 +897,12 @@ fn run_bodies(
         }
         let from = Instant::now();
         let mut once = || {
-            let mut failure = hooks[1].iter().find_map(|&h| enter(h));
+            if mocks {
+                res.call_body(UNMOCK);
+            }
+            let mut failure = hooks[1].iter().find_map(|&h| enter(&mut res, h));
             if failure.is_none() {
-                failure = match (enter(k), plan.fails) {
+                failure = match (enter(&mut res, k), plan.fails) {
                     (Some(_), true) => None,
                     (None, true) => Some("it passed, and @Fails says it must not".to_string()),
                     (m, false) => m,
@@ -904,7 +910,7 @@ fn run_bodies(
             }
             // Each hook after runs, whatever failed before it.
             for &h in &hooks[2] {
-                let after = enter(h);
+                let after = enter(&mut res, h);
                 failure = failure.or(after);
             }
             failure
@@ -931,7 +937,7 @@ fn run_bodies(
     }
     for &k in hooks[3].iter().filter(|_| any) {
         let from = Instant::now();
-        if let Some(m) = enter(k) {
+        if let Some(m) = enter(&mut res, k) {
             ends(&mut run, k, Status::Failed, m, 1, millis(from));
         }
     }

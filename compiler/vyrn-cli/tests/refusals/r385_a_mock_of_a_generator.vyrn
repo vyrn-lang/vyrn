@@ -1,0 +1,9 @@
+import { calls, mock } from "std/test"
+
+gen fn made() -> Code {
+    return raw("fn two() -> Int64 { return 2 }")
+}
+
+test "t" {
+    calls(made)
+}
