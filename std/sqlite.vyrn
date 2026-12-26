@@ -35,7 +35,7 @@
 import { assert, assertEq } from "std/assert"
 import {
     FromRow, RowReader, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull,
-    SqlOffline, SqlQuery, SqlRefused, SqlText, SqlValue, answered, listed, sql, sqlName,
+    SqlOffline, SqlQuery, SqlRefused, SqlText, SqlValue, answered, listed, misplaced, sql, sqlName,
 } from "std/sql"
 import { stringFromBytes, zeros } from "std/text"
 
@@ -56,6 +56,7 @@ extern "sqlite" fn sqlite3_changes(db: sqlite3) -> Int32
 extern "sqlite" fn sqlite3_bind_null(st: sqlite3_stmt, at: Int32) -> Int32
 extern "sqlite" fn sqlite3_bind_int64(st: sqlite3_stmt, at: Int32, n: Int64) -> Int32
 extern "sqlite" fn sqlite3_bind_double(st: sqlite3_stmt, at: Int32, x: Float64) -> Int32
+extern "sqlite" fn sqlite3_bind_parameter_count(st: sqlite3_stmt) -> Int32
 extern "sqlite" fn sqlite3_step(st: sqlite3_stmt) -> Int32
 extern "sqlite" fn sqlite3_column_count(st: sqlite3_stmt) -> Int32
 extern "sqlite" fn sqlite3_column_name(st: sqlite3_stmt, at: Int32) -> Option<Array<UInt8>>
@@ -166,6 +167,48 @@ fn prepared(db: sqlite3, text: Array<UInt8>, next: modify Int64) -> Result<Optio
     return Ok(match at { Some(st) => Some(Running { db: db, at: st }), None => None })
 }
 
+fn several() -> SqlError {
+    return SqlRefused { code: "1", why: "the query holds more than one statement" }
+}
+
+fn rest(b: Array<UInt8>, from: Int64) -> Array<UInt8> {
+    let mut out: Array<UInt8> = []
+    for i in from..b.length {
+        out.push(b[i])
+    }
+    return out
+}
+
+/// The statement of `text`, or `None` where it holds blanks and comments alone.
+/// SQLite prepares the first statement of a text and leaves the rest, so the rest is
+/// read too: a second statement is refused, not dropped.
+fn single(db: sqlite3, text: Array<UInt8>) -> Result<Option<Running>, SqlError> {
+    let mut found: Option<Running> = None
+    let mut any = false
+    let mut from = 0
+    while from < text.length {
+        let mut used = 0
+        let next = if from == 0 { prepared(db, text, used) } else { prepared(db, rest(text, from), used) }
+        if any && !next.isSuccess() {
+            return Err(several())
+        }
+        let st = next?
+        // SQLite reads up to a NUL and leaves what follows it.
+        if used == 0 {
+            return Err(several())
+        }
+        if let Some(it) = st {
+            if any {
+                return Err(several())
+            }
+            found = Some(it)
+            any = true
+        }
+        from = from + used
+    }
+    return Ok(found)
+}
+
 /// Runs `st` and gathers what it answers.
 fn ran(st: Running) -> Result<Rows, SqlError> {
     let width = sqlite3_column_count(st.at)
@@ -204,13 +247,17 @@ impl Sqlite {
         return opened(path, 1)
     }
 
-    /// Runs one statement. SQLite keeps no truth value, so a `Bool` is 1 or 0.
+    /// Runs one statement. Each value is a hole: a `?` that the text writes itself,
+    /// and a second statement, are refused. SQLite keeps no truth value, so a `Bool` is 1 or 0.
     fn query(self, q: SqlQuery) -> Result<Rows, SqlError> {
         let text = bytes(q.marked("?", false))
-        let mut end = 0
-        let first = prepared(self.at, text, end)?
-        let Some(st) = first else {
+        let found = single(self.at, text)?
+        let Some(st) = found else {
             return Ok(answered([], [], 0))
+        }
+        let places = Int64(sqlite3_bind_parameter_count(st.at))
+        if places != q.values.length {
+            return Err(misplaced("25", places, q.values.length))
         }
         for k in 0..q.values.length {
             bound(st, Int32(k + 1), q.values[k])?
@@ -347,4 +394,41 @@ test "a commit that is refused ends its transaction" {
 
 test "a refused query says why and leaves the database in use" {
     assertEq(doubled() ?? -1, 200)
+}
+
+fn strays() -> Result<Array<String>, SqlError> {
+    let db = made()?
+    let mut out: Array<String> = []
+    for q in [
+        sql"INSERT INTO t (id) VALUES (1); DELETE FROM t",
+        sql"INSERT INTO t (id) VALUES (1); no such",
+        sql"INSERT INTO t (id) VALUES (1)\u{0} DELETE FROM t",
+        sql"SELECT ?, \{1}",
+        sql"SELECT ?",
+        sql"SELECT '\{1}'",
+        sql"SELECT id FROM t",
+        sql" ; SELECT 1 ; -- no more
+         /* here */ ;",
+        sql"-- nothing",
+        sql"SELEC",
+    ] {
+        out.push(match db.query(q) { Ok(rows) => "\{rows.length} rows", Err(e) => e.toString() })
+    }
+    return Ok(out)
+}
+
+test "a query is one statement, and its holes are its only values" {
+    let several = "the query holds more than one statement (1)"
+    let said = strays() ?? []
+    assertEq(said[0], several)
+    assertEq(said[1], several)
+    assertEq(said[2], several)
+    assert(said[3].startsWith("the SQL has a place for 2 values and holes for 1:"))
+    assert(said[4].startsWith("the SQL has a place for 1 values and holes for 0:"))
+    assert(said[5].startsWith("the SQL has a place for 0 values and holes for 1:"))
+    // None of them ran.
+    assertEq(said[6], "0 rows")
+    assertEq(said[7], "1 rows")
+    assertEq(said[8], "0 rows")
+    assertEq(said[9], "near \"SELEC\": syntax error (1)")
 }

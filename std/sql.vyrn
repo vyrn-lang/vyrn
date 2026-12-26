@@ -307,6 +307,13 @@ export to "./sqlite", "./postgres", "./mysql" fn answered(columns: consume Array
     return Rows { columns: columns, cells: cells, changed: changed }
 }
 
+/// The refusal, with the database's `code`, of a query whose SQL has `places` for a
+/// value where its holes give `values`: a place that the text writes itself would
+/// take the value of the next hole, and a hole inside quotes gives none.
+export to "./sqlite", "./mysql" fn misplaced(code: consume String, places: Int64, values: Int64) -> SqlError {
+    return SqlRefused { code: code, why: "the SQL has a place for \{places} values and holes for \{values}: write each value as a hole, outside quotes, and no `?`" }
+}
+
 impl Length for Rows {
     fn length(self) -> Int64 {
         return if self.columns.length == 0 { 0 } else { self.cells.length / self.columns.length }
@@ -491,6 +498,8 @@ test "a value stays out of the text" {
     assertEq(q.marked("$", true), "SELECT * FROM users WHERE name = $1 AND age >= $2")
     assertEq(q.values.length, 2)
     assertEq(sql"SELECT 1".marked("$", true), "SELECT 1")
+    // PostgreSQL reads a `$1` of the text as the first hole again.
+    assertEq(sql"SELECT $1 + \{1}".marked("$", true), "SELECT $1 + $1")
     let both = sql"\{q} OR \{true} LIMIT \{Some(3)}"
     assertEq(both.marked("?", true), "SELECT * FROM users WHERE name = ?1 AND age >= ?2 OR ?3 LIMIT ?4")
     assertEq(sql"\{sqlName("a\"b")} IN (\{listed([1, 2])})".marked("?", true), "\"a\"\"b\" IN (?1, ?2)")

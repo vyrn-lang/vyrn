@@ -59,7 +59,9 @@ encrypt. For a Unix socket, write `?host=` and its directory.
 fn Postgres.query(self: Postgres, q: SqlQuery) -> Result<Rows, SqlError>
 ```
 
-Runs one statement.
+Runs one statement. Its holes are `$1`, `$2` and so on, in order, so a `$1`
+that the text writes itself is the first hole again, and a number above the
+holes is refused.
 
 ## Postgres.transaction
 

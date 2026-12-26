@@ -34,7 +34,7 @@ import { Connection, Listener, NetError } from "std/net"
 import { float64Bits, float64FromBits, parseFloat64 } from "std/num"
 import {
     Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull, SqlOffline, SqlQuery,
-    SqlRefused, SqlText, SqlValue, answered, sql,
+    SqlRefused, SqlText, SqlValue, answered, misplaced, sql,
 } from "std/sql"
 import { Seat, SpeaksSql, changed, faultOf, queried, seatOf } from "std/sqlpool"
 import { join, sleep } from "std/task"
@@ -483,8 +483,9 @@ fn mostKnown() -> Int64 {
     return 256
 }
 
-/// Prepares `text`, and answers the number the server gave it.
-fn prepared(line: modify Line, text: String) -> Result<Int64, SqlError> {
+/// Prepares `text`, which `values` fill, and answers the number the server gave it.
+/// `known` keeps it under `key`.
+fn prepared(line: modify Line, text: String, key: String, values: Int64) -> Result<Int64, SqlError> {
     let mut out: Array<UInt8> = []
     if line.known.length >= mostKnown() {
         for known in line.known.keys() {
@@ -505,12 +506,23 @@ fn prepared(line: modify Line, text: String) -> Result<Int64, SqlError> {
         return Err(refusal(line, m, before))
     }
     let number = intAt(line.came.bytes, m.at + 1, 4)
+    let columns = intAt(line.came.bytes, m.at + 5, 2)
+    let places = intAt(line.came.bytes, m.at + 7, 2)
     // What it says of each column and value comes again with the answer.
-    for _ in 0..intAt(line.came.bytes, m.at + 5, 2) + intAt(line.came.bytes, m.at + 7, 2) {
+    for _ in 0..columns + places {
         await next(line)?
     }
+    if places != values {
+        let mut b: Array<UInt8> = [25]
+        putInt(b, number, 4)
+        let mut forget: Array<UInt8> = []
+        putPacket(forget, 0, b)
+        online(await line.wire.write(forget))?
+        line.state = before
+        return Err(misplaced("1210", places, values))
+    }
     line.state = before
-    line.known[text.copy()] = number
+    line.known[key.copy()] = number
     return Ok(number)
 }
 
@@ -584,7 +596,9 @@ fn ran(line: modify Line, q: SqlQuery) -> Result<Rows, SqlError> {
     if q.values.length > 65535 {
         return Err(SqlRefused { code: "1390", why: "the query sends \{q.values.length} values, and 65535 is the most" })
     }
-    let known = line.known[text] ?? -1
+    // One text may come with values and, by mistake, without.
+    let key = "\{q.values.length} \{text}"
+    let known = line.known[key] ?? -1
     if known >= 0 {
         let r = await executed(line, known, q.values)
         let Err(e) = r else {
@@ -594,9 +608,9 @@ fn ran(line: modify Line, q: SqlQuery) -> Result<Rows, SqlError> {
         if !hasCode(e, "1243") && !hasCode(e, "1615") {
             return Err(e)
         }
-        line.known.remove(text)
+        line.known.remove(key)
     }
-    let fresh = await prepared(line, text)
+    let fresh = await prepared(line, text, key, q.values.length)
     if let Err(e) = fresh {
         // A few statements cannot be prepared. With no values they go as text.
         if hasCode(e, "1295") && q.values.length == 0 {
@@ -1039,7 +1053,8 @@ impl MySql {
         return MySql { seat: seatOf(newPool(placed(address, roots), most)) }
     }
 
-    /// Runs one statement.
+    /// Runs one statement. Each value is a hole: a `?` that the text writes itself is
+    /// refused.
     fn query(self, q: SqlQuery) -> Result<Rows, SqlError> {
         return await queried(self, q)
     }
@@ -1208,6 +1223,9 @@ fn served(l: consume Listener) -> Result<Array<UInt8>, NetError> {
     await dripped(c, packets(2, [[1, 3], ok.copy()]))?
     await c.read(65536)?
     await dripped(c, packets(1, [ok]))?
+    // One place where the query has no hole: the driver forgets it and says why.
+    await c.read(65536)?
+    await dripped(c, packets(1, [[0, 5, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0], columnOf("?", 253)]))?
     await c.read(65536)?
     await dripped(c, packets(1, [[0, 7, 0, 0, 0, 2, 0, 1, 0, 0, 0, 0], columnOf("?", 253), columnOf("a", 8), columnOf("b", 253)]))?
     heard.append(await c.read(65536)?)
@@ -1236,6 +1254,7 @@ test "an answer in pieces, a refusal and a lost connection" {
     let port = l.port
     let server = fork served(l)
     let db = MySql.at("mysql://ada:secret@127.0.0.1:\{port}/app", 1)
+    assert(told(await db.query(sql"SELECT ?")).startsWith("the SQL has a place for 1 values and holes for 0:"))
     let q = sql"SELECT \{"x"}"
     assertEq(told(await db.query(q)), "2 1")
     assertEq(told(await db.query(q)), "Duplicate (1062)")

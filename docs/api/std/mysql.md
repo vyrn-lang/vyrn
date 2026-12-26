@@ -62,7 +62,8 @@ server cannot encrypt. For a Unix socket, write `?socket=` and its path.
 fn MySql.query(self: MySql, q: SqlQuery) -> Result<Rows, SqlError>
 ```
 
-Runs one statement.
+Runs one statement. Each value is a hole: a `?` that the text writes itself is
+refused.
 
 ## MySql.transaction
 

@@ -67,7 +67,8 @@ Opens the file at `path` to read it alone.
 fn Sqlite.query(self: Sqlite, q: SqlQuery) -> Result<Rows, SqlError>
 ```
 
-Runs one statement. SQLite keeps no truth value, so a `Bool` is 1 or 0.
+Runs one statement. Each value is a hole: a `?` that the text writes itself,
+and a second statement, are refused. SQLite keeps no truth value, so a `Bool` is 1 or 0.
 
 ## Sqlite.transaction
 

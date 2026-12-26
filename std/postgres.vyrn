@@ -680,7 +680,9 @@ impl Postgres {
         return Postgres { seat: seatOf(newPool(placed(address, roots), most)) }
     }
 
-    /// Runs one statement.
+    /// Runs one statement. Its holes are `$1`, `$2` and so on, in order, so a `$1`
+    /// that the text writes itself is the first hole again, and a number above the
+    /// holes is refused.
     fn query(self, q: SqlQuery) -> Result<Rows, SqlError> {
         return await queried(self, q)
     }
