@@ -29,12 +29,28 @@ The goal is what Reka UI v3 and Nuxt UI offer Vue, written in `.vyx`, with the f
 
 8. **A tab is a link.** `<Tabs>` writes each tab as a link to its pane, and CSS shows the pane the address names, or the first. The script turns the links into the tab pattern, with arrow keys and no history entry.
 
+9. **A field per kind of value.** A number, a date, a time and a colour each have a component, since each takes its own bounds and its own text form. A bound on a text field, or a date in another form, does not compile.
+10. **A tip belongs to its button.** `<TipButton>` writes both, so no tip is left that no element names. CSS shows it, and the script adds Escape.
+
+11. **A picker is radios or checkboxes with a search over them.** `<Picker>` has no combobox role: its choices are the form's own controls in a popover, so they are sent, reset and read with no script, and the search only hides those that do not match. `data-filter` works on any list of controls.
+
+12. **A message is in the page before it is shown.** `<Toast>` is markup with `hidden`, so its text is checked and translated as any other, and `--show` on a button, `open` from the server or a client program shows it. No function takes a text and builds a message.
+
+13. **A calendar fills date fields and holds no value.** The fields carry the value, the bounds and the validity, and work alone. `vyrn-ui.js` writes the month, since the names and the first day of the week are the browser's data for the page's `lang`.
+
 ## Limits of the platform layer
 
 - `.vyx` state in a `let mut` is shared by every copy of a component.
 - The DOM differ removes an attribute that a script or the browser set when another attribute of the same element changes. A primitive keeps the attributes of `<details>` and `<dialog>` constant and puts a changing class on a child.
 - `std/uikit` reads its own `ui.json`. A project with other colours copies the folder.
 - A kit's `vyxCss()` holds the rules of all its components, so a page that calls one ships the rules of the others.
+
+- `<Combobox>` is a text field with a `<datalist>`, so its list has the browser's look and no icons or groups.
+- `<Picker>` has no `required`: a browser cannot show its message on a control in a closed panel, and then holds the form back without a word.
+
+- A `<Toast>` shown while a modal dialog is open is read out, and cannot be clicked until the dialog closes.
+
+- `<Calendar>` shows one month, and only the Gregorian calendar.
 
 ## Slices
 
@@ -43,4 +59,4 @@ The goal is what Reka UI v3 and Nuxt UI offer Vue, written in `.vyx`, with the f
 3. Primitives, in the order the website needs them: disclosure, tabs, code block with a copy button, breadcrumb, tree, pager, page contents, menu, dialog, theme switch, radio group.
 4. The styled layer: variants from a theme file, then the Nuxt UI families in batches. A styled component with behaviour wraps the headless one, as `<base.Dialog>`, and copies none of its markup.
 5. Tests in a browser: `web/test/components.test.mjs` holds what assistive technology reads of each component, the keyboard, the contrast in both colour schemes, and what works without a script.
-6. A documentation page per component, under `site/content/components/`. Its tables are read from the components' files, where a `///` line above a prop says what it is.
+6. A documentation page per component, under `site/content/vyx/`. Its tables are read from the components' files, where a `///` line above a prop says what it is.

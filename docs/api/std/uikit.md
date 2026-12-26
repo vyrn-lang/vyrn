@@ -14,10 +14,50 @@ import { signup } from componentsWith("./components", "std/uikit")
 ## FieldKind
 
 ```vyrn
-type FieldKind = String where value =~ "text|email|password|search|tel|url|number|date|time"
+type FieldKind = String where value =~ "text|email|password|search|tel|url"
 ```
 
 The kinds of `<input>` that take typed text.
+
+## TimeText
+
+```vyrn
+type TimeText = String where value =~ "|([01][0-9]|2[0-3]):[0-5][0-9]"
+```
+
+A time of day as `HH:MM`, or "" for none.
+
+## ColorText
+
+```vyrn
+type ColorText = String where value =~ "#[0-9a-fA-F]{6}"
+```
+
+A colour as `#` and six hexadecimal digits, the form `<input type="color">` takes.
+
+## GroupLook
+
+```vyrn
+type GroupLook = String where value =~ "list|row|segments"
+```
+
+How the answers of a `<Group>` stand.
+
+## Corner
+
+```vyrn
+type Corner = String where value =~ "(top|bottom)-(start|end)"
+```
+
+The corner of the window where `<Toasts>` stands.
+
+## Side
+
+```vyrn
+type Side = String where value =~ "start|end|top|bottom"
+```
+
+The edge of the window a `<Drawer>` stands at.
 
 ## ButtonCommand
 
@@ -43,6 +83,14 @@ fn errorId(name: String) -> String
 ```
 
 The id of the error of the field `name`.
+
+## listId
+
+```vyrn
+fn listId(name: String) -> String
+```
+
+The id of the texts a `<Combobox>` named `name` offers.
 
 ## noted
 

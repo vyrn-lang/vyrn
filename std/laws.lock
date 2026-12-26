@@ -58,6 +58,12 @@ codecs	base64Decode
 codecs	urlEncode
 codecs	urlDecode
 columns	columns
+components	oneGroup
+components	looseChoices
+components	headedGroups
+components	chosenLabels
+components	choiceInput
+components	dayList
 components	optionRows
 components	given
 components	currentPage
@@ -399,6 +405,8 @@ num	parseInt64Range	start: value >= 0	end: value >= start	end: value <= s.byteLe
 num	parseUInt64
 num	parseUInt64Range	start: value >= 0	end: value >= start	end: value <= s.byteLength
 num	f64Str
+num	f32Str
+num	toFixed	places: value >= 0
 num	float64Bits
 num	float64FromBits
 num	float32Bits
@@ -706,6 +714,7 @@ ui	pagesClient
 ui	pagesClientWith
 uikit	hintId
 uikit	errorId
+uikit	listId
 uikit	noted
 uikit	invalid
 uikit	switchRole

@@ -1,0 +1,30 @@
+<script>
+import { ColorText, invalid, noted } from "std/uikit"
+import { Size, defaultSize, vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    /// The text beside the field, which is its accessible name.
+    label: String,
+    /// The name the form sends, and the id of the field.
+    name: String,
+    /// A line of help under the field.
+    hint: String = "",
+    /// What is wrong with the value. It marks the field invalid and is read with it.
+    error: String = "",
+    /// The height, the padding and the text size.
+    size: Size = defaultSize(),
+    /// The field takes no input and is not sent.
+    disabled: Bool = false,
+    /// The colour the field starts with, as six hexadecimal digits.
+    value: ColorText = "#000000",
+}
+</script>
+<template>
+<Field :label="label" :name="name" :hint="hint" :error="error">
+<input class="control swatch" type="color" :value="value" :id="name" :name="name" :disabled="disabled" :data-size="size" :aria-invalid="invalid(error)" :aria-describedby="noted(name, hint, error)"/>
+</Field>
+</template>
+<style>
+input.swatch[type="color"] { width: 4rem; padding: 0.25rem; cursor: pointer; }
+</style>

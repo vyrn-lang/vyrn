@@ -359,7 +359,7 @@ fn a_waiting_export_s_result_prints_the_same_bytes_on_every_host() {
         "exit Some(0)
 10
 after 3
-0.500000
+0.5
 "
     );
 }

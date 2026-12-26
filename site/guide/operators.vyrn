@@ -1,0 +1,35 @@
+// An operator on your type is a protocol it implements. `Money + Money` calls
+// `add`, and `Money * Int64` calls the `mul` whose operand is an `Int64`.
+type Money = { cents: Int64 }
+
+impl Add for Money {
+    fn add(self, other: Money) -> Money {
+        return Money(self.cents + other.cents)
+    }
+}
+
+impl Mul for Money {
+    fn mul(self, times: Int64) -> Money {
+        return Money(self.cents * times)
+    }
+}
+
+impl Eq for Money {}
+
+impl Ord for Money {
+    fn less(self, other: Money) -> Bool {
+        return self.cents < other.cents
+    }
+}
+
+impl Show for Money {
+    fn toString(self) -> String {
+        return "$\{self.cents / 100}.\{(self.cents % 100).toString().padStart(2, "0")}"
+    }
+}
+
+export fn demo() -> String {
+    let coffee = Money(350)
+    let total = coffee * 3 + Money(125)
+    return String.join(["total \{total}", "over $10: \{total > Money(1000)}"], "\n")
+}

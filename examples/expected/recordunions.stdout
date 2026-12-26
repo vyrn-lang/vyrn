@@ -6,13 +6,13 @@ square tile true false
 circle
 square wide
 n1 n2 n3 .
-pin a1 3 1.500000 false, pin a1 3 1.500000 false, pin a1 3 1.500000 false, nil
+pin a1 3 1.5 false, pin a1 3 1.5 false, pin a1 3 1.5 false, nil
 alpha 7
-pin p0 1 0.500000 true
-pin p1 2 0.500000 true
-pin a1 3 1.500000 false, nil
-pin a1 3 1.500000 false, alpha 3
-pin a1 3 1.500000 false, alpha 4
+pin p0 1 0.5 true
+pin p1 2 0.5 true
+pin a1 3 1.5 false, nil
+pin a1 3 1.5 false, alpha 3
+pin a1 3 1.5 false, alpha 4
 10 20 0
 {"kind":"square","side":4,"label":"tile"}
 {"Cons":{"head":"n1","tail":"Nil"}}

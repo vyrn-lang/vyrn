@@ -1,0 +1,37 @@
+<script>
+import * as base from components("std/components")
+import { components } from "std/vyx"
+import { given } from "std/components"
+import { Color, Variant, Size, defaultColor, defaultVariant, defaultSize, vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    /// The id of the tip.
+    id: String,
+    /// What the tip says. It is read after the button's name.
+    tip: String,
+    /// The accessible name of a button that shows an icon alone.
+    label: String = "",
+    /// The colour, one of the theme's.
+    color: Color = defaultColor(),
+    /// How the colour is used, such as `outline`.
+    variant: Variant = defaultVariant(),
+    /// The height, the padding and the text size.
+    size: Size = defaultSize(),
+    /// The address to go to. With one, the button is a link.
+    href: String = "",
+}
+</script>
+<template>
+<base.TipButton class="tipped" :id="id" :tip="tip"><Button slot="button" :color="color" :variant="variant" :size="size" :href="href" :aria-label="given(label)" :aria-describedby="id"><slot/></Button></base.TipButton>
+</template>
+<style>
+.tipped > :global([role="tooltip"]) {
+    padding: 0.25rem 0.5rem;
+    border: 1px solid var(--ui-line);
+    border-radius: 0.25rem;
+    background: var(--ui-tint);
+    color: var(--ui-text);
+    font-size: 0.8125rem;
+}
+</style>

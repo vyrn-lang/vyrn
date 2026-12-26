@@ -6420,14 +6420,13 @@ impl<'p> Fn_<'_, 'p> {
             .ins(&Instruction::LocalGet(buf));
     }
 
-    /// Formats the float on the stack with `std/num`'s `f64Str`, leaving a String. `print` and
-    /// `@str` both use it. A `Float32` promotes first, because the interpreter formats it as
-    /// `f64`.
+    /// Formats the float on the stack with `std/num`'s formatter for its width, leaving a
+    /// String. `print` and `@str` both use it.
     fn f64_str(&mut self, b: &mut Frame, ty: &Type, line: usize) -> Result<(), String> {
-        if *ty == Type::Float32 {
-            b.ins(&Instruction::F64PromoteF32);
-        }
-        let f = vyrn_frontend::loader::F64_STR;
+        let f = match ty {
+            Type::Float32 => vyrn_frontend::loader::F32_STR,
+            _ => vyrn_frontend::loader::F64_STR,
+        };
         let Some(sig) = self.cx.sigs.get(f) else {
             // `std/num` is injected wherever `print` or `@str` appears; this is a build with no
             // std root.
