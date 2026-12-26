@@ -1891,22 +1891,20 @@ fn main() -> Int64 { return shape().byteLength }"#;
     }
 
     #[test]
-    fn a_protocol_method_name_is_never_renamed_apart_for_privacy() {
-        // `w.fetch()` parses as `fetch(w)` and dispatches to impls first. The name-privacy
-        // rename of a private `fetch` declared in two modules must not turn the call into
-        // `fetch__from0(w)`, which loses the dispatch.
-        let proto = "export protocol Draw { fn fetch(self) -> Int64 }                      export type W = { v: Int64 }                      impl Draw for W { fn fetch(self) -> Int64 { return self.v } }";
-        let other = "fn fetch(n: Int64) -> Int64 { return n + 1 }                      export fn other() -> Int64 { return fetch(1) }";
-        let root = "import { W } from \"./proto\"                     import { other } from \"./other\"                     fn fetch(n: Int64) -> Int64 { return n * 2 }                     fn main() -> Int64 { let w = W { v: 7 } return w.fetch() + other() }";
-        let e = gen_err(root, &[("proto.vyrn", proto), ("other.vyrn", other)]);
-        assert!(
-            !e.contains("__from"),
-            "no minted spelling in the refusal: {e}"
-        );
-        assert!(
-            e.contains("`fetch` is declared by both"),
-            "the clash is named: {e}"
-        );
+    fn a_private_function_and_a_protocol_method_share_a_name() {
+        // The link renames the private `fetch` of two modules apart. `w.fetch()` keeps
+        // its name, so it still dispatches to the impl.
+        let proto = "export protocol Draw { fn fetch(self) -> Int64 } \
+                     export type W = { export v: Int64 } \
+                     impl Draw for W { fn fetch(self) -> Int64 { return self.v } }";
+        let other = "fn fetch(n: Int64) -> Int64 { return n + 1 } \
+                     export fn other() -> Int64 { return fetch(1) }";
+        let root = "import { Draw, W } from \"./proto\" \
+                    import { other } from \"./other\" \
+                    fn fetch(n: Int64) -> Int64 { return n + 100 } \
+                    fn main() -> Int64 { let w = W { v: 10 } return w.fetch() + fetch(0) + other() }";
+        let files = [("proto.vyrn", proto), ("other.vyrn", other)];
+        assert_eq!(run(root, &files).unwrap(), 112);
     }
 
     #[test]

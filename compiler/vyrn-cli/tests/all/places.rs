@@ -923,3 +923,54 @@ fn main() -> Int64 {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// Two modules that each keep a private `read` and a private `title` still reach
+/// those members of a type: a dot call keeps its name where the link renames the
+/// functions apart. A dot call that only a function could answer says so.
+#[test]
+fn a_private_function_takes_no_member_from_its_module() {
+    let dir = scratch("private-names");
+    let write = |name: &str, source: &str| std::fs::write(dir.join(name), source).unwrap();
+    write(
+        "w.vyrn",
+        "export protocol Named { fn title(self) -> Int64 }
+export type W = { export n: Int64 }
+impl W { fn read(self, k: Int64) -> Int64 { return self.n + k } }
+impl Named for W { fn title(self) -> Int64 { return self.n } }
+",
+    );
+    let user = |go: &str, body: &str| {
+        format!(
+            "import {{ Named, W }} from \"./w\"
+fn read(s: String) -> Int64 {{ return s.byteLength }}
+fn title(s: String) -> Int64 {{ return s.byteLength + 100 }}
+export fn {go}(w: W) -> Int64 {{ return {body} }}
+"
+        )
+    };
+    let both = "w.read(read(\"ab\")) + w.title() + title(\"ab\")";
+    write("a.vyrn", &user("a", both));
+    write("b.vyrn", &user("b", both));
+    write(
+        "main.vyrn",
+        "import { print } from \"std/io\"
+import { a } from \"./a\"
+import { b } from \"./b\"
+import { W } from \"./w\"
+fn main() -> Int64 {
+    print(\"\\{a(W { n: 1 })} \\{b(W { n: 2 })}\")
+    return 0
+}
+",
+    );
+    let run = || {
+        let out = vyrn().arg("run").arg(dir.join("main.vyrn")).output();
+        let out = out.expect("vyrn run");
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (text(&out.stdout), text(&out.stderr))
+    };
+    assert_eq!(run(), ("106 108\n".to_string(), String::new()));
+    write("b.vyrn", &user("b", "\"ab\".read()"));
+    let (_, refused) = run();
+    assert!(refused.contains("`read` is a plain function"), "{refused}");
+}
