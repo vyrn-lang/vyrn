@@ -34,6 +34,57 @@ export type NavNode = {
 /// One of a set of values a reader picks from.
 export type Choice = { export value: String, export label: String }
 
+/// Choices under a heading, or under none when `label` is "".
+export type ChoiceGroup = { export label: String, export choices: Array<Choice> }
+
+/// `choices` as one group without a heading.
+export fn oneGroup(choices: consume Array<Choice>) -> Array<ChoiceGroup> {
+    return [ChoiceGroup { label: "", choices: choices }]
+}
+
+/// The choices of the groups in `groups` that have no heading.
+export fn looseChoices(groups: Array<ChoiceGroup>) -> Array<Choice> {
+    let mut out: Array<Choice> = []
+    for g in groups {
+        if g.label == "" {
+            for c in g.choices {
+                out.push(c.copy())
+            }
+        }
+    }
+    return out
+}
+
+/// The groups in `groups` that have a heading.
+export fn headedGroups(groups: Array<ChoiceGroup>) -> Array<ChoiceGroup> {
+    let mut out: Array<ChoiceGroup> = []
+    for g in groups {
+        if g.label != "" {
+            out.push(g.copy())
+        }
+    }
+    return out
+}
+
+/// The labels of the choices whose value is in `values`, in the order they are listed, or
+/// `none` when there is no such choice.
+export fn chosenLabels(groups: Array<ChoiceGroup>, values: Array<String>, none: String) -> String {
+    let mut out: Array<String> = []
+    for g in groups {
+        for c in g.choices {
+            if values.includes(c.value) {
+                out.push(c.label.copy())
+            }
+        }
+    }
+    return if out.length == 0 { none.copy() } else { String.join(out, ", ") }
+}
+
+/// The type of the input of a choice, of which a reader picks one, or any number when `several`.
+export fn choiceInput(several: Bool) -> String {
+    return if several { "checkbox" } else { "radio" }
+}
+
 /// `value` as a list of at most one row, which a template loops over.
 export fn optionRows<T>(value: consume Option<T>) -> Array<T> {
     return match value {
@@ -55,6 +106,18 @@ export fn currentPage(here: Bool) -> Option<String> {
 /// The value of `aria-selected` on the tab `id` of `tabs`, whose first is shown first.
 export fn tabSelected(tabs: Array<Tab>, id: String) -> String {
     return if tabs.length > 0 && tabs[0].id == id { "true" } else { "false" }
+}
+
+test "the chosen labels keep the order of the list" {
+    let groups = oneGroup([Choice { value: "a", label: "Art" }, Choice { value: "b", label: "Books" }])
+    assert(chosenLabels(groups, ["b", "a"], "None") == "Art, Books")
+    assert(chosenLabels(groups, ["x"], "None") == "None")
+}
+
+test "a group without a heading holds loose choices" {
+    let groups: Array<ChoiceGroup> = [ChoiceGroup { label: "", choices: [Choice { value: "a", label: "Art" }] }, ChoiceGroup { label: "Print", choices: [] }]
+    assert(looseChoices(groups).length == 1)
+    assert(headedGroups(groups).length == 1)
 }
 
 test "only the first tab is selected from the start" {

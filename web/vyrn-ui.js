@@ -9,6 +9,10 @@
 //   role="menu"         a popover menu takes focus when it opens; arrow keys, Home, End
 //                       and letters move, Tab and a chosen item close it
 //   role="tooltip"      Escape closes a shown tip until the pointer or the focus leaves it
+//   data-filter         a search field shows the choices of the list it names that hold every
+//                       word typed; arrow keys move through them, Enter picks the first, and
+//                       the panel around the list closes once one of a set of radios is picked
+//   data-chosen         an element shows the labels of what is checked in the list it names
 //   data-cycle          a button steps the attribute it names on <html> through the
 //                       data-value of its children, and keeps the choice in data-store
 //   data-copy           a button copies the nearest data-copy-source, says data-done or
@@ -155,6 +159,88 @@ function reopenTips() {
   }
 }
 
+// --- a list with a search ----------------------------------------------------
+
+const CONTROL = "input, a[href], button";
+const rowOf = (control) => control.closest("label, li") ?? control;
+const plain = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+// Whether `text` holds every word of `asked`, whatever the case and the accents.
+export function holds(text, asked) {
+  const all = plain(text);
+  return plain(asked).split(/\s+/).every((word) => all.includes(word));
+}
+
+const listOf = (field) => document.getElementById(field.dataset.filter);
+const fieldOf = (list) => list && document.querySelector(`[data-filter="${CSS.escape(list.id)}"]`);
+const rowsShown = (list) => [...list.querySelectorAll(CONTROL)].filter((c) => !c.disabled && !rowOf(c).hidden);
+
+function filter(field) {
+  const list = listOf(field);
+  for (const control of list.querySelectorAll(CONTROL)) {
+    const row = rowOf(control);
+    row.hidden = !holds(row.textContent, field.value);
+  }
+  for (const group of list.querySelectorAll("fieldset, ul")) {
+    group.hidden = !group.querySelector(":is(label, li):not([hidden])");
+  }
+  const shown = rowsShown(list).length;
+  const none = document.querySelector(`[data-empty="${CSS.escape(list.id)}"]`);
+  if (none) none.hidden = shown > 0;
+  return shown;
+}
+
+function filterKey(e, field) {
+  if (e.isComposing || modified(e)) return;
+  const shown = rowsShown(listOf(field));
+  if (e.key === "Enter") {
+    // Enter in a field sends its form, and this one belongs to none of its answers.
+    e.preventDefault();
+    if (field.value.trim()) shown[0]?.click();
+  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    shown.at(e.key === "ArrowDown" ? 0 : -1)?.focus();
+  }
+}
+
+function rowKey(e, control, field) {
+  if (e.isComposing || modified(e)) return;
+  const shown = rowsShown(listOf(field));
+  const at = shown.indexOf(control);
+  if (e.key === "Enter" && control.matches("input")) {
+    e.preventDefault();
+    control.click();
+  } else if (e.key === "ArrowUp" && at === 0) {
+    e.preventDefault();
+    field.focus();
+  } else if (e.key.length === 1 && e.key !== " ") {
+    field.focus();
+  } else {
+    // A radio's own arrow keys pick as they move, which would close the panel.
+    if (e.key.startsWith("Arrow")) e.preventDefault();
+    const to = moveBy(e.key, at, shown.length, { vertical: true });
+    if (to < 0) return;
+    e.preventDefault();
+    shown[to].focus();
+  }
+}
+
+function syncChosen(root = document) {
+  for (const el of root.querySelectorAll("[data-chosen]")) {
+    const list = document.getElementById(el.dataset.chosen);
+    const labels = [...(list?.querySelectorAll("input:checked") ?? [])].map((c) => rowOf(c).textContent.trim());
+    el.textContent = labels.join(", ") || el.dataset.none || "";
+  }
+}
+
+const filteredBy = (control) => {
+  for (let at = control.parentElement; at; at = at.parentElement) {
+    const field = at.id && fieldOf(at);
+    if (field) return field;
+  }
+  return null;
+};
+
 // --- a choice kept on the document -------------------------------------------
 
 const storage = (use) => {
@@ -276,11 +362,24 @@ function keepInView(link) {
 function refresh() {
   syncTabs();
   syncChoices();
+  syncChosen();
   spy();
 }
 
 if (typeof document !== "undefined") {
+  document.addEventListener("input", (e) => {
+    if (!e.target.matches("[data-filter]")) return;
+    const shown = filter(e.target);
+    if (e.target.dataset.count) announce(e.target.dataset.count.replace("#", shown));
+  });
+  document.addEventListener("change", (e) => {
+    if (e.target.matches("input") && filteredBy(e.target)) syncChosen();
+  });
+  // The controls hold their first values only after the event.
+  document.addEventListener("reset", () => setTimeout(syncChosen));
   document.addEventListener("click", (e) => {
+    // A radio that is picked already sends no change event, and closes its panel all the same.
+    if (e.target.matches('[type="radio"]') && filteredBy(e.target)) e.target.closest(":popover-open")?.hidePopover();
     const tab = e.target.closest('[role="tab"][aria-controls]');
     if (tab) return tabClick(e, tab);
     const btn = e.target.closest("[data-copy]");
@@ -298,8 +397,23 @@ if (typeof document !== "undefined") {
     },
     true
   );
+  // The toggle event comes in a task of its own, after the panel has shown the old search.
+  document.addEventListener(
+    "beforetoggle",
+    (e) => {
+      const field = e.newState === "open" && e.target.querySelector("[data-filter]");
+      if (field?.value) {
+        field.value = "";
+        filter(field);
+      }
+    },
+    true
+  );
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") closeTips();
+    if (e.target.matches?.("[data-filter]")) return filterKey(e, e.target);
+    const field = e.target.matches?.(CONTROL) && filteredBy(e.target);
+    if (field) return rowKey(e, e.target, field);
     const tab = e.target.closest?.('[role="tab"][aria-controls]');
     if (tab) return tabKey(e, tab);
     const item = e.target.closest?.('[role="menuitem"]');

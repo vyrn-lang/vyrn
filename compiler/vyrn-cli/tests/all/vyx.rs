@@ -663,6 +663,22 @@ fn type_error_in_template_expression_remaps_to_the_vyx() {
 }
 
 #[test]
+fn a_directive_on_a_template_element_is_refused() {
+    let dir = scratch("tmplfor");
+    write(
+        &dir.join("comp/Widget.vyx"),
+        "<template>\n<ul>\n<template v-for=\"n in [1, 2]\" :key=\"n\"><li>{{ n }}</li></template>\n</ul>\n</template>\n",
+    );
+    write(&dir.join("app.vyrn"), APP);
+    let (ok, err) = run_app(&dir);
+    assert!(!ok, "a browser shows no <template>:\n{err}");
+    assert!(
+        err.contains("Widget.vyx:3:") && err.contains("put `v-for` on each element inside it"),
+        "{err}"
+    );
+}
+
+#[test]
 fn a_string_given_to_v_html_is_refused_at_the_attribute() {
     let dir = scratch("vhtml");
     write(

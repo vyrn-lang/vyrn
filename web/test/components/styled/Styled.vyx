@@ -1,5 +1,5 @@
 <script>
-import { Choice, Tab } from "std/components"
+import { Choice, ChoiceGroup, Tab } from "std/components"
 import { Moment, TableRow } from "std/uikit"
 </script>
 <template>
@@ -25,8 +25,10 @@ import { Moment, TableRow } from "std/uikit"
 <section data-of="Input Field"><Input label="Email" name="mail" kind="email" hint="Used to sign in" error="Not an address" value="ada"/></section>
 <section data-of="FileInput"><FileInput label="Photo" name="photo" accept="image/*"/></section>
 <section data-of="Kbd"><Kbd>Ctrl</Kbd></section>
+<section data-of="Listbox"><Listbox label="Regions" name="regions" several :values='["lv"]' :rows="4" :groups='[ChoiceGroup { label: "Baltic", choices: [Choice { value: "ee", label: "Estonia" }, Choice { value: "lv", label: "Latvia" }] }, ChoiceGroup { label: "Nordic", choices: [Choice { value: "no", label: "Norway" }, Choice { value: "ax", label: "\u{c5}land" }] }]'/></section>
 <section data-of="Menu MenuItem"><Menu id="page-menu-2" label="Page"><MenuItem>Copy page</MenuItem><MenuItem href="#first">Open source</MenuItem><MenuItem>Copy link</MenuItem></Menu></section>
 <section data-of="Pagination"><Pagination :page="5" :count="10" href="/posts?page=" label="Posts"/></section>
+<section data-of="Picker"><form><Picker label="Countries" name="countries" several :values='["no"]' hint="Any number" :groups='[ChoiceGroup { label: "Baltic", choices: [Choice { value: "ee", label: "Estonia" }, Choice { value: "lv", label: "Latvia" }] }, ChoiceGroup { label: "Nordic", choices: [Choice { value: "no", label: "Norway" }, Choice { value: "ax", label: "\u{c5}land" }] }]'/></form></section>
 <section data-of="Popover"><Popover id="share" label="Share"><p>Copy the address of this page.</p></Popover></section>
 <section data-of="Progress"><Progress label="Upload" :value="Some(40)"/></section>
 <section data-of="Select"><Select label="Size" name="size" :choices='[Choice { value: "s", label: "Small" }, Choice { value: "l", label: "Large" }]'/></section>
