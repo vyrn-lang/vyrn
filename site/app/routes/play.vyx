@@ -1,7 +1,7 @@
 <script>
 import { Head } from "std/ui"
 import { pageHeadOf } from "../nav"
-import { playExamples, Example } from "../play"
+import { commandSets, keyLabel, playCommands, playExamples, Command, CommandSet, Example } from "../play"
 
 export fn head() -> Head {
     return pageHeadOf("/play")
@@ -9,6 +9,28 @@ export fn head() -> Head {
 
 fn examples() -> Array<Example> {
     return playExamples()
+}
+
+fn sets() -> Array<CommandSet> {
+    return commandSets()
+}
+
+fn withKeys() -> Array<Command> {
+    let mut out: Array<Command> = []
+    for c in playCommands() {
+        if c.keys.length > 0 {
+            out.push(c.copy())
+        }
+    }
+    return out
+}
+
+fn allKeys(c: Command) -> String {
+    return String.join(c.keys, " ")
+}
+
+fn firstKey(c: Command) -> String {
+    return if c.keys.length > 0 { keyLabel(c.keys[0]) } else { "" }
 }
 </script>
 
@@ -30,7 +52,8 @@ fn examples() -> Array<Example> {
                     <button type="button" class="sideact" data-play-share aria-label="Copy a link to this project" title="Copy a link to this project" data-ico="link"></button>
                 </span>
             </p>
-            <div class="filetree" data-play-files></div>
+            <input type="search" class="treefilter" data-play-filter hidden="hidden" autocomplete="off" aria-label="Filter the files" placeholder="Filter"/>
+            <div class="filetree" role="tree" aria-label="Files" data-play-files></div>
             <input type="file" multiple hidden="hidden" data-play-uploadinput aria-label="Upload files"/>
         </aside>
         <div class="sash v" data-play-sash="side" aria-hidden="true"></div>
@@ -75,6 +98,7 @@ fn examples() -> Array<Example> {
                 <button type="button" class="ptab" data-play-ptab="input">Input</button>
                 <button type="button" class="ptab" data-play-ptab="tests">Tests</button>
                 <button type="button" class="ptab" data-play-ptab="why">Proof and cost</button>
+                <button type="button" class="ptab" data-play-ptab="changes">Changes<span class="badge count" data-play-changed hidden="hidden"></span></button>
             </div>
 
             <div class="pane" data-play-pane="problems" hidden="hidden">
@@ -89,6 +113,7 @@ fn examples() -> Array<Example> {
                 <div data-play-goals></div>
                 <div data-play-why></div>
             </div>
+            <div class="pane" data-play-pane="changes" hidden="hidden"></div>
             <div class="pane" data-play-pane="input" hidden="hidden">
                 <textarea data-play-stdin spellcheck="false" aria-label="Standard input"></textarea>
                 <p class="cap">These lines reach <code>readLine()</code>, one per call. After the last one it answers <code>None</code>.</p>
@@ -97,7 +122,7 @@ fn examples() -> Array<Example> {
 
         <div class="idestatus">
             <!-- Markup, not `title`: a native `title` clips and cannot wrap. -->
-            <span class="idehelp" tabindex="0" aria-describedby="playtip">?<span class="tipbox" id="playtip" role="tooltip">The compiler runs in this tab as WebAssembly, and so does the program it compiles. Nothing is uploaded. A program is stopped after five seconds, and a recursion that outgrows the tab's stack stops with the error <code>vyrn run</code> gives. The tab has no filesystem and no arguments. <code>std/</code> is built in.<span class="keys" data-play-keys></span></span></span>
+            <span class="idehelp" tabindex="0" aria-describedby="playtip">?<span class="tipbox" id="playtip" role="tooltip">The compiler runs in this tab as WebAssembly, and so does the program it compiles. Nothing is uploaded. A program is stopped after five seconds, and a recursion that outgrows the tab's stack stops with the error <code>vyrn run</code> gives. The tab has no filesystem and no arguments. <code>std/</code> is built in.<span class="keys"><span v-for="c in withKeys()" :key="c.id"><kbd>{{ firstKey(c) }}</kbd>{{ c.label }}</span></span></span></span>
             <span class="stat" data-play-status>Loading the compiler…</span>
             <span class="errs"><span aria-hidden="true">⊗</span> <span data-play-errs>0</span></span>
             <span class="spacer"></span>
@@ -105,9 +130,31 @@ fn examples() -> Array<Example> {
             <span>Spaces: 4</span>
             <span>UTF-8</span>
             <span data-play-kind>Vyrn</span>
-            <span>Shift+F10 Run</span>
+            <button type="button" class="palbtn" data-play-cmd="palette">Commands</button>
         </div>
     </div>
+
+    <form class="findbar" data-play-find hidden="hidden" role="search" aria-label="Find in the file">
+        <input type="text" data-find-query autocomplete="off" spellcheck="false" aria-label="Find" placeholder="Find"/>
+        <button type="button" class="fb" data-find-toggle="case" aria-pressed="false" aria-label="Match case" title="Match case">Aa</button>
+        <button type="button" class="fb" data-find-toggle="regex" aria-pressed="false" aria-label="Regular expression" title="Regular expression">.*</button>
+        <span class="n" data-find-count aria-live="polite"></span>
+        <button type="button" class="fb" data-find-act="previous" aria-label="The match before (Shift+Enter)" title="The match before (Shift+Enter)">↑</button>
+        <button type="button" class="fb" data-find-act="next" aria-label="The next match (Enter)" title="The next match (Enter)">↓</button>
+        <button type="button" class="fb" data-find-act="close" aria-label="Close (Escape)" title="Close (Escape)" data-ico="close"></button>
+        <span class="with" data-find-replace hidden="hidden">
+            <input type="text" data-find-put autocomplete="off" spellcheck="false" aria-label="Replace with" placeholder="Replace with"/>
+            <button type="button" class="fb" data-find-act="one">Replace</button>
+            <button type="button" class="fb" data-find-act="all">Replace all</button>
+        </span>
+    </form>
+
+    <CommandPalette class="playpal" id="play-palette" label="Files and commands" search="Find a file or a command" data-play-palette>
+        <CommandGroup label="Files" data-play-palfiles></CommandGroup>
+        <CommandGroup v-for="s in sets()" :key="s.name" :label="s.name">
+            <CommandItem v-for="c in s.commands" :key="c.id" :data-command="c.id" :data-label="c.label" :data-keys="allKeys(c)" :data-at="c.at">{{ c.label }}<kbd v-if="c.keys.length > 0">{{ firstKey(c) }}</kbd></CommandItem>
+        </CommandGroup>
+    </CommandPalette>
 
     <div hidden="hidden" data-play-examples>
         <div v-for="e in examples()" :key="e.id" :data-play-example="e.id">

@@ -2532,6 +2532,9 @@ site/app/pagemd.vyrn	where$p"GET"	yes	no, `value` is String, not an integer, Flo
 site/app/pagemd.vyrn	where$c"GET"	no, it calls `panic`	no, its effect set is trap
 site/app/pagemd.vyrn	where$p"POST"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
 site/app/pagemd.vyrn	where$c"POST"	no, it calls `panic`	no, its effect set is trap
+site/app/play.vyrn	playCommands	no, it calls `derive$jsondec$jsonDecoders$te67a10cab9953627`, which is not trap-free	no, its effect set is alloc, fs-read
+site/app/play.vyrn	commandSets	no, it calls `playCommands`, which is not trap-free	no, its effect set is alloc, fs-read
+site/app/play.vyrn	keyLabel	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/app/play.vyrn	playExamples	no, it calls `rows`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list
 site/app/play.vyrn	rows	no, it calls `derive$jsondec$jsonDecoders$t235f7421ef232ecb`, which is not trap-free	no, its effect set is alloc, fs-read
 site/app/play.vyrn	namesIn	yes	no, its effect set is alloc, fs-list

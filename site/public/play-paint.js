@@ -89,7 +89,7 @@ const HOLD_MS = 60;
 // Paints textarea `t` into its layer `code`. `read(src)` promises the text's spans, or null when it has none to give.
 // A keystroke is painted at once with the carried spans. `fresh` says `t` shows another file, whose colours are worth
 // a short wait: painting it plain first would flash. `paint.names(src, spans)` lays what the names of `src` resolve to
-// over them, and an edit carries those too.
+// over them, and an edit carries those too. `paint.runs()` are the spans last read.
 export function painter(t, code, read) {
   let src = "";
   let spans = [];
@@ -114,6 +114,7 @@ export function painter(t, code, read) {
   paint.names = (text, found) => {
     if (src === text && t.value === text) draw(src, spans, found);
   };
+  paint.runs = () => spans;
   return paint;
 }
 

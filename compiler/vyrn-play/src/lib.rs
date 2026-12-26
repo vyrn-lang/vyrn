@@ -156,9 +156,10 @@ impl Kind {
 const EDITOR: &str = include_str!("../../../editor/vscode/package.json");
 
 /// What the page shows and asks for each tab of the project, by path:
-/// `{"kind","name","icon"}`. `kind` is what [`play_tokens`] and [`play_check`]
-/// read it as, empty for neither; `icon` is the path of the tab holding its
-/// svg, or null.
+/// `{"kind","name","icon","editing"}`. `kind` is what [`play_tokens`] and
+/// [`play_check`] read it as, empty for neither; `icon` is the path of the tab
+/// holding its svg, or null; `editing` is the language configuration the VS Code
+/// extension gives an editor (its brackets, pairs and comment), or null.
 #[no_mangle]
 pub extern "C" fn play_files(project_len: usize) -> usize {
     with_project(0, project_len, |_, project| {
@@ -180,6 +181,7 @@ fn files_json(project: &Project) -> String {
             Some(SYNTAX) => SYNTAX,
             _ => "",
         };
+        let editing = id.as_deref().and_then(|id| configuration(&editor, id));
         let name = id.and_then(|id| language_name(&editor, &id));
         let icon = own.and_then(|(dir, l)| {
             let icon = normalize(&format!("{dir}/{}", l.icon?))
@@ -192,10 +194,11 @@ fn files_json(project: &Project) -> String {
                 .then_some(icon)
         });
         format!(
-            "{}:{{\"kind\":\"{kind}\",\"name\":{},\"icon\":{}}}",
+            "{}:{{\"kind\":\"{kind}\",\"name\":{},\"icon\":{},\"editing\":{}}}",
             json_str(path),
             json_str(name.as_deref().unwrap_or("Plain text")),
             icon.map_or("null".to_string(), |i| json_str(&i)),
+            editing.unwrap_or("null"),
         )
     });
     format!("{{\"files\":{{{}}}}}", rows.collect::<Vec<_>>().join(","))
@@ -254,6 +257,17 @@ fn language_id(editor: &Json, path: &str) -> Option<String> {
         _ => false,
     };
     (editor_languages(editor).find(|(_, l)| named(l))).map(|(id, _)| id.to_string())
+}
+
+/// The text of the language configuration the extension registers for `id`.
+fn configuration(editor: &Json, id: &str) -> Option<&'static str> {
+    let (_, l) = editor_languages(editor).find(|(i, _)| *i == id)?;
+    let Some(Json::Str(path)) = l.get("configuration") else {
+        return None;
+    };
+    (std_modules::CONFIGURATIONS.iter())
+        .find(|(name, _)| name == path)
+        .map(|(_, text)| *text)
 }
 
 /// The first alias of language `id`, which an editor shows as its name.
@@ -403,7 +417,8 @@ fn spans_json<'a>(src: &str, runs: impl Iterator<Item = (usize, usize, &'a str)>
     format!("{{\"spans\":[{}]}}", spans.join(","))
 }
 
-/// The standard library, as `build.rs` walked it out of `std/`.
+/// The standard library and the extension's language configurations, as
+/// `build.rs` walked them out of `std/` and `editor/vscode/`.
 mod std_modules {
     include!(concat!(env!("OUT_DIR"), "/std_modules.rs"));
 }
@@ -1662,8 +1677,8 @@ mod tests {
         assert!(call.contains("\"arg\":0"), "{call}");
     }
 
-    /// The `(kind, name, icon)` [`files_json`] gives `path` in a project of
-    /// `files`.
+    /// The row [`files_json`] gives `path` in a project of `files`, with the
+    /// language configuration cut to whether there is one.
     fn file_row(files: &[(&str, &str)], path: &str) -> String {
         let owned = |(p, t): &(&str, &str)| (p.to_string(), t.to_string());
         let project = Project {
@@ -1673,7 +1688,9 @@ mod tests {
         let json = files_json(&project);
         let at = json.find(&json_str(path)).expect("the file has a row");
         let row = &json[at + json_str(path).len() + 1..];
-        row[..=row.find('}').expect("a row ends")].to_string()
+        let key = ",\"editing\":";
+        let (says, editing) = row.split_once(key).expect("a row says `editing`");
+        format!("{says}{key}{}", !editing.starts_with("null"))
     }
 
     #[test]
@@ -1681,16 +1698,19 @@ mod tests {
         let row = |path| file_row(&[(path, "")], path);
         assert_eq!(
             row("a/m.vyrn"),
-            r#"{"kind":"vyrn","name":"Vyrn","icon":null}"#
+            r#"{"kind":"vyrn","name":"Vyrn","icon":null,"editing":true"#
         );
-        assert_eq!(row("m.von"), r#"{"kind":"vyrn","name":"VON","icon":null}"#);
+        assert_eq!(
+            row("m.von"),
+            r#"{"kind":"vyrn","name":"VON","icon":null,"editing":true"#
+        );
         assert_eq!(
             row("g.syntax"),
-            r#"{"kind":"syntax","name":"Vyrn Syntax","icon":null}"#
+            r#"{"kind":"syntax","name":"Vyrn Syntax","icon":null,"editing":true"#
         );
         assert_eq!(
             row("notes.md"),
-            r#"{"kind":"","name":"Plain text","icon":null}"#
+            r#"{"kind":"","name":"Plain text","icon":null,"editing":false"#
         );
     }
 
@@ -1710,8 +1730,9 @@ mod tests {
             ("p/q/c.calc", ""),
             ("c.calc", ""),
         ];
-        let own = r#"{"kind":"","name":"Vyrn language file","icon":"p/icons/c.svg"}"#;
-        let plain = r#"{"kind":"","name":"Plain text","icon":null}"#;
+        let own =
+            r#"{"kind":"","name":"Vyrn language file","icon":"p/icons/c.svg","editing":false"#;
+        let plain = r#"{"kind":"","name":"Plain text","icon":null,"editing":false"#;
         assert_eq!(file_row(&files, "p/a.calc"), own);
         assert_eq!(file_row(&files, "p/deep/b.calc"), own);
         for path in ["p/g.syntax", "p/q/c.calc", "c.calc"] {
