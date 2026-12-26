@@ -358,12 +358,12 @@ impl<'a> Facts<'a> {
         if opaque {
             let mut called: HashSet<&str> = HashSet::new();
             built.iter().for_each(|b| members_in(b.body, &mut called));
-            let called = |m: &&prelude::Method| called.contains(m.internal());
-            for m in prelude::METHODS.iter().filter(called) {
-                // A row with a flow is judged by it ([`Judge::flows`]).
-                let read = prelude::flows(m.internal()).is_empty();
-                let f =
-                    prelude::method_decl(m.internal()).filter(|f| read && f.ret_clause.is_some());
+            // A row with a flow is judged by it ([`Judge::flows`]).
+            let read = |m: &&prelude::Method| {
+                called.contains(m.internal()) && prelude::flows(m.internal()).is_empty()
+            };
+            for m in prelude::METHODS.iter().filter(read) {
+                let f = prelude::method_decl(m.internal()).filter(|f| f.ret_clause.is_some());
                 if let Some(c) = f.and_then(stated) {
                     intrinsic.insert(m.internal().to_string(), c);
                 }
@@ -407,7 +407,7 @@ impl<'a> Facts<'a> {
         for (i, c) in &clauses {
             take(&program.functions[*i], c);
         }
-        for (name, c) in &intrinsic {
+        for (name, c) in intrinsic.iter().filter(|(_, c)| !c.carries.is_empty()) {
             let linked = program.intrinsics.iter().flatten();
             let mut of = linked.filter(|f| f.name == *name);
             if let Some(f) = of.next().or_else(|| prelude::method_decl(name)) {
