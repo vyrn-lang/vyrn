@@ -389,7 +389,7 @@ mem	genRead
 mem	genFetch
 message	headerOf
 metrics	describeMetric
-metrics	count
+metrics	countOne
 metrics	countBy
 metrics	setGauge
 metrics	observe
@@ -412,6 +412,11 @@ narrow	toMxInt8
 narrow	toNvFp4
 narrow	packInt4
 narrow	int4At
+net	hostSocket
+net	askSocket
+net	netReply
+net	takeSocket
+net	lookupHost
 num	parseFloat64
 num	parseFloat64Range	start: value >= 0	end: value >= start	end: value <= s.byteLength
 num	parseFloat32
@@ -595,7 +600,6 @@ seqmodel	boolBefore
 seqmodel	boolKey
 seqmodel	bytesBefore
 seqmodel	bytesKey
-serve	hostServe
 serve	usualLimits
 serve	serverStats
 serve	serve
@@ -697,6 +701,7 @@ time	minute
 time	second
 time	format
 time	formatIso
+tls	hostTls
 tw.editor	vyrnClassCallTw
 tw.editor	vyrnStylesheetTw
 tw	tw

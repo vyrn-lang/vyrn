@@ -1,7 +1,7 @@
 crate	names	paths
-vyrn-cli	25	11
-vyrn-codegen	49	8
-vyrn-frontend	190	59
+vyrn-cli	28	11
+vyrn-codegen	47	8
+vyrn-frontend	189	59
 vyrn-genwasm	6	0
 vyrn-lower	27	2
 vyrn-lsp	4	0
