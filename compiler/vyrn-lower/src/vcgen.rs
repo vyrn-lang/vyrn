@@ -630,10 +630,8 @@ pub fn removed(body: &Body, types: &Types, contracts: &model::Contracts, part: b
             left.failed = failed;
         }
     }
-    if !reads {
-        // Nor does a part where no mode reads the whole.
-        left.failed.append(&mut left.open);
-    }
+    // A body the model reads in no mode is past a cap, as few parts of it read.
+    left.capped |= !reads;
     left
 }
 
