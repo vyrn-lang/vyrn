@@ -37,7 +37,8 @@ import {
     FromRow, RowReader, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull,
     SqlOffline, SqlQuery, SqlRefused, SqlText, SqlValue, answered, listed, misplaced, sql, sqlName,
 } from "std/sql"
-import { stringFromBytes, zeros } from "std/text"
+import { zeros } from "std/packed"
+import { stringFromBytes } from "std/text"
 
 extern "sqlite" type sqlite3
 extern "sqlite" type sqlite3_stmt
