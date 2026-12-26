@@ -347,7 +347,7 @@ fn main() -> Int64 {
 - A value enters `any P` where that type is expected, with nothing written: an argument, a `let` with the type, a field, an element, a return. It moves in, as into a union.
 - It has the members of `P` and of each protocol `P` requires, and it satisfies the bound: `fn f<T: P>(x: T)` takes one. An `any P` enters `any Q` where `P` requires `Q`.
 - A call runs the member of the type the value holds. It reads, modifies or consumes `self` as `P` says.
-- The compiler builds it as a union of the types that enter it in the program (`vyrn-frontend/src/any.rs`), so there is no pointer to a function, a value lies in place, and a program that writes no `any` pays nothing. A call costs one `match`.
+- The compiler builds it as a union of the types that enter it in the program (`vyrn-frontend/src/any.rs`), so there is no pointer to a function, and a program that writes no `any` pays nothing. A call costs one `match`. An `Int64` or a `String` lies in place, and a record is put in a heap block of its own when it enters (unless it is two `Int64`s), which a union of records does not need.
 - `any P` or a union: write a union where you know every type, because `match`, a derived `==` and JSON need the whole list. Write `any P` where you do not.
 
 Limits:
