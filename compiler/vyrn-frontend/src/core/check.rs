@@ -496,7 +496,10 @@ impl Bounded {
         for (l, _, r) in &mut self.atoms {
             for (_, t) in l.iter_mut().chain(r) {
                 let Arm::Call(n, ts, xs) = t else { continue };
-                let Some((params, tys)) = callee(n).filter(|_| ts.is_empty()) else {
+                if !ts.is_empty() {
+                    continue;
+                }
+                let Some((params, tys)) = callee(n) else {
                     continue;
                 };
                 let mut sub = std::collections::HashMap::new();

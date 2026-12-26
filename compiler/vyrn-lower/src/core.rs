@@ -11279,10 +11279,13 @@ fn requires(
     out
 }
 
-/// The type parameters and the parameters' types of the function linked as
-/// `name`.
+/// The type parameters and the parameters' types of the generic function
+/// linked as `name`.
 fn signature(program: &Program, name: &str) -> Option<(Vec<String>, Vec<Type>)> {
     let f = program.functions.iter().find(|f| f.name == name)?;
+    if f.type_params.is_empty() {
+        return None;
+    }
     let tys = f.params.iter().map(|p| p.ty.clone()).collect();
     Some((
         f.type_params.iter().map(|t| t.name.to_string()).collect(),
