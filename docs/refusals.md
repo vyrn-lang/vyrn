@@ -773,7 +773,7 @@ cannot infer the type of `{name}`; add an annotation
 
 cannot infer the element type of `[]`; annotate it, e.g. `let a: Array<Int64> = [];`
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/an_array_literal_grows_only_to_its_own_elements.vyrn)
 
 ## ArrayElementMismatch
 
