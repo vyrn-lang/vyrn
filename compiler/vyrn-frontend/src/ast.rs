@@ -5210,17 +5210,17 @@ pub fn expr_spelled<'a>(e: &'a Expr, out: &mut Vec<&'a str>) {
 }
 
 /// Calls `f` with each binding of the local `v` in `b`: its `let` annotation,
-/// and the type a struct literal names where an unannotated `let` holds one.
-pub fn each_binding_of(b: &Block, v: &str, f: &mut dyn FnMut(Option<&Type>, Option<&str>)) {
-    let mut of = BindingsOf { v, lit: None, f };
+/// and the value a `let` gives it.
+pub fn each_binding_of(b: &Block, v: &str, f: &mut dyn FnMut(Option<&Type>, Option<&Expr>)) {
+    let mut of = BindingsOf { v, value: None, f };
     ast_block(b, &mut std::collections::HashSet::new(), &mut of);
 }
 
 struct BindingsOf<'v, 'f, 'a> {
     v: &'v str,
-    /// The struct literal the last `let v` holds, at the `let`'s position.
-    lit: Option<((usize, usize), &'a str)>,
-    f: &'f mut dyn FnMut(Option<&Type>, Option<&str>),
+    /// The value of the last `let v`, at the `let`'s position.
+    value: Option<((usize, usize), &'a Expr)>,
+    f: &'f mut dyn FnMut(Option<&Type>, Option<&Expr>),
 }
 
 impl<'a> AstVisit<'a> for BindingsOf<'_, '_, 'a> {
@@ -5229,22 +5229,22 @@ impl<'a> AstVisit<'a> for BindingsOf<'_, '_, 'a> {
     fn stmt(&mut self, s: &'a Stmt, _: &std::collections::HashSet<String>) {
         if let Stmt::Let {
             name,
-            value: Expr::StructLit { name: t, .. },
+            value,
             line,
             col,
             ..
         } = s
         {
             if name == self.v {
-                self.lit = Some(((*line, *col), t));
+                self.value = Some(((*line, *col), value));
             }
         }
     }
 
     fn bind(&mut self, name: &str, line: usize, col: usize, _: LocalKind, declared: Option<&Type>) {
         if name == self.v {
-            let lit = (self.lit.take()).filter(|(at, _)| *at == (line, col));
-            (self.f)(declared, lit.map(|(_, t)| t));
+            let value = (self.value.take()).filter(|(at, _)| *at == (line, col));
+            (self.f)(declared, value.map(|(_, e)| e));
         }
     }
 }

@@ -2802,7 +2802,7 @@ struct Parsed {
     /// out.
     bodies: Option<Bodies>,
     /// The identifiers of the cut bodies, and `.f` for each language type's
-    /// function they spell after a `.` ([`crate::parser::Skimmed::idents`]);
+    /// function they spell after a `.`, or `T.f` ([`crate::parser::Skimmed::idents`]);
     /// empty for every other parse.
     mentions: Mentions,
 }
@@ -3735,7 +3735,7 @@ fn skims(key: &str, root_key: &str, opts: &LoadOptions) -> bool {
 }
 
 /// The format word that opens a std module's interface entry.
-const INTERFACE_TAG: &str = "interface17";
+const INTERFACE_TAG: &str = "interface18";
 
 /// `text` with each top-level `test` and `bench` block, its doc lines
 /// included, cut out and its newlines kept. An imported module's parse skips
@@ -8902,15 +8902,16 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
         // A cut body is not parsed yet: a home's function it spells after a
         // `.` may be a dot call of it.
         for n in m.cut.iter().flat_map(|c| c.mentions.iter()) {
-            match n.strip_prefix('.') {
-                Some(f) => note(f, true),
+            match n.split_once('.') {
+                Some((_, f)) => note(f, true),
                 None => note(n, false),
             }
         }
         let dotted =
-            (m.cut.iter()).flat_map(|c| c.mentions.iter().filter_map(|n| n.strip_prefix('.')));
-        for f in dotted {
-            for (t, _) in (crate::prelude::TYPE_HOME_FNS.iter()).filter(|(_, g)| *g == f) {
+            (m.cut.iter()).flat_map(|c| c.mentions.iter().filter_map(|n| n.split_once('.')));
+        for (of, f) in dotted {
+            let answers = |(t, g): &&(&str, &str)| *g == f && (of.is_empty() || *t == of);
+            for (t, _) in crate::prelude::TYPE_HOME_FNS.iter().filter(answers) {
                 if !heads.contains(t) {
                     heads.push(*t);
                 }
@@ -9198,12 +9199,20 @@ impl<'a> Keys<'a> {
     }
 
     /// The nominal key of the receiver `recv` in `f` where its syntax decides
-    /// its type: a local ([`Keys::local`]), a literal or a struct literal. A
-    /// literal array receiver is the growable array, as the
-    /// checker types it.
+    /// its type: a local ([`Keys::local`]), a type's name (`T.f(..)`) or a
+    /// literal ([`Keys::literal`]).
     fn receiver(&self, f: &Function, recv: &Expr) -> Option<String> {
-        let ty = match recv {
-            Expr::Var { name: v, .. } if binds(f, v) => return self.local(f, v),
+        match recv {
+            Expr::Var { name: v, .. } if binds(f, v) => self.local(f, v),
+            Expr::Var { name: t, .. } => self.key(&Type::Named(t.clone().into())),
+            e => self.literal(e),
+        }
+    }
+
+    /// The nominal key of the type of the literal `e`. An array literal is the
+    /// growable array, as the checker types it.
+    fn literal(&self, e: &Expr) -> Option<String> {
+        let ty = match e {
             Expr::Int(..) => Type::Int,
             Expr::Bool(..) => Type::Bool,
             Expr::Str(..) => Type::string(),
@@ -9219,7 +9228,9 @@ impl<'a> Keys<'a> {
     fn key(&self, ty: &Type) -> Option<String> {
         match ty {
             Type::Named(n) | Type::App(Head::Decl(n), _) => {
-                (self.nominal.get(n.as_str()) == Some(&true)).then(|| n.to_string())
+                let known = self.nominal.get(n.as_str()) == Some(&true)
+                    || crate::prelude::ambient_type(n).is_some();
+                known.then(|| n.to_string())
             }
             _ => crate::types::type_key(ty).map(std::borrow::Cow::into_owned),
         }
@@ -9227,7 +9238,7 @@ impl<'a> Keys<'a> {
 
     /// The nominal key of the type of local `v` in `f`, where every binding of
     /// `v` names the same one: a parameter's type, a `let`'s annotation or the
-    /// struct literal a `let` holds.
+    /// literal a `let` holds.
     fn local(&self, f: &Function, v: &str) -> Option<String> {
         // `None` before a binding, `Some(None)` after one names no key or
         // another key.
@@ -9241,10 +9252,10 @@ impl<'a> Keys<'a> {
         for p in f.params.iter().filter(|p| p.name == v) {
             saw(self.key(&p.ty));
         }
-        crate::ast::each_binding_of(f.body.written()?, v, &mut |declared, lit| {
-            saw(match (declared, lit) {
+        crate::ast::each_binding_of(f.body.written()?, v, &mut |declared, value| {
+            saw(match (declared, value) {
                 (Some(t), _) => self.key(t),
-                (None, Some(t)) => self.key(&Type::Named(t.into())),
+                (None, Some(e)) => self.literal(e),
                 (None, None) => None,
             })
         });
