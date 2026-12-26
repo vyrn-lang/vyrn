@@ -148,21 +148,7 @@ impl Sources<'_> {
 /// Whether `f`, which takes no function, writes `await`. Where it takes one,
 /// the function may be all it waits for, so nothing is said.
 fn awaits(f: &ast::Function) -> bool {
-    let mut found = false;
-    let takes = f.params.iter().any(|p| matches!(p.ty, Type::Fn(..)));
-    if let Some(b) = f.body.written().filter(|_| !takes) {
-        ast::each_expr(b, &mut |e| {
-            found |= matches!(
-                e,
-                Expr::Call {
-                    mark: ast::Mark::Await,
-                    ..
-                }
-            );
-            !matches!(e, Expr::Lambda { .. })
-        });
-    }
-    found
+    f.writes_await() && !f.params.iter().any(|p| matches!(p.ty, Type::Fn(..)))
 }
 
 /// The line a lambda frame's name keys it by; `None` for any other frame.

@@ -3225,8 +3225,24 @@ impl Bodies {
             return Err(in_key(errors));
         }
         // The parse flattens impl members after the top-level functions.
-        let (short, mut read): (Vec<_>, Vec<_>) =
+        let (mut short, mut read): (Vec<_>, Vec<_>) =
             (program.functions.into_iter()).partition(Function::is_short);
+        // A short function waits where its full one does, which the empty body
+        // does not say.
+        for f in &mut short {
+            let full = crate::ast::full_name(&f.name);
+            let row = (rows.iter().map(|&ri| &self.rows[ri])).find(|r| Some(self.name(r)) == full);
+            let Some(cut) = row
+                .map(|r| &r.cut)
+                .filter(|c| self.source[c.span.clone()].contains("await"))
+            else {
+                continue;
+            };
+            let body = self.parse(cut, &f.type_params).map_err(in_key)?;
+            if body.writes_await() {
+                f.mark_short();
+            }
+        }
         read.sort_unstable_by_key(|f| (f.line, f.col));
         let same = read.len() == rows.len()
             && (read.iter().zip(rows)).all(|(f, &ri)| f.name == self.name(&self.rows[ri]));

@@ -3019,6 +3019,9 @@ impl<'a> Build<'a> {
             });
         }
         shorter.reverse();
+        if f.writes_await() {
+            shorter.iter_mut().for_each(Function::mark_short);
+        }
         shorter
     }
 

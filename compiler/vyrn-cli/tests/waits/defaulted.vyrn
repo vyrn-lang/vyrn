@@ -1,0 +1,17 @@
+/// Functions with defaults that wait, for `defaults.vyrn`: a load reads the
+/// declarations of a module it imports apart from the bodies.
+
+import { sleep } from "std/task"
+
+export fn slow(a: Int64, b: Int64 = 2, c: Int64 = 10) -> Int64 {
+    await sleep(1)
+    return a * b + c
+}
+
+export type Cache = { export base: Int64 }
+
+impl Cache {
+    fn set(self, key: Int64, seconds: Int64 = 3) -> Int64 {
+        return await slow(key, seconds, self.base)
+    }
+}
