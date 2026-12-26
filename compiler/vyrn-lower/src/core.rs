@@ -1663,7 +1663,7 @@ fn seeded<'a>(
                     b.body.implied.extend(plain);
                 }
             }
-            if !f.proof.is_empty() {
+            if !f.proof.is_empty() || b.body.bounded {
                 let decls = b.proto.types();
                 let opaque = vyrn_frontend::core::check::opaques(f, decls, &program.orders);
                 let facts = vyrn_frontend::core::check::requirements(f, decls, &program.orders);

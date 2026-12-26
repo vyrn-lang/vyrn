@@ -4072,11 +4072,12 @@ fn implied(
                 let o = match (st.atom.with(&by), result) {
                     (Some(o), _) => o,
                     (None, None) if !old(&st.atom) && names_result => {
+                        next += atom_width(st);
                         return Ok(Held {
                             slot: 0,
                             truth: true,
                             polys: Vec::new(),
-                        })
+                        });
                     }
                     (None, _) => return Err("an implication that names the result"),
                 };
@@ -4121,13 +4122,19 @@ fn implied(
                 entry.push(Stmt::Assume(h.polys, Vec::new()));
             }
             _ => {
-                let at_args = st.atom.args.iter().filter(|t| matches!(t, Term::At(..)));
-                next = at + 1 + at_args.count();
+                next = at + atom_width(st);
             }
         }
     }
     at_ret.extend(checks);
     Ok((entry, at_ret))
+}
+
+/// How many slots atom `st` takes: its value's, and one for each index it
+/// reads at.
+fn atom_width(st: &Stated) -> usize {
+    let at = |t: &&Term| matches!(t, Term::At(..));
+    1 + st.atom.args.iter().filter(at).count()
 }
 
 /// How an atom of an implication holds: where slot `slot` holds `truth`,
