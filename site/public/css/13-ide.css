@@ -119,10 +119,13 @@
 .ctxmenu .sep { height: 1px; margin: 4px 6px; background: var(--hair); }
 
 @media (max-width: 900px) {
-  .idewrap { grid-template-columns: 1fr; height: auto; }
+  .idewrap { grid-template-columns: minmax(0, 1fr); height: auto; }
   .ideside { display: none; }
   .idemain, .idepanel, .idestatus { grid-column: 1; }
   .ide .editor textarea { height: 46vh; }
+  .paneltabs { flex: none; overflow-x: auto; }
+  .ptab, .idestatus > * { flex: none; white-space: nowrap; }
+  .idestatus { flex-wrap: wrap; }
 }
 
 @view-transition { navigation: auto; }
