@@ -2882,7 +2882,8 @@ fn conj(
             conj(of, x, false, decls, &mut atoms, &mut inner).ok()?;
             (inner.plain() && !atoms.is_empty()).then_some(atoms)
         };
-        let guarded = compares(lhs).zip(compares(rhs));
+        let plain = ![lhs, rhs].iter().any(|x| opaque_in(x, orders));
+        let guarded = plain.then(|| compares(lhs).zip(compares(rhs))).flatten();
         let (when, binders) = match variant_premise(of, lhs, decls) {
             Some((atom, binders)) => {
                 let says = spelled(lhs).into();
