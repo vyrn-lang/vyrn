@@ -1494,21 +1494,71 @@ impl<'a> Judge<'a> {
             St::Do { line, .. } | St::Store { line, .. } => *line,
             _ => return self.control(st, s),
         };
+        let writes = || crate::factcert::writes(s);
+        if let St::Let(n, rhs @ Rhs::Make(Ctor::Map, parts)) = s {
+            return self.map_literal(st, *n, rhs, parts, line);
+        }
+        self.step(st, line, writes, |w, st| w.control(st, s))
+    }
+
+    /// `f` from `st`, recorded as one step that writes the names `writes`
+    /// answers in the recording walk.
+    fn step(
+        &mut self,
+        st: State,
+        line: usize,
+        writes: impl FnOnce() -> Vec<Name>,
+        f: impl FnOnce(&mut Self, State) -> State,
+    ) -> State {
         if !self.certify {
-            return self.control(st, s);
+            return f(self, st);
         }
         let pre = st.clone();
         let outer = std::mem::take(&mut self.given);
-        let post = self.control(st, s);
+        let post = f(self, st);
         let given = std::mem::replace(&mut self.given, outer);
         self.steps.push(Step::Row {
             line,
             pre,
-            writes: crate::factcert::writes(s),
+            writes: writes(),
             given,
             post: post.clone(),
         });
         post
+    }
+
+    /// `let n = [k: v, ..]`, `parts` its keys and values in turn: an empty
+    /// value of its type and a store `n[k] = v` for each, in order.
+    fn map_literal(&mut self, st: State, n: Name, rhs: &Rhs, parts: &[Val], line: usize) -> State {
+        let mut st = self.step(
+            st,
+            line,
+            || vec![n],
+            |w, mut st| {
+                w.rhs(&mut st, Some(n), rhs, line);
+                st
+            },
+        );
+        let facts = self.facts;
+        let store = match facts.opaque {
+            true => facts.store(&self.body.names[n.index()].ty),
+            false => None,
+        };
+        if let Some((d, solved)) = store {
+            for k in parts.iter().step_by(2) {
+                let args = [
+                    (Arg::Val(Val::Name(n)), Capability::Modify),
+                    (Arg::Val(k.clone()), Capability::Read),
+                ];
+                let store = |w: &mut Self, mut st: State| {
+                    w.call(&mut st, d, &args, &solved, None, line);
+                    st
+                };
+                st = self.step(st, line, || vec![n], store);
+            }
+        }
+        self.keeps(&mut st, n, line);
+        st
     }
 
     fn control(&mut self, mut st: State, s: &St) -> State {
