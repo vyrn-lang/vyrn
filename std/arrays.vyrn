@@ -3,7 +3,7 @@
 /// `Zip`, `Chain`, `Traverse`) for `Array`, `SmallArray` and `Validation`,
 /// in Vyrn.
 
-import { assertEq } from "std/assert"
+import { assert, assertEq } from "std/assert"
 
 impl Mappable for Array<_> {
     /// Applies `f` to every element, collecting the results into a new array.
@@ -186,54 +186,88 @@ impl<T> Array<T> {
     }
 
     /// A stable sorted copy, ordered by a comparator: negative puts `a` before `b`,
-    /// positive after, zero keeps arrival order. Insertion sort.
+    /// positive after, zero keeps arrival order. A merge sort: about `n log2 n`
+    /// calls of `cmp`, and `n - 1` where `self` is in order.
     fn sortWith(self, cmp: fn(T, T) -> Int64) -> Array<T> {
-        let mut out: Array<T> = []
-        for x in self {
-            out.push(x.copy())
-        }
-        let mut i = 1
-        while i < out.length {
-            let mut j = i
-            while j > 0 {
-                if cmp(out[j - 1], out[j]) > 0 {
-                    swapDown(out, j)
-                    j = j - 1
-                } else {
-                    j = 0
-                }
-            }
-            i = i + 1
-        }
-        return out
+        return copiesAt(self, positionsBy(self.length, (i, j) -> cmp(self[i], self[j]) > 0))
     }
 
-    /// A stable sorted copy, ascending by an `Int64` key. Insertion sort.
-    fn sortBy(self, key: fn(T) -> Int64) -> Array<T> {
-        let mut out: Array<T> = []
-        for x in self {
-            out.push(x.copy())
-        }
-        let mut i = 1
-        while i < out.length {
-            let mut j = i
-            while j > 0 {
-                if key(out[j - 1]) > key(out[j]) {
-                    swapDown(out, j)
-                    j = j - 1
-                } else {
-                    j = 0
-                }
-            }
-            i = i + 1
-        }
-        return out
+    /// A stable sorted copy, ascending by a key of any ordered type. `key`
+    /// runs once per element; the sort is `sortWith`'s.
+    fn sortBy<K: Ord>(self, key: fn(T) -> K) -> Array<T> {
+        let keys = self.map(key)
+        return copiesAt(self, positionsBy(keys.length, (i, j) -> keys[j] < keys[i]))
     }
 }
 
-impl Array<String> {
-    /// Whether `self` holds the string `x`.
-    fn includes(self, x: String) -> Bool {
+/// Copies of the elements of `xs` at `positions`, in their order.
+fn copiesAt<T>(xs: Array<T>, positions: Array<Int64>) -> Array<T> {
+    let mut out: Array<T> = []
+    out.reserve(positions.length)
+    for i in positions {
+        out.push(xs[i].copy())
+    }
+    return out
+}
+
+/// The positions `0` to `n - 1` in sorted order, where `after(i, j)` answers
+/// whether the element at `i` belongs after the one at `j`. Runs of 1, 2, 4
+/// positions and so on merge from one array into another, and two runs already
+/// in order are copied after one call.
+fn positionsBy(n: Int64, after: fn(Int64, Int64) -> Bool) -> Array<Int64> {
+    let mut from: Array<Int64> = []
+    from.reserve(n)
+    let mut inOrder = true
+    for i in 0..n {
+        from.push(i)
+        inOrder = inOrder && (i == 0 || !after(i - 1, i))
+    }
+    if inOrder {
+        return from
+    }
+    let mut to: Array<Int64> = []
+    to.reserve(n)
+    let mut width = 1
+    while width < n {
+        to.clear()
+        let mut lo = 0
+        while lo < n {
+            let mid = if lo + width < n { lo + width } else { n }
+            let hi = if mid + width < n { mid + width } else { n }
+            let mut i = lo
+            let mut j = mid
+            if mid < hi && after(from[mid - 1], from[mid]) {
+                while i < mid && j < hi {
+                    if after(from[i], from[j]) {
+                        to.push(from[j])
+                        j = j + 1
+                    } else {
+                        to.push(from[i])
+                        i = i + 1
+                    }
+                }
+            }
+            while i < mid {
+                to.push(from[i])
+                i = i + 1
+            }
+            while j < hi {
+                to.push(from[j])
+                j = j + 1
+            }
+            lo = hi
+        }
+        let last = from
+        from = to
+        to = last
+        width = width * 2
+    }
+    return from
+}
+
+impl<T: Eq> Array<T> {
+    /// Whether an element equals `x`.
+    fn includes(self, x: T) -> Bool {
         for e in self {
             if e == x {
                 return true
@@ -255,6 +289,36 @@ test "sortWith orders by the comparator, stably" {
     assertEq(down[3], 1)
 }
 
+test "sortBy takes a key of any ordered type and keeps ties in order" {
+    let words: Array<String> = ["pear", "fig", "apple", "kiwi", "date"]
+    assertEq(String.join(words.sortBy(w -> w.copy()), " "), "apple date fig kiwi pear")
+    assertEq(String.join(words.sortBy(w -> w.byteLength), " "), "fig pear kiwi date apple")
+    assertEq(String.join(words.sortBy(w -> 0.5 - Float64(w.byteLength)), " "), "apple pear kiwi date fig")
+}
+
+test "a sort agrees with itself at every length" {
+    // 7 is coprime to each length but its multiples, so each is a shuffle.
+    for n in 0..40 {
+        let mut xs: Array<Int64> = []
+        for i in 0..n {
+            xs.push(i * 7 % n)
+        }
+        let up = xs.sortBy(x -> x)
+        let down = xs.sortWith((a, b) -> b - a)
+        assertEq(up.length, n)
+        for i in 1..n {
+            assert(up[i - 1] <= up[i])
+            assert(down[i - 1] >= down[i])
+        }
+    }
+}
+
+test "includes compares by the element's own equality" {
+    let xs: Array<Int64> = [3, 1]
+    assertEq(xs.includes(1), true)
+    assertEq(xs.includes(2), false)
+}
+
 test "sortWith orders across the Int64 limits" {
     let max = 9223372036854775807
     let min = 0 - max - 1
@@ -264,20 +328,6 @@ test "sortWith orders across the Int64 limits" {
     assertEq(up[1], -1)
     assertEq(up[2], 5)
     assertEq(up[3], max)
-}
-
-/// Swaps elements `j - 1` and `j` of `xs`, `j` in `1` to `xs.length - 1`, by
-/// moves alone, so a must-use element is never copied. `swapRemove` takes
-/// `j - 1` and fills it from the end, which `push` puts back.
-fn swapDown<T>(xs: modify Array<T>, j: Int64) {
-    let a = xs.swapRemove(j - 1)
-    if j == xs.length {
-        xs.push(a)
-        return
-    }
-    let b = xs.replace(j, a)
-    let last = xs.replace(j - 1, b)
-    xs.push(last)
 }
 
 // An `Array` is one word: the address of a heap block holding this header and

@@ -430,7 +430,7 @@ pull request.
 
 ## Standard library and web
 
-- std's fact establishers (`sort`, `insertSorted`, `mergeSorted`, `dedupSorted` in `std/order`) are push-and-pop bodies the fact flow proves. An in-place sort, and `sortWith` with its arbitrary comparator, stay outside the fact system.
+- std's fact establishers (`sort`, `insertSorted`, `mergeSorted`, `dedupSorted` in `std/order`) are push-and-pop bodies the fact flow proves. `sort` merges runs of the reversed order, so each level turns the direction round and no merge copies back. An in-place sort, and `sortWith` with its arbitrary comparator, stay outside the fact system.
 - std stays Vyrn. No std function gets a native body, and speed comes from the algorithm (Horspool, SWAR), not from a second implementation.
 - One `String` type, with several algorithms behind one function; the cheap path allocates nothing.
 - Failure in std is a value: `Result` over small per-operation error unions.
