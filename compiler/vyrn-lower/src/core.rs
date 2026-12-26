@@ -8122,7 +8122,7 @@ impl<'a> Builder<'a> {
     /// calls, where the program declares it.
     fn render_callee(&self, name: &str, args: &[Expr]) -> Option<String> {
         let [a] = args else { return None };
-        if !matches!(name, "print" | "@str" | "value") {
+        if crate::argument_role(name) != Some(Role::Show) {
             return None;
         }
         let t = self.ty_of(a).ok()?;
@@ -9996,7 +9996,9 @@ impl<'a> Builder<'a> {
         };
         let (callee, kind, solved) = match dispatched {
             Some((id, f, solved)) => (f, Callee::Fn(id), solved),
-            None if named.is_some() => {
+            // The checker solved the call `dest` is; a render's call of its
+            // `impl Show` has no node, so its arguments solve it here.
+            None if named.is_some() || (dest.is_none() && matches!(kind, Callee::Fn(_))) => {
                 let tys = args.iter().map(|a| self.ty_of(a).ok());
                 let solved = self
                     .impl_args(name, tys, ret.as_ref(), &[])
