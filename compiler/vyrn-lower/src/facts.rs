@@ -243,7 +243,7 @@ impl Fact {
 
 /// Where a fact of a traced walk comes from, and the line of the row that
 /// stated it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Src {
     pub kind: Premise,
     pub line: u32,
@@ -251,7 +251,7 @@ pub struct Src {
 
 /// The kinds of [`Src`]: the leaves of a proof, then the steps that derive a
 /// fact from others.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Premise {
     /// The `where` clause of this parameter.
     Clause(Name),
@@ -645,6 +645,34 @@ impl<K: Ord + Clone, V: Clone> Shared<BTreeMap<K, V>> {
 /// falsehood gives. States that copy them share them.
 pub type Sides = Shared<(Vec<Fact>, Vec<Fact>)>;
 
+/// An implication a call stated, whose premises no state showed yet: where
+/// each of `when` is `>= 0`, `then` holds, as `src` states. A write of a term
+/// a premise names drops it whole, since fewer premises would claim more.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Wait {
+    pub when: Vec<Lin>,
+    pub then: Vec<Fact>,
+    pub src: Src,
+}
+
+impl Wait {
+    fn lins(&self) -> impl Iterator<Item = &Lin> {
+        self.when.iter().chain(self.then.iter().map(Fact::lin))
+    }
+
+    /// The implication with each sum as `by` restates it; `None` where a
+    /// premise has no restatement or no conclusion is left.
+    fn map(&self, by: impl Fn(&Lin) -> Option<Lin>) -> Option<Wait> {
+        let then: Vec<Fact> = self.then.iter().filter_map(|f| f.map(&by)).collect();
+        let when = self.when.iter().map(&by).collect::<Option<_>>()?;
+        (!then.is_empty()).then_some(Wait {
+            when,
+            then,
+            src: self.src,
+        })
+    }
+}
+
 /// What is known at one point of a body. A copy shares each field until it
 /// writes it ([`Shared`]).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -666,6 +694,9 @@ pub struct State {
     /// prove a false length. The walk instantiates one at an element read
     /// (`elide::Walk::element_read`), whose check shows the element exists.
     pub elems: Shared<BTreeMap<Name, BTreeSet<Lin>>>,
+    /// The implications that wait for a test to show their premises
+    /// (`elide::Walk::settle`).
+    pub waits: Shared<Vec<Wait>>,
     pub dead: bool,
     /// Where each fact comes from, in a traced walk.
     pub tags: Tags,
@@ -681,6 +712,7 @@ thread_local! {
         conds: Shared::default(),
         fresh: Shared::default(),
         elems: Shared::default(),
+        waits: Shared::default(),
         dead: false,
         tags: Tags(None),
     };
@@ -977,7 +1009,8 @@ impl State {
         let lins = (self.facts.iter().chain(self.ne.iter()))
             .chain(self.defs.values())
             .chain((self.conds.values()).flat_map(|s| s.0.iter().chain(&s.1).map(Fact::lin)))
-            .chain(self.elems.values().flatten());
+            .chain(self.elems.values().flatten())
+            .chain(self.waits.iter().flat_map(Wait::lins));
         for l in lins {
             l.terms.iter().for_each(|(t, _)| note(*t));
         }
@@ -1017,7 +1050,9 @@ impl State {
 
     /// Drops each condition's facts that `stale` holds of: a side states the
     /// rest of what it stated, which still follows from its truth.
+    /// An implication with a stale premise goes whole ([`Wait`]).
     fn unsay(&mut self, stale: impl Fn(&Lin) -> bool) {
+        self.rewait(&stale, |l| (!stale(l)).then(|| l.clone()));
         let said = |(a, b): &(Vec<Fact>, Vec<Fact>)| a.iter().chain(b).any(|f| stale(f.lin()));
         if !self.conds.values().any(|s| said(s)) {
             return;
@@ -1026,6 +1061,17 @@ impl State {
             let (a, b) = s.get_mut();
             a.retain(|f| !stale(f.lin()));
             b.retain(|f| !stale(f.lin()));
+        }
+    }
+
+    /// Restates by `by` each waiting implication with a sum `of` holds of.
+    fn rewait(&mut self, of: impl Fn(&Lin) -> bool, by: impl Fn(&Lin) -> Option<Lin>) {
+        let named = |w: &Wait| w.lins().any(&of);
+        if self.waits.iter().any(named) {
+            let waits = self.waits.get_mut();
+            *waits = (std::mem::take(waits).into_iter())
+                .filter_map(|w| if named(&w) { w.map(&by) } else { Some(w) })
+                .collect();
         }
     }
 
@@ -1279,6 +1325,16 @@ impl State {
                 }
             }
         }
+        self.rewait(
+            |l| l.mentions(x),
+            |l| {
+                if l.mentions(x) {
+                    sub(l)
+                } else {
+                    Some(l.clone())
+                }
+            },
+        );
         if self.elems.values().flatten().any(|t| t.mentions(x)) {
             for ts in self.elems.get_mut().values_mut() {
                 if ts.iter().any(|t| t.mentions(x)) {
@@ -1371,6 +1427,10 @@ impl State {
         let join = step(Premise::Join);
         for n in (first.fresh.iter()).filter(|n| live.iter().all(|s| s.fresh.contains(n))) {
             out.fresh.insert(*n);
+        }
+        let all = |w: &&Wait| live.iter().all(|s| s.waits.contains(w));
+        if first.waits.iter().any(|w| all(&w)) {
+            out.waits = Shared::from(first.waits.iter().filter(all).cloned().collect::<Vec<_>>());
         }
         for (n, ts) in first.elems.iter() {
             let all: BTreeSet<Lin> = (ts.iter())

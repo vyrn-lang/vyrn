@@ -239,6 +239,10 @@ pub struct Ensures {
     /// checks one at run time, so a body that cannot show one at a return
     /// is refused.
     payload: Vec<Atom>,
+    /// Each implication between comparisons, the premises and what holds
+    /// under them, outside every case. Nothing checks one at run time: a
+    /// return that cannot show one is refused ([`implications`]).
+    guarded: Vec<(Vec<Atom>, Vec<Atom>)>,
     /// The clause in source form, which a refusal of a payload comparison
     /// quotes; `None` where it compares no payload, which allocates nothing.
     pub clause: Option<Arc<str>>,
@@ -2213,7 +2217,9 @@ impl Ensures {
         // A fact is only a conjunct, so no case of `or` is empty.
         let products = std::mem::take(&mut facts.products);
         let payload = std::mem::take(&mut facts.payload);
-        if atoms.is_empty() && or.is_empty() && products.is_empty() && payload.is_empty() {
+        let guarded = std::mem::take(&mut facts.guarded);
+        let empty = atoms.is_empty() && or.is_empty() && products.is_empty();
+        if empty && payload.is_empty() && guarded.is_empty() {
             return Ok(None);
         }
         let says = crate::trap::result_clause(func).into();
@@ -2224,6 +2230,7 @@ impl Ensures {
             or,
             products,
             payload,
+            guarded,
             clause,
             params,
             says,
@@ -2290,6 +2297,23 @@ impl Ensures {
     ) -> impl Iterator<Item = Option<Atom>> + 'a {
         let by = self.operands(result, param, old);
         self.case(case).iter().map(move |a| a.map(&by))
+    }
+
+    /// The implications between comparisons, over the names of
+    /// [`Ensures::over`]: the premises, then what holds under them. One with
+    /// a premise that reads a side of no value is left out, and so is such a
+    /// conclusion.
+    pub fn guarded_over<'a>(
+        &'a self,
+        result: Option<&'a Val>,
+        param: &'a dyn Fn(usize) -> Option<Val>,
+        old: &'a dyn Fn(usize, Option<&str>) -> Option<Val>,
+    ) -> impl Iterator<Item = (Vec<Atom>, Vec<Atom>)> + 'a {
+        let by = self.operands(result, param, old);
+        self.guarded.iter().filter_map(move |(when, then)| {
+            let when = when.iter().map(|a| a.map(&by)).collect::<Option<_>>()?;
+            Some((when, then.iter().filter_map(|a| a.map(&by)).collect()))
+        })
     }
 
     /// The comparisons that multiply values, over the names of
@@ -2583,6 +2607,7 @@ struct Rest<'o> {
     opaque: Vec<Stated>,
     products: Vec<Product>,
     payload: Vec<Atom>,
+    guarded: Vec<(Vec<Atom>, Vec<Atom>)>,
     bounded: Vec<Bounded>,
     implied: Vec<Implied>,
     frames: Vec<Frame>,
@@ -2597,12 +2622,24 @@ impl<'o> Rest<'o> {
             opaque: Vec::new(),
             products: Vec::new(),
             payload: Vec::new(),
+            guarded: Vec::new(),
             bounded: Vec::new(),
             implied: Vec::new(),
             frames: Vec::new(),
             joined: false,
             orders,
         }
+    }
+
+    /// Whether the clause stated nothing but comparisons.
+    fn plain(&self) -> bool {
+        self.facts.is_empty()
+            && self.opaque.is_empty()
+            && self.products.is_empty()
+            && self.payload.is_empty()
+            && self.bounded.is_empty()
+            && self.implied.is_empty()
+            && self.frames.is_empty()
     }
 }
 
@@ -2739,14 +2776,7 @@ fn conj(
         if let Some(q) = bounded(of, rhs, decls)? {
             let (mut pre, mut inner) = (Vec::new(), Rest::of(rest.orders));
             conj(of, lhs, false, decls, &mut pre, &mut inner)?;
-            let plain = inner.facts.is_empty()
-                && inner.opaque.is_empty()
-                && inner.products.is_empty()
-                && inner.payload.is_empty()
-                && inner.bounded.is_empty()
-                && inner.implied.is_empty()
-                && inner.frames.is_empty();
-            if !plain || pre.is_empty() {
+            if !inner.plain() || pre.is_empty() {
                 return Err(of.form());
             }
             rest.bounded.push(Bounded { pre, ..q });
@@ -2846,6 +2876,13 @@ fn conj(
             split(x, &mut parts);
             parts.into_iter().map(|p| stated(p, p)).collect()
         };
+        // Where both sides only compare integers, the integer prover reads it.
+        let compares = |x: &Expr| -> Option<Vec<Atom>> {
+            let (mut atoms, mut inner) = (Vec::new(), Rest::of(orders));
+            conj(of, x, false, decls, &mut atoms, &mut inner).ok()?;
+            (inner.plain() && !atoms.is_empty()).then_some(atoms)
+        };
+        let guarded = compares(lhs).zip(compares(rhs));
         let (when, binders) = match variant_premise(of, lhs, decls) {
             Some((atom, binders)) => {
                 let says = spelled(lhs).into();
@@ -2887,6 +2924,7 @@ fn conj(
         if then.is_empty() {
             return Ok(());
         }
+        rest.guarded.extend(guarded);
         rest.implied.push(Implied {
             when,
             then,

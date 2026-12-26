@@ -6734,6 +6734,17 @@ impl Arrays<'_> {
             let assume = |ps| Stmt::Assume(ps, Vec::new());
             after.extend(n.and_then(|n| self.of_variant(n, &a, assume)));
         }
+        // An implication is one guarded fact, so it also serves a premise the
+        // body tests later. It is left out where a premise is not read.
+        for (when, then) in e.guarded_over(result, &param, &old) {
+            let polys = |a: &Atom| read(atom_polys(a, self.slots));
+            let when = when.iter().map(polys).collect::<Option<Vec<_>>>();
+            let then: Vec<Poly> = then.iter().filter_map(polys).flatten().collect();
+            if let (Some(when), false) = (when, then.is_empty()) {
+                let fact = Quant::plain(then, when.concat());
+                after.push(Stmt::Assume(Vec::new(), vec![fact]));
+            }
+        }
         // One of several cases holds, and the oracle's Boolean picks it, so
         // every run is the model's. Where one says nothing the model reads,
         // neither do they all.

@@ -48,7 +48,9 @@ use vyrn_frontend::prelude::{self, ShapeMap, LENGTH};
 use vyrn_frontend::prim::Cmp;
 
 use crate::effects::StateUse;
-use crate::facts::{Cert, Fact, Lin, Node, Premise, Said, Sides, Src, State, Tags, Term, EXACT};
+use crate::facts::{
+    Cert, Fact, Lin, Node, Premise, Said, Sides, Src, State, Tags, Term, Wait, EXACT,
+};
 use vyrn_frontend::core::check::{
     payload_of, record_atoms, scalar_rule, widest, Atom, Check, Ensures, Guard, Invariant, Operand,
     Raises, Side, Site, Verdict, Why,
@@ -5613,6 +5615,8 @@ impl<'a> Walk<'a> {
                             );
                             s.0.iter().for_each(|l| yes.add(l, t));
                             s.1.iter().for_each(|l| no.add(l, f));
+                            settle(&mut yes);
+                            settle(&mut no);
                         }
                         (yes, no)
                     }
@@ -5949,6 +5953,12 @@ impl<'a> Walk<'a> {
         (atoms.iter()).any(|a| self.atom(a).into_iter().flatten().any(fails))
     }
 
+    /// Whether the state shows every comparison of `atoms`.
+    fn shows(&self, st: &State, atoms: &[Atom]) -> bool {
+        let holds = |g: &Lin| (st.prover().ge0_deep(g)).is_some_and(|c| c.verify(st, g));
+        (self.atom_goals(st, atoms)).is_some_and(|gs| gs.iter().all(holds))
+    }
+
     /// The goals of the comparisons `atoms`. A disequality is shown by the
     /// state, not by a goal.
     fn atom_goals(&self, st: &State, atoms: &[Atom]) -> Option<Vec<Lin>> {
@@ -6174,6 +6184,28 @@ impl<'a> Walk<'a> {
             .flatten()
         {
             self.holds(st, &a, src);
+        }
+        for (when, then) in e.guarded_over(result.as_ref(), &param, &|_, _| None) {
+            if self.shows(st, &when) {
+                then.iter().for_each(|a| self.holds(st, a, src));
+                continue;
+            }
+            // A test after the call may show the premises.
+            let when = when
+                .iter()
+                .map(|a| self.atom(a))
+                .collect::<Option<Vec<_>>>();
+            let when = when.and_then(|fs| {
+                let ge = |f: Fact| match f {
+                    Fact::Ge(l) => Some(l),
+                    Fact::Ne(_) => None,
+                };
+                fs.into_iter().flatten().map(ge).collect::<Option<Vec<_>>>()
+            });
+            let then: Vec<Fact> = then.iter().filter_map(|a| self.atom(a)).flatten().collect();
+            if let (Some(when), false) = (when, then.is_empty()) {
+                st.waits.get_mut().push(Wait { when, then, src });
+            }
         }
         if e.cases() == 1 {
             for a in over(0) {
@@ -7911,6 +7943,23 @@ fn val_name(v: &Val) -> Option<Name> {
     match v {
         Val::Name(n) => Some(*n),
         Val::Lit(_) => None,
+    }
+}
+
+/// Adds to `st`, where a test just stated its side, what each waiting
+/// implication concludes once its premises are shown ([`Wait`]).
+fn settle(st: &mut State) {
+    loop {
+        let shown = |w: &Wait| {
+            let p = st.prover();
+            let holds = |g: &Lin| (p.ge0_deep(g)).is_some_and(|c| c.verify(st, g));
+            w.when.iter().all(holds)
+        };
+        let Some(at) = st.waits.iter().position(shown) else {
+            return;
+        };
+        let w = st.waits.get_mut().remove(at);
+        w.then.iter().for_each(|f| st.add(f, w.src));
     }
 }
 

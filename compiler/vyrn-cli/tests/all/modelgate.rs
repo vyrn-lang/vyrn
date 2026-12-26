@@ -2730,3 +2730,135 @@ fn main() -> Int64 {
     proves_whole(&masked, "lambda.vyrn", &[("held", 2)]);
     proves_none(&src.replace("AMOUNT", "j"), "lambda.vyrn", &["held"]);
 }
+
+/// A function whose clause is an implication between comparisons, and `USES`,
+/// which calls it.
+const IMPLIES: &str = "type Pair = { a: Int64, n: Int64 }
+
+fn pair(xs: Array<Int64>) -> Pair where value.n >= 5 ==> xs.length > 3 {
+    if xs.length > 3 {
+        return Pair { a: 1, n: 5 }
+    }
+    return Pair { a: 1, n: 0 }
+} proof {
+    case result => omega
+}
+
+fn slot(xs: Array<Int64>, k: Int64) -> Pair where xs.length >= 5 ==> value.n <= 3 && value.n >= 0 {
+    if xs.length >= 5 {
+        return Pair { a: k, n: 3 }
+    }
+    return Pair { a: 1, n: k }
+} proof {
+    case result => omega
+}
+
+USES
+fn main() -> Int64 {
+    let mut xs: Array<Int64> = [1, 2, 3, 4]
+    return CALLS
+}
+";
+
+/// A caller reads an implication of its callee where the premise holds at the
+/// call, or where a test after the call shows it.
+#[test]
+fn a_caller_reads_an_implication_whose_premise_it_shows() {
+    let uses = "fn atCall(xs: Array<Int64>, k: Int64) -> Int64 {
+    if xs.length >= 5 {
+        let p = slot(xs, k)
+        return xs[p.n]
+    }
+    return 0
+}
+
+fn tested(xs: Array<Int64>) -> Int64 {
+    let p = pair(xs)
+    if p.n >= 5 {
+        return xs[3]
+    }
+    return 0
+}
+
+";
+    let src = (IMPLIES.replace("USES\n", uses)).replace("CALLS", "atCall(xs, 9) + tested(xs)");
+    proves_whole(&src, "implies.vyrn", &[("atCall", 1), ("tested", 1)]);
+}
+
+/// The check stays where the premise is not shown, or where a write since the
+/// call changed what the premise or the conclusion names.
+#[test]
+fn a_caller_that_shows_no_premise_of_an_implication_keeps_its_check() {
+    use vyrn_frontend::core::{check::Verdict, rows, St};
+    let uses = "fn weaker(xs: Array<Int64>) -> Int64 {
+    let p = pair(xs)
+    return if p.n >= 4 { xs[3] } else { 0 }
+}
+
+fn otherSide(xs: Array<Int64>) -> Int64 {
+    let p = pair(xs)
+    return if p.n >= 5 { 0 } else { xs[3] }
+}
+
+fn fieldWritten(xs: Array<Int64>) -> Int64 {
+    let mut p = pair(xs)
+    p.n = 9
+    return if p.n >= 5 { xs[3] } else { 0 }
+}
+
+fn rebound(xs: Array<Int64>) -> Int64 {
+    let mut p = pair(xs)
+    p = Pair { a: 1, n: 9 }
+    return if p.n >= 5 { xs[3] } else { 0 }
+}
+
+fn cleared(xs: modify Array<Int64>) -> Int64 {
+    let p = pair(xs)
+    xs.clear()
+    return if p.n >= 5 { xs[3] } else { 0 }
+}
+
+fn oneBranch(xs: Array<Int64>, ys: Array<Int64>, b: Bool) -> Int64 {
+    let mut p = pair(xs)
+    if b {
+        p = pair(ys)
+    }
+    return if p.n >= 5 { xs[3] } else { 0 }
+}
+
+fn laterTurn(xs: modify Array<Int64>) -> Int64 {
+    let p = pair(xs)
+    let mut s = 0
+    for i in 0..3 {
+        if p.n >= 5 {
+            s = xs[3]
+        }
+        if i == 1 {
+            xs.clear()
+        }
+    }
+    return s
+}
+
+";
+    let names = [
+        "weaker",
+        "otherSide",
+        "fieldWritten",
+        "rebound",
+        "cleared",
+        "oneBranch",
+        "laterTurn",
+    ];
+    let calls = "weaker(xs) + otherSide(xs) + fieldWritten(xs) + rebound(xs) + \
+                 oneBranch(xs, xs, true) + laterTurn(xs) + cleared(xs)";
+    let src = (IMPLIES.replace("USES\n", uses)).replace("CALLS", calls);
+    let (_, world) = checked(&src, "implies.vyrn");
+    for name in names {
+        let body = world.body_of(name).expect("a body");
+        let kept = rows(&body.stmts)
+            .filter(|(s, _)| matches!(s, St::Check(c) if c.verdict == Verdict::Kept));
+        assert_eq!(kept.count(), 1, "{name}");
+    }
+    proves_none(&src, "implies.vyrn", &names);
+}
