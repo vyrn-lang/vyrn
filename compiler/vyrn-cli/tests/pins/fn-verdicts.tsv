@@ -2676,6 +2676,8 @@ std/components.vyrn	looseChoices	yes	no, its effect set is alloc
 std/components.vyrn	headedGroups	yes	no, its effect set is alloc
 std/components.vyrn	chosenLabels	yes	no, its effect set is alloc
 std/components.vyrn	choiceInput	yes	no, the result is String, not an integer, Float32, Bool or a read array of one
+std/components.vyrn	percentOf	yes	no, `share` is Share, not an integer, Float32, Bool or a read array of one
+std/components.vyrn	barOrientation	yes	no, the result is String, not an integer, Float32, Bool or a read array of one
 std/components.vyrn	tagText	yes	no, its effect set is alloc
 std/components.vyrn	tagsOf	no, it keeps a where rule check	no, its effect set is alloc, trap
 std/components.vyrn	dayList	yes	no, its effect set is alloc
@@ -2685,6 +2687,8 @@ std/components.vyrn	tabSelected	yes	no, `tabs` is Array<Tab>, not an integer, Fl
 std/components.vyrn	picked	yes	no, `values` is Array<String>, not an integer, Float32, Bool or a read array of one
 std/components.vyrn	where$pDateText	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
 std/components.vyrn	where$cDateText	no, it calls `panic`	no, its effect set is trap
+std/components.vyrn	where$pShare	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/components.vyrn	where$cShare	no, it calls `panic`	no, its effect set is trap
 std/components.vyrn	where$pShortcut	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
 std/components.vyrn	where$cShortcut	no, it calls `panic`	no, its effect set is trap
 std/components.vyrn	where$pTag	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
