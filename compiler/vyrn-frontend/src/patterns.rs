@@ -35,6 +35,8 @@ pub enum Pat {
     /// A variant's name, dotted where a namespace spells it, over its payloads.
     /// The slot starts where the name is spelled.
     Variant(String, Vec<Pat>, Id),
+    /// A record's name over the fields it reads, each with its pattern.
+    Fields(String, Vec<(String, Pat)>, Id),
     /// A constant the value equals. The slot starts where it is spelled.
     Literal(Literal, Id),
     /// A name for the value, or `_`.
@@ -67,6 +69,7 @@ impl Written {
         match self {
             Written::Flat(name, binds, _) => Some((name, binds.len())),
             Written::Nested(Pat::Variant(name, kids, _)) => Some((name, kids.len())),
+            Written::Nested(Pat::Fields(name, kids, _)) => Some((name, kids.len())),
             Written::Nested(_) => None,
         }
     }
@@ -163,14 +166,23 @@ impl Pat {
             Pat::Bind(_) | Pat::Literal(..) => 1,
             Pat::Any(ps) => (ps.iter()).fold(0, |n, p| n.saturating_add(p.count())),
             Pat::Variant(_, ps, _) => (ps.iter()).fold(1, |n, p| n.saturating_mul(p.count())),
+            Pat::Fields(_, ps, _) => (ps.iter()).fold(1, |n, (_, p)| n.saturating_mul(p.count())),
         }
     }
 
     /// Returns the pattern an arm tests as it stands: a variant over binders,
     /// literals, or `_`.
     pub fn as_flat(&self) -> Option<Pattern> {
+        let bind = |p: &Pat| match p {
+            Pat::Bind(b) => Some(b.clone()),
+            _ => None,
+        };
         let (name, kids, at) = match self {
             Pat::Variant(name, kids, at) => (name, kids, at),
+            Pat::Fields(name, kids, at) => {
+                let binds = kids.iter().map(|(_, k)| bind(k)).collect::<Option<_>>()?;
+                return Some(fields(name, kids.iter().map(|(f, _)| f), binds, *at));
+            }
             Pat::Literal(l, at) => return Some(Pattern::Literals(vec![l.clone()], *at)),
             Pat::Bind(b) => return (b.name == "_").then_some(Pattern::Wild(b.id)),
             Pat::Any(ps) => {
@@ -185,15 +197,8 @@ impl Pat {
                 return Some(Pattern::Literals(all, *at));
             }
         };
-        let binds = kids.iter().map(|k| match k {
-            Pat::Bind(b) => Some(b.clone()),
-            _ => None,
-        });
-        Some(Pattern::Variant(
-            name.clone(),
-            binds.collect::<Option<_>>()?,
-            *at,
-        ))
+        let binds = kids.iter().map(bind).collect::<Option<_>>()?;
+        Some(Pattern::Variant(name.clone(), binds, *at))
     }
 
     /// Returns the patterns with no alternative that `self` stands for, in order.
@@ -201,20 +206,15 @@ impl Pat {
         match self {
             Pat::Bind(_) | Pat::Literal(..) => vec![self.clone()],
             Pat::Any(ps) => ps.iter().flat_map(Pat::alternatives).collect(),
-            Pat::Variant(name, kids, at) => {
-                let mut heads = vec![Vec::new()];
-                for k in kids {
-                    let ends = k.alternatives();
-                    heads = (heads.iter())
-                        .flat_map(|h: &Vec<Pat>| {
-                            ends.iter().map(|e| [h.clone(), vec![e.clone()]].concat())
-                        })
-                        .collect();
-                }
-                (heads.into_iter())
-                    .map(|kids| Pat::Variant(name.clone(), kids, *at))
-                    .collect()
-            }
+            Pat::Variant(name, kids, at) => (product(kids.iter()).into_iter())
+                .map(|kids| Pat::Variant(name.clone(), kids, *at))
+                .collect(),
+            Pat::Fields(name, kids, at) => (product(kids.iter().map(|(_, k)| k)).into_iter())
+                .map(|ends| {
+                    let kids = kids.iter().map(|(f, _)| f.clone()).zip(ends).collect();
+                    Pat::Fields(name.clone(), kids, *at)
+                })
+                .collect(),
         }
     }
 
@@ -225,6 +225,7 @@ impl Pat {
             Pat::Bind(b) if b.name == "_" => {}
             Pat::Bind(b) => drop(out.insert(&b.name)),
             Pat::Variant(_, ps, _) | Pat::Any(ps) => ps.iter().for_each(|p| p.names(out)),
+            Pat::Fields(_, ps, _) => ps.iter().for_each(|(_, p)| p.names(out)),
         }
     }
 
@@ -234,13 +235,14 @@ impl Pat {
             Pat::Bind(_) | Pat::Literal(..) => false,
             Pat::Any(_) => true,
             Pat::Variant(_, ps, _) => ps.iter().any(Pat::has_alternatives),
+            Pat::Fields(_, ps, _) => ps.iter().any(|(_, p)| p.has_alternatives()),
         }
     }
 
     /// The refusal of `self`, at the name it starts with.
     fn fault(&self, why: Why) -> Fault {
         let (at, name) = match self {
-            Pat::Variant(name, _, at) => (at.start(), name),
+            Pat::Variant(name, _, at) | Pat::Fields(name, _, at) => (at.start(), name),
             Pat::Literal(l, at) => (at.start(), &l.to_string()),
             Pat::Bind(b) => ((b.line, b.col), &b.name),
             Pat::Any(ps) => return ps[0].fault(why),
@@ -248,6 +250,33 @@ impl Pat {
         let width = name.chars().count();
         Fault { at, width, why }
     }
+}
+
+/// Every choice of one alternative of each of `kids`, in order.
+fn product<'p>(kids: impl Iterator<Item = &'p Pat>) -> Vec<Vec<Pat>> {
+    let mut all = vec![Vec::new()];
+    for k in kids {
+        let ends = k.alternatives();
+        all = (all.iter())
+            .flat_map(|h: &Vec<Pat>| ends.iter().map(|e| [h.clone(), vec![e.clone()]].concat()))
+            .collect();
+    }
+    all
+}
+
+/// The pattern of `name` that binds each of `fields` by the binder at its place.
+fn fields<'p>(
+    name: &str,
+    fields: impl Iterator<Item = &'p String>,
+    binds: Vec<Binder>,
+    at: Id,
+) -> Pattern {
+    Pattern::Fields(Box::new(FieldPattern {
+        name: name.to_string(),
+        fields: fields.cloned().collect(),
+        binds,
+        at,
+    }))
 }
 
 /// One alternative of an arm on the way to its leaf.
@@ -268,6 +297,8 @@ struct Row {
 enum Head {
     /// A variant's name, and how many payloads it is written over.
     Variant(String, usize),
+    /// A record's name, whose rows each name the fields they read.
+    Fields(String),
     Literal(Literal),
 }
 
@@ -275,11 +306,11 @@ enum Head {
 /// them is the same as it.
 impl PartialEq for Head {
     fn eq(&self, other: &Head) -> bool {
+        let bare = |s: &str| !s.contains('.');
+        let same = |a: &str, b: &str| a == b || last(a) == last(b) && (bare(a) || bare(b));
         match (self, other) {
-            (Head::Variant(a, n), Head::Variant(b, m)) => {
-                let bare = |s: &str| !s.contains('.');
-                n == m && (a == b || last(a) == last(b) && (bare(a) || bare(b)))
-            }
+            (Head::Variant(a, n), Head::Variant(b, m)) => n == m && same(a, b),
+            (Head::Fields(a), Head::Fields(b)) => same(a, b),
             (Head::Literal(a), Head::Literal(b)) => a == b,
             _ => false,
         }
@@ -393,14 +424,11 @@ impl Tree<'_> {
     /// row tests it. `seen` spells what is known of the scrutinee, a part not tested
     /// yet as its name and `@`.
     fn arms(&mut self, rows: &[Row], part: &str, seen: &str) -> Vec<MatchArm> {
-        let test = |r: &Row| match r.tests.iter().find(|(p, _)| p == part) {
-            Some((_, Pat::Variant(name, kids, at))) => Some((name.clone(), kids.clone(), *at)),
-            Some((_, Pat::Literal(l, at))) => Some((l.to_string(), Vec::new(), *at)),
-            _ => None,
-        };
-        let key = |r: &Row| match r.tests.iter().find(|(p, _)| p == part) {
-            Some((_, Pat::Variant(n, k, _))) => Some(Head::Variant(n.to_string(), k.len())),
-            Some((_, Pat::Literal(l, _))) => Some(Head::Literal(l.clone())),
+        let test = |r: &Row| (r.tests.iter().find(|(p, _)| p == part)).map(|(_, p)| p.clone());
+        let key = |r: &Row| match r.tests.iter().find(|(p, _)| p == part)? {
+            (_, Pat::Variant(n, k, _)) => Some(Head::Variant(n.to_string(), k.len())),
+            (_, Pat::Fields(n, ..)) => Some(Head::Fields(n.to_string())),
+            (_, Pat::Literal(l, _)) => Some(Head::Literal(l.clone())),
             _ => None,
         };
         let mut heads = Vec::new();
@@ -414,40 +442,67 @@ impl Tree<'_> {
         let open = heads.iter().any(|h| matches!(h, Head::Literal(_)));
         let mut out = Vec::new();
         for head in heads {
-            let arity = match &head {
-                Head::Variant(_, n) => *n,
-                Head::Literal(_) => 0,
-            };
             let taken: Vec<&Row> = (rows.iter())
                 .filter(|r| key(r).is_none_or(|k| k == head))
                 .collect();
-            let (name, _, at) = (taken.iter().find_map(|r| test(r))).expect("a row tests the head");
+            let first = (taken.iter().find_map(|r| test(r))).expect("a row tests the head");
             let mut next: Vec<Row> = taken.iter().map(|r| (*r).clone()).collect();
-            let mut binds = Vec::new();
-            for i in 0..arity {
-                let kids: Vec<Option<Pat>> = (taken.iter())
-                    .map(|r| test(r).map(|(_, k, _)| k[i].clone()))
-                    .collect();
-                binds.push(self.payload(&kids, &mut next));
-            }
-            let slots = binds.iter().map(|b| match b.name.starts_with('@') {
+            let slot = |b: &Binder| match b.name.starts_with('@') {
                 true => format!("{}@", b.name),
                 false => "_".to_string(),
-            });
-            let slots = slots.collect::<Vec<_>>().join(", ");
-            let (made, literal) = match head {
-                Head::Variant(name, 0) => (into_last(name), None),
-                Head::Variant(name, _) => (format!("{}({slots})", last(&name)), None),
-                Head::Literal(l) => (l.to_string(), Some(l)),
+            };
+            let (made, pattern) = match first {
+                Pat::Variant(name, kids, at) => {
+                    let mut binds = Vec::new();
+                    for i in 0..kids.len() {
+                        let kid = |r: &&Row| match test(r)? {
+                            Pat::Variant(_, k, _) => Some(k[i].clone()),
+                            _ => None,
+                        };
+                        let kids: Vec<Option<Pat>> = taken.iter().map(kid).collect();
+                        binds.push(self.payload(&kids, &mut next));
+                    }
+                    let slots = binds.iter().map(slot).collect::<Vec<_>>().join(", ");
+                    let made = match binds.is_empty() {
+                        true => last(&name).to_string(),
+                        false => format!("{}({slots})", last(&name)),
+                    };
+                    (made, Pattern::Variant(name, binds, at))
+                }
+                Pat::Fields(name, _, at) => {
+                    // The fields any row reads: one it leaves out is any value.
+                    let reads = |r: &&Row| match test(r) {
+                        Some(Pat::Fields(_, k, _)) => k,
+                        _ => Vec::new(),
+                    };
+                    let rows: Vec<Vec<(String, Pat)>> = taken.iter().map(reads).collect();
+                    let mut read: Vec<&String> = Vec::new();
+                    for (f, _) in rows.iter().flatten() {
+                        if !read.contains(&f) {
+                            read.push(f);
+                        }
+                    }
+                    let mut binds = Vec::new();
+                    for f in &read {
+                        let kid = |r: &Vec<(String, Pat)>| {
+                            r.iter().find(|(g, _)| g == *f).map(|(_, k)| k.clone())
+                        };
+                        let kids: Vec<Option<Pat>> = rows.iter().map(kid).collect();
+                        binds.push(self.payload(&kids, &mut next));
+                    }
+                    let slots = read.iter().zip(&binds);
+                    let slots = slots.map(|(f, b)| format!("{f}: {}", slot(b)));
+                    let slots = slots.collect::<Vec<_>>().join(", ");
+                    let made = format!("{} {{ {slots} }}", last(&name));
+                    (made, fields(&name, read.into_iter(), binds, at))
+                }
+                Pat::Literal(l, at) => (l.to_string(), Pattern::Literals(vec![l], at)),
+                Pat::Bind(_) | Pat::Any(_) => unreachable!("a row's test has a head"),
             };
             let seen = seen.replacen(&format!("{part}@"), &made, 1);
             for r in &mut next {
                 r.tests.retain(|(p, _)| p != part);
             }
-            let pattern = match literal {
-                Some(l) => Pattern::Literals(vec![l], at),
-                None => Pattern::Variant(name, binds, at),
-            };
             out.push(self.arm(pattern, &next, &seen));
         }
         let rest: Vec<Row> = rows.iter().filter(|r| key(r).is_none()).cloned().collect();
@@ -484,7 +539,7 @@ impl Tree<'_> {
         for (r, k) in next.iter_mut().zip(kids) {
             match k {
                 Some(Pat::Bind(b)) if b.name != "_" => r.alias.push((b.clone(), name.clone())),
-                Some(p @ (Pat::Variant(..) | Pat::Literal(..))) => {
+                Some(p @ (Pat::Variant(..) | Pat::Fields(..) | Pat::Literal(..))) => {
                     r.tests.push((name.clone(), p.clone()))
                 }
                 _ => {}
@@ -557,12 +612,4 @@ fn within(seen: &str, part: &str) -> String {
 /// The variant a dotted name ends in.
 fn last(name: &str) -> &str {
     name.rsplit('.').next().unwrap_or(name)
-}
-
-/// [`last`] of a name held, which copies only a dotted one.
-fn into_last(name: String) -> String {
-    match name.rfind('.') {
-        Some(dot) => name[dot + 1..].to_string(),
-        None => name,
-    }
 }

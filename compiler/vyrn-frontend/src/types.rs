@@ -2423,6 +2423,15 @@ pub fn sum_of_cases(ms: &[Type], types: &dyn Decls) -> Type {
     Type::Enum(ms.iter().map(variant).collect())
 }
 
+/// What a `match` on a value of `ty` tells apart: the variants of a sum, or of a
+/// declared record its one case. Any other type is itself.
+pub fn matched(ty: &Type, types: &dyn Decls) -> Type {
+    match resolve(ty, types) {
+        Type::Record(_) if decl_name(ty).is_some() => sum_of_cases(std::slice::from_ref(ty), types),
+        t => t,
+    }
+}
+
 /// The one type among `unions` that lists the record `recv`, at the arguments
 /// that make it the member. `None` where two do.
 pub fn one_union<'t>(

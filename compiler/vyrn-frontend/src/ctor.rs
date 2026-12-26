@@ -22,8 +22,9 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
-    Arg, BinOp, Block, Bound, ContractMemberKind, Expr, Function, Head, Id, ImplBlock, Kind,
-    Literal, Norm, Numbering, Param, Program, ProtocolDecl, Stmt, Type, TypeDecl, TypeParam, UnOp,
+    Arg, BinOp, Binder, Block, Bound, ContractMemberKind, Expr, Function, Head, Id, ImplBlock,
+    Kind, Literal, Norm, Numbering, Param, Pattern, Program, ProtocolDecl, Stmt, Type, TypeDecl,
+    TypeParam, UnOp,
 };
 use crate::rules::{rule, Hole, Rule};
 use crate::types::Decls;
@@ -233,6 +234,37 @@ impl<'a> RecordForms<'a> {
         }
     }
 
+    /// Writes `Circle { r }` as `Circle(_, r)`: a pattern of each field a value
+    /// stores, in order. One that names another field, or one twice, stays for
+    /// the checker to refuse.
+    fn pattern(&mut self, p: &mut Pattern) {
+        let Pattern::Fields(f) = p else { return };
+        let Some(shape) = self.fields(&f.name) else {
+            return;
+        };
+        let mut named: HashMap<&str, &Binder> =
+            f.fields.iter().map(|n| n.as_str()).zip(&f.binds).collect();
+        if named.len() != f.fields.len() {
+            return;
+        }
+        let stored: Vec<_> = (shape.iter())
+            .filter(|s| self.literal(s).is_none())
+            .collect();
+        let binds = (stored.into_iter())
+            .map(|s| match named.remove(s.name.as_str()) {
+                Some(b) => b.clone(),
+                None => {
+                    let mut b = Binder::synthetic("_");
+                    self.fresh.binders(vec![&mut b]);
+                    b
+                }
+            })
+            .collect();
+        if named.is_empty() {
+            *p = Pattern::Variant(std::mem::take(&mut f.name), binds, f.at);
+        }
+    }
+
     fn function(&mut self, f: &mut Function) {
         let mut locals = (f.params.iter())
             .filter(|p| self.shadows(p.name.as_str()))
@@ -251,6 +283,10 @@ impl RecordVisit for RecordForms<'_> {
 
     fn expr(&mut self, e: &mut Expr, locals: &HashSet<String>) -> bool {
         let name = match e {
+            Expr::Match { arms, .. } => {
+                arms.iter_mut().for_each(|a| self.pattern(&mut a.pattern));
+                return true;
+            }
             Expr::Call {
                 form: crate::ast::CallForm::Plain,
                 mark: crate::ast::Mark::Plain,
@@ -315,7 +351,8 @@ impl RecordVisit for RecordForms<'_> {
 /// T }`, and each record built by its name alone, `None` for `type None = {}`,
 /// as the literal it stands for, and fills in each field whose type is a
 /// literal. A call whose count of values is another stays for the checker to
-/// refuse. It rewrites the functions from `at` on, and with them, where `at` is
+/// refuse. A pattern that names its fields is written by position too. It
+/// rewrites the functions from `at` on, and with them, where `at` is
 /// 0, everything else the program evaluates.
 pub fn record_forms(program: &mut Program, at: usize) {
     // The rules are taken out, so the pass rewrites them and reads the types.

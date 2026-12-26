@@ -280,7 +280,7 @@ fn area(s: Shape) -> Int64 {
 ```
 
 - A value of a member is a value of the union, with nothing written: `area(Circle(2))`, `let s: Shape = Square(3)`. It fits by its name, so a record with the same fields under another name does not. A union fits a larger one that has each of its members.
-- A pattern names the member and binds its fields in order, leaving out a field whose type is one literal: `Circle(r)`. A `match` covers every member.
+- A pattern names the member and binds its fields in order, leaving out a field whose type is one literal, `Circle(r)`, or names the fields it reads, `Circle { r }`. A `match` covers every member.
 - Branches of an `if`, arms of a `match` and elements of an array join to the union a declaration names: `if ok { Cons(1, Nil) } else { Nil }` is a `List<Int64>`. Two records no declaration joins are refused there, unless the type is written.
 - A union is the set of its members: the order they are written in matters to a derived member alone, which counts them in it, and a union inside a union gives its own. Two members with one name, as in `Some<Int64> | Some<String>`, are refused, and so is a bare type parameter.
 - A record without its own method answers with the one union that lists it: `Circle(2).area()` calls the `area` of `impl Shape`. Two unions that both have the member leave the call refused, and so does a method that takes `modify self`, because it could write another member into the record's place.
@@ -666,7 +666,9 @@ let text = match s {
 ```
 
 - A pattern is a case's name with one pattern per field it stores. A field's pattern is a binder, `_`, or another case, as in `Some(Circle(r))`. A lone name on a field binds it, unless it starts with a capital letter: then it is a record with no field, as in `Some(Red)`. A record spelled in lower case takes parentheses there, `Some(red())`, and a binder that spells a case of the field's own union is refused.
-- A literal is a pattern for the value it spells, on an integer, a `Bool` or a `String`, alone or in a payload: `0 =>`, `"GET" | "HEAD" =>`, `Some(true) =>`. A literal the type never holds is refused. A float, a record and an array have no literal patterns.
+- A pattern may name the fields it reads: `P { name, at: Some(n) }` binds `name` and matches `at`. The fields it leaves out are any value. A field it names twice, one the record does not have and one whose type is a single literal are refused. `Some`, `Ok` and `Err` take the form `Some(x)` alone.
+- A record is matched as a union of itself alone, so one arm covers it: `match p { P { n: 0 } => "zero", P { name } => name }`. A pattern binds no private field of another module's record.
+- A literal is a pattern for the value it spells, on an integer, a `Bool` or a `String`, alone or in a payload: `0 =>`, `"GET" | "HEAD" =>`, `Some(true) =>`. A literal the type never holds is refused. A float and an array have no literal patterns.
 - Where the values of a type can be listed, each has an arm: a `Bool`, and a type whose rule names its values, such as `type Method = "GET" | "POST"`. A missing one is refused by its value: `` `match` is missing `"POST"` ``. Any other integer or `String` ends in an arm `_`, which takes every value the arms above leave.
 - A literal arm is the branch of an `if` that compares: in `0 | 3 => xs[n]` a proof knows that `n` is 0 or 3, and after it `_` knows that `n` is neither. In the logic, `true` and `false` are the only literal patterns, because the others spell no constructor.
 - `|` separates alternatives, at any depth: `Some(Red | Green) => .., Some(Blue) | None => ..`. Each side binds the same names, to the same types. The body is compiled once per alternative, so a long body belongs in a function. Alternatives in several payloads multiply, and the patterns of one `match` may stand for at most 1024 cases, counted before any is compiled.
@@ -701,6 +703,17 @@ fn widthOf(o: Option<Shape>) -> Int64 {
 ```
 
 With no `else` the `let` traps: `let Tagged(tag, n) = entry` stops with ``let `Tagged(..)` did not match (file:line)`` on another variant. The binders borrow the payload the value still owns. A `let` pattern binds something, or has an `else`, and holds no `|`.
+
+A record always matches its own name, so a `let` takes it apart. The binders read a place's fields, as `p.name` does, and take those of a value nothing else holds, a call's result or `consume p`. What the pattern leaves out is freed.
+
+```vyrn
+type User = { name: String, age: Int64 }
+
+fn nameOf(u: consume User) -> String {
+    let User { name } = consume u
+    return name
+}
+```
 
 ## Failure
 

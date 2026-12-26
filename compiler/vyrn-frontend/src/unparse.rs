@@ -273,6 +273,18 @@ fn arm(a: &MatchArm, depth: usize, sp: &Spellings, out: &mut String) {
                 out.push_str(&format!("({})", names.join(", ")));
             }
         }
+        Pattern::Fields(p) => {
+            let field = |(f, b): (&String, &crate::ast::Binder)| match *f == b.name {
+                true => f.clone(),
+                false => format!("{f}: {}", name(&b.name, sp)),
+            };
+            let fields: Vec<String> = p.fields.iter().zip(&p.binds).map(field).collect();
+            out.push_str(&format!(
+                "{} {{ {} }}",
+                name(&p.name, sp),
+                fields.join(", ")
+            ));
+        }
         Pattern::Success(b) => out.push_str(&format!("Ok({})", name(&b.name, sp))),
         Pattern::Failure(b) => out.push_str(&format!("Err({})", name(&b.name, sp))),
         Pattern::Literals(ls, _) => {

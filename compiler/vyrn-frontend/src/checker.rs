@@ -6518,7 +6518,7 @@ impl<'a> Checker<'a> {
         Some(crate::types::substitute(&f.params.first()?.ty, &solved))
     }
 
-    /// Checks a `match` over an `Option`, a `Result`, an enum, or a scalar.
+    /// Checks a `match` over a union, a record, or a scalar.
     #[allow(clippy::too_many_arguments)]
     fn check_match(
         &self,
@@ -6559,6 +6559,10 @@ impl<'a> Checker<'a> {
             let of = |arm: &MatchArm| self.check_literals(&arm.pattern, &sty, &base, line);
             return self.check_arms(arms, line, scope, expected, fn_ret, stmt_pos, &of);
         }
+        let base = match base {
+            Type::Record(_) => crate::types::matched(&sty, self),
+            base => base,
+        };
         let Type::Enum(evs) = base else {
             let form = if if_let { "if let" } else { "match" };
             return Err(cerr!(line, MatchScrutinee, form, sty));
@@ -6684,6 +6688,12 @@ impl<'a> Checker<'a> {
         let of = |arm: &MatchArm| {
             let (vname, bind, at) = match &arm.pattern {
                 Pattern::Variant(n, b, at) => (n.clone(), b.clone(), at.start()),
+                Pattern::Fields(p) => {
+                    let Some(_) = evs.iter().find(|v| v.name == p.name) else {
+                        return Err(self.not_a_variant(&p.name, sty, evs, line, p.at.start()));
+                    };
+                    return Err(self.unread_field(sty, p, line));
+                }
                 // The `??` desugar's patterns name a tag of an
                 // `Option` or `Result`: variant 1 succeeds, variant 0 fails.
                 // Another enum has no success side as a pattern.
@@ -6711,7 +6721,7 @@ impl<'a> Checker<'a> {
             let Some(ev) = evs.iter().find(|v| v.name == vname) else {
                 return Err(self.not_a_variant(&vname, sty, evs, line, at));
             };
-            if let Some(m) = crate::types::case_named(sty, &vname, self).filter(|_| !derived) {
+            if let Some(m) = self.case_of(sty, &vname).filter(|_| !derived) {
                 let fields = crate::types::case_fields(&m, self);
                 for (b, f) in bind.iter().zip(&fields).filter(|(b, _)| b.name != "_") {
                     let at = if b.line == 0 { line } else { b.line };
@@ -6730,16 +6740,6 @@ impl<'a> Checker<'a> {
             Ok((bind, &ev.payload[..]))
         };
         self.check_arms(arms, line, scope, expected, fn_ret, stmt_pos, &of)
-    }
-
-    /// Whether the body being checked is a member derived for the type of its
-    /// `self`, which reads the private fields of every case.
-    fn in_derived(&self, scope: &Scope) -> bool {
-        self.lookup(scope, "self").is_some_and(|b| {
-            let of = crate::types::type_key(&b.ty);
-            let mut own = of.iter().flat_map(|k| self.impls.of_key(k));
-            own.any(|i| i.derived && self.owns_frame(i))
-        })
     }
 
     /// Checks the pattern of an arm over `sty`, whose base is the scalar
@@ -6771,8 +6771,70 @@ impl<'a> Checker<'a> {
             },
             Pattern::Variant(v, _, at) => Err(self.not_a_variant(v, sty, &[], line, at.start())),
             Pattern::Success(_) | Pattern::Failure(_) => Err(cerr!(line, DefaultOperand, sty)),
+            Pattern::Fields(p) => Err(self.not_a_variant(&p.name, sty, &[], line, p.at.start())),
             Pattern::Wild(_) | Pattern::Other => Ok((Vec::new(), &[])),
         }
+    }
+
+    /// The record a pattern named `vname` matches in a value of `sty`: a member
+    /// of the union, or the record `sty` itself.
+    fn case_of(&self, sty: &Type, vname: &str) -> Option<Type> {
+        match crate::types::decl_name(sty) == Some(vname) {
+            true => Some(sty.clone()),
+            false => crate::types::case_named(sty, vname, self),
+        }
+    }
+
+    /// The refusal of the pattern `p` of a case of `sty`, which names a field
+    /// twice, one the case does not have, or one with a single value.
+    fn unread_field(&self, sty: &Type, p: &FieldPattern, line: usize) -> Diagnostic {
+        let case = self.case_of(sty, &p.name);
+        if case.is_none() {
+            return cerr!(line, PatternNoFields, name = DeclName(&p.name));
+        }
+        let fields = case
+            .as_ref()
+            .and_then(|m| crate::types::record_fields(m, self));
+        let name = DeclName(&p.name);
+        let mut seen = std::collections::HashSet::new();
+        for (f, b) in p.fields.iter().zip(&p.binds) {
+            let ((line, col), width) = match b.line {
+                0 => (p.at.start(), p.name.chars().count()),
+                at => ((at, b.col), b.name.chars().count()),
+            };
+            let span = (col, col + width);
+            if !seen.insert(f) {
+                return cerr_at!(line, span, PatternFieldTwice, field = f);
+            }
+            let of = fields
+                .iter()
+                .flat_map(|fs| fs.iter())
+                .find(|g| g.name == *f);
+            let Some(field) = of else {
+                return cerr_at!(line, span, RecordNoField, name, field = f);
+            };
+            if let Some(l) = crate::types::only_value(&field.ty, self) {
+                return cerr_at!(
+                    line,
+                    span,
+                    PatternOneValue,
+                    field = f,
+                    name,
+                    l = l.to_string()
+                );
+            }
+        }
+        cerr!(line, NotAVariant, vname = name, sty)
+    }
+
+    /// Whether the body being checked is a member derived for the type of its
+    /// `self`, which reads the private fields of every case.
+    fn in_derived(&self, scope: &Scope) -> bool {
+        self.lookup(scope, "self").is_some_and(|b| {
+            let of = crate::types::type_key(&b.ty);
+            let mut own = of.iter().flat_map(|k| self.impls.of_key(k));
+            own.any(|i| i.derived && self.owns_frame(i))
+        })
     }
 
     /// Checks the arms of a `match` and joins their types. `of` checks an

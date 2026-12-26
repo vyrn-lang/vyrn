@@ -3566,7 +3566,11 @@ impl<'a> Build<'a> {
         self.eat_semi();
         self.at += 1;
         let (variant, _) = pat.variant().expect("a `let` pattern is a variant");
-        let msg = format!("let `{variant}(..)` did not match");
+        let shape = match &pat {
+            Written::Nested(patterns::Pat::Fields(..)) => " { .. }",
+            _ => "(..)",
+        };
+        let msg = format!("let `{variant}{shape}` did not match");
         let (variant, binds) = match (pat, &scrut) {
             (Written::Flat(v, binds, _), Expr::Var { .. })
                 if els.is_none() && binds.iter().any(|b| b.name != "_") =>
@@ -3592,7 +3596,7 @@ impl<'a> Build<'a> {
             }
         };
         let mut stmts = Vec::new();
-        for (j, b) in (binds.iter().enumerate()).filter(|(_, b)| b.name != "_") {
+        for (j, b) in binds.iter().enumerate().filter(|(_, b)| b.name != "_") {
             let arm_binds: Vec<Binder> = binds
                 .iter()
                 .enumerate()
@@ -4660,6 +4664,11 @@ impl<'a> Build<'a> {
         while self.eat(&Tok::Dot) {
             name = format!("{name}.{}", self.ident());
         }
+        if self.eat(&Tok::LBrace) {
+            let mut fields = Vec::new();
+            self.list_to(&Tok::RBrace, |b| fields.push(b.pat_field()));
+            return Written::Nested(Pat::Fields(name, fields, at));
+        }
         // The payloads up to the first that is no binder, then every one.
         let (mut binds, mut kids) = (Vec::new(), Vec::new());
         if self.eat(&Tok::LParen) {
@@ -4678,6 +4687,25 @@ impl<'a> Build<'a> {
             true => Written::Flat(name, binds, at),
             false => Written::Nested(Pat::Variant(name, kids, at)),
         }
+    }
+
+    /// A field of a pattern: `at: p`, or `at`, which binds the field's own name.
+    fn pat_field(&mut self) -> (String, Pat) {
+        let (line, col) = self.binder_pos();
+        let field = self.ident();
+        let p = match self.eat(&Tok::Colon) {
+            true => {
+                let first = self.payload();
+                self.others(first, Self::payload)
+            }
+            false => Pat::Bind(Binder {
+                name: field.clone(),
+                line,
+                col,
+                id: Id::started((line, col)),
+            }),
+        };
+        (field, p)
     }
 
     /// A pattern on a payload, where a name alone binds it unless it starts with

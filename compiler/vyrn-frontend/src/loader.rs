@@ -7778,7 +7778,7 @@ impl BodyVisitMut for NsResolver<'_> {
 
     fn arm(&mut self, a: &mut MatchArm, line: usize, _locals: &HashSet<String>) {
         // `ns.Ring` names a union's member, by its linked spelling.
-        if let Pattern::Variant(v, ..) = &mut a.pattern {
+        if let Some(v) = a.pattern.case_mut() {
             if let Some((ns, member)) = v.clone().split_once('.') {
                 if member.contains('.') && self.ns.contains_key(ns) {
                     self.err(line, 0, rule!(NamespaceDepth, path = v.as_str()));
@@ -10159,7 +10159,7 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
     fn arm(&mut self, a: &'a MatchArm, line: usize, locals: &HashSet<String>) {
         // The variant constructor is a reference; its binds are new locals. The
         // four built-in sum names have no declaration.
-        if let Pattern::Variant(v, ..) = &a.pattern {
+        if let Some(v) = a.pattern.case() {
             if !locals.contains(v) && !is_sum_arm(v) {
                 self.out.push((v.into(), line, "variant"));
             }
@@ -10468,7 +10468,7 @@ impl BodyVisitMut for Renamer<'_> {
 
     fn arm(&mut self, a: &mut MatchArm, _line: usize, _locals: &HashSet<String>) {
         // A `match` arm always constructs; it is never a declaration reference.
-        if let Pattern::Variant(v, ..) = &mut a.pattern {
+        if let Some(v) = a.pattern.case_mut() {
             self.rename_variant(v);
         }
     }

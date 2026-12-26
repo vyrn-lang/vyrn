@@ -3829,13 +3829,28 @@ impl MatchArm {
     }
 }
 
+/// A pattern that names the fields it reads, `Circle { r, at: p }`: the field
+/// `fields[i]` is bound by `binds[i]`. The slot starts where the name is spelled.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldPattern {
+    pub name: String,
+    pub fields: Vec<String>,
+    pub binds: Vec<Binder>,
+    pub at: Id,
+}
+
 /// A pattern in a `match` arm. A source writes [`Pattern::Variant`],
-/// [`Pattern::Literals`] and [`Pattern::Wild`]; a desugar builds the others.
+/// [`Pattern::Fields`], [`Pattern::Literals`] and [`Pattern::Wild`]; a desugar
+/// builds the others.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pattern {
     /// `Circle(r)`, `Empty`, `Some(x)`, `None`, `Ok(x)`, `Err(e)`. The scrutinee
     /// decides what the name means. The slot starts where the name is spelled.
     Variant(String, Vec<Binder>, Id),
+    /// `Circle { r }`. [`crate::ctor::record_forms`] writes it as the
+    /// [`Pattern::Variant`] with a `_` for each field it leaves out, so past the
+    /// checker there is none.
+    Fields(Box<FieldPattern>),
     /// `"GET"`, or `1 | 2`: the values equal to one of the literals. The slot
     /// starts where the first is spelled.
     Literals(Vec<Literal>, Id),
@@ -3872,10 +3887,29 @@ impl Pattern {
             .collect()
     }
 
+    /// The declaration the pattern names, as the source spells it or the link
+    /// renames it.
+    pub fn case(&self) -> Option<&String> {
+        match self {
+            Pattern::Variant(v, ..) => Some(v),
+            Pattern::Fields(p) => Some(&p.name),
+            _ => None,
+        }
+    }
+
+    pub fn case_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Pattern::Variant(v, ..) => Some(v),
+            Pattern::Fields(p) => Some(&mut p.name),
+            _ => None,
+        }
+    }
+
     pub fn binders(&self) -> &[Binder] {
         match self {
             Pattern::Success(b) | Pattern::Failure(b) => std::slice::from_ref(b),
             Pattern::Variant(_, binds, _) => binds,
+            Pattern::Fields(p) => &p.binds,
             Pattern::Literals(..) | Pattern::Wild(_) | Pattern::Other => &[],
         }
     }
@@ -3884,6 +3918,7 @@ impl Pattern {
         match self {
             Pattern::Success(b) | Pattern::Failure(b) => vec![b],
             Pattern::Variant(_, binds, _) => binds.iter_mut().collect(),
+            Pattern::Fields(p) => p.binds.iter_mut().collect(),
             Pattern::Literals(..) | Pattern::Wild(_) | Pattern::Other => Vec::new(),
         }
     }
@@ -4404,7 +4439,7 @@ impl Numbering {
         }
     }
 
-    fn binders(&mut self, bs: Vec<&mut Binder>) {
+    pub fn binders(&mut self, bs: Vec<&mut Binder>) {
         for b in bs {
             self.leaf(&mut b.id);
         }
@@ -4508,11 +4543,12 @@ impl Numbering {
             } => {
                 self.expr(scrutinee);
                 for a in arms {
-                    if let Pattern::Variant(_, _, at)
-                    | Pattern::Literals(_, at)
-                    | Pattern::Wild(at) = &mut a.pattern
-                    {
-                        self.leaf(at);
+                    match &mut a.pattern {
+                        Pattern::Variant(_, _, at)
+                        | Pattern::Literals(_, at)
+                        | Pattern::Wild(at) => self.leaf(at),
+                        Pattern::Fields(p) => self.leaf(&mut p.at),
+                        _ => {}
                     }
                     self.binders(a.pattern.binders_mut());
                     self.binders(a.alias.iter_mut().map(|(b, _)| b).collect());

@@ -638,7 +638,7 @@ rules! {
         "`?` propagates a failure of `Unit`, which has no value to hand on, but \
         the function returns {ret}, whose failure carries one";
     MatchScrutinee { form, sty }
-        "`{form}` reads an Option, a Result, a union, an integer, a Bool or a String, found {sty}";
+        "`{form}` reads a union, a record, an integer, a Bool or a String, found {sty}";
     PatternLiteral { l, sty } "the literal {l} never matches a value of type {sty}";
     BlockArmAsValue {}
         "a `match` used as a value has single-expression arms; a block arm needs statement position";
@@ -668,6 +668,11 @@ rules! {
     PatternCases { count, limit }
         "these patterns stand for {count} cases, and the limit is {limit}: write an arm for \
         each variant and tell its payloads apart in a function of their own";
+    PatternOneValue { field, name, l }
+        "`{field}` is {l} in every `{name}`, so a pattern does not read it: leave it out";
+    PatternNoFields { name }
+        "`{name}`'s fields have no names here: write its patterns in order, `{name}(x)`";
+    PatternFieldTwice { field } "the pattern names the field `{field}` twice";
     PatternArity { vname, want, got }
         "variant `{vname}` has {want} payload(s), but the pattern binds {got}";
     IfNeedsElse {}

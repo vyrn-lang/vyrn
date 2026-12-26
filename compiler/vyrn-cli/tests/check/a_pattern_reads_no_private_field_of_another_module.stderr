@@ -1,0 +1,3 @@
+a_pattern_reads_no_private_field_of_another_module.vyrn:6:5: `Tally`'s field `count` is private to the module that declares `Tally`, so this module cannot match it: mark the field `export`, or call a function `Tally`'s module exports
+a_pattern_reads_no_private_field_of_another_module.vyrn:11:12: `Tally`'s field `count` is private to the module that declares `Tally`, so this module cannot match it: mark the field `export`, or call a function `Tally`'s module exports
+a_pattern_reads_no_private_field_of_another_module.vyrn:15:5: `Tally`'s field `count` is private to the module that declares `Tally`, so this module cannot match it: mark the field `export`, or call a function `Tally`'s module exports
