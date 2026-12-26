@@ -338,9 +338,13 @@ impl<'a> Facts<'a> {
             || intrinsic.values().any(states)
             || built.iter().any(|b| promised(b.body));
         // Only an opaque atom reads what a store states, so a program with
-        // none parses no std/builtins.
+        // none parses no std/builtins, and one that calls no member with a
+        // clause parses no home.
         if opaque {
-            for m in prelude::METHODS {
+            let mut called: HashSet<&str> = HashSet::new();
+            built.iter().for_each(|b| members_in(b.body, &mut called));
+            let called = |m: &&prelude::Method| called.contains(m.internal());
+            for m in prelude::METHODS.iter().filter(called) {
                 // A row with a flow is judged by it ([`Judge::flows`]).
                 let read = prelude::flows(m.internal()).is_empty();
                 let f =
@@ -361,7 +365,11 @@ impl<'a> Facts<'a> {
         }
         let mut keyed: Vec<(String, Keyed)> = Vec::new();
         let mut take = |f: &Function, c: &Clauses| {
-            for from in c.carries.iter().map(|c| &c.from) {
+            let sides = |c: &'_ Carry| match &c.to {
+                To::Holds(to) => vec![c.from.clone(), to.clone()],
+                To::Element => vec![c.from.clone()],
+            };
+            for from in c.carries.iter().flat_map(sides) {
                 let Some([n]) = from
                     .names()
                     .as_deref()
@@ -370,8 +378,11 @@ impl<'a> Facts<'a> {
                 else {
                     continue;
                 };
-                let p = n.index().checked_sub(1).and_then(|i| f.params.get(i));
-                let key = p.and_then(|p| vyrn_frontend::types::home_key(&p.ty));
+                let ty = match n.index() {
+                    0 => Some(&f.ret),
+                    i => f.params.get(i - 1).map(|p| &p.ty),
+                };
+                let key = ty.and_then(vyrn_frontend::types::home_key);
                 let from = from.map(&|_| Some(Operand::of(Val::Name(Name(0)))));
                 if let (Some(key), Some(from)) = (key, from) {
                     add(&mut keyed, [(key.to_string(), from)]);
@@ -470,39 +481,32 @@ impl<'a> Facts<'a> {
         let substs: Vec<HashMap<String, Bound>> = (walked.iter())
             .map(|b| b.subst.clone().into_iter().collect())
             .collect();
-        // Per declaration, the bodies that call it.
+        // The bodies that may pass a key on: they take and answer a value of a
+        // type that has an atom.
+        let keeps = |b: &Built, n: Name| {
+            let ty = &b.body.names[n.index()].ty;
+            self.atoms_of(ty).next().is_some()
+        };
+        let passes = |b: &Built| {
+            let mut rows = vyrn_frontend::core::rows(&b.body.stmts);
+            b.body.params.iter().any(|p| keeps(b, *p))
+                && rows.any(|(s, _)| matches!(s, St::Return { value: Some(Val::Name(r)), .. } if keeps(b, *r)))
+        };
+        let mut todo: Vec<usize> = (0..walked.len()).filter(|i| passes(walked[*i])).collect();
+        // Per declaration, those that call it.
         let mut callers: HashMap<usize, Vec<usize>> = HashMap::new();
-        let mut todo = Vec::new();
-        for (i, b) in walked.iter().enumerate() {
-            let keeps = |ty: &Type| self.atoms_of(ty).next().is_some();
-            let ret = b.decl.map(|d| &self.program.functions[d.index()].ret);
-            let mut open = ret.is_some_and(keeps)
-                && b.body
-                    .params
-                    .iter()
-                    .any(|p| keeps(&b.body.names[p.index()].ty));
-            for (s, _) in vyrn_frontend::core::rows(&b.body.stmts) {
-                let St::Let(_, Rhs::Call { callee, kind, .. }) = s else {
+        for &i in &todo {
+            for (s, _) in vyrn_frontend::core::rows(&walked[i].body.stmts) {
+                let St::Let(_, Rhs::Call { kind, .. }) = s else {
                     continue;
                 };
-                let of = match kind {
-                    Callee::Fn(g) => {
-                        let Some((d, _)) = self.fns.declaration(self.program, *g) else {
-                            continue;
-                        };
-                        let at = callers.entry(d.index()).or_default();
-                        if at.last() != Some(&i) {
-                            at.push(i);
-                        }
-                        open |= self.passed.contains_key(&d.index());
-                        self.clauses.get(&d.index())
+                let Callee::Fn(g) = kind else { continue };
+                if let Some((d, _)) = self.fns.declaration(self.program, *g) {
+                    let at = callers.entry(d.index()).or_default();
+                    if at.last() != Some(&i) {
+                        at.push(i);
                     }
-                    _ => self.intrinsic.get(callee.as_str()),
-                };
-                open |= of.is_some_and(|c| !c.carries.is_empty());
-            }
-            if open {
-                todo.push(i);
+                }
             }
         }
         todo.reverse();
@@ -1061,6 +1065,21 @@ fn fact(laws: &Laws, w: usize, o: &Order) -> Fact {
         word: Word(laws.words[w].clone()),
         order: Type::Order(Box::new(o.clone())),
     }
+}
+
+/// Adds the callee of each call in `b` of no function of the program.
+fn members_in<'b>(b: &'b Body, out: &mut HashSet<&'b str>) {
+    for (s, _) in vyrn_frontend::core::rows(&b.stmts) {
+        let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
+            continue;
+        };
+        if let Rhs::Call { callee, kind, .. } = rhs {
+            if !matches!(kind, Callee::Fn(_)) {
+                out.insert(callee);
+            }
+        }
+    }
+    b.lambdas.iter().for_each(|l| members_in(l, out));
 }
 
 /// [`each_call`] over every frame of `b`.
