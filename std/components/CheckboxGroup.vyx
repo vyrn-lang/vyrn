@@ -1,5 +1,5 @@
 <script>
-import { Choice, picked } from "std/components"
+import { Choice } from "std/components"
 
 props {
     /// The question, which names the group.
@@ -15,7 +15,7 @@ props {
 <template>
 <fieldset>
     <legend>{{ label }}</legend>
-    <label v-for="c in choices" :key="c.value"><input type="checkbox" :name="name" :value="c.value" :checked="picked(values, c.value)"/>{{ c.label }}</label>
+    <label v-for="c in choices" :key="c.value"><input type="checkbox" :name="name" :value="c.value" :checked="values.any(v -> v == c.value)"/>{{ c.label }}</label>
     <slot/>
 </fieldset>
 </template>

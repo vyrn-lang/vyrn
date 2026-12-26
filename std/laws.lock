@@ -62,7 +62,6 @@ components	optionRows
 components	given
 components	currentPage
 components	tabSelected
-components	picked
 connect	connectServer
 connect	connectClient
 content	von

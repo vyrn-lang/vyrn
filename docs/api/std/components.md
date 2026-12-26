@@ -78,11 +78,3 @@ fn tabSelected(tabs: Array<Tab>, id: String) -> String
 ```
 
 The value of `aria-selected` on the tab `id` of `tabs`, whose first is shown first.
-
-## picked
-
-```vyrn
-fn picked(values: Array<String>, value: String) -> Bool
-```
-
-Whether `value` is one of `values`.
