@@ -23,6 +23,7 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 
 - Refusals at column 0. Open: 257 lines of the corpus's expected output sit at column 0, against 557 with a column: `git ls-files '*.stderr' '*.err' | xargs grep -hE '^[^ ]+\.(vyrn|vyx):[0-9]+:0: ' | wc -l`. The largest group is `` `self` may not be moved out of its `release` `` (16 lines); `StoreUnderHole` is one more (`eat(consume p.xs)` then `p.xs[0] = "b"` reports at 6:0).
 - The expected side of a parse refusal prints the Rust token name. Open: "expected LBrace", "expected RParen", "expected Gt" (the `any P` witness above). The found side prints the source text. The written std parsers share the names.
+- A type's own member named `close` ends in an internal error. Open: `protocol W { fn close(consume self) -> String }` with an impl for a record, and `l.close()`, is "direct backend: no lowering for `close`", because the stream's `close` answers first.
 - An operator whose impl is refused adds an internal error. Open: `impl Add for V { fn add(self, o: V) -> Int64 { .. } }` and `v + v` print the impl's refusal, then "the core cannot state a comparison no impl member answers `add`" for the body that adds.
 - One bad `match` arm gives three refusals. Open: `Some(x) => x +,` reports at 3:23, then `=>` at 4:14 and a stray `}` at 6:1.
 - A comparison with `None` does not take its type from the other side. Open: `if f() != None`, with `fn f() -> Option<Int64>`, is refused with "cannot infer the type of `None`" at 5:15.

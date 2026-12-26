@@ -1,0 +1,19 @@
+// Which type an `any Area` holds is for its members alone.
+protocol Area {
+    fn area(self) -> Int64
+}
+type A = { s: String, n: Int64 }
+type B = { n: Int64 }
+impl Area for A { fn area(self) -> Int64 { return self.n } }
+impl Area for B { fn area(self) -> Int64 { return self.n } }
+
+fn n(a: any Area) -> Int64 {
+    return match a {
+        A(s, n) => n,
+        B(n) => n,
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

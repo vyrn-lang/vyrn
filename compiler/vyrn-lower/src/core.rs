@@ -74,6 +74,21 @@ fn param_borrow(cap: Capability, name: &str, lambda: bool) -> Option<BorrowKind>
     })
 }
 
+/// Whether `f` writes a `consume` of `name` or of a part of it.
+fn empties(f: &Function, name: &str) -> bool {
+    let Some(body) = f.body.written() else {
+        return false;
+    };
+    let mut found = false;
+    vyrn_frontend::ast::each_expr(body, &mut |e| {
+        if let Expr::Consume { place, .. } = e {
+            found |= vyrn_frontend::ast::place_path(place).is_some_and(|(root, _)| root == name);
+        }
+        !found
+    });
+    found
+}
+
 /// A `std/mem` header load `load32At(base, "T.f")` or store
 /// `store64At(base, "T.f", v)` whose part [`layout::header_part`] states with
 /// the width the name gives: the load or store, its width, the base, the
@@ -108,6 +123,21 @@ fn lit_of(e: &Expr) -> Option<Lit> {
         Expr::Bool(v, _) => Lit::Bool(*v),
         Expr::Str(s, _) => Lit::Str(s.clone()),
         _ => return None,
+    })
+}
+
+/// The type of the literal `l`; `None` where a literal alone does not say it.
+fn lit_ty(l: &Lit) -> Option<Type> {
+    Some(match l {
+        Lit::Int(_) => Type::Int,
+        Lit::Byte(_) => Type::IntN {
+            bits: 8,
+            signed: false,
+        },
+        Lit::Float(_) => Type::Float,
+        Lit::Bool(_) => Type::Bool,
+        Lit::Str(_) => Type::string(),
+        Lit::Opaque(_) => return None,
     })
 }
 
@@ -301,17 +331,91 @@ fn last_owner(top: &Body) -> std::collections::HashSet<NodeId> {
     out
 }
 
-/// Whether `value` is the parser's write-back form over a part of `root`: a
-/// rebuilding call whose receiver is a place under `root`, at any depth.
-fn writes_back(value: &Expr, root: &str) -> bool {
-    let Expr::Call { name, args, .. } = value else {
-        return false;
+/// The receiver, inside `value`, of the rebuilding call whose result a store
+/// into `name` and its `steps` puts back where it came from: `p.xs` in
+/// `p.xs = p.xs.push(v)`. The call hands its receiver's buffer to its result,
+/// so any other store would leave the buffer in two places. In a chain of such
+/// calls the receiver is gone before a later argument runs, so that argument
+/// may not read `name`, nor call what could.
+fn put_back<'s>(
+    value: &Expr,
+    name: &str,
+    steps: impl DoubleEndedIterator<Item = &'s Step>,
+) -> Option<NodeId> {
+    let rebuilds =
+        |e: &Expr| matches!(e, Expr::Call { name: f, .. } if vyrn_frontend::prelude::rebuilds(f));
+    let Expr::Call { args, .. } = value else {
+        return None;
     };
-    let part = |e: &&Expr| !matches!(e, Expr::Var { .. });
-    vyrn_frontend::prelude::rebuilds(name)
-        && (args.first().filter(part))
-            .and_then(vyrn_frontend::project::place_root)
-            .is_some_and(|r| r == root)
+    let (recv, more) = args.split_first().filter(|_| rebuilds(value))?;
+    if !rebuilds(recv) {
+        return is_place(recv, name, steps).then(|| recv.id());
+    }
+    let mut reads = false;
+    for a in more {
+        vyrn_frontend::ast::each_expr_in(a, &mut |e| {
+            reads |= match e {
+                Expr::Var { name: n, .. } => n == name,
+                Expr::Call { name: f, .. } => f != vyrn_frontend::project::AT,
+                _ => false,
+            };
+            !reads
+        });
+    }
+    put_back(recv, name, steps).filter(|_| !reads)
+}
+
+/// Whether `e` is the place `steps` reach from `name`.
+fn is_place<'s>(
+    mut e: &Expr,
+    name: &str,
+    steps: impl DoubleEndedIterator<Item = &'s Step>,
+) -> bool {
+    use vyrn_frontend::project::{AT, ELEM};
+    for step in steps.rev() {
+        e = match (e, step) {
+            (Expr::Field { expr, field, .. }, Step::Field(f)) if field == f => expr,
+            (Expr::Call { name: at, args, .. }, Step::Index(i))
+                if (at == AT || at == ELEM) && args.len() == 2 && same_index(&args[1], i) =>
+            {
+                &args[0]
+            }
+            _ => return false,
+        };
+    }
+    matches!(e, Expr::Var { name: n, .. } if n == name)
+}
+
+/// Whether two indices of one statement name one element: they read alike and
+/// call nothing, because a second call may answer another index.
+fn same_index(a: &Expr, b: &Expr) -> bool {
+    match (a, b) {
+        (Expr::Var { name: a, .. }, Expr::Var { name: b, .. }) => a == b,
+        (
+            Expr::Field {
+                expr: a, field: f, ..
+            },
+            Expr::Field {
+                expr: b, field: g, ..
+            },
+        ) => f == g && same_index(a, b),
+        (
+            Expr::Binary {
+                op: o,
+                lhs: a,
+                rhs: x,
+                ..
+            },
+            Expr::Binary {
+                op: p,
+                lhs: b,
+                rhs: y,
+                ..
+            },
+        ) => o == p && same_index(a, b) && same_index(x, y),
+        (Expr::Int(..) | Expr::Str(..) | Expr::Byte(..), _) => a == b,
+        _ => false,
+    }
 }
 
 /// The name a place is rooted at, as a value. `None` for module state.
@@ -1177,6 +1281,9 @@ fn unbound(
     };
     let sentence = |shown: &str, t: &Type, bound: &str| match bound {
         DECODABLE => {
+            if let Some(p) = vyrn_frontend::any::inside(t, decls) {
+                return rule!(AnyUncoded, shown, p, ty = t.clone());
+            }
             // The codec names the offender by its declaration where it has one.
             let off = match vyrn_frontend::codec::decodable(t, decls) {
                 Err(off) => sp.name(&off),
@@ -1494,13 +1601,24 @@ fn seeded<'a>(
             let subst: HashMap<String, Bound> = inst.subst.clone().into_iter().collect();
             b.frame.ret = Some(vyrn_frontend::types::substitute(&f.ret, &subst));
             // A declared release (`impl Owned for T { fn release(consume self) }`)
-            // frees `self`'s parts, and nothing releases `self` again: the
-            // kernel owns `self` there, so a part taken twice is refused, but
-            // owes no release of it.
+            // owns what `self` holds, under the type `T` stands for: the end of
+            // the body releases the parts it left, and not `self` again. An
+            // intrinsic type stands for itself, and its release frees it.
             let is_release = b.proto.is_release_fn(&f.name);
             for p in &f.params {
-                let pty = vyrn_frontend::types::substitute(&p.ty, &subst);
-                let owned = p.capability == Capability::Consume && b.owns(&pty) && !is_release;
+                let mut pty = vyrn_frontend::types::substitute(&p.ty, &subst);
+                // A `modify` parameter the body empties with a `consume` is the
+                // body's own until the exit, where the kernel asks for a value
+                // in it ([`crate::kernel`]).
+                let kept = p.capability == Capability::Consume;
+                let emptied = p.capability == Capability::Modify && empties(f, &p.name);
+                let mut owned = (kept || emptied) && b.owns(&pty);
+                if is_release {
+                    let held = vyrn_frontend::types::resolved(&pty, b.proto.types()).into_owned();
+                    owned &= b.proto.declares_release(&held).is_none() && held != pty;
+                    pty = held;
+                    owned &= b.owns(&pty);
+                }
                 let n = b.name(&p.name, pty, owned, f.line);
                 if is_release {
                     b.body.released = Some(n);
@@ -1724,15 +1842,7 @@ fn seeded<'a>(
         }
         Source::Globals(_) => {
             for g in &program.globals {
-                // A crossing into a validated declared type is its constructor.
-                let check = match &g.ty {
-                    Some(to) => b.checked(&*b.ty_of(&g.init)?, to, &g.init),
-                    None => None,
-                };
-                let v = match check {
-                    Some(to) => Val::Name(b.checked_temp(&to, &g.init, g.line, &mut out)?),
-                    None => b.val(&g.init, &mut out)?,
-                };
+                let v = b.val_at(&g.init, g.ty.as_ref(), g.line, &mut out)?;
                 out.push(St::Store {
                     place: Place::Global(g.name.clone()),
                     value: v,
@@ -1912,6 +2022,8 @@ struct Frame {
     /// that produced it, so the read can release it when the plan says the
     /// frame owns it.
     pending_receiver: Option<(Name, NodeId, bool)>,
+    /// The receiver the statement being built puts back ([`put_back`]).
+    puts_back: Option<NodeId>,
     /// How many non-lending calls and operators enclose the expression being
     /// built. The compiled backends drain argument temporaries at each, so a
     /// receiver borrowed under one can be freed there.
@@ -2144,43 +2256,13 @@ impl<'a> Builder<'a> {
     fn name(&mut self, source: impl Into<String>, ty: Type, releases: bool, line: usize) -> Name {
         let (heap, linear, runs) = self.proto.name_facts(&ty, self.names);
         self.body.names.push(NameInfo {
-            source: source.into(),
-            hides: 0,
-            ty,
             releases,
             heap,
             borrow: heap && !releases,
-            borrow_kind: None,
-            most: None,
-            line,
-            binder: None,
-            value_col: 0,
-            value_span: Span::NONE,
             stmt: self.frame.stmt,
-            binding: None,
-            receiver: None,
-            producer: None,
-            arg_drop: None,
-            read_from: ReadFrom::Unstated,
-            holes: Vec::new(),
-            payload: None,
-            receiver_malloc: false,
-            grows: false,
-            path: None,
-            for_consume: false,
-            owns_part: false,
-            unreached: None,
-            fields: Vec::new(),
-            loop_var: None,
-            walked: None,
             linear,
-            bound_by_let: false,
-            annotation: None,
-            implicit_copy: false,
-            mutable: false,
-            closure_reads: None,
-            not_owned: None,
             runs,
+            ..NameInfo::plain(source.into(), ty, line)
         });
         Name((self.body.names.len() - 1) as u32)
     }
@@ -2190,9 +2272,22 @@ impl<'a> Builder<'a> {
     /// `None` where the expression names no place.
     fn reader_path(&self, e: &Expr) -> Option<String> {
         let (root, path) = vyrn_frontend::ast::place_path(e)
-            .or_else(|| vyrn_frontend::project::element_path(e, &self.own.place_names))?;
+            .or_else(|| vyrn_frontend::project::element_path(e, &self.own.place_names))
+            .or_else(|| self.stepped_path(e))?;
         // `path` starts with `root`.
         Some(format!("{}{}", self.written(&root), &path[root.len()..]))
+    }
+
+    /// [`vyrn_frontend::ast::place_path`] of a call of `Iterate`'s `nth`
+    /// that reads its element in place.
+    fn stepped_path(&self, e: &Expr) -> Option<(String, String)> {
+        let Expr::Call { name, args, .. } = e else {
+            return None;
+        };
+        let [recv, _] = self.stepped(name, args)?;
+        let (root, path) = vyrn_frontend::ast::place_path(recv)
+            .or_else(|| vyrn_frontend::project::element_path(recv, &self.own.place_names))?;
+        Some((root, format!("{path}.{name}(..)")))
     }
 
     /// The variable `name` as the reader wrote it: a binding as itself, module
@@ -2493,7 +2588,7 @@ impl<'a> Builder<'a> {
             Expr::Var { name: m, .. } => self
                 .lookup(m)
                 .is_some_and(|m| self.body.names[m.index()].borrow),
-            e => is_place_read(e) && !self.forces(e),
+            e => (is_place_read(e) && !self.forces(e)) || self.lends(e),
         };
         *mutable
             && borrow
@@ -2542,11 +2637,16 @@ impl<'a> Builder<'a> {
     }
 
     /// Whether a call's result points into one of its arguments, so the name
-    /// bound to it is a borrow: a lending prelude row (`at`, `bytes`) or a
-    /// projection an `impl` declares.
+    /// bound to it is a borrow: a lending prelude row (`at`, `bytes`), a
+    /// projection an `impl` declares, or `Iterate`'s `nth` of a built-in type
+    /// ([`Self::stepped`]).
     fn lends(&self, e: &Expr) -> bool {
         match e {
             Expr::Call { name, args, .. } => {
+                if let Some([recv, _]) = self.stepped(name, args) {
+                    // An unnamed receiver hands back a copy.
+                    return (is_place_read(recv) && !self.forces(recv)) || self.lends(recv);
+                }
                 (self.lends_name(name) && !self.copies_a_part(e))
                     || self.hands_back_a_borrow(name, args)
             }
@@ -2915,10 +3015,22 @@ impl<'a> Builder<'a> {
         line: usize,
         out: &mut Vec<St>,
     ) -> Result<Val, Gap> {
-        let (Val::Name(n), Some(to)) = (&v, to) else {
-            return Ok(v);
+        let Some(to) = to else { return Ok(v) };
+        let n = match &v {
+            Val::Name(n) => *n,
+            // The case of an `any P` holds a literal under its type.
+            Val::Lit(l) => match lit_ty(l).filter(|_| vyrn_frontend::any::of(to).is_some()) {
+                Some(ty) => {
+                    let t = self.name("@literal", ty, false, line);
+                    self.body.names[t.index()].borrow = false;
+                    self.body.names[t.index()].not_owned = Some(NotOwned::Static);
+                    out.push(St::Let(t, Rhs::Val(v)));
+                    t
+                }
+                None => return Ok(v),
+            },
         };
-        let n = *n;
+        let v = Val::Name(n);
         let decls = self.proto.types();
         if let Some(r) = self.into_union(n, to, line, out)? {
             return Ok(Val::Name(r));
@@ -3003,6 +3115,9 @@ impl<'a> Builder<'a> {
         if from == to || !vyrn_frontend::types::is_union(to, decls) {
             return false;
         }
+        if vyrn_frontend::any::case(from, to, decls).is_some() {
+            return true;
+        }
         let Type::Enum(cases) = &*vyrn_frontend::types::resolved(to, decls) else {
             return false;
         };
@@ -3011,6 +3126,13 @@ impl<'a> Builder<'a> {
             Type::Record(_) => true,
             _ => false,
         }
+    }
+
+    /// The case of `to`, an `any P`, that holds `n`'s value; `None` where `to`
+    /// is none, or `n` is one already.
+    fn any_case(&self, n: Name, to: &Type) -> Option<String> {
+        let from = &self.body.names[n.index()].ty;
+        vyrn_frontend::any::case(from, to, self.proto.types())
     }
 
     /// The value `n` as one of the union of records `to`, where its type is a
@@ -3026,6 +3148,20 @@ impl<'a> Builder<'a> {
         out: &mut Vec<St>,
     ) -> Result<Option<Name>, Gap> {
         use vyrn_frontend::types::{case_fields, decl_name, resolved};
+        if let Some(case) = self.any_case(n, to) {
+            let ty = &self.body.names[n.index()].ty;
+            // A borrow is viewed as the union, as a borrowed record is below.
+            let rhs = match self.owns(ty) && self.body.names[n.index()].borrow {
+                true => Rhs::Val(Val::Name(n)),
+                false => case_value(&case, vec![held(Val::Name(n))], to),
+            };
+            let r = self.temp(to.clone(), line);
+            out.push(St::Let(r, rhs));
+            if let Some(h) = self.frame.held.iter_mut().find(|h| **h == n) {
+                *h = r;
+            }
+            return Ok(Some(r));
+        }
         if !self.crosses(&self.body.names[n.index()].ty, to) {
             return Ok(None);
         }
@@ -3867,10 +4003,8 @@ impl<'a> Builder<'a> {
     /// the value are the source's.
     ///
     /// The path's own indices below the root are bound to temps, root to leaf.
-    /// Only a store to a whole name hands the old value back. A value built
-    /// from the place's own value (`s.xs = s.xs.push(v)`) is moved out first,
-    /// which leaves a hole the store fills, so a field or an element needs no
-    /// hand-back at any depth.
+    /// A value built from the place's own value (`s.xs = s.xs.push(v)`) is
+    /// moved out first, which leaves a hole the store fills ([`put_back`]).
     #[allow(clippy::too_many_arguments)]
     fn store(
         &mut self,
@@ -3946,9 +4080,7 @@ impl<'a> Builder<'a> {
         };
         let nested = !base.is_empty();
         match leaf {
-            Step::Field(field) => {
-                self.set_field(at, (name, &quoted), field, value, sid, line, col, out)
-            }
+            Step::Field(field) => self.set_field(at, &quoted, field, value, sid, line, col, out),
             Step::Index(index) => self.index_set(
                 at, name, &quoted, index, value, sid, nested, whole, line, col, out,
             ),
@@ -4047,7 +4179,41 @@ impl<'a> Builder<'a> {
             }
             Err(e) => return gap_d("a projection this site cannot inline", &e, line),
         };
+        self.elements(&ty, steps, root, line)?;
         self.walk(place, ty, steps, true, &mut root.to_string(), line, out)
+    }
+
+    /// Refuses a `modify` argument whose `steps` from `root`, of type `ty`, pass
+    /// an index that names no element a store may change: a map's entry, which may
+    /// be missing, or a byte of a `String`.
+    fn elements(
+        &mut self,
+        ty: &Type,
+        steps: &[At<'_>],
+        root: &str,
+        line: usize,
+    ) -> Result<(), Gap> {
+        let mut ty = ty.clone();
+        for step in steps {
+            let decls = self.proto.types();
+            if matches!(step, At::Index(_)) && self.program.impls.place(&ty, "atSet").is_none() {
+                let shape = vyrn_frontend::types::resolve(&ty, decls);
+                let refusal = match prelude::keyed(Role::IndexStore, &shape) {
+                    _ if shape == Type::Err => None,
+                    Some((key, _)) => (key.names_entry()).then(|| rule!(ModifyEntry, root)),
+                    None => {
+                        let ([other], []) = self.body.speech().say([&ty], []);
+                        Some(rule!(IndexStoreNoContainer, name = root, other))
+                    }
+                };
+                if let Some(r) = refusal {
+                    self.body.mistyped.push(Said::line(line, r));
+                    return gap("a `modify` argument that is no element", line);
+                }
+            }
+            ty = self.step_ty(&ty, step, line)?;
+        }
+        Ok(())
     }
 
     /// The type of the place `step` names inside a place of type `ty`.
@@ -4420,6 +4586,8 @@ impl<'a> Builder<'a> {
                     }
                 }
                 self.frame.rebinding = grown.is_none();
+                let outer =
+                    std::mem::replace(&mut self.frame.puts_back, put_back(value, name, [].iter()));
                 let v = match (check, grown) {
                     (_, Some((n, parts))) => self.str_append(n, &parts, *line, out),
                     (Some(to), None) => self.checked_temp(&to, value, *line, out).map(Val::Name),
@@ -4428,6 +4596,7 @@ impl<'a> Builder<'a> {
                         .and_then(|v| self.fit(v, to.as_ref(), *line, out)),
                 };
                 self.frame.rebinding = false;
+                self.frame.puts_back = outer;
                 let mut v = v?;
                 // `to` is the type of `n`'s slot, where `n` is a name.
                 let ty = match (n, to) {
@@ -4521,7 +4690,11 @@ impl<'a> Builder<'a> {
                 if !known {
                     return Ok(());
                 }
+                let steps = base.iter().chain([leaf]);
+                let outer =
+                    std::mem::replace(&mut self.frame.puts_back, put_back(value, name, steps));
                 self.store(sid, name, base, leaf, value, *line, id.col(), out)?;
+                self.frame.puts_back = outer;
             }
             Stmt::Return { value, line, id: _ } => {
                 let vty = match value {
@@ -5129,13 +5302,13 @@ impl<'a> Builder<'a> {
             )
     }
 
-    /// What a store of `value` into a part of `root` displaces. The
+    /// What the store being built into a part of a place displaces. The
     /// write-back form (`p.xs.push(v)` is `p.xs = @push(p.xs, v)`) hands the
     /// part's own value back, as `xs = xs.push(v)` does for a name.
-    fn old_for(&self, ty: &Type, value: &Expr, root: &str, releases: bool) -> Old {
+    fn old_for(&self, ty: &Type, releases: bool) -> Old {
         if !self.owns(ty) {
             Old::Nothing
-        } else if writes_back(value, root) {
+        } else if self.frame.puts_back.is_some() {
             Old::Transferred
         } else if releases {
             Old::Released
@@ -5269,13 +5442,13 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    /// A store into `field` of the place `base`, a part of `root` that the
-    /// reader wrote as `quoted`.
+    /// A store into `field` of the place `base`, which the reader wrote as
+    /// `quoted`.
     #[allow(clippy::too_many_arguments)]
     fn set_field(
         &mut self,
         base: (Place, Type),
-        (root, quoted): (&str, &str),
+        quoted: &str,
         field: &str,
         value: &'a Expr,
         sid: NodeId,
@@ -5291,7 +5464,7 @@ impl<'a> Builder<'a> {
         out.push(St::Store {
             place: Place::Field(Box::new(base), field.to_string()),
             value: v,
-            old: self.old_for(&fty, value, root, releases),
+            old: self.old_for(&fty, releases),
             line,
             col,
             site: Site::Node(sid),
@@ -5513,7 +5686,7 @@ impl<'a> Builder<'a> {
         out.push(St::Store {
             place,
             value: v,
-            old: self.old_for(&ety, value, name, releases),
+            old: self.old_for(&ety, releases),
             line,
             col,
             site,
@@ -6013,20 +6186,9 @@ impl<'a> Builder<'a> {
 
     /// Whether a construct owns the boxes its binders come out of
     /// ([`St::Switch`]'s `owns`): it took a named scrutinee, or it switches
-    /// on a value the frame made. A declared release's receiver is excepted:
-    /// its caller frees the payload boxes after the call.
+    /// on a value the frame made.
     fn owns_boxes(&self, e: &'a Expr, consuming: bool) -> bool {
-        let receiver = match e {
-            Expr::Consume { place, .. } => match &**place {
-                Expr::Var { name, .. } => Some(name),
-                _ => None,
-            },
-            Expr::Var { name, .. } => Some(name),
-            _ => None,
-        };
-        let released = receiver
-            .is_some_and(|r| self.body.released.is_some() && self.lookup(r) == self.body.released);
-        !released && (consuming || self.made_scrutinee(e))
+        consuming || self.made_scrutinee(e)
     }
 
     /// Whether the frame made the value a construct switches on: anything but
@@ -6107,7 +6269,8 @@ impl<'a> Builder<'a> {
         match e {
             Expr::Var { name, .. } if self.lookup(name).is_some() => {
                 let n = self.lookup(name).unwrap();
-                if !self.takes_scrutinee(n, takes) {
+                // A release's receiver is read here: only `consume` takes it.
+                if !self.takes_scrutinee(n, takes) || self.body.released == Some(n) {
                     return Ok((Val::Name(n), false));
                 }
                 // Recorded as a candidate; only a site [`last_owner`] seeded
@@ -6179,7 +6342,8 @@ impl<'a> Builder<'a> {
         let info = &self.body.names[n.index()];
         let owned = match takes {
             Takes::Never => false,
-            Takes::Last => info.releases && !info.borrow,
+            // A `modify` parameter leaves only by a written `consume`.
+            Takes::Last => info.releases && !info.borrow && !info.is_modify_param(),
             Takes::Part => self.owns(&info.ty),
         };
         owned && info.heap && !self.frame.reading.contains(&n)
@@ -6271,7 +6435,7 @@ impl<'a> Builder<'a> {
             }
             let mut left = variants.iter().zip(&taken).filter(|(_, t)| !**t);
             match on {
-                Some(Val::Name(n)) if self.body.released != Some(*n) => {
+                Some(Val::Name(n)) => {
                     if left.any(|(v, _)| v.payload.iter().any(|p| self.owns(p))) {
                         rest.body.insert(0, St::Drop(*n, Site::None, 0, None));
                     }
@@ -6991,7 +7155,7 @@ impl<'a> Builder<'a> {
 
     /// The receiver and index of a call of `Iterate`'s `nth` on `args`,
     /// where the language gives the receiver's built-in type its `Iterate`.
-    fn stepped(&self, name: &str, args: &'a [Expr]) -> Option<&'a [Expr; 2]> {
+    fn stepped<'e>(&self, name: &str, args: &'e [Expr]) -> Option<&'e [Expr; 2]> {
         let iterate = Role::Iterate;
         let two: &[Expr; 2] = args.try_into().ok()?;
         if name != iterate.member(1) {
@@ -8351,15 +8515,9 @@ impl<'a> Builder<'a> {
             let fixes = self.uncopy(e, kw);
             let key = (self.frame.stmt, n, path.clone());
             self.body.consumes.entry(key).or_insert(fixes);
-            // A release's receiver is taken apart by its own release, which
-            // releases no `self` afterwards, so it needs no hole.
             let bty = &self.body.names[n.index()].ty;
             let module = self.body.file.as_deref();
-            let walk = match self.body.released == Some(n) {
-                true => Err(None),
-                false => vyrn_frontend::declared::hole_walk(self.proto, bty, &path, module),
-            };
-            match walk {
+            match vyrn_frontend::declared::hole_walk(self.proto, bty, &path, module) {
                 Err(Some(t)) => {
                     let p = vyrn_frontend::ast::place_path(e).map_or_else(String::new, |(_, p)| p);
                     return self.taken_apart(&format!("consume {p}"), &t, kw);
@@ -9645,6 +9803,11 @@ impl<'a> Builder<'a> {
                     Ok(Place::Elem(Box::new(base), i))
                 }
             }
+            Expr::Call { name, args, .. } if name == vyrn_frontend::project::ELEM => {
+                let base = self.place(&args[0], out)?;
+                let i = self.read_val(&args[1], out)?;
+                Ok(Place::Elem(Box::new(base), i))
+            }
             _ => {
                 let v = self.val(e, out)?;
                 match v {
@@ -9749,7 +9912,7 @@ impl<'a> Builder<'a> {
                 .ty_of(arg)
                 .is_ok_and(|t| vyrn_frontend::types::resolved(&t, self.proto.types()).is_string());
             if string {
-                let v = if prelude::boxes_a_copy(arg, string) {
+                let v = if prelude::boxes_a_copy(arg, string) || self.lends(arg) {
                     let copy = self.call(COPY, args, line, Some(Type::string()), None, out)?;
                     let c = self.temp(Type::string(), line);
                     self.bind(c, copy, out);
@@ -9926,35 +10089,9 @@ impl<'a> Builder<'a> {
             // `Fallible` are the switch `?` makes, the other arm trapping.
             return self.fallible_member(m, &args[0], d, line, out);
         } else if let Some([recv, i]) = self.stepped(name, args) {
-            // `nth` called by name reads the element a `for` over the
-            // receiver binds at `i`.
-            let mut receiver = None;
-            let rty = self.ty_of(recv)?.into_owned();
-            let decls = self.proto.types();
-            let keyed = vyrn_frontend::types::resolved(&rty, &decls)
-                .map_of()
-                .map(|(k, v)| (k.clone(), v.clone()));
-            let place = match keyed.clone() {
-                // A map's walk is over the snapshot of its keys, as a `for`'s.
-                Some(kv) => {
-                    let made = self.body.names.len();
-                    let m = self.val(recv, out)?;
-                    let held = self.minted(&m, made, recv);
-                    let snapshot = self.keys_of(m, kv, line, out);
-                    if let Some((r, malloc)) = held {
-                        self.drop_receiver(r, malloc, Vec::new(), out);
-                    }
-                    if let Some(d) = dest {
-                        self.keyed(snapshot, d.id());
-                    }
-                    Place::Name(snapshot)
-                }
-                None => {
-                    let (place, held) = self.received(recv, out)?;
-                    receiver = held;
-                    place
-                }
-            };
+            // `nth` called by name reads the element at `i` in place, a map's
+            // key in its column.
+            let (place, receiver) = self.received(recv, out)?;
             let i = self.val(i, out)?;
             let read = Rhs::Read(Place::Elem(Box::new(place), i));
             // An unnamed receiver is released after the call, so an element
@@ -9969,17 +10106,7 @@ impl<'a> Builder<'a> {
                 let copy = self.copy_rhs(Val::Name(t), d)?;
                 return Ok(self.read_out(copy, item, receiver, line, out));
             }
-            // A map's snapshot is released after the call, so a key that owns
-            // heap is handed back as a copy, as `m.keys()[i]` is.
-            let (Some(d), Some(k)) = (dest, keyed.as_ref().map(|(k, _)| k)) else {
-                return Ok(read);
-            };
-            if !self.owns(k) {
-                return Ok(read);
-            }
-            let t = self.borrow_temp(k.clone(), line);
-            out.push(St::Let(t, read));
-            return self.copy_rhs(Val::Name(t), d);
+            return Ok(read);
         } else if let Some(recv) = self.walked(name, args) {
             // `size` called by name is the length a `for` over the receiver
             // walks to.
@@ -10082,7 +10209,11 @@ impl<'a> Builder<'a> {
         // statements that state it.
         let mut left = None;
         // [`Rhs::Call`]'s `write_back`.
+        let back = args
+            .first()
+            .is_some_and(|a| self.frame.puts_back == Some(a.id()));
         let write_back = rebuilds
+            && back
             && caps.first() == Some(&Capability::Consume)
             && matches!(args.first(), Some(Expr::Var { .. }));
         // A call drains its arguments' temporaries after it runs, unless its
@@ -10221,11 +10352,14 @@ impl<'a> Builder<'a> {
                 // The write-back form on module state (`books.push(b)`), a
                 // field or an element: the receiver leaves the place after
                 // the other arguments, which may read it, and the store after
-                // the call fills it.
+                // the call fills it. A field of a value the body owns leaves
+                // with no store too, and the kernel keeps the hole. Any other
+                // place keeps its value, so a take of it is refused.
                 if k == 0
                     && rebuilds
                     && (global || !matches!(a, Expr::Var { .. } | Expr::Consume { .. }))
                     && is_place_read(a)
+                    && (back || self.leaves_a_hole(a))
                 {
                     let place = self.place(a, out)?;
                     self.frame.pending_receiver = None;
@@ -10332,6 +10466,17 @@ impl<'a> Builder<'a> {
             targets,
             awaits: None,
         })
+    }
+
+    /// Whether the place `e` is a field, at any depth, of a name that is no
+    /// parameter, capture or loop variable. The kernel tracks the hole a take
+    /// leaves there; it tracks none in module state or in an element.
+    fn leaves_a_hole(&self, mut e: &Expr) -> bool {
+        while let Expr::Field { expr, .. } = e {
+            e = expr;
+        }
+        matches!(e, Expr::Var { name, .. } if (self.lookup(name))
+            .is_some_and(|n| self.body.names[n.index()].borrow_kind.is_none()))
     }
 
     /// The type of the slot argument `k` of the builtin `name` fills, under
@@ -12451,6 +12596,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                         }
                     };
                     for (line, rule) in judged.wait_rules(i, at, &foreign) {
+                        say(&mut waiting, line, rule);
+                    }
+                    for (line, rule) in judged.lend_rules(i) {
                         say(&mut waiting, line, rule);
                     }
                     for (line, rule) in judged.bound_rules(i, &sources) {

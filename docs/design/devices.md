@@ -64,10 +64,31 @@ threads of a 2.0 GHz Xeon, best of 11 interleaved runs, in microseconds:
 | `i * k + 1` | 256,000 | 1,918 | 2,615 | 1,176 |
 | `i * k + 1` | 4,000,000 | 29,587 | 42,756 | 20,062 |
 
-A call costs a GPU 1 to 2 ms, so it wins above about 1.5 ms of threads' work. A
-kernel of a few operations is fastest on one thread at every size, because the
-array has to cross to the GPU or to a thread. A program chooses its device by
-that: no `open` measures it.
+The same day at d32e2a1b, with `reduce`, on an RTX 3060 (driver 610.88) and the
+Radeon GPU inside a Ryzen 5 9600X against 12 threads of that CPU, the fastest
+of three runs of 11 turns, in microseconds. The threads and the one thread are
+those of the RTX runs:
+
+| Kernel | Elements | RTX 3060 | Radeon | 12 threads | 1 thread |
+|---|---|---|---|---|---|
+| collatz | 16,000 | 553 | 1,677 | 392 | 1,221 |
+| collatz | 64,000 | 566 | 4,989 | 828 | 5,136 |
+| collatz | 4,000,000 | 4,028 | 293,844 | 49,435 | 371,431 |
+| mandelbrot, `--native-float` | 256,000 | 2,193 | 2,661 | 1,963 | 8,066 |
+| mandelbrot, `--native-float` | 1,000,000 | 4,874 | 8,450 | 9,350 | 51,938 |
+| mandelbrot, `--native-float` | 4,000,000 | 16,117 | 31,926 | 48,615 | 361,199 |
+| `i * k + 1` | 1,000,000 | 1,495 | 1,904 | 2,359 | 1,245 |
+| `i * k + 1` | 4,000,000 | 4,302 | 5,109 | 10,706 | 5,085 |
+| `reduce` of `a + b` | 64,000 | 1,099 | 1,042 | 374 | 5 |
+| `reduce` of `a + b` | 4,000,000 | 21,726 | 23,098 | 12,686 | 476 |
+
+A small `fill` takes the T4 1 to 2 ms and the RTX 0.5 to 0.8 ms, so either wins
+where the threads need more than about 2 ms. The Radeon loses `collatz` to the
+threads at every size. A `fill` of a few operations is fastest on one thread,
+because the array has to cross to the GPU or to a thread; of the three GPUs only
+the RTX passed it, at 4,000,000 elements. A `reduce` with one addition belongs
+on one thread, which took a twenty-sixth of the threads' time and a forty-fifth
+of the RTX's. A program chooses its device by that: no `open` measures it.
 
 ## What the language has, and lacks
 

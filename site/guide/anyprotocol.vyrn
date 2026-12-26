@@ -1,0 +1,34 @@
+// `any Widget` holds a value of any type with an `impl Widget`. The list names
+// no type, so a new widget needs an impl and no edit here.
+
+protocol Widget {
+    fn draw(self) -> String
+}
+
+type Button = { label: String }
+
+type Bar = { done: Int64 }
+
+impl Widget for Button {
+    fn draw(self) -> String {
+        return "[ \{self.label} ]"
+    }
+}
+
+impl Widget for Bar {
+    fn draw(self) -> String {
+        return "#".repeat(self.done)
+    }
+}
+
+fn page(widgets: Array<any Widget>) -> String {
+    let mut lines: Array<String> = []
+    for w in widgets {
+        lines.push(w.draw())
+    }
+    return String.join(lines, "\n")
+}
+
+export fn demo() -> String {
+    return page([Button { label: "Save" }, Bar { done: 5 }, Button { label: "Close" }])
+}

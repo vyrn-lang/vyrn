@@ -1,0 +1,29 @@
+// One type that enters waits, so each call is marked; where none does, a mark is kept.
+import { sleep } from "std/task"
+protocol Handler {
+    fn handle(self, n: Int64) -> Int64
+}
+protocol Quick {
+    fn quick(self) -> Int64
+}
+type A = { n: Int64 }
+impl Handler for A {
+    fn handle(self, n: Int64) -> Int64 {
+        await sleep(1)
+        return self.n + n
+    }
+}
+impl Handler for Int64 { fn handle(self, n: Int64) -> Int64 { return n } }
+impl Quick for A { fn quick(self) -> Int64 { return self.n } }
+
+fn unmarked(h: any Handler) -> Int64 {
+    return h.handle(1)
+}
+
+fn marked(h: any Handler, q: any Quick) -> Int64 {
+    return await h.handle(1) + await q.quick()
+}
+
+fn main() -> Int64 {
+    return unmarked(3) + await marked(A { n: 1 }, A { n: 2 })
+}

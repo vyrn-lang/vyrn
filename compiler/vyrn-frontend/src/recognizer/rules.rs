@@ -53,7 +53,6 @@ pub enum Hook {
     TestBody,
     OwnBody,
     DeclName,
-    MemberName,
     ImportName,
     Module,
     Item,
@@ -1795,20 +1794,9 @@ impl Recognizer<'_> {
         let me = self;
         let open = me.mark();
         let start = me.cur;
-        let hit = me._member_name()?;
-        if hit {
-            me.closed(Hook::PName, open, start)?;
-        }
-        Ok(hit)
-    }
-
-    fn _member_name(&mut self) -> R {
-        let me = self;
-        let open = me.mark();
-        let start = me.cur;
         let hit = me._decl_name()?;
         if hit {
-            me.closed(Hook::MemberName, open, start)?;
+            me.closed(Hook::PName, open, start)?;
         }
         Ok(hit)
     }
@@ -2386,7 +2374,7 @@ impl Recognizer<'_> {
         let hit = ({
             let p0 = me.save();
             (me.eat(&Tok::Fn)
-                && ({ let from = me.cur; (me._member_name()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)) && ({ let l_name = Capture { from, to: me.cur };
+                && ({ let from = me.cur; (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)) && ({ let l_name = Capture { from, to: me.cur };
                 ({ let _ = me._type_binder()?; true })
                 && (me.eat(&Tok::LParen) || (me.committed(p0) && me.expected("LParen")?))
                 && ((
@@ -2473,6 +2461,7 @@ impl Recognizer<'_> {
             || me._fn_type()?
             || me._literal()?
             || me._tuple_type()?
+            || me._any_type()?
             || me._dotted_type()?
             || me._named_type()?;
         me.depth -= 1;
@@ -2496,6 +2485,37 @@ impl Recognizer<'_> {
             || { me.back(p0); false }
         });
         me.close(open, hit);
+        Ok(hit)
+    }
+
+    fn _any_type(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            ((matches!(me.peek(), Tok::Ident(w) if w == "any") && matches!(me.ahead(1), Tok::Ident(_)))
+                && (me.word("any") || (me.committed(p0) && me.expected("\"any\"")?))
+                && ((
+                ({
+                    let p0 = me.save();
+                    ((matches!(me.peek(), Tok::Ident(_)) && matches!(me.ahead(1), Tok::Dot))
+                        && (me.eat_if(matches!(me.peek(), Tok::Ident(_))) || (me.committed(p0) && me.expected("\"_\"")?))
+                        && ((({
+                        let p0 = me.save();
+                        (me.eat(&Tok::Dot)
+                            && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                        || { me.back(p0); false }
+                    }) && ({ loop { let p = me.cur; if !({
+                        let p0 = me.save();
+                        (me.eat(&Tok::Dot)
+                            && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                        || { me.back(p0); false }
+                    }) || me.cur == p { break; } } true })) || (me.committed(p0) && me.expected("Dot")?)))
+                    || { me.back(p0); false }
+                })
+                || me._type_name()?
+            ) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+            || { me.back(p0); false }
+        });
         Ok(hit)
     }
 

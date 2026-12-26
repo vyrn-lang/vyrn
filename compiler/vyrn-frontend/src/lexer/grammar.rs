@@ -423,6 +423,7 @@ pub const CONTEXTUAL: &[&str] = &[
     "finish",
     "apart",
     "operator",
+    "any",
     "min",
     "max",
     "Stream",
@@ -455,7 +456,6 @@ pub const CONTEXTUAL: &[&str] = &[
     "vyrn",
     "forall",
     "all",
-    "any",
 ];
 
 /// What the host does when a lexical rule matches. A rule calls its hook once

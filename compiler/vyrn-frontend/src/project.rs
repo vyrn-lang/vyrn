@@ -13,8 +13,9 @@ use crate::ast::{
 use crate::types::Impls;
 use std::collections::{HashMap, HashSet};
 
-/// The element-place primitive `@slot(container, index)`: the only indexing
-/// the backends know by name. Unspellable.
+/// The element-place primitive `@slot(container, index)`: the element or the
+/// key a built-in container's `nth` reads, in place. Unspellable; a projection
+/// that returns `x.nth(i)` returns it ([`positions`]).
 pub const ELEM: &str = "@slot";
 
 /// The element-access dispatch `@at(container, index)` that `a[i]` and
@@ -27,7 +28,9 @@ pub const AT: &str = "@at";
 pub fn is_place_read(e: &Expr) -> bool {
     match e {
         Expr::Field { expr, .. } => is_place_read(expr),
-        Expr::Call { name, args, .. } => name == AT && args.len() == 2 && is_place_read(&args[0]),
+        Expr::Call { name, args, .. } => {
+            (name == AT || name == ELEM) && args.len() == 2 && is_place_read(&args[0])
+        }
         Expr::Var { .. } => true,
         _ => false,
     }
@@ -211,6 +214,24 @@ fn memo<T>(
         get_mut(&mut t).insert(key, tree);
     }
     Ok(tree)
+}
+
+/// The operands of each `x[i]` step of the place `recv` a program wrote, the
+/// last step first, with the number of steps after it.
+fn indexed(recv: &Expr) -> impl Iterator<Item = (usize, &[Expr])> {
+    fn base<'e>(e: &&'e Expr) -> Option<&'e Expr> {
+        match *e {
+            Expr::Field { expr, .. } => Some(expr),
+            Expr::Call { name, args, .. } if (name == AT || name == ELEM) && args.len() == 2 => {
+                args.first()
+            }
+            _ => None,
+        }
+    }
+    (std::iter::successors(Some(recv), base).enumerate()).filter_map(|(after, e)| match e {
+        Expr::Call { name, args, .. } if name == AT && args.len() == 2 => Some((after, &args[..])),
+        _ => None,
+    })
 }
 
 impl Expansions {
@@ -432,26 +453,31 @@ impl Expansions {
         ty: impl Fn(&Expr) -> Option<Type>,
         line: usize,
     ) -> Result<Option<(usize, &'static Projection)>, String> {
-        let (mut e, mut after) = (recv, 0);
-        loop {
-            match e {
-                Expr::Field { expr, .. } => e = expr,
-                Expr::Call { name, args, .. }
-                    if (name == AT || name == ELEM) && args.len() == 2 =>
-                {
-                    if let (AT, Some(t)) = (name.as_str(), ty(&args[0])) {
-                        let site =
-                            self.site(impls, Some(&t), "atSet", &args[0], &args[1..], line)?;
-                        if let Some(p) = site {
-                            return Ok(Some((after, p)));
-                        }
-                    }
-                    e = &args[0];
+        for (after, args) in indexed(recv) {
+            if let Some(t) = ty(&args[0]) {
+                let site = self.site(impls, Some(&t), "atSet", &args[0], &args[1..], line)?;
+                if let Some(p) = site {
+                    return Ok(Some((after, p)));
                 }
-                _ => return Ok(None),
             }
-            after += 1;
         }
+        Ok(None)
+    }
+
+    /// The expansion [`Expansions::modify_site`] made for `recv`, if any: a
+    /// reader that does not know whether a call writes its argument `recv`
+    /// makes none.
+    pub fn modified(
+        &self,
+        impls: &Impls,
+        recv: &Expr,
+        ty: impl Fn(&Expr) -> Option<Type>,
+    ) -> Option<&'static Projection> {
+        indexed(recv).find_map(|(_, args)| {
+            let (key, _) = member(impls, Some(&ty(&args[0])?), "atSet")?;
+            let at = (args[0].id(), key, "atSet".to_string());
+            self.read().sites.get(&at).copied()
+        })
     }
 
     /// Returns the store expansion the checker built for `index`, for a reader
@@ -880,6 +906,32 @@ pub fn walk_bare(e: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
         unreachable!("one statement in, one statement out")
     };
     *e = back;
+}
+
+/// Writes each `x.nth(i)` on the way to the place each projection of `p`
+/// returns as [`ELEM`]: the check refuses one whose `x` has no built-in `nth`.
+pub(crate) fn positions(p: &mut Program) {
+    let nth = crate::prelude::Role::Iterate.member(1);
+    for f in p.impls.iter_mut().flat_map(|i| &mut i.places) {
+        let Some(Stmt::Return { value: Some(e), .. }) =
+            f.body.written_mut().and_then(|b| b.stmts.last_mut())
+        else {
+            continue;
+        };
+        let mut at = e;
+        loop {
+            at = match at {
+                Expr::Field { expr, .. } => expr,
+                Expr::Call { name, args, .. } if args.len() == 2 && (name == AT || name == nth) => {
+                    if name == nth {
+                        *name = ELEM.to_string();
+                    }
+                    &mut args[0]
+                }
+                _ => break,
+            };
+        }
+    }
 }
 
 /// The variable a place is rooted at, e.g. `self` for `self.data[i]`. `None`

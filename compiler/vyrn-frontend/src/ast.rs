@@ -581,10 +581,10 @@ pub struct Program {
     /// `module` spells it: `Some(None)` where it is the root. A type it
     /// declares exists only in proofs ([`Program::logic_only`]).
     pub logic: Option<Option<Name>>,
-    /// The module of the run queue, `std/task`, where the link holds it, as a
-    /// declaration's `module` spells it. Its module state is each instance's
-    /// scheduler, which no `--workers` handler shares.
-    pub run_queue: Option<Name>,
+    /// The linked modules of [`crate::loader::INSTANCE_STATE`], as a
+    /// declaration's `module` spells them. Each instance keeps their module
+    /// state for itself, so a `--workers` handler may use it.
+    pub instance_state: std::sync::Arc<[Name]>,
     /// The number of units [`Program::number`] and
     /// [`Program::number_appended`] gave.
     pub units: u32,
@@ -1054,6 +1054,9 @@ pub struct TypeDecl {
     pub module: Option<Name>,
     pub doc: Option<String>,
     pub type_params: Vec<TypeParam>,
+    /// As [`Function::type_bounds`]: `K: Hashable` holds in the declaration, and
+    /// each use of its name shows it.
+    pub type_bounds: Bounds,
     pub base: Type,
     /// A predicate over the variable `value`.
     pub predicate: Option<Expr>,
@@ -1421,6 +1424,15 @@ impl ProtocolDecl {
     /// static.
     pub fn is_ctor(&self) -> bool {
         self.methods.iter().any(MethodSig::of_ctor)
+    }
+
+    /// The first member that takes the value alone and answers something, by
+    /// which two values of an `any P` may be compared.
+    pub fn reads(&self) -> Option<&MethodSig> {
+        let alone = |r: &Receiver| r.cap == Capability::Read;
+        (self.methods.iter()).find(|m| {
+            m.recv.as_ref().is_some_and(alone) && m.params.is_empty() && m.ret != Type::Unit
+        })
     }
 
     /// Every type the declaration writes: its members' signatures, the types
@@ -2894,6 +2906,12 @@ impl Type {
         }
     }
 
+    /// Returns the type `x.nth(i)` reads in place: an array's element or a
+    /// `Map`'s key.
+    pub fn nth(&self) -> Option<&Type> {
+        self.elem().or(self.map_of().map(|(k, _)| k))
+    }
+
     /// Returns the declaration `name` applied to the types `args`.
     pub fn app(name: impl Into<String>, args: impl IntoIterator<Item = Type>) -> Type {
         Type::App(
@@ -3409,8 +3427,8 @@ impl<'a> Speech<'a> {
     }
 
     /// The declaration `linked` as this sentence spells it: an impl method
-    /// `Filterable$Array$filter` as `Array.filter`, and a short function
-    /// ([`short_name`]) as its full one.
+    /// `Filterable$Array$filter` as `Array.filter`, with no operand's key, and
+    /// a short function ([`short_name`]) as its full one.
     pub fn name(&self, linked: &str) -> String {
         let linked = full_name(linked).unwrap_or(linked);
         let written = self.table.written(linked);
@@ -3420,6 +3438,7 @@ impl<'a> Speech<'a> {
             (parts.next(), parts.next(), parts.next(), parts.next())
         {
             if p.starts_with(|c: char| c.is_ascii_uppercase()) {
+                let key = key.split(BY).next().unwrap_or(key);
                 return format!("{key}.{method}");
             }
         }
@@ -4216,6 +4235,36 @@ impl Stmt {
 
     pub fn id(&self) -> NodeId {
         stmt_slot!(self, &).0
+    }
+
+    /// The call `x.push(v)` where the parser made this statement its store,
+    /// `x = @push(x, v)`, from the name alone: the target is spelled where
+    /// the receiver is. A type's own `push` stores nothing, so the check
+    /// reads the statement as the call.
+    pub fn stored_call(&self) -> Option<&Expr> {
+        let (Stmt::Assign { value, .. } | Stmt::Store { value, .. }) = self else {
+            return None;
+        };
+        let Expr::Call {
+            form: CallForm::Method,
+            args,
+            ..
+        } = value
+        else {
+            return None;
+        };
+        let mut root = args.first()?;
+        loop {
+            root = match root {
+                Expr::Field { expr, .. } => expr,
+                Expr::Call { name, args, .. } if name == crate::project::AT => args.first()?,
+                _ => break,
+            };
+        }
+        let at = stmt_slot!(self, &).col();
+        let made =
+            matches!(root, Expr::Var { line, id, .. } if *line == self.line() && id.col() == at);
+        (at != 0 && made).then_some(value)
     }
 
     /// The line and column the statement starts at ([`Id::start`]).
@@ -5255,17 +5304,17 @@ pub fn expr_spelled<'a>(e: &'a Expr, out: &mut Vec<&'a str>) {
 }
 
 /// Calls `f` with each binding of the local `v` in `b`: its `let` annotation,
-/// and the type a struct literal names where an unannotated `let` holds one.
-pub fn each_binding_of(b: &Block, v: &str, f: &mut dyn FnMut(Option<&Type>, Option<&str>)) {
-    let mut of = BindingsOf { v, lit: None, f };
+/// and the value a `let` gives it.
+pub fn each_binding_of(b: &Block, v: &str, f: &mut dyn FnMut(Option<&Type>, Option<&Expr>)) {
+    let mut of = BindingsOf { v, value: None, f };
     ast_block(b, &mut std::collections::HashSet::new(), &mut of);
 }
 
 struct BindingsOf<'v, 'f, 'a> {
     v: &'v str,
-    /// The struct literal the last `let v` holds, at the `let`'s position.
-    lit: Option<((usize, usize), &'a str)>,
-    f: &'f mut dyn FnMut(Option<&Type>, Option<&str>),
+    /// The value of the last `let v`, at the `let`'s position.
+    value: Option<((usize, usize), &'a Expr)>,
+    f: &'f mut dyn FnMut(Option<&Type>, Option<&Expr>),
 }
 
 impl<'a> AstVisit<'a> for BindingsOf<'_, '_, 'a> {
@@ -5274,22 +5323,22 @@ impl<'a> AstVisit<'a> for BindingsOf<'_, '_, 'a> {
     fn stmt(&mut self, s: &'a Stmt, _: &std::collections::HashSet<String>) {
         if let Stmt::Let {
             name,
-            value: Expr::StructLit { name: t, .. },
+            value,
             line,
             col,
             ..
         } = s
         {
             if name == self.v {
-                self.lit = Some(((*line, *col), t));
+                self.value = Some(((*line, *col), value));
             }
         }
     }
 
     fn bind(&mut self, name: &str, line: usize, col: usize, _: LocalKind, declared: Option<&Type>) {
         if name == self.v {
-            let lit = (self.lit.take()).filter(|(at, _)| *at == (line, col));
-            (self.f)(declared, lit.map(|(_, t)| t));
+            let value = (self.value.take()).filter(|(at, _)| *at == (line, col));
+            (self.f)(declared, value.map(|(_, e)| e));
         }
     }
 }

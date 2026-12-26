@@ -102,6 +102,9 @@ pub struct Analysis {
     /// Each protocol's methods by protocol name, for member completion on a
     /// bounded generic receiver (`x: T` with `T: Show` offers `Show`'s methods).
     pub protocol_members: Vec<(String, Completion)>,
+    /// Each protocol's first member that takes the value alone and answers
+    /// something, which a hover on `any P` compares by.
+    pub protocols_read: Vec<(String, String)>,
     /// Per-function type-parameter bounds: `(fn decl line, type param, bound
     /// names)`, so a `Named("T")` receiver finds its protocols.
     pub type_param_bounds: Vec<(usize, String, Vec<String>)>,
@@ -752,6 +755,9 @@ fn analyze_inner(
         }
     }
     let mut protocol_members = Vec::new();
+    let protocols_read = (member_src.protocols.iter())
+        .filter_map(|p| Some((p.name.clone(), p.reads()?.name.clone())))
+        .collect();
     for p in &member_src.protocols {
         for m in &p.methods {
             protocol_members.push((
@@ -930,6 +936,7 @@ fn analyze_inner(
         fn_lines,
         impl_members,
         protocol_members,
+        protocols_read,
         type_param_bounds,
         record_fields,
         finite_string_types,
@@ -1010,6 +1017,7 @@ fn empty_analysis(diagnostics: Vec<Diagnostic>) -> Analysis {
         fn_lines: Vec::new(),
         impl_members: Vec::new(),
         protocol_members: Vec::new(),
+        protocols_read: Vec::new(),
         type_param_bounds: Vec::new(),
         record_fields: Vec::new(),
         finite_string_types: Vec::new(),
@@ -1329,9 +1337,17 @@ pub fn resolve(analysis: &Analysis, line: usize, col: usize) -> Option<Resolutio
             })
         }
         Some(Named::Symbol(s)) => {
+            let any = any_at(analysis, tok).map(|p| about_any(analysis, &p));
             let waits = (s.kind == SymbolKind::Function && analysis.waits.contains(&s.name))
                 .then_some("waits: each call of it is marked `await`");
-            Some(at(s, hover_of(&s.detail, &[doc_piece(&s.doc), waits])))
+            let tail = [doc_piece(&s.doc), waits, any.as_deref()];
+            Some(at(s, hover_of(&s.detail, &tail)))
+        }
+        None if tok.text == "any" && any_at(analysis, tok).is_some() => {
+            let p = any_at(analysis, tok)?;
+            let name = crate::any::name(analysis.spellings.written(&p));
+            let hover = hover_of(&about_any(analysis, &p), &[]);
+            Some(nowhere(&name, SymbolKind::Type, hover))
         }
         // A built-in method or function name (`push`, `info`, `len`), then a
         // built-in function by its contract (`print`), then the ambient
@@ -3040,6 +3056,9 @@ fn with_doc(detail: &str, doc: &Option<String>) -> String {
 /// hover: its one-line declaration and doc, never a recursive
 /// expansion. `None` for a builtin or a type the root does not import.
 fn type_structure(analysis: &Analysis, name: &str) -> Option<String> {
+    if let Some(p) = crate::any::protocol(name) {
+        return Some(about_any(analysis, p));
+    }
     let sym = analysis
         .symbols
         .iter()
@@ -3051,6 +3070,44 @@ fn type_structure(analysis: &Analysis, name: &str) -> Option<String> {
         return None;
     }
     Some(with_doc(&format!("```vyrn\n{}\n```", sym.detail), &sym.doc))
+}
+
+/// What hover says of the type `any p` ([`crate::any::about`]).
+fn about_any(analysis: &Analysis, p: &str) -> String {
+    let ty = Type::Named(crate::any::name(p).into());
+    let equal = (analysis.impl_members.iter())
+        .any(|(t, of, _)| *t == ty && of == crate::prelude::Role::Eq.name());
+    let reads = (analysis.protocols_read.iter())
+        .find(|(of, _)| of == p)
+        .map(|(_, m)| m.as_str());
+    crate::any::about(analysis.spellings.written(p), reads, equal)
+}
+
+/// The protocol `P` of the `any P` that `tok` is a word of.
+fn any_at(analysis: &Analysis, tok: &TokenInfo) -> Option<String> {
+    let after = |t: &TokenInfo| {
+        (analysis.tokens.iter())
+            .filter(|u| u.line == t.line && u.col > t.col)
+            .min_by_key(|u| u.col)
+    };
+    let word = match tok.text == "any" {
+        true => tok,
+        false => {
+            let mut t = token_before(analysis, tok)?;
+            while t.text == "." {
+                t = token_before(analysis, token_before(analysis, t)?)?;
+            }
+            (t.text == "any").then_some(t)?
+        }
+    };
+    let mut p = after(word)?;
+    while let Some(dot) = after(p).filter(|t| t.text == ".") {
+        p = after(dot)?;
+    }
+    let linked = |n: &&String| analysis.spellings.written(n) == p.text;
+    (analysis.protocol_members.iter().map(|(of, _)| of))
+        .find(linked)
+        .cloned()
 }
 
 /// The user type a binding's hover expands: its named type, or the element type
@@ -4900,6 +4957,51 @@ fn main() -> Int64 {
         let r = resolve(&a, 4, 5).expect("pause resolves");
         assert!(
             r.hover.contains("waits: each call of it is marked `await`"),
+            "{}",
+            r.hover
+        );
+    }
+
+    #[test]
+    fn an_any_protocol_hovers_with_its_limits_and_completes_its_members() {
+        let src = "\
+protocol Area {
+    /// The covered surface.
+    fn area(self) -> Int64
+}
+type Dot = { n: Int64 }
+impl Area for Dot { fn area(self) -> Int64 { return self.n } }
+fn total(shape: any Area) -> Int64 {
+    return shape.area()
+}
+fn main() -> Int64 {
+    let shapes: Array<any Area> = [Dot { n: 1 }]
+    return total(Dot { n: 2 }) + shapes.length
+}
+";
+        let refused = "`==` is refused: two of them may hold values of different types. Instead, \
+                       compare what `Area` declares, `a.area() == b.area()`, or write \
+                       `impl Eq for any Area`.";
+        let a = analyze(src);
+        // The word, the protocol after it, a value and a list of them.
+        for (line, col) in [(7, 17), (7, 21), (8, 12), (11, 9)] {
+            let r = resolve(&a, line, col).expect("resolves");
+            assert!(r.hover.contains(refused), "{line}:{col}: {}", r.hover);
+            assert!(r.hover.contains("it has no JSON form"), "{}", r.hover);
+        }
+        // The protocol's own name jumps to it; elsewhere it says nothing of `any`.
+        assert_eq!(resolve(&a, 7, 21).expect("resolves").target_line, 1);
+        assert!(!resolve(&a, 6, 6).expect("resolves").hover.contains("any"));
+        let members = member_completions(&a, 8, 18);
+        assert_eq!(members.iter().filter(|c| c.label == "area").count(), 1);
+
+        let eq = "impl Eq for any Area {\n    fn eq(self, other: any Area) -> Bool \
+                  { return self.area() == other.area() }\n}\n";
+        let r = analyze(&format!("{src}{eq}"));
+        let r = resolve(&r, 7, 17).expect("resolves");
+        assert!(
+            r.hover
+                .contains("`==` and `!=` run `impl Eq for any Area`."),
             "{}",
             r.hover
         );

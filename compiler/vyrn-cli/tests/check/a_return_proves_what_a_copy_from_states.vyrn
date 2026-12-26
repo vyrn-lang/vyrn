@@ -1,0 +1,13 @@
+fn filled(out: consume Array<Int64>, ys: Array<Int64>) -> Array<Int64> where all(k in 0..ys.length, value[k] == ys[k]) {
+    return out.copyFrom(ys)
+}
+
+fn fill(out: modify Array<Int64>, ys: Array<Int64>) -> Unit where all(k in 0..ys.length, out[k] == ys[k]) {
+    out.copyFrom(ys)
+}
+
+fn main() -> Int64 {
+    let mut a = filled([1, 2], [3])
+    fill(a, [4, 5])
+    return a.length
+}

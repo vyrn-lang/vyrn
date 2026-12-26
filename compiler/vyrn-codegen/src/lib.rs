@@ -549,11 +549,10 @@ pub(crate) fn plan_disagrees(from: &Type, to: &Type, rung: Rung) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vyrn_frontend::check;
 
     /// Exercises the `Record`, `Enum` and `Lazy` arms of [`solve_param`]
-    /// directly. The checker refuses the first two shapes (next test); a
-    /// generic `lazy` field reaches the third.
+    /// directly: a parameter `{ value: T }`, a payload `{ v: T }` and a generic
+    /// `lazy` field reach them.
     #[test]
     fn the_filled_arms_bind_a_parameter_the_fall_through_walked_past() {
         let t = || Type::Param("T".into());
@@ -596,36 +595,6 @@ mod tests {
             ),
             Some(Type::Float),
         );
-    }
-
-    /// The checker refuses the record and enum shapes those arms handle
-    /// (`Checker::unify`'s fall-through is a diagnostic), so `solve_param`
-    /// never faces one. If one starts checking, this fails.
-    #[test]
-    fn the_checker_refuses_every_shape_the_fall_through_used_to_swallow() {
-        let cases: &[(&str, &str)] = &[
-            // A structural record parameter naming the type parameter.
-            (
-                "Record",
-                "type Box<T> = { value: T }\n\
-                 fn unwrap<T>(b: { value: T }) -> T { return b.value }\n\
-                 fn main() -> Int64 { let n = Box { value: 7 }\n return unwrap(n) }",
-            ),
-            // An enum variant whose payload is a record naming the parameter.
-            (
-                "Enum",
-                "type Cell = { v: Int64 }\n\
-                 type Empty = {} type W<T> = { value: { v: T } } type Wrap<T> = Empty | W<T>\n\
-                 fn main() -> Int64 { let c = Cell { v: 7 }\n let w = W(c)\n return 0 }",
-            ),
-        ];
-        for (what, src) in cases {
-            assert!(
-                check(src).is_err(),
-                "{what}: the checker accepted this, so `solve_param` now faces it \u{2014} \
-                 see the arms above"
-            );
-        }
     }
 
     /// `std/mem` declares each `WASI_IMPORTS` call, with the table's signature, and no other:

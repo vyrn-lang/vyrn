@@ -1,0 +1,54 @@
+// `Set` from std/set, and the loops over a `Map`'s entries: each value once,
+// in the order added, and a value the set is known to hold as a `Key<s>`.
+import { print } from "std/io"
+import { Key } from "std/keys"
+import { Set } from "std/set"
+
+type Cell = { row: Int64, col: Int64 }
+
+impl Eq for Cell {}
+
+impl Hashable for Cell {}
+
+// `Key<seen>` states what the caller proves: no check runs here.
+fn said(seen: Set<String>, k: Key<seen>) -> String {
+    return "\{k} of \{seen.length}"
+}
+
+// The keys of a generic map are copies, each in storage of its own.
+fn tallied<K: Hashable>(xs: Array<K>) -> Map<K, Int64> {
+    let mut out: Map<K, Int64> = [:]
+    for x in xs {
+        out[x.copy()] = (out[x] ?? 0) + 1
+    }
+    return out
+}
+
+fn main() -> Int64 {
+    let mut seen: Set<String> = Set.of([])
+    for w in ["pear", "fig", "pear", "kiwi"] {
+        if !seen.add(w) {
+            print("again \{w}")
+        }
+    }
+    if seen.has("fig") {
+        print(said(seen, "fig"))
+    }
+    seen.add("date")
+    print(said(seen, "date"))
+    seen.remove("pear")
+    for w in seen {
+        print(w)
+    }
+    let cells: Array<Cell> = [Cell { row: 1, col: 2 }, Cell { row: 2, col: 1 }, Cell { row: 1, col: 2 }]
+    for e in tallied(cells).entries() {
+        print("\{e.key.row},\{e.key.col}: \{e.value}")
+    }
+    let odd = Set.of([1, 3, 5])
+    let low = Set.of([1, 2, 3])
+    for n in odd.union(low) {
+        print(n)
+    }
+    print(odd.intersection(low) == Set.of([3, 1]))
+    return odd.difference(low).length
+}
