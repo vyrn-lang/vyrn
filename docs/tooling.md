@@ -43,15 +43,16 @@ wasmtime, the native host and `web/wasi-min.js` share this rule. The shim arms o
 `setTimeout` per timer, so a timer one task sets while another waits fires at its
 own deadline.
 
-A module that sends requests also imports `vyrn_wait.fetch(request, length) -> id`.
+A page's module that sends requests also imports `vyrn_wait.fetch(request, length) -> id`.
 The host copies the packed request ([compiler.md](compiler.md), Host waits),
 sends it, and wakes the id with the address of the packed reply, a String it
 wrote with the module's `__vyrn_malloc`, which the module owns. A cancelled
-request is aborted. The embedded wasmtime and the native host speak HTTP/1.1
-over sockets, one request per connection, each on a thread of its own; a native
-binary links that client (`wasi_net.c`) only when its module imports
-`vyrn_wait.fetch`, and sockets (`wasi_socket.c`) only when it
-imports `vyrn_wait.socket`. Both speak `https://` through rustls with the `ring`
+request is aborted. Outside a page `std/fetch` is `std/httpclient`, HTTP/1.1 in
+Vyrn over the operations of `std/net` and `std/tls`; `vyrn build --target wasm`
+builds that form for an artifact whose target is `wasi`. A native binary links
+sockets (`wasi_socket.c`) only when it imports `vyrn_wait.socket`, and TLS
+(`wasi_tls.c`) only when it imports `vyrn_wait.tls`. The embedded wasmtime and
+the native host both speak `https://` through rustls with the `ring`
 provider and trust the Mozilla roots of `webpki-root-certs` alone: the embedded
 wasmtime through the crate, a native binary through rustls-ffi's static
 library, which `vyrn` carries. On Windows that binary links the static C
@@ -382,7 +383,7 @@ state keeps what the handler wrote, and heap blocks it held leak.
 `--workers N`, of `vyrn serve` and `vyrn dev` alone, runs `handle` on N threads, each with its own instance, which
 interleaves its own waiting requests as the one instance does; an idle worker
 takes the next connection. Startup refuses it, naming the call path, if `handle` reaches module
-state transitively, through a call or a function value. Printing and file I/O do not block workers; each output
+state transitively, through a call or a function value. The run queue and the connections `fetch` keeps are each instance's own and do not count. Printing and file I/O do not block workers; each output
 line stays atomic.
 
 ### `vyrn dev [--port N] [--workers N]`

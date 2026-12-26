@@ -16,6 +16,7 @@
 //! only in a program that also calls a builtin building the type
 //! (`fromArray`), so no other `.map` program carries that state.
 //! An intrinsic is no home function: no program links it.
+//! Each module `<stem>.page.vyrn` is a row `"<stem>"` (`loader::PAGE_MODULES`).
 //! Read at build time, because a load that read the index from its std root
 //! would read every std module on each mention of a home.
 //!
@@ -34,6 +35,7 @@ fn main() {
     // The homes' types that `export type` declares (`prelude::TYPE_HOME_NAMED`).
     let mut named = Vec::new();
     let mut sources = Vec::new();
+    let mut pages = Vec::new();
     for entry in std::fs::read_dir(&std_dir).expect("the std tree beside the compiler") {
         let path = entry.expect("a std entry").path();
         let Some(stem) = path
@@ -42,6 +44,10 @@ fn main() {
         else {
             continue;
         };
+        if let Some(stem) = stem.strip_suffix(".page") {
+            println!("cargo:rerun-if-changed={}", path.display());
+            pages.push(format!("    \"{stem}\",\n"));
+        }
         let text = std::fs::read_to_string(&path).expect("a std module reads");
         let mut homes = Vec::new();
         // Each type the module declares `export type`, and each it writes a
@@ -140,6 +146,8 @@ fn main() {
         let out = Path::new(&dir).join(file);
         std::fs::write(out, format!("&[\n{}]\n", rows.concat())).expect("OUT_DIR is writable");
     };
+    pages.sort();
+    write("page_modules.rs", &pages);
     write("type_homes.rs", &rows);
     write("type_home_fns.rs", &fns);
     built.sort();

@@ -2,18 +2,26 @@
 /// host runs other tasks, as `sleep` waits for a timer (language.md, Waiting).
 /// A `race` or `timeout` that cancels a fetch aborts its request on the host.
 ///
-/// Every host speaks HTTP/1.1 with one request per connection. `fetch` follows
-/// redirects, as a browser does, and `fetchOnce` hands them out. The request and the reply cross the host boundary as packed
-/// fields (compiler.md, Host waits).
+/// `fetch` follows redirects, as a browser does, and `fetchOnce` hands them out.
+/// `std/httpclient` speaks HTTP/1.1 and keeps each connection for the next
+/// request to its origin; in a page the browser sends the request.
+///
+/// A request waits as long as the server takes, and the whole body is held in
+/// memory, whatever its size. `timeout` sets a limit for both:
+///
+/// ```vyrn
+/// import { FetchError, fetchText } from "std/fetch"
+/// import { timeout } from "std/task"
+///
+/// fn page() -> Option<Result<String, FetchError>> {
+///     return await timeout(5000, fork fetchText("https://example.com/"))
+/// }
+/// ```
 
 import { assertEq } from "std/assert"
-import { Header, HeaderValue, Response, headerOf } from "std/message"
-import { parseInt64 } from "std/num"
-import { Fields, field, fieldBytes, fieldCount, fieldText, packed, unpacked } from "std/packed"
-
-/// Sends a packed request and waits for the packed reply while the host runs
-/// other tasks; `fetch` is the one to call.
-intrinsic fn hostFetch(request: Array<UInt8>) -> Array<UInt8> effects net
+import { NoReply } from "std/http1"
+import { exchange } from "std/httpclient"
+import { Header, HeaderValue, Response } from "std/message"
 
 /// An outbound request. `url` is absolute, `http://` or `https://`.
 export type FetchRequest = {
@@ -45,7 +53,10 @@ export type FetchError = BadUrl | Unreachable | Untrusted | BadResponse | TooMan
 
 /// Sends `req`, follows up to twenty redirects and waits for the whole
 /// response. Header names arrive lower-case and sorted, one line per name with
-/// repeated values joined by `, `; `content-type` fills its own field.
+/// repeated values joined by `, `; `content-type` fills its own field. Each
+/// cookie is a `set-cookie` line of its own, for the program to send back: no
+/// cookie is kept here, and one that a redirect sets is seen by `fetchOnce`
+/// alone. In a page the browser keeps the cookies and shows none.
 ///
 /// A redirect is followed as the Fetch standard states: 303, and 301 or 302
 /// after a `POST`, go on as a `GET` with no body, and 307 and 308 send the
@@ -66,13 +77,20 @@ export fn fetch(req: FetchRequest) -> Result<Response, FetchError> {
 /// for a program that reads the `location` itself. In a page the browser has
 /// followed it by then, because it shows a script no redirect.
 export fn fetchOnce(req: FetchRequest) -> Result<Response, FetchError> {
-    let mut hs = ""
-    for h in req.headers {
-        hs = hs + field(h.name) + field(h.value)
+    return match await exchange(req.method, req.url, req.headers, req.body) {
+        Ok(r) => Ok(r),
+        Err(why) => Err(errorOf(why)),
     }
-    let head = field(req.method) + field(req.url) + field(req.headers.length.toString()) + hs
-    let reply = await hostFetch(packed(head, req.body.copy()))
-    return fetchUnpack(reply)
+}
+
+/// Why there is no response, as a `FetchError` says it.
+export to "./wsclient" fn errorOf(why: NoReply) -> FetchError {
+    return match why {
+        "badUrl" => BadUrl,
+        "unreachable" => Unreachable,
+        "untrusted" => Untrusted,
+        "badResponse" => BadResponse,
+    }
 }
 
 /// The request that follows the redirect `r` of `req`; `None` where `r` is none.
@@ -199,70 +217,6 @@ export fn fetchText(url: String) -> Result<String, FetchError> {
         Ok(text) => Ok(text),
         Err(_) => Err(BadResponse),
     }
-}
-
-/// The response or the error a packed reply holds; a reply that does not
-/// unpack is `BadResponse`.
-fn fetchUnpack(reply: consume Array<UInt8>) -> Result<Response, FetchError> {
-    if let Some(f) = unpacked(reply) {
-        let outcome = fieldText(f, 0)
-        if outcome == "ok" {
-            if let Some(status) = parseInt64(fieldText(f, 1)) {
-                if let Some(n) = parseInt64(fieldText(f, 2)) {
-                    return fetchResponse(f, status, n)
-                }
-            }
-        } else if outcome == "badUrl" {
-            return Err(BadUrl)
-        } else if outcome == "unreachable" {
-            return Err(Unreachable)
-        } else if outcome == "untrusted" {
-            return Err(Untrusted)
-        }
-    }
-    return Err(BadResponse)
-}
-
-/// The response in `f`: `ok`, the status, the header count `n`, each
-/// header's name and value, the body.
-fn fetchResponse(f: Fields, status: Int64, n: Int64) -> Result<Response, FetchError> {
-    if n < 0 || fieldCount(f) != 4 + 2 * n {
-        return Err(BadResponse)
-    }
-    let mut contentType = HeaderValue("")
-    let mut headers: Array<Header> = []
-    let mut i = 0
-    while i < n {
-        let name = fieldText(f, 3 + 2 * i)
-        let value = fieldText(f, 4 + 2 * i)
-        i = i + 1
-        if let Some(h) = headerOf(name, value) {
-            if name == "content-type" {
-                contentType = h.value
-            } else {
-                headers.push(h)
-            }
-        } else {
-            return Err(BadResponse)
-        }
-    }
-    return Ok(Response { status: status, contentType: contentType, headers: headers, body: fieldBytes(f, 3 + 2 * n) })
-}
-
-/// The content type of a packed reply whose one header is `name: value`, or
-/// "refused".
-fn typeOf(name: String, value: String) -> String {
-    let fields: Array<String> = ["ok", "200", "1", name.copy(), value.copy(), "hi"]
-    return match fetchUnpack(bytes(String.join(fields.map(f -> field(f)), ""))) {
-        Ok(r) => r.contentType.copy(),
-        Err(_) => "refused",
-    }
-}
-
-test "a reply's header that is not one is no response" {
-    assertEq(typeOf("content-type", "text/plain"), "text/plain")
-    assertEq(typeOf("content-type", "text/plain\r\nx: 1"), "refused")
-    assertEq(typeOf("x", "1\r\ny: 1"), "refused")
 }
 
 test "a redirect's reference is read from the URL that gave it" {

@@ -1,0 +1,251 @@
+/// HTTP/1.1 requests over the sockets of `std/net` and `std/tls`: how
+/// `std/fetch` sends one outside a page, where `std/httpclient.page` stands for
+/// this module and asks the browser.
+///
+/// A connection whose response ended stays open for the next request to its
+/// origin, for a minute at most. A server may close one at any moment, so a
+/// connection is asked whether it is still open before it carries a request,
+/// and a request that may be sent twice goes again on a new one where no byte
+/// of an answer came (RFC 9110, section 9.2.2).
+
+import { assertEq } from "std/assert"
+import { NoReply, lengthOf, lists, part } from "std/http1"
+import { Address, Plain, Reader, Secure, Wire, addressOf, answerHead, answerHeadLimit, headerLines, nextLine, openWire, readOn, requestBytes, say, takeBytes, valueOf } from "std/httpwire"
+import { Header, HeaderValue, Response, headerOf } from "std/message"
+import { isNone } from "std/option"
+import { monotonic } from "std/time"
+
+/// A connection that waits for its next request, and since when.
+type Idle = { origin: String, wire: Wire, since: Int64 }
+
+let mut idle: Array<Idle> = []
+
+/// How long a connection may wait for a request, in milliseconds.
+fn idleLimit() -> Int64 {
+    return 60000
+}
+
+/// How many connections may wait.
+fn idleMost() -> Int64 {
+    return 64
+}
+
+/// Sends the request once, on a connection that is open already where one is,
+/// and waits for the whole response.
+export fn exchange(method: String, url: String, headers: Array<Header>, body: Array<UInt8>) -> Result<Response, NoReply> {
+    let Some(to) = addressOf(url) else { return Err("badUrl") }
+    let Some(_) = headerOf(method, "") else { return Err("badUrl") }
+    let origin = "\{to.tls} \{to.authority.toAsciiLower()}"
+    let request = requestBytes(method, to, "", headers, body)
+    while let Some(w) = takeIdle(origin) {
+        if await isQuiet(w) {
+            let mut r = Reader { wire: w, held: [], at: 0, heard: false }
+            let got = await answered(r, request, method)
+            match consume got {
+                Ok(a) => { return Ok(kept(origin, a, r)) },
+                Err(why) => {
+                    if r.heard || !isRepeatable(method) {
+                        return Err(why)
+                    }
+                },
+            }
+        }
+    }
+    let mut r = Reader { wire: await openWire(to)?, held: [], at: 0, heard: false }
+    let a = await answered(r, request, method)?
+    return Ok(kept(origin, a, r))
+}
+
+/// Whether the request may be sent twice, because twice does what once does
+/// (RFC 9110, section 9.2.2).
+fn isRepeatable(method: String) -> Bool {
+    return method == "GET" || method == "HEAD" || method == "OPTIONS" || method == "PUT" || method == "DELETE" || method == "TRACE"
+}
+
+/// Whether `w`, which waited, is open and silent. One that ended has its end to
+/// read, and bytes nobody asked for belong to no request.
+fn isQuiet(w: Wire) -> Bool {
+    let got = match w {
+        Plain(c) => await c.readWithin(0, 1),
+        Secure(c) => await c.readWithin(0, 1),
+    }
+    return match got {
+        Ok(None) => true,
+        Ok(Some(_)) => false,
+        Err(_) => false,
+    }
+}
+
+/// The connection to `origin` that waited least, taken out of `idle`; the ones
+/// that waited too long are closed.
+fn takeIdle(origin: String) -> Option<Wire> {
+    let now = monotonic()
+    let mut i = idle.length
+    let mut found: Option<Wire> = None
+    let mut newest = -1
+    while i > 0 {
+        i = i - 1
+        if now - idle[i].since > idleLimit() {
+            let old = idle.removeAt(i)
+            drop old
+        }
+    }
+    for k in 0..idle.length {
+        if idle[k].origin == origin {
+            newest = k
+        }
+    }
+    if newest >= 0 && newest < idle.length {
+        let got = idle.removeAt(newest)
+        found = Some(consume got.wire)
+    }
+    return found
+}
+
+/// A response, and whether its connection takes another request.
+type Answer = { response: Response, stays: Bool }
+
+/// The response of `a`. Its connection waits for the next request to `origin`
+/// where it can.
+fn kept(origin: String, a: consume Answer, r: consume Reader) -> Response {
+    let mut done = a
+    let mut left = r
+    if done.stays && left.at == left.held.length {
+        if idle.length >= idleMost() {
+            let old = idle.removeAt(0)
+            drop old
+        }
+        idle.push(Idle { origin: origin.copy(), wire: consume left.wire, since: monotonic() })
+    }
+    return consume done.response
+}
+
+/// Sends `request` and reads its answer.
+fn answered(r: modify Reader, request: Array<UInt8>, method: String) -> Result<Answer, NoReply> {
+    await say(r.wire, request)?
+    let head = await answerHead(r)?
+    // Nobody asked for the protocol a 101 changes to.
+    if head.status == 101 {
+        return Err("badResponse")
+    }
+    let status = head.status
+    let said = combined(head.lines)
+    let length = valueOf(said, "content-length")
+    let coding = valueOf(said, "transfer-encoding")
+    // Two lengths may be one answer smuggled into another: the coding is the one
+    // that holds, and nothing after it is trusted (RFC 9112, section 6.3).
+    let mut stays = head.newer && !lists(valueOf(said, "connection") ?? "", "close") && (isNone(coding) || isNone(length))
+    let mut body: Array<UInt8> = []
+    if method == "HEAD" || status == 204 || status == 304 {
+        // The head is all of it (RFC 9112, section 6.3).
+    } else if let Some(c) = coding {
+        if c.toAsciiLower() != "chunked" {
+            return Err("badResponse")
+        }
+        await takeChunks(r, body)?
+    } else if let Some(l) = length {
+        let Some(n) = lengthOf(l) else { return Err("badResponse") }
+        await takeBytes(r, n, body)?
+    } else {
+        stays = false
+        await takeAll(r, body)?
+    }
+    let mut kind = HeaderValue("")
+    let mut headers: Array<Header> = []
+    for h in consume said {
+        if h.name == "content-type" {
+            kind = h.value.copy()
+        } else {
+            headers.push(h)
+        }
+    }
+    return Ok(Answer { response: Response { status: status, contentType: kind, headers: headers, body: body }, stays: stays })
+}
+
+/// A `chunked` body: each chunk's size in hexadecimal and its bytes, up to the
+/// empty one and the trailer lines, which are dropped (RFC 9112, section 7.1).
+fn takeChunks(r: modify Reader, body: modify Array<UInt8>) -> Result<Bool, NoReply> {
+    while true {
+        let line = await nextLine(r, 4096)?
+        let Some(n) = hexOf(line.substring(0, line.indexOf(";") ?? line.byteLength).trimAscii()) else { return Err("badResponse") }
+        if n == 0 {
+            let mut left = answerHeadLimit()
+            await headerLines(r, left)?
+            return Ok(true)
+        }
+        await takeBytes(r, n, body)?
+        if await nextLine(r, 4096)? != "" {
+            return Err("badResponse")
+        }
+    }
+    return Ok(true)
+}
+
+/// Everything up to the end of the connection.
+fn takeAll(r: modify Reader, body: modify Array<UInt8>) -> Result<Bool, NoReply> {
+    while true {
+        body.append(part(r.held, r.at, r.held.length))
+        r.at = r.held.length
+        if !await readOn(r)? {
+            return Ok(true)
+        }
+    }
+    return Ok(true)
+}
+
+/// The number the hexadecimal digits of `s` spell, below 2^52.
+fn hexOf(s: String) -> Option<Int64> {
+    if s == "" || s.byteLength > 13 {
+        return None
+    }
+    let mut n = 0
+    for b in bytes(s.toAsciiLower()) {
+        let d = if b >= '0' && b <= '9' { Int64(b) - 48 } else if b >= 'a' && b <= 'f' { Int64(b) - 87 } else { -1 }
+        if d < 0 {
+            return None
+        }
+        n = n * 16 + d
+    }
+    return Some(n)
+}
+
+/// `lines` by name, one line per name with repeated values joined by `, `, as
+/// the Fetch standard shows headers to a program. A `Set-Cookie` keeps a line of
+/// its own, because its value holds commas (RFC 9110, section 5.3).
+fn combined(lines: Array<Header>) -> Array<Header> {
+    let mut out: Array<Header> = []
+    let mut values: Array<String> = []
+    let mut names: Array<String> = []
+    for h in lines.sortBy(h -> h.name.copy()) {
+        if names.length > 0 && names[names.length - 1] == h.name && h.name != "set-cookie" {
+            values[values.length - 1] = "\{values[values.length - 1]}, \{h.value}"
+        } else {
+            names.push(h.name.copy())
+            values.push(h.value.copy())
+        }
+    }
+    for i in 0..names.length {
+        if let Some(h) = headerOf(names[i], values[i]) {
+            out.push(h)
+        }
+    }
+    return out
+}
+
+test "a chunk's size is hexadecimal" {
+    let rows: Array<String> = ["1a", "FF", "", "-1", "0x1", "ffffffffffffff"]
+    let mut seen = ""
+    for row in rows {
+        seen = seen + "\{hexOf(row) ?? -1} "
+    }
+    assertEq(seen, "26 255 -1 -1 -1 -1 ")
+}
+
+test "the lines of one name are one, but for each cookie" {
+    let lines: Array<Header> = [Header { name: "vary", value: "b" }, Header { name: "set-cookie", value: "s" }, Header { name: "set-cookie", value: "t" }, Header { name: "age", value: "1" }, Header { name: "vary", value: "a" }]
+    let mut seen = ""
+    for h in combined(lines) {
+        seen = seen + "\{h.name}=\{h.value};"
+    }
+    assertEq(seen, "age=1;set-cookie=s;set-cookie=t;vary=b, a;")
+}

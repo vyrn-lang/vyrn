@@ -1,0 +1,16 @@
+/// How a server proves in its handshake that it speaks WebSocket: `std/http`
+/// writes the answer and `std/wsclient` checks it.
+
+import { assertEq } from "std/assert"
+import { base64EncodeBytes } from "std/codecs"
+import { sha1 } from "std/hash"
+
+/// The `Sec-WebSocket-Accept` that answers the `Sec-WebSocket-Key` `key`
+/// (RFC 6455, section 4.2.2).
+export to "./http", "./wsclient" fn acceptOf(key: String) -> String {
+    return base64EncodeBytes(sha1(bytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")))
+}
+
+test "the answer is the one RFC 6455 gives for its key" {
+    assertEq(acceptOf("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+}
