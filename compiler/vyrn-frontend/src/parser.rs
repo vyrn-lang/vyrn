@@ -634,8 +634,8 @@ pub(crate) fn push_has_place(view: View<'_>, open: usize, answers: &HashSet<Stri
 /// The place a rebuild call such as `x.push(v)` writes back to when its value
 /// is discarded, or the push lands on a copy: its root's name and id, and the
 /// step below the root. `sq.push(v)` is `sq = @push(sq, v)`, `r.f.push(v)` is
-/// `r.f = @push(r.f, v)`, `a[i].push(v)` is `a[i] = @push(a[i], v)`; the index
-/// is evaluated on both the read and the store. `pop`, `swapRemove` and
+/// `r.f = @push(r.f, v)`, `a[i].push(v)` is `a[i] = @push(a[i], v)`; an
+/// index that calls runs once ([`hoist_operands`]). `pop`, `swapRemove` and
 /// `remove` return a value and mutate, so they stay calls over their place.
 /// `None` where `e` is no rebuild call over one of these places.
 fn write_back(e: &Expr) -> Option<(&str, Id, Option<At<'_>>)> {
@@ -669,13 +669,14 @@ fn write_back(e: &Expr) -> Option<(&str, Id, Option<At<'_>>)> {
     }
 }
 
-/// The statement of `e` in statement position, whose value is discarded. A
-/// [`write_back`] call stores at the receiver's root, as `r = ..` does. A
-/// `match` there may have block arms, and the checker reads the mark. An arm
-/// that is a write-back call is the block arm of its store, so
-/// `Some(x) => b.push(x)` and `Some(x) => { b.push(x) }` are one statement.
-fn discarded(mut e: Expr, line: usize) -> Stmt {
-    if let Some(s) = stored(&mut e, line) {
+/// The statement of `e` in statement position, whose value is discarded, after
+/// the `let`s it pushes to `once`. A [`write_back`] call stores at the
+/// receiver's root, as `r = ..` does. A `match` there may have block arms, and
+/// the checker reads the mark. An arm that is a write-back call is the block
+/// arm of its store, so `Some(x) => b.push(x)` and `Some(x) => { b.push(x) }`
+/// are one statement.
+fn discarded(mut e: Expr, line: usize, once: &mut Vec<Stmt>) -> Stmt {
+    if let Some(s) = stored(&mut e, line, once) {
         return s;
     }
     if let Expr::Match { stmt_pos, arms, .. } = &mut e {
@@ -685,15 +686,16 @@ fn discarded(mut e: Expr, line: usize) -> Stmt {
                 continue;
             };
             let line = x.line();
+            let mut stmts = Vec::new();
             let made = match x {
-                Expr::Match { nest: Some(n), .. } if n.within.is_some() => Some(discarded(
-                    std::mem::replace(x, Expr::Bool(false, Id::NEW)),
-                    line,
-                )),
-                _ => stored(x, line),
+                Expr::Match { nest: Some(n), .. } if n.within.is_some() => {
+                    let x = std::mem::replace(x, Expr::Bool(false, Id::NEW));
+                    Some(discarded(x, line, &mut stmts))
+                }
+                _ => stored(x, line, &mut stmts),
             };
             if let Some(s) = made {
-                let stmts = vec![s];
+                stmts.push(s);
                 arm.body = ArmBody::Block(Block { id: Id::NEW, stmts });
             }
         }
@@ -744,9 +746,14 @@ fn hoist_operands(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) {
     }
 }
 
-/// The store of the [`write_back`] call `e`, which it moves out of `e`; `None`,
-/// with `e` untouched, where `e` is no such call.
-fn stored(e: &mut Expr, line: usize) -> Option<Stmt> {
+/// The store of the [`write_back`] call `e`, which it moves out of `e`, after
+/// the `let`s of [`hoist_operands`] it pushes to `once`; `None`, with `e`
+/// untouched, where `e` is no such call.
+fn stored(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) -> Option<Stmt> {
+    write_back(e)?;
+    if let Expr::Call { args, .. } = e {
+        hoist_operands(&mut args[0], line, once);
+    }
     let (recv, id, step) = write_back(e)?;
     let (recv, at, step) = (recv.to_string(), id.col(), step.map(At::to_step));
     let e = std::mem::replace(e, Expr::Bool(false, Id::NEW));
@@ -3698,20 +3705,31 @@ impl<'a> Build<'a> {
                 Some(op) => applied(op, e, value, line),
                 None => value,
             };
-            once.push(Stmt::Store {
+            let store = Stmt::Store {
                 id,
                 name,
                 base,
                 leaf,
                 value,
                 line,
-            });
-            let rest = once.split_off(1);
-            self.extra_stmts.extend(rest);
-            return once.pop().expect("a store is one statement");
+            };
+            return self.after(once, store);
         }
         self.eat_semi();
-        discarded(e, line)
+        let mut once = Vec::new();
+        let last = discarded(e, line, &mut once);
+        self.after(once, last)
+    }
+
+    /// The first of `once` then `last`, which one source statement reads as;
+    /// the block takes the rest after it.
+    fn after(&mut self, mut once: Vec<Stmt>, last: Stmt) -> Stmt {
+        if once.is_empty() {
+            return last;
+        }
+        self.extra_stmts.extend(once.drain(1..));
+        self.extra_stmts.push(last);
+        once.remove(0)
     }
 
     /// A store's token: `None` for `=`, or the operator of `a += b`.

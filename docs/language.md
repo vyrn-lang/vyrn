@@ -198,9 +198,10 @@ A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(
 | Type | Storage |
 |---|---|
 | `Array<T>` | Growable, on the heap. |
-| `Array<T, N>` | Fixed length `N`, inline. The type of an array literal; `[]` is an `Array<T, 0>`. |
+| `Array<T, N>` | Fixed length `N`, inline. `[]` is an `Array<T, 0>` where one is expected. |
 | `SmallArray<T, N>` | The `Array<T>` interface, with the first `N` elements inline. Spills to the heap past `N` and stays spilled; with `N` of 0 the first `push` spills. A local whose inline elements pass the frame limit, `trap::FRAME_LIMIT`, is refused (`InlineTooLarge`). |
 
+- An array literal is the array its place expects. `let xs = [1, 2]` states no type, so the uses of `xs` in the body decide: it is an `Array<Int64>` where one needs a growable array, as `xs.push(3)`, `sum(xs)` for a parameter `Array<Int64>`, `return xs` and `xs = [1, 2, 3]` and `xs.map(f)` do, and an inline `Array<Int64, 2>`, with no allocation, where none does. `let mut out = []` takes its element from the first such use, `out.push(1)`, and is refused where none fixes one. The elements keep their own type: a use that needs an `Array<UInt8>` is refused, so annotate the `let`. Rows of several lengths, `[[1, 2], [3]]`, are growable (`examples/growable.vyrn`).
 - `xs[i]` reads and `xs[i] = v` writes in place on a `mut` binding. The index is checked, and an out-of-range index traps.
 - `xs.length` is the element count.
 - `xs.push(v)` appends. `xs.pop()` answers `Option<T>`. `xs.swapRemove(i)` removes element `i` and moves the last one into its place. `xs.replace(i, v)` stores `v` at element `i` and answers the element it displaced, which the caller owns; an out-of-range `i` traps as `xs[i]` does.
@@ -208,7 +209,7 @@ A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(
 - `for x in xs { .. }` visits each element. `for x in consume xs` takes each element as an owned value and leaves `xs` dead after the loop.
 - `push` on a fixed `Array<T, N>` is refused, because its length is part of its type. `std/inline`'s `concat(a, b)` consumes two and answers an `Array<T, N + M>`, and `append(a, x)` an `Array<T, N + 1>`.
 
-A nested store writes through a field or an element: `r.a.b = v`, `xs[i] = v`, `xs[i].f = v` and `t.xs[k] = v` are legal, to any depth: `xs[i].f.g = v` too. A user container's `atSet` answers its step wherever the step sits: `h.bag[0] = v`, `bs[0][0].f = v`.
+A nested store writes through a field or an element: `r.a.b = v`, `xs[i] = v`, `xs[i].f = v` and `t.xs[k] = v` are legal, to any depth: `xs[i].f.g = v` too. An index runs once, also where the statement reads the place it stores to: `xs[next()].push(v)` and `xs[next()] += 1` call `next` once. A user container's `atSet` answers its step wherever the step sits: `h.bag[0] = v`, `bs[0][0].f = v`.
 
 ### Map
 

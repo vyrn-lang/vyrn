@@ -1,0 +1,86 @@
+// An index that calls runs once, whatever the statement does with the place:
+// a push reads the place and stores it back, and so does `+=`. A second read
+// would store one row's buffer in another row and free it twice.
+
+import { print } from "std/io"
+
+type Row = { name: String, n: Int64 }
+type Table = { rows: Array<Array<String>> }
+
+fn next(n: modify Int64) -> Int64 {
+    n += 1
+    return n - 1
+}
+
+fn key(n: modify Int64) -> String {
+    n += 1
+    return "k\{n}"
+}
+
+fn add(xs: modify Array<String>) {
+    xs.push("added")
+}
+
+fn main() -> Int64 {
+    let mut ys: Array<Array<String>> = [["a"], ["b"]]
+    let mut rows: Array<Array<Row>> = [[Row { name: "r", n: 1 }], []]
+    let mut table = Table { rows: [["a"], ["b"]] }
+
+    // A push of a String and of a record.
+    let mut calls = 0
+    ys[next(calls)].push("z")
+    print("push: \{calls} call, \{ys[0].length} and \{ys[1].length} rows")
+    calls = 0
+    rows[next(calls)].push(Row { name: "s", n: 2 })
+    print("push of a record: \{calls} call, \{rows[0][1].name}, \{rows[1].length} beside it")
+
+    // The other members a statement stores back.
+    calls = 0
+    ys[next(calls)].append(["p", "q"])
+    ys[next(calls)].clear()
+    print("append and clear: \{calls} calls, \{ys[0].length} and \{ys[1].length} rows")
+
+    // A push as the arm of a `match`.
+    calls = 0
+    match Some("arm") {
+        Some(word) => ys[next(calls)].push(word.copy()),
+        None => {}
+    }
+    print("push in an arm: \{calls} call, \{ys[0].length} and \{ys[1].length} rows")
+
+    // An index that a later argument changes keeps the value it had.
+    calls = 0
+    ys[calls].push(key(calls))
+    print("a name an argument changes: \{calls} call, \{ys[0].length} and \{ys[1].length} rows")
+
+    // A store, a compound store and a removal.
+    calls = 0
+    ys[next(calls)] = ["new"]
+    print("store: \{calls} call, \{ys[0][0]}")
+    calls = 0
+    let mut words = ["w", "v"]
+    words[next(calls)] += "!"
+    print("compound store: \{calls} call, \{words[0]} \{words[1]}")
+    calls = 0
+    let taken = ys[next(calls)].pop()
+    print("pop: \{calls} call, \{ys[0].length} and \{ys[1].length} rows")
+
+    // A field, two levels, and a map key.
+    calls = 0
+    table.rows[next(calls)] = ["y", "z"]
+    print("field: \{calls} call, \{table.rows[0].length} and \{table.rows[1].length} rows")
+    calls = 0
+    rows[next(calls)][next(calls)].name += "!"
+    print("two levels: \{calls} calls, \{rows[0][1].name}")
+    let mut ages: Map<String, Int64> = [:]
+    calls = 0
+    ages[key(calls)] = 4
+    print("map key: \{calls} call, \{ages.length} entry")
+
+    // A `modify` argument is a name, so the element comes out first.
+    calls = 0
+    let mut row = ys[next(calls)].copy()
+    add(row)
+    print("modify argument: \{calls} call, \{row.length} row, \{ys[0].length} kept")
+    return 0
+}
