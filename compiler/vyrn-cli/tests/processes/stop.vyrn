@@ -1,0 +1,29 @@
+// Finishes its work when it is asked to stop, twice; a third request finds no task that waits.
+import { print } from "std/io"
+import { Interrupt, StopSignal, Terminate, stopSignal } from "std/process"
+import { join, sleep, timeout } from "std/task"
+
+fn named(s: StopSignal) -> String {
+    return match s {
+        Interrupt => "interrupt",
+        Terminate => "terminate",
+    }
+}
+
+fn main() -> Int64 {
+    print(match await timeout(1, fork stopSignal()) {
+        Some(s) => named(s),
+        None => "no signal",
+    })
+    let first = fork stopSignal()
+    let second = fork stopSignal()
+    print("ready")
+    print(named(await join(first)))
+    print(named(await join(second)))
+    let last = fork stopSignal()
+    print("again")
+    print(named(await join(last)))
+    print("deaf")
+    await sleep(600000)
+    return 0
+}

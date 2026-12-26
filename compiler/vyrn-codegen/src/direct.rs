@@ -357,16 +357,18 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         })
         .collect();
 
-    // A program that sends a request or serves gets each reply as bytes the host writes into
-    // it. One that serves runs on after a trap in a task, so its host restores what the trapped
-    // call left behind.
+    // A program that starts one of the host's operations gets each reply as bytes the host
+    // writes into it. One that serves runs on after a trap in a task, so its host restores
+    // what the trapped call left behind.
     let reaches = |e: vyrn_frontend::effects::Effect| {
         (program.functions.iter())
             .filter_map(|f| world.state_use(world.fn_id(&f.name)?))
             .any(|u| u.effects.has(e))
     };
     let serves = reaches(vyrn_frontend::effects::Effect::Serve);
-    let replied = serves || reaches(vyrn_frontend::effects::Effect::Net);
+    let replied = serves
+        || reaches(vyrn_frontend::effects::Effect::Net)
+        || reaches(vyrn_frontend::effects::Effect::Process);
 
     // The oracle's counter function is reserved with the other functions, after the last import;
     // its body waits for the table's address.

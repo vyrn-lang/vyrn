@@ -70,6 +70,7 @@ mod parallel;
 mod parser_census;
 mod places;
 mod plan;
+mod process;
 mod profile;
 mod project;
 mod proved;

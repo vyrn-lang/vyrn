@@ -433,6 +433,9 @@ Waiting code runs the same on every engine. A `main` that waits is the first tas
 
 - A cancelled wait ends its task where it waited. Each function on the task's path releases what a `return` there would release, its callers do the same, and a cancelled `main` exits 1 once every task that still runs has ended.
 - `fetch(req)` from `std/fetch` sends an HTTP request and waits for the whole response: `Ok` of a `std/message` `Response`, or `Err` of a `FetchError` (`BadUrl`, `Unreachable`, `Untrusted`, `BadResponse`). A fetch that a `race` or `timeout` cancels is aborted on the host and, as any cancelled wait, yields no value. `fetchText(url)` is the body of a `GET`.
+- `runCommand(c)` from `std/process` starts a program and waits until it ends: `Ok` of a `CommandOutput` with its exit code and what it wrote, or `Err` of a `CommandError` (`CommandMissing`, `CommandDenied`, `CommandFailed`) where it did not start. No shell reads the arguments. A cancelled wait kills the program.
+- `stopSignal()` from `std/process` waits until the program is asked to stop, by Ctrl+C or SIGTERM. While a task waits there, the request does not end the program; the next one does, unless a task waits again.
+- What `print` wrote shows before the program waits, and after each wake.
 
 #### Tasks
 

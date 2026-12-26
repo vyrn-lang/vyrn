@@ -284,6 +284,15 @@ pub fn runs_kernels(w2c_header: &str) -> bool {
 /// the operations of `vyrn-cli/src/sockets.rs`.
 pub const WASI_SERVE_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_serve.c"));
 
+/// Child processes and stop signals, which a module that imports `vyrn_wait.process` links
+/// beside the host. `vyrn run` links `process.c` too (`vyrn-cli/build.rs`).
+pub const WASI_PROCESS_C: &str = concat!(
+    include_str!("wasi_ops.h"),
+    include_str!("process.h"),
+    include_str!("process.c"),
+    include_str!("wasi_process.c")
+);
+
 /// The operations of [`HOST_OPS`] the module whose wasm2c header is `w2c_header` imports, by
 /// the field of `vyrn_wait`. Its host defines `VYRN_OPS`, which lists them, and links
 /// [`WASI_OPS_C`] and each one's own source.

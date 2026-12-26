@@ -431,6 +431,7 @@ pub const RESERVED: &[&str] = &[
     "pullAt",
     "hostFetch",
     "hostServe",
+    "hostProcess",
     "orderBefore",
     "Int64",
     "Int32",

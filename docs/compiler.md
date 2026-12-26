@@ -391,10 +391,10 @@ The kernel knows no surface syntax. It judges core bodies.
   rules.
 - Effect (`vyrn_lower::effects`). A body's effect set is the join of its own
   atoms and its callees' sets, taken to a fixpoint by `fixpoint::solve`,
-  callees first. The lattice is `vyrn_frontend::effects::Effect`, nineteen
-  effects: `alloc`, the I/O effects, `extern`, `serve`, module state, `trap`,
+  callees first. The lattice is `vyrn_frontend::effects::Effect`, twenty
+  effects: `alloc`, the I/O effects, `extern`, `serve`, `process`, module state, `trap`,
   generation-only, `waits`, `net` and `unbounded`, which no atom has: a loop
-  that may not end (`verdict::unbounded_loop`) or a cycle of calls gives it. An atom of `net` or `serve` also waits
+  that may not end (`verdict::unbounded_loop`) or a cycle of calls gives it. An atom of `net`, `serve` or `process` also waits
   (`Effect::set`). The floor asks it what an artifact reaches
   (`effects::reaches`), and the kernel asks it which globals a call may
   write (`effects::writes_state`), because such a call ends every borrow of
@@ -806,8 +806,8 @@ The module's shape:
   id, the status and the result. `__vyrn_wake` calls `std/task`'s `wake`,
   then exits with `main`'s code once `main` ended and no task runs
   (`mainEnd`, `exitDue`); `wake`'s `hostResume` call is the emitter's `$resumeRoot` dispatcher
-  over the roots. `hostSleep` is the import `vyrn_wait.sleep`, `hostFetch` the
-  import `vyrn_wait.fetch` and `hostServe` the import `vyrn_wait.serve`, whose
+  over the roots. `hostSleep` is the import `vyrn_wait.sleep`, each `hostX` of
+  `prelude::HOST_OPS` the import `vyrn_wait.x`, whose
   wake's payload `payloadOf` reads, and `hostCancel`
   the import `vyrn_wait.cancel`, which drops a cancelled wait's operation.
   After a trap the host calls `__vyrn_trapped`, `std/task`'s `taskTrapped`,
@@ -982,11 +982,13 @@ entry of its own. `wasi_net.c` loads the PEM through rustls-ffi's
 ### Host waits
 
 A host wait is an `intrinsic fn` whose `prelude::intrinsic_ops` row is
-`Spec::HostWait`: `hostSleep` (`std/task`), `hostFetch` (`std/fetch`) and
-`hostServe` (`std/serve`), each an import of `vyrn_wait`. Its call starts the operation, takes the host's id
+`Spec::HostWait`: `hostSleep` (`std/task`), `hostFetch` (`std/fetch`),
+`hostServe` (`std/serve`) and `hostProcess` (`std/process`), each an import of `vyrn_wait`. Its call starts the operation, takes the host's id
 and waits on it; the wake's payload is its result. `hostFetch` declares `net`,
 so it is the floor's `net` carrier (`floor::declared_carriers`), as `hostServe`
-is the `serve` one.
+is the `serve` one and `hostProcess` the `process` one. `print`'s buffer is
+written before the call and after each wake, so what was printed shows while the
+program waits.
 
 A request or a reply crosses the boundary as an `Array<UInt8>`, a list of fields: each its
 byte length in decimal ASCII, `:`, then its bytes (`vyrn_cli::wire`,
@@ -1000,6 +1002,14 @@ joined by `, `, and `set-cookie` left out. A header that is not UTF-8
 makes the reply `badResponse`; a body is any bytes. The embedded host (`vyrn-cli/src/fetch.rs`),
 the native host (`wasi_net.c`) and `web/wasi-min.js` each produce these bytes,
 and `tests/all/fetch.rs` holds the three to one output.
+
+`hostProcess`'s request is `run`, with a program, its folder, whether it shares
+the standard streams, its arguments, its variables and its input, or `signal`.
+The reply is `ok`, the exit code and both outputs; `notFound`, `denied` or
+`failed` and why; or `interrupt` or `terminate`. One C source answers it on both
+hosts, `process.c`: `vyrn run` links it as `gpu.c` (`vyrn-cli/build.rs`). A job
+starts before the import returns and is waited for on a thread, and a
+cancellation runs what unblocks it (`vyrn_op_blocks`, `Abort::blocks`).
 
 `hostServe`'s request is an operation on the server's sockets: `listen`, a host
 and a port; `accept`; or `read`, `poll`, `write` or `close`, and a connection's

@@ -5,6 +5,7 @@
 //! [`open`]), the check oracle's import, and the resident instance `serve`
 //! answers on.
 
+use crate::fetch::Net;
 use crate::sampler::{self, Sampler, Ticker};
 use crate::workers::{self, Crew, Hand, Image};
 use std::io::Write;
@@ -169,7 +170,7 @@ struct Waits {
     /// Each pending request's id, in start order.
     fetches: Vec<i64>,
     /// The requests in flight; a replay sends none.
-    net: crate::fetch::Net,
+    net: Net,
     /// The completions still to replay, last first ([`Run::replay`]).
     replay: Option<Vec<Wake>>,
     /// Each completion delivered so far.
@@ -196,7 +197,7 @@ impl Waits {
             next: 1,
             due: Vec::new(),
             fetches: Vec::new(),
-            net: crate::fetch::Net::new(run.test_roots.clone()),
+            net: Net::new(run.test_roots.clone()),
             replay: run.replay.clone().map(|mut r| {
                 r.reverse();
                 r
@@ -227,14 +228,14 @@ impl Waits {
         id
     }
 
-    /// `vyrn_wait.fetch(request)`: sends the packed request, unless this is a replay, which
-    /// delivers the recorded reply instead.
-    fn fetch(&mut self, request: Vec<u8>) -> i64 {
+    /// `vyrn_wait.fetch(request)` and `vyrn_wait.process(request)`: `run` starts the packed
+    /// request, unless this is a replay, which delivers the recorded reply instead.
+    fn start(&mut self, run: fn(&mut Net, i64, Vec<u8>), request: Vec<u8>) -> i64 {
         let id = self.next;
         self.next += 1;
         self.fetches.push(id);
         if self.replay.is_none() {
-            self.net.start(id, request);
+            run(&mut self.net, id, request);
         }
         id
     }
@@ -697,8 +698,9 @@ fn open(
             for name in HOST_OPS {
                 type Start = fn(&mut Waits, Vec<u8>) -> i64;
                 let start: Start = match name {
-                    "hostFetch" => |w, request| w.fetch(request),
+                    "hostFetch" => |w, request| w.start(Net::start, request),
                     "hostServe" => |w, request| w.serve(&request),
+                    "hostProcess" => |w, request| w.start(Net::process, request),
                     _ => unreachable!("this host has no operation `{name}`"),
                 };
                 linker.func_wrap(

@@ -4,6 +4,7 @@
 
 pub mod fetch;
 pub mod gpu;
+pub mod process;
 mod sampler;
 pub mod sockets;
 pub mod wasmrun;

@@ -50,6 +50,9 @@ pub enum Effect {
     /// An outbound request is made, and the task waits for its reply
     /// ([`Effect::set`]).
     Net,
+    /// Another program is started, or a signal is waited for, and the task waits
+    /// ([`Effect::set`]).
+    Process,
     /// Nothing bounds how long the function runs: a loop that is no counter loop
     /// and states no measure, or a function that calls itself. No atom: the
     /// judgment finds it.
@@ -57,7 +60,7 @@ pub enum Effect {
 }
 
 impl Effect {
-    pub const ALL: [Effect; 19] = [
+    pub const ALL: [Effect; 20] = [
         Effect::Alloc,
         Effect::ReadInput,
         Effect::WriteOutput,
@@ -76,6 +79,7 @@ impl Effect {
         Effect::GenOnly,
         Effect::Waits,
         Effect::Net,
+        Effect::Process,
         Effect::Unbounded,
     ];
 
@@ -100,6 +104,7 @@ impl Effect {
             Effect::GenOnly => "gen-only",
             Effect::Waits => "waits",
             Effect::Net => "net",
+            Effect::Process => "process",
             Effect::Unbounded => "unbounded",
         }
     }
@@ -125,6 +130,7 @@ impl Effect {
             Effect::GenOnly => "reads the compiler's state",
             Effect::Waits => "waits",
             Effect::Net => "makes an outbound request",
+            Effect::Process => "runs programs or takes signals",
             Effect::Unbounded => "loops with no bound",
         }
     }
@@ -148,10 +154,10 @@ impl Effect {
     }
 
     /// The set an atom of this effect contributes: the effect itself, and
-    /// `waits` for `net` and `serve`, whose operations are host waits.
+    /// `waits` for `net`, `serve` and `process`, whose operations are host waits.
     pub fn set(self) -> Effects {
         match self {
-            Effect::Net | Effect::Serve => Effects::of(self).with(Effect::Waits),
+            Effect::Net | Effect::Serve | Effect::Process => Effects::of(self).with(Effect::Waits),
             e => Effects::of(e),
         }
     }
@@ -306,7 +312,8 @@ impl Effect {
             | Effect::Serve
             | Effect::ModuleState
             | Effect::Waits
-            | Effect::Net => false,
+            | Effect::Net
+            | Effect::Process => false,
         }
     }
 }
@@ -340,6 +347,7 @@ fn refusal(e: Option<Effect>, name: &str) -> String {
         Some(Effect::Waits) => "waits".to_string(),
         Some(Effect::Net) => "makes an outbound request".to_string(),
         Some(Effect::Serve) => "listens for connections".to_string(),
+        Some(Effect::Process) => "runs programs or takes signals".to_string(),
         Some(Effect::Extern) => format!("calls the extern `{name}`"),
         // Name the word the source wrote: `@info` is the sugar's internal spelling of
         // `log.info(..)`, and no source can lex it.

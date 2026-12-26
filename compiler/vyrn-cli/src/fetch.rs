@@ -145,9 +145,20 @@ impl Net {
         self.run(id, Box::new(move |abort| send(&request, abort, &tls)));
     }
 
+    /// Starts the packed `request` for a child process or a stop signal as operation `id`.
+    pub fn process(&mut self, id: i64, request: Vec<u8>) {
+        self.op(id, crate::process::start(request));
+    }
+
     /// Starts the packed `request` on the server's sockets as operation `id`.
     pub fn serve(&mut self, id: i64, request: &[u8]) {
-        match self.sockets.start(request) {
+        let op = self.sockets.start(request);
+        self.op(id, op);
+    }
+
+    /// Operation `id` is `op`: over, or run on a thread.
+    fn op(&mut self, id: i64, op: crate::sockets::Op) {
+        match op {
             crate::sockets::Op::Waits(job) => self.run(id, job),
             crate::sockets::Op::Done(reply) => {
                 self.flying.push((id, Arc::default()));
