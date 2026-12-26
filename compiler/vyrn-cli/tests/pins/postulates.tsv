@@ -4,5 +4,5 @@ intrinsic fn	135
 extern fn	2
 empty std body	1
 noBody stub	0
-postulated clause	12
+postulated clause	10
 intrinsic theorem	1

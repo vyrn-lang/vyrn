@@ -1896,17 +1896,30 @@ pub struct Modeled {
     /// The type key of the `impl` the member is declared in, and its name.
     pub owner: &'static str,
     pub member: &'static str,
-    /// The model's receiver after the call, of the receiver before, the key
-    /// and, where `valued`, a value of any choice. Only the test that checks
-    /// each entry reads these three.
+    /// The model of the call and what it is a function of. Only the test
+    /// that checks each entry reads these three.
     #[cfg_attr(not(test), allow(dead_code))]
-    write: &'static str,
+    model: &'static str,
     #[cfg_attr(not(test), allow(dead_code))]
-    valued: bool,
+    of: Of,
     /// The theorem whose statement is each part of the clause over the
-    /// model, in the clause's order: its atoms, then its frames.
+    /// model: its atoms, its frames, its implications, what it states of
+    /// every element of the result, then what it states at each key.
     #[cfg_attr(not(test), allow(dead_code))]
     theorems: &'static [&'static str],
+}
+
+/// What the model of a [`Modeled`] member takes and answers. Each takes the
+/// receiver before the call.
+#[cfg_attr(not(test), allow(dead_code))]
+enum Of {
+    /// The key and, where `valued`, a value of any choice; the receiver after
+    /// the call.
+    Update { valued: bool },
+    /// The key; the result, with the receiver as it was.
+    Read,
+    /// The receiver alone; the result, with the receiver as it was.
+    Whole,
 }
 
 /// Every std intrinsic whose clause is a theorem of its model.
@@ -1914,16 +1927,30 @@ pub const MODELED: &[Modeled] = &[
     Modeled {
         owner: "Map",
         member: "atSet",
-        write: "std.mapmodel.set",
-        valued: true,
+        model: "std.mapmodel.set",
+        of: Of::Update { valued: true },
         theorems: &["std.mapmodel.hasSetSelf", "std.mapmodel.hasSetOther"],
     },
     Modeled {
         owner: "Map",
         member: "remove",
-        write: "std.mapmodel.remove",
-        valued: false,
+        model: "std.mapmodel.remove",
+        of: Of::Update { valued: false },
         theorems: &["std.mapmodel.hasRemoveSelf", "std.mapmodel.hasRemoveOther"],
+    },
+    Modeled {
+        owner: "Map",
+        member: "at",
+        model: "std.mapmodel.get",
+        of: Of::Read,
+        theorems: &["std.mapmodel.hasNotNone"],
+    },
+    Modeled {
+        owner: "Map",
+        member: "keys",
+        model: "std.mapmodel.keyList",
+        of: Of::Whole,
+        theorems: &["std.mapmodel.hasEachKey", "std.mapmodel.eachKeyIsListed"],
     },
 ];
 
@@ -1938,8 +1965,14 @@ impl Certifier {
     /// clause read over the model: each atom `f(self, k)` as the model's
     /// function over the receiver after the call, `old(self)` as the receiver
     /// before, and each frame as `forall j, j ≠ k -> g(after, j) = g(before, j)`.
+    /// An array the call answers is the model's list, so `all(i.., f(value[i]))`
+    /// is `forall j, inList(value, j) -> f(j)`, and `any(i.., value[i] == j)`
+    /// is `inList(value, j)`.
     pub fn models(&mut self, f: &vyrn_frontend::ast::Function, m: &Modeled) -> Result<(), String> {
-        use vyrn_frontend::core::check::{frames, opaques, Head, Term as Element};
+        use vyrn_frontend::core::check::{
+            carries, frames, implications, opaques, Ensures, Head, Implied, Keyed, Opaque,
+            Term as Element, To,
+        };
         let decls: HashMap<String, vyrn_frontend::ast::TypeDecl> = HashMap::new();
         let orders = vyrn_frontend::order::Names::default();
         let atoms = opaques(f, &decls, &orders).map_err(|(_, r)| r.render())?;
@@ -1964,16 +1997,23 @@ impl Certifier {
         let k = ob.local(key);
         let mut binders = vec![key, val];
         binders.extend(same);
-        binders.extend([before, k]);
-        let mut write = vec![key, val, inst, before, k];
-        if m.valued {
+        binders.push(before);
+        let mut call = vec![key, val, inst, before];
+        if !matches!(m.of, Of::Whole) {
+            binders.push(k);
+            call.push(k);
+        }
+        if matches!(m.of, Of::Update { valued: true }) {
             let v = ob.local(val);
             binders.push(v);
-            write.push(v);
+            call.push(v);
         }
-        let write_fn = ob.at(m.write);
-        let after = ob.app(write_fn, &write);
-        // A name of the clause: `self` after the call, `old(self)` and `k`.
+        let call_fn = ob.at(m.model);
+        let answer = ob.app(call_fn, &call);
+        let update = matches!(m.of, Of::Update { .. });
+        let after = if update { answer } else { before };
+        // A name of the clause: the result, `self` after the call, `k` and
+        // `old(self)`.
         let name = |e: &Element| match e {
             Element::Side(s) => match s.alone() {
                 Some(o) if o.part.is_none() => match o.of {
@@ -1985,8 +2025,9 @@ impl Certifier {
             _ => None,
         };
         let term = |i: usize| match i {
+            0 if !update => Some(answer),
             1 => Some(after),
-            2 => Some(k),
+            2 if params > 1 => Some(k),
             i if i == 1 + params => Some(before),
             _ => None,
         };
@@ -2003,11 +2044,15 @@ impl Certifier {
         };
         let mut parts = Vec::new();
         let bool_ty = ob.bool_ty();
-        for (_, s) in &atoms {
-            let o = &s.atom;
+        // `o`, where the argument at `at.0` is `at.1`.
+        let atom = |o: &Opaque, at: Option<(usize, ExprId)>, ob: &mut Ob| {
             let def = model(&o.head)
                 .ok_or_else(|| format!("an atom the model does not define: {:?}", o.head))?;
-            let args = (o.args.iter().map(|a| name(a).and_then(term)))
+            let arg = |(i, a)| match at {
+                Some((k, j)) if k == i => Some(j),
+                _ => name(a).and_then(term),
+            };
+            let args = (o.args.iter().enumerate().map(arg))
                 .collect::<Option<Vec<_>>>()
                 .ok_or("an argument the model does not name")?;
             let mut all = vec![key, val, inst];
@@ -2015,7 +2060,10 @@ impl Certifier {
             let def = ob.at(def);
             let lhs = ob.app(def, &all);
             let rhs = ob.boolean(!o.neg);
-            parts.push(ob.eq(bool_ty, lhs, rhs));
+            Ok::<_, String>(ob.eq(bool_ty, lhs, rhs))
+        };
+        for (_, s) in &atoms {
+            parts.push(atom(&s.atom, None, &mut ob)?);
         }
         for fr in &frames {
             let def = model(&fr.atom.head).ok_or("a frame the model does not define")?;
@@ -2048,6 +2096,51 @@ impl Certifier {
             };
             parts.push(ob.bind(true, &[j], body));
             ob.unbind(&[j]);
+        }
+        for i in implications(f, &decls, &orders).map_err(|(_, r)| r.render())? {
+            let (Some(("None", 0)), [then]) = (Implied::variant(&i.when), &i.then[..]) else {
+                return Err(format!(
+                    "an implication the model does not read: {}",
+                    i.says
+                ));
+            };
+            let some = ob.at("std.option.Option");
+            let some = ob.app(some, &[val]);
+            let none = ob.at("std.option.Option.None");
+            let none = ob.app(none, &[val]);
+            let when = ob.eq(some, answer, none);
+            let then = atom(&then.atom, None, &mut ob)?;
+            parts.push(ob.arrow(when, then));
+        }
+        // `forall j, from(j) -> to(j)`, a side with no atom as `j` an element
+        // of the result.
+        let each = |from: Option<&Keyed>, to: Option<&Keyed>, ob: &mut Ob| {
+            let j = ob.local(key);
+            let side = |k: Option<&Keyed>, ob: &mut Ob| match k {
+                Some(k) => atom(&k.atom, Some((k.key, j)), ob),
+                None => {
+                    let def = ob.at("std.mapmodel.inList");
+                    let held = ob.app(def, &[key, inst, answer, j]);
+                    let on = ob.boolean(true);
+                    Ok(ob.eq(bool_ty, held, on))
+                }
+            };
+            let (from, to) = (side(from, ob)?, side(to, ob)?);
+            let body = ob.arrow(from, to);
+            let all = ob.bind(true, &[j], body);
+            ob.unbind(&[j]);
+            Ok::<_, String>(all)
+        };
+        for b in Ensures::bounded(f, &decls, &orders) {
+            let (o, at) = b.each().ok_or("a quantifier the model does not read")?;
+            parts.push(each(None, Some(&Keyed::of(&o, at)), &mut ob)?);
+        }
+        for c in carries(f, &decls, &orders) {
+            let to = match &c.to {
+                To::Holds(k) => Some(k),
+                To::Element => None,
+            };
+            parts.push(each(Some(&c.from), to, &mut ob)?);
         }
         if parts.len() != m.theorems.len() {
             return Err(format!(
@@ -2093,8 +2186,8 @@ impl Modeled {
 mod tests {
     use super::*;
 
-    /// `Map`'s `atSet` and `remove` state their clauses as postulates of a
-    /// builtin; each part is the statement of a theorem of std/mapmodel.
+    /// The members of `Map` the compiler carries out state their clauses with
+    /// no body to prove them; each part is the statement of a theorem of std/mapmodel.
     #[test]
     fn each_modeled_clause_is_its_theorem() {
         let mut c = Certifier {
