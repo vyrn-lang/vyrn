@@ -29,7 +29,7 @@ Literals:
 | Form | Type | Notes |
 |---|---|---|
 | `42`, `0x2a`, `0b10_1010` | `Int64` | Adapts to a sized integer sibling: `x + 5` with `x: Int32`. |
-| `2.5` | `Float64` | Adapts to a `Float32` sibling. Decimal only, with no exponent form. |
+| `2.5` | `Float64` | Adapts to a `Float32` sibling. Decimal only; `1.5e-9` and `1e9` are floats too. |
 | `'a'`, `'\n'`, `'\x7f'` | `UInt8` | A byte. Escapes: `\n \t \r \' \\ \0 \xNN`. |
 | `true`, `false` | `Bool` | |
 | `"text \{expr}"` | `String` | Escapes: `\n \t \r \\ \" \u{HEX}`. A raw newline is text. |
