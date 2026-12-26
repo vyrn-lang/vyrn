@@ -521,6 +521,58 @@ fn binds_literal(b: &Block) -> bool {
     })
 }
 
+/// Whether a use in `body` may grow a `let` that binds an array literal and
+/// states no type ([`Checker::grow`]): one that is no index of the name, no
+/// `.length` and no `for` over it, or a `[]`, which a use must fix. A body that
+/// only reads its tables is typed once.
+fn may_grow(body: &Block) -> bool {
+    crate::body_scope_descent!(Uses, uses_block, uses_stmt, uses_expr);
+    /// Each such `let`, and how many of its uses are none of the three.
+    struct Lets<'a>(Vec<(&'a str, i32)>);
+    impl<'a> Lets<'a> {
+        fn count(&mut self, name: &str, by: i32) {
+            if let Some((_, n)) = self.0.iter_mut().find(|(l, _)| *l == name) {
+                *n += by;
+            }
+        }
+        /// `e` is read for an element or its length.
+        fn read(&mut self, e: &Expr) {
+            if let Expr::Var { name, .. } = e {
+                self.count(name, -1);
+            }
+        }
+    }
+    impl<'a> Uses<'a> for Lets<'a> {
+        const SCOPED: bool = false;
+        fn stmt(&mut self, s: &'a Stmt, _: &HashSet<String>) {
+            match s {
+                Stmt::Let {
+                    name,
+                    ty: None,
+                    clause: None,
+                    value: Expr::ArrayLit { elems, .. },
+                    ..
+                } => self.0.push((name, elems.is_empty().into())),
+                Stmt::Assign { name, .. } => self.count(name, 1),
+                Stmt::ForIn { iter, .. } => self.read(iter),
+                _ => {}
+            }
+        }
+        fn expr(&mut self, e: &'a Expr, _: &HashSet<String>) -> bool {
+            match e {
+                Expr::Var { name, .. } => self.count(name, 1),
+                Expr::Field { expr, field, .. } if field == "length" => self.read(expr),
+                Expr::Call { name, args, .. } if name == crate::project::AT => self.read(&args[0]),
+                _ => {}
+            }
+            true
+        }
+    }
+    let mut lets = Lets(Vec::new());
+    uses_block(body, &mut HashSet::new(), &mut lets);
+    lets.0.iter().any(|(_, n)| *n > 0)
+}
+
 /// Whether an impl for `ty` can dispatch: a value of `ty` carries the name
 /// the impl is keyed by. A validated scalar erases to its base, so it carries
 /// none.
@@ -4720,7 +4772,7 @@ impl<'a> Checker<'a> {
             by_rules(f, rules, body)?;
         }
         self.array_lets.borrow_mut().clear();
-        if !binds_literal(body) {
+        if !binds_literal(body) || !may_grow(body) {
             return self.typed_body(f, body);
         }
         // A use that needs a growable array types its `let` as one, and what
@@ -4758,6 +4810,10 @@ impl<'a> Checker<'a> {
     /// `found` is the inline array it holds, or an open one for a `[]`, and
     /// `want` a growable one of its elements.
     fn grow(&self, name: &str, found: &Type, want: &Type, scope: &Scope) {
+        // Asked of every name with an expectation, so it answers most from here.
+        if self.array_lets.borrow().is_empty() || found.elem().is_none() {
+            return;
+        }
         let want = self.base(want);
         let Some(w) = want.array_of() else { return };
         // `let xs = []` fixes no element, so the use must.
