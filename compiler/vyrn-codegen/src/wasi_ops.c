@@ -1,4 +1,4 @@
-/* The operations of the native host that wait on a socket: each runs on a
+/* The operations of the native host that block: each runs on a
    thread, and `vyrn_op_wait` hands the replies to the event loop in the order
    they finished. The threads are kept: an operation takes one that is idle, and
    a new one only when none is, so a server starts no thread per request. After a
@@ -38,13 +38,26 @@ void vyrn_ops_unlock(void) {
     UNLOCK();
 }
 
-int vyrn_op_on(struct op* q, sock_t s, int close) {
+int vyrn_op_blocks(struct op* q, void (*stop)(intptr_t), void (*end)(intptr_t), intptr_t on) {
     LOCK();
-    q->sock = s;
-    q->close = close;
+    q->stop = stop;
+    q->end = end;
+    q->on = on;
     int cancelled = q->cancelled;
     UNLOCK();
     return !cancelled;
+}
+
+static void shut(intptr_t s) {
+    shutdown((sock_t)s, SHUT_BOTH);
+}
+
+static void closed(intptr_t s) {
+    sock_close((sock_t)s);
+}
+
+int vyrn_op_on(struct op* q, sock_t s, int close) {
+    return vyrn_op_blocks(q, shut, close ? closed : NULL, (intptr_t)s);
 }
 
 static void drop_op(struct op* q) {
@@ -71,8 +84,8 @@ static void* work(void* arg) {
         UNLOCK();
         q->run(q);
         LOCK();
-        if (q->close && q->sock != NO_SOCK) sock_close(q->sock);
-        q->sock = NO_SOCK;
+        q->stop = NULL;
+        if (q->end) q->end(q->on);
         if (q->cancelled) {
             drop_op(q);
         } else {
@@ -101,7 +114,6 @@ void vyrn_op_start(int64_t id, const uint8_t* bytes, size_t len, int (*now)(stru
     q->len = len;
     q->id = id;
     q->run = run;
-    q->sock = NO_SOCK;
     int done = now && now(q);
     LOCK();
     struct op** at = &g_flying;
@@ -143,7 +155,7 @@ int vyrn_op_cancel(int64_t id) {
             drop_op(q);
         } else {
             q->cancelled = 1;
-            if (q->sock != NO_SOCK) shutdown(q->sock, SHUT_BOTH);
+            if (q->stop) q->stop(q->on);
         }
         break;
     }

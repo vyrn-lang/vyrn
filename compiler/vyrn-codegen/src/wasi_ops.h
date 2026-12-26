@@ -102,17 +102,18 @@ SHARED size_t fields(const uint8_t* p, size_t n, struct span** out) {
     return k;
 }
 
-/* One operation: the event loop's id for it, its packed bytes, the connection a
-   cancellation shuts down, and the reply once it finished. `run` answers it on a
-   thread and fills `reply`. */
+/* One operation: the event loop's id for it, its packed bytes, what a
+   cancellation does while it blocks (`vyrn_op_blocks`), and the reply once it
+   finished. `run` answers it on a thread and fills `reply`. */
 struct op {
     int64_t id;
     uint8_t* bytes;
     size_t len;
     void (*run)(struct op*);
     size_t sent; /* how much of a write went out before it had to wait */
-    sock_t sock;
-    int close; /* whether the thread closes `sock` when `run` returns */
+    void (*stop)(intptr_t);
+    void (*end)(intptr_t);
+    intptr_t on;
     int cancelled;
     uint64_t finished; /* 0 while it runs, then its place in finishing order */
     struct buf reply;
@@ -123,6 +124,12 @@ struct op {
 void vyrn_ops_lock(void);
 void vyrn_ops_unlock(void);
 
-/* Operation `q` blocks on `s` from here, which it closes at its end where
-   `close` says so. Returns 0 when it was cancelled already. */
+/* Operation `q` blocks on `on` from here: a cancellation calls `stop(on)`,
+   which unblocks it, and `end(on)`, where there is one, runs once `run`
+   returned. The two never overlap, so `end` may free what `stop` reaches.
+   Returns 0 when the operation was cancelled already. */
+int vyrn_op_blocks(struct op* q, void (*stop)(intptr_t), void (*end)(intptr_t), intptr_t on);
+
+/* `vyrn_op_blocks` on the connection `s`, which a cancellation shuts down and
+   which is closed at the end where `close` says so. */
 int vyrn_op_on(struct op* q, sock_t s, int close);

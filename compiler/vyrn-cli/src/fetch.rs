@@ -64,12 +64,15 @@ impl Tls {
     }
 }
 
+/// What unblocks an operation's thread.
+type Stop = Box<dyn Fn() + Send>;
+
 /// What a cancellation reaches of an operation's thread: the flag it reads
-/// before it posts, and the connection, which a shutdown unblocks.
+/// before it posts, and what unblocks it.
 #[derive(Default)]
 pub struct Abort {
     cancelled: AtomicBool,
-    stream: Mutex<Option<std::net::TcpStream>>,
+    stop: Mutex<Option<Stop>>,
 }
 
 impl Abort {
@@ -81,11 +84,27 @@ impl Abort {
     /// The operation blocks on `stream`: a cancellation, one that came already
     /// included, shuts it down.
     pub fn on(&self, stream: &std::net::TcpStream) {
-        let mut held = vyrn_frontend::session::locked(&self.stream);
-        if self.cancelled() {
-            let _ = stream.shutdown(std::net::Shutdown::Both);
+        if let Ok(s) = stream.try_clone() {
+            self.blocks(Box::new(move || {
+                let _ = s.shutdown(std::net::Shutdown::Both);
+            }));
         }
-        *held = stream.try_clone().ok();
+    }
+
+    /// The operation blocks until `stop` runs: a cancellation, one that came
+    /// already included, runs it.
+    pub fn blocks(&self, stop: Stop) {
+        let mut held = vyrn_frontend::session::locked(&self.stop);
+        if self.cancelled() {
+            stop();
+        }
+        *held = Some(stop);
+    }
+
+    /// The operation blocks no more: once this returns, no cancellation runs what
+    /// [`Abort::blocks`] was given.
+    pub fn runs(&self) {
+        *vyrn_frontend::session::locked(&self.stop) = None;
     }
 }
 
@@ -167,11 +186,9 @@ impl Net {
         };
         let (_, abort) = self.flying.remove(at);
         abort.cancelled.store(true, Ordering::SeqCst);
-        let stream = vyrn_frontend::session::locked(&abort.stream);
-        if let Some(s) = stream.as_ref() {
-            let _ = s.shutdown(std::net::Shutdown::Both);
+        if let Some(stop) = vyrn_frontend::session::locked(&abort.stop).as_ref() {
+            stop();
         }
-        drop(stream);
         self.sockets.cancelled();
     }
 
@@ -379,7 +396,7 @@ fn exchange(request: &[u8], abort: &Abort, tls: &Tls) -> Result<Vec<u8>, Fail> {
     }
     let url = parse_url(&url)?;
     let tcp = std::net::TcpStream::connect((url.host, url.port))?;
-    *vyrn_frontend::session::locked(&abort.stream) = Some(tcp.try_clone()?);
+    abort.on(&tcp);
     if abort.cancelled.load(Ordering::SeqCst) {
         return Err(Fail::Unreachable);
     }
