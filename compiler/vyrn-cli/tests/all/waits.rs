@@ -487,6 +487,20 @@ fn a_fork_of_a_call_whose_result_crosses_in_words_runs_on_every_host() {
     );
 }
 
+/// A fork whose argument is a temporary, in a function that does not wait, puts the argument in
+/// the task's block on every host.
+#[test]
+fn a_fork_takes_a_temporary_argument_on_every_host() {
+    assert_eq!(
+        on_every_host(&waits_dir(), "forkcopied.vyrn"),
+        "exit Some(0)
+main ends
+ab 3 7
+shown ab
+"
+    );
+}
+
 /// A task cancelled while it waits in `joinOr` runs on with its child's handle and cancels the
 /// child in its `Cancelled` arm. It frees every value on every host.
 #[test]

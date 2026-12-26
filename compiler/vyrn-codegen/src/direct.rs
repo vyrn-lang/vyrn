@@ -17361,8 +17361,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// operand stack can be carrying for it. None for an aggregate call, a
     /// variant, a closure and a store into a place, whose destination goes on
     /// the stack before their parts, for a quote, whose first push is a part's pointer
-    /// or a hole's tag, and for a call through a stored value, whose value goes
-    /// there first.
+    /// or a hole's tag, for a call through a stored value, whose value goes
+    /// there first, and for a fork, whose block does.
     fn core_first_read(&self, s: Option<&St>) -> Option<Name> {
         let body = self.body();
         match s? {
@@ -17371,7 +17371,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             | St::Do {
                 rhs: Rhs::Call { kind, .. },
                 ..
-            } if self.core_through(*kind).is_some() => None,
+            } if matches!(kind, Callee::Fork(_)) || self.core_through(*kind).is_some() => None,
             St::Let(_, rhs)
                 if self.core_ctor(rhs)
                     || self.core_agg_call(rhs)
