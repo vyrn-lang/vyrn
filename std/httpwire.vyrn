@@ -23,7 +23,7 @@ export to "./httpclient", "./wsclient" type Secure = { export tls: TlsConnection
 export to "./httpclient", "./wsclient" type Wire = Plain | Secure
 
 /// The most bytes the head of a response may take.
-export to "./httpclient", "./wsclient" fn answerHeadLimit() -> Int64 {
+export to "./httpclient" fn answerHeadLimit() -> Int64 {
     return 262144
 }
 
@@ -180,7 +180,7 @@ export to "./httpclient", "./wsclient" fn readOn(r: modify Reader) -> Result<Boo
 }
 
 /// The next line, of at most `most` bytes, without its end.
-export to "./httpclient", "./wsclient" fn nextLine(r: modify Reader, most: Int64) -> Result<String, NoReply> {
+export to "./httpclient" fn nextLine(r: modify Reader, most: Int64) -> Result<String, NoReply> {
     let mut seen = 0
     while true {
         while r.at + seen < r.held.length {
@@ -231,33 +231,83 @@ export to "./httpclient", "./wsclient" fn takeBytes(r: modify Reader, n: Int64, 
     return Ok(true)
 }
 
-/// The header lines up to the blank one, their names in lower case.
-export to "./httpclient", "./wsclient" fn headerLines(r: modify Reader) -> Result<Array<Header>, NoReply> {
-    let mut out: Array<Header> = []
+/// The head of an answer: its status, whether it is HTTP/1.1, and its header
+/// lines, their names in lower case.
+export to "./httpclient", "./wsclient" type AnswerHead = { export status: Int64, export newer: Bool, export lines: Array<Header> }
+
+/// The head of the answer to a request: the first that is no notice of one to
+/// come, as a 1xx but 101 is (RFC 9110, section 15.2). The notices and it take
+/// `answerHeadLimit` bytes together, so notices without end are refused.
+export to "./httpclient", "./wsclient" fn answerHead(r: modify Reader) -> Result<AnswerHead, NoReply> {
     let mut left = answerHeadLimit()
     while true {
-        let line = await nextLine(r, left)?
-        left = left - line.byteLength - 2
+        let first = await headLine(r, left)?
+        let Some(status) = statusOf(first) else { return Err("badResponse") }
+        let lines = await headerLines(r, left)?
+        if status == 101 || status >= 200 {
+            return Ok(AnswerHead { status: status, newer: first.startsWith("HTTP/1.1"), lines: lines })
+        }
+    }
+    return Err("badResponse")
+}
+
+/// The status in the first line of an answer, `None` where it is no HTTP/1.x
+/// status line (RFC 9112, section 4).
+fn statusOf(line: String) -> Option<Int64> {
+    if !(line =~ "HTTP/1\\.[0-9] [1-9][0-9][0-9]( .*)?") {
+        return None
+    }
+    return lengthOf(line.substring(9, 12))
+}
+
+/// The next line of a head that may take `left` more bytes.
+fn headLine(r: modify Reader, left: modify Int64) -> Result<String, NoReply> {
+    let line = await nextLine(r, left)?
+    left = left - line.byteLength - 2
+    if left < 0 {
+        return Err("badResponse")
+    }
+    return Ok(line)
+}
+
+/// The header lines up to the blank one, their names in lower case, in `left`
+/// bytes at most.
+export to "./httpclient" fn headerLines(r: modify Reader, left: modify Int64) -> Result<Array<Header>, NoReply> {
+    let mut out: Array<Header> = []
+    while true {
+        let line = await headLine(r, left)?
         if line == "" {
             return Ok(out)
         }
         let cut = line.indexOf(":") ?? 0
         let Some(h) = headerOf(line.substring(0, cut).toAsciiLower(), line.substring(cut + 1, line.byteLength).trimAscii()) else { return Err("badResponse") }
-        if left < 0 {
-            return Err("badResponse")
-        }
         out.push(h)
     }
     return Ok(out)
 }
 
+/// The value of the header `name`, in lower case: its lines joined by `, `, as
+/// one line would say them (RFC 9110, section 5.3).
 export to "./httpclient", "./wsclient" fn valueOf(lines: Array<Header>, name: String) -> Option<String> {
+    let mut found: Option<String> = None
     for h in lines {
         if h.name == name {
-            return Some(h.value.copy())
+            found = Some(match found {
+                Some(before) => "\{before}, \{h.value}",
+                None => h.value.copy(),
+            })
         }
     }
-    return None
+    return found
+}
+
+test "a status line is HTTP/1.x and a number of three digits" {
+    let rows: Array<String> = ["HTTP/1.1 200 OK", "HTTP/1.0 404", "HTTP/1.1 204 ", "HTTP/1.1 1010 no", "HTTP/1.1 101x", "HTTP/1.1  200", "HTTP/2 200", "HTTP/1.1 099 a", "HTTP/1.1 20", ""]
+    let mut seen = ""
+    for row in rows {
+        seen = seen + "\{statusOf(row) ?? 0} "
+    }
+    assertEq(seen, "200 404 204 0 0 0 0 0 0 0 ")
 }
 
 test "a URL names its host, port and target" {

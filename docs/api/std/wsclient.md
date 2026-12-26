@@ -29,5 +29,7 @@ Opens a WebSocket to `url`, `ws://` or `wss://`, and waits for the handshake.
 `headers` go with its request, such as an `Authorization` or a
 `Sec-WebSocket-Protocol`.
 
-A server that answers with anything but a WebSocket is a `BadResponse`.
+A server that answers with anything but the WebSocket that was asked for is a
+`BadResponse`: another protocol than `headers` offered, or an extension, for
+this client speaks none. The other `Sec-WebSocket-` lines are its own.
 Messages have the limits `std/websocket` states for a server.

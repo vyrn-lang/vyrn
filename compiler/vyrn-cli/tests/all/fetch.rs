@@ -378,6 +378,15 @@ fn keep_answering(s: TcpStream, conn: usize) {
                 n - 2,
                 &body[2..]
             ),
+            "/both" => format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n\
+                 {n:x}\r\n{body}\r\n0\r\n\r\n"
+            ),
+            // Until the client leaves.
+            "/notices" => {
+                while w.write_all(b"HTTP/1.1 103 Early Hints\r\n\r\n").is_ok() {}
+                return;
+            }
             "/lines" => format!("HTTP/1.1 200 OK\ncontent-length: {n}\n\n{body}"),
             "/early" => format!(
                 "HTTP/1.1 103 Early Hints\r\nlink: </a>\r\n\r\n\
@@ -412,7 +421,10 @@ fn a_connection_carries_the_next_request() {
         POST /drop: no answer\n\
         GET /close: 200 4.1 /close\n\
         GET /more: 200 5.1 /more\n\
-        GET /again: 200 5.2 /again\n";
+        GET /again: 200 5.2 /again\n\
+        GET /both: 200 5.3 /both\n\
+        GET /then: 200 6.1 /then\n\
+        GET /notices: no answer\n";
     let dir = scratch("fetch-reuse");
     let path = dir.join("reuse.vyrn");
     let place = || {

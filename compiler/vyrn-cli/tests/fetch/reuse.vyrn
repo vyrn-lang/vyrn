@@ -34,5 +34,9 @@ fn main() -> Int64 {
     print(await ask("GET", "/close"))
     print(await ask("GET", "/more"))
     print(await ask("GET", "/again"))
+    // An answer with two lengths ends its connection.
+    print(await ask("GET", "/both"))
+    print(await ask("GET", "/then"))
+    print(await ask("GET", "/notices"))
     return 0
 }

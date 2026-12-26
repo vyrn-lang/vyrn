@@ -9,9 +9,10 @@
 /// of an answer came (RFC 9110, section 9.2.2).
 
 import { assertEq } from "std/assert"
-import { NoReply, closes, lengthOf, part } from "std/http1"
-import { Address, Plain, Reader, Secure, Wire, addressOf, answerHeadLimit, headerLines, nextLine, openWire, readOn, requestBytes, say, takeBytes, valueOf } from "std/httpwire"
+import { NoReply, lengthOf, lists, part } from "std/http1"
+import { Address, Plain, Reader, Secure, Wire, addressOf, answerHead, answerHeadLimit, headerLines, nextLine, openWire, readOn, requestBytes, say, takeBytes, valueOf } from "std/httpwire"
 import { Header, HeaderValue, Response, headerOf } from "std/message"
+import { isNone } from "std/option"
 import { monotonic } from "std/time"
 
 /// A connection that waits for its next request, and since when.
@@ -122,24 +123,18 @@ fn kept(origin: String, a: consume Answer, r: consume Reader) -> Response {
 /// Sends `request` and reads its answer.
 fn answered(r: modify Reader, request: Array<UInt8>, method: String) -> Result<Answer, NoReply> {
     await say(r.wire, request)?
-    let mut status = 100
-    let mut newer = true
-    let mut lines: Array<Header> = []
-    // A 1xx says that the response is still to come (RFC 9110, section 15.2).
-    while status < 200 {
-        let first = await nextLine(r, answerHeadLimit())?
-        newer = first.startsWith("HTTP/1.1 ")
-        status = lengthOf(first.substring(9, if first.byteLength < 12 { first.byteLength } else { 12 })) ?? 0
-        // Nobody asked for the protocol a 101 changes to.
-        if !first.startsWith("HTTP/1.") || first.byteLength > 12 && first[12] != ' ' || status < 100 || status == 101 {
-            return Err("badResponse")
-        }
-        lines = await headerLines(r)?
+    let head = await answerHead(r)?
+    // Nobody asked for the protocol a 101 changes to.
+    if head.status == 101 {
+        return Err("badResponse")
     }
-    let said = combined(lines)
+    let status = head.status
+    let said = combined(head.lines)
     let length = valueOf(said, "content-length")
     let coding = valueOf(said, "transfer-encoding")
-    let mut stays = newer && !closes(valueOf(said, "connection") ?? "")
+    // Two lengths may be one answer smuggled into another: the coding is the one
+    // that holds, and nothing after it is trusted (RFC 9112, section 6.3).
+    let mut stays = head.newer && !lists(valueOf(said, "connection") ?? "", "close") && (isNone(coding) || isNone(length))
     let mut body: Array<UInt8> = []
     if method == "HEAD" || status == 204 || status == 304 {
         // The head is all of it (RFC 9112, section 6.3).
@@ -174,7 +169,8 @@ fn takeChunks(r: modify Reader, body: modify Array<UInt8>) -> Result<Bool, NoRep
         let line = await nextLine(r, 4096)?
         let Some(n) = hexOf(line.substring(0, line.indexOf(";") ?? line.byteLength).trimAscii()) else { return Err("badResponse") }
         if n == 0 {
-            await headerLines(r)?
+            let mut left = answerHeadLimit()
+            await headerLines(r, left)?
             return Ok(true)
         }
         await takeBytes(r, n, body)?

@@ -17,13 +17,14 @@
 /// program running after `main` returns: `close` ends it. It runs over
 /// `std/net`, so it is not for a page.
 
-import { assertEq } from "std/assert"
+import { assert, assertEq } from "std/assert"
 import { base64EncodeBytes } from "std/codecs"
 import { FetchError, errorOf } from "std/fetch"
-import { NoReply, inbound, messageFrames, part } from "std/http1"
-import { Address, Plain, Reader, Secure, Wire, addressOf, answerHeadLimit, headerLines, nextLine, openWire, requestBytes, say, valueOf } from "std/httpwire"
-import { Header } from "std/message"
+import { NoReply, inbound, lists, messageFrames, part } from "std/http1"
+import { Address, Plain, Reader, Secure, Wire, addressOf, answerHead, openWire, requestBytes, say, valueOf } from "std/httpwire"
+import { Header, headerOf } from "std/message"
 import { Input, Output } from "std/net"
+import { isSome } from "std/option"
 import { randomSeed } from "std/random"
 import { timeout } from "std/task"
 import { TlsInput, TlsOutput } from "std/tls"
@@ -48,7 +49,9 @@ type Mouth = PlainMouth | SecureMouth
 /// `headers` go with its request, such as an `Authorization` or a
 /// `Sec-WebSocket-Protocol`.
 ///
-/// A server that answers with anything but a WebSocket is a `BadResponse`.
+/// A server that answers with anything but the WebSocket that was asked for is a
+/// `BadResponse`: another protocol than `headers` offered, or an extension, for
+/// this client speaks none. The other `Sec-WebSocket-` lines are its own.
 /// Messages have the limits `std/websocket` states for a server.
 export fn connectWebSocket(url: String, headers: Array<Header>) -> Result<WebSocket, FetchError> {
     return match await opened(url, headers) {
@@ -60,15 +63,25 @@ export fn connectWebSocket(url: String, headers: Array<Header>) -> Result<WebSoc
 fn opened(url: String, headers: Array<Header>) -> Result<WebSocket, NoReply> {
     let Some(at) = httpUrl(url) else { return Err("badUrl") }
     let Some(to) = addressOf(at) else { return Err("badUrl") }
+    // The handshake's own lines are written here, and no extension is spoken.
+    let mut asked: Array<Header> = []
+    for h in headers {
+        let spelled: String = h.name.copy()
+        let name = spelled.toAsciiLower()
+        if name == "sec-websocket-protocol" {
+            asked.push(Header { name: "sec-websocket-protocol", value: h.value.copy() })
+        } else if !name.startsWith("sec-websocket-") {
+            asked.push(h.copy())
+        }
+    }
     let mut nonce = keyOf(randomSeed(), 8)
     nonce.append(keyOf(randomSeed(), 8))
     let key = base64EncodeBytes(nonce)
     let own = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: \{key}\r\n"
     let mut r = Reader { wire: await openWire(to)?, held: [], at: 0, heard: false }
-    await say(r.wire, requestBytes("GET", to, own, headers, []))?
-    let first = await nextLine(r, answerHeadLimit())?
-    let lines = await headerLines(r)?
-    if !first.startsWith("HTTP/1.1 101") || (valueOf(lines, "sec-websocket-accept") ?? "") != acceptOf(key) {
+    await say(r.wire, requestBytes("GET", to, own, asked, []))?
+    let head = await answerHead(r)?
+    if head.status != 101 || !head.newer || !agrees(head.lines, key, valueOf(asked, "sec-websocket-protocol") ?? "") {
         return Err("badResponse")
     }
     let w = socketBegin(0, false)
@@ -77,6 +90,26 @@ fn opened(url: String, headers: Array<Header>) -> Result<WebSocket, NoReply> {
     let t = fork carries(w.copy(), consume r.wire, early)
     drop t
     return Ok(w)
+}
+
+/// Whether the head `lines` of a 101 opens the WebSocket this client asked for
+/// with `key`, as RFC 6455, section 4.1 has it checked: it upgrades to a
+/// WebSocket, answers the key, and names no extension, and no protocol that is
+/// not one of `protocols`.
+fn agrees(lines: Array<Header>, key: String, protocols: String) -> Bool {
+    if (valueOf(lines, "upgrade") ?? "").toAsciiLower() != "websocket" || !lists(valueOf(lines, "connection") ?? "", "upgrade") {
+        return false
+    }
+    if (valueOf(lines, "sec-websocket-accept") ?? "") != acceptOf(key) || isSome(valueOf(lines, "sec-websocket-extensions")) {
+        return false
+    }
+    let Some(chosen) = valueOf(lines, "sec-websocket-protocol") else { return true }
+    for p in protocols.split(",") {
+        if p.trimAscii() == chosen && chosen != "" {
+            return true
+        }
+    }
+    return false
 }
 
 /// `url` with the scheme that names the same connection, `None` where it is no
@@ -207,4 +240,31 @@ test "a WebSocket's URL is ws or wss" {
     assertEq(httpUrl("ws://a") ?? "", "http://a")
     assertEq(httpUrl("wss:/a") ?? "none", "none")
     assertEq(httpUrl("http://a") ?? "none", "none")
+}
+
+test "a handshake is taken only as it was asked for" {
+    let key = "dGhlIHNhbXBsZSBub25jZQ=="
+    let rows: Array<Array<String>> = [
+        ["upgrade", "WebSocket", "connection", "keep-alive, Upgrade"],
+        ["upgrade", "WebSocket", "connection", "Upgrade", "sec-websocket-protocol", "b"],
+        ["connection", "Upgrade"],
+        ["upgrade", "h2c", "connection", "Upgrade"],
+        ["upgrade", "websocket"],
+        ["upgrade", "websocket", "connection", "Upgrade", "sec-websocket-extensions", "permessage-deflate"],
+        ["upgrade", "websocket", "connection", "Upgrade", "sec-websocket-protocol", "c"],
+        ["upgrade", "websocket", "connection", "Upgrade", "sec-websocket-protocol", "a", "sec-websocket-protocol", "b"],
+        ["upgrade", "websocket", "connection", "Upgrade", "sec-websocket-accept", acceptOf(key)],
+    ]
+    let mut seen = ""
+    for row in rows {
+        let mut lines: Array<Header> = [Header { name: "sec-websocket-accept", value: "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" }]
+        for i in 0..row.length / 2 {
+            if let Some(h) = headerOf(row[2 * i], row[2 * i + 1]) {
+                lines.push(h)
+            }
+        }
+        seen = seen + (if agrees(lines, key, "a, b") { "y" } else { "n" })
+    }
+    assertEq(seen, "yynnnnnnn")
+    assert(!agrees([], key, ""))
 }

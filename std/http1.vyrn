@@ -96,17 +96,17 @@ export fn parseHead(text: String) -> Result<RequestHead, Refused> {
         return Err(Refused { status: 501, why: "transfer-encoding is not supported", method: words[0].copy(), path: words[1].copy() })
     }
     if let Some(length) = lengthOf(headers["content-length"] ?? "0") {
-        let keeps = words[2] == "HTTP/1.1" && !closes(headers["connection"] ?? "")
+        let keeps = words[2] == "HTTP/1.1" && !lists(headers["connection"] ?? "", "close")
         return Ok(RequestHead { method: words[0].copy(), path: words[1].copy(), headers: headers, length: length, keeps: keeps })
     }
     return Err(malformed())
 }
 
-/// Whether the `Connection` value `s` holds the option `close` (RFC 9112, section
-/// 9.6).
-export to "./httpclient" fn closes(s: String) -> Bool {
-    for option in s.split(",") {
-        if option.trimAscii().toAsciiLower() == "close" {
+/// Whether the header value `s`, a list with commas, holds the option `option`,
+/// in lower case: `close` in `Connection` (RFC 9112, section 9.6), for one.
+export to "./httpclient", "./wsclient" fn lists(s: String, option: String) -> Bool {
+    for one in s.split(",") {
+        if one.trimAscii().toAsciiLower() == option {
             return true
         }
     }
