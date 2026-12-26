@@ -96,6 +96,14 @@ fn choiceInput(several: Bool) -> String
 
 The type of the input of a choice, of which a reader picks one, or any number when `several`.
 
+## DateText
+
+```vyrn
+type DateText = String where value =~ "|[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
+```
+
+A date as `YYYY-MM-DD`, or "" for none.
+
 ## ToastSeconds
 
 ```vyrn
@@ -103,6 +111,14 @@ type ToastSeconds = Int64 where value == 0 || value >= 5
 ```
 
 How long a `<Toast>` stays, in seconds: long enough to read, or 0 for until it is closed.
+
+## dayList
+
+```vyrn
+fn dayList(days: Array<DateText>) -> String
+```
+
+`days` as one text, a space between two.
 
 ## optionRows
 

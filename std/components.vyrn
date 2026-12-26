@@ -85,8 +85,20 @@ export fn choiceInput(several: Bool) -> String {
     return if several { "checkbox" } else { "radio" }
 }
 
+/// A date as `YYYY-MM-DD`, or "" for none.
+export type DateText = String where value =~ "|[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
+
 /// How long a `<Toast>` stays, in seconds: long enough to read, or 0 for until it is closed.
 export type ToastSeconds = Int64 where value == 0 || value >= 5
+
+/// `days` as one text, a space between two.
+export fn dayList(days: Array<DateText>) -> String {
+    let mut out: Array<String> = []
+    for day in days {
+        out.push(day.copy())
+    }
+    return String.join(out, " ")
+}
 
 /// `value` as a list of at most one row, which a template loops over.
 export fn optionRows<T>(value: consume Option<T>) -> Array<T> {
