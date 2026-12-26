@@ -2470,6 +2470,47 @@ fn a_lambda_handing_on_a_captured_fn_value_is_freed() {
     runs_clean("a-lambda-handing-on-a-captured-fn-value", src, "s\ns\n2\n");
 }
 
+// A stored function value may return a function value, alone or in a record it
+// builds, and each value it returns is released.
+#[test]
+fn a_function_value_that_returns_one_is_freed() {
+    let src = "type Button = { label: String, run: fn(Int64) -> Int64 }\n\
+               type Page = { title: String, kids: Array<Button> }\n\
+               let mut state: Int64 = 0\n\
+               let mut make: fn() -> Page = () -> Page { title: \"none\", kids: [] }\n\
+               fn add(n: Int64) -> Int64 { state = state + n\n return state }\n\
+               fn page() -> Page {\n\
+                 let k = state\n\
+                 let name = \"p\\{k}\"\n\
+                 return Page { title: name.copy(), kids: [Button { label: name, run: n -> add(n + k) }] }\n\
+               }\n\
+               fn show(v: consume fn() -> Page) { make = v }\n\
+               fn joiner(by: String) -> fn(String) -> String { let end = by.copy()\n return s -> \"\\{s}\\{end}\" }\n\
+               fn twice(f: fn(String) -> fn(String) -> String) -> String {\n\
+                 let g = f(\"!\")\n\
+                 return g(g(\"a\"))\n\
+               }\n\
+               fn vyrnTestMain() -> Int64 {\n\
+                 show(page)\n\
+                 let view = make.copy()\n\
+                 let first = view()\n\
+                 let run = first.kids[0].run.copy()\n\
+                 print(run(3))\n\
+                 print(view().title)\n\
+                 print(twice(joiner))\n\
+                 let makers: Array<fn(String) -> fn(String) -> String> = [joiner]\n\
+                 let make = makers[0].copy()\n\
+                 let end = make(\"?\")\n\
+                 print(end(\"b\"))\n\
+                 return 0\n\
+               }\nimport { print } from \"std/io\"\n";
+    runs_clean(
+        "a-function-value-that-returns-one",
+        src,
+        "3\np3\na!!\nb?\n0\n",
+    );
+}
+
 // A `consume` parameter of a generic instance and of a higher-order instance,
 // a stored value at a `consume fn` parameter among them (record `m7-lamval`).
 #[test]

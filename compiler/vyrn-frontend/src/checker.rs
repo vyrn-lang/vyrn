@@ -3468,17 +3468,14 @@ impl<'a> Checker<'a> {
                     self.ensure_type_exists(p, line)?;
                 }
             }
-            // A function type may not take or return a function value. The
-            // `extern` and `gen` signature refusals sit at their own sites.
+            // A function type may not take a function value. The `extern` and
+            // `gen` signature refusals sit at their own sites.
             Type::Fn(ptys, ret) => {
                 for p in ptys {
                     if self.contains_fn(p) {
                         return Err(cerr!(line, FnTypeTakesFn));
                     }
                     self.ensure_type_exists(p, line)?;
-                }
-                if self.contains_fn(ret) {
-                    return Err(cerr!(line, FnTypeReturnsFn));
                 }
                 self.ensure_type_exists(ret, line)?;
             }

@@ -513,7 +513,6 @@ rules! {
     MapKeyType { key }
         "a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or union with `impl Hashable`, found `{key}`";
     FnTypeTakesFn {} "a function type may not take another function value";
-    FnTypeReturnsFn {} "a function type may not return another function value";
     DefaultMismatch { where_, vty, ty } "{where_} defaults to {vty}, but is declared `{ty}`";
     FnTypeWhere {} "a function type cannot carry a `where` predicate";
     DuplicateField { field, record } "duplicate field `{field}` in record `{record}`";

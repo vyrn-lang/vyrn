@@ -541,10 +541,6 @@ a function type may not take another function value
 
 [Example](../compiler/vyrn-cli/tests/check/fn_types_still_rejected_where_illegal_1.vyrn)
 
-## FnTypeReturnsFn
-
-a function type may not return another function value
-
 ## DefaultMismatch
 
 {where_} defaults to {vty}, but is declared `{ty}`
