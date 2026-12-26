@@ -419,6 +419,39 @@ fn ran(line: modify Line, q: SqlQuery) -> Result<Rows, SqlError> {
     return if outside { await answer(line, asked(line, q, text, key)) } else { first }
 }
 
+/// The salted passwords of the logins so far, which take milliseconds each. The
+/// server keeps one salt for a user, so the next connection of a pool finds its own.
+let mut salteds: Map<String, Array<UInt8>> = [:]
+
+/// `password` hashed `turns` times with `salt` (PBKDF2 with HMAC-SHA-256), or what
+/// an earlier login made of the same three.
+fn saltedOnce(password: String, salt: Array<UInt8>, turns: Int64) -> Array<UInt8> {
+    let name = "\{turns},\{base64EncodeBytes(salt)},\{password}"
+    if let Some(kept) = salteds[name] {
+        return kept.copy()
+    }
+    let keyed = hmac<Sha256>(bytes(password))
+    let mut first = keyed.copy()
+    first.update(salt)
+    first.update([0, 0, 0, 1])
+    let mut turn = first.finish()
+    let mut salted = turn.copy()
+    for _ in 1..turns {
+        let mut h = keyed.copy()
+        h.update(turn)
+        turn = h.finish()
+        for k in 0..salted.length {
+            salted[k] = salted[k] ^ turn[k]
+        }
+    }
+    // A server that answers with a new salt each time fills no memory.
+    if salteds.length >= 64 {
+        salteds = [:]
+    }
+    salteds[name] = salted.copy()
+    return salted
+}
+
 /// The messages of a login with SCRAM-SHA-256 (RFC 5802, RFC 7677): what the
 /// client says first, and once the server answered, its proof and the
 /// signature that the server has to know.
@@ -441,20 +474,7 @@ fn proof(user: String, password: String, nonce: String, challenge: String) -> Re
     if !joint.startsWith(nonce) || joint.byteLength == nonce.byteLength || salt.length == 0 || turns < 1 || turns > 1000000 {
         return Err(SqlOffline("the server's login message is not SCRAM-SHA-256"))
     }
-    let keyed = hmac<Sha256>(bytes(password))
-    let mut first = keyed.copy()
-    first.update(salt)
-    first.update([0, 0, 0, 1])
-    let mut turn = first.finish()
-    let mut salted = turn.copy()
-    for _ in 1..turns {
-        let mut h = keyed.copy()
-        h.update(turn)
-        turn = h.finish()
-        for k in 0..salted.length {
-            salted[k] = salted[k] ^ turn[k]
-        }
-    }
+    let salted = saltedOnce(password, salt, turns)
     let bare = "c=biws,r=" + joint
     let whole = bytes("n=\{user},r=\{nonce},\{challenge},\{bare}")
     let key = signed(salted, bytes("Client Key"))
