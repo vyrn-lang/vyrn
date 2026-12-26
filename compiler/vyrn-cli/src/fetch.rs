@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use crate::poll::{poll, For, Waker, Watch};
 use crate::sockets::{Act, Sockets, Step, Undo, Wait};
+use crate::tls::{Clients, Sessions};
 
 /// The operations in flight and the channel their threads' replies come back on.
 pub struct Net {
@@ -42,7 +43,9 @@ pub struct Net {
     rung: bool,
     /// The sockets the module holds.
     pub sockets: Sockets,
-    tls: Arc<Tls>,
+    tls: Arc<Clients>,
+    /// The TLS sessions the module holds.
+    sessions: Sessions,
 }
 
 /// An operation that waits for its socket, or until a time.
@@ -75,39 +78,6 @@ impl Post {
     /// loop tries the operations that wait for one again.
     pub fn back(&self) {
         self.send(Post::BACK, Vec::new());
-    }
-}
-
-/// The TLS client every `https://` request of one run shares, built by the
-/// first that needs it.
-struct Tls {
-    /// DER certificates trusted beside `webpki-root-certs`: only a test harness
-    /// adds one ([`crate::wasmrun::Run::test_roots`]).
-    extra: Vec<Vec<u8>>,
-    config: std::sync::OnceLock<Result<Arc<rustls::ClientConfig>, String>>,
-}
-
-impl Tls {
-    fn config(&self) -> Result<Arc<rustls::ClientConfig>, Fail> {
-        let built = self.config.get_or_init(|| {
-            let mut roots = rustls::RootCertStore::empty();
-            roots.add_parsable_certificates(
-                webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().cloned(),
-            );
-            for der in &self.extra {
-                roots
-                    .add(rustls::pki_types::CertificateDer::from(der.clone()))
-                    .map_err(|e| e.to_string())?;
-            }
-            let provider = Arc::new(rustls::crypto::ring::default_provider());
-            let config = rustls::ClientConfig::builder_with_provider(provider)
-                .with_safe_default_protocol_versions()
-                .map_err(|e| e.to_string())?
-                .with_root_certificates(roots)
-                .with_no_client_auth();
-            Ok(Arc::new(config))
-        });
-        built.clone().map_err(|_| Fail::Untrusted)
     }
 }
 
@@ -191,10 +161,8 @@ impl Net {
             held: VecDeque::new(),
             since: 0,
             rung: false,
-            tls: Arc::new(Tls {
-                extra: test_roots,
-                config: std::sync::OnceLock::new(),
-            }),
+            tls: Arc::new(Clients::new(test_roots)),
+            sessions: Sessions::default(),
         }
     }
 
@@ -216,6 +184,12 @@ impl Net {
         if let Some(conn) = self.sockets.closed.take() {
             self.again(|p| p.act.of() == Some(conn));
         }
+    }
+
+    /// Answers the packed `request` on the module's TLS sessions as operation `id`.
+    pub fn tls(&mut self, id: i64, request: Vec<u8>) {
+        let (reply, session) = self.sessions.call(&self.tls, &request);
+        self.begin(id, Step::Done(reply, Undo::Tls(session)));
     }
 
     /// Operation `id` began and came to `step`.
@@ -317,7 +291,9 @@ impl Net {
         }
         let done = self.held.iter().position(|h| h.0 == id);
         if let Some((_, reply, undo)) = done.and_then(|k| self.held.remove(k)) {
-            if let Some(n) = self.sockets.undo(reply, undo) {
+            if let Undo::Tls(n) = undo {
+                self.sessions.undo(&reply, n);
+            } else if let Some(n) = self.sockets.undo(reply, undo) {
                 self.again(|p| p.act.of() == Some(n));
             }
         }
@@ -458,7 +434,7 @@ impl From<std::io::Error> for Fail {
 }
 
 /// Sends the packed `request` and returns the packed reply.
-fn send(request: &[u8], abort: &Abort, tls: &Tls) -> Vec<u8> {
+fn send(request: &[u8], abort: &Abort, tls: &Clients) -> Vec<u8> {
     match exchange(request, abort, tls) {
         Ok(reply) => reply,
         Err(f) => failed(f.outcome()),
@@ -529,18 +505,17 @@ impl<T: Read + Write + Send> Conn for T {}
 
 /// TLS over `tcp` to `host`, its handshake done: a certificate that does not
 /// verify is `Untrusted`, any other failure `Unreachable`.
-fn secure(tcp: std::net::TcpStream, host: &str, tls: &Tls) -> Result<Box<dyn Conn>, Fail> {
+fn secure(tcp: std::net::TcpStream, host: &str, tls: &Clients) -> Result<Box<dyn Conn>, Fail> {
     let name =
         rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|_| Fail::BadUrl)?;
-    let conn = rustls::ClientConnection::new(tls.config()?, name).map_err(|_| Fail::Unreachable)?;
+    let config = tls.trusting("").map_err(|_| Fail::Untrusted)?;
+    let conn = rustls::ClientConnection::new(config, name).map_err(|_| Fail::Unreachable)?;
     let mut s = rustls::StreamOwned::new(conn, tcp);
     while s.conn.is_handshaking() {
         if let Err(e) = s.conn.complete_io(&mut s.sock) {
             let cert = e.get_ref().and_then(|i| i.downcast_ref::<rustls::Error>());
             return Err(match cert {
-                Some(
-                    rustls::Error::InvalidCertificate(_) | rustls::Error::NoCertificatesPresented,
-                ) => Fail::Untrusted,
+                Some(e) if crate::tls::untrusted(e) => Fail::Untrusted,
                 _ => Fail::Unreachable,
             });
         }
@@ -549,7 +524,7 @@ fn secure(tcp: std::net::TcpStream, host: &str, tls: &Tls) -> Result<Box<dyn Con
 }
 
 /// One request and its response over a connection of its own.
-fn exchange(request: &[u8], abort: &Abort, tls: &Tls) -> Result<Vec<u8>, Fail> {
+fn exchange(request: &[u8], abort: &Abort, tls: &Clients) -> Result<Vec<u8>, Fail> {
     let f = crate::wire::fields(request).ok_or(Fail::BadUrl)?;
     let text = |b: &[u8]| {
         std::str::from_utf8(b)

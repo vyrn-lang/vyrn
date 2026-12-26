@@ -1,7 +1,10 @@
 //! `std/net`: each kind of socket against the program's own other end, on the embedded engine and
 //! in a native binary. A page has no sockets, so the browser shim runs none.
 
+use super::fetch::tls_server_config;
 use super::waits::on_both_engines;
+use crate::common::scratch;
+use std::io::{Read, Write};
 
 fn net_dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/net")
@@ -46,5 +49,68 @@ fn a_cancelled_operation_loses_nothing_on_both_engines() {
     assert_eq!(
         said,
         "exit Some(0)\nole\nwhole\nwhole\nok ok mixed: false\n"
+    );
+}
+
+/// A TLS server that sends back what comes, after a line `STARTTLS` in the clear where the client
+/// begins with one. It cuts the connection, with no word of TLS, at `cut`.
+fn echo() -> u16 {
+    let config = tls_server_config();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a port");
+    let port = listener.local_addr().expect("the bound port").port();
+    std::thread::spawn(move || {
+        for mut s in listener.incoming().flatten() {
+            let config = std::sync::Arc::clone(&config);
+            std::thread::spawn(move || {
+                let mut b = vec![0; 65536];
+                if matches!(s.peek(&mut b), Ok(1..)) && b[0] == b'S' {
+                    s.read_exact(&mut b[..9]).expect("the line");
+                    s.write_all(b"OK").expect("answer");
+                }
+                let conn = rustls::ServerConnection::new(config).expect("a TLS session");
+                let mut tls = rustls::StreamOwned::new(conn, s);
+                loop {
+                    match tls.read(&mut b) {
+                        Ok(3) if b.starts_with(b"cut") => return,
+                        Ok(k @ 1..) if tls.write_all(&b[..k]).is_ok() => {}
+                        _ => break,
+                    }
+                }
+                tls.conn.send_close_notify();
+                let _ = tls.flush();
+            });
+        }
+    });
+    port
+}
+
+/// TLS over a connection of `std/net`: the certificate is checked against the web's roots or the
+/// program's own, a read waits beside a write, and an end that nobody said is an error.
+#[test]
+fn tls_runs_on_a_connection_on_both_engines() {
+    let dir = scratch("net-tls");
+    let src = std::fs::read_to_string(net_dir().join("tls.vyrn")).expect("the program");
+    let own = format!("return {}\n", echo());
+    let root = include_str!("../fetch/root.pem")
+        .replace('\r', "")
+        .replace('\n', "\\n");
+    let src = (src.replace("return 1\n", &own)).replace("PEM", &root);
+    std::fs::write(dir.join("tls.vyrn"), src).expect("write the program");
+    let said = on_both_engines(&dir, "tls.vyrn");
+    assert_eq!(
+        said,
+        "exit Some(0)
+127.0.0.1: not trusted
+example.com: not trusted
+localhost: trusted
+localhost: not trusted
+quiet
+hel|lo
+both ways: true true 0
+OK
+up
+cut: the connection is closed
+done
+"
     );
 }

@@ -55,11 +55,14 @@ export type AddressDenied = {}
 /// The network has no way there, or nothing answered in the system's time.
 export type NoRoute = {}
 
+/// The other side is not who its certificate has to name (`std/tls`), and why.
+export type NotTrusted = { export why: String }
+
 /// Anything else, in the system's words.
 export type NetworkFault = { export why: String }
 
 /// Why an operation on a socket failed.
-export type NetError = HostNotFound | ConnectionRefused | ConnectionClosed | AddressInUse | AddressDenied | NoRoute | NetworkFault
+export type NetError = HostNotFound | ConnectionRefused | ConnectionClosed | AddressInUse | AddressDenied | NoRoute | NotTrusted | NetworkFault
 
 impl Show for NetError {
     fn toString(self) -> String {
@@ -70,6 +73,7 @@ impl Show for NetError {
             AddressInUse => "the address is in use",
             AddressDenied => "the address is not this program's to use",
             NoRoute => "the network has no way there",
+            NotTrusted(why) => why.copy(),
             NetworkFault(why) => why.copy(),
         }
     }
@@ -103,6 +107,8 @@ export fn netReply(f: consume Fields) -> Result<Fields, NetError> {
         AddressDenied
     } else if word == "unreachable" {
         NoRoute
+    } else if word == "untrusted" {
+        NotTrusted { why: fieldText(f, 2) }
     } else {
         NetworkFault { why: fieldText(f, 2) }
     }
@@ -119,8 +125,8 @@ fn numberAt(f: Fields, k: Int64) -> Int64 {
 }
 
 /// Which directions of a socket a value holds: 0 both, 1 the input and 2 the
-/// output of a connection that was split.
-type Side = Int64 where value >= 0 && value <= 2
+/// output of a connection that was split, 3 none, because `takeSocket` took it.
+type Side = Int64 where value >= 0 && value <= 3
 
 /// A socket this program holds. Its release closes it, or its direction.
 type Held = { id: Int64, side: Side }
@@ -136,6 +142,9 @@ fn ending(op: String, n: Int64) {
 
 impl Owned for Held {
     fn release(consume self) {
+        if self.side == 3 {
+            return
+        }
         let whole = self.side == 0 || halfEnded.has(self.id)
         if whole {
             halfEnded.remove(self.id)
@@ -151,6 +160,13 @@ impl Owned for Held {
 
 fn held(id: Int64) -> Held {
     return Held { id: id, side: 0 }
+}
+
+/// The number of `c`'s socket, for `askSocket`. The caller closes it from here.
+export fn takeSocket(c: consume Connection) -> Int64 {
+    let mut left = c
+    left.socket.side = Side(3)
+    return left.socket.id
 }
 
 /// The addresses of `host` as digits, such as `93.184.216.34` or `::1`, in the

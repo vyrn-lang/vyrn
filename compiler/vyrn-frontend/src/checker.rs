@@ -432,6 +432,7 @@ pub const RESERVED: &[&str] = &[
     "hostFetch",
     "hostSocket",
     "hostProcess",
+    "hostTls",
     "orderBefore",
     "Int64",
     "Int32",

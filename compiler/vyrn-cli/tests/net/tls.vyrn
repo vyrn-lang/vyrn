@@ -1,0 +1,101 @@
+// std/tls against the server of `tests/all/net.rs`, which sends back what comes. The test writes
+// its port and its root here.
+import { print } from "std/io"
+import { Connection, NetError, NotTrusted } from "std/net"
+import { join } from "std/task"
+import { TlsConnection, TlsOutput } from "std/tls"
+
+fn port() -> Int64 {
+    return 1
+}
+
+/// The server's root.
+fn root() -> String {
+    return "PEM"
+}
+
+fn full(n: Int64) -> Array<UInt8> {
+    let mut b: Array<UInt8> = []
+    for i in 0..n {
+        b.push(UInt8(i * 7 % 251))
+    }
+    return b
+}
+
+fn same(a: Array<UInt8>, b: Array<UInt8>) -> Bool {
+    let mut i = 0
+    while i < a.length && i < b.length && a[i] == b[i] {
+        i = i + 1
+    }
+    return i == a.length && i == b.length
+}
+
+fn pour(o: consume TlsOutput, n: Int64) -> Result<Bool, NetError> {
+    return await o.write(full(n))
+}
+
+/// Each engine words why a certificate does not verify in its own way.
+fn kind(e: NetError) -> String {
+    if let NotTrusted(_) = e {
+        return "not trusted"
+    }
+    return e.toString()
+}
+
+fn refused(host: String, roots: String) {
+    match await Connection.open("127.0.0.1", port()) {
+        Ok(c) => match await TlsConnection.over(c, host, roots) {
+            Ok(_) => print("\{host}: trusted"),
+            Err(e) => print("\{host}: \{kind(e)}"),
+        },
+        Err(e) => print("\{e}"),
+    }
+}
+
+fn all() -> Result<Bool, NetError> {
+    // The server's root is no public one, and its certificate names two hosts.
+    await refused("127.0.0.1", "")
+    await refused("example.com", root())
+    await refused("localhost", root())
+    await refused("localhost", "no certificate")
+
+    let c = await TlsConnection.over(await Connection.open("127.0.0.1", port())?, "127.0.0.1", root())?
+    match await c.readWithin(20, 10)? {
+        Some(_) => print("something came"),
+        None => print("quiet"),
+    }
+    await c.write(bytes("hello"))?
+    print(String.fromBytesOr(await c.read(3)?, "?") + "|" + String.fromBytesOr(await c.readExactly(2)?, "?"))
+    // More than the sockets hold, so the read and the write wait at the same time.
+    let n = 3000000
+    let d = c.split()
+    let t = fork pour(consume d.output, n)
+    let back = await d.input.readExactly(n)?
+    let sent = await join(t)?
+    let end = await d.input.read(10)?
+    print("both ways: \{sent} \{same(back, full(n))} \{end.length}")
+
+    // A server that asks in the clear first.
+    let plain = await Connection.open("127.0.0.1", port())?
+    await plain.write(bytes("STARTTLS\n"))?
+    print(String.fromBytesOr(await plain.readExactly(2)?, "?"))
+    let up = await TlsConnection.over(plain, "localhost", root())?
+    await up.write(bytes("up"))?
+    print(String.fromBytesOr(await up.readExactly(2)?, "?"))
+
+    // A connection that is cut is no end.
+    await up.write(bytes("cut"))?
+    match await up.read(10) {
+        Ok(b) => print("read \{b.length}"),
+        Err(e) => print("cut: \{e}"),
+    }
+    return Ok(true)
+}
+
+fn main() -> Int64 {
+    match await all() {
+        Ok(_) => print("done"),
+        Err(e) => print("failed: \{e}"),
+    }
+    return 0
+}

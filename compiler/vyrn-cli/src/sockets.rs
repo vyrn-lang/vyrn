@@ -152,6 +152,8 @@ pub enum Undo {
     Accept(u64),
     /// Nobody knows the new socket's number, so it closes.
     Open(u64),
+    /// The bytes go back to this TLS session ([`crate::tls`]).
+    Tls(u64),
 }
 
 /// An operation that began: what it still has to do.
@@ -238,7 +240,7 @@ pub struct Sockets {
 }
 
 /// The reply of these fields.
-fn reply(fields: &[&[u8]]) -> Vec<u8> {
+pub fn reply(fields: &[&[u8]]) -> Vec<u8> {
     let mut out = Vec::new();
     for f in fields {
         crate::wire::push(&mut out, f);
@@ -250,7 +252,7 @@ fn ok() -> Vec<u8> {
     reply(&[b"ok"])
 }
 
-fn refusal(word: &str, why: &str) -> Vec<u8> {
+pub fn refusal(word: &str, why: &str) -> Vec<u8> {
     reply(&[b"error", word.as_bytes(), why.as_bytes()])
 }
 
@@ -645,7 +647,7 @@ impl Sockets {
     /// Answers the number whose waiting operations go on with it.
     pub fn undo(&mut self, reply: Vec<u8>, undo: Undo) -> Option<u64> {
         let n = match undo {
-            Undo::Nothing => return None,
+            Undo::Nothing | Undo::Tls(_) => return None,
             Undo::Read(n, _) | Undo::Accept(n) | Undo::Open(n) => n,
         };
         match (undo, self.open.get_mut(&n)) {

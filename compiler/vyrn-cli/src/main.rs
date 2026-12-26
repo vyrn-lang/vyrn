@@ -238,7 +238,7 @@ fn native_compile_flags(cmd: &mut Command, target: NativeTarget) {
 }
 
 /// The flags only the link step takes; clang warns about them on a compile.
-/// A module that sends requests adds [`TLS_SYSTEM_LIBS`], and one that serves the
+/// A module that speaks TLS adds [`TLS_SYSTEM_LIBS`], and one that serves the
 /// sockets of Windows. A flag two lists name is passed once, at its first place:
 /// ld64 warns on a repeated library.
 ///
@@ -259,7 +259,7 @@ fn native_link_flags(cmd: &mut Command, uses: &nativec::Uses) {
     };
     let tls = TLS_SYSTEM_LIBS
         .iter()
-        .filter(|_| uses.op("fetch"))
+        .filter(|_| uses.op("fetch") || uses.op("tls"))
         .map(|f| f.to_string());
     let sockets = (!uses.ops.is_empty() && cfg!(windows)).then(|| "-lws2_32".to_string());
     let loads = (uses.kernels && cfg!(target_os = "linux")).then(|| "-ldl".to_string());
@@ -5740,11 +5740,15 @@ fn build_wasm2c(
     }
     for x in &uses.ops {
         match x.as_str() {
-            "fetch" => cmd.args(native.net(trusted_test_root()?.as_deref())?),
+            // Linked once for the two.
+            "fetch" | "tls" => continue,
             "socket" => cmd.arg(native.host_part(x, vyrn_codegen::toolchain::WASI_SOCKET_C)?),
             "process" => cmd.arg(native.host_part(x, vyrn_codegen::toolchain::WASI_PROCESS_C)?),
             _ => unreachable!("the host operation `{x}` has no native source"),
         };
+    }
+    if uses.op("fetch") || uses.op("tls") {
+        cmd.args(native.tls(trusted_test_root()?.as_deref(), uses.op("fetch"))?);
     }
     if uses.kernels {
         cmd.arg(native.host_part("gpu", vyrn_codegen::toolchain::GPU_C)?);

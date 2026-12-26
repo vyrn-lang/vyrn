@@ -79,6 +79,14 @@ type NoRoute = {  }
 
 The network has no way there, or nothing answered in the system's time.
 
+## NotTrusted
+
+```vyrn
+type NotTrusted = { why: String }
+```
+
+The other side is not who its certificate has to name (`std/tls`), and why.
+
 ## NetworkFault
 
 ```vyrn
@@ -90,7 +98,7 @@ Anything else, in the system's words.
 ## NetError
 
 ```vyrn
-type NetError = HostNotFound | ConnectionRefused | ConnectionClosed | AddressInUse | AddressDenied | NoRoute | NetworkFault
+type NetError = HostNotFound | ConnectionRefused | ConnectionClosed | AddressInUse | AddressDenied | NoRoute | NotTrusted | NetworkFault
 ```
 
 Why an operation on a socket failed.
@@ -112,6 +120,14 @@ fn netReply(f: consume Fields) -> Result<Fields, NetError>
 ```
 
 The reply `f` of `askSocket`, or the error it says.
+
+## takeSocket
+
+```vyrn
+fn takeSocket(c: consume Connection) -> Int64
+```
+
+The number of `c`'s socket, for `askSocket`. The caller closes it from here.
 
 ## lookupHost
 
