@@ -1460,3 +1460,45 @@ fn main() -> Int64 {
         )
     );
 }
+
+/// A generic parameter of a record type written in place binds by the fields of
+/// the argument, whatever its name and its other fields, and so does a payload.
+#[test]
+fn a_generic_record_parameter_binds_by_the_fields_of_the_argument() {
+    let dir = scratch("record-parameter");
+    let file = dir.join("s.vyrn");
+    std::fs::write(
+        &file,
+        r##"import { print } from "std/io"
+type Box<T> = { value: T }
+type Two<T> = { tag: String, value: T }
+type Deep<T> = { box: Box<T>, value: Array<T> }
+type W<T> = { value: { v: T } }
+type Empty = {}
+type Wrap<T> = Empty | W<T>
+type Name = { n: Bool, v: String }
+fn said<T: Show>(x: Wrap<T>) -> String { return match x { Empty => "none", W(c) => "\{c.v}" } }
+fn both<T: Copy, U: Show>(b: { value: Array<T> }, c: { tag: U }) -> String { return "\{b.value.length} \{c.tag}" }
+fn main() -> Int64 {
+    print(both(Deep { box: Box { value: "q" }, value: ["a", "b"] }, Two { tag: "tt" + "x", value: 3 }))
+    let f: fn(Box<Int64>) -> Int64 = b -> b.value
+    print("\{f(Box { value: 9 })}")
+    print(said(W(Name { n: true, v: "a" + "b" })))
+    return 0
+}
+"##,
+    )
+    .unwrap();
+    let out = vyrn()
+        .arg("run")
+        .arg(&file)
+        .env("VYRN_LEAK_CHECK", "1")
+        .output()
+        .expect("vyrn run");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        (out.status.code(), text.as_ref(), err.as_ref()),
+        (Some(0), "2 ttx\n9\nab\n", "")
+    );
+}
