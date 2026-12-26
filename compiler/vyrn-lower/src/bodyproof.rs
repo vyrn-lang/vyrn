@@ -1842,6 +1842,9 @@ impl<'a> Walk<'a> {
 
     /// `0 <= l` in Vyrn, each side with no negative term.
     fn order(&self, l: &Poly) -> String {
+        if let Some(d) = l.parted() {
+            return self.compared(&d, "!=");
+        }
         let (more, less) = self.sides_of(l);
         match (more.is_empty(), less.is_empty()) {
             (true, true) => format!("{} >= 0", l.c),
@@ -1858,14 +1861,19 @@ impl<'a> Walk<'a> {
 
     /// `l == 0` in Vyrn, each side with no negative term.
     fn equation(&self, l: &Poly) -> String {
+        self.compared(l, "==")
+    }
+
+    /// `l` compared by `op` with zero in Vyrn, each side with no negative term.
+    fn compared(&self, l: &Poly, op: &str) -> String {
         let (more, less) = self.sides_of(l);
         match (more.is_empty(), less.is_empty()) {
-            (_, true) => format!("{more} == {}", -l.c),
-            (true, false) => format!("{less} == {}", l.c),
+            (_, true) => format!("{more} {op} {}", -l.c),
+            (true, false) => format!("{less} {op} {}", l.c),
             (false, false) => match l.c {
-                0 => format!("{more} == {less}"),
-                c if c < 0 => format!("{more} == {less} + {}", -c),
-                c => format!("{less} == {more} + {c}"),
+                0 => format!("{more} {op} {less}"),
+                c if c < 0 => format!("{more} {op} {less} + {}", -c),
+                c => format!("{less} {op} {more} + {c}"),
             },
         }
     }

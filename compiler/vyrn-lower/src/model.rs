@@ -50,6 +50,9 @@ pub struct Logic {
 /// A monomial: the product of the atoms it lists, sorted.
 pub type Mono = Vec<usize>;
 
+/// The largest factor a printed `!=` gives its first name.
+const ROOT: i128 = 64;
+
 /// The atoms below it are locals.
 pub const ATOMS: usize = 1 << 20;
 /// An element's index, a local or a literal, is below it.
@@ -1664,6 +1667,33 @@ impl Poly {
         Some(out)
     }
 
+    /// What is at least zero where the integer `d` is not zero: its square,
+    /// less one.
+    pub fn apart(d: &Poly) -> Option<Poly> {
+        Some(d.mul(d)?.shift(-1))
+    }
+
+    /// The linear `d` of which `self` is [`Poly::apart`].
+    pub fn parted(&self) -> Option<Poly> {
+        let square = |m: &Mono| matches!(m[..], [i, j] if i == j);
+        let (first, k) = self.ts.iter().find(|(m, _)| square(m))?;
+        let first = first[0];
+        let lead = (1..=ROOT).find(|a| a * a == *k)?;
+        // Each other term of `d` meets the first one twice in the square.
+        let mut d = Poly::constant(0);
+        for (m, k) in &self.ts {
+            let rest: Mono = match m[..] {
+                [i, j] if i == first => vec![j],
+                [i, j] if j == first => vec![i],
+                [i] if i == first => Vec::new(),
+                _ => continue,
+            };
+            let by = if rest == [first] { lead } else { 2 * lead };
+            d = d.plus_term(rest, k / by);
+        }
+        (Poly::apart(&d).as_ref() == Some(self)).then_some(d)
+    }
+
     /// `self` with slot `x` replaced by `e`.
     pub fn subst(&self, x: usize, e: &Poly) -> Option<Poly> {
         let mut out = Poly::constant(self.c);
@@ -2079,6 +2109,7 @@ fn quant(
             BinOp::GtEq => vec![l.plus(&r, -1)],
             BinOp::Gt => vec![l.plus(&r, -1).shift(-1)],
             BinOp::Eq => vec![r.plus(&l, -1), l.plus(&r, -1)],
+            BinOp::NotEq => vec![Poly::apart(&l.plus(&r, -1))?],
             _ => return None,
         });
     }

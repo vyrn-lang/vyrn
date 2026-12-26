@@ -525,16 +525,7 @@ fn bounded(of: Of, e: &Expr, decls: &dyn Decls) -> Result<Option<Bounded>, crate
     let mut parts = Vec::new();
     split(body, &mut parts);
     let atoms = (parts.into_iter())
-        .map(|p| match p {
-            Expr::Binary { op, lhs, rhs, .. } if op.compare().is_some() && *op != BinOp::NotEq => {
-                Ok((
-                    arms(of, lhs, var, 1, decls)?,
-                    *op,
-                    arms(of, rhs, var, 1, decls)?,
-                ))
-            }
-            p => holds(of, p, false, var, decls),
-        })
+        .map(|p| holds(of, p, false, var, decls))
         .collect::<Result<_, _>>()?;
     let int = |x: &Expr| {
         let (mut s, mut ty) = (None, None);
@@ -556,8 +547,8 @@ fn bounded(of: Of, e: &Expr, decls: &dyn Decls) -> Result<Option<Bounded>, crate
 }
 
 /// `e`, a part of a quantifier of the clause `of` that binds `var` under
-/// `neg`: a call that answers `Bool`, as the comparison of its value with
-/// `1`, or with `0` where `neg`.
+/// `neg`: a comparison, or a call that answers `Bool`, as the comparison of
+/// its value with `1`, or with `0` where `neg`.
 fn holds(
     of: Of,
     e: &Expr,
@@ -571,6 +562,14 @@ fn holds(
             expr,
             ..
         } => return holds(of, expr, !neg, var, decls),
+        Expr::Binary { op, lhs, rhs, .. } if op.compare().is_some() => {
+            let op = if neg { negated(*op) } else { *op };
+            return Ok((
+                arms(of, lhs, var, 1, decls)?,
+                op,
+                arms(of, rhs, var, 1, decls)?,
+            ));
+        }
         Expr::Call {
             name,
             type_args,

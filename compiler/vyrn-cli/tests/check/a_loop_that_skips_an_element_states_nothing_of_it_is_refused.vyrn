@@ -1,0 +1,15 @@
+// The loop never reads the first element.
+fn missing(xs: Array<Int64>, key: Int64) -> Bool where value ==> all(k in 0..xs.length, xs[k] != key) {
+    let mut i = 1
+    while i < xs.length where 1 <= i && all(k in 1..i, xs[k] != key) && decreases(xs.length - i) {
+        if xs[i] == key {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn main() -> Int64 {
+    return 0
+}

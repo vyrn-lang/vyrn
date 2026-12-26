@@ -1,0 +1,38 @@
+// `!=` in a quantifier, and a comparison under `!`: the loop keeps it, `any`
+// takes it, and a caller uses it.
+fn missing(xs: Array<Int64>, key: Int64) -> Bool
+where (value ==> all(k in 0..xs.length, !(xs[k] == key))) && (!value ==> any(k in 0..xs.length, !(xs[k] != key))) {
+    let mut i = 0
+    while i < xs.length where 0 <= i && all(k in 0..i, !(xs[k] == key)) && decreases(xs.length - i) {
+        if xs[i] == key {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn other(xs: Array<Int64>, key: Int64) -> Bool where value ==> any(k in 0..xs.length, xs[k] != key) {
+    let mut i = 0
+    while i < xs.length where 0 <= i && decreases(xs.length - i) {
+        if xs[i] != key {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn firstIsNot(xs: Array<Int64>, key: Int64) -> Bool where value ==> all(k in 0..1, xs[k] != key) {
+    if xs.length == 0 {
+        return false
+    }
+    return missing(xs, key)
+}
+
+fn main() -> Int64 {
+    if missing([1, 2], 3) && !missing([1, 2], 2) && other([1, 2], 1) && !other([1], 1) && firstIsNot([4], 5) {
+        return 0
+    }
+    return 1
+}

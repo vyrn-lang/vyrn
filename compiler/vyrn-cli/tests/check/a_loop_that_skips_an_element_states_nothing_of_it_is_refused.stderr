@@ -1,0 +1,1 @@
+a_loop_that_skips_an_element_states_nothing_of_it_is_refused.vyrn:2:4: the proof of `missing` does not hold: `omega; bounds` finds no polynomial proof of `result`, at the goal `xs.length >= 0, i >= 1, i >= xs.length, k >= 0, xs.length > k |- key != xs[k]`
