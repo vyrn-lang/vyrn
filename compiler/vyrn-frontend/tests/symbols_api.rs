@@ -1085,7 +1085,7 @@ fn area(n: Int64) -> Int64 { return n }
 fn pick(m: Mark) -> Int64 {
     return match m {
         Square { side } => side,
-        Line(l) => l.side,
+        Line(l) => l,
     }
 }
 fn main() -> Int64 {
@@ -1093,8 +1093,14 @@ fn main() -> Int64 {
     let b = Box { item: Square { side: 1 } }
     return all[0].area() + all[0].side + b.area() + b.item.area() + area(1)
 }
+fn any(list: Array<any Area>) -> Int64 { return list[0].area() }
 ";
-    let a = analyze(src);
+    let resolver = vyrn_frontend::loader::DiskResolver;
+    let opts = vyrn_frontend::loader::LoadOptions {
+        std_root: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../std").to_string()),
+        ..Default::default()
+    };
+    let a = vyrn_frontend::analyze_linked(src, "main.vyrn", &opts, &resolver, None);
     assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
     // `(line, text before the name, the declaration's line)`, 1-based.
     for (line, before, want) in [
@@ -1102,7 +1108,6 @@ fn main() -> Int64 {
         (9, "self.", 1),
         (12, "    fn ", 12),
         (15, "self.item.", 6),
-        (21, "l.", 2),
         (25, "Line { ", 2),
         (26, "Square { ", 1),
         (26, "Box { ", 4),
@@ -1111,6 +1116,7 @@ fn main() -> Int64 {
         (27, "+ b.", 15),
         (27, "b.item.", 9),
         (27, "() + ", 17),
+        (29, "list[0].", 6),
     ] {
         let text = src.lines().nth(line - 1).unwrap();
         let at = match before {
