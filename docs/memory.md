@@ -346,7 +346,10 @@ one owner is not enough:
 Each sentence is followed by `fix:` lines. `compiler/vyrn-cli/tests/all/refusals.rs`
 holds one minimal program per refusal and pins its whole sentence.
 
-Module state is not released at exit; it lives until the process ends.
+Module state is not released at exit; it lives until the process ends. An
+audited build releases it before its report: first the bindings whose release
+runs a declared `release`, then, once the tasks those releases forked have
+ended, the rest.
 
 ## The run-time layout
 

@@ -602,10 +602,28 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     fill_named(&mut m, init_index, init, "module state")?;
     // Before the drain: a global of a declared generic release reaches only the teardown, and its
     // instance must be on a worklist the drain still reads (`vyrn-lower`'s `<teardown>` root).
+    //
+    // In a program that waits, a release may fork, as one that closes a socket does, and what it
+    // forks runs before the report. So the bindings whose release runs a body go first, and
+    // plain memory, the run queue's among it, after those tasks.
+    let forks = |ty: &Type| cx.waits.is_some() && runs_release(&cx, ty);
     if let Some(ti) = teardown_index {
-        let t = emit_here(&mut m, &cx, |log| lower_globals_teardown(log, program, &cx))?;
+        let t = emit_here(&mut m, &cx, |log| {
+            lower_globals_teardown(log, program, &cx, |ty| !forks(ty))
+        })?;
         fill_named(&mut m, ti, t, "module state teardown")?;
     }
+    let first_teardown = match teardown_index {
+        Some(_) if (program.globals.iter()).any(|g| forks(&cx.globals[&g.name].1)) => {
+            let ti = m.reserve_func(&[], &[]);
+            let t = emit_here(&mut m, &cx, |log| {
+                lower_globals_teardown(log, program, &cx, forks)
+            })?;
+            fill_named(&mut m, ti, t, "module state teardown")?;
+            Some(ti)
+        }
+        _ => None,
+    };
 
     // Drain the instances the bodies discovered, then the shapes, then the dispatchers, until
     // none is left. One body may discover more of any kind, so each turn rereads the lists.
@@ -760,11 +778,55 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
             .ins(&Instruction::I64Store(mem_arg(0, 3)));
         m.fill(o.hit, b)?;
     }
+    // The run queue, in a program that waits: each task's root, `main` 0 and each waiting
+    // export from 1, and `$mainDone(code, status)`, the end of a `main` that waits. A cancelled
+    // `main` exits 1.
+    let run_queue = |n: &str| cx.task(n, 0);
+    let queue = match cx.waits {
+        Some(w) => Some((w, run_queue("taskBegin")?, run_queue("taskSettle")?)),
+        None => None,
+    };
+    let finish = match queue {
+        Some(_) => Some(run_queue("taskFinish")?),
+        None => None,
+    };
+    // The end of `main`, with its exit code on the stack. While a task runs, the exit waits
+    // for `__vyrn_wake` to find that none does.
+    let main_end = match queue {
+        Some(_) => Some(run_queue("mainEnd")?),
+        None => None,
+    };
+    // Whether the first teardown ran.
+    let torn = first_teardown.map(|_| m.reserve(4, 4));
     // What follows `main`, with its exit code on the stack: `_start` runs it after a `main`
-    // that does not wait, and `$mainDone` after one that does, wherever it finishes.
-    let tail = |b: &mut Frame| {
+    // that does not wait, and `$mainDone` after one that does, wherever it finishes. `ran` is
+    // the result of the function it ends, where that has one.
+    let tail = |b: &mut Frame, ran: Option<u32>| {
         // Both trap paths write to fd 2 first, so need no flush.
         flush(b, cx.rt.write_all);
+        if let (Some(at), Some(end), Some(ti)) = (torn, main_end, first_teardown) {
+            let code = b.local(ValType::I64);
+            b.ins(&Instruction::LocalSet(code))
+                .ins(&Instruction::I32Const(at as i32))
+                .ins(&Instruction::I32Load(word()))
+                .ins(&Instruction::I32Eqz)
+                .ins(&Instruction::If(BlockType::Empty))
+                .ins(&Instruction::I32Const(at as i32))
+                .ins(&Instruction::I32Const(1))
+                .ins(&Instruction::I32Store(word()))
+                .ins(&Instruction::Call(ti));
+            b.instrument_since(b.here() - 1);
+            b.ins(&Instruction::LocalGet(code))
+                .ins(&Instruction::Call(end))
+                .ins(&Instruction::If(BlockType::Empty));
+            if let Some(ran) = ran {
+                b.ins(&Instruction::LocalGet(ran));
+            }
+            b.ins(&Instruction::Return)
+                .ins(&Instruction::End)
+                .ins(&Instruction::End)
+                .ins(&Instruction::LocalGet(code));
+        }
         if let Some((at, ..)) = log_open {
             b.ins(&Instruction::I32Const(at as i32))
                 .ins(&Instruction::I32Load(word()))
@@ -786,24 +848,6 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
             .ins(&Instruction::I32WrapI64)
             .ins(&Instruction::Call(wasi.at("proc_exit")));
     };
-    // The run queue, in a program that waits: each task's root, `main` 0 and each waiting
-    // export from 1, and `$mainDone(code, status)`, the end of a `main` that waits. A cancelled
-    // `main` exits 1.
-    let run_queue = |n: &str| cx.task(n, 0);
-    let queue = match cx.waits {
-        Some(w) => Some((w, run_queue("taskBegin")?, run_queue("taskSettle")?)),
-        None => None,
-    };
-    let finish = match queue {
-        Some(_) => Some(run_queue("taskFinish")?),
-        None => None,
-    };
-    // The end of `main`, with its exit code on the stack. While a task runs, the exit waits
-    // for `__vyrn_wake` to find that none does.
-    let main_end = match queue {
-        Some(_) => Some(run_queue("mainEnd")?),
-        None => None,
-    };
     let ended = |b: &mut Frame| {
         if let Some(end) = main_end {
             let code = b.local(ValType::I64);
@@ -816,7 +860,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
                 .ins(&Instruction::End)
                 .ins(&Instruction::LocalGet(code));
         }
-        tail(b);
+        tail(b, None);
     };
     let main_done = (finish.filter(|_| main_waits)).map(|finish| {
         m.func(&[ValType::I64, ValType::I32], &[], &[], 0, |b| {
@@ -1043,7 +1087,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
                 .ins(&Instruction::I64GeS)
                 .ins(&Instruction::If(BlockType::Empty))
                 .ins(&Instruction::LocalGet(code));
-            tail(b);
+            tail(b, Some(n));
             b.ins(&Instruction::End).ins(&Instruction::LocalGet(n));
         });
         m.export("__vyrn_wake", export);
@@ -3204,14 +3248,22 @@ fn runs_release(cx: &Cx<'_>, ty: &Type) -> bool {
     !cx.world.ownership.proto.declared_releases(&ty).is_empty()
 }
 
-/// The module-state teardown, emitted only in an audited build: every global released in
-/// reverse declaration order. Module state outlives `main`, so without it every global that
+/// The module-state teardown, emitted only in an audited build: every global whose type `of`
+/// accepts released in reverse declaration order. Module state outlives `main`, so without it every global that
 /// owns heap would count as residue.
-fn lower_globals_teardown(m: &mut Log, program: &Program, cx: &Cx<'_>) -> Result<Frame, String> {
+fn lower_globals_teardown(
+    m: &mut Log,
+    program: &Program,
+    cx: &Cx<'_>,
+    of: impl Fn(&Type) -> bool,
+) -> Result<Frame, String> {
     let mut b = Frame::new(&[], &[], &[], 0);
     let mut f = top_level(cx);
     for g in program.globals.iter().rev() {
         let (place, ty) = cx.globals[&g.name].clone();
+        if !of(&ty) {
+            continue;
+        }
         if let Some(rel) = f.rel_for(&ty, g.line)? {
             f.emit_rel(m, &mut b, place, &rel, g.line)?;
         }
