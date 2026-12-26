@@ -492,6 +492,23 @@ fn a_trap_releases_the_handles_its_task_held() {
     );
 }
 
+/// A generic function that only a `test` calls has no judged body, and still waits where it
+/// writes `await`.
+#[test]
+fn a_test_waits_for_a_generic_function() {
+    let out = vyrn()
+        .args(["test", "generic_in_test.vyrn"])
+        .current_dir(waits_dir())
+        .output()
+        .expect("run vyrn test");
+    assert!(
+        out.status.success() && norm(&out.stdout).contains("1 passed, 0 failed"),
+        "{}{}",
+        norm(&out.stdout),
+        norm(&out.stderr)
+    );
+}
+
 /// A fork of a call whose result crosses in its words (`Option<Int64>`, a record of two
 /// `Int64`), or in the parameter it returns, lands the result in the task's block on every host.
 #[test]
