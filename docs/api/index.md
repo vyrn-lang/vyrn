@@ -20,9 +20,9 @@
 - [std/content](std/content.md) — Data files and Markdown pages as typed values, read while a program compiles.
 - [std/contract](std/contract.md) — Check a module against a module contract.
 - [std/cookies](std/cookies.md) — Cookies: the ones a request sends, and the `Set-Cookie` line of a response.
-- [std/decimal](std/decimal.md) — `Decimal`, a decimal number held exactly: `0.1 + 0.2 == 0.3`, for prices
 - [std/crypto](std/crypto.md) — Hashes, signatures and random bytes for keys, tokens and other secrets.
 - [std/csrf](std/csrf.md) — CSRF tokens: proof that a form or a request came from a page this server
+- [std/decimal](std/decimal.md) — `Decimal`, a decimal number held exactly: `0.1 + 0.2 == 0.3`, for prices
 - [std/deflate](std/deflate.md) — Compression: DEFLATE (RFC 1951) and its gzip form (RFC 1952), which
 - [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.
 - [std/dom](std/dom.md) — The program's side of a mounted view: what `web/vyrn-dom.js` calls after each
@@ -104,7 +104,6 @@
 - [std/theme](std/theme.md) — A design system as data: tokens, and the values each variant may take.
 - [std/tile](std/tile.md) — Integer matrix tiles: `mmaInt8` and `mmaUInt8`, the CPU oracle a GPU tile
 - [std/time](std/time.md) — Wall-clock time at the host boundary, the calendar, and dates as text.
-- [std/time](std/time.md) — Wall-clock time at the host boundary, and a pure calendar breakdown.
 - [std/tls](std/tls.md) — TLS on a connection of `std/net`: what a client says and hears is encrypted,
 - [std/tw](std/tw.md) — Theme-derived utility classes as a checked type. `tw(theme)` reads
 - [std/tw.editor](std/tw.editor.md) — Editor support for the theme modules `std/tw` writes.
@@ -119,6 +118,6 @@
 - [std/vyx](std/vyx.md) — The `.vyx` single-file component compiler, in comptime-pure Vyrn.
 - [std/vyx-hints](std/vyx-hints.md) — Accessibility, security and performance rules for `.vyx` components.
 - [std/vyx.editor](std/vyx.editor.md) — Editor support for the `.vyx` files `std/vyx` claims.
-- [std/zone](std/zone.md) — Time zones: the clock a place shows at an instant, and the instant a clock
 - [std/websocket](std/websocket.md) — Two-way WebSockets: a function that talks with one client, and topics that
+- [std/zone](std/zone.md) — Time zones: the clock a place shows at an instant, and the instant a clock
 - [std/zstd](std/zstd.md) — Zstandard compression (RFC 8878), which browsers, servers and the `zstd`

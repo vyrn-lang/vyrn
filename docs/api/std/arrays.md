@@ -166,10 +166,11 @@ runs once per element; the sort is `sortWith`'s.
 ## Array.slice
 
 ```vyrn
-fn Array.slice<T>(self: Array<T>, start: Int64 where value >= 0 && value <= self.length, end: Int64 where value >= start && value <= self.length) -> Array<T> where value.length == end - start
+fn Array.slice<T>(self: Array<T>, start: Int64 where value >= 0 && value <= self.length, end: Int64 where value >= start && value <= self.length = self.length) -> Array<T> where value.length == end - start
 ```
 
 Copies of the elements from `start` up to `end`, which is not included.
+Without `end`, the rest of `self`.
 
 ## Array.insertAt
 
@@ -221,7 +222,7 @@ their keys come, and each group the order of its elements.
 fn Array.includes<T>(self: Array<T>, x: T) -> Bool
 ```
 
-Whether an element equals `x`.
+Whether an element of `self` equals `x`.
 
 ## Array.indexOf
 
