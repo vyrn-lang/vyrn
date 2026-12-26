@@ -1328,9 +1328,6 @@ rules! {
         assignable place: a variable (`xs.push(v)`), a \
         record field (`r.xs.push(v)`), or an array element \
         (`a[i].push(v)`), not a temporary or a deeper chain.";
-    TemplateNoHole { name }
-        "a tagged template `{name}\"..\"` needs at least one `\\{{ }}` \
-        interpolation; use a plain string otherwise";
     UnexpectedToken { found } "unexpected token in expression: {found}";
     InInterpolation { detail } "in interpolation: {detail}";
     InterpolationTrailing { src } "unexpected tokens after interpolation expression `{src}`";

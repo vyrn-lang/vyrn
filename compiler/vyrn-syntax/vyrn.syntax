@@ -465,7 +465,6 @@ Args = '(' -nostruct(list Expr sep ',' until ')') ')'
 Primary = &(ident '->') Lambda
         / !?nostruct &(ident '.' ident '{') NsStruct
         / &(ident nonl string) ( 'vyrn' tagged
-                               / &(ident plainStr) t:ident ^TemplateNoHole(name=t)@t
                                / Tagged )
         / &('forall' ident ':') Forall
         / &(('all' / 'any') '(' ident 'in') Bounded

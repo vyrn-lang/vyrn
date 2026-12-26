@@ -702,6 +702,7 @@ fn applied(t: &mut Type, named: &HashSet<String>) {
 /// Returns the value types it refuses, by line, which the check reports
 /// before its own.
 pub fn before_check(program: &mut Program) -> Vec<crate::diagnostics::Diagnostic> {
+    tag_holes(program);
     refine_kinds(program);
     assoc_params(program);
     named_consts(program);
@@ -715,6 +716,61 @@ pub fn before_check(program: &mut Program) -> Vec<crate::diagnostics::Diagnostic
     proofs(program);
     let refusal = |(line, r)| crate::diagnostics::Diagnostic::refusal(line, 0, "check", r);
     refused.into_iter().map(refusal).collect()
+}
+
+/// The function of `impl T { .. }` that takes what a hole holds, for a tag
+/// whose second parameter is an `Array<T>`.
+pub const HOLE: &str = "hole";
+
+/// Makes each hole of a tag that takes an `Array<T>` the call `T.hole(e)`,
+/// where the module of `T` declares it. Any other hole stays the `value(e)`
+/// the parser wrote.
+fn tag_holes(program: &mut Program) {
+    let makers: HashMap<&str, &str> = (program.functions.iter())
+        .filter_map(|f| {
+            let written = program.spellings.written(&f.name);
+            crate::ast::owner_of(written).filter(|(_, n)| *n == HOLE)?;
+            let Type::Named(made) = &f.ret else {
+                return None;
+            };
+            Some((made.as_str(), f.name.as_str()))
+        })
+        .collect();
+    if makers.is_empty() {
+        return;
+    }
+    let tags: HashMap<String, String> = (program.functions.iter())
+        .filter_map(|f| {
+            let [_, holes] = &f.params[..] else {
+                return None;
+            };
+            let Type::Named(t) = holes.ty.array_of()? else {
+                return None;
+            };
+            let maker = makers.get(t.as_str())?;
+            Some((f.name.to_string(), maker.to_string()))
+        })
+        .collect();
+    crate::project::walk_program(program, &mut |e| {
+        let Expr::Call { name, args, .. } = e else {
+            return;
+        };
+        let (Some(maker), [_, Expr::Call { name, args, .. }]) =
+            (tags.get(name.as_str()), &mut args[..])
+        else {
+            return;
+        };
+        let ("@list", [Expr::ArrayLit { elems, .. }]) = (name.as_str(), &mut args[..]) else {
+            return;
+        };
+        for hole in elems {
+            if let Expr::Call { name, .. } = hole {
+                if name == "value" {
+                    name.clone_from(maker);
+                }
+            }
+        }
+    });
 }
 
 /// Writes the members of each impl that writes none, `impl Eq for P {}`,

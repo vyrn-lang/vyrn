@@ -3561,13 +3561,6 @@ impl Recognizer<'_> {
                             && (me.string(true)? || (me.committed(p0) && me.expected("\"\\\"\"")?)))
                         || { me.back(p0); false }
                     })
-                    || ({
-                        let p0 = me.save();
-                        ((matches!(me.peek(), Tok::Ident(_)) && matches!(me.ahead(1), Tok::Str(_)))
-                            && ({ let from = me.cur; (me.eat_if(matches!(me.peek(), Tok::Ident(_))) || (me.committed(p0) && me.expected("\"_\"")?)) && ({ let l_t = Capture { from, to: me.cur };
-                            (me.refuse((me.line_of(l_t), me.col_of(l_t)), |me| rule!(TemplateNoHole, name = me.text(l_t)))? || (me.committed(p0) && me.refuse((me.line_of(l_t), me.col_of(l_t)), |me| rule!(TemplateNoHole, name = me.text(l_t)))?)) }) }))
-                        || { me.back(p0); false }
-                    })
                     || me._tagged()?
                 ) || (me.committed(p0) && me.expected("\"_\"")?)))
                 || { me.back(p0); false }

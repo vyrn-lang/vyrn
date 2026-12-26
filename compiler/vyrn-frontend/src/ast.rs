@@ -5092,6 +5092,10 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
                 form: CallForm::Method,
                 ..
             } if args.first().is_some_and(|recv| (self.1)(name, recv)) => {}
+            // A hole of a tag may be what the tag's own type makes of it.
+            Expr::Call { name, .. } if name == "value" => {
+                self.0.extend(["value", crate::ctor::HOLE]);
+            }
             Expr::Call { name, .. } | Expr::TryConstruct { name, .. } | Expr::Var { name, .. } => {
                 self.0.push(name)
             }

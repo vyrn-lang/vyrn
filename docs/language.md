@@ -189,7 +189,18 @@ print("\{w} by \{h} is \{w * h}")
 
 A value renders if it is a number, a `Bool`, a `String`, or its type has `impl Show`. Anything else is refused, with a hint to add the impl.
 
-A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(["a ", " b"], [value(x)])`: the literal parts arrive as `Array<String>` and the holes as `Array<Value>`, where `Value = IntVal | StrVal | BoolVal`, each a record of one `value`. A hole is always data and never structure, which is how a `sql` tag builds a parameterized query that no input can inject into.
+A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(["a ", " b"], [value(x)])`: the literal parts arrive as `Array<String>` and the holes as `Array<Value>`, where `Value = IntVal | StrVal | BoolVal`, each a record of one `value`. A literal with no hole gives one part and no value. A hole is always data and never structure, which is how a `sql` tag builds a parameterized query that no input can inject into.
+
+A tag may take its holes as a type of its own. Where its second parameter is an `Array<T>` and the module of `T` declares `hole` in `impl T`, each hole is `T.hole(x)`, so its signature says what a hole holds. `std/sql` takes every type that implements `ToSql`:
+
+```vyrn
+impl Query {
+    fn hole<T: ToSql>(x: T) -> Query {
+        return x.toSql()
+    }
+}
+export fn sql(parts: Array<String>, holes: consume Array<Query>) -> Query { .. }
+```
 
 `template"..."` builds the `Template` record `{ parts: Array<String>, values: Array<Value> }` without calling anything. `vyrn"..."` is a code quote; see [Generators](#generators).
 

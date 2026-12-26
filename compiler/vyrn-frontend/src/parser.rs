@@ -4075,8 +4075,10 @@ impl<'a> Build<'a> {
             Event::Open(Kind::Tagged, _) => {
                 self.at += 1;
                 let tag = self.ident();
-                let Tok::TemplateStr { parts, exprs } = self.advance() else {
-                    unreachable!("a plain string after a tag is TemplateNoHole")
+                let (parts, exprs) = match self.advance() {
+                    Tok::TemplateStr { parts, exprs } => (parts, exprs),
+                    Tok::Str(s) => (vec![s], Vec::new()),
+                    _ => unreachable!("`tagged` is a string"),
                 };
                 let e = self.tagged_template(tag, parts, &exprs, line);
                 self.at += 1;
@@ -4344,7 +4346,8 @@ impl<'a> Build<'a> {
 
     /// Desugars a tagged template `tag"a\{e}b"` into
     /// `tag(list([parts..]), list([value(e)..]))`, each value boxed in the built-in
-    /// `Value`. Needs at least one hole.
+    /// `Value`, or in the tag's own type (`ctor::tag_holes`). With no hole the
+    /// second list is `[]`, which takes its type from the tag.
     fn tagged_template(
         &mut self,
         tag: String,
@@ -4368,7 +4371,10 @@ impl<'a> Build<'a> {
             line,
         };
         // `@list` is unlexable, like `@str`.
-        let wrap = |e| Expr::call("@list", vec![e], line);
+        let wrap = |e: Expr| match &e {
+            Expr::ArrayLit { elems, .. } if elems.is_empty() => e,
+            _ => Expr::call("@list", vec![e], line),
+        };
         // The built-in `template` tag yields the `Template` record; any other tag is a
         // call `tag(parts, values)`.
         if tag == "template" {

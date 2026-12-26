@@ -1,0 +1,43 @@
+// A tag whose second parameter is an `Array<T>` takes each hole as the `T`
+// that `T.hole` makes of it, so a hole holds what the tag's module accepts.
+
+type Part = { text: String }
+
+protocol Shown {
+    fn shown(self) -> Part
+}
+
+impl Part {
+    fn hole<X: Shown>(x: X) -> Part {
+        return x.shown()
+    }
+}
+
+impl Shown for Float64 {
+    fn shown(self) -> Part {
+        return Part { text: "a float" }
+    }
+}
+
+impl<T: Shown> Shown for Option<T> {
+    fn shown(self) -> Part {
+        return match self {
+            Some(x) => x.shown(),
+            None => Part { text: "nothing" },
+        }
+    }
+}
+
+fn note(parts: Array<String>, holes: Array<Part>) -> String {
+    let mut out = parts[0].copy()
+    for k in 0..holes.length {
+        out = out + holes[k].text + parts[k + 1]
+    }
+    return out
+}
+
+fn main() -> Int64 {
+    let none: Option<Float64> = None
+    let plain = note"no hole"
+    return plain.byteLength + note"\{1.5} and \{none}, \{Some(2.5)}".byteLength
+}
