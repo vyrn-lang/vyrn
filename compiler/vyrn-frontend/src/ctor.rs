@@ -151,6 +151,7 @@ fn refinement(name: String, base: Type, predicate: Option<Expr>, members: Vec<Ty
         proved: false,
         written: None,
         sum: None,
+        released: false,
         name,
         exported: false,
         export_to: Vec::new(),

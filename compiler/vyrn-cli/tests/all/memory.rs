@@ -1989,26 +1989,45 @@ import { print } from "std/io"
 
 #[test]
 fn a_store_runs_the_declared_release_of_what_it_displaces() {
-    let dir = std::env::temp_dir().join(format!("vyrn-declared-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("declared.vyrn");
-    std::fs::write(&file, common::with_imports(&DECLARED)).unwrap();
-    let run = Command::new(env!("CARGO_BIN_EXE_vyrn"))
-        .env("VYRN_LEAK_CHECK", "1")
-        .arg("run")
-        .arg(&file)
-        .output()
-        .expect("vyrn run");
-    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(
-        (
-            run.status.code(),
-            String::from_utf8_lossy(&run.stdout).replace('\r', "")
-        ),
-        (Some(0), "released\nreleased\nend\nreleased\n".to_string()),
-        "the free audit: {}",
-        String::from_utf8_lossy(&run.stderr)
+        audited_run("declared", DECLARED),
+        (Some(0), "released\nreleased\nend\nreleased\n".to_string())
     );
+}
+
+// A type of numbers alone, such as a socket's, that says how it is released: its
+// release runs wherever a value of it ends, as a part of a value without heap too.
+const HANDLES: &str = r#"type Handle = { id: Int64 }
+
+type Pair = { left: Handle, right: Handle }
+
+impl Owned for Handle {
+    fn release(consume self) {
+        print("closed \{self.id}")
+    }
+}
+
+fn main() -> Int64 {
+    let pair = Pair { left: Handle { id: 1 }, right: Handle { id: 2 } }
+    let many = [Handle { id: 3 }]
+    let moved = Some(pair.left.id)
+    let mut kept = Pair { left: Handle { id: 4 }, right: Handle { id: 5 } }
+    kept.left = Handle { id: 6 }
+    print("end \{many.length}")
+    return 0
+}
+"#;
+
+#[test]
+fn a_part_that_is_a_number_runs_its_declared_release() {
+    let (code, said) = audited_run("handles", HANDLES);
+    let mut closed: Vec<&str> = said.lines().collect();
+    assert_eq!((code, closed[0], closed[1]), (Some(0), "closed 4", "end 1"));
+    closed.sort_unstable();
+    let want = [
+        "closed 1", "closed 2", "closed 3", "closed 4", "closed 5", "closed 6", "end 1",
+    ];
+    assert_eq!(closed, want);
 }
 
 // A payload binder read out of a scrutinee the frame owns, handed to a
@@ -2094,7 +2113,8 @@ fn audited_run(stem: &str, src: &str) -> (Option<i32>, String) {
         .output()
         .expect("vyrn run");
     let _ = std::fs::remove_dir_all(&dir);
-    let text = String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr);
+    let text =
+        String::from_utf8_lossy(&o.stdout).replace('\r', "") + &String::from_utf8_lossy(&o.stderr);
     (o.status.code(), text)
 }
 

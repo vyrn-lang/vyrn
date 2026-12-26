@@ -1074,6 +1074,9 @@ pub struct TypeDecl {
     /// [`crate::types::decl_map`] sets it, so a program's own declarations hold
     /// `None` and none goes stale when a pass rewrites a member.
     pub sum: Option<Cases>,
+    /// Whether an `impl Owned` states the release of this type. Only
+    /// [`crate::types::decl_map`] sets it, as it does `sum`.
+    pub released: bool,
     pub line: usize,
 }
 
