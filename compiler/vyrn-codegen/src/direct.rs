@@ -3310,11 +3310,19 @@ fn lower_body(
             (has(Extern) || stores, has(Extern) || has(ModuleState))
         }
     };
+    // A value whose release runs a body, such as one that closes a socket, has no second
+    // copy: each copy would run it.
+    let runs_release = |t: &Type| {
+        !(cx.world.ownership.proto)
+            .declared_releases(&cx.sub(t))
+            .is_empty()
+    };
     // The fourth part: the caller's value is released before the copy-out stores over it.
     let deep_in = |t: &Type| {
         touches
             && !cx.resolve(t).is_string()
             && vyrn_frontend::declared::owns_heap(&cx.sub(t), &cx.types)
+            && !runs_release(t)
     };
     let mut copy_out: Vec<(u32, Place, Repr, Type, bool)> = Vec::new();
     // A waiting frame takes its parameters in on its first call only; a later one restores them.
@@ -3357,6 +3365,13 @@ fn lower_body(
                         cx_fn.copy_stack(m, &mut b, &p.ty, f.line)?;
                     }
                     b.ins(&Instruction::LocalSet(own));
+                    // An array that has no copy moves in, and its place is the empty one,
+                    // block 0, until it moves back.
+                    if touches && cx.resolve(&p.ty).array_of().is_some() && runs_release(&p.ty) {
+                        b.ins(&Instruction::LocalGet(local));
+                        b.ins(&Instruction::I32Const(0));
+                        b.ins(&cx.store(&p.ty, 0));
+                    }
                     Place::Local(own)
                 }
                 Repr::Unit => return unsupported("a `modify` parameter of Unit", f.line),

@@ -1,0 +1,32 @@
+// A function that changes an array and reads module state gets the array itself,
+// not a copy, where its elements run a release of their own: each runs once.
+import { print } from "std/io"
+
+type Door = { name: String }
+
+let mut closed = 0
+
+let mut doors: Array<Door> = []
+
+impl Owned for Door {
+    fn release(consume self) {
+        closed = closed + 1
+        print("close \{self.name}")
+    }
+}
+
+fn leave(xs: modify Array<Door>, at: Int64 where value >= 0 && value < xs.length) -> Door {
+    print("\{closed} closed, \{doors.length} in the hall")
+    return xs.swapRemove(at)
+}
+
+fn main() -> Int64 {
+    let mut own: Array<Door> = [Door { name: "a" }, Door { name: "b" }]
+    let first = leave(own, 0)
+    print("took \{first.name}, \{own.length} left")
+    doors.push(Door { name: "c" })
+    doors.push(Door { name: "d" })
+    let last = leave(doors, 1)
+    print("took \{last.name}, \{doors.length} left")
+    return 0
+}

@@ -374,7 +374,9 @@ The target is wasm32. A pointer is 4 bytes.
   module state that is an aggregate or owns heap can hold it during the call,
   so the callee uses that address unless it may store into such state (`read`)
   or read or store any module state (`modify`); then it copies the argument
-  in, and a `modify` one back out at return. A `consume` aggregate argument is
+  in, and a `modify` one back out at return. A `modify` array whose elements
+  run a declared `release` has no copy: it moves in and back out, and module
+  state that held it is empty until the return. A `consume` aggregate argument is
   used at its address: during the call only the callee touches it, because
   every call passes an out-pointer apart from it, and the caller never reads
   it after. An `export` or `gen` function with an aggregate result copies it.
