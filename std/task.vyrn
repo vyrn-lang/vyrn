@@ -153,7 +153,7 @@ export fn newBell() -> Bell {
     return Bell { id: newOp() }
 }
 
-/// Waits until the next `ring` of `b`.
+/// Waits until the next `ringBell` of `b`.
 export fn awaitBell(b: Bell) {
     let id = b.id
     let op = newOp()
@@ -174,7 +174,7 @@ export fn awaitBell(b: Bell) {
 
 /// Wakes every task that waits at `b`, in the order they came. Does not wait:
 /// they run once the running task waits or ends.
-export fn ring(b: Bell) {
+export fn ringBell(b: Bell) {
     let i = placeOf(bellPlaces, b.id)
     if i < 0 {
         return

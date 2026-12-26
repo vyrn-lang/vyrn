@@ -150,12 +150,12 @@ fn newBell() -> Bell
 fn awaitBell(b: Bell) -> Unit
 ```
 
-Waits until the next `ring` of `b`.
+Waits until the next `ringBell` of `b`.
 
-## ring
+## ringBell
 
 ```vyrn
-fn ring(b: Bell) -> Unit
+fn ringBell(b: Bell) -> Unit
 ```
 
 Wakes every task that waits at `b`, in the order they came. Does not wait:

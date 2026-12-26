@@ -1,4 +1,4 @@
-import { sleep, newBell, awaitBell, ring, timeout, join } from "std/task"
+import { sleep, newBell, awaitBell, ringBell, timeout, join } from "std/task"
 import { print } from "std/io"
 
 let mut got: Array<Int64> = []
@@ -21,9 +21,9 @@ fn main() -> Int64 {
     let a = fork waiter(1)
     let b = fork waiter(2)
     match await timeout(5, fork quiet()) { Some(_) => print("rang"), None => print("gave up") }
-    ring(news)
+    ringBell(news)
     await sleep(5)
     got.push(1)
-    ring(news)
+    ringBell(news)
     return await join(a) + await join(b)
 }

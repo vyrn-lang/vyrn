@@ -14,6 +14,7 @@
 - [std/codecs](std/codecs.md) — Hex, base64 and percent encoding over UTF-8 bytes. These are the
 - [std/columns](std/columns.md) — A record type laid out as one array per field.
 - [std/components](std/components.md) — The records that the components in `std/components` take, and the folder itself.
+- [std/compress](std/compress.md) — Compressed answers: `compressed` gives a response the coding its client
 - [std/connect](std/connect.md) — Connect wire compatibility as a library, built on
 - [std/content](std/content.md) — Data files and Markdown pages as typed values, read while a program compiles.
 - [std/contract](std/contract.md) — Check a module against a module contract.
@@ -110,3 +111,4 @@
 - [std/vyx-hints](std/vyx-hints.md) — Accessibility, security and performance rules for `.vyx` components.
 - [std/vyx.editor](std/vyx.editor.md) — Editor support for the `.vyx` files `std/vyx` claims.
 - [std/websocket](std/websocket.md) — Two-way WebSockets: a function that talks with one client, and topics that
+- [std/zstd](std/zstd.md) — Zstandard compression (RFC 8878), which browsers, servers and the `zstd`

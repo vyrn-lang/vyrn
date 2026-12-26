@@ -20,7 +20,7 @@
 
 import { panic } from "std/assert"
 import { Handle, Slots, alive, handles, insert, newSlots, remove as forgetLine } from "std/slots"
-import { Bell, awaitBell, newBell, ring, runningTask, sleep } from "std/task"
+import { Bell, awaitBell, newBell, ringBell, runningTask, sleep } from "std/task"
 import { Request } from "std/message"
 import { closeFrame, inbound, messageFrames, messageLimit, part, pingFrame, pongFrame } from "std/http1"
 import { stringFromBytes } from "std/text"
@@ -124,7 +124,7 @@ impl WebSocket {
                 let full = lines[h].unread > enough()
                 lines[h].unread = lines[h].unread - sizeOf(m)
                 if full {
-                    ring(lines[h].inward)
+                    ringBell(lines[h].inward)
                 }
                 return Some(m)
             }
@@ -250,7 +250,7 @@ fn framesOf(m: SocketMessage, most: Int64) -> Array<UInt8> {
 /// Puts the frames `b` behind what waits to be written.
 fn say(h: Handle<Line>, b: consume Array<UInt8>) {
     outboxes[h.slot].append(b)
-    ring(lines[h].outward)
+    ringBell(lines[h].outward)
 }
 
 /// Closes `h` with `code` before what waits to be written: the client closed, or
@@ -269,8 +269,8 @@ fn shut(h: Handle<Line>, code: Int64) {
     for t in heard.replace(h.slot, []) {
         leaves(h, t)
     }
-    ring(lines[h].inward)
-    ring(lines[h].outward)
+    ringBell(lines[h].inward)
+    ringBell(lines[h].outward)
 }
 
 /// `h` hears `topic` no more, and a topic nobody hears is forgotten.
@@ -377,7 +377,7 @@ export fn socketSays(client: WebSocket) -> Option<Array<UInt8>> {
     while alive(lines, h) && !lines[h].gone {
         if outboxes[h.slot].length > 0 {
             let out = outboxes.replace(h.slot, [])
-            ring(lines[h].outward)
+            ringBell(lines[h].outward)
             return Some(out)
         }
         if lines[h].code != 0 {
@@ -485,7 +485,7 @@ fn takeFrame(h: Handle<Line>, opcode: UInt8, last: Bool, payload: Array<UInt8>) 
         inboxes[h.slot].push(BytesMessage { bytes: whole })
     }
     lines[h].unread = lines[h].unread + size
-    ring(lines[h].inward)
+    ringBell(lines[h].inward)
 }
 
 /// Asks every client that was silent since the last beat whether it is there.
