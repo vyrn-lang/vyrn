@@ -970,6 +970,10 @@ examples/mapkey.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/mapkey.vyrn	Point.hash	yes	no, `self` is Point, not an integer, Float32, Bool or a read array of one
 examples/mapkey.vyrn	Suit.hash	yes	no, `self` is Suit, not an integer, Float32, Bool or a read array of one
 examples/mapkeyborrowed.vyrn		does not check	does not check
+examples/mapkeycopies.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/mapkeycopies.vyrn	Cell.eq	yes	no, `self` is Cell, not an integer, Float32, Bool or a read array of one
+examples/mapkeycopies.vyrn	Cell.hash	yes	no, `self` is Cell, not an integer, Float32, Bool or a read array of one
+examples/mapkeycopies.vyrn	seen	yes	no, its effect set is alloc
 examples/mapkeyowned.vyrn	keyList	yes	no, its effect set is alloc
 examples/mapkeyowned.vyrn	indexBuild	yes	no, its effect set is alloc
 examples/mapkeyowned.vyrn	loopBuild	yes	no, its effect set is alloc
@@ -1497,7 +1501,7 @@ examples/schemaimport.vyrn	where$p"High"	yes	no, `value` is String, not an integ
 examples/schemaimport.vyrn	where$c"High"	no, it calls `panic`	no, its effect set is trap
 examples/schemaimport.vyrn	where$p"Low"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
 examples/schemaimport.vyrn	where$c"Low"	no, it calls `panic`	no, its effect set is trap
-examples/search.vyrn	search	yes	no, the value of line 17 is Option<Int64>, not an integer, Float32, Bool or a read array of one
+examples/search.vyrn	search	yes	no, the value of line 19 is Option<Int64>, not an integer, Float32, Bool or a read array of one
 examples/search.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/server.vyrn	main	no, it calls `handle`, which is not trap-free	no, its effect set is alloc, write-output, module-state
 examples/server.vyrn	handle	no, it keeps a where rule check	no, its effect set is alloc, module-state
