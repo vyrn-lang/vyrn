@@ -3,7 +3,7 @@
 /// ```vyrn
 /// import { env } from "std/env"
 /// import { Postgres } from "std/postgres"
-/// import { Query, SqlError, row, sql } from "std/sql"
+/// import { SqlError, SqlQuery, row, sql } from "std/sql"
 ///
 /// let db: Postgres = Postgres.at(env("DATABASE_URL") ?? "postgres://app@localhost/app")
 ///
@@ -30,7 +30,7 @@ import { Sha256, hmac, randomBytes, sha256, timingSafeEqual } from "std/crypto"
 import { Listener, NetError } from "std/net"
 import { parseFloat64 } from "std/num"
 import {
-    Query, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull, SqlOffline,
+    Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull, SqlOffline, SqlQuery,
     SqlRefused, SqlText, SqlValue, answered, sql,
 } from "std/sql"
 import { Seat, SpeaksSql, changed, faultOf, queried, seatOf } from "std/sqlpool"
@@ -209,7 +209,7 @@ fn mostKnown() -> Int64 {
 
 /// What `known` holds the statement of `q` under: its SQL, and which of its
 /// values are bytes, because those state their type.
-fn keyOf(q: Query, text: String) -> String {
+fn keyOf(q: SqlQuery, text: String) -> String {
     let mut key = text.copy()
     for k in 0..q.values.length {
         if isBytes(q.values[k]) {
@@ -229,7 +229,7 @@ fn putClose(out: modify Array<UInt8>, number: Int64) {
 
 /// The messages that run `q`, known as `key`, once. A query that the connection
 /// has not seen is prepared first.
-fn asked(line: modify Line, q: Query, text: String, key: String) -> Array<UInt8> {
+fn asked(line: modify Line, q: SqlQuery, text: String, key: String) -> Array<UInt8> {
     let mut out: Array<UInt8> = []
     let mut number = line.known[key] ?? 0
     if number == 0 {
@@ -383,7 +383,7 @@ fn answer(line: modify Line, out: Array<UInt8>) -> Result<Rows, SqlError> {
 }
 
 /// Runs `q` on `line`.
-fn ran(line: modify Line, q: Query) -> Result<Rows, SqlError> {
+fn ran(line: modify Line, q: SqlQuery) -> Result<Rows, SqlError> {
     let text = q.marked("$", true)
     if bytes(text).includes(0) {
         return Err(SqlRefused { code: "22021", why: "the SQL holds a zero byte" })
@@ -640,7 +640,7 @@ impl SpeaksSql for Postgres {
         return Postgres { seat: s }
     }
 
-    fn ask(self, line: modify Line, q: Query) -> Result<Rows, SqlError> {
+    fn ask(self, line: modify Line, q: SqlQuery) -> Result<Rows, SqlError> {
         return await ran(line, q)
     }
 }
@@ -661,7 +661,7 @@ impl Postgres {
     }
 
     /// Runs one statement.
-    fn query(self, q: Query) -> Result<Rows, SqlError> {
+    fn query(self, q: SqlQuery) -> Result<Rows, SqlError> {
         return await queried(self, q)
     }
 

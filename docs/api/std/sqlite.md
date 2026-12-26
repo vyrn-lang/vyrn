@@ -64,7 +64,7 @@ Opens the file at `path` to read it alone.
 ## Sqlite.query
 
 ```vyrn
-fn Sqlite.query(self: Sqlite, q: Query) -> Result<Rows, SqlError>
+fn Sqlite.query(self: Sqlite, q: SqlQuery) -> Result<Rows, SqlError>
 ```
 
 Runs one statement. SQLite keeps no truth value, so a `Bool` is 1 or 0.

@@ -34,8 +34,8 @@
 
 import { assert, assertEq } from "std/assert"
 import {
-    FromRow, Query, RowReader, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull,
-    SqlOffline, SqlRefused, SqlText, SqlValue, answered, listed, sql, sqlName,
+    FromRow, RowReader, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull,
+    SqlOffline, SqlQuery, SqlRefused, SqlText, SqlValue, answered, listed, sql, sqlName,
 } from "std/sql"
 import { stringFromBytes, zeros } from "std/text"
 
@@ -205,7 +205,7 @@ impl Sqlite {
     }
 
     /// Runs one statement. SQLite keeps no truth value, so a `Bool` is 1 or 0.
-    fn query(self, q: Query) -> Result<Rows, SqlError> {
+    fn query(self, q: SqlQuery) -> Result<Rows, SqlError> {
         let text = bytes(q.marked("?", false))
         let mut end = 0
         let first = prepared(self.at, text, end)?

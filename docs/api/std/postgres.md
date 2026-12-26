@@ -5,7 +5,7 @@ PostgreSQL databases, over TCP, TLS or a Unix socket.
 ```vyrn
 import { env } from "std/env"
 import { Postgres } from "std/postgres"
-import { Query, SqlError, row, sql } from "std/sql"
+import { SqlError, SqlQuery, row, sql } from "std/sql"
 
 let db: Postgres = Postgres.at(env("DATABASE_URL") ?? "postgres://app@localhost/app")
 
@@ -56,7 +56,7 @@ encrypt. For a Unix socket, write `?host=` and its directory.
 ## Postgres.query
 
 ```vyrn
-fn Postgres.query(self: Postgres, q: Query) -> Result<Rows, SqlError>
+fn Postgres.query(self: Postgres, q: SqlQuery) -> Result<Rows, SqlError>
 ```
 
 Runs one statement.

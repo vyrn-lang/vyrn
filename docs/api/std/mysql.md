@@ -59,7 +59,7 @@ server cannot encrypt. For a Unix socket, write `?socket=` and its path.
 ## MySql.query
 
 ```vyrn
-fn MySql.query(self: MySql, q: Query) -> Result<Rows, SqlError>
+fn MySql.query(self: MySql, q: SqlQuery) -> Result<Rows, SqlError>
 ```
 
 Runs one statement.

@@ -101,10 +101,10 @@ type SqlError = SqlOffline | SqlConstraint | SqlRefused | SqlMismatch
 
 Why a query gave no answer.
 
-## Query
+## SqlQuery
 
 ```vyrn
-type Query = { text: String, places: Array<Int64>, values: Array<SqlValue> }
+type SqlQuery = { text: String, places: Array<Int64>, values: Array<SqlValue> }
 ```
 
 A query or a part of one: its SQL, the byte where each value goes, and the
@@ -113,7 +113,7 @@ values. `sql` makes one.
 ## ToSql
 
 ```vyrn
-protocol ToSql { fn toSql(self) -> Query }
+protocol ToSql { fn toSql(self) -> SqlQuery }
 ```
 
 A type that a hole of a `sql` literal takes. A type of your own writes the
@@ -146,42 +146,42 @@ The value of the row that `r` stands at.
 ## sql
 
 ```vyrn
-fn sql(parts: Array<String>, holes: consume Array<Query>) -> Query
+fn sql(parts: Array<String>, holes: consume Array<SqlQuery>) -> SqlQuery
 ```
 
 The query of a `sql` literal. A hole is data: the database gets it beside
 the SQL, so no input changes what the query does. A hole that holds a
-`Query` puts that query there with its values.
+`SqlQuery` puts that query there with its values.
 
 ```vyrn
-import { Query, sql } from "std/sql"
+import { SqlQuery, sql } from "std/sql"
 
-fn adults(city: Option<String>) -> Query {
+fn adults(city: Option<String>) -> SqlQuery {
     let place = match city { Some(c) => sql"city = \{c}", None => sql"true" }
     return sql"SELECT name FROM users WHERE age >= \{18} AND \{place}"
 }
 ```
 
-## Query.hole
+## SqlQuery.hole
 
 ```vyrn
-fn Query.hole<T>(x: T) -> Query
+fn SqlQuery.hole<T>(x: T) -> SqlQuery
 ```
 
 What the hole of a `sql` literal makes of `x`.
 
-## Query.add
+## SqlQuery.add
 
 ```vyrn
-fn Query.add(modify self: Query, more: consume Query) -> Unit
+fn SqlQuery.add(modify self: SqlQuery, more: consume SqlQuery) -> Unit
 ```
 
 Adds `more` at the end.
 
-## Query.marked
+## SqlQuery.marked
 
 ```vyrn
-fn Query.marked(self: Query, mark: String, numbered: Bool) -> String
+fn SqlQuery.marked(self: SqlQuery, mark: String, numbered: Bool) -> String
 ```
 
 The SQL as a database reads it: `mark` stands for each value, with its
@@ -190,7 +190,7 @@ number from 1 where `numbered`.
 ## listed
 
 ```vyrn
-fn listed<T>(items: Array<T>) -> Query
+fn listed<T>(items: Array<T>) -> SqlQuery
 ```
 
 `items` with a comma between each two, for `IN (\{listed(ids)})` or a list
@@ -199,7 +199,7 @@ of columns. An empty list is `NULL`, which `IN` finds nothing in.
 ## sqlName
 
 ```vyrn
-fn sqlName(name: String) -> Query
+fn sqlName(name: String) -> SqlQuery
 ```
 
 `name` as the name of a table or a column, quoted, for a name the program

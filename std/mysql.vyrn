@@ -33,7 +33,7 @@ import { Hasher, Sha1, randomBytes, sha256 } from "std/crypto"
 import { Connection, Listener, NetError } from "std/net"
 import { float64Bits, float64FromBits, parseFloat64 } from "std/num"
 import {
-    Query, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull, SqlOffline,
+    Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull, SqlOffline, SqlQuery,
     SqlRefused, SqlText, SqlValue, answered, sql,
 } from "std/sql"
 import { Seat, SpeaksSql, changed, faultOf, queried, seatOf } from "std/sqlpool"
@@ -579,7 +579,7 @@ fn hasCode(e: SqlError, code: String) -> Bool {
 }
 
 /// Runs the query `q` on `line`.
-fn ran(line: modify Line, q: Query) -> Result<Rows, SqlError> {
+fn ran(line: modify Line, q: SqlQuery) -> Result<Rows, SqlError> {
     let text = q.marked("?", false)
     if q.values.length > 65535 {
         return Err(SqlRefused { code: "1390", why: "the query sends \{q.values.length} values, and 65535 is the most" })
@@ -1019,7 +1019,7 @@ impl SpeaksSql for MySql {
         return MySql { seat: s }
     }
 
-    fn ask(self, line: modify Line, q: Query) -> Result<Rows, SqlError> {
+    fn ask(self, line: modify Line, q: SqlQuery) -> Result<Rows, SqlError> {
         return await ran(line, q)
     }
 }
@@ -1040,7 +1040,7 @@ impl MySql {
     }
 
     /// Runs one statement.
-    fn query(self, q: Query) -> Result<Rows, SqlError> {
+    fn query(self, q: SqlQuery) -> Result<Rows, SqlError> {
         return await queried(self, q)
     }
 

@@ -55,12 +55,12 @@ impl Show for SqlError {
 
 /// A query or a part of one: its SQL, the byte where each value goes, and the
 /// values. `sql` makes one.
-export type Query = { text: String, places: Array<Int64>, export values: Array<SqlValue> }
+export type SqlQuery = { text: String, places: Array<Int64>, export values: Array<SqlValue> }
 
 /// A type that a hole of a `sql` literal takes. A type of your own writes the
 /// SQL that stands for it: `return sql"\{self.id}"`.
 export protocol ToSql {
-    fn toSql(self) -> Query
+    fn toSql(self) -> SqlQuery
 }
 
 /// A type that a column is read as, or why the value is none.
@@ -77,24 +77,24 @@ export protocol FromRow {
 }
 
 /// The query that is the value `v` alone.
-fn valued(v: consume SqlValue) -> Query {
-    return Query { text: "", places: [0], values: [v] }
+fn valued(v: consume SqlValue) -> SqlQuery {
+    return SqlQuery { text: "", places: [0], values: [v] }
 }
 
 /// The query of a `sql` literal. A hole is data: the database gets it beside
 /// the SQL, so no input changes what the query does. A hole that holds a
-/// `Query` puts that query there with its values.
+/// `SqlQuery` puts that query there with its values.
 ///
 /// ```vyrn
-/// import { Query, sql } from "std/sql"
+/// import { SqlQuery, sql } from "std/sql"
 ///
-/// fn adults(city: Option<String>) -> Query {
+/// fn adults(city: Option<String>) -> SqlQuery {
 ///     let place = match city { Some(c) => sql"city = \{c}", None => sql"true" }
 ///     return sql"SELECT name FROM users WHERE age >= \{18} AND \{place}"
 /// }
 /// ```
-export fn sql(parts: Array<String>, holes: consume Array<Query>) -> Query {
-    let mut out = Query { text: parts[0].copy(), places: [], values: [] }
+export fn sql(parts: Array<String>, holes: consume Array<SqlQuery>) -> SqlQuery {
+    let mut out = SqlQuery { text: parts[0].copy(), places: [], values: [] }
     let mut k = 1
     for h in consume holes {
         out.add(h)
@@ -104,14 +104,14 @@ export fn sql(parts: Array<String>, holes: consume Array<Query>) -> Query {
     return out
 }
 
-impl Query {
+impl SqlQuery {
     /// What the hole of a `sql` literal makes of `x`.
-    fn hole<T: ToSql>(x: T) -> Query {
+    fn hole<T: ToSql>(x: T) -> SqlQuery {
         return x.toSql()
     }
 
     /// Adds `more` at the end.
-    fn add(modify self, more: consume Query) {
+    fn add(modify self, more: consume SqlQuery) {
         let mut q = more
         let at = self.text.byteLength
         for p in q.places {
@@ -140,8 +140,8 @@ impl Query {
 
 /// `items` with a comma between each two, for `IN (\{listed(ids)})` or a list
 /// of columns. An empty list is `NULL`, which `IN` finds nothing in.
-export fn listed<T: ToSql>(items: Array<T>) -> Query {
-    let mut out = Query { text: if items.length == 0 { "NULL" } else { "" }, places: [], values: [] }
+export fn listed<T: ToSql>(items: Array<T>) -> SqlQuery {
+    let mut out = SqlQuery { text: if items.length == 0 { "NULL" } else { "" }, places: [], values: [] }
     for i in 0..items.length {
         if i > 0 {
             out.text = out.text + ", "
@@ -153,54 +153,54 @@ export fn listed<T: ToSql>(items: Array<T>) -> Query {
 
 /// `name` as the name of a table or a column, quoted, for a name the program
 /// chooses as it runs.
-export fn sqlName(name: String) -> Query {
-    return Query { text: "\"" + name.replace("\"", "\"\"") + "\"", places: [], values: [] }
+export fn sqlName(name: String) -> SqlQuery {
+    return SqlQuery { text: "\"" + name.replace("\"", "\"\"") + "\"", places: [], values: [] }
 }
 
-impl ToSql for Query {
-    fn toSql(self) -> Query {
+impl ToSql for SqlQuery {
+    fn toSql(self) -> SqlQuery {
         return self.copy()
     }
 }
 
 impl ToSql for SqlValue {
-    fn toSql(self) -> Query {
+    fn toSql(self) -> SqlQuery {
         return valued(self.copy())
     }
 }
 
 impl ToSql for Int64 {
-    fn toSql(self) -> Query {
+    fn toSql(self) -> SqlQuery {
         return valued(SqlInt(self))
     }
 }
 
 impl ToSql for Bool {
-    fn toSql(self) -> Query {
+    fn toSql(self) -> SqlQuery {
         return valued(SqlBool(self))
     }
 }
 
 impl ToSql for Float64 {
-    fn toSql(self) -> Query {
+    fn toSql(self) -> SqlQuery {
         return valued(SqlFloat(self))
     }
 }
 
 impl ToSql for String {
-    fn toSql(self) -> Query {
+    fn toSql(self) -> SqlQuery {
         return valued(SqlText(self.copy()))
     }
 }
 
 impl ToSql for Array<UInt8> {
-    fn toSql(self) -> Query {
+    fn toSql(self) -> SqlQuery {
         return valued(SqlBytes(self.copy()))
     }
 }
 
 impl<T: ToSql> ToSql for Option<T> {
-    fn toSql(self) -> Query {
+    fn toSql(self) -> SqlQuery {
         return match self {
             Some(x) => x.toSql(),
             None => valued(SqlNull),

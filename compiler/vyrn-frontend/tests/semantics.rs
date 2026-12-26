@@ -886,11 +886,11 @@ fn validated_string_via_regex_traps() {
 }
 
 #[test]
-fn tagged_template_needs_an_interpolation() {
-    // A tag on a hole-less string is rejected (use a plain string instead).
-    let src = "fn sql(p: Array<String>, v: Array<Value>) -> Int64 { return 0; } \
+fn tagged_template_may_have_no_hole() {
+    let src =
+        "fn sql(p: Array<String>, v: Array<Value>) -> Int64 { return p.length * 10 + v.length; } \
                    fn main() -> Int64 { return sql\"no holes here\"; }";
-    assert!(run(src).unwrap_err().contains("interpolation"));
+    assert_eq!(run(src).unwrap(), 10);
 }
 
 #[test]

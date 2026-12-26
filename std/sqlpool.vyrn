@@ -2,7 +2,7 @@
 /// and `std/mysql` add how their server is spoken to.
 
 import {
-    Query, Rows, SqlConstraint, SqlError, SqlMismatch, SqlOffline, SqlRefused, sql, sqlName,
+    Rows, SqlConstraint, SqlError, SqlMismatch, SqlOffline, SqlQuery, SqlRefused, sql, sqlName,
 } from "std/sql"
 import { Fault, Line, Place, Speaks, keep, lineOf, seatIn } from "std/wire"
 
@@ -21,7 +21,7 @@ export to "./postgres", "./mysql" protocol SpeaksSql {
     /// The same database at the seat `s`.
     fn seated(self, s: consume Seat) -> Self
     /// Runs one statement on `line`.
-    fn ask(self, line: modify Line, q: Query) -> Result<Rows, SqlError>
+    fn ask(self, line: modify Line, q: SqlQuery) -> Result<Rows, SqlError>
 }
 
 export to "./postgres", "./mysql" fn faultOf(e: consume SqlError) -> Fault {
@@ -73,7 +73,7 @@ impl Owned for Change {
 }
 
 /// Runs one statement.
-export to "./postgres", "./mysql" fn queried<S: Speaks + SpeaksSql>(db: S, q: Query) -> Result<Rows, SqlError> {
+export to "./postgres", "./mysql" fn queried<S: Speaks + SpeaksSql>(db: S, q: SqlQuery) -> Result<Rows, SqlError> {
     let seat = db.seat()
     if seat.change != 0 {
         let mut line = taken(seat.change)?
@@ -148,7 +148,7 @@ fn partOf<S: Speaks + SpeaksSql, T>(db: S, work: fn(S) -> Result<T, SqlError>) -
     return done
 }
 
-fn savepoint(word: String, depth: Int64) -> Query {
+fn savepoint(word: String, depth: Int64) -> SqlQuery {
     return match word {
         "SAVEPOINT" => sql"SAVEPOINT \{sqlName("part\{depth}")}",
         "RELEASE SAVEPOINT" => sql"RELEASE SAVEPOINT \{sqlName("part\{depth}")}",
