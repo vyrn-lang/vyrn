@@ -1858,6 +1858,7 @@ examples/impl_method_spelled_by_an_import.vyrn	0	cbf29ce484222325	20	15	51860327
 examples/impl_of_renamed_privates.vyrn	0	cbf29ce484222325	20	17	a6a74468988639ba
 examples/impl_protocols_spelled_alike.vyrn	0	cbf29ce484222325	20	18	998ef5dec65ca572
 examples/indexbuffer.vyrn	0	cbf29ce484222325	20	18	6ae8adaf8730cc28
+examples/indexonce.vyrn	0	cbf29ce484222325	20	18	9b68679c8ac9a165
 examples/inlineconcat.vyrn	0	cbf29ce484222325	20	19	2757f2eb00c0d200
 examples/inlinewhere.vyrn	0	cbf29ce484222325	20	17	cf14568dbcb19bc1
 examples/inplace.vyrn	0	cbf29ce484222325	20	17	508bdd8b577db53d
