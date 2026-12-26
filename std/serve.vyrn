@@ -28,11 +28,12 @@
 /// which a page's artifact lacks.
 
 import { Request, Response } from "std/message"
-import { RequestHead, Refused, closeFrame, foreign, headEnd, headLimit, inbound, malformed, messageFrames, parseHead, part, pongFrame, responseBytes, streamBytes } from "std/http1"
+import { RequestHead, Refused, foreign, headEnd, headLimit, malformed, parseHead, part, responseBytes, streamBytes } from "std/http1"
 import { Fields, field, fieldBytes, fieldText, noFields, packed, unpacked } from "std/packed"
 import { answerBegin, answerEnd, answerNext, answerStreams } from "std/answer"
 import { exit, stopSignal } from "std/process"
-import { race, runningTask, settled, sleep, stopTask, timeout } from "std/task"
+import { WebSocket, asksSocket, closeSockets, dropOpening, runTalk, socketBegin, socketEnd, socketGone, socketHears, socketSays, socketsBeat } from "std/websocket"
+import { cancel, race, runningTask, settled, sleep, stopTask, timeout } from "std/task"
 import { printError } from "std/io"
 import { stringFromBytes } from "std/text"
 import { cli, opt, positionals } from "std/args"
@@ -89,6 +90,10 @@ let mut stopping = false
 
 /// The number the last request took.
 let mut requests: Int64 = 0
+
+/// The task that asks silent WebSocket clients whether they are there, 0 while
+/// no socket is open.
+let mut beating: Int64 = 0
 
 /// How many requests each status answered.
 let mut answered: Map<Int64, Int64> = [:]
@@ -191,6 +196,8 @@ fn accepting() {
 /// after its answer, or once the limit passed.
 fn finish() {
     stopping = true
+    closeSockets(1001)
+    stopTask(beating)
     for c in held.keys() {
         if let Some(h) = held[c] {
             if h.idle {
@@ -423,16 +430,19 @@ fn respond(c: String, id: Int64, req: consume Request, keeps: Bool) -> Bool {
     let got = await settled(t)
     handled = handled + 1
     spent = spent + monotonic() - from
+    let by = match held[c] { Some(h) => h.handler, None => 0 }
     talks(c, false)
     let stays = keeps && !stopping
     if let Some(r) = got {
+        if r.status == 101 && asksSocket(by) {
+            answers(line, 101, " (socket)")
+            await socket(c, by, r)
+            return false
+        }
+        dropOpening(by)
         if answerStreams(id) {
             answers(line, r.status, " (stream)")
-            if r.status == 101 {
-                await converseFrames(c, id, r)
-            } else {
-                await stream(c, id, r)
-            }
+            await stream(c, id, r)
             return false
         }
         answers(line, r.status, "")
@@ -485,54 +495,66 @@ fn stream(c: String, id: Int64, r: Response) {
     }
 }
 
-/// Writes the handshake `r`, then each frame of request `id`'s stream as a
-/// WebSocket message. The body of `r` holds the code that closes the socket at
-/// the stream's end and the most bytes a frame may take, 0 for any. Nothing
-/// receives a client's messages; its pings are answered, and its close.
-fn converseFrames(c: String, id: Int64, r: Response) {
+/// Writes the handshake `r` and runs the socket the handler of task `by` asked
+/// for: a task reads the client, one writes to it, and one runs the program's
+/// function, whose end closes it. The body of `r` holds the code that closes it
+/// then and the most bytes a frame may take, 0 for any. A trap closes with 1011.
+fn socket(c: String, by: Int64, r: Response) {
     let limits = String.fromBytesOr(r.body, "").split(" ")
-    let mut code = Int64.parse(limits[0]) ?? 1000
+    let code = Int64.parse(limits[0]) ?? 1000
     let most = if limits.length > 1 { Int64.parse(limits[1]) ?? 0 } else { 0 }
     if !await send(c, streamBytes(r)) {
+        dropOpening(by)
         return
     }
-    let mut inbox: Array<UInt8> = []
-    let mut open = true
-    while open {
-        if stopping {
-            code = 1001
-            open = false
-        } else if let Some(message) = answerNext(id) {
-            if !await send(c, messageFrames(message, most)) {
-                return
-            }
-            inbox.append(fieldBytes(await ask(field("poll") + field(c), []), 1))
-            let mut reading = true
-            while reading {
-                match inbound(inbox) {
-                    Ok(whole) => {
-                        if let Some(f) = whole {
-                            inbox = part(inbox, f.end, inbox.length)
-                            if f.opcode == 8 {
-                                reading = false
-                                open = false
-                            } else if f.opcode == 9 {
-                                await send(c, pongFrame(f.payload))
-                            }
-                        } else {
-                            reading = false
-                        }
-                    },
-                    Err(refused) => {
-                        code = refused
-                        reading = false
-                        open = false
-                    },
-                }
-            }
-        } else {
-            open = false
+    let client = socketBegin(most)
+    if stopping {
+        client.close(1001)
+    }
+    if beating == 0 {
+        let b = fork beat()
+        drop b
+    }
+    let ears = fork hears(c.copy(), client.copy())
+    let mouth = fork says(c.copy(), client.copy())
+    let t = fork speaks(c.copy(), by, client.copy())
+    let ended = await settled(t)
+    client.close(match ended { Some(_) => code, None => 1011 })
+    // A client that takes nothing more is not waited for.
+    await timeout(server.limits.idle, mouth)
+    cancel(ears)
+    socketEnd(client)
+}
+
+/// Hands on what the client sends until the socket closes.
+fn hears(c: consume String, client: WebSocket) {
+    while await socketHears(client, await receive(c)) {}
+}
+
+/// Writes what waits for the client until the socket closes.
+fn says(c: consume String, client: WebSocket) {
+    while let Some(b) = await socketSays(client) {
+        if !await send(c, b) {
+            socketGone(client)
         }
     }
-    await send(c, closeFrame(code))
+}
+
+/// Runs the program's function, as `answer` runs its handler.
+fn speaks(c: consume String, by: Int64, client: WebSocket) {
+    if let Some(h) = held[c] {
+        held[c.copy()] = Held { talk: h.talk, idle: false, handler: runningTask() }
+    }
+    await runTalk(by, client)
+}
+
+/// Asks the clients of every socket for a sign of life each 30 seconds while
+/// one is open.
+fn beat() {
+    beating = runningTask()
+    await sleep(30000)
+    while socketsBeat() > 0 {
+        await sleep(30000)
+    }
+    beating = 0
 }

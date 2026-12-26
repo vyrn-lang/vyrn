@@ -239,19 +239,23 @@ export fn pongFrame(payload: Array<UInt8>) -> Array<UInt8> {
     return frame(10, true, payload)
 }
 
-/// The text message `s` as one frame, or as frames of at most `limit` bytes
-/// where `limit` is above 0. A frame may split a character: the whole message
-/// is what must be UTF-8.
-export fn messageFrames(s: String, limit: Int64) -> Array<UInt8> {
-    let whole = bytes(s)
+/// The frame that asks a client whether it is still there.
+export fn pingFrame() -> Array<UInt8> {
+    return frame(9, true, [])
+}
+
+/// The message `whole` as one frame of `opcode`, 1 for text and 2 for bytes, or
+/// as frames of at most `limit` bytes where `limit` is above 0. A frame may
+/// split a character: the whole message is what must be UTF-8.
+export fn messageFrames(opcode: UInt8, whole: Array<UInt8>, limit: Int64) -> Array<UInt8> {
     if limit <= 0 || whole.length <= limit {
-        return frame(1, true, whole)
+        return frame(opcode, true, whole)
     }
     let mut out: Array<UInt8> = []
     let mut at: Int64 = 0
     while at < whole.length {
         let end = if whole.length - at < limit { whole.length } else { at + limit }
-        out.append(frame(if at == 0 { 1 } else { 0 }, end == whole.length, part(whole, at, end)))
+        out.append(frame(if at == 0 { opcode } else { 0 }, end == whole.length, part(whole, at, end)))
         at = end
     }
     return out
@@ -269,43 +273,53 @@ export fn part(b: Array<UInt8>, start: Int64, end: Int64) -> Array<UInt8> {
     return out
 }
 
-/// A frame a client sent on a WebSocket: its opcode, its payload unmasked, and
-/// the byte it ends before.
-export type Frame = { export opcode: UInt8, export payload: Array<UInt8>, export end: Int64 }
+/// A frame a client sent on a WebSocket: its opcode, whether it ends its
+/// message, its payload unmasked, and the byte it ends before.
+export type Frame = { export opcode: UInt8, export last: Bool, export payload: Array<UInt8>, export end: Int64 }
 
-/// The most bytes one frame from a client may announce.
-fn frameLimit() -> Int64 {
+/// The most bytes one message from a client may have.
+export fn messageLimit() -> Int64 {
     return 16777216
 }
 
-/// The frame at the start of `b`, `None` while not all of it came, or the code
-/// that closes the socket after a frame RFC 6455 forbids.
-export fn inbound(b: Array<UInt8>) -> Result<Option<Frame>, Int64> {
-    if b.length < 2 {
+/// The frame of `b` that starts at `from`, `None` while not all of it came, or
+/// the code that closes the socket after a frame RFC 6455 forbids: 1002, and
+/// 1009 for one above `messageLimit`.
+export fn inbound(b: Array<UInt8>, from: Int64) -> Result<Option<Frame>, Int64> {
+    let came = b.length - from
+    if came < 2 {
         return Ok(None)
     }
-    if b[1] < 128 {
+    let kind = b[from]
+    let opcode = kind & 15
+    // A client masks every frame and sets no bit an extension would name; a
+    // control frame is whole and short (sections 5.1, 5.2 and 5.5).
+    if b[from + 1] < 128 || kind & 112 != 0 {
         return Err(1002)
     }
-    let short = Int64(b[1]) - 128
+    let short = Int64(b[from + 1]) - 128
+    if opcode > 10 || (opcode > 2 && opcode < 8) || (opcode > 7 && (kind < 128 || short > 125)) {
+        return Err(1002)
+    }
     let wide = if short == 126 { 2 } else if short == 127 { 8 } else { 0 }
     let head = 2 + wide
-    if b.length < head {
+    if came < head {
         return Ok(None)
     }
     let mut n = if wide == 0 { short } else { 0 }
     let mut i = 2
     while i < head {
-        if n > frameLimit() {
-            return Err(1002)
+        if n > messageLimit() {
+            return Err(1009)
         }
-        n = n * 256 + Int64(b[i])
+        n = n * 256 + Int64(b[from + i])
         i = i + 1
     }
-    if n > frameLimit() {
-        return Err(1002)
+    if n > messageLimit() {
+        return Err(1009)
     }
-    let start = head + 4
+    let mask = from + head
+    let start = mask + 4
     if b.length < start + n {
         return Ok(None)
     }
@@ -313,10 +327,10 @@ export fn inbound(b: Array<UInt8>) -> Result<Option<Frame>, Int64> {
     payload.reserve(n)
     let mut k = 0
     while k < n {
-        payload.push(b[start + k] ^ b[head + k % 4])
+        payload.push(b[start + k] ^ b[mask + k % 4])
         k = k + 1
     }
-    return Ok(Some(Frame { opcode: b[0] & 15, payload: payload, end: start + n }))
+    return Ok(Some(Frame { opcode: opcode, last: kind > 127, payload: payload, end: start + n }))
 }
 
 /// Why a server that only this machine reaches refuses `head`, or `None`.
@@ -447,34 +461,40 @@ fn spelled(b: Array<UInt8>) -> String {
 }
 
 test "a message is one frame, or frames of the limit" {
-    assertEq(spelled(messageFrames("hi", 0)), "129 2 104 105")
-    assertEq(spelled(messageFrames("abc", 2)), "1 2 97 98 128 1 99")
-    let long = messageFrames("x".repeat(300), 0)
+    assertEq(spelled(messageFrames(1, bytes("hi"), 0)), "129 2 104 105")
+    assertEq(spelled(messageFrames(2, bytes("abc"), 2)), "2 2 97 98 128 1 99")
+    let long = messageFrames(1, bytes("x".repeat(300)), 0)
     assertEq(long.length, 304)
     assertEq(spelled(part(long, 0, 4)), "129 126 1 44")
     assertEq(spelled(closeFrame(1000)), "136 2 3 232")
 }
 
-fn framed(b: Array<UInt8>) -> Option<Frame> {
-    return match inbound(b) { Ok(f) => f, Err(_) => None }
+fn framed(b: Array<UInt8>, from: Int64) -> Option<Frame> {
+    return match inbound(b, from) { Ok(f) => f, Err(_) => None }
 }
 
 fn refused(b: Array<UInt8>) -> Int64 {
-    return match inbound(b) { Ok(_) => 0, Err(code) => code }
+    return match inbound(b, 0) { Ok(_) => 0, Err(code) => code }
 }
 
 test "a client's frame is unmasked, waited for, or refused" {
-    let sent: Array<UInt8> = [129, 130, 1, 2, 3, 4, 105, 107, 9]
-    if let Some(f) = framed(sent) {
+    let sent: Array<UInt8> = [0, 129, 130, 1, 2, 3, 4, 105, 107, 9]
+    if let Some(f) = framed(sent, 1) {
         assertEq(f.opcode, 1)
+        assert(f.last)
         assertEq(spelled(f.payload), "104 105")
-        assertEq(f.end, 8)
+        assertEq(f.end, 9)
     } else {
         assert(false)
     }
-    assert(match inbound([129, 130, 1, 2, 3, 4, 105]) { Ok(f) => match f { Some(_) => false, None => true }, Err(_) => false })
-    assertEq(refused([129, 2, 104, 105]), 1002)
-    assertEq(refused([129, 255, 127, 0, 0, 0, 0, 0, 0, 0]), 1002)
+    assert(match framed([129, 130, 1, 2, 3, 4, 105], 0) { Some(_) => false, None => true })
+    assertEq(refused([129, 130, 1, 2, 3, 4, 105]), 0)
+    // Not masked, a bit no extension named, an unknown opcode, and a ping in
+    // two frames or too long.
+    for start in [[129, 2], [193, 130], [131, 130], [9, 130], [137, 254]] {
+        assertEq(refused([UInt8(start[0]), UInt8(start[1]), 0, 0]), 1002)
+    }
+    assertEq(refused([129, 255, 127, 0, 0, 0, 0, 0, 0, 0]), 1009)
 }
 
 test "a page of another site is refused on the loopback address" {

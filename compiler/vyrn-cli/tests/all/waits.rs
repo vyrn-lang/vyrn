@@ -413,6 +413,14 @@ joined u
     }
 }
 
+/// A ring wakes every task that waits at the bell, one that finds no news waits again, and a
+/// cancelled wait leaves nothing at a bell nobody rings.
+#[test]
+fn a_bell_wakes_the_tasks_that_wait_at_it_on_every_host() {
+    let want = "exit Some(3)\ngave up\n1 woke\n2 woke\n";
+    assert_eq!(on_every_host(&waits_dir(), "bell.vyrn"), want);
+}
+
 /// Cancellation is explicit: a cancelled `timeout` cancels its branch in `std/task`'s code, and
 /// a task cancelled under a plain await releases its handle, whose task runs on. Each frees
 /// every value on every host.

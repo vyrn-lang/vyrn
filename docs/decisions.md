@@ -472,13 +472,14 @@ pull request.
 - Connect, OpenAPI and GraphQL are generator libraries over `moduleInterface`. No gRPC, which would be a runtime project.
 - The GraphQL executor is generated beside the SDL from one reflection walk. A resolver's `Err` stays in `data`.
 - `std/graphql.syntax` is the query language: one operation, no variable, fragment or directive. Commas and `#` comments are trivia and a name starts with a letter or `_`, as GraphQL states. A response key or an argument written twice and a string or number `std/json` refuses are rows `std/graphql` raises from the tree.
-- A client disconnect is detected when a write fails. No ping; a finished producer answers 204.
+- A stream learns that its client left when a write fails; a finished producer answers 204.
 - A connection stays open for the next request for 10 seconds, unless the client says `Connection: close` or speaks HTTP/1.0. A stream ends with its connection, so it needs no chunked framing. The limit is short because a connection that waits costs the host a thread.
 - Ctrl+C and SIGTERM let a server answer the requests it has, for at most 10 seconds, the time `docker stop` gives a container. `vyrn dev` ends at once. A stream ends at its next frame, and a WebSocket closes with 1001.
-- WebSocket support is server push only.
+- A WebSocket is a function that talks with one client, in a task of its own: `receive` and `send` wait, and its end closes the socket. No `open`, `message` and `close` callbacks, which would split one conversation over three functions and its state over a map. Topics are names, and a message to one is kept nowhere: a client that is 16 MB behind is closed with 1013 rather than holding up the others or the server's memory. A client silent for 30 seconds is pinged, and gone 30 seconds later where it does not answer.
+- Tasks tell each other of a change through a `Bell`, a plain value, and keep the change itself in module state. No `channel`: a generic one would have to sit in module state, where a value cannot be borrowed across an `await`, and a test before `awaitBell` loses no ring because no other task runs in between.
 - An ETag is FNV-1a-64 of content type and body with no seed, so it survives a restart. Cache-Control is a bare `max-age`.
 - `mount` takes the first match. An overlap is a startup trap.
-- Streams are pull-based. No `channel` and no arrival-order `merge`, because nothing can push.
+- Streams are pull-based. No arrival-order `merge`, because a stream cannot wait.
 - A failing producer yields `Stream<Result<T, E>>`; there is no second error channel.
 - The UI layer (`std/html`, `std/ui`, `std/vyx`, `web/`) needs no compiler change, so anyone can build a competing framework from the same parts.
 - `std/html` escapes values and checks tag and attribute names.

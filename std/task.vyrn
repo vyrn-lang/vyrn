@@ -138,6 +138,82 @@ export fn stopTask(task: Int64) {
     stop(task)
 }
 
+/// A bell that tasks wait at until another task rings it. It is a plain value,
+/// so module state and a forked task may hold it; what the bell is about, the
+/// program keeps beside it:
+///
+///     while inbox.length == 0 {
+///         await awaitBell(news)
+///     }
+///
+/// No other task runs between the test and the wait, so no ring is lost there.
+export type Bell = { id: Int64 }
+
+export fn newBell() -> Bell {
+    return Bell { id: newOp() }
+}
+
+/// Waits until the next `ring` of `b`.
+export fn awaitBell(b: Bell) {
+    let id = b.id
+    let op = newOp()
+    let i = placeOf(bellPlaces, id)
+    if i < 0 {
+        place(bellPlaces, id, bells.length)
+        bells.push(Hung { id: id, ops: [op] })
+    } else {
+        let mut h = bells.replace(i, Hung { id: id, ops: [] })
+        h.ops.push(op)
+        bells[i] = h
+    }
+    if await waitAware(op) {
+        unhang(id, op)
+        await cancelled()
+    }
+}
+
+/// Wakes every task that waits at `b`, in the order they came. Does not wait:
+/// they run once the running task waits or ends.
+export fn ring(b: Bell) {
+    let i = placeOf(bellPlaces, b.id)
+    if i < 0 {
+        return
+    }
+    for op in takeHung(i).ops {
+        deliver(op, 0, 0)
+    }
+}
+
+/// The bells that tasks wait at: the operation of each wait, in order.
+type Hung = { id: Int64, ops: Array<Int64> }
+
+let mut bells: Array<Hung> = []
+
+let mut bellPlaces: Places = Places { cells: [], count: 0 }
+
+/// Takes the bell at `i` out of `bells`.
+fn takeHung(i: Int64) -> Hung {
+    let h = bells.swapRemove(i)
+    unplace(bellPlaces, h.id)
+    if i < bells.length {
+        place(bellPlaces, bells[i].id, i)
+    }
+    return h
+}
+
+/// The wait `op` at bell `id` was cancelled.
+fn unhang(id: Int64, op: Int64) {
+    let i = placeOf(bellPlaces, id)
+    if i < 0 {
+        return
+    }
+    bells[i].ops = bells[i].ops.filter(o -> o != op)
+    if bells[i].ops.length == 0 {
+        let h = takeHung(i)
+        drop h
+    }
+}
+
 /// A handle the scheduler gives for a forked call, whose result `join` takes.
 export intrinsic type Task<T>
 
