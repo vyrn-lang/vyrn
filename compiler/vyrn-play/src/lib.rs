@@ -883,20 +883,21 @@ fn rename_json(
     if new.is_empty() {
         return Ok(format!("{{\"name\":{}}}", json_str(&target.name)));
     }
-    let sources = |names: &[&str]| {
-        Ok((project.files.iter())
-            .filter(|(path, text)| {
-                path.ends_with(".vyrn") && names.iter().any(|n| text.contains(n))
-            })
-            .map(|(path, text)| rename::Source {
-                path: path.clone(),
-                body: text.clone(),
-            })
-            .collect())
-    };
-    let (opts, files) = (options(Default::default()), project.resolver());
     let maps = &found.symbol_maps;
-    let edits = rename::edits(&target, new, maps, &found, &opts, &files, &sources)?;
+    let names = rename::spellings(&target, maps);
+    let named = (vyrn_frontend::target_at(&found, target.line, target.col))
+        .ok_or("this name declares nothing")?
+        .from(&target.file);
+    let mut refs = Vec::new();
+    for (path, text) in project.files.clone() {
+        if path.ends_with(".vyrn") && names.iter().any(|n| text.contains(n)) {
+            project.path = path.clone();
+            let a = analysis(&text, &project);
+            let here = vyrn_frontend::references_to(&a, &path, &named, &names);
+            refs.push((path, here));
+        }
+    }
+    let edits = rename::edits(&target, new, maps, &refs)?;
     let file = |(path, edits): &(String, Vec<rename::NameEdit>)| {
         let rows = (edits.iter())
             .map(|e| format!("[{},{},{},{}]", e.line, e.col, e.end_col, json_str(&e.new)));

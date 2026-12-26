@@ -5,19 +5,15 @@
 //! each gets a new name derived the way its generator derives it.
 //!
 //! Only sources are edited: generated modules regenerate on the next load, so
-//! the new generated names are predicted, not observed. References are found by
-//! token ([`crate::references_to`]) in the project's `.vyrn` files and
-//! the views of generator inputs ([`crate::audience::InputView`]) whose
-//! imports provably reach the declaring module. Out of reach: what a view
-//! blanks, such as a template expression (a miss is a build error), and external
-//! HTTP clients of the moved wire path. A generated
-//! name that cannot be derived refuses the whole rename ([`derive_generated`]).
+//! the new generated names are predicted, not observed. The caller finds the
+//! references ([`crate::references_to`]) in every file that names the
+//! declaration; this module says what each becomes. Out of reach: external
+//! HTTP clients of the moved wire path. A generated name that cannot be
+//! derived refuses the whole rename ([`derive_generated`]).
 
-use crate::ast::{Expr, ImportDecl, ImportSource};
 use crate::lexer::KEYWORDS;
-use crate::loader::{LoadOptions, ModuleResolver};
 use crate::symbolmap::{same_file, MappedSymbol};
-use crate::{analyze, references, references_to, Analysis, RefRange, SymbolKind};
+use crate::{Analysis, RefRange, SymbolKind};
 
 /// The declaration a rename request resolves to.
 pub struct Target {
@@ -130,249 +126,29 @@ fn derive_generated(generated: &str, old: &str, new: &str) -> Option<String> {
     Some(format!("{prefix}{}", cap_first(new)))
 }
 
-/// One name to rewrite, and which kind of import can reach it.
-///
-/// Both flags can hold for one spelling (`http()` re-exports under the
-/// declaration's own name); two entries would rewrite a span twice.
-struct Wanted {
-    old: String,
-    new: String,
-    /// Reached by importing the declaring module.
-    direct: bool,
-    /// Reached by importing a module a generator emitted.
-    generated: bool,
-}
-
-/// Every name a rename has to rewrite outside the declaring file: the
-/// declaration's own name, for modules that import it directly, and one derived
-/// name per generated symbol standing for it.
+/// The generated symbols among `maps` that stand for `target`.
 ///
 /// Map entries match on the declaration's `(name, file)`, never its line: the
 /// map's line is baked when the root last generated, and an edit above the
 /// declaration moves the live line. A module cannot declare two same-named
 /// top-level items, so the name is unambiguous.
-fn wanted(target: &Target, new: &str, maps: &[MappedSymbol]) -> Result<Vec<Wanted>, String> {
-    let mut out = vec![Wanted {
-        old: target.name.clone(),
-        new: new.to_string(),
-        direct: true,
-        generated: false,
-    }];
-    for m in maps {
-        if m.decl != target.name || !same_file(&m.file, &target.file) {
-            continue;
-        }
-        if let Some(w) = out.iter_mut().find(|w| w.old == m.name) {
-            w.generated = true;
-            continue;
-        }
-        let derived = derive_generated(&m.name, &target.name, new).ok_or_else(|| {
-            format!(
-                "`{}` is generated as `{}`, whose new name this rename cannot derive \u{2014} \
-                 rename it by hand, or the generated call sites would break silently",
-                target.name, m.name
-            )
-        })?;
-        out.push(Wanted {
-            old: m.name.clone(),
-            new: derived,
-            direct: false,
-            generated: true,
-        });
-    }
-    Ok(out)
+fn derived<'a>(
+    target: &'a Target,
+    maps: &'a [MappedSymbol],
+) -> impl Iterator<Item = &'a MappedSymbol> {
+    (maps.iter()).filter(|m| m.decl == target.name && same_file(&m.file, &target.file))
 }
 
-/// How one candidate file's imports can reach the declaring module.
-///
-/// The declaration's own name arrives only through an import that pins the
-/// module exactly (`from "./pastes"`, `http("./server/pastes")`). A derived name
-/// also arrives through a directory generator (`client("./server/api")`). An
-/// import aimed at another module qualifies nothing.
-#[derive(Default)]
-struct Reaches {
-    /// Namespaces of plain path imports pinning the declaring module.
-    direct_ns: Vec<String>,
-    /// Namespaces of generator imports pinning the declaring module exactly.
-    exact_gen_ns: Vec<String>,
-    /// Namespaces of generator imports covering it through a directory argument.
-    dir_gen_ns: Vec<String>,
-    /// Every selective binding `(local name, pins the declaring module)`.
-    flats: Vec<(String, bool)>,
-}
-
-impl Reaches {
-    fn is_empty(&self) -> bool {
-        self.direct_ns.is_empty()
-            && self.exact_gen_ns.is_empty()
-            && self.dir_gen_ns.is_empty()
-            && self.flats.is_empty()
-    }
-
-    /// The qualifiers under which `w` may occur in this file, and whether it may
-    /// occur at all.
-    fn qualifiers(&self, w: &Wanted) -> (bool, Vec<String>) {
-        let mut quals = Vec::new();
-        let mut allowed = false;
-        if w.direct {
-            // A flat selective import has no namespace; the bare-pinning rule
-            // admits it.
-            allowed |= !self.direct_ns.is_empty()
-                || !self.exact_gen_ns.is_empty()
-                || self.bare_is_ours(&w.old);
-            quals.extend(self.direct_ns.iter().chain(&self.exact_gen_ns).cloned());
-        }
-        if w.generated {
-            allowed |= !self.exact_gen_ns.is_empty() || !self.dir_gen_ns.is_empty();
-            quals.extend(self.exact_gen_ns.iter().chain(&self.dir_gen_ns).cloned());
-        }
-        quals.sort();
-        quals.dedup();
-        (allowed, quals)
-    }
-
-    /// Whether a BARE occurrence of `name` in this file must be the declaration:
-    /// exactly one selective import binds the spelling, and that import pins the
-    /// declaring module. Otherwise the token is skipped: a missed rename fails
-    /// the build, a wrong one rewires another module's procedure silently.
-    fn bare_is_ours(&self, name: &str) -> bool {
-        let suppliers = self.flats.iter().filter(|(n, _)| n == name).count();
-        suppliers == 1 && self.flats.iter().any(|(n, pins)| n == name && *pins)
-    }
-}
-
-/// Where one candidate's imports point, relative to the importing file. A
-/// generator's string arguments resolve to the modules or directory it mounts.
-/// An import that does not resolve pins nothing. `overlays` holds every open
-/// buffer, read in place of its file.
-fn reaches(
-    imports: &[ImportDecl],
-    importer: Option<&str>,
-    target_file: &str,
-    opts: &LoadOptions,
-    files: &dyn ModuleResolver,
-) -> Reaches {
-    let mut r = Reaches::default();
-    let resolve =
-        |spec: &str| -> Option<String> { crate::loader::resolve_spec(spec, importer?, opts).ok() };
-    for imp in imports {
-        let targets: Vec<String> = match &imp.source {
-            ImportSource::Path(spec) => resolve(spec).into_iter().collect(),
-            ImportSource::Generator { args, .. } => args
-                .iter()
-                .filter_map(|a| match a {
-                    Expr::Str(s, _) => resolve(s),
-                    _ => None,
-                })
-                .collect(),
-        };
-        let exact = targets.iter().any(|t| same_file(t, target_file));
-        let mut pins = exact;
-        match &imp.source {
-            ImportSource::Path(_) => {
-                if exact {
-                    if let Some(ns) = &imp.namespace {
-                        r.direct_ns.push(ns.clone());
-                    }
-                }
-            }
-            ImportSource::Generator { .. } => {
-                pins = exact
-                    || targets.iter().any(|t| covers_dir(t, target_file))
-                    || targets
-                        .iter()
-                        .any(|t| mounts_import(t, target_file, opts, files));
-                if let Some(ns) = &imp.namespace {
-                    if exact {
-                        r.exact_gen_ns.push(ns.clone());
-                    } else if pins {
-                        // A directory reach, or a mounted module that imports
-                        // the target (re-emitted wire types).
-                        r.dir_gen_ns.push(ns.clone());
-                    }
-                }
-            }
-        }
-        // A generator's selective binding lives only in generated modules, so
-        // any proven reach pins it; a plain path needs the exact module.
-        for n in &imp.names {
-            r.flats.push((n.local().to_string(), pins));
+/// The spellings a reference to `target` may have in a source: its own name,
+/// then each a generator derived.
+pub fn spellings<'a>(target: &'a Target, maps: &'a [MappedSymbol]) -> Vec<&'a str> {
+    let mut out = vec![target.name.as_str()];
+    for m in derived(target, maps) {
+        if !out.contains(&m.name.as_str()) {
+            out.push(&m.name);
         }
     }
-    r
-}
-
-/// Whether a module the generator argument `resolved` mounts imports
-/// `target_file` directly. One level only: a generated client re-emits the wire
-/// types of the modules it mounts, not of their import closure. Reads the disk
-/// (at most 64 entries), with open buffers in place of their files.
-fn mounts_import(
-    resolved: &str,
-    target_file: &str,
-    opts: &LoadOptions,
-    files: &dyn ModuleResolver,
-) -> bool {
-    let stem = resolved.strip_suffix(".vyrn").unwrap_or(resolved);
-    let modules = (files.list_kinds(stem).unwrap_or_default().into_iter())
-        .take(64)
-        .filter(|name| name.ends_with(".vyrn"))
-        .map(|name| format!("{stem}/{name}"));
-    for file in std::iter::once(resolved.to_string()).chain(modules) {
-        let Ok(text) = files.read(&file) else {
-            continue;
-        };
-        let Ok(tokens) = crate::lexer::lex(&text) else {
-            continue;
-        };
-        let (program, _) = crate::parser::parse_accum(tokens);
-        for imp in &program.imports {
-            if let ImportSource::Path(spec) = &imp.source {
-                if let Ok(t) = crate::loader::resolve_spec(spec, &file, opts) {
-                    if same_file(&t, target_file) {
-                        return true;
-                    }
-                }
-            }
-        }
-    }
-    false
-}
-
-/// Whether `target_file` lies under the directory `resolved` names. A directory
-/// argument resolves as the loader's file guess `<dir>.vyrn`, so the extension
-/// is stripped first; the caller has already tried the exact file match.
-fn covers_dir(resolved: &str, target_file: &str) -> bool {
-    // As [`same_file`]: on Windows lowercase the whole path, because
-    // `norm_path_key` lowercases every LSP-side key.
-    let norm = |p: &str| {
-        let s = p.replace('\\', "/");
-        let s = if cfg!(windows) {
-            s.to_lowercase()
-        } else {
-            let mut c = s.chars();
-            match c.next() {
-                Some(d) => d.to_ascii_lowercase().to_string() + c.as_str(),
-                None => s,
-            }
-        };
-        s.trim_matches('/').to_string()
-    };
-    let t = norm(target_file);
-    let mut d = norm(resolved);
-    if let Some(stem) = d.strip_suffix(".vyrn") {
-        d = stem.to_string();
-    }
-    if d.is_empty() || t == d {
-        return false;
-    }
-    t.starts_with(&d) && t.get(d.len()..).is_some_and(|rest| rest.starts_with('/'))
-}
-
-/// A project file a rename may edit: its path, and its Vyrn at the file's own
-/// positions, a generator input's being its view.
-pub struct Source {
-    pub path: String,
-    pub body: String,
+    out
 }
 
 /// One replacement: the 1-based char columns `[col, end_col)` of `line` become
@@ -396,87 +172,68 @@ impl NameEdit {
     }
 }
 
-/// The project-wide edits that rename `target` to `new`, per file, the
-/// declaring file under `target.file`.
-///
-/// `files` reads the project as the linker does. `sources` answers every
-/// project file whose text holds one of the names it is given, since a
-/// reference is a token of that spelling.
-pub fn edits(
+/// The edits that rename `target` to `new`, per file, from the references each
+/// file holds. A local alias keeps its name.
+pub fn edits<F: Clone>(
     target: &Target,
     new: &str,
     maps: &[MappedSymbol],
-    decl_analysis: &Analysis,
-    opts: &LoadOptions,
-    files: &dyn ModuleResolver,
-    sources: &dyn Fn(&[&str]) -> Result<Vec<Source>, String>,
-) -> Result<Vec<(String, Vec<NameEdit>)>, String> {
+    found: &[(F, Vec<RefRange>)],
+) -> Result<Vec<(F, Vec<NameEdit>)>, String> {
     if !valid_identifier(new) {
         return Err(format!("`{new}` is not a valid identifier"));
     }
     if new == target.name {
         return Ok(Vec::new());
     }
-    let names = wanted(target, new, maps)?;
-
-    let mut changes = Vec::new();
-    // The declaring file uses the cursor's own resolution, so a shadowing local
-    // is excluded as it is from a highlight.
-    let own: Vec<NameEdit> = (references(decl_analysis, target.line, target.col).iter())
-        .map(|r| NameEdit::of(r, new))
-        .collect();
-    if !own.is_empty() {
-        changes.push((target.file.clone(), own));
+    let mut names = vec![(target.name.as_str(), new.to_string())];
+    for m in derived(target, maps) {
+        let name = derive_generated(&m.name, &target.name, new).ok_or_else(|| {
+            format!(
+                "`{}` is generated as `{}`, whose new name this rename cannot derive \u{2014} \
+                 rename it by hand, or the generated call sites would break silently",
+                target.name, m.name
+            )
+        })?;
+        names.push((&m.name, name));
     }
-
-    let spelled: Vec<&str> = names.iter().map(|w| w.old.as_str()).collect();
-    for cand in sources(&spelled)? {
-        if same_file(&cand.path, &target.file) {
-            continue;
-        }
-        let Ok(tokens) = crate::lexer::lex(&cand.body) else {
-            continue;
-        };
-        let (program, _) = crate::parser::parse_accum(tokens);
-        let reach = reaches(
-            &program.imports,
-            Some(&cand.path),
-            &target.file,
-            opts,
-            files,
-        );
-        if reach.is_empty() {
-            continue;
-        }
-        let analysis = analyze(&cand.body);
-        let mut edits: Vec<NameEdit> = Vec::new();
-        for w in &names {
-            let (allowed, quals) = reach.qualifiers(w);
-            if !allowed {
-                continue;
-            }
-            // A bare occurrence counts only under [`Reaches::bare_is_ours`].
-            let all = references_to(&analysis, &w.old, &quals);
-            let bare = match reach.bare_is_ours(&w.old) {
-                true => Vec::new(),
-                false => references_to(&analysis, &w.old, &[]),
-            };
-            let skipped = |r: &RefRange| bare.iter().any(|b| (b.line, b.col) == (r.line, r.col));
-            edits.extend((all.iter().filter(|r| !skipped(r))).map(|r| NameEdit::of(r, &w.new)));
-        }
-        edits.sort_by_key(|e| (e.line, e.col));
-        edits.dedup_by_key(|e| (e.line, e.col));
-        if !edits.is_empty() {
-            changes.push((cand.path, edits));
-        }
-    }
-    Ok(changes)
+    let edit = |r: &RefRange| {
+        let (_, new) = names.iter().find(|(old, _)| *old == r.name)?;
+        Some(NameEdit::of(r, new))
+    };
+    Ok((found.iter())
+        .map(|(path, refs)| (path.clone(), refs.iter().filter_map(edit).collect()))
+        .filter(|(_, edits): &(F, Vec<NameEdit>)| !edits.is_empty())
+        .collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::loader::MapResolver;
+    use crate::loader::{LoadOptions, MapResolver};
+    use crate::{analyze, analyze_linked, references_to};
+
+    /// The lines of `src`, read as `main.vyrn` beside `files`, that name what
+    /// the 1-based position of `files[0]` declares.
+    fn lines_naming(src: &str, files: &[(&str, &str)], at: (usize, usize)) -> Vec<usize> {
+        let (path, text) = files[0];
+        let read = |path: &str, text: &str| {
+            let all = files.iter().map(|(p, t)| (p.to_string(), t.to_string()));
+            let files = MapResolver(all.collect());
+            analyze_linked(text, path, &LoadOptions::default(), &files, None)
+        };
+        let decl = crate::target_at(&read(path, text), at.0, at.1).expect("a declaration");
+        let name = target_at(&read(path, text), path, at.0, at.1)
+            .expect("it renames")
+            .name;
+        let refs = references_to(
+            &read("main.vyrn", src),
+            "main.vyrn",
+            &decl.from(path),
+            &[&name],
+        );
+        refs.iter().map(|r| r.line).collect()
+    }
 
     #[test]
     fn a_generated_name_keeps_its_prefix_and_swaps_the_declaration_it_stands_for() {
@@ -531,35 +288,57 @@ mod tests {
         assert!(valid_identifier("file"), "a contextual word is a name");
     }
 
-    /// References are found by token: a comment, a longer identifier and a
-    /// string never move.
+    const API: &str = "export fn recent() -> Int64 {\n    return 1\n}\n";
+
+    /// A comment, a longer identifier, a string and a local never move.
     #[test]
-    fn an_importing_modules_references_are_tokens_and_not_text() {
+    fn an_importing_modules_references_are_names_and_not_text() {
         let src = "import { recent } from \"./api\"\n\
 // recent is mentioned here\n\
-fn recentRows() -> Int64 {\n    return 0\n}\n\
+fn recentRows(recent: Int64) -> Int64 {\n    return recent\n}\n\
 fn use() -> Int64 {\n    let s = \"recent\"\n    return recent()\n}\n";
-        let a = analyze(src);
-        let refs = references_to(&a, "recent", &[]);
-        let lines: Vec<usize> = refs.iter().map(|r| r.line).collect();
-        assert_eq!(
-            lines,
-            vec![1, 8],
-            "the import binding and the call, nothing else: {refs:?}"
-        );
+        assert_eq!(lines_naming(src, &[("api.vyrn", API)], (1, 11)), [1, 8]);
     }
 
-    /// A namespace-qualified reference is found only under the qualifier that
-    /// names the declaring module.
+    /// Two modules declare the name: only the qualifier of the declaring one
+    /// reaches it.
     #[test]
     fn a_qualified_reference_needs_its_own_receiver() {
         let src = "import * as store from \"./store\"\n\
 import * as other from \"./other\"\n\
-fn f() -> Int64 {\n    other.listPastes()\n    return store.listPastes()\n}\n";
-        let a = analyze(src);
-        let refs = references_to(&a, "listPastes", &["store".to_string()]);
-        assert_eq!(refs.len(), 1, "{refs:?}");
-        assert_eq!(refs[0].line, 5);
+fn f() -> Int64 {\n    let n = other.recent()\n    return n + store.recent()\n}\n";
+        let files = [("store.vyrn", API), ("other.vyrn", API)];
+        assert_eq!(lines_naming(src, &files, (1, 11)), [5]);
+    }
+
+    /// An import's `original` names the declaration, and each use of its local
+    /// name does; only the first is rewritten.
+    #[test]
+    fn an_alias_is_a_reference_and_keeps_its_name() {
+        let src = "import { recent as latest } from \"./api\"\n\
+fn f() -> Int64 {\n    return latest()\n}\n";
+        assert_eq!(lines_naming(src, &[("api.vyrn", API)], (1, 11)), [1, 1, 3]);
+        let target = Target {
+            file: "api.vyrn".into(),
+            name: "recent".into(),
+            line: 1,
+            col: 11,
+            end_col: 17,
+        };
+        let at = |name: &str, col| RefRange {
+            name: name.into(),
+            line: 1,
+            col,
+            end_col: col + name.len(),
+            write: false,
+        };
+        let found = [(
+            "main.vyrn".to_string(),
+            vec![at("recent", 10), at("latest", 20)],
+        )];
+        let edits = edits(&target, "newest", &[], &found).expect("it renames");
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].1.iter().map(|e| e.col).collect::<Vec<_>>(), [10]);
     }
 
     /// A rename of a protocol reaches the protocol a call names, `t::Area`,
@@ -573,247 +352,8 @@ fn main() -> Int64 {\n    let t = Square { side: 2 }\n    return t::Area.area()\
         let a = analyze(src);
         let target = target_at(&a, "main.vyrn", 1, 10).expect("the protocol renames");
         assert_eq!(target.name, "Area");
-        let refs = references_to(&a, "Area", &[]);
+        let refs = crate::references(&a, 1, 10);
         let at: Vec<(usize, usize)> = refs.iter().map(|r| (r.line, r.col)).collect();
         assert_eq!(at, [(1, 10), (5, 6), (12, 15)], "{refs:?}");
-    }
-
-    fn ns_import(ns: &str, source: ImportSource) -> ImportDecl {
-        ImportDecl {
-            names: Vec::new(),
-            namespace: Some(ns.to_string()),
-            source,
-            line: 1,
-            col: 1,
-            source_at: (1, 1),
-        }
-    }
-
-    fn flat_import(names: &[&str], source: ImportSource) -> ImportDecl {
-        ImportDecl {
-            names: names
-                .iter()
-                .map(|n| crate::ast::ImportName::bare(*n))
-                .collect(),
-            namespace: None,
-            source,
-            line: 1,
-            col: 1,
-            source_at: (1, 1),
-        }
-    }
-
-    fn opts() -> crate::loader::LoadOptions {
-        // Relative specifiers need no manifest or std root.
-        crate::loader::LoadOptions::default()
-    }
-
-    fn gen(name: &str, arg: &str) -> ImportSource {
-        ImportSource::Generator {
-            name: name.to_string(),
-            args: vec![Expr::str(arg)],
-            line: 1,
-        }
-    }
-
-    const PASTES: &str = "/proj/src/server/pastes.vyrn";
-
-    /// Renaming pastes' `create` while users.vyrn also declares `create`: the
-    /// `u` namespace, aimed at another module, qualifies nothing.
-    #[test]
-    fn a_generator_namespace_qualifies_only_its_own_target_module() {
-        let imports = vec![
-            ns_import("p", gen("http", "./server/pastes")),
-            ns_import("u", gen("http", "./server/users")),
-        ];
-        let r = reaches(
-            &imports,
-            Some("/proj/src/root.vyrn"),
-            PASTES,
-            &opts(),
-            &MapResolver(Default::default()),
-        );
-        let direct = Wanted {
-            old: "create".to_string(),
-            new: "add".to_string(),
-            direct: true,
-            generated: false,
-        };
-        let derived = Wanted {
-            old: "PathCreate".to_string(),
-            new: "PathAdd".to_string(),
-            direct: false,
-            generated: true,
-        };
-        // `http("./server/pastes")` re-exports under the declaration's own
-        // name AND carries derived spellings; `u` supplies neither.
-        assert_eq!(r.qualifiers(&direct), (true, vec!["p".to_string()]));
-        assert_eq!(r.qualifiers(&derived), (true, vec!["p".to_string()]));
-    }
-
-    #[test]
-    fn a_directory_generator_reaches_derived_names_but_not_the_bare_one() {
-        let imports = vec![ns_import("api", gen("client", "./server/api"))];
-        // Not `PASTES`: `./server/api` covers only files inside it.
-        let inside = "/proj/src/server/api/pastes.vyrn";
-        let r = reaches(
-            &imports,
-            Some("/proj/src/root.vyrn"),
-            inside,
-            &opts(),
-            &MapResolver(Default::default()),
-        );
-        let direct = Wanted {
-            old: "create".to_string(),
-            new: "add".to_string(),
-            direct: true,
-            generated: false,
-        };
-        let derived = Wanted {
-            old: "pastesCreate".to_string(),
-            new: "pastesAdd".to_string(),
-            direct: false,
-            generated: true,
-        };
-        // `client` exports `pastesCreate`, never the declaration's own name.
-        assert_eq!(r.qualifiers(&direct), (false, Vec::<String>::new()));
-        assert_eq!(r.qualifiers(&derived), (true, vec!["api".to_string()]));
-    }
-
-    #[test]
-    fn a_bare_occurrence_counts_only_when_one_import_pins_the_module() {
-        let pinned = flat_import(&["create"], ImportSource::Path("./server/pastes".into()));
-        let other = flat_import(&["create"], ImportSource::Path("./server/users".into()));
-        // Two suppliers of the spelling: which declaration a bare `create(`
-        // denotes is unresolved, so it must be skipped.
-        let both = reaches(
-            &[pinned.clone(), other],
-            Some("/proj/src/root.vyrn"),
-            PASTES,
-            &opts(),
-            &MapResolver(Default::default()),
-        );
-        assert!(!both.bare_is_ours("create"));
-        let one = reaches(
-            &[pinned],
-            Some("/proj/src/root.vyrn"),
-            PASTES,
-            &opts(),
-            &MapResolver(Default::default()),
-        );
-        assert!(one.bare_is_ours("create"));
-        // A namespace import binds no flat names.
-        let ns_only = reaches(
-            &[ns_import("p", ImportSource::Path("./server/pastes".into()))],
-            Some("/proj/src/root.vyrn"),
-            PASTES,
-            &opts(),
-            &MapResolver(Default::default()),
-        );
-        assert!(!ns_only.bare_is_ours("create"));
-    }
-
-    #[test]
-    fn an_import_aimed_elsewhere_pins_nothing_and_qualifies_nothing() {
-        let imports = vec![
-            flat_import(&["create"], ImportSource::Path("./server/elsewhere".into())),
-            ns_import("g", gen("http", "../outside/app")),
-        ];
-        let r = reaches(
-            &imports,
-            Some("/proj/src/root.vyrn"),
-            PASTES,
-            &opts(),
-            &MapResolver(Default::default()),
-        );
-        let direct = Wanted {
-            old: "create".to_string(),
-            new: "add".to_string(),
-            direct: true,
-            generated: false,
-        };
-        assert_eq!(r.qualifiers(&direct), (false, Vec::<String>::new()));
-        assert!(!r.bare_is_ours("create"));
-    }
-
-    #[test]
-    fn a_directory_covers_only_its_own_subtree() {
-        // A directory argument resolves as the loader's file guess `<dir>.vyrn`.
-        assert!(covers_dir(
-            "/p/server/api.vyrn",
-            "/p/server/api/pastes.vyrn"
-        ));
-        assert!(covers_dir("/p/server/api", "/p/server/api/pastes.vyrn"));
-        assert!(covers_dir("/p/server/api/", "/p/server/api/deep/x.vyrn"));
-        assert!(!covers_dir("/p/server/api", "/p/server/api.vyrn"));
-        assert!(!covers_dir("/p/server/api", "/p/server/api2/pastes.vyrn"));
-        assert!(!covers_dir("/p/other", "/p/server/pastes.vyrn"));
-    }
-
-    /// `import { pastesCreate } from client("./server/api")`: a proven reach of
-    /// the mount pins the selective binding.
-    #[test]
-    fn a_directory_generators_selective_binding_pins_its_bare_uses() {
-        let imports = vec![flat_import(
-            &["pastesCreate"],
-            gen("client", "./server/api"),
-        )];
-        let inside = "/proj/src/server/api/pastes.vyrn";
-        let r = reaches(
-            &imports,
-            Some("/proj/src/root.vyrn"),
-            inside,
-            &opts(),
-            &MapResolver(Default::default()),
-        );
-        assert!(
-            r.bare_is_ours("pastesCreate"),
-            "one supplier, and it provably reaches the declaring module"
-        );
-        // Two suppliers of the spelling stay unresolved.
-        let both = vec![
-            flat_import(&["pastesCreate"], gen("client", "./server/api")),
-            flat_import(&["pastesCreate"], ImportSource::Path("./elsewhere".into())),
-        ];
-        let r = reaches(
-            &both,
-            Some("/proj/src/root.vyrn"),
-            inside,
-            &opts(),
-            &MapResolver(Default::default()),
-        );
-        assert!(!r.bare_is_ours("pastesCreate"));
-    }
-
-    /// The map's baked line lags the live line after an edit above `create`;
-    /// entries match on name and file, so the drift still admits the entry.
-    #[test]
-    fn a_map_line_that_drifts_from_the_live_buffer_still_admits_the_spelling() {
-        let target = Target {
-            file: "/proj/src/server/pastes.vyrn".to_string(),
-            name: "create".to_string(),
-            line: 30,
-            col: 4,
-            end_col: 10,
-        };
-        let maps = vec![MappedSymbol {
-            name: "pastesCreate".to_string(),
-            file: "/proj/src/server/pastes.vyrn".to_string(),
-            line: 28,
-            col: 4,
-            decl: "create".to_string(),
-            derived: Vec::new(),
-        }];
-        let out = wanted(&target, "add", &maps).expect("the name derives");
-        assert_eq!(out.len(), 2);
-        assert_eq!(out[1].old, "pastesCreate");
-        assert_eq!(out[1].new, "pastesAdd");
-        // A map aimed at ANOTHER file still contributes nothing.
-        let elsewhere = vec![MappedSymbol {
-            file: "/proj/src/server/users.vyrn".to_string(),
-            ..maps[0].clone()
-        }];
-        let out = wanted(&target, "add", &elsewhere).expect("the direct spelling always is");
-        assert_eq!(out.len(), 1, "only the declaration's own name");
     }
 }

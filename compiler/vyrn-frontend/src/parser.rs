@@ -567,9 +567,14 @@ pub fn store_target(e: &Expr) -> Option<(Id, String, Vec<Step>, Step)> {
 pub fn place_steps(e: &Expr) -> Option<(Id, &str, Vec<At<'_>>)> {
     match e {
         Expr::Var { name, id, .. } => Some((Id::at(id.col()), name, Vec::new())),
-        Expr::Field { expr, field, .. } => {
+        Expr::Field {
+            expr,
+            field,
+            id: at,
+            ..
+        } => {
             let (id, name, mut path) = place_steps(expr)?;
-            path.push(At::Field(field));
+            path.push(At::Field(field, Id::at(at.col())));
             Some((id, name, path))
         }
         Expr::Call { name, args, .. }
@@ -6102,7 +6107,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
             panic!("expected one store and the return, got {body:?}");
         };
         let step = |s: &Step| match s {
-            Step::Field(f) => format!(".{f}"),
+            Step::Field(f, _) => format!(".{f}"),
             Step::Index(_) => "[]".to_string(),
         };
         (name.clone(), base.iter().map(step).collect(), step(leaf))
@@ -6147,7 +6152,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
         };
         let (_, name, base, leaf) = place("a.b[i].c").unwrap();
         assert_eq!((name.as_str(), base.len()), ("a", 2));
-        assert!(matches!(leaf, Step::Field(f) if f == "c"));
+        assert!(matches!(leaf, Step::Field(f, _) if f == "c"));
         assert!(place("a").is_none(), "a name is no store target");
         assert!(place("f()[0]").is_none(), "a call result has no address");
     }
@@ -6246,7 +6251,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
         match &stmts[1] {
             Stmt::Store {
                 name,
-                leaf: Step::Field(field),
+                leaf: Step::Field(field, _),
                 value: Expr::Call { name: c, .. },
                 ..
             } => {

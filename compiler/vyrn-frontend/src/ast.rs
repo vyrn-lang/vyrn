@@ -3454,24 +3454,25 @@ pub struct Block {
     pub id: Id,
 }
 
-/// The step a [`Stmt::Store`] writes through: a field, or an element.
+/// The step a [`Stmt::Store`] writes through: a field, at the slot of the
+/// name it spells, or an element.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
-    Field(String),
+    Field(String, Id),
     Index(Expr),
 }
 
 /// A [`Step`] borrowed from a place written as an expression (`a.f[i]`).
 #[derive(Debug, Clone, Copy)]
 pub enum At<'a> {
-    Field(&'a str),
+    Field(&'a str, Id),
     Index(&'a Expr),
 }
 
 impl Step {
     pub fn at(&self) -> At<'_> {
         match self {
-            Step::Field(f) => At::Field(f),
+            Step::Field(f, id) => At::Field(f, *id),
             Step::Index(e) => At::Index(e),
         }
     }
@@ -3480,7 +3481,7 @@ impl Step {
 impl At<'_> {
     pub fn to_step(self) -> Step {
         match self {
-            At::Field(f) => Step::Field(f.to_string()),
+            At::Field(f, id) => Step::Field(f.to_string(), id),
             At::Index(e) => Step::Index(e.clone()),
         }
     }

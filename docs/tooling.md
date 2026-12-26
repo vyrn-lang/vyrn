@@ -774,10 +774,16 @@ each change, as `vyrn check` reads them.
 It serves diagnostics, hover, go-to-definition (across files), completion
 (the names in scope, with the locals the enclosing function binds above the
 cursor, and `.member` completion from protocol impls and record fields),
-document symbols, document highlight, rename (including across a generator
-boundary, through the symbol maps), formatting (the same `fmt`), code actions,
+document symbols, document highlight, find all references and rename (both
+across the project and across a generator boundary), formatting (the same `fmt`), code actions,
 inlay hints and semantic tokens. Colour and hover use one resolution order, so
-they agree. Hover reads an imported declaration from its declaring module's own source, so it does not depend on what the link keeps. The hover of a function that waits says so (language.md, Waiting). A generator input, such as a `.vyx` file, is analysed through the
+they agree. Find all references and rename read one list
+(`references::in_project`): every `.vyrn` file and generator input under the
+project's root whose text holds the name and whose imports reach the
+declaration. A method is its protocol's member and a field is its record's, by
+the types the checker gave each receiver, so a like-named function or field of
+another type is not listed. A file that holds the name and does not load may lack
+references: the search shows a warning that names it, and the rename refuses. Hover reads an imported declaration from its declaring module's own source, so it does not depend on what the link keeps. The hover of a function that waits says so (language.md, Waiting). A generator input, such as a `.vyx` file, is analysed through the
 module that claims it (`audience::Claim`): of the `MAX_OWNER_CANDIDATES`
 `.vyrn` files nearest it, up to the nearest `vyrn.json`, the first in path
 order whose generator import names the file or a directory above it, and whose

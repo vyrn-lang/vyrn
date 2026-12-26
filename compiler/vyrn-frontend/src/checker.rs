@@ -226,6 +226,40 @@ pub struct Binders {
     /// locals (module state, a function, a variant). Empty unless the editor
     /// asked ([`with_uses`]).
     pub uses: Uses,
+    /// The members the root's bodies name, recorded as [`Self::uses`] is.
+    pub members: Members,
+}
+
+/// The members bodies name, by position.
+#[derive(Debug, Clone, Default)]
+pub struct Members {
+    /// The type a member is read on, by the `(line, col)` of the name after
+    /// the dot: `x` of `p.x`, `area` of `s.area()`. A method of a type's base
+    /// is read on the base.
+    pub on: HashMap<(usize, usize), Type>,
+    /// The record and the field each value of a record literal and each binder
+    /// of a record pattern stands for, by where the value or the binder starts.
+    pub fields: HashMap<(usize, usize), (String, String)>,
+}
+
+impl Members {
+    /// Adds `m`; a position's first answer stands.
+    fn extend(&mut self, m: Members) {
+        for (at, ty) in m.on {
+            self.on.entry(at).or_insert(ty);
+        }
+        for (at, f) in m.fields {
+            self.fields.entry(at).or_insert(f);
+        }
+    }
+
+    /// The same members at the positions `at` gives.
+    fn moved(self, at: impl Fn((usize, usize)) -> (usize, usize)) -> Members {
+        Members {
+            on: self.on.into_iter().map(|(k, t)| (at(k), t)).collect(),
+            fields: self.fields.into_iter().map(|(k, f)| (at(k), f)).collect(),
+        }
+    }
 }
 
 /// Occurrence position to binder position ([`Binders::uses`]).
@@ -1562,6 +1596,7 @@ fn check_accum_inner(
         lowered(&mut s.sig);
     }
     acc.binders.values_mut().for_each(written);
+    acc.members.on.values_mut().for_each(written);
     let mut derived = acc.derive;
     for site in &mut derived {
         lowered(&mut site.ty);
@@ -1569,6 +1604,7 @@ fn check_accum_inner(
     let binders = Binders {
         locals: local_index(program, &acc.binders),
         uses: acc.uses,
+        members: acc.members,
     };
     let typed = (in_bodies == out.len()).then_some(refused);
     let mut seen = HashSet::new();
@@ -1601,6 +1637,8 @@ struct Typed {
     binders: HashMap<(usize, usize), Type>,
     /// What each root-module name occurrence names ([`Binders::uses`]), first answer kept.
     uses: Uses,
+    /// As [`Binders::members`].
+    members: Members,
     stored: StoredFnEffects,
     derive: Vec<crate::gen::Site>,
     /// The statements this accumulation trapped ([`Recorded::trapped`]).
@@ -1630,6 +1668,7 @@ impl Typed {
         for (at, to) in t.uses {
             self.uses.entry(at).or_insert(to);
         }
+        self.members.extend(t.members);
         self.stored.extend(t.stored);
         self.derive.extend(t.derive);
         self.trapped.extend(t.trapped);
@@ -4751,7 +4790,7 @@ impl<'a> Checker<'a> {
     /// has no position, and an expansion's node is spelled at its projection.
     fn note_use(&self, scope: &Scope, name: &str, line: usize, id: Id) {
         let expanded = id.0.unit() >= NodeId::EXPANDED;
-        if !self.record_uses || id.col() == 0 || !self.frame.borrow().in_root || expanded {
+        if !self.notes() || id.col() == 0 || expanded {
             return;
         }
         let at = match scope.iter().rev().find_map(|f| f.get(name)) {
@@ -4764,6 +4803,66 @@ impl<'a> Checker<'a> {
             .uses
             .entry((line, id.col()))
             .or_insert(at);
+    }
+
+    /// Whether the editor asked what the root's names stand for and the frame
+    /// is one of its bodies.
+    fn notes(&self) -> bool {
+        self.record_uses && self.frame.borrow().in_root
+    }
+
+    /// Records that the member spelled at `line` and the slot `id` is read on
+    /// `ty` ([`Members::on`]).
+    fn note_member(&self, ty: &Type, line: usize, id: Id) {
+        if self.notes() && id.col() != 0 && id.0.unit() < NodeId::EXPANDED {
+            let on = &mut self.acc.borrow_mut().members.on;
+            on.entry((line, id.col())).or_insert_with(|| ty.clone());
+        }
+    }
+
+    /// Records what the dot call `e` is read on: its receiver's type, or the
+    /// type whose impl answers for it.
+    fn note_method(&self, e: &Expr) {
+        let Expr::Call {
+            name,
+            args,
+            form,
+            line,
+            id,
+            ..
+        } = e
+        else {
+            return;
+        };
+        if !self.notes() || !form.has_receiver() {
+            return;
+        }
+        let acc = self.acc.borrow();
+        let Some(r) = &acc.record else { return };
+        let Some(ty) = args.first().and_then(|a| r.node_types.get(&a.id())) else {
+            return;
+        };
+        let ty = ty.clone();
+        let owned = r.owned.contains_key(&id.0);
+        drop(acc);
+        let via = match form {
+            CallForm::Protocol(p) => Some(p.as_str()),
+            _ => None,
+        };
+        let on = match owned {
+            true => None,
+            false => self.impls.read_as(&ty, self, name, via),
+        };
+        self.note_member(on.as_deref().unwrap_or(&ty), *line, *id);
+    }
+
+    /// Records that the value or binder at `at` stands for `field` of the
+    /// record `of` ([`Members::fields`]).
+    fn note_field(&self, of: &str, field: &str, at: (usize, usize)) {
+        if self.notes() && at.1 != 0 {
+            let fields = &mut self.acc.borrow_mut().members.fields;
+            (fields.entry(at)).or_insert_with(|| (of.to_string(), field.to_string()));
+        }
     }
 
     /// Binds `name` in the innermost frame at its binder's position `at`, and
@@ -5193,7 +5292,8 @@ impl<'a> Checker<'a> {
                 }
                 let bty = tys[tys.len() - 1].clone();
                 match leaf {
-                    Step::Field(field) => {
+                    Step::Field(field, at) => {
+                        self.note_member(&bty, *line, *at);
                         self.field_visible(&bty, field, "write", *line)?;
                         let ruled = matches!(&bty, Type::Named(n) if self.decl(n).is_some_and(|d| d.predicate.is_some()));
                         let Some(fty) = crate::types::record_fields(&bty, self).and_then(|fs| {
@@ -5458,11 +5558,12 @@ impl<'a> Checker<'a> {
         line: usize,
     ) -> Result<Option<Type>, Diagnostic> {
         let unjudged = |t: Type| Ok((t != Type::Err).then_some(t));
-        if let Step::Field(field) = step {
+        if let Step::Field(field, at) = step {
+            self.note_member(ty, line, *at);
             self.field_visible(ty, field, "write", line)?;
         }
         match step {
-            Step::Field(field) => match self.base(ty) {
+            Step::Field(field, _) => match self.base(ty) {
                 Type::Record(fields) => match fields.iter().find(|f| &f.name == field) {
                     Some(f) => Ok(Some(crate::types::forced(&f.ty))),
                     None => self.judged().map(|_| None),
@@ -5650,6 +5751,7 @@ impl<'a> Checker<'a> {
         if !self.recording() {
             return typed;
         }
+        self.note_method(expr);
         let t = match typed {
             // What a call says of a receiver the typed judgment refuses
             // follows from that refusal.
@@ -6095,9 +6197,13 @@ impl<'a> Checker<'a> {
                 })
             }
             Expr::Field {
-                expr, field, line, ..
+                expr,
+                field,
+                line,
+                id,
             } => {
                 let ety = self.expr(expr, scope, None, fn_ret)?;
+                self.note_member(&ety, *line, *id);
                 self.field_visible(&ety, field, "read", *line)?;
                 // `x.length` on a type with an `impl Length` calls its member,
                 // and the type has no field of that name (`LengthFieldAndImpl`).
@@ -6402,6 +6508,9 @@ impl<'a> Checker<'a> {
         let Some(rfields) = crate::types::record_fields(&named, self) else {
             return self.judged();
         };
+        for (field, value) in fields {
+            self.note_field(name, field, value.start());
+        }
         let mut provided = std::collections::HashSet::new();
         let mut subst: HashMap<String, Bound> = HashMap::new();
         // The record's parameters are renamed apart from the enclosing
@@ -6785,6 +6894,13 @@ impl<'a> Checker<'a> {
                 for (b, f) in bind.iter().zip(&fields).filter(|(b, _)| b.name != "_") {
                     let at = if b.line == 0 { line } else { b.line };
                     self.field_visible(&m, &f.name, "match", at)?;
+                }
+            }
+            if self.notes() {
+                if let Some(m) = self.case_of(sty, &vname) {
+                    for (b, f) in bind.iter().zip(crate::types::case_fields(&m, self)) {
+                        self.note_field(&vname, &f.name, (b.line, b.col));
+                    }
                 }
             }
             if tuple && ev.payload.len() != bind.len() {
@@ -9961,7 +10077,7 @@ impl<'a> Checker<'a> {
                         ..
                     } if self.is_capture(name, locals) => {
                         self.fail(match base.first().unwrap_or(leaf) {
-                            Step::Field(_) => rule!(LambdaMutatesCapture, name, line),
+                            Step::Field(..) => rule!(LambdaMutatesCapture, name, line),
                             Step::Index(_) => rule!(LambdaStoresIntoCapture, name, line),
                         });
                     }

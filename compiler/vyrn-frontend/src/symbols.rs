@@ -88,6 +88,14 @@ pub struct Analysis {
     /// `(line, col)`: the index in [`Self::locals`] of its binding, or `None`
     /// for a name past the locals. A binder names itself. [`local_at`] reads it.
     pub names: HashMap<(usize, usize), Option<usize>>,
+    /// What the check read each member on, by position.
+    pub members: crate::checker::Members,
+    /// The local name of each import that writes `original as local`, by the
+    /// `(line, col)` of `original`.
+    pub aliased: HashMap<(usize, usize), String>,
+    /// The record and the field each name of a record literal or pattern
+    /// stands for beside its binding (`n` of `Line { n }`), by position.
+    pub short_fields: HashMap<(usize, usize), (String, String)>,
     /// Sorted top-level declaration lines (functions, types, protocols, impls),
     /// which bound a function's line range when finding the enclosing function.
     pub decl_lines: Vec<usize>,
@@ -98,10 +106,10 @@ pub struct Analysis {
     /// User protocol methods per implementing type (`impl P for T` gives `T`'s
     /// methods), for member completion on a concrete receiver. Indexed from the
     /// linked program when there is one, so imported impls count.
-    pub impl_members: Vec<(Type, String, Completion)>,
-    /// Each protocol's methods by protocol name, for member completion on a
-    /// bounded generic receiver (`x: T` with `T: Show` offers `Show`'s methods).
-    pub protocol_members: Vec<(String, Completion)>,
+    pub impl_members: Vec<(Type, MethodDecl)>,
+    /// Each protocol's methods, for member completion on a bounded generic
+    /// receiver (`x: T` with `T: Show` offers `Show`'s methods).
+    pub protocol_members: Vec<MethodDecl>,
     /// Per-function type-parameter bounds: `(fn decl line, type param, bound
     /// names)`, so a `Named("T")` receiver finds its protocols.
     pub type_param_bounds: Vec<(usize, String, Vec<String>)>,
@@ -351,13 +359,39 @@ pub struct RecordField {
     pub completion: Completion,
     /// The field's type, so a chain `a.b.c` types `a.b` as the receiver of `c`.
     pub ty: Type,
-    /// The field's name token as `(line, col, end_col)`, 1-based; `None` where no
-    /// source writes it, as for a generation record.
-    pub at: Option<(usize, usize, usize)>,
+    /// `None` where no source writes the name, as for a generation record.
+    pub site: Option<Site>,
+}
+
+/// A method a protocol declares or an impl of it defines.
+#[derive(Debug, Clone)]
+pub struct MethodDecl {
+    /// The protocol's name in the linked program.
+    pub protocol: String,
+    pub completion: Completion,
+    /// `None` where no source writes the name, as for a derived member.
+    pub site: Option<Site>,
+}
+
+/// Where a declaration's name is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Site {
+    /// 1-based.
+    pub line: usize,
+    /// 1-based.
+    pub col: usize,
+    pub end_col: usize,
     /// As [`Resolution::target_file`].
     pub file: Option<String>,
     /// As [`Resolution::generated`].
     pub generated: Option<String>,
+}
+
+impl Site {
+    /// Whether the name is written in the open document.
+    fn is_here(&self) -> bool {
+        self.file.is_none() && self.generated.is_none()
+    }
 }
 
 /// Answer to "what is at this cursor": the declaration it resolves to.
@@ -580,6 +614,8 @@ fn analyze_inner(
         }
     }
 
+    let braced = braced_names(&tokens);
+
     let (program, parse_errors) = parser::parse_accum(tokens);
     // After a parse error the partial program still feeds the index below, but
     // the type and ownership checks are skipped: on a partial AST they would
@@ -691,11 +727,16 @@ fn analyze_inner(
         // names the reader hovers, untyped.
         None => checker::Binders {
             locals: checker::local_index(&program, &Default::default()),
-            uses: Default::default(),
+            ..Default::default()
         },
     };
     let names = name_index(&locals.locals, locals.uses);
-    let locals = locals.locals;
+    let (locals, mut members) = (locals.locals, locals.members);
+    let short_fields = (members.fields.iter())
+        .filter(|(at, (_, f))| braced.get(at) == Some(f))
+        .map(|(at, f)| (*at, f.clone()))
+        .collect();
+    members.fields = field_labels(members.fields, &tok_info);
     pin_diagnostics(&mut diags, &kw_cols, &tok_info);
 
     // The symbol map every generated module bakes in, so a symbol
@@ -710,19 +751,23 @@ fn analyze_inner(
         .as_ref()
         .map(|p| p.spellings.clone())
         .unwrap_or_default();
+    let aliased = (program.imports.iter())
+        .flat_map(|i| i.names.iter().map(move |n| (i.line, n)))
+        .filter_map(|(line, n)| {
+            let local = n.alias.clone()?;
+            let at = (tok_info.iter())
+                .find(|t| t.line >= line && t.col == n.col && t.text == n.original)?;
+            Some(((at.line, at.col), local))
+        })
+        .collect();
     let decl_lines = decl_lines(&program);
     let fn_lines = fn_lines(&program);
     let mut symbols = index_symbols(&program, &tok_info, &spellings);
     // Declarations the root imports, indexed from each module's own parse with
     // their file, so hover and go-to-definition reach the imported module.
-    if checked.is_some() {
-        symbols.extend(index_imported_symbols(
-            &program,
-            &graph,
-            linker,
-            &origin_index,
-        ));
-    }
+    // A program the link or the check refuses still imports them.
+    let imported = index_imported_symbols(&program, &graph, linker, &origin_index);
+    symbols.extend(imported);
     // Namespace bindings and their exports; needs the linker to map
     // each namespace import to its module.
     let namespaces = index_namespaces(&graph, &program, linker, &origin_index);
@@ -732,37 +777,66 @@ fn analyze_inner(
     // linked program when there is one, since impls are global; bounds come from
     // the root's functions, the only bodies with a cursor.
     let member_src = checked.as_ref().unwrap_or(&program);
+    // Each declaring module is lexed once, for its members' name tokens: the root's
+    // text, a generated module's, or what the resolver reads.
+    let mut lexed: HashMap<Option<&str>, Vec<lexer::Token>> = HashMap::new();
+    let gen_of = |module: Option<&str>| module.and_then(|m| generated_text(&graph, m));
+    let lex_module = |module: Option<&str>| {
+        let text = match (module, &linker) {
+            (None, _) => Some(std::borrow::Cow::Borrowed(source)),
+            (Some(m), Some((_, _, resolver))) => module_text(m, *resolver, gen_of(module)),
+            (Some(_), None) => None,
+        };
+        (text.and_then(|t| lexer::lex(&t).ok())).unwrap_or_default()
+    };
+    let site_in = |module: Option<&str>, (line, col, end_col)| {
+        let gen = gen_of(module);
+        Site {
+            line,
+            col,
+            end_col,
+            file: module.filter(|_| gen.is_none()).map(str::to_string),
+            generated: gen.and(module).map(str::to_string),
+        }
+    };
     let mut impl_members = Vec::new();
     for imp in &member_src.impls {
+        let module = imp.module.as_deref();
+        let tokens = lexed.entry(module).or_insert_with(|| lex_module(module));
         for m in &imp.methods {
             let doc = m
                 .doc
                 .clone()
                 .or_else(|| signature_doc(&member_src.protocols, &imp.protocol, &m.name));
-            impl_members.push((
-                imp.ty.clone(),
-                imp.protocol.clone(),
-                Completion {
+            let at = (!imp.derived).then(|| word_on_line(tokens, &m.name, m.line));
+            let decl = MethodDecl {
+                protocol: imp.protocol.clone(),
+                completion: Completion {
                     label: m.name.to_string(),
                     kind: SymbolKind::Method,
                     detail: function_detail(m, &spellings),
                     doc,
                 },
-            ));
+                site: at.flatten().map(|at| site_in(module, at)),
+            };
+            impl_members.push((imp.ty.clone(), decl));
         }
     }
     let mut protocol_members = Vec::new();
     for p in &member_src.protocols {
+        let module = p.module.as_deref();
+        let tokens = lexed.entry(module).or_insert_with(|| lex_module(module));
         for m in &p.methods {
-            protocol_members.push((
-                p.name.clone(),
-                Completion {
+            protocol_members.push(MethodDecl {
+                protocol: p.name.clone(),
+                completion: Completion {
                     label: m.name.clone(),
                     kind: SymbolKind::Method,
                     detail: method_sig_detail(m, &spellings),
                     doc: m.doc.clone(),
                 },
-            ));
+                site: word_on_line(tokens, &m.name, m.line).map(|at| site_in(module, at)),
+            });
         }
     }
     let type_param_bounds = program
@@ -776,9 +850,6 @@ fn analyze_inner(
             })
         })
         .collect();
-    // Each declaring module is lexed once, for its fields' name tokens: the root's
-    // text, a generated module's, or what the resolver reads.
-    let mut lexed: HashMap<Option<&str>, Vec<lexer::Token>> = HashMap::new();
     let mut record_fields = Vec::new();
     for t in &member_src.type_decls {
         // Skip synthetic inline-refinement decls (`User.age`); the parent record
@@ -788,15 +859,7 @@ fn analyze_inner(
         }
         if let Type::Record(fields) = &t.base {
             let module = t.module.as_deref();
-            let gen = module.and_then(|m| generated_text(&graph, m));
-            let tokens = lexed.entry(module).or_insert_with(|| {
-                let text = match (module, &linker) {
-                    (None, _) => Some(std::borrow::Cow::Borrowed(source)),
-                    (Some(m), Some((_, _, resolver))) => module_text(m, *resolver, gen),
-                    (Some(_), None) => None,
-                };
-                (text.and_then(|t| lexer::lex(&t).ok())).unwrap_or_default()
-            });
+            let tokens = lexed.entry(module).or_insert_with(|| lex_module(module));
             let names = (t.line > 0)
                 .then(|| record_field_names(tokens, t.line))
                 .unwrap_or_default();
@@ -804,11 +867,9 @@ fn analyze_inner(
                 record_fields.push(RecordField {
                     of: t.name.clone(),
                     ty: f.ty.clone(),
-                    at: (names.iter())
+                    site: (names.iter())
                         .find(|(n, _)| *n == f.name)
-                        .map(|(_, at)| *at),
-                    file: module.filter(|_| gen.is_none()).map(str::to_string),
-                    generated: gen.and(module).map(str::to_string),
+                        .map(|(_, at)| site_in(module, *at)),
                     completion: Completion {
                         label: f.name.clone(),
                         kind: SymbolKind::Field,
@@ -926,6 +987,9 @@ fn analyze_inner(
         tokens: tok_info,
         locals,
         names,
+        members,
+        aliased,
+        short_fields,
         decl_lines,
         fn_lines,
         impl_members,
@@ -962,6 +1026,56 @@ fn name_index(
         })
         .collect();
     out.extend(at.into_iter().map(|(k, i)| (k, Some(i))));
+    out
+}
+
+/// Each name of `tokens` that stands alone between commas in braces, by
+/// position: the ones a record literal or pattern gives as `{ n }`.
+fn braced_names(tokens: &[lexer::Token]) -> HashMap<(usize, usize), String> {
+    let mut open = Vec::new();
+    let mut out = HashMap::new();
+    for (i, t) in tokens.iter().enumerate() {
+        match &t.tok {
+            Tok::LBrace | Tok::LParen | Tok::LBracket => open.push(t.tok == Tok::LBrace),
+            Tok::RBrace | Tok::RParen | Tok::RBracket => {
+                open.pop();
+            }
+            Tok::Ident(name) if open.last() == Some(&true) => {
+                let (before, after) = (i.checked_sub(1).map(|i| &tokens[i].tok), tokens.get(i + 1));
+                if matches!(before, Some(Tok::LBrace | Tok::Comma))
+                    && after.is_some_and(|t| matches!(t.tok, Tok::RBrace | Tok::Comma))
+                {
+                    out.insert((t.line, t.col), name.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// `fields` keyed by the field's own name token among `tokens`: the one before
+/// the value or the binder, where it spells the field. A field that stands
+/// for itself (`Line { n }`) or that a pattern takes by place has none.
+fn field_labels(
+    fields: HashMap<(usize, usize), (String, String)>,
+    tokens: &[TokenInfo],
+) -> HashMap<(usize, usize), (String, String)> {
+    let mut starts: Vec<_> = fields.into_iter().collect();
+    starts.sort();
+    let mut before = 0;
+    let mut out = HashMap::new();
+    let mut ordered: Vec<&TokenInfo> = tokens.iter().collect();
+    ordered.sort_by_key(|t| (t.line, t.col));
+    for (at, field) in starts {
+        while ordered.get(before).is_some_and(|t| (t.line, t.col) < at) {
+            before += 1;
+        }
+        let label = before.checked_sub(1).map(|i| ordered[i]);
+        if let Some(t) = label.filter(|t| t.text == field.1) {
+            out.insert((t.line, t.col), field);
+        }
+    }
     out
 }
 
@@ -1008,6 +1122,9 @@ fn empty_analysis(diagnostics: Vec<Diagnostic>) -> Analysis {
         names: HashMap::new(),
         decl_lines: Vec::new(),
         fn_lines: Vec::new(),
+        members: Default::default(),
+        aliased: HashMap::new(),
+        short_fields: HashMap::new(),
         impl_members: Vec::new(),
         protocol_members: Vec::new(),
         type_param_bounds: Vec::new(),
@@ -1130,14 +1247,19 @@ enum Named<'a, M> {
     /// `ns.member`, after an unshadowed namespace. Before top-level symbols, so
     /// a same-named declaration does not capture a qualified member.
     NsMember(&'a NamespaceInfo, &'a Symbol),
+    /// A declared record's field, where it is declared, read, written or
+    /// given in a record literal or pattern.
+    Field(&'a RecordField),
+    /// A protocol's or an impl's method, where it is declared or called.
+    Method(&'a MethodDecl),
     Member(M),
     Namespace(&'a NamespaceInfo),
     Symbol(&'a Symbol),
 }
 
 /// The first [`Named`] answer for `tok`. A member position (`recv.tok`) names
-/// a member, never a local. `member` is the caller's member rule, asked after
-/// the namespace's members.
+/// a member, never a local or a top-level symbol. `member` is the caller's
+/// rule for a member no source declares, asked after the declared ones.
 fn resolve_token<'a, M>(
     analysis: &'a Analysis,
     tok: &TokenInfo,
@@ -1146,6 +1268,9 @@ fn resolve_token<'a, M>(
     if !is_member_position(analysis, tok) {
         if let Some(b) = local_at(analysis, tok) {
             return Some(Named::Local(b));
+        }
+        if let Some(d) = declared_here(analysis, tok) {
+            return Some(d);
         }
     }
     if let Some(recv) = receiver_before_dot(analysis, tok.line, tok.col) {
@@ -1156,8 +1281,8 @@ fn resolve_token<'a, M>(
             }
         }
     }
-    if let Some(m) = member() {
-        return Some(Named::Member(m));
+    if is_member_position(analysis, tok) {
+        return declared_member(analysis, tok).or_else(|| Some(Named::Member(member()?)));
     }
     if let Some(ns) = analysis.namespaces.iter().find(|n| n.name == tok.text) {
         return Some(Named::Namespace(ns));
@@ -1167,6 +1292,101 @@ fn resolve_token<'a, M>(
         return Some(Named::Symbol(decl));
     }
     top_symbol(analysis, &tok.text).map(Named::Symbol)
+}
+
+/// The declaration whose name `tok` itself writes, the field `tok` labels in a
+/// record literal or pattern, or what the import `tok as local` takes.
+fn declared_here<'a, M>(analysis: &'a Analysis, tok: &TokenInfo) -> Option<Named<'a, M>> {
+    if let Some(local) = analysis.aliased.get(&(tok.line, tok.col)) {
+        return top_symbol(analysis, local).map(Named::Symbol);
+    }
+    let at = |s: &Option<Site>| {
+        (s.as_ref()).is_some_and(|s| s.is_here() && (s.line, s.col) == (tok.line, tok.col))
+    };
+    let label = analysis.members.fields.get(&(tok.line, tok.col));
+    let field = (analysis.record_fields.iter()).find(|f| match label {
+        Some((of, name)) => f.of == *of && f.completion.label == *name,
+        None => at(&f.site),
+    });
+    let method = || {
+        (analysis.impl_members.iter().map(|(_, m)| m))
+            .chain(&analysis.protocol_members)
+            .find(|m| at(&m.site))
+    };
+    let symbol = || {
+        (analysis.symbols.iter())
+            .find(|s| s.file.is_none() && (s.line, s.col) == (tok.line, tok.col))
+    };
+    (field.map(Named::Field))
+        .or_else(|| method().map(Named::Method))
+        .or_else(|| symbol().map(Named::Symbol))
+}
+
+/// The member `tok` names on its receiver: a field of a declared record, a
+/// function of the type's home, a method of an impl for the type, or one of a
+/// protocol its bound names. `x::P.m` names the member of `P`.
+fn declared_member<'a, M>(analysis: &'a Analysis, tok: &TokenInfo) -> Option<Named<'a, M>> {
+    let named = |m: &&MethodDecl| m.completion.label == tok.text;
+    if let Some(p) = protocol_qualifier(analysis, tok.line, tok.col) {
+        let of = |m: &&MethodDecl| m.protocol == p.text;
+        let mut members = analysis.protocol_members.iter().filter(named);
+        return members.find(of).map(Named::Method);
+    }
+    let ty = resolve_receiver_type(analysis, tok.line, tok.col)?;
+    let field = declared_name(&ty).and_then(|n| {
+        (analysis.record_fields.iter()).find(|f| f.of == n && f.completion.label == tok.text)
+    });
+    if let Some(f) = field {
+        return Some(Named::Field(f));
+    }
+    let key = crate::types::home_key(&ty);
+    let home = analysis
+        .homes
+        .iter()
+        .find(|h| Some(&*h.name) == key.as_deref());
+    if let Some((h, m)) =
+        home.and_then(|h| Some((h, h.members.iter().find(|m| m.name == tok.text)?)))
+    {
+        return Some(Named::NsMember(h, m));
+    }
+    let mut methods = impl_members_of(analysis, &ty).chain(bound_members(analysis, &ty, tok.line));
+    methods.find(named).map(Named::Method)
+}
+
+/// The methods every impl for `ty` defines. A generic type's impl answers for
+/// each of its instances.
+fn impl_members_of<'a, 't>(
+    analysis: &'a Analysis,
+    ty: &'t Type,
+) -> impl Iterator<Item = &'a MethodDecl> + use<'a, 't> {
+    let key = crate::types::type_key(ty);
+    (analysis.impl_members.iter())
+        .filter(move |(t, _)| t == ty || key.is_some() && crate::types::type_key(t) == key)
+        .map(|(_, m)| m)
+}
+
+/// The methods the bounds of the type parameter `ty` name, in the function
+/// that holds `line` (`x: T` in `fn f<T: Show>` has `Show`'s).
+fn bound_members<'a, 't>(
+    analysis: &'a Analysis,
+    ty: &'t Type,
+    line: usize,
+) -> impl Iterator<Item = &'a MethodDecl> + use<'a, 't> {
+    // `Named` is matched with `Param` because the two render alike.
+    let param = match ty {
+        Type::Named(n) | Type::Param(n) | Type::App(Head::Param(n), _) => Some(n),
+        _ => None,
+    };
+    let in_fn = enclosing_fn_line(analysis, line);
+    (analysis.type_param_bounds.iter())
+        .filter(move |(at, tp, _)| Some(*at) == in_fn && param.is_some_and(|p| tp == p))
+        .flat_map(|(.., bounds)| bounds)
+        .flat_map(|b| {
+            analysis
+                .protocol_members
+                .iter()
+                .filter(move |m| m.protocol == *b)
+        })
 }
 
 /// The top-level symbol named `name`. One of the open document (`file: None`)
@@ -1190,22 +1410,7 @@ pub fn resolve(analysis: &Analysis, line: usize, col: usize) -> Option<Resolutio
         .iter()
         .find(|t| t.line == line && col >= t.col && col < t.end_col)?;
     let member = || {
-        if !is_member_position(analysis, tok) {
-            return None;
-        }
-        let c = (member_completions(analysis, tok.line, tok.col).into_iter())
-            .find(|c| c.label == tok.text)?;
-        // A user protocol or impl method is an indexed symbol, so it keeps its
-        // declaration site; `x::P.m` jumps to `P`'s. A builtin method hovers
-        // without a jump; a field is [`declared_field`]'s.
-        let decl = match protocol_qualifier(analysis, tok.line, tok.col) {
-            Some(p) => protocol_member_symbol(analysis, &p.text, &c.label),
-            None => (analysis.symbols.iter())
-                .filter(|s| s.name == c.label && s.kind == SymbolKind::Method)
-                .max_by_key(|s| (s.file.is_none(), s.line))
-                .or_else(|| home_member(analysis, tok)),
-        };
-        Some((c, decl))
+        (member_completions(analysis, tok.line, tok.col).into_iter()).find(|c| c.label == tok.text)
     };
     let at = |s: &Symbol, h: Hover| Resolution {
         name: s.name.clone(),
@@ -1240,6 +1445,21 @@ pub fn resolve(analysis: &Analysis, line: usize, col: usize) -> Option<Resolutio
         builtin: row,
         ..r
     };
+    let placed = |site: &Option<Site>, c: &Completion| {
+        let r = nowhere(&c.label, c.kind, member_hover(c));
+        match site {
+            Some(s) => Resolution {
+                target_line: s.line,
+                target_col: s.col,
+                target_end_col: s.end_col,
+                target_file: s.file.clone(),
+                generated: s.generated.clone(),
+                definition: true,
+                ..r
+            },
+            None => r,
+        }
+    };
     match resolve_token(analysis, tok, member) {
         Some(Named::Local(b)) => Some(local_resolution(analysis, b)),
         Some(Named::NsMember(ns, m)) => {
@@ -1255,55 +1475,13 @@ pub fn resolve(analysis: &Analysis, line: usize, col: usize) -> Option<Resolutio
                 ..at(m, hover)
             })
         }
-        Some(Named::Member((c, decl))) => {
-            let doc = c.doc.clone().or_else(|| decl.and_then(|d| d.doc.clone()));
-            let mut hover = hover_of(&c.detail, &[doc_piece(&doc)]);
-            // A field's detail is code (`text: String`), as a binding's is; sent
-            // as prose, the editor shows it uncoloured.
-            if c.kind == SymbolKind::Field && hover.signature.is_none() {
-                let (head, more) = c
-                    .detail
-                    .split_once(
-                        "
-
-",
-                    )
-                    .unwrap_or((&c.detail, ""));
-                hover.signature = Some(head.to_string());
-                hover.doc = [Some(more), doc_piece(&doc)]
-                    .into_iter()
-                    .flatten()
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(
-                        "
-
-",
-                    );
-            }
-            let field = (c.kind == SymbolKind::Field)
-                .then(|| declared_field(analysis, tok, &c.label))
-                .flatten();
-            Some(match (field, decl) {
-                (Some((f, (line, col, end_col))), _) => Resolution {
-                    target_line: line,
-                    target_col: col,
-                    target_end_col: end_col,
-                    target_file: f.file.clone(),
-                    definition: true,
-                    generated: f.generated.clone(),
-                    ..nowhere(&c.label, c.kind, hover)
-                },
-                (None, Some(d)) if c.kind != SymbolKind::Field => Resolution {
-                    name: c.label,
-                    kind: c.kind,
-                    ..at(d, hover)
-                },
-                (None, _) => {
-                    let at = builtin_methods().find(|(m, _)| m.detail == c.detail);
-                    row(at.map(|(m, _)| m.row), nowhere(&c.label, c.kind, hover))
-                }
-            })
+        Some(Named::Field(f)) => Some(placed(&f.site, &f.completion)),
+        Some(Named::Method(m)) => Some(placed(&m.site, &m.completion)),
+        Some(Named::Member(c)) => {
+            let at = builtin_methods().find(|(m, _)| m.detail == c.detail);
+            let hover = member_hover(&c);
+            let r = nowhere(&c.label, c.kind, hover);
+            Some(row(at.map(|(m, _)| m.row), r))
         }
         // The namespace binding itself, a compile-time name, not a value: its hover lists
         // each member's signature, and a generated one's definition is its module's first line.
@@ -1369,17 +1547,21 @@ pub fn resolve(analysis: &Analysis, line: usize, col: usize) -> Option<Resolutio
     }
 }
 
-/// The field `label` of the declared record `tok`'s receiver types as, with its name
-/// token. An inline record or a builtin field (`length`) has none.
-fn declared_field<'a>(
-    analysis: &'a Analysis,
-    tok: &TokenInfo,
-    label: &str,
-) -> Option<(&'a RecordField, (usize, usize, usize))> {
-    let ty = resolve_receiver_type(analysis, tok.line, tok.col)?;
-    let n = declared_name(&ty)?;
-    let f = (analysis.record_fields.iter()).find(|f| f.of == n && f.completion.label == label)?;
-    Some((f, f.at?))
+/// The hover of a member. A field's detail is code (`text: String`), as a
+/// binding's is; sent as prose, the editor shows it uncoloured.
+fn member_hover(c: &Completion) -> Hover {
+    let mut hover = hover_of(&c.detail, &[doc_piece(&c.doc)]);
+    if c.kind == SymbolKind::Field && hover.signature.is_none() {
+        let (head, more) = c.detail.split_once("\n\n").unwrap_or((&c.detail, ""));
+        hover.signature = Some(head.to_string());
+        hover.doc = [Some(more), doc_piece(&c.doc)]
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+    }
+    hover
 }
 
 /// The declaration a receiver of type `ty` takes its fields from, an instance's
@@ -1682,8 +1864,8 @@ pub fn member_completions(analysis: &Analysis, line: usize, col: usize) -> Vec<C
     }
     if let Some(p) = protocol_qualifier(analysis, line, col) {
         return (analysis.protocol_members.iter())
-            .filter(|(pn, _)| *pn == p.text)
-            .map(|(_, c)| c.clone())
+            .filter(|m| m.protocol == p.text)
+            .map(|m| m.completion.clone())
             .collect();
     }
     // A receiver naming an unshadowed namespace offers that module's exports.
@@ -1780,30 +1962,8 @@ pub fn member_completions(analysis: &Analysis, line: usize, col: usize) -> Vec<C
                 .flat_map(|h| h.members.iter().map(home_completion)),
         );
     }
-    // Concrete receiver: every `impl P for T` whose `T` is the receiver's type
-    // (`n: Int64` with `impl Pretty for Int64` offers `n.pretty`).
-    for (t, _, c) in &analysis.impl_members {
-        if *t == ty {
-            out.push(c.clone());
-        }
-    }
-    // Bounded generic receiver: `x: T` in `fn f<T: Show>` offers `Show`'s
-    // methods. `Named` is matched with `Param` because the two render alike.
-    if let Type::Named(n) | Type::Param(n) | Type::App(Head::Param(n), _) = &ty {
-        if let Some(fn_line) = enclosing_fn_line(analysis, line) {
-            for (fl, tp, bounds) in &analysis.type_param_bounds {
-                if *fl == fn_line && tp == n {
-                    for b in bounds {
-                        for (pn, c) in &analysis.protocol_members {
-                            if pn == b {
-                                out.push(c.clone());
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let methods = impl_members_of(analysis, &ty).chain(bound_members(analysis, &ty, line));
+    out.extend(methods.map(|m| m.completion.clone()));
     out
 }
 
@@ -2161,8 +2321,8 @@ fn receiver_protocols(analysis: &Analysis, recv: &TokenInfo, line: usize) -> Vec
         return Vec::new();
     };
     let mut names: Vec<&str> = (analysis.impl_members.iter())
-        .filter(|(t, ..)| *t == ty)
-        .map(|(_, p, _)| p.as_str())
+        .filter(|(t, _)| *t == ty)
+        .map(|(_, m)| m.protocol.as_str())
         .collect();
     if let (Type::Named(n) | Type::Param(n) | Type::App(Head::Param(n), _), Some(fl)) =
         (&ty, enclosing_fn_line(analysis, line))
@@ -2186,23 +2346,15 @@ fn receiver_protocols(analysis: &Analysis, recv: &TokenInfo, line: usize) -> Vec
         .collect()
 }
 
-/// The method `method` as protocol `protocol` declares it: among the member
-/// symbols indexed right after the protocol's own.
-fn protocol_member_symbol<'a>(
-    analysis: &'a Analysis,
-    protocol: &str,
-    method: &str,
-) -> Option<&'a Symbol> {
-    let at =
-        (analysis.symbols.iter()).position(|s| s.name == protocol && s.kind == SymbolKind::Type)?;
-    (analysis.symbols[at + 1..].iter())
-        .take_while(|s| s.kind == SymbolKind::Method)
-        .find(|s| s.name == method)
-}
-
-/// The type of the receiver before the dot at the cursor. Only a local is a
-/// typed receiver here.
+/// The type of the receiver before the dot at the cursor: what the check read
+/// the member on ([`Analysis::members`]), or, in a buffer it did not type,
+/// what the receiver's local and its fields say.
 fn resolve_receiver_type(analysis: &Analysis, line: usize, col: usize) -> Option<Type> {
+    let at = |t: &&TokenInfo| t.line == line && (t.col..=t.end_col).contains(&col);
+    let read = |t: &TokenInfo| analysis.members.on.get(&(t.line, t.col));
+    if let Some(ty) = analysis.tokens.iter().filter(at).find_map(read) {
+        return Some(ty.clone());
+    }
     let recv = receiver_before_dot(analysis, line, col)?;
     if !is_member_position(analysis, recv) {
         return local_at(analysis, recv)?.ty.clone();
@@ -2281,6 +2433,15 @@ fn name_col_on_line(tok_info: &[TokenInfo], name: &str, line: usize) -> (usize, 
         .find(|t| t.text == name && t.line == line)
         .map(|t| (t.col, t.end_col))
         .unwrap_or((0, 0))
+}
+
+/// The first word `name` on `line` of `tokens`, as `(line, col, end_col)`.
+fn word_on_line(tokens: &[lexer::Token], name: &str, line: usize) -> Option<(usize, usize, usize)> {
+    let from = tokens.partition_point(|t| t.line < line);
+    (tokens[from..].iter())
+        .take_while(|t| t.line == line)
+        .find(|t| matches!(&t.tok, Tok::Ident(n) if n.as_str() == name))
+        .map(|t| (t.line, t.col, t.end.1))
 }
 
 /// The name token of each field of the record the declaration on `line` writes, as
@@ -2696,15 +2857,6 @@ fn index_homes(
         });
     }
     out
-}
-
-/// The function of the home of the receiver's type that `tok`, a member
-/// after a typed receiver, names.
-fn home_member<'a>(analysis: &'a Analysis, tok: &TokenInfo) -> Option<&'a Symbol> {
-    let ty = resolve_receiver_type(analysis, tok.line, tok.col)?;
-    let key = crate::types::home_key(&ty)?;
-    let home = analysis.homes.iter().find(|h| h.name == key)?;
-    home.members.iter().find(|m| m.name == tok.text)
 }
 
 /// The exported declarations of `target` that `importer`, a module key read
@@ -3280,8 +3432,8 @@ fn signature_doc(protocols: &[ProtocolDecl], protocol: &str, method: &str) -> Op
         .and_then(|m| m.doc.clone())
 }
 
-/// The signature of a protocol method as `say` spells it. The parser keeps
-/// only parameter types; `self` is prepended. Capabilities show, because they
+/// The signature of a protocol method as `say` spells it, each parameter by
+/// name where the declaration keeps one, as [`function_detail`] writes it. Capabilities show, because they
 /// are the call's whole discipline.
 fn method_sig(m: &MethodSig, say: &Speech) -> String {
     let cap = |c: Capability, t: String| match c {
@@ -3299,10 +3451,9 @@ fn method_sig(m: &MethodSig, say: &Speech) -> String {
         .collect();
     ps.extend(m.params.iter().enumerate().map(|(i, t)| {
         let most = effects_clause(&m.param_effects[i]);
-        cap(
-            m.param_caps.get(i).copied().unwrap_or(Capability::Read),
-            format!("{}{most}", say.ty(t)),
-        )
+        let name = (m.names.get(i)).map_or_else(String::new, |n| format!("{n}: "));
+        let held = m.param_caps.get(i).copied().unwrap_or(Capability::Read);
+        format!("{name}{}", cap(held, format!("{}{most}", say.ty(t))))
     }));
     format!(
         "fn {}({}) -> {}",
@@ -3801,10 +3952,12 @@ pub fn classify_at(analysis: &Analysis, line: usize, col: usize) -> Option<(SemK
     classify_token(analysis, tok)
 }
 
-/// One reference to a binding, for `textDocument/documentHighlight`.
-/// `write` marks the declaration; every use is a read.
-#[derive(Debug, Clone)]
+/// One place a declaration is named. `write` marks the declaration itself;
+/// every use is a read.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefRange {
+    /// The name as written: an alias, or one a generator derived.
+    pub name: String,
     pub line: usize,
     pub col: usize,
     pub end_col: usize,
@@ -3827,134 +3980,139 @@ fn is_member_position(analysis: &Analysis, tok: &TokenInfo) -> bool {
     false
 }
 
-/// References to the binding under the 1-based `(line, col)` cursor, resolved as
-/// hover resolves, never by word match. A local highlights only its in-scope
-/// uses, a top-level symbol its references where no local shadows it, a
-/// namespace its qualifiers. Comments are not tokens, so they never appear.
-///
-/// Empty means nothing resolves here; the server sends an empty list, so the
-/// editor does not fall back to word-matching.
-pub fn references(analysis: &Analysis, line: usize, col: usize) -> Vec<RefRange> {
-    let Some(tok) = analysis
-        .tokens
-        .iter()
-        .find(|t| t.text != "." && t.line == line && col >= t.col && col < t.end_col)
-    else {
-        return Vec::new();
-    };
-    let name = tok.text.clone();
-    let cursor_member = is_member_position(analysis, tok);
+/// What an identifier stands for: two that [`target_at`] answers alike are
+/// references to one thing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// A binding of the document, by the position of its name.
+    Local(usize, usize),
+    /// A namespace the document imports.
+    Namespace(String),
+    /// A declaration. An impl's method is its protocol's: a call through the
+    /// bound names both, and one name changes for all of them.
+    Declared(Site),
+    /// The member `.1` no source declares, on the receiver spelled `.0`.
+    Builtin(String, String),
+}
 
-    // A member occurrence: the same member through the same-named receiver, so
-    // unrelated same-named members elsewhere stay out.
-    if cursor_member {
-        let recv = receiver_before_dot(analysis, tok.line, tok.col).map(|r| &r.text);
-        let mut out = Vec::new();
-        for t in &analysis.tokens {
-            if t.text != name || !is_member_position(analysis, t) {
-                continue;
-            }
-            if receiver_before_dot(analysis, t.line, t.col).map(|r| &r.text) == recv {
-                out.push(RefRange {
-                    line: t.line,
-                    col: t.col,
-                    end_col: t.end_col,
-                    write: false,
-                });
-            }
+impl Target {
+    /// The same target as another document names it, `file` being this one's.
+    pub fn from(self, file: &str) -> Target {
+        match self {
+            Target::Declared(s) if s.is_here() => Target::Declared(Site {
+                file: Some(file.to_string()),
+                ..s
+            }),
+            other => other,
         }
-        return dedup_refs(out);
-    }
-
-    let read = |t: &TokenInfo| RefRange {
-        line: t.line,
-        col: t.col,
-        end_col: t.end_col,
-        write: false,
-    };
-    match resolve_token(analysis, tok, || None::<()>) {
-        // A local binding shadows everything: only the uses that name it.
-        Some(Named::Local(target)) => {
-            let at = (target.line, target.col);
-            let uses = (analysis.tokens.iter()).filter(|t| {
-                t.text == name
-                    && !is_member_position(analysis, t)
-                    && local_at(analysis, t).is_some_and(|b| (b.line, b.col) == at)
-            });
-            let out = uses.map(|t| RefRange {
-                write: (t.line, t.col) == at,
-                ..read(t)
-            });
-            dedup_refs(out.collect())
-        }
-        // A namespace binding: the bare `ns` tokens no local shadows.
-        Some(Named::Namespace(_)) => {
-            let bare = (analysis.tokens.iter()).filter(|t| {
-                t.text == name
-                    && !is_member_position(analysis, t)
-                    && local_at(analysis, t).is_none()
-            });
-            dedup_refs(bare.map(read).collect())
-        }
-        // A top-level symbol: its references, except where an in-scope local of
-        // the same name shadows it. A bare token after an unrelated `ns.` on its
-        // line is the top-level symbol here, as before any namespace member.
-        Some(Named::Symbol(_) | Named::NsMember(..)) => {
-            let Some(sym) = top_symbol(analysis, &name) else {
-                return Vec::new();
-            };
-            let mut out = references_to(analysis, &name, &[]);
-            if sym.file.is_none() {
-                for r in &mut out {
-                    r.write = r.line == sym.line && r.col == sym.col;
-                }
-            }
-            out
-        }
-        // Unresolved: an empty list, which suppresses the editor's word-match.
-        Some(Named::Member(())) | None => Vec::new(),
     }
 }
 
-/// Every occurrence of the top-level `name` in this document, for a caller with
-/// no cursor on it: the cross-file half of a rename.
-///
-/// `qualifiers` are the namespace bindings that also reach the name, so
-/// `store.listPastes` counts when `store` names the declaring module and
-/// `other.listPastes` does not. A bare occurrence in a function that binds the
-/// name locally is the local, as in [`references`]. The occurrences are lexer
-/// tokens, so comments, longer identifiers and string contents never match;
-/// that makes it safe over a file this server has not linked.
-pub fn references_to(analysis: &Analysis, name: &str, qualifiers: &[String]) -> Vec<RefRange> {
-    let mut out = Vec::new();
-    for t in &analysis.tokens {
-        if t.text != name {
-            continue;
+/// What the identifier at the 1-based `(line, col)` stands for, resolved as
+/// [`resolve`] resolves it. `None` where it names nothing, or a builtin.
+pub fn target_at(analysis: &Analysis, line: usize, col: usize) -> Option<Target> {
+    let mut names = analysis.tokens.iter().filter(|t| is_name(t));
+    let tok = names.find(|t| t.line == line && col >= t.col && col < t.end_col)?;
+    target_of(analysis, tok)
+}
+
+/// Whether `t` is an identifier, not a `.` or a `::`.
+fn is_name(t: &TokenInfo) -> bool {
+    t.text != "." && t.text != "::"
+}
+
+fn target_of(analysis: &Analysis, tok: &TokenInfo) -> Option<Target> {
+    let symbol = |s: &Symbol, generated: Option<&String>| Site {
+        line: s.line,
+        col: s.col,
+        end_col: s.end_col,
+        file: s.file.clone(),
+        generated: generated.filter(|_| s.file.is_none()).cloned(),
+    };
+    let site = match resolve_token(analysis, tok, || Some(()))? {
+        Named::Local(b) => return Some(Target::Local(b.line, b.col)),
+        Named::Namespace(n) => return Some(Target::Namespace(n.name.clone())),
+        Named::Member(()) => {
+            let recv = receiver_before_dot(analysis, tok.line, tok.col)?;
+            return Some(Target::Builtin(recv.text.clone(), tok.text.clone()));
         }
-        if is_member_position(analysis, t) {
-            let recv = receiver_before_dot(analysis, t.line, t.col);
-            if !recv.is_some_and(|r| qualifiers.iter().any(|q| *q == r.text)) {
-                continue;
-            }
-        } else if local_at(analysis, t).is_some() {
-            continue;
-        }
-        out.push(RefRange {
+        Named::NsMember(ns, m) => symbol(m, ns.generated.as_ref()),
+        Named::Symbol(s) => symbol(s, None),
+        Named::Field(f) => f.site.clone()?,
+        Named::Method(m) => m.site.clone()?,
+    };
+    let method = (analysis.impl_members.iter()).find(|(_, m)| m.site.as_ref() == Some(&site));
+    let declared = method.and_then(|(_, m)| {
+        (analysis.protocol_members.iter())
+            .find(|p| p.protocol == m.protocol && p.completion.label == m.completion.label)?
+            .site
+            .clone()
+    });
+    Some(Target::Declared(declared.unwrap_or(site)))
+}
+
+/// Every place `analysis`'s document, whose path is `file`, names `target`, in
+/// order. `names` are the spellings to look at: the declaration's, and each a
+/// generator derived from it. The document's own aliases join them.
+pub fn references_to(
+    analysis: &Analysis,
+    file: &str,
+    target: &Target,
+    names: &[&str],
+) -> Vec<RefRange> {
+    let aliases = (analysis.aliased.iter())
+        .filter(|(at, _)| target_at(analysis, at.0, at.1).is_some_and(|n| n.from(file) == *target))
+        .map(|(_, local)| local.as_str());
+    let names: Vec<&str> = names.iter().copied().chain(aliases).collect();
+    let spelled = |t: &&TokenInfo| names.contains(&t.text.as_str());
+    let short = |t: &TokenInfo| {
+        let (of, name) = analysis.short_fields.get(&(t.line, t.col))?;
+        let mut fields = analysis.record_fields.iter();
+        let f = fields.find(|f| f.of == *of && f.completion.label == *name)?;
+        Some(Target::Declared(f.site.clone()?))
+    };
+    let names_it = |n: Option<Target>| n.is_some_and(|n| n.from(file) == *target);
+    let mut refs: Vec<RefRange> = (analysis.tokens.iter().filter(spelled))
+        .filter(|t| names_it(target_of(analysis, t)) || names_it(short(t)))
+        .map(|t| RefRange {
+            name: t.text.clone(),
             line: t.line,
             col: t.col,
             end_col: t.end_col,
-            write: false,
-        });
-    }
-    dedup_refs(out)
-}
-
-/// Drops duplicate ranges, keeping the first, so a `write` flag wins over a
-/// read at the same spot.
-fn dedup_refs(mut refs: Vec<RefRange>) -> Vec<RefRange> {
-    refs.sort_by_key(|r| (r.line, r.col, !r.write));
+            write: declares(analysis, t),
+        })
+        .collect();
+    refs.sort_by_key(|r| (r.line, r.col));
     refs.dedup_by_key(|r| (r.line, r.col));
     refs
+}
+
+/// Whether `tok` is where the document declares what it names.
+fn declares(analysis: &Analysis, tok: &TokenInfo) -> bool {
+    let at = (tok.line, tok.col);
+    let site = |s: &Option<Site>| {
+        s.as_ref()
+            .is_some_and(|s| s.is_here() && (s.line, s.col) == at)
+    };
+    match resolve_token(analysis, tok, || None::<()>) {
+        Some(Named::Local(b)) => (b.line, b.col) == at,
+        Some(Named::Symbol(s)) => s.file.is_none() && (s.line, s.col) == at,
+        Some(Named::Field(f)) => site(&f.site),
+        Some(Named::Method(m)) => site(&m.site),
+        _ => false,
+    }
+}
+
+/// The references in the document to what the 1-based `(line, col)` cursor
+/// names. Empty means nothing resolves here; the server sends an empty list,
+/// so the editor does not fall back to word-matching.
+pub fn references(analysis: &Analysis, line: usize, col: usize) -> Vec<RefRange> {
+    let mut names = analysis.tokens.iter().filter(|t| is_name(t));
+    let tok = names.find(|t| t.line == line && col >= t.col && col < t.end_col);
+    let named = tok.and_then(|t| Some((t, target_of(analysis, t)?)));
+    named.map_or_else(Vec::new, |(t, target)| {
+        references_to(analysis, "", &target.from(""), &[&t.text])
+    })
 }
 
 /// The specifier text and its 1-based column range on `line`, quotes
@@ -4010,15 +4168,9 @@ pub fn import_spec_at(
 /// free functions colour `macro`, an ambient sum and its cases `type`,
 /// method builtins (`push`, `info`) `method`.
 fn classify_token(analysis: &Analysis, tok: &TokenInfo) -> Option<(SemKind, SemMods)> {
-    let field = || {
-        receiver_before_dot(analysis, tok.line, tok.col)?;
-        let is_field = match resolve_receiver_type(analysis, tok.line, tok.col)? {
-            Type::Record(fields) => fields.iter().any(|f| f.name == tok.text),
-            ty => (analysis.record_fields.iter()).any(|f| {
-                Some(f.of.as_str()) == declared_name(&ty) && f.completion.label == tok.text
-            }),
-        };
-        is_field.then_some(())
+    let field = || match resolve_receiver_type(analysis, tok.line, tok.col)? {
+        Type::Record(fields) => (fields.iter().any(|f| f.name == tok.text)).then_some(()),
+        _ => None,
     };
     let plain = SemMods::default();
     match resolve_token(analysis, tok, field) {
@@ -4051,7 +4203,17 @@ fn classify_token(analysis: &Analysis, tok: &TokenInfo) -> Option<(SemKind, SemM
             };
             Some((sem_of_symbol_kind(m.kind), mods))
         }
-        Some(Named::Member(())) => Some((SemKind::Property, plain)),
+        Some(Named::Field(_) | Named::Member(())) => Some((SemKind::Property, plain)),
+        Some(Named::Method(m)) => {
+            let site = m.site.as_ref();
+            let mods = SemMods {
+                declaration: site
+                    .is_some_and(|s| s.is_here() && (s.line, s.col) == (tok.line, tok.col)),
+                default_library: site.is_some_and(|s| is_std_file(&s.file)),
+                ..plain
+            };
+            Some((SemKind::Method, mods))
+        }
         Some(Named::Namespace(_)) => Some((SemKind::Namespace, plain)),
         // Import specifiers get their real kind here, since imported decls are
         // indexed with their file.

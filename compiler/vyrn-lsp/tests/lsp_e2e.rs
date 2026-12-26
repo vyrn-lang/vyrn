@@ -1018,7 +1018,7 @@ fn main() -> Int64 {
     let (hline, hch) = pos_after(src, "    fn r");
     let hover = hover_value(&mut client, uri, hline, hch).expect("hover on the declaration");
     assert!(
-        hover.contains("fn record(modify self: Tally, n: Int64)"),
+        hover.contains("fn record(modify self, n: Int64)"),
         "hover hides the receiver's capability: {hover}"
     );
 }
@@ -8220,4 +8220,181 @@ fn no_goals_off_a_tactic() {
     let _ = read_diags_for(&mut client, "off");
     let (line, ch) = pos_after(ODD_SUM, "fn ma");
     assert_eq!(goals(&mut client, uri, line, ch), serde_json::Value::Null);
+}
+
+/// `textDocument/references` at the 0-based `at`: `file name:line:char` of each
+/// place, sorted, or the error message.
+fn references_at(
+    client: &mut LspClient,
+    uri: &str,
+    at: (u32, u32),
+    declaration: bool,
+) -> Result<Vec<String>, String> {
+    let id = serde_json::json!(format!("refs{}_{}_{declaration}", at.0, at.1));
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": id, "method": "textDocument/references",
+        "params": {
+            "textDocument": { "uri": uri },
+            "position": { "line": at.0, "character": at.1 },
+            "context": { "includeDeclaration": declaration }
+        }
+    }));
+    let resp = client.read_response(&id);
+    if let Some(msg) = resp.pointer("/error/message").and_then(|m| m.as_str()) {
+        return Err(msg.to_string());
+    }
+    let found = resp["result"].as_array().cloned().unwrap_or_default();
+    let mut out: Vec<String> = (found.iter())
+        .map(|r| {
+            let file = r["uri"].as_str().unwrap_or_default();
+            let start = &r["range"]["start"];
+            format!(
+                "{}:{}:{}",
+                file.rsplit('/').next().unwrap_or_default(),
+                start["line"],
+                start["character"]
+            )
+        })
+        .collect();
+    out.sort();
+    Ok(out)
+}
+
+/// `files` in a fresh project root, under a name no other test uses.
+fn project_of(files: &[(&str, &str)]) -> std::path::PathBuf {
+    let n = SCRATCH_COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("vyrn_lsp_refs_{}_{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("vyrn.json"), "{}").unwrap();
+    for (name, text) in files {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    dir
+}
+
+const REFS_SHAPES: &str = "export protocol Area {
+    fn area(read self) -> Int64
+}
+export type Square = { export side: Int64 }
+export type Circle = { export side: Int64 }
+impl Area for Square {
+    fn area(read self) -> Int64 { return self.side * self.side }
+}
+impl Area for Circle {
+    fn area(read self) -> Int64 { return 3 * self.side }
+}
+";
+
+const REFS_MAIN: &str = "import { Square, Circle } from \"./shapes\"
+fn area(n: Int64) -> Int64 { return n }
+fn main() -> Int64 {
+    let all = [Square { side: 1 }]
+    let c = Circle { side: 2 }
+    return all[0].area() + all[0].side + c.area() + c.side + area(3)
+}
+";
+
+/// A method is its protocol's member, whatever the receiver, and a field is its
+/// own record's. The free function `area` and `Circle`'s `side` are other names.
+#[test]
+fn references_follow_a_method_and_a_field_across_files() {
+    let other = "fn side() -> Int64 { return 1 }\n";
+    let files = [
+        ("shapes.vyrn", REFS_SHAPES),
+        ("main.vyrn", REFS_MAIN),
+        ("other.vyrn", other),
+    ];
+    let dir = project_of(&files);
+    let mut client = spawn_client();
+    let shapes = file_uri(&dir.join("shapes.vyrn"));
+    let main = file_uri(&dir.join("main.vyrn"));
+    did_open(&mut client, &shapes, "vyrn", REFS_SHAPES);
+    did_open(&mut client, &main, "vyrn", REFS_MAIN);
+
+    let method = [
+        "main.vyrn:5:18",
+        "main.vyrn:5:43",
+        "shapes.vyrn:1:7",
+        "shapes.vyrn:6:7",
+        "shapes.vyrn:9:7",
+    ];
+    let field = [
+        "main.vyrn:3:24",
+        "main.vyrn:5:34",
+        "shapes.vyrn:3:30",
+        "shapes.vyrn:6:46",
+        "shapes.vyrn:6:58",
+    ];
+    // The same list from the declaration, from an impl and from a call.
+    for (uri, at) in [(&shapes, (1, 8)), (&shapes, (9, 8)), (&main, (5, 19))] {
+        assert_eq!(
+            references_at(&mut client, uri, at, true).unwrap(),
+            method,
+            "{at:?}"
+        );
+    }
+    for (uri, at) in [(&shapes, (3, 31)), (&main, (5, 35)), (&main, (3, 25))] {
+        assert_eq!(
+            references_at(&mut client, uri, at, true).unwrap(),
+            field,
+            "{at:?}"
+        );
+    }
+    let uses = references_at(&mut client, &shapes, (3, 31), false).unwrap();
+    assert!(!uses.contains(&"shapes.vyrn:3:30".to_string()), "{uses:?}");
+    let free = references_at(&mut client, &main, (1, 4), true).unwrap();
+    assert_eq!(free, ["main.vyrn:1:3", "main.vyrn:5:61"]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = client.child.kill();
+}
+
+/// A file that names the declaration and does not load gives what it can, and a
+/// warning names it. A rename refuses, because it would leave that file behind.
+#[test]
+fn references_warn_of_the_file_that_does_not_load() {
+    let broken = "import { Square } from \"./shapes\"\nfn f( {\n";
+    let dir = project_of(&[("shapes.vyrn", REFS_SHAPES), ("broken.vyrn", broken)]);
+    let mut client = spawn_client();
+    let shapes = file_uri(&dir.join("shapes.vyrn"));
+    did_open(&mut client, &shapes, "vyrn", REFS_SHAPES);
+    let (_, err) = rename_at(&mut client, &shapes, 3, 13, "Box");
+    assert!(err.unwrap().contains("broken.vyrn` mentions `Square`"));
+
+    let id = serde_json::json!("warned");
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": id, "method": "textDocument/references",
+        "params": {
+            "textDocument": { "uri": shapes },
+            "position": { "line": 3, "character": 13 },
+            "context": { "includeDeclaration": true }
+        }
+    }));
+    let warned = client.read_notification("window/showMessage");
+    let said = warned["params"]["message"].as_str().unwrap_or_default();
+    assert!(said.contains("broken.vyrn` mentions `Square`"), "{said}");
+    let found = client.read_response(&id);
+    let found = found["result"].as_array().map_or(0, Vec::len);
+    assert!(found >= 2, "the declaration and its impl: {found}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = client.child.kill();
+}
+
+/// A page's script and the generated client call one procedure: both are found
+/// from the page, and a name the page's form supplies hides neither.
+#[test]
+fn references_reach_a_pages_script_and_a_generated_call() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bin");
+    let api = root.join("server/api/pastes.vyrn");
+    let text = std::fs::read_to_string(&api).expect("examples/bin/server/api/pastes.vyrn");
+    let uri = file_uri(&api);
+    let mut client = spawn_client();
+    did_open(&mut client, &uri, "vyrn", &text);
+    let (l, c) = pos_after(&text, "export fn recent");
+    let found = references_at(&mut client, &uri, (l, c - 1), false).unwrap();
+    let page: Vec<&String> = found.iter().filter(|f| f.contains("index.vyx")).collect();
+    assert_eq!(page, ["index.vyx:14:9", "index.vyx:30:28"], "{found:?}");
+    let _ = client.child.kill();
 }

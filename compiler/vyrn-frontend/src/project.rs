@@ -351,7 +351,7 @@ impl Expansions {
         let recv = prefix
             .iter()
             .fold(Expr::var(name, line), |e, step| match step {
-                Step::Field(f) => Expr::field(e, f.as_str(), line),
+                Step::Field(f, _) => Expr::field(e, f.as_str(), line),
                 Step::Index(i @ (Expr::Int(..) | Expr::Var { .. })) => {
                     Expr::call(AT, vec![e, i.clone()], line)
                 }
@@ -469,7 +469,7 @@ impl Expansions {
             .enumerate()
             .find_map(|(k, s)| match s {
                 Step::Index(i) => self.stored(i).map(|b| (k, b)),
-                Step::Field(_) => None,
+                Step::Field(..) => None,
             })
     }
 
@@ -957,7 +957,7 @@ pub fn path_text(root: &str, steps: &[Step]) -> String {
     let mut text = root.to_string();
     for step in steps {
         match step {
-            Step::Field(f) => text.push_str(&format!(".{f}")),
+            Step::Field(f, _) => text.push_str(&format!(".{f}")),
             Step::Index(i) => text.push_str(&format!("[{}]", index_text(Some(i)))),
         }
     }

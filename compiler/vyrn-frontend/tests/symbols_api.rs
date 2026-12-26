@@ -1059,3 +1059,66 @@ fn a_doc_link_with_its_own_target_stays_as_written() {
     let doc = "see [`b`](https://example.com) and [a] list";
     assert_eq!(vyrn_frontend::doc_links(doc, |_| Some(String::new())), doc);
 }
+
+/// Each member goes to its own declaration: by the receiver's type, whatever
+/// expression the receiver is, through a generic impl, and past a function and
+/// a field of the same name. A field's label in a literal is that field.
+#[test]
+fn a_member_resolves_to_its_own_declaration() {
+    let src = "type Square = { side: Int64 }
+type Line = { side: Int64 }
+type Mark = Square | Line
+type Box<T> = { item: T }
+protocol Area {
+    fn area(read self) -> Int64
+}
+impl Area for Square {
+    fn area(read self) -> Int64 { return self.side }
+}
+impl Area for Line {
+    fn area(read self) -> Int64 { return 0 }
+}
+impl<T: Area> Area for Box<T> {
+    fn area(read self) -> Int64 { return self.item.area() }
+}
+fn area(n: Int64) -> Int64 { return n }
+fn pick(m: Mark) -> Int64 {
+    return match m {
+        Square { side } => side,
+        Line(l) => l.side,
+    }
+}
+fn main() -> Int64 {
+    let all = [Line { side: 1 }]
+    let b = Box { item: Square { side: 1 } }
+    return all[0].area() + all[0].side + b.area() + b.item.area() + area(1)
+}
+";
+    let a = analyze(src);
+    assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+    // `(line, text before the name, the declaration's line)`, 1-based.
+    for (line, before, want) in [
+        (9, "    fn ", 9),
+        (9, "self.", 1),
+        (12, "    fn ", 12),
+        (15, "self.item.", 6),
+        (21, "l.", 2),
+        (25, "Line { ", 2),
+        (26, "Square { ", 1),
+        (26, "Box { ", 4),
+        (27, "all[0].", 12),
+        (27, "+ all[0].", 2),
+        (27, "+ b.", 15),
+        (27, "b.item.", 9),
+        (27, "() + ", 17),
+    ] {
+        let text = src.lines().nth(line - 1).unwrap();
+        let at = match before {
+            "() + " => text.rfind(before),
+            _ => text.find(before),
+        };
+        let col = at.unwrap() + before.len() + 1;
+        let r = resolve(&a, line, col).unwrap_or_else(|| panic!("{line}: {before}"));
+        assert_eq!(r.target_line, want, "{line}: {before}");
+    }
+}

@@ -344,7 +344,7 @@ fn is_place<'s>(
     use vyrn_frontend::project::{AT, ELEM};
     for step in steps.rev() {
         e = match (e, step) {
-            (Expr::Field { expr, field, .. }, Step::Field(f)) if field == f => expr,
+            (Expr::Field { expr, field, .. }, Step::Field(f, _)) if field == f => expr,
             (Expr::Call { name: at, args, .. }, Step::Index(i))
                 if (at == AT || at == ELEM) && args.len() == 2 && same_index(&args[1], i) =>
             {
@@ -4007,7 +4007,7 @@ impl<'a> Builder<'a> {
         };
         let nested = !base.is_empty();
         match leaf {
-            Step::Field(field) => self.set_field(at, &quoted, field, value, sid, line, col, out),
+            Step::Field(field, _) => self.set_field(at, &quoted, field, value, sid, line, col, out),
             Step::Index(index) => self.index_set(
                 at, name, &quoted, index, value, sid, nested, whole, line, col, out,
             ),
@@ -4047,7 +4047,7 @@ impl<'a> Builder<'a> {
         for (k, step) in steps.iter().enumerate() {
             let next = self.step_ty(&ty, step, line)?;
             match *step {
-                At::Field(field) => {
+                At::Field(field, _) => {
                     place = Place::Field(Box::new(place), field.to_string());
                     *tmp = format!("{tmp}.{field}[]");
                 }
@@ -4112,7 +4112,7 @@ impl<'a> Builder<'a> {
     /// The type of the place `step` names inside a place of type `ty`.
     fn step_ty(&mut self, ty: &Type, step: &At<'_>, line: usize) -> Result<Type, Gap> {
         match *step {
-            At::Field(field) => self.field_ty(ty, field, line).inspect_err(|_| {
+            At::Field(field, _) => self.field_ty(ty, field, line).inspect_err(|_| {
                 self.refuse_field(ty, field, line);
             }),
             At::Index(_) => {
@@ -4573,7 +4573,7 @@ impl<'a> Builder<'a> {
                 id,
             } => {
                 let known = match base.first().unwrap_or(leaf) {
-                    Step::Field(_) => {
+                    Step::Field(..) => {
                         self.known(name, *line, |name| rule!(FieldAssignUnknown, name))
                     }
                     Step::Index(_) => {

@@ -484,6 +484,7 @@ fn moved(t: &mut Typed, by: isize) {
     };
     t.binders = t.binders.drain().map(|(k, ty)| (at(k), ty)).collect();
     t.uses = t.uses.drain().map(|(k, to)| (at(k), to.map(at))).collect();
+    t.members = std::mem::take(&mut t.members).moved(at);
     let stored = (t.record.iter_mut().map(|r| &mut r.stored)).chain([&mut t.stored]);
     for s in stored {
         for l in (s.sources.iter_mut().chain(&mut s.arg_sources)).filter_map(|x| x.lambda.as_mut())
