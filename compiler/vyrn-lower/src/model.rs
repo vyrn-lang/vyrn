@@ -203,6 +203,12 @@ fn part_window(ty: &Type, most: i128) -> Option<(i128, i128)> {
     }
 }
 
+/// The type a declaration's values are stored as: a union of records is the
+/// sum of its members, each a variant of the fields it stores.
+fn stored(d: &TypeDecl) -> &Type {
+    d.sum.as_ref().map_or(&d.base, |c| &c.sum)
+}
+
 /// What a name of type `ty` holds, its parts numbered from `next`, which
 /// moves past them; `Err` for a type outside the fragment.
 fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
@@ -263,7 +269,7 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
             }
             // A name of an integer with a rule holds the integer.
             Some(_) if bounds(word_of(ty, types)).is_some() => return Ok(Kind::Scalar),
-            Some(d) if d.type_params.is_empty() => d.base.clone(),
+            Some(d) if d.type_params.is_empty() => stored(d).clone(),
             _ => return Ok(Kind::Opaque),
         },
         Type::App(vyrn_frontend::ast::Head::Decl(n), args) => {
@@ -280,7 +286,7 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
                 }
                 t => Some(t.clone()),
             };
-            match &d.base {
+            match stored(d) {
                 Type::Record(fs) => Type::Record(
                     (fs.iter())
                         .map(|f| {
