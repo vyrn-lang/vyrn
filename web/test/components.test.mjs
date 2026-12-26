@@ -36,6 +36,9 @@ const expected = {
     "Pager": ["navigation Pages", "link Previous Welcome", "link Next Usage"],
     "Tabs TabPane": ["tablist Package manager", "tab npm selected", "tab Bun", "tab pnpm", "tabpanel npm"],
     "Menu MenuItem": ["button Page"],
+    "Submenu": ["button File"],
+    "ContextMenu": ["link Invoice 12"],
+    "CommandPalette CommandGroup CommandItem": ["button Find"],
     "Dialog DialogButton": ["button Read the terms"],
     "Collapsible": [],
     "RadioGroup": ["radio Free", "radio Pro checked"],
@@ -69,6 +72,9 @@ const expected = {
     "Kbd": [],
     "Listbox": ["listbox Regions", "option Estonia", "option Latvia selected", "option Norway", "option Åland"],
     "Menu MenuItem": ["button Page"],
+    "Submenu": ["button File"],
+    "ContextMenu": ["link Invoice 12"],
+    "CommandPalette CommandGroup CommandItem": ["button Find"],
     "Pagination": ["navigation Posts", "list", "link 1", "link 4", "link 5", "link 6", "link 10"],
     "NumberInput": ["spinbutton Seats"],
     "Picker": ["button Countries Norway"],
@@ -143,14 +149,14 @@ try {
   const skip = mayLackChrome();
   if (skip) test("the components in Chrome", { skip });
   else await withPage(async ({ send, goto, run }) => {
-    const press = async (key) => {
+    const press = async (key, modifiers = 0) => {
       const code = CODES[key] ?? key.toUpperCase().charCodeAt(0);
-      const text = key === "Enter" ? "\r" : key.length === 1 ? key : undefined;
-      const event = { key, code: key.length === 1 && key !== " " ? `Key${key.toUpperCase()}` : key, windowsVirtualKeyCode: code };
+      const text = modifiers ? undefined : key === "Enter" ? "\r" : key.length === 1 ? key : undefined;
+      const event = { key, modifiers, code: key.length === 1 && key !== " " ? `Key${key.toUpperCase()}` : key, windowsVirtualKeyCode: code };
       await send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", text, ...event });
       await send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
     };
-    const click = async (selector, scripts = true) => {
+    const click = async (selector, scripts = true, button = "left") => {
       // A panel follows its button some frames after a scroll, so the place is read once it holds.
       const at = await run(`(async () => {
         const el = document.querySelector(${JSON.stringify(selector)});
@@ -164,8 +170,9 @@ try {
         return { x: is.x + is.width / 2, y: is.y + is.height / 2 };
       })()`);
       for (const type of ["mousePressed", "mouseReleased"]) {
-        await send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
+        await send("Input.dispatchMouseEvent", { type, ...at, button, clickCount: 1 });
       }
+      return at;
     };
     const focus = (selector) => run(`document.querySelector(${JSON.stringify(selector)}).focus()`);
     // A popover tells that it opened in a task of its own, which moves the focus.
@@ -276,6 +283,95 @@ try {
           await press(key);
           assert.equal(await shown(`${root} [role=menu]`), false, why);
         }
+      });
+
+      await test(`std/${kit}: a list inside a menu is worked with the keyboard`, async () => {
+        await goto(url);
+        const [file, share] = kit === "uikit" ? ["#file-menu-2", "#share-menu-2"] : ["#file-menu", "#share-menu"];
+        const open = async () => [await shown(file), await shown(share)];
+        await focus(`[popovertarget=${file.slice(1)}]`);
+        await press("Enter");
+        await settled();
+        assert.deepEqual((await read(file)).filter((n) => READ.has(n.role.value)).map(stated), ["menu File", "menuitem New", "menuitem Share", "menuitem Print"]);
+        await press("s");
+        await press("ArrowRight");
+        await settled();
+        assert.deepEqual([await focused(), await open()], ["By mail", [true, true]]);
+        const beside = await run(`(() => { const [a, b] = ["[popovertarget=${share.slice(1)}]", "${share}"].map((s) => document.querySelector(s).getBoundingClientRect()); return b.left >= a.right - 1 && Math.abs(b.top - a.top) < 12; })()`);
+        assert.equal(beside, true, "the list stands beside its item");
+        await press("ArrowDown");
+        await press("ArrowDown");
+        assert.equal(await focused(), "By mail", "the arrow keys stay in the list");
+        for (const key of ["ArrowLeft", "Escape"]) {
+          await press(key);
+          assert.deepEqual([await focused(), await open()], ["Share", [true, false]], key);
+          await press("Enter");
+          await settled();
+          assert.equal(await focused(), "By mail");
+        }
+        await press("Enter");
+        assert.deepEqual([await focused(), await open()], ["File", [false, false]], "a chosen item closes both lists");
+      });
+
+      await test(`std/${kit}: a list inside a menu opens under a resting pointer`, async () => {
+        await goto(url);
+        const [file, share] = kit === "uikit" ? ["#file-menu-2", "#share-menu-2"] : ["#file-menu", "#share-menu"];
+        const over = async (selector) => {
+          const at = await run(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+          await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+          await run("new Promise((done) => setTimeout(done, 300))");
+        };
+        await click(`[popovertarget=${file.slice(1)}]`);
+        await over(`[popovertarget=${share.slice(1)}]`);
+        assert.equal(await shown(share), true);
+        await click(`[popovertarget=${share.slice(1)}]`);
+        assert.equal(await shown(share), true, "a click after the pointer rested leaves it open");
+        await over(`${share} [role=menuitem]`);
+        assert.equal(await shown(share), true);
+        await over(`${file} > [role=menuitem]`);
+        assert.deepEqual([await shown(file), await shown(share), await focused()], [true, false, "New"]);
+      });
+
+      await test(`std/${kit}: a right click opens the menu of its place`, async () => {
+        await goto(url);
+        const menu = kit === "uikit" ? "#row-menu-2" : "#row-menu";
+        const at = await click(`[data-menu=${menu.slice(1)}] a`, true, "right");
+        await run("new Promise((done) => setTimeout(done, 100))");
+        assert.deepEqual((await read(menu)).filter((n) => READ.has(n.role.value)).map(stated), ["menu Row", "menuitem Copy", "menuitem Delete"]);
+        assert.equal(await focused(), "Copy");
+        const off = await run(`(() => { const r = document.querySelector("${menu}").getBoundingClientRect(); return [r.left - ${at.x}, r.top - ${at.y}].map(Math.abs); })()`);
+        assert.ok(off.every((d) => d < 2), String(off));
+        await press("Escape");
+        assert.equal(await shown(menu), false);
+        await focus(`[data-menu=${menu.slice(1)}] a`);
+        await run(`document.activeElement.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: innerWidth - 2, clientY: innerHeight - 2 }))`);
+        await run("new Promise((done) => setTimeout(done, 100))");
+        assert.equal(await run(`(() => { const r = document.querySelector("${menu}").getBoundingClientRect(); return r.right <= innerWidth && r.bottom <= innerHeight; })()`), true, "it stays in the window");
+        await press("ArrowDown");
+        await press("Enter");
+        assert.deepEqual([await shown(menu), await focused()], [false, "Invoice 12"]);
+      });
+
+      await test(`std/${kit}: a command palette opens by its keys and runs what is found`, async () => {
+        await goto(url);
+        const [palette, terms, keys] = kit === "uikit" ? ["#palette-2", "#terms-2", 10] : ["#palette", "#terms", 2];
+        await press("k", keys);
+        assert.deepEqual((await read()).filter((n) => READ.has(n.role.value)).map(stated), [
+          "dialog Commands", "button Close", "link First part", "link Second part", "button Read the terms",
+        ]);
+        assert.equal(await run("document.activeElement.type"), "search");
+        await send("Input.insertText", { text: "sec" });
+        assert.deepEqual(await run(`[...document.querySelectorAll("${palette}-list :is(a, legend, button)")].filter((el) => el.checkVisibility()).map((el) => el.textContent.trim())`), ["Pages", "Second part"]);
+        await press("Enter");
+        assert.deepEqual([await query(`${palette}[open]`), await run("location.hash")], [false, "#second"]);
+        await press("k", keys);
+        assert.equal(await run(`document.querySelector("${palette} [type=search]").value`), "");
+        await send("Input.insertText", { text: "terms" });
+        await press("ArrowDown");
+        assert.equal(await focused(), "Read the terms");
+        await press("Enter");
+        assert.deepEqual([await query(`${palette}[open]`), await query(`${terms}:modal`)], [false, true]);
+        await run('history.replaceState(null, "", "/")');
       });
 
       await test(`std/${kit}: a dialog takes the focus, holds the page still and gives the focus back`, async () => {

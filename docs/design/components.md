@@ -38,6 +38,10 @@ The goal is what Reka UI v3 and Nuxt UI offer Vue, written in `.vyx`, with the f
 
 13. **A calendar fills date fields and holds no value.** The fields carry the value, the bounds and the validity, and work alone. `vyrn-ui.js` writes the month, since the names and the first day of the week are the browser's data for the page's `lang`.
 
+14. **A shortcut belongs to a button.** `shortcut` writes `aria-keyshortcuts`, which the script reads, so what a screen reader says and what the keys do are one fact, and touch has the button. Its type demands Control, Alt or Meta, as WCAG 2.1.4 does.
+
+15. **A command palette is a dialog with a search over links and buttons.** It has the search of `<Picker>` and no list of commands in a script, so its commands are checked, translated and followed as any link.
+
 ## Limits of the platform layer
 
 - `.vyx` state in a `let mut` is shared by every copy of a component.
@@ -49,6 +53,8 @@ The goal is what Reka UI v3 and Nuxt UI offer Vue, written in `.vyx`, with the f
 - `<Picker>` has no `required`: a browser cannot show its message on a control in a closed panel, and then holds the form back without a word.
 
 - A `<Toast>` shown while a modal dialog is open is read out, and cannot be clicked until the dialog closes.
+
+- `<ContextMenu>` has no long press in Safari on iOS, which sends no `contextmenu` event.
 
 - `<Calendar>` shows one month, and only the Gregorian calendar.
 

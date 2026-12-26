@@ -31,4 +31,5 @@ props {
     background: var(--ui-page);
     color: var(--ui-text);
 }
+.menu :global([role="menu"] [role="menu"]) { margin: -0.25rem 0; }
 </style>

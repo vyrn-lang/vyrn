@@ -7,11 +7,17 @@
 //   role="tablist"      a tab shows the pane its aria-controls names; arrow keys, Home
 //                       and End move along aria-orientation and the text direction
 //   role="menu"         a popover menu takes focus when it opens; arrow keys, Home, End
-//                       and letters move, Tab and a chosen item close it
+//                       and letters move, Tab and a chosen item close it. An item that opens
+//                       a list of its own does so with the arrow key along the text and under
+//                       a resting pointer
+//   data-menu           a right click, a long press and the menu key open the menu it names
+//                       at the pointer
+//   aria-keyshortcuts   the keys press the button from anywhere on the page
 //   role="tooltip"      Escape closes a shown tip until the pointer or the focus leaves it
 //   data-filter         a search field shows the choices of the list it names that hold every
 //                       word typed; arrow keys move through them, Enter picks the first, and
-//                       the panel around the list closes once one of a set of radios is picked
+//                       the panel around the list closes once one of a set of radios is picked,
+//                       and the dialog around it once a link or a button is
 //   data-chosen         an element shows the labels of what is checked in the list it names
 //   command             the commands --show and --hide of a button show and hide the element
 //                       its commandfor names
@@ -39,6 +45,7 @@
 const SPOKEN_MS = 1600;
 const TICK_MS = 200;
 const HEARD_MS = 100;
+const REST_MS = 150;
 const SPY_LINE = 0.25;
 
 const modified = (e) => e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
@@ -125,6 +132,67 @@ function tabKey(e, tab) {
 
 const itemsOf = (menu) => own(menu, '[role="menuitem"]', '[role="menu"]');
 
+const menuAround = (menu) => menu.parentElement.closest('[role="menu"]');
+const openerOf = (menu) => document.querySelector(`[popovertarget="${CSS.escape(menu.id)}"]`);
+
+function closeMenus(menu) {
+  let top = menu;
+  while (menuAround(top)) top = menuAround(top);
+  if (top.matches(":popover-open")) top.hidePopover();
+}
+
+// A click, and not showPopover, makes the item the anchor of the list it opens.
+function openSub(item) {
+  if (!item.popoverTargetElement.matches(":popover-open")) item.click();
+}
+
+let resting = 0;
+
+// The pointer opens a list by resting on its item. It may cross other items on its way into
+// the list, so nothing closes until it rests on one.
+function restOn(e) {
+  if (e.pointerType !== "mouse") return;
+  clearTimeout(resting);
+  const item = e.target.closest?.('[role="menuitem"]');
+  const menu = item?.closest('[role="menu"]:popover-open');
+  if (!menu) return;
+  resting = setTimeout(() => {
+    if (!menu.matches(":popover-open")) return;
+    if (item.popoverTargetElement) return openSub(item);
+    const open = menu.querySelector('[role="menu"]:popover-open');
+    if (open) {
+      open.hidePopover();
+      item.focus();
+    }
+  }, REST_MS);
+}
+
+let pressing = false;
+let asking = null;
+
+function menuAt(e, area) {
+  const menu = document.getElementById(area.dataset.menu);
+  if (!menu) return;
+  e.preventDefault();
+  asking = () => {
+    if (menu.matches(":popover-open")) menu.hidePopover();
+    menu.showPopover();
+    const { width, height } = menu.getBoundingClientRect();
+    const x = getComputedStyle(menu).direction === "rtl" ? e.clientX - width : e.clientX;
+    const within = (at, size, room) => `${Math.max(0, Math.min(at, room - size))}px`;
+    Object.assign(menu.style, { left: within(x, width, innerWidth), top: within(e.clientY, height, innerHeight) });
+  };
+  if (!pressing) answer();
+}
+
+// Some systems ask for the menu while the button is down, and a popover that opens then is
+// closed as the button comes up.
+function answer() {
+  const open = asking;
+  asking = null;
+  if (open) setTimeout(open);
+}
+
 // The first of `texts` after `at` that starts with `letter`, or -1.
 export function nextWith(letter, at, texts) {
   for (let k = 1; k <= texts.length; k += 1) {
@@ -137,9 +205,15 @@ export function nextWith(letter, at, texts) {
 function menuKey(e, item) {
   if (modified(e) && e.key !== "Tab") return;
   const menu = item.closest('[role="menu"]');
-  if (e.key === "Tab") {
-    if (menu.matches(":popover-open")) menu.hidePopover();
-    return;
+  if (e.key === "Tab") return closeMenus(menu);
+  const [into, out] = getComputedStyle(menu).direction === "rtl" ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
+  if (e.key === into && item.popoverTargetElement) {
+    e.preventDefault();
+    return openSub(item);
+  }
+  if (e.key === out && menuAround(menu)) {
+    e.preventDefault();
+    return menu.hidePopover();
   }
   const items = itemsOf(menu);
   const at = items.indexOf(item);
@@ -195,7 +269,7 @@ function filter(field) {
     row.hidden = !holds(row.textContent, field.value);
   }
   for (const group of list.querySelectorAll("fieldset, ul")) {
-    group.hidden = !group.querySelector(":is(label, li):not([hidden])");
+    group.hidden = [...group.querySelectorAll(CONTROL)].every((control) => rowOf(control).hidden);
   }
   const shown = rowsShown(list).length;
   const none = document.querySelector(`[data-empty="${CSS.escape(list.id)}"]`);
@@ -253,6 +327,27 @@ const filteredBy = (control) => {
   }
   return null;
 };
+
+// --- keys that press a button ------------------------------------------------
+
+// Whether the key event `e` is one of `keys`, such as "Control+K Meta+K". A keyboard that
+// types no Latin letters is read by the place of the key.
+export function isShortcut(keys, e) {
+  return keys.split(" ").some((one) => {
+    const parts = one.split("+");
+    const key = parts.pop();
+    const typed = /^[\x21-\x7e]$/.test(e.key) ? e.key.toUpperCase() === key : e.code === `Key${key}` || e.code === `Digit${key}`;
+    return typed && [["Control", e.ctrlKey], ["Alt", e.altKey], ["Meta", e.metaKey], ["Shift", e.shiftKey]].every(([name, on]) => parts.includes(name) === on);
+  });
+}
+
+function pressShortcut(e) {
+  const button = !e.repeat && [...document.querySelectorAll("button[aria-keyshortcuts]")].find((b) => isShortcut(b.getAttribute("aria-keyshortcuts"), e));
+  if (!button) return false;
+  e.preventDefault();
+  button.click();
+  return true;
+}
 
 // --- a choice kept on the document -------------------------------------------
 
@@ -688,8 +783,13 @@ if (typeof document !== "undefined") {
     if (btn) return copy(btn);
     const step = e.target.closest("[data-cycle]");
     if (step) return cycle(step);
-    const menu = e.target.closest('[role="menuitem"]')?.closest('[role="menu"]');
-    if (menu?.matches(":popover-open")) menu.hidePopover();
+    const item = e.target.closest('[role="menuitem"]');
+    const list = item?.popoverTargetElement;
+    // The pointer has opened the list by resting here, so its click does not close it again.
+    if (list && e.detail > 0 && list.matches(":popover-open")) e.preventDefault();
+    else if (item && !list && item.closest('[role="menu"]')) closeMenus(item.closest('[role="menu"]'));
+    const chosen = e.target.closest("a[href], button");
+    if (chosen && !modified(e) && filteredBy(chosen)) chosen.closest("dialog[open]")?.close();
   });
   // A toggle event does not bubble, so the document hears it on the way down.
   document.addEventListener(
@@ -704,6 +804,8 @@ if (typeof document !== "undefined") {
   document.addEventListener(
     "beforetoggle",
     (e) => {
+      // Only the outermost popover gives the focus back by itself.
+      if (e.newState === "closed" && e.target.matches('[role="menu"] [role="menu"]') && e.target.contains(document.activeElement)) openerOf(e.target)?.focus();
       const field = e.newState === "open" && e.target.querySelector("[data-filter]");
       if (field?.value) {
         field.value = "";
@@ -715,6 +817,7 @@ if (typeof document !== "undefined") {
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") closeTips();
     toastKey(e);
+    if (pressShortcut(e)) return;
     const day = e.target.closest?.("[data-dates] [data-day]");
     if (day) return dayKey(e, day);
     if (e.target.matches?.("[data-filter]")) return filterKey(e, e.target);
@@ -728,6 +831,15 @@ if (typeof document !== "undefined") {
     if (opener) openMenu(e, opener);
   });
   document.addEventListener("pointerover", reopenTips);
+  document.addEventListener("pointerover", restOn);
+  document.addEventListener("contextmenu", (e) => {
+    const area = e.target.closest?.("[data-menu]");
+    if (area) menuAt(e, area);
+  });
+  document.addEventListener("pointerdown", () => (pressing = true), true);
+  for (const name of ["pointerup", "pointercancel"]) {
+    document.addEventListener(name, () => ((pressing = false), answer()), true);
+  }
   document.addEventListener("focusin", reopenTips);
   document.addEventListener("focusin", (e) => {
     if (e.target.closest("[data-toasts]") && !e.relatedTarget?.closest("[data-toasts]")) before = e.relatedTarget;

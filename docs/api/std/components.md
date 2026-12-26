@@ -104,6 +104,16 @@ type DateText = String where value =~ "|[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-
 
 A date as `YYYY-MM-DD`, or "" for none.
 
+## Shortcut
+
+```vyrn
+type Shortcut = String where value =~ "|(Control|Alt|Meta)\\+(Shift\\+)?[A-Z0-9]( (Control|Alt|Meta)\\+(Shift\\+)?[A-Z0-9])*"
+```
+
+Keys that press a button from anywhere on the page, or "" for none, with a space between
+two choices. One of `Control`, `Alt` and `Meta` is part of each, since a letter alone is
+what a reader types and what speech input sends.
+
 ## ToastSeconds
 
 ```vyrn

@@ -88,6 +88,11 @@ export fn choiceInput(several: Bool) -> String {
 /// A date as `YYYY-MM-DD`, or "" for none.
 export type DateText = String where value =~ "|[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
 
+/// Keys that press a button from anywhere on the page, or "" for none, with a space between
+/// two choices. One of `Control`, `Alt` and `Meta` is part of each, since a letter alone is
+/// what a reader types and what speech input sends.
+export type Shortcut = String where value =~ "|(Control|Alt|Meta)\\+(Shift\\+)?[A-Z0-9]( (Control|Alt|Meta)\\+(Shift\\+)?[A-Z0-9])*"
+
 /// How long a `<Toast>` stays, in seconds: long enough to read, or 0 for until it is closed.
 export type ToastSeconds = Int64 where value == 0 || value >= 5
 
