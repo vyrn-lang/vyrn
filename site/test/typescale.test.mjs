@@ -9,6 +9,7 @@ const SCALE = {
   "--t-display": "clamp(2.1rem, 0.9rem + 4.6vw, 5.1rem)",
   "--t-h1": "clamp(1.7rem, 1.1rem + 1.8vw, 2.4rem)",
   "--t-h2": "clamp(1.6rem, 1rem + 2vw, 2.75rem)",
+  "--t-doc-h1": "2rem", "--t-doc-h2": "1.4rem",
   "--t-h3": "1.5rem",
   "--t-h4": "1.1rem",
   "--t-h5": "1rem",

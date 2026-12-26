@@ -162,6 +162,7 @@ details.disc > p { max-width: var(--wide); }
   border-top: 1px solid var(--rule);
 }
 .band h2 { font-size: var(--t-h2); margin-bottom: var(--s2); }
+:where(.docs) .band h2 { font-size: var(--t-doc-h2); }
 .page.docs .band::before { left: 0; right: 0; }
 .band > .eyebrow + :not(h2) { margin-top: var(--s3); }
 
