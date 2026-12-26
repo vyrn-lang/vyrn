@@ -65,6 +65,7 @@
 - [std/message](std/message.md) — An HTTP request and response: what `vyrn serve` hands `handle`, what
 - [std/metrics](std/metrics.md) — Numbers a running program keeps about itself, in the text form Prometheus
 - [std/narrow](std/narrow.md) — Narrow number formats for storage: `Float16`, `BFloat16`, the two FP8
+- [std/net](std/net.md) — Sockets: TCP connections, listeners, Unix sockets, UDP datagrams and name
 - [std/num](std/num.md) — Text -> number, correctly rounded, and `Float64` -> `%f` text.
 - [std/openapi](std/openapi.md) — The contract as an OpenAPI 3.1 document, built from
 - [std/option](std/option.md) — Absence as a value: `Option<T>` is `Some(T)` or `None`, and no type has

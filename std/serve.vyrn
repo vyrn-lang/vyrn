@@ -59,7 +59,7 @@ export type Limits = {
 }
 
 /// The limits of `serve`: 8 MiB of body, 30 seconds to send a request, 65 for an
-/// idle connection, longer than the 60 a proxy in front keeps one, and 10 for the
+/// idle connection, since a proxy in front often keeps one for 60, and 10 for the
 /// stop.
 export fn usualLimits() -> Limits {
     return Limits { body: 8388608, request: 30000, idle: 65000, stop: 10000 }

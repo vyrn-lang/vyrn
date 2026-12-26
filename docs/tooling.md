@@ -50,8 +50,8 @@ wrote with the module's `__vyrn_malloc`, which the module owns. A cancelled
 request is aborted. The embedded wasmtime and the native host speak HTTP/1.1
 over sockets, one request per connection, each on a thread of its own; a native
 binary links that client (`wasi_net.c`) only when its module imports
-`vyrn_wait.fetch`, and the server's sockets (`wasi_socket.c`) only when it
-imports `vyrn_wait.serve`. Both speak `https://` through rustls with the `ring`
+`vyrn_wait.fetch`, and sockets (`wasi_socket.c`) only when it
+imports `vyrn_wait.socket`. Both speak `https://` through rustls with the `ring`
 provider and trust the Mozilla roots of `webpki-root-certs` alone: the embedded
 wasmtime through the crate, a native binary through rustls-ffi's static
 library, which `vyrn` carries. On Windows that binary links the static C
@@ -576,7 +576,7 @@ compile, except `--contract`.
   means no position reads a parameter, and `unknown` gives the reason. A
   generic function is reported through its first instance in the file. The
   report accepts and refuses nothing.
-- `vyrn why --capability <fs|stdin|args|env|extern|foreign|net|serve> <entry-or-artifact>`: every
+- `vyrn why --capability <fs|stdin|args|env|extern|foreign|net|socket|process> <entry-or-artifact>`: every
   import chain that pulls that capability into an artifact's closure.
 
 ### `vyrn routes [file] [--json]`

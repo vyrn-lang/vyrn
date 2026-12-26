@@ -26,7 +26,7 @@ Ctrl+C and SIGTERM stop the server: it takes no more requests, answers those
 it has, and `serve` returns 0. A handler that waits after 10 seconds is
 cancelled and answers 503. A second Ctrl+C ends the program at once.
 
-A program that calls `serve` needs the `serve` and `process` capabilities,
+A program that calls `serve` needs the `socket` and `process` capabilities,
 which a page's artifact lacks.
 
 ## Listen
@@ -51,7 +51,7 @@ connection stays open with none on it, and how long a server that was asked
 to stop waits for its handlers.
 
 A larger body is refused with 413 on its announced length, before a byte of
-it is read. A connection that waits costs the host a thread.
+it is read. A connection that waits costs no thread.
 
 ## usualLimits
 
@@ -59,8 +59,9 @@ it is read. A connection that waits costs the host a thread.
 fn usualLimits() -> Limits
 ```
 
-The limits of `serve`: 8 MiB of body, 30 seconds to send a request, and 10
-seconds for an idle connection and for the stop.
+The limits of `serve`: 8 MiB of body, 30 seconds to send a request, 65 for an
+idle connection, since a proxy in front often keeps one for 60, and 10 for the
+stop.
 
 ## ServerStats
 
