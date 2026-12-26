@@ -455,7 +455,10 @@ pull request.
 - The view tree of `std/htmljson` and the edits of `std/htmldiff` write their own shorter form, a case with its fields in a list, because one page sends thousands of them and `web/vyrn-dom.js` is their only reader.
 - `Map<Int64, V>` crosses the wire as a JSON object with canonical decimal keys; user-keyed maps are refused by the codec.
 - VON is Vyrn's record-literal grammar as a data file, read by the compiler's own lexer. It refuses null, interpolation, anchors, environment references and duplicate keys.
-- Time and randomness are host inputs: `now()`, `monotonic()` and `randomSeed()` are the only host calls, and the PRNG is a value threaded explicitly. No global `random()`.
+- Time and randomness are host inputs: `now()`, `monotonic()`, `randomSeed()` and `randomBytes(n)` are the only host calls, and the PRNG is a value threaded explicitly. No global `random()`.
+- Secrets come from `std/crypto`'s `randomBytes` alone. `VYRN_FIXED_SEED` does not fix it, because a deployment's environment must not make its secrets known, and both it and `randomSeed` stop the program where the host gives no random bytes, instead of answering zeros.
+- `std/crypto`'s `Hasher` is the protocol of a hash's state, and `Hmac<H>` takes any type that implements it. The name `Digest` stays free for the devices of `std/kernels`' kind that compute a digest themselves. `std/hash` keeps the hashes for tables and the handshake's SHA-1, so a server or a program that decodes JSON does not load SHA-2: with SHA-1 in `std/crypto`, checking an HTTP program made 22% more allocations.
+- A password is stored as Argon2id in the PHC string, the one format `std/password` writes and reads. It is not configurable by algorithm: the text names its cost, so raising the cost needs no migration.
 - `std/time` is UTC only: no timezone database, `Duration` or date parsing.
 - `std/storage` writes atomically (temp file, then rename). `fsyncFile` is opt-in, because an fsync per save costs real latency.
 - `std/args` is the minimal argv reader. `std/cli` makes a record type the command: `@cli` on one declaration writes its parse and help beside it, `@Opt` on a field names its short flag, and there is no `--version`. A generator form `cli("./m")` is gone: one form per generator (decided 2026-11-25 by the user).
