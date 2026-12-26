@@ -84,18 +84,25 @@ impl RedisReply {
 /// task may hold it, and each copy means the same connections.
 export type Redis = { pool: Int64, lane: Int64 }
 
-/// Commands that change what a connection is for. The next command would meet
-/// the change, because connections are shared.
+/// Commands that change what a connection is for, or that the server answers with
+/// more or less than one answer. The next command would meet the change, because
+/// connections are shared.
 let unshared: Array<String> = [
-    "AUTH", "DISCARD", "EXEC", "HELLO", "MONITOR", "MULTI", "PSUBSCRIBE", "QUIT", "RESET", "SELECT",
-    "SSUBSCRIBE", "SUBSCRIBE", "UNWATCH", "WATCH",
+    "ASKING", "AUTH", "DISCARD", "EXEC", "HELLO", "MONITOR", "MULTI", "PSUBSCRIBE", "PSYNC",
+    "PUNSUBSCRIBE", "QUIT", "READONLY", "READWRITE", "REPLCONF", "RESET", "SELECT", "SSUBSCRIBE",
+    "SUBSCRIBE", "SUNSUBSCRIBE", "SYNC", "UNSUBSCRIBE", "UNWATCH", "WATCH",
+]
+
+/// The parts of `CLIENT` that do.
+let unsharedClient: Array<String> = [
+    "CACHING", "NO-EVICT", "NO-TOUCH", "REPLY", "SETINFO", "SETNAME", "TRACKING",
 ]
 
 /// Commands that the server may answer late, when another client adds an element
-/// or a replica answers.
+/// or a replica answers, or never.
 let late: Array<String> = [
-    "BLMOVE", "BLMPOP", "BLPOP", "BRPOP", "BRPOPLPUSH", "BZMPOP", "BZPOPMAX", "BZPOPMIN", "WAIT",
-    "WAITAOF",
+    "BLMOVE", "BLMPOP", "BLPOP", "BRPOP", "BRPOPLPUSH", "BZMPOP", "BZPOPMAX", "BZPOPMIN", "SHUTDOWN",
+    "WAIT", "WAITAOF",
 ]
 
 /// Writes `n` and the end of a line after `mark`.
@@ -439,8 +446,14 @@ fn refusedPart(parts: Array<String>) -> Option<RedisError> {
     if parts.length == 0 {
         return Some(RedisRefused("a command has a name"))
     }
-    let word = parts[0].toUpper()
-    if unshared.includes(word) {
+    let mut word = parts[0].toUpper()
+    let mut changes = unshared.includes(word)
+    if word == "CLIENT" && parts.length > 1 {
+        let of = parts[1].toUpper()
+        changes = unsharedClient.includes(of)
+        word = "CLIENT " + of
+    }
+    if changes {
         return Some(RedisRefused("`\{word}` changes the connection, which other commands share"))
     }
     return None
@@ -749,6 +762,10 @@ test "answers in pieces, a refusal and a lost connection" {
     let want = "*1\r\n$4\r\nPING\r\n*2\r\n$3\r\nGET\r\n$1\r\nk\r\n*1\r\n$1\r\nA\r\n*2\r\n$1\r\nB\r\n$2\r\né\r\n"
     assert(heard.startsWith(want))
     assertEq(shown(await db.command(["Multi"])), "`MULTI` changes the connection, which other commands share")
+    for c in [["client", "reply", "off"], ["CLIENT", "TRACKING", "on"], ["UNSUBSCRIBE", "a", "b"], ["SYNC"]] {
+        assert(shown(await db.command(c)).endsWith("changes the connection, which other commands share"))
+        assert(!(await db.all([["PING"], c.copy()])).isSuccess() && !(await db.together([c.copy()])).isSuccess())
+    }
     assertEq(shown(await db.command([])), "a command has a name")
     db.close()
     assertEq(shown(await db.command(["GET", "k"])), "the database was closed")
