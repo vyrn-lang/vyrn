@@ -164,10 +164,10 @@ A stable sorted copy, ascending by an `Int64` key. Insertion sort.
 ## Array.includes
 
 ```vyrn
-fn Array.includes(self: Array<String>, x: String) -> Bool
+fn Array.includes<T>(self: Array<T>, x: T) -> Bool
 ```
 
-Whether `self` holds the string `x`.
+Whether an element of `self` equals `x`.
 
 ## Array.reserve
 

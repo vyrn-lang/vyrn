@@ -1063,3 +1063,315 @@ fn main() -> Int64 {
         "{err}"
     );
 }
+
+/// A push, a pop and a compound assignment reach an array two and more steps
+/// below module state and a local, and the store frees nothing the call handed
+/// back.
+#[test]
+fn a_push_at_any_depth_keeps_the_buffer_it_hands_back() {
+    let dir = scratch("push-deep");
+    let file = dir.join("s.vyrn");
+    std::fs::write(
+        &file,
+        r#"import { print } from "std/io"
+
+type Row = { cells: Array<Int64>, words: Array<String>, n: Int64 }
+type Sheet = { rows: Array<Row>, last: Row }
+type Book = { sheet: Sheet }
+
+fn row() -> Row {
+    return Row { cells: [], words: [], n: 0 }
+}
+
+fn book() -> Book {
+    return Book { sheet: Sheet { rows: [row(), row()], last: row() } }
+}
+
+let mut books: Array<Book> = []
+let mut one: Book = Book { sheet: Sheet { rows: [], last: Row { cells: [], words: [], n: 0 } } }
+
+fn global(i: Int64, j: Int64) {
+    for k in 0..5 {
+        books[i].sheet.last.cells.push(k)
+        books[i].sheet.last.words.push("w\{k}")
+        books[i].sheet.rows[j].cells.push(k * 2)
+        books[i].sheet.rows[j].words.push("r\{k}")
+        one.sheet.last.cells.push(k * 3)
+        one.sheet.rows[j].words.push("o\{k}")
+        books[i].sheet.rows[j].n += k
+        books[i].sheet.rows[j].cells[k] += 1
+    }
+    books[i].sheet.last.cells.push(books[i].sheet.last.cells[1])
+    books[i].sheet.last.words.push(books[i].sheet.last.words[1].copy())
+    one.sheet.rows[j].words.push("\{one.sheet.rows[j].words.length}")
+    let a = books[i].sheet.last.cells.pop() ?? -1
+    let b = books[i].sheet.rows[j].words.pop() ?? "none"
+    let c = one.sheet.rows[j].words.pop() ?? "none"
+    print("\{a} \{b} \{c}")
+    show(books[i])
+    show(one)
+}
+
+fn local(i: Int64, j: Int64) {
+    let mut bs: Array<Book> = [book(), book()]
+    for k in 0..5 {
+        bs[i].sheet.last.cells.push(k)
+        bs[i].sheet.rows[j].words.push("r\{k}")
+        bs[i].sheet.rows[j].n += k
+    }
+    bs[i].sheet.rows[j].words.push(bs[i].sheet.rows[j].words[0].copy())
+    let b = bs[i].sheet.rows[j].words.pop() ?? "none"
+    print(b)
+    show(bs[i])
+}
+
+fn show(b: Book) {
+    let mut out = ""
+    for r in b.sheet.rows {
+        out += "[\{r.n}"
+        for c in r.cells {
+            out += " \{c}"
+        }
+        for w in r.words {
+            out += " \{w}"
+        }
+        out += "]"
+    }
+    for c in b.sheet.last.cells {
+        out += " \{c}"
+    }
+    for w in b.sheet.last.words {
+        out += " \{w}"
+    }
+    print(out)
+}
+
+fn main() -> Int64 {
+    books = [book(), book()]
+    one = book()
+    global(1, 0)
+    local(1, 0)
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out = vyrn()
+        .arg("run")
+        .arg(&file)
+        .env("VYRN_LEAK_CHECK", "1")
+        .output()
+        .expect("vyrn run");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        (out.status.code(), text.as_ref(), err.as_ref()),
+        (
+            Some(0),
+            "1 r4 5\n\
+             [10 1 3 5 7 9 r0 r1 r2 r3][0] 0 1 2 3 4 w0 w1 w2 w3 w4 w1\n\
+             [0 o0 o1 o2 o3 o4][0] 0 3 6 9 12\n\
+             r0\n\
+             [10 r0 r1 r2 r3 r4][0] 0 1 2 3 4\n",
+            ""
+        )
+    );
+}
+
+/// `?` on a binding hands on a record or a union the binding holds, before the
+/// binding's release frees it.
+#[test]
+fn a_try_of_a_binding_keeps_its_failure() {
+    let dir = scratch("try-held");
+    let file = dir.join("s.vyrn");
+    std::fs::write(
+        &file,
+        r#"import { print } from "std/io"
+
+type Lost = { why: String }
+type Refused = { code: String, why: String }
+type Fault = Lost | Refused
+
+fn next(n: Int64) -> Result<Int64, Fault> {
+    if n == 3 {
+        return Err(Lost("lost \{n}"))
+    }
+    return if n > 3 { Err(Refused { code: "c\{n}", why: "why \{n}" }) } else { Ok(n) }
+}
+
+fn single(n: Int64) -> Result<Int64, Lost> {
+    return if n > 2 { Err(Lost("one \{n}")) } else { Ok(n) }
+}
+
+fn thru(n: Int64) -> Result<Int64, Fault> {
+    let rows = ["row \{n}"]
+    let came = next(n)
+    let m = came?
+    return Ok(m + rows.length)
+}
+
+fn alone(n: Int64) -> Result<Int64, Lost> {
+    let came = single(n)
+    let m = came?
+    return Ok(m)
+}
+
+fn looped(from: Int64) -> Result<Int64, Fault> {
+    let mut n = from
+    while true {
+        let came = next(n)
+        n += came?
+    }
+    return Ok(n)
+}
+
+fn said(r: Result<Int64, Fault>) -> String {
+    return match r {
+        Ok(n) => "\{n}",
+        Err(e) => match e { Lost(why) => why.copy(), Refused(code, why) => code + " " + why },
+    }
+}
+
+fn main() -> Int64 {
+    let kept = [thru(1), thru(3), thru(4), looped(1), looped(2)]
+    let one = alone(3)
+    for r in kept {
+        print(said(r))
+    }
+    print(match one { Ok(n) => "\{n}", Err(e) => e.why.copy() })
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out = vyrn()
+        .arg("run")
+        .arg(&file)
+        .env("VYRN_LEAK_CHECK", "1")
+        .output()
+        .expect("vyrn run");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        (out.status.code(), text.as_ref(), err.as_ref()),
+        (
+            Some(0),
+            "2\nlost 3\nc4 why 4\nc4 why 4\nc4 why 4\none 3\n",
+            ""
+        )
+    );
+}
+
+/// The other forms that end a function with a value a binding holds: an
+/// `Option`, a `return` of what a `match` borrowed, a `?` in a block lambda and
+/// in an argument, and a failure that owns an array of records and a map.
+#[test]
+fn each_form_that_hands_on_a_held_failure_keeps_it() {
+    let dir = scratch("try-forms");
+    let file = dir.join("s.vyrn");
+    std::fs::write(
+        &file,
+        r#"import { print } from "std/io"
+
+type Row = { name: String, n: Int64 }
+type Many = { rows: Array<Row>, by: Map<String, String> }
+type Why = { text: String }
+
+fn many(n: Int64) -> Result<String, Many> {
+    if n > 2 {
+        return Err(Many { rows: [Row { name: "r\{n}", n: n }, Row { name: "s\{n}", n: 1 }], by: ["k\{n}": "v\{n}"] })
+    }
+    return Ok("ok \{n}")
+}
+
+fn why(n: Int64) -> Result<String, Why> {
+    return if n > 2 { Err(Why("why \{n}")) } else { Ok("fine \{n}") }
+}
+
+fn row(n: Int64) -> Option<Row> {
+    return if n > 2 { None } else { Some(Row { name: "o\{n}", n: n }) }
+}
+
+fn held(n: Int64) -> Result<String, Many> {
+    let came = many(n)
+    let s = came?
+    return Ok(s + "!")
+}
+
+fn option(n: Int64) -> Option<Row> {
+    let came = row(n)
+    let r = came?
+    return Some(Row { name: r.name + "+", n: r.n + 1 })
+}
+
+fn matched(n: Int64) -> Result<String, Why> {
+    let came = why(n)
+    match came {
+        Ok(s) => print("saw \{s}"),
+        Err(e) => print("saw \{e.text}"),
+    }
+    return came
+}
+
+fn with(n: Int64, f: fn(Int64) -> Result<String, Why>) -> Result<String, Why> {
+    return f(n)
+}
+
+fn lambda(n: Int64) -> Result<String, Why> {
+    return with(n, k -> {
+        let came = why(k)
+        let s = came?
+        return Ok("in \{s}")
+    })
+}
+
+fn joined(a: String, b: String) -> String {
+    return a + "," + b
+}
+
+fn argument(n: Int64) -> Result<String, Why> {
+    let a = why(1)
+    let b = why(n)
+    return Ok(joined(a?, b?))
+}
+
+fn said(r: Result<String, Why>) -> String {
+    return match r { Ok(s) => s.copy(), Err(e) => "no: " + e.text }
+}
+
+fn main() -> Int64 {
+    for n in [1, 3] {
+        let m = held(n)
+        match m {
+            Ok(s) => print(s),
+            Err(e) => print("\{e.rows.length} \{e.rows[0].name} \{e.rows[1].name} \{e.by["k3"] ?? "none"}"),
+        }
+        let o = option(n)
+        print(match o { Some(r) => "\{r.name} \{r.n}", None => "none" })
+        print(said(matched(n)))
+        print(said(lambda(n)))
+        print(said(argument(n)))
+    }
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out = vyrn()
+        .arg("run")
+        .arg(&file)
+        .env("VYRN_LEAK_CHECK", "1")
+        .output()
+        .expect("vyrn run");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        (out.status.code(), text.as_ref(), err.as_ref()),
+        (
+            Some(0),
+            "ok 1!\no1+ 2\nsaw fine 1\nfine 1\nin fine 1\nfine 1,fine 1\n\
+             2 r3 s3 v3\nnone\nsaw why 3\nno: why 3\nno: why 3\nno: why 3\n",
+            ""
+        )
+    );
+}

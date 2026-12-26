@@ -1,0 +1,12 @@
+/// A limit on the store's count, made and asked by the functions of its type.
+export type Limit = { most: Int64 }
+
+impl Limit {
+    fn of(most: Int64) -> Limit {
+        return Limit { most: most }
+    }
+
+    fn allows(self, n: Int64) -> Bool {
+        return n <= self.most
+    }
+}

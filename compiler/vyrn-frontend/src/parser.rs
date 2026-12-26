@@ -623,50 +623,37 @@ pub(crate) fn may_rebuild(name: &str, answers: &HashSet<String>) -> bool {
 }
 
 /// Whether a statement's call `e` has a place to write its array back to, or
-/// needs none. `sq.push(v)` writes to `sq`, `r.f.push(v)` to `r.f`, `a[i].push(v)`
-/// to `a[i]`. Any other receiver (a temporary, `r.a.b.push(v)`) is a refusal, not
-/// a silent write to a copy.
+/// needs none ([`write_back`]). Any other receiver, a temporary, is a refusal,
+/// not a silent write to a copy.
 pub(crate) fn push_has_place(view: View<'_>, open: usize, answers: &HashSet<String>) -> bool {
-    let e = Build::read(view, open, answers).expr();
+    let mut e = Build::read(view, open, answers).expr();
     !matches!(&e, Expr::Call { name, .. } if crate::prelude::rebuilds(name))
-        || write_back(&e).is_some()
+        || write_back(&mut e).is_some()
 }
 
 /// The place a rebuild call such as `x.push(v)` writes back to when its value
-/// is discarded, or the push lands on a copy: its root's name and id, and the
-/// step below the root. `sq.push(v)` is `sq = @push(sq, v)`, `r.f.push(v)` is
-/// `r.f = @push(r.f, v)`, `a[i].push(v)` is `a[i] = @push(a[i], v)`; an
-/// index that calls runs once ([`hoist_operands`]). `pop`, `swapRemove` and
-/// `remove` return a value and mutate, so they stay calls over their place.
-/// `None` where `e` is no rebuild call over one of these places.
-fn write_back(e: &Expr) -> Option<(&str, Id, Option<At<'_>>)> {
-    let Expr::Call { name, args, .. } = e else {
-        return None;
-    };
-    if !crate::prelude::rebuilds(name) {
-        return None;
-    }
-    fn root(e: &Expr) -> Option<(&str, Id)> {
+/// is discarded, or the push lands on a copy. `sq.push(v)` is
+/// `sq = @push(sq, v)`, `r.f.push(v)` is `r.f = @push(r.f, v)`,
+/// `a[i].f.push(v)` is `a[i].f = @push(a[i].f, v)`; [`hoist_operands`] keeps an
+/// index that calls to one evaluation. `pop`, `swapRemove` and `remove` return
+/// a value and mutate, so they stay calls over their place. `None` where `e` is
+/// no rebuild call over a variable, a field or an element of one.
+fn write_back(e: &mut Expr) -> Option<&mut Expr> {
+    fn has_root(e: &Expr) -> bool {
         match e {
-            Expr::Var { name, id, .. } => Some((name.as_str(), *id)),
-            _ => None,
+            Expr::Var { .. } => true,
+            Expr::Field { expr, .. } => has_root(expr),
+            Expr::Call { name, args, .. } => {
+                name == crate::project::AT && args.len() == 2 && has_root(&args[0])
+            }
+            _ => false,
         }
     }
-    match args.first()? {
-        Expr::Field { expr, field, .. } => {
-            let (name, id) = root(expr)?;
-            Some((name, id, Some(At::Field(field))))
+    match e {
+        Expr::Call { name, args, .. } if crate::prelude::rebuilds(name) => {
+            args.first_mut().filter(|place| has_root(place))
         }
-        Expr::Call {
-            name: at, args: i, ..
-        } if at == crate::project::AT && i.len() == 2 => {
-            let (name, id) = root(&i[0])?;
-            Some((name, id, Some(At::Index(&i[1]))))
-        }
-        recv => {
-            let (name, id) = root(recv)?;
-            Some((name, id, None))
-        }
+        _ => None,
     }
 }
 
@@ -751,21 +738,32 @@ fn hoist_operands(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) {
 /// the `let`s of [`hoist_operands`] it pushes to `once`; `None`, with `e`
 /// untouched, where `e` is no such call.
 fn stored(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) -> Option<Stmt> {
-    write_back(e)?;
-    if let Expr::Call { args, .. } = e {
-        hoist_operands(&mut args[0], line, once);
-    }
-    let (recv, id, step) = write_back(e)?;
-    let (recv, at, step) = (recv.to_string(), id.col(), step.map(At::to_step));
-    let e = std::mem::replace(e, Expr::Bool(false, Id::NEW));
-    Some(match step {
-        None => Stmt::Assign {
-            id: Id::at(at),
-            name: recv,
-            value: e,
+    let place = write_back(e)?;
+    hoist_operands(place, line, once);
+    let step = store_target(place);
+    let root = match place {
+        Expr::Var { name, id, .. } => Some((name.clone(), Id::at(id.col()))),
+        _ => None,
+    };
+    let value = std::mem::replace(e, Expr::Bool(false, Id::NEW));
+    Some(match (step, root) {
+        (Some((id, name, base, leaf)), _) => Stmt::Store {
+            id,
+            name,
+            base,
+            leaf,
+            value,
             line,
         },
-        Some(step) => Stmt::store(recv, step, e, (line, at)),
+        (None, root) => {
+            let (name, id) = root.expect("a place with no step is a name");
+            Stmt::Assign {
+                id,
+                name,
+                value,
+                line,
+            }
+        }
     })
 }
 
@@ -921,6 +919,9 @@ struct Build<'a> {
     /// The annotations on a `type` declaration's fields and variants, in source
     /// order, drained into its [`TypeDecl::annotations`].
     member_anns: Vec<Annotation>,
+    /// The defaults of the parameters just read, in order, which
+    /// [`Build::shorter`] takes.
+    defaults: Vec<Expr>,
     /// Their `///` docs, drained into its [`TypeDecl::member_docs`].
     member_docs: Vec<MemberDoc>,
     /// The fields of a `type` declaration's outermost record not marked
@@ -1006,6 +1007,46 @@ struct TypeParts {
     preds: Vec<(String, Expr)>,
 }
 
+/// The conjuncts of the result clause `rule` that hold of a call which passes
+/// `value` for the parameter `name`, with `value` in its place. A conjunct over
+/// a parameter whose default a clause cannot say, such as a call, is left out,
+/// and so is an implication or a quantifier, which a function that only hands
+/// on a call's result cannot prove of it.
+fn put_in(rule: &Expr, name: &str, value: &Expr) -> Option<Expr> {
+    fn sayable(e: &Expr) -> bool {
+        match e {
+            Expr::Int(..) | Expr::Bool(..) | Expr::Str(..) | Expr::Var { .. } => true,
+            Expr::Field { expr, .. } | Expr::Unary { expr, .. } => sayable(expr),
+            Expr::Binary { lhs, rhs, .. } => sayable(lhs) && sayable(rhs),
+            _ => false,
+        }
+    }
+    let mut parts = Vec::new();
+    crate::core::check::split(rule, &mut parts);
+    let sayable = sayable(value);
+    let kept = parts.into_iter().filter_map(|p| {
+        let mut p = p.clone();
+        let (mut named, mut proved) = (false, false);
+        crate::project::walk_bare(&mut p, &mut |e| {
+            if matches!(e, Expr::Var { name: n, .. } if n == name) {
+                named = true;
+                *e = value.clone();
+            }
+            let implies = |op: &BinOp| *op == BinOp::Implies;
+            proved |= matches!(e, Expr::Bounded { .. } | Expr::Forall { .. })
+                || matches!(e, Expr::Binary { op, .. } if implies(op));
+        });
+        ((sayable || !named) && !proved).then_some(p)
+    });
+    kept.reduce(|lhs, rhs| Expr::Binary {
+        op: BinOp::And,
+        lhs: Box::new(lhs),
+        rhs: Box::new(rhs),
+        line: value.line(),
+        id: Id::NEW,
+    })
+}
+
 impl<'a> Build<'a> {
     /// The read after the run, which takes each token's payload.
     fn take(
@@ -1022,6 +1063,7 @@ impl<'a> Build<'a> {
             aliases: Default::default(),
             field_preds: None,
             member_anns: Vec::new(),
+            defaults: Vec::new(),
             member_docs: Vec::new(),
             member_private: Default::default(),
             extra_stmts: Vec::new(),
@@ -1040,6 +1082,7 @@ impl<'a> Build<'a> {
             aliases: Default::default(),
             field_preds: None,
             member_anns: Vec::new(),
+            defaults: Vec::new(),
             member_docs: Vec::new(),
             member_private: Default::default(),
             extra_stmts: Vec::new(),
@@ -1283,12 +1326,6 @@ impl<'a> Build<'a> {
         }
     }
 
-    fn binders_to_paren(&mut self) -> Vec<Binder> {
-        let mut out = Vec::new();
-        self.list_to(&Tok::RParen, |b| out.push(b.binder()));
-        out
-    }
-
     fn exprs_to_paren(&mut self, out: &mut Vec<Expr>) {
         self.list_to(&Tok::RParen, |b| out.push(b.expr()));
     }
@@ -1351,6 +1388,7 @@ impl<'a> Build<'a> {
         let is_mut = self.eat(&Tok::Mut);
         match self.peek() {
             Tok::Fn => {
+                let skimmed = bodies.len();
                 let mut f = self.function(None, start, skips, bodies);
                 f.is_gen = is_gen;
                 f.doc = doc;
@@ -1359,7 +1397,9 @@ impl<'a> Build<'a> {
                 f.is_mut = is_mut;
                 annotations.append(&mut f.annotations);
                 f.annotations = annotations;
+                let shorter = self.shorter(&f, bodies.len() > skimmed);
                 program.functions.push(f);
+                program.functions.extend(shorter);
             }
             Tok::Import => program.imports.push(self.import_decl()),
             Tok::Type if self.at_prop() => {
@@ -1925,7 +1965,9 @@ impl<'a> Build<'a> {
                 for (p, bs) in &type_bounds {
                     f.type_bounds.extend(p, bs.iter().cloned());
                 }
+                let shorter = self.shorter(&f, bodies.len() > skimmed);
                 program.functions.push(f);
+                program.functions.extend(shorter);
             }
             return;
         }
@@ -2086,6 +2128,7 @@ impl<'a> Build<'a> {
                 col: self_col,
                 clause: None,
                 effects: None,
+                default: None,
             });
             more = self.eat(&Tok::Comma);
         }
@@ -2105,6 +2148,7 @@ impl<'a> Build<'a> {
                 col,
                 clause: None,
                 effects,
+                default: None,
             });
             more = self.eat(&Tok::Comma);
         }
@@ -2757,7 +2801,7 @@ impl<'a> Build<'a> {
         }
     }
 
-    /// `(name: [capability] Type [where clause], ..)`: a function's
+    /// `(name: [capability] Type [where clause] [= default], ..)`: a function's
     /// parameter list, parentheses included. In `impl T { .. }`, `owner` is
     /// `T`, and a first `[capability] self` is a parameter of type `T`.
     fn params(&mut self, owner: Option<&Type>) -> Vec<Param> {
@@ -2776,6 +2820,7 @@ impl<'a> Build<'a> {
                     col,
                     clause: None,
                     effects: None,
+                    default: None,
                 });
                 self.eat(&Tok::Comma);
             }
@@ -2793,6 +2838,9 @@ impl<'a> Build<'a> {
             let ty = b.type_();
             let effects = b.effects();
             let clause = b.eat(&Tok::Where).then(|| b.expr());
+            let value = b.eat(&Tok::Eq).then(|| b.expr());
+            let default = value.as_ref().map(crate::checker::pred_summary);
+            b.defaults.extend(value);
             params.push(Param {
                 id: Id::started((line, col)),
                 name,
@@ -2802,6 +2850,7 @@ impl<'a> Build<'a> {
                 col,
                 clause,
                 effects,
+                default,
             });
         });
         params
@@ -2899,6 +2948,78 @@ impl<'a> Build<'a> {
             annotations,
             rules: None,
         }
+    }
+
+    /// The function each call of `f` that leaves arguments out calls
+    /// ([`crate::ast::short_name`]), in the order of the parameters whose
+    /// default it passes: `f@1(a) { return f@2(a, X) }`. A default is thus
+    /// written once, reads the parameters before its own, and runs at the call.
+    /// Its result holds what `f`'s does, with the default in the place of the
+    /// parameter ([`put_in`]). None where the parse `skimmed` `f`'s body: the
+    /// parse that reads `f`'s declaration again declares them.
+    fn shorter(&mut self, f: &Function, skimmed: bool) -> Vec<Function> {
+        let defaults = std::mem::take(&mut self.defaults);
+        if defaults.is_empty() || skimmed {
+            return Vec::new();
+        }
+        let first = f.params.len() - defaults.len();
+        // The checker refuses any other list.
+        let taken = |p: &Param| p.default.is_some() && p.capability != Capability::Modify;
+        if !f.params[first..].iter().all(taken) {
+            return Vec::new();
+        }
+        let mut rule = f.ret_clause.clone();
+        let mut shorter: Vec<Function> = Vec::with_capacity(defaults.len());
+        for (k, value) in defaults.into_iter().enumerate().rev() {
+            let n = first + k;
+            rule = rule.and_then(|r| put_in(&r, &f.params[n].name, &value));
+            let params: Vec<Param> = (f.params[..n].iter())
+                .map(|p| Param {
+                    id: Id::NEW,
+                    ..p.clone()
+                })
+                .collect();
+            let line = f.params[n].line;
+            let read = params.iter().map(|p| Expr::Var {
+                name: p.name.to_string(),
+                line,
+                id: Id::NEW,
+            });
+            let call = Expr::Call {
+                id: Id::NEW,
+                name: crate::ast::short_name(&f.name, n + 1),
+                args: read.chain([value]).collect(),
+                mark: Mark::Plain,
+                type_args: Vec::new(),
+                form: CallForm::Plain,
+                line,
+            };
+            let ret = Stmt::Return {
+                value: Some(call),
+                line,
+                id: Id::NEW,
+            };
+            shorter.push(Function {
+                type_params: f.type_params.clone(),
+                type_bounds: f.type_bounds.clone(),
+                clause_bounds: match rule {
+                    Some(_) => f.clause_bounds.clone(),
+                    None => Default::default(),
+                },
+                ret_clause: rule.clone(),
+                line: f.line,
+                is_gen: f.is_gen,
+                is_mut: f.is_mut,
+                ..Function::synth(
+                    crate::ast::short_name(&f.name, n),
+                    params,
+                    f.ret.clone(),
+                    vec![ret],
+                )
+            });
+        }
+        shorter.reverse();
+        shorter
     }
 
     /// Whether the `type` here declares a proposition by its rules, whose
@@ -4027,12 +4148,22 @@ impl<'a> Build<'a> {
         }
     }
 
+    fn lambda_param(&mut self) -> crate::ast::LambdaParam {
+        let binder = self.binder();
+        let ty = self.eat(&Tok::Colon).then(|| self.type_());
+        crate::ast::LambdaParam { binder, ty }
+    }
+
     fn lambda(&mut self, line: usize) -> Expr {
         self.at += 1;
         let col = self.col();
         let params = match self.eat(&Tok::LParen) {
-            true => self.binders_to_paren(),
-            false => vec![self.binder()],
+            true => {
+                let mut out = Vec::new();
+                self.list_to(&Tok::RParen, |b| out.push(b.lambda_param()));
+                out
+            }
+            false => vec![self.lambda_param()],
         };
         self.eat(&Tok::Arrow);
         let body = match self.peek() {
@@ -4290,6 +4421,7 @@ impl<'a> Build<'a> {
             aliases: std::mem::take(&mut self.aliases),
             field_preds: None,
             member_anns: Vec::new(),
+            defaults: Vec::new(),
             member_docs: Vec::new(),
             member_private: Default::default(),
             extra_stmts: Vec::new(),
@@ -5976,10 +6108,9 @@ test \"t\" {{ assert(c(1) == 1) }}"
     }
 
     #[test]
-    fn push_on_a_deeper_field_chain_is_rejected() {
-        // `r.a.b.push(x)` is a parse error, never a silent copy.
-        let src =
-            "fn main() -> Int64 { let mut r: R = R { a: A { b: [] } }  r.a.b.push(1)  return 0 }";
+    fn push_on_a_field_of_a_temporary_is_rejected() {
+        // `make().a.b.push(x)` is a parse error, never a silent copy.
+        let src = "fn main() -> Int64 { make().a.b.push(1)  return 0 }";
         let e = parse(lex(src).unwrap()).unwrap_err();
         assert!(
             e.message.contains("no place to write back to"),
@@ -5989,10 +6120,6 @@ test \"t\" {{ assert(c(1) == 1) }}"
     }
 
     // Function values.
-
-    fn names(ps: &[Binder]) -> Vec<&str> {
-        ps.iter().map(|b| b.name.as_str()).collect()
-    }
 
     fn only_arg(p: &Program) -> Expr {
         // The one call argument of `f(<arg>)` in `main`'s first statement.
@@ -6028,7 +6155,10 @@ test \"t\" {{ assert(c(1) == 1) }}"
         );
         match only_arg(&p) {
             Expr::Lambda { params, body, .. } => {
-                assert_eq!(names(&params), vec!["x"]);
+                assert_eq!(
+                    params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+                    vec!["x"]
+                );
                 assert!(matches!(body, LambdaBody::Expr(_)));
             }
             other => panic!("expected lambda, got {other:?}"),
@@ -6043,7 +6173,10 @@ test \"t\" {{ assert(c(1) == 1) }}"
         );
         match only_arg(&p) {
             Expr::Lambda { params, body, .. } => {
-                assert_eq!(names(&params), vec!["x", "y"]);
+                assert_eq!(
+                    params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+                    vec!["x", "y"]
+                );
                 assert!(matches!(body, LambdaBody::Block(_)));
             }
             other => panic!("expected lambda, got {other:?}"),

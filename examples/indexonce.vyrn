@@ -67,7 +67,7 @@ fn main() -> Int64 {
 
     // A field, two levels, and a map key.
     calls = 0
-    table.rows[next(calls)] = ["y", "z"]
+    table.rows[next(calls)].push("z")
     print("field: \{calls} call, \{table.rows[0].length} and \{table.rows[1].length} rows")
     calls = 0
     rows[next(calls)][next(calls)].name += "!"

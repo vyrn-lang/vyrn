@@ -1,0 +1,54 @@
+// A push onto an element or a field runs the index, then the argument, and
+// only then takes the array out of its place: the argument may read the same
+// table, or change it.
+
+import { print } from "std/io"
+
+type Table = { rows: Array<String>, n: Int64 }
+
+let mut log: Array<Array<String>> = [["start"]]
+let mut tables: Array<Table> = [Table { rows: [], n: 0 }]
+
+fn key(n: modify Int64) -> String {
+    n += 1
+    return "k\{n}"
+}
+
+fn latest() -> String {
+    return log[0][log[0].length - 1] + "!"
+}
+
+fn main() -> Int64 {
+    let mut ys: Array<Array<String>> = [["a"], ["b"]]
+    let mut ns: Array<Array<Int64>> = [[1], [2]]
+    let mut t = Table { rows: ["r"], n: 1 }
+    let i = 0
+
+    // A read of another row, and of the row itself.
+    ys[i + 1].push(ys[0][0].copy())
+    ys[0].push(ys[0][0].copy())
+    ns[ns[0][0]].push(5)
+    ns[0].push(ns[0].length)
+    print("\{ys[1][1]} \{ys[0].length} \{ns[1][1]} \{ns[0][1]}")
+
+    // A field, and module state that a call reads.
+    t.rows.push("\{t.n} of \{t.rows.length}")
+    log[0].push(latest())
+    print("\{t.rows[1]}, \{log[0][1]}")
+
+    // The argument takes the last value of one row; the other receives it.
+    ys[1].push(ys[0].pop() ?? "none")
+    print("\{ys[0].length} and \{ys[1].length}")
+
+    // The argument changes the index: the row is the one it named before.
+    let mut c = 0
+    ys[c].push(key(c))
+    print("\{c}: \{ys[0][1]}, \{ys[1].length} beside it")
+
+    // A field of an element of module state keeps its array over many pushes.
+    for k in 0..5 {
+        tables[0].rows.push("row \{k}")
+    }
+    print("\{tables[0].rows.length}: \{tables[0].rows[0]} to \{tables[0].rows[4]}")
+    return 0
+}

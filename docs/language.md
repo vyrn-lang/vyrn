@@ -209,7 +209,7 @@ A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(
 - `for x in xs { .. }` visits each element. `for x in consume xs` takes each element as an owned value and leaves `xs` dead after the loop.
 - `push` on a fixed `Array<T, N>` is refused, because its length is part of its type. `std/inline`'s `concat(a, b)` consumes two and answers an `Array<T, N + M>`, and `append(a, x)` an `Array<T, N + 1>`.
 
-A nested store writes through a field or an element: `r.a.b = v`, `xs[i] = v`, `xs[i].f = v` and `t.xs[k] = v` are legal, to any depth: `xs[i].f.g = v` too. An index runs once, also where the statement reads the place it stores to: `xs[next()].push(v)` and `xs[next()] += 1` call `next` once. A user container's `atSet` answers its step wherever the step sits: `h.bag[0] = v`, `bs[0][0].f = v`.
+A nested store writes through a field or an element: `r.a.b = v`, `xs[i] = v`, `xs[i].f = v` and `t.xs[k] = v` are legal, to any depth: `xs[i].f.g = v` and `xs[i].f.push(v)` too. An index runs once, also where the statement reads the place it stores to: `xs[next()].push(v)` and `xs[next()] += 1` call `next` once. The index runs first, then the argument, and then the push takes the array out of its place, so `ys[i].push(ys[0][0].copy())` reads the table it changes (`examples/pushorder.vyrn`). A user container's `atSet` answers its step wherever the step sits: `h.bag[0] = v`, `bs[0][0].f = v`.
 
 ### Map
 
@@ -222,7 +222,7 @@ scores["ada"] = 6          // an update keeps the key's slot
 let ada = scores["ada"]    // Option<Int64>
 ```
 
-- `m[k]` answers `Option<V>`. `m[k] = v` inserts or updates. A remove and a later insert move the key to the end.
+- `m[k]` answers `Option<V>`, which reads the value in place. `m[k].copy() ?? []` is a value of its own, to change and store back with `m[k] = row`. `m[k] = v` inserts or updates. A remove and a later insert move the key to the end.
 - `m.has(k)`, `m.remove(k)` (answers whether a key was removed), `m.keys()` (an `Array<K>` in order) and `m.length`.
 - `type Key<m: Contains> = m.Key where m.has(value)` is a key `m` holds, with no run-time check, for a `Map` and for any type that implements `Contains`; `std/keys` declares it (`import { Key } from "std/keys"`), and a program may declare its own: a branch on `m.has(k)`, an insert `m[k] = v` and a parameter of the type prove it, and `m.remove(k)` drops it. A remove keeps a key that is another literal, or a name whose one `let` binds another literal: `Map.remove` states `!self.has(k)` and the frame over every other key (`examples/mapkeys.vyrn`). `m.get(k)` takes a `Key<m>` and hands back a copy of its value, with no `None` to handle; `m[k]` reads it in place as an `Option` (`compiler/vyrn-cli/tests/check/a_map_get_takes_a_key_the_map_holds.vyrn`).
 - `for k in m` walks a snapshot of the keys in order, the array `m.keys()` hands back, so the body may store into `m`.
@@ -604,6 +604,7 @@ fn area(width: Int64, height: Int64) -> Int64 {
 - `x.f(a)` reaches only a function of `x`'s type's blocks or a member of a protocol the calling module sees, never a plain function: write `f(x, a)`. A generic receiver reaches only its bounds' members.
 - Two functions of one name in the blocks of one type, an `impl T` outside the module that declares `T`, and a method named like a field of `T` are refused.
 - `f<T>(..)` passes type arguments explicitly. A partial list is legal; the rest are inferred.
+- A parameter may have a default, `fn connect(host: String, port: Int64 = 80)`, and a call may leave out its last arguments: `connect("a")`. The default is an expression of the function's own module. It runs at each call that leaves the argument out, after the arguments before it, and may read them: `path: String = "/\{port}"`. A `where` clause comes before it, `n: Int64 where value > 0 = 4`, and checks it. Every parameter after one with a default has a default, and a `modify` parameter has none. A type's own functions and std's take defaults too (`s.slice(3)`); an `extern fn`, an `intrinsic fn`, a protocol's member and an impl of one do not. A call that leaves an argument out has the clauses of the call that writes it, except that an implication or an `all(..)` in the result's clause is a fact of the caller only where each default left out is a number or a `Bool`. As a value the function takes every argument (`examples/defaults.vyrn`).
 - `mut fn` declares that a function changes state. Nothing checks it; `std/graphql` reads it to tell a mutation from a query.
 
 ### Capabilities
@@ -634,10 +635,12 @@ fn redeem(t: consume Ticket) -> Int64 {
 
 ### Lambdas and closures
 
-A lambda is `x -> expr`, `(a, b) -> expr`, `() -> expr`, or `x -> { statements }` with `return`. Its parameter types come from the expected `fn` type.
+A lambda is `x -> expr`, `(a, b) -> expr`, `() -> expr`, or `x -> { statements }` with `return`. A parameter's type is written, `(x: Int64) -> x + 1`, or comes from the `fn` type expected where the lambda stands. With every parameter typed the lambda needs no expected type: `let inc = (x: Int64) -> x + 1`.
 
 - A lambda that reads an outer local captures a copy of it, taken where the lambda is evaluated. A later assignment to the local does not change the capture.
 - Where the body reads nothing of a record but fields that own no heap (`book.id`, `book.name.byteLength`), it captures those fields and not the record. So a closure that outlives the call may read `book.id` of a parameter or a loop variable, which only lend the record ([capture_field.vyrn](../examples/capture_field.vyrn)). A `String` field owns heap: copy it into a binding first.
+- The body gives the return type where none is expected, as in the binding above or for the `U` of `xs.map(f)`. The `return`s of a block join as the arms of a `match` do.
+- A written type is the expected one, or the lambda is refused: it converts nothing.
 - Module state is not captured: a lambda reads it live.
 - A `fn`-typed parameter is resolved per call site at compile time, and so is one that a lambda captures where the lambda is passed on: `each(n, i -> f(f(i)))` in a function that takes `f` calls `f` directly and makes no function value. A function that passes itself a lambda over its own parameter makes a value of it after the first turn. A stored function value becomes one tagged value per signature, with one case per lambda, so every call is a direct call and no function pointer exists at run time.
 
@@ -1157,6 +1160,7 @@ Each line is a program the compiler refuses, and the reason.
 - A `fork` of a call that does not wait, with a `modify` argument, through a function value, or inside a `region`: a task may outlive its forker, so it owns everything it holds.
 - A `Scoped` value kept in module state, such as a `Task<T>` or a `Stream<T>`: it stays in the scope that made it.
 - A constant that breaks a `where` clause: the type cannot hold it.
+- A parameter with a default before one without: a call leaves out its last arguments only.
 - A parameter's `where` clause that names a later or a `modify` parameter: it would not hold for the whole call.
 - A value type such as `Index<xs>` inside another type than a result's `Option`, or on a field, or at a parameter over a name that is no `read` parameter written before it: only a parameter's, a result's or a `let`'s clause carries its rule.
 - A write of a name a live `let` promise reads, where the compiler cannot prove the promise after it: nothing checks a value the write did not touch.

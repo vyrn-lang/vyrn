@@ -1,0 +1,2 @@
+a_default_needs_a_function_with_a_body.vyrn:1:25: only a function with a body gives a parameter a default: an `extern fn`, an `intrinsic fn`, a protocol's member and an impl of one take every argument
+a_default_needs_a_function_with_a_body.vyrn:4:32: only a function with a body gives a parameter a default: an `extern fn`, an `intrinsic fn`, a protocol's member and an impl of one take every argument
