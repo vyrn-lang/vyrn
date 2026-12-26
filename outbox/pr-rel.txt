@@ -1,0 +1,37 @@
+kind: pr
+head: relations-compare-whole-values
+base: main
+title: fix(proofs)!: a proof takes two values for one only where it knows them whole
+
+`vyrn check` accepted false result clauses. The proof held a String or an inner array by its length and a record in an array by its fields apart, so two values with one length were one value to a relation.
+
+## What changed
+
+- A relation reads an integer, a Bool or a value of a type parameter. Any other argument leaves the clause unread, and an unread clause is refused.
+- `==` of a type parameter is any answer: a Float64 that is no number is not equal to itself, and an `impl Eq` may answer anything.
+- A String literal stored in an array, and a `pop` of an inner array, change the length the proof holds.
+- The search for a removed check's proof ends where a loop's own rule is unproved. `vyrn run` and `vyrn why --cost` hung there.
+- A server test waits for the server's lines before it reads them.
+
+BREAKING CHANGE: a clause whose relation reads a String, a Float64, an array, a record or a union is refused where it was accepted, and so is one that rests on `==` of a type parameter being reflexive, symmetric or transitive.
+
+It holds #573, which lands first.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| false clauses accepted, of the eight shapes found | 8 | 0 |
+| claims of std that lose their proof | | 0, the lock is the same |
+| removed checks that come back in std, examples and site | | 0 |
+| allocations, worst root | | +0.03% |
+
+No program was found that dropped a check through a false clause. One shape could not be observed, a generic caller that uses the clause as an index bound: the old compiler hung on it, and this one refuses it.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,304 of 2,304
+- [x] slow line 24 of 24, editor server 190 of 190
+- [x] debug assertions: 2,181 of 2,182, and the server test that failed passes since its fix
