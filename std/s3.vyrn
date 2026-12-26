@@ -1,0 +1,498 @@
+/// Files in S3 and in every store that speaks its protocol, such as R2, MinIO
+/// or Garage.
+///
+/// ```vyrn
+/// import { env } from "std/env"
+/// import { S3, S3Error, S3Keys } from "std/s3"
+///
+/// let photos: S3 = S3.at("photos", S3Keys {
+///     id: env("AWS_ACCESS_KEY_ID") ?? "",
+///     secret: env("AWS_SECRET_ACCESS_KEY") ?? "",
+/// }, "eu-central-1")
+///
+/// fn keep(name: String, photo: Array<UInt8>) -> Result<String, S3Error> {
+///     await photos.putBytes(name, photo, "image/jpeg")?
+///     return Ok(photos.link(name, 3600))
+/// }
+/// ```
+///
+/// A file is read and written whole, up to 5 GB, and stays in memory meanwhile.
+/// A request that fails on the way or finds the store busy is sent up to three
+/// times.
+
+import { assert, assertEq, panic } from "std/assert"
+import { hexEncodeBytes, urlDecode, urlEncode } from "std/codecs"
+import { Hmac, Sha256, hmac, sha256 } from "std/crypto"
+import { BadResponse, BadUrl, FetchError, FetchRequest, Unreachable, Untrusted, fetch } from "std/fetch"
+import { Header, Response, headerOf } from "std/message"
+import { Listener, NetError } from "std/net"
+import { join, sleep } from "std/task"
+import { stringFromBytes } from "std/text"
+import { Instant, formatIso, fromMillis, now } from "std/time"
+
+/// Who asks: an access key's id and its secret.
+export type S3Keys = { export id: String, export secret: String }
+
+/// The store cannot be reached.
+export type S3Offline = { export why: String }
+
+/// The store refuses the request. `code` is its own, such as `AccessDenied`, or
+/// "" where it gives none.
+export type S3Refused = { export status: Int64, export code: String, export why: String }
+
+/// Why a request gave no answer.
+export type S3Error = S3Offline | S3Refused
+
+impl Show for S3Error {
+    fn toString(self) -> String {
+        return match self {
+            S3Offline(why) => why.copy(),
+            S3Refused(status, code, why) => if code == "" { why.copy() } else { "\{why} (\{status} \{code})" },
+        }
+    }
+}
+
+/// What a store knows of a file besides its bytes. `changed` is the time in
+/// the store's words, and `etag` another text for every other content.
+export type S3Info = {
+    export key: String,
+    export size: Int64,
+    export etag: String,
+    export changed: String,
+}
+
+/// Some of a bucket's files. `next` lists those after them, and is `None` where
+/// these are the last.
+export type S3Listing = { export files: Array<S3Info>, export next: Option<String> }
+
+/// A bucket. It is a plain value, and holds no connection.
+export type S3 = {
+    host: String,
+    scheme: String,
+    base: String,
+    keys: S3Keys,
+    zone: String,
+}
+
+fn hex(data: Array<UInt8>) -> String {
+    return hexEncodeBytes(sha256(data))
+}
+
+fn sealed(key: Array<UInt8>, text: String) -> Array<UInt8> {
+    let mut mac: Hmac<Sha256> = hmac(key)
+    mac.update(bytes(text))
+    return mac.finish()
+}
+
+/// `key` in a path: each byte that is no plain letter as `%` and two digits,
+/// but for `/`.
+fn pathOf(key: String) -> String {
+    return urlEncode(key).replace("%2F", "/")
+}
+
+/// A name and its value in a query.
+type Asked = { name: String, value: String }
+
+/// The query of a URL. `asks` stand in the order of their names, which a
+/// signature needs.
+fn queryOf(asks: Array<Asked>) -> String {
+    let mut out = ""
+    for a in asks {
+        let mark = if out == "" { "" } else { "&" }
+        out = "\{out}\{mark}\{urlEncode(a.name)}=\{urlEncode(a.value)}"
+    }
+    return out
+}
+
+/// What is signed of one request.
+type Ask = {
+    method: String,
+    path: String,
+    query: String,
+    headers: String,
+    signed: String,
+    body: String,
+}
+
+/// The day of `stamp`, which is `20240203T040506Z`.
+fn dayOf(stamp: String) -> String {
+    return stamp.substring(0, 8)
+}
+
+fn stampOf(t: Instant) -> String {
+    return formatIso(t).replace("-", "").replace(":", "")
+}
+
+impl S3 {
+    /// The bucket `name` in the region `zone`. `endpoint` is the address of a store that
+    /// is not Amazon's, such as `http://localhost:9000` or
+    /// `https://ACCOUNT.r2.cloudflarestorage.com`, whose region is
+    /// `auto`.
+    fn at(name: String, keys: consume S3Keys, zone: String = "us-east-1", endpoint: String = "") -> S3 {
+        if endpoint == "" {
+            // A certificate stands for one name before the host's, and a dot
+            // would make two.
+            let whole = name.contains(".")
+            return S3 {
+                host: if whole { "s3.\{zone}.amazonaws.com" } else { "\{name}.s3.\{zone}.amazonaws.com" },
+                scheme: "https",
+                base: if whole { "/\{pathOf(name)}" } else { "" },
+                keys: keys,
+                zone: zone.copy(),
+            }
+        }
+        let sep = endpoint.indexOf("://") ?? -3
+        let scheme = if sep < 0 { "https" } else { endpoint.substring(0, sep) }
+        let rest = endpoint.substring(sep + 3)
+        let slash = rest.indexOf("/") ?? rest.byteLength
+        let more = rest.substring(slash)
+        let base = if more.endsWith("/") { more.substring(0, more.byteLength - 1) } else { more }
+        let host = rest.substring(0, slash)
+        // A client leaves the usual port out of the `Host` line that is signed.
+        let usual = if scheme == "https" { ":443" } else { ":80" }
+        return S3 {
+            host: if host.endsWith(usual) { host.substring(0, host.byteLength - usual.byteLength) } else { host },
+            scheme: scheme,
+            base: "\{base}/\{pathOf(name)}",
+            keys: keys,
+            zone: zone.copy(),
+        }
+    }
+
+    fn scope(self, stamp: String) -> String {
+        return "\{dayOf(stamp)}/\{self.zone}/s3/aws4_request"
+    }
+
+    /// The signature of `a` at `stamp`, as version 4 of Amazon's scheme makes
+    /// it.
+    fn signature(self, a: Ask, stamp: String) -> String {
+        let whole = "\{a.method}\n\{a.path}\n\{a.query}\n\{a.headers}\n\{a.signed}\n\{a.body}"
+        let text = "AWS4-HMAC-SHA256\n\{stamp}\n\{self.scope(stamp)}\n\{hex(bytes(whole))}"
+        let mut key = bytes("AWS4" + self.keys.secret)
+        for s in [dayOf(stamp), self.zone.copy(), "s3", "aws4_request"] {
+            key = sealed(key, s)
+        }
+        return hexEncodeBytes(sealed(key, text))
+    }
+
+    /// The path of `key` on the host.
+    fn place(self, key: String) -> String {
+        return "\{self.base}/\{pathOf(key)}"
+    }
+
+    /// The request signed for the time `at`. An empty `kind` writes no content
+    /// type.
+    fn request(self, a: Wanted, at: Instant) -> Result<FetchRequest, S3Error> {
+        let stamp = stampOf(at)
+        let sum = hex(a.body)
+        let typed = a.kind != ""
+        let ask = Ask {
+            method: a.method.copy(),
+            path: a.path.copy(),
+            query: a.query.copy(),
+            headers: "\{if typed { "content-type:\{a.kind}\n" } else { "" }}host:\{self.host}\nx-amz-content-sha256:\{sum}\nx-amz-date:\{stamp}\n",
+            signed: "\{if typed { "content-type;" } else { "" }}host;x-amz-content-sha256;x-amz-date",
+            body: sum.copy(),
+        }
+        let sign = self.signature(ask, stamp)
+        let proof = "AWS4-HMAC-SHA256 Credential=\{self.keys.id}/\{self.scope(stamp)}, SignedHeaders=\{ask.signed}, Signature=\{sign}"
+        let mut headers: Array<Header> = []
+        addHeader(headers, "x-amz-content-sha256", sum)?
+        addHeader(headers, "x-amz-date", stamp)?
+        addHeader(headers, "authorization", proof)?
+        if typed {
+            addHeader(headers, "content-type", a.kind)?
+        }
+        let mark = if a.query == "" { "" } else { "?" }
+        return Ok(FetchRequest {
+            method: a.method.copy(),
+            url: "\{self.scheme}://\{self.host}\{a.path}\{mark}\{a.query}",
+            headers: headers,
+            body: a.body.copy(),
+        })
+    }
+
+    /// Sends `a` until the store answers, three times at most.
+    fn sent(self, a: Wanted) -> Result<Response, S3Error> {
+        let mut last = S3Offline("the store does not answer")
+        for turn in 0..3 {
+            if turn > 0 {
+                await sleep(100 << turn)
+            }
+            match await fetch(self.request(a, now())?) {
+                Ok(r) => {
+                    if !isBusy(r.status) || turn == 2 {
+                        return Ok(r)
+                    }
+                }
+                Err(e) => {
+                    match e {
+                        Unreachable => {}
+                        BadUrl => {
+                            return Err(S3Offline("the endpoint `\{self.scheme}://\{self.host}` is no address"))
+                        }
+                        Untrusted => {
+                            return Err(S3Offline("the certificate of \{self.host} does not verify"))
+                        }
+                        BadResponse => {
+                            return Err(S3Offline("\{self.host} does not speak HTTP"))
+                        }
+                    }
+                }
+            }
+        }
+        return Err(S3Offline("\{self.host} does not answer"))
+    }
+
+    /// The text of the file `key`, or `None` where there is no such file.
+    fn get(self, key: String) -> Result<Option<String>, S3Error> {
+        let Some(b) = await self.getBytes(key)? else {
+            return Ok(None)
+        }
+        return match stringFromBytes(b) {
+            Ok(s) => Ok(Some(s)),
+            Err(_) => Err(S3Refused { status: 200, code: "", why: "the file `\{key}` is not text; `getBytes` reads bytes" }),
+        }
+    }
+
+    /// The bytes of the file `key`, or `None` where there is no such file.
+    fn getBytes(self, key: String) -> Result<Option<Array<UInt8>>, S3Error> {
+        let mut r = await self.sent(wanted("GET", self.place(key), ""))?
+        if r.status == 200 {
+            return Ok(Some(consume r.body))
+        }
+        let e = refusal(r)
+        return if e.code == "NoSuchKey" { Ok(None) } else { Err(e) }
+    }
+
+    /// Writes `text` as the file `key`, in the place of one that is there.
+    fn put(self, key: String, text: String, kind: String = "text/plain; charset=utf-8") -> Result<Bool, S3Error> {
+        return await self.putBytes(key, bytes(text), kind)
+    }
+
+    /// Writes `b` as the file `key`, in the place of one that is there. `kind`
+    /// is the content type a browser gets with it.
+    fn putBytes(self, key: String, b: Array<UInt8>, kind: String = "application/octet-stream") -> Result<Bool, S3Error> {
+        let mut a = wanted("PUT", self.place(key), "")
+        a.kind = kind.copy()
+        a.body = b.copy()
+        return done(await self.sent(a))
+    }
+
+    /// What the store knows of the file `key`, or `None` where there is no such
+    /// file.
+    fn info(self, key: String) -> Result<Option<S3Info>, S3Error> {
+        let r = await self.sent(wanted("HEAD", self.place(key), ""))?
+        if r.status == 404 {
+            return Ok(None)
+        }
+        if r.status != 200 {
+            return Err(refusal(r))
+        }
+        return Ok(Some(S3Info {
+            key: key.copy(),
+            size: Int64.parse(headerIn(r, "content-length")) ?? 0,
+            etag: headerIn(r, "etag").replace("\"", ""),
+            changed: headerIn(r, "last-modified"),
+        }))
+    }
+
+    /// Deletes the file `key`. A store does not say whether there was one.
+    fn delete(self, key: String) -> Result<Bool, S3Error> {
+        return done(await self.sent(wanted("DELETE", self.place(key), "")))
+    }
+
+    /// The files whose keys start with `prefix`, in the order of their keys, up
+    /// to 1000 at once. `from` is the `next` of the listing before.
+    ///
+    /// ```vyrn
+    /// import { S3, S3Error } from "std/s3"
+    ///
+    /// fn total(bucket: S3) -> Result<Int64, S3Error> {
+    ///     let mut sum = 0
+    ///     let mut from: Option<String> = Some("")
+    ///     while let Some(at) = from {
+    ///         let l = await bucket.list("photos/", at)?
+    ///         for f in l.files {
+    ///             sum += f.size
+    ///         }
+    ///         from = l.next.copy()
+    ///     }
+    ///     return Ok(sum)
+    /// }
+    /// ```
+    fn list(self, prefix: String = "", from: String = "") -> Result<S3Listing, S3Error> {
+        let mut asks: Array<Asked> = []
+        if from != "" {
+            asks.push(Asked { name: "continuation-token", value: from.copy() })
+        }
+        asks.push(Asked { name: "encoding-type", value: "url" })
+        asks.push(Asked { name: "list-type", value: "2" })
+        asks.push(Asked { name: "prefix", value: prefix.copy() })
+        let r = await self.sent(wanted("GET", if self.base == "" { "/" } else { self.base.copy() }, queryOf(asks)))?
+        if r.status != 200 {
+            return Err(refusal(r))
+        }
+        return Ok(listing(String.fromBytesOr(r.body, "")))
+    }
+
+    /// An address where anyone reads the file `key` for the next `seconds`, a
+    /// week at most, with no key of their own. With `PUT` as the `method` they
+    /// write it.
+    fn link(self, key: String, seconds: Int64 where value >= 1 && value <= 604800, method: String = "GET") -> String {
+        return self.linkAt(key, seconds, method, now())
+    }
+
+    fn linkAt(self, key: String, seconds: Int64, method: String, at: Instant) -> String {
+        let stamp = stampOf(at)
+        let query = queryOf([
+            Asked { name: "X-Amz-Algorithm", value: "AWS4-HMAC-SHA256" },
+            Asked { name: "X-Amz-Credential", value: "\{self.keys.id}/\{self.scope(stamp)}" },
+            Asked { name: "X-Amz-Date", value: stamp.copy() },
+            Asked { name: "X-Amz-Expires", value: seconds.toString() },
+            Asked { name: "X-Amz-SignedHeaders", value: "host" },
+        ])
+        let ask = Ask {
+            method: method.copy(),
+            path: self.place(key),
+            query: query.copy(),
+            headers: "host:\{self.host}\n",
+            signed: "host",
+            body: "UNSIGNED-PAYLOAD",
+        }
+        return "\{self.scheme}://\{self.host}\{ask.path}?\{query}&X-Amz-Signature=\{self.signature(ask, stamp)}"
+    }
+}
+
+/// A request before it is signed.
+type Wanted = { method: String, path: String, query: String, kind: String, body: Array<UInt8> }
+
+fn wanted(method: String, path: consume String, query: consume String) -> Wanted {
+    return Wanted { method: method.copy(), path: path, query: query, kind: "", body: [] }
+}
+
+fn addHeader(headers: modify Array<Header>, name: String, value: String) -> Result<Bool, S3Error> {
+    let Some(h) = headerOf(name, value) else {
+        return Err(S3Refused { status: 0, code: "", why: "the header `\{name}` holds a control character" })
+    }
+    headers.push(h)
+    return Ok(true)
+}
+
+/// Whether a status says to ask again later.
+fn isBusy(status: Int64) -> Bool {
+    return status == 500 || status == 502 || status == 503 || status == 504
+}
+
+fn headerIn(r: Response, name: String) -> String {
+    for h in r.headers {
+        let known: String = h.name
+        if known == name {
+            return h.value.copy()
+        }
+    }
+    return ""
+}
+
+/// The text between the first `<name>` and `</name>` of `xml`.
+fn inside(xml: String, name: String) -> String {
+    let Some(at) = xml.indexOf("<\{name}>") else {
+        return ""
+    }
+    let rest = xml.substring(at + name.byteLength + 2)
+    let to = rest.indexOf("</\{name}>") ?? 0
+    return rest.substring(0, to)
+}
+
+/// `s` with its XML entities as the characters they stand for.
+fn plain(s: String) -> String {
+    return s.replace("&quot;", "\"").replace("&apos;", "'").replace("&#34;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+}
+
+/// What the store says in a response that is no success.
+fn refusal(r: Response) -> S3Refused {
+    let xml = String.fromBytesOr(r.body, "")
+    let code = plain(inside(xml, "Code"))
+    let why = plain(inside(xml, "Message"))
+    return S3Refused { status: r.status, code: code, why: if why == "" { "the store refuses the request" } else { why } }
+}
+
+fn done(r: consume Result<Response, S3Error>) -> Result<Bool, S3Error> {
+    let answer = r?
+    return if answer.status >= 200 && answer.status < 300 { Ok(true) } else { Err(refusal(answer)) }
+}
+
+fn listing(xml: String) -> S3Listing {
+    let mut files: Array<S3Info> = []
+    let parts = xml.split("<Contents>")
+    for i in 1..parts.length {
+        let raw = plain(inside(parts[i], "Key"))
+        files.push(S3Info {
+            // The store writes a space as `+`, and a `+` as `%2B`.
+            key: urlDecode(raw.replace("+", "%20")) ?? raw,
+            size: Int64.parse(inside(parts[i], "Size")) ?? 0,
+            etag: plain(inside(parts[i], "ETag")).replace("\"", ""),
+            changed: inside(parts[i], "LastModified"),
+        })
+    }
+    let next = plain(inside(xml, "NextContinuationToken"))
+    return S3Listing { files: files, next: if next == "" { None } else { Some(next) } }
+}
+
+/// The bucket of the examples in Amazon's guide to signatures.
+fn example() -> S3 {
+    return S3 {
+        host: "examplebucket.s3.amazonaws.com",
+        scheme: "https",
+        base: "",
+        keys: S3Keys { id: "AKIAIOSFODNN7EXAMPLE", secret: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" },
+        zone: "us-east-1",
+    }
+}
+
+test "a request is signed as Amazon's guide shows" {
+    let at = fromMillis(1369353600000)
+    let a = wanted("GET", "/", queryOf([Asked { name: "max-keys", value: "2" }, Asked { name: "prefix", value: "J" }]))
+    let Ok(r) = example().request(a, at) else {
+        panic("no request")
+    }
+    let proof: String = r.headers[2].value
+    assert(proof.endsWith("Signature=34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7"))
+    assertEq(r.url, "https://examplebucket.s3.amazonaws.com/?max-keys=2&prefix=J")
+    // Amazon's library for Python signs this one so.
+    let mut put = wanted("PUT", example().place("a b/x.txt"), "")
+    put.kind = "text/plain; charset=utf-8"
+    put.body = bytes("hello")
+    let Ok(w) = example().request(put, at) else {
+        panic("no request")
+    }
+    let written: String = w.headers[2].value
+    assert(written.endsWith("Signature=8bcc311f22dc724f031e3b537436333d4413bbd24a0c972b889dcb9b3653e572"))
+    let link = example().linkAt("test.txt", 86400, "GET", at)
+    assert(link.startsWith("https://examplebucket.s3.amazonaws.com/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&"))
+    assert(link.endsWith("&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404"))
+}
+
+fn homeOf(name: String, endpoint: String) -> String {
+    let s = S3.at(name, S3Keys { id: "k", secret: "s" }, "eu-central-1", endpoint)
+    return "\{s.scheme}://\{s.host}\{s.place("a b/é+.txt")}"
+}
+
+test "a file has an address in each kind of store" {
+    assertEq(homeOf("photos", ""), "https://photos.s3.eu-central-1.amazonaws.com/a%20b/%C3%A9%2B.txt")
+    assertEq(homeOf("my.photos", ""), "https://s3.eu-central-1.amazonaws.com/my.photos/a%20b/%C3%A9%2B.txt")
+    assertEq(homeOf("photos", "http://localhost:9000/"), "http://localhost:9000/photos/a%20b/%C3%A9%2B.txt")
+    assertEq(homeOf("photos", "https://store.example:443/s3"), "https://store.example/s3/photos/a%20b/%C3%A9%2B.txt")
+    assertEq(homeOf("photos", "store.example"), "https://store.example/photos/a%20b/%C3%A9%2B.txt")
+}
+
+test "a listing and a refusal are read" {
+    let l = listing("<R><Contents><Key>a+b%2Bc%26.txt</Key><LastModified>2024</LastModified><ETag>&quot;e1&quot;</ETag><Size>7</Size></Contents><Contents><Key>z</Key><Size>0</Size></Contents><NextContinuationToken>t&amp;1</NextContinuationToken></R>")
+    assertEq(l.files.length, 2)
+    assertEq("\{l.files[0].key} \{l.files[0].size} \{l.files[0].etag} \{l.files[0].changed}", "a b+c&.txt 7 e1 2024")
+    assertEq(l.next ?? "", "t&1")
+    assertEq(listing("<R></R>").files.length, 0)
+    let r = Response.text(403, "application/xml", "<Error><Code>AccessDenied</Code><Message>No &lt;you&gt;</Message></Error>")
+    let e: S3Error = refusal(r)
+    assertEq(e.toString(), "No <you> (403 AccessDenied)")
+}
