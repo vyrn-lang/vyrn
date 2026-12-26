@@ -1,0 +1,33 @@
+kind: pr
+head: proofs-show-every-result-clause
+base: main
+title: A proof shows every clause of its result
+
+Two faults of `main` are fixed: a `proof` block let a false result clause through, and a copied record without heap storage went into a map as zeros.
+
+This branch holds #560 and #563, and lands after them.
+
+## What changed
+
+- **A false claim was accepted.** A function with a `proof` block that returns an enum or a record was accepted without showing the implications of its result clause. A caller could use the claim to leave out its index check: a program read index 2 of an array of 2 elements, and index 100000000 ended in a raw wasm error. Each return shows each clause now, and an implication over a returned word is refused with a message.
+- **More is proved.** A `proof` block reads comparisons of integers that a variant holds, and `==` and `!=`. `examples/search.vyrn` states and proves that the index it returns holds the key.
+- **`m[x.copy()] = v` stored keys of zeros** where `x` is a record that owns no heap storage, in generic and in plain functions. The copy answered with the address of `x`, whose slot could be written again before the store read it. The copy takes a slot of its own now.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| lines, against #563 | | +274 / -58 |
+| refusals lost / gained | | 1 / 5, all of them test programs of this PR |
+| examples whose wasm moves | | 8 |
+| corpus roots | 695 | 696 |
+
+`std/proofs.lock` does not move, and every claim of std still proves. No program allocates 0.001% more or less over 332 programs.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,256
+- [x] ignored suites with `VYRN_WASM_MANIFEST=check`: 25 of 25, and 190 editor server tests
+- [x] corpus diff against main: the CI job of this PR
