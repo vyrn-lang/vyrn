@@ -1,0 +1,32 @@
+// `x.f<T>(..)` writes the type parameters that the receiver does not give.
+
+protocol Zero {
+    fn zero() -> Self
+}
+
+impl Zero for Int64 {
+    fn zero() -> Int64 {
+        return 0
+    }
+}
+
+impl Zero for String {
+    fn zero() -> String {
+        return ""
+    }
+}
+
+type Box<T> = { held: T }
+
+impl<T> Box<T> {
+    fn none<U: Zero>(self) -> U {
+        return U.zero()
+    }
+}
+
+fn main() -> Int64 {
+    let b = Box { held: 1.5 }
+    let few = 3
+    let less = few < b.none<Int64>() + 9 && few > (2)
+    return if less { b.none<String>().byteLength } else { 1 }
+}

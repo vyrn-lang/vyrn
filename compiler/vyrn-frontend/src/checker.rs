@@ -2399,6 +2399,23 @@ struct DeclaredCall<'a> {
     /// The type arguments the caller wrote (`fromJson<Shape>(s)`), in
     /// declaration order; the arguments infer the rest.
     written: &'a [Arg],
+    /// Whether the call is `recv.f<..>(..)`: the receiver gives the parameters
+    /// its type names, and `written` are the others.
+    dot: bool,
+}
+
+impl DeclaredCall<'_> {
+    /// The parameters `written` gives, each with its place in the declaration.
+    fn writable(&self) -> Vec<(usize, &TypeParam)> {
+        let given = self.params.first().filter(|_| self.dot);
+        let mut out: Vec<(usize, &TypeParam)> =
+            self.type_params.into_iter().flatten().enumerate().collect();
+        out.truncate(self.type_params.map_or(0, |tps| TypeParam::written(tps)));
+        if let Some(recv) = given {
+            out.retain(|(_, tp)| !crate::types::names_param(recv, &tp.name));
+        }
+        out
+    }
 }
 
 #[derive(Clone)]
@@ -7745,6 +7762,7 @@ impl<'a> Checker<'a> {
                 bounds: Some(&bounds),
                 recv: None,
                 written: &[],
+                dot: false,
             },
             args,
             scope,
@@ -7941,6 +7959,7 @@ impl<'a> Checker<'a> {
                         bounds: Some(&bounds),
                         recv: Some(&recv),
                         written: &[],
+                dot: false,
                     },
                     args,
                     scope,
@@ -7966,6 +7985,7 @@ impl<'a> Checker<'a> {
                     bounds: None,
                     recv: Some(&recv),
                     written: &[],
+                dot: false,
                 },
                 args,
                 scope,
@@ -8035,6 +8055,7 @@ impl<'a> Checker<'a> {
                         bounds: self.all_bounds.get(mangled.as_str()).copied(),
                         recv: Some(&recv),
                         written: &[],
+                dot: false,
                     },
                     args,
                     scope,
@@ -8090,6 +8111,7 @@ impl<'a> Checker<'a> {
                 bounds: None,
                 recv: Some(recv),
                 written: &[],
+                dot: false,
             },
             args,
             scope,
@@ -8113,6 +8135,12 @@ impl<'a> Checker<'a> {
         expected: Option<&Type>,
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
+        // A protocol's member and a built-in one take every type from their
+        // arguments, so one written would look honoured.
+        if dot && !written.is_empty() && crate::ast::owner_of(name).is_none() {
+            let shown = crate::prelude::method_surface(name);
+            return Err(cerr!(line, NoTypeParams, shown));
+        }
         // A dot call reaches a type's own function or a protocol member,
         // never a plain function ([`Checker::owned_callee`]).
         let plain = |d: DeclId| !self.functions[d.index()].is_intrinsic;
@@ -8808,6 +8836,7 @@ impl<'a> Checker<'a> {
                 bounds: self.all_bounds.get(name).copied(),
                 recv: None,
                 written,
+                dot,
             },
             args,
             scope,
@@ -8845,7 +8874,7 @@ impl<'a> Checker<'a> {
                 let decl = CallDecl {
                     shown: shown.to_string(),
                     params: params.to_vec(),
-                    type_params: d.type_params.map_or(0, |tps| TypeParam::written(tps)),
+                    type_params: d.writable().len(),
                     recv: recv.is_some(),
                 };
                 *self.pending_call.borrow_mut() = Some(decl);
@@ -8875,11 +8904,15 @@ impl<'a> Checker<'a> {
             // Written type arguments seed the solve in declaration order; the
             // arguments infer the rest. They are the only source for a
             // parameter only in the result, such as `fromJson<T>`'s.
-            if d.written.len() > TypeParam::written(type_params) {
+            if !d.written.is_empty() && d.written.len() > d.writable().len() {
                 return refused();
             }
-            for (i, ((tp, (_, f)), a)) in type_params.iter().zip(&pairs).zip(d.written).enumerate()
-            {
+            let writable = match d.written {
+                [] => Vec::new(),
+                _ => d.writable(),
+            };
+            for (i, ((at, tp), a)) in writable.into_iter().zip(d.written).enumerate() {
+                let f = &pairs[at].1;
                 self.check_kind(&DeclName(shown), i, tp, a, line)?;
                 if let Arg::Type(ty) = a {
                     self.ensure_type_exists(ty, line)?;

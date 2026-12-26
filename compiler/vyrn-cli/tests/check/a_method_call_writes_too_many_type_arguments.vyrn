@@ -1,0 +1,18 @@
+// The receiver gives `T`, so a call of `none` writes one type. `push` takes
+// its type from the array alone.
+
+type Box<T> = { held: T }
+
+impl<T> Box<T> {
+    fn none<U>(self) -> Option<U> {
+        return None
+    }
+}
+
+fn main() -> Int64 {
+    let b = Box { held: 1 }
+    let x = b.none<Int64, String>()
+    let mut xs: Array<Int64> = []
+    xs.push<Int64>(1)
+    return 0
+}

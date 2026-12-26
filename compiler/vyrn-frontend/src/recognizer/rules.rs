@@ -3491,6 +3491,17 @@ impl Recognizer<'_> {
                 let p0 = me.save();
                 (me.eat(&Tok::Dot)
                     && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                    && ({ let _ = ({
+                    let p0 = me.save();
+                    (matches!(me.peek(), Tok::Lt)
+                        && (me.attempt(|me| Ok(({
+                        let p0 = me.save();
+                        (me._type_args()?
+                            && (matches!(me.peek(), Tok::LParen) || (me.committed(p0) && me.expected("LParen")?)))
+                        || { me.back(p0); false }
+                    }))) || (me.committed(p0) && me.expected("Lt")?)))
+                    || { me.back(p0); false }
+                }); true })
                     && ({ let _ = me._args()?; true }))
                 || { me.back(p0); false }
             })

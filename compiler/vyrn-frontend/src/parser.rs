@@ -3930,6 +3930,7 @@ impl<'a> Build<'a> {
                     false => Id::NEW,
                 };
                 let name = self.ident();
+                let type_args = self.type_args();
                 if !self.eat(&Tok::LParen) {
                     return Expr::Field {
                         id,
@@ -3993,15 +3994,13 @@ impl<'a> Build<'a> {
                     _ if args.len() > n => CallForm::Method,
                     _ => CallForm::Plain,
                 };
-                // Method form takes no explicit type arguments: the receiver is the first one
-                // and it is always concrete.
                 Expr::Call {
                     id,
                     form,
                     mark: Mark::Plain,
                     name,
                     args,
-                    type_args: Vec::new(),
+                    type_args,
                     line,
                 }
             }
@@ -4196,6 +4195,22 @@ impl<'a> Build<'a> {
         }
     }
 
+    /// The type arguments written here, `<A, B>`; none where no `<` opens them.
+    fn type_args(&mut self) -> Vec<Arg> {
+        let mut type_args = Vec::new();
+        if self.at_rule(Kind::TypeArgs) {
+            self.at += 2;
+            loop {
+                type_args.push(self.type_arg());
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            self.at += 2;
+        }
+        type_args
+    }
+
     /// A name and what the grammar matched after it: a `?(`-path, type arguments,
     /// a call, or a struct literal.
     fn ident_expr(&mut self, mut name: String, line: usize, spelled: Id) -> Expr {
@@ -4210,17 +4225,7 @@ impl<'a> Build<'a> {
         if fallible {
             self.at += 3;
         }
-        let mut type_args = Vec::new();
-        if self.at_rule(Kind::TypeArgs) {
-            self.at += 2;
-            loop {
-                type_args.push(self.type_arg());
-                if !self.eat(&Tok::Comma) {
-                    break;
-                }
-            }
-            self.at += 2;
-        }
+        let type_args = self.type_args();
         // `Index<xs>?(i)`: the arguments of a value type, then `?`.
         let fallible = fallible || self.at_rule(Kind::Fallible);
         if self.at_rule(Kind::Fallible) {

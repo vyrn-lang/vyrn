@@ -1572,16 +1572,35 @@ fn size_go(
     ok
 }
 
-/// Whether `ty` mentions a type or const parameter anywhere inside it.
-pub fn mentions_param(ty: &Type) -> bool {
-    let mut found = false;
+/// Calls `f` with each type, constructor and const parameter `ty` names.
+fn each_param(ty: &Type, f: &mut impl FnMut(&str)) {
     walk_type(ty, &mut |t| match t {
-        Type::Param(_) | Type::App(Head::Param(_), _) => found = true,
-        Type::App(_, args) => {
-            found |= (args.iter()).any(|a| matches!(a, Arg::Const(n) if n.mentions_param()))
+        Type::Param(p) => f(p),
+        Type::App(head, args) => {
+            if let Head::Param(p) = head {
+                f(p);
+            }
+            for a in args {
+                if let Arg::Const(n) = a {
+                    n.each_param(&mut |p| f(p));
+                }
+            }
         }
         _ => {}
     });
+}
+
+/// Whether `ty` mentions a type or const parameter anywhere inside it.
+pub fn mentions_param(ty: &Type) -> bool {
+    let mut found = false;
+    each_param(ty, &mut |_| found = true);
+    found
+}
+
+/// Whether `ty` names the type, constructor or const parameter `name`.
+pub fn names_param(ty: &Type, name: &str) -> bool {
+    let mut found = false;
+    each_param(ty, &mut |p| found |= p == name);
     found
 }
 

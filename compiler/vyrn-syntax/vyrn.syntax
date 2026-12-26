@@ -459,7 +459,7 @@ ForkTail = 'fork' Postfix
 // and its refusal spells the receiver as written.
 Postfix = r:(Primary many Link until !('?' / '.' / '[' / &('::' ident '.' ident '(')) recover nest)
           (c:'::' p:Ident ^ProtocolCallNoValue(receiver=r, protocol=p)@c)?
-Link = '?' / '.' Ident Args? / '[' -nostruct(Expr) ']' / '::' Ident '.' Ident Args
+Link = '?' / '.' Ident (&'<' @(TypeArgs &'('))? Args? / '[' -nostruct(Expr) ']' / '::' Ident '.' Ident Args
 Args = '(' -nostruct(list Expr sep ',' until ')') ')'
 
 Primary = &(ident '->') Lambda
