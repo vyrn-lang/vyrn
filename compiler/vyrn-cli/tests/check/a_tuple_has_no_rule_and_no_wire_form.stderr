@@ -1,0 +1,3 @@
+a_tuple_has_no_rule_and_no_wire_form.vyrn:2:0: the parts of a tuple have no names for a rule to read: make `Range` a record, `type Range = { low: Int64, high: Int64 } where low <= high`
+a_tuple_has_no_rule_and_no_wire_form.vyrn:4:0: `Merge` joins two records by the names of their fields, and a tuple's parts have none
+a_tuple_has_no_rule_and_no_wire_form.vyrn:9:12: `toJson` cannot encode `Row` (not a codable type)

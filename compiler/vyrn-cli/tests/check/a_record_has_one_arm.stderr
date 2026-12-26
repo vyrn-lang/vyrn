@@ -1,0 +1,4 @@
+a_record_has_one_arm.vyrn:5:12: duplicate `P` arm
+a_record_has_one_arm.vyrn:9:12: this pattern never runs: the patterns above it take every value it matches, and `_` or a name does not stand for the variants a `match` leaves out
+a_record_has_one_arm.vyrn:13:12: `_` cannot stand for a value that can be listed: write an arm for `P`
+a_record_has_one_arm.vyrn:17:12: the values of Int64 cannot be listed, so this `match` needs an arm `P { n: _ }`

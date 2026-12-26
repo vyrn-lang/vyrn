@@ -1,0 +1,22 @@
+// A record is a union of itself alone: one arm covers it, and a second never runs.
+type P = { name: String, n: Int64 }
+
+fn two(p: P) -> Int64 {
+    return match p { P { n } => n, P(_, m) => m }
+}
+
+fn rest(p: P) -> Int64 {
+    return match p { P { n } => n, _ => 0 }
+}
+
+fn listed(p: P) -> Int64 {
+    return match p { _ => 0 }
+}
+
+fn open(p: P) -> Int64 {
+    return match p { P { n: 1 } => 1 }
+}
+
+fn main() -> Int64 {
+    return 0
+}

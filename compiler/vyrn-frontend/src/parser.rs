@@ -2709,6 +2709,17 @@ impl<'a> Build<'a> {
                 Arg::Type(self.type_())
             }
             Tok::Int(_) | Tok::LParen => Arg::Const(self.const_sum()),
+            // `(N)` and `(8)` are the constants they group.
+            _ if self.at_rule(Kind::TupleType) => match self.type_() {
+                Type::Param(n) if self.consts.has(&n, false) => {
+                    Arg::Const(Norm::param(n.to_string()))
+                }
+                Type::Literal(l) => match *l {
+                    Literal::Int(v) => Arg::Const(Norm::lit(i128::from(v))),
+                    l => Arg::Type(Type::Literal(Box::new(l))),
+                },
+                t => Arg::Type(t),
+            },
             Tok::True | Tok::False => {
                 let b = matches!(self.peek(), Tok::True);
                 self.at += 1;
@@ -3282,6 +3293,16 @@ impl<'a> Build<'a> {
         if self.eat(&Tok::LBrace) {
             return self.record_type();
         }
+        if self.at_rule(Kind::TupleType) {
+            self.at += 2;
+            let mut parts = Vec::new();
+            self.list_to(&Tok::RParen, |b| parts.push(b.type_()));
+            self.at += 1;
+            return match parts.len() {
+                1 => parts.remove(0),
+                _ => Type::tuple(parts),
+            };
+        }
         if let Some(l) = self.literal() {
             return Type::Literal(Box::new(l));
         }
@@ -3577,7 +3598,10 @@ impl<'a> Build<'a> {
 
     fn ref_let_parts(&mut self) -> (Written, Expr, bool) {
         self.at += 1;
-        let pat = self.pattern();
+        let pat = match self.peek() {
+            Tok::LParen => Written::Nested(self.payloads()),
+            _ => self.pattern(),
+        };
         self.eat(&Tok::Eq);
         (pat, self.expr(), self.peek() == &Tok::Else)
     }
@@ -3598,10 +3622,33 @@ impl<'a> Build<'a> {
         });
         self.eat_semi();
         self.at += 1;
+        // `let (a) = e` groups a name.
+        if let Written::Nested(Pat::Bind(b)) = pat {
+            return Stmt::Let {
+                id: Id::NEW,
+                name: b.name,
+                mutable: false,
+                ty: None,
+                clause: None,
+                value: scrut,
+                line,
+                col: b.col,
+            };
+        }
         let (variant, _) = pat.variant().expect("a `let` pattern is a variant");
-        let msg = format!("let `{variant}(..)` did not match");
+        let shape = match &pat {
+            Written::Nested(Pat::Fields(..)) => format!("{variant} {{ .. }}"),
+            _ if variant == TUPLE => "(..)".to_string(),
+            _ => format!("{variant}(..)"),
+        };
+        let msg = format!("let `{shape}` did not match");
+        let twice = pat.twice().is_some();
         let (variant, binds) = match (pat, &scrut) {
-            (Written::Flat(v, binds, _), Expr::Var { .. }) if els.is_none() => (v, binds),
+            (Written::Flat(v, binds, _), Expr::Var { .. })
+                if els.is_none() && !twice && binds.iter().any(|b| b.name != "_") =>
+            {
+                (v, binds)
+            }
             (pat, _) => {
                 let fail = Expr::call(crate::ast::PANIC_AT, vec![Expr::str(msg)], line);
                 let fail = Block {
@@ -3621,7 +3668,7 @@ impl<'a> Build<'a> {
             }
         };
         let mut stmts = Vec::new();
-        for (j, b) in binds.iter().enumerate() {
+        for (j, b) in binds.iter().enumerate().filter(|(_, b)| b.name != "_") {
             let arm_binds: Vec<Binder> = binds
                 .iter()
                 .enumerate()
@@ -3629,7 +3676,7 @@ impl<'a> Build<'a> {
                     if k == j {
                         b.clone()
                     } else {
-                        Binder::synthetic(format!("@rl{k}"))
+                        Binder::synthetic("_")
                     }
                 })
                 .collect();
@@ -3760,8 +3807,8 @@ impl<'a> Build<'a> {
             }
             Tok::For => {
                 self.at += 1;
-                let col = self.binder_pos().1;
-                let var = self.ident();
+                let (bound, parts) = self.binding();
+                let (var, col) = (bound.name, bound.col);
                 self.eat(&Tok::In);
                 // `for x in consume xs`: `consume` counts only when an identifier
                 // follows, so `for x in consume(y)` stays a call.
@@ -3779,7 +3826,11 @@ impl<'a> Build<'a> {
                     iter.starts(at);
                     iter.ends(self.last_end());
                 }
-                let body = self.block();
+                let body = self.counted(Self::block);
+                let body = match parts {
+                    None => body.0,
+                    Some(pat) => self.parted(&var, pat, body, line),
+                };
                 Stmt::ForIn {
                     id: Id::NEW,
                     var,
@@ -4057,6 +4108,15 @@ impl<'a> Build<'a> {
                     true => self.spelled(),
                     false => Id::NEW,
                 };
+                if let Tok::Int(n) = *self.peek() {
+                    self.at += 1;
+                    return Expr::Field {
+                        id,
+                        expr: Box::new(e),
+                        field: n.to_string(),
+                        line,
+                    };
+                }
                 let name = self.ident();
                 if !self.eat(&Tok::LParen) {
                     return Expr::Field {
@@ -4155,10 +4215,48 @@ impl<'a> Build<'a> {
         }
     }
 
-    fn lambda_param(&mut self) -> crate::ast::LambdaParam {
-        let binder = self.binder();
+    /// The name a `for` or a lambda binds. A pattern there is of a value with a name
+    /// of its own, which the body takes apart ([`Build::parted`]).
+    fn binding(&mut self) -> (Binder, Option<Pat>) {
+        let dotted = matches!(self.peek_next(), Tok::Dot | Tok::LBrace);
+        if self.peek() != &Tok::LParen && !dotted {
+            return (self.binder(), None);
+        }
+        let (line, col) = self.binder_pos();
+        match self.payload() {
+            Pat::Bind(b) => (b, None),
+            pat => {
+                let mut whole = Binder::synthetic(format!("@{line}_{col}"));
+                (whole.line, whole.col) = (line, col);
+                (whole, Some(pat))
+            }
+        }
+    }
+
+    /// The body `body` under the names `pat` binds in the value `whole`. The pattern
+    /// has no other arm, so one that may not match is refused.
+    fn parted(&mut self, whole: &str, pat: Pat, body: (Block, usize), line: usize) -> Block {
+        let mut arms = patterns::Arms::with_capacity(1);
+        arms.push(Written::Nested(pat), ArmBody::Block(body.0), body.1);
+        let (arms, nest) = arms.finish(None, line, &mut self.cases);
+        let m = Expr::Match {
+            id: Id::NEW,
+            scrutinee: Box::new(Expr::var(whole, line)),
+            arms,
+            stmt_pos: true,
+            nest,
+            line,
+        };
+        let mut stmts = Vec::new();
+        let taken = discarded(m, line, &mut stmts);
+        stmts.push(taken);
+        Block { id: Id::NEW, stmts }
+    }
+
+    fn lambda_param(&mut self) -> (crate::ast::LambdaParam, Option<Pat>) {
+        let (binder, parts) = self.binding();
         let ty = self.eat(&Tok::Colon).then(|| self.type_());
-        crate::ast::LambdaParam { binder, ty }
+        (crate::ast::LambdaParam { binder, ty }, parts)
     }
 
     fn lambda(&mut self, line: usize) -> Expr {
@@ -4173,11 +4271,31 @@ impl<'a> Build<'a> {
             false => vec![self.lambda_param()],
         };
         self.eat(&Tok::Arrow);
-        let body = match self.peek() {
-            Tok::LBrace => LambdaBody::Block(self.block()),
-            _ => LambdaBody::Expr(Box::new(self.expr())),
-        };
+        let (mut body, cases) = self.counted(|b| match b.peek() {
+            Tok::LBrace => LambdaBody::Block(b.block()),
+            _ => LambdaBody::Expr(Box::new(b.expr())),
+        });
         self.at += 1;
+        let (params, parts): (Vec<_>, Vec<_>) = params.into_iter().unzip();
+        for (p, pat) in params.iter().zip(parts).rev() {
+            let Some(pat) = pat else { continue };
+            body = match body {
+                LambdaBody::Block(b) => {
+                    LambdaBody::Block(self.parted(&p.name, pat, (b, cases), line))
+                }
+                LambdaBody::Expr(e) => {
+                    let mut arms = patterns::Arms::with_capacity(1);
+                    arms.push(Written::Nested(pat), ArmBody::Expr(*e), cases);
+                    let (arms, nest) = arms.finish(None, line, &mut self.cases);
+                    let whole = Expr::var(p.name.clone(), line);
+                    let mut m = Expr::matching(whole, arms, line);
+                    if let Expr::Match { nest: n, .. } = &mut m {
+                        *n = nest;
+                    }
+                    LambdaBody::Expr(Box::new(m))
+                }
+            };
+        }
         Expr::Lambda {
             id: Id::NEW,
             params,
@@ -4271,9 +4389,12 @@ impl<'a> Build<'a> {
             Tok::True => Expr::Bool(true, Id::NEW),
             Tok::False => Expr::Bool(false, Id::NEW),
             Tok::LParen => {
-                let e = self.expr();
-                self.at += 1;
-                e
+                let mut parts = Vec::new();
+                self.exprs_to_paren(&mut parts);
+                match parts.len() {
+                    1 => parts.remove(0),
+                    _ => Expr::tuple(parts, line),
+                }
             }
             Tok::LBracket => self.array_literal(line),
             Tok::Match => self.match_expr(line),
@@ -4674,6 +4795,13 @@ impl<'a> Build<'a> {
     fn pat_atom(&mut self) -> Written {
         let (line, col) = self.binder_pos();
         let at = Id::started((line, col));
+        if self.peek() == &Tok::LParen {
+            // A name alone in its parentheses is what it is without them.
+            return match self.payloads() {
+                Pat::Bind(b) if b.name != "_" => Written::Flat(b.name, Vec::new(), b.id),
+                p => Written::Nested(p),
+            };
+        }
         if let Some(l) = self.literal() {
             return Written::Nested(Pat::Literal(l, at));
         }
@@ -4688,6 +4816,11 @@ impl<'a> Build<'a> {
         }
         while self.eat(&Tok::Dot) {
             name = format!("{name}.{}", self.ident());
+        }
+        if self.eat(&Tok::LBrace) {
+            let mut fields = Vec::new();
+            self.list_to(&Tok::RBrace, |b| fields.push(b.pat_field()));
+            return Written::Nested(Pat::Fields(name, fields, at));
         }
         // The payloads up to the first that is no binder, then every one.
         let (mut binds, mut kids) = (Vec::new(), Vec::new());
@@ -4709,9 +4842,31 @@ impl<'a> Build<'a> {
         }
     }
 
+    /// A field of a pattern: `at: p`, or `at`, which binds the field's own name.
+    fn pat_field(&mut self) -> (String, Pat) {
+        let (line, col) = self.binder_pos();
+        let field = self.ident();
+        let p = match self.eat(&Tok::Colon) {
+            true => {
+                let first = self.payload();
+                self.others(first, Self::payload)
+            }
+            false => Pat::Bind(Binder {
+                name: field.clone(),
+                line,
+                col,
+                id: Id::started((line, col)),
+            }),
+        };
+        (field, p)
+    }
+
     /// A pattern on a payload, where a name alone binds it unless it starts with
     /// a capital, as a variant does. `red()` is a variant too.
     fn payload(&mut self) -> Pat {
+        if self.peek() == &Tok::LParen {
+            return self.payloads();
+        }
         let p = self.pat_atom();
         let called = self.last_token().is_some_and(|t| t.tok == Tok::RParen);
         match p {
@@ -4727,6 +4882,21 @@ impl<'a> Build<'a> {
                 })
             }
             p => p.into_pat(),
+        }
+    }
+
+    /// `(p, q)`: the pattern of a tuple, or the one pattern in the parentheses.
+    fn payloads(&mut self) -> Pat {
+        let at = Id::started(self.binder_pos());
+        self.at += 1;
+        let mut kids = Vec::new();
+        self.list_to(&Tok::RParen, |b| {
+            let first = b.payload();
+            kids.push(b.others(first, Self::payload));
+        });
+        match kids.len() {
+            1 => kids.remove(0),
+            _ => Pat::Variant(TUPLE.to_string(), kids, at),
         }
     }
 }
