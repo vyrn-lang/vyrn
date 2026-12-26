@@ -4,9 +4,9 @@ Outbound HTTP: `fetch` sends a request and waits for its response while the
 host runs other tasks, as `sleep` waits for a timer (language.md, Waiting).
 A `race` or `timeout` that cancels a fetch aborts its request on the host.
 
-Every host speaks HTTP/1.1 with one request per connection. `fetch` follows
-redirects, as a browser does, and `fetchOnce` hands them out. The request and the reply cross the host boundary as packed
-fields (compiler.md, Host waits).
+`fetch` follows redirects, as a browser does, and `fetchOnce` hands them out.
+`std/httpclient` speaks HTTP/1.1 and keeps each connection for the next
+request to its origin; in a page the browser sends the request.
 
 ## FetchRequest
 

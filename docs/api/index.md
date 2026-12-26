@@ -46,6 +46,8 @@
 - [std/http](std/http.md) — The REST projection: hand-written routes over the same
 - [std/http.editor](std/http.editor.md) — Editor support for the generators `std/http` exports.
 - [std/http1](std/http1.md) — HTTP/1.1 and WebSocket messages as bytes: what `std/serve` reads off a
+- [std/httpclient](std/httpclient.md) — HTTP/1.1 requests over the sockets of `std/net` and `std/tls`: how
+- [std/httpwire](std/httpwire.md) — The connection an HTTP/1.1 client sends its request over: what
 - [std/i18n](std/i18n.md) — Typed translations as a generator library.
 - [std/icons](std/icons.md) — Inline SVG icons generated from a pinned Iconify collection, one function
 - [std/imports](std/imports.md) — The import block of a generated module.
@@ -115,5 +117,7 @@
 - [std/vyx-hints](std/vyx-hints.md) — Accessibility, security and performance rules for `.vyx` components.
 - [std/vyx.editor](std/vyx.editor.md) — Editor support for the `.vyx` files `std/vyx` claims.
 - [std/websocket](std/websocket.md) — Two-way WebSockets: a function that talks with one client, and topics that
+- [std/wsaccept](std/wsaccept.md) — How a server proves in its handshake that it speaks WebSocket: `std/http`
+- [std/wsclient](std/wsclient.md) — A WebSocket client: `connectWebSocket` opens one, and what it answers is the
 - [std/zone](std/zone.md) — Time zones: the clock a place shows at an instant, and the instant a clock
 - [std/zstd](std/zstd.md) — Zstandard compression (RFC 8878), which browsers, servers and the `zstd`
