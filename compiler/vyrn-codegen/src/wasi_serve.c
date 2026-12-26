@@ -1,6 +1,6 @@
 /* The server's sockets for the native host: the operations a module starts
    through `vyrn_wait.serve`. The driver links this object only into a program
-   whose module imports that function; `wasi_host.c` calls it under `VYRN_SERVE`.
+   whose module imports that function; `wasi_host.c` calls it as an operation of `VYRN_OPS`.
 
    It does what `vyrn-cli/src/sockets.rs` does for the embedded engine: an
    operation is its name and its arguments, `listen` a host and a port, `accept`,

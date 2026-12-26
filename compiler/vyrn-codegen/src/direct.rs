@@ -45,6 +45,7 @@ use vyrn_lower::core::Spec;
 
 use vyrn_frontend::prelude;
 use vyrn_frontend::prelude::layouts::{array, map, small_array};
+use vyrn_frontend::prelude::{host_op_import, HOST_OPS};
 
 use crate::wasm::{
     self, mem_arg, BlockType, Frame, Instruction, MemArg, Module, ValType, MEMORY_COPY, SITE,
@@ -332,18 +333,15 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // function; every other module is as it was.
     let waits = world.waits(program).then(|| Waits {
         sleep: m.import(WAIT_IMPORTS, "sleep", &[ValType::I64], &[ValType::I64]),
-        fetch: m.import(
-            WAIT_IMPORTS,
-            "fetch",
-            &[ValType::I32, ValType::I64],
-            &[ValType::I64],
-        ),
-        serve: m.import(
-            WAIT_IMPORTS,
-            "serve",
-            &[ValType::I32, ValType::I64],
-            &[ValType::I64],
-        ),
+        ops: HOST_OPS.map(|name| {
+            let params = [ValType::I32, ValType::I64];
+            m.import(
+                WAIT_IMPORTS,
+                &host_op_import(name),
+                &params,
+                &[ValType::I64],
+            )
+        }),
         cancel: m.import(WAIT_IMPORTS, "cancel", &[ValType::I64], &[]),
         done: m.import(
             WAIT_IMPORTS,
@@ -2043,12 +2041,10 @@ pub const TRAPPED_EXPORT: &str = "__vyrn_trapped";
 struct Waits {
     /// `vyrn_wait.sleep(ms) -> id`: the host starts a timer and wakes its id when it fires.
     sleep: u32,
-    /// `vyrn_wait.fetch(request, length) -> id`: the host copies the packed request, sends it,
-    /// and wakes its id with the address of the packed reply, a String it wrote into the module.
-    fetch: u32,
-    /// `vyrn_wait.serve(request, length) -> id`: as `fetch`, for one operation on the server's
-    /// sockets.
-    serve: u32,
+    /// `vyrn_wait.x(request, length) -> id` for each `hostX` of [`HOST_OPS`]: the host copies
+    /// the packed request, starts the operation, and wakes its id with the address of the
+    /// packed reply, a String it wrote into the module.
+    ops: [u32; HOST_OPS.len()],
     /// `vyrn_wait.cancel(id)`: the host drops the operation, which no wait waits for.
     cancel: u32,
     /// `vyrn_wait.done(task, status, result)`: the task the host started as `task` ended.
@@ -13295,8 +13291,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
 
     /// A host wait, awaited: the start asks the host for the operation and its id, and the
     /// running task waits on the id, so the frame always suspends; a resume asks the run queue
-    /// for the id's delivery. `hostSleep` passes its milliseconds; `hostFetch` and
-    /// `hostServe` pass their bytes as an address and a length and answer the bytes the host wrote into the
+    /// for the id's delivery. `hostSleep` passes its milliseconds; each of [`HOST_OPS`] passes
+    /// its bytes as an address and a length and answers the bytes the host wrote into the
     /// module, the wake's payload.
     fn host_wait(
         &mut self,
@@ -13323,7 +13319,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 self.core_val(m, b, op, &Type::Int, line)?;
                 (None, Type::Unit)
             }
-            ("hostFetch" | "hostServe", [(req, _)]) => {
+            (_, [(req, _)]) if HOST_OPS.contains(&callee) => {
                 let packed = Type::array(Type::IntN {
                     bits: 8,
                     signed: false,
@@ -13334,11 +13330,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 str_bytes(b);
                 b.ins(&Instruction::LocalGet(at));
                 str_len(b);
-                let import = match callee {
-                    "hostFetch" => w.fetch,
-                    _ => w.serve,
-                };
-                (Some(import), packed)
+                let op = HOST_OPS.iter().position(|n| *n == callee);
+                (op.map(|i| w.ops[i]), packed)
             }
             _ => return unsupported(&format!("the host wait `{callee}`"), line),
         };

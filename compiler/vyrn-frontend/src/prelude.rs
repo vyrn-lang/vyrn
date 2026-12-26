@@ -1956,7 +1956,9 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             spec: Spec::Routes(run),
             gen_route,
         };
-        vec![
+        let bytes = Type::array(uint(8));
+        let waits = HOST_OPS.map(|name| op(name, Spec::HostWait(bytes.clone())));
+        let mut rows = vec![
             op("print", Spec::Renders(Unit)),
             op("num$float32Bits", Spec::Typed(vec![Float32], uint(32))),
             op("num$float32FromBits", Spec::Typed(vec![uint(32)], Float32)),
@@ -1968,20 +1970,6 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("concat", Spec::Builds),
             op("panic", Spec::Traps),
             op("task$hostSleep", Spec::HostWait(Unit)),
-            op(
-                "hostFetch",
-                Spec::HostWait(Type::array(Type::IntN {
-                    bits: 8,
-                    signed: false,
-                })),
-            ),
-            op(
-                "hostServe",
-                Spec::HostWait(Type::array(Type::IntN {
-                    bits: 8,
-                    signed: false,
-                })),
-            ),
             op("task$hostCancel", Spec::Effect(Unit)),
             op("task$hostDone", Spec::Effect(Unit)),
             op("task$taskId", Spec::Tasks),
@@ -2031,8 +2019,23 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
                 "runtime$listDirKindsV",
                 Some("runtime$listDirKindsGenV"),
             ),
-        ]
+        ];
+        rows.extend(waits);
+        rows
     })
+}
+
+/// The host's operations: each intrinsic passes packed fields (`std/packed`), waits, and
+/// answers packed fields. `hostX` is the import `vyrn_wait.x` ([`host_op_import`]), and each
+/// host has code for `x`.
+pub const HOST_OPS: [&str; 2] = ["hostFetch", "hostServe"];
+
+/// The field of the import module `vyrn_wait` that the host operation `name` calls.
+pub fn host_op_import(name: &str) -> String {
+    (name
+        .strip_prefix("host")
+        .expect("a host operation is `hostX`"))
+    .to_ascii_lowercase()
 }
 
 /// The row of [`intrinsic_ops`] for the intrinsic `name`, by its linked name.

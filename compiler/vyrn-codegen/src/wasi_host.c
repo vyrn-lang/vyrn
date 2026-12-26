@@ -111,8 +111,8 @@ static struct w2c_vyrn__gpu g_vyrn__gpu;
    driver writes this block from the header wasm2c just produced, so the
    signatures cannot disagree with the module's imports. It defines
    `VYRN_INSTANTIATE`, whose arguments are the namespaces the module imports,
-   `VYRN_WAKE` when the module waits, `VYRN_FETCH` when it sends requests,
-   `VYRN_SERVE` when it serves, `VYRN_OPS` with either, `VYRN_PAR` when it
+   `VYRN_WAKE` when the module waits, `VYRN_OPS` when it starts operations of
+   the host, each an `OP(name)`, `VYRN_SERVE` when it serves, `VYRN_PAR` when it
    starts jobs on workers, and `VYRN_GPU` when it runs kernels. */
 /*@VYRN_EXTERN_STUBS@*/
 
@@ -186,8 +186,7 @@ u64 w2c_vyrn__wait_sleep(struct w2c_vyrn__wait* w, u64 ms) {
 }
 
 #ifdef VYRN_OPS
-/* `wasi_ops.c`, linked beside this host when the module sends requests or
-   serves, and what runs each operation. */
+/* `wasi_ops.c`, linked beside this host when the module starts an operation. */
 struct op;
 void vyrn_op_start(int64_t id, const uint8_t* bytes, size_t len, int (*now)(struct op*), void (*run)(struct op*));
 int vyrn_op_cancel(int64_t id);
@@ -207,24 +206,22 @@ static u64 start_op(u32 at, u64 len, int (*now)(struct op*), void (*run)(struct 
     vyrn_op_start(id, p, (size_t)len, now, run);
     return (u64)id;
 }
-#endif
 
-#ifdef VYRN_FETCH
-void vyrn_net_run(struct op*); /* wasi_net.c */
-u64 w2c_vyrn__wait_fetch(struct w2c_vyrn__wait* w, u32 at, u64 len) {
-    (void)w;
-    return start_op(at, len, NULL, vyrn_net_run);
-}
+/* The import `vyrn_wait.x` of each operation `x`, whose own object defines
+   `vyrn_x_now`, what it can do at once, and `vyrn_x_run`, the rest. */
+#define OP(x)                                                             \
+    int vyrn_##x##_now(struct op*);                                       \
+    void vyrn_##x##_run(struct op*);                                      \
+    u64 w2c_vyrn__wait_##x(struct w2c_vyrn__wait* w, u32 at, u64 len) {   \
+        (void)w;                                                          \
+        return start_op(at, len, vyrn_##x##_now, vyrn_##x##_run);         \
+    }
+VYRN_OPS(OP)
+#undef OP
 #endif
 
 #ifdef VYRN_SERVE
-int vyrn_serve_now(struct op*); /* wasi_serve.c */
-void vyrn_serve_run(struct op*);
-int vyrn_serving(void);
-u64 w2c_vyrn__wait_serve(struct w2c_vyrn__wait* w, u32 at, u64 len) {
-    (void)w;
-    return start_op(at, len, vyrn_serve_now, vyrn_serve_run);
-}
+int vyrn_serving(void); /* wasi_serve.c */
 
 /* Whether a wake runs that a trap or an exit gives up instead of the process
    (`guarded_wake`), and the exit's code. */

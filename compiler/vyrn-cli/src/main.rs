@@ -248,7 +248,7 @@ fn native_compile_flags(cmd: &mut Command, target: NativeTarget) {
 /// - `/STACK`: the run stack; see `trap::RUN_STACK_BYTES`.
 /// - `-lbcrypt`: `random_get` is `BCryptGenRandom`, as in
 ///   `vyrn-genwasm/src/wasi.rs`.
-fn native_link_flags(cmd: &mut Command, uses: nativec::Uses) {
+fn native_link_flags(cmd: &mut Command, uses: &nativec::Uses) {
     let own = if cfg!(windows) {
         vec![
             format!("-Wl,/STACK:{}", vyrn_frontend::trap::RUN_STACK_BYTES),
@@ -259,9 +259,9 @@ fn native_link_flags(cmd: &mut Command, uses: nativec::Uses) {
     };
     let tls = TLS_SYSTEM_LIBS
         .iter()
-        .filter(|_| uses.sends)
+        .filter(|_| uses.op("fetch"))
         .map(|f| f.to_string());
-    let sockets = (uses.serves && cfg!(windows)).then(|| "-lws2_32".to_string());
+    let sockets = (!uses.ops.is_empty() && cfg!(windows)).then(|| "-lws2_32".to_string());
     let loads = (uses.kernels && cfg!(target_os = "linux")).then(|| "-ldl".to_string());
     let mut flags: Vec<String> = Vec::new();
     for f in own.into_iter().chain(tls).chain(sockets).chain(loads) {
@@ -5721,23 +5721,23 @@ fn build_wasm2c(
     cmd.args(&paths)
         .arg(native.runtime("wasm-rt-impl")?)
         .arg(native.runtime("wasm-rt-mem-impl")?);
-    // Only a module that sends requests links the client, and only one that serves the
-    // server's sockets.
-    if uses.sends || uses.serves {
+    // Only a module that starts a host operation links its source.
+    if !uses.ops.is_empty() {
         cmd.arg(native.host_part("ops", vyrn_codegen::toolchain::WASI_OPS_C)?);
     }
-    if uses.sends {
-        cmd.args(native.net(trusted_test_root()?.as_deref())?);
-    }
-    if uses.serves {
-        cmd.arg(native.host_part("sockets", vyrn_codegen::toolchain::WASI_SERVE_C)?);
+    for x in &uses.ops {
+        match x.as_str() {
+            "fetch" => cmd.args(native.net(trusted_test_root()?.as_deref())?),
+            "serve" => cmd.arg(native.host_part(x, vyrn_codegen::toolchain::WASI_SERVE_C)?),
+            _ => unreachable!("the host operation `{x}` has no native source"),
+        };
     }
     if uses.kernels {
         cmd.arg(native.host_part("gpu", vyrn_codegen::toolchain::GPU_C)?);
     }
     cmd.args(&c.objects).args(&c.link);
     cmd.arg("-o").arg(&stage);
-    native_link_flags(&mut cmd, uses);
+    native_link_flags(&mut cmd, &uses);
     let linked = match cmd.status() {
         Ok(s) if s.success() => Ok(()),
         Ok(s) => {
