@@ -2233,7 +2233,12 @@ impl<'a> Judge<'a> {
             0 => n.map(Val::Name),
             j => arg(j - 1),
         };
-        let kept = self.framed(st, c, &result, solved);
+        // A frame keeps what holds at a key, not at what the call makes of it.
+        let taken: Vec<Name> = (args.iter())
+            .filter(|(_, cap)| *cap != Capability::Read)
+            .filter_map(|(a, _)| a.root())
+            .collect();
+        let kept = self.framed(st, c, &result, solved, &taken);
         let same = self.same_kept(st, c, &result, solved);
         let written = self.wrote(st, args, line);
         kept.into_iter().for_each(|o| st.state(o));
@@ -2304,13 +2309,15 @@ impl<'a> Judge<'a> {
     /// writes: each held atom of a frame's function over the same arguments
     /// but the key, where its key is a literal other than the call's, or the
     /// callee's result clause states it at the call's key. Both cases of
-    /// `j == k` then give it after the call.
+    /// `j == k` then give it after the call. The call writes the names `taken`,
+    /// so nothing holds at a key one of them names.
     fn framed(
         &self,
         st: &State,
         c: &Clauses,
         result: &dyn Fn(usize) -> Option<Val>,
         solved: &[(String, Bound)],
+        taken: &[Name],
     ) -> Vec<Opaque> {
         let stated: Vec<Opaque> = (c.opaque.iter().filter(|(k, _)| k.is_none()))
             .filter_map(|(_, s)| Some(self.typed(&s.atom.with(result)?, solved)))
@@ -2327,7 +2334,8 @@ impl<'a> Judge<'a> {
             {
                 let mut at_k = o.clone();
                 at_k.args[fr.key] = t.args[fr.key].clone();
-                if at_k.args != t.args {
+                let moved = taken.iter().any(|n| o.args[fr.key].reads(*n));
+                if at_k.args != t.args || moved {
                     continue;
                 }
                 // std/seqmodel's `everyKeep`, `frameKeep`, or the callee's clause.
