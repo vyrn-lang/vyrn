@@ -61,7 +61,7 @@ An item is checked only with the pull request that did it and the file or comman
 - [ ] `perm` as a definition. Open: no `perm` in `std/` (`git grep -nwi perm std`).
 - [ ] The `Map` model in std/logic as a list of distinct keys, and the `sameKeys` clause on `Map`'s `Mappable` impl. Open: no `sameKeys` in `std/`; `std/logic.vyrn` declares no `Map`.
 - [ ] `postulates.tsv` shrinks as std/logic gives builtins definitions. Open: 7 rows (`compiler/vyrn-cli/tests/pins/postulates.tsv`); no target set.
-- [ ] B7: a key proven present in a map, read without `Option`. Open: needs a check against `examples/mapkeys.vyrn`.
+- [x] B7: a key proven present in a map, read without `Option`, through a literal, a loop over the map, `map` and generic calls (`examples/keptkeys.vyrn`).
 
 ## Stage 6: editor
 

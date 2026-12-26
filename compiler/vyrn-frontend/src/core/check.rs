@@ -1166,6 +1166,110 @@ pub struct Frame {
     pub every: bool,
 }
 
+/// `forall j: K, f(s, j) ==> to` in a result clause: what holds at each `j`
+/// where `f(s, j)` holds before the call. `from` is `f(s, j)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Carry {
+    pub from: Keyed,
+    pub to: To,
+    pub says: Arc<str>,
+}
+
+/// What a [`Carry`] states at `j`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum To {
+    /// `g(value, j)`.
+    Holds(Keyed),
+    /// `any(i in 0..value.length, value[i] == j)`: `j` is an element of the
+    /// result.
+    Element,
+}
+
+/// An atom of a call at any key: the call, with `0` where the key goes, and
+/// the key's position.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Keyed {
+    pub atom: Opaque,
+    pub key: usize,
+}
+
+impl Carry {
+    /// The clause in source form, a name as `name` spells it.
+    pub fn said(&self, name: &dyn Fn(Name) -> String) -> String {
+        let to = match &self.to {
+            To::Holds(k) => k.said(name),
+            To::Element => format!("an element of {} is j", name(Name(0))),
+        };
+        format!("{} ==> {to} for every j", self.from.said(name))
+    }
+}
+
+impl Keyed {
+    /// `o` at any key, its argument at `key`.
+    pub fn of(o: &Opaque, key: usize) -> Keyed {
+        let mut atom = o.clone();
+        atom.args[key] = Term::Side(Side::one(Operand::of(Val::Lit(Lit::Int(0)))));
+        Keyed { atom, key }
+    }
+
+    /// The atom at the key `j`.
+    pub fn at(&self, j: &Term) -> Opaque {
+        let mut o = self.atom.clone();
+        o.args[self.key] = j.clone();
+        o
+    }
+
+    /// The key of `o` where `o` is the atom at a key.
+    pub fn key_of<'o>(&self, o: &'o Opaque) -> Option<&'o Term> {
+        let same = o.neg == self.atom.neg
+            && o.head == self.atom.head
+            && o.args.len() == self.atom.args.len()
+            && (o.args.iter().zip(&self.atom.args).enumerate())
+                .all(|(i, (a, b))| i == self.key || a == b);
+        same.then(|| &o.args[self.key])
+    }
+
+    /// The atom at the key `j` in source form, a name as `name` spells it.
+    fn said(&self, name: &dyn Fn(Name) -> String) -> String {
+        let args: Vec<String> = (self.atom.args.iter().enumerate())
+            .map(|(i, a)| match a {
+                _ if i == self.key => "j".to_string(),
+                Term::Side(s) => s.said(name),
+                _ => "..".to_string(),
+            })
+            .collect();
+        match &self.atom.head {
+            Head::Call(f, _) if f.starts_with('@') && !args.is_empty() => {
+                let f = crate::prelude::method_surface(f);
+                format!("{}.{f}({})", args[0], args[1..].join(", "))
+            }
+            Head::Call(f, _) => format!("{f}({})", args.join(", ")),
+            _ => args.join(" == "),
+        }
+    }
+
+    /// The names the atom reads; `None` where an argument is no sum.
+    pub fn names(&self) -> Option<Vec<Name>> {
+        let mut out = Vec::new();
+        for a in &self.atom.args {
+            let Term::Side(s) = a else { return None };
+            out.extend(s.terms().filter_map(|(_, o)| match o.of {
+                Val::Name(n) => Some(n),
+                Val::Lit(_) => None,
+            }));
+        }
+        Some(out)
+    }
+
+    /// The atom with each name replaced as [`Opaque::at`] replaces it.
+    pub fn map(&self, by: &dyn Fn(usize) -> Option<Operand>) -> Option<Keyed> {
+        Some(Keyed {
+            atom: self.atom.at(by)?,
+            key: self.key,
+        })
+    }
+}
+
 /// An [`Opaque`] atom and its clause text, which a refusal quotes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stated {
@@ -1815,6 +1919,117 @@ pub fn frames(
     let mut rest = Rest::of(orders);
     conjuncts(Of::Result(f), e, decls, &mut Vec::new(), &mut rest).map_err(|r| (line, r))?;
     Ok(rest.frames)
+}
+
+/// The [`Carry`]s the result clause of `f` states; none where the checker
+/// refuses it.
+pub fn carries(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> Vec<Carry> {
+    let Some(e) = f.ret_clause.as_ref().filter(|e| forall_in(e)) else {
+        return Vec::new();
+    };
+    let mut rest = Rest::of(orders);
+    match conjuncts(Of::Result(f), e, decls, &mut Vec::new(), &mut rest) {
+        Ok(()) => rest.carries,
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The [`Carry`] `forall var: _, body` of the result clause of `f` states;
+/// `None` where `body` has another form.
+fn carry(
+    of: Of,
+    f: &Function,
+    var: &str,
+    body: &Expr,
+    decls: &dyn Decls,
+    orders: &crate::order::Names,
+) -> Option<Carry> {
+    let Expr::Binary {
+        op: BinOp::Implies,
+        lhs,
+        rhs,
+        ..
+    } = body
+    else {
+        return None;
+    };
+    let keyed = |e: &Expr| {
+        let Expr::Call { args, .. } = e else {
+            return None;
+        };
+        let is_var = |a: &Expr| matches!(a, Expr::Var { name, .. } if name == var);
+        let mut at = args.iter().enumerate().filter(|(_, a)| is_var(a));
+        let (key, _) = at.next()?;
+        if args
+            .iter()
+            .enumerate()
+            .any(|(i, a)| i != key && mentions(a, var))
+        {
+            return None;
+        }
+        // Any name the clause may read stands for the key until `Keyed::of`
+        // takes it out.
+        let named = args
+            .iter()
+            .find(|a| !is_var(a) && matches!(a, Expr::Var { .. }))?;
+        let mut call = e.clone();
+        if let Expr::Call { args, .. } = &mut call {
+            args[key] = named.clone();
+        }
+        let atom = opaque(of, &call, false, decls, orders).ok()??;
+        Some(Keyed::of(&atom, key))
+    };
+    let result = Name(0);
+    // `from` holds before the call, so it reads no parameter the call writes.
+    let before = |n: &Name| {
+        let p = n.index().checked_sub(1).and_then(|i| f.params.get(i));
+        p.is_some_and(|p| p.capability != Capability::Modify)
+    };
+    let from = keyed(lhs).filter(|k| k.names().is_some_and(|ns| ns.iter().all(before)))?;
+    let to = match &**rhs {
+        Expr::Bounded { .. } => element_of(rhs, var).then_some(To::Element)?,
+        e => To::Holds(keyed(e).filter(|k| k.atom.reads(result))?),
+    };
+    Some(Carry {
+        from,
+        to,
+        says: spelled(body).into(),
+    })
+}
+
+/// Whether `e` is `any(i in 0..value.length, value[i] == j)`, either way
+/// round, for the bound name `j`.
+fn element_of(e: &Expr, j: &str) -> bool {
+    let named = |e: &Expr, n: &str| matches!(e, Expr::Var { name, .. } if name == n);
+    let Expr::Bounded {
+        any: true,
+        var,
+        lo,
+        hi,
+        body,
+        ..
+    } = e
+    else {
+        return false;
+    };
+    let Expr::Binary {
+        op: BinOp::Eq,
+        lhs,
+        rhs,
+        ..
+    } = &**body
+    else {
+        return false;
+    };
+    let at = |e: &Expr| {
+        matches!(e, Expr::Call { name, args, .. } if name == AT
+            && matches!(&args[..], [xs, i] if named(xs, "value") && named(i, var)))
+    };
+    let length = spelled(hi) == "value.length";
+    var != j
+        && matches!(&**lo, Expr::Int(0, _))
+        && length
+        && ((at(lhs) && named(rhs, j)) || (named(lhs, j) && at(rhs)))
 }
 
 /// Whether a conjunct of `e` is a `forall`.
@@ -2768,6 +2983,7 @@ struct Rest<'o> {
     bounded: Vec<Bounded>,
     implied: Vec<Implied>,
     frames: Vec<Frame>,
+    carries: Vec<Carry>,
     joined: bool,
     orders: &'o crate::order::Names,
 }
@@ -2783,6 +2999,7 @@ impl<'o> Rest<'o> {
             bounded: Vec::new(),
             implied: Vec::new(),
             frames: Vec::new(),
+            carries: Vec::new(),
             joined: false,
             orders,
         }
@@ -2797,6 +3014,7 @@ impl<'o> Rest<'o> {
             && self.bounded.is_empty()
             && self.implied.is_empty()
             && self.frames.is_empty()
+            && self.carries.is_empty()
     }
 }
 
@@ -2974,7 +3192,19 @@ fn conj(
         let Of::Result(f) = of else {
             return Err(rule!(ForallForm));
         };
-        let frame = (!neg && !rest.joined).then(|| frame(of, f, var, body, decls, rest.orders));
+        let plain = !neg && !rest.joined;
+        if let Some(c) = plain
+            .then(|| carry(of, f, var, body, decls, rest.orders))
+            .flatten()
+        {
+            // No walk shows that a body's result has every key an element.
+            if c.to == To::Element && !(f.is_intrinsic || f.is_extern) {
+                return Err(rule!(FrameOfBody, name = crate::rules::DeclName(&f.name)));
+            }
+            rest.carries.push(c);
+            return Ok(());
+        }
+        let frame = plain.then(|| frame(of, f, var, body, decls, rest.orders));
         let frame = frame.flatten().ok_or(rule!(ForallForm))?;
         // The walk shows a body keeps every key; no walk shows a guarded
         // frame of a body, and a `forall` is no run-time check.

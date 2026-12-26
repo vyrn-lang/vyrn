@@ -1,0 +1,58 @@
+// A private function that states nothing of its keys: what every return
+// shows, its callers read.
+fn g1(m: consume Map<Int64, Int64>) -> Map<Int64, Int64> {
+    return m.map((v) -> v)
+}
+fn useG1() -> Int64 {
+    let m: Map<Int64, Int64> = [1: 1, 2: 2]
+    let r = g1(m)
+    return r.get(2)
+}
+
+fn g2(m: consume Map<Int64, Int64>) -> Map<Int64, Int64> {
+    let a = m.map((v) -> v)
+    let b = a.map((v) -> v + 1)
+    return b
+}
+fn useG2() -> Int64 {
+    let m: Map<Int64, Int64> = [1: 1, 2: 2]
+    let r = g2(m)
+    return r.get(2)
+}
+
+fn g3(m: consume Map<Int64, Int64>) -> Map<Int64, Int64> {
+    if m.length > 5 { return m.map((v) -> v) }
+    let mut o: Map<Int64, Int64> = [:]
+    for k in m { o[k] = 2 }
+    return o
+}
+fn useG3() -> Int64 {
+    let m: Map<Int64, Int64> = [1: 1, 2: 2]
+    let r = g3(m)
+    return r.get(2)
+}
+
+fn g4(m: consume Map<Int64, Int64>) -> Map<Int64, Int64> {
+    return m
+}
+fn useG4() -> Int64 {
+    let m: Map<Int64, Int64> = [1: 1, 2: 2]
+    let r = g4(m)
+    return r.get(2)
+}
+
+fn g5(m: consume Map<Int64, Int64>) -> Map<Int64, Int64> {
+    let mut o = m.map((v) -> v)
+    o[2] = 5
+    o[9] = 5
+    return o
+}
+fn useG5() -> Int64 {
+    let m: Map<Int64, Int64> = [1: 1, 2: 2]
+    let r = g5(m)
+    return r.get(2)
+}
+
+fn main() -> Int64 {
+    return useG1() + useG2() + useG3() + useG4() + useG5()
+}

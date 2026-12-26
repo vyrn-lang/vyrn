@@ -1,0 +1,55 @@
+// One return, or one write, may lose a key.
+fn z1(m: consume Map<Int64, Int64>) -> Map<Int64, Int64> {
+    let mut o = m.map((v) -> v)
+    let g = o.remove(2)
+    return o
+}
+fn useZ1() -> Int64 {
+    let m: Map<Int64, Int64> = [1: 1, 2: 2]
+    let r = z1(m)
+    return r.get(2)
+}
+
+fn z2(m: consume Map<Int64, Int64>) -> Map<Int64, Int64> {
+    if m.length > 5 { return m.map((v) -> v) }
+    return [1: 1]
+}
+fn useZ2() -> Int64 {
+    let m: Map<Int64, Int64> = [1: 1, 2: 2]
+    let r = z2(m)
+    return r.get(2)
+}
+
+fn z3(m: consume Map<Int64, Int64>) -> Map<Int64, Int64> {
+    return m.filter((v) -> v > 5)
+}
+fn useZ3() -> Int64 {
+    let m: Map<Int64, Int64> = [1: 1, 2: 2]
+    let r = z3(m)
+    return r.get(2)
+}
+
+fn z4(m: consume Map<Int64, Int64>) -> Map<Int64, Int64> {
+    let e: Map<Int64, Int64> = [:]
+    return e.map((v) -> v)
+}
+fn useZ4() -> Int64 {
+    let m: Map<Int64, Int64> = [1: 1, 2: 2]
+    let r = z4(m)
+    return r.get(2)
+}
+
+fn z5(m: consume Map<Int64, Int64>) -> Map<Int64, Int64> {
+    if m.length > 100 { return m.map((v) -> v) }
+    let q = z5([3: 3])
+    return q
+}
+fn useZ5() -> Int64 {
+    let m: Map<Int64, Int64> = [1: 1, 2: 2]
+    let r = z5(m)
+    return r.get(2)
+}
+
+fn main() -> Int64 {
+    return useZ1() + useZ2() + useZ3() + useZ4() + useZ5()
+}

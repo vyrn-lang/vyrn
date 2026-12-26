@@ -986,6 +986,10 @@ rules! {
         "the result clause of `{name}` keeps every key of `{state}`, and a write \
         of `{state}` before this return may add or drop one: only a write \
         whose callee keeps every key, or one at a key `{state}` holds, keeps them";
+    CarryUnshown { name, says }
+        "the result clause of `{name}` states `{says}` for every `j`, and this \
+        return does not show it: a call whose clause states it, or a `for` over \
+        every key that ends each turn with it, does";
     FactUnproved { why }
         "the logic kernel accepts no proof of a fact the judgment derives here: {why}";
     ResultFactBroken { name, word, order, write, at }
@@ -1261,7 +1265,8 @@ rules! {
         "a `forall` stands only as a frame conjunct of a result clause: \
         `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or \
         `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a \
-        parameter and `s` a `modify` parameter";
+        parameter and `s` a `modify` parameter, or as what the result has at \
+        each key of an argument, `forall j: K, f(s, j) ==> g(value, j)`";
     BoundedForm {}
         "a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a \
         conjunct of a loop invariant or a result clause, guarded by `value ==>` or \

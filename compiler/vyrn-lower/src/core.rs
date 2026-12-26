@@ -11913,6 +11913,8 @@ fn refuse_gap(g: Gap, file: &Option<vyrn_frontend::ast::Name>, body: &str, r: &m
 #[derive(Default)]
 struct Refused {
     kernel: Vec<Refusal>,
+    /// What [`World::passed`] holds.
+    passed: HashMap<FnId, Vec<String>>,
     typed: Vec<Diagnostic>,
     /// The statements the typed judgment refused.
     seen: std::collections::HashSet<NodeId>,
@@ -12284,8 +12286,11 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     let served = memo.as_ref().map(|_| {
         (states.iter())
             .filter_map(|s| match (&s.job, &s.made) {
-                (Job::Inst(inst), Made::Served(_, j)) if !j.summary.is_empty() => {
-                    Some((inst.func_id, inst.type_args.clone(), j.summary.clone()))
+                (Job::Inst(inst), Made::Served(_, j))
+                    if !(j.summary.is_empty() && j.carries.is_empty()) =>
+                {
+                    let told = (j.summary.clone(), j.carries.clone());
+                    Some((inst.func_id, inst.type_args.clone(), told))
                 }
                 _ => None,
             })
@@ -12334,7 +12339,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     key,
                     (kept, j.calls()),
                     &r.kernel[refused_before..],
-                    Vec::new,
+                    Default::default,
                 );
                 into.push(None);
                 continue;
@@ -12370,6 +12375,20 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             facts.judge(&b, &mut r.kernel);
         }
         let summary = || facts.as_ref().map(|f| f.summary(&b)).unwrap_or_default();
+        let carries = facts.as_ref().map(|f| f.carries(&b)).unwrap_or_default();
+        if !carries.is_empty() {
+            let name = |n: vyrn_frontend::core::Name| match n.index().checked_sub(1) {
+                None => "result".to_string(),
+                Some(k) => (top.params.get(k))
+                    .map_or("a parameter".into(), |p| top.spoken(*p).into_owned()),
+            };
+            let of = r.passed.entry(j.id()).or_default();
+            for said in carries.iter().map(|c| c.said(&name)) {
+                if !of.contains(&said) {
+                    of.push(said);
+                }
+            }
+        }
         let key = key.filter(|_| !refused);
         remember(
             memo.as_ref(),
@@ -12381,6 +12400,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         into.push(Some(top));
     }
     drop(facts);
+    w.passed = std::mem::take(&mut r.passed);
     // Every generic function is built once more with its parameters as
     // written, the way the checker typed it, for the judgment alone. It
     // places no row and is never emitted. A body whose rows owe a declared
@@ -12808,19 +12828,24 @@ fn remember(
     key: Option<JudgmentKey>,
     ((frames, state), calls): (Kept, impl FnOnce() -> Calls),
     refused: &[Refusal],
-    summary: impl FnOnce() -> Vec<vyrn_frontend::core::check::Fact>,
+    summary: impl FnOnce() -> (
+        Vec<vyrn_frontend::core::check::Fact>,
+        Vec<vyrn_frontend::core::check::Carry>,
+    ),
 ) {
     let (Some(memo), Some(key)) = (memo, key) else {
         return;
     };
     let verdict = refused.to_vec();
+    let (summary, carries) = summary();
     memo.put(
         key,
         Judgment {
             verdict,
             frames,
             state,
-            summary: summary(),
+            summary,
+            carries,
             calls: calls(),
         },
     );

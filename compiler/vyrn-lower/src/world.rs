@@ -63,6 +63,9 @@ pub struct World {
     /// The `fn` types a call waits through, as the effect judgment found them:
     /// what [`World::waits_through`] answers.
     pub(crate) waiting_values: Vec<Type>,
+    /// By declared function, what its result has at each key where an argument has it, as
+    /// the fact judgment inferred it.
+    pub(crate) passed: HashMap<FnId, Vec<String>>,
     /// What every entry and every return of each directly called body
     /// states, made once from `bodies` when an emitter first decides one
     /// ([`World::summaries`]).
@@ -963,11 +966,13 @@ impl World {
     pub fn contract_notes(&self, id: FnId) -> Vec<String> {
         use crate::facts::{Lin, Term};
         let kept = self.contracts();
+        let passed = (self.passed.get(&id).into_iter().flatten())
+            .map(|said| format!("ensures {said} (inferred); each return shows it"));
         let Some(Some(s)) = self.bodies.get(&id) else {
-            return Vec::new();
+            return passed.collect();
         };
         if *kept == Contracts::default() {
-            return Vec::new();
+            return passed.collect();
         }
         let first = self.summaries().contracts();
         let body = &s.body;
@@ -1137,6 +1142,7 @@ impl World {
                 });
             }
         }
+        out.extend(passed);
         out
     }
 
