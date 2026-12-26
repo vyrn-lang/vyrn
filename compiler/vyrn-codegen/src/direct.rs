@@ -12490,8 +12490,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         .is_none()
                         && !self.core_restored(*x)
                     {
-                        let s = self.core_w.slot.take(*x);
-                        self.core_w.slot.set(*n, s);
+                        self.core_hand_slot(&ends, *x, *n);
                     }
                 }
                 // The head of a `for` over a stream: the element goes into a
@@ -12657,8 +12656,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     let Some((place, _)) = self.core_place(x) else {
                         return internal("a list of a literal with no place", info.line);
                     };
-                    let s = self.core_w.slot.take(x);
-                    self.core_w.slot.set(*n, s);
+                    self.core_hand_slot(&ends, x, *n);
                     self.core_bind(*n, place, info.ty.clone())?;
                 }
                 // A move of a layout: the name takes the moved name's place and slot extent.
@@ -12667,8 +12665,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     let Some((place, _)) = self.core_place(*x) else {
                         return internal("a move of a name with no place", info.line);
                     };
-                    let s = self.core_w.slot.take(*x);
-                    self.core_w.slot.set(*n, s);
+                    self.core_hand_slot(&ends, *x, *n);
                     self.core_bind(*n, place, info.ty.clone())?;
                 }
                 St::Let(n, _) if self.core_copies(*n).is_some() => {
@@ -12727,8 +12724,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         (Some(d), Some(p))
                     } else if let Some((d, p, from)) = back {
                         if let Some(a) = from {
-                            let s = self.core_w.slot.take(a);
-                            self.core_w.slot.set(*n, s);
+                            self.core_hand_slot(&ends, a, *n);
                         }
                         (Some(d), Some(p))
                     } else if body.names[n.index()].source.starts_with('@') && !core_copy(rhs) {
@@ -12823,8 +12819,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         _ => None,
                     };
                     if let Some([(Arg::Val(Val::Name(x)), _)]) = barrier {
-                        let s = self.core_w.slot.take(*x);
-                        self.core_w.slot.set(*n, s);
+                        self.core_hand_slot(&ends, *x, *n);
                     }
                     // A temporary the next statement reads once, first, and nothing else reads
                     // stays on the operand stack. Every other name takes a local, in row order.
@@ -13380,6 +13375,16 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let at = b.alloc(4, 4);
         self.core_w.slot.set(n, Some((from, b.mark())));
         self.str_append_shadow(b, l, at, site, literal);
+    }
+
+    /// Hands the slot of `x` to `n`, which takes its place. A name that a row outside this list
+    /// reads keeps it: the other branch of an `if` still holds its value there, and `n` ends
+    /// inside the row of the outer list that `x` ends at.
+    fn core_hand_slot(&mut self, ends: &[Vec<Name>], x: Name, n: Name) {
+        if ends.iter().any(|e| e.contains(&x)) {
+            let s = self.core_w.slot.take(x);
+            self.core_w.slot.set(n, s);
+        }
     }
 
     /// Gives back the slots of names whose extent ended at the row just walked. A release

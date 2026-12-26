@@ -549,6 +549,45 @@ fn a_drop_of_a_slots_calls_its_release() {
     );
 }
 
+/// A value one branch moves out of its name keeps its frame slot for the other branch, which
+/// still releases it: a call result written over it there was freed twice.
+#[test]
+fn a_move_in_one_branch_leaves_the_slot_to_the_other() {
+    let dir = scratch("branch-slot");
+    let file = dir.join("branch.vyrn");
+    std::fs::write(
+        &file,
+        "fn find(i: Int64) -> Option<String> {\n\
+         if i == 7 { return Some(\"x\" + i.toString()) }\n\
+         return None\n\
+         }\n\
+         fn go(i: Int64) -> String {\n\
+         let inner = find(i)\n\
+         if i > 5 {\n\
+         if let Some(t) = inner { return t + \"!\" }\n\
+         } else if let Some(f) = find(i + 6) { return f + \"?\" }\n\
+         return \"none\"\n\
+         }\n\
+         fn main() -> Int64 {\n\
+         print(go(7) + go(1) + go(2))\n\
+         return 0\n\
+         }\nimport { print } from \"std/io\"\n",
+    )
+    .unwrap();
+    let out = vyrn()
+        .env("VYRN_LEAK_CHECK", "1")
+        .arg("run")
+        .arg(&file)
+        .output()
+        .expect("vyrn run");
+    assert_eq!(
+        (out.status.code(), norm(&out.stdout).as_str()),
+        (Some(0), "x7!x7?none\n"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 /// A record with two columns, a module-state copy, and the writers the
 /// witnesses below call inside a loop that reads `c.x`.
 const COLUMNS: &str = "type C = { x: Array<Int64>, y: Array<Int64> }\n\
