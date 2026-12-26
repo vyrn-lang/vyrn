@@ -1,0 +1,41 @@
+// Every file under a directory, with its size.
+import { listDirKinds, fileInfo, createDir, writeFile, removeFile, removeDir } from "std/fs"
+import { print } from "std/io"
+
+fn walk(dir: String, out: modify Array<String>) -> Result<Int64, String> {
+    let mut total = 0
+    for name in listDirKinds(dir)? {
+        let path = "\{dir}/\{name}"
+        if name.endsWith("/") {
+            total = total + walk(path.substring(0, path.byteLength - 1), out)?
+        } else {
+            let size = fileInfo(path)?.size
+            out.push("\{path} \{size}")
+            total = total + size
+        }
+    }
+    return Ok(total)
+}
+
+fn main() -> Int64 {
+    let _ = createDir("walk.tmp/notes")
+    let _ = writeFile("walk.tmp/a.txt", "hello")
+    let _ = writeFile("walk.tmp/notes/b.txt", "good morning")
+
+    let mut files: Array<String> = []
+    match walk("walk.tmp", files) {
+        Ok(total) => {
+            for f in files {
+                print(f)
+            }
+            print("\{total} bytes")
+        }
+        Err(why) => print(why),
+    }
+
+    let _ = removeFile("walk.tmp/a.txt")
+    let _ = removeFile("walk.tmp/notes/b.txt")
+    let _ = removeDir("walk.tmp/notes")
+    let _ = removeDir("walk.tmp")
+    return 0
+}

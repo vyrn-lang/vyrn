@@ -26,7 +26,7 @@ Site {
                 heading: "The guide",
                 unit: "Chapter",
                 suffix: "the Vyrn guide",
-                intro: "{pages} chapters, from the first program to a command-line tool, for a developer who knows one other language. Each chapter builds on the ones before it. The web stack and the toolchain have their own sections: [Web](/web.html) and [Tooling](/tooling.html).",
+                intro: "{pages} chapters, from the first program to a command-line tool, for a developer who knows one other language. Each chapter builds on the ones before it. For one job at a time, see [How-to](/howto.html). The web stack and the toolchain have their own sections: [Web](/web.html) and [Tooling](/tooling.html).",
                 notes: [
                     Note { heading: "Code blocks", text: "Every code block in this documentation is a file in `site/guide/`: {programs} programs, each run while the pages were built. The output under a block is what that program printed. The run link opens the whole source in the playground." },
                 ],
@@ -38,6 +38,23 @@ Site {
                 Group { name: "Programs", icon: "activity", modules: [] },
                 Group { name: "Speed", icon: "clock", modules: [] },
                 Group { name: "Proofs", icon: "checkmark", modules: [] },
+            ],
+        },
+        Area {
+            path: "/howto",
+            label: "How-to",
+            icon: "checkmark",
+            shelf: Some(Shelf {
+                heading: "How-to",
+                unit: "Page",
+                suffix: "Vyrn docs",
+                intro: "One job on each page, with a program to copy. Then three small projects, built step by step.",
+                notes: [],
+            }),
+            groups: [
+                Group { name: "Text and data", icon: "file", modules: [] },
+                Group { name: "Files and network", icon: "link", modules: [] },
+                Group { name: "Projects", icon: "code", modules: [] },
             ],
         },
         Area {
@@ -127,6 +144,13 @@ Site {
             title: "Docs — Vyrn",
             description: "The book, in reading order. Every code block in it is a program this site compiled and ran while it built the page.",
             landing: true,
+            place: None,
+        },
+        PageRow {
+            path: "/howto",
+            title: "How-to — Vyrn",
+            description: "Short programs to copy: sort records, walk a directory, call a server. And three projects to build: a calculator, a to-do list and a guest book.",
+            landing: false,
             place: None,
         },
         PageRow {

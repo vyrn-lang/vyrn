@@ -1,0 +1,71 @@
+// Text to a tree. Each function reads one level of the grammar.
+import { Expr, Number, Op } from "./calctree"
+
+/// The text, and how far it is read.
+type Reader = { text: String, at: Int64 }
+
+fn peek(r: Reader) -> String {
+    return if r.at < r.text.byteLength { r.text.substring(r.at, r.at + 1) } else { "" }
+}
+
+fn skip(r: modify Reader) {
+    while peek(r) == " " {
+        r.at = r.at + 1
+    }
+}
+
+/// A sum: products with `+` or `-` between them.
+fn sum(r: modify Reader) -> Result<Expr, String> {
+    let mut left = product(r)?
+    while peek(r) == "+" || peek(r) == "-" {
+        let sign = peek(r)
+        r.at = r.at + 1
+        left = Op(sign, left, product(r)?)
+    }
+    return Ok(left)
+}
+
+/// A product: single values with `*` or `/` between them.
+fn product(r: modify Reader) -> Result<Expr, String> {
+    let mut left = single(r)?
+    while peek(r) == "*" || peek(r) == "/" {
+        let sign = peek(r)
+        r.at = r.at + 1
+        left = Op(sign, left, single(r)?)
+    }
+    return Ok(left)
+}
+
+/// A number, or a sum in brackets.
+fn single(r: modify Reader) -> Result<Expr, String> {
+    skip(r)
+    if peek(r) == "(" {
+        r.at = r.at + 1
+        let inner = sum(r)?
+        if peek(r) != ")" {
+            return Err("expected `)` at \{r.at}")
+        }
+        r.at = r.at + 1
+        skip(r)
+        return Ok(inner)
+    }
+    let from = r.at
+    while peek(r) >= "0" && peek(r) <= "9" {
+        r.at = r.at + 1
+    }
+    let Some(n) = Int64.parse(r.text.substring(from, r.at)) else {
+        return Err("expected a number at \{from}")
+    }
+    skip(r)
+    return Ok(Number(n))
+}
+
+/// The whole text as one sum.
+export fn read(text: String) -> Result<Expr, String> {
+    let mut r = Reader { text: text.copy(), at: 0 }
+    let tree = sum(r)?
+    if r.at < text.byteLength {
+        return Err("unexpected `\{peek(r)}` at \{r.at}")
+    }
+    return Ok(tree)
+}

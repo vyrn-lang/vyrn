@@ -1,0 +1,70 @@
+// A to-do list on the command line, kept in a JSON file.
+import { cli, wantsHelp } from "std/cli"
+import { LoadResult, Loaded, Corrupt, Missing, loadFile, writeAtomic } from "std/storage"
+import { print, printError } from "std/io"
+import { Item, Title, add, finish, shown } from "./todolist"
+
+/// Keeps a to-do list.
+@cli
+type Todo = {
+    /// Add this item.
+    add: Option<Title>,
+    /// Tick off the item with this number.
+    done: Option<Int64>,
+    /// The file that holds the list.
+    file: Option<String>,
+}
+
+fn load(path: String) -> Result<Array<Item>, String> {
+    return match loadFile<Array<Item>>(path, s -> fromJson<Array<Item>>(s)) {
+        Loaded(items) => Ok(items),
+        Missing => Ok([]),
+        Corrupt(issues) => Err("\{path} is damaged: \{issues[0].message}"),
+    }
+}
+
+fn run(t: Todo) -> Result<String, String> {
+    let path = t.file ?? "todo.json"
+    let mut items = load(path)?
+    if let Some(title) = t.add {
+        add(items, title.copy())
+    }
+    if let Some(n) = t.done {
+        finish(items, n)?
+    }
+    writeAtomic(path, toJson(items))?
+    return Ok(shown(items))
+}
+
+/// Prints the outcome, and gives the exit code.
+fn report(outcome: Result<String, String>) -> Int64 {
+    match outcome {
+        Ok(text) => {
+            print(text)
+            return 0
+        }
+        Err(why) => {
+            printError(why)
+            return 1
+        }
+    }
+}
+
+fn main() -> Int64 {
+    let argv = args()
+    if wantsHelp(argv) {
+        print(helpTodo())
+        return 0
+    }
+    match parseTodo(argv) {
+        Valid(a) => {
+            return report(run(a))
+        }
+        Invalid(issues) => {
+            for i in issues {
+                printError("\{i.path}: \{i.message}")
+            }
+            return 2
+        }
+    }
+}
