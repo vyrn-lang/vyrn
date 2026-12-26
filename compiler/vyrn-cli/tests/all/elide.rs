@@ -92,6 +92,37 @@ fn pick(fast: Bool) -> Port {
     );
 }
 
+/// A `let mut` that names the base of its value's type holds the base: a later
+/// store owes the rule nothing.
+#[test]
+fn a_mutable_binding_holds_the_type_it_names() {
+    let src = "type Port = Int64 where value >= 0
+
+type Tone = String where value =~ \"soft|loud\"
+
+type Limits = { stop: Int64 where value >= 0 }
+
+fn left(p: Port, l: Limits) -> Int64 {
+    let mut a: Int64 = p
+    a = a - 20
+    let mut b: Int64 = l.stop
+    b = b - 30
+    return a + b
+}
+
+fn longer(t: Tone) -> String {
+    let mut s: String = t
+    s = s + \"er\"
+    return s
+}
+";
+    let calls = "    print(left(Port(1), Limits { stop: 2 }))\n    print(longer(Tone(\"soft\")))\n";
+    let (_dir, file) = program(src, calls);
+    let out = vyrn().arg("run").arg(&file).output().unwrap();
+    let said = norm(&out.stdout) + &norm(&out.stderr);
+    assert_eq!(said, "-47\nsofter\n");
+}
+
 /// A parameter's `where` clause is the body's premise and a check at each call
 /// row: proved where the caller's facts show it, kept and trapping where they
 /// do not. The body is exported, so no inferred entry fact proves it.

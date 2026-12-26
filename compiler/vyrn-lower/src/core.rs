@@ -4128,6 +4128,15 @@ impl<'a> Builder<'a> {
         }
         let ty = self.ty_of(value)?.into_owned();
         let check = annotation.and_then(|t| self.checked(&ty, t, value));
+        // A `let mut left: Int64 = port` holds an `Int64`: a store into it
+        // owes `Port`'s rule nothing.
+        let base = |t: &&Type| {
+            let decls = self.proto.types();
+            let same = vyrn_frontend::types::resolved(&ty, decls)
+                == vyrn_frontend::types::resolved(t, decls);
+            mutable && check.is_none() && same
+        };
+        let ty = annotation.filter(base).cloned().unwrap_or(ty);
         let copied = check.is_none() && s.is_some_and(|s| self.copies(s, &ty));
         // Nothing may take module state: `let t = g`, `let t = consume g`
         // and `let t = consume g.f` bind a read of the place.
