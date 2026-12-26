@@ -203,8 +203,8 @@ For every sentence a developer reads: comments, docs, commit messages, pull requ
 
 Sentences:
 - One idea per sentence. An instruction under 20 words, a description under 25.
-- Active voice; name who does what. Present tense for what the code does, imperative for an instruction.
-- The condition comes first: "If the gate is red, stop."
+- The subject is a named component, a value or an operation, and its verb is mechanical: "the parser returns", not "the parser decides", "knows" or "wants". The passive is fine if the actor does not matter. Present tense for what the code does, imperative for an instruction.
+- The condition comes first: "If the gate is red, stop." State a condition with "if" and its alternative with "otherwise": "on the GPU if one exists, otherwise on the CPU", not "on the GPU where there is one and on the CPU where there is not".
 - Lead with the answer; the first sentence of a paragraph is its conclusion.
 - Lead with the subject: "Use X to", not "You can use X to".
 - The strong verb: "decide", not "make a decision".
@@ -233,6 +233,13 @@ Structure:
 - A doc sits next to the code it describes.
 - Do not copy a value the code owns into prose; reference the symbol.
 - Every paragraph adds a fact. One that restates its heading or the sentence before is deleted.
+
+Pages of the site (`site/content/`) and std's doc comments, whose reader is a user of the language:
+- Write a page from what that reader needs: the program, what it does, then the conditions that change it. Rewrite a weak page whole, because an edit sentence by sentence keeps its shape.
+- "You" gives an instruction and receives nothing: no "lets you", "gives you", "hands you" or "tells you".
+- Four shapes turn prose into a template when they repeat: a conclusion after ", so" or ", which"; an absolute for emphasis ("never", "every", "only") that no guarantee backs; "X rather than Y" when no reader assumes Y; a closing reassurance ("and nothing else changes").
+- An example shows one thing, with no second feature beside it. A program of `site/guide/` has its output recorded in a `.stdout` file, which `pagesays` compares with a run.
+- Every code block names its language. A block without one stops the site's build.
 
 Comments:
 - The altitude test. A comment sits above the line (the why, what the block does, a gloss of opaque code) or below it (a unit, a range, what empty means, who frees). A comment a reader could write from the line alone is deleted.
