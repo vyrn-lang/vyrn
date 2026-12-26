@@ -72,7 +72,10 @@ fn verifyPassword(password: String, stored: String) -> Bool
 ```
 
 Whether `password` is the one `stored` was made from, at the cost `stored`
-names. Text that is no Argon2id hash matches no password.
+names. Text that is no Argon2id hash matches no password, and that answer
+comes at once. So a login that has no `stored` for a name tells by its time
+that the name is unknown: verify against a fixed hash there, one that
+`hashPassword` made when the server started, and refuse whatever it answers.
 
 ## needsRehash
 
