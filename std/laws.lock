@@ -63,6 +63,8 @@ components	looseChoices
 components	headedGroups
 components	chosenLabels
 components	choiceInput
+components	percentOf
+components	barOrientation
 components	tagText
 components	tagsOf
 components	dayList

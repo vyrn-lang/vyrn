@@ -24,6 +24,12 @@
 //   data-tags           what is typed into a field becomes tags in the list beside it, on Enter,
 //                       a comma or when the focus leaves, and the field it names holds them with
 //                       a comma between two. Backspace goes back to a tag and removes it
+//   data-slides         the buttons beside a row of slides go to the slide before and after, and
+//                       the text between them says which one is shown
+//   role="separator"    one with an aria-valuenow moves with the arrow keys, Home, End and the
+//                       pointer, and its parent's --at is the share of the pane before it
+//   data-all            a checkbox stands for all those in its list item: it checks them all,
+//                       and is half checked when some of them are
 //   command             the commands --show and --hide of a button show and hide the element
 //                       its commandfor names
 //   data-toasts         a box shows its messages over the page and has them read out; one with
@@ -464,6 +470,92 @@ function tagKey(e, at) {
   stops[to].focus();
 }
 
+// --- slides ------------------------------------------------------------------
+
+// The slides are as wide as their row, which the browser scrolls, right to left as below zero.
+function slideAt(row) {
+  return Math.min(row.children.length - 1, Math.round(Math.abs(row.scrollLeft) / row.clientWidth || 0));
+}
+
+function drawSlides(row) {
+  const at = slideAt(row);
+  const all = row.children.length;
+  const box = row.parentElement;
+  for (const button of box.querySelectorAll("[data-slide]")) {
+    const to = at + Number(button.dataset.slide);
+    // A button that turns disabled under the focus would lose it.
+    button.setAttribute("aria-disabled", String(to < 0 || to >= all));
+  }
+  const place = box.querySelector("[data-place]");
+  const text = place.dataset.place.replace("#", at + 1).replace("#", all);
+  if (place.textContent === text) return;
+  const first = !place.textContent;
+  place.textContent = text;
+  if (!first) announce(text);
+}
+
+function syncSlides() {
+  for (const row of document.querySelectorAll("[data-slides]")) drawSlides(row);
+}
+
+function slide(button) {
+  const row = document.getElementById(button.getAttribute("aria-controls"));
+  if (button.getAttribute("aria-disabled") === "true") return;
+  row.children[slideAt(row) + Number(button.dataset.slide)].scrollIntoView({ block: "nearest", inline: "start" });
+}
+
+// --- two panes ---------------------------------------------------------------
+
+const BAR = '[role="separator"][aria-valuenow]';
+const BAR_STEP = 5;
+
+function moveBar(bar, percent) {
+  const [min, max] = ["min", "max"].map((name) => Number(bar.getAttribute(`aria-value${name}`)));
+  const at = Math.round(Math.max(min, Math.min(max, percent)));
+  bar.setAttribute("aria-valuenow", at);
+  bar.parentElement.style.setProperty("--at", `${at}%`);
+}
+
+const isAcross = (bar) => bar.getAttribute("aria-orientation") === "horizontal";
+const isRtl = (el) => getComputedStyle(el).direction === "rtl";
+
+function barKey(e, bar) {
+  if (modified(e)) return;
+  const [back, on] = isAcross(bar) ? ["ArrowUp", "ArrowDown"] : isRtl(bar) ? ["ArrowRight", "ArrowLeft"] : ["ArrowLeft", "ArrowRight"];
+  const at = Number(bar.getAttribute("aria-valuenow"));
+  const to = { [back]: at - BAR_STEP, [on]: at + BAR_STEP, Home: 0, End: 100 }[e.key];
+  if (to === undefined) return;
+  e.preventDefault();
+  moveBar(bar, to);
+}
+
+function dragBar(e, bar) {
+  const box = bar.parentElement.getBoundingClientRect();
+  if (isAcross(bar)) moveBar(bar, (100 * (e.clientY - box.top)) / box.height);
+  else moveBar(bar, (100 * (isRtl(bar) ? box.right - e.clientX : e.clientX - box.left)) / box.width);
+}
+
+// --- a tree of checkboxes ----------------------------------------------------
+
+const partsOf = (all) => [...all.closest("li").querySelectorAll('[type="checkbox"]:not([data-all], :disabled)')];
+
+function syncAlls() {
+  for (const all of document.querySelectorAll("[data-all]")) {
+    const parts = partsOf(all);
+    const on = parts.filter((part) => part.checked).length;
+    all.checked = on > 0 && on === parts.length;
+    all.indeterminate = on > 0 && on < parts.length;
+  }
+}
+
+function checkAll(all) {
+  for (const part of partsOf(all)) {
+    if (part.checked === all.checked) continue;
+    part.checked = all.checked;
+    part.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+}
+
 // --- a choice kept on the document -------------------------------------------
 
 const storage = (use) => {
@@ -861,6 +953,8 @@ function refresh() {
   syncToasts();
   syncDates();
   syncTags();
+  syncSlides();
+  syncAlls();
   spy();
 }
 
@@ -880,9 +974,11 @@ if (typeof document !== "undefined") {
   });
   document.addEventListener("change", (e) => {
     if (e.target.matches("input") && filteredBy(e.target)) syncChosen();
+    if (e.target.matches("[data-all]")) checkAll(e.target);
+    if (e.target.matches('[type="checkbox"]')) syncAlls();
   });
   // The controls hold their first values only after the event.
-  document.addEventListener("reset", () => setTimeout(() => (syncChosen(), syncDates(), syncTags())));
+  document.addEventListener("reset", () => setTimeout(() => (syncChosen(), syncDates(), syncTags(), syncAlls())));
   document.addEventListener("click", (e) => {
     // A radio that is picked already sends no change event, and closes its panel all the same.
     if (e.target.matches('[type="radio"]') && filteredBy(e.target)) e.target.closest(":popover-open")?.hidePopover();
@@ -895,6 +991,8 @@ if (typeof document !== "undefined") {
       drawDates(box);
       return announce(box.querySelector("h2").textContent);
     }
+    const turned = e.target.closest("[data-slide]");
+    if (turned) return slide(turned);
     const tag = e.target.closest("[data-tag]");
     if (tag) return removeTag(tag);
     const tab = e.target.closest('[role="tab"][aria-controls]');
@@ -941,6 +1039,7 @@ if (typeof document !== "undefined") {
     if (pressShortcut(e)) return;
     const day = e.target.closest?.("[data-dates] [data-day]");
     if (day) return dayKey(e, day);
+    if (e.target.matches?.(BAR)) return barKey(e, e.target);
     if (e.target.matches?.("[data-tag], [data-tags]")) return tagKey(e, e.target);
     if (e.target.matches?.("[data-filter]")) return filterKey(e, e.target);
     const field = e.target.matches?.(CONTROL) && filteredBy(e.target);
@@ -994,6 +1093,16 @@ if (typeof document !== "undefined") {
   };
   addEventListener("scroll", soon, { passive: true });
   addEventListener("resize", soon, { passive: true });
+  addEventListener("resize", syncSlides, { passive: true });
+  // A scroll of an element does not bubble.
+  document.addEventListener("scroll", (e) => e.target.matches?.("[data-slides]") && drawSlides(e.target), { capture: true, passive: true });
+  document.addEventListener("pointerdown", (e) => {
+    const bar = !e.button && e.target.closest?.(BAR);
+    if (bar) bar.setPointerCapture(e.pointerId);
+  });
+  document.addEventListener("pointermove", (e) => {
+    if (e.target.matches?.(BAR) && e.target.hasPointerCapture(e.pointerId)) dragBar(e, e.target);
+  });
   addEventListener("hashchange", () => syncTabs());
   document.addEventListener("vyrn:nav-end", refresh);
   refresh();

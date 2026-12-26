@@ -39,6 +39,9 @@ const expected = {
     "Menubar": ["menubar Editor", "menuitem Files", "menuitem Edit", "menuitem Help"],
     "NavMenu NavMenuLink NavMenuPanel": ["navigation Main", "list", "button Docs", "link News"],
     "HoverCard": ["link Ada"],
+    "Carousel": ["button Previous slide disabled", "button Next slide"],
+    "Splitter": ["separator Files"],
+    "CheckTree CheckRows": ["list", "checkbox Europe", "list", "checkbox Estonia checked", "checkbox Latvia", "checkbox At sea"],
     "Submenu": ["button File"],
     "ContextMenu": ["link Invoice 12"],
     "CommandPalette CommandGroup CommandItem": ["button Find"],
@@ -79,6 +82,9 @@ const expected = {
     "Menubar": ["menubar Editor", "menuitem Files", "menuitem Edit", "menuitem Help"],
     "NavMenu NavMenuLink NavMenuPanel": ["navigation Main", "list", "button Docs", "link News"],
     "HoverCard": ["link Ada"],
+    "Carousel": ["button Previous slide disabled", "button Next slide"],
+    "Splitter": ["separator Files"],
+    "CheckTree": ["list", "checkbox Europe", "list", "checkbox Estonia checked", "checkbox Latvia", "checkbox At sea"],
     "Submenu": ["button File"],
     "ContextMenu": ["link Invoice 12"],
     "CommandPalette CommandGroup CommandItem": ["button Find"],
@@ -464,6 +470,65 @@ try {
         await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
         await wait(300);
         assert.equal(await seen(), false);
+      });
+
+      await test(`std/${kit}: slides go by button, by key and by hand`, async () => {
+        await goto(url);
+        const box = `${root} [data-of=Carousel]`;
+        const place = () => run(`document.querySelector("${box} [data-place]").textContent`);
+        const rests = () => run("new Promise((done) => setTimeout(done, 700))");
+        await run(`document.querySelector("${box}").scrollIntoView({ block: "center" })`);
+        assert.equal(await place(), "1 of 3");
+        await focus(`${box} [data-slide="1"]`);
+        await press("Enter");
+        await rests();
+        assert.deepEqual([await place(), await run('document.querySelector("body > [role=status]")?.textContent')], ["2 of 3", "2 of 3"]);
+        await press("Enter");
+        await rests();
+        assert.deepEqual([await place(), await run('document.activeElement.getAttribute("aria-disabled")')], ["3 of 3", "true"]);
+        await focus(`${box} [data-slides]`);
+        await press("ArrowLeft");
+        await rests();
+        assert.equal(await place(), "2 of 3", "the browser scrolls a row with focus");
+      });
+
+      await test(`std/${kit}: the bar between two panes moves by key and by pointer`, async () => {
+        await goto(url);
+        const bar = `${root} [role=separator][aria-valuenow]`;
+        const at = () => run(`Number(document.querySelector("${bar}").getAttribute("aria-valuenow"))`);
+        const share = () => run(`(() => { const b = document.querySelector("${bar}"); return Math.round((100 * b.previousElementSibling.getBoundingClientRect().width) / b.parentElement.getBoundingClientRect().width); })()`);
+        assert.equal(await at(), 25);
+        const met = [];
+        await focus(bar);
+        for (const key of ["ArrowRight", "ArrowLeft", "ArrowLeft", "ArrowLeft", "End", "Home"]) {
+          await press(key);
+          met.push(await at());
+        }
+        assert.deepEqual(met, [30, 25, 20, 20, 90, 20]);
+        const from = await run(`(() => { const b = document.querySelector("${bar}"); b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect(), p = b.parentElement.getBoundingClientRect(); return { x: r.x + 2, y: r.y + 4, half: p.x + p.width / 2 }; })()`);
+        await send("Input.dispatchMouseEvent", { type: "mousePressed", x: from.x, y: from.y, button: "left", clickCount: 1 });
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.half, y: from.y, button: "left", buttons: 1 });
+        await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: from.half, y: from.y, button: "left", clickCount: 1 });
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: from.y });
+        assert.equal(await at(), 50, "the bar stays where it was let go");
+        assert.ok(Math.abs((await share()) - 50) <= 1);
+      });
+
+      await test(`std/${kit}: a group of checkboxes is checked as one`, async () => {
+        await goto(url);
+        const name = kit === "uikit" ? "where-2" : "where";
+        const all = `${root} [data-all]`;
+        const sent = () => run(`new FormData(document.querySelector("[name=${name}]").form).getAll("${name}").join()`);
+        const state = () => run(`(() => { const a = document.querySelector("${all}"); return [a.checked, a.indeterminate]; })()`);
+        assert.deepEqual([await sent(), await state()], ["ee", [false, true]]);
+        await focus(all);
+        await press(" ");
+        assert.deepEqual([await sent(), await state()], ["ee,lv", [true, false]]);
+        await press(" ");
+        assert.deepEqual([await sent(), await state()], ["", [false, false]]);
+        await run(`document.querySelector("${all}").form.reset()`);
+        await settled();
+        assert.deepEqual([await sent(), await state()], ["ee", [false, true]]);
       });
 
       await test(`std/${kit}: tags are added and removed with the keyboard`, async () => {

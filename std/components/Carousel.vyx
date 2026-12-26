@@ -1,0 +1,31 @@
+<script>
+props {
+    /// The id of the row of slides.
+    id: String,
+    /// What the slides show, which names the row.
+    label: String,
+    /// The accessible name of the button that goes back.
+    previous: String = "Previous slide",
+    /// The accessible name of the button that goes on.
+    next: String = "Next slide",
+    /// The text between the buttons, with `#` for the slide shown and a second `#` for how many there are.
+    place: String = "# of #",
+}
+</script>
+<template>
+<div>
+    <div class="slides" role="group" tabindex="0" data-slides :id="id" :aria-label="label"><slot/></div>
+    <div class="steps"><button type="button" data-slide="-1" :aria-controls="id" :aria-label="previous">‹</button><span :data-place="place"></span><button type="button" data-slide="1" :aria-controls="id" :aria-label="next">›</button></div>
+</div>
+</template>
+<style>
+.slides { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; }
+.slides > :global(*) { flex: 0 0 100%; min-width: 0; box-sizing: border-box; scroll-snap-align: start; }
+.steps :global(button:dir(rtl)) { scale: -1 1; }
+@media (scripting: none) {
+    .steps { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .slides { scroll-behavior: smooth; }
+}
+</style>

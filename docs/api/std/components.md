@@ -104,6 +104,40 @@ type DateText = String where value =~ "|[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-
 
 A date as `YYYY-MM-DD`, or "" for none.
 
+## CheckNode
+
+```vyrn
+type CheckNode = { value: String, label: String, open: Bool, children: Array<CheckNode> }
+```
+
+A row of a `<CheckTree>`. One with `children` is a group, `open` from the start or not,
+whose own `value` tells it from the other rows and is not sent.
+
+## Share
+
+```vyrn
+type Share = String where value =~ "1/4|1/3|1/2|2/3|3/4"
+```
+
+The share of a `<Splitter>` that its first pane has at the start.
+
+## percentOf
+
+```vyrn
+fn percentOf(share: Share) -> Int64
+```
+
+`share` in percent, rounded.
+
+## barOrientation
+
+```vyrn
+fn barOrientation(stacked: Bool) -> String
+```
+
+The `aria-orientation` of the bar between two panes: that of the bar, which crosses the
+direction the panes stand in.
+
 ## Tag
 
 ```vyrn

@@ -1,5 +1,5 @@
 <script>
-import { Choice, ChoiceGroup, NavLink, NavNode, Tab } from "std/components"
+import { CheckNode, Choice, ChoiceGroup, NavLink, NavNode, Tab } from "std/components"
 
 fn node(label: String, href: String, current: Bool, children: consume Array<NavNode>) -> NavNode {
     return NavNode { label: label.copy(), icon: None, href: href.copy(), current: current, open: current, children: children }
@@ -39,6 +39,9 @@ fn tree() -> Array<NavNode> {
 <section data-of="TipButton"><TipButton id="save-tip" tip="Keeps a draft">Store</TipButton></section>
 <section data-of="Picker"><form><Picker label="Country" name="country" :groups='[ChoiceGroup { label: "Baltic", choices: [Choice { value: "ee", label: "Estonia" }, Choice { value: "lv", label: "Latvia" }] }, ChoiceGroup { label: "Nordic", choices: [Choice { value: "no", label: "Norway" }, Choice { value: "ax", label: "\u{c5}land" }] }]'/></form></section>
 <section data-of="RadioGroup"><RadioGroup label="Plan" name="plan" value="pro" :choices='[Choice { value: "free", label: "Free" }, Choice { value: "pro", label: "Pro" }]'/></section>
+<section data-of="Carousel"><Carousel id="tour" label="Tour"><p>One</p><p>Two</p><p>Three</p></Carousel></section>
+<section data-of="Splitter"><Splitter id="files-pane" label="Files" share="1/4" :min="20"><p slot="start">Left</p><p>Right</p></Splitter></section>
+<section data-of="CheckTree CheckRows"><form><CheckTree label="Where" name="where" :values='["ee"]' :nodes='[CheckNode { value: "eu", label: "Europe", open: true, children: [CheckNode { value: "ee", label: "Estonia", open: false, children: [] }, CheckNode { value: "lv", label: "Latvia", open: false, children: [] }] }, CheckNode { value: "sea", label: "At sea", open: false, children: [] }]'/></form></section>
 <section data-of="TagsInput"><form><TagsInput label="Labels" name="labels" :values='["art", "books"]'/></form></section>
 <section data-of="CodeBlock CopyButton"><CodeBlock name="main.vyrn">let answer = 42</CodeBlock></section>
 <section data-of="ThemeButton"><ThemeButton/></section>

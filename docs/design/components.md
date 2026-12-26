@@ -48,6 +48,10 @@ The goal is what Reka UI v3 and Nuxt UI offer Vue, written in `.vyx`, with the f
 
 18. **A website's navigation is no menu.** `<NavMenu>` is a list of links with popovers, worked by Tab, as the ARIA guide asks for links. `<Menubar>` has the roles and keys of a program, and takes the items of `<Menu>`.
 
+19. **A tree of choices is checkboxes in `<details>`.** `<CheckTree>` has no tree role: each row is a control that a form sends and a screen reader knows. A group's own box is a shortcut over its rows, so the server never reads a group.
+
+20. **Nothing moves by itself.** `<Carousel>` has no timer, so it needs no pause button.
+
 ## Limits of the platform layer
 
 - `.vyx` state in a `let mut` is shared by every copy of a component.
@@ -61,6 +65,10 @@ The goal is what Reka UI v3 and Nuxt UI offer Vue, written in `.vyx`, with the f
 - A `<Toast>` shown while a modal dialog is open is read out, and cannot be clicked until the dialog closes.
 
 - `<ContextMenu>` has no long press in Safari on iOS, which sends no `contextmenu` event.
+
+- `<Splitter>` starts at one of five shares, since a primitive writes no inline style, and forgets where the reader put it.
+
+- No component moves rows by drag and drop, or renames them in place.
 
 - `<Calendar>` shows one month, and only the Gregorian calendar.
 

@@ -10,11 +10,11 @@ props {
 }
 </script>
 <template>
-<base.NavMenu class="nav" :label="label"><slot/></base.NavMenu>
+<base.NavMenu class="navmenu" :label="label"><slot/></base.NavMenu>
 </template>
 <style>
-.nav :global(ul) { display: flex; flex-wrap: wrap; gap: 0.25rem; margin: 0; padding: 0; list-style: none; }
-.nav :global(:is(a, button)) {
+.navmenu :global(ul) { display: flex; flex-wrap: wrap; gap: 0.25rem; margin: 0; padding: 0; list-style: none; }
+.navmenu :global(:is(a, button)) {
     display: flex;
     align-items: center;
     gap: 0.5rem;
@@ -30,15 +30,15 @@ props {
     text-decoration: none;
     cursor: pointer;
 }
-.nav :global(button::after) { content: ""; width: 0.375rem; height: 0.375rem; margin-block-end: 0.1875rem; border: solid; border-width: 0 1.5px 1.5px 0; rotate: 45deg; }
-.nav :global(a[aria-current]) { font-weight: 600; text-decoration: underline; text-underline-offset: 0.375rem; text-decoration-thickness: 2px; }
-.nav :global(:is(a, button):focus-visible) { outline: 2px solid var(--ui-text); outline-offset: -2px; }
+.navmenu :global(button::after) { content: ""; width: 0.375rem; height: 0.375rem; margin-block-end: 0.1875rem; border: solid; border-width: 0 1.5px 1.5px 0; rotate: 45deg; }
+.navmenu :global(a[aria-current]) { font-weight: 600; text-decoration: underline; text-underline-offset: 0.375rem; text-decoration-thickness: 2px; }
+.navmenu :global(:is(a, button):focus-visible) { outline: 2px solid var(--ui-text); outline-offset: -2px; }
 @media (hover: hover) {
-    .nav :global(:is(a, button):hover) { background: var(--ui-tint); }
+    .navmenu :global(:is(a, button):hover) { background: var(--ui-tint); }
 }
-.nav :global(li:has(> :popover-open) > button) { background: var(--ui-tint); }
-.nav :global([popover]) { margin: 0.25rem 0; min-width: 14rem; max-width: min(32rem, 100vw); padding: 0.375rem; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); background: var(--ui-page); color: var(--ui-text); }
-.nav :global([popover] ul) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr)); }
-.nav :global([popover] a) { flex-direction: column; align-items: flex-start; justify-content: center; gap: 0.125rem; padding-block: 0.5rem; }
-.nav :global(small) { color: var(--ui-muted); font-size: 0.8125rem; font-weight: 400; }
+.navmenu :global(li:has(> :popover-open) > button) { background: var(--ui-tint); }
+.navmenu :global([popover]) { margin: 0.25rem 0; min-width: 14rem; max-width: min(32rem, 100vw); padding: 0.375rem; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); background: var(--ui-page); color: var(--ui-text); }
+.navmenu :global([popover] ul) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr)); }
+.navmenu :global([popover] a) { flex-direction: column; align-items: flex-start; justify-content: center; gap: 0.125rem; padding-block: 0.5rem; }
+.navmenu :global(small) { color: var(--ui-muted); font-size: 0.8125rem; font-weight: 400; }
 </style>
