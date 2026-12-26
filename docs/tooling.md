@@ -1100,7 +1100,8 @@ Markdown. A block that is one link to a program of `site/guide/` shows that
 program and what it prints; one to a file of `site/compare/` shows the same
 program in several languages. One to a `.vyx` file of `std/` shows what that
 component takes, read from the file, and one to a file of `site/demos/` shows the
-example live with its source. A test fails when a component or an example is on no
+example live with its source, or the source alone when the example takes props.
+A test fails when a component or an example is on no
 page. The `pagesays` test runs each `$ vyrn ..` line of a code block at the
 repository root and compares what it prints with the lines under it, where a line
 `...` stands for any lines. `site/refused/` holds the programs a page shows being

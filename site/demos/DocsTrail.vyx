@@ -6,7 +6,7 @@ import { NavLink } from "std/components"
 fn above() -> Array<NavLink> {
     return [
         NavLink { label: "Docs", href: "/guide.html" },
-        NavLink { label: "Components", href: "/components.html" },
+        NavLink { label: "Vyx", href: "/vyx.html" },
     ]
 }
 </script>

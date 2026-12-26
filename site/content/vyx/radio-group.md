@@ -13,6 +13,6 @@ The question is a `<legend>`, so it is read with each answer. The browser gives 
 
 ## Props {#props}
 
-The choices are the records a [select](/components/select.html) takes.
+The choices are the records a [select](/vyx/select.html) takes.
 
 [RadioGroup](../../../std/components/RadioGroup.vyx)
