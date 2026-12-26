@@ -1,0 +1,3 @@
+<template>
+<TipButton id="draft-tip" tip="Keeps the text and publishes nothing" variant="outline">Save draft</TipButton>
+</template>

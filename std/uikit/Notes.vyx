@@ -1,0 +1,22 @@
+<script>
+import { errorId, hintId } from "std/uikit"
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    /// The name of the field, from which the ids of both lines follow.
+    name: String,
+    /// A line of help. It has the id `noted` gives a field for `aria-describedby`.
+    hint: String = "",
+    /// What is wrong with the value.
+    error: String = "",
+}
+</script>
+<template>
+<div class="notes"><p v-if='hint != ""' class="note" :id="hintId(name)">{{ hint }}</p><p v-if='error != ""' class="fault" :id="errorId(name)">{{ error }}</p></div>
+</template>
+<style>
+.notes { display: contents; }
+.note { margin: 0; color: var(--ui-muted); font-size: 0.8125rem; }
+.fault { margin: 0; color: var(--ui-fault); font-size: 0.8125rem; }
+</style>

@@ -74,7 +74,9 @@ export fn kitSheet() -> String {
 fn demoHtml(id: String) -> String {
     let mut out = "<div class=\"plate block\">"
     out = out + "<div class=\"plate-head\"><a class=\"eyebrow src\" href=\"" + blob("site/demos/" + id + ".vyx") + "\">site/demos/" + id + ".vyx</a></div>"
-    out = out + "<div class=\"demo\">" + markupString(toMarkup(demoView(id))) + "</div>"
+    if let Some(view) = demoView(id) {
+        out = out + "<div class=\"demo\">" + markupString(toMarkup(view)) + "</div>"
+    }
     return out + "<pre class=\"code\">" + String.join(demoLines(id), "\n") + "</pre></div>"
 }
 

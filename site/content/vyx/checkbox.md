@@ -2,7 +2,7 @@
 title: "Checkbox"
 description: "A box to tick, or a switch, with its label beside it and a hint under it."
 group: "Forms"
-order: 4
+order: 7
 ---
 
 ## Example {#example}

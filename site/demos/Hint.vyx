@@ -1,0 +1,19 @@
+<script>
+props {
+    title: String,
+    /// Runs when the reader closes the hint.
+    onClose: fn() = () -> {},
+}
+</script>
+
+<template>
+<section class="hint">
+    <strong>{{ title }}</strong>
+    <slot/>
+    <footer><slot name="end"><button @click="onClose()">Close</button></slot></footer>
+</section>
+</template>
+
+<style>
+.hint { border-left: 3px solid currentColor; padding-left: 1rem; }
+</style>

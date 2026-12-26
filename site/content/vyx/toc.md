@@ -13,6 +13,6 @@ This page has one of its own at the side. The mark moves as you scroll.
 
 ## Props {#props}
 
-[vyrn-ui.js](/components/using.html#assets) moves the mark. The links work without it.
+[vyrn-ui.js](/vyx/using.html#assets) moves the mark. The links work without it.
 
 [Toc](../../../std/components/Toc.vyx)

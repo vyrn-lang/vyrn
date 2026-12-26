@@ -1,7 +1,7 @@
 import { staticHref } from "std/static"
 import { Head, meta } from "std/ui"
 import { metaOf } from "./meta"
-import { menu, siteDescription } from "./site"
+import { areas, covers, menu, siteDescription } from "./site"
 import { Markup, A } from "std/html"
 import { panic, assert, assertEq } from "std/assert"
 
@@ -23,23 +23,55 @@ export fn pageHeadOf(path: String) -> Head {
     return head
 }
 
-export type NavRow = { export href: String, label: String }
+/// A row of the masthead, and the paths whose pages it speaks for, its own first.
+export type NavRow = { export href: String, label: String, owns: Array<String> }
 
 export fn navRows() -> Array<NavRow> {
     let mut out: Array<NavRow> = []
     for m in menu() {
-        out.push(NavRow { href: staticHref(m.path), label: m.label.copy() })
+        out.push(NavRow { href: staticHref(m.path), label: m.label.copy(), owns: rowPaths(m.path) })
     }
     return out
 }
 
-test "the navigation is three rows, and the book keeps its label" {
+/// The paths of the row at `path`. The first area is the book, whose row also speaks for
+/// every area without a row.
+fn rowPaths(path: String) -> Array<String> {
+    let mut out: Array<String> = [path.copy()]
+    if path == areas()[0].path {
+        for a in areas() {
+            if !menu().any(m -> m.path == a.path) {
+                out.push(a.path.copy())
+            }
+        }
+    }
+    return out
+}
+
+/// The paths of `r` as `masthead.js` reads them.
+export fn navOwns(r: NavRow) -> String {
+    return String.join(r.owns, " ")
+}
+
+/// `"page"` when the row `r` speaks for the page at `path`.
+export fn navHere(r: NavRow, path: String) -> String {
+    return if r.owns.any(root -> covers(root, path)) { "page" } else { "" }
+}
+
+test "a documentation page marks Docs or the row of its area, and the home page nothing" {
+    for at in [["/docs", "Docs"], ["/docs/std/json", "Docs"], ["/guide", "Docs"], ["/web/views", "Docs"], ["/tooling/editors", "Docs"], ["/vyx", "Vyx"], ["/vyx/button", "Vyx"], ["/explore/shelf", "Explore"], ["/install", ""], ["/", ""]] {
+        let mut marked = ""
+        for r in navRows() {
+            marked = marked + (if navHere(r, at[0]) == "" { "" } else { r.label.copy() })
+        }
+        assertEq(marked, at[1])
+    }
+}
+
+test "the book is the first row, and a page of its own is no row" {
     let rows = navRows()
-    assertEq(rows.length, 3)
     assertEq(rows[0].label, "Docs")
     assertEq(rows[0].href, "/guide.html")
-    assertEq(rows[1].label, "Explore")
-    assertEq(rows[1].href, "/explore.html")
     for row in rows {
         assert(row.href != staticHref("/install"))
         assert(row.href != staticHref("/compare"))
