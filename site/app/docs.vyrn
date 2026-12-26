@@ -1,5 +1,5 @@
 import { apiDocs } from "./apidoc"
-import { docModules, docLanguages, docSummary, docIntro, docEntries, docTests, docCount } from apiDocs("../../std")
+import { docModules, docInternal, docSummary, docIntro, docEntries, docTests, docCount } from apiDocs("../../std")
 import { Set } from "std/set"
 import { staticHref } from "std/static"
 import { blob } from "./repo"
@@ -10,12 +10,12 @@ import { assert, assertEq } from "std/assert"
 
 export type ApiEntry = { export name: String, export kind: String, export sig: Markup, export prose: Markup, export line: Int64 }
 
-export type ApiModule = { export name: String, export summary: String, export count: Int64, export language: Bool }
+export type ApiModule = { export name: String, export summary: String, export count: Int64, export internal: Bool }
 
 export fn apiModules() -> Array<ApiModule> {
     let mut out: Array<ApiModule> = []
     for m in docModules() {
-        out.push(ApiModule { name: m.copy(), summary: docSummary(m), count: docCount(m), language: docLanguages().includes(m) })
+        out.push(ApiModule { name: m.copy(), summary: docSummary(m), count: docCount(m), internal: docInternal().includes(m) })
     }
     return out
 }
@@ -30,7 +30,7 @@ export fn apiGroups() -> Array<ApiGroup> {
             let mut mods: Array<ApiModule> = []
             for m in g.modules {
                 if apiKnown(m) {
-                    mods.push(ApiModule { name: m.copy(), summary: docSummary(m), count: docCount(m), language: docLanguages().includes(m) })
+                    mods.push(ApiModule { name: m.copy(), summary: docSummary(m), count: docCount(m), internal: docInternal().includes(m) })
                 }
             }
             if mods.length > 0 {
@@ -116,15 +116,15 @@ test "every signature the reference renders is a whole declaration" {
     assert(total > 300)
 }
 
-test "every module has a name, a summary and an export, or states a language" {
+test "every module has a name, a summary and an export, or is internal" {
     let mods = apiModules()
     assert(mods.length > 20)
     for m in mods {
         assert(m.name.byteLength > 0)
         assert(m.summary.byteLength > 0)
-        assert(m.count > 0 || m.language)
+        assert(m.count > 0 || m.internal)
     }
-    assert(docLanguages().includes("grammar"))
+    assert(docInternal().includes("grammar"))
 }
 
 test "a module's exports arrive in declaration order" {
