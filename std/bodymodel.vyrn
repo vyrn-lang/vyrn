@@ -2128,6 +2128,175 @@ theorem oneOfTwo(p: Bool, q: Bool) where (p == true ==> q == false) ==> flag(p) 
     }
 }
 
+/// `q` relates each value of `xs` from `lo` below `hi` to the one before it.
+fn linked(xs: List<Int>, q: fn(Int, Int) -> Prop, lo: Int, hi: Int) -> Prop {
+    return forall k: Int, lo <= k ==> k + 1 <= hi ==> q(at(xs, k - 1), at(xs, k))
+}
+
+fn chains(q: fn(Int, Int) -> Prop) -> Prop {
+    return forall a: Int, forall b: Int, forall c: Int, q(a, b) ==> q(b, c) ==> q(a, c)
+}
+
+theorem linkedAt(xs: List<Int>, q: fn(Int, Int) -> Prop, lo: Int, hi: Int, k: Int) where linked(xs, q, lo, hi) ==> lo <= k ==> k + 1 <= hi ==> q(at(xs, k - 1), at(xs, k)) {
+    intro(h, a, b)
+    apply h
+    exact a
+    exact b
+}
+
+theorem chainsAt(q: fn(Int, Int) -> Prop, a: Int, b: Int, c: Int) where q(a, b) ==> chains(q) ==> q(b, c) ==> q(a, c) {
+    intro(p, h, q)
+    apply h
+    exact p
+    exact q
+}
+
+theorem chainOn(xs: List<Int>, q: fn(Int, Int) -> Prop, lo: Int, hi: Int, i: Int, j: Int) where q(at(xs, i), at(xs, j - 1)) ==> linked(xs, q, lo, hi) ==> chains(q) ==> lo <= j ==> j + 1 <= hi ==> q(at(xs, i), at(xs, j)) {
+    intro(p, l, c, a, b)
+    apply chainsAt
+    exact p
+    exact c
+    apply linkedAt
+    exact l
+    exact a
+    exact b
+}
+
+theorem offNone(i: Int) where i + 0 == i {
+    omega
+}
+
+theorem atNone(i: Int, j: Int) where j == i + OfNat(Zero) ==> j == i {
+    intro(e)
+    rw(e)
+    exact offNone(i)
+}
+
+theorem nextNat(n: Nat) where OfNat(Succ(n)) == OfNat(n) + 1 {
+    rfl
+}
+
+theorem lessOne(i: Int, j: Int, p: Int, q: Int) where j == i + q ==> q == p + 1 ==> j - 1 == i + p {
+    intro(e, h)
+    omega
+}
+
+theorem beforeNat(i: Int, j: Int, n: Nat) where j == i + OfNat(Succ(n)) ==> j - 1 == i + OfNat(n) {
+    intro(e)
+    apply lessOne
+    exact e
+    exact nextNat(n)
+}
+
+theorem linkFrom(lo: Int, i: Int, j: Int, p: Int) where j - 1 == i + p ==> lo <= i + 1 ==> 0 <= p ==> lo <= j {
+    intro(e, a, h)
+    omega
+}
+
+theorem linkAbove(lo: Int, i: Int, j: Int, n: Nat) where j == i + OfNat(Succ(n)) ==> lo <= i + 1 ==> lo <= j {
+    intro(e, a)
+    exact linkFrom(lo, i, j, OfNat(n), beforeNat(i, j, n, e), a, intoFloor(n))
+}
+
+theorem relatedSame(xs: List<Int>, q: fn(Int, Int) -> Prop, i: Int, j: Int) where j == i ==> q(at(xs, i), at(xs, i)) ==> q(at(xs, i), at(xs, j)) {
+    intro(e, h)
+    rw(e)
+    exact h
+}
+
+theorem chainedBy(xs: List<Int>, q: fn(Int, Int) -> Prop, lo: Int, hi: Int, i: Int, n: Nat) where linked(xs, q, lo, hi) ==> chains(q) ==> q(at(xs, i), at(xs, i)) ==> lo <= i + 1 ==> forall j: Int, j == i + OfNat(n) ==> j + 1 <= hi ==> q(at(xs, i), at(xs, j)) {
+    induction n {
+        Zero => intro(l, c, s, a, j, e, b) apply relatedSame apply atNone exact e exact s,
+        Succ(m), ih => intro(l, c, s, a, j, e, b) apply chainOn apply ih exact l exact c exact s exact a apply beforeNat exact e omega exact l exact c apply linkAbove exact e exact a exact b,
+    }
+}
+
+theorem sameGap(i: Int, j: Int) where j - i == j - i {
+    rfl
+}
+
+theorem floorBy(i: Int, j: Int, d: Int) where d == j - i ==> i <= j ==> 0 <= d {
+    intro(e, o)
+    omega
+}
+
+theorem upBy(i: Int, j: Int, d: Int) where d == j - i ==> j == i + d {
+    intro(e)
+    omega
+}
+
+theorem chainedOver(xs: List<Int>, q: fn(Int, Int) -> Prop, lo: Int, hi: Int, i: Int, j: Int, d: Int) where d == j - i ==> linked(xs, q, lo, hi) ==> chains(q) ==> q(at(xs, i), at(xs, i)) ==> lo <= i + 1 ==> i <= j ==> j + 1 <= hi ==> q(at(xs, i), at(xs, j)) {
+    cases d {
+        OfNat(n) => intro(e, l, c, s, a, o, b) apply chainedBy exact l exact c exact s exact a apply upBy exact e exact b,
+        NegSucc(n) => intro(e, l, c, s, a, o, b) apply negBelow apply floorBy exact e exact o,
+    }
+}
+
+/// What holds of each index and the one before it, where it chains, holds
+/// at any distance.
+theorem chained(xs: List<Int>, q: fn(Int, Int) -> Prop, lo: Int, hi: Int, i: Int, j: Int) where linked(xs, q, lo, hi) ==> chains(q) ==> q(at(xs, i), at(xs, i)) ==> lo <= i + 1 ==> i <= j ==> j + 1 <= hi ==> q(at(xs, i), at(xs, j)) {
+    exact chainedOver(xs, q, lo, hi, i, j, j - i, sameGap(i, j))
+}
+
+fn atMost(a: Int, b: Int) -> Prop {
+    return a <= b
+}
+
+fn atLeast(a: Int, b: Int) -> Prop {
+    return b <= a
+}
+
+theorem inOrder(a: Int, b: Int, c: Int) where a <= b ==> b <= c ==> a <= c {
+    intro(h, k)
+    omega
+}
+
+theorem mostChains() where chains(atMost) {
+    simp(chains, atMost)
+    intro(a, b, c, h, k)
+    exact inOrder(a, b, c, h, k)
+}
+
+theorem leastChains() where chains(atLeast) {
+    simp(chains, atLeast)
+    intro(a, b, c, h, k)
+    exact inOrder(c, b, a, k, h)
+}
+
+theorem mostSelf(a: Int) where atMost(a, a) {
+    simp(atMost)
+    omega
+}
+
+theorem leastSelf(a: Int) where atLeast(a, a) {
+    simp(atLeast)
+    omega
+}
+
+/// Values each at most the next are so at any distance.
+theorem risesFar(xs: List<Int>, lo: Int, hi: Int, i: Int, j: Int) where linked(xs, atMost, lo, hi) ==> lo <= i + 1 ==> i <= j ==> j + 1 <= hi ==> atMost(at(xs, i), at(xs, j)) {
+    intro(l, a, o, b)
+    apply chained
+    exact l
+    apply mostChains
+    apply mostSelf
+    exact a
+    exact o
+    exact b
+}
+
+/// Values each at least the next are so at any distance.
+theorem fallsFar(xs: List<Int>, lo: Int, hi: Int, i: Int, j: Int) where linked(xs, atLeast, lo, hi) ==> lo <= i + 1 ==> i <= j ==> j + 1 <= hi ==> atLeast(at(xs, i), at(xs, j)) {
+    intro(l, a, o, b)
+    apply chained
+    exact l
+    apply leastChains
+    apply leastSelf
+    exact a
+    exact o
+    exact b
+}
+
 theorem oneWayAt(rel: fn(Nat, Int, Int) -> Bool, k: Nat, x: Int, y: Int) where oneWay(rel, k) ==> related(rel, k, x, y) == true ==> related(rel, k, y, x) == false {
     intro(h, e)
     apply h

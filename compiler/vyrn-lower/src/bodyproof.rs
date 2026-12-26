@@ -65,6 +65,14 @@ struct Val {
     poly: Poly,
 }
 
+/// What a quantified fact says of neighbours: that each value is at most the
+/// next, or at least where it does not rise, the later one read `high` past
+/// what the fact binds.
+struct Link {
+    rises: bool,
+    high: i128,
+}
+
 /// A condition a word may be the value of.
 #[derive(Clone, Debug)]
 enum Cond {
@@ -103,6 +111,9 @@ enum Fact {
     Le(Val, Val, Rc<Poly>),
     /// `a != b`.
     Apart(Val, Val),
+    /// An array each value of which, from the first bound below the second,
+    /// is at least the one before it, or at most where it falls.
+    Steps(usize, bool, Val, Val),
     /// A quantified claim, over the state it was made at.
     Every(Rc<Quant>, Rc<State>, Option<Val>),
     /// Each element of the array is within `[lo, hi)`.
@@ -1625,7 +1636,7 @@ impl<'a> Walk<'a> {
             .filter_map(|(_, f)| match f {
                 Fact::Le(.., d) => Some(((**d).clone(), true)),
                 Fact::Apart(a, b) => Some((b.poly.plus(&a.poly, -1), false)),
-                Fact::Every(..) | Fact::Elems(..) => None,
+                Fact::Every(..) | Fact::Steps(..) | Fact::Elems(..) => None,
             })
             .collect();
         loop {
@@ -2507,6 +2518,7 @@ impl<'a> Walk<'a> {
             self.implied(&mut open);
             self.apart(&mut open);
             self.alike(&reached, &mut open);
+            self.far(&reached);
             if self.facts.len() == before {
                 break;
             }
@@ -2587,6 +2599,153 @@ impl<'a> Walk<'a> {
                 self.knows_same(p, &v, &w);
             }
         }
+    }
+
+    /// Adds what a quantified fact of each value and the one before it says
+    /// of two reads further apart: values that rise or fall at each step do
+    /// at any distance.
+    fn far(&mut self, reached: &[usize]) {
+        for f in 0..self.facts.len() {
+            match &self.facts[f].1 {
+                Fact::Every(..) if !self.said.contains(&(f, OPENED)) => {
+                    if let Some((a, link)) = self.link(f) {
+                        // A guard may be known only later.
+                        if self.steps_of(f, a, link).is_some() {
+                            self.said.push((f, OPENED));
+                        }
+                    }
+                }
+                Fact::Steps(a, ..) => {
+                    let a = *a;
+                    let reads: Vec<Val> = (reached.iter())
+                        .filter_map(|i| match &self.atoms[*i].1 {
+                            What::At(b, at) if *b == a => Some(at.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    for (n, x) in reads.iter().enumerate() {
+                        for y in reads.iter().skip(n + 1) {
+                            self.apart_by(f, x, y);
+                            self.apart_by(f, y, x);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The array fact `f` compares neighbours of, where it is a quantifier
+    /// that says each value of one is at most the next, or at least.
+    fn link(&self, f: usize) -> Option<(usize, Link)> {
+        let Fact::Every(q, s, _) = &self.facts[f].1 else {
+            return None;
+        };
+        if q.any || q.k == Quant::NONE {
+            return None;
+        }
+        // How far past `k` a term of the body reads, and the array.
+        let read = |m: &Vec<usize>| {
+            let [c] = m[..] else { return None };
+            let Atomic::Read { a, r: 1, j } = model::atomic(c) else {
+                return None;
+            };
+            let a = s.arrays[self.array(a)?];
+            if j == q.k {
+                return Some((a, 0));
+            }
+            let (_, at) = q.inner.iter().find(|(i, _)| *i == j)?;
+            let past = at.plus(&Poly::var(q.k, 1), -1);
+            past.ts.is_empty().then_some((a, past.c))
+        };
+        q.body.iter().find_map(|p| {
+            let mut ts = p.ts.iter();
+            let ((x, up), (y, down)) = (ts.next()?, ts.next()?);
+            let ((a, i), (b, j)) = (read(x)?, read(y)?);
+            let (high, low, sign) = if i > j { (i, j, *up) } else { (j, i, *down) };
+            let pair = ts.next().is_none() && a == b && high == low + 1;
+            let says = p.c <= 0 && *up == -*down && sign.abs() == 1;
+            let rises = sign == 1;
+            (pair && says).then_some((a, Link { rises, high }))
+        })
+    }
+
+    /// Adds that array `a` rises or falls at each step, as fact `f` says of
+    /// its neighbours.
+    fn steps_of(&mut self, f: usize, a: usize, link: Link) -> Res<()> {
+        let (h, Fact::Every(q, s, given)) = self.facts[f].clone() else {
+            return None;
+        };
+        let binds: Vec<(usize, Val)> = given.iter().map(|v| (self.r, v.clone())).collect();
+        self.guards(&q, &s, &binds, &mut Vec::new())?;
+        let high = self.int(link.high);
+        let (lo, hi) = (
+            self.bound(&q.lo, &s, &binds)?,
+            self.bound(&q.hi, &s, &binds)?,
+        );
+        let (lo, hi) = (self.plus(&lo, &high), self.plus(&hi, &high));
+        let k = self.local(self.n.int);
+        let k_val = self.atom(k, What::Word);
+        let past = self.next(&k_val);
+        let (above, below) = (self.le(lo.e, k), self.le(past.e, hi.e));
+        let (above, below) = (self.local(above), self.local(below));
+        let step = self.scoped(|w| {
+            w.knows(above, &lo, &k_val);
+            w.knows(below, &past, &hi);
+            let one = w.num(1);
+            let (at, before) = (w.minus(&k_val, &high), w.minus(&k_val, &one));
+            w.instance(h, &q, &s, given.as_ref(), &at, &mut Vec::new())?;
+            // The fact spells each place its own way.
+            let (low, top) = (w.read_as(a, &before)?, w.read_as(a, &k_val)?);
+            let (l, r) = if link.rises {
+                (&low, &top)
+            } else {
+                (&top, &low)
+            };
+            w.linear(l, r)
+        })?;
+        let step = self.bind(false, &[k, above, below], step);
+        self.facts.push((step, Fact::Steps(a, link.rises, lo, hi)));
+        Some(())
+    }
+
+    /// Adds how the reads at `x` and at a later `y` compare, by the steps
+    /// fact `f` states.
+    fn apart_by(&mut self, f: usize, x: &Val, y: &Val) -> Res<()> {
+        let (step, Fact::Steps(a, rises, lo, hi)) = self.facts[f].clone() else {
+            return None;
+        };
+        let (from, to) = (self.read(a, x), self.read(a, y));
+        let (l, r) = if rises { (&from, &to) } else { (&to, &from) };
+        if self.linear(l, r).is_some() {
+            return None;
+        }
+        let later = self.linear(x, y)?;
+        let (after, end) = (self.next(x), self.next(y));
+        let (start, end) = (self.linear(&lo, &after)?, self.linear(&end, &hi)?);
+        let name = if rises { "risesFar" } else { "fallsFar" };
+        let xs = self.seqs[a].0;
+        let args = [xs, lo.e, hi.e, x.e, y.e, step, start, later, end];
+        let p = self.model(name, &args);
+        self.knows(p, l, r);
+        Some(())
+    }
+
+    /// The read of array `a` at `at`, which each read a fact has at an equal
+    /// place is known to be.
+    fn read_as(&mut self, a: usize, at: &Val) -> Res<Val> {
+        let out = self.read(a, at);
+        for i in 0..self.atoms.len() {
+            let v = match &self.atoms[i].1 {
+                What::At(b, v) if *b == a && v.poly == at.poly && v.e != at.e => v.clone(),
+                _ => continue,
+            };
+            let (up, down) = (self.linear(at, &v)?, self.linear(&v, at)?);
+            let p = self.model("readSame", &[self.seqs[a].0, at.e, v.e, up, down]);
+            let same = self.read(a, &v);
+            self.knows_same(p, &out, &same);
+        }
+        Some(out)
     }
 
     /// The proofs of `a <= b` and `b <= a`, open where only one holds.
