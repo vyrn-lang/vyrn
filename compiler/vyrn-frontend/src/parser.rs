@@ -131,25 +131,35 @@ impl Skimmed {
     /// of a language type's `impl` ([`crate::prelude::TYPE_HOME_FNS`],
     /// [`crate::prelude::TYPE_HOME_BUILT_FNS`]) it calls after a `.`, as a
     /// dot call or a `T.f` call does. A field of its name (`bd.fold`) is no
-    /// call, so it is no `.f`.
+    /// call, so it is no `.f`. Where the receiver's spelling fixes its type `T`
+    /// and `T`'s own `impl` declares `f`, it is `T.f`: `T` itself, and `self`
+    /// in an `impl` of `T`.
     pub fn idents(&self) -> HashSet<String> {
-        let mut tokens = (self.bodies.iter())
-            .flat_map(|(_, _, range, _)| &self.tokens[range.clone()])
-            .peekable();
         let homes = crate::prelude::TYPE_HOME_FNS
             .iter()
             .chain(crate::prelude::TYPE_HOME_BUILT_FNS);
         let home_fn = |s: &str| homes.clone().any(|(_, f)| *f == s);
-        let mut dot = false;
         let mut out = HashSet::new();
         let mut buf = String::new();
-        while let Some(t) = tokens.next() {
-            if let Tok::Ident(s) = &t.tok {
-                let call = tokens
-                    .peek()
-                    .is_some_and(|n| matches!(n.tok, Tok::LParen | Tok::Lt));
-                if dot && call && home_fn(s) {
+        for (_, _, range, head) in &self.bodies {
+            let tokens = &self.tokens[range.clone()];
+            let of = std::cell::OnceCell::new();
+            for (i, t) in tokens.iter().enumerate() {
+                let Tok::Ident(s) = &t.tok else { continue };
+                let before = |n: usize| i.checked_sub(n).map(|j| &tokens[j].tok);
+                let call =
+                    (tokens.get(i + 1)).is_some_and(|n| matches!(n.tok, Tok::LParen | Tok::Lt));
+                if before(1) == Some(&Tok::Dot) && call && home_fn(s) {
+                    let ty = match before(2) {
+                        Some(Tok::Ident(r)) if before(3) != Some(&Tok::Dot) => match &**r {
+                            "self" => *of.get_or_init(|| self.impl_of((*head)?)),
+                            r => Some(r),
+                        },
+                        _ => None,
+                    };
+                    let rows = crate::prelude::TYPE_HOME_FNS;
                     buf.clear();
+                    buf.push_str(ty.filter(|t| rows.contains(&(*t, &**s))).unwrap_or(""));
                     buf.push('.');
                     buf.push_str(s);
                     if !out.contains(&buf) {
@@ -160,9 +170,26 @@ impl Skimmed {
                     out.insert(s.to_string());
                 }
             }
-            dot = t.tok == Tok::Dot;
         }
         out
+    }
+
+    /// The name of the type the impl block of `head` ([`Skimmed::head`]) is
+    /// for: the last name outside every `<..>` between its `impl` and its `{`.
+    fn impl_of(&self, head: ((usize, usize), (usize, usize))) -> Option<&str> {
+        let at = |p: (usize, usize)| self.tokens.partition_point(|t| (t.line, t.col) < p);
+        let mut depth = 0i32;
+        let mut of = None;
+        for t in &self.tokens[at(head.0)..at(head.1)] {
+            match &t.tok {
+                Tok::Lt => depth += 1,
+                Tok::Gt => depth -= 1,
+                Tok::Shr => depth -= 2,
+                Tok::Ident(s) if depth == 0 => of = Some(&**s),
+                _ => {}
+            }
+        }
+        of
     }
 
     /// The method-form names the module answers to, which [`body`] reads.
@@ -850,7 +877,7 @@ fn build(
         lemmas: Vec::new(),
         theorem_imports: Default::default(),
         logic: None,
-        run_queue: None,
+        instance_state: std::sync::Arc::default(),
         log_level: DEFAULT_LOG_LEVEL,
         log_sink: LogSink::Stderr,
         // The loader fills this once every module is linked.
@@ -1002,6 +1029,7 @@ struct TypeParts {
     line: usize,
     name: String,
     type_params: Vec<TypeParam>,
+    type_bounds: crate::ast::Bounds,
     base: Type,
     predicate: Option<Expr>,
     preds: Vec<(String, Expr)>,
@@ -2468,6 +2496,7 @@ impl<'a> Build<'a> {
                     name: synthetic.clone(),
                     doc: None,
                     type_params: Vec::new(),
+                    type_bounds: Default::default(),
                     base: std::mem::replace(&mut field.ty, Type::Named(synthetic.into())),
                     predicate: Some(pred),
                     members: Vec::new(),
@@ -2492,6 +2521,7 @@ impl<'a> Build<'a> {
                 module: None,
                 doc: None,
                 type_params: t.type_params,
+                type_bounds: t.type_bounds,
                 base,
                 predicate: t.predicate,
                 members: Vec::new(),
@@ -2509,14 +2539,7 @@ impl<'a> Build<'a> {
         let line = self.line();
         self.at += 1;
         let name = self.ident();
-        // A declaration's parameter bound by a name is a const parameter of
-        // that refined integer type ([`crate::ctor::refine_kinds`]).
-        let (mut type_params, bounds) = self.type_param_binder(true);
-        for tp in &mut type_params {
-            tp.refined = bounds
-                .get(&tp.name)
-                .and_then(|b| Some(b.last()?.protocol.clone()));
-        }
+        let (type_params, type_bounds) = self.type_param_binder(true);
         let mark = self.scope(&type_params);
         self.eat(&Tok::Eq);
         // The collector is what makes `where` legal in field position.
@@ -2530,6 +2553,7 @@ impl<'a> Build<'a> {
             line,
             name,
             type_params,
+            type_bounds,
             base,
             predicate,
             preds,
@@ -2678,15 +2702,8 @@ impl<'a> Build<'a> {
     fn scope(&mut self, type_params: &[TypeParam]) -> (usize, usize) {
         use crate::ast::Kind;
         let mark = self.consts.mark();
-        // A refined parameter's kind is `Type` until `ctor::refine_kinds` reads its
-        // refinement, and it is a constant.
-        let typed = |tp: &TypeParam| match tp.kind {
-            Kind::Ctor => true,
-            Kind::Type => tp.refined.is_none(),
-            _ => false,
-        };
-        let consts = (type_params.iter())
-            .filter(|tp| tp.kind.int_type().is_some() || tp.refined.is_some() || typed(tp));
+        let typed = |tp: &TypeParam| matches!(tp.kind, Kind::Ctor | Kind::Type);
+        let consts = (type_params.iter()).filter(|tp| tp.kind.int_type().is_some() || typed(tp));
         for tp in consts {
             self.consts.push(&tp.name, typed(tp));
         }
@@ -5090,9 +5107,9 @@ test \"t\" {{ assert(c(1) == 1) }}"
         (crate::prelude::METHODS.iter()).map(|m| (m.name, m.internal()))
     }
 
-    /// A member that a type or a protocol of the module declares takes a method-form
+    /// A member that a protocol of the module declares takes a method-form
     /// builtin's name; a function or an import of that name takes nothing, since a dot
-    /// call never reaches it.
+    /// call never reaches it, nor does a type's own, which the check finds by its receiver.
     #[test]
     fn only_a_member_takes_a_method_builtin_name() {
         let main =
@@ -5113,7 +5130,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
                 ),
                 (
                     format!("impl T {{ fn {surface}(self) -> Int64 {{ return 1 }} }}"),
-                    surface,
+                    internal,
                 ),
             ] {
                 let p = parse_src(&(item.clone() + &main(surface)));

@@ -2669,7 +2669,7 @@ mod tests {
                         continue;
                     }
                     // A member without `self` is reached as `Array.wrap` alone.
-                    let rows = (imp.methods.iter())
+                    let rows = (imp.methods.iter().chain(&imp.places))
                         .filter(|m| m.params.first().is_some_and(|p| p.name == "self"))
                         .map(|m| (key.to_string(), m.name.to_string()));
                     match program.globals.is_empty() {

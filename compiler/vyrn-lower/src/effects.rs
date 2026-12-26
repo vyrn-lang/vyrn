@@ -520,8 +520,12 @@ impl Judged<'_> {
 
     /// [`StateUse`] of every frame of `refs` with a row, by frame id. It takes the
     /// judgment so the write sets move rather than copy.
-    fn into_state_uses(self, refs: &[&Body], queue: Option<&str>) -> HashMap<FnId, StateUse> {
-        let steps = self.state_steps(refs, queue);
+    fn into_state_uses(
+        self,
+        refs: &[&Body],
+        kept: &[vyrn_frontend::ast::Name],
+    ) -> HashMap<FnId, StateUse> {
+        let steps = self.state_steps(refs, kept);
         let mut out: HashMap<FnId, StateUse> = HashMap::with_capacity(refs.len());
         for ((((b, e), Fact(_, mut writes, opens, _)), step), f) in (refs.iter().zip(&self.effects))
             .zip(self.solved)
@@ -546,16 +550,17 @@ impl Judged<'_> {
     /// Per body, the body it reaches module state through on a shortest call
     /// path to a body whose own statements touch it. `None` for such a body
     /// and for one that reaches no module state. The path passes no frame of
-    /// the run queue's module, `queue` ([`vyrn_frontend::ast::Program::run_queue`]):
-    /// the run queue is each instance's scheduler, and a handler that joins a
-    /// task still runs under `--workers`.
-    fn state_steps(&self, refs: &[&Body], queue: Option<&str>) -> Vec<Option<usize>> {
-        // A served frame past `refs` has no body to name its module, so it is not the queue.
-        let queue =
-            |i: usize| queue.is_some() && refs.get(i).is_some_and(|b| b.file.as_deref() == queue);
-        let touches = |i: usize| self.effects[i].has(Effect::ModuleState) && !queue(i);
+    /// a module of `kept` ([`vyrn_frontend::ast::Program::instance_state`]), so a
+    /// handler that joins a task or fetches still runs under `--workers`.
+    fn state_steps(&self, refs: &[&Body], kept: &[vyrn_frontend::ast::Name]) -> Vec<Option<usize>> {
+        // A served frame past `refs` has no body to name its module, so it is none of them.
+        let kept = |i: usize| {
+            let file = refs.get(i).and_then(|b| b.file.as_deref());
+            file.is_some_and(|f| kept.iter().any(|k| *k == f))
+        };
+        let touches = |i: usize| self.effects[i].has(Effect::ModuleState) && !kept(i);
         let mut depth: Vec<Option<usize>> = (0..self.frames.len())
-            .map(|i| (self.frames[i].own.has(Effect::ModuleState) && !queue(i)).then_some(0))
+            .map(|i| (self.frames[i].own.has(Effect::ModuleState) && !kept(i)).then_some(0))
             .collect();
         let mut steps = vec![None; self.frames.len()];
         // Round `r` gives depth `r` to each touching body with an edge to depth
@@ -1501,7 +1506,7 @@ pub(crate) fn judge_built<R>(
     );
     (
         r,
-        judged.into_state_uses(&refs, program.run_queue.as_deref()),
+        judged.into_state_uses(&refs, &program.instance_state),
         Ran(()),
     )
 }

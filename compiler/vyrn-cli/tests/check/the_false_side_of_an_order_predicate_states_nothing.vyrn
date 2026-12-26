@@ -1,0 +1,12 @@
+// Only the true side of a branch on an order predicate holds its fact, and
+// only for the order the call names.
+import { Asc, Desc, lowerBound, sorted } from "std/order"
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [1, 3]
+    if sorted<Asc<Int64>>(xs) {
+        return lowerBound<Desc<Asc<Int64>>>(xs, 3)
+    } else {
+        return lowerBound<Asc<Int64>>(xs, 3)
+    }
+}

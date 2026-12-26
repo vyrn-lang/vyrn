@@ -1,0 +1,83 @@
+// Dates as text, calendar arithmetic, and the clocks of time zones.
+import { print } from "std/io"
+import { isNone } from "std/option"
+import {
+    addDays,
+    addMonths,
+    Civil,
+    dayNumber,
+    formatDate,
+    formatHttp,
+    formatIso,
+    fromMillis,
+    parseDate,
+    parseDateTime,
+    parseHttp,
+    parseIso,
+    toMillis,
+    weekday,
+} from "std/time"
+import { zone, zoneNames } from "std/zone"
+
+fn millis(s: String) -> String {
+    return match parseIso(s) {
+        Some(i) => "\{toMillis(i)}",
+        None => "none",
+    }
+}
+
+fn main() -> Int64 {
+    let texts: Array<String> = [
+        "1970-01-01",
+        "2024-02-29T12:00:00Z",
+        "2024-02-29 14:00:00.250+02:00",
+        "1969-12-31T23:59:59.9999z",
+        "-000001-12-31",
+        "+275760-09-13T00:00:00Z",
+        "+275760-09-13T00:00:00.001Z",
+        "2023-02-29",
+        "2024-02-29T12:00",
+        "2024-02-29T24:00Z",
+        "2024-02-29T12:00:00Z ",
+    ]
+    for s in texts {
+        print("\{s} \{millis(s)}")
+    }
+    for ms in [-1, 0, 253402300800000, -8640000000000000] {
+        print(formatIso(fromMillis(ms)))
+    }
+    for s in ["Sun, 06 Nov 1994 08:49:37 GMT", "6 Nov 1994 08:49:37 GMT", "06 Nov 1994 10:49:37 +0200", "Sun, 31 Feb 1994 08:49:37 GMT"] {
+        match parseHttp(s) {
+            Some(i) => print(formatHttp(i)),
+            None => print("none"),
+        }
+    }
+
+    // Every day number goes to a date and back, over eight centuries.
+    let mut wrong = 0
+    for n in -146097..146097 {
+        if dayNumber(addDays(Civil { year: 1970, month: 1, day: 1 }, n)) != n {
+            wrong = wrong + 1
+        }
+    }
+    let Some(d) = parseDate("2024-01-31") else { return 1 }
+    print("\{formatDate(addMonths(d, 1))} \{formatDate(addMonths(d, -13))} \{weekday(d)}")
+
+    for name in ["Europe/Kyiv", "America/New_York", "Asia/Kathmandu", "Australia/Lord_Howe", "UTC"] {
+        let Some(z) = zone(name) else { return 2 }
+        for s in ["1900-01-01T00:00:00Z", "2024-01-15T12:00:00Z", "2060-07-15T12:00:00Z"] {
+            let Some(i) = parseIso(s) else { return 3 }
+            print("\{z.name} \{z.formatIso(i)} \{z.offsetAt(i).abbreviation}")
+        }
+    }
+
+    // A time the clocks skip, one they show twice, and a plain one.
+    let Some(kyiv) = zone("Europe/Kyiv") else { return 4 }
+    for s in ["2024-03-31T03:30", "2024-10-27T03:30", "2024-07-01T09:00"] {
+        let Some(t) = parseDateTime(s) else { return 5 }
+        print("\{s} \{formatIso(kyiv.instantOf(t))}")
+    }
+    print(isNone(zone("Mars/Olympus")))
+    print(zoneNames().length)
+    return wrong
+}

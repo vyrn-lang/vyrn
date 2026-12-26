@@ -1,0 +1,49 @@
+// A type's own `push`, `pop` and `remove` answer its values alone: an `Array`
+// and a `Map` beside it keep theirs, inside the type's module too.
+import { print } from "std/io"
+
+type History = { pages: Array<String>, seen: Map<String, Int64> }
+
+impl History {
+    fn push(modify self, page: String) -> Int64 {
+        self.pages.push(page.copy())
+        self.seen[page.copy()] = (self.seen[page] ?? 0) + 1
+        return self.pages.length
+    }
+
+    fn pop(modify self) -> Option<String> {
+        return self.pages.pop()
+    }
+
+    fn remove(modify self, page: String) -> Bool {
+        return self.seen.remove(page)
+    }
+}
+
+// `nth` of the map's keys is a place, so a `for` reads each key where it is.
+impl Iterate for History {
+    fn size(self) -> Int64 {
+        return self.seen.length
+    }
+    fn nth(self, i: Int64) -> read String {
+        return self.seen.nth(i)
+    }
+}
+
+type Tab = { history: History }
+
+fn main() -> Int64 {
+    let mut h = History { pages: [], seen: [:] }
+    h.push("a")
+    h.push("b")
+    let n = h.push("a")
+    let mut tab = Tab { history: h.copy() }
+    tab.history.push("c")
+    for page in tab.history {
+        print(page)
+    }
+    print(h.pop() ?? "none")
+    print(h.remove("a"))
+    print(h.remove("a"))
+    return n + h.pages.length + tab.history.pages.length
+}

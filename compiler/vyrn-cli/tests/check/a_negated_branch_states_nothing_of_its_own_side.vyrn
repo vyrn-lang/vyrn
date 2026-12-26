@@ -1,0 +1,17 @@
+// The `then` side of `!m.has(k)` holds no key, and a removal ends what the
+// other side holds.
+import { Key } from "std/keys"
+
+fn need(m: Map<Int64, Int64>, k: Key<m>) -> Int64 {
+    return m.get(k)
+}
+
+fn main() -> Int64 {
+    let mut m: Map<Int64, Int64> = [1: 2]
+    let k = 1
+    if !m.has(k) {
+        return need(m, k)
+    }
+    m.remove(k)
+    return need(m, k)
+}
