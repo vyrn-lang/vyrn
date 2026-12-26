@@ -3568,7 +3568,11 @@ impl<'a> Build<'a> {
         let (variant, _) = pat.variant().expect("a `let` pattern is a variant");
         let msg = format!("let `{variant}(..)` did not match");
         let (variant, binds) = match (pat, &scrut) {
-            (Written::Flat(v, binds, _), Expr::Var { .. }) if els.is_none() => (v, binds),
+            (Written::Flat(v, binds, _), Expr::Var { .. })
+                if els.is_none() && binds.iter().any(|b| b.name != "_") =>
+            {
+                (v, binds)
+            }
             (pat, _) => {
                 let fail = Expr::call(crate::ast::PANIC_AT, vec![Expr::str(msg)], line);
                 let fail = Block {
@@ -3588,7 +3592,7 @@ impl<'a> Build<'a> {
             }
         };
         let mut stmts = Vec::new();
-        for (j, b) in binds.iter().enumerate() {
+        for (j, b) in (binds.iter().enumerate()).filter(|(_, b)| b.name != "_") {
             let arm_binds: Vec<Binder> = binds
                 .iter()
                 .enumerate()
@@ -3596,7 +3600,7 @@ impl<'a> Build<'a> {
                     if k == j {
                         b.clone()
                     } else {
-                        Binder::synthetic(format!("@rl{k}"))
+                        Binder::synthetic("_")
                     }
                 })
                 .collect();

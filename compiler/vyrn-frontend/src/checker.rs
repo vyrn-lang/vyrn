@@ -6340,16 +6340,8 @@ impl<'a> Checker<'a> {
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
         let decl = self.decl(name);
-        // A union's given member rebuilds the case its receiver already is.
-        let given = || {
-            self.lookup(scope, "self").is_some_and(|b| {
-                let of = crate::types::type_key(&b.ty);
-                let mut own = of.iter().flat_map(|k| self.impls.of_key(k));
-                own.any(|i| i.derived && self.owns_frame(i))
-            })
-        };
         let private = decl.and_then(|d| d.first_private_field());
-        if let Some(f) = private.filter(|_| !given()) {
+        if let Some(f) = private.filter(|_| !self.in_derived(scope)) {
             self.field_visible(&Type::Named(name.into()), f, "build", line)?;
         }
         // A generation record has no declaration; `types::record_fields` states its
@@ -6688,6 +6680,7 @@ impl<'a> Checker<'a> {
         fn_ret: Option<&Type>,
         stmt_pos: bool,
     ) -> Result<Type, Diagnostic> {
+        let derived = self.in_derived(scope);
         let of = |arm: &MatchArm| {
             let (vname, bind, at) = match &arm.pattern {
                 Pattern::Variant(n, b, at) => (n.clone(), b.clone(), at.start()),
@@ -6718,6 +6711,13 @@ impl<'a> Checker<'a> {
             let Some(ev) = evs.iter().find(|v| v.name == vname) else {
                 return Err(self.not_a_variant(&vname, sty, evs, line, at));
             };
+            if let Some(m) = crate::types::case_named(sty, &vname, self).filter(|_| !derived) {
+                let fields = crate::types::case_fields(&m, self);
+                for (b, f) in bind.iter().zip(&fields).filter(|(b, _)| b.name != "_") {
+                    let at = if b.line == 0 { line } else { b.line };
+                    self.field_visible(&m, &f.name, "match", at)?;
+                }
+            }
             if ev.payload.len() != bind.len() {
                 return Err(cerr!(
                     line,
@@ -6730,6 +6730,16 @@ impl<'a> Checker<'a> {
             Ok((bind, &ev.payload[..]))
         };
         self.check_arms(arms, line, scope, expected, fn_ret, stmt_pos, &of)
+    }
+
+    /// Whether the body being checked is a member derived for the type of its
+    /// `self`, which reads the private fields of every case.
+    fn in_derived(&self, scope: &Scope) -> bool {
+        self.lookup(scope, "self").is_some_and(|b| {
+            let of = crate::types::type_key(&b.ty);
+            let mut own = of.iter().flat_map(|k| self.impls.of_key(k));
+            own.any(|i| i.derived && self.owns_frame(i))
+        })
     }
 
     /// Checks the pattern of an arm over `sty`, whose base is the scalar

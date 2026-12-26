@@ -472,6 +472,13 @@ impl Tree<'_> {
                 return b.clone();
             }
         }
+        let any = |k: &Option<Pat>| match k {
+            Some(Pat::Bind(b)) => b.name == "_",
+            _ => k.is_none(),
+        };
+        if kids.iter().all(any) {
+            return Binder::synthetic("_");
+        }
         let name = format!("@{}", self.parts);
         self.parts += 1;
         for (r, k) in next.iter_mut().zip(kids) {
