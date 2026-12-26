@@ -8633,30 +8633,26 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
     // protocol member a dot call spells.
     let (mut built, mut dotted_impl) = (Vec::new(), Vec::new());
     let mut note = |name: &str, dot: bool| {
-        let (set, t) = match dot {
-            true => {
-                let rows = crate::prelude::TYPE_HOME_BUILT_FNS.iter();
-                let Some((t, _)) = rows.into_iter().find(|(_, f)| *f == name) else {
-                    return;
-                };
-                (&mut dotted_impl, *t)
-            }
-            false => {
-                // Only a container a builtin builds has a home of this kind.
-                let Some(Type::App(Head::Intrinsic(k), _)) =
-                    crate::prelude::signature(name).map(|f| &f.ret)
-                else {
-                    return;
-                };
-                let k = k.name();
-                let Some((t, _)) = crate::prelude::TYPE_HOMES.iter().find(|(t, _)| *t == k) else {
-                    return;
-                };
-                (&mut built, *t)
+        let add = |set: &mut Vec<&'static str>, t| {
+            if !set.contains(&t) {
+                set.push(t);
             }
         };
-        if !set.contains(&t) {
-            set.push(t);
+        if dot {
+            for (t, _) in (crate::prelude::TYPE_HOME_BUILT_FNS.iter()).filter(|(_, f)| *f == name) {
+                add(&mut dotted_impl, *t);
+            }
+            return;
+        }
+        // Only a container a builtin builds has a home of this kind.
+        let Some(Type::App(Head::Intrinsic(k), _)) =
+            crate::prelude::signature(name).map(|f| &f.ret)
+        else {
+            return;
+        };
+        let k = k.name();
+        if let Some((t, _)) = crate::prelude::TYPE_HOMES.iter().find(|(t, _)| *t == k) {
+            add(&mut built, *t);
         }
     };
     for m in modules {
