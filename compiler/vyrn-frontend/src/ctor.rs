@@ -776,7 +776,7 @@ fn derive_members(program: &mut Program) {
         let (members, unread) = match &types {
             Some(types) if derives.is_empty() => {
                 let absent = unread_members(program, imp, &td.base, types);
-                (members.into_iter()).partition(|f| !absent.contains(&*f.name))
+                (members.into_iter()).partition(|f| !absent.contains(&&*f.name))
             }
             _ => (members, Vec::new()),
         };
@@ -818,23 +818,29 @@ fn derive_members(program: &mut Program) {
 /// The members of `imp`'s protocol that a case of the union `base` implements and
 /// the load left unread, because the program calls none of that name: its impl
 /// lists the member, and the program holds no function of it.
-fn unread_members(
-    program: &Program,
+fn unread_members<'p>(
+    program: &'p Program,
     imp: &ImplBlock,
     base: &Type,
     types: &dyn crate::types::Decls,
-) -> HashSet<String> {
-    let cases = crate::types::written_cases(base, types).unwrap_or_default();
-    let keys: Vec<_> = cases.iter().map(crate::types::type_key).collect();
-    let held: HashSet<&str> = program.functions.iter().map(|f| &*f.name).collect();
-    (program.impls.iter())
-        .filter(|i| i.protocol == imp.protocol && keys.contains(&crate::types::type_key(&i.ty)))
+) -> Vec<&'p str> {
+    let Some(cases) = crate::types::written_cases(base, types) else {
+        return Vec::new();
+    };
+    // The root's own members are all read.
+    let of_a_case = |i: &&ImplBlock| {
+        if i.module.is_none() || i.protocol != imp.protocol {
+            return false;
+        }
+        let key = crate::types::type_key(&i.ty);
+        cases.iter().any(|c| crate::types::type_key(c) == key)
+    };
+    (program.impls.iter().filter(of_a_case))
         .flat_map(|i| i.methods.iter().map(move |m| (i, m)))
         .filter(|(i, m)| {
-            i.member(&m.name)
-                .is_some_and(|n| !held.contains(n.as_str()))
+            (i.member(&m.name)).is_some_and(|n| program.functions.iter().all(|f| *f.name != *n))
         })
-        .map(|(_, m)| m.name.to_string())
+        .map(|(_, m)| &*m.name)
         .collect()
 }
 
