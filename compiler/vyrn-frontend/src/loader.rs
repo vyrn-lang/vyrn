@@ -6629,12 +6629,23 @@ fn resolve_aliases(
             .filter(|d| !d.injected)
             .map(|d| d.name.to_string())
             .collect();
+        // A protocol starts the flattened names of its members, which end it at
+        // their first `$` (`types::impl_method_name`), so it is renamed as
+        // another module's would be.
+        for p in m
+            .program
+            .protocols
+            .iter()
+            .filter(|p| names.contains(&p.name))
+        {
+            rename_apart(&mut foreign_renames, key, &p.name);
+        }
         // No `minted` entry: `rename_apart` mints only `x__fromN`, which has
         // no `$`, and touching `minted` here would defeat its lazy fill.
         let into = foreign_renames.entry(key.clone()).or_default();
         for n in names {
             let linked = format!("{prefix}{n}");
-            into.insert(n, linked);
+            into.entry(n).or_insert(linked);
         }
     }
 

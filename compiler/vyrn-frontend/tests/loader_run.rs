@@ -34,6 +34,7 @@ const RT_FILES: &[(&str, &str)] = &[
         include_str!("../../../std/strings.vyrn"),
     ),
     ("std/hash.vyrn", include_str!("../../../std/hash.vyrn")),
+    ("std/crypto.vyrn", include_str!("../../../std/crypto.vyrn")),
     (
         "std/runtime.vyrn",
         include_str!("../../../std/runtime.vyrn"),
@@ -597,6 +598,66 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
                         let l = if t > 0 { Loading(200) } else { Idle } \n\
                         return t + n(m[\"b\"] ?? Idle) + n(l) }";
         assert_eq!(run_multi(root, &[("lib.vyrn", lib)]), Ok(255));
+    }
+
+    /// A member's flattened name starts with its protocol's and ends that at its first `$`, so a
+    /// protocol the link renames holds none, in a module with a reserved prefix (`crypto$`) too.
+    #[test]
+    fn one_type_implements_two_modules_protocols_of_one_name() {
+        let std_and_own = r#"
+import { Hasher as StdHasher, Hmac, hmac } from "std/crypto"
+protocol Hasher {
+    fn finish(self) -> Int64 where value >= 0
+}
+type Sum = { n: Int64 }
+impl Hasher for Sum {
+    fn finish(self) -> Int64 where value >= 0 { return if self.n > 0 { self.n } else { 0 } }
+}
+impl StdHasher for Sum {
+    let BLOCK: Int64 = 4
+    fn start() -> Sum { return Sum { n: 0 } }
+    fn update(modify self, data: Array<UInt8>) {
+        for b in data {
+            self.n = self.n + Int64(b)
+        }
+    }
+    fn finish(consume self) -> Array<UInt8> { return [UInt8(self.n & 255)] }
+}
+fn total<H: Hasher>(h: H) -> Int64 where value >= 0 {
+    return h.finish()
+}
+fn main() -> Int64 {
+    let mut m: Hmac<Sum> = hmac([1])
+    m.update([2])
+    return Int64(m.finish()[0]) + total(Sum { n: 7 })
+}"#;
+        assert_eq!(run_multi(std_and_own, &[]), Ok(83));
+
+        let decl = "fn size(self) -> Int64";
+        let a = format!(
+            "export protocol Weighs {{ {decl} where value >= 0 }}\n\
+             export fn sizeA<T: Weighs>(x: T) -> Int64 where value >= 0 {{ return x.size() }}"
+        );
+        let b = format!(
+            "export protocol Weighs {{ {decl} }}\n\
+             export fn sizeB<T: Weighs>(x: T) -> Int64 {{ return x.size() + 100 }}"
+        );
+        let c = "import { Weighs } from \"./a\"\nexport type Box = { export n: Int64 }\n\
+                 impl Weighs for Box { fn size(self) -> Int64 where value >= 0 { return 1 } }";
+        let d = "import { Weighs } from \"./b\"\nimport { Box } from \"./c\"\n\
+                 impl Weighs for Box { fn size(self) -> Int64 { return 2 } }\n\
+                 export fn boxed(b: Box) -> Int64 { return b.n }";
+        let root = "import { Box } from \"./c\"\nimport { boxed } from \"./d\"\n\
+                    import { sizeA } from \"./a\"\nimport { sizeB } from \"./b\"\n\
+                    fn main() -> Int64 { let b = Box { n: 100 }\n\
+                    return sizeA(b) + sizeB(b) + boxed(b) }";
+        let files = [
+            ("a.vyrn", a.as_str()),
+            ("b.vyrn", b.as_str()),
+            ("c.vyrn", c),
+            ("d.vyrn", d),
+        ];
+        assert_eq!(run_multi(root, &files), Ok(203));
     }
 
     #[test]
