@@ -302,20 +302,16 @@ fn last_owner(top: &Body) -> std::collections::HashSet<NodeId> {
 }
 
 /// Whether `value` is the parser's write-back form over a part of `root`: a
-/// rebuilding call whose receiver is `root.f` or `root[i]`.
+/// rebuilding call whose receiver is a place under `root`, at any depth.
 fn writes_back(value: &Expr, root: &str) -> bool {
     let Expr::Call { name, args, .. } = value else {
         return false;
     };
-    let rooted = |e: &Expr| matches!(e, Expr::Var { name, .. } if name == root);
+    let part = |e: &&Expr| !matches!(e, Expr::Var { .. });
     vyrn_frontend::prelude::rebuilds(name)
-        && match args.first() {
-            Some(Expr::Field { expr, .. }) => rooted(expr),
-            Some(Expr::Call { name, args, .. }) => {
-                name == "@at" && args.first().is_some_and(rooted)
-            }
-            _ => false,
-        }
+        && (args.first().filter(part))
+            .and_then(vyrn_frontend::project::place_root)
+            .is_some_and(|r| r == root)
 }
 
 /// The name a place is rooted at, as a value. `None` for module state.
@@ -1096,7 +1092,11 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                 // callee with no parameters has no receiver slot.
                 let dot = usize::from(form.has_receiver() && !d.params.is_empty());
                 if d.params.len() != args.len() {
-                    let (want, got) = (d.params.len() - dot, args.len() - dot);
+                    let (most, got) = (d.params.len() - dot, args.len() - dot);
+                    let want = match d.defaults {
+                        0 => most.to_string(),
+                        n => format!("{} to {most}", most - n),
+                    };
                     return Some(rule!(CallArity, shown, want, got));
                 }
                 // A type argument to a callee that declares none would look
@@ -3536,6 +3536,7 @@ impl<'a> Builder<'a> {
                         borrow_root(&sv, owns),
                         &mut body,
                     )?;
+                    self.name_success(&arm.pattern, &binds, scrutinee);
                     self.alias(&arm.alias);
                     let ArmBody::Expr(ae) = &arm.body else {
                         return gap("a block arm under a returned match", *mline);
@@ -3916,7 +3917,9 @@ impl<'a> Builder<'a> {
         };
         let nested = !base.is_empty();
         match leaf {
-            Step::Field(field) => self.set_field(at, &quoted, field, value, sid, line, col, out),
+            Step::Field(field) => {
+                self.set_field(at, (name, &quoted), field, value, sid, line, col, out)
+            }
             Step::Index(index) => self.index_set(
                 at, name, &quoted, index, value, sid, nested, whole, line, col, out,
             ),
@@ -5223,13 +5226,13 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    /// A store into `field` of the place `base`, a part of a root that the
+    /// A store into `field` of the place `base`, a part of `root` that the
     /// reader wrote as `quoted`.
     #[allow(clippy::too_many_arguments)]
     fn set_field(
         &mut self,
         base: (Place, Type),
-        quoted: &str,
+        (root, quoted): (&str, &str),
         field: &str,
         value: &'a Expr,
         sid: NodeId,
@@ -5245,7 +5248,7 @@ impl<'a> Builder<'a> {
         out.push(St::Store {
             place: Place::Field(Box::new(base), field.to_string()),
             value: v,
-            old: self.old_for(&fty, value, quoted, releases),
+            old: self.old_for(&fty, value, root, releases),
             line,
             col,
             site: Site::Node(sid),
@@ -6434,6 +6437,19 @@ impl<'a> Builder<'a> {
         Val::Name(res)
     }
 
+    /// Makes a refusal about the value `a ?? b` hands on quote it as `a`, the
+    /// scrutinee the reader wrote.
+    fn name_success(&mut self, p: &Pattern, binds: &[Name], scrutinee: &Expr) {
+        let (Pattern::Success(_), [n]) = (p, binds) else {
+            return;
+        };
+        // Only a borrow of heap is ever refused.
+        let info = &self.body.names[n.index()];
+        if info.borrow && self.owns(&info.ty) {
+            self.body.names[n.index()].path = self.reader_path(scrutinee);
+        }
+    }
+
     /// Binds a pattern's names: owned binders when the match consumed its
     /// scrutinee, borrowed places otherwise. `from` is the scrutinee's name
     /// where the construct did not consume it: a binder over a borrow carries
@@ -7063,9 +7079,14 @@ impl<'a> Builder<'a> {
         if let Some(n) = self.lookup(callee) {
             return is_fn(&self.body.names[n.index()].ty);
         }
-        self.declared(callee).is_none()
-            && (self.program.globals.iter())
-                .any(|g| g.name == callee && g.ty.as_ref().is_some_and(is_fn))
+        self.declared(callee).is_none() && self.state_fn(callee).is_some()
+    }
+
+    /// The type of the module state `name` where it holds a function value.
+    fn state_fn(&self, name: &str) -> Option<Type> {
+        let ty = global_ty(self.program, self.own, name)?;
+        let of = vyrn_frontend::types::resolved(&ty, self.proto.types());
+        matches!(&*of, Type::Fn(..)).then(|| ty.clone())
     }
 
     /// The type a forced `lazy` field read yields, where it owns heap.
@@ -7992,7 +8013,7 @@ impl<'a> Builder<'a> {
         if self.in_module_state(e) {
             return self.read_val(e, out);
         }
-        self.take_place_at(e, out, Some((line, kw)))
+        self.take_place(e, out, (line, kw))
     }
 
     /// Whether `e` is module state or a place inside it. Nothing may take module
@@ -8007,8 +8028,8 @@ impl<'a> Builder<'a> {
 
     /// Refuses a prefix `consume` of a borrow (a `read` or `modify` parameter,
     /// a capture), which would hand somebody else's buffer away. Stated at
-    /// the keyword: the write-back of `s.dense.push(i)` reaches
-    /// [`Builder::take_place`] with no `consume` and changes no owner. The
+    /// the keyword: the write-back of `s.dense.push(i)` has none and changes
+    /// no owner. The
     /// refusal names the root, as `movecheck::check_take` does; a heapless
     /// root is no borrow. Where the keyword sits at column `kw`, the edits
     /// copy the place instead ([`Builder::uncopy`]).
@@ -8060,54 +8081,61 @@ impl<'a> Builder<'a> {
         .then(|| (self.body.names[m].source.clone(), self.spelled(e)))
     }
 
-    /// A move out of a sub-place: `consume x.f`, or the receiver a rebuilding
-    /// builtin hands back (`s.dense.push(i)` is `s.dense = @push(s.dense, i)`).
-    /// The value leaves into an owned name and the base keeps a hole.
-    fn take_place(&mut self, e: &'a Expr, out: &mut Vec<St>) -> Result<Val, Gap> {
-        self.take_place_at(e, out, None)
+    /// Pins the indices of `place`, which the statements before `at` read: a
+    /// name that a later one changes is read into a temporary there.
+    fn pin(&mut self, place: &mut Place, at: usize, line: usize, out: &mut Vec<St>) {
+        let (Place::Field(b, _) | Place::Elem(b, _) | Place::Key(b, _)) = &mut *place else {
+            return;
+        };
+        self.pin(b, at, line, out);
+        let Place::Elem(_, i) = place else { return };
+        if let Val::Name(n) = *i {
+            if crate::kernel::modifies(&out[at..], Root::N(n), &self.body.names) {
+                let t = self.temp(self.body.names[n.index()].ty.clone(), line);
+                out.insert(at, St::Let(t, Rhs::Val(Val::Name(n))));
+                *i = Val::Name(t);
+            }
+        }
     }
 
-    /// [`Builder::take_place`], given the line and column of the `consume`
-    /// keyword where there is one: a `consume x.f` leaves a hole the base's
-    /// release walks around; the write-back form's store fills it. This is
-    /// where a binding's holes are stated.
-    fn take_place_at(
+    /// `consume x.f`, a move out of a sub-place, with the line and column of
+    /// the keyword. The value leaves into an owned name, and the base keeps a
+    /// hole its release walks around. This is where a binding's holes are
+    /// stated.
+    fn take_place(
         &mut self,
         e: &'a Expr,
         out: &mut Vec<St>,
-        keyword: Option<(usize, usize)>,
+        kw: (usize, usize),
     ) -> Result<Val, Gap> {
         let ty = self.ty_of(e)?.into_owned();
         let place = self.place(e, out)?;
         self.frame.pending_receiver = None;
-        if let Some(kw) = keyword {
-            if let Some((n, path)) = crate::kernel::root_of(&place) {
-                let fixes = self.uncopy(e, kw);
-                let key = (self.frame.stmt, n, path.clone());
-                self.body.consumes.entry(key).or_insert(fixes);
-                // A release's receiver is taken apart by its own release, which
-                // releases no `self` afterwards, so it needs no hole.
-                let bty = &self.body.names[n.index()].ty;
-                let module = self.body.file.as_deref();
-                let walk = match self.body.released == Some(n) {
-                    true => Err(None),
-                    false => vyrn_frontend::declared::hole_walk(self.proto, bty, &path, module),
-                };
-                match walk {
-                    Err(Some(t)) => {
-                        let p =
-                            vyrn_frontend::ast::place_path(e).map_or_else(String::new, |(_, p)| p);
-                        return self.taken_apart(&format!("consume {p}"), &t, kw);
-                    }
-                    Ok(()) if path.len() > 1 => {
-                        let hs = &mut self.body.names[n.index()].holes;
-                        if !hs.contains(&path) {
-                            hs.push(path);
-                            hs.sort();
-                        }
-                    }
-                    _ => {}
+        if let Some((n, path)) = crate::kernel::root_of(&place) {
+            let fixes = self.uncopy(e, kw);
+            let key = (self.frame.stmt, n, path.clone());
+            self.body.consumes.entry(key).or_insert(fixes);
+            // A release's receiver is taken apart by its own release, which
+            // releases no `self` afterwards, so it needs no hole.
+            let bty = &self.body.names[n.index()].ty;
+            let module = self.body.file.as_deref();
+            let walk = match self.body.released == Some(n) {
+                true => Err(None),
+                false => vyrn_frontend::declared::hole_walk(self.proto, bty, &path, module),
+            };
+            match walk {
+                Err(Some(t)) => {
+                    let p = vyrn_frontend::ast::place_path(e).map_or_else(String::new, |(_, p)| p);
+                    return self.taken_apart(&format!("consume {p}"), &t, kw);
                 }
+                Ok(()) if path.len() > 1 => {
+                    let hs = &mut self.body.names[n.index()].holes;
+                    if !hs.contains(&path) {
+                        hs.push(path);
+                        hs.sort();
+                    }
+                }
+                _ => {}
             }
         }
         let t = self.temp(ty, e.line());
@@ -8634,6 +8662,16 @@ impl<'a> Builder<'a> {
                 type_args,
                 id: _,
             } => {
+                // A refused call types no call over it: its own rows hold the
+                // refusal, and no finished program holds this value. A refused
+                // name ends its statement instead ([`Builder::stmt_list`]).
+                let refused = |e: &Expr| {
+                    matches!(e, Expr::Call { .. }) && self.types.get(&e.id()) == Some(&Type::Err)
+                };
+                if let Some(recv) = args.first().filter(|r| refused(e) && refused(r)) {
+                    self.val(recv, out)?;
+                    return Ok(Rhs::Val(Val::Lit(Lit::Opaque(Opaque::Unbound))));
+                }
                 if self.reads_an_element(name, args, e) {
                     return Ok(Rhs::Read(self.place(e, out)?));
                 }
@@ -8939,6 +8977,7 @@ impl<'a> Builder<'a> {
                         borrow_root(&sv, owns),
                         &mut body,
                     )?;
+                    self.name_success(&arm.pattern, &binds, scrutinee);
                     self.alias(&arm.alias);
                     match &arm.body {
                         ArmBody::Expr(ae) => {
@@ -9759,16 +9798,9 @@ impl<'a> Builder<'a> {
             // in a generator host (`Host::gen`). The host reads what it is
             // handed, so the guest keeps every argument it owns.
             vec![Capability::Read; args.len()]
-        } else if let Some(g) = self.program.globals.iter().find(|g| {
-            g.name == name
-                && matches!(
-                    &*vyrn_frontend::types::resolved(&g.ty.clone().unwrap_or(Type::Unit), decls),
-                    Type::Fn(..)
-                )
-        }) {
+        } else if let Some(ty) = self.state_fn(name) {
             // Module state of function type: borrowed out of the
             // global and called through, as a forced `lazy` field is.
-            let ty = g.ty.clone().unwrap_or(Type::Unit);
             let n = self.name(name, ty, false, line);
             out.push(St::Let(n, Rhs::Read(Place::Global(name.to_string()))));
             kind = Callee::Value(n);
@@ -9800,6 +9832,9 @@ impl<'a> Builder<'a> {
         }
         let mut vs = Vec::new();
         let mut temps_to_drop = Vec::new();
+        // The place the write-back form's receiver leaves, with the end of the
+        // statements that state it.
+        let mut left = None;
         // [`Rhs::Call`]'s `write_back`.
         let write_back = rebuilds
             && caps.first() == Some(&Capability::Consume)
@@ -9938,14 +9973,18 @@ impl<'a> Builder<'a> {
                 Val::Name(t)
             } else if *cap == Capability::Consume {
                 // The write-back form on module state (`books.push(b)`), a
-                // field or an element: the receiver leaves the place and the
-                // store after the call fills it.
+                // field or an element: the receiver leaves the place after
+                // the other arguments, which may read it, and the store after
+                // the call fills it.
                 if k == 0
                     && rebuilds
                     && (global || !matches!(a, Expr::Var { .. } | Expr::Consume { .. }))
                     && is_place_read(a)
                 {
-                    self.take_place(a, out)?
+                    let place = self.place(a, out)?;
+                    self.frame.pending_receiver = None;
+                    left = Some((place, out.len()));
+                    continue;
                 } else {
                     let v = self.val(a, out)?;
                     let union = union_ty(self, &v, k);
@@ -9986,6 +10025,15 @@ impl<'a> Builder<'a> {
                 true => forwarded.push((Arg::Val(v), *cap)),
                 false => vs.push((Arg::Val(v), *cap)),
             }
+        }
+        if let (Some((mut place, at)), Some(a)) = (left, args.first()) {
+            if at < out.len() {
+                self.pin(&mut place, at, a.line(), out);
+            }
+            let t = self.temp(self.ty_of(a)?.into_owned(), a.line());
+            out.push(St::Let(t, Rhs::Take(place)));
+            self.hold(t);
+            vs.insert(0, (Arg::Val(Val::Name(t)), Capability::Consume));
         }
         // The caller's line, which the call does not write
         // ([`vyrn_frontend::ast::Function::caller_line`]).

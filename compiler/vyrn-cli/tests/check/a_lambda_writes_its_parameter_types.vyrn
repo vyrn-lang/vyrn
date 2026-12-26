@@ -1,0 +1,22 @@
+// A lambda with every parameter typed needs no context. Where a slot gives a
+// type, the written one must be it, and one left out still needs the slot.
+fn apply(x: Int64, f: fn(Int64) -> Int64) -> Int64 {
+    return f(x)
+}
+
+fn main() -> Int64 {
+    let a = apply(1, (x: String) -> 2)
+    let f: fn(Int64) -> Int64 = (x: UInt8) -> 2
+    let g = (x: Int64, y) -> x
+    let h = (x: Missing) -> 1
+    let two = (x: Int64) -> {
+        if x > 1 {
+            return "many"
+        }
+        return x
+    }
+    let open = (x: Int64) -> {
+        return []
+    }
+    return a
+}

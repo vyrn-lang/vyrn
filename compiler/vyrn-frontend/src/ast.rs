@@ -1012,6 +1012,20 @@ pub fn owner_of(name: &str) -> Option<(&str, &str)> {
     }
 }
 
+/// The function that a call of `f` with `n` arguments calls where `f` takes
+/// more: it takes those `n`, and its body passes the next parameter's default.
+/// The parser declares one for each parameter with a default, beside `f`. No
+/// source spells an `@` in a name.
+pub fn short_name(f: &str, n: usize) -> String {
+    format!("{f}@{n}")
+}
+
+/// The function whose defaults `name` passes, where [`short_name`] made it.
+pub fn full_name(name: &str) -> Option<&str> {
+    let (f, n) = name.rsplit_once('@')?;
+    (!f.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then_some(f)
+}
+
 /// Reports whether `name` is a synthetic inline-refinement type, `Decl.field`.
 /// The parser names it that way and the loader renames only the parent, so a `.`
 /// marks it and a user type never holds one.
@@ -1924,6 +1938,11 @@ impl Function {
         (self.body.written_mut()).unwrap_or_else(|| panic!("`{name}` is given and emitted"))
     }
 
+    /// Whether [`short_name`] names the function, which no source declares.
+    pub fn is_short(&self) -> bool {
+        full_name(&self.name).is_some()
+    }
+
     /// Returns a function no source spells: line 0, column 0, in the root
     /// module, with no doc, type parameters or flags. A caller sets the rest
     /// with struct update.
@@ -2021,6 +2040,20 @@ pub struct Binder {
     pub id: Id,
 }
 
+/// A lambda's parameter: a binder, and its type where the lambda writes one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LambdaParam {
+    pub binder: Binder,
+    pub ty: Option<Type>,
+}
+
+impl std::ops::Deref for LambdaParam {
+    type Target = Binder;
+    fn deref(&self) -> &Binder {
+        &self.binder
+    }
+}
+
 /// The kind of a binding, as the editor shows it. `body_scope_descent!` reports
 /// it, so a reader of binding sites does not list the forms again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2076,6 +2109,9 @@ pub struct Param {
     /// The words of an `effects` clause after a `fn` type, as written: the most a
     /// function given here may do ([`crate::effects::Bound`]).
     pub effects: Option<Vec<String>>,
+    /// The text of the default, which a signature shows. The value is in the
+    /// body of a [`short_name`].
+    pub default: Option<String>,
 }
 
 /// A constant a type or a `match` arm spells: `"GET"`, `-1`, `true`.
@@ -3271,6 +3307,7 @@ impl Spellings {
 
     /// The name the declaration `linked` was written as.
     pub fn written<'a>(&'a self, linked: &'a str) -> &'a str {
+        let linked = full_name(linked).unwrap_or(linked);
         self.decls.get(linked).map_or(linked, |(w, _)| w)
     }
 
@@ -3337,8 +3374,10 @@ impl<'a> Speech<'a> {
     }
 
     /// The declaration `linked` as this sentence spells it: an impl method
-    /// `Filterable$Array$filter` as `Array.filter`.
+    /// `Filterable$Array$filter` as `Array.filter`, and a short function
+    /// ([`short_name`]) as its full one.
     pub fn name(&self, linked: &str) -> String {
+        let linked = full_name(linked).unwrap_or(linked);
         let written = self.table.written(linked);
         // A derived name (`derive$json$jsonEncoders$t..`) has more parts.
         let mut parts = written.split('$');
@@ -3690,10 +3729,11 @@ pub enum Expr {
         line: usize,
         id: Id,
     },
-    /// `x -> expr`, `(x, y) -> expr` or `x -> { block }`. The parameter types
-    /// come from the expected `fn` type; outer locals are captured by read.
+    /// `x -> expr`, `(x, y: T) -> expr` or `x -> { block }`. A parameter with
+    /// no type written takes the expected `fn` type's; outer locals are
+    /// captured by read.
     Lambda {
-        params: Vec<Binder>,
+        params: Vec<LambdaParam>,
         body: LambdaBody,
         line: usize,
         /// The column of the first token. With `line` it keys the lifted
@@ -3924,6 +3964,19 @@ macro_rules! stmt_slot {
 }
 
 impl Expr {
+    /// The types the node itself writes: a call's type arguments and a
+    /// lambda's parameter types.
+    pub fn types_mut(&mut self) -> impl Iterator<Item = &mut Type> {
+        let (args, params) = match self {
+            Expr::Call { type_args, .. } => (Some(type_args), None),
+            Expr::Lambda { params, .. } => (None, Some(params)),
+            _ => (None, None),
+        };
+        let args = args.into_iter().flatten().filter_map(Arg::ty_mut);
+        let params = params.into_iter().flatten();
+        args.chain(params.filter_map(|p| p.ty.as_mut()))
+    }
+
     /// Returns an integer literal with no id yet.
     pub fn int(n: i64) -> Self {
         Expr::Int(n, Id::NEW)
@@ -4069,24 +4122,6 @@ impl Stmt {
         }
     }
 
-    /// Returns the store `name <leaf> = value` at `line`, with `name` spelled
-    /// at column `col` and no node id yet.
-    pub fn store(
-        name: impl Into<String>,
-        leaf: Step,
-        value: Expr,
-        (line, col): (usize, usize),
-    ) -> Self {
-        Stmt::Store {
-            name: name.into(),
-            base: Vec::new(),
-            leaf,
-            value,
-            line,
-            id: Id::at(col),
-        }
-    }
-
     /// Returns `return value` at `line`, with no id yet.
     pub fn ret(value: Expr, line: usize) -> Self {
         Stmt::Return {
@@ -4130,6 +4165,7 @@ impl Param {
             col: 0,
             clause: None,
             effects: None,
+            default: None,
         }
     }
 
@@ -4537,7 +4573,7 @@ impl Numbering {
                 }
             }
             Expr::Lambda { params, body, .. } => {
-                self.binders(params.iter_mut().collect());
+                self.binders(params.iter_mut().map(|p| &mut p.binder).collect());
                 match body {
                     LambdaBody::Expr(x) => self.expr(x),
                     LambdaBody::Block(b) => self.block(b),
@@ -4926,7 +4962,7 @@ macro_rules! body_scope_descent {
                             p.line,
                             p.col,
                             $crate::ast::LocalKind::Let { mutable: false },
-                            None,
+                            p.ty.as_ref(),
                         );
                     }
                     let mut inner = locals.clone();
@@ -5244,6 +5280,16 @@ pub fn mentions_place(e: &Expr, base: &str) -> bool {
     let mut v = Mentions { base, found: false };
     ast_expr(e, &std::collections::HashSet::new(), &mut v);
     v.found
+}
+
+/// Calls `f` with the value of each `return` in `b`, if it has one, and its line.
+pub fn each_return<'a>(b: &'a Block, f: &mut dyn FnMut(Option<&'a Expr>, usize)) {
+    for s in &b.stmts {
+        match s {
+            Stmt::Return { value, line, .. } => f(value.as_ref(), *line),
+            _ => sub_blocks(s).into_iter().for_each(|b| each_return(b, f)),
+        }
+    }
 }
 
 /// Returns the blocks nested directly in a statement.

@@ -388,6 +388,17 @@ examples/ctorstd.vyrn	field	yes	no, its effect set is alloc
 examples/ctorstd.vyrn	big	yes	no, its effect set is alloc
 examples/ctorstd.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/ctorstd.vyrn	double	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/defaults.vyrn	port	yes	no, its effect set is module-state
+examples/defaults.vyrn	connect	yes	no, its effect set is alloc
+examples/defaults.vyrn	fill	yes	no, its effect set is alloc
+examples/defaults.vyrn	shout	yes	no, its effect set is alloc
+examples/defaults.vyrn	half	yes	yes, emulated Int64
+examples/defaults.vyrn	countdown	yes	no, it is recursive
+examples/defaults.vyrn	Counter.of	yes	no, the value of line 54 is Counter, not an integer, Float32, Bool or a read array of one
+examples/defaults.vyrn	Counter.add	yes	no, `self` is Counter, not an integer, Float32, Bool or a read array of one
+examples/defaults.vyrn	Counter.scaled	yes	no, `self` is Counter, not an integer, Float32, Bool or a read array of one
+examples/defaults.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
+examples/defaults.vyrn	total	no, it calls a function value	no, it is not trap-free
 examples/derive.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/derived.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/derived.vyrn	Int64.pretty	yes	no, its effect set is alloc
@@ -833,6 +844,10 @@ examples/lambdas.vyrn	mapThenSum	no, it calls `Array.map`, which is not trap-fre
 examples/lambdas.vyrn	main	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
 examples/lambdas_on_one_line.vyrn	wipe	yes	no, its effect set is module-state
 examples/lambdas_on_one_line.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output, module-state
+examples/lambdatypes.vyrn	next	yes	yes, emulated Int64
+examples/lambdatypes.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output, module-state
+examples/lambdatypes.vyrn	apply	no, it calls a function value	no, it is not trap-free
+examples/lambdatypes.vyrn	kept	no, it calls a function value	no, its effect set is alloc
 examples/langbench.vyrn	keyList	yes	no, its effect set is alloc
 examples/langbench.vyrn	mapBuild	yes	no, its effect set is alloc
 examples/langbench.vyrn	mapHits	yes	no, `m` is Map<String, Int64>, not an integer, Float32, Bool or a read array of one
@@ -1335,6 +1350,9 @@ examples/protorec.vyrn	Crate.bump	yes	no, `self` is Crate, not an integer, Float
 examples/protorec.vyrn	Crate.label	yes	no, its effect set is alloc
 examples/protorec.vyrn	Box.grow	yes	no, `self` is Box, not an integer, Float32, Bool or a read array of one
 examples/protorec.vyrn	describe	yes	no, its effect set is alloc
+examples/pushorder.vyrn	key	yes	no, its effect set is alloc
+examples/pushorder.vyrn	latest	no, it keeps an index check	no, its effect set is alloc, module-state
+examples/pushorder.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
 examples/quotient.vyrn	seventh	yes	yes, emulated Int64
 examples/quotient.vyrn	rest	yes	yes, emulated Int64
 examples/quotient.vyrn	half	no, it keeps a where clause check	no, it is not trap-free
@@ -1756,8 +1774,10 @@ examples/spectralnorm.vyrn	spectralNorm	yes	no, its effect set is alloc
 examples/spectralnorm.vyrn	main	yes	no, its effect set is alloc, write-output, module-state
 examples/squarefits.vyrn	square	no, it keeps a where clause check	no, it is not trap-free
 examples/squarefits.vyrn	main	no, it calls `square`, which is not trap-free	no, its effect set is alloc, write-output
-examples/statemod.vyrn	main	yes	no, its effect set is write-output, module-state
+examples/statemod.vyrn	main	no, it calls a function value	no, its effect set is write-output, module-state
 examples/statemod/left.vyrn	bumpFromLeft	yes	no, its effect set is module-state
+examples/statemod/limit.vyrn	Limit.of	yes	no, the value of line 6 is Limit, not an integer, Float32, Bool or a read array of one
+examples/statemod/limit.vyrn	Limit.allows	yes	no, `self` is Limit, not an integer, Float32, Bool or a read array of one
 examples/statemod/right.vyrn	bumpFromRight	yes	no, its effect set is module-state
 examples/statemod/store.vyrn	currentCount	yes	no, its effect set is module-state
 examples/statemod/store.vyrn	bump	yes	no, its effect set is module-state
@@ -2858,7 +2878,6 @@ std/args.vyrn	flag	no, it keeps an index check	no, it is not trap-free
 std/args.vyrn	opt	no, it keeps an index check	no, its effect set is alloc, trap
 std/args.vyrn	positionals	no, it keeps an index check	no, its effect set is alloc
 std/args.vyrn	rest	yes	no, its effect set is alloc
-std/arrays.vyrn	Array.includes	yes	no, `self` is Array<String>, not an integer, Float32, Bool or a read array of one
 std/assert.vyrn	assert	no, it calls `panic`	no, its effect set is alloc, trap
 std/attr.vyrn	bindFlag	yes	no, its effect set is alloc
 std/attr.vyrn	adorn	yes	no, its effect set is alloc

@@ -1054,3 +1054,117 @@ fn main() -> Int64 {
         "{err}"
     );
 }
+
+/// A push, a pop and a compound assignment reach an array two and more steps
+/// below module state and a local, and the store frees nothing the call handed
+/// back.
+#[test]
+fn a_push_at_any_depth_keeps_the_buffer_it_hands_back() {
+    let dir = scratch("push-deep");
+    let file = dir.join("s.vyrn");
+    std::fs::write(
+        &file,
+        r#"import { print } from "std/io"
+
+type Row = { cells: Array<Int64>, words: Array<String>, n: Int64 }
+type Sheet = { rows: Array<Row>, last: Row }
+type Book = { sheet: Sheet }
+
+fn row() -> Row {
+    return Row { cells: [], words: [], n: 0 }
+}
+
+fn book() -> Book {
+    return Book { sheet: Sheet { rows: [row(), row()], last: row() } }
+}
+
+let mut books: Array<Book> = []
+let mut one: Book = Book { sheet: Sheet { rows: [], last: Row { cells: [], words: [], n: 0 } } }
+
+fn global(i: Int64, j: Int64) {
+    for k in 0..5 {
+        books[i].sheet.last.cells.push(k)
+        books[i].sheet.last.words.push("w\{k}")
+        books[i].sheet.rows[j].cells.push(k * 2)
+        books[i].sheet.rows[j].words.push("r\{k}")
+        one.sheet.last.cells.push(k * 3)
+        one.sheet.rows[j].words.push("o\{k}")
+        books[i].sheet.rows[j].n += k
+        books[i].sheet.rows[j].cells[k] += 1
+    }
+    books[i].sheet.last.cells.push(books[i].sheet.last.cells[1])
+    books[i].sheet.last.words.push(books[i].sheet.last.words[1].copy())
+    one.sheet.rows[j].words.push("\{one.sheet.rows[j].words.length}")
+    let a = books[i].sheet.last.cells.pop() ?? -1
+    let b = books[i].sheet.rows[j].words.pop() ?? "none"
+    let c = one.sheet.rows[j].words.pop() ?? "none"
+    print("\{a} \{b} \{c}")
+    show(books[i])
+    show(one)
+}
+
+fn local(i: Int64, j: Int64) {
+    let mut bs: Array<Book> = [book(), book()]
+    for k in 0..5 {
+        bs[i].sheet.last.cells.push(k)
+        bs[i].sheet.rows[j].words.push("r\{k}")
+        bs[i].sheet.rows[j].n += k
+    }
+    bs[i].sheet.rows[j].words.push(bs[i].sheet.rows[j].words[0].copy())
+    let b = bs[i].sheet.rows[j].words.pop() ?? "none"
+    print(b)
+    show(bs[i])
+}
+
+fn show(b: Book) {
+    let mut out = ""
+    for r in b.sheet.rows {
+        out += "[\{r.n}"
+        for c in r.cells {
+            out += " \{c}"
+        }
+        for w in r.words {
+            out += " \{w}"
+        }
+        out += "]"
+    }
+    for c in b.sheet.last.cells {
+        out += " \{c}"
+    }
+    for w in b.sheet.last.words {
+        out += " \{w}"
+    }
+    print(out)
+}
+
+fn main() -> Int64 {
+    books = [book(), book()]
+    one = book()
+    global(1, 0)
+    local(1, 0)
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out = vyrn()
+        .arg("run")
+        .arg(&file)
+        .env("VYRN_LEAK_CHECK", "1")
+        .output()
+        .expect("vyrn run");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        (out.status.code(), text.as_ref(), err.as_ref()),
+        (
+            Some(0),
+            "1 r4 5\n\
+             [10 1 3 5 7 9 r0 r1 r2 r3][0] 0 1 2 3 4 w0 w1 w2 w3 w4 w1\n\
+             [0 o0 o1 o2 o3 o4][0] 0 3 6 9 12\n\
+             r0\n\
+             [10 r0 r1 r2 r3 r4][0] 0 1 2 3 4\n",
+            ""
+        )
+    );
+}

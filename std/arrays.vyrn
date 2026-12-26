@@ -231,9 +231,9 @@ impl<T> Array<T> {
     }
 }
 
-impl Array<String> {
-    /// Whether `self` holds the string `x`.
-    fn includes(self, x: String) -> Bool {
+impl<T: Eq> Array<T> {
+    /// Whether an element of `self` equals `x`.
+    fn includes(self, x: T) -> Bool {
         for e in self {
             if e == x {
                 return true
@@ -241,6 +241,14 @@ impl Array<String> {
         }
         return false
     }
+}
+
+test "includes compares by the element's own equality" {
+    assertEq([1, 2].includes(2), true)
+    assertEq([0.5].includes(1.5), false)
+    assertEq(["a", "b"].includes("b"), true)
+    let none: Array<Bool> = []
+    assertEq(none.includes(true), false)
 }
 
 test "sortWith orders by the comparator, stably" {

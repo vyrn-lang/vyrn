@@ -17821,6 +17821,7 @@ fn instance_shell(f: &Function, subst: &HashMap<String, Bound>) -> Function {
             col: p.col,
             clause: p.clause.clone(),
             effects: None,
+            default: None,
         });
     }
     // A shared constant is a hidden `Int64` after the written parameters,
@@ -17835,6 +17836,7 @@ fn instance_shell(f: &Function, subst: &HashMap<String, Bound>) -> Function {
             col: 0,
             clause: None,
             effects: None,
+            default: None,
         });
     }
     sf.ret = ftypes::substitute(&f.ret, subst);
@@ -17891,6 +17893,7 @@ fn ho_shell(
                 col: p.col,
                 clause: p.clause.clone(),
                 effects: None,
+                default: None,
             });
             continue;
         }

@@ -172,6 +172,42 @@ impl Profile {
         }
     }
 
+    /// Counts each function `whole` gives a name as part of the function of that name, whose
+    /// call is one call however many of the two ran.
+    pub fn fold(&mut self, whole: &dyn Fn(&str) -> Option<String>) {
+        let short: Vec<Option<String>> = self.funcs.iter().map(|f| whole(&f.name)).collect();
+        if short.iter().all(Option::is_none) {
+            return;
+        }
+        let calls = self.metric("calls");
+        let old = std::mem::take(&mut self.funcs);
+        let funcs: Vec<usize> = (old.into_iter().zip(&short))
+            .map(|(f, s)| {
+                let name = s.clone().unwrap_or(f.name);
+                self.func(Func { name, ..f })
+            })
+            .collect();
+        let mut placed: Vec<usize> = Vec::with_capacity(self.nodes.len());
+        for mut n in std::mem::take(&mut self.nodes) {
+            if let (Some(_), Some(m)) = (&short[n.func], calls) {
+                n.own[m] = 0;
+            }
+            (n.func, n.caller) = (funcs[n.func], n.caller.map(|c| placed[c]));
+            let mut above = n.caller;
+            while let Some(a) = above.filter(|&a| self.nodes[a].func != n.func) {
+                above = self.nodes[a].caller;
+            }
+            match above {
+                Some(a) => add(&mut self.nodes[a].own, &n.own),
+                None => self.nodes.push(n),
+            }
+            placed.push(above.unwrap_or(self.nodes.len() - 1));
+        }
+        for l in &mut self.lines {
+            l.func = funcs[l.func];
+        }
+    }
+
     /// What each node and everything it called did.
     pub fn totals(&self) -> Vec<Values> {
         let mut out: Vec<Values> = self.nodes.iter().map(|n| n.own.clone()).collect();
@@ -624,5 +660,30 @@ mod tests {
         new.merge(sample(&["time", "calls"], 1));
         let own: Vec<&[u64]> = new.nodes.iter().map(|n| &n.own[..]).collect();
         assert_eq!(own, [&[5, 1][..], &[10, 2], &[0, 4], &[0, 8]]);
+    }
+
+    #[test]
+    fn a_fold_counts_two_functions_as_one() {
+        let mut p = Profile::new(&["time", "calls"]);
+        for name in ["main", "f@1", "g", "f"] {
+            p.func(Func {
+                name: name.to_string(),
+                file: None,
+                line: 0,
+            });
+        }
+        // `main` calls `f` by `f@1`, whose default calls `g`, and once more in full.
+        p.nodes = vec![
+            node(0, None, &[1, 1]),
+            node(1, Some(0), &[2, 1]),
+            node(2, Some(1), &[4, 1]),
+            node(3, Some(1), &[8, 1]),
+            node(3, Some(0), &[16, 1]),
+        ];
+        p.fold(&|f| f.strip_suffix("@1").map(str::to_string));
+        let rows: Vec<(&str, u64, u64)> = (p.funcs.iter().zip(p.by_func()))
+            .map(|(f, (own, _))| (f.name.as_str(), own[0], own[1]))
+            .collect();
+        assert_eq!(rows, [("main", 1, 1), ("f", 26, 2), ("g", 4, 1)]);
     }
 }

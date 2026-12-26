@@ -974,7 +974,7 @@ fn memory_notes(
 ) -> Vec<MemoryNote> {
     let mut out = Vec::new();
     for (i, f) in program.functions.iter().enumerate() {
-        if f.module.is_some() || f.is_extern {
+        if f.module.is_some() || f.is_extern || f.is_short() {
             continue;
         }
         let Some(notes) = memory.get(&crate::ast::FnId::nth(i)) else {
@@ -2369,7 +2369,7 @@ fn decl_symbols(
     };
     let mut out = Vec::new();
     for f in &program.functions {
-        if keep(Of::Function, &f.name, f.exported) {
+        if !f.is_short() && keep(Of::Function, &f.name, f.exported) {
             let detail = function_detail(f, sp);
             out.push(one(
                 Of::Function,
@@ -3185,7 +3185,11 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
             if i == 0 && p.name == "self" {
                 format!("{word}self: {ty}")
             } else {
-                format!("{}: {word}{ty}{most}{rule}", p.name)
+                let default = p
+                    .default
+                    .as_ref()
+                    .map_or(String::new(), |d| format!(" = {d}"));
+                format!("{}: {word}{ty}{most}{rule}{default}", p.name)
             }
         })
         .collect::<Vec<_>>()
@@ -3533,7 +3537,7 @@ pub fn module_doc(source: &str) -> ModuleDoc {
     let (program, _errs) = parser::parse_accum(tokens);
     let mut exports: Vec<DocExport> = Vec::new();
     // A type's own function (`String.join`) is public with its type.
-    for f in &program.functions {
+    for f in program.functions.iter().filter(|f| !f.is_short()) {
         if (f.exported || ast::owner_of(&f.name).is_some()) && f.export_to.is_empty() {
             exports.push(DocExport {
                 name: f.name.to_string(),

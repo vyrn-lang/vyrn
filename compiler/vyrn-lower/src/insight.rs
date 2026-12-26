@@ -465,14 +465,25 @@ pub fn root_frames<'w>(program: &Program, world: &'w World) -> Vec<(FnId, &'w Bo
     out
 }
 
+/// The function whose declaration holds the code of `id`: a default is written
+/// in the function it belongs to ([`vyrn_frontend::ast::short_name`]).
+pub fn declared(program: &Program, id: FnId) -> FnId {
+    let named = |full| program.functions.iter().position(|f| f.name == full);
+    vyrn_frontend::ast::full_name(&program.functions[id.index()].name)
+        .and_then(named)
+        .map_or(id, FnId::nth)
+}
+
 /// The facts of each function the root file declares ([`root_frames`]), as
-/// `(source function, facts)`, a lifted lambda counted with its function. A
+/// `(source function, facts)`, a lifted lambda and a default counted with
+/// their function. A
 /// function with no fact is left out.
 pub fn root(program: &Program, world: &World) -> Vec<(FnId, Vec<Fact>)> {
     let erased = crate::verdict::erased(program, world);
     let mut out: Vec<(FnId, Vec<Fact>)> = Vec::new();
     for (s, body) in root_frames(program, world) {
         let facts = facts(program, body, world, &erased);
+        let s = declared(program, s);
         match out.iter_mut().find(|r| r.0 == s) {
             Some(r) => r.1.extend(facts),
             None => out.push((s, facts)),

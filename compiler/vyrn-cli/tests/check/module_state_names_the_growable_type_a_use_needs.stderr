@@ -1,0 +1,3 @@
+module_state_names_the_growable_type_a_use_needs.vyrn:12:11: expected Array<UInt8>, found Array<Int64, 2>
+module_state_names_the_growable_type_a_use_needs.vyrn:13:16: `t` is module state of type Array<Int64, 2>, an array of fixed length, and this use needs Array<Int64>
+  fix: write its type: `let t: Array<Int64> = ..`

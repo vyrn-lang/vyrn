@@ -3119,16 +3119,21 @@ impl Bodies {
         Some(GivenNames::new(self.names.clone(), r.given.clone()?))
     }
 
-    /// Each name called after the first `where` of row `r`'s declaration,
-    /// past its doc comment: the functions its clauses may call, read
-    /// without a parse. A word that names no function reaches nothing.
-    fn clause_words<'a>(&'a self, r: &Row) -> impl Iterator<Item = &'a str> {
+    /// Row `r`'s declaration, past its doc comment.
+    fn declared(&self, r: &Row) -> &str {
         let decl = &self.source[r.from..r.cut.span.start];
         let doc = (decl.split_inclusive('\n'))
             .take_while(|l| l.trim_start().starts_with("//"))
             .map(str::len)
             .sum::<usize>();
-        let decl = &decl[doc..];
+        &decl[doc..]
+    }
+
+    /// Each name called after the first `where` of row `r`'s declaration:
+    /// the functions its clauses may call, read
+    /// without a parse. A word that names no function reaches nothing.
+    fn clause_words<'a>(&'a self, r: &Row) -> impl Iterator<Item = &'a str> {
+        let decl = self.declared(r);
         let word = |c: char| c.is_alphanumeric() || c == '_';
         let clause = (decl.match_indices("where"))
             .find(|(i, _)| {
@@ -3146,6 +3151,22 @@ impl Bodies {
             .filter(called)
     }
 
+    /// Each name from the first ` = ` of row `r`'s declaration on, but a field's:
+    /// what its defaults may call, read without a parse. A word that names no
+    /// function reaches nothing.
+    fn default_words<'a>(&'a self, r: &Row) -> impl Iterator<Item = &'a str> {
+        let decl = self.declared(r);
+        let text = decl.find(" = ").map_or("", |i| &decl[i..]);
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let named = move |w: &&str| {
+            let at = w.as_ptr() as usize - text.as_ptr() as usize;
+            !text[..at].ends_with('.') || text[at + w.len()..].starts_with(['(', '<'])
+        };
+        (text.split(move |c: char| !word(c)))
+            .filter(|w| w.starts_with(|c: char| c.is_alphabetic() || c == '_'))
+            .filter(named)
+    }
+
     /// Lexes and parses the body `cut` of the function with `type_params`.
     fn parse(&self, cut: &Cut, type_params: &[TypeParam]) -> Result<Block, Vec<Diagnostic>> {
         let text = &self.source[cut.span.clone()];
@@ -3156,13 +3177,14 @@ impl Bodies {
 
     /// Lexes and parses the declarations of rows `rows`, in source order, of
     /// module `key` under root `root_key`, in one parse. Each body is the empty block an interface's
-    /// cut leaves, and each function names no module.
+    /// cut leaves, and each function names no module. The second list is the
+    /// functions that pass their defaults ([`crate::ast::short_name`]), whole.
     fn declarations(
         &self,
         rows: &[usize],
         key: &str,
         root_key: &str,
-    ) -> Result<Vec<Function>, Vec<Diagnostic>> {
+    ) -> Result<(Vec<Function>, Vec<Function>), Vec<Diagnostic>> {
         let in_key = |ds: Vec<Diagnostic>| -> Vec<Diagnostic> {
             ds.into_iter()
                 .map(|d| in_module(d, key, root_key))
@@ -3203,7 +3225,8 @@ impl Bodies {
             return Err(in_key(errors));
         }
         // The parse flattens impl members after the top-level functions.
-        let mut read = program.functions;
+        let (short, mut read): (Vec<_>, Vec<_>) =
+            (program.functions.into_iter()).partition(Function::is_short);
         read.sort_unstable_by_key(|f| (f.line, f.col));
         let same = read.len() == rows.len()
             && (read.iter().zip(rows)).all(|(f, &ri)| f.name == self.name(&self.rows[ri]));
@@ -3211,7 +3234,7 @@ impl Bodies {
             let why = format!("internal error: the interface of `{key}` does not match the module");
             return Err(vec![Diagnostic::error(0, 0, "load", why)]);
         }
-        Ok(read)
+        Ok((read, short))
     }
 
     /// Lexes and parses the impl block the interface cut whole whose members
@@ -3293,12 +3316,14 @@ impl Bodies {
                     .collect()
             };
             let every: Vec<usize> = (0..self.rows.len()).collect();
-            let mut read = self.declarations(&every, key, root_key)?;
+            let (mut read, mut short) = self.declarations(&every, key, root_key)?;
             let key = Name::from(key);
             for (f, r) in read.iter_mut().zip(&self.rows) {
                 f.module = Some(key.clone());
                 f.body = Body::Written(self.parse(&r.cut, &f.type_params).map_err(in_key)?);
             }
+            short.iter_mut().for_each(|f| f.module = Some(key.clone()));
+            read.append(&mut short);
             place(&mut program.functions, read);
             for (_, at) in &self.deferred {
                 program.impls.push(self.impl_block(at, &key)?);
@@ -4336,7 +4361,7 @@ fn module_gen(m: &Module, name: &str) -> Option<GenFn> {
         return Some(GenFn::of(f));
     }
     let (b, ri) = gen_row(m, name)?;
-    let f = b.declarations(&[ri], &m.key, "").ok()?.pop()?;
+    let f = b.declarations(&[ri], &m.key, "").ok()?.0.pop()?;
     Some(GenFn::of(&f))
 }
 
@@ -4948,7 +4973,7 @@ fn gen_signature(m: &Module, name: &str) -> Option<(Vec<Param>, Type)> {
         return Some((f.params.clone(), f.ret.clone()));
     }
     let (b, ri) = gen_row(m, name)?;
-    let f = b.declarations(&[ri], &m.key, "").ok()?.pop()?;
+    let f = b.declarations(&[ri], &m.key, "").ok()?.0.pop()?;
     Some((f.params, f.ret))
 }
 
@@ -6385,10 +6410,16 @@ fn decls(p: &Program) -> impl Iterator<Item = Decl<'_>> {
             injected: is_injected(t),
             ..d(&t.name, DeclKind::Type, t.exported, &t.export_to, t.line)
         })
-        .chain(p.functions.iter().map(|f| Decl {
-            is_extern: f.is_host_import(),
-            ..d(&f.name, DeclKind::Fn, f.exported, &f.export_to, f.line)
-        }))
+        // A short function follows the function whose defaults it passes.
+        .chain(
+            (p.functions
+                .iter()
+                .filter(|f| crate::ast::full_name(&f.name).is_none()))
+            .map(|f| Decl {
+                is_extern: f.is_host_import(),
+                ..d(&f.name, DeclKind::Fn, f.exported, &f.export_to, f.line)
+            }),
+        )
         .chain(p.protocols.iter().map(|pr| {
             d(
                 &pr.name,
@@ -7267,7 +7298,8 @@ fn type_heads_of(
         true
     };
     bodies.for_each(|b| crate::ast::each_expr(b, &mut head));
-    for e in crate::movecheck::proof_exprs(p) {
+    let state = p.globals.iter().map(|g| &g.init);
+    for e in crate::movecheck::proof_exprs(p).into_iter().chain(state) {
         crate::ast::each_expr_in(e, &mut head);
     }
     out
@@ -7724,6 +7756,11 @@ impl BodyVisitMut for NsResolver<'_> {
 
     fn expr(&mut self, e: &mut Expr, locals: &HashSet<String>) -> bool {
         let col = e.col();
+        // A type argument resolves like any other type spelling:
+        // `fromJson<shapes.Point>(s)`.
+        for t in e.types_mut() {
+            self.rewrite_type(t);
+        }
         match e {
             // `ns.fn(args)` arrives as method
             // sugar with the namespace as the first argument, which goes.
@@ -7732,16 +7769,11 @@ impl BodyVisitMut for NsResolver<'_> {
                 mark: _,
                 name,
                 args,
-                type_args,
+                type_args: _,
                 line,
                 id: _,
             } => {
                 let l = *line;
-                // A type argument resolves like any other type spelling:
-                // `fromJson<shapes.Point>(s)`.
-                for t in type_args.iter_mut().filter_map(Arg::ty_mut) {
-                    self.rewrite_type(t);
-                }
                 // `ns.member(rest)`: the first argument is the bare namespace. The
                 // parser wrote `ns.remove(k)` as `@remove`; the member is `remove`.
                 // `recv::P.name(..)` names a protocol member, never a module's.
@@ -9466,6 +9498,9 @@ fn parse_reached(
                 continue;
             }
             taken.insert((mi, ri));
+            for n in b.default_words(r) {
+                reach(n, &mut waiting, &mut work);
+            }
             if r.stateful && (std_given(opts) || giving) {
                 closed.resize_with(modules.len(), || None);
                 if closed[mi].is_none() {
@@ -9550,12 +9585,21 @@ fn parse_reached(
         rows.sort_unstable_by_key(|(ri, _)| *ri);
         let at: Vec<usize> = rows.iter().map(|(ri, _)| *ri).collect();
         let m = &mut modules[mi];
-        let mut fns = b.declarations(&at, &m.key, "")?;
+        let (mut fns, short) = b.declarations(&at, &m.key, "")?;
         let key = Name::from(&m.key);
         for (f, (_, body)) in fns.iter_mut().zip(rows) {
             f.module = Some(key.clone());
             if let Some(body) = body {
                 f.body = body;
+            }
+        }
+        if !short.is_empty() {
+            let site = site_file(&m.key, "", opts.std_root.as_deref());
+            let panics = panic_locals(&m.program);
+            for mut f in short {
+                f.module = Some(key.clone());
+                crate::project::walk_block(f.block_mut(), &mut site_stamp(&site, &m.key, &panics));
+                fns.push(f);
             }
         }
         place(&mut m.program.functions, fns);
@@ -9721,31 +9765,68 @@ fn drop_unreached(
     program.functions = functions.filter_map(|(f, k)| k.then_some(f)).collect();
 }
 
-/// Writes the callee of each dot call the checker resolved to a type's own
-/// function, by call node, into the call: `x.f()` calls `T.f` or `x::T.f()`
-/// does, which a `Method` call then names.
-pub(crate) fn resolve_owned_calls(p: &mut Program, callees: &HashMap<NodeId, String>) {
+/// Writes the callee of each call the checker resolved to another name, by
+/// call node, into the call: `x.f()` calls `T.f` or `x::T.f()` does, which a
+/// `Method` call then names, and `f(a)` calls `f`'s short function. Where each
+/// default the call leaves to it is a scalar literal, the call passes them to
+/// `f` itself, so it is the call that writes them.
+pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Recorded) {
+    let callees = &record.owned;
     if callees.is_empty() {
         return;
     }
+    let short = p.functions.iter().filter(|f| f.is_short());
+    let defaults: HashMap<Name, Expr> = short
+        .filter_map(|f| match f.body.written()?.stmts.first()? {
+            Stmt::Return {
+                value: Some(Expr::Call { args, .. }),
+                ..
+            } => Some((f.name.clone(), args.last()?.clone())),
+            _ => None,
+        })
+        .collect();
+    // The full function of `callee` and the literals its call passes after
+    // the first `n` arguments. A literal keeps its node, whose type the check
+    // recorded.
+    let filled = |callee: &str, mut n: usize| {
+        let full = crate::ast::full_name(callee)?;
+        let mut out: Vec<Expr> = Vec::new();
+        while let Some(d) = defaults.get(crate::ast::short_name(full, n).as_str()) {
+            let literal = |e: &Expr| matches!(e, Expr::Int(..) | Expr::Float(..) | Expr::Bool(..));
+            let scalar = match d {
+                Expr::Unary { expr, .. } => literal(expr),
+                d => literal(d),
+            };
+            out.push(scalar.then(|| d.clone())?);
+            n += 1;
+        }
+        Some((full.to_string(), out))
+    };
     let mut write = |e: &mut Expr| {
-        if let Expr::Call { form, name, id, .. } = e {
+        if let Expr::Call {
+            form,
+            name,
+            id,
+            args,
+            ..
+        } = e
+        {
             if let Some(callee) = callees.get(&id.0) {
                 name.clone_from(callee);
+                // A refused call keeps the declaration it was checked against.
+                let taken = !record.calls.contains_key(&id.0);
+                if let Some((full, rest)) = taken.then(|| filled(callee, args.len())).flatten() {
+                    *name = full;
+                    args.extend(rest);
+                }
                 *form = match form {
-                    CallForm::Static(_) => CallForm::Plain,
+                    CallForm::Static(_) | CallForm::Plain => CallForm::Plain,
                     _ => CallForm::Method,
                 };
             }
         }
     };
-    let impls = (p.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
-    for b in (p.functions.iter_mut().chain(impls)).filter_map(|f| f.body.written_mut()) {
-        crate::project::walk_block(b, &mut write);
-    }
-    for t in p.tests.iter_mut().chain(&mut p.benches) {
-        crate::project::walk_block(&mut t.body, &mut write);
-    }
+    crate::project::walk_program(p, &mut write);
 }
 
 /// Keeps what the gen fn `gen` reaches ([`reached`]) in every module and drops
@@ -9824,11 +9905,14 @@ fn reached<'a>(program: &'a Program, mut work: Vec<&'a str>) -> HashSet<&'a str>
         .map(|f| (f.name.as_str(), f))
         .collect();
     // A type's own functions by the name `x.f()` spells, which the checker
-    // resolves by the receiver's type.
+    // resolves by the receiver's type, and the short functions of each name.
     let mut owned: HashMap<&str, Vec<&str>> = HashMap::new();
     for f in &program.functions {
         if let Some((_, short)) = crate::ast::owner_of(program.spellings.written(&f.name)) {
             owned.entry(short).or_default().push(&f.name);
+        }
+        if let Some(full) = crate::ast::full_name(&f.name) {
+            owned.entry(full).or_default().push(&f.name);
         }
     }
     let state: HashMap<&str, &Expr> = (program.globals.iter())
@@ -10121,6 +10205,14 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
 
     fn expr(&mut self, e: &'a Expr, locals: &HashSet<String>) -> bool {
         match e {
+            // A parameter's type is a reference, as an annotation is.
+            Expr::Lambda { params, .. } => {
+                for p in params {
+                    for n in p.ty.iter().flat_map(type_names) {
+                        self.out.push((n.into(), p.line, "type"));
+                    }
+                }
+            }
             // Method sugar `ns.f(x)` parses as callee `f` with the namespace as
             // first argument. When the receiver names one of the module's
             // namespaces, record the dotted spelling, not a bare `f`.
@@ -10406,6 +10498,16 @@ struct Renamer<'a> {
     theorems: &'a HashSet<String>,
 }
 
+/// The name `map` gives the function `name`; a short function's
+/// ([`crate::ast::short_name`]) is made of its full one's.
+fn renamed<'a>(map: &'a HashMap<String, String>, name: &str) -> Option<Cow<'a, str>> {
+    if let Some(m) = map.get(name) {
+        return Some(Cow::Borrowed(m));
+    }
+    let full = crate::ast::full_name(name)?;
+    Some(Cow::Owned(map.get(full)?.clone() + &name[full.len()..]))
+}
+
 /// Renames the calls of a clause and their type arguments through the map,
 /// as [`Renamer`] renames a body's: a clause calls a predicate by the name
 /// its module wrote. Its names are parameters, `value` and locals, which no
@@ -10414,18 +10516,14 @@ struct ClauseCalls<'a>(&'a HashMap<String, String>);
 
 impl BodyVisitMut for ClauseCalls<'_> {
     fn expr(&mut self, e: &mut Expr, _: &HashSet<String>) -> bool {
-        if let Expr::Call {
-            name, type_args, ..
-        } = e
-        {
-            let map = self.0;
-            let mut swap = |n: &mut Name| {
-                if let Some(m) = map.get(n.as_str()) {
-                    *n = m.into();
-                }
-            };
-            (type_args.iter_mut().filter_map(Arg::ty_mut))
-                .for_each(|t| type_heads_mut(t, &mut swap));
+        let map = self.0;
+        let mut swap = |n: &mut Name| {
+            if let Some(m) = map.get(n.as_str()) {
+                *n = m.into();
+            }
+        };
+        e.types_mut().for_each(|t| type_heads_mut(t, &mut swap));
+        if let Expr::Call { name, .. } = e {
             if let Some(m) = map.get(name.as_str()) {
                 name.clone_from(m);
             }
@@ -10466,26 +10564,24 @@ impl BodyVisitMut for Renamer<'_> {
     }
 
     fn expr(&mut self, e: &mut Expr, locals: &HashSet<String>) -> bool {
+        // A type argument is renamed too: `fromJson<Pt>(s)` names a type
+        // this module may have renamed for privacy.
+        for t in e.types_mut() {
+            rewrite_type(t, self.map);
+        }
         match e {
             Expr::Call {
-                name,
-                args,
-                type_args,
-                form,
-                ..
+                name, args, form, ..
             } => {
                 if let CallForm::Protocol(p) = form {
                     self.protocol(p);
                 }
-                // A type argument is renamed too: `fromJson<Pt>(s)` names a type
-                // this module may have renamed for privacy.
-                for t in type_args.iter_mut().filter_map(Arg::ty_mut) {
-                    rewrite_type(t, self.map);
-                }
                 let ns_receiver =
                     matches!(args.first(), Some(Expr::Var { name: h, .. }) if self.ns.contains(h));
                 if !ns_receiver && !locals.contains(name) {
-                    ren(self.map, name);
+                    if let Some(r) = renamed(self.map, name) {
+                        r.as_ref().clone_into(name);
+                    }
                 }
             }
             Expr::TryConstruct { name, .. }
@@ -10927,8 +11023,8 @@ fn rename_decls_in_module(
         }
     }
     for f in &mut p.functions {
-        if let Some(r) = map.get(f.name.as_str()) {
-            f.name = r.as_str().into();
+        if let Some(r) = renamed(map, &f.name) {
+            f.name = r.as_ref().into();
         }
     }
     for pr in &mut p.protocols {
