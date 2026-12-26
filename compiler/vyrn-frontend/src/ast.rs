@@ -2008,6 +2008,20 @@ pub struct Binder {
     pub id: Id,
 }
 
+/// A lambda's parameter: a binder, and its type where the lambda writes one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LambdaParam {
+    pub binder: Binder,
+    pub ty: Option<Type>,
+}
+
+impl std::ops::Deref for LambdaParam {
+    type Target = Binder;
+    fn deref(&self) -> &Binder {
+        &self.binder
+    }
+}
+
 /// The kind of a binding, as the editor shows it. `body_scope_descent!` reports
 /// it, so a reader of binding sites does not list the forms again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3663,10 +3677,11 @@ pub enum Expr {
         line: usize,
         id: Id,
     },
-    /// `x -> expr`, `(x, y) -> expr` or `x -> { block }`. The parameter types
-    /// come from the expected `fn` type; outer locals are captured by read.
+    /// `x -> expr`, `(x, y: T) -> expr` or `x -> { block }`. A parameter with
+    /// no type written takes the expected `fn` type's; outer locals are
+    /// captured by read.
     Lambda {
-        params: Vec<Binder>,
+        params: Vec<LambdaParam>,
         body: LambdaBody,
         line: usize,
         /// The column of the first token. With `line` it keys the lifted
@@ -3897,6 +3912,19 @@ macro_rules! stmt_slot {
 }
 
 impl Expr {
+    /// The types the node itself writes: a call's type arguments and a
+    /// lambda's parameter types.
+    pub fn types_mut(&mut self) -> impl Iterator<Item = &mut Type> {
+        let (args, params) = match self {
+            Expr::Call { type_args, .. } => (Some(type_args), None),
+            Expr::Lambda { params, .. } => (None, Some(params)),
+            _ => (None, None),
+        };
+        let args = args.into_iter().flatten().filter_map(Arg::ty_mut);
+        let params = params.into_iter().flatten();
+        args.chain(params.filter_map(|p| p.ty.as_mut()))
+    }
+
     /// Returns an integer literal with no id yet.
     pub fn int(n: i64) -> Self {
         Expr::Int(n, Id::NEW)
@@ -4492,7 +4520,7 @@ impl Numbering {
                 }
             }
             Expr::Lambda { params, body, .. } => {
-                self.binders(params.iter_mut().collect());
+                self.binders(params.iter_mut().map(|p| &mut p.binder).collect());
                 match body {
                     LambdaBody::Expr(x) => self.expr(x),
                     LambdaBody::Block(b) => self.block(b),
@@ -4881,7 +4909,7 @@ macro_rules! body_scope_descent {
                             p.line,
                             p.col,
                             $crate::ast::LocalKind::Let { mutable: false },
-                            None,
+                            p.ty.as_ref(),
                         );
                     }
                     let mut inner = locals.clone();
@@ -5199,6 +5227,16 @@ pub fn mentions_place(e: &Expr, base: &str) -> bool {
     let mut v = Mentions { base, found: false };
     ast_expr(e, &std::collections::HashSet::new(), &mut v);
     v.found
+}
+
+/// Calls `f` with the value of each `return` in `b`, if it has one, and its line.
+pub fn each_return<'a>(b: &'a Block, f: &mut dyn FnMut(Option<&'a Expr>, usize)) {
+    for s in &b.stmts {
+        match s {
+            Stmt::Return { value, line, .. } => f(value.as_ref(), *line),
+            _ => sub_blocks(s).into_iter().for_each(|b| each_return(b, f)),
+        }
+    }
 }
 
 /// Returns the blocks nested directly in a statement.

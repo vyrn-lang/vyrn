@@ -7053,9 +7053,14 @@ impl<'a> Builder<'a> {
         if let Some(n) = self.lookup(callee) {
             return is_fn(&self.body.names[n.index()].ty);
         }
-        self.declared(callee).is_none()
-            && (self.program.globals.iter())
-                .any(|g| g.name == callee && g.ty.as_ref().is_some_and(is_fn))
+        self.declared(callee).is_none() && self.state_fn(callee).is_some()
+    }
+
+    /// The type of the module state `name` where it holds a function value.
+    fn state_fn(&self, name: &str) -> Option<Type> {
+        let ty = global_ty(self.program, self.own, name)?;
+        let of = vyrn_frontend::types::resolved(&ty, self.proto.types());
+        matches!(&*of, Type::Fn(..)).then(|| ty.clone())
     }
 
     /// The type a forced `lazy` field read yields, where it owns heap.
@@ -9760,16 +9765,9 @@ impl<'a> Builder<'a> {
             // in a generator host (`Host::gen`). The host reads what it is
             // handed, so the guest keeps every argument it owns.
             vec![Capability::Read; args.len()]
-        } else if let Some(g) = self.program.globals.iter().find(|g| {
-            g.name == name
-                && matches!(
-                    &*vyrn_frontend::types::resolved(&g.ty.clone().unwrap_or(Type::Unit), decls),
-                    Type::Fn(..)
-                )
-        }) {
+        } else if let Some(ty) = self.state_fn(name) {
             // Module state of function type: borrowed out of the
             // global and called through, as a forced `lazy` field is.
-            let ty = g.ty.clone().unwrap_or(Type::Unit);
             let n = self.name(name, ty, false, line);
             out.push(St::Let(n, Rhs::Read(Place::Global(name.to_string()))));
             kind = Callee::Value(n);

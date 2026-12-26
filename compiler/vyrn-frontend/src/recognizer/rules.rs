@@ -3784,8 +3784,15 @@ impl Recognizer<'_> {
                         && (me.eat_if(matches!(me.peek(), Tok::Ident(_))) || (me.committed(p0) && me.expected("\"_\"")?)))
                     || { me.back(p0); false }
                 }) || me.cur == p { break; } } true })
-                    && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?))
-                    && (me.eat(&Tok::Arrow) || (me.committed(p0) && me.expected("Arrow")?)))
+                    && ((
+                    me.eat(&Tok::Colon)
+                    || ({
+                        let p0 = me.save();
+                        (me.eat(&Tok::RParen)
+                            && (me.eat(&Tok::Arrow) || (me.committed(p0) && me.expected("Arrow")?)))
+                        || { me.back(p0); false }
+                    })
+                ) || (me.committed(p0) && me.expected("RParen")?)))
                 || { me.back(p0); false }
             });
         Ok(hit)
@@ -3801,7 +3808,7 @@ impl Recognizer<'_> {
                 || ({
                     let p0 = me.save();
                     (me.eat(&Tok::LParen)
-                        && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._ident()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                        && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._lambda_param()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
                         && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
                     || { me.back(p0); false }
                 })
@@ -3814,6 +3821,22 @@ impl Recognizer<'_> {
             || { me.back(p0); false }
         });
         me.close(open, hit);
+        Ok(hit)
+    }
+
+    fn _lambda_param(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            (me._ident()?
+                && ({ let _ = ({
+                let p0 = me.save();
+                (me.eat(&Tok::Colon)
+                    && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                || { me.back(p0); false }
+            }); true }))
+            || { me.back(p0); false }
+        });
         Ok(hit)
     }
 

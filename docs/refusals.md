@@ -807,9 +807,15 @@ map values must share a type: expected {val_ty}, found {vt}
 
 ## LambdaNeedsFnType
 
-a lambda `x -> ..` needs a function type from context: pass it to a `fn`-typed parameter, or give the binding a function type (e.g. `let f: fn(Int64) -> Int64 = x -> x * 2`)
+a lambda `x -> ..` needs a function type from context: pass it to a `fn`-typed parameter, or write its parameter types (e.g. `let f = (x: Int64) -> x * 2`)
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_lambda_writes_its_parameter_types.vyrn)
+
+## LambdaParamType
+
+the lambda writes `{name}: {t}`, but the function type it is used as passes {pty}
+
+[Example](../compiler/vyrn-cli/tests/check/a_lambda_writes_its_parameter_types.vyrn)
 
 ## RecordFailsPredicate
 
@@ -1469,12 +1475,6 @@ call to unknown function `{name}`
 
 [Example](../compiler/vyrn-cli/tests/check/rejects_bound_violation_at_call.vyrn)
 
-## InferLambdaReturn
-
-cannot infer the return type of a block-bodied lambda passed to a generic `fn` parameter; use an expression body `x -> expr`
-
-[Example](../compiler/vyrn-cli/tests/check/a_block_lambda_to_a_generic_parameter_needs_its_return_type.vyrn)
-
 ## ArgNotFn
 
 `{callee}` argument {arg} expects a function; `{vn}` is neither a lambda nor a known function
@@ -1986,6 +1986,14 @@ expected Result, found {aty}
 expected {pty}, found {aty}
 
 [Example](../compiler/vyrn-cli/tests/check/row_expected.vyrn)
+
+## StateLiteralInline
+
+`{name}` is module state of type {found}, an array of fixed length, and this use needs {want}
+
+- Fix: write its type: `let {name}: {want} = ..`
+
+[Example](../compiler/vyrn-cli/tests/check/module_state_names_the_growable_type_a_use_needs.vyrn)
 
 ## ArgExpected
 
@@ -2506,7 +2514,7 @@ the left side of `[i].field = ..` must be an array variable, a record field, or 
 
 ## PushNoPlace
 
-this `push` has no place to write back to, so it would silently do nothing. Its receiver must be an assignable place: a variable (`xs.push(v)`), a record field (`r.xs.push(v)`), or an array element (`a[i].push(v)`), not a temporary or a deeper chain.
+this `push` has no place to write back to, so it would silently do nothing. Its receiver must be an assignable place: a variable (`xs.push(v)`), or a record field or an array element of one (`r.xs.push(v)`, `a[i].xs.push(v)`), not a temporary.
 
 [Example](../compiler/vyrn-cli/tests/check/push_on_a_temporary_is_rejected_not_silently_dropped.vyrn)
 

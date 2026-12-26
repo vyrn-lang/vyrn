@@ -630,10 +630,12 @@ fn redeem(t: consume Ticket) -> Int64 {
 
 ### Lambdas and closures
 
-A lambda is `x -> expr`, `(a, b) -> expr`, `() -> expr`, or `x -> { statements }` with `return`. Its parameter types come from the expected `fn` type.
+A lambda is `x -> expr`, `(a, b) -> expr`, `() -> expr`, or `x -> { statements }` with `return`. A parameter's type is written, `(x: Int64) -> x + 1`, or comes from the `fn` type expected where the lambda stands. With every parameter typed the lambda needs no expected type: `let inc = (x: Int64) -> x + 1`.
 
 - A lambda that reads an outer local captures a copy of it, taken where the lambda is evaluated. A later assignment to the local does not change the capture.
 - Where the body reads nothing of a record but fields that own no heap (`book.id`, `book.name.byteLength`), it captures those fields and not the record. So a closure that outlives the call may read `book.id` of a parameter or a loop variable, which only lend the record ([capture_field.vyrn](../examples/capture_field.vyrn)). A `String` field owns heap: copy it into a binding first.
+- The body gives the return type where none is expected, as in the binding above or for the `U` of `xs.map(f)`. The `return`s of a block join as the arms of a `match` do.
+- A written type is the expected one, or the lambda is refused: it converts nothing.
 - Module state is not captured: a lambda reads it live.
 - A `fn`-typed parameter is resolved per call site at compile time, and so is one that a lambda captures where the lambda is passed on: `each(n, i -> f(f(i)))` in a function that takes `f` calls `f` directly and makes no function value. A function that passes itself a lambda over its own parameter makes a value of it after the first turn. A stored function value becomes one tagged value per signature, with one case per lambda, so every call is a direct call and no function pointer exists at run time.
 

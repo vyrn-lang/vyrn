@@ -4008,12 +4008,22 @@ impl<'a> Build<'a> {
         }
     }
 
+    fn lambda_param(&mut self) -> crate::ast::LambdaParam {
+        let binder = self.binder();
+        let ty = self.eat(&Tok::Colon).then(|| self.type_());
+        crate::ast::LambdaParam { binder, ty }
+    }
+
     fn lambda(&mut self, line: usize) -> Expr {
         self.at += 1;
         let col = self.col();
         let params = match self.eat(&Tok::LParen) {
-            true => self.binders_to_paren(),
-            false => vec![self.binder()],
+            true => {
+                let mut out = Vec::new();
+                self.list_to(&Tok::RParen, |b| out.push(b.lambda_param()));
+                out
+            }
+            false => vec![self.lambda_param()],
         };
         self.eat(&Tok::Arrow);
         let body = match self.peek() {
@@ -5970,10 +5980,6 @@ test \"t\" {{ assert(c(1) == 1) }}"
 
     // Function values.
 
-    fn names(ps: &[Binder]) -> Vec<&str> {
-        ps.iter().map(|b| b.name.as_str()).collect()
-    }
-
     fn only_arg(p: &Program) -> Expr {
         // The one call argument of `f(<arg>)` in `main`'s first statement.
         match &p.functions.last().unwrap().block().stmts[0] {
@@ -6008,7 +6014,10 @@ test \"t\" {{ assert(c(1) == 1) }}"
         );
         match only_arg(&p) {
             Expr::Lambda { params, body, .. } => {
-                assert_eq!(names(&params), vec!["x"]);
+                assert_eq!(
+                    params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+                    vec!["x"]
+                );
                 assert!(matches!(body, LambdaBody::Expr(_)));
             }
             other => panic!("expected lambda, got {other:?}"),
@@ -6023,7 +6032,10 @@ test \"t\" {{ assert(c(1) == 1) }}"
         );
         match only_arg(&p) {
             Expr::Lambda { params, body, .. } => {
-                assert_eq!(names(&params), vec!["x", "y"]);
+                assert_eq!(
+                    params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+                    vec!["x", "y"]
+                );
                 assert!(matches!(body, LambdaBody::Block(_)));
             }
             other => panic!("expected lambda, got {other:?}"),

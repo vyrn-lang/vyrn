@@ -6,9 +6,6 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 
 ## Language
 
-- `for i in a..b`. Open: `for i in 0..10 { }` is refused with "expected LBrace, found `..`".
-- Typed lambda parameters. Open: `ap((x: Int64) -> x + 1)` is refused with "expected RParen, found `:`".
-- A block lambda passed to a generic parameter. Open: `ap(x -> { let y = x * 2 return y })`, with `fn ap<R>(f: fn(Int64) -> R) -> R`, is refused with "cannot infer the return type of a block-bodied lambda passed to a generic `fn` parameter".
 - `==` on records and unions. Open: `p == q` over `type P = { a: Int64, b: String }`, and `x == y` over `type E = A | B`, are refused without an `impl Eq`. Blocked by a decision: derive `Eq` by structure, or keep it written.
 - A map entry changed in place. Open: `m[k].push(v)` is refused, because `m[k]` is an `Option`, so grouping rows in a `Map<K, Array<V>>` copies the entry each time: `let mut row = m[k].copy() ?? []`, a push, then `m[k] = row`. Blocked by a design of a store through a key the map may not hold.
 - The `x` flag of a regular expression, whitespace and comments in a pattern. Open: `std/regex.syntax` and `std/regex.vyrn` have no such mode. Blocked by a grammar design.
@@ -24,7 +21,7 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 ## Checker and diagnostics
 
 - Refusals at column 0. Open: 257 lines of the corpus's expected output sit at column 0, against 557 with a column: `git ls-files '*.stderr' '*.err' | xargs grep -hE '^[^ ]+\.(vyrn|vyx):[0-9]+:0: ' | wc -l`. The largest group is `` `self` may not be moved out of its `release` `` (16 lines); `StoreUnderHole` is one more (`eat(consume p.xs)` then `p.xs[0] = "b"` reports at 6:0).
-- The expected side of a parse refusal prints the Rust token name. Open: "expected LBrace", "expected RParen", "expected Gt" (the `for`, typed lambda and `any P` witnesses above). The found side prints the source text. The written std parsers share the names.
+- The expected side of a parse refusal prints the Rust token name. Open: "expected LBrace", "expected RParen", "expected Gt" (the `any P` witness above). The found side prints the source text. The written std parsers share the names.
 - An operator whose impl is refused adds an internal error. Open: `impl Add for V { fn add(self, o: V) -> Int64 { .. } }` and `v + v` print the impl's refusal, then "the core cannot state a comparison no impl member answers `add`" for the body that adds.
 - One bad `match` arm gives three refusals. Open: `Some(x) => x +,` reports at 3:23, then `=>` at 4:14 and a stray `}` at 6:1.
 - A comparison with `None` does not take its type from the other side. Open: `if f() != None`, with `fn f() -> Option<Int64>`, is refused with "cannot infer the type of `None`" at 5:15.

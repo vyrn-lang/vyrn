@@ -110,7 +110,7 @@ pull request.
 - A function value lowers by defunctionalization: one closed tag per source and a direct call per signature. No function pointer or indirect call exists in any module, because whole-program compilation knows every callee.
 - Captures are read-only snapshots taken where the lambda is evaluated. A stored closure captures a field in place of its record when it reads only fields that own no heap (`core::Builder::kept_captures`): it keeps no copy of the rest and borrows nothing. A field that owns heap is captured with its record, so the refusal of a borrow stands. A lambda may not contain another lambda literal, and a function type may not take or return a function.
 - Function values have no `==` and never cross the wire.
-- A lambda is `x -> e`, `(a, b) -> e` or `() -> e`.
+- A lambda is `x -> e`, `(a, b) -> e` or `() -> e`, and a parameter in parentheses may write its type. A lambda with no expected type is typed from its written parameters, and a body whose return type no slot gives is typed twice (`Checker::returned`): once for the type its `return`s join to, then against it, so every other rule sees a known return type. A lambda holds no lambda, so the second pass never nests.
 
 ### Control flow and operators
 

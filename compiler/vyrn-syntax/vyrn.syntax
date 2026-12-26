@@ -488,8 +488,9 @@ Fallible = '?'
 TypeArgs = '<' TypeArg (',' TypeArg)* '>'
 StructBody = '{' -nostruct(Alone / list SField sep ',' until '}') '}'
 SField = Ident ':' Expr
-LambdaHead = '(' ')' '->' / '(' ident (',' ident)* ')' '->'
-Lambda = (ident / '(' list Ident sep ',' until ')' ')') '->' (Block / -nostruct(Expr))
+LambdaHead = '(' ')' '->' / '(' ident (',' ident)* (':' / ')' '->')
+Lambda = (ident / '(' list LambdaParam sep ',' until ')' ')') '->' (Block / -nostruct(Expr))
+LambdaParam = Ident (':' Type)?
 ArrayLit = '[' -nostruct( ':' ']' / ']'
                         / Expr ( ':' Expr (',' (&']' / Expr ':' Expr))* ']' / (',' (&']' / Expr))* ']' ) )
 Match = 'match' +nostruct(Expr) '{' (Alone / many Arm until ('}' / eof)) '}'

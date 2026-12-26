@@ -833,6 +833,10 @@ examples/lambdas.vyrn	mapThenSum	no, it calls `Array.map`, which is not trap-fre
 examples/lambdas.vyrn	main	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
 examples/lambdas_on_one_line.vyrn	wipe	yes	no, its effect set is module-state
 examples/lambdas_on_one_line.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output, module-state
+examples/lambdatypes.vyrn	next	yes	yes, emulated Int64
+examples/lambdatypes.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output, module-state
+examples/lambdatypes.vyrn	apply	no, it calls a function value	no, it is not trap-free
+examples/lambdatypes.vyrn	kept	no, it calls a function value	no, its effect set is alloc
 examples/langbench.vyrn	keyList	yes	no, its effect set is alloc
 examples/langbench.vyrn	mapBuild	yes	no, its effect set is alloc
 examples/langbench.vyrn	mapHits	yes	no, `m` is Map<String, Int64>, not an integer, Float32, Bool or a read array of one

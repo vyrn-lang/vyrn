@@ -617,8 +617,10 @@ rules! {
         found {vt}";
     LambdaNeedsFnType {}
         "a lambda `x -> ..` needs a function type from context: \
-        pass it to a `fn`-typed parameter, or give the binding a function \
-        type (e.g. `let f: fn(Int64) -> Int64 = x -> x * 2`)";
+        pass it to a `fn`-typed parameter, or write its parameter types \
+        (e.g. `let f = (x: Int64) -> x * 2`)";
+    LambdaParamType { name, t, pty }
+        "the lambda writes `{name}: {t}`, but the function type it is used as passes {pty}";
     RecordFailsPredicate { name, pred } "`{name} {{ .. }}` violates `where {pred}`";
     InferRecordParam { tp, name, shape }
         "cannot infer type parameter `{tp}` of `{name}`; no field \
@@ -861,10 +863,6 @@ rules! {
     UnknownFunction { name } "call to unknown function `{name}`";
     BoundUnsatisfied { shown, tp, b, concrete }
         "`{shown}` requires `{tp}: {b}`, but {concrete} does not satisfy `{b}`";
-    InferLambdaReturn {}
-        "cannot infer the return type of a \
-        block-bodied lambda passed to a generic `fn` parameter; \
-        use an expression body `x -> expr`";
     ArgNotFn { callee, arg, vn }
         "`{callee}` argument {arg} expects a function; `{vn}` is \
         neither a lambda nor a known function";

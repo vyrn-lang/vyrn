@@ -7609,6 +7609,11 @@ impl BodyVisitMut for NsResolver<'_> {
 
     fn expr(&mut self, e: &mut Expr, locals: &HashSet<String>) -> bool {
         let col = e.col();
+        // A type argument resolves like any other type spelling:
+        // `fromJson<shapes.Point>(s)`.
+        for t in e.types_mut() {
+            self.rewrite_type(t);
+        }
         match e {
             // `ns.fn(args)` arrives as method
             // sugar with the namespace as the first argument, which goes.
@@ -7617,16 +7622,11 @@ impl BodyVisitMut for NsResolver<'_> {
                 mark: _,
                 name,
                 args,
-                type_args,
+                type_args: _,
                 line,
                 id: _,
             } => {
                 let l = *line;
-                // A type argument resolves like any other type spelling:
-                // `fromJson<shapes.Point>(s)`.
-                for t in type_args.iter_mut().filter_map(Arg::ty_mut) {
-                    self.rewrite_type(t);
-                }
                 // `ns.member(rest)`: the first argument is the bare namespace. The
                 // parser wrote `ns.remove(k)` as `@remove`; the member is `remove`.
                 // `recv::P.name(..)` names a protocol member, never a module's.
@@ -9994,6 +9994,14 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
 
     fn expr(&mut self, e: &'a Expr, locals: &HashSet<String>) -> bool {
         match e {
+            // A parameter's type is a reference, as an annotation is.
+            Expr::Lambda { params, .. } => {
+                for p in params {
+                    for n in p.ty.iter().flat_map(type_names) {
+                        self.out.push((n.into(), p.line, "type"));
+                    }
+                }
+            }
             // Method sugar `ns.f(x)` parses as callee `f` with the namespace as
             // first argument. When the receiver names one of the module's
             // namespaces, record the dotted spelling, not a bare `f`.
@@ -10279,18 +10287,14 @@ struct ClauseCalls<'a>(&'a HashMap<String, String>);
 
 impl BodyVisitMut for ClauseCalls<'_> {
     fn expr(&mut self, e: &mut Expr, _: &HashSet<String>) -> bool {
-        if let Expr::Call {
-            name, type_args, ..
-        } = e
-        {
-            let map = self.0;
-            let mut swap = |n: &mut Name| {
-                if let Some(m) = map.get(n.as_str()) {
-                    *n = m.into();
-                }
-            };
-            (type_args.iter_mut().filter_map(Arg::ty_mut))
-                .for_each(|t| type_heads_mut(t, &mut swap));
+        let map = self.0;
+        let mut swap = |n: &mut Name| {
+            if let Some(m) = map.get(n.as_str()) {
+                *n = m.into();
+            }
+        };
+        e.types_mut().for_each(|t| type_heads_mut(t, &mut swap));
+        if let Expr::Call { name, .. } = e {
             if let Some(m) = map.get(name.as_str()) {
                 name.clone_from(m);
             }
@@ -10331,21 +10335,17 @@ impl BodyVisitMut for Renamer<'_> {
     }
 
     fn expr(&mut self, e: &mut Expr, locals: &HashSet<String>) -> bool {
+        // A type argument is renamed too: `fromJson<Pt>(s)` names a type
+        // this module may have renamed for privacy.
+        for t in e.types_mut() {
+            rewrite_type(t, self.map);
+        }
         match e {
             Expr::Call {
-                name,
-                args,
-                type_args,
-                form,
-                ..
+                name, args, form, ..
             } => {
                 if let CallForm::Protocol(p) = form {
                     ren(self.map, p);
-                }
-                // A type argument is renamed too: `fromJson<Pt>(s)` names a type
-                // this module may have renamed for privacy.
-                for t in type_args.iter_mut().filter_map(Arg::ty_mut) {
-                    rewrite_type(t, self.map);
                 }
                 let ns_receiver =
                     matches!(args.first(), Some(Expr::Var { name: h, .. }) if self.ns.contains(h));

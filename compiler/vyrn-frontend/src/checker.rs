@@ -5670,6 +5670,8 @@ impl<'a> Checker<'a> {
         expected: Option<&Type>,
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
+        // A slot whose own type is refused asks for nothing.
+        let expected = expected.filter(|t| **t != Type::Err);
         // An expected function type is a stored function value position.
         // A lambda or bare function name there is a
         // defunctionalization source; a binding (`let g = h`) falls through.
@@ -6251,7 +6253,20 @@ impl<'a> Checker<'a> {
             }
             // A lambda here has no function type from context: a legal one is
             // taken above or by `call`'s `fn`-typed parameter.
-            Expr::Lambda { line, .. } => Err(cerr!(line, LambdaNeedsFnType)),
+            Expr::Lambda { params, line, .. } => {
+                // With each parameter's type written, the body fixes the rest.
+                let written = params.iter().map(|p| p.ty.clone());
+                let Some(ptys) = written.collect::<Option<Vec<_>>>() else {
+                    return Err(cerr!(line, LambdaNeedsFnType));
+                };
+                let sig = Type::Fn(ptys, Box::new(Type::Unit));
+                let ret = self.lambda_return(expr, &sig, scope)?;
+                let Type::Fn(ptys, _) = sig else {
+                    unreachable!()
+                };
+                let sig = Type::Fn(ptys, Box::new(ret));
+                self.stored_fn_lambda(expr, &sig, scope, fn_ret)
+            }
         }
     }
 
@@ -6434,9 +6449,13 @@ impl<'a> Checker<'a> {
         let failure = self
             .failure_of(&ety)
             .ok_or_else(|| cerr!(line, TryOperand, other = ety))?;
-        let rf = self
-            .failure_of(ret)
-            .ok_or_else(|| cerr!(line, TryReturn, ret))?;
+        // A lambda whose return type its body gives has none yet
+        // ([`Checker::returned`]).
+        let open = *ret == Type::Err;
+        let rf = match open {
+            true => failure.clone(),
+            false => (self.failure_of(ret)).ok_or_else(|| cerr!(line, TryReturn, ret))?,
+        };
         if !self.assignable(&failure, &rf) {
             return Err(cerr!(line, TryFailureMismatch, failure, ret, rf));
         }
@@ -6445,7 +6464,7 @@ impl<'a> Checker<'a> {
         // failing variant carries nothing takes it.
         let fails_bare = matches!(ret, Type::Enum(vs)
             if crate::prelude::built_in(fallible.name(), ret) && vs[0].payload.is_empty());
-        if failure == Type::Unit && !fails_bare {
+        if failure == Type::Unit && !fails_bare && !open {
             return Err(cerr!(line, TryUnitFailure, ret));
         }
         if let Type::Enum(vs) = &ety {
@@ -9333,17 +9352,23 @@ impl<'a> Checker<'a> {
                 if params.len() != ptys.len() {
                     return Ok(false);
                 }
-                let mut inner = scope.clone();
-                inner.push(HashMap::new());
-                for (pn, pty) in params.iter().zip(&ptys) {
-                    self.bind(&mut inner, &pn.name, pty.clone(), false, (pn.line, pn.col));
+                // A written type solves the callee's parameter it stands for.
+                for (p, pty) in params.iter().zip(&ptys) {
+                    if let Some(t) = &p.ty {
+                        self.solve_fn_param(pty, t, subst, line);
+                    }
                 }
+                let ptys: Vec<Type> = (ptys.iter())
+                    .map(|t| crate::types::substitute(t, subst))
+                    .collect();
+                let mut inner = self.lambda_scope(params, &ptys, scope)?;
                 let mut locals: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
                 self.check_lambda_body_captures(body, scope, &mut locals, *lline)?;
-                let ret_known = !matches!(ret, Type::Param(_) | Type::App(Head::Param(_), _));
+                let ret_known = self.open_params(&ret).is_empty();
                 let body_ty = match body {
                     LambdaBody::Expr(e) => {
-                        let exp = if ret_known { Some(&ret) } else { None };
+                        let bare = matches!(ret, Type::Param(_) | Type::App(Head::Param(_), _));
+                        let exp = (ret_known || !bare).then_some(&ret);
                         let t = self.expr(e, &inner, exp, fn_ret)?;
                         if ret == Type::Unit {
                             Type::Unit
@@ -9352,11 +9377,12 @@ impl<'a> Checker<'a> {
                         }
                     }
                     LambdaBody::Block(b) => {
-                        if !ret_known {
-                            return Err(cerr!(lline, InferLambdaReturn));
-                        }
+                        let ret = match ret_known {
+                            true => ret.clone(),
+                            false => self.returned(b, &inner),
+                        };
                         self.block(b, &ret, &mut inner);
-                        ret.clone()
+                        ret
                     }
                 };
                 if ret_known && ret != Type::Unit {
@@ -9423,6 +9449,87 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The scope of a lambda's body, its parameters typed by `ptys`. A type the
+    /// lambda writes must be the one the slot passes.
+    fn lambda_scope(
+        &self,
+        params: &[crate::ast::LambdaParam],
+        ptys: &[Type],
+        scope: &Scope,
+    ) -> Result<Scope, Diagnostic> {
+        let mut inner = scope.clone();
+        inner.push(HashMap::new());
+        for (p, pty) in params.iter().zip(ptys) {
+            let mut ty = pty;
+            if let Some(t) = &p.ty {
+                self.ensure_type_exists(t, p.line)?;
+                if !crate::types::interchangeable(pty, t, self) {
+                    let name = &p.name;
+                    return Err(on_name(cerr!(p.line, LambdaParamType, name, t, pty), p.col));
+                }
+                ty = t;
+            }
+            self.bind(&mut inner, &p.name, ty.clone(), false, (p.line, p.col));
+        }
+        Ok(inner)
+    }
+
+    /// The type the body of `lambda` gives where no slot asks for one, with
+    /// its parameters typed by `sig`.
+    fn lambda_return(&self, lambda: &Expr, sig: &Type, scope: &Scope) -> Result<Type, Diagnostic> {
+        let (Expr::Lambda { params, body, .. }, Type::Fn(ptys, _)) = (lambda, sig) else {
+            unreachable!()
+        };
+        let inner = self.lambda_scope(params, ptys, scope)?;
+        match body {
+            LambdaBody::Block(b) => Ok(self.returned(b, &inner)),
+            LambdaBody::Expr(e) => self.unrecorded(|| self.expr(e, &inner, None, None)),
+        }
+    }
+
+    /// The type the `return`s of `b` join to, as the arms of a `match` do. The
+    /// caller types `b` again against it, so nothing of this pass is kept.
+    fn returned(&self, b: &Block, scope: &Scope) -> Type {
+        let grown = self.grown();
+        let mut joined: Option<Type> = None;
+        self.unrecorded(|| {
+            self.block(b, &Type::Err, &mut scope.clone());
+            // Joining two members reads declarations, which writes `acc`.
+            let pass = self.acc.borrow_mut().record.take();
+            let types = pass.expect("a recorded pass").node_types;
+            crate::ast::each_return(b, &mut |value, line| {
+                let t = match value {
+                    Some(e) => types.get(&e.id()).unwrap_or(&Type::Err),
+                    None => &Type::Unit,
+                };
+                joined = Some(match joined.take() {
+                    None | Some(Type::Err) => t.clone(),
+                    Some(j) if *t == Type::Err => j,
+                    Some(j) => self.joined_part(j, t, line),
+                });
+            });
+        });
+        // A use in `b` gave a literal its type after a line that read it.
+        if self.grown() != grown {
+            return self.returned(b, scope);
+        }
+        joined.unwrap_or(Type::Unit)
+    }
+
+    /// Runs `f` with a record of its own, and drops what it records and refuses.
+    /// The declarations it reads stay, since its answer rests on them.
+    fn unrecorded<T>(&self, f: impl FnOnce() -> T) -> T {
+        let made = self.acc.replace(Typed::empty(true));
+        let said = self.errors.borrow().len();
+        let unknown = self.unknown.get();
+        let out = f();
+        self.unknown.set(unknown);
+        self.errors.borrow_mut().truncate(said);
+        let read = self.acc.replace(made).reads;
+        self.acc.borrow_mut().reads.extend(read);
+        out
+    }
+
     /// Checks a lambda literal stored as a function value of concrete type
     /// `exp`. Captures are a read-only snapshot. Records the source for
     /// defunctionalization (one variant per source) with its effect summary.
@@ -9457,11 +9564,7 @@ impl<'a> Checker<'a> {
                 want = ptys.len()
             ));
         }
-        let mut inner = scope.clone();
-        inner.push(HashMap::new());
-        for (pn, pty) in params.iter().zip(ptys) {
-            self.bind(&mut inner, &pn.name, pty.clone(), false, (pn.line, pn.col));
-        }
+        let mut inner = self.lambda_scope(params, ptys, scope)?;
         let mut locals: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
         self.check_lambda_body_captures(body, scope, &mut locals, *line)?;
         match body {
