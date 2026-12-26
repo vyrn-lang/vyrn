@@ -26,6 +26,7 @@
 - [std/fetch](std/fetch.md) — Outbound HTTP: `fetch` sends a request and waits for its response while the
 - [std/float32](std/float32.md) — The home of `Float32`: its builtin methods, which the machine supplies.
 - [std/float64](std/float64.md) — The home of `Float64`: its builtin methods, which the machine supplies.
+- [std/forms](std/forms.md) — The form a request sends: its text fields and its uploaded files.
 - [std/fs](std/fs.md) — Files and directories: read, write, append to, copy, rename and remove a
 - [std/gpu](std/gpu.md) — The machine's GPU as a device, with the results the CPU gives.
 - [std/grammar](std/grammar.md) — The language of a `.syntax` file: the file format, `std/syntax.syntax`, which

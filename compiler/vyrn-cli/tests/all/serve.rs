@@ -252,6 +252,13 @@ import { Request, Response } from "std/message"
         let first = next_response(&mut c);
         assert!(first.ends_with("\r\n\r\n/a1"), "{first}");
         assert!(!first.contains("Connection:"), "{first}");
+        // A client may ask before it sends a body.
+        let asks = "POST /ask HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1\r\n\
+                    Expect: 100-continue\r\n\r\n";
+        c.write_all(asks.as_bytes()).expect("write");
+        assert_eq!(next_response(&mut c), "HTTP/1.1 100 Continue\r\n\r\n");
+        c.write_all(b"!").expect("write");
+        assert!(next_response(&mut c).ends_with("\r\n\r\n/ask!"));
         // Two whole requests and the start of a third in one write.
         let last = post("/d", "4", "Connection: close\r\n");
         let (start, rest) = last.split_at(20);
@@ -266,6 +273,66 @@ import { Request, Response } from "std/message"
         assert!(end.contains("\r\nConnection: close\r\n"), "{end}");
         assert!(end.ends_with("\r\n\r\n/d4"), "{end}");
     }
+}
+
+/// A form's file reaches the handler whole, up to the limit the command line
+/// sets on a body.
+#[test]
+fn a_native_server_takes_an_upload_up_to_its_limit() {
+    let src = r#"
+fn handle(req: Request) -> Response {
+    match formOf(req) {
+        Ok(form) => {
+            if let Some(f) = form.file("photo") {
+                let last = f.content[f.content.length - 1]
+                return Response.text(200, "text/plain", "\{f.fileName} \{f.content.length} \{last}")
+            }
+            return Response.text(200, "text/plain", "no file")
+        },
+        Err(e) => {
+            return Response.text(e.status, "text/plain", e.why)
+        },
+    }
+}
+import { formOf } from "std/forms"
+import { Request, Response } from "std/message"
+"#;
+    let file = write_temp_source(src);
+    let exe = TempFile {
+        path: file.path.with_extension(std::env::consts::EXE_EXTENSION),
+    };
+    let built = (common::vyrn().arg("build").arg(&file.path))
+        .arg("-o")
+        .arg(&exe.path)
+        .output()
+        .expect("run vyrn build");
+    let said = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{said}");
+    let mut native = Command::new(&exe.path);
+    native.args(["--max-body", "10000000"]);
+    let s = listening(&mut native, vec![file, exe]);
+    let upload = |size: usize| {
+        let mut body = b"--x\r\nContent-Disposition: form-data; name=\"photo\"; \
+            filename=\"a.png\"\r\n\r\n"
+            .to_vec();
+        body.resize(body.len() + size - 1, 0);
+        body.extend(b"\xff\r\n--x--\r\n");
+        let mut c = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
+        write!(
+            c,
+            "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Type: multipart/form-data; \
+             boundary=x\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .expect("write");
+        // A refused body may be cut short.
+        let _ = c.write_all(&body);
+        next_response(&mut c)
+    };
+    let took = upload(9_000_000);
+    assert!(took.ends_with("\r\n\r\na.png 9000000 255"), "{took}");
+    let refused = upload(10_000_000);
+    assert!(refused.starts_with("HTTP/1.1 413 "), "{refused}");
 }
 
 /// SIGTERM ends a connection that waits for a request, waits for the handler of

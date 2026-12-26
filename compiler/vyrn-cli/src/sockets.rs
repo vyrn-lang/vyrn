@@ -5,7 +5,8 @@
 //!
 //! An operation is its name and its arguments: `listen` a host and a port,
 //! `accept`, and `read`, `poll`, `write`, `close` and `front` a connection's
-//! number first. A connection has one operation at a time.
+//! number first. A `read` whose second argument is `next` waits for the
+//! connection's next request. A connection has one operation at a time.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{ErrorKind, Read, Write};
@@ -108,7 +109,7 @@ struct Open {
     asked: bool,
     /// The first bytes of its last request.
     first: Vec<u8>,
-    /// Whether an answer to that request began. A read after it starts the next.
+    /// Whether an answer to that request began.
     answered: bool,
 }
 
@@ -219,8 +220,9 @@ impl Sockets {
                 };
                 if let Some(o) = locked(&held).open.get_mut(&conn) {
                     o.asked = true;
-                    if how == "read" && std::mem::take(&mut o.answered) {
+                    if text(2) == "next" {
                         o.first.clear();
+                        o.answered = false;
                     }
                 }
                 let took = move |b: &[u8]| {

@@ -39,6 +39,29 @@ Where to listen. `host` is an address of this machine: `127.0.0.1` reaches
 it from this machine alone, `0.0.0.0` from the network. Port 0 takes a free
 one, which the line on standard error names.
 
+## Limits
+
+```vyrn
+type Limits = { body: Int64 where value >= 0, request: Int64 where value > 0, idle: Int64 where value > 0, stop: Int64 where value >= 0 }
+```
+
+What a server takes at most: the bytes of a request's body, and in
+milliseconds how long a client may take to send a request, how long a
+connection stays open with none on it, and how long a server that was asked
+to stop waits for its handlers.
+
+A larger body is refused with 413 on its announced length, before a byte of
+it is read. A connection that waits costs the host a thread.
+
+## usualLimits
+
+```vyrn
+fn usualLimits() -> Limits
+```
+
+The limits of `serve`: 8 MiB of body, 30 seconds to send a request, and 10
+seconds for an idle connection and for the stop.
+
 ## serve
 
 ```vyrn
@@ -49,12 +72,20 @@ Listens at `at` and answers each request with `handler` until the program is
 asked to stop, then returns 0. Where it cannot listen, it says why on
 standard error and returns 1. Both are exit codes.
 
+## serveWithin
+
+```vyrn
+fn serveWithin(handler: consume fn(Request) -> Response, at: Listen, limits: Limits) -> Int64
+```
+
+`serve` with limits of the program's own, such as a larger body for uploads.
+
 ## serveArgs
 
 ```vyrn
 fn serveArgs(handler: consume fn(Request) -> Response) -> Int64
 ```
 
-`serve` where the command line says: `--port N`, 8080 without it, and
-`--host ADDRESS`, `127.0.0.1` without it. A program with a `handle` and no
+`serve` where the command line says: `--port N`, 8080 without it, `--host
+ADDRESS`, `127.0.0.1` without it, and `--max-body BYTES`, 8 MiB without it. A program with a `handle` and no
 `main` starts here.

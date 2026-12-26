@@ -16,15 +16,6 @@ fn headLimit() -> Int64
 
 The most bytes a request's line and headers may take.
 
-## bodyLimit
-
-```vyrn
-fn bodyLimit() -> Int64
-```
-
-The most bytes a request's body may take. A larger one is refused on its
-announced length, before a byte of it is read.
-
 ## RequestHead
 
 ```vyrn

@@ -46,31 +46,35 @@ intrinsic fn hostServe(request: Array<UInt8>) -> Array<UInt8> effects serve
 /// one, which the line on standard error names.
 export type Listen = { export host: String, export port: Int64 where value >= 0 && value <= 65535 }
 
-/// What the server knows for every connection: the handler, whether only this machine
-/// reaches it, whether the host answers some requests itself, and what the
-/// host appends to each HTML page, "" for nothing. Only `vyrn dev` does either.
-type Server = { run: fn(Request) -> Response, local: Bool, front: Bool, tail: String }
+/// What a server takes at most: the bytes of a request's body, and in
+/// milliseconds how long a client may take to send a request, how long a
+/// connection stays open with none on it, and how long a server that was asked
+/// to stop waits for its handlers.
+///
+/// A larger body is refused with 413 on its announced length, before a byte of
+/// it is read. A connection that waits costs the host a thread.
+export type Limits = {
+    export body: Int64 where value >= 0,
+    export request: Int64 where value > 0,
+    export idle: Int64 where value > 0,
+    export stop: Int64 where value >= 0,
+}
+
+/// The limits of `serve`: 8 MiB of body, 30 seconds to send a request, and 10
+/// seconds for an idle connection and for the stop.
+export fn usualLimits() -> Limits {
+    return Limits { body: 8388608, request: 30000, idle: 10000, stop: 10000 }
+}
+
+/// What the server knows for every connection: the handler, its limits, whether
+/// only this machine reaches it, whether the host answers some requests itself,
+/// and what the host appends to each HTML page, "" for nothing. Only `vyrn dev`
+/// does either.
+type Server = { run: fn(Request) -> Response, limits: Limits, local: Bool, front: Bool, tail: String }
 
 /// The server of this program. It is module state because a task that `fork`
 /// starts takes no function value.
-let mut server: Server = Server { run: req -> Response.bytes(503, "", []), local: true, front: false, tail: "" }
-
-/// How long a client may take to send a request, in milliseconds.
-fn requestLimit() -> Int64 {
-    return 30000
-}
-
-/// How long a connection may stay open with no request on it, in milliseconds.
-/// A connection that waits costs the host a thread.
-fn idleLimit() -> Int64 {
-    return 10000
-}
-
-/// How long a server that was asked to stop waits for its handlers, in
-/// milliseconds.
-fn stopLimit() -> Int64 {
-    return 10000
-}
+let mut server: Server = Server { run: req -> Response.bytes(503, "", []), limits: Limits { body: 0, request: 1, idle: 1, stop: 0 }, local: true, front: false, tail: "" }
 
 /// A connection: the task that reads and answers its requests, whether that one
 /// waits for the next request, and the task that runs the handler, 0 for none.
@@ -99,6 +103,12 @@ fn receive(c: String) -> Array<UInt8> {
     return fieldBytes(await ask(field("read") + field(c), []), 1)
 }
 
+/// The first bytes of the next request on connection `c`, as `receive` gives
+/// them.
+fn receiveNext(c: String) -> Array<UInt8> {
+    return fieldBytes(await ask(field("read") + field(c) + field("next"), []), 1)
+}
+
 /// Writes `b` to connection `c`: whether the client still takes it.
 fn send(c: String, b: consume Array<UInt8>) -> Bool {
     return fieldText(await ask(field("write") + field(c), b), 0) == "ok"
@@ -108,13 +118,18 @@ fn send(c: String, b: consume Array<UInt8>) -> Bool {
 /// asked to stop, then returns 0. Where it cannot listen, it says why on
 /// standard error and returns 1. Both are exit codes.
 export fn serve(handler: consume fn(Request) -> Response, at: Listen) -> Int64 {
+    return await serveWithin(handler, at, usualLimits())
+}
+
+/// `serve` with limits of the program's own, such as a larger body for uploads.
+export fn serveWithin(handler: consume fn(Request) -> Response, at: Listen, limits: Limits) -> Int64 {
     let on = await ask(field("listen") + field(at.host), bytes(at.port.toString()))
     if fieldText(on, 0) != "ok" {
         printError("error: cannot listen on \{at.host}:\{at.port}: \{fieldText(on, 1)}")
         return 1
     }
     let local = at.host.startsWith("127.") || at.host == "::1" || at.host == "localhost"
-    server = Server { run: handler, local: local, front: fieldText(on, 2) == "front", tail: fieldText(on, 3) }
+    server = Server { run: handler, limits: limits.copy(), local: local, front: fieldText(on, 2) == "front", tail: fieldText(on, 3) }
     if fieldText(on, 2) == "" {
         printError("listening on http://\{at.host}:\{fieldText(on, 1)}")
     }
@@ -151,7 +166,7 @@ fn finish() {
             }
         }
     }
-    let mut left = stopLimit()
+    let mut left: Int64 = server.limits.stop
     while held.length > 0 {
         await sleep(10)
         left = left - 10
@@ -165,8 +180,8 @@ fn finish() {
     }
 }
 
-/// `serve` where the command line says: `--port N`, 8080 without it, and
-/// `--host ADDRESS`, `127.0.0.1` without it. A program with a `handle` and no
+/// `serve` where the command line says: `--port N`, 8080 without it, `--host
+/// ADDRESS`, `127.0.0.1` without it, and `--max-body BYTES`, 8 MiB without it. A program with a `handle` and no
 /// `main` starts here.
 export fn serveArgs(handler: consume fn(Request) -> Response) -> Int64 {
     let a = cli()
@@ -175,7 +190,14 @@ export fn serveArgs(handler: consume fn(Request) -> Response) -> Int64 {
         printError("error: --port takes a number from 0 to 65535")
         return 2
     }
-    let code = await serve(handler, Listen { host: opt(a, "--host") ?? "127.0.0.1", port: port })
+    let usual = usualLimits()
+    let most = Int64.parse(opt(a, "--max-body") ?? usual.body.toString()) ?? -1
+    if most < 0 {
+        printError("error: --max-body takes a number of bytes")
+        return 2
+    }
+    let limits = Limits { body: most, request: usual.request, idle: usual.idle, stop: usual.stop }
+    let code = await serveWithin(handler, Listen { host: opt(a, "--host") ?? "127.0.0.1", port: port }, limits)
     // The program is the server: a task a handler left running ends with it.
     exit(code)
 }
@@ -183,7 +205,7 @@ export fn serveArgs(handler: consume fn(Request) -> Response) -> Int64 {
 /// One connection, closed whatever ends its last request.
 fn connection(c: consume String) {
     let mut sent: Array<UInt8> = []
-    let mut limit = requestLimit()
+    let mut limit = server.limits.request
     let mut open = true
     held[c.copy()] = Held { talk: 0, idle: false, handler: 0 }
     while open && !stopping {
@@ -205,7 +227,7 @@ fn connection(c: consume String) {
             },
         }
         answerEnd(id)
-        limit = idleLimit()
+        limit = server.limits.idle
     }
     held.remove(c)
     await ask(field("close") + field(c), [])
@@ -224,13 +246,13 @@ fn converse(c: consume String, id: Int64, sent: consume Array<UInt8>, limit: Int
     let mut first = sent
     talks(c, first.length == 0)
     if first.length == 0 {
-        first = await timeout(limit, fork receive(c.copy())) ?? []
+        first = await timeout(limit, fork receiveNext(c.copy())) ?? []
         talks(c, false)
         if first.length == 0 {
             return None
         }
     }
-    if let Some(got) = await timeout(requestLimit(), fork readRequest(c.copy(), first)) {
+    if let Some(got) = await timeout(server.limits.request, fork readRequest(c.copy(), first)) {
         match consume got {
             Ok(whole) => {
                 let mut next = consume whole
@@ -282,7 +304,11 @@ fn readRequest(c: consume String, sent: consume Array<UInt8>) -> Result<Whole, R
 /// The request whose head is `text` and whose body starts at byte `at` of `b`.
 fn readBody(c: String, text: String, b: Array<UInt8>, at: Int64) -> Result<Whole, Refused> {
     return match parseHead(text) {
-        Ok(head) => await readRest(c, head, b, at),
+        Ok(head) => if head.length > server.limits.body {
+            Err(Refused { status: 413, why: "request body too large", method: head.method.copy(), path: head.path.copy() })
+        } else {
+            await readRest(c, head, b, at)
+        },
         Err(r) => Err(r),
     }
 }
@@ -292,6 +318,11 @@ fn readRest(c: String, head: consume RequestHead, b: Array<UInt8>, at: Int64) ->
     let end = if b.length - at < head.length { b.length } else { at + head.length }
     let mut body = part(b, at, end)
     let mut rest = part(b, end, b.length)
+    // A client that asks first sends no body until it hears this (RFC 9110,
+    // section 10.1.1).
+    if body.length < head.length && (head.headers["expect"] ?? "").toAsciiLower() == "100-continue" {
+        await send(c, bytes("HTTP/1.1 100 Continue\r\n\r\n"))
+    }
     while body.length < head.length {
         let more = await receive(c)
         if more.length == 0 {
