@@ -540,6 +540,8 @@ pub struct Slots {
     /// `b` ([`Typing::t`]).
     orders: Vec<usize>,
     thens: Vec<(usize, (usize, usize))>,
+    /// How each relation compares two integers ([`compares`]).
+    compares: Vec<Option<bool>>,
     /// Each name of a validated integer type, with what the type's rule
     /// states of it.
     rules: Vec<(usize, Vec<Poly>)>,
@@ -670,6 +672,17 @@ fn laws(before: Option<&str>, rels: &mut Vec<Rel>) -> (Vec<usize>, Vec<(usize, (
         .map(|(k, _)| k)
         .collect();
     (orders, thens)
+}
+
+/// How the relation of the order `args` names compares two integers, where
+/// the element is its one key: `false` as `<`, `true` as `>`.
+fn compares(args: &[Bound], types: &Types) -> Option<bool> {
+    let [Bound::Type(Type::Order(o))] = args else {
+        return None;
+    };
+    let [key] = o.keys() else { return None };
+    let value = matches!(key.leaf, vyrn_frontend::order::Leaf::Value);
+    (value && bounds(word_of(o.elem(), types)).is_some()).then_some(key.desc)
 }
 
 impl Slots {
@@ -888,6 +901,19 @@ impl Slots {
                 continue;
             };
             let args: Vec<&Bound> = solved.iter().map(|(_, b)| b).collect();
+            // An order of integers the body asks is their comparison, named in
+            // a clause or not.
+            let named = |r: &Rel| r.name == *callee && r.args.iter().eq(args.iter().copied());
+            if body.before.as_ref() == Some(callee) && !rels.iter().any(named) {
+                let args: Vec<Bound> = args.iter().copied().cloned().collect();
+                if compares(&args, types).is_some() {
+                    rels.push(Rel {
+                        name: callee.clone(),
+                        args,
+                        row: None,
+                    });
+                }
+            }
             let same = |r: &&mut Rel| r.name == *callee && r.args.iter().eq(args.iter().copied());
             if let Some(r) = rels.iter_mut().find(same) {
                 if r.row.is_some_and(|h| h != *g) {
@@ -896,7 +922,17 @@ impl Slots {
                 r.row = Some(*g);
             }
         }
-        let (orders, thens) = laws(body.before.as_deref(), &mut rels);
+        let (mut orders, thens) = laws(body.before.as_deref(), &mut rels);
+        let compares: Vec<Option<bool>> = (rels.iter().enumerate())
+            .map(|(k, r)| {
+                let built = |(t, (a, b)): &(usize, (usize, usize))| [t, a, b].contains(&&k);
+                match orders.contains(&k) && !thens.iter().any(built) {
+                    true => compares(&r.args, types),
+                    false => None,
+                }
+            })
+            .collect();
+        orders.retain(|k| compares[*k].is_none());
         let words = body.names.iter().map(|n| decides(&n.ty, types)).collect();
         let elem = |k: &Kind| matches!(k, Kind::Array { elem } if decides(elem, types));
         let elem_words = kinds.iter().map(elem).collect();
@@ -921,6 +957,7 @@ impl Slots {
             ghost,
             orders,
             thens,
+            compares,
             rules: Vec::new(),
             r: next,
         };
@@ -1009,6 +1046,15 @@ impl Slots {
             _ => (0, &[]),
         };
         (fields.iter().enumerate()).map(move |(i, f)| (first + i, f))
+    }
+
+    /// Relation `k` on the words `x` and `y`.
+    fn relates(&self, k: usize, x: Ex, y: Ex) -> Ex {
+        match self.compares[k] {
+            None => Ex::Rel(k, Box::new(x), Box::new(y)),
+            Some(false) => Ex::Op(Calc::Lt, vec![x, y]),
+            Some(true) => Ex::Op(Calc::Lt, vec![y, x]),
+        }
     }
 
     /// Whether the word slot `x` holds decides the value it stands for, so a
@@ -2138,7 +2184,30 @@ fn quant(
         side_poly(&s.with(&by)?, slots, None)
     };
     let mut body = Vec::new();
+    // What `x` before `y` says where the order compares integers.
+    let before = |t: &Arm| -> Option<Poly> {
+        let Arm::Call(n, ts, xs) = t else { return None };
+        let ts: Vec<Bound> = ts.iter().map(|b| substitute_bound(b, sub)).collect();
+        let desc = slots.compares[slots.rel(n, &ts)?]?;
+        let [x, y] = &xs[..] else { return None };
+        let (x, y) = if desc { (y, x) } else { (x, y) };
+        let past = |t: &Arm| Some(Poly::var(word(t)?, 1));
+        Some(past(y)?.plus(&past(x)?, -1).shift(-1))
+    };
     for (l, op, r) in &q.atoms {
+        let held = match &l[..] {
+            [(1, call)] => before(call),
+            _ => None,
+        };
+        if let Some(p) = held {
+            let bit = arms(r)?;
+            body.push(match op {
+                BinOp::GtEq if bit == Poly::constant(1) => p,
+                BinOp::LtEq if bit == Poly::constant(0) => p.scale(-1).shift(-1),
+                _ => return None,
+            });
+            continue;
+        }
         let (l, r) = (arms(l)?, arms(r)?);
         body.extend(match op {
             BinOp::LtEq => vec![r.plus(&l, -1)],
@@ -4285,7 +4354,7 @@ fn clause_atom(
                 return Err("a relation on other than two words");
             };
             let (x, y) = (word(x)?, word(y)?);
-            out.push(Stmt::Set(b, Ex::Rel(k, Box::new(x), Box::new(y))));
+            out.push(Stmt::Set(b, slots.relates(k, x, y)));
             None
         }
         None => {
@@ -8250,7 +8319,7 @@ fn ex(rhs: &Rhs, slots: &Slots, w: Option<(i128, u128)>) -> Result<Ex, Unfit> {
                 _ => Err("a relation on other than two words"),
             };
             return match &args[..] {
-                [(a, _), (b, _)] => Ok(Ex::Rel(k, Box::new(word(a)?), Box::new(word(b)?))),
+                [(a, _), (b, _)] => Ok(slots.relates(k, word(a)?, word(b)?)),
                 _ => Err("a relation on other than two words"),
             };
         }

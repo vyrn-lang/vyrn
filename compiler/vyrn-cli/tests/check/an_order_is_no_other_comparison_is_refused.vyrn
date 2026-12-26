@@ -1,0 +1,24 @@
+// `!before(b, a)` lets them be equal, a descending order turns the comparison,
+// and an order of strings or of a field says nothing of other integers.
+import { Asc, Desc, before } from "std/order"
+
+fn equal(a: Int64, b: Int64) -> Bool where value ==> all(k in 0..1, a < b) {
+    return !before<Asc<Int64>>(b, a)
+}
+
+fn turned(a: Int64, b: Int64) -> Bool where value ==> all(k in 0..1, a < b) {
+    return before<Desc<Asc<Int64>>>(a, b)
+}
+
+fn lengths(a: String, b: String) -> Bool where value ==> all(k in 0..1, a.byteLength < b.byteLength) {
+    return before<Asc<String>>(a, b)
+}
+
+type P = { age: Int64, n: Int64 }
+fn field(a: P, b: P) -> Bool where value ==> all(k in 0..1, a.n < b.n) {
+    return before<Asc<P, age>>(a, b)
+}
+
+fn main() -> Int64 {
+    return 0
+}
