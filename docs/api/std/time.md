@@ -1,20 +1,21 @@
 # std/time
 
-Wall-clock time at the host boundary, and a pure calendar breakdown.
+Wall-clock time at the host boundary, the calendar, and dates as text.
 
 `now()` and `monotonic()` are host effects, so generators and comptime code
 cannot call them; the parity harness fixes the clock with `VYRN_FIXED_TIME`.
-The calendar breakdown and the formatters are pure. UTC only: no timezone
-database, no DST, no locale.
+Everything else is pure. The calendar is the Gregorian one, before 1582
+too, and it reads UTC: `std/zone` gives the clocks of a time zone. No locale.
 
 ## Instant
 
 ```vyrn
-type Instant = Int64 where value >= 0
+type Instant = Int64 where value >= -8640000000000000 && value <= 8640000000000000
 ```
 
-Milliseconds since the Unix epoch, UTC. A distinct type, so a timestamp does
-not mix with a plain count.
+Milliseconds since the Unix epoch, UTC, negative before 1970: a hundred
+million days either way, as in JavaScript. A distinct type, so a timestamp
+does not mix with a plain count.
 
 ## Civil
 
@@ -22,7 +23,15 @@ not mix with a plain count.
 type Civil = { year: Int64, month: Int64, day: Int64 }
 ```
 
-A UTC calendar date, the pure breakdown of an `Instant`'s day component.
+A calendar date.
+
+## DateTime
+
+```vyrn
+type DateTime = { date: Civil, hour: Int64, minute: Int64, second: Int64, millis: Int64 }
+```
+
+A date and a time of day, with no time zone: what a wall clock shows.
 
 ## now
 
@@ -53,7 +62,81 @@ fn toMillis(i: Instant) -> Int64
 fn fromMillis(n: Int64) -> Instant
 ```
 
-An instant from raw epoch milliseconds, validated non-negative.
+An instant from epoch milliseconds; traps outside the range of `Instant`.
+
+## civilOfDay
+
+```vyrn
+fn civilOfDay(n: Int64) -> Civil
+```
+
+The date `n` days after 1970-01-01, or before it where `n` is negative, by
+Howard Hinnant's `civil_from_days`.
+
+## dayNumber
+
+```vyrn
+fn dayNumber(c: Civil) -> Int64
+```
+
+The days from 1970-01-01 to `c`, the inverse of `civilOfDay`. The difference
+of two dates' numbers is the days between them.
+
+## weekday
+
+```vyrn
+fn weekday(c: Civil) -> Int64
+```
+
+The day of the week of `c`, 0 for Sunday to 6 for Saturday.
+
+## isLeapYear
+
+```vyrn
+fn isLeapYear(year: Int64) -> Bool
+```
+
+## daysInMonth
+
+```vyrn
+fn daysInMonth(year: Int64, month: Int64) -> Int64
+```
+
+The number of days in a month (1..12) of a year.
+
+## addDays
+
+```vyrn
+fn addDays(c: Civil, n: Int64) -> Civil
+```
+
+The date `n` days after `c`, or before it where `n` is negative.
+
+## addMonths
+
+```vyrn
+fn addMonths(c: Civil, n: Int64) -> Civil
+```
+
+The date `n` months after `c`, or before it where `n` is negative. A day the
+month does not have is its last: a month after January 31 is February 28.
+
+## dateTime
+
+```vyrn
+fn dateTime(i: Instant) -> DateTime
+```
+
+The UTC date and time of an instant.
+
+## instantOf
+
+```vyrn
+fn instantOf(t: DateTime) -> Instant
+```
+
+The instant at which a UTC clock shows `t`, the inverse of `dateTime`. A
+field past its range carries into the next: hour 24 is the next day's 0.
 
 ## civil
 
@@ -111,6 +194,22 @@ fn second(i: Instant) -> Int64
 
 The UTC second of an instant (0..59).
 
+## formatDate
+
+```vyrn
+fn formatDate(c: Civil) -> String
+```
+
+`YYYY-MM-DD`.
+
+## formatDateTime
+
+```vyrn
+fn formatDateTime(t: DateTime) -> String
+```
+
+`YYYY-MM-DDTHH:MM:SS`, with `.mmm` where the milliseconds are not zero.
+
 ## format
 
 ```vyrn
@@ -125,4 +224,55 @@ UTC timestamp `YYYY-MM-DD HH:MM:SS`.
 fn formatIso(i: Instant) -> String
 ```
 
-ISO-8601 UTC timestamp `YYYY-MM-DDTHH:MM:SSZ`.
+The ISO-8601 UTC timestamp `parseIso` reads back: `YYYY-MM-DDTHH:MM:SSZ`,
+with `.mmm` before the `Z` where the milliseconds are not zero.
+
+## formatHttp
+
+```vyrn
+fn formatHttp(i: Instant) -> String
+```
+
+The date of an HTTP header, as RFC 9110 writes it:
+`Thu, 01 Jan 1970 00:00:00 GMT`.
+
+## parseDate
+
+```vyrn
+fn parseDate(s: String) -> Option<Civil>
+```
+
+The date `YYYY-MM-DD` that `s` writes; `None` for any other text and for a
+date the calendar does not have.
+
+## parseDateTime
+
+```vyrn
+fn parseDateTime(s: String) -> Option<DateTime>
+```
+
+The wall-clock time `YYYY-MM-DDTHH:MM` that `s` writes, with `:SS` and
+`.mmm` where it has them, and no zone: what `<input type="datetime-local">`
+sends. A `Zone` of `std/zone` gives its instant.
+
+## parseIso
+
+```vyrn
+fn parseIso(s: String) -> Option<Instant>
+```
+
+The instant that an ISO-8601 or RFC 3339 timestamp names:
+`2024-02-29T12:30:00Z`, `2024-02-29 12:30:00.250+02:00`, or a date alone,
+which is its UTC midnight. A time with no `Z` or offset names no instant, so
+it is `None`: `parseDateTime` reads it.
+
+## parseHttp
+
+```vyrn
+fn parseHttp(s: String) -> Option<Instant>
+```
+
+The instant that the date of an HTTP or mail header names:
+`Thu, 01 Jan 1970 00:00:00 GMT`, the weekday optional and not compared, or
+an offset such as `+0200` for `GMT`. The two date forms RFC 9110 calls
+obsolete are `None`.

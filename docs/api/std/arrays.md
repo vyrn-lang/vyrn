@@ -151,23 +151,85 @@ fn Array.sortWith<T>(self: Array<T>, cmp: fn(T, T) -> Int64) -> Array<T>
 ```
 
 A stable sorted copy, ordered by a comparator: negative puts `a` before `b`,
-positive after, zero keeps arrival order. Insertion sort.
+positive after, zero keeps arrival order. A merge sort: about `n log2 n`
+calls of `cmp`, and `n - 1` where `self` is in order.
 
 ## Array.sortBy
 
 ```vyrn
-fn Array.sortBy<T>(self: Array<T>, key: fn(T) -> Int64) -> Array<T>
+fn Array.sortBy<T, K>(self: Array<T>, key: fn(T) -> K) -> Array<T>
 ```
 
-A stable sorted copy, ascending by an `Int64` key. Insertion sort.
+A stable sorted copy, ascending by a key of any ordered type. `key`
+runs once per element; the sort is `sortWith`'s.
+
+## Array.slice
+
+```vyrn
+fn Array.slice<T>(self: Array<T>, start: Int64 where value >= 0 && value <= self.length, end: Int64 where value >= start && value <= self.length) -> Array<T> where value.length == end - start
+```
+
+Copies of the elements from `start` up to `end`, which is not included.
+
+## Array.insertAt
+
+```vyrn
+fn Array.insertAt<T>(modify self: Array<T>, at: Int64 where value >= 0 && value <= self.length, v: consume T) -> Unit where self.length == old(..) + 1
+```
+
+Inserts `v` before the element at `at`, or at the end where `at` is the
+length. The elements after it move up one place and keep their order.
+
+## Array.removeAt
+
+```vyrn
+fn Array.removeAt<T>(modify self: Array<T>, at: Int64 where value >= 0 && value < self.length) -> T
+```
+
+Removes the element at `at` and returns it. The elements after it move
+down one place and keep their order; `swapRemove` is one step, and
+moves the last element into the gap.
+
+## Array.reversed
+
+```vyrn
+fn Array.reversed<T>(self: Array<T>) -> Array<T> where value.length == self.length
+```
+
+A copy with the elements in the opposite order.
+
+## Array.findIndex
+
+```vyrn
+fn Array.findIndex<T>(self: Array<T>, pred: fn(T) -> Bool) -> Option<Int64>
+```
+
+The position of the first element for which `pred` holds, or `None`.
+
+## Array.groupBy
+
+```vyrn
+fn Array.groupBy<T, K>(self: Array<T>, key: fn(T) -> K) -> Map<K, Array<T>>
+```
+
+The elements in groups by `key`. The groups keep the order in which
+their keys come, and each group the order of its elements.
 
 ## Array.includes
 
 ```vyrn
-fn Array.includes(self: Array<String>, x: String) -> Bool
+fn Array.includes<T>(self: Array<T>, x: T) -> Bool
 ```
 
-Whether `self` holds the string `x`.
+Whether an element equals `x`.
+
+## Array.indexOf
+
+```vyrn
+fn Array.indexOf<T>(self: Array<T>, x: T) -> Option<Int64>
+```
+
+The position of the first element that equals `x`, or `None`.
 
 ## Array.reserve
 
