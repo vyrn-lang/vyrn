@@ -2104,6 +2104,15 @@ a lambda body may not contain another lambda literal in v1 (line {line})
 
 [Example](../compiler/vyrn-cli/tests/check/a_modify_of_module_state_beside_its_element_is_refused.vyrn)
 
+## StateLent
+
+`{callee}` is given `{state}` as `modify`, and {user} uses `{state}` during the call: a `modify` borrow is exclusive
+
+- Fix: use the parameter of `{callee}` in place of `{state}`
+- Fix: or take the parameter away and write `{state}` by its name
+
+[Example](../compiler/vyrn-cli/tests/check/a_host_import_may_use_the_module_state_a_call_is_given.vyrn)
+
 ## UnterminatedString
 
 unterminated string literal

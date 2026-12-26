@@ -12122,6 +12122,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     for (line, rule) in judged.wait_rules(i, at, &foreign) {
                         say(&mut waiting, line, rule);
                     }
+                    for (line, rule) in judged.lend_rules(i) {
+                        say(&mut waiting, line, rule);
+                    }
                     for (line, rule) in judged.bound_rules(i, &sources) {
                         say(&mut bounds, line, rule);
                     }
