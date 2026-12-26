@@ -2,7 +2,7 @@
 title: "File input"
 description: "A field that takes files, with its label, a hint and the kinds of file it offers."
 group: "Forms"
-order: 12
+order: 14
 ---
 
 ## Example {#example}
