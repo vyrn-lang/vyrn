@@ -1,0 +1,11 @@
+// A call that keeps every key of a map says nothing of a key it changes.
+fn walk(m: modify Map<Int64, Int64>, k: modify Int64) where forall j: Int64, m.has(j) == old(m).has(j) {
+    k = k + 1
+}
+fn main() -> Int64 {
+    let mut m: Map<Int64, Int64> = [:]
+    let mut k = 1
+    m[k] = 3
+    walk(m, k)
+    return m.get(k)
+}
