@@ -1243,6 +1243,7 @@ fn derived_member(
         type_params: imp.type_params.clone(),
         type_bounds: imp.type_bounds.clone(),
         line,
+        module: imp.module.clone(),
         ..Function::synth(sig.name.clone(), params, ret, body)
     })
 }
