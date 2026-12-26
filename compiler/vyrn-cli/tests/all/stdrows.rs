@@ -132,6 +132,25 @@ impl Tree {
     }
 }
 
+/// A default in a std function reaches the functions it names, which no other text of the
+/// program does: with no entry, by the entries, with no cache, and in a build.
+#[test]
+fn a_std_functions_default_reaches_what_it_names() {
+    let root = "import { scaled } from \"std/math\"\n\
+                fn main() -> Int64 {\n    return scaled(3) + scaled(1, 2)\n}\n";
+    let t = tree_of("std-default", root);
+    let math = t.std.join("math.vyrn");
+    let text = std::fs::read_to_string(&math).expect("read std/math");
+    let more = "\nfn stepOf(n: Int64) -> Int64 {\n    return n + 1\n}\n\n\
+                /// `n` by a step.\nexport fn scaled(\n    n: Int64,\n    \
+                by: Int64 = stepOf(n),\n) -> Int64 {\n    return n * by\n}\n";
+    std::fs::write(&math, text + more).expect("write std/math");
+    for no_cache in [false, false, true] {
+        assert_eq!(t.check(no_cache), (Some(0), String::new()));
+    }
+    assert_eq!(t.build().0, Some(0));
+}
+
 #[test]
 fn an_entry_whose_import_changed_is_written_again() {
     let t = tree("stdrows-stale");

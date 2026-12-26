@@ -4,11 +4,16 @@ import { currentCount, bump } from "./statemod/store"
 import { bumpFromLeft } from "./statemod/left"
 import { bumpFromRight } from "./statemod/right"
 import { mark } from "./statemod/trace"
+import { Limit } from "./statemod/limit"
 import { print } from "std/io"
 
 let rootInit: Int64 = mark("init root")
 
 let startCount: Int64 = currentCount()
+
+let limit: Limit = Limit.of(3)
+
+let within: fn(Int64) -> Bool = n -> Limit.of(2).allows(n)
 
 fn main() -> Int64 {
     print(startCount) // 0 — the store's count at init time
@@ -18,5 +23,7 @@ fn main() -> Int64 {
     bump() // count -> 3 (directly, via the store's own accessor)
 
     print(currentCount()) // 3 — one shared instance across the whole diamond
+    print(limit.allows(currentCount())) // true
+    print(within(currentCount())) // false
     return 0
 }

@@ -1,0 +1,58 @@
+// The body shows the premise's call of a text as long as the one it names.
+fn same(a: String, b: String) -> Bool {
+    return a == b
+}
+fn pair(a: String, b: String, c: String, n: Int64) -> Int64 where same(a, c) ==> value == 1 {
+    if a.byteLength == b.byteLength {
+        if same(b, c) {
+        return 1
+    }
+        return 0
+    }
+    return 1
+}
+
+fn isName(s: String) -> Bool {
+    return s == "x"
+}
+fn single(a: String, b: String) -> Int64 where isName(a) ==> value == 1 {
+    if a.byteLength != b.byteLength {
+        return 1
+    }
+    if isName(b) {
+        return 1
+    }
+    return 0
+}
+
+fn has(m: Map<String, Int64>, k: String) -> Bool {
+    return match m[k] {
+        Some(v) => true,
+        None => false,
+    }
+}
+
+fn key(m: Map<String, Int64>, a: String, b: String) -> Int64 where has(m, a) ==> value == 1 {
+    if a.byteLength != b.byteLength {
+        return 1
+    }
+    if has(m, b) {
+        return 1
+    }
+    return 0
+}
+
+fn sameMaybe(a: Option<String>, b: Option<String>) -> Bool {
+    return true
+}
+
+fn maybe(a: Option<String>, b: Option<String>, c: Option<String>) -> Int64 where sameMaybe(a, c) ==> value == 1 {
+    if sameMaybe(b, c) {
+        return 1
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    return 0
+}

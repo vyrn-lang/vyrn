@@ -1,0 +1,31 @@
+// A text literal stored in an array of texts and a `pop` of an inner array
+// both change the length the proof read before.
+fn stored(xs: modify Array<String>) -> Int64 where value >= 5 {
+    if xs.length < 1 {
+        return 5
+    }
+    if xs[0].byteLength < 5 {
+        return 5
+    }
+    xs[0] = "z"
+    return xs[0].byteLength
+} proof {
+    case result => omega
+}
+
+fn popped(xs: modify Array<Array<Int64>>) -> Int64 where value >= 5 {
+    if xs.length < 1 {
+        return 5
+    }
+    if xs[0].length < 5 {
+        return 5
+    }
+    xs[0].pop()
+    return xs[0].length
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

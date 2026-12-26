@@ -807,9 +807,15 @@ map values must share a type: expected {val_ty}, found {vt}
 
 ## LambdaNeedsFnType
 
-a lambda `x -> ..` needs a function type from context: pass it to a `fn`-typed parameter, or give the binding a function type (e.g. `let f: fn(Int64) -> Int64 = x -> x * 2`)
+a lambda `x -> ..` needs a function type from context: pass it to a `fn`-typed parameter, or write its parameter types (e.g. `let f = (x: Int64) -> x * 2`)
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_lambda_writes_its_parameter_types.vyrn)
+
+## LambdaParamType
+
+the lambda writes `{name}: {t}`, but the function type it is used as passes {pty}
+
+[Example](../compiler/vyrn-cli/tests/check/a_lambda_writes_its_parameter_types.vyrn)
 
 ## RecordFailsPredicate
 
@@ -1469,12 +1475,6 @@ call to unknown function `{name}`
 
 [Example](../compiler/vyrn-cli/tests/check/rejects_bound_violation_at_call.vyrn)
 
-## InferLambdaReturn
-
-cannot infer the return type of a block-bodied lambda passed to a generic `fn` parameter; use an expression body `x -> expr`
-
-[Example](../compiler/vyrn-cli/tests/check/a_block_lambda_to_a_generic_parameter_needs_its_return_type.vyrn)
-
 ## ArgNotFn
 
 `{callee}` argument {arg} expects a function; `{vn}` is neither a lambda nor a known function
@@ -1986,6 +1986,14 @@ expected Result, found {aty}
 expected {pty}, found {aty}
 
 [Example](../compiler/vyrn-cli/tests/check/row_expected.vyrn)
+
+## StateLiteralInline
+
+`{name}` is module state of type {found}, an array of fixed length, and this use needs {want}
+
+- Fix: write its type: `let {name}: {want} = ..`
+
+[Example](../compiler/vyrn-cli/tests/check/module_state_names_the_growable_type_a_use_needs.vyrn)
 
 ## ArgExpected
 
@@ -2506,7 +2514,7 @@ the left side of `[i].field = ..` must be an array variable, a record field, or 
 
 ## PushNoPlace
 
-this `push` has no place to write back to, so it would silently do nothing. Its receiver must be an assignable place: a variable (`xs.push(v)`), a record field (`r.xs.push(v)`), or an array element (`a[i].push(v)`), not a temporary or a deeper chain.
+this `push` has no place to write back to, so it would silently do nothing. Its receiver must be an assignable place: a variable (`xs.push(v)`), or a record field or an array element of one (`r.xs.push(v)`, `a[i].xs.push(v)`), not a temporary.
 
 [Example](../compiler/vyrn-cli/tests/check/push_on_a_temporary_is_rejected_not_silently_dropped.vyrn)
 
@@ -2794,6 +2802,12 @@ an annotation sits on a `type` declaration, a field, a variant, a function or a 
 
 [Example](../compiler/vyrn-cli/tests/check/row_annotation_target.vyrn)
 
+## ParamDefault
+
+only a function with a body gives a parameter a default: an `extern fn`, an `intrinsic fn`, a protocol's member and an impl of one take every argument
+
+[Example](../compiler/vyrn-cli/tests/check/a_default_needs_a_function_with_a_body.vyrn)
+
 ## DocAnonymous
 
 a `///` doc on a field needs the outermost record of a `type` declaration; name this record type and document it there, or write `//`
@@ -3017,7 +3031,7 @@ line {here}: ... and `{s}` is {what} again here
 
 - Fix: `{src}.copy()` on line {at}, so `{s}` is a value of its own
 
-[Example](../compiler/vyrn-cli/tests/check/a_renamed_global_reads_as_written_in_an_import.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_push_onto_a_row_refuses_a_borrow_of_the_row.vyrn)
 
 ## ConsumedAndPassed
 
@@ -3641,6 +3655,18 @@ missing field `{field}` for `{name}`
 
 [Example](../compiler/vyrn-cli/tests/check/call_args.vyrn)
 
+## DefaultBeforeRequired
+
+`{name}` has a default and `{later}` after it has none: a call leaves out its last arguments, so a parameter after one with a default has a default too
+
+[Example](../compiler/vyrn-cli/tests/check/a_default_stands_for_the_last_arguments.vyrn)
+
+## DefaultModify
+
+`{name}` is a `modify` parameter, so it takes no default: the function writes through it to a place the caller names
+
+[Example](../compiler/vyrn-cli/tests/check/a_default_stands_for_the_last_arguments.vyrn)
+
 ## NoTypeParams
 
 `{shown}` declares no type parameters, so it takes no type arguments
@@ -3697,7 +3723,7 @@ this lambda returns {t}, but `{callee}` expects it to return {r}
 
 `{vn}` takes {got} argument(s), but `{callee}` argument {n} expects a {want}-argument function
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_default_stands_for_the_last_arguments.vyrn)
 
 ## NotFnArg
 

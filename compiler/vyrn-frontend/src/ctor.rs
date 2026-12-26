@@ -986,6 +986,7 @@ fn forwarded_to(
             id: Id::NEW,
             clause: None,
             effects: None,
+            default: None,
         };
         let mut params = vec![param("self".into(), recv.cap, imp.ty.clone())];
         for (k, (t, cap)) in sig.params.iter().zip(&sig.param_caps).enumerate() {
@@ -1131,6 +1132,7 @@ fn derived_member(
         id: Id::NEW,
         clause: None,
         effects: None,
+        default: None,
     }];
     for (j, t) in sig.params.iter().enumerate() {
         let name = (sig.names.get(j).cloned()).unwrap_or_else(|| match sig.params.len() {
@@ -1150,6 +1152,7 @@ fn derived_member(
             id: Id::NEW,
             clause: None,
             effects: None,
+            default: None,
         });
     }
     // A member of two values pairs the other operand's fields with the
@@ -2515,18 +2518,16 @@ impl TypeSites for Sites<'_> {
             value(e);
         }
         if let Expr::Call {
-            name,
-            type_args,
-            line,
-            ..
+            name, type_args, ..
         } = e
         {
             if let Some(args) = &mut self.args {
                 args(name, type_args);
             }
-            for t in type_args.iter_mut().filter_map(Arg::ty_mut) {
-                self.walk(t, *line);
-            }
+        }
+        let line = e.line();
+        for t in e.types_mut() {
+            self.walk(t, line);
         }
         true
     }

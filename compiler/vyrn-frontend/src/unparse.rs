@@ -235,9 +235,17 @@ fn expr(e: &Expr, depth: usize, sp: &Spellings, out: &mut String) {
             operand(place, depth, sp, out);
         }
         Expr::Lambda { params, body, .. } => {
-            let names: Vec<&str> = params.iter().map(|p| name(&p.name, sp)).collect();
-            match names[..] {
-                [one] => out.push_str(&format!("{one} -> ")),
+            let param = |p: &crate::ast::LambdaParam| {
+                let of = |t| format!(": {}", crate::symbols::type_to_string(t, sp));
+                format!(
+                    "{}{}",
+                    name(&p.name, sp),
+                    p.ty.as_ref().map_or_else(String::new, of)
+                )
+            };
+            let names: Vec<String> = params.iter().map(param).collect();
+            match (&names[..], &params[..]) {
+                ([one], [p]) if p.ty.is_none() => out.push_str(&format!("{one} -> ")),
                 _ => out.push_str(&format!("({}) -> ", names.join(", "))),
             }
             match body {

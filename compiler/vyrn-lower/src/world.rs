@@ -368,7 +368,8 @@ pub(crate) fn add_callees(top: &Body, fns: &HashMap<&str, (FnId, &Function)>, ou
 /// function a `fn` value may be ([`checker::StoredFnEffects::every_source`]),
 /// and every row that is no function: a projection, a test, a bench, a
 /// module-state initializer, a type's check, an instance, a lambda frame. A gen fn is none: it runs only
-/// in its own load. Empty where `program.lazy` is `None`.
+/// in its own load. Nor is a short function ([`vyrn_frontend::ast::short_name`]), which no
+/// source declares. Where `program.lazy` is `None` every other function is an entry.
 pub(crate) fn unreached(program: &Program, w: &World) -> HashSet<FnId> {
     unreached_from(program, w, |_| true)
 }
@@ -380,18 +381,22 @@ fn unreached_from(
     w: &World,
     enters: impl Fn(&Function) -> bool,
 ) -> HashSet<FnId> {
-    let Some(lazy) = &program.lazy else {
+    if program.lazy.is_none() && !program.functions.iter().any(Function::is_short) {
         return HashSet::new();
+    }
+    let lazy = |m: &Option<Name>| {
+        let of = |k: &Name| (program.lazy.as_ref()).is_some_and(|l| l.contains(k.as_str()));
+        m.as_ref().is_some_and(of)
     };
-    let lazy = |m: &Option<Name>| m.as_ref().is_some_and(|k| lazy.contains(k.as_str()));
     let fns = program.functions.len();
     let queued = w.waits(program);
     let reserved = |n: &str| {
         (n.starts_with(RUNTIME_PREFIX) || vyrn_frontend::loader::called_by_name(n))
             && (queued || !n.starts_with(TASK_PREFIX))
     };
+    let gen = |f: &Function| f.is_gen && program.lazy.is_some();
     let entry = |f: &Function| {
-        (!f.is_gen && ((!lazy(&f.module) && enters(f)) || reserved(&f.name)))
+        (!gen(f) && !f.is_short() && ((!lazy(&f.module) && enters(f)) || reserved(&f.name)))
             || f.is_extern
             || f.is_export_extern
     };
@@ -581,6 +586,7 @@ impl World {
                     lost.extend(part.into_iter().flatten());
                     continue;
                 }
+                let size = part.as_ref().map_or(usize::MAX, Vec::len);
                 let alone = part.map(|part: Vec<_>| {
                     let mut alone = frame.clone();
                     alone.keep_checks(|c| !part.contains(&c.site));
@@ -591,11 +597,15 @@ impl World {
                 caps += usize::from(left.capped);
                 lost.extend(left.failed.iter().copied());
                 let mut open = left.open;
+                // What failed may be a row outside the part: asking the same
+                // part again would answer the same.
+                let same = open.len() >= size;
                 // With what failed run, the rest may show all of it.
                 match open.len() {
                     0 => {}
                     1 if left.failed.is_empty() => lost.append(&mut open),
-                    _ if !left.failed.is_empty() => parts.push(Some(open)),
+                    1 if same => lost.append(&mut open),
+                    _ if !left.failed.is_empty() && !same => parts.push(Some(open)),
                     n => {
                         parts.push(Some(open.split_off(n / 2)));
                         parts.push(Some(open));
@@ -1042,7 +1052,7 @@ impl World {
                 .collect::<Vec<_>>()
                 .join(" and ")
         };
-        let name = |f: FnId| format!("`{}`", self.spoken(f));
+        let name = |f| self.spoken(f);
         let mut out = Vec::new();
         if let Some(pre) = first.pre.get(&id) {
             let mut callers: Vec<FnId> = (self.bodies.iter())
@@ -1196,7 +1206,7 @@ impl World {
         if !unshown.is_empty() {
             out.push(match kept.broken.get(decl) {
                 Some(f) => format!(
-                    "invariant {} (inferred), unproved: `{}` does not show it",
+                    "invariant {} (inferred), unproved: {} does not show it",
                     join(&unshown),
                     self.spoken(*f)
                 ),
@@ -1206,9 +1216,9 @@ impl World {
         out
     }
 
-    /// The name function `id` was written under, without its module's.
+    /// The name function `id` was written under, without its module's, as code.
     fn spoken(&self, id: FnId) -> String {
-        match self.bodies.get(&id) {
+        let said = match self.bodies.get(&id) {
             Some(Some(s)) => s
                 .body
                 .name
@@ -1216,7 +1226,11 @@ impl World {
                 .next()
                 .unwrap_or(&s.body.name)
                 .to_string(),
-            _ => "a body".into(),
+            _ => return "a body".into(),
+        };
+        match vyrn_frontend::ast::full_name(&said) {
+            Some(full) => format!("`{full}` with its default"),
+            None => format!("`{said}`"),
         }
     }
 

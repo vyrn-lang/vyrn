@@ -576,7 +576,9 @@ pub fn removed(body: &Body, types: &Types, contracts: &model::Contracts, part: b
     let mut open: Vec<Site> = Vec::new();
     for (s, _) in vyrn_frontend::core::rows(&body.stmts) {
         if let St::Check(c) = s {
-            if c.verdict == Verdict::Proved && !open.contains(&c.site) {
+            // A proof row is no check a build could run instead.
+            let removed = c.verdict == Verdict::Proved && !c.rule.proof();
+            if removed && !open.contains(&c.site) {
                 open.push(c.site);
             }
         }
