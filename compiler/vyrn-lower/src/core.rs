@@ -1619,11 +1619,7 @@ fn seeded<'a>(
                     &func,
                 )
                 .unwrap_or(None);
-                let mut post = vyrn_frontend::core::check::Ensures::bounded(
-                    f,
-                    b.proto.types(),
-                    &program.orders,
-                );
+                let mut post = quantified(program, b.proto.types(), f);
                 b.instance(&mut post);
                 b.body.post = post;
                 b.body.bounded = !b.body.post.is_empty();
@@ -3301,6 +3297,10 @@ impl<'a> Builder<'a> {
         .ok()?;
         let at = |j: usize| names.get(j).map(|(_, n)| Val::Name(*n));
         let mut inv = inv.with(&at).map(Box::new)?;
+        let names = &self.body.names;
+        let ty = |n: Name| names.get(n.index()).map(|n| n.ty.clone());
+        let callee = |n: &str| signature(self.program, n);
+        (inv.bounded.iter_mut()).for_each(|q| q.solve(&callee, &ty));
         self.instance(&mut inv.bounded);
         self.body.bounded |= !inv.bounded.is_empty();
         Some(inv)
@@ -11279,6 +11279,34 @@ fn requires(
     out
 }
 
+/// The type parameters and the parameters' types of the function linked as
+/// `name`.
+fn signature(program: &Program, name: &str) -> Option<(Vec<String>, Vec<Type>)> {
+    let f = program.functions.iter().find(|f| f.name == name)?;
+    let tys = f.params.iter().map(|p| p.ty.clone()).collect();
+    Some((
+        f.type_params.iter().map(|t| t.name.to_string()).collect(),
+        tys,
+    ))
+}
+
+/// The bounded quantifiers of `f`'s result clause, each call at its type
+/// arguments.
+fn quantified(
+    program: &Program,
+    decls: &HashMap<String, TypeDecl>,
+    f: &vyrn_frontend::ast::Function,
+) -> Vec<vyrn_frontend::core::check::Bounded> {
+    let mut post = vyrn_frontend::core::check::Ensures::bounded(f, decls, &program.orders);
+    let ty = |n: Name| match n.index().checked_sub(1) {
+        None => Some(f.ret.clone()),
+        Some(k) => Some(f.params.get(k)?.ty.clone()),
+    };
+    let callee = |n: &str| signature(program, n);
+    post.iter_mut().for_each(|q| q.solve(&callee, &ty));
+    post
+}
+
 /// The bounded quantifiers of the result clause of each declared function
 /// `body` calls, or an implication of its result clause names, that states
 /// one ([`Body::called`]).
@@ -11310,7 +11338,7 @@ fn called_posts(
             continue;
         }
         let post = match f.ret_clause {
-            Some(_) => vyrn_frontend::core::check::Ensures::bounded(f, decls, &program.orders),
+            Some(_) => quantified(program, decls, f),
             None => Vec::new(),
         };
         if !post.is_empty() || required {
@@ -11324,7 +11352,7 @@ fn called_posts(
         if out.iter().any(|(h, _)| h == g) || f.ret_clause.is_none() {
             continue;
         }
-        let post = vyrn_frontend::core::check::Ensures::bounded(f, decls, &program.orders);
+        let post = quantified(program, decls, f);
         if !post.is_empty() {
             out.push((*g, post));
         }

@@ -1,0 +1,3 @@
+a_generic_clause_over_unasked_elements_is_refused.vyrn:7:4: the proof of `first<T>` does not hold: `omega; bounds` finds no polynomial proof of `result`, at the goal `xs.length >= 1, k >= 0, xs.length > k |- rel0(xs[k], c) >= 1`
+a_generic_clause_over_unasked_elements_is_refused.vyrn:15:4: the proof of `turned<T>` does not hold: `omega; bounds` finds no polynomial proof of `result`, at the goal `xs.length == 1, k >= 0, xs.length > k |- rel0(xs[k], c) >= 1`
+a_generic_clause_over_unasked_elements_is_refused.vyrn:23:4: the proof of `words` does not hold: `vcgen` reads no clause with a result quantifier outside the fragment

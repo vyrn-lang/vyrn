@@ -1,0 +1,32 @@
+// Each clause says that every element is `c`, and no body asks that.
+fn same<T: Eq>(a: T, b: T) -> Bool {
+    return a == b
+}
+
+/// Only the first element is asked.
+fn first<T: Eq>(xs: Array<T>, c: T) -> Bool where value ==> all(k in 0..xs.length, same(xs[k], c)) {
+    if xs.length == 0 {
+        return true
+    }
+    return same(xs[0], c)
+}
+
+/// The arguments the other way round, which the type's `==` need not answer alike.
+fn turned<T: Eq>(xs: Array<T>, c: T) -> Bool where value ==> all(k in 0..xs.length, same(xs[k], c)) {
+    if xs.length != 1 {
+        return false
+    }
+    return same(c, xs[0])
+}
+
+/// Strings, which the proof holds by their length.
+fn words(xs: Array<String>, c: String) -> Bool where value ==> all(k in 0..xs.length, same(xs[k], c)) {
+    if xs.length != 1 {
+        return false
+    }
+    return same(xs[0], c)
+}
+
+fn main() -> Int64 {
+    return 0
+}

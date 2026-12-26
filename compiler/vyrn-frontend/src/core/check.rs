@@ -475,6 +475,44 @@ pub enum Arm {
 }
 
 impl Bounded {
+    /// The type arguments of each call that writes none, as its arguments
+    /// give them: `callee` answers the type parameters and the parameters'
+    /// types of a function, `ty` the type of a name.
+    pub fn solve(
+        &mut self,
+        callee: &dyn Fn(&str) -> Option<(Vec<String>, Vec<Type>)>,
+        ty: &dyn Fn(Name) -> Option<Type>,
+    ) {
+        let named = |o: &Operand| match (&o.of, &o.part) {
+            (Val::Name(n), None) => ty(*n),
+            _ => None,
+        };
+        let of = |t: &Arm| match t {
+            Arm::Bound => Some(Type::Int),
+            Arm::Of(o) => named(o),
+            Arm::At(xs, _) => named(xs)?.array_of().cloned(),
+            Arm::Call(..) => None,
+        };
+        for (l, _, r) in &mut self.atoms {
+            for (_, t) in l.iter_mut().chain(r) {
+                let Arm::Call(n, ts, xs) = t else { continue };
+                let Some((params, tys)) = callee(n).filter(|_| ts.is_empty()) else {
+                    continue;
+                };
+                let mut sub = std::collections::HashMap::new();
+                for (p, x) in tys.iter().zip(&*xs) {
+                    if let Some(x) = of(x) {
+                        crate::types::solve_param(p, &x, &mut sub);
+                    }
+                }
+                let solved = params.iter().map(|p| sub.get(p).cloned());
+                if let Some(solved) = solved.collect::<Option<Vec<_>>>() {
+                    *ts = solved;
+                }
+            }
+        }
+    }
+
     /// The quantifier in an instance of its function: each call it makes at
     /// the type arguments `subst` gives.
     pub fn instance(&mut self, subst: &std::collections::HashMap<String, crate::ast::Bound>) {
