@@ -9,6 +9,21 @@
 //   role="menu"         a popover menu takes focus when it opens; arrow keys, Home, End
 //                       and letters move, Tab and a chosen item close it
 //   role="tooltip"      Escape closes a shown tip until the pointer or the focus leaves it
+//   data-filter         a search field shows the choices of the list it names that hold every
+//                       word typed; arrow keys move through them, Enter picks the first, and
+//                       the panel around the list closes once one of a set of radios is picked
+//   data-chosen         an element shows the labels of what is checked in the list it names
+//   command             the commands --show and --hide of a button show and hide the element
+//                       its commandfor names
+//   data-toasts         a box shows its messages over the page and has them read out; one with
+//                       data-lasts goes after that many seconds, which stop while the pointer
+//                       or the focus is in the box, and sends a close event. The key in
+//                       data-hotkey moves the focus to the box, and Escape closes a message
+//   data-dates          a month of days fills the date field it names, or that and the one in
+//                       data-until with a range. The fields hold the value and the bounds, and
+//                       the lang of the page sets the names and the first day of the week.
+//                       Arrow keys move by day and week, Home and End to the ends of the week,
+//                       PageUp and PageDown by month, with Shift by year
 //   data-cycle          a button steps the attribute it names on <html> through the
 //                       data-value of its children, and keeps the choice in data-store
 //   data-copy           a button copies the nearest data-copy-source, says data-done or
@@ -22,6 +37,8 @@
 // their panes, and the copy and theme buttons are hidden.
 
 const SPOKEN_MS = 1600;
+const TICK_MS = 200;
+const HEARD_MS = 100;
 const SPY_LINE = 0.25;
 
 const modified = (e) => e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
@@ -155,6 +172,88 @@ function reopenTips() {
   }
 }
 
+// --- a list with a search ----------------------------------------------------
+
+const CONTROL = "input, a[href], button";
+const rowOf = (control) => control.closest("label, li") ?? control;
+const plain = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+// Whether `text` holds every word of `asked`, whatever the case and the accents.
+export function holds(text, asked) {
+  const all = plain(text);
+  return plain(asked).split(/\s+/).every((word) => all.includes(word));
+}
+
+const listOf = (field) => document.getElementById(field.dataset.filter);
+const fieldOf = (list) => list && document.querySelector(`[data-filter="${CSS.escape(list.id)}"]`);
+const rowsShown = (list) => [...list.querySelectorAll(CONTROL)].filter((c) => !c.disabled && !rowOf(c).hidden);
+
+function filter(field) {
+  const list = listOf(field);
+  for (const control of list.querySelectorAll(CONTROL)) {
+    const row = rowOf(control);
+    row.hidden = !holds(row.textContent, field.value);
+  }
+  for (const group of list.querySelectorAll("fieldset, ul")) {
+    group.hidden = !group.querySelector(":is(label, li):not([hidden])");
+  }
+  const shown = rowsShown(list).length;
+  const none = document.querySelector(`[data-empty="${CSS.escape(list.id)}"]`);
+  if (none) none.hidden = shown > 0;
+  return shown;
+}
+
+function filterKey(e, field) {
+  if (e.isComposing || modified(e)) return;
+  const shown = rowsShown(listOf(field));
+  if (e.key === "Enter") {
+    // Enter in a field sends its form, and this one belongs to none of its answers.
+    e.preventDefault();
+    if (field.value.trim()) shown[0]?.click();
+  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    shown.at(e.key === "ArrowDown" ? 0 : -1)?.focus();
+  }
+}
+
+function rowKey(e, control, field) {
+  if (e.isComposing || modified(e)) return;
+  const shown = rowsShown(listOf(field));
+  const at = shown.indexOf(control);
+  if (e.key === "Enter" && control.matches("input")) {
+    e.preventDefault();
+    control.click();
+  } else if (e.key === "ArrowUp" && at === 0) {
+    e.preventDefault();
+    field.focus();
+  } else if (e.key.length === 1 && e.key !== " ") {
+    field.focus();
+  } else {
+    // A radio's own arrow keys pick as they move, which would close the panel.
+    if (e.key.startsWith("Arrow")) e.preventDefault();
+    const to = moveBy(e.key, at, shown.length, { vertical: true });
+    if (to < 0) return;
+    e.preventDefault();
+    shown[to].focus();
+  }
+}
+
+function syncChosen(root = document) {
+  for (const el of root.querySelectorAll("[data-chosen]")) {
+    const list = document.getElementById(el.dataset.chosen);
+    const labels = [...(list?.querySelectorAll("input:checked") ?? [])].map((c) => rowOf(c).textContent.trim());
+    el.textContent = labels.join(", ") || el.dataset.none || "";
+  }
+}
+
+const filteredBy = (control) => {
+  for (let at = control.parentElement; at; at = at.parentElement) {
+    const field = at.id && fieldOf(at);
+    if (field) return field;
+  }
+  return null;
+};
+
 // --- a choice kept on the document -------------------------------------------
 
 const storage = (use) => {
@@ -203,17 +302,26 @@ export function nearestSource(btn) {
 }
 
 let region = null;
+let saying = 0;
 
-// A region has to stand in the page before its text changes for a reader to say it.
+// A region has to stand in the page before its text changes for a reader to say it, and a
+// modal dialog silences every region outside it.
 function announce(message) {
-  if (!region?.isConnected) {
+  const host = [...document.querySelectorAll("dialog:modal")].at(-1) ?? document.body;
+  clearTimeout(saying);
+  if (region?.parentElement === host) {
+    region.textContent = message;
+    return;
+  }
+  if (!region) {
     region = document.createElement("div");
     region.setAttribute("role", "status");
     // Styles set from a script pass a policy that refuses style attributes in markup.
     Object.assign(region.style, { position: "absolute", width: "1px", height: "1px", overflow: "hidden", clipPath: "inset(50%)" });
-    document.body.append(region);
   }
-  region.textContent = message;
+  region.textContent = "";
+  host.append(region);
+  saying = setTimeout(() => (region.textContent = message), HEARD_MS);
 }
 
 const labels = new WeakMap();
@@ -235,6 +343,268 @@ async function copy(btn) {
     labels.delete(btn);
   }, SPOKEN_MS);
   labels.set(btn, was);
+}
+
+// --- messages ----------------------------------------------------------------
+
+// The seconds each shown message has left, Infinity for one that stays.
+const left = new Map();
+const watched = new WeakSet();
+let ticking = 0;
+let before = null;
+
+function hide(el) {
+  const held = el.contains(document.activeElement);
+  el.hidden = true;
+  el.dispatchEvent(new Event("close"));
+  if (held && before?.isConnected) before.focus();
+}
+
+// The text of `toast` without its buttons', a space between two elements.
+function saidBy(toast) {
+  const texts = document.createTreeWalker(toast, NodeFilter.SHOW_TEXT);
+  const said = [];
+  while (texts.nextNode()) {
+    if (!texts.currentNode.parentElement.closest("button")) said.push(texts.currentNode.data.trim());
+  }
+  return said.filter(Boolean).join(" ");
+}
+
+function tick() {
+  for (const [toast, seconds] of left) {
+    if (document.hidden || toast.closest("[data-toasts]")?.matches(":hover, :focus-within")) continue;
+    left.set(toast, seconds - TICK_MS / 1000);
+    if (seconds <= 0) hide(toast);
+  }
+}
+
+function syncToasts() {
+  const said = [];
+  for (const toast of left.keys()) {
+    if (toast.hidden || !toast.isConnected) left.delete(toast);
+  }
+  for (const box of document.querySelectorAll("[data-toasts]")) {
+    if (!watched.has(box)) {
+      watched.add(box);
+      new MutationObserver(syncToasts).observe(box, { childList: true, subtree: true, attributeFilter: ["hidden"] });
+    }
+    const shown = [...box.querySelectorAll("[data-lasts]:not([hidden])")];
+    const fresh = shown.filter((toast) => !left.has(toast));
+    for (const toast of fresh) {
+      left.set(toast, Number(toast.dataset.lasts) || Infinity);
+      said.push(saidBy(toast));
+    }
+    // Opened again, the box stands over a dialog that was opened after it.
+    if (box.matches(":popover-open") && (shown.length === 0 || (fresh.length > 0 && !box.matches(":focus-within")))) box.hidePopover();
+    if (shown.length > 0 && !box.matches(":popover-open")) box.showPopover();
+  }
+  if (said.length > 0) announce(said.join(". "));
+  if (left.size > 0) ticking ||= setInterval(tick, TICK_MS);
+  else ticking = clearInterval(ticking) ?? 0;
+}
+
+function toastKey(e) {
+  const box = [...document.querySelectorAll("[data-toasts]:popover-open")].find((b) => b.dataset.hotkey === e.key);
+  if (box) {
+    e.preventDefault();
+    box.focus();
+  }
+  const toast = e.key === "Escape" && e.target.closest?.("[data-toasts] [data-lasts]");
+  if (toast) hide(toast);
+}
+
+// --- a calendar --------------------------------------------------------------
+
+const DAY_MS = 86400000;
+
+// A day is the time of its midnight in UTC, which no change of the clocks moves.
+export const dayOf = (text) => (/^\d{4}-\d\d-\d\d$/.test(text) ? Date.parse(text) : NaN);
+export const textOf = (day) => new Date(day).toISOString().slice(0, 10);
+
+// `day` moved by `months`, held to the length of the month it comes to.
+export function addMonths(day, months) {
+  const from = new Date(day);
+  const first = Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + months, 1);
+  const to = new Date(first);
+  const length = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth() + 1, 0)).getUTCDate();
+  return first + (Math.min(from.getUTCDate(), length) - 1) * DAY_MS;
+}
+
+// The weeks of the month of `day` as rows of seven, null for a place outside the month.
+// `first` is the day a week starts with, 1 for Monday to 7 for Sunday.
+export function weeksOf(day, first) {
+  const start = addMonths(day, 0) - (new Date(day).getUTCDate() - 1) * DAY_MS;
+  const stop = addMonths(start, 1);
+  const lead = (new Date(start).getUTCDay() - first + 7) % 7;
+  const weeks = [];
+  for (let at = start - lead * DAY_MS; at < stop; at += 7 * DAY_MS) {
+    weeks.push([0, 1, 2, 3, 4, 5, 6].map((k) => at + k * DAY_MS).map((d) => (d >= start && d < stop ? d : null)));
+  }
+  return weeks;
+}
+
+function firstDay(lang) {
+  const locale = new Intl.Locale(lang);
+  return (locale.getWeekInfo?.() ?? locale.weekInfo)?.firstDay ?? 1;
+}
+
+const langOf = (el) => {
+  const lang = el.closest("[lang]")?.lang;
+  return lang && Intl.DateTimeFormat.supportedLocalesOf(lang).length > 0 ? lang : navigator.language;
+};
+
+const today = () => {
+  const now = new Date();
+  return Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+};
+
+// The day each calendar shows and moves from.
+const shownDay = new WeakMap();
+// The bound the page gave the second field, which the first one narrows.
+const givenMin = new WeakMap();
+
+function datesOf(box) {
+  const start = document.getElementById(box.dataset.dates);
+  const end = box.dataset.until ? document.getElementById(box.dataset.until) : null;
+  if (!start) return null;
+  const last = end ?? start;
+  return {
+    start,
+    end,
+    from: dayOf(start.value),
+    to: dayOf(last.value),
+    min: dayOf(start.min),
+    max: dayOf(last.max),
+    taken: new Set((box.dataset.taken ?? "").split(" ").map(dayOf)),
+  };
+}
+
+const held = (day, { min, max }) => Math.max(Number.isNaN(min) ? -Infinity : min, Math.min(Number.isNaN(max) ? Infinity : max, day));
+const isFree = (day, dates) => held(day, dates) === day && !dates.taken.has(day);
+const holdsTaken = (from, to, taken) => [...taken].some((day) => day >= from && day <= to);
+
+function element(tag, attributes, ...children) {
+  const el = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    if (value !== null) el.setAttribute(name, value);
+  }
+  el.append(...children);
+  return el;
+}
+
+function drawDates(box) {
+  const dates = datesOf(box);
+  if (!dates) return;
+  const lang = langOf(box);
+  const say = (options) => new Intl.DateTimeFormat(lang, { timeZone: "UTC", calendar: "gregory", ...options });
+  const at = held(shownDay.get(box) ?? (Number.isNaN(dates.from) ? today() : dates.from), dates);
+  shownDay.set(box, at);
+  const step = (months, name, sign) => {
+    const button = element("button", { type: "button", "aria-label": name, "data-step": months }, sign);
+    const edge = addMonths(at, months);
+    const there = held(edge, dates);
+    button.disabled = textOf(there).slice(0, 7) === textOf(at).slice(0, 7);
+    return button;
+  };
+  const weeks = weeksOf(at, firstDay(lang));
+  const full = weeks.find((week) => !week.includes(null));
+  const month = say({ month: "long", year: "numeric" }).format(at);
+  const long = say({ weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const head = full.map((day) => element("th", { scope: "col", abbr: say({ weekday: "long" }).format(day) }, say({ weekday: "short" }).format(day)));
+  const cell = (day) => {
+    if (day === null) return element("td", {});
+    const isFrom = day === dates.from;
+    const isTo = day === dates.to;
+    const button = element("button", {
+      type: "button",
+      "data-day": textOf(day),
+      "aria-label": long.format(day),
+      "aria-current": day === today() ? "date" : null,
+      "aria-disabled": isFree(day, dates) ? null : "true",
+      tabindex: day === at ? 0 : -1,
+    }, String(new Date(day).getUTCDate()));
+    const inside = isFrom || isTo || (day > dates.from && day < dates.to);
+    return element("td", { role: "gridcell", "aria-selected": String(inside), "data-edge": isFrom || isTo ? "" : null }, button);
+  };
+  const rtl = getComputedStyle(box).direction === "rtl";
+  const focused = box.contains(document.activeElement);
+  const stepped = document.activeElement?.dataset?.step;
+  box.replaceChildren(
+    element("header", {}, step(-1, box.dataset.previous, rtl ? "\u203a" : "\u2039"), element("h2", {}, month), step(1, box.dataset.next, rtl ? "\u2039" : "\u203a")),
+    element(
+      "table",
+      { role: "grid", "aria-label": month, "aria-multiselectable": dates.end ? "true" : null },
+      element("thead", {}, element("tr", {}, ...head)),
+      element("tbody", {}, ...weeks.map((week) => element("tr", {}, ...week.map(cell))))
+    )
+  );
+  if (focused) (box.querySelector(`[data-step="${stepped}"]:enabled`) ?? box.querySelector('[data-day][tabindex="0"]')).focus();
+}
+
+// The browser holds back a form whose dates are taken, and one whose range ends before it starts.
+function checkDates(box) {
+  const dates = datesOf(box);
+  if (!dates) return;
+  const { start, end, from, to, taken } = dates;
+  const bad = end ? holdsTaken(from, to, taken) : taken.has(from);
+  (end ?? start).setCustomValidity(bad ? (box.dataset.refused ?? "") : "");
+  if (!end) return;
+  if (!givenMin.has(end)) givenMin.set(end, end.min);
+  end.min = start.value || givenMin.get(end);
+}
+
+function syncDates() {
+  for (const box of document.querySelectorAll("[data-dates]")) {
+    checkDates(box);
+    drawDates(box);
+  }
+}
+
+function fill(field, text) {
+  if (field.value === text) return;
+  field.value = text;
+  for (const name of ["input", "change"]) field.dispatchEvent(new Event(name, { bubbles: true }));
+}
+
+function pickDay(box, day) {
+  const dates = datesOf(box);
+  shownDay.set(box, day);
+  if (!isFree(day, dates)) return drawDates(box);
+  const { start, end, from, to, taken } = dates;
+  const closes = end && !Number.isNaN(from) && Number.isNaN(to) && day >= from && !holdsTaken(from, day, taken);
+  if (closes) {
+    fill(end, textOf(day));
+    const range = new Intl.DateTimeFormat(langOf(box), { timeZone: "UTC", calendar: "gregory", dateStyle: "long" });
+    announce(range.formatRange(from, day));
+  } else {
+    if (end) fill(end, "");
+    fill(start, textOf(day));
+  }
+  drawDates(box);
+  if (closes || !end) box.closest(":popover-open")?.hidePopover();
+}
+
+function dayKey(e, button) {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const box = button.closest("[data-dates]");
+  const day = dayOf(button.dataset.day);
+  const week = [...button.closest("tr").querySelectorAll("[data-day]")];
+  const on = getComputedStyle(box).direction === "rtl" ? -1 : 1;
+  const years = e.shiftKey ? 12 : 1;
+  const to = {
+    ArrowLeft: () => day - on * DAY_MS,
+    ArrowRight: () => day + on * DAY_MS,
+    ArrowUp: () => day - 7 * DAY_MS,
+    ArrowDown: () => day + 7 * DAY_MS,
+    Home: () => dayOf(week[0].dataset.day),
+    End: () => dayOf(week.at(-1).dataset.day),
+    PageUp: () => addMonths(day, -years),
+    PageDown: () => addMonths(day, years),
+  }[e.key];
+  if (!to) return;
+  e.preventDefault();
+  shownDay.set(box, held(to(), datesOf(box)));
+  drawDates(box);
 }
 
 // --- the section being read --------------------------------------------------
@@ -276,11 +646,42 @@ function keepInView(link) {
 function refresh() {
   syncTabs();
   syncChoices();
+  syncChosen();
+  syncToasts();
+  syncDates();
   spy();
 }
 
 if (typeof document !== "undefined") {
+  document.addEventListener("input", (e) => {
+    const box = e.target.matches('[type="date"]') && [...document.querySelectorAll("[data-dates]")].find((b) => [b.dataset.dates, b.dataset.until].includes(e.target.id));
+    if (box) {
+      const day = dayOf(e.target.value);
+      if (!Number.isNaN(day)) shownDay.set(box, day);
+      checkDates(box);
+      drawDates(box);
+    }
+    if (!e.target.matches("[data-filter]")) return;
+    const shown = filter(e.target);
+    if (e.target.dataset.count) announce(e.target.dataset.count.replace("#", shown));
+  });
+  document.addEventListener("change", (e) => {
+    if (e.target.matches("input") && filteredBy(e.target)) syncChosen();
+  });
+  // The controls hold their first values only after the event.
+  document.addEventListener("reset", () => setTimeout(() => (syncChosen(), syncDates())));
   document.addEventListener("click", (e) => {
+    // A radio that is picked already sends no change event, and closes its panel all the same.
+    if (e.target.matches('[type="radio"]') && filteredBy(e.target)) e.target.closest(":popover-open")?.hidePopover();
+    const day = e.target.closest("[data-dates] [data-day]");
+    if (day) return pickDay(day.closest("[data-dates]"), dayOf(day.dataset.day));
+    const turn = e.target.closest("[data-dates] [data-step]");
+    if (turn) {
+      const box = turn.closest("[data-dates]");
+      shownDay.set(box, addMonths(shownDay.get(box), Number(turn.dataset.step)));
+      drawDates(box);
+      return announce(box.querySelector("h2").textContent);
+    }
     const tab = e.target.closest('[role="tab"][aria-controls]');
     if (tab) return tabClick(e, tab);
     const btn = e.target.closest("[data-copy]");
@@ -295,11 +696,30 @@ if (typeof document !== "undefined") {
     "toggle",
     (e) => {
       if (e.newState === "open" && e.target.matches('[role="menu"]')) itemsOf(e.target)[0]?.focus();
+      if (e.newState === "open") e.target.querySelector('[data-dates] [data-day][tabindex="0"]')?.focus();
+    },
+    true
+  );
+  // The toggle event comes in a task of its own, after the panel has shown the old search.
+  document.addEventListener(
+    "beforetoggle",
+    (e) => {
+      const field = e.newState === "open" && e.target.querySelector("[data-filter]");
+      if (field?.value) {
+        field.value = "";
+        filter(field);
+      }
     },
     true
   );
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") closeTips();
+    toastKey(e);
+    const day = e.target.closest?.("[data-dates] [data-day]");
+    if (day) return dayKey(e, day);
+    if (e.target.matches?.("[data-filter]")) return filterKey(e, e.target);
+    const field = e.target.matches?.(CONTROL) && filteredBy(e.target);
+    if (field) return rowKey(e, e.target, field);
     const tab = e.target.closest?.('[role="tab"][aria-controls]');
     if (tab) return tabKey(e, tab);
     const item = e.target.closest?.('[role="menuitem"]');
@@ -309,6 +729,18 @@ if (typeof document !== "undefined") {
   });
   document.addEventListener("pointerover", reopenTips);
   document.addEventListener("focusin", reopenTips);
+  document.addEventListener("focusin", (e) => {
+    if (e.target.closest("[data-toasts]") && !e.relatedTarget?.closest("[data-toasts]")) before = e.relatedTarget;
+  });
+  // A command event does not bubble either.
+  document.addEventListener(
+    "command",
+    (e) => {
+      if (e.command === "--show") e.target.hidden = false;
+      else if (e.command === "--hide") hide(e.target);
+    },
+    true
+  );
   let asked = false;
   const soon = () => {
     if (asked) return;

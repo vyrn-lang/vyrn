@@ -2,7 +2,7 @@
 title: "Combobox"
 description: "A text field that offers texts to pick from while the reader types, and takes any other text too."
 group: "Forms"
-order: 6
+order: 8
 ---
 
 ## Example {#example}
@@ -13,7 +13,7 @@ The browser draws the list and filters it by what is typed.
 
 ## When to use it {#when}
 
-A [select](/vyx/select.html) fits when only the listed choices are allowed. A combobox sends the text in the field, so your server checks it.
+A [select](/vyx/select.html) fits when only the listed choices are allowed. For a long list of those, take a [picker](/vyx/picker.html). A combobox sends the text in the field, so your server checks it.
 
 ## Props {#props}
 
