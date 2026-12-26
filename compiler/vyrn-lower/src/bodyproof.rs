@@ -2984,6 +2984,12 @@ impl<'a> Walk<'a> {
         add(&mut seen, a);
         add(&mut seen, b);
         let all = seen.is_empty();
+        let goal: Vec<usize> = (seen.iter())
+            .filter_map(|i| match &self.atoms[*i].1 {
+                What::At(a, _) => Some(*a),
+                _ => None,
+            })
+            .collect();
         // A fact not known to agree with the others may show that no run
         // comes here, whatever the goal is.
         for (_, f) in self.facts.iter().skip(self.quiet) {
@@ -3024,10 +3030,10 @@ impl<'a> Walk<'a> {
                 }
             }
             // A comparison may answer as one of equal values does, and a read
-            // of an array as one at an equal index.
+            // the goal makes as one of its array at an equal index.
             let like = |w: &Self, i: usize| match &w.atoms[i].1 {
                 What::Flag(_, Cond::Rel(k, ..)) => Some((true, *k)),
-                What::At(a, _) => Some((false, *a)),
+                What::At(a, _) if goal.contains(a) => Some((false, *a)),
                 _ => None,
             };
             ks.clear();
