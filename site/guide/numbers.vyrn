@@ -1,19 +1,8 @@
-// Every number type states its width. There is no unsized `Int`.
+import { print } from "std/io"
 
-export fn demo() -> String {
-    let small: Int8 = 100
-    let count: Int64 = 9007199254740993
-    let ratio: Float64 = 0.1 + 0.2
-    let flag = 7 > 3
-
-    // A conversion is written, never implied.
-    let widened = Int64(small) + 1
-
-    return String.join([
-        "small  \{small}",
-        "widened \{widened}",
-        "count  \{count}",
-        "ratio  \{ratio}",
-        "flag   \{flag}",
-    ], "\n")
+fn main() -> Int64 {
+    let apples = 3
+    let price = 0.5
+    print(Float64(apples) * price) // `apples * price` does not compile
+    return 0
 }

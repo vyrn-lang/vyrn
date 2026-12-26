@@ -1,67 +1,60 @@
 ---
 title: "Getting started"
-description: "Install the compiler, write one file and run it. A single program needs no project file and no build step."
+description: "Install Vyrn, run a program, and see what happens when it is wrong."
 group: "First steps"
 order: 1
 ---
 
 ## Install {#install}
 
-Run the script for your system from the [install page](/install.html). It checks the download against the release's checksums before it unpacks anything. Then ask for the version:
+The [install page](/install.html) has one command for each system. When it is done, this prints the version:
 
 ```
-vyrn --version
+$ vyrn --version
+vyrn 0.1.0-indev
 ```
 
-For colours, errors as you type and completion, add the [VS Code extension](/tooling/editors.html).
+In VS Code, add the [Vyrn extension](/tooling/editors.html). It shows errors while you type.
 
-## Your first program {#first}
-
-A program is a file with a `main`. `print` writes one line, and the number `main` returns is the exit code.
+## Run a program {#first}
 
 [first](../../guide/first.vyrn)
 
-Save it as `first.vyrn` and run it:
+Save it as `first.vyrn` and type `vyrn run first.vyrn`. You need no project and no build step.
 
-```
-$ vyrn run site/guide/first.vyrn
-hello, Ada
-```
+A program starts at `main`. The number it returns is the exit code, and 0 means success. `\{name}` puts a value into a string.
 
-`let` gives a value a name. `\{name}` inside a string puts a value into the text.
-
-`vyrn run` compiles the program to WebAssembly and runs it, and it needs nothing else on your machine. Two more commands matter on the first day:
-
-- `vyrn check first.vyrn` looks for mistakes and runs nothing.
-- `vyrn build first.vyrn` writes a native program. It needs `clang` and two tools that `vyrn update` fetches for a project.
-
-## Functions {#shape}
-
-A function states the type of each parameter, and the type of its result after `->`. Inside a function the compiler works types out, so `let w = 3` needs none.
+## Write a function {#shape}
 
 [firstfn](../../guide/firstfn.vyrn)
 
-Most programs in this guide have this shape: a `demo` function that returns text. The output under the block is what it returned. The run link opens the program in the playground.
+Parameters and results need a type. `let size` does not, because the compiler sees that `area` returns an `Int64`.
 
-## A little more {#more}
+You can change this program here on the page. Press Run to see what it prints. Most examples in the guide work this way.
 
-This one has a loop, a condition and an array of lines. `0..4` counts 0, 1, 2, 3.
+## Loop and decide {#more}
 
 [temperature](../../guide/temperature.vyrn)
 
-## When it is wrong {#wrong}
+`0..4` counts 0, 1, 2, 3. `if` gives a value here, so it can stand after `=`. Vyrn has no `? :` operator.
 
-The compiler gives the file, the line, the column and what it expected:
+## Make a mistake {#wrong}
+
+Pass a string where `area` wants a number, and the program does not run:
 
 ```
 $ vyrn check site/refused/mismatch.vyrn
 site/refused/mismatch.vyrn:8:11: `area` argument 2 expects Int64, found String
 ```
 
-Nothing runs until every mistake is gone. [Every refusal](https://github.com/vyrn-lang/vyrn/blob/main/docs/refusals.md) has a page that explains it.
+`vyrn check` only looks for errors. `vyrn run` does the same check first.
+
+## Build a native program {#build}
+
+`vyrn build first.vyrn -o first` makes a file you can run without Vyrn. It needs `clang` and two more tools. [Commands](/tooling/commands.html#output) explains how to get them.
 
 ## Where to go next {#next}
 
-- You know Rust, TypeScript or Go: read [Coming from another language](/guide/coming-from.html).
-- You want the language in order: go on to [Values and types](/guide/values.html).
-- You want a web page or a server: read [Web](/web.html).
+- [Values and types](/guide/values.html) is the next chapter.
+- [Coming from another language](/guide/coming-from.html) compares Vyrn with Rust, TypeScript and Go.
+- [A web server](/web/server.html) shows a first server, for readers who came for the web.

@@ -1,75 +1,75 @@
 ---
 title: "Ownership"
-description: "Every value that owns memory has one owner. One word on a parameter says what a function does with it, and the compiler frees it."
+description: "Who frees a value, and what a function may do with the values you pass it."
 group: "The memory model"
 order: 1
 ---
 
 ## One owner {#owner}
 
-A `String`, an array, a map, and a record that holds one of them own memory. Such a value has one owner at a time:
-
-- `let b = a` moves the value to `b`, and `a` is gone.
-- `let b = a.copy()` makes a second value, and both stay.
-- When the owner's block ends, the memory goes back.
-
-A number, a `Bool`, or a record of them owns no memory. It is copied, and you never think about it.
+Vyrn has no garbage collector and no `free`. Each string, array and map has one owner, and it is freed when the owner's block ends.
 
 [moves](../../guide/moves.vyrn)
 
-## Three words {#capabilities}
+`let mut shopping = list` copies nothing. The array moves to `shopping`, and using `list` after that line is an error. `copy()` makes a second array.
 
-A parameter says what the function does with the value:
+Numbers and `Bool` have no owner. Assigning one copies it.
 
-- `read` looks at it. This is the default, so you rarely write it.
-- `modify` changes it, and the caller sees the change.
-- `consume` takes it. The caller cannot use it again.
+## Pass a value to a function {#capabilities}
+
+A word before the type says what the function does with the value:
 
 [capabilities](../../guide/capabilities.vyrn)
 
-Which one do you need? Start with none. Write `modify` when the function's job is to change the value. Write `consume` when the function stores the value or gives it away, because then the caller decides whether to hand over its own or a copy.
+- `count` has no word, so it only reads the list.
+- `modify` lets `addMilk` change the caller's list. The caller needs `let mut`.
+- `consume` gives the list to `finish`. The caller cannot use it afterwards.
 
-## What the compiler refuses {#refused}
+Start without a word. Add `modify` if the function changes the value. Add `consume` if it stores the value, for example in a record it returns.
 
-It names the place and the line that took the value:
+## When the compiler refuses {#refused}
+
+You cannot use a value after you gave it away:
 
 ```
 $ vyrn check site/refused/usedafter.vyrn
-site/refused/usedafter.vyrn:10:0: `t.id` is used here but was already consumed by `redeem(..)` on line 9
+site/refused/usedafter.vyrn:8:0: `list.length` is used here but was already consumed by `finish(..)` on line 7
   (a `consume` parameter takes ownership; the value can't be used afterward)
 ```
 
-There are three ways to fix that. Read what you need before the call, pass `t.copy()`, or let the function take `read`. `vyrn fix` writes the `copy()` for you.
+There are three ways to fix it:
 
-A call also cannot take one value twice when it changes it: `f(p, p.name)` is refused if `f` modifies `p`.
+- Read `list.length` before the call.
+- Pass `list.copy()`.
+- Remove `consume` from `finish`, if it only reads the list.
 
 ## Loops {#loops}
 
-`for x in xs` lends each element, so `xs` is still there after the loop. To keep an element, copy it. `for x in consume xs` hands each element over, and `xs` is gone.
+`for x in xs` reads the elements, and `xs` is still there afterwards. To store an element somewhere else, write `x.copy()`. If you no longer need `xs`, `for x in consume xs` gives you the elements without a copy.
 
-## Run code when a value goes {#release}
+## Clean up {#release}
 
-`impl Owned` gives a type a `release`, which the compiler calls once, on every way out. Use it to close, unlock or count.
+Give a type a `release` function to close or unlock something. The compiler calls it when the value's owner ends, also after an early `return`:
 
 [owned](../../guide/owned.vyrn)
 
-```
-$ vyrn run site/guide/owned.vyrn
-refused
-unlock account
-paid 40
-unlock account
-total 40
-```
+## Free many values at once {#regions}
 
-## Regions {#regions}
-
-A `region` frees everything made inside it at its closing brace, in one step. It suits a loop that builds many short-lived values.
+A loop that builds many short strings frees them one by one. Inside a `region` they are all freed together at the closing brace:
 
 [regions](../../guide/regions.vyrn)
 
-A value that must live longer cannot be stored outside from inside the block. The compiler refuses it.
+A string or an array made in a region cannot leave it. The compiler refuses that.
 
-## See what it costs {#see}
+## See what is copied {#see}
 
-Move the pointer over a name in the editor, and it shows whether the value is freed and where. `vyrn why --cost file.vyrn` lists every line that allocates or copies.
+`vyrn why --cost` lists each line that allocates or copies:
+
+```
+$ vyrn why --cost site/guide/moves.vyrn
+site/guide/moves.vyrn
+fn main() -> Int64
+    4           allocates `Array<String>`
+    6           copies `Array<String>`
+...
+```

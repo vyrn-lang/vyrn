@@ -1,10 +1,9 @@
-// `let` names a value once. `let mut` names a place you can assign again.
-export fn demo() -> String {
+import { print } from "std/io"
+
+fn main() -> Int64 {
     let name = "Ada"
     let mut visits = 1
     visits = visits + 1
-
-    // The same name again is a new binding, here with another type.
-    let visits = "\{visits} visits"
-    return "\{name}: \{visits}"
+    print("\{name}: \{visits} visits")
+    return 0
 }

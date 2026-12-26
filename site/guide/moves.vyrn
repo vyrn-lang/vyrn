@@ -1,23 +1,10 @@
-// A value that owns memory has one owner. Assigning it, returning it or giving
-// it to a `consume` parameter moves it.
-type Note = { title: String, lines: Array<String> }
+import { print } from "std/io"
 
-fn titled(title: consume String) -> Note {
-    return Note { title: title, lines: [] }
-}
-
-fn finish(n: consume Note) -> String {
-    return "\{n.title} (\{n.lines.length} lines)"
-}
-
-export fn demo() -> String {
-    let title = "Plan"
-    let mut draft = titled(title.copy()) // `titled` keeps what it is given
-    draft.lines.push("ship it")
-
-    let kept = draft.copy() // two notes from here on
-    draft.lines.push("then rest")
-
-    let done = finish(draft) // `draft` is gone after this line
-    return String.join([title, done, finish(kept)], "\n")
+fn main() -> Int64 {
+    let list: Array<String> = ["milk"]
+    let mut shopping = list // `shopping` owns the array now, and `list` is gone
+    let backup = shopping.copy() // a second array
+    shopping.push("eggs")
+    print("\{shopping.length} to buy, \{backup.length} in the backup")
+    return 0
 }

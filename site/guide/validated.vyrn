@@ -1,17 +1,19 @@
-// A `where` clause is part of the type. The compiler proves a constant or
-// refuses it, and `Age?(n)` is the total form for input nobody controls.
+import { print } from "std/io"
 
 type Age = Int64 where value >= 18
 
-fn admit(n: Int64) -> String {
-    return match Age?(n) {
-        Some(a) => "admitted at \{a}",
-        None => "refused at \{n}",
-    }
+fn admit(age: Age) {
+    print("admitted at \{age}")
 }
 
-export fn demo() -> String {
-    let ok = Age(30) // proven while it compiles, so no check is emitted
-    // let bad = Age(5) // the compiler refuses this line
-    return String.join(["ok \{ok}", admit(25), admit(5)], "\n")
+fn main() -> Int64 {
+    admit(Age(30))
+
+    let typed = 5 // imagine that a user typed it
+    if let Some(age) = Age?(typed) {
+        admit(age)
+    } else {
+        print("\{typed} is too young")
+    }
+    return 0
 }

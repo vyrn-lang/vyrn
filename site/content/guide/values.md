@@ -1,64 +1,59 @@
 ---
 title: "Values and types"
-description: "Names, numbers, text and conversions, and types that carry the rule a value must pass."
+description: "Variables, numbers, text, and types that only accept valid values."
 group: "First steps"
 order: 3
 ---
 
-## Names {#names}
-
-`let` names a value once. `let mut` names a place you may assign again. Assigning to a plain `let` is an error, so a reader knows at the declaration whether a value can change.
+## Variables {#names}
 
 [bindings](../../guide/bindings.vyrn)
 
-A type comes from the value. Write one where you want another: `let small: Int8 = 100`.
+`let` cannot be assigned again, and `let mut` can. The compiler works out the type from the value. Write it if you want a different one: `let small: Int8 = 100`.
 
 ## Numbers {#numbers}
 
-A number type states its width: `Int8` to `Int64`, `UInt8` to `UInt64`, `Float32` and `Float64`. A plain `42` is an `Int64`, and a plain `2.5` is a `Float64`.
-
-Two numbers in one sum have the same type. A conversion is a call named after the target, so you can see each place where a value may change.
+`42` is an `Int64` and `2.5` is a `Float64`. Vyrn never converts one to the other for you:
 
 [numbers](../../guide/numbers.vyrn)
 
-Some results may surprise you:
+To convert, call the type you want: `Float64(apples)`. The other types are `Int8`, `Int16`, `Int32`, the unsigned `UInt8` to `UInt64`, and `Float32`.
 
-- Integers wrap at their width. There is no overflow error.
-- `/` on integers drops the fraction, and dividing by zero stops the program.
-- A conversion to a smaller type cuts the value.
-- `0.1 + 0.2` prints `0.30000000000000004`. That is what a `Float64` holds, in the fewest digits that read back the same. To print two decimals, call `toFixed(x, 2)` from [std/num](/docs/std/num.html).
+These results surprise people:
 
 [integers](../../guide/integers.vyrn)
 
-When a value must not wrap or be cut, give it a type with a rule, as below, or see [Rules the compiler proves](/guide/rules.html).
+Dividing integers drops the fraction. A number that is too large for its type wraps around, with no error. `0.1 + 0.2` is the same in every language that uses 64-bit floats. Print it with `toFixed(x, 2)` from [std/num](/docs/std/num.html).
+
+Dividing by zero stops the program.
 
 ## True and false {#bool}
 
-A `Bool` is `true` or `false`. Combine them with `&&`, `||` and `!`. A number or a text is never a condition: write `n != 0`.
+A condition must be a `Bool`. `if n` does not compile for a number `n`, so write `if n != 0`. Combine conditions with `&&`, `||` and `!`.
 
 ## Text {#text}
 
-A `String` is UTF-8. `byteLength` counts bytes, and `charCount()` counts characters. They agree on plain English text and differ on the rest.
+A `String` is UTF-8, where a letter such as `ï` takes two bytes:
 
 [text](../../guide/text.vyrn)
 
-Every position in a string is a count of bytes. `slice` tells you when a cut would fall inside a character, and `substring` is for positions you got from a search.
+Positions in a string count bytes. A cut can therefore land inside a letter, and `slice` tells you:
 
 [textparts](../../guide/textparts.vyrn)
 
-[std/strings](/docs/std/strings.html) lists the rest.
+[std/strings](/docs/std/strings.html) lists `split`, `trim`, `replace` and the rest.
 
 ## Types with a rule {#validated}
 
-`where` gives a type a rule. `value` is the value being checked.
+An `Age` is an `Int64` of at least 18:
 
 [validated](../../guide/validated.vyrn)
 
-`Age(30)` is checked while the program compiles. `Age(5)` is refused then too:
+`admit` does not check its argument, because no `Age` below 18 can exist. If the number is in the source, the compiler checks it:
 
 ```
 $ vyrn check site/refused/tooyoung.vyrn
 site/refused/tooyoung.vyrn:4:13: 5 does not satisfy `Age` (predicate `where value >= 18` is false)
 ```
 
-A value the program reads is not known yet, so ask with `Age?(n)`, which gives an `Option<Age>`. After that, no function that takes an `Age` checks it again.
+If it comes from outside, `Age?(n)` checks it while the program runs and gives an `Option<Age>`. [Errors](/guide/errors.html) explains `Option`, and [Rules the compiler proves](/guide/rules.html) shows what else `where` can do.

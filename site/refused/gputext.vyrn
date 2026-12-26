@@ -1,0 +1,11 @@
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+
+fn digits(i: Int64) -> Int64 {
+    return "\{i}".byteLength
+}
+
+fn main() -> Int64 {
+    let device = Gpu.open() ?? Cpu.threads()
+    return device.fill(1000, i -> digits(i))[999]
+}

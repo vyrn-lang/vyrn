@@ -1,28 +1,24 @@
-// `impl Owned` says what happens when a value's owner goes. The compiler calls
-// `release` once, on every way out of the scope.
 import { print } from "std/io"
 
-type Lock = { name: String }
+type Door = { name: String }
 
-impl Owned for Lock {
+impl Owned for Door {
     fn release(consume self) {
-        print("unlock \{self.name}")
+        print("close \{self.name}")
     }
 }
 
-fn withdraw(cents: Int64) -> Int64 {
-    let lock = Lock { name: "account" }
-    if cents > 100 {
-        print("refused")
-        return 0
+fn visit(open: Bool) {
+    let door = Door { name: "front door" }
+    if !open {
+        print("nobody home")
+        return
     }
-    print("paid \{cents}")
-    return cents
+    print("come in")
 }
 
 fn main() -> Int64 {
-    let a = withdraw(500)
-    let b = withdraw(40)
-    print("total \{a + b}")
+    visit(true)
+    visit(false)
     return 0
 }
