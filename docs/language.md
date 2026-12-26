@@ -1065,7 +1065,7 @@ An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `
 
 ### Logging
 
-`logger(name)` returns a logger, and `log.trace`, `log.debug`, `log.info`, `log.warn` and `log.error` write `[LEVEL] name: message` to standard error. The root module may configure the threshold and the sink:
+`logger(name)` returns a logger, and `log.trace`, `log.debug`, `log.info`, `log.warn` and `log.error` write `[LEVEL] name: message` to standard error. `log.with("user", id)` is a logger that ends each line with ` user=42`, and a value with a space, a quote or a control character is written in quotes with its escapes, so it cannot forge a field or a line. Fields add up: `let request = log.with("request", n)` serves a whole request. The root module may configure the threshold and the sink:
 
 ```vyrn
 logging { level: debug, sink: stderr }
