@@ -1,0 +1,5 @@
+a_tuple_fits_a_tuple_of_as_many_parts.vyrn:21:12: return type mismatch: expected (Int64, Int64), found (Int64, Int64, Int64)
+a_tuple_fits_a_tuple_of_as_many_parts.vyrn:25:12: `first` argument 1 expects (A, B), found (Int64, Int64, Int64)
+a_tuple_fits_a_tuple_of_as_many_parts.vyrn:29:9: `m` declared Mark but initializer is (Int64, Int64, Int64)
+a_tuple_fits_a_tuple_of_as_many_parts.vyrn:34:16: `last` expects a (Int64, Int64, Int64) argument, but `run` will pass it (Int64, Int64)
+a_tuple_fits_a_tuple_of_as_many_parts.vyrn:38:19: type (Int64, Int64) has no field `2`

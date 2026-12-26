@@ -251,6 +251,27 @@ next.age = next.age + 1
 - `Omit<T, f, ..>`, `Pick<T, f, ..>`, `Merge<A, B>` (B wins a conflict) and `Partial<T>` (every field an `Option`) derive record types at compile time.
 - `==` and `!=` work on scalars and `String` only. Comparing two records or two values of a union is refused; compare fields or `match`.
 
+### Tuples
+
+A tuple is a record whose fields are positions: `(Int64, String)` is the type, `(1, "one")` the value, and `t.0` its first part.
+
+```vyrn
+fn divmod(a: Int64, b: Int64) -> (Int64, Int64) where b != 0 {
+    return (a / b, a % b)
+}
+
+let (q, r) = divmod(17, 5)
+let squares = [1, 2, 3].map(n -> (n, n * n))
+for (n, square) in squares { print("\{n} \{square}") }
+```
+
+- A tuple has two parts or more. `(a)` is `a` in parentheses, in a type, a value and a pattern alike, and `()` is refused: `Unit` is the type with nothing in it.
+- A tuple is built, stored, copied and freed as a record is. A part of a `mut` binding is assigned in place, `t.0 = 5`, and `t.1.0` reads a part of a part.
+- A tuple fits only a tuple with the same number of parts, each fitting the one in its place: width drops a named field that nothing asks for, and `(1, 2, 3)` is refused for `(Int64, Int64)`.
+- `type Pair = (Int64, String)` names one. `(1, "one")` and `Pair(1, "one")` both build it, and a union may list `Pair`.
+- The parts have no names, so a tuple takes no `where` rule and no `Merge`, and it has no JSON form. `==` and `print` refuse it, as they refuse any record with no impl. Where a reader needs names, write a record.
+- Patterns take a tuple apart: see [Pattern matching](#pattern-matching).
+
 ### Unions of records
 
 `A | B` over declared record types is a value of one of them, and the record's name tells which. The union creates no name: each member is a type declared on its own, so a misspelled one is an unknown type.
@@ -280,7 +301,7 @@ fn area(s: Shape) -> Int64 {
 ```
 
 - A value of a member is a value of the union, with nothing written: `area(Circle(2))`, `let s: Shape = Square(3)`. It fits by its name, so a record with the same fields under another name does not. A union fits a larger one that has each of its members.
-- A pattern names the member and binds its fields in order, leaving out a field whose type is one literal: `Circle(r)`. A `match` covers every member.
+- A pattern names the member and binds its fields in order, leaving out a field whose type is one literal, `Circle(r)`, or names the fields it reads, `Circle { r }`. A `match` covers every member.
 - Branches of an `if`, arms of a `match` and elements of an array join to the union a declaration names: `if ok { Cons(1, Nil) } else { Nil }` is a `List<Int64>`. Two records no declaration joins are refused there, unless the type is written.
 - A union is the set of its members: the order they are written in matters to a derived member alone, which counts them in it, and a union inside a union gives its own. Two members with one name, as in `Some<Int64> | Some<String>`, are refused, and so is a bare type parameter.
 - A record without its own method answers with the one union that lists it: `Circle(2).area()` calls the `area` of `impl Shape`. Two unions that both have the member leave the call refused, and so does a method that takes `modify self`, because it could write another member into the record's place.
@@ -670,7 +691,9 @@ let text = match s {
 ```
 
 - A pattern is a case's name with one pattern per field it stores. A field's pattern is a binder, `_`, or another case, as in `Some(Circle(r))`. A lone name on a field binds it, unless it starts with a capital letter: then it is a record with no field, as in `Some(Red)`. A record spelled in lower case takes parentheses there, `Some(red())`, and a binder that spells a case of the field's own union is refused.
-- A literal is a pattern for the value it spells, on an integer, a `Bool` or a `String`, alone or in a payload: `0 =>`, `"GET" | "HEAD" =>`, `Some(true) =>`. A literal the type never holds is refused. A float, a record and an array have no literal patterns.
+- A pattern may name the fields it reads: `P { name, at: Some(n) }` binds `name` and matches `at`. The fields it leaves out are any value. A field it names twice, one the record does not have and one whose type is a single literal are refused. `Some`, `Ok` and `Err` take the form `Some(x)` alone.
+- A record is matched as a union of itself alone, so one arm covers it: `match p { P { n: 0 } => "zero", P { name } => name }`. A pattern binds no private field of another module's record.
+- A literal is a pattern for the value it spells, on an integer, a `Bool` or a `String`, alone or in a payload: `0 =>`, `"GET" | "HEAD" =>`, `Some(true) =>`. A literal the type never holds is refused. A float and an array have no literal patterns.
 - Where the values of a type can be listed, each has an arm: a `Bool`, and a type whose rule names its values, such as `type Method = "GET" | "POST"`. A missing one is refused by its value: `` `match` is missing `"POST"` ``. Any other integer or `String` ends in an arm `_`, which takes every value the arms above leave.
 - A literal arm is the branch of an `if` that compares: in `0 | 3 => xs[n]` a proof knows that `n` is 0 or 3, and after it `_` knows that `n` is neither. In the logic, `true` and `false` are the only literal patterns, because the others spell no constructor.
 - `|` separates alternatives, at any depth: `Some(Red | Green) => .., Some(Blue) | None => ..`. Each side binds the same names, to the same types. The body is compiled once per alternative, so a long body belongs in a function. Alternatives in several payloads multiply, and the patterns of one `match` may stand for at most 1024 cases, counted before any is compiled.
@@ -705,6 +728,31 @@ fn widthOf(o: Option<Shape>) -> Int64 {
 ```
 
 With no `else` the `let` traps: `let Tagged(tag, n) = entry` stops with ``let `Tagged(..)` did not match (file:line)`` on another variant. The binders borrow the payload the value still owns. A `let` pattern binds something, or has an `else`, and holds no `|`.
+
+A tuple's pattern is its parts in parentheses, `(a, b)`, and stands wherever a pattern does. `match (x, y) { .. }` tells two values apart at once and builds no tuple: it reads `x` and `y` as a `match` on each alone does.
+
+```vyrn
+fn area(pair: (Shape, Shape)) -> Int64 {
+    return match pair {
+        (Circle(a), Circle(b)) => a + b,
+        (Circle(a), Square(b)) => a * b,
+        (Square(a), _) => a,
+    }
+}
+```
+
+A `for` and a lambda's parameter take such a pattern, or a record's: `for (key, n) in entries`, `for User { name } in users`, `entries.map(((key, n)) -> key)`. One that a value may not match is refused there. `(a, b) -> ..` is a lambda of two parameters, so a pattern has parentheses of its own, and a lambda of two parameters where one tuple is passed is refused with that advice. A pattern binds a name once.
+
+A record always matches its own name, so a `let` takes it apart. The binders read a place's fields, as `p.name` does, and take those of a value nothing else holds, a call's result or `consume p`. What the pattern leaves out is freed.
+
+```vyrn
+type User = { name: String, age: Int64 }
+
+fn nameOf(u: consume User) -> String {
+    let User { name } = consume u
+    return name
+}
+```
 
 ## Failure
 
@@ -768,7 +816,7 @@ fn label<T: Pretty>(x: T) -> String {
 - An impl must provide every method with the protocol's signature. It may demand less of an argument than the protocol does, never more: `read self` where the protocol says `consume self` is accepted, because a generic body is judged per instance. A projection and `Owned.release` match their capabilities exactly. A missing method, an extra method or a stronger demand is refused. A helper that is not a protocol member goes in an `impl T` block.
 - Dispatch keys on the type constructor, so a protocol has at most one impl per constructor: `impl Show for Option<Int64>` beside `impl<T> Show for Option<T>` is refused.
 - A record dispatches by its static type, so a value assigned into a slot of another record type with the same shape uses that type's impl.
-- A protocol method and a function of one name do not clash. `x.m()` is the method and `m(x)` the function, at a built-in type too: `xs.size()` is `Iterate`'s where the program declares a `size`. In a generic the bound answers `x.m()` in every instance. A dot call reaches a protocol member only where the module declares or imports the protocol, or the protocol is in the prelude, such as `Show`, or bounds the receiver.
+- A protocol method and a function of one name do not clash. `x.m()` is the method and `m(x)` the function, at a built-in type too: `xs.size()` is `Iterate`'s where the program declares a `size`. The members the language gives a type follow the same rule: `xs.push(v)` and `ages.remove(k)` stay theirs in a file that declares a `push` or imports a `remove`. In a generic the bound answers `x.m()` in every instance. A dot call reaches a protocol member only where the module declares or imports the protocol, or the protocol is in the prelude, such as `Show`, or bounds the receiver.
 - Where two protocols the receiver implements, or two of its bounds, declare one method name, `x.m()` is refused as ambiguous. `x::P.m(args)` calls `m` as protocol `P` declares it, on receiver `x`: `P` is named as an impl head names it, declared or imported flat, and `x`'s type implements `P` by an impl or a bound. The form is allowed where `x.m()` is not ambiguous, and means the same call. `x::P` alone is no value.
 - `impl<T> P for Box<T>` is a generic impl, specialized per instantiation.
 - An associated type of a protocol may have a default, `type Output = Self`, which holds in an impl that neither writes the type nor has a member that fixes another, and for a type parameter bounded by the protocol: `x * x` of a `T: Mul` is a `T`.

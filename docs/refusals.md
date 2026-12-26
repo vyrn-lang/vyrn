@@ -513,6 +513,12 @@ field `{k}` is not in the transformer's base record
 
 [Example](../compiler/vyrn-cli/tests/check/rejects_unknown_transformer_key.vyrn)
 
+## MergeTuple
+
+`Merge` joins two records by the names of their fields, and a tuple's parts have none
+
+[Example](../compiler/vyrn-cli/tests/check/a_tuple_has_no_rule_and_no_wire_form.vyrn)
+
 ## MergeNeedsRecords
 
 `Merge` requires two record types
@@ -857,7 +863,7 @@ cannot infer type parameter `{tp}` of `{name}`; no field value determines it, so
 
 ## MatchScrutinee
 
-`{form}` reads an Option, a Result, a union, an integer, a Bool or a String, found {sty}
+`{form}` reads a union, a record, an integer, a Bool or a String, found {sty}
 
 [Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
 
@@ -901,6 +907,18 @@ each side of `|` binds the same names: this one does not bind `{name}`, or the f
 
 [Example](../compiler/vyrn-cli/tests/check/row_pattern_unbound.vyrn)
 
+## TupleRule
+
+the parts of a tuple have no names for a rule to read: make `{name}` a record, `type {name} = {{ low: Int64, high: Int64 }} where low <= high`
+
+[Example](../compiler/vyrn-cli/tests/check/a_tuple_has_no_rule_and_no_wire_form.vyrn)
+
+## PatternNameTwice
+
+the pattern binds `{name}` twice, and a name holds one value
+
+[Example](../compiler/vyrn-cli/tests/check/a_tuple_pattern_names_each_part.vyrn)
+
 ## BinderIsVariant
 
 `{name}` is a variant of {ty}, and a lone name here binds the payload: write `{name}()` for the variant, or rename the binder
@@ -925,11 +943,41 @@ these patterns stand for {count} cases, and the limit is {limit}: write an arm f
 
 [Example](../compiler/vyrn-cli/tests/check/row_pattern_cases.vyrn)
 
+## PatternOneValue
+
+`{field}` is {l} in every `{name}`, so a pattern does not read it: leave it out
+
+[Example](../compiler/vyrn-cli/tests/check/a_pattern_names_the_fields_a_record_has.vyrn)
+
+## PatternNoFields
+
+`{name}`'s fields have no names here: write its patterns in order, `{name}(x)`
+
+[Example](../compiler/vyrn-cli/tests/check/a_pattern_names_the_fields_a_record_has.vyrn)
+
+## PatternFieldTwice
+
+the pattern names the field `{field}` twice
+
+[Example](../compiler/vyrn-cli/tests/check/a_pattern_names_the_fields_a_record_has.vyrn)
+
 ## PatternArity
 
 variant `{vname}` has {want} payload(s), but the pattern binds {got}
 
 [Example](../compiler/vyrn-cli/tests/check/rejects_payload_variant_without_binding.vyrn)
+
+## TupleArity
+
+{ty} has {want} parts, and the pattern names {got}
+
+[Example](../compiler/vyrn-cli/tests/check/a_tuple_pattern_names_each_part.vyrn)
+
+## NotTuple
+
+a pattern `(a, b)` takes a tuple apart, and this value is {ty}
+
+[Example](../compiler/vyrn-cli/tests/check/a_tuple_pattern_names_each_part.vyrn)
 
 ## IfNeedsElse
 
@@ -1478,6 +1526,12 @@ call to unknown function `{name}`
 ## ArgNotFn
 
 `{callee}` argument {arg} expects a function; `{vn}` is neither a lambda nor a known function
+
+## LambdaTuple
+
+this lambda takes {got} parameters, and it is passed one tuple, {ty}: write `(({names})) -> ..` to name the parts
+
+[Example](../compiler/vyrn-cli/tests/check/a_lambda_names_a_tuples_parts_in_its_own_parentheses.vyrn)
 
 ## LambdaArity
 
@@ -2481,6 +2535,12 @@ module state `{name}` needs an initializer: write `let {name} = <value>` (top-le
 `let mut {variant}(..)`: a pattern binder is a borrow of the scrutinee's payload; bind it, then `copy()` what you mutate
 
 [Example](../compiler/vyrn-cli/tests/check/a_refutable_let_refuses_mut.vyrn)
+
+## LetMutTuple
+
+a pattern binds names that do not change: write `let (a, b) = ..`, then `let mut` for the one you change
+
+[Example](../compiler/vyrn-cli/tests/check/a_let_mut_takes_no_tuple.vyrn)
 
 ## LetAlternatives
 
@@ -3881,7 +3941,7 @@ unknown variable `{name}`
 
 duplicate `{v}` arm
 
-[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_record_has_one_arm.vyrn)
 
 ## MissingVariant
 
@@ -3899,10 +3959,10 @@ duplicate `{v}` arm
 
 `_` cannot stand for a value that can be listed: write an arm for `{v}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_record_has_one_arm.vyrn)
 
 ## MatchOpen
 
 the values of {sty} cannot be listed, so this `match` needs an arm `{v}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_record_has_one_arm.vyrn)

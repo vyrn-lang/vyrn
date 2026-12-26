@@ -1,0 +1,39 @@
+// A record or tuple pattern over module state, an element of it or a field of
+// an element reads the place, so each part may be read and none may be kept.
+
+type Pair = { a: String, b: Array<String> }
+type Row = { p: Pair, t: (String, Int64) }
+
+let mut one: Pair = Pair { a: "", b: [] }
+let mut rows: Array<Row> = []
+
+fn read(i: Int64) -> Int64 {
+    let Pair { a, b } = one
+    let Row { p: Pair { a: c }, t: (s, n) } = rows[i]
+    return a.byteLength + b.length + c.byteLength + s.byteLength + n
+}
+
+fn state() -> Array<String> {
+    let Pair { a, b } = one
+    return [a]
+}
+
+fn field(i: Int64) -> Array<String> {
+    let Pair { a, b } = rows[i].p
+    return [a]
+}
+
+fn position(i: Int64) -> Array<String> {
+    let (s, n) = rows[i].t
+    return [s]
+}
+
+fn written(i: Int64) -> Int64 {
+    let Pair { a, b } = rows[i].p
+    rows[i].p = Pair { a: "z", b: [] }
+    return a.byteLength
+}
+
+fn main() -> Int64 {
+    return read(0) + written(0) + state().length + field(0).length + position(0).length
+}

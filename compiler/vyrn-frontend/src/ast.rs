@@ -3119,6 +3119,33 @@ pub fn written_param(n: &str) -> &str {
     n.split_once('\'').map_or(n, |(w, _)| w)
 }
 
+/// The name of a tuple in its literal and in its pattern, where a declared record
+/// has its own.
+pub const TUPLE: &str = "@tuple";
+
+/// Whether `fields` are a tuple's, `0`, `1` and so on: no identifier starts with a
+/// digit.
+pub fn positional(fields: &[Field]) -> bool {
+    fields
+        .first()
+        .is_some_and(|f| f.name.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+impl Type {
+    /// `(A, B)`: the record of `parts` by position.
+    pub fn tuple(parts: Vec<Type>) -> Type {
+        let fields = parts.into_iter().enumerate();
+        Type::Record(
+            fields
+                .map(|(i, ty)| Field {
+                    name: i.to_string(),
+                    ty,
+                })
+                .collect(),
+        )
+    }
+}
+
 impl std::fmt::Display for Type {
     /// Writes the type as Vyrn source spells it, by linked names. A sentence
     /// writes it through [`Speech::ty`] instead.
@@ -3154,6 +3181,14 @@ impl<'a> std::fmt::Display for Said<'a> {
                 write!(f, "{}", ms.join(" | "))
             }
             Type::Param(n) => write!(f, "{}", written_param(n)),
+            Type::Record(fields) if positional(fields) => {
+                f.write_str("(")?;
+                for (i, part) in fields.iter().enumerate() {
+                    let sep = if i == 0 { "" } else { ", " };
+                    write!(f, "{sep}{}", say(&part.ty))?;
+                }
+                f.write_str(")")
+            }
             Type::Record(fields) => {
                 write!(f, "{{ ")?;
                 for (i, fld) in fields.iter().enumerate() {
@@ -3839,6 +3874,8 @@ pub struct Fault {
 pub enum Why {
     /// The name an alternative does not bind.
     Unbound(String),
+    /// The name it binds twice.
+    Twice(String),
     /// No value reaches the pattern.
     Unreached,
     /// The cases the patterns stand for, as the refusal words the count.
@@ -3856,13 +3893,28 @@ impl MatchArm {
     }
 }
 
+/// A pattern that names the fields it reads, `Circle { r, at: p }`: the field
+/// `fields[i]` is bound by `binds[i]`. The slot starts where the name is spelled.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldPattern {
+    pub name: String,
+    pub fields: Vec<String>,
+    pub binds: Vec<Binder>,
+    pub at: Id,
+}
+
 /// A pattern in a `match` arm. A source writes [`Pattern::Variant`],
-/// [`Pattern::Literals`] and [`Pattern::Wild`]; a desugar builds the others.
+/// [`Pattern::Fields`], [`Pattern::Literals`] and [`Pattern::Wild`]; a desugar
+/// builds the others.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pattern {
     /// `Circle(r)`, `Empty`, `Some(x)`, `None`, `Ok(x)`, `Err(e)`. The scrutinee
     /// decides what the name means. The slot starts where the name is spelled.
     Variant(String, Vec<Binder>, Id),
+    /// `Circle { r }`. [`crate::ctor::record_forms`] writes it as the
+    /// [`Pattern::Variant`] with a `_` for each field it leaves out, so past the
+    /// checker there is none.
+    Fields(Box<FieldPattern>),
     /// `"GET"`, or `1 | 2`: the values equal to one of the literals. The slot
     /// starts where the first is spelled.
     Literals(Vec<Literal>, Id),
@@ -3899,10 +3951,29 @@ impl Pattern {
             .collect()
     }
 
+    /// The declaration the pattern names, as the source spells it or the link
+    /// renames it.
+    pub fn case(&self) -> Option<&String> {
+        match self {
+            Pattern::Variant(v, ..) => Some(v),
+            Pattern::Fields(p) => Some(&p.name),
+            _ => None,
+        }
+    }
+
+    pub fn case_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Pattern::Variant(v, ..) => Some(v),
+            Pattern::Fields(p) => Some(&mut p.name),
+            _ => None,
+        }
+    }
+
     pub fn binders(&self) -> &[Binder] {
         match self {
             Pattern::Success(b) | Pattern::Failure(b) => std::slice::from_ref(b),
             Pattern::Variant(_, binds, _) => binds,
+            Pattern::Fields(p) => &p.binds,
             Pattern::Literals(..) | Pattern::Wild(_) | Pattern::Other => &[],
         }
     }
@@ -3911,6 +3982,7 @@ impl Pattern {
         match self {
             Pattern::Success(b) | Pattern::Failure(b) => vec![b],
             Pattern::Variant(_, binds, _) => binds.iter_mut().collect(),
+            Pattern::Fields(p) => p.binds.iter_mut().collect(),
             Pattern::Literals(..) | Pattern::Wild(_) | Pattern::Other => Vec::new(),
         }
     }
@@ -4063,6 +4135,17 @@ impl Expr {
     }
 
     /// Returns `match scrutinee { arms }` at `line`, as a value, with no id yet.
+    /// `(a, b)`: the record literal of `parts` by position.
+    pub fn tuple(parts: Vec<Expr>, line: usize) -> Self {
+        let fields = parts.into_iter().enumerate();
+        Expr::StructLit {
+            id: Id::NEW,
+            name: TUPLE.to_string(),
+            fields: fields.map(|(i, e)| (i.to_string(), e)).collect(),
+            line,
+        }
+    }
+
     pub fn matching(scrutinee: Expr, arms: Vec<MatchArm>, line: usize) -> Self {
         Expr::Match {
             scrutinee: Box::new(scrutinee),
@@ -4431,7 +4514,7 @@ impl Numbering {
         }
     }
 
-    fn binders(&mut self, bs: Vec<&mut Binder>) {
+    pub fn binders(&mut self, bs: Vec<&mut Binder>) {
         for b in bs {
             self.leaf(&mut b.id);
         }
@@ -4535,11 +4618,12 @@ impl Numbering {
             } => {
                 self.expr(scrutinee);
                 for a in arms {
-                    if let Pattern::Variant(_, _, at)
-                    | Pattern::Literals(_, at)
-                    | Pattern::Wild(at) = &mut a.pattern
-                    {
-                        self.leaf(at);
+                    match &mut a.pattern {
+                        Pattern::Variant(_, _, at)
+                        | Pattern::Literals(_, at)
+                        | Pattern::Wild(at) => self.leaf(at),
+                        Pattern::Fields(p) => self.leaf(&mut p.at),
+                        _ => {}
                     }
                     self.binders(a.pattern.binders_mut());
                     self.binders(a.alias.iter_mut().map(|(b, _)| b).collect());

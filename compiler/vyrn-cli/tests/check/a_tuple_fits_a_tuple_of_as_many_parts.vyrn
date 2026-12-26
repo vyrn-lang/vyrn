@@ -1,0 +1,43 @@
+// A tuple is all of its parts, so width does not drop one.
+type Pair = (Int64, Int64)
+
+type Dot = { x: Int64 }
+
+type Mark = Pair | Dot
+
+fn first<A, B>(t: (A, B)) -> Int64 {
+    return 0
+}
+
+fn run(f: fn((Int64, Int64)) -> Int64) -> Int64 {
+    return f((1, 2))
+}
+
+fn last(t: (Int64, Int64, Int64)) -> Int64 {
+    return t.2
+}
+
+fn plain() -> (Int64, Int64) {
+    return (1, 2, 3)
+}
+
+fn generic() -> Int64 {
+    return first((1, 2, 3))
+}
+
+fn member() -> Mark {
+    let m: Mark = (1, 2, 3)
+    return m
+}
+
+fn passed() -> Int64 {
+    return run(last)
+}
+
+fn part() -> Int64 {
+    return (1, 2).2
+}
+
+fn main() -> Int64 {
+    return 0
+}

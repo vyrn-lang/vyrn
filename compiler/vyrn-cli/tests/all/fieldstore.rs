@@ -1178,6 +1178,83 @@ fn main() -> Int64 {
     );
 }
 
+/// A record or tuple pattern over module state, an element of it and a field of
+/// an element reads the place: the same call reads the same values again, and
+/// the free audit finds nothing released twice.
+#[test]
+fn a_pattern_over_module_state_leaves_it_whole() {
+    let dir = scratch("pattern-state");
+    let file = dir.join("s.vyrn");
+    std::fs::write(
+        &file,
+        r#"import { print } from "std/io"
+
+type Pair = { a: String, b: Array<String> }
+type Row = { p: Pair, t: (String, Int64) }
+
+let mut one: Pair = Pair { a: "", b: [] }
+let mut rows: Array<Row> = []
+
+fn pair(s: String) -> Pair {
+    return Pair { a: "a\{s}", b: ["b\{s}"] }
+}
+
+fn row(s: String) -> Row {
+    return Row { p: pair(s), t: ("t\{s}", 7) }
+}
+
+fn show(i: Int64) {
+    let Pair { a, b } = one
+    let Row { p: Pair { a: c, b: d }, t: (s, n) } = rows[i]
+    let (u, _) = rows[i].t
+    print("\{a} \{b[0]} \{c} \{d[0]} \{s} \{n} \{u}")
+    match rows[i].p {
+        Pair { a: e, b: f } => print("\{e} \{f[0]}")
+    }
+}
+
+fn swap(i: Int64) {
+    let Pair { a, b } = rows[i].p.copy()
+    let (s, n) = rows[i].t.copy()
+    rows[i] = row("9")
+    one = Pair { a: a, b: b }
+    rows[0].t = (s, n + 1)
+}
+
+fn main() -> Int64 {
+    one = pair("1")
+    rows = [row("2"), row("3")]
+    show(1)
+    show(1)
+    swap(1)
+    show(0)
+    show(1)
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out = vyrn()
+        .arg("run")
+        .arg(&file)
+        .env("VYRN_LEAK_CHECK", "1")
+        .output()
+        .expect("vyrn run");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        (out.status.code(), text.as_ref(), err.as_ref()),
+        (
+            Some(0),
+            "a1 b1 a3 b3 t3 7 t3\na3 b3\n\
+             a1 b1 a3 b3 t3 7 t3\na3 b3\n\
+             a3 b3 a2 b2 t3 8 t3\na2 b2\n\
+             a3 b3 a9 b9 t9 7 t9\na9 b9\n",
+            ""
+        )
+    );
+}
+
 /// `?` on a binding hands on a record or a union the binding holds, before the
 /// binding's release frees it.
 #[test]
@@ -1373,5 +1450,47 @@ fn main() -> Int64 {
              2 r3 s3 v3\nnone\nsaw why 3\nno: why 3\nno: why 3\nno: why 3\n",
             ""
         )
+    );
+}
+
+/// A generic parameter of a record type written in place binds by the fields of
+/// the argument, whatever its name and its other fields, and so does a payload.
+#[test]
+fn a_generic_record_parameter_binds_by_the_fields_of_the_argument() {
+    let dir = scratch("record-parameter");
+    let file = dir.join("s.vyrn");
+    std::fs::write(
+        &file,
+        r##"import { print } from "std/io"
+type Box<T> = { value: T }
+type Two<T> = { tag: String, value: T }
+type Deep<T> = { box: Box<T>, value: Array<T> }
+type W<T> = { value: { v: T } }
+type Empty = {}
+type Wrap<T> = Empty | W<T>
+type Name = { n: Bool, v: String }
+fn said<T: Show>(x: Wrap<T>) -> String { return match x { Empty => "none", W(c) => "\{c.v}" } }
+fn both<T: Copy, U: Show>(b: { value: Array<T> }, c: { tag: U }) -> String { return "\{b.value.length} \{c.tag}" }
+fn main() -> Int64 {
+    print(both(Deep { box: Box { value: "q" }, value: ["a", "b"] }, Two { tag: "tt" + "x", value: 3 }))
+    let f: fn(Box<Int64>) -> Int64 = b -> b.value
+    print("\{f(Box { value: 9 })}")
+    print(said(W(Name { n: true, v: "a" + "b" })))
+    return 0
+}
+"##,
+    )
+    .unwrap();
+    let out = vyrn()
+        .arg("run")
+        .arg(&file)
+        .env("VYRN_LEAK_CHECK", "1")
+        .output()
+        .expect("vyrn run");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        (out.status.code(), text.as_ref(), err.as_ref()),
+        (Some(0), "2 ttx\n9\nab\n", "")
     );
 }

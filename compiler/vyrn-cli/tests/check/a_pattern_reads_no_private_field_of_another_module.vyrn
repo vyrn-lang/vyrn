@@ -1,0 +1,29 @@
+// A pattern binds a field as a read of it does: a private one only inside the
+// module that declares the record, by position or by name. `_` reads nothing.
+import { Tally, tally } from "../refusals/private/tally"
+
+fn both() -> Int64 {
+    let Tally(total, count) = tally()
+    return total + count
+}
+
+fn named() -> Int64 {
+    return match tally() { Tally { count } => count }
+}
+
+fn nested() -> Int64 {
+    if let Some(Tally { count: 3 }) = Some(tally()) {
+        return 1
+    }
+    return 0
+}
+
+fn total() -> Int64 {
+    let Tally { total } = tally()
+    let Tally(again, _) = tally()
+    return total + again
+}
+
+fn main() -> Int64 {
+    return total()
+}

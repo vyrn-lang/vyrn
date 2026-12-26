@@ -1,0 +1,3 @@
+a_lambda_names_a_tuples_parts_in_its_own_parentheses.vyrn:7:16: this lambda takes 2 parameters, and it is passed one tuple, (Int64, Int64): write `((a, b)) -> ..` to name the parts
+a_lambda_names_a_tuples_parts_in_its_own_parentheses.vyrn:11:25: this lambda takes 2 parameters, and it is passed one tuple, (Int64, Int64): write `((a, b)) -> ..` to name the parts
+a_lambda_names_a_tuples_parts_in_its_own_parentheses.vyrn:15:42: this lambda takes 2 parameters, and it is passed one tuple, (Int64, Int64): write `((a, b)) -> ..` to name the parts

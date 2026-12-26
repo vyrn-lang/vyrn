@@ -148,8 +148,8 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
                 _ => Err(r),
             }
         }
-        Type::Record(fields) => Ok(Wire::Record(fields)),
-        // Everything else has no wire form: the vectors, `Ref`, `Task`, `Stream`,
+        Type::Record(fields) if !crate::ast::positional(&fields) => Ok(Wire::Record(fields)),
+        // Everything else has no wire form: a tuple, the vectors, `Ref`, `Task`, `Stream`,
         // `SmallArray`, `Template`, `Logger`, `Fn`, `Param`, `Unit`, `Never`,
         // `Err`, and an unresolved name. An `Array<T, N>` decodes to none.
         other => match other.as_inline() {
