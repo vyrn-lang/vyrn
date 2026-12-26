@@ -1,0 +1,30 @@
+<script>
+import * as base from components("std/components")
+import { components } from "std/vyx"
+import { Choice } from "std/components"
+import { GroupLook, noted } from "std/uikit"
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    /// The question, which names the group.
+    label: String,
+    /// The name the form sends.
+    name: String,
+    /// The answers, each with the value the form sends and the text shown.
+    choices: Array<Choice>,
+    /// The value of the answer that starts chosen.
+    value: String = "",
+    /// The browser refuses to send the form while no answer is chosen.
+    required: Bool = false,
+    /// A line of help under the answers.
+    hint: String = "",
+    /// What is wrong with the answer. It is read with the question.
+    error: String = "",
+    /// How the answers stand: one under the other, side by side, or joined into one bar.
+    look: GroupLook = "list",
+}
+</script>
+<template>
+<Group :look="look"><base.RadioGroup :label="label" :name="name" :choices="choices" :value="value" :required="required" :aria-describedby="noted(name, hint, error)"><Notes :name="name" :hint="hint" :error="error"/></base.RadioGroup></Group>
+</template>

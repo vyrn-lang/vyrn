@@ -13,7 +13,7 @@ change the table, not the page.
 
 cannot redefine built-in type `{name}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_type_cannot_take_the_name_of_option.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_type_cannot_take_the_name_of_a_built_in_type.vyrn)
 
 ## TypeDefinedTwice
 

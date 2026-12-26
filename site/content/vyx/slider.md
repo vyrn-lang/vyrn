@@ -2,7 +2,7 @@
 title: "Slider"
 description: "A field for a number in a range, set by dragging or with the arrow keys."
 group: "Forms"
-order: 6
+order: 10
 ---
 
 ## Example {#example}

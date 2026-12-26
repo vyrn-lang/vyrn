@@ -1,0 +1,41 @@
+<script>
+import { GroupLook } from "std/uikit"
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    /// How the answers stand: one under the other, side by side, or joined into one bar.
+    look: GroupLook = "list",
+}
+</script>
+<template>
+<div class="group" :data-look="look"><slot/></div>
+</template>
+<style>
+.group { color: var(--ui-text); }
+.group > :global(fieldset) { display: grid; gap: 0.375rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+.group :global(legend) { margin-bottom: 0.375rem; padding: 0; font-size: 0.875rem; font-weight: 500; }
+.group :global(label) { display: inline-flex; align-items: center; gap: var(--ui-gap); width: fit-content; min-height: 1.5rem; }
+.group :global(p) { flex-basis: 100%; }
+.group :global(input) { width: 1.125rem; height: 1.125rem; margin: 0; accent-color: var(--ui-tick); }
+.group :global(input:focus-visible) { outline: 2px solid var(--ui-text); outline-offset: 2px; }
+.group[data-look="row"] > :global(fieldset) { display: flex; flex-wrap: wrap; gap: 0.375rem 1rem; }
+.group[data-look="segments"] > :global(fieldset) { display: flex; flex-wrap: wrap; gap: 0.375rem 0; }
+.group[data-look="segments"] :global(label) {
+    position: relative;
+    box-sizing: border-box;
+    min-height: 2.25rem;
+    margin-inline-end: -1px;
+    padding: 0 0.875rem;
+    border: 1px solid var(--ui-control);
+    font-size: 0.875rem;
+    cursor: pointer;
+}
+.group[data-look="segments"] :global(legend + label) { border-start-start-radius: var(--ui-radius); border-end-start-radius: var(--ui-radius); }
+.group[data-look="segments"] :global(label:not(:has(+ label))) { border-start-end-radius: var(--ui-radius); border-end-end-radius: var(--ui-radius); }
+.group[data-look="segments"] :global(label:has(:checked)) { background: var(--ui-tint); box-shadow: inset 0 -3px var(--ui-tick); }
+.group[data-look="segments"] :global(input) { position: absolute; inset: 0; width: 100%; height: 100%; appearance: none; border-radius: inherit; cursor: inherit; }
+@media (forced-colors: active) {
+    .group[data-look="segments"] :global(label:has(:checked)) { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+}
+</style>

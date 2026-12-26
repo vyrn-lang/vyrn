@@ -1,0 +1,34 @@
+<script>
+import { TimeText, invalid, noted } from "std/uikit"
+import { given } from "std/components"
+import { Size, defaultSize, vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    /// The text beside the field, which is its accessible name.
+    label: String,
+    /// The name the form sends, and the id of the field.
+    name: String,
+    /// A line of help under the field.
+    hint: String = "",
+    /// What is wrong with the value. It marks the field invalid and is read with it.
+    error: String = "",
+    /// The height, the padding and the text size.
+    size: Size = defaultSize(),
+    /// The browser refuses to send the form while the field is empty.
+    required: Bool = false,
+    /// The field takes no input and is not sent.
+    disabled: Bool = false,
+    /// The time the field starts with, such as `09:30`.
+    value: TimeText = "",
+    /// The first time the browser sends.
+    min: TimeText = "",
+    /// The last time the browser sends.
+    max: TimeText = "",
+}
+</script>
+<template>
+<Field :label="label" :name="name" :hint="hint" :error="error">
+<input class="control" type="time" :value="value" :min="given(min)" :max="given(max)" :id="name" :name="name" :required="required" :disabled="disabled" :data-size="size" :aria-invalid="invalid(error)" :aria-describedby="noted(name, hint, error)"/>
+</Field>
+</template>

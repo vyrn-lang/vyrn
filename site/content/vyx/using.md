@@ -27,7 +27,7 @@ A template then writes `<Button>Save</Button>`. A tag means the file of that nam
 
 The router serves the rules of the components at `/vyx.css` and links them. Without a router, `vyxCss()` returns them for your page to write.
 
-Copy `web/vyrn-ui.js` from the repository and link it as a module. It adds the arrow keys of tabs and menus, the copy button, the theme button and the mark on the current section. The other parts of a component need no script, and with no script the copy and theme buttons are hidden.
+Copy `web/vyrn-ui.js` from the repository and link it as a module. It adds the arrow keys of tabs and menus, Escape for a tip, the copy button, the theme button and the mark on the current section. The other parts of a component need no script, and with no script the copy and theme buttons are hidden.
 
 ## Use both kits on one page {#both}
 

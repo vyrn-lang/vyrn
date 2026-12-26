@@ -247,7 +247,7 @@ pub fn let_clause(name: &str) -> String {
 
 /// [`validation`] for a declaration.
 pub fn validation_of(decl: &TypeDecl) -> String {
-    validation(&decl.name, crate::validate::is_cross_field(decl))
+    validation(decl.written(), crate::validate::is_cross_field(decl))
 }
 
 /// The I/O error wordings: canonical strings, never OS text, so

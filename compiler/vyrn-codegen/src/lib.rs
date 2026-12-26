@@ -410,7 +410,10 @@ pub fn check_inst_depth<'a>(
 /// # Panics
 ///
 /// `world` was judged under an armed judgment memo, which only the editor arms.
-pub fn check_instantiations(world: &vyrn_lower::World) -> Result<(), String> {
+pub fn check_instantiations(
+    program: &vyrn_frontend::ast::Program,
+    world: &vyrn_lower::World,
+) -> Result<(), String> {
     let decls = world.ownership.proto.types();
     let stops = (world.unresolved.as_ref()).expect("the placer ran to its fixpoint");
     let past = (stops.iter()).filter(|u| u.why == vyrn_lower::Why::PastTheLimit);
@@ -428,6 +431,7 @@ pub fn check_instantiations(world: &vyrn_lower::World) -> Result<(), String> {
             u.line,
             decls,
         )
+        .map_err(|e| program.spellings.unlinked(e))
     })
 }
 
