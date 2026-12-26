@@ -1,35 +1,35 @@
 ---
 title: "Ownership"
-description: "Who frees a value, and what a function may do with the values you pass it."
+description: "When memory is freed, and how a function reads, changes or takes over a value passed to it."
 group: "The memory model"
 order: 1
 ---
 
 ## One owner {#owner}
 
-Vyrn has no garbage collector and no `free`. Each string, array and map has one owner, and it is freed when the owner's block ends.
+Each string, array and map belongs to one variable, its owner. The memory is freed at the end of the block that declares the owner. There is no garbage collector, and no `free` to call.
 
 [moves](../../guide/moves.vyrn)
 
-`let mut shopping = list` copies nothing. The array moves to `shopping`, and using `list` after that line is an error. `copy()` makes a second array.
+`let mut shopping = list` moves the array to `shopping` without copying it. `list` has no value after that line, and using it is a compile error. `copy()` creates a second array with its own owner.
 
-Numbers and `Bool` have no owner. Assigning one copies it.
+Numbers and `Bool` values are copied on assignment, and both variables stay usable.
 
 ## Pass a value to a function {#capabilities}
 
-A word before the type says what the function does with the value:
+A parameter is read-only unless the word `modify` or `consume` stands before its type:
 
 [capabilities](../../guide/capabilities.vyrn)
 
-- `count` has no word, so it only reads the list.
-- `modify` lets `addMilk` change the caller's list. The caller needs `let mut`.
-- `consume` gives the list to `finish`. The caller cannot use it afterwards.
+- `count` reads the list.
+- `addMilk` changes the caller's list, which has to be declared with `let mut`.
+- `finish` becomes the owner of the list. The caller cannot use the list after the call.
 
-Start without a word. Add `modify` if the function changes the value. Add `consume` if it stores the value, for example in a record it returns.
+Use `modify` when the function changes the value, and `consume` when it keeps the value, for example in a record it returns. All other parameters need no word.
 
-## When the compiler refuses {#refused}
+## Use after a move {#refused}
 
-You cannot use a value after you gave it away:
+This program reads the length of a list that `finish` has already taken over:
 
 ```console
 $ vyrn check site/refused/usedafter.vyrn
@@ -37,29 +37,25 @@ site/refused/usedafter.vyrn:8:0: `list.length` is used here but was already cons
   (a `consume` parameter takes ownership; the value can't be used afterward)
 ```
 
-There are three ways to fix it:
-
-- Read `list.length` before the call.
-- Pass `list.copy()`.
-- Remove `consume` from `finish`, if it only reads the list.
+Reading `list.length` before the call fixes the error without a copy. If the list is needed later as well, pass `list.copy()`. In this program `finish` does not keep the list, and removing `consume` from its parameter works too.
 
 ## Loops {#loops}
 
-`for x in xs` reads the elements, and `xs` is still there afterwards. To store an element somewhere else, write `x.copy()`. If you no longer need `xs`, `for x in consume xs` gives you the elements without a copy.
+In `for x in xs`, the elements still belong to `xs`, and storing one elsewhere takes a `x.copy()`. `for x in consume xs` moves each element into `x` instead. Use it when `xs` is not needed after the loop.
 
 ## Clean up {#release}
 
-Give a type a `release` function to close or unlock something. The compiler calls it when the value's owner ends, also after an early `return`:
+A type that holds something to close or unlock implements `Owned`. Its `release` function is called at the end of the owner's block, and also on an early `return`:
 
 [owned](../../guide/owned.vyrn)
 
 ## Free many values at once {#regions}
 
-A loop that builds many short strings frees them one by one. Inside a `region` they are all freed together at the closing brace:
+The strings and arrays created inside a `region` are freed together at its closing brace. This suits a loop that builds many short strings, which would otherwise be freed one at a time:
 
 [regions](../../guide/regions.vyrn)
 
-A string or an array made in a region cannot leave it. The compiler refuses that.
+Returning such a string from the region, or storing it in a variable outside, is a compile error.
 
 ## See what is copied {#see}
 
