@@ -203,6 +203,7 @@ compiler/vyrn-cli/tests/check/a_home_module_takes_its_type_apart.vyrn	0	cbf29ce4
 compiler/vyrn-cli/tests/check/a_host_builtin_operand_is_checked_against_its_row.vyrn	0	cbf29ce484222325	20	18	3b797a832325fdde
 compiler/vyrn-cli/tests/check/a_job_whose_capture_prints_at_release_is_refused.vyrn	0	cbf29ce484222325	20	19	b3e8f8dde11224c7
 compiler/vyrn-cli/tests/check/a_join_of_two_borrows_reads_both_places.vyrn	0	cbf29ce484222325	20	19	abad1c0f82331d43
+compiler/vyrn-cli/tests/check/a_key_the_call_changes_is_not_kept_is_refused.vyrn	0	cbf29ce484222325	20	18	29580a573819ecdf
 compiler/vyrn-cli/tests/check/a_key_whose_eq_wraps_is_not_lawful.vyrn	0	cbf29ce484222325	20	18	1863b8fa19d9bb71
 compiler/vyrn-cli/tests/check/a_key_with_an_unproved_eq_gets_no_map_fact.vyrn	0	cbf29ce484222325	20	17	4fcba5a4bf39cf02
 compiler/vyrn-cli/tests/check/a_key_with_an_unproved_eq_still_works_as_a_map_key.vyrn	0	cbf29ce484222325	20	16	d682581346b0fd72
@@ -591,6 +592,7 @@ compiler/vyrn-cli/tests/check/a_write_after_a_move_checks_the_new_holder.vyrn	0	
 compiler/vyrn-cli/tests/check/a_write_drops_an_opaque_predicate.vyrn	0	cbf29ce484222325	20	19	c7647e5475acc851
 compiler/vyrn-cli/tests/check/a_write_in_a_loop_breaks_an_opaque_invariant.vyrn	0	cbf29ce484222325	20	17	eb66035f41d19b6d
 compiler/vyrn-cli/tests/check/a_write_inside_an_array_changes_a_length_is_refused.vyrn	0	cbf29ce484222325	20	19	92fabb704043b9ca
+compiler/vyrn-cli/tests/check/a_written_copy_is_not_its_source_is_refused.vyrn	0	cbf29ce484222325	20	18	f7854314716d5f05
 compiler/vyrn-cli/tests/check/accepts_a_bounded_caller_passing_its_associated_constant.vyrn	0	cbf29ce484222325	20	19	5812d7542571bee0
 compiler/vyrn-cli/tests/check/accepts_a_variant_constant_read_in_a_body.vyrn	0	cbf29ce484222325	20	18	3b63dfe20f421034
 compiler/vyrn-cli/tests/check/accepts_an_empty_inline_array.vyrn	0	cbf29ce484222325	20	19	2da7b0d1def16282
@@ -874,6 +876,7 @@ compiler/vyrn-cli/tests/check/duplicate_contract_members_are_rejected.vyrn	1	0ff
 compiler/vyrn-cli/tests/check/duplicate_test_names_are_rejected.vyrn	0	cbf29ce484222325	20	15	96e66a4b0775625b
 compiler/vyrn-cli/tests/check/each_instance_of_a_generic_body_owes_one_refusal.vyrn	0	cbf29ce484222325	20	15	78f3e8bcc8b027b7
 compiler/vyrn-cli/tests/check/enum_with_noncodable_payload_names_the_variant.vyrn	0	cbf29ce484222325	20	19	171ad4beb685e953
+compiler/vyrn-cli/tests/check/every_write_of_a_copy_ends_its_clause_is_refused.vyrn	0	cbf29ce484222325	20	15	cafc3b293722d210
 compiler/vyrn-cli/tests/check/export_let_is_rejected_with_a_named_diagnostic.vyrn	1	0b86990be9a93606	20	20	19229a9c745a5f0f
 compiler/vyrn-cli/tests/check/extern_cannot_take_fn_param.vyrn	0	cbf29ce484222325	20	18	e968bf60a1366a30
 compiler/vyrn-cli/tests/check/extern_rejects_non_abi_types_1.vyrn	0	cbf29ce484222325	20	20	bdb03cc51f2dad13
