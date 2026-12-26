@@ -47,8 +47,11 @@ pub enum Event {
     Close(u32),
     /// A rule consumed this token.
     Token(u32),
-    /// A rule consumed what a split left of this `>>` or `>=`: a `>` or an `=`.
+    /// A rule consumed what a split left of this `>>`, `>=` or `>>=`: its text
+    /// past the first `>`.
     Rest(u32),
+    /// A rule consumed the `=` two splits left of this `>>=`.
+    Tail(u32),
     /// A rule consumed this identifier as a word: a contextual word.
     Word(u32),
     /// A rule consumed this identifier as a type name the declaration binds.
@@ -62,13 +65,13 @@ pub enum Event {
 }
 
 /// A hook's rule that matched, in a reader's run: the token it opened at, the token it
-/// stopped before, and whether that token's first `>` has gone.
+/// stopped before, and how many `>` of that token have gone.
 #[derive(Debug, Clone, Copy)]
 pub struct Spanned {
     pub hook: Hook,
     pub from: u32,
     pub to: u32,
-    pub split: bool,
+    pub split: u8,
     /// The event count as the rule closed: a backtrack below it drops the rule.
     events: u32,
 }
@@ -253,13 +256,13 @@ pub(crate) fn read_type<T>(
     matches!(r._type(), Ok(true)).then(|| read(r.view()))
 }
 
-/// A place in the tokens: the token, and whether its first `>` has gone.
+/// A place in the tokens: the token, and how many `>` of it have gone.
 #[derive(Clone, Copy, PartialEq, PartialOrd)]
 struct Cursor {
     /// An index below the slice's length: the last token is `Eof`, and no move
     /// passes it.
     at: u32,
-    split: bool,
+    split: u8,
 }
 
 /// Where a label matched.
@@ -357,6 +360,8 @@ struct Recognizer<'t> {
 static GT: Tok = Tok::Gt;
 /// The token a split `>=` leaves.
 static EQ: Tok = Tok::Eq;
+/// The token a first split of `>>=` leaves.
+static GE: Tok = Tok::GtEq;
 
 impl<'t> Recognizer<'t> {
     fn over(toks: &'t [Token], cx: Cx<'t>, scope: &[&'t str]) -> Self {
@@ -368,10 +373,7 @@ impl<'t> Recognizer<'t> {
         Recognizer {
             toks,
             cx,
-            cur: Cursor {
-                at: 0,
-                split: false,
-            },
+            cur: Cursor { at: 0, split: 0 },
             flags: rules::Flags::default(),
             depth: 0,
             looking: 0,
@@ -429,9 +431,10 @@ impl<'t> Recognizer<'t> {
     fn peek(&self) -> &'t Tok {
         let tok = &self.token().tok;
         match (self.cur.split, tok) {
-            (false, _) => tok,
-            (true, Tok::GtEq) => &EQ,
-            (true, _) => &GT,
+            (0, _) => tok,
+            (1, Tok::ShrEq) => &GE,
+            (_, Tok::GtEq | Tok::ShrEq) => &EQ,
+            _ => &GT,
         }
     }
 
@@ -439,7 +442,7 @@ impl<'t> Recognizer<'t> {
     #[inline]
     fn bump(&mut self) {
         let at = (self.cur.at + 1).min(self.toks.len() as u32 - 1);
-        let split = !self.kept_splits.is_empty() && self.kept_splits.contains(&at);
+        let split = self.kept_splits.iter().filter(|k| **k == at).count() as u8;
         self.cur = Cursor { at, split };
     }
 
@@ -454,8 +457,9 @@ impl<'t> Recognizer<'t> {
     #[inline]
     fn take(&mut self) {
         self.record(match self.cur.split {
-            true => Event::Rest(self.cur.at),
-            false => Event::Token(self.cur.at),
+            0 => Event::Token(self.cur.at),
+            1 => Event::Rest(self.cur.at),
+            _ => Event::Tail(self.cur.at),
         });
         self.bump();
     }
@@ -707,7 +711,7 @@ impl<'t> Recognizer<'t> {
             }
             Hook::StmtExpr => {
                 self.flags.place = false;
-                if matches!(self.peek(), Tok::Eq) {
+                if matches!(self.peek(), Tok::Eq) || parser::stored_op(self.peek()).is_some() {
                     let shape = parser::store_shape(self.view(), open, self.cx.answers);
                     let at = (first.line, self.here().1);
                     match shape {
@@ -922,13 +926,16 @@ impl<'t> Recognizer<'t> {
         hit
     }
 
-    /// `split '>'`: takes one `>`. A `>>` leaves a `>` and a `>=` leaves an `=`.
+    /// `split '>'`: takes one `>`. A `>>` leaves a `>`, a `>=` an `=` and a `>>=` a `>=`.
     fn close_gt(&mut self) -> bool {
         match self.peek() {
             Tok::Gt => self.take(),
-            Tok::Shr | Tok::GtEq => {
-                self.record(Event::Token(self.cur.at));
-                self.cur.split = true;
+            Tok::Shr | Tok::GtEq | Tok::ShrEq => {
+                self.record(match self.cur.split {
+                    0 => Event::Token(self.cur.at),
+                    _ => Event::Rest(self.cur.at),
+                });
+                self.cur.split += 1;
                 if self.quiet > 0 {
                     self.kept_splits.push(self.cur.at);
                 }
@@ -1171,7 +1178,7 @@ impl<'t> Recognizer<'t> {
         }
     }
 
-    /// The line and column of the cursor. A split token stands one column on.
+    /// The line and column of the cursor. A split token stands a column on for each `>` gone.
     fn here(&self) -> (usize, usize) {
         let t = self.token();
         (t.line, t.col + self.cur.split as usize)

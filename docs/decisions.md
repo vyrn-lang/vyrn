@@ -118,7 +118,7 @@ pull request.
 - `if let` is a statement; `while let` is `while true { if let ... else break }`.
 - A refutable `let Variant(x) = name` traps on a miss. Its scrutinee is a name, and it matches a declared union's cases only.
 - `break` and `continue` are unlabeled. No `loop {}`, no `break value`, no `let ... else`.
-- No compound assignment (`+=`). If it comes, it comes for every operator at once.
+- `t op= x` is `t = t op x` for every arithmetic and bitwise operator, a statement and never an expression, so it adds no protocol and no rule. There is no `++`, because `+= 1` says it, and no `&&=`, `||=` or `??=`, because whether each runs its right side needs a rule of its own.
 - Bitwise operators take two operands of one sized integer type. Signed `>>` is arithmetic and unsigned `>>` is logical.
 - Bitwise operators bind tighter than comparison and looser than `+`, so `x & mask == 0` means `(x & mask) == 0`.
 - A shift by the bit width or more, or by a negative amount, traps, and is a compile error when the amount is constant. C's undefined behaviour and x86's masking are both rejected.
