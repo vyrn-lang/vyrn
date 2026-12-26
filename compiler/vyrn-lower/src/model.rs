@@ -2818,7 +2818,14 @@ fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
                     for q in qs {
                         let u = quant_units(q);
                         let elems = |x: &Unit| matches!(x, Unit::Elems(_));
-                        if u.iter().any(|x| elems(x) && need.contains(x)) {
+                        // A fact that binds nothing says something of what
+                        // it concludes on, once its premises are known.
+                        let mut says = BTreeSet::new();
+                        if q.k == Quant::NONE {
+                            q.body.iter().for_each(|p| poly_units(p, &mut says));
+                        }
+                        let read = |x: &Unit| need.contains(x);
+                        if u.iter().any(|x| elems(x) && read(x)) || says.iter().any(read) {
                             need.extend(u);
                         }
                     }
