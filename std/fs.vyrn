@@ -42,15 +42,15 @@ export intrinsic fn renameFile(from: String, to: String) -> Result<Bool, String>
 export intrinsic fn fsyncFile(p: String) -> Result<Bool, String> effects fsWrite
 
 /// Removes the file at `p`, or the symbolic link and not what it names.
-/// `Ok(false)` where nothing was there; a directory is an `Err`.
+/// `Ok(false)` if nothing was there; a directory is an `Err`.
 export intrinsic fn removeFile(p: String) -> Result<Bool, String> effects fsWrite
 
-/// Removes the empty directory at `p`; `Ok(false)` where nothing was there.
+/// Removes the empty directory at `p`; `Ok(false)` if nothing was there.
 export intrinsic fn removeDir(p: String) -> Result<Bool, String> effects fsWrite
 
 intrinsic fn makeDir(p: String) -> Result<Bool, String> effects fsWrite
 
-/// Creates the directory `p` and every missing one above it; `Ok(false)` where
+/// Creates the directory `p` and every missing one above it; `Ok(false)` if
 /// it was there already.
 export fn createDir(p: String) -> Result<Bool, String> {
     return match makeDir(p) {

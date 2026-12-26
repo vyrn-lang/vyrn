@@ -286,7 +286,7 @@ fn isSignByte(b: UInt8) -> Bool {
 }
 
 /// The refusal of a number Vyrn reads and no VON document holds (`0xff`,
-/// `1_000`), or `""` where `raw` is written in decimal.
+/// `1_000`), or `""` if `raw` is written in decimal.
 fn notDecimal(raw: String, line: Int64, col: Int64, isFloat: Bool) -> String {
     for b in bytes(raw) {
         if !(isDecimalByte(b) || (isFloat && (isExponentByte(b) || isSignByte(b)))) {

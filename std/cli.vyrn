@@ -21,7 +21,7 @@
 /// - The short name is the first byte of the field name, taken in declaration
 ///   order and skipped on collision. `-h` is reserved for `--help`.
 ///   `@Opt { short: "H" }` on a field names its short letter instead, before
-///   any first byte is taken, and `@Opt { short: "" }` gives it none.
+///   any first byte is taken, and `@Opt { short: "" }` turns the short form off.
 /// - An unknown option is an `Issue`: unlike `std/args`, a spec exists.
 /// - A value is validated by construction: `--port 99999` reaches
 ///   `Port?(99999)`, and its `None` becomes an `Issue` worded from that type's

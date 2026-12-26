@@ -1,5 +1,5 @@
-// Steps of the Collatz walk for each start, on the GPU where there is one and
-// on the CPU's threads otherwise. The answer is the same.
+// Steps of the Collatz walk for each start, on the GPU if one exists, otherwise on the
+// CPU's threads. The answer is the same.
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
 import { Cpu, Kernels } from "std/kernels"

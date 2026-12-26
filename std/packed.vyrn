@@ -40,7 +40,7 @@ fn spanAt(b: Array<UInt8>, at: Int64) -> Option<Span> {
     return Some(Span { start: i + 1, end: i + 1 + n })
 }
 
-/// The fields `data` packs, or `None` where it is no list of fields.
+/// The fields `data` packs, or `None` if it is not a list of fields.
 export fn unpacked(data: consume Array<UInt8>) -> Option<Fields> {
     let mut spans: Array<Span> = []
     let mut end = 0
@@ -65,7 +65,7 @@ export fn fieldCount(f: Fields) -> Int64 {
     return f.spans.length
 }
 
-/// The bytes of field `k`, none where there is no such field.
+/// The bytes of field `k`, or an empty array if there is no such field.
 export fn fieldBytes(f: Fields, k: Int64) -> Array<UInt8> {
     let mut out: Array<UInt8> = []
     if k >= 0 && k < f.spans.length {
@@ -80,7 +80,7 @@ export fn fieldBytes(f: Fields, k: Int64) -> Array<UInt8> {
     return out
 }
 
-/// Field `k` as text, "" where there is no such field or it is not UTF-8.
+/// Field `k` as text, or "" if there is no such field or it is not UTF-8.
 export fn fieldText(f: Fields, k: Int64) -> String {
     return String.fromBytesOr(fieldBytes(f, k), "")
 }

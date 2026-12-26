@@ -61,7 +61,7 @@ impl<T: AttrText> AttrText for Option<T> {
     }
 }
 
-/// Adds `name` with the text of `value` to `out`, or nothing when it has none.
+/// Adds `name` with the text of `value` to `out`, or nothing if it has no text.
 export fn bindAttr<T: AttrText>(out: modify Array<Attr>, name: consume String, value: T) {
     if let Some(s) = value.attrText() {
         out.push(A(name, s))
@@ -77,7 +77,7 @@ export fn bindFlag(out: modify Array<Attr>, name: consume String, on: Bool) {
 
 /// `node` with the attributes a component's caller wrote on its tag. Classes join the
 /// node's own, an event is added, and any other attribute replaces the node's of that
-/// name. A node that is no element returns unchanged.
+/// name. A node that is not an element returns unchanged.
 export fn adorn(node: consume Html, extra: consume Array<Attr>) -> Html {
     return match consume node {
         El(tag, attrs, kids) => El(tag, adorned(attrs, extra), kids),

@@ -75,7 +75,7 @@ theorem hasSetSelf<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V) where has(set(m, 
     }
 }
 
-/// ... and every other key exactly where it held it before.
+/// ... and every other key exactly if it held it before.
 theorem hasSetOther<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V) where forall j: K, j != k ==> has(set(m, k, v), j) == has(m, j) {
     induction m {
         Nil => intro(j, h) simp(set, has, h),
@@ -119,7 +119,7 @@ theorem hasRemoveSelf<K: Eq, V>(m: List<Entry<K, V>>, k: K) where has(remove(m, 
     }
 }
 
-/// ... and every other key exactly where it held it before.
+/// ... and every other key exactly if it held it before.
 theorem hasRemoveOther<K: Eq, V>(m: List<Entry<K, V>>, k: K) where forall j: K, j != k ==> has(remove(m, k), j) == has(m, j) {
     induction m {
         Nil => intro(j, h) simp(remove, has),

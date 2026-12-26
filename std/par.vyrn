@@ -153,7 +153,7 @@ fn finish<B>(id: Int32) -> Option<B> {
     return out
 }
 
-/// How many jobs run at once: 1 where the host has no workers.
+/// How many jobs run at once: 1 if the host has no workers.
 export fn workers() -> Int64 {
     let n = Int64(hostWorkers())
     if n < 1 {
@@ -281,7 +281,7 @@ export fn parReduce<T>(xs: Array<T>, size: Int64, zero: T, f: fn(T, T) -> T effe
 /// The two answers of `par`.
 export type Pair<A, B> = { export first: A, export second: B }
 
-/// `a()` and `b()`, at the same time where the host has workers.
+/// `a()` and `b()`, at the same time if the host has workers.
 export fn par<A, B>(a: fn() -> A effects alloc + trap + unbounded, b: fn() -> B effects alloc + trap + unbounded) -> Pair<A, B> {
     let mut id: Int32 = 0
     if workers() > 1 {

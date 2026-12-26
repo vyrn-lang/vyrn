@@ -17,8 +17,8 @@
 /// generator can call it at generation, naming its locale, and two catalogues link in
 /// one program, where two `En` variants would clash.
 ///
-/// A message is Unicode MessageFormat 2, read by `std/i18n.syntax`: text, where
-/// a backslash escapes `\`, `{`, `|` and `}`; a placeholder `{$name}` (String);
+/// A message is Unicode MessageFormat 2, read by `std/i18n.syntax`: text, in which a
+/// backslash escapes `\`, `{`, `|` and `}`; a placeholder `{$name}` (String);
 /// `.input` and `.local` declarations; and one `.match` selector with a `*`
 /// variant. `:number` makes an Int64, selected by an integer key, then by the
 /// locale's plural category; `:string` selects a finite string type of its keys;

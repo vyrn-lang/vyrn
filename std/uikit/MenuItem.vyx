@@ -5,7 +5,7 @@ import { vyxCss } from theme("./ui.json")
 import { theme } from "std/theme"
 
 props {
-    /// The address to go to. With one, the item is a link, and without one a button.
+    /// The address to go to. If set, the item is a link, otherwise a button.
     href: String = "",
     /// The id of the menu the item opens, which `<Submenu>` sets.
     menu: String = "",

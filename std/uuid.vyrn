@@ -19,9 +19,8 @@ import { hexEncodeBytes } from "std/codecs"
 import { randomBytes } from "std/crypto"
 import { now } from "std/time"
 
-/// A UUID as text: 32 lower-case hex digits in groups of 8, 4, 4, 4 and 12. Two
-/// are one id exactly where the texts are equal, and the text goes wherever a
-/// `String` does.
+/// A UUID as text: 32 lower-case hex digits in groups of 8, 4, 4, 4 and 12. Two ids are
+/// equal if their texts are equal, and a `Uuid` works as a `String`.
 export type Uuid = String where isUuid(value)
 
 fn isUuid(s: String) -> Bool {
@@ -50,13 +49,13 @@ impl Uuid {
 
     /// A version 7 id: the time in milliseconds, then 74 random bits. Ids sort
     /// as text by that time, so a database index grows at its end; the ids of
-    /// one millisecond are in no order. An id shows when it was made, so give
-    /// `random` where that is a secret.
+    /// one millisecond are in no order. An id shows when it was made, so use `random` if
+    /// that is a secret.
     fn ordered() -> Uuid {
         return stamped(timed(randomBytes(16), now()), 7)
     }
 
-    /// The id `text` writes, in either case; `None` where it is none.
+    /// The id `text` writes, in either case; `None` if `text` is not an id.
     fn parse(text: String) -> Option<Uuid> {
         return Uuid?(text.toAsciiLower())
     }

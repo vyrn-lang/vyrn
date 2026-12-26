@@ -276,7 +276,7 @@ export fn skipMember(p: modify JsonReader, keys: modify JsonKeySet, key: String)
 }
 
 /// The value of the member `key` of the object at the cursor, a string's text or
-/// the number or keyword as written, and `""` where it has none. The cursor
+/// the number or keyword as written, and `""` if it has none. The cursor
 /// stays, and a document refused on the way is refused again by the decode.
 export fn tagAt(p: modify JsonReader, key: String) -> String {
     let at = p.pos

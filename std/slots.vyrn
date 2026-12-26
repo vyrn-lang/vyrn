@@ -21,7 +21,7 @@
 import { panic, assert } from "std/assert"
 
 /// A handle into a `Slots<T>`. `T` only brands it, so the compiler refuses a
-/// `Handle<Order>` where a `Handle<Person>` belongs.
+/// `Handle<Order>` in place of a `Handle<Person>`.
 export type Handle<T> = { export slot: Int64, export gen: Int64, export owner: Int64 }
 
 /// A generational slab.

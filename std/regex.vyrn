@@ -23,7 +23,7 @@
 ///
 /// `\1` to `\99`, `\gN` and `\g{N}` refer to a group by number, `\g{-N}` to the Nth
 /// group opened before it, and `\k<n>`, `\k'n'`, `\k{n}` and `(?P=n)` by name. A
-/// backreference matches the text its group spans, or the empty string where the
+/// backreference matches the text its group spans, or the empty string if the
 /// group has not closed or took no part; under `i` it folds ASCII case. A reference
 /// to a group the pattern does not have is refused. `(?>..)` is an atomic group,
 /// which keeps the first way its body matches, and a `+` after a repeat or a count
@@ -41,7 +41,7 @@
 /// or a line's under `m`; `\A` and `\z` are the text's ends, and `\Z` is the end
 /// or a final `\n`. `\b` is a word boundary and `\B` any other position, `\<` and
 /// `\b{start}` a word's start, `\>` and `\b{end}` its end, and `\b{start-half}` and
-/// `\b{end-half}` the side of each that is no word character. A search of a pattern
+/// `\b{end-half}` the side of each that is not a word character. A search of a pattern
 /// with an assertion first runs one pass per lookaround body over the text, and then
 /// the NFA, not the lazy DFAs: the time stays linear. A capturing group inside a
 /// lookaround is refused.
@@ -83,11 +83,11 @@ let opMatch = 2
 /// to `b[i]`. Every other walk passes it as an empty edge.
 let opSave = 3
 
-/// `op[i]` goes on to `b[i]` where lookaround body `a[i] / 2` holds at the offset,
-/// or where it does not for an odd `a[i]` ([`holds`]).
+/// `op[i]` goes on to `b[i]` if lookaround body `a[i] / 2` holds at the offset,
+/// or if it does not for an odd `a[i]` ([`holds`]).
 let opAssert = 4
 
-/// `op[i]` goes on to `b[i]` past the text group `a[i] / 2` spans, where the text
+/// `op[i]` goes on to `b[i]` past the text group `a[i] / 2` spans, if the text
 /// holds it again, ASCII case folded for an odd `a[i]` ([`refLength`]). Only the
 /// backtracking search reads it.
 let opBackref = 5
@@ -124,7 +124,7 @@ export type Regex = {
 /// A lookaround body: whether it looks `behind`, where its pcs start in `fwd`, and
 /// where its reverse starts in `rev`, which a lookahead's pass reads. A body with no
 /// backreference, atomic group or possessive repeat is `regular`, and a pass gives
-/// its bits; the backtracking search runs any other body where it asserts it.
+/// its bits; the backtracking search runs any other body at the place that asserts it.
 type Look = { behind: Bool, fwd: Int64, rev: Int64, regular: Bool }
 
 type Program = {
@@ -1895,7 +1895,7 @@ fn stepState(re: Program, s: Int64, c: Int64, sc: modify Scan) -> Int64 {
 }
 
 /// The end of the leftmost-first match that starts at or after `from`, or -1 for
-/// none: the pass stops where the match can grow no more.
+/// none: the pass stops when the match can grow no more.
 fn matchEnd(re: Program, hay: Array<UInt8>, from: Int64 where value >= 0, sc: modify Scan) -> Int64 {
     let dead = sc.dead
     let mut s = 0
@@ -2131,10 +2131,10 @@ fn trail(bt: modify Back, kind: Int64, x: Int64, y: Int64) {
     bt.y.push(y)
 }
 
-/// The length of the text group `a / 2` spans on the path, where `hay` holds that
+/// The length of the text group `a / 2` spans on the path, if `hay` holds that
 /// text again from `i`, before `stop` unless it is -1, ASCII case folded for an odd
 /// `a` of the backreference at `pc`; 0 for a group that has not closed or took no
-/// part, and -1 where the text differs.
+/// part, and -1 if the text differs.
 fn refLength(p: Program, pc: Int64, hay: Array<UInt8>, i: Int64, stop: Int64, caps: Array<Int64>) -> Int64 {
     let k = p.a[pc] / 2
     let fold = p.a[pc] % 2 == 1
@@ -2189,7 +2189,7 @@ fn backHolds(re: Regex, pc: Int64, hay: Array<UInt8>, i: Int64, bt: modify Back)
 
 /// The end of the first path from `pc0` at `at` that reaches a match, at `stop`
 /// unless it is -1, in a backtracking search's order: operand `a` of a split before
-/// `b`. Answers -1 where no path does or the steps pass the budget, which
+/// `b`. Answers -1 if no path does or the steps pass the budget, which
 /// `bt.steps` tells apart. After a match `bt.caps` holds the path's spans, and
 /// otherwise the spans it had.
 fn backRun(re: Regex, pc0: Int64, hay: Array<UInt8>, at: Int64, stop: Int64, bt: modify Back) -> Int64 {
@@ -2424,8 +2424,8 @@ export fn captures(re: Regex, hay: String, from: Int64) -> Option<Captures> {
     return None
 }
 
-/// Group `k` of `c`: the whole match for 0, or `None` for a group that took no part
-/// or that the pattern does not have.
+/// Group `k` of `c`: the whole match for 0, or `None` if the group took no part or the
+/// pattern does not have it.
 export fn capture(c: Captures, k: Int64) -> Option<Match> {
     if k == 0 {
         return Some(c.whole)

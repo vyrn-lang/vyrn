@@ -1,5 +1,5 @@
-// `Show` renders a value in text and `Eq` compares two. An `impl` with no body
-// asks for the derived one, where the protocol says how to derive it.
+// `Show` renders a value in text and `Eq` compares two. An `impl` with no body asks the
+// compiler to write it, as the protocol describes.
 type Point = { x: Int64, y: Int64 }
 
 impl Show for Point {

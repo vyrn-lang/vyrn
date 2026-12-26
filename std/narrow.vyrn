@@ -5,7 +5,7 @@
 ///
 /// Every conversion is integer code over the `Float32` bit view, so every
 /// engine gives the same bits. `toFloat32` is exact. A narrowing rounds half to
-/// even and gives infinity past the largest finite value where the format has
+/// even and gives infinity past the largest finite value if the format has
 /// one, else NaN; its `Sat` form gives the largest finite value. A NaN narrows
 /// to the format's NaN code with the sign cleared. `BFloat16` is `Float32`
 /// rounded to its upper 16 bits, subnormals kept.
@@ -18,7 +18,7 @@ import { assertEq } from "std/assert"
 
 /// An element format: `m` mantissa bits, the least normal exponent `emin`, the
 /// largest finite magnitude code, the magnitude codes of infinity and NaN (-1
-/// where there is none), and the width with the sign.
+/// if there is none), and the width with the sign.
 type Format = { m: Int64, emin: Int64, maxcode: Int64, infcode: Int64, nancode: Int64, bits: Int64 }
 
 fn f16() -> Format { return Format { m: 10, emin: -14, maxcode: 31743, infcode: 31744, nancode: 32256, bits: 16 } }
@@ -33,7 +33,7 @@ fn e2m1() -> Format { return Format { m: 1, emin: 0, maxcode: 7, infcode: -1, na
 fn int8() -> Format { return Format { m: 6, emin: 0, maxcode: 127, infcode: -1, nancode: -1, bits: 8 } }
 
 /// The magnitude code `f` gives a value past its largest finite one: that
-/// value when `sat` or where `f` has neither infinity nor NaN, else infinity,
+/// value when `sat` or if `f` has neither infinity nor NaN, else infinity,
 /// else NaN.
 fn over(f: Format, sat: Bool) -> Int64 {
     if sat || (f.infcode < 0 && f.nancode < 0) {
@@ -47,7 +47,7 @@ fn over(f: Format, sat: Bool) -> Int64 {
 
 /// The code of `f` nearest the `Float32` with bits `x` times 2^-s, ties to
 /// even. `s` is the exponent of a block's scale, 0 outside a block. A NaN gives
-/// the NaN code without a sign, or 0 where `f` has none.
+/// the NaN code without a sign, or 0 if `f` has none.
 fn narrow(x: Int64, f: Format, s: Int64, sat: Bool) -> Int64 {
     let sign = (x >> 31) << (f.bits - 1)
     let a = x & 2147483647
@@ -140,12 +140,12 @@ impl Narrow for Float16 {
     }
 }
 
-/// The `Float16` nearest `x`: infinity where `x` rounds past 65504.
+/// The `Float16` nearest `x`: infinity if `x` rounds past 65504.
 export fn toFloat16(x: Float32) -> Float16 {
     return Float16 { f16: UInt16(encode(x, f16(), false)) }
 }
 
-/// The `Float16` nearest `x`: 65504 where `x` rounds past it.
+/// The `Float16` nearest `x`: 65504 if `x` rounds past it.
 export fn toFloat16Sat(x: Float32) -> Float16 {
     return Float16 { f16: UInt16(encode(x, f16(), true)) }
 }
@@ -160,13 +160,13 @@ impl Narrow for BFloat16 {
     }
 }
 
-/// The `BFloat16` nearest `x`: infinity where `x` rounds past the largest
+/// The `BFloat16` nearest `x`: infinity if `x` rounds past the largest
 /// finite value.
 export fn toBFloat16(x: Float32) -> BFloat16 {
     return BFloat16 { bf16: UInt16(encode(x, bf16(), false)) }
 }
 
-/// The `BFloat16` nearest `x`: the largest finite value where `x` rounds past
+/// The `BFloat16` nearest `x`: the largest finite value if `x` rounds past
 /// it.
 export fn toBFloat16Sat(x: Float32) -> BFloat16 {
     return BFloat16 { bf16: UInt16(encode(x, bf16(), true)) }
@@ -182,13 +182,13 @@ impl Narrow for Float8E4M3 {
     }
 }
 
-/// The `Float8E4M3` nearest `x`: NaN where `x` rounds past 448, an infinity
+/// The `Float8E4M3` nearest `x`: NaN if `x` rounds past 448, an infinity
 /// included.
 export fn toFloat8E4M3(x: Float32) -> Float8E4M3 {
     return Float8E4M3 { e4m3: UInt8(encode(x, e4m3(), false)) }
 }
 
-/// The `Float8E4M3` nearest `x`: 448 where `x` rounds past it.
+/// The `Float8E4M3` nearest `x`: 448 if `x` rounds past it.
 export fn toFloat8E4M3Sat(x: Float32) -> Float8E4M3 {
     return Float8E4M3 { e4m3: UInt8(encode(x, e4m3(), true)) }
 }
@@ -203,12 +203,12 @@ impl Narrow for Float8E5M2 {
     }
 }
 
-/// The `Float8E5M2` nearest `x`: infinity where `x` rounds past 57344.
+/// The `Float8E5M2` nearest `x`: infinity if `x` rounds past 57344.
 export fn toFloat8E5M2(x: Float32) -> Float8E5M2 {
     return Float8E5M2 { e5m2: UInt8(encode(x, e5m2(), false)) }
 }
 
-/// The `Float8E5M2` nearest `x`: 57344 where `x` rounds past it.
+/// The `Float8E5M2` nearest `x`: 57344 if `x` rounds past it.
 export fn toFloat8E5M2Sat(x: Float32) -> Float8E5M2 {
     return Float8E5M2 { e5m2: UInt8(encode(x, e5m2(), true)) }
 }

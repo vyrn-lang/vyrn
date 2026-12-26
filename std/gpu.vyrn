@@ -9,10 +9,10 @@ import { Cpu, Kernels, reduceEnd, reduceRuns, reduceSize } from "std/kernels"
 // fails it on the CPU, where it prints why.
 
 /// Runs the module of `size` bytes at `code` in `groups` groups over `count`
-/// spans, address and length each: 1, or 0 where no GPU ran it.
+/// spans, address and length each: 1, or 0 if no GPU ran it.
 intrinsic fn hostLanes(code: Int32, size: Int32, spans: Int32, count: Int32, groups: Int32) -> Int32
 
-/// `f(0)` to `f(n - 1)`, computed by a GPU, or an empty array where none ran it
+/// `f(0)` to `f(n - 1)`, computed by a GPU, or an empty array if none ran it
 /// or a lane failed a check. `n` is above 0, and `f` computes no `Float32`.
 intrinsic fn runLanes<T>(n: Int64, f: fn(Int64) -> T effects trap) -> Array<T> effects alloc
 
@@ -27,21 +27,21 @@ export type Gpu = { id: Int64 }
 /// keep subnormals and signed zeros and to round to nearest even.
 export type FloatGpu = { id: Int64 }
 
-/// A GPU where the machine has one, or the CPU's threads.
+/// A GPU if the machine has one, otherwise the CPU's threads.
 export type Device = Gpu | Cpu
 
 /// A GPU that computes `Float32` exactly, or the CPU's threads.
 export type FloatDevice = FloatGpu | Cpu
 
 impl Gpu {
-    /// The machine's GPU; `None` where it has none.
+    /// The machine's GPU; `None` if there is no GPU.
     fn open() -> Option<Gpu> {
         return if runLanes(1, i -> i).length == 1 { Some(Gpu { id: 0 }) } else { None }
     }
 }
 
 impl FloatGpu {
-    /// The machine's GPU where its driver promises exact `Float32`, or where the
+    /// The machine's GPU if its driver promises exact `Float32`, or if the
     /// program was built with `--native-float`.
     fn open() -> Option<FloatGpu> {
         return if runFloatLanes(1, i -> Float32(i)).length == 1 { Some(FloatGpu { id: 0 }) } else { None }

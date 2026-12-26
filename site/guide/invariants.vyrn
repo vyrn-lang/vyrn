@@ -1,5 +1,5 @@
-// A loop's clause says what holds at the head of every turn. The prover
-// checks it once where the loop starts and once where a turn ends.
+// A loop's clause says what holds at the head of every turn. The prover checks it at the
+// start of the loop and at the end of each turn.
 
 /// The largest element: at least every element, and equal to one of them.
 fn maxOf(xs: Array<Int64> where value.length >= 1) -> Int64

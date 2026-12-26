@@ -138,7 +138,7 @@ gen fn vhReadAll(spec: HtmlSpec, dir: String, kit: String, set: modify Array<VhT
 }
 
 /// Adds the tree of every `.vyx` file in `dir` to `set`, and returns the directories in
-/// it. A plain tag there calls a file of `kit` where no sibling answers, unless `kit` is `""`.
+/// it. A plain tag there calls a file of `kit` if no sibling answers, unless `kit` is `""`.
 gen fn vhRead(spec: HtmlSpec, dir: String, kit: String, set: modify Array<VhTree>, out: modify Array<Code>) -> Array<String> {
     let mut below: Array<String> = []
     // A subdirectory's name carries a trailing `/`, so one listing answers both
@@ -552,7 +552,7 @@ fn vhList(names: Array<String>) -> String {
     return out
 }
 
-/// Reports the static id `id` of `mine` where the page may render it more than once:
+/// Reports the static id `id` of `mine` if the page may render it more than once:
 /// a `v-for` repeats it, or another node of the checked file has it and no condition
 /// guards either.
 fn vhIdOnce(id: String, mine: VhOpen, at: VhAt, mark: VhMark, ids: modify Array<VhId>, out: modify Array<Finding>) {

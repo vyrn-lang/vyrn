@@ -1,5 +1,5 @@
-// A record type is a shape. A value with more fields fits where fewer are
-// wanted, with no cast and no inheritance.
+// A record type is a shape. A value may have more fields than the type asks for, with no
+// cast and no inheritance.
 
 type Named = { name: String }
 type User = { name: String, age: Int64 }

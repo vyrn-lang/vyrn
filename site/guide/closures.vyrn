@@ -1,5 +1,5 @@
 // A `fn` type is storable: a let, a record field, an array. A lambda that reads
-// an outer local carries a copy of it, taken where the lambda is written.
+// an outer local carries a copy of it, taken when the program reaches the lambda.
 
 type Transform = fn(Int64) -> Int64
 
