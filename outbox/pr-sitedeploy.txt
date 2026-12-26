@@ -1,0 +1,30 @@
+kind: pr
+head: site-deploys-on-merge
+base: main
+title: ci(site): a merge deploys the site without waiting for macOS
+
+The site deploys on the push to `main` instead of after CI on `main` passes.
+
+## What changed
+
+- `site.yml` starts on a push to `main`. The merge queue has tested that same commit on Linux, arm and Windows, and has built the site from it. CI on `main` adds macOS and the benchmarks, which say nothing about the site.
+- The check of the CI run's conclusion and the choice of its commit are gone.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| merges in a row that left the site as it was, 0214fd4a to b2b84715 | 5 | |
+| macOS jobs of those runs that did not pass / never got a machine | 10 / 7 | |
+| lines of `site.yml` | | -4 |
+| refusals lost / gained | 0 | 0 |
+
+Two of those macOS jobs did fail on their own. They are handled apart from this change.
+
+## Gates
+
+- [x] `cargo fmt --all --check`: no Rust changes
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings: no Rust changes
+- [x] `cargo nextest run --release --workspace`: the CI job of this PR
+- [x] ignored suites with `VYRN_WASM_MANIFEST=check`: no compiler or std changes
+- [x] corpus diff against main: empty, no compiler or std changes
