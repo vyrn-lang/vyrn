@@ -13,9 +13,9 @@ use std::path::Path;
 /// What `tests/clib/main.vyrn` prints.
 const PRINTS: &str = "\
 -7
-false true 1.500000
-42 true 2.500000
-7.000000 0.000000
+false true 1.5
+42 true 2.5
+7.0 0.0
 2 4 6 1099511627779
 -1 0 3
 3 233 0
@@ -26,7 +26,7 @@ ab
 42 café
 free 42
 none
-2.500000 false true 3
+2.5 false true 3
 ";
 
 fn library() -> std::path::PathBuf {
