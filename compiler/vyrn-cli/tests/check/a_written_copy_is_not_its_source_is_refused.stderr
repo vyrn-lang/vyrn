@@ -1,0 +1,2 @@
+a_written_copy_is_not_its_source_is_refused.vyrn:7:0: this call drops `self.has(value)`, which the call to `Map.get` on line 8 needs
+a_written_copy_is_not_its_source_is_refused.vyrn:21:0: this store drops `one(value, 1)`, which the call to `first` on line 22 needs

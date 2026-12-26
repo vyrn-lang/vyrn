@@ -1,0 +1,25 @@
+// A clause about a copy says nothing of the source once the copy is written, by
+// a call or by a store.
+fn main() -> Int64 {
+    let mut m: Map<Int64, Int64> = [:]
+    m[1] = 10
+    let mut c = m.copy()
+    let gone = c.remove(1)
+    return c.get(1)
+}
+
+fn pos(x: Int64) -> Bool { return x > 0 }
+fn one(xs: Array<Int64>, i: Int64) -> Bool { return xs.length > 0 && xs[0] == i }
+fn first(xs: Array<Int64> where one(value, 1)) -> Int64 {
+    return xs[0]
+}
+fn mk() -> Array<Int64> { return [1, 2] }
+fn stored() -> Int64 {
+    let xs = mk()
+    if one(xs, 1) {
+        let mut c = xs.copy()
+        c[0] = 5
+        return first(c)
+    }
+    return 0
+}
