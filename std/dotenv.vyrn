@@ -31,7 +31,8 @@ import { readFile } from "std/fs"
 /// that sets none.
 export fn parseEnvFile(text: String) -> Result<Map<String, String>, String> {
     let mut out: Map<String, String> = [:]
-    let mut at = 0
+    // Some editors on Windows start a file with a byte order mark.
+    let mut at = if text.startsWith("\u{FEFF}") { 3 } else { 0 }
     let mut row = 1
     while at < text.byteLength {
         let start = row
@@ -181,6 +182,7 @@ test "names, values, comments and quotes" {
     assertEq(told("A='x \\n # y' # c\nB=\"q\\\"\\n\\$z\"\nA=2"), "A=[2] B=[q\"\n\\$z]")
     assertEq(told("K=\"one\ntwo\"\nL=3"), "K=[one\ntwo] L=[3]")
     assertEq(told(""), "")
+    assertEq(told("\u{FEFF}A=1"), "A=[1]")
 }
 
 test "a line that sets nothing is refused by its number" {
