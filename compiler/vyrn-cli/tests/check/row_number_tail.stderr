@@ -1,1 +1,1 @@
-row_number_tail.vyrn:2:13: a number is decimal digits, `0x` and hex digits, or `0b` and binary digits, with a single `_` allowed between two digits
+row_number_tail.vyrn:2:13: a number is decimal digits with an optional fraction and exponent (`1.5e-9`), `0x` and hex digits, or `0b` and binary digits, with a single `_` allowed between two digits

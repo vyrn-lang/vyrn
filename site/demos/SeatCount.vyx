@@ -1,0 +1,3 @@
+<template>
+<NumberInput label="Seats" name="seats" :value="Some(2)" :min="Some(1)" :max="Some(9)" hint="From 1 to 9."/>
+</template>

@@ -138,7 +138,7 @@ fn main() -> Int64 {
 
     lanes(abs(F32x4(neg, nzero, ninf, nan))) // 1 0 inf NaN
     lanes(F32x4.sqrt(F32x4(4.0, neg, nzero, inf))) // 2 NaN -0 inf
-    lanes(F32x4.sqrt(F32x4(sub, nan, z, 2.0))) // ~1e-20 NaN 0 1.414214
+    lanes(F32x4.sqrt(F32x4(sub, nan, z, 2.0))) // ~1e-20 NaN 0 1.4142135
     print(F32x4.sqrt(F32x4.splat(sub)).lane(0) / e)
 
     return 0

@@ -458,6 +458,9 @@ pub(super) trait Hooks {
     fn radix(&mut self, start: usize, end: usize) -> Result<(), Box<Diagnostic>> {
         Ok(())
     }
+    fn exponent(&mut self, start: usize, end: usize) -> Result<(), Box<Diagnostic>> {
+        Ok(())
+    }
     fn number(&mut self, start: usize, end: usize) -> Result<(), Box<Diagnostic>> {
         Ok(())
     }
@@ -756,6 +759,20 @@ impl<'s, H: Hooks> Scanner<'s, H> {
         Ok(true)
     }
 
+    fn exponent(&mut self) -> Result<bool, Box<Diagnostic>> {
+        let start = self.pos;
+        let hit = {
+            let p0 = self.pos;
+            (self.eat_one(|c| matches!(c, 'e' | 'E')) && { let _ = self.eat_one(|c| matches!(c, '+' | '-')); true } && self.digits()?)
+            || { self.pos = p0; false }
+        };
+        if !hit {
+            return Ok(false);
+        }
+        self.hooks.exponent(start, self.pos)?;
+        Ok(true)
+    }
+
     fn number(&mut self) -> Result<bool, Box<Diagnostic>> {
         let start = self.pos;
         let hit = {
@@ -768,7 +785,7 @@ impl<'s, H: Hooks> Scanner<'s, H> {
                         let p0 = self.pos;
                         (self.eat_byte(b'.') && self.digits()?)
                         || { self.pos = p0; false }
-                    }; true })
+                    }; true } && { let _ = self.exponent()?; true })
                     || { self.pos = p0; false }
                 })
             ) && { if !(!{ let p = self.pos; let m = self.eat_one(|c| c.is_alphanumeric() || c == '_'); self.pos = p; m }) { { let rule = rule!(NumberTail); return Err(self.hooks.refuse(q, rule)); } } true } })

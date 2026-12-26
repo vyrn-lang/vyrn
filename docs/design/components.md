@@ -29,12 +29,17 @@ The goal is what Reka UI v3 and Nuxt UI offer Vue, written in `.vyx`, with the f
 
 8. **A tab is a link.** `<Tabs>` writes each tab as a link to its pane, and CSS shows the pane the address names, or the first. The script turns the links into the tab pattern, with arrow keys and no history entry.
 
+9. **A field per kind of value.** A number, a date, a time and a colour each have a component, since each takes its own bounds and its own text form. A bound on a text field, or a date in another form, does not compile.
+10. **A tip belongs to its button.** `<TipButton>` writes both, so no tip is left that no element names. CSS shows it, and the script adds Escape.
+
 ## Limits of the platform layer
 
 - `.vyx` state in a `let mut` is shared by every copy of a component.
 - The DOM differ removes an attribute that a script or the browser set when another attribute of the same element changes. A primitive keeps the attributes of `<details>` and `<dialog>` constant and puts a changing class on a child.
 - `std/uikit` reads its own `ui.json`. A project with other colours copies the folder.
 - A kit's `vyxCss()` holds the rules of all its components, so a page that calls one ships the rules of the others.
+
+- `<Combobox>` is a text field with a `<datalist>`, so its list has the browser's look and no icons or groups.
 
 ## Slices
 

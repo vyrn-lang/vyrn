@@ -2,7 +2,7 @@
 title: "Select"
 description: "A field that takes one of a list of choices, drawn by the browser and the phone it runs on."
 group: "Forms"
-order: 3
+order: 5
 ---
 
 ## Example {#example}

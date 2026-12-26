@@ -347,6 +347,10 @@ pub fn run_pure(
     files: Arc<dyn vyrn_frontend::loader::ModuleResolver + Send + Sync>,
     exec: impl FnOnce(&[u8], &[String], &[Atom], Arena) -> Result<(Vec<u8>, Arena), String>,
 ) -> Option<Result<GenOutput, GenError>> {
+    // The page keeps no compiled module, and only a checked program compiles.
+    if !inputs.checked {
+        return Some(Err(GenError::Unchecked));
+    }
     let declined = |why: String| {
         let sentence = format!("the playground cannot run `{fn_name}`: {why}");
         Some(Err(
