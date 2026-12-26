@@ -720,6 +720,14 @@ test "a login proves the password as RFC 7677 shows" {
     // A server that answers another client's number, or adds nothing to it.
     assert(!proof("user", "pencil", nonce, "r=x\{joint},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096").isSuccess())
     assert(!proof("user", "pencil", nonce, "r=\{nonce},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096").isSuccess())
+    // The next login with this salt takes the kept hash, and another password none of it.
+    assertEq(salteds.length, 1)
+    let again = proof("user", "pencil", nonce, "r=\{joint},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096") ?? Proof { says: "", server: [] }
+    assertEq(again.says, p.says)
+    assertEq(salteds.length, 1)
+    let other = proof("user", "pen", nonce, "r=\{joint},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096") ?? Proof { says: "", server: [] }
+    assert(other.says != p.says)
+    assertEq(salteds.length, 2)
 }
 
 fn shown(address: String) -> String {
