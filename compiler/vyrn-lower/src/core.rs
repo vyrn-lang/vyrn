@@ -5460,7 +5460,7 @@ impl<'a> Builder<'a> {
         // read after the value; no copy of it exists to read before. Refused
         // where the value changes it, as a scalar index is read first.
         if let (Place::Key(_, Val::Name(k)), Expr::Var { name: key, .. }) = (&place, index) {
-            if crate::kernel::modifies(&out[mark..], Root::N(*k), &self.body.names) {
+            if crate::kernel::modifies(&out[mark..], Root::N(*k), "", &self.body.names) {
                 let refusal = rule!(MapKeyChanged, name, key);
                 self.body.refused.push(Said::of(line, index, refusal));
             }
@@ -8090,7 +8090,7 @@ impl<'a> Builder<'a> {
         self.pin(b, at, line, out);
         let Place::Elem(_, i) = place else { return };
         if let Val::Name(n) = *i {
-            if crate::kernel::modifies(&out[at..], Root::N(n), &self.body.names) {
+            if crate::kernel::modifies(&out[at..], Root::N(n), "", &self.body.names) {
                 let t = self.temp(self.body.names[n.index()].ty.clone(), line);
                 out.insert(at, St::Let(t, Rhs::Val(Val::Name(n))));
                 *i = Val::Name(t);

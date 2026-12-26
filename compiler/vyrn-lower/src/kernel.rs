@@ -371,11 +371,12 @@ pub fn writes(
     walk_writes(ss, on, path, names, frame, state, false)
 }
 
-/// Whether a row of `ss` hands `on`, or a name that may alias it, to a
-/// `modify` parameter, or a closure captures an alias: [`writes`] counting
-/// only `modify` write points. The judgment ends every borrow of `on` there.
-pub fn modifies(ss: &[St], on: Root, names: &[NameInfo]) -> bool {
-    walk_writes(ss, on, "", names, None, &StateCallees::new(), true)
+/// Whether a row of `ss` hands the place `path` under `on`, or a name that may
+/// alias it, to a `modify` parameter, or a closure captures an alias: [`writes`]
+/// counting only `modify` write points. The judgment ends every borrow of the
+/// place there. A field beside it is another place.
+pub fn modifies(ss: &[St], on: Root, path: &str, names: &[NameInfo]) -> bool {
+    walk_writes(ss, on, path, names, None, &StateCallees::new(), true)
 }
 
 fn walk_writes(

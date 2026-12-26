@@ -1261,3 +1261,76 @@ fn main() -> Int64 {
         )
     );
 }
+
+/// A call may change one field and read another field of the same value: the two
+/// are apart, at any depth, and what it reads is neither copied nor released.
+#[test]
+fn a_call_changes_one_field_and_reads_another() {
+    let dir = scratch("two-fields");
+    let file = dir.join("s.vyrn");
+    std::fs::write(
+        &file,
+        r##"import { print } from "std/io"
+
+type Pen = { ink: String, width: Int64 }
+type Page = { lines: Array<String>, pen: Pen, old: Array<Pen> }
+type Book = { page: Page, name: Pen }
+
+fn draw(lines: modify Array<String>, pen: Pen, n: Int64) {
+    for i in 0..n {
+        lines.push("\{pen.ink}\{pen.width + i}")
+    }
+}
+
+fn swap(pen: modify Pen, old: Pen) {
+    pen = Pen { ink: old.ink + "!", width: old.width }
+    print("\{old.ink} \{pen.ink}")
+}
+
+fn grow(old: modify Array<Pen>, p: Pen) {
+    for i in 0..9 {
+        old.push(Pen { ink: p.ink + "o", width: i })
+    }
+    print("\{p.ink} \{old.length}")
+}
+
+fn change(p: modify Page, by: Pen) {
+    p.pen = Pen { ink: by.ink + "p", width: by.width }
+    grow(p.old, p.pen)
+}
+
+fn fill(b: modify Book) {
+    draw(b.page.lines, b.page.pen, 3)
+    draw(b.page.lines, b.name, 2)
+    swap(b.page.pen, b.name)
+    swap(b.name, b.page.pen)
+    change(b.page, b.name)
+}
+
+fn main() -> Int64 {
+    let mut b = Book { page: Page { lines: [], pen: Pen { ink: "a", width: 1 }, old: [] }, name: Pen { ink: "n", width: 7 } }
+    fill(b)
+    draw(b.page.lines, b.page.pen, 1)
+    for l in b.page.lines { print(l) }
+    return 0
+}
+"##,
+    )
+    .unwrap();
+    let out = vyrn()
+        .arg("run")
+        .arg(&file)
+        .env("VYRN_LEAK_CHECK", "1")
+        .output()
+        .expect("vyrn run");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        (out.status.code(), text.as_ref(), err.as_ref()),
+        (
+            Some(0),
+            "n n!\nn! n!!\nn!!p 9\na1\na2\na3\nn7\nn8\nn!!p7\n",
+            ""
+        )
+    );
+}
