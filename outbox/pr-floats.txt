@@ -1,0 +1,39 @@
+kind: pr
+head: feat-exact-floats
+base: main
+title: feat(std)!: a float prints as the shortest text that reads back
+
+A float now prints as the shortest text that reads back as the same value: `0.1 + 0.2` is `0.30000000000000004`, where it was `0.300000`, and `0.000000001` is `1.0e-9`, where it was `0.000000`.
+
+Built on #557, which lands first.
+
+## What changed
+
+- **`print`, `toString` and `toJson`** write the shortest digits, at the float's own width, so a `Float32` of `0.1` is `0.1`. The text always has a point, and an exponent from 10^16 up and below 10^-4. It is a Vyrn literal and a JSON number.
+- **`toFixed(x, n)`** in `std/num` writes a chosen number of places, rounded from the exact value.
+- **A float literal takes an exponent:** `1.5e-9`, `1e9`, `2E+10`. A VON file takes them too, so a JSON document with `1e-9` converts instead of being refused.
+
+BREAKING CHANGE: a float's text has no fixed six decimals. Use `toFixed(x, 6)` where the old text is wanted.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| 2 million conversions to text | 1.14 s | 0.46 s |
+| fuel of the same | 21.3G | 9.5G |
+| wasm of a program that prints a float, bytes | 6,878 | 8,615 |
+| allocations of a check | | +215 on each root, up to 4.43% on the smallest, budget 4.5% |
+| corpus roots whose output moved | | 1, `row_number_tail`: its message now names the exponent |
+
+Every root pays the allocations, also one that prints no float, because `print` links the formatter before the types are known. The site's build allocates 0.3% less.
+
+## Gates
+
+- [x] 400,000 `Float64` and 400,000 `Float32` bit patterns, among them powers of two and subnormals, print the digits Python and NumPy print, and all read back
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,253 of 2,253
+- [x] ignored suites: wasm, canon, verdicts, layout, recheck, proofs, fuel and residue pass
+- [x] `stdproofs`: std proved again, and no check of the new formatter stays for want of a proof
+- [x] corpus diff against #557: the one root above
+- [x] the editor server's 190 tests, the site's 98 and the browser runtime's 138
