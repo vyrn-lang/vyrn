@@ -25,7 +25,7 @@ back to its start: one table read per byte.
 
 `\1` to `\99`, `\gN` and `\g{N}` refer to a group by number, `\g{-N}` to the Nth
 group opened before it, and `\k<n>`, `\k'n'`, `\k{n}` and `(?P=n)` by name. A
-backreference matches the text its group spans, or the empty string where the
+backreference matches the text its group spans, or the empty string if the
 group has not closed or took no part; under `i` it folds ASCII case. A reference
 to a group the pattern does not have is refused. `(?>..)` is an atomic group,
 which keeps the first way its body matches, and a `+` after a repeat or a count
@@ -43,7 +43,7 @@ depth, and see the whole text, before `from` too. `^` and `$` are the text's end
 or a line's under `m`; `\A` and `\z` are the text's ends, and `\Z` is the end
 or a final `\n`. `\b` is a word boundary and `\B` any other position, `\<` and
 `\b{start}` a word's start, `\>` and `\b{end}` its end, and `\b{start-half}` and
-`\b{end-half}` the side of each that is no word character. A search of a pattern
+`\b{end-half}` the side of each that is not a word character. A search of a pattern
 with an assertion first runs one pass per lookaround body over the text, and then
 the NFA, not the lazy DFAs: the time stays linear. A capturing group inside a
 lookaround is refused.
@@ -154,8 +154,8 @@ Thompson simulation over the match alone; a backtracking search has them.
 fn capture(c: Captures, k: Int64) -> Option<Match>
 ```
 
-Group `k` of `c`: the whole match for 0, or `None` for a group that took no part
-or that the pattern does not have.
+Group `k` of `c`: the whole match for 0, or `None` if the group took no part or the
+pattern does not have it.
 
 ## named
 

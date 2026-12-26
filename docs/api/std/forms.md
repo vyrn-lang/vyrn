@@ -40,7 +40,7 @@ type FormFile = { name: String, fileName: String, contentType: String, content: 
 ```
 
 A file a user chose. `fileName` and `contentType` are what the client says:
-a name may hold `../`, so it is no path to write to.
+a name may hold `../`, so do not use it as a path.
 
 ## Form
 

@@ -54,8 +54,8 @@ and its target as the page writes it.
 type Section = { anchor: String, heading: String, blocks: Array<ContentBlock> }
 ```
 
-A `##` heading, the fragment that names it, and what stands under it. The
-blocks before the first heading are a section with neither.
+A `##` heading, the fragment that names it, and what stands under it. The blocks
+before the first heading are a section without a heading and without a fragment.
 
 ## ContentPage
 

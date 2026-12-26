@@ -18,7 +18,7 @@ The number of elements of `xs`.
 fn elementAt<V>(xs: List<V>, i: Nat, d: V) -> V
 ```
 
-Element `i` of `xs`, or `d` where `i` is past its end.
+Element `i` of `xs`, or `d` if `i` is past its end.
 
 ## snoc
 
@@ -34,7 +34,7 @@ fn snoc<V>(xs: List<V>, v: V) -> List<V>
 fn takeN<V>(xs: List<V>, n: Nat) -> List<V>
 ```
 
-The first `n` elements of `xs`, or all of them where it has fewer.
+The first `n` elements of `xs`, or all of them if it has fewer.
 
 ## dropN
 
@@ -50,7 +50,7 @@ fn dropN<V>(xs: List<V>, n: Nat) -> List<V>
 fn replaceAt<V>(xs: List<V>, i: Nat, v: V) -> List<V>
 ```
 
-`xs` with element `i` replaced by `v`; `xs` itself where `i` is past its end.
+`xs` with element `i` replaced by `v`; `xs` itself if `i` is past its end.
 
 ## lengthSnoc
 
@@ -101,8 +101,8 @@ them.
 fn truncated<V>(d: V, old: List<V>, xs: List<V>, o: Option<V>) -> Prop
 ```
 
-What a truncation's clauses state of `xs`, cut from `old`: where it took
-`y`, that `old` extends `xs` by `y`; where it took nothing, that `xs` is
+What a truncation's clauses state of `xs`, cut from `old`: if it took
+`y`, that `old` extends `xs` by `y`; if it took nothing, that `xs` is
 empty.
 
 ## weak
@@ -129,7 +129,7 @@ The last of `h` and the elements of `t` after it.
 fn lastOf<V>(d: V, xs: List<V>) -> V
 ```
 
-The last element of `xs`, or `d` where it is empty.
+The last element of `xs`, or `d` if it is empty.
 
 ## atMostOne
 
@@ -194,7 +194,7 @@ Whether `x < y`, by sign and then by the natural number each holds.
 fn intKey<V>(g: fn(V) -> Int) -> fn(V, V) -> Bool
 ```
 
-An integer key: `a` before `b` where `g(a) < g(b)`.
+An integer key: `a` before `b` if `g(a) < g(b)`.
 
 ## boolBefore
 
@@ -202,7 +202,7 @@ An integer key: `a` before `b` where `g(a) < g(b)`.
 fn boolBefore(x: Bool, y: Bool) -> Bool
 ```
 
-Whether `x` is before `y` where `false` is before `true`.
+Whether `x` is before `y`, with `false` before `true`.
 
 ## boolKey
 

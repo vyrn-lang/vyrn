@@ -46,8 +46,8 @@ type Limits = { body: Int64 where value >= 0, request: Int64 where value > 0, id
 ```
 
 What a server takes at most: the bytes of a request's body, and in
-milliseconds how long a client may take to send a request, how long a
-connection stays open with none on it, and how long a server that was asked
+milliseconds how long a client may take to send a request, how long a connection
+without a request stays open, and how long a server that was asked
 to stop waits for its handlers.
 
 A larger body is refused with 413 on its announced length, before a byte of
@@ -89,7 +89,7 @@ fn serve(handler: consume fn(Request) -> Response, at: Listen) -> Int64
 ```
 
 Listens at `at` and answers each request with `handler` until the program is
-asked to stop, then returns 0. Where it cannot listen, it says why on
+asked to stop, then returns 0. If it cannot listen, it says why on
 standard error and returns 1. Both are exit codes.
 
 ## serveWithin
@@ -106,7 +106,7 @@ fn serveWithin(handler: consume fn(Request) -> Response, at: Listen, limits: Lim
 fn serveArgs(handler: consume fn(Request) -> Response) -> Int64
 ```
 
-`serve` where the command line says: `--port N`, 8080 without it, `--host
+`serve` with the settings of the command line: `--port N`, 8080 without it, `--host
 ADDRESS`, `127.0.0.1` without it, and `--max-body BYTES`, 8 MiB without it. A program with a `handle` and no
 `main` starts here.
 

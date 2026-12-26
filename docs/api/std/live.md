@@ -4,7 +4,7 @@ Streams at a URL: `sse` mounts a feed as server-sent events, `ws` a function
 that talks with each client as a WebSocket, for `std/http`'s `mount`.
 
 A module of its own, because a stream needs the server's half of `std/answer`,
-and with it the run queue: a program with routes alone loads neither.
+and with it the run queue: a program that has only routes loads neither.
 
 ## Feed
 

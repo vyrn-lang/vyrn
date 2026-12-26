@@ -11,8 +11,8 @@ signature says String, bytes or a C type, so no program imports it.
 fn textForC(s: String, name: String) -> Unit
 ```
 
-Ends the program where `s`, which the C function `name` takes, holds a NUL:
-C would read the text up to it.
+Ends the program if `s`, an argument of the C function `name`, holds a NUL, because C
+would stop reading there.
 
 ## bytesForC
 
@@ -45,7 +45,7 @@ that says `Array<UInt8>` takes them as they are.
 fn needPointer(at: Int64, name: String) -> Int64
 ```
 
-`at`, where the C function `name` promised a pointer.
+`at`, for a C function `name` that promises a pointer. NULL ends the program.
 
 ## needBytesFromC
 
@@ -53,7 +53,7 @@ fn needPointer(at: Int64, name: String) -> Int64
 fn needBytesFromC(at: Int64, name: String) -> Array<UInt8>
 ```
 
-`bytesFromC`, where the C function `name` promised text.
+`bytesFromC`, for a C function `name` that promises text. NULL ends the program.
 
 ## needTextFromC
 
@@ -61,4 +61,4 @@ fn needBytesFromC(at: Int64, name: String) -> Array<UInt8>
 fn needTextFromC(at: Int64, name: String) -> String
 ```
 
-`textFromC`, where the C function `name` promised text.
+`textFromC`, for a C function `name` that promises text. NULL ends the program.

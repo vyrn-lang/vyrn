@@ -32,7 +32,7 @@ fn reduceSize() -> Int64
 ```
 
 How many elements a device folds in one run of `reduce`. The answer depends on
-it where `f` rounds.
+it if `f` rounds.
 
 ## reduceRuns
 
@@ -64,4 +64,5 @@ The CPU as a device.
 fn Cpu.threads() -> Cpu
 ```
 
-The CPU's threads: as many as the host runs jobs on, and one where it runs none.
+The CPU's threads: as many as the host runs jobs on, or one if the host runs no
+jobs.

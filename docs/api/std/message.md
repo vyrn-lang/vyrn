@@ -49,7 +49,7 @@ One header line of a response.
 fn headerOf(name: String, value: String) -> Option<Header>
 ```
 
-The header line `name: value`, or `None` where either is not one, as in
+The header line `name: value`, or `None` if either is not one, as in
 text read off the wire.
 
 ## Request
