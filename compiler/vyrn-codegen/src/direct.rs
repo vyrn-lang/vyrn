@@ -754,13 +754,8 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // What follows `main`, with its exit code on the stack: `_start` runs it after a `main`
     // that does not wait, and `$mainDone` after one that does, wherever it finishes.
     let tail = |b: &mut Frame| {
-        // Flush what `print` buffered: a zero-length write to a descriptor other than fd 1
-        // flushes and writes nothing. Both trap paths write to fd 2 first, so need no flush.
-        b.ins(&Instruction::I32Const(2))
-            .ins(&Instruction::I32Const(0))
-            .ins(&Instruction::I32Const(0))
-            .ins(&Instruction::Call(cx.rt.write_all))
-            .ins(&Instruction::Drop);
+        // Both trap paths write to fd 2 first, so need no flush.
+        flush(b, cx.rt.write_all);
         if let Some((at, ..)) = log_open {
             b.ins(&Instruction::I32Const(at as i32))
                 .ins(&Instruction::I32Load(word()))
@@ -1031,8 +1026,9 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
                 .ins(&Instruction::LocalGet(1))
                 .ins(&Instruction::LocalGet(2))
                 .ins(&Instruction::Call(wake))
-                .ins(&Instruction::LocalSet(n))
-                .ins(&Instruction::Call(due))
+                .ins(&Instruction::LocalSet(n));
+            flush(b, cx.rt.write_all);
+            b.ins(&Instruction::Call(due))
                 .ins(&Instruction::LocalTee(code))
                 .ins(&Instruction::I64Const(0))
                 .ins(&Instruction::I64GeS)
@@ -2021,6 +2017,16 @@ fn word_type(ty: &Type) -> ValType {
         Type::Int => ValType::I64,
         _ => ValType::I32,
     }
+}
+
+/// Writes what `print` buffered: a zero-length write to a descriptor other than fd 1 flushes
+/// the buffer and writes nothing.
+fn flush(b: &mut Frame, write_all: u32) {
+    b.ins(&Instruction::I32Const(2))
+        .ins(&Instruction::I32Const(0))
+        .ins(&Instruction::I32Const(0))
+        .ins(&Instruction::Call(write_all))
+        .ins(&Instruction::Drop);
 }
 
 /// The export a host calls after a trap in a module that waits: `std/task`'s `taskTrapped`,
@@ -13298,6 +13304,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
             self.cx.task("delivery", line)?,
         );
         let r = self.await_open(b, line)?;
+        // What was printed shows before the host starts the operation, which may write too.
+        flush(b, self.cx.rt.write_all);
         let (import, ret) = match (callee, args) {
             ("task$hostSleep", [(ms, _)]) => {
                 self.core_val(m, b, ms, &Type::Int, line)?;
