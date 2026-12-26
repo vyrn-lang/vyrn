@@ -2146,43 +2146,13 @@ impl<'a> Builder<'a> {
     fn name(&mut self, source: impl Into<String>, ty: Type, releases: bool, line: usize) -> Name {
         let (heap, linear, runs) = self.proto.name_facts(&ty, self.names);
         self.body.names.push(NameInfo {
-            source: source.into(),
-            hides: 0,
-            ty,
             releases,
             heap,
             borrow: heap && !releases,
-            borrow_kind: None,
-            most: None,
-            line,
-            binder: None,
-            value_col: 0,
-            value_span: Span::NONE,
             stmt: self.frame.stmt,
-            binding: None,
-            receiver: None,
-            producer: None,
-            arg_drop: None,
-            read_from: ReadFrom::Unstated,
-            holes: Vec::new(),
-            payload: None,
-            receiver_malloc: false,
-            grows: false,
-            path: None,
-            for_consume: false,
-            owns_part: false,
-            unreached: None,
-            fields: Vec::new(),
-            loop_var: None,
-            walked: None,
             linear,
-            bound_by_let: false,
-            annotation: None,
-            implicit_copy: false,
-            mutable: false,
-            closure_reads: None,
-            not_owned: None,
             runs,
+            ..NameInfo::plain(source.into(), ty, line)
         });
         Name((self.body.names.len() - 1) as u32)
     }
@@ -2192,9 +2162,22 @@ impl<'a> Builder<'a> {
     /// `None` where the expression names no place.
     fn reader_path(&self, e: &Expr) -> Option<String> {
         let (root, path) = vyrn_frontend::ast::place_path(e)
-            .or_else(|| vyrn_frontend::project::element_path(e, &self.own.place_names))?;
+            .or_else(|| vyrn_frontend::project::element_path(e, &self.own.place_names))
+            .or_else(|| self.stepped_path(e))?;
         // `path` starts with `root`.
         Some(format!("{}{}", self.written(&root), &path[root.len()..]))
+    }
+
+    /// [`vyrn_frontend::ast::place_path`] of a call of `Iterate`'s `nth`
+    /// that reads its element in place.
+    fn stepped_path(&self, e: &Expr) -> Option<(String, String)> {
+        let Expr::Call { name, args, .. } = e else {
+            return None;
+        };
+        let [recv, _] = self.stepped(name, args)?;
+        let (root, path) = vyrn_frontend::ast::place_path(recv)
+            .or_else(|| vyrn_frontend::project::element_path(recv, &self.own.place_names))?;
+        Some((root, format!("{path}.{name}(..)")))
     }
 
     /// The variable `name` as the reader wrote it: a binding as itself, module
@@ -2495,7 +2478,7 @@ impl<'a> Builder<'a> {
             Expr::Var { name: m, .. } => self
                 .lookup(m)
                 .is_some_and(|m| self.body.names[m.index()].borrow),
-            e => is_place_read(e) && !self.forces(e),
+            e => (is_place_read(e) && !self.forces(e)) || self.lends(e),
         };
         *mutable
             && borrow
@@ -2544,11 +2527,16 @@ impl<'a> Builder<'a> {
     }
 
     /// Whether a call's result points into one of its arguments, so the name
-    /// bound to it is a borrow: a lending prelude row (`at`, `bytes`) or a
-    /// projection an `impl` declares.
+    /// bound to it is a borrow: a lending prelude row (`at`, `bytes`), a
+    /// projection an `impl` declares, or `Iterate`'s `nth` of a built-in type
+    /// ([`Self::stepped`]).
     fn lends(&self, e: &Expr) -> bool {
         match e {
             Expr::Call { name, args, .. } => {
+                if let Some([recv, _]) = self.stepped(name, args) {
+                    // An unnamed receiver hands back a copy.
+                    return (is_place_read(recv) && !self.forces(recv)) || self.lends(recv);
+                }
                 (self.lends_name(name) && !self.copies_a_part(e))
                     || self.hands_back_a_borrow(name, args)
             }
@@ -6978,7 +6966,7 @@ impl<'a> Builder<'a> {
 
     /// The receiver and index of a call of `Iterate`'s `nth` on `args`,
     /// where the language gives the receiver's built-in type its `Iterate`.
-    fn stepped(&self, name: &str, args: &'a [Expr]) -> Option<&'a [Expr; 2]> {
+    fn stepped<'e>(&self, name: &str, args: &'e [Expr]) -> Option<&'e [Expr; 2]> {
         let iterate = Role::Iterate;
         let two: &[Expr; 2] = args.try_into().ok()?;
         if name != iterate.member(1) {
@@ -9632,6 +9620,11 @@ impl<'a> Builder<'a> {
                     Ok(Place::Elem(Box::new(base), i))
                 }
             }
+            Expr::Call { name, args, .. } if name == vyrn_frontend::project::ELEM => {
+                let base = self.place(&args[0], out)?;
+                let i = self.read_val(&args[1], out)?;
+                Ok(Place::Elem(Box::new(base), i))
+            }
             _ => {
                 let v = self.val(e, out)?;
                 match v {
@@ -9736,7 +9729,7 @@ impl<'a> Builder<'a> {
                 .ty_of(arg)
                 .is_ok_and(|t| vyrn_frontend::types::resolved(&t, self.proto.types()).is_string());
             if string {
-                let v = if prelude::boxes_a_copy(arg, string) {
+                let v = if prelude::boxes_a_copy(arg, string) || self.lends(arg) {
                     let copy = self.call(COPY, args, line, Some(Type::string()), None, out)?;
                     let c = self.temp(Type::string(), line);
                     self.bind(c, copy, out);
@@ -9913,35 +9906,9 @@ impl<'a> Builder<'a> {
             // `Fallible` are the switch `?` makes, the other arm trapping.
             return self.fallible_member(m, &args[0], d, line, out);
         } else if let Some([recv, i]) = self.stepped(name, args) {
-            // `nth` called by name reads the element a `for` over the
-            // receiver binds at `i`.
-            let mut receiver = None;
-            let rty = self.ty_of(recv)?.into_owned();
-            let decls = self.proto.types();
-            let keyed = vyrn_frontend::types::resolved(&rty, &decls)
-                .map_of()
-                .map(|(k, v)| (k.clone(), v.clone()));
-            let place = match keyed.clone() {
-                // A map's walk is over the snapshot of its keys, as a `for`'s.
-                Some(kv) => {
-                    let made = self.body.names.len();
-                    let m = self.val(recv, out)?;
-                    let held = self.minted(&m, made, recv);
-                    let snapshot = self.keys_of(m, kv, line, out);
-                    if let Some((r, malloc)) = held {
-                        self.drop_receiver(r, malloc, Vec::new(), out);
-                    }
-                    if let Some(d) = dest {
-                        self.keyed(snapshot, d.id());
-                    }
-                    Place::Name(snapshot)
-                }
-                None => {
-                    let (place, held) = self.received(recv, out)?;
-                    receiver = held;
-                    place
-                }
-            };
+            // `nth` called by name reads the element at `i` in place, a map's
+            // key in its column.
+            let (place, receiver) = self.received(recv, out)?;
             let i = self.val(i, out)?;
             let read = Rhs::Read(Place::Elem(Box::new(place), i));
             // An unnamed receiver is released after the call, so an element
@@ -9956,17 +9923,7 @@ impl<'a> Builder<'a> {
                 let copy = self.copy_rhs(Val::Name(t), d)?;
                 return Ok(self.read_out(copy, item, receiver, line, out));
             }
-            // A map's snapshot is released after the call, so a key that owns
-            // heap is handed back as a copy, as `m.keys()[i]` is.
-            let (Some(d), Some(k)) = (dest, keyed.as_ref().map(|(k, _)| k)) else {
-                return Ok(read);
-            };
-            if !self.owns(k) {
-                return Ok(read);
-            }
-            let t = self.borrow_temp(k.clone(), line);
-            out.push(St::Let(t, read));
-            return self.copy_rhs(Val::Name(t), d);
+            return Ok(read);
         } else if let Some(recv) = self.walked(name, args) {
             // `size` called by name is the length a `for` over the receiver
             // walks to.

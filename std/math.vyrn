@@ -1,38 +1,96 @@
-/// Integer helpers (min, max, abs, clamp) and `Float64` functions (pi,
-/// rounding, sine, cosine, exp, log, pow, tan, atan2), written in Vyrn. The
-/// rounding functions are exact, and exp, log, pow, tan and atan2 state
-/// their error in ulps against the exact result.
+/// Numbers: `min`, `max` and `clamp` of any ordered type, whole-number helpers
+/// such as `gcd`, and the `Float64` functions of a pocket calculator.
+///
+/// Every function is written in Vyrn and gives the same bits on every engine.
+/// The rounding functions are exact, and each other `Float64` function states
+/// its error in ulps against the exact result.
 
 import { assert, assertEq } from "std/assert"
 
-export fn min(a: Int64, b: Int64) -> Int64 {
-    if a < b { return a }
-    return b
+/// The lesser of two values, `a` where they are equal.
+export fn min<T: Ord>(a: T, b: T) -> T {
+    return if b < a { b.copy() } else { a.copy() }
 }
 
-export fn max(a: Int64, b: Int64) -> Int64 {
-    if a > b { return a }
-    return b
+/// The greater of two values, `a` where they are equal.
+export fn max<T: Ord>(a: T, b: T) -> T {
+    return if a < b { b.copy() } else { a.copy() }
 }
 
-/// Absolute value. `abs(Int64.min)` saturates to `Int64.max`: the language
-/// wraps, so `0 - x` would return the minimum itself.
-export fn abs(x: Int64) -> Int64 {
-    // The bit pattern of `Int64.min`. 2^63 is one past what an `Int64` literal
-    // can name, so the literal needs a `UInt64` binding.
-    let minBits: UInt64 = 9223372036854775808
-    if x == Int64(minBits) {
-        return 9223372036854775807
+/// `x` where it lies between `lo` and `hi`, and the nearer of them otherwise.
+export fn clamp<T: Ord>(x: T, lo: T, hi: T) -> T {
+    return if x < lo { lo.copy() } else if hi < x { hi.copy() } else { x.copy() }
+}
+
+/// A number with a sign: what `abs` takes.
+export protocol Magnitude {
+    fn magnitude(self) -> Self
+}
+
+impl Magnitude for Int64 {
+    fn magnitude(self) -> Int64 {
+        // The bit pattern of `Int64.min`. 2^63 is one past what an `Int64` literal
+        // can name, so the literal needs a `UInt64` binding.
+        let minBits: UInt64 = 9223372036854775808
+        if self == Int64(minBits) {
+            return 9223372036854775807
+        }
+        return if self < 0 { 0 - self } else { self }
     }
-    if x < 0 {
-        return 0 - x
-    }
-    return x
 }
 
-/// Clamp `x` into the inclusive range [lo, hi].
-export fn clamp(x: Int64, lo: Int64, hi: Int64) -> Int64 {
-    return max(lo, min(x, hi))
+impl Magnitude for Float64 {
+    fn magnitude(self) -> Float64 {
+        return absF(self)
+    }
+}
+
+/// `x` without its sign. `abs(Int64.min)` saturates to `Int64.max`: the
+/// language wraps, so `0 - x` would return the minimum itself.
+export fn abs<T: Magnitude>(x: T) -> T {
+    return x.magnitude()
+}
+
+/// `a / b` rounded down, where `/` rounds toward zero: `floorDiv(-1, 7)` is -1.
+export fn floorDiv(a: Int64, b: Int64 where value > 0) -> Int64 {
+    let q = a / b
+    return if a % b < 0 { q - 1 } else { q }
+}
+
+/// What `floorDiv` leaves, from 0 up to `b`: `floorMod(-1, 7)` is 6.
+export fn floorMod(a: Int64, b: Int64 where value > 0) -> Int64 {
+    let r = a % b
+    return if r < 0 { r + b } else { r }
+}
+
+/// The greatest number that divides both `a` and `b`, never negative; 0 where
+/// both are 0.
+export fn gcd(a: Int64, b: Int64) -> Int64 {
+    let mut x = a
+    let mut y = b
+    while y != 0 {
+        let rest = x % y
+        x = y
+        y = rest
+    }
+    return abs(x)
+}
+
+/// The least number that both `a` and `b` divide, never negative; 0 where
+/// either is 0. Wraps past `Int64`, as `*` does.
+export fn lcm(a: Int64, b: Int64) -> Int64 {
+    let g = gcd(a, b)
+    return if g == 0 { 0 } else { abs(a / g * b) }
+}
+
+/// Whether `x` is NaN, which is the one `Float64` that no `==` finds.
+export fn isNaN(x: Float64) -> Bool {
+    return x != x
+}
+
+/// Whether `x` is neither an infinity nor NaN.
+export fn isFinite(x: Float64) -> Bool {
+    return x - x == 0.0
 }
 
 /// Pi, to the last bit a `Float64` holds.
@@ -91,40 +149,9 @@ export fn round(x: Float64) -> Float64 {
     return t
 }
 
-/// Sine of `x` radians.
-///
-/// Reduces `x` to [-pi/2, pi/2] with `sin(x) = sin(pi - x)` and a period of 2pi,
-/// then evaluates the odd Taylor polynomial through `x^13` in Horner form; the
-/// error stays under 1e-13. Every step is one rounded operation and native code
-/// compiles with `-ffp-contract=off`, so every engine returns the
-/// same bits.
-export fn sin(x: Float64) -> Float64 {
-    let twoPi = 6.283185307179586
-    let halfPi = 1.5707963267948966
-    let mut r = x - twoPi * floor(x / twoPi + 0.5)
-    if r > halfPi {
-        r = pi() - r
-    }
-    if r < 0.0 - halfPi {
-        r = 0.0 - pi() - r
-    }
-    let s = r * r
-    let p = 0.00000000016059043836821613 * s - 0.000000025052108385441718
-    let q = p * s + 0.0000027557319223985893
-    let u = q * s - 0.0001984126984126984
-    let v = u * s + 0.008333333333333333
-    let w = v * s - 0.16666666666666666
-    return r + r * s * w
-}
-
-/// Cosine of `x` radians, as the sine a quarter turn ahead.
-export fn cos(x: Float64) -> Float64 {
-    return sin(x + 1.5707963267948966)
-}
-
-// exp, log, pow, tan and atan2 follow FreeBSD msun's e_exp.c, e_log.c,
-// e_pow.c, k_tan.c, e_rem_pio2.c, s_atan.c and e_atan2.c, which carry this
-// notice:
+// exp, log, log10, pow, sin, cos, tan, atan and atan2 follow FreeBSD msun's
+// e_exp.c, e_log.c, e_log10.c, e_pow.c, k_sin.c, k_cos.c, k_tan.c,
+// e_rem_pio2.c, s_atan.c and e_atan2.c, which carry this notice:
 //
 // Copyright (C) 1993-2004 by Sun Microsystems, Inc. All rights reserved.
 // Permission to use, copy, modify, and distribute this software is freely
@@ -425,6 +452,52 @@ export fn pow(x: Float64, y: Float64) -> Float64 {
     return sign * withHi(out, hj)
 }
 
+/// Sine of `x` radians. Within 1 ulp at every finite `x`; an infinity or NaN
+/// gives NaN.
+export fn sin(x: Float64) -> Float64 {
+    return turned(x, 0)
+}
+
+/// Cosine of `x` radians. Within 1 ulp at every finite `x`; an infinity or NaN
+/// gives NaN.
+export fn cos(x: Float64) -> Float64 {
+    return turned(x, 1)
+}
+
+// The sine of `x` plus `quarters` quarter turns.
+fn turned(x: Float64, quarters: Int32) -> Float64 {
+    let ix = hiWord(x) & 2147483647
+    if ix >= 2146435072 {
+        return notANumber()
+    }
+    // |x| <= pi/4 needs no reduction.
+    if ix <= 1072243195 {
+        return if quarters == 0 { sinKernel(x, 0.0) } else { cosKernel(x, 0.0) }
+    }
+    let q = reducePio2(x)
+    let n = q.n + quarters
+    let y = if (n & 1) == 0 { sinKernel(q.hi, q.lo) } else { cosKernel(q.hi, q.lo) }
+    return if (n & 2) == 0 { y } else { -y }
+}
+
+// sin(x + y) for |x + y| <= pi/4 with |y| far below |x|.
+fn sinKernel(x: Float64, y: Float64) -> Float64 {
+    let z = x * x
+    let v = z * x
+    let r = 0.00833333333332249 + z * (-0.0001984126982985795 + z * 0.0000027557313707070068) + z * (z * z) * (-0.000000025050760253406863 + z * 0.000000000158969099521155)
+    return x - ((z * (0.5 * y - v * r) - y) + v * 0.16666666666666632)
+}
+
+// cos(x + y), as `sinKernel`.
+fn cosKernel(x: Float64, y: Float64) -> Float64 {
+    let z = x * x
+    let w = z * z
+    let r = z * (0.0416666666666666 + z * (-0.001388888888887411 + z * 0.00002480158728947673)) + w * w * (-0.00000027557314351390663 + z * (0.000000002087572321298175 + z * -0.000000000011359647557788195))
+    let half = 0.5 * z
+    let head = 1.0 - half
+    return head + (((1.0 - head) - half) + (z * r - x * y))
+}
+
 /// Tangent of `x` radians. Within 1 ulp at every finite `x`; an infinity or
 /// NaN gives NaN.
 export fn tan(x: Float64) -> Float64 {
@@ -509,8 +582,8 @@ export fn atan2(y: Float64, x: Float64) -> Float64 {
     return (z - piLo) - pi
 }
 
-// The arctangent of `x`: atan2's kernel.
-fn atan(x0: Float64) -> Float64 {
+/// The angle whose tangent is `x`, within [-pi/2, pi/2]. Within 1 ulp.
+export fn atan(x0: Float64) -> Float64 {
     let hx = hiWord(x0)
     let ix = hx & 2147483647
     // |x| >= 2^66 or NaN: pi/2 rounded, with the sign of x.
@@ -554,6 +627,135 @@ fn atan(x0: Float64) -> Float64 {
     let lo: Array<Float64, 4> = [0.000000000000000022698777452961687, 0.00000000000000003061616997868383, 0.000000000000000013903311031230998, 0.00000000000000006123233995736766]
     let r = hi[id] - (x * (s1 + s2) - lo[id] - x)
     return if hx < 0 { -r } else { r }
+}
+
+/// The angle whose sine is `x`, within [-pi/2, pi/2]. Within 2 ulps. NaN outside
+/// [-1, 1].
+export fn asin(x: Float64) -> Float64 {
+    return atan2(x, ((1.0 - x) * (1.0 + x)).sqrt())
+}
+
+/// The angle whose cosine is `x`, within [0, pi]. Within 2 ulps. NaN outside
+/// [-1, 1].
+export fn acos(x: Float64) -> Float64 {
+    return 2.0 * atan2((1.0 - x).sqrt(), (1.0 + x).sqrt())
+}
+
+/// `exp(x) - 1`, which keeps its digits where `x` is near zero. Within 2 ulps.
+export fn expm1(x: Float64) -> Float64 {
+    let u = exp(x)
+    if u == 1.0 {
+        return x
+    }
+    let less = u - 1.0
+    // The error of `u` cancels against the error of its logarithm.
+    return if less == -1.0 || !isFinite(u) { less } else { less * (x / log(u)) }
+}
+
+/// `log(1 + x)`, which keeps its digits where `x` is near zero. Within 2 ulps.
+export fn log1p(x: Float64) -> Float64 {
+    let u = 1.0 + x
+    if u == 1.0 {
+        return x
+    }
+    return if u > 0.0 && isFinite(u) { log(u) * (x / (u - 1.0)) } else { log(u) }
+}
+
+/// The hyperbolic sine. Within 3 ulps.
+export fn sinh(x: Float64) -> Float64 {
+    let m = absF(x)
+    let mut y = 0.0
+    if m < 700.0 {
+        let e = expm1(m)
+        y = 0.5 * (e + e / (e + 1.0))
+    } else {
+        // exp(m) overflows before half of it does.
+        let e = exp(0.5 * m)
+        y = 0.5 * e * e
+    }
+    return if x < 0.0 { -y } else if x == 0.0 { x } else { y }
+}
+
+/// The hyperbolic cosine. Within 2 ulps.
+export fn cosh(x: Float64) -> Float64 {
+    let m = absF(x)
+    let e = exp(if m < 700.0 { m } else { 0.5 * m })
+    return if m < 700.0 { 0.5 * e + 0.5 / e } else { 0.5 * e * e }
+}
+
+/// The hyperbolic tangent. Within 3 ulps.
+export fn tanh(x: Float64) -> Float64 {
+    let m = absF(x)
+    // From 22 up the result rounds to 1.
+    let e = if m < 22.0 { expm1(2.0 * m) } else { 0.0 }
+    let y = if m >= 22.0 { 1.0 } else { e / (e + 2.0) }
+    return if x < 0.0 { -y } else if x > 0.0 { y } else { x }
+}
+
+// `x` as `m 2^k` with `m` from sqrt(1/2) up to sqrt(2), for a finite `x` above 0.
+type Scaled = { m: Float64, k: Int32 }
+
+fn scaledOf(x: Float64) -> Scaled {
+    let small = x < 0.000000000000000000000000000001
+    let y = if small { x * 1267650600228229401496703205376.0 } else { x }
+    let e = ((hiWord(y) >> 20) & 2047) - 1023
+    let m = scalbn(y, -e)
+    let k = if small { e - 100 } else { e }
+    return if m > 1.4142135623730951 { Scaled { m: 0.5 * m, k: k + 1 } } else { Scaled { m: m, k: k } }
+}
+
+/// The logarithm of `x` to base 2, exact at the powers of 2. Within 2 ulps. `log2` and
+/// `log10` give what `log` does at zero, below it, at infinity and at NaN.
+export fn log2(x: Float64) -> Float64 {
+    if !(x > 0.0) || !isFinite(x) {
+        return log(x)
+    }
+    let s = scaledOf(x)
+    return Float64(s.k) + log(s.m) * 1.4426950408889634
+}
+
+/// The logarithm of `x` to base 10, exact at the powers of 10. Within 2 ulps.
+export fn log10(x: Float64) -> Float64 {
+    if !(x > 0.0) || !isFinite(x) {
+        return log(x)
+    }
+    let s = scaledOf(x)
+    // log10(2) in two parts, whose first times `k` is exact.
+    let k = Float64(s.k)
+    return (k * 0.0000000000003694239077158931 + 0.4342944819032518 * log(s.m)) + k * 0.30102999566361177
+}
+
+/// The cube root of `x`, which may be negative. Within 1 ulp.
+export fn cbrt(x: Float64) -> Float64 {
+    if x == 0.0 || !isFinite(x) {
+        return x
+    }
+    let s = scaledOf(absF(x))
+    // k = 3 third + rest, and the root of m 2^rest is near 1.
+    let third = (s.k + 3000) / 3 - 1000
+    let m = scalbn(s.m, s.k - 3 * third)
+    let near = pow(m, 0.3333333333333333)
+    let y = scalbn(near - (near * near * near - m) / (3.0 * near * near), third)
+    return if x < 0.0 { -y } else { y }
+}
+
+/// The length of the vector (`x`, `y`), `sqrt(x * x + y * y)` with no overflow
+/// on the way. Within 1 ulp. An infinity in either gives infinity, even beside a NaN.
+export fn hypot(x: Float64, y: Float64) -> Float64 {
+    let a = absF(x)
+    let b = absF(y)
+    if a == infinity() || b == infinity() {
+        return infinity()
+    }
+    let big = if a < b { b } else { a }
+    if big == 0.0 || a != a || b != b {
+        return a + b
+    }
+    // Scaled so that the greater lies near 1.
+    let k = scaledOf(big).k
+    let u = scalbn(a, -k)
+    let v = scalbn(b, -k)
+    return scalbn((u * u + v * v).sqrt(), k)
 }
 
 // tan(x + y) for |x + y| <= pi/4 with |y| far below |x|, or -1 / tan(x + y)
@@ -789,18 +991,48 @@ fn scalbn(x: Float64, n0: Int32) -> Float64 {
     return y * float64FromBits(UInt64(n + 1023) << 52)
 }
 
-test "sine hits the values the unit circle fixes" {
-    assertEq(sin(0.0), 0.0)
-    assert(sin(pi() / 6.0) > 0.4999999 && sin(pi() / 6.0) < 0.5000001)
-    assert(sin(pi() / 2.0) > 0.9999999)
-    assert(cos(0.0) > 0.9999999)
+test "sin and cos are within 1 ulp at any finite argument" {
+    assertEq(float64Bits(sin(-0.0)), 9223372036854775808)
+    assertEq(cos(0.0), 1.0)
+    assert(ulpsApart(sin(pi()), 0.00000000000000012246467991473532) <= 1)
+    assert(ulpsApart(cos(pi() / 2.0), 0.00000000000000006123233995736766) <= 1)
+    assert(ulpsApart(sin(10000000000000000000000.0), -0.8522008497671888) <= 1)
+    assert(ulpsApart(cos(10000000000000000000000.0), 0.5232147853951389) <= 1)
+    assert(isNaN(sin(infinity())) && isNaN(cos(notANumber())))
 }
 
-test "sine stays in range far from the origin" {
-    // 100 turns out.
-    let far = sin(628.3185307179587 + 0.5)
-    assert(far > 0.4794 && far < 0.4795)
-    assert(sin(0.0 - 1.0) > 0.0 - 0.8415 && sin(0.0 - 1.0) < 0.0 - 0.8414)
+test "the functions built on the others hold at their edges" {
+    let inf = infinity()
+    assertEq(asin(1.0), pi() / 2.0)
+    assertEq(acos(-1.0), pi())
+    assert(isNaN(asin(1.1)) && isNaN(acos(-1.1)))
+    assertEq(expm1(-inf), -1.0)
+    assertEq(log1p(-1.0), -inf)
+    assertEq(expm1(0.00000000000000000001), 0.00000000000000000001)
+    assertEq(sinh(-inf), -inf)
+    assertEq(tanh(1000.0), 1.0)
+    assert(isFinite(cosh(710.0)) && isFinite(sinh(-710.0)))
+    let mut ten = 1.0
+    for k in 0..23 {
+        assertEq(log10(ten), Float64(k))
+        ten = ten * 10.0
+    }
+    assertEq(log2(float64FromBits(1)), -1074.0)
+    assertEq(cbrt(-27.0), -3.0)
+    assertEq(hypot(3.0, -4.0), 5.0)
+    assert(isFinite(hypot(pow(10.0, 200.0), pow(10.0, 200.0))))
+}
+
+test "whole-number helpers" {
+    assertEq(gcd(12, -18), 6)
+    assertEq(gcd(0, 0), 0)
+    assertEq(lcm(4, 6), 12)
+    assertEq(lcm(0, 6), 0)
+    assertEq(floorDiv(-1, 7), -1)
+    assertEq(floorDiv(-7, 7), -1)
+    assertEq(floorMod(-1, 7), 6)
+    assertEq(min("b", "a"), "a")
+    assertEq(clamp(2.5, 0.0, 1.0), 1.0)
 }
 
 test "abs saturates at the minimum instead of wrapping negative" {

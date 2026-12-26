@@ -1,5 +1,6 @@
 import { apiDocs } from "./apidoc"
 import { docModules, docLanguages, docSummary, docIntro, docEntries, docTests, docCount } from apiDocs("../../std")
+import { Set } from "std/set"
 import { staticHref } from "std/static"
 import { blob } from "./repo"
 import { areas } from "./site"
@@ -46,6 +47,22 @@ export fn apiKnown(m: String) -> Bool {
 
 export fn apiEntries(m: String) -> Array<ApiEntry> {
     return docEntries(m)
+}
+
+/// Each member name, such as `.push`, that two std types or more have.
+export fn sharedMembers() -> Array<String> {
+    let mut once: Set<String> = Set.of([])
+    let mut twice: Array<String> = []
+    for m in apiModules() {
+        for e in apiEntries(m.name) {
+            if let Some(at) = e.name.indexOf(".") {
+                if !once.add(e.name.substring(at, e.name.byteLength)) {
+                    twice.push(e.name.substring(at, e.name.byteLength))
+                }
+            }
+        }
+    }
+    return twice
 }
 
 export fn exportPhrase(n: Int64) -> String {

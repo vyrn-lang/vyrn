@@ -1,0 +1,15 @@
+nth_reads_a_part_its_container_keeps.vyrn:8:0: `m.nth(..)` may not be returned: it is a `read` parameter, and a return is owned
+  fix: declare the parameter `m: consume ..` if this function should own it
+  fix: `m.nth(..).copy()` if both sides need a value
+nth_reads_a_part_its_container_keeps.vyrn:13:0: `m.nth(..)` may not be stored into the literal: it is read out of a place that owns it
+  fix: `m.nth(..).copy()` if both sides need a value
+nth_reads_a_part_its_container_keeps.vyrn:14:0: `m.nth(..)` may not be stored into the field `Box.s`: it is read out of a place that owns it
+  fix: `m.nth(..).copy()` if both sides need a value
+nth_reads_a_part_its_container_keeps.vyrn:15:0: `m.nth(..)` may not be passed to a `consume` parameter via `eat(..)`: it is read out of a place that owns it
+  fix: `m.nth(..).copy()` if both sides need a value
+nth_reads_a_part_its_container_keeps.vyrn:17:0: `m` is written here while `k` still reads out of it
+line 18: ... and `k` is used again here
+  fix: `m[..].copy()` on line 16, so `k` is a value of its own
+nth_reads_a_part_its_container_keeps.vyrn:20:0: `m[..]` is written here while `j` still reads out of it
+line 21: ... and `j` is used again here
+  fix: `m[..].copy()` on line 19, so `j` is a value of its own

@@ -478,7 +478,7 @@ rules! {
     DefaultNotTrailing { tp } "`{tp}` has no default, but an earlier parameter has one: defaults trail";
     ConstNotParam { name } "`{name}` in a constant is no constant parameter in scope";
     KindNotInteger { tp, kind }
-        "`{tp}` is bounded by `{kind}`, which is no integer type with a `where` clause";
+        "`{tp}` is bounded by `{kind}`, which is no protocol and no integer type with a `where` clause";
     ConstUnequal { want, got }
         "`{got}` is not `{want}`: their normal forms differ, and a type does not read facts";
     ConstOnlyUnderArithmetic { tp, name }
@@ -1178,6 +1178,10 @@ rules! {
         same call: a `modify` borrow is exclusive"
         fix "`{root}.copy()` for the second argument"
         fix "or split the call so the two accesses do not overlap";
+    ModifyState { path, fname, state }
+        "`{path}` is passed to `{fname}` as `modify`, and `{fname}` reads `{state}`: a \
+        `modify` borrow is exclusive"
+        fix "read what `{fname}` needs of `{state}` before the call, and pass it";
     UnterminatedString {} "unterminated string literal";
     UnterminatedEscape {} "unterminated escape in string";
     UnterminatedInterpString {} "unterminated string in interpolation";

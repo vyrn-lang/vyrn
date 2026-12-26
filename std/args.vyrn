@@ -56,7 +56,7 @@ export fn opt(a: Args, name: String) -> Option<String> {
     let mut i = 0
     while i < end {
         let tok = a.argv[i]
-        if let Some(eq) = tok.indexOf("=") {
+        if let Some(eq) = String.indexOf(tok, "=") {
             if tok.substring(0, eq) == name {
                 return Some(tok.substring(eq + 1, tok.byteLength))
             }

@@ -194,7 +194,7 @@ pull request.
 - An `await` on a call that waits or not by a function value, through one or passing one into a body that calls through one, is never refused as not waiting (`effects::Judged::wait_rules`, decided 2026-11-15 by the lead). A frame waits when its core holds an `await` in a program that waits; an awaited call into a frame that does not wait is a plain call.
 - A std function that waits only by calls through a `fn` parameter with no `await` is refused at each call into it, marked or not, and its own calls are not (`effects::Judged::wait_rules`): no `await` the user can write helps, and the std line is not theirs. A user function keeps the refusal on its own call through the parameter. A std module is one some module imports by a `std/` path.
 - A `fn` type carries no capabilities: a function value reads every argument, a function with a `consume` or `modify` parameter is no function value, and a lambda takes each parameter by `read`.
-- A `modify` or `consume` argument is exclusive in its call: no other argument names it or a place overlapping it, compared by path, so `f(p.a, p.b)` is accepted. The kernel states it once (`Kernel::exclusive`); a rebuilding builtin's receiver is put back, not consumed.
+- A `modify` or `consume` argument is exclusive in its call: no other argument names it or a place overlapping it, compared by path, so `f(p.a, p.b)` is accepted. The kernel states it once (`Kernel::exclusive`); a rebuilding builtin's receiver is put back, not consumed. Module state is an argument the callee can reach without being given it, so a call that lends a binding as `modify` to a callee that reads that binding is refused too (`Kernel::exclusive_state`), by the globals the effect judgment says each callee reads. Every aggregate is then changed at the caller's address; a copy in and back out would give a type that has no copy two owners.
 - A function returns an owned value. No borrowed return; projections cover in-place access.
 - A place owns its contents. A store releases what the place held, and releasing an aggregate releases its places.
 - Copying is explicit, spelled `x.copy()`. A hidden copy is an unbounded cost that nothing at the call site shows.
@@ -443,7 +443,7 @@ pull request.
 
 ## Standard library and web
 
-- std's fact establishers (`sort`, `insertSorted`, `mergeSorted`, `dedupSorted` in `std/order`) are push-and-pop bodies the fact flow proves. An in-place sort, and `sortWith` with its arbitrary comparator, stay outside the fact system.
+- std's fact establishers (`sort`, `insertSorted`, `mergeSorted`, `dedupSorted` in `std/order`) are push-and-pop bodies the fact flow proves. `sort` merges runs of the reversed order, so each level turns the direction round and no merge copies back. An in-place sort, and `sortWith` with its arbitrary comparator, stay outside the fact system.
 - std stays Vyrn. No std function gets a native body, and speed comes from the algorithm (Horspool, SWAR), not from a second implementation.
 - One `String` type, with several algorithms behind one function; the cheap path allocates nothing.
 - Failure in std is a value: `Result` over small per-operation error unions.
@@ -472,7 +472,7 @@ pull request.
 - Secrets come from `std/crypto`'s `randomBytes` alone. `VYRN_FIXED_SEED` does not fix it, because a deployment's environment must not make its secrets known, and both it and `randomSeed` stop the program where the host gives no random bytes, instead of answering zeros.
 - `std/crypto`'s `Hasher` is the protocol of a hash's state, and `Hmac<H>` takes any type that implements it. The name `Digest` stays free for the devices of `std/kernels`' kind that compute a digest themselves. `std/hash` keeps the hashes for tables and the handshake's SHA-1, so a server or a program that decodes JSON does not load SHA-2: with SHA-1 in `std/crypto`, checking an HTTP program made 22% more allocations.
 - A password is stored as Argon2id in the PHC string, the one format `std/password` writes and reads. It is not configurable by algorithm: the text names its cost, so raising the cost needs no migration.
-- `std/time` is UTC only: no timezone database, `Duration` or date parsing.
+- `std/time` reads UTC, and a duration is a count of milliseconds, with no type of its own. The time zones are `std/zone`, whose table `scripts/zones.py` writes from a release of the IANA database: a zone file of the machine is absent in the browser and on Windows, and would make one program answer two ways. The price is that a new rule reaches a program when it is built with a toolchain that has it, and that a program that names `std/zone` carries 120 KB.
 - `std/storage` writes atomically (temp file, then rename). `fsyncFile` is opt-in, because an fsync per save costs real latency.
 - `std/args` is the minimal argv reader. `std/cli` makes a record type the command: `@cli` on one declaration writes its parse and help beside it, `@Opt` on a field names its short flag, and there is no `--version`. A generator form `cli("./m")` is gone: one form per generator (decided 2026-11-25 by the user).
 - A lint rule is a library (`std/hints`, `std/vyx-hints`), fires only when it is certain, and is waived by `vyrn-ignore <code>` in the input. No lint framework or `vyrn lint`.

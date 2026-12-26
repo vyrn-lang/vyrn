@@ -46,6 +46,10 @@ const REVIEWED: &[(&str, &str)] = &[
         "Key",
         "std/html's attribute that keys an element and std/keys' key a container holds; a program that needs both renames one",
     ),
+    (
+        "Set",
+        "std/set's collection and std/bodymodel's assignment statement in proofs",
+    ),
     ("cli", "std/args' accessor and std/cli's generator"),
     (
         "join",

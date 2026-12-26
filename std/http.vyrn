@@ -32,7 +32,7 @@ import { join } from "std/code"
 // decodes on the way in, `httpFill` encodes on the way out, with the RFC 3986
 // alphabet `std/ui` uses.
 import { base64EncodeBytes, urlDecode, urlEncode } from "std/codecs"
-import { civil, fromMillis, hour, minute, second } from "std/time"
+import { formatHttp, fromMillis } from "std/time"
 
 // A projection publishes the same procedures, so it applies the same rule.
 import { validateContract } from "std/rpc"
@@ -818,31 +818,12 @@ fn httpFill(template: String, body: String) -> String {
 }
 
 /// The `Last-Modified` value from the named epoch-millis field; `""` when it is
-/// absent, non-numeric or negative, since `Instant` refuses a negative.
+/// absent, non-numeric or negative.
 fn httpStamp(body: String, field: String) -> String {
     return match Int64.parse(httpScalar(body, field)) {
-        Some(ms) => httpDate(ms),
+        Some(ms) => if ms < 0 { "" } else { formatHttp(fromMillis(ms)) },
         None => "",
     }
-}
-
-/// The IMF-fixdate of RFC 9110 section 5.6.7, `Thu, 01 Jan 1970 00:00:00 GMT`.
-/// 1970-01-01 was a Thursday.
-fn httpDate(ms: Int64) -> String {
-    if ms < 0 {
-        return ""
-    }
-    let at = fromMillis(ms)
-    let c = civil(at)
-    let days = ms / 86400000
-    let dow = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-    let mon = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-    let clock = httpPad2(hour(at)) + ":" + httpPad2(minute(at)) + ":" + httpPad2(second(at))
-    return dow[(days + 4) % 7] + ", " + httpPad2(c.day) + " " + mon[c.month - 1] + " \{c.year} " + clock + " GMT"
-}
-
-fn httpPad2(n: Int64) -> String {
-    return n.toString().padStart(2, "0")
 }
 
 fn httpMatch(r: Route, req: Request) -> Option<Map<String, String>> {

@@ -1,0 +1,70 @@
+type Door = { n: Int64 }
+
+let mut closed = 0
+
+impl Owned for Door {
+    fn release(consume self) {
+        closed = closed + self.n
+    }
+}
+
+type Hall = { doors: Array<Door> }
+type Open = { door: Door }
+type Shut = {}
+type Way = Open | Shut
+
+let mut count = 0
+let mut list: Array<Door> = []
+let mut hall: Hall = Hall { doors: [] }
+let mut byId: Map<Int64, Door> = [:]
+let mut way: Way = Shut
+let mut rows: Array<Array<Door>> = []
+let mut plain: Array<Int64> = []
+
+fn seen() -> Int64 {
+    return count + list.length + hall.doors.length + byId.length + rows.length + plain.length
+}
+
+fn addCount(n: modify Int64) {
+    n = n + count
+}
+
+fn addList(xs: modify Array<Door>) {
+    xs.push(Door { n: list.length })
+}
+
+fn addHall(h: modify Hall) {
+    h.doors.push(Door { n: seen() })
+}
+
+fn addMap(m: modify Map<Int64, Door>) {
+    m[1] = Door { n: seen() }
+}
+
+fn setWay(w: modify Way) {
+    let open = match way {
+        Open(d) => d.n,
+        Shut => 0,
+    }
+    w = Open(Door { n: open })
+}
+
+fn addRow(xs: modify Array<Array<Door>>) {
+    xs.push([Door { n: rows.length }])
+}
+
+fn addPlain(xs: modify Array<Int64>) {
+    xs.push(seen())
+}
+
+fn main() -> Int64 {
+    addCount(count)
+    addList(list)
+    addHall(hall)
+    addMap(byId)
+    setWay(way)
+    addRow(rows)
+    addPlain(plain)
+    addList(hall.doors)
+    return 0
+}

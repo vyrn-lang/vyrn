@@ -1306,15 +1306,14 @@ pub const LOGIC_SPEC: &str = "std/logic";
 
 /// Whether `spec` has no reader outside the compiler: a module behind the
 /// runtime fence, `std/builtins`, which only the table `prelude::BUILT_IN`
-/// and `prelude::built_in_member` read, `std/arrayprotocols`, which only the
-/// tables `prelude::methods` writes read, and `std/map`, a home that exports
-/// nothing. Listings for readers (`vyrn doc --std`, the site's
+/// and `prelude::built_in_member` read, and `std/arrayprotocols`, which only
+/// the tables `prelude::methods` writes read. Listings for readers (`vyrn doc --std`, the site's
 /// reference) leave these modules out; one predicate keeps the fence and the
 /// listings in agreement.
 pub fn is_fenced(spec: &str) -> bool {
     matches!(
         spec,
-        MEM_SPEC | RUNTIME_SPEC | "std/builtins" | "std/arrayprotocols" | "std/map"
+        MEM_SPEC | RUNTIME_SPEC | "std/builtins" | "std/arrayprotocols"
     )
 }
 
@@ -2803,7 +2802,7 @@ struct Parsed {
     /// out.
     bodies: Option<Bodies>,
     /// The identifiers of the cut bodies, and `.f` for each language type's
-    /// function they spell after a `.` ([`crate::parser::Skimmed::idents`]);
+    /// function they spell after a `.`, or `T.f` ([`crate::parser::Skimmed::idents`]);
     /// empty for every other parse.
     mentions: Mentions,
 }
@@ -3736,7 +3735,7 @@ fn skims(key: &str, root_key: &str, opts: &LoadOptions) -> bool {
 }
 
 /// The format word that opens a std module's interface entry.
-const INTERFACE_TAG: &str = "interface17";
+const INTERFACE_TAG: &str = "interface18";
 
 /// `text` with each top-level `test` and `bench` block, its doc lines
 /// included, cut out and its newlines kept. An imported module's parse skips
@@ -4030,8 +4029,8 @@ struct Interface {
     /// A `line:col` line per import the module's parse keeps: the text still
     /// holds the ones only its tests use ([`parser::test_only_imports`]).
     imports: String,
-    /// The names each given body spells ([`Body::Given`]), a line per given
-    /// function: the rows', then the flattened impl methods', each in source
+    /// The names each given body spells ([`Body::Given`]), a language type's
+    /// function called on a value of it as `T.f`, a line per given function: the rows', then the flattened impl methods', each in source
     /// order.
     spells: std::sync::Arc<str>,
     /// The cut functions, as [`Bodies::table`] holds them.
@@ -4074,6 +4073,7 @@ impl Interface {
         // the rows run in source order.
         cut.sort_unstable_by_key(|f| (f.line, f.col));
         let mut stateful = HashSet::new();
+        let homes = Keys::default();
         for f in cut.into_iter().chain(flat) {
             let row = b
                 .row(f)
@@ -4083,8 +4083,20 @@ impl Interface {
                 None => None,
             };
             let mut names: Vec<&str> = Vec::new();
+            // A call on a value of a language type that has the function names
+            // it `T.f`, so no other type's `f` is reached.
+            let mut owned: Vec<(&str, &str)> = Vec::new();
             if let Some(body) = parsed.as_ref().or(f.body.written()) {
-                spelled_calling(body, &mut names);
+                crate::ast::spelled_keyed(body, &mut names, &mut |n, recv| {
+                    let key = homes.receiver(&f.params, body, recv);
+                    let row = key.and_then(|k| {
+                        let rows = crate::prelude::TYPE_HOME_FNS;
+                        rows.iter().find(|(t, g)| *t == k && *g == n)
+                    });
+                    owned.extend(row);
+                    row.is_some()
+                });
+                calls_only(body, &mut names, 0);
             }
             // The program's callbacks may decide where a call ends a borrow
             // of the state, and a given body keeps its own load's verdict.
@@ -4104,6 +4116,12 @@ impl Interface {
             spells.push(' ');
             for n in names {
                 spells.push_str(n);
+                spells.push(' ');
+            }
+            owned.sort_unstable();
+            owned.dedup();
+            for (t, g) in owned {
+                spells.push_str(&crate::ast::owned_name(t, g));
                 spells.push(' ');
             }
             spells.push('\n');
@@ -7662,6 +7680,9 @@ impl NsResolver<'_> {
                 continue;
             }
             self.rewrite_type(&mut t.base);
+            for b in t.type_bounds.values_mut().flatten() {
+                self.resolve_bound(&mut b.protocol, t.line);
+            }
             if let Some(pred) = &mut t.predicate {
                 let locals: HashSet<String> = std::iter::once("value".to_string()).collect();
                 body_expr_mut(pred, &locals, self);
@@ -8589,6 +8610,9 @@ fn link(
             for n in type_names(&t.base) {
                 check_name(&n, t.line, "type", &mut errors);
             }
+            for b in t.type_bounds.values().flatten() {
+                check_name(&b.protocol, t.line, "protocol", &mut errors);
+            }
             for a in &t.annotations {
                 check_name(a.name(), a.line, "annotation", &mut errors);
             }
@@ -8875,7 +8899,9 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
                         let (f, recv) = (f?, args.first()?);
                         match own_bound(m, f, recv) {
                             true => Some(None),
-                            false => keys.receiver(f, recv).filter(|k| homed(k)).map(Some),
+                            false => (keys.receiver(&f.params, b, recv))
+                                .filter(|k| homed(k))
+                                .map(Some),
                         }
                     });
                     k.as_ref().map(|k| k.as_deref() != Some(t))
@@ -8897,15 +8923,16 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
         // A cut body is not parsed yet: a home's function it spells after a
         // `.` may be a dot call of it.
         for n in m.cut.iter().flat_map(|c| c.mentions.iter()) {
-            match n.strip_prefix('.') {
-                Some(f) => note(f, true),
+            match n.split_once('.') {
+                Some((_, f)) => note(f, true),
                 None => note(n, false),
             }
         }
         let dotted =
-            (m.cut.iter()).flat_map(|c| c.mentions.iter().filter_map(|n| n.strip_prefix('.')));
-        for f in dotted {
-            for (t, _) in (crate::prelude::TYPE_HOME_FNS.iter()).filter(|(_, g)| *g == f) {
+            (m.cut.iter()).flat_map(|c| c.mentions.iter().filter_map(|n| n.split_once('.')));
+        for (of, f) in dotted {
+            let answers = |(t, g): &&(&str, &str)| *g == f && (of.is_empty() || *t == of);
+            for (t, _) in crate::prelude::TYPE_HOME_FNS.iter().filter(answers) {
                 if !heads.contains(t) {
                     heads.push(*t);
                 }
@@ -9024,10 +9051,10 @@ fn reach_keyed(
 ) {
     let mut take = |n: &str| {
         let at = waiting.get(n).map_or(&[][..], |r| &rows[r.clone()]);
-        work.extend(
-            at.iter()
-                .filter(|at| keys.rows.get(at).is_none_or(|k| keys.meet(k, key))),
-        );
+        let meets = |at: &&(usize, usize)| keys.rows.get(at).map(|k| keys.meet(k, key));
+        // No row of `key` has the name, so the call is of another type's.
+        let every = !at.iter().any(|at| meets(&at) == Some(true));
+        work.extend(at.iter().filter(|at| every || meets(at) != Some(false)));
     };
     take(n);
     for r in routes_of(n) {
@@ -9103,6 +9130,9 @@ impl<'a> Keys<'a> {
     fn of(modules: &'a [Module], bodies: &[Option<&'a Bodies>]) -> Keys<'a> {
         let mut keys = Keys::default();
         let member = |b: &'a Bodies, r: &Row| -> Option<(&'a str, &'a str)> {
+            if let Some(own) = crate::ast::owner_of(b.name(r)) {
+                return Some(own);
+            }
             let (rest, f) = b.name(r).rsplit_once('$')?;
             Some((rest.rsplit_once('$')?.1, f))
         };
@@ -9138,14 +9168,26 @@ impl<'a> Keys<'a> {
                 }
             }
         }
-        // A block the interface cut whole keys its rows by their names.
+        // A type's own function, and a row of a block the interface cut
+        // whole, is keyed by its name.
         for (mi, b) in bodies.iter().enumerate() {
             let Some(b) = b else { continue };
-            for &ri in b.deferred.iter().flat_map(|(_, at)| at) {
+            let own = (0..b.rows.len()).filter(|&ri| {
+                let owner = crate::ast::owner_of(b.name(&b.rows[ri]));
+                owner.is_some_and(|(k, _)| crate::prelude::TYPE_HOMES.iter().any(|(t, _)| *t == k))
+            });
+            for ri in b
+                .deferred
+                .iter()
+                .flat_map(|(_, at)| at.iter().copied())
+                .chain(own)
+            {
                 let Some((rk, f)) = member(b, &b.rows[ri]) else {
                     continue;
                 };
-                if keys.nominal.get(rk) != Some(&false) {
+                if keys.nominal.get(rk) != Some(&false)
+                    || crate::prelude::ambient_type(rk).is_some()
+                {
                     keys.rows.insert((mi, ri), rk);
                     note(&mut first, rk, f);
                 }
@@ -9183,7 +9225,7 @@ impl<'a> Keys<'a> {
             if !self.contested.contains(n) {
                 return false;
             }
-            let Some(k) = self.receiver(f, recv) else {
+            let Some(k) = self.receiver(&f.params, b, recv) else {
                 return false;
             };
             pairs.push((k, n));
@@ -9192,13 +9234,22 @@ impl<'a> Keys<'a> {
         calls_only(b, names, from);
     }
 
-    /// The nominal key of the receiver `recv` in `f` where its syntax decides
-    /// its type: a local ([`Keys::local`]), a literal or a struct literal. A
-    /// literal array receiver is the growable array, as the
-    /// checker types it.
-    fn receiver(&self, f: &Function, recv: &Expr) -> Option<String> {
-        let ty = match recv {
-            Expr::Var { name: v, .. } if binds(f, v) => return self.local(f, v),
+    /// The nominal key of the receiver `recv` in the body `b` of a function of
+    /// `params` where its syntax decides
+    /// its type: a local ([`Keys::local`]), a type's name (`T.f(..)`) or a
+    /// literal ([`Keys::literal`]).
+    fn receiver(&self, params: &[Param], b: &Block, recv: &Expr) -> Option<String> {
+        match recv {
+            Expr::Var { name: v, .. } if binds(params, b, v) => self.local(params, b, v),
+            Expr::Var { name: t, .. } => self.key(&Type::Named(t.clone().into())),
+            e => self.literal(e),
+        }
+    }
+
+    /// The nominal key of the type of the literal `e`. An array literal is the
+    /// growable array, as the checker types it.
+    fn literal(&self, e: &Expr) -> Option<String> {
+        let ty = match e {
             Expr::Int(..) => Type::Int,
             Expr::Bool(..) => Type::Bool,
             Expr::Str(..) => Type::string(),
@@ -9214,16 +9265,18 @@ impl<'a> Keys<'a> {
     fn key(&self, ty: &Type) -> Option<String> {
         match ty {
             Type::Named(n) | Type::App(Head::Decl(n), _) => {
-                (self.nominal.get(n.as_str()) == Some(&true)).then(|| n.to_string())
+                let known = self.nominal.get(n.as_str()) == Some(&true)
+                    || crate::prelude::ambient_type(n).is_some();
+                known.then(|| n.to_string())
             }
             _ => crate::types::type_key(ty).map(std::borrow::Cow::into_owned),
         }
     }
 
-    /// The nominal key of the type of local `v` in `f`, where every binding of
+    /// The nominal key of the type of local `v` in `b`, where every binding of
     /// `v` names the same one: a parameter's type, a `let`'s annotation or the
-    /// struct literal a `let` holds.
-    fn local(&self, f: &Function, v: &str) -> Option<String> {
+    /// literal a `let` holds.
+    fn local(&self, params: &[Param], b: &Block, v: &str) -> Option<String> {
         // `None` before a binding, `Some(None)` after one names no key or
         // another key.
         let mut key: Option<Option<String>> = None;
@@ -9233,13 +9286,13 @@ impl<'a> Keys<'a> {
                 Some(prev) => prev.filter(|p| k.as_ref() == Some(p)),
             });
         };
-        for p in f.params.iter().filter(|p| p.name == v) {
+        for p in params.iter().filter(|p| p.name == v) {
             saw(self.key(&p.ty));
         }
-        crate::ast::each_binding_of(f.body.written()?, v, &mut |declared, lit| {
-            saw(match (declared, lit) {
+        crate::ast::each_binding_of(b, v, &mut |declared, value| {
+            saw(match (declared, value) {
                 (Some(t), _) => self.key(t),
-                (None, Some(t)) => self.key(&Type::Named(t.into())),
+                (None, Some(e)) => self.literal(e),
                 (None, None) => None,
             })
         });
@@ -9247,10 +9300,10 @@ impl<'a> Keys<'a> {
     }
 }
 
-/// Whether a parameter or a `let` of `f` binds `v`.
-fn binds(f: &Function, v: &str) -> bool {
-    let mut bound = f.params.iter().any(|p| p.name == v);
-    if let Some(b) = f.body.written().filter(|_| !bound) {
+/// Whether one of `params` or a `let` of `b` binds `v`.
+fn binds(params: &[Param], b: &Block, v: &str) -> bool {
+    let mut bound = params.iter().any(|p| p.name == v);
+    if !bound {
         crate::ast::each_binding_of(b, v, &mut |_, _| bound = true);
     }
     bound
@@ -9518,7 +9571,10 @@ fn parse_reached(
             let kept = spelled.filter(|_| std_given(opts));
             if let Some(g) = gift.or(kept) {
                 for n in g.iter() {
-                    reach(n, &mut waiting, &mut work);
+                    match crate::ast::owner_of(n) {
+                        Some((k, f)) => reach_keyed(k, f, &waiting, &keys, &mut work),
+                        None => reach(n, &mut waiting, &mut work),
+                    }
                 }
                 let list = if giving { &mut given } else { &mut stored };
                 list.push((mi, ri, g));
@@ -9618,6 +9674,7 @@ fn parse_reached(
         let impls = modules.iter().flat_map(|m| m.program.impls.iter());
         let named: HashSet<&str> = (fns.map(|f| &f.type_bounds))
             .chain(impls.map(|i| &i.type_bounds))
+            .chain((modules.iter().flat_map(|m| &m.program.type_decls)).map(|t| &t.type_bounds))
             .flat_map(|b| b.values().flatten().map(|b| b.protocol.as_str()))
             .collect();
         let (now, rest): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|(mi, p, at)| {
@@ -9769,7 +9826,8 @@ fn drop_unreached(
 /// call node, into the call: `x.f()` calls `T.f` or `x::T.f()` does, which a
 /// `Method` call then names, and `f(a)` calls `f`'s short function. Where each
 /// default the call leaves to it is a scalar literal, the call passes them to
-/// `f` itself, so it is the call that writes them.
+/// `f` itself, so it is the call that writes them. A statement the parser made
+/// a store of the call ([`Stmt::stored_call`]) is the call.
 pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Recorded) {
     let callees = &record.owned;
     if callees.is_empty() {
@@ -9826,7 +9884,33 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
             }
         }
     };
-    crate::project::walk_program(p, &mut write);
+    crate::body_scope_descent!(OwnedVisit, owned_block, owned_stmt, owned_expr, mut);
+    struct Stored<'a, F>(&'a HashMap<NodeId, String>, &'a mut F);
+    impl<F: FnMut(&mut Expr)> OwnedVisit for Stored<'_, F> {
+        const SCOPED: bool = false;
+        fn stmt(&mut self, s: &mut Stmt, _: &HashSet<String>) {
+            if (s.stored_call()).is_some_and(|e| self.0.contains_key(&e.id())) {
+                if let Stmt::Assign { value, id, .. } | Stmt::Store { value, id, .. } = s {
+                    let e = std::mem::replace(value, Expr::Bool(false, Id::NEW));
+                    *s = Stmt::Expr(e, *id);
+                }
+            }
+        }
+        fn after_expr(&mut self, e: &mut Expr, _: &HashSet<String>) {
+            (self.1)(e)
+        }
+    }
+    let impls = (p.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
+    let bodies = (p.functions.iter_mut().chain(impls)).filter_map(|f| f.body.written_mut());
+    let blocks = (p.tests.iter_mut().chain(&mut p.benches)).map(|t| &mut t.body);
+    for b in bodies.chain(blocks) {
+        let mut visit = Stored(callees, &mut write);
+        owned_block(b, &mut HashSet::new(), &mut visit);
+    }
+    let predicates = p.type_decls.iter_mut().filter_map(|t| t.predicate.as_mut());
+    for e in (p.globals.iter_mut().map(|g| &mut g.init)).chain(predicates) {
+        crate::project::walk_bare(e, &mut write);
+    }
 }
 
 /// Keeps what the gen fn `gen` reaches ([`reached`]) in every module and drops
@@ -10817,6 +10901,9 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
     // The prelude's types name each other, whatever the module calls its own.
     for t in p.type_decls.iter_mut().filter(|t| !is_injected(t)) {
         rewrite_type(&mut t.base, map);
+        for b in t.type_bounds.values_mut().flatten() {
+            rn.protocol(&mut b.protocol);
+        }
         for tp in &mut t.type_params {
             if let Some(kind) = &mut tp.refined {
                 rn.protocol(kind);

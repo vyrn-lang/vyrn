@@ -2,8 +2,8 @@
 /// host runs other tasks, as `sleep` waits for a timer (language.md, Waiting).
 /// A `race` or `timeout` that cancels a fetch aborts its request on the host.
 ///
-/// Every host speaks HTTP/1.1 with one request per connection and follows no
-/// redirect. The request and the reply cross the host boundary as packed
+/// Every host speaks HTTP/1.1 with one request per connection. `fetch` follows
+/// redirects, as a browser does, and `fetchOnce` hands them out. The request and the reply cross the host boundary as packed
 /// fields (compiler.md, Host waits).
 
 import { assertEq } from "std/assert"
@@ -31,6 +31,8 @@ export type Untrusted = {}
 
 export type BadResponse = {}
 
+export type TooManyRedirects = {}
+
 /// Why a request has no response.
 ///
 /// `BadUrl`: the URL is not `http://` or `https://` with a host, or its port
@@ -38,13 +40,32 @@ export type BadResponse = {}
 /// connection, or closes it before the response ends. `Untrusted`: the
 /// server's certificate does not verify. `BadResponse`: the reply is not
 /// HTTP/1.x, its length or a chunk is malformed, or a header is not a header
-/// line in UTF-8.
-export type FetchError = BadUrl | Unreachable | Untrusted | BadResponse
+/// line in UTF-8. `TooManyRedirects`: twenty redirects led to one more.
+export type FetchError = BadUrl | Unreachable | Untrusted | BadResponse | TooManyRedirects
 
-/// Sends `req` and waits for the whole response. Header names arrive
-/// lower-case and sorted, one line per name with repeated values joined by
-/// `, `; `content-type` fills its own field.
+/// Sends `req`, follows up to twenty redirects and waits for the whole
+/// response. Header names arrive lower-case and sorted, one line per name with
+/// repeated values joined by `, `; `content-type` fills its own field.
+///
+/// A redirect is followed as the Fetch standard states: 303, and 301 or 302
+/// after a `POST`, go on as a `GET` with no body, and 307 and 308 send the
+/// request again as it was. A redirect to another origin leaves out
+/// `Authorization`, `Cookie` and `Proxy-Authorization`. In a page the browser
+/// follows them itself, and answers one too many with `Unreachable`.
 export fn fetch(req: FetchRequest) -> Result<Response, FetchError> {
+    let mut at = req.copy()
+    for _ in 0..21 {
+        let r = await fetchOnce(at)?
+        let Some(next) = redirected(at, r) else { return Ok(r) }
+        at = next
+    }
+    return Err(TooManyRedirects)
+}
+
+/// Sends `req` once and waits for the whole response, a redirect as any other:
+/// for a program that reads the `location` itself. In a page the browser has
+/// followed it by then, because it shows a script no redirect.
+export fn fetchOnce(req: FetchRequest) -> Result<Response, FetchError> {
     let mut hs = ""
     for h in req.headers {
         hs = hs + field(h.name) + field(h.value)
@@ -52,6 +73,122 @@ export fn fetch(req: FetchRequest) -> Result<Response, FetchError> {
     let head = field(req.method) + field(req.url) + field(req.headers.length.toString()) + hs
     let reply = await hostFetch(packed(head, req.body.copy()))
     return fetchUnpack(reply)
+}
+
+/// The request that follows the redirect `r` of `req`; `None` where `r` is none.
+fn redirected(req: FetchRequest, r: Response) -> Option<FetchRequest> {
+    let s = r.status
+    if s != 301 && s != 302 && s != 303 && s != 307 && s != 308 {
+        return None
+    }
+    let Some(to) = r.header("location") else { return None }
+    let url = resolved(req.url, to)
+    let fresh = s == 303 && req.method != "HEAD" || s < 303 && req.method == "POST"
+    let near = originOf(url) == originOf(req.url)
+    let mut headers: Array<Header> = []
+    for h in req.headers {
+        if (near || !isSecret(h.name)) && !(fresh && describesBody(h.name)) {
+            headers.push(h.copy())
+        }
+    }
+    return Some(FetchRequest {
+        method: if fresh { "GET" } else { req.method.copy() },
+        url: url,
+        headers: headers,
+        body: if fresh { [] } else { req.body.copy() },
+    })
+}
+
+/// Whether a header holds what one origin alone may read.
+fn isSecret(name: String) -> Bool {
+    let n = name.toAsciiLower()
+    return n == "authorization" || n == "cookie" || n == "proxy-authorization"
+}
+
+/// Whether a header is about a body that a `GET` has none of.
+fn describesBody(name: String) -> Bool {
+    return name.toAsciiLower().startsWith("content-")
+}
+
+/// The offset in `url` where its path starts: after `scheme://host:port`.
+fn pathStart(url: String) -> Int64 {
+    let mut i = match url.indexOf("://") {
+        Some(at) => at + 3,
+        None => 0,
+    }
+    while i < url.byteLength && url[i] != '/' && url[i] != '?' && url[i] != '#' {
+        i = i + 1
+    }
+    return i
+}
+
+/// The scheme, host and port of `url`, in lower case and without the port its
+/// scheme has anyway.
+fn originOf(url: String) -> String {
+    let o = url.substring(0, pathStart(url)).toAsciiLower()
+    let usual = if o.startsWith("https:") { ":443" } else { ":80" }
+    return if o.endsWith(usual) { o.substring(0, o.byteLength - usual.byteLength) } else { o }
+}
+
+/// The URL that the reference `to` names from `base`, by RFC 3986 section 5.2,
+/// without the fragment, which no request sends.
+fn resolved(base: String, to: String) -> String {
+    let ref = to.substring(0, to.indexOf("#") ?? to.byteLength)
+    let start = pathStart(base)
+    let end = base.indexOf("?") ?? base.indexOf("#") ?? base.byteLength
+    if hasScheme(ref) {
+        return ref
+    }
+    if ref.startsWith("//") {
+        return base.substring(0, (base.indexOf("://") ?? 0) + 1) + ref
+    }
+    let origin = base.substring(0, start)
+    if ref == "" {
+        return base.substring(0, base.indexOf("#") ?? base.byteLength)
+    }
+    let path = if start < end { base.substring(start, end) } else { "/" }
+    if ref.startsWith("?") {
+        return origin + path + ref
+    }
+    if ref.startsWith("/") {
+        return origin + undotted(ref)
+    }
+    return origin + undotted(path.substring(0, (path.lastIndexOf("/") ?? 0) + 1) + ref)
+}
+
+/// Whether `ref` starts with a scheme and a colon, before any `/` or `?`.
+fn hasScheme(ref: String) -> Bool {
+    for i in 0..ref.byteLength {
+        let b = ref[i]
+        if b == ':' {
+            return i > 0
+        }
+        if b == '/' || b == '?' {
+            return false
+        }
+    }
+    return false
+}
+
+/// The path `p`, which starts with `/`, with each `.` and `..` segment carried
+/// out, and its query as it was.
+fn undotted(p: String) -> String {
+    let end = p.indexOf("?") ?? p.byteLength
+    let parts = p.substring(1, end).split("/")
+    let mut out: Array<String> = []
+    for i in 0..parts.length {
+        let part = parts[i]
+        if part == ".." {
+            let _ = out.pop()
+        } else if part != "." {
+            out.push(part.copy())
+        }
+        // A path that ends in a dot segment names a directory.
+        if i == parts.length - 1 && (part == "." || part == "..") {
+            out.push("")
+        }
+    }
+    return "/" + String.join(out, "/") + p.substring(end, p.byteLength)
 }
 
 /// `GET url`: the body of the response as text, whatever its status. A body
@@ -126,4 +263,46 @@ test "a reply's header that is not one is no response" {
     assertEq(typeOf("content-type", "text/plain"), "text/plain")
     assertEq(typeOf("content-type", "text/plain\r\nx: 1"), "refused")
     assertEq(typeOf("x", "1\r\ny: 1"), "refused")
+}
+
+test "a redirect's reference is read from the URL that gave it" {
+    let base = "http://a.example/b/c/d?q=1#f"
+    let rows: Array<Array<String>> = [
+        ["https://b.example/x#y", "https://b.example/x"],
+        ["//b.example/x", "http://b.example/x"],
+        ["/x?y=/../z", "http://a.example/x?y=/../z"],
+        ["g", "http://a.example/b/c/g"],
+        ["./g/", "http://a.example/b/c/g/"],
+        ["../g", "http://a.example/b/g"],
+        ["../../../g", "http://a.example/g"],
+        ["..", "http://a.example/b/"],
+        ["?y", "http://a.example/b/c/d?y"],
+        ["", "http://a.example/b/c/d?q=1"],
+        ["g?a=b:c", "http://a.example/b/c/g?a=b:c"],
+    ]
+    for row in rows {
+        assertEq(resolved(base, row[0]), row[1])
+    }
+    assertEq(resolved("http://a.example", "g"), "http://a.example/g")
+    assertEq(originOf("HTTPS://A.example:443/x"), "https://a.example")
+    assertEq(originOf("http://a.example:443?x"), "http://a.example:443")
+}
+
+test "a redirect keeps or drops the body, and drops secrets at another origin" {
+    let headers: Array<Header> = [Header { name: "Authorization", value: "k" }, Header { name: "Content-Type", value: "a/b" }, Header { name: "x", value: "1" }]
+    let post = FetchRequest { method: "POST", url: "http://a.example/", headers: headers, body: bytes("hi") }
+    let mut seen = ""
+    for status in [200, 302, 303, 307] {
+        for to in ["/next", "http://b.example/"] {
+            match redirected(post, Response.text(status, "a/b", "").with("location", HeaderValue(to))) {
+                Some(n) => {
+                    seen = seen + "\{n.method}\{n.body.length}\{n.headers.length} "
+                },
+                None => {
+                    seen = seen + "none "
+                },
+            }
+        }
+    }
+    assertEq(seen, "none none GET02 GET01 GET02 GET01 POST23 POST22 ")
 }
