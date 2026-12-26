@@ -57,6 +57,21 @@ export fn tabSelected(tabs: Array<Tab>, id: String) -> String {
     return if tabs.length > 0 && tabs[0].id == id { "true" } else { "false" }
 }
 
+/// Whether `value` is one of `values`.
+export fn picked(values: Array<String>, value: String) -> Bool {
+    for v in values {
+        if v == value {
+            return true
+        }
+    }
+    return false
+}
+
+test "a value is picked when the list holds it" {
+    assert(picked(["a", "b"], "b"))
+    assert(!picked(["a"], "b"))
+}
+
 test "only the first tab is selected from the start" {
     let tabs: Array<Tab> = [Tab { id: "a", label: "A" }, Tab { id: "b", label: "B" }]
     assert(tabSelected(tabs, "a") == "true")

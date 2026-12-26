@@ -1,0 +1,46 @@
+<script>
+import * as base from components("std/components")
+import { components } from "std/vyx"
+import { Side } from "std/uikit"
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    /// The id a `<DialogButton>` names.
+    id: String,
+    /// The heading, which names the drawer.
+    label: String,
+    /// The edge of the window it stands at. `start` is the left one where text runs to the right.
+    side: Side = "end",
+    /// The text of the button that closes the drawer.
+    close: String = "Close",
+}
+</script>
+<template>
+<base.Dialog class="drawer" :data-side="side" :id="id" :label="label"><slot/><Button slot="close" variant="outline" color="neutral" command="close" :target="id">{{ close }}</Button></base.Dialog>
+</template>
+<style>
+.drawer {
+    box-sizing: border-box;
+    inset: auto;
+    margin: 0;
+    padding: 1.25rem;
+    border: 0 solid var(--ui-line);
+    background: var(--ui-page);
+    color: var(--ui-text);
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+.drawer[data-side="start"], .drawer[data-side="end"] { inset-block: 0; width: min(24rem, calc(100vw - 2rem)); max-width: none; height: 100%; max-height: none; }
+.drawer[data-side="top"], .drawer[data-side="bottom"] { inset-inline: 0; width: 100%; max-width: none; max-height: calc(100vh - 4rem); }
+.drawer[data-side="start"] { inset-inline-start: 0; border-inline-end-width: 1px; }
+.drawer[data-side="end"] { inset-inline-end: 0; border-inline-start-width: 1px; }
+.drawer[data-side="top"] { inset-block-start: 0; border-block-end-width: 1px; }
+.drawer[data-side="bottom"] { inset-block-end: 0; border-block-start-width: 1px; }
+.drawer::backdrop { background: rgb(0 0 0 / 0.5); }
+.drawer :global(h2) { margin: 0; font-size: 1.125rem; }
+@media (prefers-reduced-motion: no-preference) {
+    .drawer { transition: opacity 0.15s; }
+    @starting-style { .drawer[open] { opacity: 0; } }
+}
+</style>

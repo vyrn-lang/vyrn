@@ -1,0 +1,21 @@
+<script>
+import { Choice, picked } from "std/components"
+
+props {
+    /// The question, which names the group.
+    label: String,
+    /// The name the form sends, once for each box that is checked.
+    name: String,
+    /// The answers, each with the value the form sends and the text shown.
+    choices: Array<Choice>,
+    /// The values of the boxes that start checked.
+    values: Array<String> = [],
+}
+</script>
+<template>
+<fieldset>
+    <legend>{{ label }}</legend>
+    <label v-for="c in choices" :key="c.value"><input type="checkbox" :name="name" :value="c.value" :checked="picked(values, c.value)"/>{{ c.label }}</label>
+    <slot/>
+</fieldset>
+</template>
