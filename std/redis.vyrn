@@ -20,7 +20,7 @@
 /// command that waits lets other tasks run, and the commands that several tasks
 /// ask for in the meantime go to the server together, on one connection. One that
 /// may wait at the server, such as `BLPOP`, and one that sends much get a
-/// connection of their own. `all` sends many commands at once and waits once.
+/// connection of their own. `pipeline` sends many commands at once and waits once.
 
 import { assert, assertEq, panic } from "std/assert"
 import { Listener, NetError } from "std/net"
@@ -507,7 +507,7 @@ impl Redis {
 
     /// Runs each of `commands`, sent together, and answers in their order. One
     /// that the server refuses has a `RedisRefused` for its answer.
-    fn all(self, commands: Array<Array<String>>) -> Result<Array<RedisReply>, RedisError> {
+    fn pipeline(self, commands: Array<Array<String>>) -> Result<Array<RedisReply>, RedisError> {
         let mut out: Array<UInt8> = []
         let mut waits = false
         for c in commands {
@@ -751,7 +751,7 @@ test "answers in pieces, a refusal and a lost connection" {
     ])
     let db = Redis.at("redis://127.0.0.1:\{port}", 1)
     assertEq(shown(await db.command(["GET", "k"])), "a\r\nbc")
-    let two = await db.all([["A"], ["B", "é"]]) ?? []
+    let two = await db.pipeline([["A"], ["B", "é"]]) ?? []
     assertEq(two.length, 2)
     if let RedisList(items) = two[0] {
         assertEq(items.length, 3)
@@ -764,7 +764,7 @@ test "answers in pieces, a refusal and a lost connection" {
     assertEq(shown(await db.command(["Multi"])), "`MULTI` changes the connection, which other commands share")
     for c in [["client", "reply", "off"], ["CLIENT", "TRACKING", "on"], ["UNSUBSCRIBE", "a", "b"], ["SYNC"]] {
         assert(shown(await db.command(c)).endsWith("changes the connection, which other commands share"))
-        assert(!(await db.all([["PING"], c.copy()])).isSuccess() && !(await db.together([c.copy()])).isSuccess())
+        assert(!(await db.pipeline([["PING"], c.copy()])).isSuccess() && !(await db.together([c.copy()])).isSuccess())
     }
     assertEq(shown(await db.command([])), "a command has a name")
     db.close()

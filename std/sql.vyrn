@@ -323,7 +323,7 @@ impl Length for Rows {
 impl Rows {
     /// Each row as a `T`. The query names the columns that `T` reads, in any
     /// order, and may answer more.
-    fn all<T: FromRow>(consume self) -> Result<Array<T>, SqlError> {
+    fn records<T: FromRow>(consume self) -> Result<Array<T>, SqlError> {
         let mut r = RowReader { rows: self, order: [], at: 0, next: 0 }
         for name in T.columns() {
             r.order.push(placeOf(r.rows.columns, name)?)
@@ -341,7 +341,7 @@ impl Rows {
 
     /// The first row as a `T`, or `None` where the query found none.
     fn first<T: FromRow>(consume self) -> Result<Option<T>, SqlError> {
-        let mut every = self.all<T>()?
+        let mut every = self.records<T>()?
         return Ok(if every.length > 0 { Some(every.swapRemove(0)) } else { None })
     }
 
@@ -528,7 +528,7 @@ fn said<T>(r: consume Result<T, SqlError>) -> String {
 }
 
 test "rows are read by the names of their columns" {
-    let ps = people().all<Person>() ?? []
+    let ps = people().records<Person>() ?? []
     assertEq(ps.length, 2)
     assertEq(ps[1].id, 2)
     assertEq(ps[1].email ?? "", "b@x")
@@ -537,6 +537,6 @@ test "rows are read by the names of their columns" {
 }
 
 test "an answer of another shape says so" {
-    assertEq(said(answered(["id"], [SqlInt(7)], 0).all<Person>()), "the query answers no column `email`")
+    assertEq(said(answered(["id"], [SqlInt(7)], 0).records<Person>()), "the query answers no column `email`")
     assertEq(said(answered(["n"], [SqlText("7")], 0).value<Int64>()), "column `n`: text is not an Int64")
 }

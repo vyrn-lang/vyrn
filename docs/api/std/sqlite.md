@@ -15,7 +15,7 @@ fn greet() -> Result<Int64, SqlError> {
     let db = Sqlite.open("app.db")?
     db.query(sql"CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")?
     db.query(sql"INSERT INTO users (name) VALUES (\{"Ada"})")?
-    for u in db.query(sql"SELECT id, name FROM users ORDER BY id")?.all<User>()? {
+    for u in db.query(sql"SELECT id, name FROM users ORDER BY id")?.records<User>()? {
         print("\{u.id} \{u.name}")
     }
     return Ok(0)

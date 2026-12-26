@@ -22,7 +22,7 @@ A `Redis` keeps its connections open, so a program makes one and shares it. A
 command that waits lets other tasks run, and the commands that several tasks
 ask for in the meantime go to the server together, on one connection. One that
 may wait at the server, such as `BLPOP`, and one that sends much get a
-connection of their own. `all` sends many commands at once and waits once.
+connection of their own. `pipeline` sends many commands at once and waits once.
 
 ## RedisOffline
 
@@ -137,10 +137,10 @@ fn newest(cache: Redis) -> Result<RedisReply, RedisError> {
 }
 ```
 
-## Redis.all
+## Redis.pipeline
 
 ```vyrn
-fn Redis.all(self: Redis, commands: Array<Array<String>>) -> Result<Array<RedisReply>, RedisError>
+fn Redis.pipeline(self: Redis, commands: Array<Array<String>>) -> Result<Array<RedisReply>, RedisError>
 ```
 
 Runs each of `commands`, sent together, and answers in their order. One

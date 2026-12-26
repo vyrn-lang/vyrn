@@ -166,11 +166,11 @@ A program makes one value of a database, such as `Postgres.at(address)`, and sha
 
 | Module | What it holds |
 | --- | --- |
-| `std/sql` | `sql"SELECT .. WHERE id = \{id}"` is a `SqlQuery` whose holes reach the database as values, never as SQL. `rows.all<User>()`, `first`, `values` and `value` read the answer as types, `@row` before a record says how a row becomes one, and `listed` and `sqlName` write a list and a name. A query is one statement, and its holes are its only values. |
+| `std/sql` | `sql"SELECT .. WHERE id = \{id}"` is a `SqlQuery` whose holes reach the database as values, never as SQL. `rows.records<User>()`, `first`, `values` and `value` read the answer as types, `@row` before a record says how a row becomes one, and `listed` and `sqlName` write a list and a name. A query is one statement, and its holes are its only values. |
 | `std/sqlite` | `Sqlite.open(path)`, a database in a file, through the C library `sqlite3`. A query holds the thread while it runs. |
 | `std/postgres` | `Postgres.at("postgres://user:password@host/name")`: `query(q)` and `transaction(work)`, where a transaction inside another can fail alone. It prepares each statement once per connection. |
 | `std/mysql` | `MySql.at("mysql://user:password@host/name")` for MySQL and MariaDB, with the same two calls. |
-| `std/redis` | `Redis.at("redis://host")` for Redis and Valkey: `get`, `set`, `increment` and others, `command(parts)` for any command, `all(commands)` to send many and wait once, `together(commands)` to run them as one step, and `subscribe(channels)`. What several tasks ask for at one time leaves together on one connection; a command that may wait at the server, such as `BLPOP`, gets its own. |
+| `std/redis` | `Redis.at("redis://host")` for Redis and Valkey: `get`, `set`, `increment` and others, `command(parts)` for any command, `pipeline(commands)` to send many and wait once, `together(commands)` to run them as one step, and `subscribe(channels)`. What several tasks ask for at one time leaves together on one connection; a command that may wait at the server, such as `BLPOP`, gets its own. |
 | `std/s3` | `S3.at(bucket, keys, zone, endpoint)` for S3 and stores that speak its protocol: `get`, `put`, `info`, `delete` and `list`, and `link(key, seconds)`, an address that anyone reads the file at for a while. |
 
 A connection to another machine is encrypted and its certificate verified, unless the address says otherwise. One to this machine is not.

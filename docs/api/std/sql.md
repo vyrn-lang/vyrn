@@ -213,10 +213,10 @@ type Rows = { columns: Array<String>, cells: Array<SqlValue>, changed: Int64 }
 
 What a query answered. `changed` is how many rows it wrote.
 
-## Rows.all
+## Rows.records
 
 ```vyrn
-fn Rows.all<T>(consume self: Rows) -> Result<Array<T>, SqlError>
+fn Rows.records<T>(consume self: Rows) -> Result<Array<T>, SqlError>
 ```
 
 Each row as a `T`. The query names the columns that `T` reads, in any

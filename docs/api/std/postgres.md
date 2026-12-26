@@ -13,7 +13,7 @@ let db: Postgres = Postgres.at(env("DATABASE_URL") ?? "postgres://app@localhost/
 type User = { id: Int64, name: String }
 
 fn adults() -> Result<Array<User>, SqlError> {
-    return (await db.query(sql"SELECT id, name FROM users WHERE age >= \{18}"))?.all<User>()
+    return (await db.query(sql"SELECT id, name FROM users WHERE age >= \{18}"))?.records<User>()
 }
 ```
 

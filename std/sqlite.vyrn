@@ -13,7 +13,7 @@
 ///     let db = Sqlite.open("app.db")?
 ///     db.query(sql"CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")?
 ///     db.query(sql"INSERT INTO users (name) VALUES (\{"Ada"})")?
-///     for u in db.query(sql"SELECT id, name FROM users ORDER BY id")?.all<User>()? {
+///     for u in db.query(sql"SELECT id, name FROM users ORDER BY id")?.records<User>()? {
 ///         print("\{u.id} \{u.name}")
 ///     }
 ///     return Ok(0)
@@ -326,7 +326,7 @@ fn roundTrip() -> Result<Array<Item>, SqlError> {
     let blob: Array<UInt8> = [0, 255, 0]
     let nothing: Array<UInt8> = []
     db.query(sql"INSERT INTO t VALUES (\{1}, \{"it's \u{0} \u{e9}"}, \{1.5}, \{blob}, \{true}), (\{2}, \{""}, \{none}, \{nothing}, \{false})")?
-    return db.query(sql"SELECT * FROM t WHERE id IN (\{listed([1, 2, 3])}) ORDER BY id")?.all<Item>()
+    return db.query(sql"SELECT * FROM t WHERE id IN (\{listed([1, 2, 3])}) ORDER BY id")?.records<Item>()
 }
 
 test "every kind of value comes back as it went" {

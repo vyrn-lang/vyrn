@@ -13,7 +13,7 @@ let db: MySql = MySql.at(env("DATABASE_URL") ?? "mysql://app@localhost/app")
 type User = { id: Int64, name: String }
 
 fn adults() -> Result<Array<User>, SqlError> {
-    return (await db.query(sql"SELECT id, name FROM users WHERE age >= \{18}"))?.all<User>()
+    return (await db.query(sql"SELECT id, name FROM users WHERE age >= \{18}"))?.records<User>()
 }
 ```
 
