@@ -484,6 +484,51 @@ fn a_std_body_whose_calls_open_is_judged_with_the_programs_callbacks() {
     }
 }
 
+/// A member of an `any P` runs the program's impls, so a std body that calls one
+/// is judged with them: `fire` writes the state the body reads across the call,
+/// or waits where the body has no `await`.
+#[test]
+fn a_std_body_that_takes_an_any_protocol_is_judged_with_the_programs_impls() {
+    let module = "\
+export protocol Hook {
+    fn fire(self) -> Int64
+}
+
+let mut names: Array<String> = [\"a\", \"b\"]
+
+export fn bump() {
+    names.push(\"c\")
+}
+
+export fn viaAny(hook: any Hook) -> Int64 {
+    let s = names[0]
+    let n = hook.fire()
+    return s.byteLength + n
+}
+";
+    let tree = |fire: &str| {
+        let root = format!(
+            "import {{ bump, viaAny, Hook }} from \"std/sgstate\"\n\
+             import {{ sleep }} from \"std/task\"\n\n\
+             type Mine = {{ n: Int64 }}\n\n\
+             impl Hook for Mine {{\n    fn fire(self) -> Int64 {{\n        {fire}\n        \
+             return self.n\n    }}\n}}\n\n\
+             fn main() -> Int64 {{\n    return viaAny(Mine {{ n: 1 }})\n}}\n"
+        );
+        let t = tree_of("stdrows-any", &root);
+        std::fs::write(t.std.join("sgstate.vyrn"), module).expect("write sgstate");
+        t
+    };
+    agree(&tree("print(\"q\")"), "viaAny", 0);
+    let bumps = tree("bump()");
+    let err = agree(&bumps, "viaAny", 1);
+    assert!(err.contains("`names` is written here while"), "{err}");
+    let closed = bumps.entries("closed-");
+    assert!(closed.iter().all(|(_, text)| !text.contains("viaAny")));
+    let err = agree(&tree("await sleep(1)"), "viaAny", 1);
+    assert!(err.contains("`any Hook.fire` waits"), "{err}");
+}
+
 /// A body whose calls all have one answer in every program keeps its verdict
 /// in every program, so a warm check gives it.
 #[test]
