@@ -19,7 +19,7 @@ const html = execFileSync(fileURLToPath(new URL(`../compiler/target/release/${ex
 
 // What assistive technology reads of each section, one row per node of a role in `READ`.
 const READ = new Set([
-  "ColorWell", "Date", "InputTime", "alert", "button", "checkbox", "columnheader", "combobox", "dialog", "grid", "image", "link", "list", "listbox", "menu", "menuitem",
+  "ColorWell", "Date", "InputTime", "alert", "button", "checkbox", "columnheader", "combobox", "dialog", "grid", "image", "link", "list", "listbox", "menu", "menubar", "menuitem",
   "navigation", "note", "option", "progressbar", "radio", "region", "rowheader", "separator", "slider", "spinbutton", "status",
   "switch", "tab", "table", "tablist", "tabpanel", "textbox",
 ]);
@@ -36,6 +36,16 @@ const expected = {
     "Pager": ["navigation Pages", "link Previous Welcome", "link Next Usage"],
     "Tabs TabPane": ["tablist Package manager", "tab npm selected", "tab Bun", "tab pnpm", "tabpanel npm"],
     "Menu MenuItem": ["button Page"],
+    "Menubar": ["menubar Editor", "menuitem Files", "menuitem Edit", "menuitem Help"],
+    "NavMenu NavMenuLink NavMenuPanel": ["navigation Main", "list", "button Docs", "link News"],
+    "HoverCard": ["link Ada"],
+    "Carousel": ["button Previous slide disabled", "button Next slide"],
+    "Splitter": ["separator Files"],
+    "CheckTree CheckRows": ["list", "checkbox Europe", "list", "checkbox Estonia checked", "checkbox Latvia", "checkbox At sea",
+      "checkbox Americas", "list", "checkbox Canada", "checkbox United States", "checkbox Mexico", "checkbox South", "list", "checkbox Brazil", "checkbox Peru"],
+    "Submenu": ["button File"],
+    "ContextMenu": ["link Invoice 12"],
+    "CommandPalette CommandGroup CommandItem": ["button Find"],
     "Dialog DialogButton": ["button Read the terms"],
     "Collapsible": [],
     "RadioGroup": ["radio Free", "radio Pro checked"],
@@ -45,6 +55,7 @@ const expected = {
     "CheckboxGroup": ["checkbox Art", "checkbox Books checked"],
     "TipButton": ["button Store (Keeps a draft)"],
     "CodeBlock CopyButton": ["button Copy"],
+    "TagsInput": ["list Labels", "button Remove art", "button Remove books", "textbox Labels"],
     "ThemeButton": ["button Theme: System"],
   },
   uikit: {
@@ -68,10 +79,23 @@ const expected = {
     "FileInput": ["button Photo"],
     "Kbd": [],
     "Listbox": ["listbox Regions", "option Estonia", "option Latvia selected", "option Norway", "option Åland"],
-    "Menu MenuItem": ["button Page"],
+    "Menu MenuItem MenuLook": ["button Page"],
+    "Menubar": ["menubar Editor", "menuitem Files", "menuitem Edit", "menuitem Help"],
+    "NavMenu NavMenuLink NavMenuPanel": ["navigation Main", "list", "button Docs", "link News"],
+    "HoverCard": ["link Ada"],
+    "Carousel": ["button Previous slide disabled", "button Next slide"],
+    "Splitter": ["separator Files"],
+    "CheckTree": ["list", "checkbox Europe", "list", "checkbox Estonia checked", "checkbox Latvia", "checkbox At sea",
+      "checkbox Americas", "list", "checkbox Canada", "checkbox United States", "checkbox Mexico", "checkbox South", "list", "checkbox Brazil", "checkbox Peru"],
+    "Submenu": ["button File"],
+    "ContextMenu": ["link Invoice 12"],
+    "CommandPalette CommandGroup CommandItem": ["button Find"],
     "Pagination": ["navigation Posts", "list", "link 1", "link 4", "link 5", "link 6", "link 10"],
     "NumberInput": ["spinbutton Seats"],
     "Picker": ["button Countries Norway"],
+    "PinInput": ["textbox Code (From the message.)"],
+    "Rating": ["radio 1 star", "radio 2 stars", "radio 3 stars checked", "radio 4 stars", "radio 5 stars"],
+    "TagsInput": ["list Labels", "button Remove art", "button Remove books", "textbox Labels (A comma ends one.)"],
     "Popover": ["button Share"],
     "Progress": ["progressbar Upload"],
     "RadioGroup": ["radio Art", "radio Books checked"],
@@ -142,15 +166,18 @@ const CODES = { Tab: 9, Enter: 13, Escape: 27, F8: 119, PageUp: 33, PageDown: 34
 try {
   const skip = mayLackChrome();
   if (skip) test("the components in Chrome", { skip });
-  else await withPage(async ({ send, goto, run }) => {
-    const press = async (key) => {
+  else await withPage(async ({ send, on, goto, run }) => {
+    const thrown = [];
+    on("Runtime.exceptionThrown", ({ exceptionDetails: e }) => thrown.push(e.exception?.description ?? e.text));
+    await send("Runtime.enable");
+    const press = async (key, modifiers = 0) => {
       const code = CODES[key] ?? key.toUpperCase().charCodeAt(0);
-      const text = key === "Enter" ? "\r" : key.length === 1 ? key : undefined;
-      const event = { key, code: key.length === 1 && key !== " " ? `Key${key.toUpperCase()}` : key, windowsVirtualKeyCode: code };
+      const text = modifiers ? undefined : key === "Enter" ? "\r" : key.length === 1 ? key : undefined;
+      const event = { key, modifiers, code: key.length === 1 && key !== " " ? `Key${key.toUpperCase()}` : key, windowsVirtualKeyCode: code };
       await send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", text, ...event });
       await send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
     };
-    const click = async (selector, scripts = true) => {
+    const click = async (selector, scripts = true, button = "left") => {
       // A panel follows its button some frames after a scroll, so the place is read once it holds.
       const at = await run(`(async () => {
         const el = document.querySelector(${JSON.stringify(selector)});
@@ -164,8 +191,9 @@ try {
         return { x: is.x + is.width / 2, y: is.y + is.height / 2 };
       })()`);
       for (const type of ["mousePressed", "mouseReleased"]) {
-        await send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
+        await send("Input.dispatchMouseEvent", { type, ...at, button, clickCount: 1 });
       }
+      return at;
     };
     const focus = (selector) => run(`document.querySelector(${JSON.stringify(selector)}).focus()`);
     // A popover tells that it opened in a task of its own, which moves the focus.
@@ -214,14 +242,16 @@ try {
 
     await test("the current page and the current step are marked", async () => {
       assert.deepEqual(await run(`[...document.querySelectorAll("[data-of] [aria-current]:not([data-day])")].map((el) => [el.closest("[data-of]").dataset.of, el.textContent.trim(), el.getAttribute("aria-current")].join())`), [
-        "Breadcrumb,Install,page", "NavTree NavLabel,Install,page", "Toc,First,location", "Pagination,5,page", "Steps,Address,step",
+        "Breadcrumb,Install,page", "NavTree NavLabel,Install,page", "Toc,First,location",
+        "NavMenu NavMenuLink NavMenuPanel,News,page", "NavMenu NavMenuLink NavMenuPanel,News,page", "Pagination,5,page", "Steps,Address,step",
       ]);
     });
 
     await test("a control of the styled kit is at least 24 pixels wide and high", async () => {
-      // What a dialog or a menu holds has no size until it opens.
+      // What a dialog or a menu holds has no size until it opens. WCAG 2.5.8 leaves out a link in a line of text.
       await run('document.head.append(Object.assign(document.createElement("style"), { id: "all", textContent: "dialog, [popover], [data-lasts], .pane { display: block !important }" }))');
       assert.deepEqual(await run(`[...document.querySelectorAll("[data-kit=uikit] :is(a[href], button, input, select, textarea)")]
+        .filter((el) => el.checkVisibility() && !(el.matches("a") && getComputedStyle(el).display === "inline"))
         .map((el) => (el.closest("label") ?? el))
         .filter((el) => el.getBoundingClientRect().width < 24 || el.getBoundingClientRect().height < 24)
         .map((el) => el.outerHTML.slice(0, 80))`), []);
@@ -231,7 +261,7 @@ try {
       await goto(url);
       const controls = await run(`(() => {
         window.controls = [...document.querySelectorAll("a[href], button, input, select, textarea, summary, [tabindex]")]
-          .filter((el) => !el.disabled && el.tabIndex >= 0 && el.checkVisibility() && !(el.type === "radio" && !el.checked));
+          .filter((el) => !el.disabled && el.tabIndex >= 0 && el.checkVisibility({ visibilityProperty: true }) && !(el.type === "radio" && !el.checked));
         return controls.length;
       })()`);
       const stops = [];
@@ -276,6 +306,277 @@ try {
           await press(key);
           assert.equal(await shown(`${root} [role=menu]`), false, why);
         }
+      });
+
+      await test(`std/${kit}: a list inside a menu is worked with the keyboard`, async () => {
+        await goto(url);
+        const [file, share] = kit === "uikit" ? ["#file-menu-2", "#share-menu-2"] : ["#file-menu", "#share-menu"];
+        const open = async () => [await shown(file), await shown(share)];
+        await focus(`[popovertarget=${file.slice(1)}]`);
+        await press("Enter");
+        await settled();
+        assert.deepEqual((await read(file)).filter((n) => READ.has(n.role.value)).map(stated), ["menu File", "menuitem New", "menuitem Share", "menuitem Print"]);
+        await press("s");
+        await press("ArrowRight");
+        await settled();
+        assert.deepEqual([await focused(), await open()], ["By mail", [true, true]]);
+        const beside = await run(`(() => { const [a, b] = ["[popovertarget=${share.slice(1)}]", "${share}"].map((s) => document.querySelector(s).getBoundingClientRect()); return b.left >= a.right - 1 && Math.abs(b.top - a.top) < 12; })()`);
+        assert.equal(beside, true, "the list stands beside its item");
+        await press("ArrowDown");
+        await press("ArrowDown");
+        assert.equal(await focused(), "By mail", "the arrow keys stay in the list");
+        for (const key of ["ArrowLeft", "Escape"]) {
+          await press(key);
+          assert.deepEqual([await focused(), await open()], ["Share", [true, false]], key);
+          await press("Enter");
+          await settled();
+          assert.equal(await focused(), "By mail");
+        }
+        await press("Enter");
+        assert.deepEqual([await focused(), await open()], ["File", [false, false]], "a chosen item closes both lists");
+      });
+
+      await test(`std/${kit}: a list inside a menu opens under a resting pointer`, async () => {
+        await goto(url);
+        const [file, share] = kit === "uikit" ? ["#file-menu-2", "#share-menu-2"] : ["#file-menu", "#share-menu"];
+        const over = async (selector) => {
+          const at = await run(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+          await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+          await run("new Promise((done) => setTimeout(done, 300))");
+        };
+        await click(`[popovertarget=${file.slice(1)}]`);
+        await over(`[popovertarget=${share.slice(1)}]`);
+        assert.equal(await shown(share), true);
+        await click(`[popovertarget=${share.slice(1)}]`);
+        assert.equal(await shown(share), true, "a click after the pointer rested leaves it open");
+        await over(`${share} [role=menuitem]`);
+        assert.equal(await shown(share), true);
+        await over(`${file} > [role=menuitem]`);
+        assert.deepEqual([await shown(file), await shown(share), await focused()], [true, false, "New"]);
+      });
+
+      await test(`std/${kit}: a right click opens the menu of its place`, async () => {
+        await goto(url);
+        const menu = kit === "uikit" ? "#row-menu-2" : "#row-menu";
+        const at = await click(`[data-menu=${menu.slice(1)}] a`, true, "right");
+        await run("new Promise((done) => setTimeout(done, 100))");
+        assert.deepEqual((await read(menu)).filter((n) => READ.has(n.role.value)).map(stated), ["menu Row", "menuitem Copy", "menuitem Delete"]);
+        assert.equal(await focused(), "Copy");
+        const off = await run(`(() => { const r = document.querySelector("${menu}").getBoundingClientRect(); return [r.left - ${at.x}, r.top - ${at.y}].map(Math.abs); })()`);
+        assert.ok(off.every((d) => d < 2), String(off));
+        await press("Escape");
+        assert.equal(await shown(menu), false);
+        await focus(`[data-menu=${menu.slice(1)}] a`);
+        await run(`document.activeElement.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: innerWidth - 2, clientY: innerHeight - 2 }))`);
+        await run("new Promise((done) => setTimeout(done, 100))");
+        assert.equal(await run(`(() => { const r = document.querySelector("${menu}").getBoundingClientRect(); return r.right <= innerWidth && r.bottom <= innerHeight; })()`), true, "it stays in the window");
+        await press("ArrowDown");
+        await press("Enter");
+        assert.deepEqual([await shown(menu), await focused()], [false, "Invoice 12"]);
+      });
+
+      await test(`std/${kit}: a command palette opens by its keys and runs what is found`, async () => {
+        await goto(url);
+        const [palette, terms, keys] = kit === "uikit" ? ["#palette-2", "#terms-2", 10] : ["#palette", "#terms", 2];
+        await press("k", keys);
+        assert.deepEqual((await read()).filter((n) => READ.has(n.role.value)).map(stated), [
+          "dialog Commands", "button Close", "link First part", "link Second part", "button Read the terms",
+        ]);
+        assert.equal(await run("document.activeElement.type"), "search");
+        await send("Input.insertText", { text: "sec" });
+        assert.deepEqual(await run(`[...document.querySelectorAll("${palette}-list :is(a, legend, button)")].filter((el) => el.checkVisibility()).map((el) => el.textContent.trim())`), ["Pages", "Second part"]);
+        await press("Enter");
+        assert.deepEqual([await query(`${palette}[open]`), await run("location.hash")], [false, "#second"]);
+        await press("k", keys);
+        assert.equal(await run(`document.querySelector("${palette} [type=search]").value`), "");
+        await send("Input.insertText", { text: "terms" });
+        await press("ArrowDown");
+        assert.equal(await focused(), "Read the terms");
+        await press("Enter");
+        assert.deepEqual([await query(`${palette}[open]`), await query(`${terms}:modal`)], [false, true]);
+        await run('history.replaceState(null, "", "/")');
+      });
+
+      await test(`std/${kit}: a menu bar is one stop, and arrow keys go along it and into its lists`, async () => {
+        await goto(url);
+        const x = kit === "uikit" ? "-2" : "";
+        const bar = `${root} [role=menubar]`;
+        const lists = () => run(`[...document.querySelectorAll("${bar} :popover-open")].map((m) => m.id).join()`);
+        const stops = () => run(`[...document.querySelectorAll("${bar} > [role=menuitem], ${bar} > div > [role=menuitem]")].map((i) => i.tabIndex)`);
+        assert.deepEqual(await stops(), [0, -1, -1]);
+        await run(`document.querySelector("${bar}").scrollIntoView({ block: "center" })`);
+        await focus(`${bar} [role=menuitem]`);
+        const met = [];
+        for (const key of ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowDown", "ArrowRight", "ArrowLeft", "End", "ArrowRight", "ArrowLeft", "ArrowRight", "ArrowRight", "ArrowRight"]) {
+          await press(key);
+          await settled();
+          met.push([await focused(), await lists()].filter(Boolean).join());
+        }
+        assert.deepEqual(met, [
+          "Edit", "Help", "Files", `New file,bar-file${x}`, `Undo,bar-edit${x}`, `New file,bar-file${x}`, `Recent,bar-file${x}`,
+          `One,bar-file${x},bar-recent${x}`, `Recent,bar-file${x}`, `One,bar-file${x},bar-recent${x}`, `Undo,bar-edit${x}`, "Help",
+        ]);
+        assert.deepEqual(await stops(), [-1, -1, 0]);
+        await press("ArrowLeft");
+        await press("ArrowDown");
+        await settled();
+        const under = await run(`(() => { const [a, b] = ["[popovertarget=bar-edit${x}]", "#bar-edit${x}"].map((s) => document.querySelector(s).getBoundingClientRect()); return b.top >= a.bottom - 1 && Math.abs(b.left - a.left) < 2; })()`);
+        assert.equal(under, true, "a list stands under its item");
+        await press("Escape");
+        assert.deepEqual([await focused(), await lists()], ["Edit", ""]);
+        await click(`[popovertarget=bar-edit${x}]`);
+        await settled();
+        assert.equal(await lists(), `bar-edit${x}`);
+        await click(`[popovertarget=bar-edit${x}]`);
+        assert.equal(await lists(), "", "a second click closes the list");
+      });
+
+      await test(`std/${kit}: a panel of links opens from the navigation and closes on a link`, async () => {
+        await goto(url);
+        const panel = kit === "uikit" ? "#nav-docs-2" : "#nav-docs";
+        await focus(`[popovertarget=${panel.slice(1)}]`);
+        await press("Enter");
+        assert.deepEqual((await read(panel)).filter((n) => READ.has(n.role.value)).map(stated), ["list Docs", "link Guide", "link Library"]);
+        await press("Tab");
+        assert.equal(await focused(), "Guide");
+        await press("Enter");
+        assert.deepEqual([await shown(panel), await run("location.hash")], [false, "#first"]);
+        await run('history.replaceState(null, "", "/")');
+      });
+
+      await test(`std/${kit}: a card shows on focus and under the pointer, holds links and closes on Escape`, async () => {
+        await goto(url);
+        const card = kit === "uikit" ? "#ada-card-2" : "#ada-card";
+        const link = `[aria-details=${card.slice(1)}]`;
+        const wait = (ms) => run(`new Promise((done) => setTimeout(done, ${ms}))`);
+        const seen = () => run(`getComputedStyle(document.querySelector("${card}")).visibility === "visible"`);
+        const over = async (selector) => {
+          const at = await run(`(() => { const el = document.querySelector("${selector}"); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+          await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+          await wait(300);
+        };
+        assert.equal(await seen(), false);
+        await focus(link);
+        await wait(300);
+        assert.equal(await seen(), true);
+        await press("Tab");
+        assert.equal(await focused(), "Her posts");
+        await press("Escape");
+        assert.equal(await seen(), false);
+        await focus("[data-cycle]");
+        await run(`document.querySelector("${link}").scrollIntoView({ block: "center" })`);
+        await over(link);
+        assert.equal(await seen(), true);
+        await over(`${card} a`);
+        assert.equal(await seen(), true, "the pointer may go into the card");
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+        await wait(300);
+        assert.equal(await seen(), false);
+      });
+
+      await test(`std/${kit}: slides go by button, by key and by hand`, async () => {
+        await goto(url);
+        const box = `${root} [data-of=Carousel]`;
+        const place = () => run(`document.querySelector("${box} [data-place]").textContent`);
+        const rests = () => run("new Promise((done) => setTimeout(done, 700))");
+        await run(`document.querySelector("${box}").scrollIntoView({ block: "center" })`);
+        assert.equal(await place(), "1 of 3");
+        await focus(`${box} [data-slide="1"]`);
+        await press("Enter");
+        await rests();
+        assert.deepEqual([await place(), await run('document.querySelector("body > [role=status]")?.textContent')], ["2 of 3", "2 of 3"]);
+        await press("Enter");
+        await rests();
+        assert.deepEqual([await place(), await run('document.activeElement.getAttribute("aria-disabled")')], ["3 of 3", "true"]);
+        await focus(`${box} [data-slides]`);
+        await press("ArrowLeft");
+        await rests();
+        assert.equal(await place(), "2 of 3", "the browser scrolls a row with focus");
+      });
+
+      await test(`std/${kit}: the bar between two panes moves by key and by pointer`, async () => {
+        await goto(url);
+        const bar = `${root} [role=separator][aria-valuenow]`;
+        const at = () => run(`Number(document.querySelector("${bar}").getAttribute("aria-valuenow"))`);
+        const share = () => run(`(() => { const b = document.querySelector("${bar}"); return Math.round((100 * b.previousElementSibling.getBoundingClientRect().width) / b.parentElement.getBoundingClientRect().width); })()`);
+        assert.equal(await at(), 25);
+        const met = [];
+        await focus(bar);
+        for (const key of ["ArrowRight", "ArrowLeft", "ArrowLeft", "ArrowLeft", "End", "Home"]) {
+          await press(key);
+          met.push(await at());
+        }
+        assert.deepEqual(met, [30, 25, 20, 20, 90, 20]);
+        const from = await run(`(() => { const b = document.querySelector("${bar}"); b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect(), p = b.parentElement.getBoundingClientRect(); return { x: r.x + 2, y: r.y + 4, half: p.x + p.width / 2 }; })()`);
+        await send("Input.dispatchMouseEvent", { type: "mousePressed", x: from.x, y: from.y, button: "left", clickCount: 1 });
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.half, y: from.y, button: "left", buttons: 1 });
+        await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: from.half, y: from.y, button: "left", clickCount: 1 });
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: from.y });
+        assert.equal(await at(), 50, "the bar stays where it was let go");
+        assert.ok(Math.abs((await share()) - 50) <= 1);
+      });
+
+      await test(`std/${kit}: a group of checkboxes is checked as one`, async () => {
+        await goto(url);
+        const name = kit === "uikit" ? "where-2" : "where";
+        const all = `${root} [data-all]`;
+        const sent = () => run(`new FormData(document.querySelector("[name=${name}]").form).getAll("${name}").join()`);
+        const state = () => run(`(() => { const a = document.querySelector("${all}"); return [a.checked, a.indeterminate]; })()`);
+        assert.deepEqual([await sent(), await state()], ["ee", [false, true]]);
+        await focus(all);
+        await press(" ");
+        assert.deepEqual([await sent(), await state()], ["ee,lv", [true, false]]);
+        await press(" ");
+        assert.deepEqual([await sent(), await state()], ["", [false, false]]);
+        await run(`document.querySelector("${all}").form.reset()`);
+        await settled();
+        assert.deepEqual([await sent(), await state()], ["ee", [false, true]]);
+        const groups = () => run(`[...document.querySelectorAll("${root} [data-all]")].map((a) => (a.indeterminate ? "some" : a.checked ? "all" : "none")).join()`);
+        await run(`window.changes = []; document.querySelector("[name=${name}]").form.addEventListener("change", (e) => window.changes.push([e.target.value, e.target.form.querySelectorAll("[name=${name}]:checked").length].join(":")))`);
+        await focus(`${root} [data-all][aria-label=Americas]`);
+        await press(" ");
+        assert.deepEqual([await sent(), await groups()], ["ee,ca,us,mx,br,pe", "some,all,all"]);
+        assert.deepEqual(await run("window.changes"), ["on:1", "ca:6", "us:6", "mx:6", "br:6", "pe:6"], "each change is told once all are made");
+        await focus(`${root} [data-all][aria-label=South]`);
+        await press(" ");
+        assert.deepEqual([await sent(), await groups()], ["ee,ca,us,mx", "some,some,none"]);
+        await focus(`${root} [data-all][aria-label=Americas]`);
+        await press(" ");
+        assert.deepEqual([await sent(), await groups()], ["ee,ca,us,mx,br,pe", "some,all,all"]);
+        await press(" ");
+        assert.deepEqual([await sent(), await groups()], ["ee", "some,none,none"]);
+      });
+
+      await test(`std/${kit}: tags are added and removed with the keyboard`, async () => {
+        await goto(url);
+        const name = kit === "uikit" ? "labels-2" : "labels";
+        const held = () => run(`new FormData(document.getElementById("${name}").form).get("${name}")`);
+        const tags = () => run(`[...document.querySelectorAll("${root} [data-tag]")].map((b) => b.dataset.tag).join()`);
+        const said = () => run(`new Promise((done) => setTimeout(() => done(document.querySelector("body > [role=status]")?.textContent), 200))`);
+        assert.deepEqual([await held(), await tags()], ["art, books", "art,books"]);
+        await run(`document.getElementById("${name}").form.addEventListener("submit", (e) => { e.preventDefault(); window.sent = true; })`);
+        await focus(`#${name}-entry`);
+        await send("Input.insertText", { text: "music" });
+        await press("Enter");
+        assert.deepEqual([await held(), await run("window.sent === true"), await said()], ["art, books, music", false, "Added: music"]);
+        await send("Input.insertText", { text: "film, art," });
+        assert.equal(await held(), "art, books, music, film");
+        await press("Backspace");
+        assert.equal(await run("document.activeElement.dataset.tag"), "film");
+        await press("Backspace");
+        assert.deepEqual([await held(), await said(), await run("document.activeElement.id")], ["art, books, music", "Removed: film", `${name}-entry`]);
+        await press("ArrowLeft");
+        await press("Home");
+        await press("Delete");
+        assert.deepEqual([await tags(), await run("document.activeElement.dataset.tag")], ["books,music", "books"]);
+        await click(`${root} [data-tag=music]`);
+        assert.equal(await held(), "books");
+        await send("Input.insertText", { text: "late" });
+        await focus("[data-cycle]");
+        assert.equal(await held(), "books, late", "what is typed is not lost");
+        await run(`document.getElementById("${name}").form.reset()`);
+        await settled();
+        assert.equal(await tags(), "art,books");
       });
 
       await test(`std/${kit}: a dialog takes the focus, holds the page still and gives the focus back`, async () => {
@@ -530,6 +831,24 @@ try {
       assert.equal(await run('document.querySelector("[name=view]:checked").value'), "a");
     });
 
+    await test("a code is one field, held to its length and its digits", async () => {
+      await goto(url);
+      await focus("#code");
+      await send("Input.insertText", { text: "1234567" });
+      assert.deepEqual(await run('(() => { const c = document.querySelector("#code"); return [c.value, c.validity.valid, c.scrollLeft]; })()'), ["123456", true, 0]);
+      await run('document.querySelector("#code").value = "12a"');
+      assert.equal(await run('document.querySelector("#code").validity.patternMismatch'), true);
+    });
+
+    await test("a rating is a group of radio buttons", async () => {
+      await goto(url);
+      await focus("[name=stay-rating]:checked");
+      await press("ArrowRight");
+      assert.equal(await run('new FormData(document.querySelector("[name=stay-rating]").form).get("stay-rating")'), "4");
+      const filled = await run(`[...document.querySelectorAll("[data-of=Rating] label")].map((l) => getComputedStyle(l, "::before").content.includes("\u2605"))`);
+      assert.deepEqual(filled, [true, true, true, true, false]);
+    });
+
     await test("a popover closes on Escape and gives the focus back", async () => {
       await goto(url);
       await focus("[popovertarget=share]");
@@ -595,12 +914,15 @@ try {
       await send("Emulation.clearDeviceMetricsOverride");
     });
 
+    await test("no handler threw in all of the above", () => assert.deepEqual([...new Set(thrown)], []));
+
     await test("without a script the menu, the dialog and the tabs work, and what needs one is not shown", async () => {
       await send("Emulation.setScriptExecutionDisabled", { value: true });
       await goto(url);
       assert.deepEqual([await shown("[data-copy]"), await shown("[data-cycle]")], [false, false]);
       await click("[aria-haspopup=menu]", false);
       assert.equal(await shown("#page-menu"), true);
+      assert.deepEqual([await shown("#labels"), await shown("#labels-entry")], [true, false]);
       assert.deepEqual([await shown("#country"), await rowsIn("#country-list")], [false, ["Estonia", "Latvia", "Norway", "Åland"]]);
       await press("Escape");
       await click("[command=show-modal]", false);

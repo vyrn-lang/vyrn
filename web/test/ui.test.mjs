@@ -4,7 +4,7 @@
 // Run: node --test web/test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addMonths, dayOf, holds, idOf, moveBy, nearestSource, nextWith, textOf, weeksOf } from "../vyrn-ui.js";
+import { addMonths, dayOf, holds, idOf, isShortcut, moveBy, nearestSource, nextWith, tagsIn, textOf, weeksOf } from "../vyrn-ui.js";
 
 test("arrow keys wrap, and Home and End reach the ends", () => {
   assert.deepEqual(["ArrowRight", "ArrowLeft", "Home", "End"].map((k) => moveBy(k, 2, 3)), [0, 1, 0, 2]);
@@ -61,4 +61,16 @@ test("a search finds every word, whatever the case and the accents", () => {
   assert.ok(holds("Reykjav\u00edk, Iceland", "ICE reykjavik"));
   assert.ok(!holds("Oslo", "osl bergen"));
   assert.ok(holds("Oslo", ""));
+});
+
+test("a shortcut is its key and exactly its modifiers", () => {
+  const e = (key, on = {}) => ({ key, code: "KeyK", ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...on });
+  assert.equal(isShortcut("Control+K Meta+K", e("k", { metaKey: true })), true);
+  assert.equal(isShortcut("Control+K", e("K", { ctrlKey: true, shiftKey: true })), false);
+  assert.equal(isShortcut("Control+K", e("\u043b", { ctrlKey: true })), true, "a Cyrillic keyboard");
+  assert.equal(isShortcut("Control+K", e("t", { ctrlKey: true })), false, "a Dvorak keyboard has another letter there");
+});
+
+test("tags are trimmed and stand once", () => {
+  assert.deepEqual(tagsIn(" art,, new books ,art"), ["art", "new books"]);
 });

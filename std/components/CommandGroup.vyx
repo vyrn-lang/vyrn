@@ -1,0 +1,9 @@
+<script>
+props {
+    /// The heading of the commands in the group.
+    label: String,
+}
+</script>
+<template>
+<fieldset><legend>{{ label }}</legend><slot/></fieldset>
+</template>

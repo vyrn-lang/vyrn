@@ -1,0 +1,44 @@
+import { print } from "std/io"
+
+fn inside(at: Array<Int64>, xs: Array<Int64>) -> Bool where value ==> all(k in 0..at.length, at[k] < xs.length) {
+    let mut i = 0
+    while i < at.length where 0 <= i && all(k in 0..i, at[k] < xs.length) {
+        if at[i] >= xs.length {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn read(at: Array<Int64>, xs: Array<Int64> where inside(at, value), j: Int64) -> Int64 {
+    if j < 0 || j >= at.length {
+        return 0
+    }
+    if at[j] < 0 {
+        return 0
+    }
+    return xs[at[j]]
+} proof {
+    case index => omega
+}
+
+fn pick(at: Array<Int64>, xs: Array<Int64>) -> Option<Int64> where value == Some(i) ==> inside(at, xs) {
+    if xs.length > 0 {
+        let a = xs[0]
+        return Some(0)
+    }
+    return None
+} proof {
+    case index => omega
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [1, 2]
+    let at: Array<Int64> = [100000000]
+    match pick(at, xs) {
+        Some(i) => print(read(at, xs, i).toString()),
+        None => print("none"),
+    }
+    return 0
+}

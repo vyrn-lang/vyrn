@@ -104,6 +104,74 @@ type DateText = String where value =~ "|[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-
 
 A date as `YYYY-MM-DD`, or "" for none.
 
+## CheckNode
+
+```vyrn
+type CheckNode = { value: String, label: String, open: Bool, children: Array<CheckNode> }
+```
+
+A row of a `<CheckTree>`. One with `children` is a group, `open` from the start or not,
+whose own `value` tells it from the other rows and is not sent.
+
+## Share
+
+```vyrn
+type Share = String where value =~ "1/4|1/3|1/2|2/3|3/4"
+```
+
+The share of a `<Splitter>` that its first pane has at the start.
+
+## percentOf
+
+```vyrn
+fn percentOf(share: Share) -> Int64
+```
+
+`share` in percent, rounded.
+
+## barOrientation
+
+```vyrn
+fn barOrientation(stacked: Bool) -> String
+```
+
+The `aria-orientation` of the bar between two panes: that of the bar, which crosses the
+direction the panes stand in.
+
+## Tag
+
+```vyrn
+type Tag = String where value =~ "[^,]+"
+```
+
+One text of a `<TagsInput>`. A comma stands between two, so none holds one.
+
+## tagText
+
+```vyrn
+fn tagText(tags: Array<Tag>) -> String
+```
+
+`tags` as the text a `<TagsInput>` holds and a form sends.
+
+## tagsOf
+
+```vyrn
+fn tagsOf(text: String) -> Array<Tag>
+```
+
+The tags in `text`, which a form sent for a `<TagsInput>`, each once and in order.
+
+## Shortcut
+
+```vyrn
+type Shortcut = String where value =~ "|(Control|Alt|Meta)\\+(Shift\\+)?[A-Z0-9]( (Control|Alt|Meta)\\+(Shift\\+)?[A-Z0-9])*"
+```
+
+Keys that press a button from anywhere on the page, or "" for none, with a space between
+two choices. One of `Control`, `Alt` and `Meta` is part of each, since a letter alone is
+what a reader types and what speech input sends.
+
 ## ToastSeconds
 
 ```vyrn

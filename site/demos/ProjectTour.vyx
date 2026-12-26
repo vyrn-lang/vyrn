@@ -1,0 +1,7 @@
+<template>
+<Carousel id="project-tour" label="A tour of a project">
+    <p><strong>vyrn.json</strong> names the project and what it depends on.</p>
+    <p><strong>app/routes</strong> holds a file for each page.</p>
+    <p><strong>out</strong> is the website that the build writes.</p>
+</Carousel>
+</template>

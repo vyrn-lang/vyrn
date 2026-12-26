@@ -1,0 +1,30 @@
+<script>
+props {
+    /// The id of the card.
+    id: String,
+    /// The address the link goes to.
+    href: String,
+    /// The text of the link.
+    label: String,
+}
+</script>
+<template>
+<span class="holder"><a :href="href" :aria-details="id">{{ label }}</a><span class="card" data-card :id="id"><slot/></span></span>
+</template>
+<style>
+.holder { display: inline-block; anchor-name: --card; anchor-scope: --card; }
+.card {
+    display: block;
+    position: absolute;
+    position-anchor: --card;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    z-index: 1;
+    width: max-content;
+    max-width: min(20rem, 100vw);
+    visibility: hidden;
+    transition: visibility 0s 0.2s;
+}
+.holder:is(:hover, :focus-within) > .card:not([data-state="closed"]) { visibility: visible; }
+.card[data-state="closed"] { transition: none; }
+</style>

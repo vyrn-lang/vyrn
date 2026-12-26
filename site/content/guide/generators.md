@@ -2,7 +2,7 @@
 title: "Generators and annotations"
 description: "Write a function that writes code. It runs while the program compiles, and its result is an ordinary module."
 group: "Programs"
-order: 8
+order: 9
 ---
 
 ## A function that writes code {#genfn}
