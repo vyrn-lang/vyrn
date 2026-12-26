@@ -3421,6 +3421,9 @@ impl<'a> Checker<'a> {
                 {
                     return Err(cerr!(line, MergeNeedsRecords));
                 }
+                if [a, b].iter().any(|t| crate::types::is_tuple(t, self)) {
+                    return Err(cerr!(line, MergeTuple));
+                }
             }
             Type::Partial(base) => {
                 self.ensure_type_exists(base, line)?;
@@ -3958,6 +3961,9 @@ impl<'a> Checker<'a> {
                 if !(t.line == 0 && gen) {
                     self.ensure_type_exists(&f.ty, t.line)?;
                 }
+            }
+            if positional(fields) && t.predicate.is_some() {
+                return Err(cerr!(t.line, TupleRule, name = &t.name));
             }
             let binds = fields.iter().map(|f| (f.name.clone(), f.ty.clone()));
             self.check_predicate(t, "cross-field", binds)?;
@@ -6026,6 +6032,7 @@ impl<'a> Checker<'a> {
                     let ((line, col), end) = (f.at, f.at.1 + f.width);
                     return Err(match &f.why {
                         Why::Unbound(name) => cerr_at!(line, (col, end), PatternUnbound, name),
+                        Why::Twice(name) => cerr_at!(line, (col, end), PatternNameTwice, name),
                         Why::Unreached => cerr_at!(line, (col, end), PatternUnreached),
                         Why::Cases(count) => {
                             let limit = crate::patterns::CASES;
@@ -6326,6 +6333,37 @@ impl<'a> Checker<'a> {
         (imp.methods.iter()).any(|m| imp.member(&m.name).as_deref() == Some(frame.name.as_str()))
     }
 
+    /// Checks `(a, b)`. Each part is read as the one the expected tuple has in its
+    /// place, and has that type where it fits it.
+    fn check_tuple(
+        &self,
+        fields: &[(String, Expr)],
+        line: usize,
+        scope: &Scope,
+        expected: Option<&Type>,
+        fn_ret: Option<&Type>,
+    ) -> Result<Type, Diagnostic> {
+        let wanted = expected
+            .and_then(|t| crate::types::record_fields(t, self))
+            .filter(|fs| positional(fs) && fs.len() == fields.len());
+        let mut parts = Vec::with_capacity(fields.len());
+        for (i, (_, value)) in fields.iter().enumerate() {
+            let want = wanted.as_ref().map(|fs| &fs[i].ty);
+            let got = self.expr(value, scope, want, fn_ret)?;
+            let Some(want) = want.filter(|w| self.open_params(w).is_empty()) else {
+                parts.push(got);
+                continue;
+            };
+            self.prove_coercion(value, want, line)?;
+            self.prove_string_interpolation(value, want, scope, fn_ret, line)?;
+            parts.push(match self.coercible(&got, want) {
+                true => want.clone(),
+                false => got,
+            });
+        }
+        Ok(Type::tuple(parts))
+    }
+
     /// Checks `Name { field: expr, ... }`, solving a generic record's
     /// parameters. An unknown or non-record type, or a field unknown, repeated
     /// or missing, is [`Checker::judged`].
@@ -6339,6 +6377,9 @@ impl<'a> Checker<'a> {
         expected: Option<&Type>,
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
+        if name == TUPLE {
+            return self.check_tuple(fields, line, scope, expected, fn_ret);
+        }
         let decl = self.decl(name);
         let private = decl.and_then(|d| d.first_private_field());
         if let Some(f) = private.filter(|_| !self.in_derived(scope)) {
@@ -6604,6 +6645,12 @@ impl<'a> Checker<'a> {
             (l, c) if c > 0 => (l, c),
             _ => (line, 0),
         };
+        if vname == TUPLE {
+            return match col {
+                0 => cerr!(line, NotTuple, ty = sty),
+                c => cerr_at!(line, (c, c + 1), NotTuple, ty = sty),
+            };
+        }
         let sp = self.spellings;
         let named = self.decl(vname).is_some();
         let vname = sp.written(vname);
@@ -6718,7 +6765,9 @@ impl<'a> Checker<'a> {
                 // Whether `_` may stand here is the core's rule too.
                 Pattern::Wild(_) | Pattern::Other => return Ok((Vec::new(), &[][..])),
             };
-            let Some(ev) = evs.iter().find(|v| v.name == vname) else {
+            // `(a, b)` is the one case of a tuple, whose name the type may give.
+            let tuple = vname == TUPLE && crate::types::is_tuple(sty, self);
+            let Some(ev) = evs.iter().find(|v| v.name == vname || tuple) else {
                 return Err(self.not_a_variant(&vname, sty, evs, line, at));
             };
             if let Some(m) = self.case_of(sty, &vname).filter(|_| !derived) {
@@ -6727,6 +6776,18 @@ impl<'a> Checker<'a> {
                     let at = if b.line == 0 { line } else { b.line };
                     self.field_visible(&m, &f.name, "match", at)?;
                 }
+            }
+            if tuple && ev.payload.len() != bind.len() {
+                let (want, got) = (ev.payload.len(), bind.len());
+                let (line, col) = at;
+                return Err(cerr_at!(
+                    line,
+                    (col, col + 1),
+                    TupleArity,
+                    ty = sty,
+                    want,
+                    got
+                ));
             }
             if ev.payload.len() != bind.len() {
                 return Err(cerr!(
@@ -9689,6 +9750,9 @@ impl<'a> Checker<'a> {
         };
         let ret = (**ret).clone();
         if params.len() != ptys.len() {
+            if let Some((ty, names)) = crate::types::takes_parts(params, ptys, self) {
+                return Err(cerr!(line, LambdaTuple, got = params.len(), ty, names));
+            }
             return Err(cerr!(
                 line,
                 LambdaArity,
@@ -10280,6 +10344,23 @@ impl<'a> Checker<'a> {
                     }
                     _ => Err(expected(subst)),
                 }
+            }
+            // A record's parameters bind by the fields of the argument's shape,
+            // under a name of its own or none.
+            Type::Record(pfs) if type_mentions_param(pty) => {
+                let Some(afs) = crate::types::record_fields(aty, self) else {
+                    return Err(cerr!(line, ArgExpected, pty, aty));
+                };
+                if !(top && !positional(&afs) || afs.len() == pfs.len()) {
+                    return Err(cerr!(line, ArgExpected, pty, aty));
+                }
+                for p in pfs {
+                    let Some(a) = afs.iter().find(|a| a.name == p.name) else {
+                        return Err(cerr!(line, ArgExpected, pty, aty));
+                    };
+                    self.unify_at(&p.ty, &a.ty, false, subst, line)?;
+                }
+                Ok(())
             }
             // `lazy T` takes what `fn() -> T` takes (`types::assignable`), so a
             // generic one binds as that. Any other argument keeps the rule below.

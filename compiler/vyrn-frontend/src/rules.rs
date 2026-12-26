@@ -504,6 +504,8 @@ rules! {
         it has no constructor: a `let` of the type checks a value";
     TransformerBaseNotRecord {} "the transformer's base must be a record type";
     TransformerFieldMissing { k } "field `{k}` is not in the transformer's base record";
+    MergeTuple {}
+        "`Merge` joins two records by the names of their fields, and a tuple's parts have none";
     MergeNeedsRecords {} "`Merge` requires two record types";
     PartialNeedsRecord {} "`Partial` requires a record type";
     MapKeyNeedsHashable { key }
@@ -656,6 +658,10 @@ rules! {
     PatternUnbound { name }
         "each side of `|` binds the same names: this one does not bind `{name}`, or the \
         first does not";
+    TupleRule { name }
+        "the parts of a tuple have no names for a rule to read: make `{name}` a record, \
+        `type {name} = {{ low: Int64, high: Int64 }} where low <= high`";
+    PatternNameTwice { name } "the pattern binds `{name}` twice, and a name holds one value";
     BinderIsVariant { name, ty }
         "`{name}` is a variant of {ty}, and a lone name here binds the payload: write \
         `{name}()` for the variant, or rename the binder";
@@ -675,6 +681,8 @@ rules! {
     PatternFieldTwice { field } "the pattern names the field `{field}` twice";
     PatternArity { vname, want, got }
         "variant `{vname}` has {want} payload(s), but the pattern binds {got}";
+    TupleArity { ty, want, got } "{ty} has {want} parts, and the pattern names {got}";
+    NotTuple { ty } "a pattern `(a, b)` takes a tuple apart, and this value is {ty}";
     IfNeedsElse {}
         "`if` used as an expression needs an `else` (every branch \
         must yield a value)";
@@ -871,6 +879,9 @@ rules! {
     ArgNotFn { callee, arg, vn }
         "`{callee}` argument {arg} expects a function; `{vn}` is \
         neither a lambda nor a known function";
+    LambdaTuple { got, ty, names }
+        "this lambda takes {got} parameters, and it is passed one tuple, {ty}: write \
+        `(({names})) -> ..` to name the parts";
     LambdaArity { got, exp, want }
         "this lambda takes {got} parameter(s), but the expected \
         function type `{exp}` takes {want}";
@@ -1313,6 +1324,9 @@ rules! {
     LetMutPattern { variant }
         "`let mut {variant}(..)`: a pattern binder is a borrow of the \
         scrutinee's payload; bind it, then `copy()` what you mutate";
+    LetMutTuple {}
+        "a pattern binds names that do not change: write `let (a, b) = ..`, then \
+        `let mut` for the one you change";
     LetAlternatives {}
         "a `let` pattern takes no `|`: the rest of the block is its one body, so ask with \
         `if let` or `match`";

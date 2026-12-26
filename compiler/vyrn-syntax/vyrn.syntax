@@ -134,6 +134,7 @@ int = radix / digits !('.' digit / [eE])
 // An `int` past `Int64`'s maximum too, which a `UInt64` holds.
 whole = int
 exponent = [eE] [+\-]? digits
+// The host reads `0.1` right after a `.` as two numbers: `t.0.1`.
 number = q:(radix / digits ('.' digits)? exponent?) (!(alnum / '_') / ^NumberTail@q)
 
 string = q:'"""' (!'"""' strItem)* ('"""' / ^UnterminatedString@q)
@@ -242,7 +243,7 @@ Bound = Ident ':' Ident ('+' Ident)*
 Param = (?annotated Annotation* / &'@' ^AnnotationTarget)? Ident ':' Cap? Type Effects? ('where' Expr)? Default?
 Default = ?defaults '=' Expr / &'=' ^ParamDefault
 CapWord = 'read' / 'modify' / 'consume'
-Cap = &(CapWord (ident / 'fn')) CapWord
+Cap = &(CapWord (ident / '(' / 'fn')) CapWord
 Ret = '->' ( &('consume' (ident / '(' / 'fn')) ^ConsumeResult
            / &(('read' / 'modify') (ident / '(' / 'fn')) ^FreeFnCapability(name=name)!
            / Type )
@@ -358,12 +359,14 @@ OFn = 'fn' name:DeclName TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self'
 
 Type = Inter ('|' Inter)*
 Inter = TypeAtom ('&' TypeAtom)*
-nest TypeAtom = RecordType / FnType / Literal / DottedType / NamedType
+nest TypeAtom = RecordType / FnType / Literal / TupleType / DottedType / NamedType
+// `(A, B)` is the record of two fields known by position; `(A)` groups.
+TupleType = '(' Type (',' Type)* ')'
 // The one value a literal type holds, and what a literal arm compares with.
 Literal = plainStr / '-'? whole / 'true' / 'false'
 // A declaration's type argument: a type, a constant, `true` or `false`, which the checker
 // holds to the parameter's kind. Arithmetic over constants is a constant.
-TypeArg = &(int !'|' / '(' / ('min' / 'max') '(' / ident ('.' ident)? ('+' / '-' / '*' / '/' / '%')) Const / ('true' / 'false') !'|' / 'self' / Type
+TypeArg = &'(' @(TupleType !('+' / '-' / '*' / '/' / '%')) / &(int !'|' / '(' / ('min' / 'max') '(' / ident ('.' ident)? ('+' / '-' / '*' / '/' / '%')) Const / ('true' / 'false') !'|' / 'self' / Type
 Const = CTerm (('+' / '-') CTerm)*
 CTerm = CAtom (('*' / '/' / '%') CAtom)*
 CAtom = int / '(' Const ')' / ('min' / 'max') '(' Const (',' Const)* ')' / Ident ('.' Ident)?
@@ -405,7 +408,8 @@ nest Block = '{' many BItem until ('}' / eof) recover stmt '}'
 BItem = doc / ';' / ?quote &(splice !nonl ('(' / '[')) (@Stmt / splice) / Stmt
 Stmt = Let / Return / Break / Continue / If / While / For / Region / Drop / Assign / ExprStmt
 Let = l:'let' ( &('mut' ident ('(' / '{')) 'mut' v:ident ^LetMutPattern(variant=v)@(l,v)
-              / &(ident ('.' ident)* ('(' / '{')) RefLet
+              / &('mut' '(') 'mut' p:'(' ^LetMutTuple@(l,p)
+              / &('(' / ident ('.' ident)* ('(' / '{')) RefLet
               / 'mut'? Ident (':' Type ('where' Expr)?)? '=' Expr ';'? )
 RefLet = Pattern '=' Expr ('else' Block)? ';'?
 Return = 'return' (&(';' / '}' / eof) / Expr) ';'?
@@ -415,7 +419,9 @@ If = 'if' ('let' Pattern '=' +nostruct(Expr) Block Else? / +nostruct(Expr) Block
 Else = 'else' ('if' ('let' Pattern '=' +nostruct(Expr) Block Else? / +nostruct(Expr) Block Else?) / Block)
 While = 'while' ('let' Pattern '=' +nostruct(Expr) Block / +nostruct(Expr) ('where' +nostruct(Expr))? Block)
 // `for i in a..b` counts from `a` to the value before `b`.
-For = 'for' Ident 'in' (&('consume' ident) 'consume' +nostruct(Expr) / +nostruct(Expr ('..' Expr)?)) Block
+For = 'for' Binding 'in' (&('consume' ident) 'consume' +nostruct(Expr) / +nostruct(Expr ('..' Expr)?)) Block
+// A name, or the parts of a tuple or a record by name.
+Binding = &('(' / ident ('.' ident)* '{') PatAtom / Ident
 Region = 'region' Block
 Drop = 'drop' Ident ';'?
 Assign = &((ident / 'self') Store) (Ident / 'self') Store Expr ';'?
@@ -456,7 +462,8 @@ ForkTail = 'fork' Postfix
 // and its refusal spells the receiver as written.
 Postfix = r:(Primary many Link until !('?' / '.' / '[' / &('::' ident '.' ident '(')) recover nest)
           (c:'::' p:Ident ^ProtocolCallNoValue(receiver=r, protocol=p)@c)?
-Link = '?' / '.' Ident Args? / '[' -nostruct(Expr) ']' / '::' Ident '.' Ident Args
+// `t.0` is the first part of a tuple.
+Link = '?' / '.' (int / Ident Args?) / '[' -nostruct(Expr) ']' / '::' Ident '.' Ident Args
 Args = '(' -nostruct(list Expr sep ',' until ')') ')'
 
 Primary = &(ident '->') Lambda
@@ -475,7 +482,7 @@ Primary = &(ident '->') Lambda
         / !?nostruct &('self' '.' ident '{') NsStruct
         / 'self'
         / !?nostruct &'(' &(VarHead '.' ident '{') NsStruct
-        / '(' -nostruct(Expr) ')'
+        / '(' -nostruct(Expr (',' Expr)*) ')'
         fail ^UnexpectedToken(found=found)!
 // `forall j: K, P` binds `j` over `K` to the end of the clause.
 Forall = 'forall' Ident ':' Type ',' Expr
@@ -490,15 +497,18 @@ Fallible = '?'
 TypeArgs = '<' TypeArg (',' TypeArg)* '>'
 StructBody = '{' -nostruct(Alone / list SField sep ',' until '}') '}'
 SField = Ident ':' Expr
-LambdaHead = '(' ')' '->' / '(' ident (',' ident)* (':' / ')' '->')
+LambdaHead = '(' ')' '->' / '(' HeadPart (',' HeadPart)* (':' / ')' '->')
+// A parameter as the lookahead reads it: a name or a pattern that is no variant.
+nest HeadPart = '(' HeadPart (',' HeadPart)* ')' / ident (('.' ident)* '{' list HeadField sep ',' until '}' '}')?
+HeadField = ident (':' HeadPart)?
 Lambda = (ident / '(' list LambdaParam sep ',' until ')' ')') '->' (Block / -nostruct(Expr))
-LambdaParam = Ident (':' Type)?
+LambdaParam = Binding (':' Type)?
 ArrayLit = '[' -nostruct( ':' ']' / ']'
                         / Expr ( ':' Expr (',' (&']' / Expr ':' Expr))* ']' / (',' (&']' / Expr))* ']' ) )
 Match = 'match' +nostruct(Expr) '{' (Alone / many Arm until ('}' / eof)) '}'
 Arm = Pattern '=>' (Block ','? / Expr (',' / ?quote &eof / &'}'))
 Pattern = PatAtom ('|' PatAtom)*
-nest PatAtom = Literal / Ident ('.' Ident)* ('(' list Pattern sep ',' until ')' ')' / '{' list PatField sep ',' until '}' '}')?
+nest PatAtom = '(' Pattern (',' Pattern)* ')' / Literal / Ident ('.' Ident)* ('(' list Pattern sep ',' until ')' ')' / '{' list PatField sep ',' until '}' '}')?
 PatField = Ident (':' Pattern)?
 IfExpr = i:'if' IfTail
 IfTail = &'let' ^IfLetExpr@(i,here) / +nostruct(Expr) IfBranch ('else' (i:'if' IfTail / IfBranch))?

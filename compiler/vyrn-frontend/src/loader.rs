@@ -10133,7 +10133,7 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
                 }
             }
             Expr::StructLit { name, line, .. } | Expr::TryConstruct { name, line, .. } => {
-                if !locals.contains(name) {
+                if !locals.contains(name) && name != TUPLE {
                     self.out.push((name.into(), *line, "type"));
                 }
             }
@@ -10160,7 +10160,7 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
         // The variant constructor is a reference; its binds are new locals. The
         // four built-in sum names have no declaration.
         if let Some(v) = a.pattern.case() {
-            if !locals.contains(v) && !is_sum_arm(v) {
+            if !locals.contains(v) && !is_sum_arm(v) && v != TUPLE {
                 self.out.push((v.into(), line, "variant"));
             }
         }

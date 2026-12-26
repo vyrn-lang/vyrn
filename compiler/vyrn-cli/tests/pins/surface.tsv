@@ -8,12 +8,12 @@ Type::Unit	25	2	18	8	1	0	54
 Type::Named	51	4	12	36	12	5	120
 Type::Literal	2	2	0	3	0	0	7
 Type::Union	7	2	0	23	0	0	32
-Type::Record	15	4	6	23	1	5	54
+Type::Record	16	4	6	25	1	5	57
 Type::Omit	2	2	0	4	0	0	8
 Type::Pick	2	2	0	4	0	0	8
 Type::Merge	2	2	0	4	0	0	8
 Type::Partial	2	2	0	4	0	0	8
-Type::Enum	15	3	9	13	1	0	41
+Type::Enum	15	3	9	14	1	0	42
 Type::Param	37	3	2	5	7	2	56
 Type::App	34	9	39	48	8	5	143
 Type::Order	9	1	0	2	0	0	12
@@ -23,4 +23,4 @@ Type::Fn	29	4	20	10	2	0	65
 Type::Lazy	5	2	2	6	0	0	15
 Type::Never	3	3	2	1	1	0	10
 Type::Err	94	1	0	4	2	0	101
-all	415	64	256	254	46	21	1056
+all	416	64	256	257	46	21	1060

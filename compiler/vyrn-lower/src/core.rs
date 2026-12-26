@@ -20,7 +20,7 @@ use vyrn_frontend::ast::Bound;
 use vyrn_frontend::ast::{
     ArmBody, At, BinOp, Binder, Block, CallForm, Capability, Expr, FnId, Function, Head, Id,
     Intrinsic, Kind, LambdaBody, Literal, Mark, MethodId, MethodSig, NodeId, Pattern, Program,
-    Sign, SourceBody, Speech, Step, Stmt, Type, TypeDecl, UnOp,
+    Sign, SourceBody, Speech, Step, Stmt, Type, TypeDecl, UnOp, TUPLE,
 };
 use vyrn_frontend::declared::{CapsOf, NameMemo, Owned};
 use vyrn_frontend::diagnostics::{Diagnostic, Fix};
@@ -1054,6 +1054,10 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
             }
             // Fields in written order, so the refusal names the first one the
             // reader sees; a missing field only once every value typed.
+            Expr::StructLit { name, fields, .. } if name == TUPLE => fields
+                .iter()
+                .try_for_each(|(_, v)| recorded(v).map(|_| ()))
+                .and(None),
             Expr::StructLit { name, fields, .. } => {
                 if !decls.contains_key(name) {
                     return Some(vyrn_frontend::sums::unknown_type(name));
@@ -1358,7 +1362,15 @@ fn fn_slot(
                     LambdaBody::Block(_) => None,
                 };
                 let says = match misfit(params.len(), None, got, &slot, &sp.reads(decls))? {
-                    Misfit::Arity(got, _) => rule!(LambdaArgArity, got, callee, n, want),
+                    Misfit::Arity(got, _) => {
+                        match vyrn_frontend::types::takes_parts(params, ptys, &sp.reads(decls)) {
+                            Some((ty, names)) => {
+                                let ([ty], []) = sp.say([ty], []);
+                                rule!(LambdaTuple, got, ty, names)
+                            }
+                            None => rule!(LambdaArgArity, got, callee, n, want),
+                        }
+                    }
                     Misfit::Returns(t, r) => {
                         let ([t, r], []) = sp.say([&t, &r], []);
                         rule!(LambdaReturns, t, callee, r)
@@ -6395,7 +6407,9 @@ impl<'a> Builder<'a> {
     }
 
     /// Lowers the `match` `m` on a record as its one arm, whose binders read the
-    /// fields of a place, or take them out of a value the construct owns. An `else`
+    /// fields of a place, or take them out of a value the construct owns. A tuple
+    /// written there is not built: each binder is of its part, read where it is a
+    /// place, as a `match` on that part alone reads it. An `else`
     /// under it never runs, so it is not lowered. With `ret`, a `return`'s line,
     /// the arm ends in the return; without it the arm stores its value in the name
     /// this answers.
@@ -6425,18 +6439,37 @@ impl<'a> Builder<'a> {
             None => Some(self.temp(ty.clone(), line)),
             Some(_) => None,
         };
-        let (from, takes) = self.apart(scrutinee, mid, out)?;
+        let parts = match &**scrutinee {
+            Expr::StructLit { name, fields, .. } if name == TUPLE => Some(fields),
+            _ => None,
+        };
+        let from = match parts {
+            Some(_) => None,
+            None => Some(self.apart(scrutinee, mid, out)?),
+        };
         let outer = self.body.names.len();
         let held = self.frame.held.len();
         let mark = self.frame.scope.len();
         let mut body = Vec::new();
         let fields = vyrn_frontend::types::case_fields(&sty, self.proto.types());
-        for (b, f) in binds.iter().zip(fields).filter(|(b, _)| b.name != "_") {
-            let place = Place::Field(Box::new(from.clone()), f.name);
-            let owned = takes && self.owns(&f.ty);
-            let rhs = match owned {
-                true => Rhs::Take(place),
-                false => Rhs::Read(place),
+        for (i, (b, f)) in binds.iter().zip(fields).enumerate() {
+            let (rhs, owned) = match (&from, parts.map(|ps| &ps[i].1)) {
+                (_, Some(e)) if is_place_read(e) && !self.forces(e) => {
+                    (Rhs::Read(self.place(e, &mut body)?), false)
+                }
+                (_, Some(e)) => {
+                    let v = self.val_at(e, Some(&f.ty), line, &mut body)?;
+                    (Rhs::Val(v), self.owns(&f.ty))
+                }
+                (None, None) => return gap("a record `match` of no parts", line),
+                (Some(_), None) if b.name == "_" => continue,
+                (Some((from, takes)), None) => {
+                    let place = Place::Field(Box::new(from.clone()), f.name);
+                    match *takes && self.owns(&f.ty) {
+                        true => (Rhs::Take(place), true),
+                        false => (Rhs::Read(place), false),
+                    }
+                }
             };
             let reason = self.report_reason(&rhs, &f.ty, false, false, false);
             let at = if b.line == 0 { line } else { b.line };
@@ -6494,8 +6527,10 @@ impl<'a> Builder<'a> {
         let Expr::Match { arms, .. } = m else {
             return None;
         };
-        let name = vyrn_frontend::types::decl_name(sty).unwrap_or_default();
-        let v = self.body.speech().name(name).to_string();
+        let v = match vyrn_frontend::types::decl_name(sty) {
+            Some(name) => self.body.speech().name(name).to_string(),
+            None => "(..)".to_string(),
+        };
         let mut found = None;
         let mut refusal = None;
         for a in arms {
@@ -7679,8 +7714,11 @@ impl<'a> Builder<'a> {
             name: t, fields, ..
         } = value
         {
-            let t = self.body.spelled(t);
-            let fields = fields.iter().map(|(f, _)| format!("{t}.{f}"));
+            let of = match t == TUPLE {
+                true => String::new(),
+                false => format!("{}.", self.body.spelled(t)),
+            };
+            let fields = fields.iter().map(|(f, _)| format!("{of}{f}"));
             self.body.names[n.index()].fields = fields.collect();
         }
     }
@@ -9008,6 +9046,11 @@ impl<'a> Builder<'a> {
                     vs.push(self.val_at(a, fty.as_ref(), *line, out)?);
                 }
                 let to = Type::Named(name.clone().into());
+                // A tuple's constructor is its type, which has no name.
+                let name = match (name.as_str(), &ty) {
+                    (TUPLE, Some(t)) => &t.to_string(),
+                    _ => name,
+                };
                 if self
                     .proto
                     .types()

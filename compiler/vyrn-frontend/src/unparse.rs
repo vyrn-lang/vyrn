@@ -8,7 +8,8 @@
 //! `@`.
 
 use crate::ast::{
-    ArmBody, BinOp, Block, CallForm, Expr, Function, LambdaBody, MatchArm, Pattern, Spellings, Stmt,
+    ArmBody, BinOp, Block, CallForm, Expr, Function, LambdaBody, MatchArm, Pattern, Spellings,
+    Stmt, TUPLE,
 };
 
 /// `f`'s signature, then its body.
@@ -208,6 +209,14 @@ fn expr(e: &Expr, depth: usize, sp: &Spellings, out: &mut String) {
             indent(depth, out);
             out.push('}');
         }
+        Expr::StructLit { name, fields, .. } if name == TUPLE => {
+            out.push('(');
+            for (i, (_, v)) in fields.iter().enumerate() {
+                out.push_str(if i == 0 { "" } else { ", " });
+                expr(v, depth, sp, out);
+            }
+            out.push(')');
+        }
         Expr::StructLit {
             name: n, fields, ..
         } => {
@@ -267,7 +276,7 @@ fn expr(e: &Expr, depth: usize, sp: &Spellings, out: &mut String) {
 fn arm(a: &MatchArm, depth: usize, sp: &Spellings, out: &mut String) {
     match &a.pattern {
         Pattern::Variant(v, binders, _) => {
-            out.push_str(name(v, sp));
+            out.push_str(if v == TUPLE { "" } else { name(v, sp) });
             if !binders.is_empty() {
                 let names: Vec<&str> = binders.iter().map(|b| name(&b.name, sp)).collect();
                 out.push_str(&format!("({})", names.join(", ")));

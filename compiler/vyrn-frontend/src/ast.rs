@@ -3106,6 +3106,33 @@ pub fn written_param(n: &str) -> &str {
     n.split_once('\'').map_or(n, |(w, _)| w)
 }
 
+/// The name of a tuple in its literal and in its pattern, where a declared record
+/// has its own.
+pub const TUPLE: &str = "@tuple";
+
+/// Whether `fields` are a tuple's, `0`, `1` and so on: no identifier starts with a
+/// digit.
+pub fn positional(fields: &[Field]) -> bool {
+    fields
+        .first()
+        .is_some_and(|f| f.name.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+impl Type {
+    /// `(A, B)`: the record of `parts` by position.
+    pub fn tuple(parts: Vec<Type>) -> Type {
+        let fields = parts.into_iter().enumerate();
+        Type::Record(
+            fields
+                .map(|(i, ty)| Field {
+                    name: i.to_string(),
+                    ty,
+                })
+                .collect(),
+        )
+    }
+}
+
 impl std::fmt::Display for Type {
     /// Writes the type as Vyrn source spells it, by linked names. A sentence
     /// writes it through [`Speech::ty`] instead.
@@ -3141,6 +3168,14 @@ impl<'a> std::fmt::Display for Said<'a> {
                 write!(f, "{}", ms.join(" | "))
             }
             Type::Param(n) => write!(f, "{}", written_param(n)),
+            Type::Record(fields) if positional(fields) => {
+                f.write_str("(")?;
+                for (i, part) in fields.iter().enumerate() {
+                    let sep = if i == 0 { "" } else { ", " };
+                    write!(f, "{sep}{}", say(&part.ty))?;
+                }
+                f.write_str(")")
+            }
             Type::Record(fields) => {
                 write!(f, "{{ ")?;
                 for (i, fld) in fields.iter().enumerate() {
@@ -3812,6 +3847,8 @@ pub struct Fault {
 pub enum Why {
     /// The name an alternative does not bind.
     Unbound(String),
+    /// The name it binds twice.
+    Twice(String),
     /// No value reaches the pattern.
     Unreached,
     /// The cases the patterns stand for, as the refusal words the count.
@@ -4071,6 +4108,17 @@ impl Expr {
     }
 
     /// Returns `match scrutinee { arms }` at `line`, as a value, with no id yet.
+    /// `(a, b)`: the record literal of `parts` by position.
+    pub fn tuple(parts: Vec<Expr>, line: usize) -> Self {
+        let fields = parts.into_iter().enumerate();
+        Expr::StructLit {
+            id: Id::NEW,
+            name: TUPLE.to_string(),
+            fields: fields.map(|(i, e)| (i.to_string(), e)).collect(),
+            line,
+        }
+    }
+
     pub fn matching(scrutinee: Expr, arms: Vec<MatchArm>, line: usize) -> Self {
         Expr::Match {
             scrutinee: Box::new(scrutinee),

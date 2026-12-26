@@ -74,6 +74,16 @@ impl Written {
         }
     }
 
+    /// The refusal of the first name it binds twice.
+    pub fn twice(&self) -> Option<Fault> {
+        let mut seen = Vec::new();
+        let again = match self {
+            Written::Flat(_, binds, _) => binds.iter().find(|b| b.again(&mut seen)),
+            Written::Nested(p) => p.again(&mut seen),
+        };
+        again.map(|b| Pat::Bind(b.clone()).fault(Why::Twice(b.name.clone())))
+    }
+
     /// Whether it holds alternatives.
     pub fn has_alternatives(&self) -> bool {
         matches!(self, Written::Nested(p) if p.has_alternatives())
@@ -87,6 +97,8 @@ pub struct Arms {
     nested: Vec<(Pat, ArmBody)>,
     /// How many cases each body holds, up to the last that holds one.
     inner: Vec<usize>,
+    /// The first pattern that binds a name twice.
+    twice: Option<Fault>,
 }
 
 impl Arms {
@@ -95,12 +107,14 @@ impl Arms {
             flat: Vec::with_capacity(arms),
             nested: Vec::new(),
             inner: Vec::new(),
+            twice: None,
         }
     }
 
     /// Adds an arm whose body holds `cases` cases.
     pub fn push(&mut self, pattern: Written, body: ArmBody, cases: usize) {
         self.holds(self.flat.len() + self.nested.len(), cases);
+        self.twice = self.twice.take().or_else(|| pattern.twice());
         match pattern {
             Written::Flat(name, binds, at) if self.nested.is_empty() => {
                 let pattern = Pattern::Variant(name, binds, at);
@@ -145,12 +159,22 @@ impl Arms {
                     .map(|(p, b)| MatchArm::new(p, b)),
             );
             self.flat.extend(els.map(|(b, _)| last_arm(b)));
-            return (self.flat, None);
+            let nest = self.twice.map(|fault| {
+                Box::new(Nest {
+                    fault: Some(fault),
+                    ..Nest::default()
+                })
+            });
+            return (self.flat, nest);
         }
         let bodies = self.nested.len();
         self.holds(bodies, els.as_ref().map_or(0, |e| e.1));
         self.inner.resize(bodies + 1, 0);
-        flat(self.nested, els.map(|e| e.0), &self.inner, line, cases)
+        let (arms, mut nest) = flat(self.nested, els.map(|e| e.0), &self.inner, line, cases);
+        if let (Some(n), Some(fault)) = (&mut nest, self.twice) {
+            n.fault = Some(fault);
+        }
+        (arms, nest)
     }
 }
 
@@ -229,6 +253,18 @@ impl Pat {
         }
     }
 
+    /// The first binder whose name is in `seen`, which gains the names before it. An
+    /// alternative binds the names of the others, so the first stands for all.
+    fn again<'p>(&'p self, seen: &mut Vec<&'p str>) -> Option<&'p Binder> {
+        match self {
+            Pat::Literal(..) => None,
+            Pat::Bind(b) => b.again(seen).then_some(b),
+            Pat::Variant(_, ps, _) => ps.iter().find_map(|p| p.again(seen)),
+            Pat::Fields(_, ps, _) => ps.iter().find_map(|(_, p)| p.again(seen)),
+            Pat::Any(ps) => ps[0].again(seen),
+        }
+    }
+
     /// Whether `self` holds alternatives.
     pub fn has_alternatives(&self) -> bool {
         match self {
@@ -242,6 +278,7 @@ impl Pat {
     /// The refusal of `self`, at the name it starts with.
     fn fault(&self, why: Why) -> Fault {
         let (at, name) = match self {
+            Pat::Variant(name, _, at) if name == TUPLE => (at.start(), &"(".to_string()),
             Pat::Variant(name, _, at) | Pat::Fields(name, _, at) => (at.start(), name),
             Pat::Literal(l, at) => (at.start(), &l.to_string()),
             Pat::Bind(b) => ((b.line, b.col), &b.name),
@@ -249,6 +286,18 @@ impl Pat {
         };
         let width = name.chars().count();
         Fault { at, width, why }
+    }
+}
+
+impl Binder {
+    /// Whether `seen` holds the name; it gains one that it does not.
+    fn again<'b>(&'b self, seen: &mut Vec<&'b str>) -> bool {
+        let named = self.name != "_";
+        if named && seen.contains(&self.name.as_str()) {
+            return true;
+        }
+        seen.extend(named.then_some(self.name.as_str()));
+        false
     }
 }
 
@@ -465,6 +514,7 @@ impl Tree<'_> {
                     let slots = binds.iter().map(slot).collect::<Vec<_>>().join(", ");
                     let made = match binds.is_empty() {
                         true => last(&name).to_string(),
+                        false if name == TUPLE => format!("({slots})"),
                         false => format!("{}({slots})", last(&name)),
                     };
                     (made, Pattern::Variant(name, binds, at))

@@ -608,6 +608,10 @@ fn push_node(
         ref map_ty if let Some((k, v)) = map_ty.map_of() => {
             ("map", "", vec![k.clone(), v.clone()], Vec::new())
         }
+        Type::Record(fs) if positional(fs) => {
+            let parts = fs.iter().map(|f| f.ty.clone()).collect();
+            ("tuple", "", parts, Vec::new())
+        }
         Type::Record(fs) => ("record", "", Vec::new(), fields(fs)),
         Type::Omit(..) | Type::Pick(..) | Type::Merge(..) | Type::Partial(..) => {
             let fs = crate::types::record_fields(ty, types).unwrap_or_default();
@@ -1056,7 +1060,7 @@ fn render_type_decl(t: &TypeDecl, types: &HashMap<String, TypeDecl>) -> String {
     }
     out.push_str(" = ");
     match &t.base {
-        Type::Record(fields) => {
+        Type::Record(fields) if !positional(fields) => {
             out.push_str("{ ");
             for (i, fld) in fields.iter().enumerate() {
                 if i > 0 {

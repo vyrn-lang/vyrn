@@ -251,6 +251,27 @@ next.age = next.age + 1
 - `Omit<T, f, ..>`, `Pick<T, f, ..>`, `Merge<A, B>` (B wins a conflict) and `Partial<T>` (every field an `Option`) derive record types at compile time.
 - `==` and `!=` work on scalars and `String` only. Comparing two records or two values of a union is refused; compare fields or `match`.
 
+### Tuples
+
+A tuple is a record whose fields are positions: `(Int64, String)` is the type, `(1, "one")` the value, and `t.0` its first part.
+
+```vyrn
+fn divmod(a: Int64, b: Int64) -> (Int64, Int64) where b != 0 {
+    return (a / b, a % b)
+}
+
+let (q, r) = divmod(17, 5)
+let squares = [1, 2, 3].map(n -> (n, n * n))
+for (n, square) in squares { print("\{n} \{square}") }
+```
+
+- A tuple has two parts or more. `(a)` is `a` in parentheses, in a type, a value and a pattern alike, and `()` is refused: `Unit` is the type with nothing in it.
+- A tuple is built, stored, copied and freed as a record is. A part of a `mut` binding is assigned in place, `t.0 = 5`, and `t.1.0` reads a part of a part.
+- A tuple fits only a tuple with the same number of parts, each fitting the one in its place: width drops a named field that nothing asks for, and `(1, 2, 3)` is refused for `(Int64, Int64)`.
+- `type Pair = (Int64, String)` names one. `(1, "one")` and `Pair(1, "one")` both build it, and a union may list `Pair`.
+- The parts have no names, so a tuple takes no `where` rule and no `Merge`, and it has no JSON form. `==` and `print` refuse it, as they refuse any record with no impl. Where a reader needs names, write a record.
+- Patterns take a tuple apart: see [Pattern matching](#pattern-matching).
+
 ### Unions of records
 
 `A | B` over declared record types is a value of one of them, and the record's name tells which. The union creates no name: each member is a type declared on its own, so a misspelled one is an unknown type.
@@ -703,6 +724,20 @@ fn widthOf(o: Option<Shape>) -> Int64 {
 ```
 
 With no `else` the `let` traps: `let Tagged(tag, n) = entry` stops with ``let `Tagged(..)` did not match (file:line)`` on another variant. The binders borrow the payload the value still owns. A `let` pattern binds something, or has an `else`, and holds no `|`.
+
+A tuple's pattern is its parts in parentheses, `(a, b)`, and stands wherever a pattern does. `match (x, y) { .. }` tells two values apart at once and builds no tuple: it reads `x` and `y` as a `match` on each alone does.
+
+```vyrn
+fn area(pair: (Shape, Shape)) -> Int64 {
+    return match pair {
+        (Circle(a), Circle(b)) => a + b,
+        (Circle(a), Square(b)) => a * b,
+        (Square(a), _) => a,
+    }
+}
+```
+
+A `for` and a lambda's parameter take such a pattern, or a record's: `for (key, n) in entries`, `for User { name } in users`, `entries.map(((key, n)) -> key)`. One that a value may not match is refused there. `(a, b) -> ..` is a lambda of two parameters, so a pattern has parentheses of its own, and a lambda of two parameters where one tuple is passed is refused with that advice. A pattern binds a name once.
 
 A record always matches its own name, so a `let` takes it apart. The binders read a place's fields, as `p.name` does, and take those of a value nothing else holds, a call's result or `consume p`. What the pattern leaves out is freed.
 
