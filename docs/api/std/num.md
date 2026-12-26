@@ -1,6 +1,7 @@
 # std/num
 
-Text -> number, correctly rounded, and `Float64` -> `%f` text.
+Text to number, correctly rounded, and a float to the shortest text that
+reads back as it.
 
 A library, not a builtin: the direct wasm backend has no `strtod`, so one
 Vyrn implementation serves every engine. The only primitives are the
@@ -94,20 +95,38 @@ fn parseUInt64Range(s: String, start: Int64 where value >= 0, end: Int64 where v
 fn f64Str(x: Float64) -> String
 ```
 
-A `Float64` as exactly `%f`'s six decimal places. `@str` and `print` on a
-float lower to this on both compiled backends; the interpreter's `{:.6}` is
-the oracle `tests/all/numbers.rs` compares it against.
+The shortest decimal that `parseFloat64` reads back as `x`, and of those the
+nearest to it. `print` and `.toString()` on a `Float64` call it.
 
-The value is `M * 2^E` with `M < 2^53`, so `x * 10^6` is the exact integer
-`M * 10^6 * 2^E` when `E >= 0`, and `M * 10^6 * 5^k / 10^k` with `k = -E`
-otherwise, whose last `k` digits are the fraction to round away. Limbs are
-base 10^6, so the `* 10^6` is a zero limb. Each pass multiplies by the
-largest chunk of the power that fits an `Int64`, so the cost follows the
-size of the answer, not the exponent.
+The text always has a point, so it reads as a float: `1.0`. From 10^16 up
+and below 10^-4 it takes an exponent: `1.0e16`, `2.5e-7`. Every text of a
+finite float is a Vyrn literal and a JSON number.
 
-Every answer is a fresh allocation, the non-finite words included: the
-ownership analysis frees an `@str` result, so a `.rodata` literal must never
-reach it.
+## f32Str
+
+```vyrn
+fn f32Str(x: Float32) -> String
+```
+
+The shortest decimal that `parseFloat32` reads back as `x`, written as
+`f64Str` writes: `Float32(0.1)` is `0.1`, not the digits of its `Float64`.
+
+## toFixed
+
+```vyrn
+fn toFixed(x: Float64, places: Int64 where value >= 0) -> String
+```
+
+`x` with exactly `places` digits after the point, rounded half to even on
+the float's exact value, and no point for 0 places: `toFixed(2.0 / 3.0, 2)`
+is `0.67`. Never an exponent. A NaN or an infinity is written as `f64Str`
+writes it.
+
+The value is `M * 2^E` with `M < 2^53`: an integer when `E >= 0`, and
+`M * 5^k / 10^k` with `k = -E` otherwise, whose last `k` digits are the
+fraction. Limbs are base 10^6. Each pass multiplies by the largest chunk of
+the power that fits an `Int64`, so the cost follows the size of the answer,
+not the exponent.
 
 ## float64Bits
 

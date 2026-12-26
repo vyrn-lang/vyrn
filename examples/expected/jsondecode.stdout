@@ -20,6 +20,6 @@ line 400: validate | items[0].qty | validation failed for `Qty`
 rounds 1 documents 400
 orders 384 invalid 16 issues 19
 items 1378 qty 8958 attrs 282460
-price 463216.365282 total 116942.447037
+price 463216.36528221844 total 116942.4470368952
 text bytes 105797
 vip 83 geo 337 shipped 147 coupons 92

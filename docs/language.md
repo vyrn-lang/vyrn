@@ -159,7 +159,7 @@ Every number type states its width. There is no unsized `Int`.
 - `x.clz()`, `x.ctz()` and `x.popcount()` count leading zeros, trailing zeros and set bits of an `Int32`, `UInt32`, `Int64` or `UInt64`, at the operand's type. Each is one wasm instruction. On zero, `clz` and `ctz` answer the width.
 - `x.sqrt()` is the correctly rounded square root of a `Float64` or `Float32`, one wasm instruction. [std/math](std.md#numbers) holds the other float functions.
 - `std/num`'s `float32Bits(x)` and `float64Bits(x)` give a float's IEEE-754 bits as the `UInt32` or `UInt64` of its width, and `float32FromBits(b)` and `float64FromBits(b)` read them back. Each is one wasm instruction and keeps every bit: a NaN's sign and payload, `-0.0` and the subnormals. `Float64(x)` of a `Float32` NaN gives a NaN whose payload is the engine's.
-- `print` and interpolation render a float with six decimals: `0.1 + 0.2` prints `0.300000`.
+- `print` and interpolation write the shortest text that reads back as the same float of its width: `0.1 + 0.2` prints `0.30000000000000004`, `1.0` prints `1.0`. From 10^16 up and below 10^-4 the text has an exponent, `1.0e-9`. `std/num`'s `toFixed(x, 2)` writes a chosen number of decimals.
 
 Operator precedence, loosest first: `||`, `&&`, `== != =~`, `< <= > >=`, `??`, `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`, then unary `- ! ~`. Bitwise binds tighter than comparison, so `flags & mask == mask` is `(flags & mask) == mask`. `??` is right-associative.
 

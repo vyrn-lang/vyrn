@@ -128,28 +128,20 @@ test "parse wraps on overflow rather than declining" {
     assertEq(p("99999999999999999999999999"), "-2537764290115403777")
 }
 
-test "six decimals are the exact ones, rounded half to even" {
-    assertEq(0.0078125.toString(), "0.007812")
-    assertEq(0.0234375.toString(), "0.023438")
-    assertEq(9.9999995.toString(), "9.999999")
-    assertEq(123456789.123456789.toString(), "123456789.123457")
+test "a float is the shortest text that reads back" {
+    assertEq(0.0078125.toString(), "0.0078125")
+    assertEq((0.1 + 0.2).toString(), "0.30000000000000004")
+    assertEq(123456789.123456789.toString(), "123456789.12345679")
 }
 
-test "the extremes keep every digit" {
-    assertEq(
-        pow10(300).toString(),
-        "1000000000000000201206451102982726528510718396098215168041874281451248363566"
-        + "0941273804370911208852185605358934485189371568149022546577356211033167392772"
-        + "7776193144531116603838203491427854077548432800993666474448696900069727411136"
-        + "1486849523430568151310289152823685865144042626214886587669241994282008576"
-        + ".000000",
-    )
-    assertEq(halved(1074).toString(), "0.000000")
-    assertEq(halved(1075).toString(), "0.000000")
+test "the extremes take an exponent" {
+    assertEq(pow10(300).toString(), "1.0000000000000002e300")
+    assertEq(halved(1074).toString(), "5.0e-324")
+    assertEq(halved(1075).toString(), "0.0")
 }
 
 test "the non-finite values and negative zero are spelled" {
-    assertEq((opaque(0.0) * (0.0 - 1.0)).toString(), "-0.000000")
+    assertEq((opaque(0.0) * (0.0 - 1.0)).toString(), "-0.0")
     assertEq((1.0 / opaque(0.0)).toString(), "inf")
     assertEq((0.0 - 1.0 / opaque(0.0)).toString(), "-inf")
     assertEq((opaque(0.0) / opaque(0.0)).toString(), "NaN")
