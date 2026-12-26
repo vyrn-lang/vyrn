@@ -658,6 +658,9 @@ impl<'p> Emitter<'p> {
                 Err("a `Float32`, which only a GPU that promises the CPU's results computes".into())
             }
             None if ty == Type::Float32 => Ok(Scalar::Float32),
+            None if matches!(ty, Type::Fn(..)) => Err(format!(
+                "a `{written}` it calls as a value, and a kernel calls a function known at the call"
+            )),
             None => Err(format!("a `{written}`, which no kernel holds")),
         }
     }

@@ -10540,6 +10540,27 @@ pub fn in_order<'t>(
     (own.next().is_none() && forwarded.next().is_none()).then_some(out)
 }
 
+/// The most lambdas one [`Target`] holds, itself included. Two functions that each
+/// capture both of the last level's would double the target at every level.
+const HELD: usize = 16;
+
+/// Whether the frame of the lambda `key`, specialized over `fns` so far, may be
+/// specialized over `to` too. A lambda that `to` already holds may not: a function
+/// that calls itself with a lambda over its own parameter would have an instance
+/// per turn, without end. A captured function that is not held stays a value.
+fn held_in(key: &str, to: &Target, fns: &[(String, Target)]) -> bool {
+    /// Counts the lambdas `t` holds into `n`, and answers whether `key` is none.
+    fn free(key: &str, t: &Target, n: &mut usize) -> bool {
+        let Target::Lambda(k, _, _, fns) = t else {
+            return true;
+        };
+        *n += 1;
+        k != key && fns.iter().all(|(_, t)| free(key, t, n))
+    }
+    let mut n = 1;
+    (fns.iter().map(|(_, t)| t).chain([to])).all(|t| free(key, t, &mut n)) && n <= HELD
+}
+
 /// How many arguments a call row lists for a `fn` argument bound to `t`.
 fn forwards(t: &Target) -> usize {
     match t {
@@ -10723,11 +10744,11 @@ fn bind_call(
                 }
                 args.extend(held(p).map(read));
             }
-            Target::Lambda(_, cs, _, fns) => {
+            Target::Lambda(key, cs, _, fns) => {
                 for (source, ty) in std::mem::take(cs) {
                     let Some(arg) = forwarded.next() else { break };
                     match known(&arg) {
-                        Some((p, to)) => {
+                        Some((p, to)) if held_in(key, to, fns) => {
                             if let Target::Lambda(_, inner, ..) = to {
                                 cs.extend(inner.iter().cloned());
                             }
