@@ -1,8 +1,6 @@
 <script>
 import * as base from components("std/components")
 import { components } from "std/vyx"
-import { vyxCss } from theme("./ui.json")
-import { theme } from "std/theme"
 
 props {
     /// The id of the list.
@@ -12,17 +10,5 @@ props {
 }
 </script>
 <template>
-<base.ContextMenu class="menu" :id="id" :label="label"><slot name="area" slot="area"/><slot/></base.ContextMenu>
+<MenuLook><base.ContextMenu :id="id" :label="label"><slot name="area" slot="area"/><slot/></base.ContextMenu></MenuLook>
 </template>
-<style>
-.menu :global([role="menu"]) {
-    min-width: 10rem;
-    max-width: min(20rem, 100vw);
-    padding: 0.25rem;
-    border: 1px solid var(--ui-line);
-    border-radius: var(--ui-radius);
-    background: var(--ui-page);
-    color: var(--ui-text);
-}
-.menu :global([role="menu"] [role="menu"]) { margin: -0.25rem 0; }
-</style>

@@ -104,6 +104,30 @@ type DateText = String where value =~ "|[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-
 
 A date as `YYYY-MM-DD`, or "" for none.
 
+## Tag
+
+```vyrn
+type Tag = String where value =~ "[^,]+"
+```
+
+One text of a `<TagsInput>`. A comma stands between two, so none holds one.
+
+## tagText
+
+```vyrn
+fn tagText(tags: Array<Tag>) -> String
+```
+
+`tags` as the text a `<TagsInput>` holds and a form sends.
+
+## tagsOf
+
+```vyrn
+fn tagsOf(text: String) -> Array<Tag>
+```
+
+The tags in `text`, which a form sent for a `<TagsInput>`, each once and in order.
+
 ## Shortcut
 
 ```vyrn

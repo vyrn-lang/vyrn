@@ -46,6 +46,8 @@ The goal is what Reka UI v3 and Nuxt UI offer Vue, written in `.vyx`, with the f
 
 17. **Tags are one text with commas.** `<TagsInput>` keeps them in the field the form sends, and the script draws the list from it, so the server reads one form with a script and without.
 
+18. **A website's navigation is no menu.** `<NavMenu>` is a list of links with popovers, worked by Tab, as the ARIA guide asks for links. `<Menubar>` has the roles and keys of a program, and takes the items of `<Menu>`.
+
 ## Limits of the platform layer
 
 - `.vyx` state in a `let mut` is shared by every copy of a component.

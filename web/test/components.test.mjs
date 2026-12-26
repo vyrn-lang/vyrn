@@ -19,7 +19,7 @@ const html = execFileSync(fileURLToPath(new URL(`../compiler/target/release/${ex
 
 // What assistive technology reads of each section, one row per node of a role in `READ`.
 const READ = new Set([
-  "ColorWell", "Date", "InputTime", "alert", "button", "checkbox", "columnheader", "combobox", "dialog", "grid", "image", "link", "list", "listbox", "menu", "menuitem",
+  "ColorWell", "Date", "InputTime", "alert", "button", "checkbox", "columnheader", "combobox", "dialog", "grid", "image", "link", "list", "listbox", "menu", "menubar", "menuitem",
   "navigation", "note", "option", "progressbar", "radio", "region", "rowheader", "separator", "slider", "spinbutton", "status",
   "switch", "tab", "table", "tablist", "tabpanel", "textbox",
 ]);
@@ -36,6 +36,9 @@ const expected = {
     "Pager": ["navigation Pages", "link Previous Welcome", "link Next Usage"],
     "Tabs TabPane": ["tablist Package manager", "tab npm selected", "tab Bun", "tab pnpm", "tabpanel npm"],
     "Menu MenuItem": ["button Page"],
+    "Menubar": ["menubar Editor", "menuitem Files", "menuitem Edit", "menuitem Help"],
+    "NavMenu NavMenuLink NavMenuPanel": ["navigation Main", "list", "button Docs", "link News"],
+    "HoverCard": ["link Ada"],
     "Submenu": ["button File"],
     "ContextMenu": ["link Invoice 12"],
     "CommandPalette CommandGroup CommandItem": ["button Find"],
@@ -72,7 +75,10 @@ const expected = {
     "FileInput": ["button Photo"],
     "Kbd": [],
     "Listbox": ["listbox Regions", "option Estonia", "option Latvia selected", "option Norway", "option Åland"],
-    "Menu MenuItem": ["button Page"],
+    "Menu MenuItem MenuLook": ["button Page"],
+    "Menubar": ["menubar Editor", "menuitem Files", "menuitem Edit", "menuitem Help"],
+    "NavMenu NavMenuLink NavMenuPanel": ["navigation Main", "list", "button Docs", "link News"],
+    "HoverCard": ["link Ada"],
     "Submenu": ["button File"],
     "ContextMenu": ["link Invoice 12"],
     "CommandPalette CommandGroup CommandItem": ["button Find"],
@@ -152,7 +158,10 @@ const CODES = { Tab: 9, Enter: 13, Escape: 27, F8: 119, PageUp: 33, PageDown: 34
 try {
   const skip = mayLackChrome();
   if (skip) test("the components in Chrome", { skip });
-  else await withPage(async ({ send, goto, run }) => {
+  else await withPage(async ({ send, on, goto, run }) => {
+    const thrown = [];
+    on("Runtime.exceptionThrown", ({ exceptionDetails: e }) => thrown.push(e.exception?.description ?? e.text));
+    await send("Runtime.enable");
     const press = async (key, modifiers = 0) => {
       const code = CODES[key] ?? key.toUpperCase().charCodeAt(0);
       const text = modifiers ? undefined : key === "Enter" ? "\r" : key.length === 1 ? key : undefined;
@@ -225,15 +234,16 @@ try {
 
     await test("the current page and the current step are marked", async () => {
       assert.deepEqual(await run(`[...document.querySelectorAll("[data-of] [aria-current]:not([data-day])")].map((el) => [el.closest("[data-of]").dataset.of, el.textContent.trim(), el.getAttribute("aria-current")].join())`), [
-        "Breadcrumb,Install,page", "NavTree NavLabel,Install,page", "Toc,First,location", "Pagination,5,page", "Steps,Address,step",
+        "Breadcrumb,Install,page", "NavTree NavLabel,Install,page", "Toc,First,location",
+        "NavMenu NavMenuLink NavMenuPanel,News,page", "NavMenu NavMenuLink NavMenuPanel,News,page", "Pagination,5,page", "Steps,Address,step",
       ]);
     });
 
     await test("a control of the styled kit is at least 24 pixels wide and high", async () => {
-      // What a dialog or a menu holds has no size until it opens.
+      // What a dialog or a menu holds has no size until it opens. WCAG 2.5.8 leaves out a link in a line of text.
       await run('document.head.append(Object.assign(document.createElement("style"), { id: "all", textContent: "dialog, [popover], [data-lasts], .pane { display: block !important }" }))');
       assert.deepEqual(await run(`[...document.querySelectorAll("[data-kit=uikit] :is(a[href], button, input, select, textarea)")]
-        .filter((el) => el.type !== "text" || el.checkVisibility())
+        .filter((el) => el.checkVisibility() && !(el.matches("a") && getComputedStyle(el).display === "inline"))
         .map((el) => (el.closest("label") ?? el))
         .filter((el) => el.getBoundingClientRect().width < 24 || el.getBoundingClientRect().height < 24)
         .map((el) => el.outerHTML.slice(0, 80))`), []);
@@ -243,7 +253,7 @@ try {
       await goto(url);
       const controls = await run(`(() => {
         window.controls = [...document.querySelectorAll("a[href], button, input, select, textarea, summary, [tabindex]")]
-          .filter((el) => !el.disabled && el.tabIndex >= 0 && el.checkVisibility() && !(el.type === "radio" && !el.checked));
+          .filter((el) => !el.disabled && el.tabIndex >= 0 && el.checkVisibility({ visibilityProperty: true }) && !(el.type === "radio" && !el.checked));
         return controls.length;
       })()`);
       const stops = [];
@@ -377,6 +387,83 @@ try {
         await press("Enter");
         assert.deepEqual([await query(`${palette}[open]`), await query(`${terms}:modal`)], [false, true]);
         await run('history.replaceState(null, "", "/")');
+      });
+
+      await test(`std/${kit}: a menu bar is one stop, and arrow keys go along it and into its lists`, async () => {
+        await goto(url);
+        const x = kit === "uikit" ? "-2" : "";
+        const bar = `${root} [role=menubar]`;
+        const lists = () => run(`[...document.querySelectorAll("${bar} :popover-open")].map((m) => m.id).join()`);
+        const stops = () => run(`[...document.querySelectorAll("${bar} > [role=menuitem], ${bar} > div > [role=menuitem]")].map((i) => i.tabIndex)`);
+        assert.deepEqual(await stops(), [0, -1, -1]);
+        await run(`document.querySelector("${bar}").scrollIntoView({ block: "center" })`);
+        await focus(`${bar} [role=menuitem]`);
+        const met = [];
+        for (const key of ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowDown", "ArrowRight", "ArrowLeft", "End", "ArrowRight", "ArrowLeft", "ArrowRight", "ArrowRight", "ArrowRight"]) {
+          await press(key);
+          await settled();
+          met.push([await focused(), await lists()].filter(Boolean).join());
+        }
+        assert.deepEqual(met, [
+          "Edit", "Help", "Files", `New file,bar-file${x}`, `Undo,bar-edit${x}`, `New file,bar-file${x}`, `Recent,bar-file${x}`,
+          `One,bar-file${x},bar-recent${x}`, `Recent,bar-file${x}`, `One,bar-file${x},bar-recent${x}`, `Undo,bar-edit${x}`, "Help",
+        ]);
+        assert.deepEqual(await stops(), [-1, -1, 0]);
+        await press("ArrowLeft");
+        await press("ArrowDown");
+        await settled();
+        const under = await run(`(() => { const [a, b] = ["[popovertarget=bar-edit${x}]", "#bar-edit${x}"].map((s) => document.querySelector(s).getBoundingClientRect()); return b.top >= a.bottom - 1 && Math.abs(b.left - a.left) < 2; })()`);
+        assert.equal(under, true, "a list stands under its item");
+        await press("Escape");
+        assert.deepEqual([await focused(), await lists()], ["Edit", ""]);
+        await click(`[popovertarget=bar-edit${x}]`);
+        await settled();
+        assert.equal(await lists(), `bar-edit${x}`);
+        await click(`[popovertarget=bar-edit${x}]`);
+        assert.equal(await lists(), "", "a second click closes the list");
+      });
+
+      await test(`std/${kit}: a panel of links opens from the navigation and closes on a link`, async () => {
+        await goto(url);
+        const panel = kit === "uikit" ? "#nav-docs-2" : "#nav-docs";
+        await focus(`[popovertarget=${panel.slice(1)}]`);
+        await press("Enter");
+        assert.deepEqual((await read(panel)).filter((n) => READ.has(n.role.value)).map(stated), ["list Docs", "link Guide", "link Library"]);
+        await press("Tab");
+        assert.equal(await focused(), "Guide");
+        await press("Enter");
+        assert.deepEqual([await shown(panel), await run("location.hash")], [false, "#first"]);
+        await run('history.replaceState(null, "", "/")');
+      });
+
+      await test(`std/${kit}: a card shows on focus and under the pointer, holds links and closes on Escape`, async () => {
+        await goto(url);
+        const card = kit === "uikit" ? "#ada-card-2" : "#ada-card";
+        const link = `[aria-details=${card.slice(1)}]`;
+        const wait = (ms) => run(`new Promise((done) => setTimeout(done, ${ms}))`);
+        const seen = () => run(`getComputedStyle(document.querySelector("${card}")).visibility === "visible"`);
+        const over = async (selector) => {
+          const at = await run(`(() => { const el = document.querySelector("${selector}"); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+          await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+          await wait(300);
+        };
+        assert.equal(await seen(), false);
+        await focus(link);
+        await wait(300);
+        assert.equal(await seen(), true);
+        await press("Tab");
+        assert.equal(await focused(), "Her posts");
+        await press("Escape");
+        assert.equal(await seen(), false);
+        await focus("[data-cycle]");
+        await run(`document.querySelector("${link}").scrollIntoView({ block: "center" })`);
+        await over(link);
+        assert.equal(await seen(), true);
+        await over(`${card} a`);
+        assert.equal(await seen(), true, "the pointer may go into the card");
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+        await wait(300);
+        assert.equal(await seen(), false);
       });
 
       await test(`std/${kit}: tags are added and removed with the keyboard`, async () => {
@@ -745,6 +832,8 @@ try {
       assert.equal(await run("document.documentElement.scrollWidth"), 320);
       await send("Emulation.clearDeviceMetricsOverride");
     });
+
+    await test("no handler threw in all of the above", () => assert.deepEqual([...new Set(thrown)], []));
 
     await test("without a script the menu, the dialog and the tabs work, and what needs one is not shown", async () => {
       await send("Emulation.setScriptExecutionDisabled", { value: true });

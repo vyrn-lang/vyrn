@@ -13,7 +13,9 @@
 //   data-menu           a right click, a long press and the menu key open the menu it names
 //                       at the pointer
 //   aria-keyshortcuts   the keys press the button from anywhere on the page
-//   role="tooltip"      Escape closes a shown tip until the pointer or the focus leaves it
+//   role="menubar"      one stop of the Tab key; arrow keys move along it and into its lists
+//   role="tooltip"      Escape closes a shown tip, or a card with data-card, until the
+//                       pointer or the focus leaves it
 //   data-filter         a search field shows the choices of the list it names that hold every
 //                       word typed; arrow keys move through them, Enter picks the first, and
 //                       the panel around the list closes once one of a set of radios is picked,
@@ -133,15 +135,44 @@ function tabKey(e, tab) {
 
 // --- menu --------------------------------------------------------------------
 
-const itemsOf = (menu) => own(menu, '[role="menuitem"]', '[role="menu"]');
+const MENU = '[role="menu"], [role="menubar"]';
+const isBar = (menu) => menu?.getAttribute("role") === "menubar";
+const itemsOf = (menu) => own(menu, '[role="menuitem"]', MENU);
 
-const menuAround = (menu) => menu.parentElement.closest('[role="menu"]');
+const menuAround = (menu) => menu.parentElement.closest(MENU);
 const openerOf = (menu) => document.querySelector(`[popovertarget="${CSS.escape(menu.id)}"]`);
 
-function closeMenus(menu) {
+function outermost(menu) {
   let top = menu;
-  while (menuAround(top)) top = menuAround(top);
+  while (menuAround(top) && !isBar(menuAround(top))) top = menuAround(top);
+  return top;
+}
+
+function closeMenus(menu) {
+  const top = outermost(menu);
   if (top.matches(":popover-open")) top.hidePopover();
+}
+
+// A bar is one stop of the Tab key, which stays at the item last used.
+function stopAt(bar, item) {
+  for (const other of itemsOf(bar)) other.tabIndex = other === item ? 0 : -1;
+}
+
+function syncBars() {
+  for (const bar of document.querySelectorAll('[role="menubar"]')) {
+    const items = itemsOf(bar);
+    stopAt(bar, items.find((item) => item.getAttribute("tabindex") === "0") ?? items[0]);
+  }
+}
+
+// Moves along a bar from `item`, and opens the next list when one was open.
+function alongBar(bar, item, by) {
+  const items = itemsOf(bar);
+  const next = items[(items.indexOf(item) + by + items.length) % items.length];
+  const open = bar.querySelector(":popover-open");
+  open?.hidePopover();
+  next.focus();
+  if (open && next.popoverTargetElement) openSub(next);
 }
 
 // A click, and not showPopover, makes the item the anchor of the list it opens.
@@ -157,8 +188,12 @@ function restOn(e) {
   if (e.pointerType !== "mouse") return;
   clearTimeout(resting);
   const item = e.target.closest?.('[role="menuitem"]');
-  const menu = item?.closest('[role="menu"]:popover-open');
-  if (!menu) return;
+  const menu = item?.closest(MENU);
+  if (isBar(menu)) {
+    if (item.popoverTargetElement && menu.querySelector(":popover-open")) openSub(item);
+    return;
+  }
+  if (!menu?.matches(":popover-open")) return;
   resting = setTimeout(() => {
     if (!menu.matches(":popover-open")) return;
     if (item.popoverTargetElement) return openSub(item);
@@ -207,9 +242,20 @@ export function nextWith(letter, at, texts) {
 
 function menuKey(e, item) {
   if (modified(e) && e.key !== "Tab") return;
-  const menu = item.closest('[role="menu"]');
-  if (e.key === "Tab") return closeMenus(menu);
+  const menu = item.closest(MENU);
+  if (e.key === "Tab") return isBar(menu) || closeMenus(menu);
   const [into, out] = getComputedStyle(menu).direction === "rtl" ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
+  const top = outermost(menu);
+  const bar = isBar(menu) ? menu : menuAround(top);
+  if (isBar(menu) && ["ArrowDown", "ArrowUp"].includes(e.key) && item.popoverTargetElement) {
+    e.preventDefault();
+    return openSub(item);
+  }
+  // From a list the bar opened, the arrow keys go on along the bar.
+  if (bar && ((e.key === into && !item.popoverTargetElement) || (e.key === out && (menu === bar || menu === top)) || (e.key === into && menu === bar))) {
+    e.preventDefault();
+    return alongBar(bar, menu === bar ? item : openerOf(top), e.key === into ? 1 : -1);
+  }
   if (e.key === into && item.popoverTargetElement) {
     e.preventDefault();
     return openSub(item);
@@ -237,14 +283,14 @@ function openMenu(e, btn) {
 // --- tooltip -----------------------------------------------------------------
 
 function closeTips() {
-  for (const tip of document.querySelectorAll('[role="tooltip"]')) {
+  for (const tip of document.querySelectorAll('[role="tooltip"], [data-card]')) {
     if (getComputedStyle(tip).visibility === "visible") tip.setAttribute("data-state", "closed");
   }
 }
 
 // A tip closed by Escape may show again once neither the pointer nor the focus is on its holder.
 function reopenTips() {
-  for (const tip of document.querySelectorAll('[role="tooltip"][data-state="closed"]')) {
+  for (const tip of document.querySelectorAll('[data-state="closed"]:is([role="tooltip"], [data-card])')) {
     if (!tip.parentElement.matches(":hover, :focus-within")) tip.removeAttribute("data-state");
   }
 }
@@ -809,6 +855,7 @@ function keepInView(link) {
 
 function refresh() {
   syncTabs();
+  syncBars();
   syncChoices();
   syncChosen();
   syncToasts();
@@ -859,10 +906,11 @@ if (typeof document !== "undefined") {
     const item = e.target.closest('[role="menuitem"]');
     const list = item?.popoverTargetElement;
     // The pointer has opened the list by resting here, so its click does not close it again.
-    if (list && e.detail > 0 && list.matches(":popover-open")) e.preventDefault();
+    if (list && e.detail > 0 && item.closest('[role="menu"]') && list.matches(":popover-open")) e.preventDefault();
     else if (item && !list && item.closest('[role="menu"]')) closeMenus(item.closest('[role="menu"]'));
     const chosen = e.target.closest("a[href], button");
     if (chosen && !modified(e) && filteredBy(chosen)) chosen.closest("dialog[open]")?.close();
+    if (chosen?.matches("a") && !modified(e)) chosen.closest('[popover="auto"]:popover-open')?.hidePopover();
   });
   // A toggle event does not bubble, so the document hears it on the way down.
   document.addEventListener(
@@ -900,7 +948,7 @@ if (typeof document !== "undefined") {
     const tab = e.target.closest?.('[role="tab"][aria-controls]');
     if (tab) return tabKey(e, tab);
     const item = e.target.closest?.('[role="menuitem"]');
-    if (item?.closest('[role="menu"]')) return menuKey(e, item);
+    if (item?.closest(MENU)) return menuKey(e, item);
     const opener = e.target.closest?.('[aria-haspopup="menu"][popovertarget]');
     if (opener) openMenu(e, opener);
   });
@@ -915,6 +963,10 @@ if (typeof document !== "undefined") {
     document.addEventListener(name, () => ((pressing = false), answer()), true);
   }
   document.addEventListener("focusin", reopenTips);
+  document.addEventListener("focusin", (e) => {
+    const bar = e.target.matches('[role="menuitem"]') ? e.target.closest(MENU) : null;
+    if (isBar(bar)) stopAt(bar, e.target);
+  });
   document.addEventListener("focusin", (e) => {
     if (e.target.closest("[data-toasts]") && !e.relatedTarget?.closest("[data-toasts]")) before = e.relatedTarget;
   });
