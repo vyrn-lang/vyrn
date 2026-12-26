@@ -1111,6 +1111,9 @@ rules! {
     ExpectedOption { aty } "expected Option, found {aty}";
     ExpectedResult { aty } "expected Result, found {aty}";
     Expected { pty, aty } "expected {pty}, found {aty}";
+    StateLiteralInline { name, found, want }
+        "`{name}` is module state of type {found}, an array of fixed length, and this use needs {want}"
+        fix "write its type: `let {name}: {want} = ..`";
     ArgExpected { pty, aty } "argument expects {pty}, found {aty}";
     ArrayOpReceiver { op } "`{op}` needs a plain array variable as its receiver";
     GenImpure { name, reason } "`gen fn {name}` is not comptime-pure: it {reason} ({HINT})";

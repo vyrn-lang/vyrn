@@ -10,7 +10,7 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 - Typed lambda parameters. Open: `ap((x: Int64) -> x + 1)` is refused with "expected RParen, found `:`".
 - A block lambda passed to a generic parameter. Open: `ap(x -> { let y = x * 2 return y })`, with `fn ap<R>(f: fn(Int64) -> R) -> R`, is refused with "cannot infer the return type of a block-bodied lambda passed to a generic `fn` parameter".
 - `==` on records and unions. Open: `p == q` over `type P = { a: Int64, b: String }`, and `x == y` over `type E = A | B`, are refused without an `impl Eq`. Blocked by a decision: derive `Eq` by structure, or keep it written.
-- A literal bound by `let` keeps its fixed size. Open: `let xs = [1, 2, 3]` then `sum(xs)`, with `fn sum(xs: Array<Int64>)`, is refused with "found Array<Int64, 3>", although the literal table of `docs/language.md` says a literal becomes `Array<T>` where the context wants one. Blocked by a decision: whether a binding's later use is its literal's context.
+- A map entry changed in place. Open: `m[k].push(v)` is refused, because `m[k]` is an `Option`, so grouping rows in a `Map<K, Array<V>>` copies the entry each time: `let mut row = m[k].copy() ?? []`, a push, then `m[k] = row`. Blocked by a design of a store through a key the map may not hold.
 - The `x` flag of a regular expression, whitespace and comments in a pattern. Open: `std/regex.syntax` and `std/regex.vyrn` have no such mode. Blocked by a grammar design.
 
 ## Safety and effects

@@ -222,7 +222,7 @@ scores["ada"] = 6          // an update keeps the key's slot
 let ada = scores["ada"]    // Option<Int64>
 ```
 
-- `m[k]` answers `Option<V>`. `m[k] = v` inserts or updates. A remove and a later insert move the key to the end.
+- `m[k]` answers `Option<V>`, which reads the value in place. `m[k].copy() ?? []` is a value of its own, to change and store back with `m[k] = row`. `m[k] = v` inserts or updates. A remove and a later insert move the key to the end.
 - `m.has(k)`, `m.remove(k)` (answers whether a key was removed), `m.keys()` (an `Array<K>` in order) and `m.length`.
 - `type Key<m: Contains> = m.Key where m.has(value)` is a key `m` holds, with no run-time check, for a `Map` and for any type that implements `Contains`; `std/keys` declares it (`import { Key } from "std/keys"`), and a program may declare its own: a branch on `m.has(k)`, an insert `m[k] = v` and a parameter of the type prove it, and `m.remove(k)` drops it. A remove keeps a key that is another literal, or a name whose one `let` binds another literal: `Map.remove` states `!self.has(k)` and the frame over every other key (`examples/mapkeys.vyrn`). `m.get(k)` takes a `Key<m>` and hands back a copy of its value, with no `None` to handle; `m[k]` reads it in place as an `Option` (`compiler/vyrn-cli/tests/check/a_map_get_takes_a_key_the_map_holds.vyrn`).
 - `for k in m` walks a snapshot of the keys in order, the array `m.keys()` hands back, so the body may store into `m`.

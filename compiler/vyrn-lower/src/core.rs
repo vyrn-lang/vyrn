@@ -3532,6 +3532,7 @@ impl<'a> Builder<'a> {
                         borrow_root(&sv, owns),
                         &mut body,
                     )?;
+                    self.name_success(&arm.pattern, &binds, scrutinee);
                     self.alias(&arm.alias);
                     let ArmBody::Expr(ae) = &arm.body else {
                         return gap("a block arm under a returned match", *mline);
@@ -6415,6 +6416,14 @@ impl<'a> Builder<'a> {
         Val::Name(res)
     }
 
+    /// Makes a refusal about the value `a ?? b` hands on quote it as `a`, the
+    /// scrutinee the reader wrote.
+    fn name_success(&mut self, p: &Pattern, binds: &[Name], scrutinee: &Expr) {
+        if let (Pattern::Success(_), [n]) = (p, binds) {
+            self.body.names[n.index()].path = self.reader_path(scrutinee);
+        }
+    }
+
     /// Binds a pattern's names: owned binders when the match consumed its
     /// scrutinee, borrowed places otherwise. `from` is the scrutinee's name
     /// where the construct did not consume it: a binder over a borrow carries
@@ -8615,6 +8624,16 @@ impl<'a> Builder<'a> {
                 type_args,
                 id: _,
             } => {
+                // A refused call types no call over it: its own rows hold the
+                // refusal, and no finished program holds this value. A refused
+                // name ends its statement instead ([`Builder::stmt_list`]).
+                let refused = |e: &Expr| {
+                    matches!(e, Expr::Call { .. }) && self.types.get(&e.id()) == Some(&Type::Err)
+                };
+                if let Some(recv) = args.first().filter(|r| refused(e) && refused(r)) {
+                    self.val(recv, out)?;
+                    return Ok(Rhs::Val(Val::Lit(Lit::Opaque(Opaque::Unbound))));
+                }
                 if self.reads_an_element(name, args, e) {
                     return Ok(Rhs::Read(self.place(e, out)?));
                 }
@@ -8920,6 +8939,7 @@ impl<'a> Builder<'a> {
                         borrow_root(&sv, owns),
                         &mut body,
                     )?;
+                    self.name_success(&arm.pattern, &binds, scrutinee);
                     self.alias(&arm.alias);
                     match &arm.body {
                         ArmBody::Expr(ae) => {

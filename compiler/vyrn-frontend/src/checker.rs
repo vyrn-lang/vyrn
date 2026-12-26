@@ -4809,13 +4809,20 @@ impl<'a> Checker<'a> {
     /// Makes the `let` that binds an array literal to `name` growable where
     /// `found` is the inline array it holds, or an open one for a `[]`, and
     /// `want` a growable one of its elements.
-    fn grow(&self, name: &str, found: &Type, want: &Type, scope: &Scope) {
+    ///
+    /// Module state keeps the type its initializer gives, because every body
+    /// reads it, so there the use is refused with the type to write.
+    fn grow(&self, name: &str, found: &Type, want: &Type, scope: &Scope) -> Result<(), Diagnostic> {
         // Asked of every name with an expectation, so it answers most from here.
-        if self.array_lets.borrow().is_empty() || found.elem().is_none() {
-            return;
+        let inline = matches!(found.as_intrinsic(), Some((Intrinsic::ArrayN, ..)));
+        let state = || inline && scope.globals && self.globals.borrow().contains_key(name);
+        if found.elem().is_none() || (self.array_lets.borrow().is_empty() && !state()) {
+            return Ok(());
         }
         let want = self.base(want);
-        let Some(w) = want.array_of() else { return };
+        let Some(w) = want.array_of() else {
+            return Ok(());
+        };
         // `let xs = []` fixes no element, so the use must.
         let settled = |t: &Type| {
             let mut err = false;
@@ -4825,15 +4832,20 @@ impl<'a> Checker<'a> {
         let elem = match (found.as_intrinsic(), found.array_of()) {
             (Some((Intrinsic::ArrayN, e, _)), _) if e == w || self.is_open_param(w) => e,
             (_, Some(e)) if self.is_open_param(e) && settled(w) => w,
-            _ => return,
+            _ => return Ok(()),
         };
         let Some(b) = self.lookup(scope, name) else {
-            return;
+            return Ok(());
         };
+        if state() && !scope.iter().any(|f| f.contains_key(name)) {
+            let (line, want) = (*self.stmt_line.borrow(), Type::array(elem.clone()));
+            return Err(cerr!(line, StateLiteralInline, name, found, want));
+        }
         let mut lets = self.array_lets.borrow_mut();
         if let Some(l) = lets.iter_mut().find(|l| l.at == b.at) {
             l.grown.get_or_insert_with(|| Type::array(elem.clone()));
         }
+        Ok(())
     }
 
     /// The type a use gave the `let` at `at` that binds the literal `value`:
@@ -5110,7 +5122,7 @@ impl<'a> Checker<'a> {
                 };
                 let vty = self.expr(value, scope, Some(&b.ty), Some(ret))?;
                 if let (false, Some(e)) = (self.coercible(&vty, &b.ty), self.base(&vty).elem()) {
-                    self.grow(name, &b.ty, &Type::array(e.clone()), scope);
+                    self.grow(name, &b.ty, &Type::array(e.clone()), scope)?;
                 }
                 if self.coercible(&vty, &b.ty) {
                     self.prove_coercion(value, &b.ty, *line)?;
@@ -5592,15 +5604,22 @@ impl<'a> Checker<'a> {
         {
             self.note_use(scope, name, *line, *id);
         }
-        let typed = self.expr_inner(expr, scope, expected, fn_ret);
+        let mut typed = self.expr_inner(expr, scope, expected, fn_ret);
         if let (Expr::Var { name, .. }, Ok(found), Some(want)) = (expr, &typed, expected) {
-            self.grow(name, found, want, scope);
+            if let Err(d) = self.grow(name, found, want, scope) {
+                typed = Err(d);
+            }
         }
         let typed = typed.map_err(|d| on_start(d, expr.start()));
         if !self.recording() {
             return typed;
         }
-        let t = typed?;
+        let t = match typed {
+            // What a call says of a receiver the typed judgment refuses
+            // follows from that refusal.
+            Err(_) if self.refused_receiver(expr) => self.judged()?,
+            typed => typed?,
+        };
         let key = expr.id();
         assert_ne!(
             key,
@@ -5627,6 +5646,19 @@ impl<'a> Checker<'a> {
             }
         }
         Ok(t)
+    }
+
+    /// Whether `e` is a dot call on a receiver recorded as [`Type::Err`].
+    fn refused_receiver(&self, e: &Expr) -> bool {
+        let Expr::Call { args, form, .. } = e else {
+            return false;
+        };
+        if !form.has_receiver() {
+            return false;
+        }
+        let acc = self.acc.borrow();
+        let types = acc.record.as_ref().map(|r| &r.node_types);
+        (types.zip(args.first())).is_some_and(|(t, a)| t.get(&a.id()) == Some(&Type::Err))
     }
 
     /// Types an expression. `expected` is the type the context wants; `fn_ret`
@@ -7796,7 +7828,7 @@ impl<'a> Checker<'a> {
             if !self.impls.answers_dot(&recv, name, self)
                 && self.impls.answers_dot(&grown, name, self)
             {
-                self.grow(held, &recv, &grown, scope);
+                self.grow(held, &recv, &grown, scope)?;
             }
         }
         // A type with no impl of its own is read as its base, as a bound reads it, or as
@@ -8251,7 +8283,7 @@ impl<'a> Checker<'a> {
                     true => self.expr(&args[1], scope, None, fn_ret)?,
                     false => Type::Param("_".into()),
                 };
-                self.grow(name, &at, &Type::array(elem), scope);
+                self.grow(name, &at, &Type::array(elem), scope)?;
             }
             // The result keeps the receiver's kind, so `xs = xs.push(v)` keeps
             // a `SmallArray<T, N>` binding.
@@ -8925,7 +8957,7 @@ impl<'a> Checker<'a> {
             }
             for ((arg, pty), aty) in args.iter().zip(params).zip(&atys) {
                 if let (Expr::Var { name, .. }, Some(_)) = (arg, aty.array_of()) {
-                    self.grow(name, aty, &crate::types::substitute(pty, &subst), scope);
+                    self.grow(name, aty, &crate::types::substitute(pty, &subst), scope)?;
                 }
             }
             self.solve_bounds(d.bounds, &pairs, &mut subst, line);
@@ -9832,6 +9864,15 @@ impl<'a> Checker<'a> {
         subst: &mut HashMap<String, Bound>,
         line: usize,
     ) -> Result<(), Diagnostic> {
+        // The sentence names what the arguments before this one solved.
+        let expected = |subst: &HashMap<String, Bound>| {
+            cerr!(
+                line,
+                Expected,
+                pty = crate::types::substitute(pty, subst),
+                aty
+            )
+        };
         let fits = |from: &Type, to: &Type| match top {
             true => self.assignable(from, to),
             false => crate::types::interchangeable(from, to, self),
@@ -9866,7 +9907,7 @@ impl<'a> Checker<'a> {
                 for g in given {
                     match wanted.iter().find(|w| decl_name(w) == decl_name(g)) {
                         Some(w) if top => self.unify_at(w, g, false, subst, line)?,
-                        _ => return Err(cerr!(line, Expected, pty, aty)),
+                        _ => return Err(expected(subst)),
                     }
                 }
                 Ok(())
@@ -9983,12 +10024,12 @@ impl<'a> Checker<'a> {
                                     }
                                 }
                                 (p, a) if p == a => {}
-                                _ => return Err(cerr!(line, Expected, pty, aty)),
+                                _ => return Err(expected(subst)),
                             }
                         }
                         Ok(())
                     }
-                    _ => Err(cerr!(line, Expected, pty, aty)),
+                    _ => Err(expected(subst)),
                 }
             }
             // A generic function type binds through the value's signature. Two
@@ -10001,7 +10042,7 @@ impl<'a> Checker<'a> {
                         }
                         self.unify_at(pr, &ar, false, subst, line)
                     }
-                    _ => Err(cerr!(line, Expected, pty, aty)),
+                    _ => Err(expected(subst)),
                 }
             }
             // `lazy T` takes what `fn() -> T` takes (`types::assignable`), so a
