@@ -18,10 +18,10 @@ fn shown(s: String) -> String {
 }
 
 fn main() -> Int64 {
-    print(shown("1.5")) // 1.500000
-    print(shown("-0.25")) // -0.250000
-    print(shown("1e3")) // 1000.000000
-    print(shown("-2.5E-1")) // -0.250000
+    print(shown("1.5")) // 1.5
+    print(shown("-0.25")) // -0.25
+    print(shown("1e3")) // 1000.0
+    print(shown("-2.5E-1")) // -0.25
 
     print(bitsOf("0.1"))
     print(bitsOf("9007199254740993"))
@@ -32,16 +32,16 @@ fn main() -> Int64 {
     print(bitsOf("1.8e308"))
     print(shown("1e400")) // inf
     print(shown("-1e400")) // -inf
-    print(shown("1e-400")) // 0.000000
+    print(shown("1e-400")) // 0.0
 
     print(bitsOf("")) // None
     print(bitsOf("1 ")) // None
     print(bitsOf("1e")) // None
     print(bitsOf("1.2.3")) // None
 
-    print(match parseFloat32("0.1") { Some(v) => v.toString(), None => "None" }) // 0.100000
+    print(match parseFloat32("0.1") { Some(v) => v.toString(), None => "None" }) // 0.1
     print(match parseFloat32("1e40") { Some(v) => v.toString(), None => "None" }) // inf
-    print(match parseFloat32("1e-50") { Some(v) => v.toString(), None => "None" }) // 0.000000
+    print(match parseFloat32("1e-50") { Some(v) => v.toString(), None => "None" }) // 0.0
 
     print(match parseInt64("-9223372036854775808") { Some(v) => v.toString(), None => "None" })
     print(match parseInt64("9223372036854775808") { Some(v) => v.toString(), None => "None" })

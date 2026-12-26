@@ -3449,11 +3449,11 @@ std/num.vyrn	halveBy	yes	no, its effect set is alloc
 std/num.vyrn	twiceBy	yes	no, its effect set is alloc
 std/num.vyrn	scan	yes	no, `s` is String, not an integer, Float32, Bool or a read array of one
 std/num.vyrn	digitsOf	yes	no, its effect set is alloc
-std/num.vyrn	ldexp	yes	no, the value of line 250 is Float64, and WGSL has no 64-bit float
+std/num.vyrn	ldexp	yes	no, the value of line 251 is Float64, and WGSL has no 64-bit float
 std/num.vyrn	pow5	yes	no, the loop is no counter loop
-std/num.vyrn	mul128	yes	no, the value of line 309 is U128, not an integer, Float32, Bool or a read array of one
+std/num.vyrn	mul128	yes	no, the value of line 310 is U128, not an integer, Float32, Bool or a read array of one
 std/num.vyrn	normalize	yes	no, `x` is U128, not an integer, Float32, Bool or a read array of one
-std/num.vyrn	exactInt	yes	no, the value of line 346 is U128, not an integer, Float32, Bool or a read array of one
+std/num.vyrn	exactInt	yes	no, the value of line 347 is U128, not an integer, Float32, Bool or a read array of one
 std/num.vyrn	pow10Exact	yes	no, `v` is Float64, and WGSL has no 64-bit float
 std/num.vyrn	toFloat	yes	no, its effect set is alloc
 std/num.vyrn	parseFloat64	yes	no, its effect set is alloc
@@ -3464,7 +3464,15 @@ std/num.vyrn	parseInt64	yes	no, `s` is String, not an integer, Float32, Bool or 
 std/num.vyrn	parseInt64Range	yes	no, `s` is String, not an integer, Float32, Bool or a read array of one
 std/num.vyrn	parseUInt64	yes	no, `s` is String, not an integer, Float32, Bool or a read array of one
 std/num.vyrn	parseUInt64Range	yes	no, `s` is String, not an integer, Float32, Bool or a read array of one
-std/num.vyrn	f64Str	no, it keeps an index check	no, its effect set is alloc, trap
+std/num.vyrn	f64Str	no, it calls `shortest`, which is not trap-free	no, its effect set is alloc, trap
+std/num.vyrn	f32Str	no, it calls `shortest`, which is not trap-free	no, its effect set is alloc, trap
+std/num.vyrn	shortest	no, it calls `layout`, which is not trap-free	no, its effect set is alloc, trap
+std/num.vyrn	log2Pow10	yes	yes, emulated Int64
+std/num.vyrn	scaled	yes	no, `g` is U128, not an integer, Float32, Bool or a read array of one
+std/num.vyrn	pow10Bits	yes	no, `b` is U128, not an integer, Float32, Bool or a read array of one
+std/num.vyrn	pow10Row	yes	no, the value of line 761 is U128, not an integer, Float32, Bool or a read array of one
+std/num.vyrn	layout	no, it calls `asciiStr`, which is not trap-free	no, its effect set is alloc, trap
+std/num.vyrn	toFixed	no, it keeps an index check	no, its effect set is alloc, trap
 std/num.vyrn	asciiStr	no, it calls `panic`	no, its effect set is alloc, trap
 std/openapi.vyrn	oaBaseName	yes	no, its effect set is alloc
 std/openapi.vyrn	oaSorted	yes	no, its effect set is alloc
@@ -4292,6 +4300,8 @@ std/von.vyrn	lineStartOffset	yes	no, `p` is VonP, not an integer, Float32, Bool 
 std/von.vyrn	colOffset	yes	no, the loop is no counter loop
 std/von.vyrn	rawNumber	no, it keeps an index check	no, its effect set is alloc
 std/von.vyrn	isDecimalByte	yes	yes, packed UInt8
+std/von.vyrn	isExponentByte	yes	yes, packed UInt8
+std/von.vyrn	isSignByte	yes	yes, packed UInt8
 std/von.vyrn	notDecimal	yes	no, its effect set is alloc
 std/von.vyrn	hasLeadingZero	yes	no, its effect set is alloc
 std/von.vyrn	readNumber	no, it calls `kindAt`, which is not trap-free	no, its effect set is alloc
@@ -4340,10 +4350,8 @@ std/von.vyrn	toVon	no, it calls `joinNames`, which is not trap-free	no, its effe
 std/von.vyrn	joinNames	no, it calls `requireName`, which is not trap-free	no, its effect set is alloc, trap
 std/von.vyrn	isKeyword	yes	no, its effect set is alloc
 std/von.vyrn	isIdent	yes	no, its effect set is alloc
-std/von.vyrn	hasExponent	yes	no, its effect set is alloc
-std/von.vyrn	hasPoint	yes	no, its effect set is alloc
+std/von.vyrn	isFloatText	yes	no, its effect set is alloc
 std/von.vyrn	jsonValueToVon	yes	no, its effect set is alloc
-std/von.vyrn	jsonNumberToVon	yes	no, its effect set is alloc
 std/von.vyrn	jsonArrayToVon	yes	no, its effect set is alloc
 std/von.vyrn	jsonObjectToVon	yes	no, its effect set is alloc
 std/von.vyrn	jsonTopToVon	yes	no, its effect set is alloc

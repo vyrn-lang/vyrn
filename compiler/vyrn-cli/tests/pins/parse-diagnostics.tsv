@@ -1123,7 +1123,7 @@ compiler/vyrn-cli/tests/check/row_let_else_falls.vyrn	0	cbf29ce484222325	20	19	8
 compiler/vyrn-cli/tests/check/row_missing_nested_variant.vyrn	0	cbf29ce484222325	20	18	54fb78d7523cd1f4
 compiler/vyrn-cli/tests/check/row_needs_field.vyrn	1	a2d3087c2b049ded	20	20	8603aa7bf3090bcb
 compiler/vyrn-cli/tests/check/row_nesting_too_deep.vyrn	1	e764a911f82f8d86	20	20	8193ef90f3b67f1c
-compiler/vyrn-cli/tests/check/row_number_tail.vyrn	1	9aab8f72cb6ed03d	0	0	cbf29ce484222325
+compiler/vyrn-cli/tests/check/row_number_tail.vyrn	1	a01f539d8a21f0d6	0	0	cbf29ce484222325
 compiler/vyrn-cli/tests/check/row_pattern_cases.vyrn	0	cbf29ce484222325	20	19	4fe2ec6cc27d067e
 compiler/vyrn-cli/tests/check/row_pattern_unbound.vyrn	0	cbf29ce484222325	20	19	5f19656877805649
 compiler/vyrn-cli/tests/check/row_pattern_unreached.vyrn	0	cbf29ce484222325	20	20	bb39e3b2a4d020ef
@@ -1842,9 +1842,9 @@ examples/input.vyrn	0	cbf29ce484222325	20	18	350d92578ff728a7
 examples/intkeys.vyrn	0	cbf29ce484222325	20	17	ff2da1ccdf46b1d6
 examples/isort.vyrn	0	cbf29ce484222325	20	19	8ee4b4d8895b0750
 examples/jchain.vyrn	0	cbf29ce484222325	20	19	bf810375c8d85dac
-examples/jsonbytes.vyrn	0	cbf29ce484222325	20	17	44086424616df79b
+examples/jsonbytes.vyrn	0	cbf29ce484222325	20	18	0b335cbe1fc685c3
 examples/jsoncodec.vyrn	0	cbf29ce484222325	20	18	8d20a50fbb96f722
-examples/jsondecbytes.vyrn	0	cbf29ce484222325	20	18	e25e7bb4558cc56f
+examples/jsondecbytes.vyrn	0	cbf29ce484222325	20	18	6f3d6fbefcbcf5f3
 examples/jsondecode.vyrn	0	cbf29ce484222325	20	16	2b25aa6f5f009e2f
 examples/jsondepth.vyrn	0	cbf29ce484222325	20	20	2246a090243f1ad6
 examples/jsonplace.vyrn	0	cbf29ce484222325	20	17	c06401d23d6dbcd3
@@ -1928,7 +1928,7 @@ examples/nestedsum.vyrn	0	cbf29ce484222325	20	15	8f612b1a7cca95f4
 examples/nohashkey.vyrn	0	cbf29ce484222325	20	18	de93ad80f7db977b
 examples/numberliterals.vyrn	0	cbf29ce484222325	20	15	64a5f50b527c322f
 examples/numbertypes.vyrn	0	cbf29ce484222325	20	19	a68df56f0cf159f1
-examples/numbytes.vyrn	0	cbf29ce484222325	20	16	4ba728b926f53764
+examples/numbytes.vyrn	0	cbf29ce484222325	20	16	2129ac796c3dbd0b
 examples/numparse.vyrn	0	cbf29ce484222325	20	17	35289ba7b105b9c7
 examples/oddsum.vyrn	0	cbf29ce484222325	20	19	3b020b69066f4ee7
 examples/operatornames.vyrn	0	cbf29ce484222325	20	19	0d833a76a82ab002
@@ -2257,7 +2257,7 @@ std/math.vyrn	0	cbf29ce484222325	20	16	934783bf5252f7c7
 std/mem.vyrn	0	cbf29ce484222325	20	19	5c7e78702d8a5809
 std/message.vyrn	0	cbf29ce484222325	20	16	daa412acf9129edc
 std/narrow.vyrn	0	cbf29ce484222325	20	18	660580a436c56b11
-std/num.vyrn	0	cbf29ce484222325	20	17	76c895bee5231638
+std/num.vyrn	0	cbf29ce484222325	20	17	95ab3263e003e6d2
 std/openapi.vyrn	0	cbf29ce484222325	20	19	34ec0f22d11bba60
 std/option.vyrn	0	cbf29ce484222325	20	17	7b5293f9a9a7ae63
 std/order.vyrn	0	cbf29ce484222325	20	13	c9a80a45da0e8fdc
@@ -2295,7 +2295,7 @@ std/uikit.vyrn	0	cbf29ce484222325	20	19	80fbb048536f017b
 std/uint32.vyrn	0	cbf29ce484222325	20	16	222440e8aa692d75
 std/uint64.vyrn	0	cbf29ce484222325	20	16	e41e5cb8a72265bb
 std/viewstate.vyrn	0	cbf29ce484222325	20	19	3609487e4ba5a629
-std/von.vyrn	0	cbf29ce484222325	20	18	e66eecc63675d1c6
+std/von.vyrn	0	cbf29ce484222325	20	15	df54befc13d61880
 std/vyx-hints.vyrn	0	cbf29ce484222325	20	16	3c2d50da16416cf7
 std/vyx.editor.vyrn	0	cbf29ce484222325	20	20	eebd69db65350ebe
 std/vyx.vyrn	0	cbf29ce484222325	20	16	fcc11c73c9147166
