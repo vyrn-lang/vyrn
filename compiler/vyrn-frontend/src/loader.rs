@@ -3053,16 +3053,21 @@ impl Bodies {
         Some(GivenNames::new(self.names.clone(), r.given.clone()?))
     }
 
-    /// Each name called after the first `where` of row `r`'s declaration,
-    /// past its doc comment: the functions its clauses may call, read
-    /// without a parse. A word that names no function reaches nothing.
-    fn clause_words<'a>(&'a self, r: &Row) -> impl Iterator<Item = &'a str> {
+    /// Row `r`'s declaration, past its doc comment.
+    fn declared(&self, r: &Row) -> &str {
         let decl = &self.source[r.from..r.cut.span.start];
         let doc = (decl.split_inclusive('\n'))
             .take_while(|l| l.trim_start().starts_with("//"))
             .map(str::len)
             .sum::<usize>();
-        let decl = &decl[doc..];
+        &decl[doc..]
+    }
+
+    /// Each name called after the first `where` of row `r`'s declaration:
+    /// the functions its clauses may call, read
+    /// without a parse. A word that names no function reaches nothing.
+    fn clause_words<'a>(&'a self, r: &Row) -> impl Iterator<Item = &'a str> {
+        let decl = self.declared(r);
         let word = |c: char| c.is_alphanumeric() || c == '_';
         let clause = (decl.match_indices("where"))
             .find(|(i, _)| {
@@ -3080,6 +3085,22 @@ impl Bodies {
             .filter(called)
     }
 
+    /// Each name from the first ` = ` of row `r`'s declaration on, but a field's:
+    /// what its defaults may call, read without a parse. A word that names no
+    /// function reaches nothing.
+    fn default_words<'a>(&'a self, r: &Row) -> impl Iterator<Item = &'a str> {
+        let decl = self.declared(r);
+        let text = decl.find(" = ").map_or("", |i| &decl[i..]);
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let named = move |w: &&str| {
+            let at = w.as_ptr() as usize - text.as_ptr() as usize;
+            !text[..at].ends_with('.') || text[at + w.len()..].starts_with(['(', '<'])
+        };
+        (text.split(move |c: char| !word(c)))
+            .filter(|w| w.starts_with(|c: char| c.is_alphabetic() || c == '_'))
+            .filter(named)
+    }
+
     /// Lexes and parses the body `cut` of the function with `type_params`.
     fn parse(&self, cut: &Cut, type_params: &[TypeParam]) -> Result<Block, Vec<Diagnostic>> {
         let text = &self.source[cut.span.clone()];
@@ -3090,13 +3111,14 @@ impl Bodies {
 
     /// Lexes and parses the declarations of rows `rows`, in source order, of
     /// module `key` under root `root_key`, in one parse. Each body is the empty block an interface's
-    /// cut leaves, and each function names no module.
+    /// cut leaves, and each function names no module. The second list is the
+    /// functions that pass their defaults ([`crate::ast::short_name`]), whole.
     fn declarations(
         &self,
         rows: &[usize],
         key: &str,
         root_key: &str,
-    ) -> Result<Vec<Function>, Vec<Diagnostic>> {
+    ) -> Result<(Vec<Function>, Vec<Function>), Vec<Diagnostic>> {
         let in_key = |ds: Vec<Diagnostic>| -> Vec<Diagnostic> {
             ds.into_iter()
                 .map(|d| in_module(d, key, root_key))
@@ -3137,7 +3159,8 @@ impl Bodies {
             return Err(in_key(errors));
         }
         // The parse flattens impl members after the top-level functions.
-        let mut read = program.functions;
+        let (short, mut read): (Vec<_>, Vec<_>) =
+            (program.functions.into_iter()).partition(Function::is_short);
         read.sort_unstable_by_key(|f| (f.line, f.col));
         let same = read.len() == rows.len()
             && (read.iter().zip(rows)).all(|(f, &ri)| f.name == self.name(&self.rows[ri]));
@@ -3145,7 +3168,7 @@ impl Bodies {
             let why = format!("internal error: the interface of `{key}` does not match the module");
             return Err(vec![Diagnostic::error(0, 0, "load", why)]);
         }
-        Ok(read)
+        Ok((read, short))
     }
 
     /// Lexes and parses the impl block the interface cut whole whose members
@@ -3227,12 +3250,14 @@ impl Bodies {
                     .collect()
             };
             let every: Vec<usize> = (0..self.rows.len()).collect();
-            let mut read = self.declarations(&every, key, root_key)?;
+            let (mut read, mut short) = self.declarations(&every, key, root_key)?;
             let key = Name::from(key);
             for (f, r) in read.iter_mut().zip(&self.rows) {
                 f.module = Some(key.clone());
                 f.body = Body::Written(self.parse(&r.cut, &f.type_params).map_err(in_key)?);
             }
+            short.iter_mut().for_each(|f| f.module = Some(key.clone()));
+            read.append(&mut short);
             place(&mut program.functions, read);
             for (_, at) in &self.deferred {
                 program.impls.push(self.impl_block(at, &key)?);
@@ -4270,7 +4295,7 @@ fn module_gen(m: &Module, name: &str) -> Option<GenFn> {
         return Some(GenFn::of(f));
     }
     let (b, ri) = gen_row(m, name)?;
-    let f = b.declarations(&[ri], &m.key, "").ok()?.pop()?;
+    let f = b.declarations(&[ri], &m.key, "").ok()?.0.pop()?;
     Some(GenFn::of(&f))
 }
 
@@ -4882,7 +4907,7 @@ fn gen_signature(m: &Module, name: &str) -> Option<(Vec<Param>, Type)> {
         return Some((f.params.clone(), f.ret.clone()));
     }
     let (b, ri) = gen_row(m, name)?;
-    let f = b.declarations(&[ri], &m.key, "").ok()?.pop()?;
+    let f = b.declarations(&[ri], &m.key, "").ok()?.0.pop()?;
     Some((f.params, f.ret))
 }
 
@@ -9345,6 +9370,9 @@ fn parse_reached(
                 continue;
             }
             taken.insert((mi, ri));
+            for n in b.default_words(r) {
+                reach(n, &mut waiting, &mut work);
+            }
             if r.stateful && (std_given(opts) || giving) {
                 closed.resize_with(modules.len(), || None);
                 if closed[mi].is_none() {
@@ -9429,12 +9457,21 @@ fn parse_reached(
         rows.sort_unstable_by_key(|(ri, _)| *ri);
         let at: Vec<usize> = rows.iter().map(|(ri, _)| *ri).collect();
         let m = &mut modules[mi];
-        let mut fns = b.declarations(&at, &m.key, "")?;
+        let (mut fns, short) = b.declarations(&at, &m.key, "")?;
         let key = Name::from(&m.key);
         for (f, (_, body)) in fns.iter_mut().zip(rows) {
             f.module = Some(key.clone());
             if let Some(body) = body {
                 f.body = body;
+            }
+        }
+        if !short.is_empty() {
+            let site = site_file(&m.key, "", opts.std_root.as_deref());
+            let panics = panic_locals(&m.program);
+            for mut f in short {
+                f.module = Some(key.clone());
+                crate::project::walk_block(f.block_mut(), &mut site_stamp(&site, &m.key, &panics));
+                fns.push(f);
             }
         }
         place(&mut m.program.functions, fns);

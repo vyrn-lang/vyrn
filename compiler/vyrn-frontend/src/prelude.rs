@@ -2647,7 +2647,7 @@ mod tests {
                 .any(|(_, spec)| *spec == format!("std/{stem}"))
             {
                 let owned = (program.functions.iter())
-                    .filter(|f| !declares_method(f))
+                    .filter(|f| !declares_method(f) && !f.is_short())
                     .filter_map(|f| crate::ast::owner_of(&f.name));
                 fresh.extend(owned.map(|(t, f)| (t.to_string(), f.to_string())));
                 for imp in program.impls.iter().filter(|i| !i.is_built_in()) {

@@ -2871,7 +2871,6 @@ std/args.vyrn	flag	no, it keeps an index check	no, it is not trap-free
 std/args.vyrn	opt	no, it keeps an index check	no, its effect set is alloc, trap
 std/args.vyrn	positionals	no, it keeps an index check	no, its effect set is alloc
 std/args.vyrn	rest	yes	no, its effect set is alloc
-std/arrays.vyrn	Array.includes	yes	no, `self` is Array<String>, not an integer, Float32, Bool or a read array of one
 std/assert.vyrn	assert	no, it calls `panic`	no, its effect set is alloc, trap
 std/attr.vyrn	bindFlag	yes	no, its effect set is alloc
 std/attr.vyrn	adorn	yes	no, its effect set is alloc

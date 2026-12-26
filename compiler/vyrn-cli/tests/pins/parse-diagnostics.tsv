@@ -1251,7 +1251,7 @@ compiler/vyrn-cli/tests/check/where_rule_through_atset.vyrn	0	cbf29ce484222325	2
 compiler/vyrn-cli/tests/checker-rules.vyrn	0	cbf29ce484222325	20	17	dc304c38c261cca7
 compiler/vyrn-cli/tests/cost/arms.vyrn	0	cbf29ce484222325	20	16	8401979913381fd9
 compiler/vyrn-cli/tests/cost/clauses.vyrn	0	cbf29ce484222325	20	16	120f0dbb7b27232c
-compiler/vyrn-cli/tests/cost/defaults.vyrn	0	cbf29ce484222325	20	20	5d75aadc8e46cefb
+compiler/vyrn-cli/tests/cost/defaults.vyrn	0	cbf29ce484222325	20	15	45066fade66304b7
 compiler/vyrn-cli/tests/cost/entries.vyrn	0	cbf29ce484222325	20	17	aeb9a2e7f3d4c7d8
 compiler/vyrn-cli/tests/cost/equal.vyrn	0	cbf29ce484222325	20	18	cad2f1926571040e
 compiler/vyrn-cli/tests/cost/forloops.vyrn	0	cbf29ce484222325	20	19	ae333dfd327fc5ab
@@ -2300,7 +2300,7 @@ std/answer.vyrn	0	cbf29ce484222325	20	16	36212f91d4763e8b
 std/args.vyrn	0	cbf29ce484222325	20	13	292e6efa6fa51f65
 std/arith.vyrn	0	cbf29ce484222325	20	19	2da74afb3d222098
 std/arrayprotocols.vyrn	0	cbf29ce484222325	20	20	573126337de6c3b7
-std/arrays.vyrn	0	cbf29ce484222325	20	20	ab9625f5f81c5ed8
+std/arrays.vyrn	0	cbf29ce484222325	20	17	b88a40dc30f455fe
 std/assert.vyrn	0	cbf29ce484222325	20	17	ca33c9047dac5198
 std/attr.vyrn	0	cbf29ce484222325	20	18	e4a29f3ff9645b1c
 std/bench.vyrn	0	cbf29ce484222325	20	17	3c663da38e8df484
@@ -2310,7 +2310,7 @@ std/cli.vyrn	0	cbf29ce484222325	20	16	9b031c56db0e4a33
 std/code.vyrn	0	cbf29ce484222325	20	17	986b0b90fcea1b34
 std/codecs.vyrn	0	cbf29ce484222325	20	18	813a80fd25fde0e0
 std/columns.vyrn	0	cbf29ce484222325	20	18	747fb140e9173e78
-std/components.vyrn	0	cbf29ce484222325	20	17	71b862a1a62239c8
+std/components.vyrn	0	cbf29ce484222325	20	19	4c33b45777faa02e
 std/connect.vyrn	0	cbf29ce484222325	20	16	fe95bbbbde23730f
 std/content.vyrn	0	cbf29ce484222325	20	18	29e0a1bb5661b776
 std/contract.vyrn	0	cbf29ce484222325	20	17	2b25f77f72f61453
@@ -2380,7 +2380,7 @@ std/slots.vyrn	0	cbf29ce484222325	20	18	89ae17bd9220c6a1
 std/static.vyrn	0	cbf29ce484222325	20	20	2927511c1fccc55e
 std/storage.vyrn	0	cbf29ce484222325	20	19	fda2389782426b3a
 std/stream.vyrn	0	cbf29ce484222325	20	14	df4464fe6797de71
-std/strings.vyrn	0	cbf29ce484222325	20	17	cf7d5bccbd519a78
+std/strings.vyrn	0	cbf29ce484222325	20	14	ca8cce9a1a3357b0
 std/sum.vyrn	0	cbf29ce484222325	20	18	af9a92c52f7a4cc4
 std/symbolmap.vyrn	0	cbf29ce484222325	20	17	78dca1d52a617186
 std/syntax.vyrn	0	cbf29ce484222325	20	13	d1490dfbc2f9feac

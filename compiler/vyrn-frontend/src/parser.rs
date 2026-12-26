@@ -1387,6 +1387,7 @@ impl<'a> Build<'a> {
         let is_mut = self.eat(&Tok::Mut);
         match self.peek() {
             Tok::Fn => {
+                let skimmed = bodies.len();
                 let mut f = self.function(None, start, skips, bodies);
                 f.is_gen = is_gen;
                 f.doc = doc;
@@ -1395,7 +1396,7 @@ impl<'a> Build<'a> {
                 f.is_mut = is_mut;
                 annotations.append(&mut f.annotations);
                 f.annotations = annotations;
-                let shorter = self.shorter(&f);
+                let shorter = self.shorter(&f, bodies.len() > skimmed);
                 program.functions.push(f);
                 program.functions.extend(shorter);
             }
@@ -1944,7 +1945,7 @@ impl<'a> Build<'a> {
                 for (p, bs) in &type_bounds {
                     f.type_bounds.extend(p, bs.iter().cloned());
                 }
-                let shorter = self.shorter(&f);
+                let shorter = self.shorter(&f, bodies.len() > skimmed);
                 program.functions.push(f);
                 program.functions.extend(shorter);
             }
@@ -2930,10 +2931,11 @@ impl<'a> Build<'a> {
     /// default it passes: `f@1(a) { return f@2(a, X) }`. A default is thus
     /// written once, reads the parameters before its own, and runs at the call.
     /// Its result holds what `f`'s does, with the default in the place of the
-    /// parameter ([`put_in`]).
-    fn shorter(&mut self, f: &Function) -> Vec<Function> {
+    /// parameter ([`put_in`]). None where the parse `skimmed` `f`'s body: the
+    /// parse that reads `f`'s declaration again declares them.
+    fn shorter(&mut self, f: &Function, skimmed: bool) -> Vec<Function> {
         let defaults = std::mem::take(&mut self.defaults);
-        if defaults.is_empty() {
+        if defaults.is_empty() || skimmed {
             return Vec::new();
         }
         let first = f.params.len() - defaults.len();
