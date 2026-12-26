@@ -1,5 +1,5 @@
 /// SQL queries whose values never become SQL text, and typed rows from what
-/// a database answers. `std/sqlite` and `std/postgres` run them.
+/// a database answers. `std/sqlite`, `std/postgres` and `std/mysql` run them.
 
 import { assertEq, panic } from "std/assert"
 import { join } from "std/code"
@@ -303,7 +303,7 @@ export type Rows = {
 
 /// The answer of a database: `cells` holds each row's values, one row after
 /// another, as many as there are `columns`.
-export to "./sqlite", "./postgres" fn answered(columns: consume Array<String>, cells: consume Array<SqlValue>, changed: Int64) -> Rows {
+export to "./sqlite", "./postgres", "./mysql" fn answered(columns: consume Array<String>, cells: consume Array<SqlValue>, changed: Int64) -> Rows {
     return Rows { columns: columns, cells: cells, changed: changed }
 }
 

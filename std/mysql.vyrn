@@ -1,0 +1,1248 @@
+/// MySQL and MariaDB databases, over TCP, TLS or a Unix socket.
+///
+/// ```vyrn
+/// import { env } from "std/env"
+/// import { MySql } from "std/mysql"
+/// import { SqlError, row, sql } from "std/sql"
+///
+/// let db: MySql = MySql.at(env("DATABASE_URL") ?? "mysql://app@localhost/app")
+///
+/// @row
+/// type User = { id: Int64, name: String }
+///
+/// fn adults() -> Result<Array<User>, SqlError> {
+///     return (await db.query(sql"SELECT id, name FROM users WHERE age >= \{18}"))?.all<User>()
+/// }
+/// ```
+///
+/// A `MySql` keeps its connections open and hands each query a free one, so a
+/// program makes one and shares it. A query that waits lets other tasks run.
+///
+/// An integer or a `BOOLEAN` column, which MySQL keeps as 0 and 1, answers an
+/// integer; `FLOAT` and `DOUBLE` a floating-point number; `BLOB`, `BINARY` and
+/// `BIT` bytes. Any other type, such as `DECIMAL`, `DATETIME` or `JSON`, answers
+/// its text. An `INSERT` that makes a number for an `AUTO_INCREMENT` column
+/// answers it as one row with the column `last_insert_id`.
+///
+/// Each connection sets `ANSI_QUOTES`, so `"name"` names a column as it does in
+/// every other database, and `'text'` is text.
+
+import { assert, assertEq, panic } from "std/assert"
+import { base64DecodeBytes, hexEncodeBytes } from "std/codecs"
+import { Hasher, Sha1, randomBytes, sha256 } from "std/crypto"
+import { Connection, Listener, NetError } from "std/net"
+import { float64Bits, float64FromBits, parseFloat64 } from "std/num"
+import {
+    Query, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull, SqlOffline,
+    SqlRefused, SqlText, SqlValue, answered, sql,
+} from "std/sql"
+import { Seat, SpeaksSql, changed, faultOf, queried, seatOf } from "std/sqlpool"
+import { join, sleep } from "std/task"
+import { stringFromBytes } from "std/text"
+import {
+    Fault, Inbox, Line, Place, Speaks, Wire, closePool, encryptedBy, isLocal, newPool, parseAddress, part, textOf,
+} from "std/wire"
+
+fn online<T>(r: consume Result<T, NetError>) -> Result<T, SqlError> {
+    return match r { Ok(x) => Ok(x), Err(e) => Err(SqlOffline(e.toString())) }
+}
+
+fn strange() -> SqlError {
+    return SqlOffline("the server does not speak the MySQL protocol")
+}
+
+/// Writes the lowest `size` bytes of `n`, the lowest first.
+fn putInt(out: modify Array<UInt8>, n: Int64, size: Int64) {
+    let mut left = n
+    for _ in 0..size {
+        out.push(UInt8(left & 255))
+        left = left >> 8
+    }
+}
+
+/// Writes `n` in the 1, 3, 4 or 9 bytes the protocol gives a length.
+fn putLength(out: modify Array<UInt8>, n: Int64) {
+    if n < 251 {
+        out.push(UInt8(n & 255))
+    } else if n < 65536 {
+        out.push(252)
+        putInt(out, n, 2)
+    } else if n < 16777216 {
+        out.push(253)
+        putInt(out, n, 3)
+    } else {
+        out.push(254)
+        putInt(out, n, 8)
+    }
+}
+
+fn putBytes(out: modify Array<UInt8>, b: consume Array<UInt8>) {
+    putLength(out, b.length)
+    out.append(b)
+}
+
+/// Writes `s` and the zero that ends a string in the protocol.
+fn putText(out: modify Array<UInt8>, s: String) {
+    out.append(bytes(s))
+    out.push(0)
+}
+
+/// The most bytes one packet holds. A longer message goes in several.
+fn packetLimit() -> Int64 {
+    return 16777215
+}
+
+/// Adds the message `b` to `out` as packets, the first with the number `first`.
+fn putPacket(out: modify Array<UInt8>, first: Int64, b: consume Array<UInt8>) {
+    if b.length < packetLimit() {
+        putInt(out, b.length, 3)
+        putInt(out, first, 1)
+        out.append(b)
+        return
+    }
+    let mut at = 0
+    let mut n = first
+    while at <= b.length {
+        let to = if b.length - at < packetLimit() { b.length } else { at + packetLimit() }
+        putInt(out, to - at, 3)
+        putInt(out, n, 1)
+        out.append(part(b, at, to))
+        n = n + 1
+        at = at + packetLimit()
+    }
+}
+
+/// The message that is read: the bytes of `line.came` from `at` to `end`.
+/// `number` is its last packet's.
+type Message = { at: Int64, end: Int64, number: Int64 }
+
+/// The `size` bytes of `b` at `i` as an integer, the lowest first. A byte past
+/// the end counts as 0, and no server sends so few.
+fn intAt(b: Array<UInt8>, i: Int64, size: Int64) -> Int64 {
+    let mut n = 0
+    let mut k = size - 1
+    while k >= 0 {
+        let at = i + k
+        n = n << 8 | (if at >= 0 && at < b.length { Int64(b[at]) } else { 0 })
+        k = k - 1
+    }
+    return n
+}
+
+/// Takes the next message, once the whole of it came.
+fn next(line: modify Line) -> Result<Message, SqlError> {
+    online(await line.came.need(line.wire, 4))?
+    let size = intAt(line.came.bytes, line.came.at, 3)
+    online(await line.came.need(line.wire, 4 + size))?
+    let at = line.came.at
+    line.came.at = at + 4 + size
+    let number = Int64(line.came.bytes[at + 3])
+    if size < packetLimit() {
+        return Ok(Message { at: at + 4, end: at + 4 + size, number: number })
+    }
+    // A message of several packets: its parts are put together.
+    let mut whole = part(line.came.bytes, at + 4, at + 4 + size)
+    let mut last = number
+    let mut more = true
+    while more {
+        online(await line.came.need(line.wire, 4))?
+        let n = intAt(line.came.bytes, line.came.at, 3)
+        online(await line.came.need(line.wire, 4 + n))?
+        let from = line.came.at
+        last = Int64(line.came.bytes[from + 3])
+        whole.append(part(line.came.bytes, from + 4, from + 4 + n))
+        line.came.at = from + 4 + n
+        more = n == packetLimit()
+    }
+    let end = whole.length
+    whole.append(part(line.came.bytes, line.came.at, line.came.bytes.length))
+    line.came.bytes = whole
+    line.came.at = end
+    return Ok(Message { at: 0, end: end, number: last })
+}
+
+/// Reads the length at `m.at` and moves past it. -1 stands for `NULL`.
+fn length(b: Array<UInt8>, m: modify Message) -> Int64 {
+    let first = intAt(b, m.at, 1)
+    let size = if first == 252 { 2 } else if first == 253 { 3 } else if first == 254 { 8 } else { 0 }
+    let n = if first < 251 { first } else if first == 251 { -1 } else { intAt(b, m.at + 1, size) }
+    m.at = m.at + 1 + size
+    return n
+}
+
+/// Reads bytes with their length before them: where they start and end. A
+/// length that no message holds counts as one that ends with it.
+fn span(b: Array<UInt8>, m: modify Message) -> Span {
+    let n = length(b, m)
+    let from = if m.at < m.end { m.at } else { m.end }
+    let to = if n >= 0 && n <= m.end - from { from + n } else { m.end }
+    m.at = to
+    return Span { from: from, to: to }
+}
+
+type Span = { from: Int64, to: Int64 }
+
+/// The text from `from` up to the next zero.
+fn textAt(b: Array<UInt8>, from: Int64) -> String {
+    let mut to = from
+    while to < b.length && b[to] != 0 {
+        to = to + 1
+    }
+    return textOf(b, from, to)
+}
+
+/// Errors that a rule of a table makes and MySQL files elsewhere: a `CHECK`, in
+/// MySQL and in MariaDB.
+fn checkCodes() -> Array<Int64> {
+    return [3819, 4025]
+}
+
+/// The error of a deadlock, which undoes the whole transaction.
+fn deadlock() -> Int64 {
+    return 1213
+}
+
+/// What an error message of the server says. It ends the answer. `before` is
+/// where the connection stood when the query was sent, and it stands there
+/// again: the message does not say so.
+fn refusal(line: modify Line, m: Message, before: UInt8) -> SqlError {
+    let code = intAt(line.came.bytes, m.at + 1, 2)
+    let marked = intAt(line.came.bytes, m.at + 3, 1) == 35
+    let state = if marked { textOf(line.came.bytes, m.at + 4, m.at + 9) } else { "" }
+    let why = textOf(line.came.bytes, m.at + (if marked { 9 } else { 3 }), m.end)
+    if state.startsWith("08") {
+        return SqlOffline("\{why} (\{code})")
+    }
+    line.state = if code == deadlock() && before == 'T' { 'E' } else { before }
+    if state.startsWith("23") || checkCodes().includes(code) {
+        return SqlConstraint { code: code.toString(), why: why }
+    }
+    return SqlRefused { code: code.toString(), why: why }
+}
+
+/// What ends a statement: how many rows it wrote, the number it made for an
+/// `AUTO_INCREMENT` column or 0, and whether another answer follows.
+type Ending = { changed: Int64, made: Int64, more: Bool }
+
+/// Reads the ending `m`, and where the connection stands after it.
+fn ending(line: modify Line, m: Message) -> Ending {
+    let mut at = Message { at: m.at + 1, end: m.end, number: m.number }
+    let changed = length(line.came.bytes, at)
+    let made = length(line.came.bytes, at)
+    let status = intAt(line.came.bytes, at.at, 2)
+    let more = status & 8 != 0
+    if !more {
+        line.state = if status & 1 != 0 { 'T' } else { 'I' }
+    }
+    return Ending { changed: changed, made: made, more: more }
+}
+
+/// A column of an answer: its name, its type's number, and what of its type
+/// the number leaves out.
+type Column = { name: String, kind: Int64, unsigned: Bool, binary: Bool, decimals: Int64 }
+
+fn columnAt(b: Array<UInt8>, start: Message) -> Column {
+    let mut m = start.copy()
+    for _ in 0..4 {
+        let skipped = span(b, m)
+    }
+    let name = span(b, m)
+    let origin = span(b, m)
+    let fixed = m.at + 1
+    return Column {
+        name: textOf(b, name.from, name.to),
+        kind: intAt(b, fixed + 6, 1),
+        unsigned: intAt(b, fixed + 7, 2) & 32 != 0,
+        binary: intAt(b, fixed, 2) == 63,
+        decimals: intAt(b, fixed + 9, 1),
+    }
+}
+
+fn two(n: Int64) -> String {
+    return n.toString().padStart(2, "0")
+}
+
+/// The digits of a second's fraction, `decimals` of them.
+fn fraction(micros: Int64, decimals: Int64) -> String {
+    if decimals == 0 || decimals > 6 {
+        return ""
+    }
+    return "." + micros.toString().padStart(6, "0").substring(0, decimals)
+}
+
+/// The text of a date or a date with a time, whose `size` bytes start at `i`.
+fn dateText(b: Array<UInt8>, i: Int64, size: Int64, c: Column) -> String {
+    let year = if size >= 4 { intAt(b, i, 2) } else { 0 }
+    let month = if size >= 4 { intAt(b, i + 2, 1) } else { 0 }
+    let day = if size >= 4 { intAt(b, i + 3, 1) } else { 0 }
+    let date = "\{year.toString().padStart(4, "0")}-\{two(month)}-\{two(day)}"
+    if c.kind == 10 {
+        return date
+    }
+    let at = if size >= 7 { clock(intAt(b, i + 4, 1), intAt(b, i + 5, 1), intAt(b, i + 6, 1)) } else { "00:00:00" }
+    return "\{date} \{at}\{fraction(if size >= 11 { intAt(b, i + 7, 4) } else { 0 }, c.decimals)}"
+}
+
+fn clock(hours: Int64, minutes: Int64, seconds: Int64) -> String {
+    return "\{two(hours)}:\{two(minutes)}:\{two(seconds)}"
+}
+
+/// The text of a `TIME`, which may be negative and longer than a day.
+fn timeText(b: Array<UInt8>, i: Int64, size: Int64, c: Column) -> String {
+    let sign = if size >= 8 && intAt(b, i, 1) == 1 { "-" } else { "" }
+    let hours = if size >= 8 { intAt(b, i + 1, 4) * 24 + intAt(b, i + 5, 1) } else { 0 }
+    let at = if size >= 8 { clock(hours, intAt(b, i + 6, 1), intAt(b, i + 7, 1)) } else { "00:00:00" }
+    return "\{sign}\{at}\{fraction(if size >= 12 { intAt(b, i + 8, 4) } else { 0 }, c.decimals)}"
+}
+
+/// How many bytes an integer of type `kind` has, or 0 where it is none.
+fn integerSize(kind: Int64) -> Int64 {
+    return match kind { 1 => 1, 2 => 2, 13 => 2, 3 => 4, 9 => 4, 8 => 8, _ => 0 }
+}
+
+/// `n`, whose `size` bytes were read without their sign.
+fn signed(n: Int64, size: Int64) -> Int64 {
+    let top = 64 - size * 8
+    return n << top >> top
+}
+
+/// The digits of `n` read as an unsigned number, for one above the largest
+/// Int64.
+fn unsignedText(n: Int64) -> String {
+    let tens = (n >> 1 & 9223372036854775807) / 5
+    return "\{tens}\{n - tens * 10}"
+}
+
+fn integerValue(n: Int64) -> SqlValue {
+    return if n < 0 { SqlText(unsignedText(n)) } else { SqlInt(n) }
+}
+
+/// The `Float64` that the 32 bits `n` of a `FLOAT` write.
+fn singleValue(n: Int64) -> Float64 {
+    let sign = if n >> 31 & 1 == 1 { -1.0 } else { 1.0 }
+    let power = n >> 23 & 255
+    let digits = n & 8388607
+    if power == 0 {
+        return sign * Float64(digits) * 1.401298464324817e-45
+    }
+    let bits = power + 896 << 52 | digits << 29
+    return sign * float64FromBits(UInt64(bits))
+}
+
+/// Whether a column holds bytes, not text: a string or a blob with no
+/// character set. MySQL says that of `JSON` and `DECIMAL` too, which are text.
+fn holdsBytes(c: Column) -> Bool {
+    let strings = [15, 249, 250, 251, 252, 253, 254]
+    return c.kind == 16 || c.kind == 255 || c.binary && strings.includes(c.kind)
+}
+
+/// Reads the value of column `c` as a prepared statement answers it.
+fn valueOf(b: Array<UInt8>, m: modify Message, c: Column) -> SqlValue {
+    let size = integerSize(c.kind)
+    if size > 0 {
+        let n = intAt(b, m.at, size)
+        m.at = m.at + size
+        return if c.unsigned || c.kind == 13 { integerValue(n) } else { SqlInt(signed(n, size)) }
+    }
+    if c.kind == 4 {
+        m.at = m.at + 4
+        return SqlFloat(singleValue(intAt(b, m.at - 4, 4)))
+    }
+    if c.kind == 5 {
+        m.at = m.at + 8
+        return SqlFloat(float64FromBits(UInt64(intAt(b, m.at - 8, 8))))
+    }
+    let s = span(b, m)
+    if c.kind == 7 || c.kind == 10 || c.kind == 12 {
+        return SqlText(dateText(b, s.from, s.to - s.from, c))
+    }
+    if c.kind == 11 {
+        return SqlText(timeText(b, s.from, s.to - s.from, c))
+    }
+    return stringValue(part(b, s.from, s.to), c)
+}
+
+/// The string `b` of column `c`: bytes where it holds bytes, or where it calls
+/// them text and they are none, as in `SELECT \{b}`.
+fn stringValue(b: consume Array<UInt8>, c: Column) -> SqlValue {
+    if holdsBytes(c) {
+        return SqlBytes(b)
+    }
+    return match stringFromBytes(b) { Ok(s) => SqlText(s), Err(_) => SqlBytes(b) }
+}
+
+/// Reads the value of column `c` as a statement that is not prepared answers
+/// it: its text.
+fn textValue(b: Array<UInt8>, m: modify Message, c: Column) -> SqlValue {
+    if intAt(b, m.at, 1) == 251 {
+        m.at = m.at + 1
+        return SqlNull
+    }
+    let s = span(b, m)
+    let v = stringValue(part(b, s.from, s.to), c)
+    let SqlText(text) = v else {
+        return v
+    }
+    if integerSize(c.kind) > 0 {
+        if let Some(n) = Int64.parse(text) {
+            return SqlInt(n)
+        }
+    }
+    if c.kind == 4 || c.kind == 5 {
+        if let Some(x) = parseFloat64(text) {
+            return SqlFloat(x)
+        }
+    }
+    return v
+}
+
+/// Sends `out` and takes the answer to it, `prepared` or as text.
+fn answer(line: modify Line, out: Array<UInt8>, prepared: Bool) -> Result<Rows, SqlError> {
+    let before = line.state
+    line.state = 0
+    online(await line.wire.write(out))?
+    let mut names: Array<String> = []
+    let mut cells: Array<SqlValue> = []
+    while true {
+        let mut m = await next(line)?
+        let first = intAt(line.came.bytes, m.at, 1)
+        if first == 255 {
+            return Err(refusal(line, m, before))
+        }
+        if first == 0 {
+            let e = ending(line, m)
+            if e.more {
+                continue
+            }
+            if names.length == 0 && e.made != 0 {
+                names = ["last_insert_id"]
+                cells = [integerValue(e.made)]
+            }
+            return Ok(answered(names, cells, e.changed))
+        }
+        // A procedure answers a table for each of its queries. The first counts.
+        let keep = names.length == 0
+        let n = length(line.came.bytes, m)
+        if n < 1 {
+            return Err(strange())
+        }
+        let mut columns: Array<Column> = []
+        for _ in 0..n {
+            let c = await next(line)?
+            columns.push(columnAt(line.came.bytes, c))
+        }
+        if keep {
+            names = columns.map(c -> c.name.copy())
+        }
+        let mut open = true
+        while open {
+            let mut r = await next(line)?
+            let mark = intAt(line.came.bytes, r.at, 1)
+            if mark == 255 {
+                return Err(refusal(line, r, before))
+            }
+            if mark == 254 && r.end - r.at < packetLimit() && (prepared || r.end - r.at < 9) {
+                let e = ending(line, r)
+                if !e.more {
+                    return Ok(answered(names, cells, 0))
+                }
+                open = false
+                continue
+            }
+            if keep {
+                readRow(line.came.bytes, r, columns, prepared, cells)
+            }
+        }
+    }
+    return Err(strange())
+}
+
+/// Adds the values of the row `r` to `cells`.
+fn readRow(b: Array<UInt8>, r: modify Message, columns: Array<Column>, prepared: Bool, cells: modify Array<SqlValue>) {
+    if !prepared {
+        for c in columns {
+            cells.push(textValue(b, r, c))
+        }
+        return
+    }
+    // A bit for each column, from the third on, says that its value is NULL.
+    let nulls = r.at + 1
+    r.at = nulls + (columns.length + 9) / 8
+    for k in 0..columns.length {
+        let bit = k + 2
+        if intAt(b, nulls + bit / 8, 1) >> (bit % 8) & 1 == 1 {
+            cells.push(SqlNull)
+        } else {
+            cells.push(valueOf(b, r, columns[k]))
+        }
+    }
+}
+
+/// How many statements a connection keeps prepared.
+fn mostKnown() -> Int64 {
+    return 256
+}
+
+/// Prepares `text`, and answers the number the server gave it.
+fn prepared(line: modify Line, text: String) -> Result<Int64, SqlError> {
+    let mut out: Array<UInt8> = []
+    if line.known.length >= mostKnown() {
+        for known in line.known.keys() {
+            let mut b: Array<UInt8> = [25]
+            putInt(b, line.known[known] ?? 0, 4)
+            putPacket(out, 0, b)
+        }
+        line.known = [:]
+    }
+    let mut ask: Array<UInt8> = [22]
+    ask.append(bytes(text))
+    putPacket(out, 0, ask)
+    let before = line.state
+    line.state = 0
+    online(await line.wire.write(out))?
+    let m = await next(line)?
+    if intAt(line.came.bytes, m.at, 1) == 255 {
+        return Err(refusal(line, m, before))
+    }
+    let number = intAt(line.came.bytes, m.at + 1, 4)
+    // What it says of each column and value comes again with the answer.
+    for _ in 0..intAt(line.came.bytes, m.at + 5, 2) + intAt(line.came.bytes, m.at + 7, 2) {
+        await next(line)?
+    }
+    line.state = before
+    line.known[text.copy()] = number
+    return Ok(number)
+}
+
+/// Writes the value `v` to `values` and its type to `kinds`.
+fn putValue(kinds: modify Array<UInt8>, values: modify Array<UInt8>, v: SqlValue) {
+    match v {
+        SqlNull => putInt(kinds, 6, 2),
+        SqlBool(b) => {
+            putInt(kinds, 1, 2)
+            values.push(if b { 1 } else { 0 })
+        }
+        SqlInt(n) => {
+            putInt(kinds, 8, 2)
+            putInt(values, n, 8)
+        }
+        SqlFloat(x) => {
+            putInt(kinds, 5, 2)
+            putInt(values, Int64(float64Bits(x)), 8)
+        }
+        SqlText(s) => {
+            putInt(kinds, 253, 2)
+            putBytes(values, bytes(s))
+        }
+        SqlBytes(b) => {
+            putInt(kinds, 252, 2)
+            putBytes(values, b.copy())
+        }
+    }
+}
+
+/// Runs the prepared statement `number` with `values`.
+fn executed(line: modify Line, number: Int64, values: Array<SqlValue>) -> Result<Rows, SqlError> {
+    let mut b: Array<UInt8> = [23]
+    putInt(b, number, 4)
+    b.push(0)
+    putInt(b, 1, 4)
+    if values.length > 0 {
+        let mut bits = 0
+        let mut kinds: Array<UInt8> = []
+        let mut sent: Array<UInt8> = []
+        for k in 0..values.length {
+            if let SqlNull = values[k] {
+                bits = bits | 1 << (k % 8)
+            }
+            putValue(kinds, sent, values[k])
+            if k % 8 == 7 || k + 1 == values.length {
+                putInt(b, bits, 1)
+                bits = 0
+            }
+        }
+        b.push(1)
+        b.append(kinds)
+        b.append(sent)
+    }
+    let mut out: Array<UInt8> = []
+    putPacket(out, 0, b)
+    return await answer(line, out, true)
+}
+
+/// Whether `e` is the server's error `code`.
+fn hasCode(e: SqlError, code: String) -> Bool {
+    if let SqlRefused(c, _) = e {
+        return c == code
+    }
+    return false
+}
+
+/// Runs the query `q` on `line`.
+fn ran(line: modify Line, q: Query) -> Result<Rows, SqlError> {
+    let text = q.marked("?", false)
+    if q.values.length > 65535 {
+        return Err(SqlRefused { code: "1390", why: "the query sends \{q.values.length} values, and 65535 is the most" })
+    }
+    let known = line.known[text] ?? -1
+    if known >= 0 {
+        let r = await executed(line, known, q.values)
+        let Err(e) = r else {
+            return r
+        }
+        // The server forgot the statement, or its table changed too often.
+        if !hasCode(e, "1243") && !hasCode(e, "1615") {
+            return Err(e)
+        }
+        line.known.remove(text)
+    }
+    let fresh = await prepared(line, text)
+    if let Err(e) = fresh {
+        // A few statements cannot be prepared. With no values they go as text.
+        if hasCode(e, "1295") && q.values.length == 0 {
+            return await asText(line, text)
+        }
+    }
+    return await executed(line, fresh?, q.values)
+}
+
+/// Runs `text`, which holds no value, without preparing it.
+fn asText(line: modify Line, text: String) -> Result<Rows, SqlError> {
+    let mut b: Array<UInt8> = [3]
+    b.append(bytes(text))
+    let mut out: Array<UInt8> = []
+    putPacket(out, 0, b)
+    return await answer(line, out, false)
+}
+
+/// What the server says first: the bytes a login is proved with, how it wants
+/// one proved, and whether it can encrypt.
+type Greeting = { nonce: Array<UInt8>, method: String, encrypts: Bool, number: Int64 }
+
+/// What this driver can do, by the protocol's bits: answers in the new form, a
+/// database at the login, TLS, transactions, long passwords and flags, a
+/// login's method by name, several answers to one statement, and counts of the
+/// rows an `UPDATE` found.
+fn abilities() -> Int64 {
+    return 1 | 2 | 4 | 8 | 512 | 8192 | 32768 | 131072 | 262144 | 524288 | 2097152 | 16777216
+}
+
+fn greeted(line: modify Line) -> Result<Greeting, SqlError> {
+    let m = await next(line)?
+    let b = line.came.bytes.copy()
+    if intAt(b, m.at, 1) == 255 {
+        return Err(SqlOffline(refusal(line, m, 0).toString()))
+    }
+    if intAt(b, m.at, 1) != 10 || m.end - m.at < 40 {
+        return Err(strange())
+    }
+    let mut i = m.at + 1
+    while i < m.end && b[i] != 0 {
+        i = i + 1
+    }
+    // The nonce comes in two parts, of 8 and 12 bytes.
+    let first = i + 5
+    let mut nonce = part(b, first, first + 8)
+    let can = intAt(b, first + 9, 2) | intAt(b, first + 14, 2) << 16
+    let second = first + 27
+    if second + 12 > m.end {
+        return Err(strange())
+    }
+    nonce.append(part(b, second, second + 12))
+    if can & 16777216 == 0 || can & 524288 == 0 {
+        return Err(SqlOffline("the server is older than MySQL 5.7 or MariaDB 10.2"))
+    }
+    return Ok(Greeting { nonce: nonce, method: textAt(b, second + 13), encrypts: can & 2048 != 0, number: m.number })
+}
+
+fn sha1(b: Array<UInt8>) -> Array<UInt8> {
+    let mut h = Sha1.start()
+    h.update(b)
+    return h.finish()
+}
+
+/// Each byte of `a` with the byte of `b` at its place, which starts again when
+/// `b` ends.
+fn mixed(a: Array<UInt8>, b: Array<UInt8>) -> Array<UInt8> {
+    let mut out: Array<UInt8> = []
+    for i in 0..a.length {
+        out.push(a[i] ^ b[i % b.length])
+    }
+    return out
+}
+
+fn joined(a: consume Array<UInt8>, b: consume Array<UInt8>) -> Array<UInt8> {
+    let mut out = a
+    out.append(b)
+    return out
+}
+
+/// The proof of `password` that `method` wants, which does not show it.
+fn proof(method: String, password: String, nonce: Array<UInt8>) -> Result<Array<UInt8>, SqlError> {
+    if password == "" {
+        return Ok([])
+    }
+    let p = bytes(password)
+    return match method {
+        "caching_sha2_password" => Ok(mixed(sha256(p), sha256(joined(sha256(sha256(p)), nonce.copy())))),
+        "mysql_native_password" => Ok(mixed(sha1(p), sha1(joined(nonce.copy(), sha1(sha1(p)))))),
+        _ => Err(SqlRefused { code: "2059", why: "the server wants the login method `\{method}`, which std/mysql does not know" }),
+    }
+}
+
+/// Whether what `line` sends stays between this program and the server: it is
+/// encrypted, or it goes through a Unix socket.
+fn isPrivate(line: Line, p: Place) -> Bool {
+    return line.wire.isEncrypted() || p.host.startsWith("/")
+}
+
+/// Sends `b` as the next message of a login.
+fn say(line: modify Line, after: Int64, b: consume Array<UInt8>) -> Result<Bool, SqlError> {
+    let mut out: Array<UInt8> = []
+    putPacket(out, after + 1, b)
+    return online(await line.wire.write(out))
+}
+
+/// Connects to `p` and logs in.
+fn entered(p: consume Place) -> Result<Line, SqlError> {
+    let mut line = Line {
+        wire: online(await Wire.open(p.host, p.port))?,
+        came: Inbox.empty(),
+        known: [:],
+        state: 0,
+        used: 0,
+    }
+    let mut hello = await greeted(line)?
+    let mut can = abilities()
+    if p.encrypted != "never" && hello.encrypts {
+        // What came past the greeting would be read as if it were encrypted.
+        if line.came.at != line.came.bytes.length {
+            return Err(strange())
+        }
+        can = can | 2048
+        let mut ask: Array<UInt8> = []
+        putHead(ask, can)
+        await say(line, hello.number, ask)?
+        hello.number = hello.number + 1
+        let open = consume line.wire
+        line = Line {
+            wire: online(await open.encrypted(p.host, p.roots))?,
+            came: Inbox.empty(),
+            known: [:],
+            state: 0,
+            used: 0,
+        }
+    } else if p.encrypted == "always" {
+        return Err(SqlOffline("the server at \{p.host} does not encrypt; add `?ssl-mode=disabled` to the address to send everything in the open"))
+    }
+    let mut login: Array<UInt8> = []
+    putHead(login, can)
+    putText(login, p.user)
+    // A method this driver does not know may still not be the user's own.
+    let method = if hello.method == "mysql_native_password" { "mysql_native_password" } else { "caching_sha2_password" }
+    putBytes(login, proof(method, p.password, hello.nonce)?)
+    putText(login, p.database)
+    putText(login, method)
+    await say(line, hello.number, login)?
+    await admitted(line, p, method, hello.nonce)?
+    let set = sql"SET sql_mode = CONCAT(@@sql_mode, ',ANSI_QUOTES'), autocommit = 1"
+    await asText(line, set.marked("?", false))?
+    return Ok(line)
+}
+
+/// Writes what starts a login: the bits `can`, the largest message this driver
+/// takes, and that text is `utf8mb4`.
+fn putHead(out: modify Array<UInt8>, can: Int64) {
+    putInt(out, can, 4)
+    putInt(out, 1073741824, 4)
+    out.push(45)
+    putInt(out, 0, 8)
+    putInt(out, 0, 8)
+    putInt(out, 0, 7)
+}
+
+/// Answers what the server asks until the login ends.
+fn admitted(line: modify Line, p: Place, first: String, given: Array<UInt8>) -> Result<Bool, SqlError> {
+    let mut method = first.copy()
+    let mut nonce = given.copy()
+    while true {
+        let m = await next(line)?
+        let kind = intAt(line.came.bytes, m.at, 1)
+        if kind == 0 {
+            line.state = 'I'
+            return Ok(true)
+        }
+        if kind == 255 {
+            return Err(refusal(line, m, 0))
+        }
+        if kind == 254 {
+            method = textAt(line.came.bytes, m.at + 1)
+            let from = m.at + 2 + method.byteLength
+            if from + 20 > m.end {
+                return Err(strange())
+            }
+            nonce = part(line.came.bytes, from, from + 20)
+            await say(line, m.number, proof(method, p.password, nonce)?)?
+            continue
+        }
+        if kind != 1 || method != "caching_sha2_password" {
+            return Err(strange())
+        }
+        // 3 is that the server knew the proof. 4 is that it wants the password.
+        let asks = intAt(line.came.bytes, m.at + 1, 1)
+        if asks == 3 {
+            continue
+        }
+        let mut secret = bytes(p.password)
+        secret.push(0)
+        if isPrivate(line, p) {
+            await say(line, m.number, secret)?
+            continue
+        }
+        if !isLocal(p.host) {
+            return Err(SqlRefused { code: "2061", why: "the server wants the password itself, which goes only over an encrypted connection; drop `ssl-mode` from the address" })
+        }
+        await say(line, m.number, [2])?
+        let k = await next(line)?
+        let key = keyOf(textOf(line.came.bytes, k.at + 1, k.end))?
+        await say(line, k.number, sealed(key, mixed(secret, nonce), randomBytes(20)))?
+    }
+    return Err(strange())
+}
+
+/// The part of a DER encoding that stands at `at`: where its contents start
+/// and end.
+fn derAt(b: Array<UInt8>, at: Int64) -> Span {
+    let first = intAt(b, at + 1, 1)
+    if first < 128 {
+        return Span { from: at + 2, to: at + 2 + first }
+    }
+    let mut n = 0
+    for k in 0..first - 128 {
+        n = n << 8 | intAt(b, at + 2 + k, 1)
+    }
+    let from = at + 2 + (first - 128)
+    return Span { from: from, to: from + n }
+}
+
+/// The RSA modulus of the PEM public key `pem`, its highest byte first. Its
+/// exponent is 65537, as OpenSSL makes every key.
+fn keyOf(pem: String) -> Result<Array<UInt8>, SqlError> {
+    let mut text = ""
+    for l in pem.split("\n") {
+        let line = l.trim()
+        if !line.startsWith("-") {
+            text = text + line
+        }
+    }
+    let b = base64DecodeBytes(text) ?? []
+    // A sequence of the algorithm and, after a byte of its own, a sequence of
+    // the modulus and the exponent.
+    let algorithm = derAt(b, derAt(b, 0).from)
+    let numbers = derAt(b, derAt(b, algorithm.to).from + 1)
+    let modulus = derAt(b, numbers.from)
+    let exponent = derAt(b, modulus.to)
+    let from = if intAt(b, modulus.from, 1) == 0 { modulus.from + 1 } else { modulus.from }
+    let size = modulus.to - from
+    let fits = size >= 128 && size <= 1024 && exponent.to <= b.length
+    if !fits || exponent.to - exponent.from != 3 || intAt(b, exponent.from, 3) != 65537 {
+        return Err(strange())
+    }
+    return Ok(part(b, from, modulus.to))
+}
+
+/// `size` bytes made from `seed`, as RFC 8017 makes a mask with SHA-1.
+fn mask(seed: Array<UInt8>, size: Int64) -> Array<UInt8> {
+    let mut out: Array<UInt8> = []
+    let mut n = 0
+    while out.length < size {
+        let mut b = seed.copy()
+        for k in [24, 16, 8, 0] {
+            b.push(UInt8(n >> k & 255))
+        }
+        out.append(sha1(b))
+        n = n + 1
+    }
+    return part(out, 0, size)
+}
+
+/// `secret` encrypted for the key `modulus`, as RFC 8017 says of RSAES-OAEP
+/// with SHA-1. `seed` is 20 random bytes.
+fn sealed(modulus: Array<UInt8>, secret: Array<UInt8>, seed: Array<UInt8>) -> Array<UInt8> {
+    let mut block = sha1([])
+    while block.length < modulus.length - 22 - secret.length {
+        block.push(0)
+    }
+    block.push(1)
+    block.append(secret.copy())
+    let hidden = mixed(block, mask(seed, block.length))
+    let mut whole: Array<UInt8> = [0]
+    whole.append(mixed(seed, mask(hidden, 20)))
+    whole.append(hidden)
+    let n = limbs(modulus)
+    let x = limbs(whole)
+    let mut y = x.copy()
+    for _ in 0..16 {
+        y = timesModulo(y, y, n)
+    }
+    y = timesModulo(y, x, n)
+    let mut out: Array<UInt8> = []
+    let mut i = modulus.length - 1
+    while i >= 0 {
+        out.push(UInt8(y[i / 3] >> (i % 3 * 8) & 255))
+        i = i - 1
+    }
+    return out
+}
+
+/// The number that `b` writes, its highest byte first, in pieces of 24 bits,
+/// the lowest first.
+fn limbs(b: Array<UInt8>) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    let mut i = b.length
+    while i > 0 {
+        let mut limb = 0
+        for k in 0..3 {
+            if i - 1 - k >= 0 {
+                limb = limb | Int64(b[i - 1 - k]) << (k * 8)
+            }
+        }
+        out.push(limb)
+        i = i - 3
+    }
+    return out
+}
+
+/// `a * b` modulo `n`, all below `n` and as long: `a` bit by bit, the highest
+/// first, doubling what is there and adding `b`.
+fn timesModulo(a: Array<Int64>, b: Array<Int64>, n: Array<Int64>) -> Array<Int64> {
+    let mut r: Array<Int64> = []
+    for _ in n {
+        r.push(0)
+    }
+    let mut i = n.length * 24 - 1
+    while i >= 0 {
+        addModulo(r, r.copy(), n)
+        if a[i / 24] >> (i % 24) & 1 == 1 {
+            addModulo(r, b, n)
+        }
+        i = i - 1
+    }
+    return r
+}
+
+/// Adds `b` to `r` modulo `n`.
+fn addModulo(r: modify Array<Int64>, b: Array<Int64>, n: Array<Int64>) {
+    let mut carry = 0
+    for i in 0..n.length {
+        let sum = r[i] + b[i] + carry
+        r[i] = sum & 16777215
+        carry = sum >> 24
+    }
+    // Where the sum reaches `n`, `n` goes away once.
+    let mut over = carry > 0
+    if !over {
+        let mut i = n.length - 1
+        while i > 0 && r[i] == n[i] {
+            i = i - 1
+        }
+        over = r[i] >= n[i]
+    }
+    if !over {
+        return
+    }
+    let mut borrow = 0
+    for i in 0..n.length {
+        let left = r[i] - n[i] - borrow
+        r[i] = left & 16777215
+        borrow = if left < 0 { 1 } else { 0 }
+    }
+}
+
+/// The `Place` that an address names, or why it names none.
+fn placed(address: String, roots: String) -> Result<Place, String> {
+    let a = parseAddress(address, ["mysql", "mariadb"])?
+    if a.user == "" {
+        return Err("the address names no user before its `@`")
+    }
+    if a.path == "" {
+        return Err("the address names no database after its host")
+    }
+    let site = match a.asks["socket"] { Some(s) => s.copy(), None => a.host.copy() }
+    let host = if site == "" { "localhost" } else { site }
+    let mode = match a.asks["ssl-mode"] {
+        Some(m) => m.copy(),
+        None => match a.asks["sslmode"] { Some(m) => m.copy(), None => "" },
+    }
+    let Some(encrypted) = encryptedBy(mode, host) else {
+        return Err("the address has the unknown ssl-mode `\{mode}`")
+    }
+    return Ok(Place {
+        host: host,
+        port: if a.port == 0 { 3306 } else { a.port },
+        user: a.user.copy(),
+        password: a.password.copy(),
+        database: a.path.copy(),
+        encrypted: encrypted,
+        roots: roots.copy(),
+    })
+}
+
+/// A database. It is a plain value, so module state, a record and a forked task
+/// may hold it, and each copy means the same connections. `transaction` hands
+/// its function one whose queries belong to the transaction.
+export type MySql = { seat: Seat }
+
+impl Speaks for MySql {
+    fn pool(self) -> Int64 {
+        return self.seat.pool
+    }
+
+    fn enter(consume self, place: consume Place) -> Result<Line, Fault> {
+        return match await entered(place) { Ok(l) => Ok(l), Err(e) => Err(faultOf(e)) }
+    }
+
+    fn works(self, line: modify Line) -> Bool {
+        let mut out: Array<UInt8> = []
+        putPacket(out, 0, [14])
+        let r = await answer(line, out, true)
+        return r.isSuccess()
+    }
+}
+
+impl SpeaksSql for MySql {
+    fn seat(self) -> Seat {
+        return self.seat.copy()
+    }
+
+    fn seated(self, s: consume Seat) -> MySql {
+        return MySql { seat: s }
+    }
+
+    fn ask(self, line: modify Line, q: Query) -> Result<Rows, SqlError> {
+        return await ran(line, q)
+    }
+}
+
+impl MySql {
+    /// The database at `address`, such as
+    /// `mysql://user:password@host:3306/name`, with at most `most`
+    /// connections. It connects when a query needs it, so a wrong address is
+    /// the first query's error.
+    ///
+    /// A connection to another machine is encrypted, and the server's
+    /// certificate has to name the host and lead to a public authority or to
+    /// one of the PEM certificates `roots`. `?ssl-mode=disabled` sends
+    /// everything in the open, and `?ssl-mode=preferred` does so where the
+    /// server cannot encrypt. For a Unix socket, write `?socket=` and its path.
+    fn at(address: String, most: Int64 where value >= 1 = 10, roots: String = "") -> MySql {
+        return MySql { seat: seatOf(newPool(placed(address, roots), most)) }
+    }
+
+    /// Runs one statement.
+    fn query(self, q: Query) -> Result<Rows, SqlError> {
+        return await queried(self, q)
+    }
+
+    /// Runs `work` as one change: every query it runs on the database it is
+    /// given holds, or none does where it answers `Err`. A transaction in a
+    /// transaction is a part of it that can fail alone. MySQL ends a
+    /// transaction at a statement such as `CREATE TABLE`, and what ran before
+    /// it holds then.
+    ///
+    /// ```vyrn
+    /// import { MySql } from "std/mysql"
+    /// import { SqlError, sql } from "std/sql"
+    ///
+    /// fn move(db: MySql, from: Int64, to: Int64, n: Int64) -> Result<Int64, SqlError> {
+    ///     return await db.transaction(tx -> {
+    ///         await tx.query(sql"UPDATE accounts SET held = held - \{n} WHERE id = \{from}")?
+    ///         return Ok((await tx.query(sql"UPDATE accounts SET held = held + \{n} WHERE id = \{to}"))?.changed)
+    ///     })
+    /// }
+    /// ```
+    fn transaction<T>(self, work: fn(MySql) -> Result<T, SqlError>) -> Result<T, SqlError> {
+        return await changed(self, work)
+    }
+
+    /// Closes the connections that no query uses, and each other one when its
+    /// query ends. A query after it is refused.
+    fn close(self) {
+        closePool(self.seat.pool)
+    }
+}
+
+fn place(address: String) -> String {
+    return match placed(address, "") {
+        Ok(p) => "\{p.host} \{p.port} \{p.user} \{p.password} \{p.database} \{p.encrypted}",
+        Err(why) => why.copy(),
+    }
+}
+
+test "an address names the place" {
+    assertEq(place("mysql://ada:p%40ss@127.0.0.1/app"), "127.0.0.1 3306 ada p@ss app never")
+    assertEq(place("mariadb://ada@db.example:3307/app"), "db.example 3307 ada  app always")
+    assertEq(place("mysql://ada@db.example/app?ssl-mode=PREFERRED"), "db.example 3306 ada  app possible")
+    assertEq(place("mysql://ada@h/app?socket=/run/mysqld.sock"), "/run/mysqld.sock 3306 ada  app never")
+    assertEq(place("mysql://ada@h/app?ssl-mode=x"), "the address has the unknown ssl-mode `x`")
+    assertEq(place("mysql://ada@h"), "the address names no database after its host")
+    assertEq(place("mysql://h/app"), "the address names no user before its `@`")
+}
+
+fn counted(from: Int64, to: Int64) -> Array<UInt8> {
+    let mut out: Array<UInt8> = []
+    for i in from..to {
+        out.push(UInt8(i & 255))
+    }
+    return out
+}
+
+test "a login proves the password in each way" {
+    // The values are those of another implementation, in Python's hashlib.
+    let nonce = counted(1, 21)
+    let sha2 = proof("caching_sha2_password", "secret", nonce) ?? []
+    assertEq(hexEncodeBytes(sha2), "746ebe205d56a0707acb3e796e834e0dd7b1d61743b26bd5202c7a623230c7c9")
+    let native = proof("mysql_native_password", "secret", nonce) ?? []
+    assertEq(hexEncodeBytes(native), "b32bb3a583e1340c0a1108d58b1be49781ad8c2f")
+    let key = keyOf("""
+        -----BEGIN PUBLIC KEY-----
+        MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDQJjX5H6xTIZdgF3528WJdb9WX
+        1ZoL6IWKmUgKsx6K/ipDiJn7tUI1KIbsVAtGnXmxWo1zfc3r80TrlE4zwcFrbxxO
+        Z9AUrK6WFB9hMACqUXXHH3kEgNU6VaYanBdgr0CI9bppIjrmoZo4dvewJPQmSrSQ
+        m/LKnAHtDwtx3SJqAwIDAQAB
+        -----END PUBLIC KEY-----
+        """) ?? []
+    let closed = sealed(key, joined(bytes("secret"), [0]), nonce)
+    assertEq(hexEncodeBytes(sha256(closed)), "d65f14b00d7bffdf6ac5cc00cc783e2d473f315764fc10ededf2cdd399d7bc0d")
+    assert(!keyOf("not a key").isSuccess())
+}
+
+fn shownValue(v: SqlValue) -> String {
+    return match v {
+        SqlNull => "NULL",
+        SqlBool(b) => b.toString(),
+        SqlInt(n) => n.toString(),
+        SqlFloat(x) => x.toString(),
+        SqlText(s) => "'\{s}'",
+        SqlBytes(b) => "x" + hexEncodeBytes(b),
+    }
+}
+
+fn read(kind: Int64, unsigned: Bool, decimals: Int64, b: Array<UInt8>) -> String {
+    let mut m = Message { at: 0, end: b.length, number: 0 }
+    let c = Column { name: "c", kind: kind, unsigned: unsigned, binary: kind == 252, decimals: decimals }
+    return shownValue(valueOf(b, m, c))
+}
+
+test "a column's bytes are read as its type" {
+    assertEq(read(1, false, 0, [255]), "-1")
+    assertEq(read(1, true, 0, [255]), "255")
+    assertEq(read(3, false, 0, [0, 0, 0, 128]), "-2147483648")
+    assertEq(read(8, true, 0, [255, 255, 255, 255, 255, 255, 255, 255]), "'18446744073709551615'")
+    assertEq(read(8, true, 0, [0, 0, 0, 0, 0, 0, 0, 128]), "'9223372036854775808'")
+    assertEq(read(4, false, 0, [0, 0, 192, 191]), "-1.5")
+    assertEq(read(5, false, 0, [0, 0, 0, 0, 0, 0, 4, 64]), "2.5")
+    assertEq(read(10, false, 0, [4, 232, 7, 2, 3]), "'2024-02-03'")
+    assertEq(read(10, false, 0, [0]), "'0000-00-00'")
+    assertEq(read(12, false, 0, [4, 232, 7, 2, 3]), "'2024-02-03 00:00:00'")
+    assertEq(read(12, false, 3, [11, 232, 7, 2, 3, 4, 5, 6, 8, 10, 12, 0]), "'2024-02-03 04:05:06.789'")
+    assertEq(read(11, false, 0, [8, 1, 4, 0, 0, 0, 4, 2, 3]), "'-100:02:03'")
+    assertEq(read(253, false, 0, [2, 195, 169]), "'é'")
+    assertEq(read(253, false, 0, [2, 195, 40]), "xc328")
+    assertEq(read(252, false, 0, [1, 65]), "x41")
+}
+
+/// Sends `b` a few bytes at a time, as a slow network brings it.
+fn dripped(c: Connection, b: Array<UInt8>) -> Result<Bool, NetError> {
+    let mut at = 0
+    while at < b.length {
+        let to = if at + 7 < b.length { at + 7 } else { b.length }
+        await c.write(part(b, at, to))?
+        await sleep(0)
+        at = to
+    }
+    return Ok(true)
+}
+
+/// The packets of `says`, numbered from `first`.
+fn packets(first: Int64, says: Array<Array<UInt8>>) -> Array<UInt8> {
+    let mut out: Array<UInt8> = []
+    for k in 0..says.length {
+        putPacket(out, first + k, says[k].copy())
+    }
+    return out
+}
+
+fn columnOf(name: String, kind: UInt8) -> Array<UInt8> {
+    let mut b: Array<UInt8> = []
+    for s in ["def", "", "", "", name.copy(), ""] {
+        putBytes(b, bytes(s))
+    }
+    b.append([12, 45, 0, 0, 0, 0, 0, kind, 0, 0, 0, 0, 0])
+    return b
+}
+
+/// A server that logs a client in, answers one query with a row, refuses the
+/// next and then closes. It answers what the client said.
+fn served(l: consume Listener) -> Result<Array<UInt8>, NetError> {
+    let c = await l.accept()?
+    let mut hello: Array<UInt8> = [10]
+    putText(hello, "8.0.0")
+    putInt(hello, 1, 4)
+    hello.append(counted(1, 9))
+    hello.push(0)
+    let can = abilities()
+    putInt(hello, can & 65535, 2)
+    hello.push(45)
+    putInt(hello, 2, 2)
+    putInt(hello, can >> 16, 2)
+    hello.push(21)
+    putInt(hello, 0, 8)
+    putInt(hello, 0, 2)
+    hello.append(counted(9, 21))
+    hello.push(0)
+    putText(hello, "caching_sha2_password")
+    await dripped(c, packets(0, [hello]))?
+    let mut heard = await c.read(65536)?
+    let ok: Array<UInt8> = [0, 0, 0, 2, 0, 0, 0]
+    await dripped(c, packets(2, [[1, 3], ok.copy()]))?
+    await c.read(65536)?
+    await dripped(c, packets(1, [ok]))?
+    await c.read(65536)?
+    await dripped(c, packets(1, [[0, 7, 0, 0, 0, 2, 0, 1, 0, 0, 0, 0], columnOf("?", 253), columnOf("a", 8), columnOf("b", 253)]))?
+    heard.append(await c.read(65536)?)
+    let row: Array<UInt8> = [0, 8, 5, 0, 0, 0, 0, 0, 0, 0]
+    await dripped(c, packets(1, [[2], columnOf("a", 8), columnOf("b", 253), row, [254, 0, 0, 2, 0, 0, 0]]))?
+    await c.read(65536)?
+    let mut no: Array<UInt8> = [255, 38, 4]
+    no.append(bytes("#23000Duplicate"))
+    await dripped(c, packets(1, [no]))?
+    await c.read(65536)?
+    await dripped(c, [9, 0, 0])?
+    return Ok(heard)
+}
+
+fn told(r: consume Result<Rows, SqlError>) -> String {
+    return match r {
+        Ok(rows) => "\{rows.columns.length} \{rows.length}",
+        Err(e) => e.toString(),
+    }
+}
+
+test "an answer in pieces, a refusal and a lost connection" {
+    let Ok(l) = await Listener.open("127.0.0.1", 0) else {
+        panic("no port")
+    }
+    let port = l.port
+    let server = fork served(l)
+    let db = MySql.at("mysql://ada:secret@127.0.0.1:\{port}/app", 1)
+    let q = sql"SELECT \{"x"}"
+    assertEq(told(await db.query(q)), "2 1")
+    assertEq(told(await db.query(q)), "Duplicate (1062)")
+    assertEq(told(await db.query(q)), "the server closed the connection")
+    let heard = await join(server) ?? []
+    let mut run: Array<UInt8> = [23, 7, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 253, 0, 1]
+    run.append(bytes("x"))
+    assertEq(hexEncodeBytes(part(heard, heard.length - run.length, heard.length)), hexEncodeBytes(run))
+    db.close()
+}
