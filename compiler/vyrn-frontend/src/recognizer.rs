@@ -836,14 +836,12 @@ impl<'t> Recognizer<'t> {
     }
 
     /// Records that a type or a protocol of the module declares the member `name`,
-    /// if it spells a method-form builtin ([`crate::prelude::Builtin::method`]): a
-    /// written `recv.m(..)` with `m` among these is the module's `m`, not the builtin.
-    ///
-    /// A function, an import or a value of that name takes nothing: a dot call never
-    /// reaches it. Members of an `impl P for T` are absent too: `impl Copy for T`
-    /// overrides `@copy` for receivers of type `T` only.
+    /// if it spells a builtin that gives its receiver back
+    /// ([`crate::prelude::rebuilds`]): the tree of a statement `recv.m(..)` depends
+    /// on whose `m` it is, so with `m` among these it is the module's. The receiver's
+    /// type decides every other name (`Checker::call`).
     fn answers_to(&mut self, name: &str) {
-        if crate::prelude::method_builtin(name).is_some() {
+        if crate::prelude::method_builtin(name).is_some_and(crate::prelude::rebuilds) {
             self.answered.push(name.to_string());
         }
     }

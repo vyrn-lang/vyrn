@@ -4927,17 +4927,20 @@ test \"t\" {{ assert(c(1) == 1) }}"
         (crate::prelude::METHODS.iter()).map(|m| (m.name, m.internal()))
     }
 
-    /// A member that a type or a protocol of the module declares takes a method-form
-    /// builtin's name; a function or an import of that name takes nothing, since a dot
-    /// call never reaches it.
+    /// A member that a type or a protocol of the module declares takes the name of a
+    /// builtin that gives its receiver back, since the tree of `recv.m(..)` depends on
+    /// it. No other declaration takes a method-form builtin's name: the receiver's type
+    /// decides.
     #[test]
-    fn only_a_member_takes_a_method_builtin_name() {
-        let main =
-            |surface: &str| format!("\nfn main() -> Int64 {{ let y = 1\n return y.{surface}() }}");
+    fn only_a_member_takes_a_rebuilding_builtins_name() {
         for (surface, internal) in methods() {
             if crate::checker::RESERVED.contains(&surface) {
                 continue;
             }
+            let member = match crate::prelude::rebuilds(internal) {
+                true => surface,
+                false => internal,
+            };
             for (item, called) in [
                 (
                     format!("fn {surface}(x: Int64) -> Int64 {{ return x }}"),
@@ -4946,14 +4949,15 @@ test \"t\" {{ assert(c(1) == 1) }}"
                 (format!("import {{ {surface} }} from \"lib\""), internal),
                 (
                     format!("protocol P {{ fn {surface}(self) -> Int64 }}"),
-                    surface,
+                    member,
                 ),
                 (
                     format!("impl T {{ fn {surface}(self) -> Int64 {{ return 1 }} }}"),
-                    surface,
+                    member,
                 ),
             ] {
-                let p = parse_src(&(item.clone() + &main(surface)));
+                let main = format!("\nfn main() -> Int64 {{ let y = 1\n return y.{surface}() }}");
+                let p = parse_src(&(item.clone() + &main));
                 assert_eq!(first_call(&p), called, "{item}");
             }
         }

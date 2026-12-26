@@ -2128,11 +2128,17 @@ pub fn method_builtin(name: &str) -> Option<&'static str> {
 /// `push`, `@copy` to `copy`) for a diagnostic; any other name is returned
 /// unchanged.
 pub fn method_surface(internal: &str) -> &str {
+    surface_of(internal).unwrap_or(internal)
+}
+
+/// The surface spelling of the method-form builtin named `internal`, or `None`
+/// for any other name.
+pub fn surface_of(internal: &str) -> Option<&'static str> {
     let declared = METHODS
         .iter()
         .find(|m| m.internal() == internal)
         .map(|m| m.name);
-    (declared.or_else(|| row_role(internal).map(|role| role.member(0)))).unwrap_or(internal)
+    declared.or_else(|| row_role(internal).map(|role| role.member(0)))
 }
 
 /// The row the role member whose linked name is `f` answers: the impl
