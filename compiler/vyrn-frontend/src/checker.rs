@@ -6973,6 +6973,14 @@ impl<'a> Checker<'a> {
         crate::types::canonical_union(&[a.clone(), b.clone()], self).ok()
     }
 
+    /// Whether the module being checked declares `name`, which the link may
+    /// have renamed.
+    fn declares_here(&self, name: &str) -> bool {
+        let here = self.frame.borrow().here.clone();
+        let here = here.as_deref().unwrap_or(&self.spellings.root);
+        (self.spellings.decls.values()).any(|(written, module)| written == name && module == here)
+    }
+
     /// The refusal of `name(..)` with `got` values, where no function has the
     /// name. A record is built from a value for each field whose type is no
     /// literal; a call with that many is [`crate::ctor`]'s to rewrite.
@@ -8918,6 +8926,10 @@ impl<'a> Checker<'a> {
         let (params, ret) = match (self.sig(name), &seeded_sig) {
             (Some(sig), _) => sig,
             (None, Some((params, ret))) => (params.as_slice(), *ret),
+            (None, None) if dot && self.declares_here(name) => {
+                let recv = receiver_text(args.first());
+                return Err(cerr!(line, DotCallsFunction, recv, name = DeclName(name)));
+            }
             (None, None) => return Err(self.built_from(name, args.len(), line)),
         };
         let seeded_generics = seeded.map(|f| &f.type_params).filter(|tps| !tps.is_empty());

@@ -6888,13 +6888,6 @@ fn resolve_aliases(
             if name == ENTRY {
                 continue;
             }
-            // A protocol method name is not a free-function name: `x.m(..)`
-            // parses like `m(x, ..)`, and the checker dispatches it to the impls
-            // and refuses the declaration. Renaming would hide that refusal and
-            // rewrite the module's `w.fetch()` into `fetch__from0(w)`.
-            if method_surface.contains(name) {
-                continue;
-            }
             if name_module_count.get(name).copied().unwrap_or(0) >= 2 {
                 rename_apart(&mut foreign_renames, &m.key, name);
             }
@@ -10523,8 +10516,8 @@ impl BodyVisitMut for ClauseCalls<'_> {
             }
         };
         e.types_mut().for_each(|t| type_heads_mut(t, &mut swap));
-        if let Expr::Call { name, .. } = e {
-            if let Some(m) = map.get(name.as_str()) {
+        if let Expr::Call { name, form, .. } = e {
+            if let Some(m) = map.get(name.as_str()).filter(|_| !form.has_receiver()) {
                 name.clone_from(m);
             }
         }
@@ -10576,9 +10569,10 @@ impl BodyVisitMut for Renamer<'_> {
                 if let CallForm::Protocol(p) = form {
                     self.protocol(p);
                 }
+                // `x.f(..)` never calls the function `f`, so no rename of it applies.
                 let ns_receiver =
                     matches!(args.first(), Some(Expr::Var { name: h, .. }) if self.ns.contains(h));
-                if !ns_receiver && !locals.contains(name) {
+                if !ns_receiver && !form.has_receiver() && !locals.contains(name) {
                     if let Some(r) = renamed(self.map, name) {
                         r.as_ref().clone_into(name);
                     }
