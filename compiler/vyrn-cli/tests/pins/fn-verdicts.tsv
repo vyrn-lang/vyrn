@@ -2265,7 +2265,6 @@ site/app/guidecode.vyrn	hasDemo	yes	no, `toks` is Array<Token>, not an integer, 
 site/app/guidecode.vyrn	fromAfter	no, it keeps an index check	no, it is not trap-free
 site/app/guidecode.vyrn	namesBetween	no, it keeps an index check	no, its effect set is alloc
 site/app/guidecode.vyrn	importsOf	no, it keeps an index check	no, its effect set is alloc, trap
-site/app/guidecode.vyrn	isUpper	yes	yes, packed UInt8
 site/app/guidecode.vyrn	callsOf	no, it keeps an index check	no, its effect set is alloc
 site/app/guidecode.vyrn	callsIn	no, it calls `callsOf`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 site/app/guidecode.vyrn	guideCode	no, it calls `importsOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
@@ -2501,21 +2500,6 @@ site/guide/arraywork.vyrn	demo	no, it calls `Array.sortBy`, which is not trap-fr
 site/guide/benches.vyrn	hashTo	yes	yes, emulated Int64
 site/guide/benches.vyrn	demo	yes	no, its effect set is alloc
 site/guide/bindings.vyrn	demo	yes	no, its effect set is alloc
-site/guide/booksapi.vyrn	list	yes	no, its effect set is alloc, module-state
-site/guide/booksapi.vyrn	byId	yes	no, its effect set is alloc, module-state
-site/guide/booksapi.vyrn	add	no, it keeps a where rule check	no, its effect set is alloc, module-state
-site/guide/booksapi.vyrn	where$pBookId	yes	yes, emulated Int64
-site/guide/booksapi.vyrn	where$cBookId	no, it calls `panic`	no, its effect set is trap
-site/guide/booksapi.vyrn	where$pTitle	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
-site/guide/booksapi.vyrn	where$cTitle	no, it calls `panic`	no, its effect set is trap
-site/guide/booksgraphql.vyrn	main	no, it calls `graphqlHandle`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
-site/guide/booksopenapi.vyrn	main	no, it calls `openapiJson`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
-site/guide/booksrest.vyrn	routes	no, it calls `list`, which is not trap-free	no, its effect set is alloc, trap
-site/guide/booksrest.vyrn	handle	no, it keeps a where rule check	no, its effect set is alloc, module-state, trap
-site/guide/booksrest.vyrn	send	no, it calls `handle`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
-site/guide/booksrest.vyrn	main	no, it calls `send`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
-site/guide/booksrpc.vyrn	show	no, it calls `derive$json$jsonEncoders$tef4d8941ca6a464d`, which is not trap-free	no, its effect set is alloc, write-output, trap
-site/guide/booksrpc.vyrn	main	no, it calls `byId`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
 site/guide/branches.vyrn	sign	yes	no, the result is String, not an integer, Float32, Bool or a read array of one
 site/guide/branches.vyrn	demo	yes	no, its effect set is alloc
 site/guide/capabilities.vyrn	seatCount	yes	no, `t` is Ticket, not an integer, Float32, Bool or a read array of one
@@ -2529,7 +2513,6 @@ site/guide/chain.vyrn	ratio	no, it keeps a division check	no, its effect set is 
 site/guide/chain.vyrn	show	yes	no, its effect set is alloc
 site/guide/chain.vyrn	demo	no, it calls `ratio`, which is not trap-free	no, its effect set is alloc, trap
 site/guide/cliargs.vyrn	demo	no, it calls `opt`, which is not trap-free	no, its effect set is alloc, trap
-site/guide/clock.vyrn	demo	no, it calls `fromMillis`, which is not trap-free	no, its effect set is alloc
 site/guide/closures.vyrn	makeAdder	yes	no, its effect set is alloc
 site/guide/closures.vyrn	demo	no, it calls a function value	no, its effect set is alloc
 site/guide/counter.vyrn	freshId	yes	no, its effect set is module-state
@@ -2562,8 +2545,6 @@ site/guide/firstfn.vyrn	area	yes	yes, emulated Int64
 site/guide/firstfn.vyrn	demo	yes	no, its effect set is alloc
 site/guide/gentiny.vyrn	squares	yes	no, its effect set is alloc, gen-only
 site/guide/genuse.vyrn	demo	yes	no, its effect set is alloc
-site/guide/gpufill.vyrn	steps	yes	yes, emulated Int64
-site/guide/gpufill.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state, trap
 site/guide/greetcli.vyrn	main	no, it calls `parseGreet`, which is not trap-free	no, its effect set is alloc, write-output, args, trap
 site/guide/greetcli.vyrn	where$pTimes	yes	yes, emulated Int64
 site/guide/greetcli.vyrn	where$cTimes	no, it calls `panic`	no, its effect set is trap
@@ -2572,7 +2553,6 @@ site/guide/groups.vyrn	main	no, it calls `size`, which has no body to judge	no, 
 site/guide/html.vyrn	row	yes	no, its effect set is alloc
 site/guide/html.vyrn	view	yes	no, its effect set is alloc
 site/guide/html.vyrn	demo	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, trap
-site/guide/iconuse.vyrn		does not check	does not check
 site/guide/imports.vyrn	demo	yes	no, its effect set is alloc
 site/guide/integers.vyrn	demo	yes	no, its effect set is alloc
 site/guide/invariants.vyrn	maxOf	yes	yes, emulated Int64
@@ -2590,8 +2570,6 @@ site/guide/jsonwork.vyrn	where$cSignup.name	no, it calls `panic`	no, its effect 
 site/guide/lambdas.vyrn	double	yes	yes, emulated Int64
 site/guide/lambdas.vyrn	demo	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
 site/guide/laws.vyrn	Seat.eq	yes	no, `self` is Seat, not an integer, Float32, Bool or a read array of one
-site/guide/lazyfield.vyrn	load	yes	no, its effect set is alloc, module-state
-site/guide/lazyfield.vyrn	demo	no, it calls a function value	no, its effect set is alloc, module-state
 site/guide/letelse.vyrn	portOf	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/guide/letelse.vyrn	demo	no, it calls `portOf`, which is not trap-free	no, its effect set is alloc, trap
 site/guide/logging.vyrn	charge	yes	no, its effect set is alloc, write-output
@@ -2671,20 +2649,13 @@ site/guide/schema.vyrn	bound	yes	no, its effect set is alloc
 site/guide/schema.vyrn	demo	yes	no, its effect set is alloc
 site/guide/schema.vyrn	where$pPort	yes	yes, emulated Int64
 site/guide/schema.vyrn	where$cPort	no, it calls `panic`	no, its effect set is trap
-site/guide/simddot.vyrn	dot	yes	no, `sum` is F32x4, not an integer, Float32, Bool or a read array of one
-site/guide/simddot.vyrn	demo	yes	no, its effect set is alloc
 site/guide/sizes.vyrn	demo	no, it keeps an index check	no, its effect set is alloc
 site/guide/sizes.vyrn	recent	yes	no, its effect set is alloc
 site/guide/sizes.vyrn	remember	no, it keeps an index check	no, its effect set is alloc
-site/guide/slowwords.vyrn	wordAt	yes	no, its effect set is alloc
-site/guide/slowwords.vyrn	different	yes	no, its effect set is alloc
-site/guide/slowwords.vyrn	main	yes	no, its effect set is alloc, write-output
 site/guide/sortedfacts.vyrn	below	no, it calls `lowerBound`, which is not trap-free	no, it is not trap-free
 site/guide/sortedfacts.vyrn	demo	no, it calls `below`, which is not trap-free	no, its effect set is alloc
 site/guide/streams.vyrn	naturals	no, it calls `cursorGet`, which is not trap-free	no, its effect set is module-state, trap
 site/guide/streams.vyrn	demo	no, it calls `unfold`, which is not trap-free	no, its effect set is alloc, module-state, trap
-site/guide/styled.vyrn	card	yes	no, its effect set is alloc
-site/guide/styled.vyrn	main	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, write-output, trap
 site/guide/tasks.vyrn	fetchPart	yes	no, its effect set is alloc, write-output, waits
 site/guide/tasks.vyrn	main	no, it calls `fetchPart`, which has no body to judge	no, its effect set is alloc, write-output, module-state, trap, waits
 site/guide/temperature.vyrn	fahrenheit	yes	yes, emulated Int64
@@ -2696,14 +2667,6 @@ site/guide/text.vyrn	demo	no, it calls `String.split`, which is not trap-free	no
 site/guide/textparts.vyrn	firstWord	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/guide/textparts.vyrn	cut	yes	no, its effect set is alloc
 site/guide/textparts.vyrn	demo	no, it keeps an index check	no, its effect set is alloc, trap
-site/guide/threads.vyrn	primesFrom	no, it keeps a division check	no, it is not trap-free
-site/guide/threads.vyrn	main	no, it calls `parMap`, which is not trap-free	no, its effect set is alloc, write-output, trap
-site/guide/ticker.vyrn	tick	no, it calls `cursorGet`, which is not trap-free	no, its effect set is alloc, module-state, trap
-site/guide/ticker.vyrn	feed	no, it calls `unfold`, which is not trap-free	no, its effect set is alloc, module-state, trap
-site/guide/ticker.vyrn	feeds	no, it calls `sse`, which is not trap-free	no, its effect set is alloc, module-state, trap
-site/guide/ticker.vyrn	handle	no, it keeps a where rule check	no, its effect set is alloc, module-state, trap
-site/guide/translate.vyrn	show	yes	no, its effect set is alloc, write-output, module-state
-site/guide/translate.vyrn	main	yes	no, its effect set is alloc, write-output, module-state
 site/guide/tree.vyrn	insert	yes	no, its effect set is alloc
 site/guide/tree.vyrn	walk	yes	no, its effect set is alloc
 site/guide/tree.vyrn	demo	yes	no, its effect set is alloc
@@ -2713,21 +2676,6 @@ site/guide/validated.vyrn	admit	yes	no, its effect set is alloc
 site/guide/validated.vyrn	demo	yes	no, its effect set is alloc
 site/guide/validated.vyrn	where$pAge	yes	yes, emulated Int64
 site/guide/validated.vyrn	where$cAge	no, it calls `panic`	no, its effect set is trap
-site/guide/viewlist.vyrn	row	yes	no, its effect set is alloc
-site/guide/viewlist.vyrn	view	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
-site/guide/viewlist.vyrn	demo	no, it calls `view`, which is not trap-free	no, its effect set is alloc, trap
-site/guide/webhello.vyrn	handle	no, it keeps a where rule check	no, its effect set is alloc, trap
-site/guide/webhello.vyrn	get	no, it calls `handle`, which is not trap-free	no, its effect set is alloc, trap
-site/guide/webhello.vyrn	demo	no, it calls `get`, which is not trap-free	no, its effect set is alloc, trap
-site/guide/webnotes.vyrn	add	no, it keeps a where rule check	no, its effect set is alloc, module-state, trap
-site/guide/webnotes.vyrn	stored	no, it keeps a where rule check	no, its effect set is alloc, module-state, trap
-site/guide/webnotes.vyrn	handle	no, it keeps a where rule check	no, its effect set is alloc, module-state, trap
-site/guide/webnotes.vyrn	send	no, it calls `handle`, which is not trap-free	no, its effect set is alloc, module-state, trap
-site/guide/webnotes.vyrn	demo	no, it calls `send`, which is not trap-free	no, its effect set is alloc, module-state, trap
-site/guide/webnotes.vyrn	where$pNewNote.text	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
-site/guide/webnotes.vyrn	where$cNewNote.text	no, it calls `panic`	no, its effect set is trap
-site/guide/websession.vyrn	handle	no, it keeps a where rule check	no, its effect set is alloc, trap
-site/guide/websession.vyrn	demo	no, it calls `handle`, which is not trap-free	no, its effect set is alloc, trap
 site/markup.vyrn	main	yes	no, its effect set is write-output
 site/play/fib/main.vyrn	fib	yes	no, it is recursive
 site/play/fib/main.vyrn	main	yes	no, its effect set is write-output
