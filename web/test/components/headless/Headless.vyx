@@ -28,6 +28,7 @@ fn tree() -> Array<NavNode> {
 <section data-of="Dialog DialogButton"><DialogButton dialog="terms">Read the terms</DialogButton><Dialog id="terms" label="Terms"><p>Be kind.</p></Dialog></section>
 <section data-of="Collapsible"><Collapsible label="Details" group="faq">Hidden text</Collapsible><Collapsible label="More" group="faq">Other text</Collapsible></section>
 <section data-of="CheckboxGroup"><CheckboxGroup label="Topics" name="topics" :values='["b"]' :choices='[Choice { value: "a", label: "Art" }, Choice { value: "b", label: "Books" }]'/></section>
+<section data-of="Toasts Toast"><button type="button" command="--show" commandfor="sent">Send</button><Toasts label="Messages" hotkey="F9"><Toast id="sent" label="Sent"/></Toasts></section>
 <section data-of="TipButton"><TipButton id="save-tip" tip="Keeps a draft">Store</TipButton></section>
 <section data-of="Picker"><form><Picker label="Country" name="country" :groups='[ChoiceGroup { label: "Baltic", choices: [Choice { value: "ee", label: "Estonia" }, Choice { value: "lv", label: "Latvia" }] }, ChoiceGroup { label: "Nordic", choices: [Choice { value: "no", label: "Norway" }, Choice { value: "ax", label: "\u{c5}land" }] }]'/></form></section>
 <section data-of="RadioGroup"><RadioGroup label="Plan" name="plan" value="pro" :choices='[Choice { value: "free", label: "Free" }, Choice { value: "pro", label: "Pro" }]'/></section>

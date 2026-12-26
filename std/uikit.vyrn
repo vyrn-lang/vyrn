@@ -26,6 +26,9 @@ export type ColorText = String where value =~ "#[0-9a-fA-F]{6}"
 /// How the answers of a `<Group>` stand.
 export type GroupLook = String where value =~ "list|row|segments"
 
+/// The corner of the window where `<Toasts>` stands.
+export type Corner = String where value =~ "(top|bottom)-(start|end)"
+
 /// The edge of the window a `<Drawer>` stands at.
 export type Side = String where value =~ "start|end|top|bottom"
 

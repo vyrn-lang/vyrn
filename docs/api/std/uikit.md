@@ -51,6 +51,14 @@ type GroupLook = String where value =~ "list|row|segments"
 
 How the answers of a `<Group>` stand.
 
+## Corner
+
+```vyrn
+type Corner = String where value =~ "(top|bottom)-(start|end)"
+```
+
+The corner of the window where `<Toasts>` stands.
+
 ## Side
 
 ```vyrn
