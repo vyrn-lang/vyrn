@@ -949,7 +949,10 @@ fn bind_payload(e: &Expr, c: &str, ys: &[String]) -> Expr {
 /// result's variant `c` holds ([`bind_payload`]); in its body the name it
 /// binds is its own. `None` where `e` is none or `ys` is empty.
 fn bind_held(e: &Expr, c: &str, ys: &[String]) -> Option<Expr> {
-    let mut q = (!ys.is_empty()).then(|| e.clone())?;
+    if ys.is_empty() || !matches!(e, Expr::Bounded { .. }) {
+        return None;
+    }
+    let mut q = e.clone();
     let Expr::Bounded {
         var, lo, hi, body, ..
     } = &mut q
@@ -2853,17 +2856,18 @@ fn conj(
         false,
     ) = (e, of, neg, rest.joined)
     {
-        if let Some((when, ys)) = answer(of, lhs, decls) {
+        let quantified = matches!(&**rhs, Expr::Bounded { .. });
+        if let Some((when, ys)) = quantified.then(|| answer(of, lhs, decls)).flatten() {
             let held = match &when {
                 Answer::Variant(c) => bind_held(rhs, c, &ys),
                 Answer::Bool(_) => None,
             };
-            if let Some(q) = bounded(of, held.as_ref().unwrap_or(rhs), decls)? {
-                rest.bounded.push(Bounded {
-                    when: Some(when),
-                    says: spelled(rhs).into(),
-                    ..q
-                });
+            if let Some(mut q) = bounded(of, held.as_ref().unwrap_or(rhs), decls)? {
+                if held.is_some() {
+                    q.says = spelled(rhs).into();
+                }
+                q.when = Some(when);
+                rest.bounded.push(q);
                 return Ok(());
             }
         }

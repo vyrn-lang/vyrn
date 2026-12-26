@@ -25,7 +25,9 @@
 //! a query builds is released when the query ends ([`Logic::scoped`]), so a
 //! held [`ExprId`] never outlives its query.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 
 use vyrn_frontend::ast::{BinOp, Field, FnId, NodeId, Type, TypeDecl, UnOp};
 use vyrn_frontend::core::check::{
@@ -118,11 +120,33 @@ enum Kind {
     /// value of its type ([`Arrays::havoc`]).
     Opaque,
     /// A sum: its tag, the variant's position in its declaration, in slot
-    /// `tag`, and payload `j` of variant `i` in slot `variants[i].1 + j`.
-    Sum {
-        tag: usize,
-        variants: Vec<(String, usize, Vec<Type>)>,
-    },
+    /// `tag`, and what its variants hold in the slots after it. The names of
+    /// one type share its variants.
+    Sum { tag: usize, variants: Rc<[Variant]> },
+}
+
+/// A variant of a [`Kind::Sum`].
+struct Variant {
+    name: String,
+    /// How far past the tag's slot payload 0 is.
+    past: usize,
+    held: Vec<Type>,
+}
+
+impl Kind {
+    /// The kind of a further name of the type of this sum, its slots from
+    /// `next`; `None` where this is no sum.
+    fn again(&self, next: &mut usize) -> Option<Kind> {
+        let Kind::Sum { variants, .. } = self else {
+            return None;
+        };
+        let tag = *next;
+        *next += variants.last().map_or(1, |v| v.past + v.held.len());
+        Some(Kind::Sum {
+            tag,
+            variants: variants.clone(),
+        })
+    }
 }
 
 /// Why a type argument leaves a declaration outside the model.
@@ -269,7 +293,7 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
             }
             // A name of an integer with a rule holds the integer.
             Some(_) if bounds(word_of(ty, types)).is_some() => return Ok(Kind::Scalar),
-            Some(d) if d.type_params.is_empty() => stored(d).clone(),
+            Some(d) if d.type_params.is_empty() => Cow::Borrowed(stored(d)),
             _ => return Ok(Kind::Opaque),
         },
         Type::App(vyrn_frontend::ast::Head::Decl(n), args) => {
@@ -287,7 +311,7 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
                 t => Some(t.clone()),
             };
             match stored(d) {
-                Type::Record(fs) => Type::Record(
+                Type::Record(fs) => Cow::Owned(Type::Record(
                     (fs.iter())
                         .map(|f| {
                             Some(Field {
@@ -297,8 +321,8 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
                         })
                         .collect::<Option<_>>()
                         .ok_or(OUTSIDE)?,
-                ),
-                Type::Enum(vs) => Type::Enum(
+                )),
+                Type::Enum(vs) => Cow::Owned(Type::Enum(
                     (vs.iter())
                         .map(|v| {
                             let payload = v.payload.iter().map(at).collect::<Option<_>>()?;
@@ -309,42 +333,46 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
                         })
                         .collect::<Option<_>>()
                         .ok_or(OUTSIDE)?,
-                ),
+                )),
                 _ => return Ok(Kind::Opaque),
             }
         }
-        t => t.clone(),
+        t => Cow::Borrowed(t),
     };
-    match base {
+    match &*base {
         Type::Record(fs) => {
             let mut fields = Vec::with_capacity(fs.len());
-            flat(&fs, types, "", &mut fields)?;
+            flat(fs, types, "", &mut fields)?;
             let first = *next;
             *next += fields.len();
             Ok(Kind::Record { first, fields })
         }
         Type::Enum(vs) => {
+            // A payload of a string or an array of words holds its length; a
+            // binder of a record, a sum or another array would hold nothing
+            // its rows read, so such a sum is opaque.
+            let fits = |p: &Type| {
+                bounds(p).is_some() || opaque(p) || inner_elem(p).is_some() || !composite(p, types)
+            };
+            if !vs.iter().flat_map(|v| &v.payload).all(fits) {
+                return Ok(Kind::Opaque);
+            }
             let tag = *next;
             *next += 1;
             let mut variants = Vec::with_capacity(vs.len());
             for v in vs {
-                // A payload of a string or an array of words holds its length;
-                // a binder of a record, a sum or another array would hold
-                // nothing its rows read, so such a sum is opaque.
-                let fits = |p: &Type| {
-                    bounds(p).is_some()
-                        || opaque(p)
-                        || inner_elem(p).is_some()
-                        || !composite(p, types)
-                };
-                if !v.payload.iter().all(fits) {
-                    return Ok(Kind::Opaque);
-                }
-                let first = *next;
+                let past = *next - tag;
                 *next += v.payload.len();
-                variants.push((v.name, first, v.payload));
+                variants.push(Variant {
+                    name: v.name.clone(),
+                    past,
+                    held: v.payload.clone(),
+                });
             }
-            Ok(Kind::Sum { tag, variants })
+            Ok(Kind::Sum {
+                tag,
+                variants: variants.into(),
+            })
         }
         _ => Ok(Kind::Opaque),
     }
@@ -634,9 +662,20 @@ impl Slots {
     /// `Err` for a name of a type outside the fragment.
     pub fn of(body: &Body, types: &Types) -> Result<Slots, Unfit> {
         let mut next = body.names.len();
-        let kinds = (body.names.iter())
-            .map(|n| kind_of(&n.ty, types, &mut next))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut kinds: Vec<Kind> = Vec::with_capacity(body.names.len());
+        // The first name of each type that is a sum.
+        let mut sums: Vec<usize> = Vec::new();
+        for (x, n) in body.names.iter().enumerate() {
+            let same = sums.iter().find(|y| body.names[**y].ty == n.ty);
+            let k = match same.and_then(|y| kinds[*y].again(&mut next)) {
+                Some(k) => k,
+                None => kind_of(&n.ty, types, &mut next)?,
+            };
+            if same.is_none() && matches!(k, Kind::Sum { .. }) {
+                sums.push(x);
+            }
+            kinds.push(k);
+        }
         let words = body.names.iter().map(|n| word_of(&n.ty, types));
         let (windows, named) = words.map(|t| (window(t), bounds(t))).unzip();
         let opaque = (body.names.iter())
@@ -964,8 +1003,9 @@ impl Slots {
                 .map(|(i, f)| (first + i, f.name.clone()))
                 .collect(),
             Kind::Sum { tag, variants } => {
-                let payloads = variants.iter().flat_map(|(v, first, ps)| {
-                    (0..ps.len()).map(move |j| (first + j, format!("{v}.{j}")))
+                let payloads = variants.iter().flat_map(|v| {
+                    let slot = move |j| (tag + v.past + j, format!("{}.{j}", v.name));
+                    (0..v.held.len()).map(slot)
                 });
                 std::iter::once((*tag, "tag".to_string()))
                     .chain(payloads)
@@ -980,7 +1020,7 @@ impl Slots {
     }
 
     /// The tag slot and the variants of sum name `x`.
-    fn sum(&self, x: usize) -> Option<(usize, &[(String, usize, Vec<Type>)])> {
+    fn sum(&self, x: usize) -> Option<(usize, &Rc<[Variant]>)> {
         match self.kind(x) {
             Kind::Sum { tag, variants } => Some((*tag, variants)),
             _ => None,
@@ -989,7 +1029,7 @@ impl Slots {
 
     /// The tag of variant `c` of sum name `x`.
     fn variant(&self, x: usize, c: &str) -> Option<usize> {
-        self.sum(x)?.1.iter().position(|(v, ..)| v == c)
+        self.sum(x)?.1.iter().position(|v| v.name == c)
     }
 
     /// The [`window`] literal `v` returned reads in; `Err` for a negative
@@ -1018,9 +1058,9 @@ impl Slots {
                     let f = fields.get(x.checked_sub(*first)?)?;
                     Some(window(&f.ty))
                 }
-                Kind::Sum { variants, .. } => variants
+                Kind::Sum { tag, variants } => variants
                     .iter()
-                    .find_map(|(_, first, ps)| Some(window(ps.get(x.checked_sub(*first)?)?))),
+                    .find_map(|v| Some(window(v.held.get(x.checked_sub(tag + v.past)?)?))),
                 Kind::Scalar
                 | Kind::Array { .. }
                 | Kind::Records { .. }
@@ -1069,9 +1109,9 @@ impl Slots {
                 Kind::Sum { tag, variants } => {
                     t.v.push((*tag, (0, variants.len() as i128)));
                     let window = |ty: &Type| part_window(ty, MAX);
-                    for (_, first, ps) in variants {
-                        let ps = ps.iter().enumerate();
-                        t.v.extend(ps.filter_map(|(j, p)| Some((first + j, window(p)?))));
+                    for v in variants.iter() {
+                        let ps = v.held.iter().enumerate();
+                        t.v.extend(ps.filter_map(|(j, p)| Some((tag + v.past + j, window(p)?))));
                     }
                 }
             }
@@ -1216,8 +1256,9 @@ impl Slots {
                 .collect(),
             Kind::Sum { tag, variants } => {
                 let tags = (tag.to_owned(), (0..variants.len() as i64).collect());
-                let payloads = variants.iter().flat_map(|(_, first, ps)| {
-                    ps.iter().enumerate().map(move |(j, t)| of(first + j, t))
+                let payloads = variants.iter().flat_map(|v| {
+                    let held = v.held.iter().enumerate();
+                    held.map(move |(j, t)| of(tag + v.past + j, t))
                 });
                 std::iter::once(tags).chain(payloads).collect()
             }
@@ -1237,16 +1278,15 @@ impl Slots {
                 format!("{ty} {{ {} }}", fs.join(", "))
             }
             Kind::Sum { tag, variants } => {
-                let Some((v, first, ps)) =
-                    usize::try_from(at(*tag)).ok().and_then(|t| variants.get(t))
-                else {
+                let Some(v) = usize::try_from(at(*tag)).ok().and_then(|t| variants.get(t)) else {
                     return format!("{ty}");
                 };
-                match ps.len() {
-                    0 => v.clone(),
+                match v.held.len() {
+                    0 => v.name.clone(),
                     n => {
-                        let vs: Vec<String> = (0..n).map(|j| at(first + j).to_string()).collect();
-                        format!("{v}({})", vs.join(", "))
+                        let vs = (0..n).map(|j| at(tag + v.past + j).to_string());
+                        let vs: Vec<String> = vs.collect();
+                        format!("{}({})", v.name, vs.join(", "))
                     }
                 }
             }
@@ -1267,8 +1307,9 @@ impl Slots {
     fn part(&self, x: usize, f: &str) -> Option<usize> {
         use vyrn_frontend::core::check::payload_of;
         if let Some((c, i)) = payload_of(f) {
-            let (_, first, ps) = &self.sum(x)?.1[self.variant(x, c)?];
-            return bounds(ps.get(i)?).map(|_| first + i);
+            let (tag, variants) = self.sum(x)?;
+            let v = &variants[self.variant(x, c)?];
+            return bounds(v.held.get(i)?).map(|_| tag + v.past + i);
         }
         self.field(x, f).or_else(|| {
             let (g, _) = f.rsplit_once('.').filter(|(_, l)| is_length(l))?;
@@ -1311,8 +1352,8 @@ impl Slots {
     /// field of one, or what a variant of a sum holds of one.
     pub fn length(&self, x: usize) -> bool {
         let held = |k: &Kind| match k {
-            Kind::Sum { variants, .. } => variants.iter().any(|(_, first, ps)| {
-                (x.checked_sub(*first).and_then(|j| ps.get(j)))
+            Kind::Sum { tag, variants } => variants.iter().any(|v| {
+                (x.checked_sub(tag + v.past).and_then(|j| v.held.get(j)))
                     .is_some_and(|p| inner_elem(p).is_some())
             }),
             _ => false,
@@ -4672,11 +4713,12 @@ impl Arrays<'_> {
         let Some((tag, variants)) = self.slots.sum(on.index()) else {
             return self.any_arm(on, arms);
         };
-        let variants = variants.to_vec();
+        let variants = variants.clone();
         let start = self.known.clone();
         let (from, mut every) = (self.sized.len(), None);
         let mut branches = Vec::with_capacity(variants.len());
-        for (v, (_, first, ps)) in variants.iter().enumerate() {
+        for (v, variant) in variants.iter().enumerate() {
+            let (first, ps) = (tag + variant.past, &variant.held);
             let arm = (arms.iter())
                 .find(|a| match a.test {
                     Test::Tag(t) => t == v as u64,
@@ -6157,10 +6199,10 @@ impl Arrays<'_> {
             (Term::Len(_), Val::Name(m)) => crate::vcgen::ex_poly(&self.length_of(*m).ok()?),
             (Term::Field(r, i), Val::Name(m)) if r.index() == 0 => {
                 let (t, p) = crate::elide::payload(*i)?;
-                let (_, variants) = self.slots.sum(m.index())?;
-                let (_, first, ps) = variants.get(usize::try_from(t).ok()?)?;
-                bounds(ps.get(p)?)?;
-                Some(Poly::var(first + p, 1))
+                let (tag, variants) = self.slots.sum(m.index())?;
+                let v = variants.get(usize::try_from(t).ok()?)?;
+                bounds(v.held.get(p)?)?;
+                Some(Poly::var(tag + v.past + p, 1))
             }
             (t, Val::Name(m)) => {
                 let types = self.contract?.types;
@@ -7143,10 +7185,10 @@ impl Arrays<'_> {
             ),
             Kind::Sum { tag, variants } => {
                 let mut sets = vec![Stmt::Set(*tag, any(Some((0, variants.len() as i128))))];
-                for (_, first, ps) in variants {
-                    for (j, p) in ps.iter().enumerate() {
+                for v in variants.iter() {
+                    for (j, p) in v.held.iter().enumerate() {
                         let w = part_window(p, most);
-                        sets.extend(w.map(|w| Stmt::Set(first + j, any(Some(w)))));
+                        sets.extend(w.map(|w| Stmt::Set(tag + v.past + j, any(Some(w)))));
                     }
                 }
                 Stmt::Block(sets)
@@ -7370,15 +7412,15 @@ impl Arrays<'_> {
             ) if self.whole(*n) => {
                 let (tag, variants) = self.slots.sum(n.index()).ok_or("a variant of a record")?;
                 let word = callee.rsplit('.').next().unwrap_or(callee);
-                let (t, (_, first, ps)) = (variants.iter().enumerate())
-                    .find(|(_, v)| v.0 == word)
+                let (t, v) = (variants.iter().enumerate())
+                    .find(|(_, v)| v.name == word)
                     .ok_or("a variant its sum does not declare")?;
-                let (first, count) = (*first, ps.len());
+                let (first, count) = (tag + v.past, v.held.len());
                 let mut sets = vec![Stmt::Set(tag, Ex::Lit(t as i128))];
                 if args.len() != count {
                     return Err("a variant with other than its payloads");
                 }
-                let lists: Vec<bool> = ps.iter().map(|p| inner_elem(p).is_some()).collect();
+                let lists: Vec<bool> = v.held.iter().map(|p| inner_elem(p).is_some()).collect();
                 for (j, (a, _)) in args.iter().enumerate() {
                     let v = match a {
                         Arg::Val(Val::Name(x)) | Arg::Place(Place::Name(x)) if lists[j] => {
@@ -7446,11 +7488,11 @@ impl Arrays<'_> {
                     return Err("a pop of a record or an array");
                 }
                 let (tag, variants) = self.slots.sum(n.index()).ok_or("a pop into a record")?;
-                let at = |k: usize| variants.iter().position(|v| v.2.len() == k);
+                let at = |k: usize| variants.iter().position(|v| v.held.len() == k);
                 let (Some(some), Some(none), 2) = (at(1), at(0), variants.len()) else {
                     return Err("a pop into a sum other than an option");
                 };
-                let payload = variants[some].1;
+                let payload = tag + variants[some].past;
                 let test = self.slots.test;
                 let last = Ex::Op(Calc::Sub, vec![Ex::Len(a), Ex::Lit(1)]);
                 let full = vec![
