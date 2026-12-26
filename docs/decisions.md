@@ -456,7 +456,7 @@ pull request.
 - `Map<Int64, V>` crosses the wire as a JSON object with canonical decimal keys; user-keyed maps are refused by the codec.
 - VON is Vyrn's record-literal grammar as a data file, read by the compiler's own lexer. It refuses null, interpolation, anchors, environment references and duplicate keys.
 - Time and randomness are host inputs: `now()`, `monotonic()` and `randomSeed()` are the only host calls, and the PRNG is a value threaded explicitly. No global `random()`.
-- `std/time` is UTC only: no timezone database, `Duration` or date parsing.
+- `std/time` reads UTC, and a duration is a count of milliseconds, with no type of its own. The time zones are `std/zone`, whose table `scripts/zones.py` writes from a release of the IANA database: a zone file of the machine is absent in the browser and on Windows, and would make one program answer two ways. The price is that a new rule reaches a program when it is built with a toolchain that has it, and that a program that names `std/zone` carries 120 KB.
 - `std/storage` writes atomically (temp file, then rename). `fsyncFile` is opt-in, because an fsync per save costs real latency.
 - `std/args` is the minimal argv reader. `std/cli` makes a record type the command: `@cli` on one declaration writes its parse and help beside it, `@Opt` on a field names its short flag, and there is no `--version`. A generator form `cli("./m")` is gone: one form per generator (decided 2026-11-25 by the user).
 - A lint rule is a library (`std/hints`, `std/vyx-hints`), fires only when it is certain, and is waived by `vyrn-ignore <code>` in the input. No lint framework or `vyrn lint`.
