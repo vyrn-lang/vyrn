@@ -8357,6 +8357,8 @@ impl<'a> Checker<'a> {
                 let (imp, f) = f.ok_or_else(|| cerr!(line, NotImplemented, recv, proto, name))?;
                 self.check_built_in_member((imp, f), &recv, args, scope, (expected, fn_ret), line)
             }
+            // `any::declare` refused the type, so its members have no impl.
+            _ if crate::any::of(&recv) == Some(&*proto) => Ok(Type::Err),
             _ => Err(cerr!(line, NotImplemented, recv, proto, name)),
         }
     }

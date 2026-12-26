@@ -11,3 +11,4 @@ an_any_protocol_needs_members_that_tell_no_type.vyrn:20:0: `any Made` cannot be 
 an_any_protocol_needs_members_that_tell_no_type.vyrn:21:0: `any Ranked` cannot be a type: `Ranked` requires `Eq`, and `eq` names `Self` beside its receiver, and a call on an `any Ranked` does not know which type it holds
   fix: take a type parameter, `<T: Ranked>`, where one type at a time is enough
   fix: declare a union of the types, `type U = A | B`, and match on it
+an_any_protocol_needs_members_that_tell_no_type.vyrn:21:0: internal error: the core cannot state a call this slice cannot attribute `rank`, so `e` is not judged

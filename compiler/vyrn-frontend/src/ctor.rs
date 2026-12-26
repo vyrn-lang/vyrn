@@ -141,8 +141,11 @@ fn constructor_fn(decl: &TypeDecl) -> Function {
 
 /// `panic(..)` with the sentence a failed rule of `decl` prints.
 fn failure(decl: &TypeDecl, line: usize) -> Stmt {
-    let says = Expr::str(crate::trap::validation_of(decl));
-    Stmt::expr(Expr::call("panic", vec![says], line))
+    panics(crate::trap::validation_of(decl), line)
+}
+
+fn panics(says: String, line: usize) -> Stmt {
+    Stmt::expr(Expr::call("panic", vec![Expr::str(says)], line))
 }
 
 /// A declaration the compiler writes: the values of `base` that `predicate`
@@ -1065,20 +1068,17 @@ fn forwarded_to(
             Capability::Modify if open => consumed(this, line),
             _ => this,
         };
-        let body = Stmt::expr(match cases {
-            [] => {
-                let says = format!("no value enters `{}`", imp.ty);
-                Expr::call("panic", vec![Expr::Str(says, Id::NEW)], line)
-            }
-            _ => Expr::Match {
+        let body = match cases {
+            [] => panics(format!("no value enters `{}`", imp.ty), line),
+            _ => Stmt::expr(Expr::Match {
                 scrutinee: Box::new(scrutinee),
                 arms,
                 stmt_pos: true,
                 nest: None,
                 line,
                 id: Id::NEW,
-            },
-        });
+            }),
+        };
         let mut type_bounds = imp.type_bounds.clone();
         for (p, bs) in &sig.type_bounds {
             type_bounds.extend(p, bs.iter().cloned());

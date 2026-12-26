@@ -18,7 +18,7 @@ fn a(x: any Areas) -> Int64 { return 1 }
 fn b(x: any B) -> Int64 { return 1 }
 fn c(x: any Eq) -> Int64 { return 1 }
 fn d(x: any Made) -> Int64 { return 1 }
-fn e(x: any Ranked) -> Int64 { return 1 }
+fn e(x: any Ranked) -> Int64 { return x.rank() }
 
 fn main() -> Int64 {
     return 0
