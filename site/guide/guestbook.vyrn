@@ -1,0 +1,35 @@
+// A guest book: one page, one form, and a file that keeps the entries.
+import { Request, Response } from "std/message"
+import { Author, Words, Entry, entries, keep } from "./guestentries"
+import { formValue } from "./guestform"
+import { page } from "./guestpage"
+
+fn problem(message: String) -> Response {
+    return Response.text(422, "text/html", page(entries(), message))
+}
+
+/// Keeps a new entry, and sends the browser back to the page.
+fn sign(form: String) -> Response {
+    let Some(name) = Author?(formValue(form, "name")) else {
+        return problem("The name is empty or too long.")
+    }
+    let Some(words) = Words?(formValue(form, "words")) else {
+        return problem("The message is empty or too long.")
+    }
+    return match keep(Entry { name: name, words: words }) {
+        Ok(_) => Response.text(303, "text/plain", "").with("Location", "/"),
+        Err(_) => problem("The entry could not be saved."),
+    }
+}
+
+fn handle(req: Request) -> Response {
+    if req.method == "POST" {
+        return sign(req.bodyText() ?? "")
+    }
+    return Response.text(200, "text/html", page(entries(), ""))
+}
+
+test "an entry with no name is refused" {
+    let req = Request { method: "POST", path: "/", headers: [:], body: bytes("name=&words=hi") }
+    assertEq(handle(req).status, 422)
+}
