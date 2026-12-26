@@ -52,6 +52,11 @@ export fn headEnd(b: Array<UInt8>, from: Int64 where value >= 0) -> Option<Int64
     return None
 }
 
+/// The refusal of a head above `headLimit` (RFC 6585, section 5).
+export fn headTooLarge() -> Refused {
+    return Refused { status: 431, why: "request headers too large", method: "-", path: "-" }
+}
+
 /// The request line and headers `text` spells, without the blank line. Names
 /// are lower-cased, and the values of a repeated name joined with `, ` (RFC
 /// 9110, section 5.3).
@@ -60,6 +65,9 @@ export fn parseHead(text: String) -> Result<RequestHead, Refused> {
     let words = lines[0].split(" ")
     if words.length != 3 || words[0] == "" || words[1] == "" || !words[2].startsWith("HTTP/") {
         return Err(malformed())
+    }
+    if words[2] != "HTTP/1.1" && words[2] != "HTTP/1.0" {
+        return Err(Refused { status: 505, why: "this server speaks HTTP/1.1", method: words[0].copy(), path: words[1].copy() })
     }
     let mut headers: Map<String, String> = [:]
     let mut i = 1
@@ -146,11 +154,13 @@ export fn reason(status: Int64) -> String {
         422: "Unprocessable Content",
         426: "Upgrade Required",
         429: "Too Many Requests",
+        431: "Request Header Fields Too Large",
         500: "Internal Server Error",
         501: "Not Implemented",
         502: "Bad Gateway",
         503: "Service Unavailable",
         504: "Gateway Timeout",
+        505: "HTTP Version Not Supported",
     ]
     return match known[status] {
         Some(words) => words.copy(),
@@ -229,8 +239,13 @@ fn frame(opcode: UInt8, last: Bool, payload: Array<UInt8>) -> Array<UInt8> {
     return out
 }
 
+/// A code that a close frame may carry (RFC 6455, section 7.4): those the
+/// protocol and its registry define, less the ones that only name a missing
+/// frame, and 3000 to 4999 for libraries and programs.
+export type CloseCode = Int64 where value >= 1000 && value <= 1003 || value >= 1007 && value <= 1014 || value >= 3000 && value <= 4999
+
 /// The frame that closes a WebSocket with `code`.
-export fn closeFrame(code: Int64) -> Array<UInt8> {
+export fn closeFrame(code: CloseCode) -> Array<UInt8> {
     return frame(8, true, [UInt8(code >> 8), UInt8(code)])
 }
 
@@ -411,6 +426,8 @@ fn refusal(text: String) -> Int64 {
 test "a request two readers may read apart is refused" {
     assertEq(refusal("GET / HTTP/1.1\r\nhost: x"), 0)
     assertEq(refusal("GET /"), 400)
+    assertEq(refusal("GET / HTTP"), 400)
+    assertEq(refusal("PRI * HTTP/2.0\r\nHost: x"), 505)
     assertEq(refusal("GET / HTTP/1.1\r\nno colon"), 400)
     assertEq(refusal("GET / HTTP/1.1\r\nContent-Length : 3"), 400)
     assertEq(refusal("GET / HTTP/1.1\r\n folded: 3"), 400)

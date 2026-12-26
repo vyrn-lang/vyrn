@@ -22,9 +22,10 @@ import { panic } from "std/assert"
 import { Handle, Slots, alive, handles, insert, newSlots, remove as forgetLine } from "std/slots"
 import { Bell, awaitBell, newBell, ringBell, runningTask, sleep } from "std/task"
 import { Request } from "std/message"
-import { closeFrame, inbound, messageFrames, messageLimit, part, pingFrame, pongFrame } from "std/http1"
+import { CloseCode, closeFrame, inbound, messageFrames, messageLimit, part, pingFrame, pongFrame } from "std/http1"
+import { isNone, isSome } from "std/option"
 import { stringFromBytes } from "std/text"
-import { assertEq } from "std/assert"
+import { assert, assertEq } from "std/assert"
 
 /// A message of text.
 export type TextMessage = { export text: String }
@@ -52,9 +53,9 @@ type Line = {
     unread: Int64,
     // The opcode of the message whose last frame did not come, 0 for none.
     kind: UInt8,
-    // The code the socket closes with, 0 while it is open, and whether the
-    // client can still read it.
-    code: Int64,
+    // The code the socket closes with, `None` while it is open, 1006 where it
+    // broke off, and whether the client can still read it.
+    code: Option<Int64>,
     gone: Bool,
     // Whether bytes came since the last beat.
     heard: Bool,
@@ -128,7 +129,7 @@ impl WebSocket {
                 }
                 return Some(m)
             }
-            if lines[h].code != 0 {
+            if isSome(lines[h].code) {
                 return None
             }
             let news = lines[h].inward.copy()
@@ -141,11 +142,11 @@ impl WebSocket {
     /// the socket is still open; a true says nothing of whether `m` arrived.
     fn send(self, m: SocketMessage) -> Bool {
         let h = self.line
-        while alive(lines, h) && lines[h].code == 0 && outboxes[h.slot].length > enough() {
+        while alive(lines, h) && isNone(lines[h].code) && outboxes[h.slot].length > enough() {
             let news = lines[h].outward.copy()
             await awaitBell(news)
         }
-        if !alive(lines, h) || lines[h].code != 0 {
+        if !alive(lines, h) || isSome(lines[h].code) {
             return false
         }
         say(h, framesOf(m, lines[h].most))
@@ -160,14 +161,14 @@ impl WebSocket {
     /// Closes the socket with `code` once what was sent is written: 1000 for a
     /// talk that is over, 1001 for a server that stops, 4000 to 4999 for a
     /// meaning of the program's own. Does not wait.
-    fn close(self, code: Int64 where value >= 1000 && value <= 4999) {
+    fn close(self, code: CloseCode) {
         shut(self.line, code)
     }
 
     /// Hears every message `publishTo` sends to `topic` from here on.
     fn subscribe(self, topic: String) {
         let h = self.line
-        if !alive(lines, h) || lines[h].code != 0 || holds(heard[h.slot], topic) {
+        if !alive(lines, h) || isSome(lines[h].code) || holds(heard[h.slot], topic) {
             return
         }
         heard[h.slot].push(topic.copy())
@@ -262,10 +263,10 @@ fn hangUp(h: Handle<Line>, code: Int64) {
 
 /// Closes `h` with `code`, once: it takes and hears no more.
 fn shut(h: Handle<Line>, code: Int64) {
-    if !alive(lines, h) || lines[h].code != 0 {
+    if !alive(lines, h) || isSome(lines[h].code) {
         return
     }
-    lines[h].code = code
+    lines[h].code = Some(code)
     for t in heard.replace(h.slot, []) {
         leaves(h, t)
     }
@@ -333,7 +334,7 @@ export fn socketBegin(most: Int64) -> WebSocket {
         taken: 0,
         unread: 0,
         kind: 0,
-        code: 0,
+        code: None,
         gone: false,
         heard: true,
         most: most,
@@ -380,9 +381,9 @@ export fn socketSays(client: WebSocket) -> Option<Array<UInt8>> {
             ringBell(lines[h].outward)
             return Some(out)
         }
-        if lines[h].code != 0 {
+        if let Some(code) = lines[h].code {
             lines[h].gone = true
-            return Some(closeFrame(lines[h].code))
+            return Some(closeFrame(code))
         }
         let news = lines[h].outward.copy()
         await awaitBell(news)
@@ -407,14 +408,14 @@ export fn socketHears(client: WebSocket, b: consume Array<UInt8>) -> Bool {
         socketGone(client)
         return false
     }
-    if !alive(lines, h) || lines[h].code != 0 {
+    if !alive(lines, h) || isSome(lines[h].code) {
         return false
     }
     lines[h].heard = true
     partials[h.slot].append(b)
     let mut at = 0
     let mut whole = true
-    while whole && lines[h].code == 0 {
+    while whole && isNone(lines[h].code) {
         match inbound(partials[h.slot], at) {
             Ok(got) => {
                 if let Some(f) = consume got {
@@ -432,18 +433,34 @@ export fn socketHears(client: WebSocket, b: consume Array<UInt8>) -> Bool {
     } else if at > 0 {
         partials[h.slot] = part(partials[h.slot], at, partials[h.slot].length)
     }
-    while alive(lines, h) && lines[h].code == 0 && lines[h].unread > enough() {
+    while alive(lines, h) && isNone(lines[h].code) && lines[h].unread > enough() {
         let news = lines[h].inward.copy()
         await awaitBell(news)
     }
-    return alive(lines, h) && lines[h].code == 0
+    return alive(lines, h) && isNone(lines[h].code)
+}
+
+/// The code that answers a close frame of `payload`, a code and then a text
+/// that says why: the client's own, 1000 where it gave none, or what is wrong
+/// with it (section 5.5.1).
+fn answerTo(payload: Array<UInt8>) -> CloseCode {
+    if payload.length == 0 {
+        return 1000
+    }
+    if payload.length == 1 {
+        return 1002
+    }
+    if let Err(_) = stringFromBytes(part(payload, 2, payload.length)) {
+        return 1007
+    }
+    return CloseCode?(Int64(payload[0]) * 256 + Int64(payload[1])) ?? 1002
 }
 
 /// What one frame does: a data frame may end a message, a ping is answered, and
 /// a close closes with the client's code.
 fn takeFrame(h: Handle<Line>, opcode: UInt8, last: Bool, payload: Array<UInt8>) {
     if opcode == 8 {
-        hangUp(h, if payload.length < 2 { 1000 } else { Int64(payload[0]) * 256 + Int64(payload[1]) })
+        hangUp(h, answerTo(payload))
         return
     }
     if opcode == 9 {
@@ -495,7 +512,7 @@ export fn socketsBeat() -> Int64 {
     for h in handles(lines) {
         if lines[h].heard || lines[h].unread > enough() {
             lines[h].heard = false
-            if lines[h].code == 0 {
+            if isNone(lines[h].code) {
                 say(h, pingFrame())
             }
         } else {
@@ -506,7 +523,7 @@ export fn socketsBeat() -> Int64 {
 }
 
 /// Closes every socket with `code`, once what was sent to it is written.
-export fn closeSockets(code: Int64) {
+export fn closeSockets(code: CloseCode) {
     for h in handles(lines) {
         shut(h, code)
     }
@@ -522,7 +539,7 @@ fn sent(first: UInt8, payload: String) -> Array<UInt8> {
 
 /// The code `w` closed with, 0 where it is open.
 fn codeOf(w: WebSocket) -> Int64 {
-    return lines[w.line].code
+    return lines[w.line].code ?? 0
 }
 
 /// The text of the next message, or "-" where the socket is closed.
@@ -572,6 +589,20 @@ test "a client that breaks the protocol is closed with the code that says so" {
     await socketHears(u, [129, 129, 0, 0, 0, 0, 255])
     assertEq(codeOf(u), 1007)
     socketEnd(u)
+}
+
+test "a close is answered with its code, or with what is wrong with it" {
+    let cases: Array<Array<UInt8>> = [[], [3], [0, 0], [3, 232], [3, 236], [3, 237], [3, 238], [3, 247], [7, 208], [19, 135], [19, 136], [3, 232, 111, 107], [3, 232, 255]]
+    let want = [1000, 1002, 1002, 1000, 1002, 1002, 1002, 1002, 1002, 4999, 1002, 1000, 1007]
+    for i in 0..cases.length {
+        let w = socketBegin(0)
+        let mut b: Array<UInt8> = [136, 128 + UInt8(cases[i].length), 0, 0, 0, 0]
+        b.append(cases[i].copy())
+        assert(!await socketHears(w, b))
+        assertEq(codeOf(w), want[i])
+        assertEq((await socketSays(w) ?? []).length, 4)
+        socketEnd(w)
+    }
 }
 
 test "a topic reaches who hears it, until they leave" {

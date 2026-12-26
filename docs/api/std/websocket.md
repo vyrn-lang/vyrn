@@ -91,7 +91,7 @@ fn WebSocket.sendText(self: WebSocket, s: String) -> Bool
 ## WebSocket.close
 
 ```vyrn
-fn WebSocket.close(self: WebSocket, code: Int64 where value >= 1000 && value <= 4999) -> Unit
+fn WebSocket.close(self: WebSocket, code: CloseCode) -> Unit
 ```
 
 Closes the socket with `code` once what was sent is written: 1000 for a
@@ -230,7 +230,7 @@ are open.
 ## closeSockets
 
 ```vyrn
-fn closeSockets(code: Int64) -> Unit
+fn closeSockets(code: CloseCode) -> Unit
 ```
 
 Closes every socket with `code`, once what was sent to it is written.

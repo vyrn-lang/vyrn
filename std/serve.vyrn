@@ -28,7 +28,7 @@
 /// which a page's artifact lacks.
 
 import { Request, Response } from "std/message"
-import { RequestHead, Refused, foreign, headEnd, headLimit, malformed, parseHead, part, responseBytes, streamBytes } from "std/http1"
+import { CloseCode, RequestHead, Refused, foreign, headEnd, headLimit, headTooLarge, malformed, parseHead, part, responseBytes, streamBytes } from "std/http1"
 import { NetError, askSocket, lookupHost, netReply } from "std/net"
 import { Fields, field, fieldBytes, fieldText } from "std/packed"
 import { ClientAddress, answerBegin, answerClient, answerEnd, answerNext, answerStreams } from "std/answer"
@@ -331,7 +331,7 @@ fn readRequest(c: consume String, sent: consume Array<UInt8>) -> Result<Whole, R
     while true {
         if let Some(end) = headEnd(b, from) {
             if end > headLimit() {
-                return Err(malformed())
+                return Err(headTooLarge())
             }
             return match stringFromBytes(part(b, 0, end)) {
                 Ok(text) => await readBody(c, text, b, end + 4),
@@ -339,7 +339,7 @@ fn readRequest(c: consume String, sent: consume Array<UInt8>) -> Result<Whole, R
             }
         }
         if b.length > headLimit() {
-            return Err(malformed())
+            return Err(headTooLarge())
         }
         from = if b.length > 3 { b.length - 3 } else { 0 }
         let more = await receive(c.copy(), false)
@@ -525,7 +525,7 @@ fn stream(c: String, id: Int64, r: Response) {
 /// then and the most bytes a frame may take, 0 for any. A trap closes with 1011.
 fn socket(c: String, id: Int64, by: Int64, r: Response) {
     let limits = String.fromBytesOr(r.body, "").split(" ")
-    let code = Int64.parse(limits[0]) ?? 1000
+    let code = CloseCode?(Int64.parse(limits[0]) ?? 0) ?? 1000
     let most = if limits.length > 1 { Int64.parse(limits[1]) ?? 0 } else { 0 }
     if !await send(c, streamBytes(r)) {
         dropOpening(by)

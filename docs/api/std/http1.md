@@ -51,6 +51,14 @@ fn headEnd(b: Array<UInt8>, from: Int64 where value >= 0) -> Option<Int64>
 Where the blank line that ends a request's headers starts in `b`, looked for
 from byte `from` on.
 
+## headTooLarge
+
+```vyrn
+fn headTooLarge() -> Refused
+```
+
+The refusal of a head above `headLimit` (RFC 6585, section 5).
+
 ## parseHead
 
 ```vyrn
@@ -90,10 +98,20 @@ The bytes that open a stream: `r`'s headers, then its body, which a stream
 of events starts with. No length: the stream ends with its connection. A
 101's headers stand alone, because WebSocket frames follow them.
 
+## CloseCode
+
+```vyrn
+type CloseCode = Int64 where value >= 1000 && value <= 1003 || value >= 1007 && value <= 1014 || value >= 3000 && value <= 4999
+```
+
+A code that a close frame may carry (RFC 6455, section 7.4): those the
+protocol and its registry define, less the ones that only name a missing
+frame, and 3000 to 4999 for libraries and programs.
+
 ## closeFrame
 
 ```vyrn
-fn closeFrame(code: Int64) -> Array<UInt8>
+fn closeFrame(code: CloseCode) -> Array<UInt8>
 ```
 
 The frame that closes a WebSocket with `code`.

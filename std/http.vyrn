@@ -25,6 +25,7 @@ import { parseJson } from "std/jsonread"
 import { fieldsOf, hasField } from "std/jsondec"
 import { fnv1a, sha1 } from "std/hash"
 import { importBlock, procImports } from "std/imports"
+import { CloseCode } from "std/http1"
 import { HeaderValue, Request, Response } from "std/message"
 import { join } from "std/code"
 // A path segment is wire text and a placeholder binds a value: `httpMatch`
@@ -394,7 +395,7 @@ export type Socket = {
     opens: Opens,
     // The close code the server sends when the function returns (`closeCode`); 1000 is
     // normal closure.
-    closing: Int64,
+    closing: CloseCode,
     // Echoed as `Sec-WebSocket-Protocol` only when the client offered it
     // (`subprotocol`); `""` negotiates none.
     subproto: String,
@@ -419,13 +420,13 @@ export fn httpSocket(pattern: String, opens: consume Opens) -> Socket {
 
 /// A socket's policy.
 export protocol Frames {
-    fn closeCode(self, code: Int64) -> Socket
+    fn closeCode(self, code: CloseCode) -> Socket
     fn subprotocol(self, name: String) -> Socket
     fn maxFrame(self, size: Int64) -> Socket
 }
 
 impl Frames for Socket {
-    fn closeCode(self, code: Int64) -> Socket {
+    fn closeCode(self, code: CloseCode) -> Socket {
         return Socket {
             pattern: self.pattern.copy(),
             opens: self.opens.copy(),
@@ -472,7 +473,7 @@ fn httpOpenSocket(w: Socket, req: Request, ps: Map<String, String>) -> Response 
         return Response.text(426, "text/plain", "this endpoint speaks WebSocket version 13").with("Sec-WebSocket-Version", "13")
     }
     let key = httpHeader(req, "sec-websocket-key")
-    if key == "" || httpHasToken(httpHeader(req, "upgrade"), "websocket") == false || httpHasToken(httpHeader(req, "connection"), "upgrade") == false {
+    if !(key =~ "[A-Za-z0-9+/]{22}==") || httpHasToken(httpHeader(req, "upgrade"), "websocket") == false || httpHasToken(httpHeader(req, "connection"), "upgrade") == false {
         return Response.text(400, "text/plain", "not a WebSocket upgrade")
     }
     let accept = base64EncodeBytes(sha1(bytes(key + httpWsGuid())))

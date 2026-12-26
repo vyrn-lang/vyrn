@@ -224,7 +224,7 @@ cannot inject an event, and a browser keeps the id: it drops one that holds a NU
 ## Socket
 
 ```vyrn
-type Socket = { pattern: String, opens: Opens, closing: Int64, subproto: String, fragment: Int64, derived: String }
+type Socket = { pattern: String, opens: Opens, closing: CloseCode, subproto: String, fragment: Int64, derived: String }
 ```
 
 A mounted WebSocket; not a `Route`. `std/serve` asks a client that is silent
@@ -242,7 +242,7 @@ to call.
 ## Frames
 
 ```vyrn
-protocol Frames { fn closeCode(self, Int64) -> Socket; fn subprotocol(self, String) -> Socket; fn maxFrame(self, Int64) -> Socket }
+protocol Frames { fn closeCode(self, CloseCode) -> Socket; fn subprotocol(self, String) -> Socket; fn maxFrame(self, Int64) -> Socket }
 ```
 
 A socket's policy.

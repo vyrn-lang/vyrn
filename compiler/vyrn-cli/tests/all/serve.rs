@@ -529,6 +529,12 @@ fn garbage_request_yields_400_without_reaching_vyrn() {
     let (status, body) = request(s.server.port, "this is not http\r\n\r\n");
     assert_eq!(status, "HTTP/1.1 400 Bad Request", "garbage -> 400");
     assert_eq!(body, "bad request");
+    // The preface of HTTP/2 is no request of HTTP/1.1, and a head has a limit.
+    let (status, _) = request(s.server.port, "PRI * HTTP/2.0\r\nHost: x\r\n\r\n");
+    assert_eq!(status, "HTTP/1.1 505 HTTP Version Not Supported");
+    let long = format!("GET / HTTP/1.1\r\nHost: x\r\na: {}", "b".repeat(66_000));
+    let (status, _) = request(s.server.port, &long);
+    assert_eq!(status, "HTTP/1.1 431 Request Header Fields Too Large");
     let (status, _) = get(s.server.port, "/health");
     assert_eq!(
         status, "HTTP/1.1 200 OK",
@@ -1340,6 +1346,14 @@ fn a_client_close_is_answered_with_its_code() {
         write_client_frame(&mut sock, 8, &1000u16.to_be_bytes(), true);
         assert_eq!(read_until_close(&mut sock), Some(1000));
         production_stops(s.server.port);
+        // A code no frame may carry is an error of the protocol (section 7.4).
+        for code in [0u16, 1005, 5000] {
+            let (mut sock, _) = open_socket(s.server.port, "/socket");
+            read_frame(&mut sock).expect("a frame");
+            write_client_frame(&mut sock, 8, &code.to_be_bytes(), true);
+            assert_eq!(read_until_close(&mut sock), Some(1002), "{code}");
+            production_stops(s.server.port);
+        }
     }
 }
 
@@ -1528,6 +1542,12 @@ fn an_upgrade_that_is_refused_opens_no_socket() {
     );
     assert_eq!(status, "HTTP/1.1 400 Bad Request", "{body}");
     assert_eq!(body, "not a WebSocket upgrade");
+    // A key is 16 bytes in base64 (section 4.2.1).
+    let (status, _) = request(
+        s.server.port,
+        "GET /chat/red HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nSec-WebSocket-Key: short\r\nSec-WebSocket-Version: 13\r\nConnection: Upgrade, close\r\n\r\n",
+    );
+    assert_eq!(status, "HTTP/1.1 400 Bad Request");
     let (status, _) = get(s.server.port, "/elsewhere");
     assert_eq!(status, "HTTP/1.1 404 Not Found");
 }
