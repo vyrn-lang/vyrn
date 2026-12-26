@@ -3415,8 +3415,12 @@ fn lower_body(
     }
     for (i, p) in f.params.iter().enumerate() {
         let local = shift + i as u32;
-        // The declared type, for the same reason as `ret_ty`.
-        let ty = p.ty.clone();
+        // The declared type, for the same reason as `ret_ty`. A declared release holds its
+        // receiver under the type that one stands for, so the exit frees what it left.
+        let ty = (cx_fn.core.as_ref())
+            .filter(|c| c.released.is_some() && c.params.get(i) == c.released.as_ref())
+            .and_then(|c| Some(c.names[c.released?.index()].ty.clone()))
+            .unwrap_or_else(|| p.ty.clone());
         let r = cx.repr(&p.ty, f.line)?;
         let in_place = matches!(r, Repr::Agg(_))
             && match p.capability {
@@ -4393,17 +4397,7 @@ impl<'p> Fn_<'_, 'p> {
                 self.rel_holes.clear();
                 r
             }
-            Rel::Call(f, ty) => {
-                self.release_call(m, b, f, ty, p, line)?;
-                // A user enum's payload boxes are its own storage, which the declared release
-                // cannot reach.
-                let ty = ty.clone();
-                if !matches!(*self.cx.resolved(&ty), Type::Enum(_)) {
-                    return Ok(());
-                }
-                let a = self.addr_local(b, p, 0);
-                self.free_declared_boxes(b, a, &ty, line)
-            }
+            Rel::Call(f, ty) => self.release_call(m, b, f, ty, p, line),
         }
     }
 
@@ -4472,43 +4466,6 @@ impl<'p> Fn_<'_, 'p> {
                 }
             }
             Place::Words(_) => return internal("the address of a value in locals", line),
-        }
-        Ok(())
-    }
-
-    /// Free only the payload boxes of an enum with a declared release. The declared release
-    /// frees the payloads, but no Vyrn surface names the box a wide payload rides in. A
-    /// non-enum answers `Ok(())`.
-    fn free_declared_boxes(
-        &mut self,
-        b: &mut Frame,
-        a: u32,
-        ty: &Type,
-        line: usize,
-    ) -> Result<(), String> {
-        let Type::Enum(vs) = self.cx.resolve(ty) else {
-            return Ok(());
-        };
-        let l = self.cx.layout(ty, line)?;
-        for (tag, var) in vs.iter().enumerate() {
-            let mut boxed = Vec::new();
-            for (j, pty) in var.payload.clone().iter().enumerate() {
-                if matches!(self.word2(pty)?, Word::Boxed) {
-                    boxed.push(self.cx.payload_slot(&var.payload, j));
-                }
-            }
-            if boxed.is_empty() {
-                continue;
-            }
-            tag_eq(b, a, tag as i64);
-            b.ins(&Instruction::If(BlockType::Empty));
-            self.depth += 1;
-            for j in boxed {
-                load_wrapped(b, a, l.fields[j]);
-                b.ins(&Instruction::Call(self.cx.rt.free));
-            }
-            self.depth -= 1;
-            b.ins(&Instruction::End);
         }
         Ok(())
     }
@@ -4629,7 +4586,6 @@ impl<'p> Fn_<'_, 'p> {
                 }
                 _ => a,
             };
-            // `emit_rel`'s `Rel::Call` arm also frees the payload boxes.
             return self.emit_rel(m, b, Place::Local(at), &Rel::Call(f, ty.clone()), line);
         }
         // A stream part closes as a stream binding does: its buffer and the

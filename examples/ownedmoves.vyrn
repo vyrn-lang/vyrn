@@ -19,7 +19,6 @@ impl Owned for Door {
     fn release(consume self) {
         closed = closed + 1
         print("close \{self.name}")
-        let _ = consume self.name
     }
 }
 

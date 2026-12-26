@@ -1,14 +1,15 @@
 ; vyrn lowered v2 -- examples/releaseacrossexit.vyrn
 
-fn Owned$Ring$release(self)
+fn Owned$Ring$release(self!)
   {
-    let @borrow = read self.label
+    let @borrow = read self!.label
     let @t1! = prim add(lit "release ", @borrow)
     do builtin print(read @t1!)
     drop @t1!
-    let @t2! = take self.label
+    let @t2! = take self!.label
     let label! = @t2!
     drop label!
+    drop self! minus [".label"]
   }
 
 fn main()

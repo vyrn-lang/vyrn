@@ -220,6 +220,7 @@ pull request.
 - A must-use refusal quotes the binding's resolved type (`Stream<Int64>`), not the producer's spelling. A generic body is judged per instance and refused once per binding.
 - A generic parameter does not launder an obligation: a linear value passed through `T` is owed like any other linear binding.
 - A self-referring type is released part by part, as any type is: the emitter writes one release walk per type, and a part on the cycle calls it again. A declared release that only releases its parts is deleted (decided 2026-11-26 by the user).
+- A release owns `self` under the type its own stands for, so the end of its body releases the parts it left. A release that had to name every part leaked each one it forgot, and no message said so.
 - A release takes `self` apart, and nothing else may own it. A move of `self` whole out of a release is refused, not lowered, because a moved-out `self` has no meaning: a new owner would release it by calling the release it sits in.
 - Only the module that declares a type's `release` takes a value of it apart, by `consume x.field` or a `match` that takes `x`: the core refuses either elsewhere (`refusals/r110`, `refusals/r112`). In the home module the parts left are released one by one, and the declared release does not run (decided 2026-11-26 by the user).
 - Aliasing is a `Handle<T>` into a container you own (`std/slots`): slot, generation and owner in three plain words. `s[h]` traps on a dead handle and `get` returns `Option`. The library measured 2x faster than the compiler slab it replaced.

@@ -1486,13 +1486,19 @@ fn seeded<'a>(
             let subst: HashMap<String, Bound> = inst.subst.clone().into_iter().collect();
             b.frame.ret = Some(vyrn_frontend::types::substitute(&f.ret, &subst));
             // A declared release (`impl Owned for T { fn release(consume self) }`)
-            // frees `self`'s parts, and nothing releases `self` again: the
-            // kernel owns `self` there, so a part taken twice is refused, but
-            // owes no release of it.
+            // owns what `self` holds, under the type `T` stands for: the end of
+            // the body releases the parts it left, and not `self` again. An
+            // intrinsic type stands for itself, and its release frees it.
             let is_release = b.proto.is_release_fn(&f.name);
             for p in &f.params {
-                let pty = vyrn_frontend::types::substitute(&p.ty, &subst);
-                let owned = p.capability == Capability::Consume && b.owns(&pty) && !is_release;
+                let mut pty = vyrn_frontend::types::substitute(&p.ty, &subst);
+                let mut owned = p.capability == Capability::Consume && b.owns(&pty);
+                if is_release {
+                    let held = vyrn_frontend::types::resolved(&pty, b.proto.types()).into_owned();
+                    owned &= b.proto.declares_release(&held).is_none() && held != pty;
+                    pty = held;
+                    owned &= b.owns(&pty);
+                }
                 let n = b.name(&p.name, pty, owned, f.line);
                 if is_release {
                     b.body.released = Some(n);
@@ -5960,20 +5966,9 @@ impl<'a> Builder<'a> {
 
     /// Whether a construct owns the boxes its binders come out of
     /// ([`St::Switch`]'s `owns`): it took a named scrutinee, or it switches
-    /// on a value the frame made. A declared release's receiver is excepted:
-    /// its caller frees the payload boxes after the call.
+    /// on a value the frame made.
     fn owns_boxes(&self, e: &'a Expr, consuming: bool) -> bool {
-        let receiver = match e {
-            Expr::Consume { place, .. } => match &**place {
-                Expr::Var { name, .. } => Some(name),
-                _ => None,
-            },
-            Expr::Var { name, .. } => Some(name),
-            _ => None,
-        };
-        let released = receiver
-            .is_some_and(|r| self.body.released.is_some() && self.lookup(r) == self.body.released);
-        !released && (consuming || self.made_scrutinee(e))
+        consuming || self.made_scrutinee(e)
     }
 
     /// Whether the frame made the value a construct switches on: anything but
@@ -6054,7 +6049,8 @@ impl<'a> Builder<'a> {
         match e {
             Expr::Var { name, .. } if self.lookup(name).is_some() => {
                 let n = self.lookup(name).unwrap();
-                if !self.takes_scrutinee(n, takes) {
+                // A release's receiver is read here: only `consume` takes it.
+                if !self.takes_scrutinee(n, takes) || self.body.released == Some(n) {
                     return Ok((Val::Name(n), false));
                 }
                 // Recorded as a candidate; only a site [`last_owner`] seeded
@@ -6218,7 +6214,7 @@ impl<'a> Builder<'a> {
             }
             let mut left = variants.iter().zip(&taken).filter(|(_, t)| !**t);
             match on {
-                Some(Val::Name(n)) if self.body.released != Some(*n) => {
+                Some(Val::Name(n)) => {
                     if left.any(|(v, _)| v.payload.iter().any(|p| self.owns(p))) {
                         rest.body.insert(0, St::Drop(*n, Site::None, 0, None));
                     }
@@ -8105,15 +8101,9 @@ impl<'a> Builder<'a> {
             let fixes = self.uncopy(e, kw);
             let key = (self.frame.stmt, n, path.clone());
             self.body.consumes.entry(key).or_insert(fixes);
-            // A release's receiver is taken apart by its own release, which
-            // releases no `self` afterwards, so it needs no hole.
             let bty = &self.body.names[n.index()].ty;
             let module = self.body.file.as_deref();
-            let walk = match self.body.released == Some(n) {
-                true => Err(None),
-                false => vyrn_frontend::declared::hole_walk(self.proto, bty, &path, module),
-            };
-            match walk {
+            match vyrn_frontend::declared::hole_walk(self.proto, bty, &path, module) {
                 Err(Some(t)) => {
                     let p = vyrn_frontend::ast::place_path(e).map_or_else(String::new, |(_, p)| p);
                     return self.taken_apart(&format!("consume {p}"), &t, kw);
