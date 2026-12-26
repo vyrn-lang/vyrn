@@ -56,11 +56,11 @@ Whether `needle` occurs in `self`; an empty needle occurs everywhere.
 ## String.slice
 
 ```vyrn
-fn String.slice(self: String, start: Int64, end: Int64) -> Result<String, SliceError>
+fn String.slice(self: String, start: Int64, end: Int64 = self.byteLength) -> Result<String, SliceError>
 ```
 
 The bytes of `self` from `start` up to `end`, both byte offsets on UTF-8
-character boundaries.
+character boundaries. Without `end`, the rest of `self`.
 
 `OutOfRange(start)` when `start < 0`; `OutOfRange(end)` when
 `end > self.byteLength` or `start > end`. `SplitsCharacter(i)` when cut
@@ -102,7 +102,7 @@ fn String.repeat(self: String, n: Int64) -> String
 ## String.join
 
 ```vyrn
-fn String.join(parts: Array<String>, sep: String) -> String
+fn String.join(parts: Array<String>, sep: String = "") -> String
 ```
 
 The elements of `parts` joined with `sep` between them.
@@ -110,10 +110,10 @@ The elements of `parts` joined with `sep` between them.
 ## String.substring
 
 ```vyrn
-fn String.substring(self: String, start: Int64, end: Int64) -> String
+fn String.substring(self: String, start: Int64, end: Int64 = self.byteLength) -> String
 ```
 
-A byte-range substring. An out-of-range offset or a cut inside a multi-byte
+A byte-range substring, to the end of `self` without `end`. An out-of-range offset or a cut inside a multi-byte
 character panics, naming the offset. The one place in `std/` that turns a
 `SliceError` into a crash; a caller that can receive a bad range calls
 `slice` and matches.
@@ -271,7 +271,7 @@ Every non-overlapping occurrence of `from` in `self` replaced with `to`. An empt
 ## String.padStart
 
 ```vyrn
-fn String.padStart(self: String, len: Int64, fill: String) -> String
+fn String.padStart(self: String, len: Int64, fill: String = " ") -> String
 ```
 
 `self` left-padded with copies of `fill` to `len` bytes; unchanged when it is
@@ -281,7 +281,7 @@ stays whole, so the result runs past `len` by less than `fill.byteLength`.
 ## String.padEnd
 
 ```vyrn
-fn String.padEnd(self: String, len: Int64, fill: String) -> String
+fn String.padEnd(self: String, len: Int64, fill: String = " ") -> String
 ```
 
 `self` right-padded as `padStart` pads on the left.

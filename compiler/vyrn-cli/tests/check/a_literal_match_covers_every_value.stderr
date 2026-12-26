@@ -13,4 +13,4 @@ a_literal_match_covers_every_value.vyrn:20:42: the literal 1 never matches a val
 a_literal_match_covers_every_value.vyrn:21:33: this pattern never runs: the patterns above it take every value it matches, and `_` or a name does not stand for the variants a `match` leaves out
 a_literal_match_covers_every_value.vyrn:22:52: `y` is not a variant of Int64
 a_literal_match_covers_every_value.vyrn:23:44: the literal 256 never matches a value of type UInt8
-a_literal_match_covers_every_value.vyrn:24:36: `match` reads an Option, a Result, a union, an integer, a Bool or a String, found Float64
+a_literal_match_covers_every_value.vyrn:24:36: `match` reads a union, a record, an integer, a Bool or a String, found Float64

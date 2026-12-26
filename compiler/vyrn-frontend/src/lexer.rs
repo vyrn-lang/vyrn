@@ -664,6 +664,17 @@ impl<I: Item> grammar::Hooks for Items<'_, I> {
     fn number(&mut self, start: usize, end: usize) -> Result<(), Box<Diagnostic>> {
         let at = self.lines.of(self.src, start);
         let text = &self.src[start..end];
+        // `t.0.1` reads a part of a part, so digits right after a `.` are no float.
+        let before = self.src[..start].strip_suffix('.');
+        if let (Some((whole, _)), Some(b)) = (text.split_once('.'), before) {
+            if !b.ends_with('.') && text.bytes().all(|c| c == b'.' || c.is_ascii_digit()) {
+                let dot = start + whole.len();
+                self.number(start, dot)?;
+                let at = self.lines.of(self.src, dot);
+                self.push(TrivKind::Tok(Tok::Dot), at, dot..dot + 1, dot + 1);
+                return self.number(dot + 1, end);
+            }
+        }
         let digits = match text.contains('_') {
             true => Cow::Owned(text.replace('_', "")),
             false => Cow::Borrowed(text),

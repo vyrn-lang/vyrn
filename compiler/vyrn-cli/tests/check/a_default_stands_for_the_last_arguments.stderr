@@ -1,0 +1,9 @@
+a_default_stands_for_the_last_arguments.vyrn:5:12: `a` has a default and `b` after it has none: a call leaves out its last arguments, so a parameter after one with a default has a default too
+a_default_stands_for_the_last_arguments.vyrn:9:10: `a` is a `modify` parameter, so it takes no default: the function writes through it to a place the caller names
+a_default_stands_for_the_last_arguments.vyrn:13:0: `wrong` argument 2 expects Int64, found String
+a_default_stands_for_the_last_arguments.vyrn:17:31: unknown variable `c`
+a_default_stands_for_the_last_arguments.vyrn:39:23: `pair` takes 3 argument(s), but `map` argument 2 expects a 1-argument function
+a_default_stands_for_the_last_arguments.vyrn:40:12: `pair` expects 1 to 3 argument(s), got 0
+a_default_stands_for_the_last_arguments.vyrn:40:21: `pair` expects 1 to 3 argument(s), got 4
+a_default_stands_for_the_last_arguments.vyrn:40:42: `P.add` expects 0 to 1 argument(s), got 2
+a_default_stands_for_the_last_arguments.vyrn:40:54: `pair` argument 1 expects Int64, found String

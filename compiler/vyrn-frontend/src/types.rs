@@ -831,6 +831,7 @@ fn base_spelling(ty: &Type) -> &'static str {
         Type::Float32 => "Float32",
         Type::Bool => "Bool",
         t if t.is_string() => crate::ast::STRING,
+        Type::Record(fs) if positional(fs) => "tuple",
         Type::Record(_) => "record",
         Type::Union(_) => "union",
         _ => "?",
@@ -2432,6 +2433,37 @@ pub fn sum_of_cases(ms: &[Type], types: &dyn Decls) -> Type {
     Type::Enum(ms.iter().map(variant).collect())
 }
 
+/// Whether `ty` is a tuple, or a name for one.
+pub fn is_tuple(ty: &Type, types: &dyn Decls) -> bool {
+    record_fields(ty, types).is_some_and(|fs| positional(&fs))
+}
+
+/// The tuple a slot of the parameters `ptys` passes where it is their one and has a
+/// part for each of `params`, whose names the answer lists.
+pub fn takes_parts<'t>(
+    params: &[LambdaParam],
+    ptys: &'t [Type],
+    types: &dyn Decls,
+) -> Option<(&'t Type, String)> {
+    let [ty] = ptys else { return None };
+    let parts = record_fields(ty, types).filter(|fs| positional(fs))?;
+    let names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+    (parts.len() == names.len()).then(|| (ty, names.join(", ")))
+}
+
+/// What a `match` on a value of `ty` tells apart: the variants of a sum, or of a
+/// tuple or a declared record its one case. Any other type is itself.
+pub fn matched(ty: &Type, types: &dyn Decls) -> Type {
+    match resolve(ty, types) {
+        Type::Record(fs) if positional(&fs) => Type::Enum(vec![EnumVariant {
+            name: decl_name(ty).unwrap_or(TUPLE).to_string(),
+            payload: fs.into_iter().map(|f| f.ty).collect(),
+        }]),
+        Type::Record(_) if decl_name(ty).is_some() => sum_of_cases(std::slice::from_ref(ty), types),
+        t => t,
+    }
+}
+
 /// The one type among `unions` that lists the record `recv`, at the arguments
 /// that make it the member. `None` where two do.
 pub fn one_union<'t>(
@@ -2520,10 +2552,12 @@ pub fn tag_field(ms: &[Type], types: &dyn Decls) -> Option<String> {
 }
 
 /// The fields a value of the union member `m` stores, in order: each whose
-/// type has more than one value.
+/// type has more than one value. A tuple's pattern writes every part.
 pub fn case_fields(m: &Type, types: &dyn Decls) -> Vec<Field> {
-    (record_fields(m, types).iter().flat_map(|fs| fs.iter()))
-        .filter(|f| !one_value(&f.ty, types))
+    let fields = record_fields(m, types);
+    let all = fields.as_deref().is_some_and(positional);
+    (fields.iter().flat_map(|fs| fs.iter()))
+        .filter(|f| all || !one_value(&f.ty, types))
         .cloned()
         .collect()
 }
@@ -2844,9 +2878,9 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
         }
     }
     // Width subtyping: every field `to` needs, with an assignable type, and
-    // no other field below the top.
+    // no other field below the top. A tuple is its parts, all of them.
     if let (Type::Record(ff), Type::Record(tf)) = (&resolve(from, types), &resolve(to, types)) {
-        let fits = (width || ff.len() == tf.len())
+        let fits = (width && !positional(ff) || ff.len() == tf.len())
             && tf.iter().all(|need| {
                 ff.iter().any(|have| {
                     have.name == need.name

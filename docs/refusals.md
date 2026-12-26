@@ -513,6 +513,12 @@ field `{k}` is not in the transformer's base record
 
 [Example](../compiler/vyrn-cli/tests/check/rejects_unknown_transformer_key.vyrn)
 
+## MergeTuple
+
+`Merge` joins two records by the names of their fields, and a tuple's parts have none
+
+[Example](../compiler/vyrn-cli/tests/check/a_tuple_has_no_rule_and_no_wire_form.vyrn)
+
 ## MergeNeedsRecords
 
 `Merge` requires two record types
@@ -807,9 +813,15 @@ map values must share a type: expected {val_ty}, found {vt}
 
 ## LambdaNeedsFnType
 
-a lambda `x -> ..` needs a function type from context: pass it to a `fn`-typed parameter, or give the binding a function type (e.g. `let f: fn(Int64) -> Int64 = x -> x * 2`)
+a lambda `x -> ..` needs a function type from context: pass it to a `fn`-typed parameter, or write its parameter types (e.g. `let f = (x: Int64) -> x * 2`)
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_lambda_writes_its_parameter_types.vyrn)
+
+## LambdaParamType
+
+the lambda writes `{name}: {t}`, but the function type it is used as passes {pty}
+
+[Example](../compiler/vyrn-cli/tests/check/a_lambda_writes_its_parameter_types.vyrn)
 
 ## RecordFailsPredicate
 
@@ -851,7 +863,7 @@ cannot infer type parameter `{tp}` of `{name}`; no field value determines it, so
 
 ## MatchScrutinee
 
-`{form}` reads an Option, a Result, a union, an integer, a Bool or a String, found {sty}
+`{form}` reads a union, a record, an integer, a Bool or a String, found {sty}
 
 [Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
 
@@ -895,6 +907,18 @@ each side of `|` binds the same names: this one does not bind `{name}`, or the f
 
 [Example](../compiler/vyrn-cli/tests/check/row_pattern_unbound.vyrn)
 
+## TupleRule
+
+the parts of a tuple have no names for a rule to read: make `{name}` a record, `type {name} = {{ low: Int64, high: Int64 }} where low <= high`
+
+[Example](../compiler/vyrn-cli/tests/check/a_tuple_has_no_rule_and_no_wire_form.vyrn)
+
+## PatternNameTwice
+
+the pattern binds `{name}` twice, and a name holds one value
+
+[Example](../compiler/vyrn-cli/tests/check/a_tuple_pattern_names_each_part.vyrn)
+
 ## BinderIsVariant
 
 `{name}` is a variant of {ty}, and a lone name here binds the payload: write `{name}()` for the variant, or rename the binder
@@ -919,11 +943,41 @@ these patterns stand for {count} cases, and the limit is {limit}: write an arm f
 
 [Example](../compiler/vyrn-cli/tests/check/row_pattern_cases.vyrn)
 
+## PatternOneValue
+
+`{field}` is {l} in every `{name}`, so a pattern does not read it: leave it out
+
+[Example](../compiler/vyrn-cli/tests/check/a_pattern_names_the_fields_a_record_has.vyrn)
+
+## PatternNoFields
+
+`{name}`'s fields have no names here: write its patterns in order, `{name}(x)`
+
+[Example](../compiler/vyrn-cli/tests/check/a_pattern_names_the_fields_a_record_has.vyrn)
+
+## PatternFieldTwice
+
+the pattern names the field `{field}` twice
+
+[Example](../compiler/vyrn-cli/tests/check/a_pattern_names_the_fields_a_record_has.vyrn)
+
 ## PatternArity
 
 variant `{vname}` has {want} payload(s), but the pattern binds {got}
 
 [Example](../compiler/vyrn-cli/tests/check/rejects_payload_variant_without_binding.vyrn)
+
+## TupleArity
+
+{ty} has {want} parts, and the pattern names {got}
+
+[Example](../compiler/vyrn-cli/tests/check/a_tuple_pattern_names_each_part.vyrn)
+
+## NotTuple
+
+a pattern `(a, b)` takes a tuple apart, and this value is {ty}
+
+[Example](../compiler/vyrn-cli/tests/check/a_tuple_pattern_names_each_part.vyrn)
 
 ## IfNeedsElse
 
@@ -1469,15 +1523,15 @@ call to unknown function `{name}`
 
 [Example](../compiler/vyrn-cli/tests/check/rejects_bound_violation_at_call.vyrn)
 
-## InferLambdaReturn
-
-cannot infer the return type of a block-bodied lambda passed to a generic `fn` parameter; use an expression body `x -> expr`
-
-[Example](../compiler/vyrn-cli/tests/check/a_block_lambda_to_a_generic_parameter_needs_its_return_type.vyrn)
-
 ## ArgNotFn
 
 `{callee}` argument {arg} expects a function; `{vn}` is neither a lambda nor a known function
+
+## LambdaTuple
+
+this lambda takes {got} parameters, and it is passed one tuple, {ty}: write `(({names})) -> ..` to name the parts
+
+[Example](../compiler/vyrn-cli/tests/check/a_lambda_names_a_tuples_parts_in_its_own_parentheses.vyrn)
 
 ## LambdaArity
 
@@ -1987,6 +2041,14 @@ expected {pty}, found {aty}
 
 [Example](../compiler/vyrn-cli/tests/check/row_expected.vyrn)
 
+## StateLiteralInline
+
+`{name}` is module state of type {found}, an array of fixed length, and this use needs {want}
+
+- Fix: write its type: `let {name}: {want} = ..`
+
+[Example](../compiler/vyrn-cli/tests/check/module_state_names_the_growable_type_a_use_needs.vyrn)
+
 ## ArgExpected
 
 argument expects {pty}, found {aty}
@@ -2474,6 +2536,12 @@ module state `{name}` needs an initializer: write `let {name} = <value>` (top-le
 
 [Example](../compiler/vyrn-cli/tests/check/a_refutable_let_refuses_mut.vyrn)
 
+## LetMutTuple
+
+a pattern binds names that do not change: write `let (a, b) = ..`, then `let mut` for the one you change
+
+[Example](../compiler/vyrn-cli/tests/check/a_let_mut_takes_no_tuple.vyrn)
+
 ## LetAlternatives
 
 a `let` pattern takes no `|`: the rest of the block is its one body, so ask with `if let` or `match`
@@ -2506,7 +2574,7 @@ the left side of `[i].field = ..` must be an array variable, a record field, or 
 
 ## PushNoPlace
 
-this `push` has no place to write back to, so it would silently do nothing. Its receiver must be an assignable place: a variable (`xs.push(v)`), a record field (`r.xs.push(v)`), or an array element (`a[i].push(v)`), not a temporary or a deeper chain.
+this `push` has no place to write back to, so it would silently do nothing. Its receiver must be an assignable place: a variable (`xs.push(v)`), or a record field or an array element of one (`r.xs.push(v)`, `a[i].xs.push(v)`), not a temporary.
 
 [Example](../compiler/vyrn-cli/tests/check/push_on_a_temporary_is_rejected_not_silently_dropped.vyrn)
 
@@ -2794,6 +2862,12 @@ an annotation sits on a `type` declaration, a field, a variant, a function or a 
 
 [Example](../compiler/vyrn-cli/tests/check/row_annotation_target.vyrn)
 
+## ParamDefault
+
+only a function with a body gives a parameter a default: an `extern fn`, an `intrinsic fn`, a protocol's member and an impl of one take every argument
+
+[Example](../compiler/vyrn-cli/tests/check/a_default_needs_a_function_with_a_body.vyrn)
+
 ## DocAnonymous
 
 a `///` doc on a field needs the outermost record of a `type` declaration; name this record type and document it there, or write `//`
@@ -3017,7 +3091,7 @@ line {here}: ... and `{s}` is {what} again here
 
 - Fix: `{src}.copy()` on line {at}, so `{s}` is a value of its own
 
-[Example](../compiler/vyrn-cli/tests/check/a_renamed_global_reads_as_written_in_an_import.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_push_onto_a_row_refuses_a_borrow_of_the_row.vyrn)
 
 ## ConsumedAndPassed
 
@@ -3641,6 +3715,18 @@ missing field `{field}` for `{name}`
 
 [Example](../compiler/vyrn-cli/tests/check/call_args.vyrn)
 
+## DefaultBeforeRequired
+
+`{name}` has a default and `{later}` after it has none: a call leaves out its last arguments, so a parameter after one with a default has a default too
+
+[Example](../compiler/vyrn-cli/tests/check/a_default_stands_for_the_last_arguments.vyrn)
+
+## DefaultModify
+
+`{name}` is a `modify` parameter, so it takes no default: the function writes through it to a place the caller names
+
+[Example](../compiler/vyrn-cli/tests/check/a_default_stands_for_the_last_arguments.vyrn)
+
 ## NoTypeParams
 
 `{shown}` declares no type parameters, so it takes no type arguments
@@ -3697,7 +3783,7 @@ this lambda returns {t}, but `{callee}` expects it to return {r}
 
 `{vn}` takes {got} argument(s), but `{callee}` argument {n} expects a {want}-argument function
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_default_stands_for_the_last_arguments.vyrn)
 
 ## NotFnArg
 
@@ -3855,7 +3941,7 @@ unknown variable `{name}`
 
 duplicate `{v}` arm
 
-[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_record_has_one_arm.vyrn)
 
 ## MissingVariant
 
@@ -3873,10 +3959,10 @@ duplicate `{v}` arm
 
 `_` cannot stand for a value that can be listed: write an arm for `{v}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_record_has_one_arm.vyrn)
 
 ## MatchOpen
 
 the values of {sty} cannot be listed, so this `match` needs an arm `{v}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_record_has_one_arm.vyrn)

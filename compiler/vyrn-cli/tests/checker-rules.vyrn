@@ -636,7 +636,7 @@ impl Arms for E {
     }
 }
 test "arms" {
-    let r = match B { B => 1 }
+    let r = match 1.5 { B => 1 }
     assertEq(r, 1)
 }
 // `Show` on `print` and `toString` is the typed judgment's: a record

@@ -35,7 +35,15 @@ const TERMINALS: &[(&str, &str)] = &[
 /// The rules with a node in the event log. The builder tells every other rule from
 /// the token or the node that comes next.
 const NODES: &[&str] = &[
-    "Expr", "Lambda", "NsStruct", "Tagged", "RefLet", "Folded", "Fallible", "TypeArgs",
+    "Expr",
+    "Lambda",
+    "NsStruct",
+    "Tagged",
+    "RefLet",
+    "Folded",
+    "Fallible",
+    "TypeArgs",
+    "TupleType",
 ];
 
 /// The rules whose close the host reads. From `Module` on, only a generator's reader
@@ -67,6 +75,7 @@ const HOOKS: &[&str] = &[
     "TestBody",
     "OwnBody",
     "DeclName",
+    "MemberName",
     "ImportName",
     "Module",
     "Item",

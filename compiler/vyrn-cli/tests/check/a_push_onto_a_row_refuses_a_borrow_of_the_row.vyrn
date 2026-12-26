@@ -1,0 +1,5 @@
+fn main() -> Int64 {
+    let mut ys: Array<Array<String>> = [["a"], ["b"]]
+    ys[0].push(ys[0][0])
+    return ys[0].length
+}

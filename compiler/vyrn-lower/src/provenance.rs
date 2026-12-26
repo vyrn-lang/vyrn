@@ -754,7 +754,7 @@ struct Walk<'b> {
 /// ([`crate::insight::root_frames`]).
 pub fn table<'w>(program: &Program, world: &'w World) -> Vec<(FnId, &'w Body, Provenance)> {
     (crate::insight::root_frames(program, world).into_iter())
-        .filter(|(_, b)| !b.name.contains("@lambda"))
+        .filter(|(id, b)| !b.name.contains("@lambda") && !program.functions[id.index()].is_short())
         .filter_map(|(id, b)| Some((id, b, of(b)?)))
         .collect()
 }

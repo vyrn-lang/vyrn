@@ -1,0 +1,14 @@
+// The parts of a tuple have no names for a rule, a `Merge` or a JSON object.
+type Range = (Int64, Int64) where value.0 <= value.1
+
+type Both = Merge < (Int64, Int64), { x: Int64 } >
+
+type Row = { at: (Int64, Int64), name: String }
+
+fn wire(r: Row) -> String {
+    return toJson(r)
+}
+
+fn main() -> Int64 {
+    return 0
+}

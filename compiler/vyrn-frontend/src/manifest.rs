@@ -575,7 +575,8 @@ fn libraries(key: Option<&Json>, base: &str) -> Result<Vec<Library>, String> {
                         json_kind(item)
                     ));
                 };
-                to.push(match path && !Path::new(s).is_absolute() {
+                // `/lib` has a root and no drive, so Windows does not call it absolute.
+                to.push(match path && !Path::new(s).has_root() {
                     true => format!("{}/{s}", base.trim_end_matches('/')),
                     false => s.clone(),
                 });
@@ -1726,6 +1727,11 @@ mod tests {
         assert_eq!(all[0].flags(), ["-I/p/c", "-DA=1"]);
         assert_eq!(all[0].link_args().first().unwrap(), "-L/lib");
         assert_eq!(all[0].link_args().last().unwrap(), "-lz");
+        #[cfg(windows)]
+        for dir in ["C:/lib", "C:\\lib"] {
+            let all = read(&format!("{{\"z\":{{\"search\":[{dir:?}]}}}}")).unwrap();
+            assert_eq!(all[0].link_args(), [format!("-L{dir}")]);
+        }
         for (c, says) in [
             ("[]", "`c` must be an object of C libraries by name"),
             (r#"{"z":1}"#, "`c.z` must be an object"),

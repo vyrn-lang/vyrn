@@ -1,0 +1,6 @@
+a_tuple_pattern_names_each_part.vyrn:5:9: (Int64, Int64) has 2 parts, and the pattern names 3
+a_tuple_pattern_names_each_part.vyrn:10:9: a pattern `(a, b)` takes a tuple apart, and this value is Int64
+a_tuple_pattern_names_each_part.vyrn:15:9: a pattern `(a, b)` takes a tuple apart, and this value is P
+a_tuple_pattern_names_each_part.vyrn:20:13: the pattern binds `a` twice, and a name holds one value
+a_tuple_pattern_names_each_part.vyrn:25:18: the pattern binds `b` twice, and a name holds one value
+a_tuple_pattern_names_each_part.vyrn:30:22: the pattern binds `n` twice, and a name holds one value

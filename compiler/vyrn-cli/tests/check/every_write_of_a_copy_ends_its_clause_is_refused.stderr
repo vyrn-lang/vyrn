@@ -1,0 +1,21 @@
+every_write_of_a_copy_ends_its_clause_is_refused.vyrn:45:0: this store drops `ok(value)`, which the call to `need` on line 46 needs
+every_write_of_a_copy_ends_its_clause_is_refused.vyrn:54:0: this store drops `ok(value)`, which the call to `need` on line 55 needs
+every_write_of_a_copy_ends_its_clause_is_refused.vyrn:63:0: this store drops `ok(value)`, which the call to `need` on line 64 needs
+every_write_of_a_copy_ends_its_clause_is_refused.vyrn:72:0: this call drops `ok(value)`, which the call to `need` on line 73 needs
+every_write_of_a_copy_ends_its_clause_is_refused.vyrn:81:0: this call drops `ok(value)`, which the call to `need` on line 82 needs
+every_write_of_a_copy_ends_its_clause_is_refused.vyrn:90:0: this call drops `ok(value)`, which the call to `need` on line 91 needs
+every_write_of_a_copy_ends_its_clause_is_refused.vyrn:99:0: this store drops `ok(value)`, which the call to `need` on line 100 needs
+every_write_of_a_copy_ends_its_clause_is_refused.vyrn:108:0: this store drops `ok(value)`, which the call to `need` on line 109 needs
+every_write_of_a_copy_ends_its_clause_is_refused.vyrn:117:0: this call drops `ok(value)`, which the call to `need` on line 118 needs
+every_write_of_a_copy_ends_its_clause_is_refused.vyrn:126:0: this call drops `ok(value)`, which the call to `need` on line 127 needs
+every_write_of_a_copy_ends_its_clause_is_refused.vyrn:135:0: this store drops `ok(value)`, which the call to `need` on line 136 needs
+every_write_of_a_copy_ends_its_clause_is_refused.vyrn:144:0: this store drops `ok(value)`, which the call to `need` on line 145 needs
+every_write_of_a_copy_ends_its_clause_is_refused.vyrn:153:0: this store drops `okx(value)`, which the call to `needx` on line 154 needs
+every_write_of_a_copy_ends_its_clause_is_refused.vyrn:162:0: this store drops `okx(value)`, which the call to `needx` on line 163 needs
+every_write_of_a_copy_ends_its_clause_is_refused.vyrn:172:0: the call to `needx` needs `okx(value)`, and nothing shows it holds here
+every_write_of_a_copy_ends_its_clause_is_refused.vyrn:180:0: this call drops `okx(value)`, which the call to `needx` on line 181 needs
+every_write_of_a_copy_ends_its_clause_is_refused.vyrn:189:0: this store drops `oki(value)`, which the call to `needi` on line 190 needs
+every_write_of_a_copy_ends_its_clause_is_refused.vyrn:199:0: the call to `needi` needs `oki(value)`, and nothing shows it holds here
+every_write_of_a_copy_ends_its_clause_is_refused.vyrn:208:0: the call to `needi` needs `oki(value)`, and nothing shows it holds here
+every_write_of_a_copy_ends_its_clause_is_refused.vyrn:216:0: this call drops `oki(value)`, which the call to `needi` on line 217 needs
+every_write_of_a_copy_ends_its_clause_is_refused.vyrn:225:0: this call drops `oki(value)`, which the call to `needi` on line 226 needs

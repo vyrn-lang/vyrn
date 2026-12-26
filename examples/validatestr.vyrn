@@ -1,4 +1,4 @@
-// `Root?(s)` over a String base.
+// `Root?(s)` over a String base, and a `let` that names the type.
 
 import { print } from "std/io"
 
@@ -8,7 +8,15 @@ fn give(k: String) -> Option<String> {
     return Some(k.copy())
 }
 
+/// The rule is checked where `root` takes the String `text` gives up.
+fn rooted(n: Int64) -> Root {
+    let text = "r\{n}".trim()
+    let root: Root = text
+    return root
+}
+
 fn main() -> Int64 {
+    print(rooted(7))
     if let Some(ok) = Root?("abc") {
         print(ok)
     }

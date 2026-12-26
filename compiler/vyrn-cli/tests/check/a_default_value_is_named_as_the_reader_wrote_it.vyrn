@@ -1,0 +1,16 @@
+// `a ?? b` hands on what `a` holds, so a refusal of that borrow names `a`.
+type R = { o: Option<Array<Int64>> }
+
+fn field(r: R) -> Array<Int64> {
+    return r.o ?? []
+}
+
+fn parameter(r: Option<Array<Int64>>) -> Int64 {
+    return (r ?? []).length
+}
+
+fn main() -> Int64 {
+    let m: Map<String, Array<Int64>> = ["a": [1]]
+    let k = "a"
+    return (m[k] ?? []).length
+}

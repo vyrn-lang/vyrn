@@ -98,6 +98,12 @@ fn a_function_with_a_lambda_shows_its_contracts() {
     holds("lambdas", "compiler/vyrn-cli/tests/cost/lambdas.vyrn");
 }
 
+/// A default's rows are rows of the function it is written in, which has one verdict.
+#[test]
+fn a_default_costs_in_its_function() {
+    holds("defaults", "compiler/vyrn-cli/tests/cost/defaults.vyrn");
+}
+
 /// Each kept check says why it stays: one function per reason (input, a call's result, a
 /// parameter, a resize, a field read, a counter, unproved).
 #[test]

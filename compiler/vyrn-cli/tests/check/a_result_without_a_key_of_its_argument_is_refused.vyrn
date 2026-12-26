@@ -87,6 +87,14 @@ fn xe(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j)
     return out
 }
 
+fn xb(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j) ==> value.has(j) {
+    let mut out: Map<Int64, Int64> = [:]
+    let mut ks = m.keys()
+    let g = ks.pop()
+    for k in ks { out[k] = 1 }
+    return out
+}
+
 fn main() -> Int64 {
     return 0
 }

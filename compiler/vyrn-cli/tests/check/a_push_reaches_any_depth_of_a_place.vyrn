@@ -1,0 +1,8 @@
+type Group = { rows: Array<Int64> }
+type Page = { groups: Array<Group> }
+
+fn main() -> Int64 {
+    let mut page = Page { groups: [Group { rows: [] }] }
+    page.groups[0].rows.push(1)
+    return page.groups[0].rows.length
+}
