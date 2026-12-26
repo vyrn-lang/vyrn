@@ -3,7 +3,8 @@
 /// A function that reaches a wait waits itself, and each call of it is
 /// marked `await` (language.md, Waiting).
 
-import { arenaSwap, regionExit, free } from "std/runtime"
+import { assertEq } from "std/assert"
+import { arenaSwap, exited, regionExit, free } from "std/runtime"
 
 /// Waits `ms` milliseconds while the host runs other tasks; `sleep` is the
 /// one to call.
@@ -131,6 +132,12 @@ export fn cancel<T>(t: consume Task<T>) {
     drop t
 }
 
+/// Cancels task `task`, whose number `runningTask` answered there, where it
+/// waits. One that ended is left as it is. Does not wait.
+export fn stopTask(task: Int64) {
+    stop(task)
+}
+
 /// A handle the scheduler gives for a forked call, whose result `join` takes.
 export intrinsic type Task<T>
 
@@ -243,7 +250,7 @@ export fn room<T>(g: modify Group<T>) {
 /// cancelled. If one was, or the caller is cancelled while it waits here,
 /// cancels them all, and the caller is cancelled.
 fn settle(ids: Array<Int64>, limit: Int64) {
-    while live(ids) >= limit && !anyCancelled(ids) {
+    while unended(ids) >= limit && !anyCancelled(ids) {
         let op = newOp()
         for id in ids {
             watch(id, op)
@@ -297,7 +304,7 @@ fn stopAll(ids: Array<Int64>) {
 }
 
 /// How many of the tasks `ids` names run.
-fn live(ids: Array<Int64>) -> Int64 {
+fn unended(ids: Array<Int64>) -> Int64 {
     let mut n: Int64 = 0
     for id in ids {
         if stateOf(id) == 2 {
@@ -354,11 +361,89 @@ type Run = {
 /// task there. A task waits on one operation at a time.
 type Wait = { id: Int64, task: Int64, code: Int32, payload: Int64, aware: Bool }
 
-/// The tasks that run or wait.
+/// Positions by id. The cells are pairs of an id, 0 for none, and its position,
+/// a power of two of them; an id stands in the first free cell from its own
+/// lowest bits on. Ids count up or down, so few share a cell. A `Map` keeps its
+/// order, so a remove costs it a pass over every entry.
+type Places = { cells: Array<Int64>, count: Int64 }
+
+/// The cell that holds `id`, or the free one it would take.
+fn cellOf(p: Places, id: Int64) -> Int64 {
+    let mask = p.cells.length - 1
+    let mut c = id * 2 & mask
+    while p.cells[c] != 0 && p.cells[c] != id {
+        c = c + 2 & mask
+    }
+    return c
+}
+
+/// The position of `id`, or -1. No operation has the id 0.
+fn placeOf(p: Places, id: Int64) -> Int64 {
+    if p.count == 0 || id == 0 {
+        return -1
+    }
+    let c = cellOf(p, id)
+    return if p.cells[c] == id { p.cells[c + 1] } else { -1 }
+}
+
+/// Sets the position of `id`. At most half of the cells are taken.
+fn place(p: modify Places, id: Int64, i: Int64) {
+    if p.count * 4 >= p.cells.length {
+        let old = p.cells.copy()
+        p.cells.clear()
+        while p.cells.length < old.length * 2 || p.cells.length < 32 {
+            p.cells.push(0)
+        }
+        let mut k = 0
+        while k < old.length {
+            if old[k] != 0 {
+                let c = cellOf(p, old[k])
+                p.cells[c] = old[k]
+                p.cells[c + 1] = old[k + 1]
+            }
+            k = k + 2
+        }
+    }
+    let c = cellOf(p, id)
+    if p.cells[c] == 0 {
+        p.cells[c] = id
+        p.count = p.count + 1
+    }
+    p.cells[c + 1] = i
+}
+
+/// Takes out `id`, which has a position. An id after it that would have taken
+/// its cell moves there, so a search never stops short.
+fn unplace(p: modify Places, id: Int64) {
+    let mask = p.cells.length - 1
+    let mut hole = cellOf(p, id)
+    let mut c = hole + 2 & mask
+    while p.cells[c] != 0 {
+        if (c - p.cells[c] * 2 & mask) >= (c - hole & mask) {
+            p.cells[hole] = p.cells[c]
+            p.cells[hole + 1] = p.cells[c + 1]
+            hole = c
+        }
+        c = c + 2 & mask
+    }
+    p.cells[hole] = 0
+    p.count = p.count - 1
+}
+
+/// The tasks that run or wait, and the position of each by its id: a server
+/// holds a few tasks for each open connection.
 let mut runs: Array<Run> = []
 
-/// The operations the tasks wait on, until each wait reads its delivery.
+let mut runPlaces: Places = Places { cells: [], count: 0 }
+
+/// How many of them run or wait, and did not end.
+let mut live: Int32 = 0
+
+/// The operations the tasks wait on, until each wait reads its delivery, and
+/// the position of each by its id.
 let mut waits: Array<Wait> = []
+
+let mut waitPlaces: Places = Places { cells: [], count: 0 }
 
 /// The woken tasks' ids from `readyAt`, in wake order.
 let mut ready: Array<Int64> = []
@@ -379,21 +464,40 @@ let mut cancelling: Int64 = 0
 
 /// The position of task `id` in `runs`, or the length when it has ended.
 fn taskAt(id: Int64) -> Int64 {
-    let mut i: Int64 = 0
-    while i < runs.length && runs[i].id != id {
-        i = i + 1
+    let i = placeOf(runPlaces, id)
+    return if i < 0 { runs.length } else { i }
+}
+
+/// Adds the task `r`, which runs.
+fn enter(r: Run) {
+    place(runPlaces, r.id, runs.length)
+    runs.push(r)
+    live = live + 1
+}
+
+/// Takes the task at `i` out of `runs`.
+fn leave(i: Int64) {
+    if runs[i].state == 2 {
+        live = live - 1
     }
-    return i
+    unplace(runPlaces, runs[i].id)
+    runs.swapRemove(i)
+    if i < runs.length {
+        place(runPlaces, runs[i].id, i)
+    }
 }
 
 /// The position of the wait on operation `id` in `waits`, or the length when
 /// no task waits on it.
 fn waitAt(id: Int64) -> Int64 {
-    let mut i: Int64 = 0
-    while i < waits.length && waits[i].id != id {
-        i = i + 1
-    }
-    return i
+    let i = placeOf(waitPlaces, id)
+    return if i < 0 { waits.length } else { i }
+}
+
+/// The running task waits on operation `id`.
+fn hang(id: Int64, code: Int32, aware: Bool) {
+    place(waitPlaces, id, waits.length)
+    waits.push(Wait { id: id, task: running, code: code, payload: 0, aware: aware })
 }
 
 /// Task `id` ended with status `st`, 0 returned or 1 cancelled. An owned
@@ -406,20 +510,21 @@ fn taskEnd(id: Int64, st: Int32) {
     if i < runs.length {
         if runs[i].owned {
             runs[i].state = st
+            live = live - 1
             deliver(runs[i].watch, 0, 0)
             return
         }
         if runs[i].host != 0 {
             hostDone(runs[i].host, st, runs[i].result)
         }
-        runs.swapRemove(i)
+        leave(i)
     }
 }
 
 /// A task for the root the host is starting as `host`, which runs from here.
 fn taskBegin(root: Int32, host: Int64) -> Int64 {
     started = started + 1
-    runs.push(Run {
+    enter(Run {
         id: started,
         root: root,
         frame: 0,
@@ -440,7 +545,7 @@ fn taskBegin(root: Int32, host: Int64) -> Int64 {
 fn taskFork(root: Int32, block: Int32) -> Int64 {
     let was = running
     started = started + 1
-    runs.push(Run {
+    enter(Run {
         id: started,
         root: root,
         frame: block,
@@ -503,7 +608,7 @@ fn watch(id: Int64, op: Int64) {
 fn forget(id: Int64) {
     let i = taskAt(id)
     if i < runs.length {
-        runs.swapRemove(i)
+        leave(i)
     }
 }
 
@@ -535,7 +640,7 @@ fn waitFor(op: Int64) -> Int32 {
 /// Cancels the running task where it waits here.
 fn cancelled() {
     let op = newOp()
-    waits.push(Wait { id: op, task: running, code: 1, payload: 0, aware: false })
+    hang(op, 1, false)
     await taskWait(op)
 }
 
@@ -544,7 +649,7 @@ fn cancelled() {
 /// task at any other.
 fn waitAware(op: Int64) -> Bool {
     if cancelling == 0 {
-        waits.push(Wait { id: op, task: running, code: 2, payload: 0, aware: true })
+        hang(op, 2, true)
         await taskWait(op)
     }
     return cancelling > 0
@@ -584,7 +689,7 @@ fn taskFinish() {
 
 /// The running task waits on the host's operation `id`.
 fn waitOn(id: Int64) {
-    waits.push(Wait { id: id, task: running, code: 2, payload: 0, aware: false })
+    hang(id, 2, false)
 }
 
 /// The wait on `id`: 2 until its wake came, then the status the wake
@@ -607,7 +712,11 @@ fn delivery(id: Int64) -> Int32 {
         }
     }
     if st != 2 {
+        unplace(waitPlaces, id)
         waits.swapRemove(i)
+        if i < waits.length {
+            place(waitPlaces, waits[i].id, i)
+        }
     }
     return st
 }
@@ -643,13 +752,7 @@ fn wake(id: Int64, code: Int32, payload: Int64) -> Int32 {
 
 /// How many tasks run or wait.
 fn pending() -> Int32 {
-    let mut n: Int32 = 0
-    for r in runs {
-        if r.state == 2 {
-            n = n + 1
-        }
-    }
-    return n
+    return live
 }
 
 /// Whether the running task has no owner: its root then frees its block.
@@ -725,10 +828,13 @@ fn drain() {
 /// running task never ends, nor does a task that was starting it with `fork`:
 /// both were in the call. Forgets each, ends any cancellation the trap cut
 /// short, and returns the host's id for the outermost, 0 for a task no host
-/// names. It returns -1 where the program is over: the task was `main`'s, or
-/// none is left. The tasks that are ready run in the host's next wake, which
+/// names. It returns -1 where the program is over: a task called `exit`, the
+/// task was `main`'s, or none is left. The tasks that are ready run in the host's next wake, which
 /// may name no operation.
 fn taskTrapped() -> Int64 {
+    if exited() {
+        return -1
+    }
     cancelling = 0
     running = 0
     let mut host: Int64 = 0
@@ -776,7 +882,7 @@ fn abandon(i: Int64) {
     let id = runs[i].id
     let owned = runs[i].owned
     let watching = runs[i].watch
-    runs.swapRemove(i)
+    leave(i)
     releaseHeld(id)
     if owned {
         deliver(watching, 0, 0)
@@ -797,7 +903,7 @@ fn releaseHeld(id: Int64) {
             } else {
                 let root = runs[j].root
                 let block = runs[j].frame
-                runs.swapRemove(j)
+                leave(j)
                 hostResume(root, block)
             }
         } else {
@@ -833,4 +939,26 @@ fn regionCarry(outer: Int64) {
     if mine != 0 {
         arenaSwap(mine, true)
     }
+}
+
+test "a position is found by its id until it is taken out" {
+    let mut p = Places { cells: [], count: 0 }
+    // Ids that count up and down, and some that stay while others leave.
+    for k in 1..200 {
+        place(p, k, k)
+        place(p, 0 - k, k + 1000)
+        if k > 20 && k % 7 != 0 {
+            unplace(p, k - 20)
+        }
+    }
+    let mut wrong = 0
+    for k in 1..200 {
+        let gone = k + 20 < 200 && (k + 20) % 7 != 0
+        let up = if gone { -1 } else { k }
+        if placeOf(p, k) != up || placeOf(p, 0 - k) != k + 1000 {
+            wrong = wrong + 1
+        }
+    }
+    assertEq(wrong, 0)
+    assertEq(placeOf(p, 0), -1)
 }

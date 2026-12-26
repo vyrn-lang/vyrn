@@ -42,13 +42,15 @@ pub enum Capability {
     Foreign,
     /// An outbound request: `std/fetch`'s host wait.
     Net,
-    /// Connections from outside: `std/serve`'s host waits.
+    /// Connections to and from other programs: `std/net`'s host waits.
     Socket,
+    /// Other programs and the system's signals: `std/process`'s host waits.
+    Process,
 }
 
 /// The vocabulary, for a diagnostic that names it back; it must match
 /// [`Capability::parse`].
-pub const CAPABILITIES: &str = "fs, stdin, args, env, extern, foreign, net, serve";
+pub const CAPABILITIES: &str = "fs, stdin, args, env, extern, foreign, net, socket, process";
 
 impl Capability {
     /// The manifest-facing spelling.
@@ -62,6 +64,7 @@ impl Capability {
             Capability::Foreign => "foreign",
             Capability::Net => "net",
             Capability::Socket => "socket",
+            Capability::Process => "process",
         }
     }
 
@@ -77,6 +80,7 @@ impl Capability {
             "foreign" => Capability::Foreign,
             "net" => Capability::Net,
             "socket" => Capability::Socket,
+            "process" => Capability::Process,
             _ => return None,
         })
     }
@@ -93,6 +97,7 @@ impl Capability {
             Capability::Foreign => "it calls a C library",
             Capability::Net => "it makes outbound requests",
             Capability::Socket => "it opens a network socket",
+            Capability::Process => "it runs programs or takes signals",
         }
     }
 
@@ -108,6 +113,7 @@ impl Capability {
             Capability::Foreign => "no C libraries",
             Capability::Net => "no network",
             Capability::Socket => "no port to listen on",
+            Capability::Process => "no other programs",
         }
     }
 
@@ -127,6 +133,7 @@ impl Capability {
             Effect::Foreign => Capability::Foreign,
             Effect::Net => Capability::Net,
             Effect::Socket => Capability::Socket,
+            Effect::Process => Capability::Process,
             Effect::Alloc
             | Effect::WriteOutput
             | Effect::Clock
@@ -151,8 +158,8 @@ impl Capability {
 pub fn capabilities(target: Target) -> &'static [Capability] {
     use Capability::*;
     match target {
-        Target::Native => &[Fs, Stdin, Args, Env, Foreign, Net, Socket],
-        Target::Wasi => &[Fs, Stdin, Args, Env, Net, Socket],
+        Target::Native => &[Fs, Stdin, Args, Env, Foreign, Net, Socket, Process],
+        Target::Wasi => &[Fs, Stdin, Args, Env, Net, Socket, Process],
         Target::Browser => &[Extern, Net],
         #[cfg(test)]
         Target::Offline => &[Fs, Stdin, Args, Env],
@@ -679,6 +686,7 @@ mod tests {
                     Capability::Args,
                     Capability::Env,
                     Capability::Socket,
+                    Capability::Process,
                 ],
             ),
         ] {
@@ -690,6 +698,7 @@ mod tests {
                 Capability::Extern,
                 Capability::Net,
                 Capability::Socket,
+                Capability::Process,
             ] {
                 let g = graph(&[("/p/client/boot.vyrn", &[], &[(cap, "x")])]);
                 let got = objection(&g, "/p/client/boot.vyrn", &map(target)).is_some();

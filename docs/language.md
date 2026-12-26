@@ -333,7 +333,7 @@ fn step(x: Int64) -> Int64 where small(x) ==> small(value) {
 - Between a group's first store and its check, nothing reads the record whole. When the record is a `modify` parameter, the group also calls no function the program declares and no function value, and has no `?`, because the caller would see the record with the rule unchecked. A `?` or a trap inside the group leaves a record the function owns unobserved, so both are allowed there. A `return` statement ends the group, so the check runs before it.
 - An element of an array field the rule reads only as `.length` is assigned in place with no check: `c.xs[i] = v` keeps every length. A store into a field of module state, or into a field of a nested record with its own rule, is refused; rebuild the record.
 - A refinement type takes no type parameter: `type Small<T> = Array<T> where value.length <= 3` is refused. A record with a `where` over its fields may take one.
-- A value of a refinement type decays to its base type, so a `Port` is usable as an `Int64`. A refinement type over any base is a type of its own: `type Small = Array<Int64> where value.length <= 3` too.
+- A value of a refinement type decays to its base type, so a `Port` is usable as an `Int64`. `let mut n: Int64 = port` holds an `Int64`, and with no type written `n` is a `Port`, whose rule each store checks. A refinement type over any base is a type of its own: `type Small = Array<Int64> where value.length <= 3` too.
 - A value of a refinement type is read through its base, never written through it. Handing it to a `modify` parameter of its base is refused unless the callee's result clause states each conjunct of the rule over that parameter, so each return proves it again: `` `grow` argument 1 takes Array<Int64> to write, and a write could break the rule of `Small` ``. A store into its elements and a removal such as `pop` are refused; an assignment of a whole value, which `s.push(v)` is, proves the rule. A `consume` parameter of the base takes it: the caller holds no value of the refinement type after the call.
 - In a generic body `v + v` over `v: T` is a `T`. An instance whose `T` is a refinement type checks the rule at the operator and traps where it fails: with `type Port = Int64 where value < 10`, `twice(Port(8))` traps in `fn twice<T: Num>(v: T) -> T { return v + v }`.
 - Branches of an `if` or arms of a `match` of different scalar refinement types over one base join to their union. `if fast { Port(8080) } else { Age(30) }` is a `Port | Age`: an `Int64` where `Port`'s rule or `Age`'s holds. Each branch proved its own side, so the join adds no check.
@@ -433,6 +433,9 @@ Waiting code runs the same on every engine. A `main` that waits is the first tas
 
 - A cancelled wait ends its task where it waited. Each function on the task's path releases what a `return` there would release, its callers do the same, and a cancelled `main` exits 1 once every task that still runs has ended.
 - `fetch(req)` from `std/fetch` sends an HTTP request and waits for the whole response: `Ok` of a `std/message` `Response`, or `Err` of a `FetchError` (`BadUrl`, `Unreachable`, `Untrusted`, `BadResponse`). A fetch that a `race` or `timeout` cancels is aborted on the host and, as any cancelled wait, yields no value. `fetchText(url)` is the body of a `GET`.
+- `runCommand(c)` from `std/process` starts a program and waits until it ends: `Ok` of a `CommandOutput` with its exit code and what it wrote, or `Err` of a `CommandError` (`CommandMissing`, `CommandDenied`, `CommandFailed`) where it did not start. No shell reads the arguments. A cancelled wait kills the program.
+- `stopSignal()` from `std/process` waits until the program is asked to stop, by Ctrl+C or SIGTERM. While a task waits there, the request does not end the program; the next one does, unless a task waits again.
+- What `print` wrote shows before the program waits, and after each wake.
 
 #### Tasks
 
@@ -1087,6 +1090,7 @@ The declaration is what the program trusts, so it is never exported: one module 
 | `writeStdout(bytes)` | Writes raw bytes. |
 | `args()` | `Array<String>`: the arguments after the program name. |
 | `env(name)`, from `std/env` | `Option<String>`: an environment variable, `None` where it is not set. An artifact for a page may not read one. |
+| `exit(code)`, from `std/process` | `Never`: ends the program with `code` modulo 256. No later code runs, and what was printed is written first. |
 | `readLine()` | `Option<String>`: the next line of standard input, `None` at the end. |
 | `readFile(p)`, `readFileBytes(p)` | `Result<String, String>`, `Result<Array<UInt8>, String>`. |
 | `writeFile(p, s)`, `writeFileBytes(p, b)` | `Result<Bool, String>`. `writeFile` truncates first. |

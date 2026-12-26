@@ -1,0 +1,6 @@
+<template>
+<form>
+    <DateInput label="Day" name="day" value="2027-01-15" min="2027-01-01"/>
+    <TimeInput label="Time" name="time" value="09:30" min="08:00" max="18:00"/>
+</form>
+</template>

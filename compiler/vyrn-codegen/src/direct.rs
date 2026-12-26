@@ -364,16 +364,18 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         })
         .collect();
 
-    // A program that sends a request or serves gets each reply as bytes the host writes into
-    // it. One that serves runs on after a trap in a task, so its host restores what the trapped
-    // call left behind.
+    // A program that starts one of the host's operations gets each reply as bytes the host
+    // writes into it. One that serves runs on after a trap in a task, so its host restores
+    // what the trapped call left behind.
     let reaches = |e: vyrn_frontend::effects::Effect| {
         (program.functions.iter())
             .filter_map(|f| world.state_use(world.fn_id(&f.name)?))
             .any(|u| u.effects.has(e))
     };
     let serves = reaches(vyrn_frontend::effects::Effect::Socket);
-    let replied = serves || reaches(vyrn_frontend::effects::Effect::Net);
+    let replied = serves
+        || reaches(vyrn_frontend::effects::Effect::Net)
+        || reaches(vyrn_frontend::effects::Effect::Process);
 
     // The oracle's counter function is reserved with the other functions, after the last import;
     // its body waits for the table's address.
@@ -761,13 +763,8 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // What follows `main`, with its exit code on the stack: `_start` runs it after a `main`
     // that does not wait, and `$mainDone` after one that does, wherever it finishes.
     let tail = |b: &mut Frame| {
-        // Flush what `print` buffered: a zero-length write to a descriptor other than fd 1
-        // flushes and writes nothing. Both trap paths write to fd 2 first, so need no flush.
-        b.ins(&Instruction::I32Const(2))
-            .ins(&Instruction::I32Const(0))
-            .ins(&Instruction::I32Const(0))
-            .ins(&Instruction::Call(cx.rt.write_all))
-            .ins(&Instruction::Drop);
+        // Both trap paths write to fd 2 first, so need no flush.
+        flush(b, cx.rt.write_all);
         if let Some((at, ..)) = log_open {
             b.ins(&Instruction::I32Const(at as i32))
                 .ins(&Instruction::I32Load(word()))
@@ -1038,8 +1035,9 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
                 .ins(&Instruction::LocalGet(1))
                 .ins(&Instruction::LocalGet(2))
                 .ins(&Instruction::Call(wake))
-                .ins(&Instruction::LocalSet(n))
-                .ins(&Instruction::Call(due))
+                .ins(&Instruction::LocalSet(n));
+            flush(b, cx.rt.write_all);
+            b.ins(&Instruction::Call(due))
                 .ins(&Instruction::LocalTee(code))
                 .ins(&Instruction::I64Const(0))
                 .ins(&Instruction::I64GeS)
@@ -2030,6 +2028,16 @@ fn word_type(ty: &Type) -> ValType {
         Type::Int => ValType::I64,
         _ => ValType::I32,
     }
+}
+
+/// Writes what `print` buffered: a zero-length write to a descriptor other than fd 1 flushes
+/// the buffer and writes nothing.
+fn flush(b: &mut Frame, write_all: u32) {
+    b.ins(&Instruction::I32Const(2))
+        .ins(&Instruction::I32Const(0))
+        .ins(&Instruction::I32Const(0))
+        .ins(&Instruction::Call(write_all))
+        .ins(&Instruction::Drop);
 }
 
 /// The export a host calls after a trap in a module that waits: `std/task`'s `taskTrapped`,
@@ -13310,6 +13318,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
             self.cx.task("delivery", line)?,
         );
         let r = self.await_open(b, line)?;
+        // What was printed shows before the host starts the operation, which may write too.
+        flush(b, self.cx.rt.write_all);
         let (import, ret) = match (callee, args) {
             ("task$hostSleep", [(ms, _)]) => {
                 self.core_val(m, b, ms, &Type::Int, line)?;
@@ -13511,7 +13521,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(Spec::Typed(_, ret) | Spec::Renders(ret) | Spec::Effect(ret)) => {
                     Ok(ret.clone())
                 }
-                Some(Spec::Traps) => Ok(Type::Never),
+                Some(Spec::Traps(_)) => Ok(Type::Never),
                 Some(Spec::HostWait(ret)) => Ok(ret.clone()),
                 Some(Spec::Resumes) => Ok(INT32),
                 Some(Spec::Joins) => Ok(Type::string()),
@@ -14098,8 +14108,19 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
                 return Ok(ret.clone());
             }
+            // `exit(code)`: the runtime function it names ends the program.
+            Some(Spec::Traps(Some(run))) => {
+                let Some(sig) = self.cx.sigs.get(*run).cloned() else {
+                    return internal(&format!("`{callee}` with no `{run}`"), line);
+                };
+                for ((v, _), p) in args.iter().zip(&sig.params) {
+                    self.core_val(m, b, v, p, line)?;
+                }
+                b.ins(&Instruction::Call(sig.index));
+                return Ok(Type::Never);
+            }
             // `panic(msg)` and `@panicAt(msg, site)`: the next row emits the `unreachable`.
-            Some(Spec::Traps) => {
+            Some(Spec::Traps(None)) => {
                 let [(v, _), site @ ..] = args else {
                     return unsupported("`panic` with other than one argument", line);
                 };
@@ -17448,7 +17469,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 | Spec::Blocks
                 | Spec::Kernels(_)
                 | Spec::Logs
-                | Spec::Traps,
+                | Spec::Traps(_),
             ) => true,
             // A build into a slot is an aggregate call ([`Fn_::core_agg_call`]); one that
             // hands back a word, an `Array`, leaves it on the stack.

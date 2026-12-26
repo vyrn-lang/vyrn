@@ -589,3 +589,35 @@ fn a_group_with_no_room_traps_at_its_making() {
         "error: validation failed for parameter `limit` of `group`\n"
     );
 }
+
+/// A program that waits shows what it printed before, though its output is a pipe: this one
+/// waits for ten minutes after two lines.
+#[test]
+fn printed_lines_show_while_the_program_waits() {
+    let _end = deadline("printed_lines_show_while_the_program_waits", 120);
+    let dir = scratch("shown");
+    let exe = dir.join("native.exe");
+    let built = vyrn()
+        .args(["build", "shown.vyrn", "-o"])
+        .arg(&exe)
+        .current_dir(waits_dir())
+        .output()
+        .expect("run vyrn build");
+    assert!(built.status.success(), "{}", norm(&built.stderr));
+    let mut engine = vyrn();
+    engine.args(["run", "shown.vyrn"]).current_dir(waits_dir());
+    for mut c in [engine, std::process::Command::new(&exe)] {
+        let mut child = c
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("start the program");
+        let out = std::io::BufReader::new(child.stdout.take().expect("its output"));
+        let two: Vec<String> = std::io::BufRead::lines(out)
+            .take(2)
+            .map(|l| l.expect("a line"))
+            .collect();
+        assert_eq!(two, ["main waits", "the task ends"]);
+        child.kill().expect("stop it");
+        child.wait().expect("its end");
+    }
+}

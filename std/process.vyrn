@@ -1,0 +1,190 @@
+/// Other programs, and the end of this one: `runCommand` starts a program and
+/// waits for it, `stopSignal` waits to be asked to stop, and `exit` ends this
+/// program.
+///
+/// ```vyrn
+/// import { print } from "std/io"
+/// import { Command, runCommand } from "std/process"
+///
+/// fn main() -> Int64 {
+///     match await runCommand(Command.of("git", ["rev-parse", "HEAD"])) {
+///         Ok(done) => print(done.text()),
+///         Err(e) => print(e.reason()),
+///     }
+///     return 0
+/// }
+/// ```
+///
+/// A program that calls `runCommand` or `stopSignal` needs the `process` capability, which a page's
+/// artifact lacks.
+
+import { assertEq } from "std/assert"
+import { parseInt64 } from "std/num"
+import { Fields, field, fieldBytes, fieldCount, fieldText, noFields, packed, unpacked } from "std/packed"
+
+/// Starts one packed operation of the host's `process.c` and waits for its
+/// packed reply while the host runs other tasks.
+intrinsic fn hostProcess(request: Array<UInt8>) -> Array<UInt8> effects process
+
+/// The program reads `input` as its standard input, and what it writes comes
+/// back in the `CommandOutput`.
+export type Piped = { export input: Array<UInt8> }
+
+/// The program reads and writes this program's own standard streams, as in a
+/// shell, and its `CommandOutput` holds no bytes.
+export type Shared = {}
+
+/// Where a program's standard streams lead.
+export type Streams = Piped | Shared
+
+/// A program to start.
+///
+/// `program` is a name to look up on `PATH`, or a path, which holds a `/` and
+/// starts from this program's folder. No shell reads `args`: each is one
+/// argument, whatever it holds. `folder` is where the program starts, this
+/// program's folder where it is `None`. It gets this program's environment with
+/// `variables` over it.
+export type Command = {
+    export program: String,
+    export args: Array<String>,
+    export folder: Option<String>,
+    export variables: Map<String, String>,
+    export streams: Streams,
+}
+
+impl Command {
+    /// `program` with `args`, in this program's folder and environment, with
+    /// nothing to read and its output kept.
+    fn of(program: String, args: consume Array<String>) -> Command {
+        return Command { program: program.copy(), args: args, folder: None, variables: [:], streams: Piped { input: [] } }
+    }
+}
+
+/// How a program ended: its exit code, 128 plus the signal's number where a
+/// signal ended it, and what it wrote.
+export type CommandOutput = { export code: Int64, export stdout: Array<UInt8>, export stderr: Array<UInt8> }
+
+impl CommandOutput {
+    /// Standard output as text without the newline at its end, "" where it is
+    /// not UTF-8.
+    fn text(self) -> String {
+        return line(self.stdout)
+    }
+
+    /// Standard error as `text` gives standard output.
+    fn errorText(self) -> String {
+        return line(self.stderr)
+    }
+}
+
+/// `b` as text without the newline at its end.
+fn line(b: Array<UInt8>) -> String {
+    let s = String.fromBytesOr(b.copy(), "")
+    if s.endsWith("\r\n") {
+        return s.slice(0, s.byteLength - 2) ?? ""
+    }
+    if s.endsWith("\n") {
+        return s.slice(0, s.byteLength - 1) ?? ""
+    }
+    return s
+}
+
+export type CommandMissing = {}
+
+export type CommandDenied = {}
+
+export type CommandFailed = { export why: String }
+
+/// Why a program did not start. `CommandMissing`: there is none of that name.
+/// `CommandDenied`: this program may not run it. `CommandFailed`: any other
+/// reason, in words.
+export type CommandError = CommandMissing | CommandDenied | CommandFailed
+
+impl CommandError {
+    /// The reason in words.
+    fn reason(self) -> String {
+        return match self {
+            CommandMissing => "no such program",
+            CommandDenied => "the program may not be run",
+            CommandFailed(why) => why.copy(),
+        }
+    }
+}
+
+/// Starts `c` and waits until it ends. An exit code other than 0 is an `Ok`
+/// too: only a program that did not start is an `Err`. A `race` or `timeout`
+/// that cancels the wait kills the program.
+export fn runCommand(c: Command) -> Result<CommandOutput, CommandError> {
+    let mut head = field("run") + field(c.program) + field(c.folder ?? "")
+    let mut input: Array<UInt8> = []
+    match c.streams {
+        Piped(bytes) => {
+            head = head + field("0")
+            input = bytes.copy()
+        }
+        Shared => {
+            head = head + field("1")
+        }
+    }
+    head = head + field(c.args.length.toString())
+    for a in c.args {
+        head = head + field(a)
+    }
+    head = head + field(c.variables.length.toString())
+    for name in c.variables.keys() {
+        head = head + field(name) + field(c.variables[name] ?? "")
+    }
+    let f = replied(await hostProcess(packed(head, input)))
+    let outcome = fieldText(f, 0)
+    if outcome == "ok" && fieldCount(f) == 4 {
+        return Ok(CommandOutput { code: parseInt64(fieldText(f, 1)) ?? 0, stdout: fieldBytes(f, 2), stderr: fieldBytes(f, 3) })
+    }
+    if outcome == "notFound" {
+        return Err(CommandMissing)
+    }
+    if outcome == "denied" {
+        return Err(CommandDenied)
+    }
+    return Err(CommandFailed { why: fieldText(f, 1) })
+}
+
+/// The fields of a reply, none where it holds none.
+fn replied(reply: consume Array<UInt8>) -> Fields {
+    return unpacked(reply) ?? noFields()
+}
+
+/// Ends the program here with exit code `code`, taken modulo 256: the code after
+/// the call never runs, no task ends first, and nothing is released. What was
+/// printed is written first. In a server the whole program ends, not one
+/// request. A `main` that returns its code ends the program too, once its tasks
+/// ended.
+export intrinsic fn exit(code: Int64) -> Never effects trap
+
+/// Ctrl+C.
+export type Interrupt = {}
+
+/// The system or a supervisor asks the program to end: SIGTERM, or a closed
+/// console window.
+export type Terminate = {}
+
+/// Which way the program was asked to stop.
+export type StopSignal = Interrupt | Terminate
+
+/// Waits until the program is asked to stop, and answers how. While a task
+/// waits here, the request does not end the program; the next one does, unless
+/// a task waits again. So a program may finish its work after the first Ctrl+C,
+/// and a second one still ends it.
+export fn stopSignal() -> StopSignal {
+    let f = replied(await hostProcess(bytes(field("signal"))))
+    if fieldText(f, 0) == "interrupt" {
+        return Interrupt
+    }
+    return Terminate
+}
+
+test "a line loses one newline" {
+    assertEq(line(bytes("a\n\n")), "a\n")
+    assertEq(line(bytes("a\r\n")), "a")
+    assertEq(line(bytes("a")), "a")
+    assertEq(line([255]), "")
+}

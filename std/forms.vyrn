@@ -1,0 +1,305 @@
+/// The form a request sends: its text fields and its uploaded files.
+///
+/// ```vyrn
+/// import { formOf } from "std/forms"
+/// import { Request, Response } from "std/message"
+///
+/// fn handle(req: Request) -> Response {
+///     match formOf(req) {
+///         Ok(form) => {
+///             if let Some(photo) = form.file("photo") {
+///                 return Response.text(200, "text/plain", "\{photo.fileName}: \{photo.content.length} bytes")
+///             }
+///             return Response.text(400, "text/plain", "choose a photo")
+///         },
+///         Err(e) => {
+///             return Response.text(e.status, "text/plain", e.why)
+///         },
+///     }
+/// }
+/// ```
+///
+/// It reads both encodings a browser sends: `application/x-www-form-urlencoded`
+/// and `multipart/form-data`, which carries files (RFC 7578). The whole body is
+/// in memory, and `std/serve`'s `Limits` say how large it may be.
+
+import { assert, assertEq } from "std/assert"
+import { urlDecode } from "std/codecs"
+import { Request } from "std/message"
+import { isNone } from "std/option"
+import { stringFromBytes } from "std/text"
+
+/// A field a user typed or chose.
+export type FormText = { export name: String, export value: String }
+
+/// A file a user chose. `fileName` and `contentType` are what the client says:
+/// a name may hold `../`, so it is no path to write to.
+export type FormFile = {
+    export name: String,
+    export fileName: String,
+    export contentType: String,
+    export content: Array<UInt8>,
+}
+
+/// The fields of a form, in the order the client sent them. A name may repeat.
+export type Form = { export texts: Array<FormText>, export files: Array<FormFile> }
+
+/// Why a request holds no form: the status to answer it with, 415 for another
+/// content type and 400 for a broken body, and a text that says why.
+export type NotForm = { export status: Int64, export why: String }
+
+impl Form {
+    /// The first text field `name`.
+    fn field(self, name: String) -> Option<String> {
+        for t in self.texts {
+            if t.name == name {
+                return Some(t.value.copy())
+            }
+        }
+        return None
+    }
+
+    /// The first file `name`. A file input the user left empty sends a file with
+    /// no name and no bytes, which is `None` here.
+    fn file(self, name: String) -> Option<FormFile> {
+        for f in self.files {
+            if f.name == name && (f.fileName != "" || f.content.length > 0) {
+                return Some(f.copy())
+            }
+        }
+        return None
+    }
+}
+
+/// The form in the body of `req`.
+export fn formOf(req: Request) -> Result<Form, NotForm> {
+    let kind = req.header("content-type") ?? ""
+    let name = (kind.split(";")[0]).trimAscii().toAsciiLower()
+    if name == "application/x-www-form-urlencoded" {
+        return urlForm(req.body)
+    }
+    if name == "multipart/form-data" {
+        let boundary = parameter(kind, "boundary") ?? ""
+        if boundary == "" || boundary.byteLength > 70 {
+            return Err(broken("no boundary"))
+        }
+        return parts(req.body, bytes("\r\n--" + boundary))
+    }
+    return Err(NotForm { status: 415, why: "this address takes a form" })
+}
+
+fn broken(why: String) -> NotForm {
+    return NotForm { status: 400, why: "bad form: \{why}" }
+}
+
+/// The form `b` spells as `a=1&b=2`, where a `+` is a space.
+fn urlForm(b: Array<UInt8>) -> Result<Form, NotForm> {
+    let mut texts: Array<FormText> = []
+    let Ok(text) = stringFromBytes(b) else {
+        return Err(broken("not UTF-8"))
+    }
+    for pair in text.split("&") {
+        if pair != "" {
+            let cut = pair.indexOf("=") ?? pair.byteLength
+            let value = if cut < pair.byteLength { pair.substring(cut + 1, pair.byteLength) } else { "" }
+            let Some(n) = urlDecode(pair.substring(0, cut).replace("+", " ")) else {
+                return Err(broken("a bad escape"))
+            }
+            let Some(v) = urlDecode(value.replace("+", " ")) else {
+                return Err(broken("a bad escape"))
+            }
+            texts.push(FormText { name: n, value: v })
+        }
+    }
+    return Ok(Form { texts: texts, files: [] })
+}
+
+/// The parts of a multipart body `b`, each after a line that starts with
+/// `mark`, whose first two bytes end the line before it.
+fn parts(b: Array<UInt8>, mark: Array<UInt8>) -> Result<Form, NotForm> {
+    let mut form = Form { texts: [], files: [] }
+    // The first line of the body may be a mark, with no line before it.
+    let first = if at(b, 0, mark, 2) { Some(0 - 2) } else { find(b, mark, 0) }
+    let Some(start) = first else {
+        return Err(broken("no part"))
+    }
+    let mut from = start + mark.length
+    while !at(b, from, [45, 45], 0) {
+        // Blanks may follow a mark on its line.
+        while from < b.length && (b[from] == 32 || b[from] == 9) {
+            from = from + 1
+        }
+        if !at(b, from, [13, 10], 0) {
+            return Err(broken("text after a boundary"))
+        }
+        let Some(blank) = find(b, [13, 10, 13, 10], from) else {
+            return Err(broken("a part with no end"))
+        }
+        let Some(end) = find(b, mark, blank + 2) else {
+            return Err(broken("a part with no end"))
+        }
+        let Ok(head) = stringFromBytes(slice(b, from + 2, blank)) else {
+            return Err(broken("not UTF-8"))
+        }
+        if let Err(e) = take(form, head, slice(b, blank + 4, end)) {
+            return Err(e)
+        }
+        from = end + mark.length
+    }
+    return Ok(form)
+}
+
+/// Adds the part of these header lines and this content to `form`.
+fn take(form: modify Form, head: String, content: consume Array<UInt8>) -> Result<Bool, NotForm> {
+    let mut place = ""
+    let mut kind = "text/plain"
+    for line in head.split("\r\n") {
+        let cut = line.indexOf(":") ?? 0
+        let name = line.substring(0, cut).toAsciiLower()
+        let value = if cut > 0 { line.substring(cut + 1, line.byteLength).trimAscii() } else { "" }
+        if name == "content-disposition" {
+            place = value
+        } else if name == "content-type" {
+            kind = value
+        }
+    }
+    if let Some(name) = parameter(place, "name") {
+        if let Some(file) = parameter(place, "filename") {
+            form.files.push(FormFile { name: name, fileName: file, contentType: kind, content: content })
+            return Ok(true)
+        }
+        let Ok(text) = stringFromBytes(content) else {
+            return Err(broken("not UTF-8"))
+        }
+        form.texts.push(FormText { name: name, value: text })
+        return Ok(true)
+    }
+    return Err(broken("a part with no name"))
+}
+
+/// The parameter `name` of the header value `s`, such as `boundary` in
+/// `multipart/form-data; boundary=x`. A quoted value may hold a `;`. A client
+/// writes a quote in it as `%22` or `\"`, and a line end as `%0D%0A` (HTML
+/// standard, multipart form data).
+fn parameter(s: String, name: String) -> Option<String> {
+    let b = bytes(s)
+    let mut i = 0
+    let mut start = 0
+    let mut quoted = false
+    while i <= b.length {
+        if i < b.length && b[i] == 34 && !(quoted && b[i - 1] == 92) {
+            quoted = !quoted
+        }
+        if i == b.length || b[i] == 59 && !quoted {
+            let piece = s.substring(start, i)
+            let cut = piece.indexOf("=") ?? 0
+            if cut > 0 && piece.substring(0, cut).trimAscii().toAsciiLower() == name {
+                let value = piece.substring(cut + 1, piece.byteLength).trimAscii()
+                if value.startsWith("\"") && value.endsWith("\"") && value.byteLength > 1 {
+                    let inner = value.substring(1, value.byteLength - 1).replace("\\\"", "\"")
+                    return Some(inner.replace("%22", "\"").replace("%0D", "\r").replace("%0A", "\n"))
+                }
+                return Some(value)
+            }
+            start = i + 1
+        }
+        i = i + 1
+    }
+    return None
+}
+
+/// Whether the bytes of `mark` from its byte `skip` on stand at byte `i` of `b`.
+fn at(b: Array<UInt8>, i: Int64, mark: Array<UInt8>, skip: Int64) -> Bool {
+    let mut k = skip
+    while k < mark.length {
+        let j = i + k - skip
+        if j < 0 || j >= b.length || b[j] != mark[k] {
+            return false
+        }
+        k = k + 1
+    }
+    return true
+}
+
+/// Where `mark` first stands in `b` at byte `from` or after.
+fn find(b: Array<UInt8>, mark: Array<UInt8>, from: Int64) -> Option<Int64> {
+    let mut i = from
+    while i + mark.length <= b.length {
+        if at(b, i, mark, 0) {
+            return Some(i)
+        }
+        i = i + 1
+    }
+    return None
+}
+
+/// The bytes `from` to before `to` of `b`, none where that is no range.
+fn slice(b: Array<UInt8>, from: Int64, to: Int64) -> Array<UInt8> {
+    let mut out: Array<UInt8> = []
+    let mut i = from
+    while i >= 0 && i < to && i < b.length {
+        out.push(b[i])
+        i = i + 1
+    }
+    return out
+}
+
+/// A request that posts `body` as `kind`.
+fn posted(kind: String, body: String) -> Request {
+    return Request { method: "POST", path: "/", headers: ["content-type": kind.copy()], body: bytes(body) }
+}
+
+/// The fields of `req`'s form in one line, or why it has none.
+fn said(req: Request) -> String {
+    match formOf(req) {
+        Ok(form) => {
+            let mut out: Array<String> = []
+            for t in form.texts {
+                out.push("\{t.name}=\{t.value}")
+            }
+            for f in form.files {
+                out.push("\{f.name}:\{f.fileName}:\{f.contentType}:\{f.content.length}")
+            }
+            return String.join(out, "|")
+        },
+        Err(e) => {
+            return "\{e.status} \{e.why}"
+        },
+    }
+}
+
+test "a form of text fields" {
+    let kind = "application/x-www-form-urlencoded; charset=UTF-8"
+    assertEq(said(posted(kind, "a=1&b=x+y%26z&a=2&c&=")), "a=1|b=x y&z|a=2|c=|=")
+    assertEq(said(posted(kind, "a=%zz")), "400 bad form: a bad escape")
+    assertEq(said(posted("application/json", "{}")), "415 this address takes a form")
+}
+
+test "a form with files" {
+    let kind = "multipart/form-data; boundary=\"x y\""
+    let body = "intro\r\n--x y  \r\nContent-Disposition: form-data; name=\"a;b\"\r\n\r\nline\r\n--x\r\n\r\n--x y\r\ncontent-type: image/png\r\nContent-Disposition: form-data; name=pic; filename=\"a%22\\\";.png\"\r\n\r\n\r\n\r\n--x y--\r\nend"
+    assertEq(said(posted(kind, body)), "a;b=line\r\n--x\r\n|pic:a\"\";.png:image/png:2")
+}
+
+test "an empty form, an empty part and an empty file input" {
+    let kind = "multipart/form-data; boundary=x"
+    assertEq(said(posted(kind, "--x--\r\n")), "")
+    let none = posted(kind, "--x\r\nContent-Disposition: form-data; name=\"t\"\r\n\r\n\r\n--x\r\nContent-Disposition: form-data; name=\"f\"; filename=\"\"\r\nContent-Type: application/octet-stream\r\n\r\n\r\n--x--\r\n")
+    assertEq(said(none), "t=|f::application/octet-stream:0")
+    match formOf(none) {
+        Ok(form) => {
+            assert(isNone(form.file("f")))
+            assertEq(form.field("t") ?? "?", "")
+        },
+        Err(_) => assert(false),
+    }
+}
+
+test "a broken form is refused" {
+    let kind = "multipart/form-data; boundary=x"
+    assertEq(said(posted("multipart/form-data", "")), "400 bad form: no boundary")
+    assertEq(said(posted(kind, "hello")), "400 bad form: no part")
+    assertEq(said(posted(kind, "--xy\r\n\r\n\r\n--x--")), "400 bad form: text after a boundary")
+    assertEq(said(posted(kind, "--x\r\nContent-Disposition: form-data; name=a\r\n\r\nhalf")), "400 bad form: a part with no end")
+    assertEq(said(posted(kind, "--x\r\nContent-Type: a/b\r\n\r\nv\r\n--x--")), "400 bad form: a part with no name")
+}

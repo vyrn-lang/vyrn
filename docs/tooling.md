@@ -164,8 +164,8 @@ serving app.vyrn on http://localhost:8080
 profiling: `vyrn profile app.vyrn` answers while this runs
 ```
 
-Its `run` line counts the `requests`: the connections the server took, each of
-which carries one. The server is `std/serve` and runs in the program, so its
+Its `run` line counts the `requests`. One that a client sent before the answer
+to its last is not counted. The server is `std/serve` and runs in the program, so its
 functions and those of `std/http1` are rows beside `handle`. The time in which
 the server waits for a request is in no row. A row under `live` that grows with
 the requests is a leak. The server saves when it next waits, and rests 19 times
@@ -1122,7 +1122,8 @@ Markdown. A block that is one link to a program of `site/guide/` shows that
 program and what it prints; one to a file of `site/compare/` shows the same
 program in several languages. One to a `.vyx` file of `std/` shows what that
 component takes, read from the file, and one to a file of `site/demos/` shows the
-example live with its source. A test fails when a component or an example is on no
+example live with its source, or the source alone when the example takes props.
+A test fails when a component or an example is on no
 page. The `pagesays` test runs each `$ vyrn ..` line of a code block at the
 repository root and compares what it prints with the lines under it, where a line
 `...` stands for any lines. `site/refused/` holds the programs a page shows being

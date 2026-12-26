@@ -1111,6 +1111,7 @@ export fn strOf(s: Int32, from: Int64, to: Int64) -> Option<Int64> {
 //   8684   the length a slurp hands back (`readAll`, `slurpGen`, `readdirBlob`)
 //   8688   how far a moved value lies     the emitter's (`MOVED_BY` in `direct.rs`)
 //   8692   one byte: the newline `printStr` writes
+//   8693   one byte: whether `exitV` ends the program
 //   8696   32 bytes of scratch for the host imports' out-parameters
 //   8728   the fixed clock's monotonic counter, an `Int64`
 //   8736   32 bytes of digits, written backwards (`digitsAt`)
@@ -1233,6 +1234,21 @@ export fn envGet(key: Int32) -> Int32 {
         i = i + 1
     }
     return 0
+}
+
+/// `exit`: writes what `print` buffered and ends the program with `code`, taken
+/// modulo 256 as `main`'s is. A host that gives up one task for a trap asks
+/// `exited` first.
+export fn exitV(code: Int64) {
+    let base = heapBase()
+    writeAll(2, base, 0)
+    store8(base + 8693, 1)
+    procExit(Int32(code & 255))
+}
+
+/// Whether `exitV` ends the program.
+export fn exited() -> Bool {
+    return load8(heapBase() + 8693) != 0
 }
 
 /// `env`: a copy of the value of the variable `name`. A name that holds a `=`

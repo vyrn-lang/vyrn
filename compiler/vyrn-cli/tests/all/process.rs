@@ -1,0 +1,149 @@
+//! `std/process` on both hosts, which link one C source: programs started, fed, read, killed
+//! and refused, `exit` from a request, and the requests to stop.
+
+use crate::common;
+use common::*;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+fn dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/processes")
+}
+
+/// `<from>/<name>` under `vyrn run`, and its native build at the path given.
+fn hosts(from: &Path, name: &str, exe: &Path) -> [Command; 2] {
+    let built = vyrn()
+        .args(["build", name, "-o"])
+        .arg(exe)
+        .current_dir(from)
+        .output()
+        .expect("run vyrn build");
+    assert!(built.status.success(), "{name}: {}", norm(&built.stderr));
+    let mut engine = vyrn();
+    engine.args(["run", name]).current_dir(from);
+    [engine, Command::new(exe)]
+}
+
+/// The program starts its own native build: every argument, variable and byte arrives as it
+/// was given, both streams come back or are shared, and a cancelled wait ends a child that
+/// would sleep for ten minutes.
+#[test]
+fn a_program_starts_others_on_both_hosts() {
+    let _end = deadline("a_program_starts_others_on_both_hosts", 120);
+    let dir_ = scratch("processes");
+    let exe = dir_.join("child.exe");
+    for mut c in hosts(&dir(), "run.vyrn", &exe) {
+        let out = c.arg(&exe).stdin(Stdio::null()).output().expect("run it");
+        assert_eq!(
+            norm(&out.stdout),
+            "7 [child]
+[a b]
+[]
+[q\"q]
+[back\\]
+[sp ace\\]
+[*]
+[\u{e9}]
+SET=x=y z
+read one
+read two / to standard error
+true
+before a shared one
+[child]
+[shared]
+SET=unset
+7  / 
+the folder is not there
+no such program
+killed
+"
+        );
+        assert_eq!(norm(&out.stderr), "to standard error\n");
+        assert_eq!(out.status.code(), Some(0));
+    }
+}
+
+/// `exit` in a request ends the server with its code, though a trap there ends the request
+/// alone; what was printed before it is written.
+#[test]
+fn an_exit_in_a_request_ends_the_server() {
+    let _end = deadline("an_exit_in_a_request_ends_the_server", 120);
+    let dir = scratch("exits");
+    let src = r#"import { print } from "std/io"
+import { exit } from "std/process"
+import { Request, Response } from "std/message"
+import { Listen, serve } from "std/serve"
+
+fn handle(req: Request) -> Response {
+    let xs = [1]
+    if req.path == "/trap" {
+        return Response.text(xs[req.path.byteLength], "text/plain", "")
+    }
+    print("leaving")
+    exit(263)
+}
+
+fn main() -> Int64 {
+    return await serve(handle, Listen { host: "127.0.0.1", port: 0 })
+}
+"#;
+    std::fs::write(dir.join("server.vyrn"), src).expect("write the program");
+    for mut c in hosts(&dir, "server.vyrn", &dir.join("server.exe")) {
+        let mut child = (c.stdout(Stdio::piped()).stderr(Stdio::piped()))
+            .spawn()
+            .expect("start the server");
+        let mut said = BufReader::new(child.stderr.take().expect("its standard error"));
+        let mut line = String::new();
+        said.read_line(&mut line).expect("where it listens");
+        let at = line.trim().rsplit("http://").next().expect("an address");
+        let ask = |path: &str| {
+            let mut s = std::net::TcpStream::connect(at).expect("connect");
+            write!(
+                s,
+                "GET {path} HTTP/1.1\r\nHost: {at}\r\nConnection: close\r\n\r\n"
+            )
+            .expect("ask");
+            let mut reply = String::new();
+            let _ = s.read_to_string(&mut reply);
+            reply
+        };
+        assert!(ask("/trap").starts_with("HTTP/1.1 500"));
+        ask("/exit");
+        let out = child.wait_with_output().expect("its end");
+        assert_eq!(
+            (out.status.code(), norm(&out.stdout)),
+            (Some(7), "leaving\n".into())
+        );
+    }
+}
+
+/// Each request to stop wakes every task that waits for one; with none waiting it ends the
+/// program as it would any other.
+#[cfg(unix)]
+#[test]
+fn a_stop_signal_wakes_the_tasks_that_wait_for_it() {
+    use std::os::unix::process::ExitStatusExt;
+    let _end = deadline("a_stop_signal_wakes_the_tasks_that_wait_for_it", 120);
+    let tmp = scratch("stops");
+    for mut c in hosts(&dir(), "stop.vyrn", &tmp.join("stop.exe")) {
+        let mut child = c.stdout(Stdio::piped()).spawn().expect("start it");
+        let mut lines = BufReader::new(child.stdout.take().expect("its output")).lines();
+        let mut next = || lines.next().expect("a line").expect("text");
+        let id = child.id().to_string();
+        let kill = |how: &str| {
+            let sent = Command::new("kill").args([how, &id]).status();
+            assert!(sent.expect("run kill").success());
+        };
+        assert_eq!([next(), next()], ["no signal", "ready"]);
+        kill("-INT");
+        assert_eq!(
+            [next(), next(), next()],
+            ["interrupt", "interrupt", "again"]
+        );
+        kill("-TERM");
+        assert_eq!([next(), next()], ["terminate", "deaf"]);
+        kill("-TERM");
+        assert_eq!(child.wait().expect("its end").signal(), Some(15));
+    }
+}

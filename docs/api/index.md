@@ -18,14 +18,17 @@
 - [std/content](std/content.md) — Data files and Markdown pages as typed values, read while a program compiles.
 - [std/contract](std/contract.md) — Check a module against a module contract.
 - [std/cookies](std/cookies.md) — Cookies: the ones a request sends, and the `Set-Cookie` line of a response.
+- [std/deflate](std/deflate.md) — Compression: DEFLATE (RFC 1951) and its gzip form (RFC 1952), which
 - [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.
 - [std/dom](std/dom.md) — The program's side of a mounted view: what `web/vyrn-dom.js` calls after each
+- [std/dotenv](std/dotenv.md) — `.env` files: the settings of a development machine, one `NAME=value` a
 - [std/embed](std/embed.md) — A file's text, read while the program compiles and linked as a constant.
 - [std/env](std/env.md) — Environment variables: the settings a deployment hands a program without
 - [std/event](std/event.md) — What a DOM event hands its handler, and the handler as a view holds it.
 - [std/fetch](std/fetch.md) — Outbound HTTP: `fetch` sends a request and waits for its response while the
 - [std/float32](std/float32.md) — The home of `Float32`: its builtin methods, which the machine supplies.
 - [std/float64](std/float64.md) — The home of `Float64`: its builtin methods, which the machine supplies.
+- [std/forms](std/forms.md) — The form a request sends: its text fields and its uploaded files.
 - [std/fs](std/fs.md) — Files and directories: read, write, append to, copy, rename and remove a
 - [std/gpu](std/gpu.md) — The machine's GPU as a device, with the results the CPU gives.
 - [std/grammar](std/grammar.md) — The language of a `.syntax` file: the file format, `std/syntax.syntax`, which
@@ -60,6 +63,7 @@
 - [std/mapmodel](std/mapmodel.md) — The logic's model of a `Map<K, V>`: its entries in insertion order, each
 - [std/math](std/math.md) — Integer helpers (min, max, abs, clamp) and `Float64` functions (pi,
 - [std/message](std/message.md) — An HTTP request and response: what `vyrn serve` hands `handle`, what
+- [std/metrics](std/metrics.md) — Numbers a running program keeps about itself, in the text form Prometheus
 - [std/narrow](std/narrow.md) — Narrow number formats for storage: `Float16`, `BFloat16`, the two FP8
 - [std/num](std/num.md) — Text -> number, correctly rounded, and `Float64` -> `%f` text.
 - [std/openapi](std/openapi.md) — The contract as an OpenAPI 3.1 document, built from
@@ -67,6 +71,7 @@
 - [std/order](std/order.md) — Orders, the comparison under one, and the functions that sort by one.
 - [std/packed](std/packed.md) — Packed fields: how a request to the host and its reply cross the boundary.
 - [std/par](std/par.md) — Runs pure functions on several CPU threads, with the results a sequential run gives.
+- [std/process](std/process.md) — Other programs, and the end of this one: `runCommand` starts a program and
 - [std/random](std/random.md) — Deterministic pseudo-randomness with a host-seeded escape.
 - [std/regex](std/regex.md) — A regular expression that searches, counts and replaces.
 - [std/result](std/result.md) — Failure as a value: `Result<T, E>` is `Ok(T)` or `Err(E)`, and nothing

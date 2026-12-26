@@ -204,17 +204,28 @@ impl Net {
         self.run(id, Box::new(move |abort| send(&request, abort, &tls)));
     }
 
+    /// Starts the packed `request` for a child process or a stop signal as operation `id`.
+    pub fn process(&mut self, id: i64, request: Vec<u8>) {
+        self.begin(id, crate::process::start(request));
+    }
+
     /// Starts the packed `request` on the module's sockets as operation `id`.
     pub fn socket(&mut self, id: i64, request: &[u8]) {
-        match self.sockets.start(request) {
-            Step::Runs(job) => return self.run(id, job),
+        let step = self.sockets.start(request);
+        self.begin(id, step);
+        if let Some(conn) = self.sockets.closed.take() {
+            self.again(|p| p.act.of() == Some(conn));
+        }
+    }
+
+    /// Operation `id` began and came to `step`.
+    fn begin(&mut self, id: i64, step: Step) {
+        match step {
+            Step::Runs(job) => self.run(id, job),
             step => {
                 self.flying.insert(id, None);
                 self.step(id, step);
             }
-        }
-        if let Some(conn) = self.sockets.closed.take() {
-            self.again(|p| p.act.of() == Some(conn));
         }
     }
 

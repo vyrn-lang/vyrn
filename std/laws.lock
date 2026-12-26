@@ -89,6 +89,8 @@ dom	subscribeTo
 dom	stopEvent
 dom	preventDefault
 dom	fireEvent
+dotenv	parseEnvFile
+dotenv	readEnvFile
 embed	embedFile
 env	env
 event	onPlain
@@ -443,6 +445,10 @@ par	parMap
 par	parFilter
 par	parReduce
 par	par
+process	hostProcess
+process	runCommand
+process	exit
+process	stopSignal
 random	hostRandomSeed
 random	randomSeed
 random	seededRng
@@ -504,6 +510,8 @@ runtime	writeAll
 runtime	printStr
 runtime	printErrorV
 runtime	envGet
+runtime	exitV
+runtime	exited
 runtime	envV
 runtime	nowMillis
 runtime	monoNanos
@@ -713,6 +721,7 @@ ui	pagesClient
 ui	pagesClientWith
 uikit	hintId
 uikit	errorId
+uikit	listId
 uikit	noted
 uikit	invalid
 uikit	switchRole

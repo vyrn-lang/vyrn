@@ -746,3 +746,57 @@ fn connected(e: &Error) -> bool {
 fn unix_queue_full(e: &Error, a: &SockAddr) -> bool {
     cfg!(unix) && a.as_socket().is_none() && e.kind() == ErrorKind::WouldBlock
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The second field of the reply to `op` on `n`, which has to come without a wait.
+    fn now(s: &mut Sockets, op: &[&[u8]]) -> Vec<u8> {
+        let Step::Done(r) = s.start(&reply(op)) else {
+            panic!("it waits")
+        };
+        crate::wire::fields(&r).expect("a reply")[1].to_vec()
+    }
+
+    #[test]
+    fn a_connection_the_old_build_did_not_read_goes_to_the_new_one() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("listen");
+        let door = Door::open(listener).expect("a door");
+        let mut clients = Vec::new();
+        for n in 1..=4 {
+            let mut c = TcpStream::connect(("127.0.0.1", door.port())).expect("connect");
+            write!(c, "{n}").expect("write");
+            clients.push(c);
+        }
+        let on = |door: &Arc<Door>| {
+            let mut net = crate::fetch::Net::new(Vec::new());
+            net.sockets.hosted = Some(Hosted {
+                door: Arc::clone(door),
+                dev: None,
+            });
+            let n = now(&mut net.sockets, &[b"door"]);
+            (net, n)
+        };
+        let (mut old, at) = on(&door);
+        let old = &mut old.sockets;
+        let read = now(old, &[b"accept", &at]);
+        let _ = now(old, &[b"accept", &at]);
+        let _ = now(old, &[b"accept", &at]);
+        assert_eq!(now(old, &[b"read", &read, b"", b"request"]), b"1");
+        assert_eq!(old.requests(), 1);
+        old.replaced();
+        // An `accept` that raced with the swap takes nothing either.
+        assert_eq!(now(old, &[b"accept", &at]), b"closed");
+
+        let (mut new, at) = on(&door);
+        let new = &mut new.sockets;
+        for want in [b"2", b"3", b"4"] {
+            let conn = now(new, &[b"accept", &at]);
+            assert_eq!(now(new, &[b"read", &conn, b"", b"request"]), want);
+        }
+        let mut said = String::new();
+        let _ = clients[0].read_to_string(&mut said);
+        assert!(said.starts_with("HTTP/1.1 503 "), "{said}");
+    }
+}

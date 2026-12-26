@@ -44,7 +44,7 @@ typedef struct pollfd poll_t;
 #include <string.h>
 #include <time.h>
 /* Each object has its own copy; an unused one is no warning. */
-#define SHARED __attribute__((unused)) static
+#define SHARED static inline
 
 /* A growable byte buffer; `oom` ends the process, as the host's other
    allocations do. */
@@ -66,7 +66,7 @@ SHARED void put(struct buf* b, const void* p, size_t n) {
         if (!b->p) oom();
         b->cap = cap;
     }
-    memcpy(b->p + b->n, p, n);
+    if (n) memcpy(b->p + b->n, p, n);
     b->n += n;
 }
 

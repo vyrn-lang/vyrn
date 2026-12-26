@@ -191,7 +191,7 @@ fn a_body_is_bytes_and_a_header_repeats() {
         let mut stream = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
         stream
             .write_all(
-                b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\n\r\n\x00\x89P\xff",
+                b"POST / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 4\r\n\r\n\x00\x89P\xff",
             )
             .expect("write request");
         let mut got = Vec::new();
@@ -204,6 +204,219 @@ fn a_body_is_bytes_and_a_header_repeats() {
             "{text}"
         );
     }
+}
+
+/// The next whole response on `s`, which keeps its connection.
+fn next_response(s: &mut TcpStream) -> String {
+    let mut got = Vec::new();
+    let mut b = [0u8; 1];
+    while !got.ends_with(b"\r\n\r\n") {
+        assert_eq!(s.read(&mut b).expect("read a head"), 1, "the end");
+        got.push(b[0]);
+    }
+    let head = String::from_utf8(got).expect("a head");
+    let length = head
+        .lines()
+        .find_map(|l| l.strip_prefix("Content-Length: "))
+        .map_or(0, |n| n.parse().expect("a length"));
+    let mut body = vec![0; length];
+    s.read_exact(&mut body).expect("read a body");
+    head + &String::from_utf8(body).expect("a text")
+}
+
+/// A connection carries one request after another, those sent before the
+/// answer to the last one included, until the client says it is the last.
+#[test]
+fn a_connection_carries_many_requests() {
+    let src = r#"
+fn handle(req: Request) -> Response {
+    if req.path == "/trap" {
+        panic("no")
+    }
+    return Response.text(200, "text/plain", req.path + String.fromBytesOr(req.body, "?"))
+}
+import { panic } from "std/assert"
+import { Request, Response } from "std/message"
+"#;
+    for s in servers(src) {
+        let mut c = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
+        c.set_read_timeout(Some(Duration::from_secs(20)))
+            .expect("a limit");
+        let post = |path: &str, body: &str, more: &str| {
+            format!(
+                "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n{more}\r\n{body}",
+                body.len()
+            )
+        };
+        c.write_all(post("/a", "1", "").as_bytes()).expect("write");
+        let first = next_response(&mut c);
+        assert!(first.ends_with("\r\n\r\n/a1"), "{first}");
+        assert!(!first.contains("Connection:"), "{first}");
+        // A client may ask before it sends a body.
+        let asks = "POST /ask HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1\r\n\
+                    Expect: 100-continue\r\n\r\n";
+        c.write_all(asks.as_bytes()).expect("write");
+        assert_eq!(next_response(&mut c), "HTTP/1.1 100 Continue\r\n\r\n");
+        c.write_all(b"!").expect("write");
+        assert!(next_response(&mut c).ends_with("\r\n\r\n/ask!"));
+        // Two whole requests and the start of a third in one write.
+        let last = post("/d", "4", "Connection: close\r\n");
+        let (start, rest) = last.split_at(20);
+        let sent = post("/b", "22", "") + &post("/trap", "", "") + start;
+        c.write_all(sent.as_bytes()).expect("write");
+        assert!(next_response(&mut c).ends_with("\r\n\r\n/b22"));
+        let trapped = next_response(&mut c);
+        assert!(trapped.starts_with("HTTP/1.1 500 "), "{trapped}");
+        c.write_all(rest.as_bytes()).expect("write");
+        let mut end = String::new();
+        c.read_to_string(&mut end).expect("read to the end");
+        assert!(end.contains("\r\nConnection: close\r\n"), "{end}");
+        assert!(end.ends_with("\r\n\r\n/d4"), "{end}");
+    }
+}
+
+/// A form's file reaches the handler whole, up to the limit the command line
+/// sets on a body.
+#[test]
+fn a_native_server_takes_an_upload_up_to_its_limit() {
+    let src = r#"
+fn handle(req: Request) -> Response {
+    match formOf(req) {
+        Ok(form) => {
+            if let Some(f) = form.file("photo") {
+                let last = f.content[f.content.length - 1]
+                return Response.text(200, "text/plain", "\{f.fileName} \{f.content.length} \{last}")
+            }
+            return Response.text(200, "text/plain", "no file")
+        },
+        Err(e) => {
+            return Response.text(e.status, "text/plain", e.why)
+        },
+    }
+}
+import { formOf } from "std/forms"
+import { Request, Response } from "std/message"
+"#;
+    let file = write_temp_source(src);
+    let exe = TempFile {
+        path: file.path.with_extension(std::env::consts::EXE_EXTENSION),
+    };
+    let built = (common::vyrn().arg("build").arg(&file.path))
+        .arg("-o")
+        .arg(&exe.path)
+        .output()
+        .expect("run vyrn build");
+    let said = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{said}");
+    let mut native = Command::new(&exe.path);
+    native.args(["--max-body", "10000000"]);
+    let s = listening(&mut native, vec![file, exe]);
+    let upload = |size: usize| {
+        let mut body = b"--x\r\nContent-Disposition: form-data; name=\"photo\"; \
+            filename=\"a.png\"\r\n\r\n"
+            .to_vec();
+        body.resize(body.len() + size - 1, 0);
+        body.extend(b"\xff\r\n--x--\r\n");
+        let mut c = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
+        write!(
+            c,
+            "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Type: multipart/form-data; \
+             boundary=x\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .expect("write");
+        // A refused body may be cut short.
+        let _ = c.write_all(&body);
+        next_response(&mut c)
+    };
+    let took = upload(9_000_000);
+    assert!(took.ends_with("\r\n\r\na.png 9000000 255"), "{took}");
+    let refused = upload(10_000_000);
+    assert!(refused.starts_with("HTTP/1.1 413 "), "{refused}");
+}
+
+/// A page of metrics counts what the server answered, with the program's own.
+#[test]
+fn a_server_counts_its_answers() {
+    let src = r#"
+fn handle(req: Request) -> Response {
+    if req.path == "/metrics" {
+        return metricsPage()
+    }
+    count("views_total", [:])
+    return Response.text(if req.path == "/" { 200 } else { 404 }, "text/plain", "")
+}
+import { count, metricsPage } from "std/metrics"
+import { Request, Response } from "std/message"
+"#;
+    let s = start_server_on(src, &[]);
+    for path in ["/", "/a", "/b"] {
+        get(s.server.port, path);
+    }
+    let (_, page) = get(s.server.port, "/metrics");
+    for line in [
+        "http_connections 1",
+        "http_requests_active 1",
+        "http_requests_total{code=\"200\"} 1",
+        "http_requests_total{code=\"404\"} 2",
+        "http_handler_seconds_count 3",
+        "# TYPE views_total counter",
+    ] {
+        assert!(page.lines().any(|l| l == line), "{line} in {page}");
+    }
+}
+
+/// SIGTERM ends a connection that waits for a request, waits for the handler of
+/// one that has one, cancels a handler that outlasts the limit, and exits with 0.
+#[cfg(unix)]
+#[test]
+fn a_server_that_is_asked_to_stop_answers_what_it_has() {
+    let src = r#"
+fn handle(req: Request) -> Response {
+    if req.path == "/slow" {
+        await sleep(1000)
+    }
+    if req.path == "/never" {
+        await sleep(600000)
+    }
+    return Response.text(200, "text/plain", "done")
+}
+import { sleep } from "std/task"
+import { Request, Response } from "std/message"
+"#;
+    let stops = |mut s: Serve| {
+        let ask = |path: &str| {
+            let mut c = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
+            let limit = Some(Duration::from_secs(60));
+            c.set_read_timeout(limit).expect("a limit");
+            write!(c, "GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").expect("write");
+            c
+        };
+        let mut idle = ask("/");
+        assert!(next_response(&mut idle).ends_with("\r\n\r\ndone"));
+        let (mut slow, mut never) = (ask("/slow"), ask("/never"));
+        std::thread::sleep(Duration::from_millis(300));
+        let id = s.server.child.id().to_string();
+        let sent = Command::new("kill").args(["-TERM", &id]).status();
+        assert!(sent.expect("run kill").success());
+        let rest = |c: &mut TcpStream| {
+            let mut got = String::new();
+            c.read_to_string(&mut got).expect("read to the end");
+            got
+        };
+        assert_eq!(rest(&mut idle), "");
+        let slow = rest(&mut slow);
+        assert!(slow.starts_with("HTTP/1.1 200 "), "{slow}");
+        assert!(slow.contains("\r\nConnection: close\r\n"), "{slow}");
+        let never = rest(&mut never);
+        assert!(never.starts_with("HTTP/1.1 503 "), "{never}");
+        assert_eq!(s.server.child.wait().expect("its end").code(), Some(0));
+    };
+    let [served, native] = servers(src);
+    std::thread::scope(|t| {
+        t.spawn(|| stops(served));
+        t.spawn(|| stops(native));
+    });
 }
 
 #[test]
