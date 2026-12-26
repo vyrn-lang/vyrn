@@ -97,6 +97,9 @@ fn answer(s: TcpStream, slow: Duration, aborted: &Mutex<mpsc::Sender<()>>) {
         "/chunked" => b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n\
                         3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n"
             .to_vec(),
+        "/a/hop" => b"HTTP/1.1 302 Found\r\nLocation: ../echo?q=1\r\nContent-Length: 0\r\n\
+                     Connection: close\r\n\r\n"
+            .to_vec(),
         "/latin" => {
             b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\n\xff".to_vec()
         }
@@ -164,6 +167,7 @@ POST /echo?q=1 x-echo=seven body=payload\n\
 body: abcde\n\
 error: a bad response\n\
 1 bytes, not text\n\
+201 GET /echo?q=1 x-echo=hop body=\n\
 error: unreachable\n\
 error: a bad URL\n\
 slow: timed out\n";

@@ -1,7 +1,7 @@
 // The HTTPS request `tests/all/fetch.rs` runs against its own TLS server, whose
 // certificate only the test's root signs. The port is a placeholder it
 // replaces.
-import { fetchText, FetchError, BadUrl, Unreachable, Untrusted, BadResponse } from "std/fetch"
+import { fetchText, FetchError, BadUrl, Unreachable, Untrusted, BadResponse, TooManyRedirects } from "std/fetch"
 
 let upstream = "https://127.0.0.1:1"
 
@@ -13,6 +13,7 @@ fn main() -> Int64 {
             Unreachable => print("error: unreachable"),
             Untrusted => print("error: untrusted"),
             BadResponse => print("error: a bad response"),
+            TooManyRedirects => print("error: too many redirects"),
         },
     }
     return 0
