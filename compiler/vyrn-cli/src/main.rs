@@ -723,7 +723,7 @@ fn check_cmd(call: &Call) -> Outcome {
     let (p, path) = call.root()?;
     let source = read_source(&path)?;
     let (program, world) = p.checked(&path, &source)?;
-    failed(vyrn_codegen::check_instantiations(&world))?;
+    failed(vyrn_codegen::check_instantiations(&program, &world))?;
     if vyrn_codegen::spirv::calls(&program) {
         vyrn_frontend::movecheck::hosted(Host::Emit, || {
             let (program, world) = p.checked(&path, &source)?;

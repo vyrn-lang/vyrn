@@ -86,7 +86,7 @@ fn verdict(path: &Path, host: Host) -> String {
         vyrn_lower::load_warned(&src, &slash(path), &opts, &resolver, Some(&*engine));
     let mut out: String = warnings.iter().map(|w| format!("{w:?}\n")).collect();
     match loaded {
-        Ok((_, world)) => match vyrn_codegen::check_instantiations(&world) {
+        Ok((program, world)) => match vyrn_codegen::check_instantiations(&program, &world) {
             Ok(()) => out += "ok\n",
             Err(e) => out += &format!("{e}\nrefused\n"),
         },

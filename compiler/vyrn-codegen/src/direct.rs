@@ -236,8 +236,8 @@ pub fn compile(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec<u
     if !program.expansions.is_shared() {
         return Err("a compile needs the load's shared projection expansions".to_string());
     }
-    crate::check_instantiations(&world)?;
-    compile_inner(program, world)
+    crate::check_instantiations(program, &world)?;
+    compile_inner(program, world).map_err(|e| program.spellings.unlinked(e))
 }
 
 /// Returns the module [`compile`] emits, as WAT (`vyrn emit-wat`), so a test can pin its shape.
@@ -9721,8 +9721,17 @@ impl<'p> Fn_<'_, 'p> {
                 h
             }
         };
-        let tag = self.scratch(b, ValType::I32, 0);
+        // A local of its own: the release below may take the scratch.
+        let tag = b.local(ValType::I32);
         b.ins(&Instruction::LocalSet(tag));
+        // The row consumed the operand, and `None` holds nothing, so a refused value ends here.
+        if let Some(rel) = self.rel_for(&base, line)? {
+            b.ins(&Instruction::LocalGet(tag))
+                .ins(&Instruction::I32Eqz)
+                .ins(&Instruction::If(BlockType::Empty));
+            self.emit_rel(m, b, Place::Local(held), &rel, line)?;
+            b.ins(&Instruction::End);
+        }
         let d = dest(b, &l);
         let to = d.base(b, l.fields[0]);
         b.ins(&Instruction::LocalGet(tag));

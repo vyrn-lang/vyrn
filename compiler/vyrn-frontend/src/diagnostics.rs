@@ -143,13 +143,15 @@ impl Diagnostic {
     }
 
     /// Renders the rule's sentence again, as `spellings` spell it in the
-    /// diagnostic's module. A diagnostic without a rule keeps its message.
+    /// diagnostic's module. A name a rule holds as text, and one in a diagnostic
+    /// without a rule, reads as written ([`crate::ast::Spellings::unlink`]).
     pub fn speak(&mut self, spellings: &crate::ast::Spellings) {
         if let Some(rule) = &self.rule {
             let speech = spellings.speech(self.file.as_deref());
             let more = self.more.iter().map(|r| r.render_in(&speech));
             self.message = menu(rule.render_in(&speech), more);
         }
+        spellings.unlink(&mut self.message);
     }
 
     /// The file a reader sees the diagnostic in, `root` when it names none, as

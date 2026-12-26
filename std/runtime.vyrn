@@ -1300,16 +1300,41 @@ export fn monoNanos(fixedTime: Int32) -> Int64 {
     return Int64(load64(out))
 }
 
+/// `n` bytes at `at` from the host's CSPRNG, in runs of the 65,536 a page's
+/// `getRandomValues` fills at most. A host that has none stops the program: a
+/// secret made of what the memory held is worse than no answer.
+fn entropy(at: Int32, n: Int32) {
+    let mut done: Int32 = 0
+    while UInt32(done) < UInt32(n) {
+        let left = UInt32(n - done)
+        let run: Int32 = if left > 65536 { 65536 } else { Int32(left) }
+        if randomGet(at + done, run) != 0 {
+            panic("the host gave no random bytes")
+        }
+        done = done + run
+    }
+}
+
+/// `randomBytes`. No variable fixes these, `VYRN_FIXED_SEED` included: a
+/// deployment must not be able to make its secrets known by its environment.
+export fn randomBytesV(n: Int64) -> Array<UInt8> {
+    if n < 0 {
+        panic("`randomBytes` takes a length of 0 or more")
+    }
+    let h = arrBlock(n, 1)
+    entropy(h + 16, Int32(n))
+    store64At(h, "Array.len", UInt64(n))
+    return adopt(h)
+}
+
 /// `random_seed`: eight CSPRNG bytes as an `Int64`, or `VYRN_FIXED_SEED`.
-/// Zeroed first, so a failed `random_get` reads 0.
 export fn randomSeedV(fixedSeed: Int32) -> Int64 {
     let e = injected(fixedSeed)
     if e != 0 {
         return strI64(e)
     }
     let out = heapBase() + 8696
-    store64(out, 0)
-    randomGet(out, 8)
+    entropy(out, 8)
     return Int64(load64(out))
 }
 
