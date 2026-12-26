@@ -1,0 +1,29 @@
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+
+fn larger<T: Ord>(a: T, b: T) -> T {
+    return if a < b { b.copy() } else { a.copy() }
+}
+
+/// A function that takes one and passes it on inside its own.
+fn shifted<D: Kernels>(dev: D, xs: Array<Int64>, f: fn(Int64) -> Int64 effects trap, by: Int64) -> Array<Int64> {
+    return dev.map(xs, x -> f(x) * by + f(by))
+}
+
+fn main() -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    // No full run, one full run, and one with elements after it.
+    for n in [0, 1, 256, 1000] {
+        let k = 1234567
+        let xs = dev.fill(n, i -> (i * k + 5) % 1009)
+        let small = dev.map(xs, x -> Int32(x) - 500)
+        print("\{small.length} \{dev.reduce(small, -501, (a, b) -> larger(a, b))}")
+        print("\{dev.reduce(shifted(dev, xs, x -> x * x + k, 3), 0, (a, b) -> a + b)}")
+        // No associative function, so the answer shows the order.
+        print("\{dev.reduce(xs, 7, (a, b) -> a * 3 - b + k)}")
+    }
+    // The last element is one its lane refuses.
+    print("\{dev.map([1, 2, 0], x -> 6 / x).length}")
+    return 0
+}

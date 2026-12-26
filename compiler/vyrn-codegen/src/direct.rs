@@ -1390,8 +1390,14 @@ enum Key {
     Ho(String, Vec<Bound>, Vec<FnTarget>),
     /// A lifted lambda: the literal's core key ([`vyrn_lower::core::lambda_spelling`]), its
     /// concrete shape (captures, parameters, return), and its substitution. One literal in a
-    /// generic body lifts once per instantiation, even when the shape does not differ.
-    Lambda(String, Vec<Type>, Vec<(String, Bound)>),
+    /// generic body lifts once per instantiation, even when the shape does not differ. Last, the
+    /// captured functions the frame is specialized over ([`Target::Lambda`]).
+    Lambda(
+        String,
+        Vec<Type>,
+        Vec<(String, Bound)>,
+        Vec<(String, Target)>,
+    ),
 }
 
 /// One body discovered while another was being emitted, with its promised function index.
@@ -1409,6 +1415,13 @@ struct Pending {
     binds: HashMap<String, FnBinding>,
     /// The name the core built this body under ([`vyrn_lower::World::body_of`]).
     core_key: String,
+}
+
+impl Pending {
+    /// Whether this is the lambda `key` specialized over `fns`.
+    fn lifts(&self, key: &str, fns: &[(String, Target)]) -> bool {
+        self.core_key == key && matches!(&self.key, Key::Lambda(.., f) if f == fns)
+    }
 }
 
 /// The specialization worklist, fed from inside [`Fn_`] and drained by [`compile`].
@@ -1644,8 +1657,9 @@ impl Reg {
     /// it was at `at` may then have read another answer than it would now.
     fn answers_since(&self, q: &Query, at: &Lens) -> bool {
         match q {
-            Query::Lambda(key) => (self.mono.insts[at.insts..].iter())
-                .any(|p| p.core_key == *key && matches!(p.key, Key::Lambda(..))),
+            Query::Lambda(key, fns) => {
+                (self.mono.insts[at.insts..].iter()).any(|p| p.lifts(key, fns))
+            }
             Query::Dispatch(ty) => (self.dispatch.sigs[at.dispatch..].iter()).any(|(t, _)| t == ty),
         }
     }
@@ -1655,8 +1669,8 @@ impl Reg {
 /// than a function index, so [`merge`] checks that no entry added since the body's view
 /// answers it.
 enum Query {
-    /// [`Cx::lambda_sig`] of a core key.
-    Lambda(String),
+    /// [`Cx::lambda_sig`] of a core key and the captured functions.
+    Lambda(String, Vec<(String, Target)>),
     /// [`Fn_::core_dispatch`] of a normalized signature.
     Dispatch(Type),
 }
@@ -2367,22 +2381,23 @@ impl<'a> Cx<'a> {
             .map(|(n, _)| n.clone())
     }
 
-    /// The core key a lifted lambda was queued under, by its function index.
-    fn lambda_key(&self, index: u32) -> Option<String> {
+    /// The core key a lifted lambda was queued under and the captured functions it is
+    /// specialized over, by its function index.
+    fn lambda_key(&self, index: u32) -> Option<(String, Vec<(String, Target)>)> {
         let reg = self.reg.borrow();
-        let p = (reg.mono.insts.iter())
-            .find(|p| p.sig.index == index && matches!(p.key, Key::Lambda(..)))?;
-        Some(p.core_key.clone())
+        (reg.mono.insts.iter()).find_map(|p| match &p.key {
+            Key::Lambda(.., fns) if p.sig.index == index => Some((p.core_key.clone(), fns.clone())),
+            _ => None,
+        })
     }
 
-    /// The signature of the one lifted lambda queued under `key`.
-    fn lambda_sig(&self, key: &str) -> Option<Sig> {
+    /// The signature of the one lifted lambda queued under `key` and `fns`.
+    fn lambda_sig(&self, key: &str, fns: &[(String, Target)]) -> Option<Sig> {
         self.queries
             .borrow_mut()
-            .push(Query::Lambda(key.to_string()));
+            .push(Query::Lambda(key.to_string(), fns.to_vec()));
         let reg = self.reg.borrow();
-        let mut hits = (reg.mono.insts.iter())
-            .filter(|p| p.core_key == key && matches!(p.key, Key::Lambda(..)));
+        let mut hits = (reg.mono.insts.iter()).filter(|p| p.lifts(key, fns));
         let p = hits.next()?;
         hits.next().is_none().then(|| p.sig.clone())
     }
@@ -3535,40 +3550,14 @@ fn core_target_of(cx: &Cx<'_>, b: &FnBinding) -> Option<Target> {
             _ => None,
         };
     }
-    let key = cx.lambda_key(b.target.sig.index)?;
+    let (key, fns) = cx.lambda_key(b.target.sig.index)?;
     cx.world.body_of(&key)?;
     let (tys, params) = b.target.sig.params.split_at_checked(b.target.ncaps)?;
     let slot = Type::Fn(params.to_vec(), Box::new(b.target.sig.ret_ty.clone()));
     let caps: Vec<_> = (b.cap_srcs.iter().cloned())
         .zip(tys.iter().cloned())
         .collect();
-    (b.cap_srcs.len() == tys.len()).then(|| Target::Lambda(key, caps, slot))
-}
-
-/// A higher-order call row's arguments in its instance's order. The row omits each `fn`
-/// argument and [`vyrn_lower::core::specialize`] appends the forwarded captures after its own;
-/// the instance takes them where the `fn` parameter stood. `None` where the counts disagree.
-fn ho_args(
-    f: &Function,
-    targets: &[Target],
-    args: &[(Arg, vyrn_frontend::ast::Capability)],
-) -> Option<Vec<(Arg, vyrn_frontend::ast::Capability)>> {
-    let caps = |t: &Target| match t {
-        Target::Lambda(_, c, _) => c.len(),
-        Target::Value(_) => 1,
-        _ => 0,
-    };
-    let at = args.len().checked_sub(targets.iter().map(caps).sum())?;
-    let (mut own, mut forwarded, mut ts) = (args[..at].iter(), args[at..].iter(), targets.iter());
-    let mut out = Vec::new();
-    for p in &f.params {
-        if matches!(p.ty, Type::Fn(..)) {
-            out.extend(forwarded.by_ref().take(caps(ts.next()?)).cloned());
-        } else {
-            out.push(own.next()?.clone());
-        }
-    }
-    (own.next().is_none() && forwarded.next().is_none()).then_some(out)
+    (b.cap_srcs.len() == tys.len()).then(|| Target::Lambda(key, caps, slot, fns))
 }
 
 /// The core body a queued function reads, specialized for its targets where the core names
@@ -6826,6 +6815,7 @@ impl<'p> Fn_<'_, 'p> {
         ptys: &[Type],
         expected_ret: &Type,
         caps: Option<&[(String, Type)]>,
+        fns: &[(String, Target)],
     ) -> Result<FnTarget, String> {
         let Some((own_caps, params)) = self.lambda_frame(key) else {
             return internal("a lambda the core did not state", line);
@@ -6876,12 +6866,23 @@ impl<'p> Fn_<'_, 'p> {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         under.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut binds = HashMap::new();
+        for (source, t) in fns {
+            let Some(target) = self.core_target(t) else {
+                return internal("a captured function with no target", line);
+            };
+            let cap_srcs = match t {
+                Target::Lambda(_, caps, ..) => caps.iter().map(|(n, _)| n.clone()).collect(),
+                _ => Vec::new(),
+            };
+            binds.insert(source.clone(), FnBinding { target, cap_srcs });
+        }
         let sig = self.cx.enqueue(
             m,
-            Key::Lambda(key.to_string(), shape, under),
+            Key::Lambda(key.to_string(), shape, under, fns.to_vec()),
             Arc::new(sf),
             self.cx.subst.clone(),
-            HashMap::new(),
+            binds,
             key.to_string(),
         )?;
         Ok(FnTarget { sig, ncaps })
@@ -7007,7 +7008,7 @@ impl<'p> Fn_<'_, 'p> {
         let Type::Fn(ptys, ret) = sig_ty else {
             return internal("a lambda in a non-function position", line);
         };
-        self.lift_lambda(m, key, line, ptys, ret, None)
+        self.lift_lambda(m, key, line, ptys, ret, None, &[])
     }
 
     /// Returns the dispatcher for one signature, reserving its index on first use.
@@ -12269,20 +12270,21 @@ impl<'a, 'p> Fn_<'a, 'p> {
             } = rhs
             {
                 lambdas.extend(targets.iter().filter_map(|t| match t {
-                    Target::Lambda(key, caps, slot) => Some((key, caps, slot)),
+                    Target::Lambda(key, caps, slot, fns) => Some((key, caps, slot, fns)),
                     _ => None,
                 }));
             }
         }
-        for (key, caps, slot) in lambdas {
+        for (key, caps, slot, fns) in lambdas {
             let Type::Fn(ptys, ret) = slot else { continue };
-            if self.cx.lambda_sig(key).is_some() || vyrn_frontend::types::mentions_param(slot) {
+            if self.cx.lambda_sig(key, fns).is_some() || vyrn_frontend::types::mentions_param(slot)
+            {
                 continue;
             }
             let Some(line) = self.literal(key) else {
                 continue;
             };
-            let _ = self.lift_lambda(m, key, line, ptys, ret, Some(caps));
+            let _ = self.lift_lambda(m, key, line, ptys, ret, Some(caps), fns);
         }
     }
 
@@ -14333,7 +14335,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 };
                 let sig = match (ho, self.core_instance(callee, kind, solved)) {
                     (Some((f, targs, subst, bound)), _) => {
-                        let Some(ordered) = ho_args(f, targets, args) else {
+                        let types = f.params.iter().map(|p| &p.ty);
+                        let Some(ordered) = vyrn_lower::core::in_order(types, targets, args) else {
                             return internal("a core call this walk does not read", line);
                         };
                         spliced = ordered;
@@ -16383,6 +16386,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
         if let Some((_, t)) = self.core_through(kind) {
             return self.value_sig(&t);
         }
+        if let Some(t) = Target::called(callee, targets) {
+            return Some(self.core_target(t)?.sig);
+        }
         if !targets.is_empty() {
             let (f, targs, subst, bound) = self.core_ho(callee, kind, solved, targets)?;
             let key = vyrn_lower::spell(&f.name, &targs);
@@ -16405,7 +16411,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let key = vyrn_lower::spell(&f.name, &targs);
                 self.cx.signature(&instance_shell(f, &subst), &key).ok()
             }
-            None => (self.cx.sigs.get(callee).cloned()).or_else(|| self.cx.lambda_sig(callee)),
+            None => self.cx.sigs.get(callee).cloned(),
         }
     }
 
@@ -16467,8 +16473,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     ncaps: 0,
                 })
             }
-            Target::Lambda(key, caps, _) => Some(FnTarget {
-                sig: self.cx.lambda_sig(key)?,
+            Target::Lambda(key, caps, _, fns) => Some(FnTarget {
+                sig: self.cx.lambda_sig(key, fns)?,
                 ncaps: caps.len(),
             }),
             Target::Param(..) | Target::Value(_) => None,
@@ -17385,7 +17391,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 None
             }
             // A higher-order call pushes its arguments in its instance's
-            // order ([`ho_args`]), which puts a target's captures where the
+            // order ([`vyrn_lower::core::in_order`]), which puts a target's captures where the
             // `fn` parameter stands.
             St::Let(
                 _,
@@ -17409,9 +17415,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         ..
                     },
                 ..
-            } if !targets.is_empty() => {
+            } if !targets.is_empty() && Target::called(callee, targets).is_none() => {
                 let (f, ..) = self.core_ho(callee, *kind, solved, targets)?;
-                let ordered = ho_args(f, targets, args)?;
+                let types = f.params.iter().map(|p| &p.ty);
+                let ordered = vyrn_lower::core::in_order(types, targets, args)?;
                 let (a, _) = ordered.first()?;
                 match a.val()? {
                     Val::Name(n) => Some(*n),

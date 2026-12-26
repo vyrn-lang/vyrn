@@ -29,6 +29,7 @@
 //! module through `gpu.c`'s `vyrn_gpu_adapt`, which refuses a device that lacks one, or drops it
 //! where the module was built with `--native-float`.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
 use vyrn_frontend::ast::{BinOp, Capability, FnId, Function, Program, Type, UnOp};
@@ -97,7 +98,7 @@ pub fn compile(program: &Program, world: &World, native: bool) -> Result<Module,
             None if m.relies(body) => Err(
                 "it relies on what each of its callers proves, and a host proves nothing".into(),
             ),
-            None => m.entry(&name, body),
+            None => m.entry(&name, body, &[]),
         };
         match entered {
             Ok(()) => entries.push(name),
@@ -129,22 +130,22 @@ pub fn called(
     returns: &Type,
     floats: bool,
 ) -> Result<Vec<u8>, String> {
-    let body = match targets {
-        [Target::Lambda(name, ..) | Target::Fn(name)] => world.body_of(name),
-        _ => None,
+    let [target] = targets else {
+        return Err("a GPU runs one function".into());
     };
-    let Some(body) = body else {
+    let Some(body) = target_body(world, target) else {
         return Err("a GPU cannot run a function the compiler does not know at the call".into());
     };
+    let body = &*body;
     let mut m = Emitter::new(program, world, erased);
     m.fails = true;
     m.floats = floats;
-    m.returns = body.id.map(|id| (id, returns));
+    m.returns.extend(body.id.map(|id| (id, returns.clone())));
     let declared =
         (body.id.and_then(|id| program.functions.get(id.index()))).filter(|f| f.name == *body.name);
     let made = match m.precondition(declared, body) {
         Some(why) => Err(why),
-        None => m.entry(ENTRY, body),
+        None => m.entry(ENTRY, body, targets),
     };
     made.map_err(|why| m.refusal(body, &why))?;
     Ok(m.out.bytes(program.host.native_float))
@@ -363,7 +364,7 @@ struct Sections {
     interned: HashMap<(u16, Vec<u32>), u32>,
     /// Each function by its row and the buffers its array parameters read: a buffer is no value
     /// a SPIR-V function takes.
-    emitted: HashMap<(FnId, Vec<usize>), u32>,
+    emitted: Vec<(Emitted, u32)>,
     buffers: Vec<Buffer>,
     lane: Option<u32>,
     /// The invocation's `Bool` that a failed check makes true.
@@ -590,6 +591,39 @@ impl Sections {
     }
 }
 
+/// A function of the module: its row, the functions it takes and the buffers it reads.
+type Emitted = (FnId, Vec<Target>, Vec<usize>);
+
+/// The body `target` runs, specialized over the functions it captures.
+fn target_body<'w>(world: &'w World, target: &Target) -> Option<Cow<'w, Body>> {
+    match target {
+        Target::Fn(name) => world.body_of(name).map(Cow::Borrowed),
+        Target::Lambda(name, _, _, fns) if fns.is_empty() => world.body_of(name).map(Cow::Borrowed),
+        Target::Lambda(name, _, _, fns) => {
+            let body = world.body_of(name)?;
+            let known = |n: &Name| {
+                let source = &body.names[n.index()].source;
+                Some((*n, fns.iter().find(|(s, _)| s == source)?.1.clone()))
+            };
+            let bound: Vec<_> = body.params.iter().filter_map(known).collect();
+            vyrn_lower::core::specialize(body, &bound).map(Cow::Owned)
+        }
+        Target::Param(..) | Target::Value(_) => None,
+    }
+}
+
+/// A function being read.
+struct Reading {
+    of: FnId,
+    /// The functions it takes.
+    targets: Vec<Target>,
+    name: String,
+    /// `None` for the program's root file.
+    file: Option<String>,
+    /// The line being read.
+    line: usize,
+}
+
 /// What a kernel's name is.
 #[derive(Clone, Copy)]
 enum Held {
@@ -603,14 +637,14 @@ struct Emitter<'p> {
     program: &'p Program,
     world: &'p World,
     erased: &'p Erased,
-    /// The lambda and its result, which no declaration states.
-    returns: Option<(FnId, &'p Type)>,
+    /// The result of each lambda, which no declaration states.
+    returns: HashMap<FnId, Type>,
     /// Whether the entry point has a slot for a failed check.
     fails: bool,
     /// Whether a kernel may compute `Float32`.
     floats: bool,
-    /// The functions being read, the outermost first: each one's row, name and current line.
-    path: Vec<(FnId, String, usize)>,
+    /// The functions being read, the outermost first.
+    path: Vec<Reading>,
     out: Sections,
 }
 
@@ -624,6 +658,9 @@ impl<'p> Emitter<'p> {
                 Err("a `Float32`, which only a GPU that promises the CPU's results computes".into())
             }
             None if ty == Type::Float32 => Ok(Scalar::Float32),
+            None if matches!(ty, Type::Fn(..)) => Err(format!(
+                "a `{written}` it calls as a value, and a kernel calls a function known at the call"
+            )),
             None => Err(format!("a `{written}`, which no kernel holds")),
         }
     }
@@ -635,20 +672,27 @@ impl<'p> Emitter<'p> {
             Some((_, at)) => format!("the lambda of line {}", at.split(':').next().unwrap_or(at)),
             None => format!("`{}`", speech.name(name)),
         };
+        let std = vyrn_frontend::manifest::std_root();
+        let shown = |file: &str| vyrn_frontend::loader::shown_key(file, std.as_deref());
         let mut out = format!("a GPU cannot run {}: ", said(&body.name));
         if let Some(file) = body.file.as_deref() {
-            out = format!("{}: {out}", vyrn_frontend::loader::shown_key(file, None));
+            out = format!("{}: {out}", shown(file));
         }
         for (i, calls) in self.path.windows(2).enumerate() {
             let who = if i == 0 { "it" } else { "which" };
-            let (at, to) = (calls[0].2, said(&calls[1].1));
-            out += &format!("{who} calls {to} at line {at}, ");
+            let (at, to) = (calls[0].line, said(&calls[1].name));
+            let of = match &calls[1].file {
+                file if *file == calls[0].file => String::new(),
+                Some(file) => format!(" of {}", shown(file)),
+                None => " of the program".into(),
+            };
+            out += &format!("{who} calls {to}{of} at line {at}, ");
         }
         let has = match self.path.len() {
             0 | 1 => "it has",
             _ => "which has",
         };
-        let line = self.path.last().map_or(0, |p| p.2);
+        let line = self.path.last().map_or(0, |p| p.line);
         out += &format!("{has} {why}");
         if line > 0 {
             out += &format!(", at line {line}");
@@ -672,8 +716,8 @@ impl<'p> Emitter<'p> {
     /// The result of `body`; `None` for a function that answers nothing.
     fn result(&self, body: &Body) -> Result<Option<Scalar>, String> {
         let id = body.id.ok_or("a frame with no row")?;
-        let ty = match self.returns.filter(|r| r.0 == id) {
-            Some((_, ty)) => ty.clone(),
+        let ty = match self.returns.get(&id) {
+            Some(ty) => ty.clone(),
             None => verdict::result(self.program, self.world, id).ok_or("a result with no type")?,
         };
         match ty {
@@ -687,7 +731,7 @@ impl<'p> Emitter<'p> {
             program,
             world,
             erased,
-            returns: None,
+            returns: HashMap::new(),
             fails: false,
             floats: true,
             path: Vec::new(),
@@ -737,7 +781,7 @@ impl<'p> Emitter<'p> {
     }
 
     /// The entry point `name`, which runs `body` once per lane.
-    fn entry(&mut self, name: &str, body: &'p Body) -> Result<(), String> {
+    fn entry(&mut self, name: &str, body: &Body, targets: &[Target]) -> Result<(), String> {
         let types: Vec<&Type> = (body.params.iter())
             .map(|p| &body.names[p.index()].ty)
             .collect();
@@ -778,7 +822,7 @@ impl<'p> Emitter<'p> {
                 slot,
             });
         }
-        let callee = self.function(body, &bound)?;
+        let callee = self.function(body, targets, &bound)?;
 
         let mut f = Frame::new(self, None, Vec::new());
         let int = f.m.out.held(Scalar::Int(INDEX));
@@ -851,15 +895,27 @@ impl<'p> Emitter<'p> {
     }
 
     /// The function of `body` whose array parameters read `buffers`, in order.
-    fn function(&mut self, body: &'p Body, buffers: &[usize]) -> Result<u32, String> {
-        let key = (body.id.ok_or("a frame with no row")?, buffers.to_vec());
-        if let Some(id) = self.out.emitted.get(&key) {
+    fn function(
+        &mut self,
+        body: &Body,
+        targets: &[Target],
+        buffers: &[usize],
+    ) -> Result<u32, String> {
+        let of = body.id.ok_or("a frame with no row")?;
+        let key = (of, targets.to_vec(), buffers.to_vec());
+        if let Some((_, id)) = self.out.emitted.iter().find(|(k, _)| *k == key) {
             return Ok(*id);
         }
-        if self.path.iter().any(|p| p.0 == key.0) {
+        if (self.path.iter()).any(|p| p.of == of && p.targets == targets) {
             return Err("a call of itself".into());
         }
-        self.path.push((key.0, body.name.to_string(), 0));
+        self.path.push(Reading {
+            of,
+            targets: targets.to_vec(),
+            name: body.name.to_string(),
+            file: body.file.as_deref().map(str::to_string),
+            line: 0,
+        });
         let result = self.result(body)?;
         let mut f = Frame::new(self, Some((body, result)), vec![None; body.names.len()]);
         let mut arrays = buffers.iter();
@@ -898,16 +954,16 @@ impl<'p> Emitter<'p> {
             spv::NAME,
             &[&[id], &text(&body.name)[..]].concat(),
         );
-        self.out.emitted.insert(key, id);
+        self.out.emitted.push((key, id));
         Ok(id)
     }
 }
 
 /// One function while its rows are read.
-struct Frame<'m, 'p> {
+struct Frame<'m, 'p, 'b> {
     m: &'m mut Emitter<'p>,
     /// The body and its result; `None` in an entry point.
-    of: Option<(&'p Body, Option<Scalar>)>,
+    of: Option<(&'b Body, Option<Scalar>)>,
     /// Whether a check of it, or of a function it calls, may fail.
     fails: bool,
     /// What each name of the body is, once a row binds it.
@@ -918,10 +974,10 @@ struct Frame<'m, 'p> {
     loops: Vec<(u32, u32, bool)>,
 }
 
-impl<'m, 'p> Frame<'m, 'p> {
+impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
     fn new(
         m: &'m mut Emitter<'p>,
-        of: Option<(&'p Body, Option<Scalar>)>,
+        of: Option<(&'b Body, Option<Scalar>)>,
         held: Vec<Option<Held>>,
     ) -> Self {
         Frame {
@@ -951,7 +1007,7 @@ impl<'m, 'p> Frame<'m, 'p> {
         id
     }
 
-    fn body(&self) -> Result<(&'p Body, Option<Scalar>), String> {
+    fn body(&self) -> Result<(&'b Body, Option<Scalar>), String> {
         self.of.ok_or_else(|| "an entry point has no body".into())
     }
 
@@ -1062,7 +1118,7 @@ impl<'m, 'p> Frame<'m, 'p> {
     fn ruled(&mut self, ty: &str, v: &Val) -> Result<u32, String> {
         let pred = self.m.world.body_of(&vyrn_frontend::ctor::pred_name(ty));
         let args = [(Arg::Val(v.clone()), Capability::Read)];
-        let holds = self.run(pred.ok_or("a `where` rule with no body")?, &args)?;
+        let holds = self.run(pred.ok_or("a `where` rule with no body")?, &[], &args)?;
         Ok(holds.ok_or("a `where` rule that answers nothing")?.0)
     }
 
@@ -1360,26 +1416,75 @@ impl<'m, 'p> Frame<'m, 'p> {
         if let Some(made) = self.refines(rhs)? {
             return Ok(Some(made));
         }
-        let (id, args) = match rhs {
-            Rhs::Call {
-                kind: Callee::Fn(id),
-                args,
-                ..
-            } => (id, args),
-            Rhs::Call { callee, .. } => return Err(format!("a call to `{callee}`")),
-            _ => return Err("no call".into()),
+        let Rhs::Call {
+            callee,
+            kind,
+            args,
+            solved,
+            targets,
+            ..
+        } = rhs
+        else {
+            return Err("no call".into());
         };
+        if let (vyrn_lower::core::COPY, [(arg, _)]) = (callee.as_str(), args.as_slice()) {
+            return self.copied(arg).map(Some);
+        }
         let world = self.m.world;
-        let body = world
-            .body_at(*id)
-            .ok_or("a call to a function with no body")?;
-        self.run(body, args)
+        let body = match (kind, Target::called(callee, targets)) {
+            (Callee::Bound, Some(t)) => target_body(world, t),
+            (Callee::Bound, None) => world.body_of(callee).map(Cow::Borrowed),
+            (Callee::Fn(id), _) => {
+                let f = &self.m.program.functions[id.index()];
+                let args = f.type_params.iter().map(|p| {
+                    let solved = solved.iter().find(|(n, _)| *n == p.name);
+                    solved.map(|(_, b)| b.clone())
+                });
+                let args = args.collect::<Option<Vec<_>>>();
+                match args.as_deref() {
+                    Some([]) => world.body_at(*id),
+                    Some(args) => world.body_of(&vyrn_lower::spell(&f.name, args)),
+                    None => None,
+                }
+                .map(Cow::Borrowed)
+            }
+            _ => return Err(format!("a call to `{callee}`")),
+        };
+        let body = body.ok_or("a call to a function with no body")?;
+        if targets.is_empty() || matches!(kind, Callee::Bound) {
+            if let (Some(id), Some(Target::Lambda(_, _, Type::Fn(_, ret), _))) =
+                (body.id, targets.first())
+            {
+                self.m.returns.insert(id, (**ret).clone());
+            }
+            return self.run(&body, targets, args);
+        }
+        let unknown = "a call that passes on a function the compiler does not know";
+        let types = body.params.iter().map(|n| &body.names[n.index()].ty);
+        let args = vyrn_lower::core::in_order(types, targets, args).ok_or(unknown)?;
+        let takes = |n: &Name| matches!(body.names[n.index()].ty, Type::Fn(..));
+        let taken = body.params.iter().copied().filter(takes);
+        let bound: Vec<_> = taken.zip(targets.iter().cloned()).collect();
+        let body = vyrn_lower::core::specialize(&body, &bound).ok_or(unknown)?;
+        self.run(&body, targets, &args)
+    }
+
+    /// The value a copy of `arg` is: a kernel holds each value by itself.
+    fn copied(&mut self, arg: &Arg) -> Result<(u32, Scalar), String> {
+        match arg {
+            Arg::Val(v) => {
+                let s = self.type_of(v)?.ok_or("a copy of an untyped value")?;
+                Ok((self.val(v, s)?, s))
+            }
+            Arg::Place(p) => self.read(p),
+        }
     }
 
     /// The value `body` answers for `args`, `None` where it answers nothing.
     fn run(
         &mut self,
-        body: &'p Body,
+        body: &Body,
+        targets: &[Target],
         args: &[(Arg, Capability)],
     ) -> Result<Option<(u32, Scalar)>, String> {
         let (mut buffers, mut values) = (Vec::new(), Vec::new());
@@ -1406,7 +1511,7 @@ impl<'m, 'p> Frame<'m, 'p> {
                 }
             });
         }
-        let callee = self.m.function(body, &buffers)?;
+        let callee = self.m.function(body, targets, &buffers)?;
         let result = self.m.result(body)?;
         let ty = self.returns(result);
         let v = self.value(spv::FUNCTION_CALL, ty, &[&[callee], &values[..]].concat());
@@ -1598,7 +1703,7 @@ impl<'m, 'p> Frame<'m, 'p> {
     }
 
     /// Emits `ss` and returns whether control leaves their end.
-    fn stmts(&mut self, ss: &'p [St]) -> Result<bool, String> {
+    fn stmts(&mut self, ss: &'b [St]) -> Result<bool, String> {
         for s in ss {
             if !self.stmt(s)? {
                 return Ok(false);
@@ -1607,9 +1712,9 @@ impl<'m, 'p> Frame<'m, 'p> {
         Ok(true)
     }
 
-    fn stmt(&mut self, s: &'p St) -> Result<bool, String> {
+    fn stmt(&mut self, s: &'b St) -> Result<bool, String> {
         if let (Some(at), Some(line)) = (self.m.path.last_mut(), line_of(s, self.of)) {
-            at.2 = line;
+            at.line = line;
         }
         match s {
             St::Let(n, rhs) => {
