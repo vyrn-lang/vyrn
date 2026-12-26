@@ -87,13 +87,29 @@ A `modify` or `consume` argument is exclusive: no other argument of the same
 call may name it or a place overlapping it, because the callee could write or
 free the one and then read the other. Places compare by path. `f(p.a, p.b)`
 passes two fields apart; `f(p, p.a)`, `f(p.a, p.a)` and `f(p.a, p.a.b)` overlap.
-A `modify` argument is a `mut` binding or a field of one; an element is not a
-place it reaches. A `.copy()` is a fresh value, not a read: `f(x, x.copy())` is
+A `modify` argument is a `mut` binding, or a field or an element of one. Every
+element of an array is one path, so `f(xs[0], xs[1])` and `f(xs[0], xs)` overlap,
+whatever the indices are. A `.copy()` is a fresh value, not a read: `f(x, x.copy())` is
 accepted. So is a part that owns no heap, which the caller reads before the
 call: `f(xs, xs.length)`. The caller sees the callee's writes after the call
 returns. The receiver of a rebuilding builtin (`xs.copyFrom(xs)`) is put back,
 not consumed, and `xs.append(xs)` is refused, because `append` consumes its
 argument.
+
+A rebuilding builtin (`push`, `append`, `reserve`) hands its receiver's buffer
+to its result. `p.xs = p.xs.push(v)`, which `p.xs.push(v)` abbreviates, puts
+the result back into the place it came from, so the receiver may be any place,
+module state and a `modify` parameter included. Any other use of the result
+takes the receiver, as `consume` does: `let ys = xs.push(v)` and
+`p.a = p.b.push(v)` are refused where the body does not own the receiver or it
+is an element. Two index expressions name one element where they read alike and
+call nothing.
+
+Module state given to a `modify` parameter is exclusive for the whole call.
+With `let mut g`, `f(g)` and `f(g.xs)` are refused where `f`, or anything the
+call runs, reads or stores into `g` by its name. A host import may run any
+`export extern` function, so it counts as what those use. `g` counts whole:
+`f(g.a)` is refused where `f` reads `g.b`.
 
 A `consume` record parameter that the function returns on every path, changed
 only field by field, is the result. The function works in the caller's
@@ -112,6 +128,13 @@ holds: `take(consume p.name)` moves `p.name` and leaves `p` with a hole at
 is refused while the hole is open. A store into `p.name` fills the hole. An element is not a place a take reaches: `consume xs[0]` is
 refused. A part read as a statement, `p.name` or `xs[0].s`, takes nothing and
 leaves no hole.
+
+A `modify` parameter may be taken too, whole or in part, where a store gives
+its place a value again before the function ends: `let o = consume self`, then
+`self = grown(o)`. So a function can match on a value it changes and hand its
+parts on without a copy. Each way out needs the store: a `return`, a `?`, the
+end of the body, and an `await`, where a cancelled wait ends the function. A
+trap ends the program, and nothing reads the place after it.
 
 ## A result is owned, unless the signature lends it
 
@@ -336,6 +359,7 @@ one owner is not enough:
 | A `modify` argument read again in the same call | `` `a` is passed to `bump` as `modify` and read again in the same call `` |
 | A `consume` argument passed again in the same call | `` `x` is consumed by `g(..)`, and `x` is passed to the same call `` |
 | A whole use of a value with a hole | `` `p.name` was taken out of `p` here `` |
+| A `modify` parameter with no value where the function ends | `` `b.s` holds no value where the function ends `` |
 | A must-use value never disposed, or disposed twice | `` `s` is a `Stream<Int64>` and is never disposed `` |
 | A `break` out of a loop that owns must-use elements | `` `t` does not reach every element of `xs`: a `break` or a `return` leaves the rest undisposed `` |
 | A store over a held must-use value | `` `t` holds a must-use value, and a store over it would release it undisposed `` |
@@ -374,13 +398,11 @@ The target is wasm32. A pointer is 4 bytes.
 - A record's fields sit in descending alignment, then by name, whatever order
   its type declares (`in_layout_order` in `vyrn-codegen`). No field pads
   before another.
-- A `read` or `modify` aggregate argument is passed as its address. Only
-  module state that is an aggregate or owns heap can hold it during the call,
-  so the callee uses that address unless it may store into such state (`read`)
-  or read or store any module state (`modify`); then it copies the argument
-  in, and a `modify` one back out at return. A `modify` array whose elements
-  run a declared `release` has no copy: it moves in and back out, and module
-  state that held it is empty until the return. A `consume` aggregate argument is
+- A `read` or `modify` aggregate argument is passed as its address, and the
+  callee uses it there. A `read` one is copied in where the callee may store
+  into module state that can hold it: an aggregate, or state that owns heap.
+  A `modify` argument of one word is loaded at entry and stored back at
+  return. A `consume` aggregate argument is
   used at its address: during the call only the callee touches it, because
   every call passes an out-pointer apart from it, and the caller never reads
   it after. An `export` or `gen` function with an aggregate result copies it.
@@ -416,6 +438,8 @@ Each rule has one home. The names below are the entry points.
   body; `kernel::placement` reports the releases it is missing.
   `Kernel::exclusive` states the exclusivity of a `modify` or `consume`
   argument, by path.
+- `vyrn-lower/src/effects.rs`: what a call may do. `Judged::lend_rules`
+  refuses a call that uses the module state it is given as `modify`.
 - `vyrn-lower/src/kernel/state.rs`: the linear judgment's `State` at one
   point of the walk, as layers over the state a branch forked from.
 - `vyrn-lower/src/typed.rs`: the typed judgment.

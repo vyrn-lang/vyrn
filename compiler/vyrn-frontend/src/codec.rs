@@ -89,6 +89,11 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
     if is_validation(ty) {
         return Err(ty.clone());
     }
+    // Which type an `any P` holds is for its members alone, and text that names
+    // one could name any.
+    if crate::any::of(ty).is_some() {
+        return Err(ty.clone());
+    }
     // A `lazy T` field encodes as `T`: the read forces the thunk. It does not
     // decode: decoded data has no computation to defer.
     if let Type::Lazy(inner) = ty {

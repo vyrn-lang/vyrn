@@ -175,7 +175,7 @@ pub type StateCallees = HashMap<FnId, StateRow>;
 
 /// One frame's callees that may store into module state, each with the
 /// globals it may store into.
-pub type StateRow = Vec<(crate::ast::Name, Vec<String>)>;
+pub type StateRow = Vec<(crate::ast::Name, Vec<crate::ast::Name>)>;
 
 /// One edge release.
 #[derive(Clone, Debug, PartialEq)]

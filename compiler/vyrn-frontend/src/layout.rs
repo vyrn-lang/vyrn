@@ -460,7 +460,7 @@ pub enum Rung {
     /// owning nothing. An owned wider record is rebuilt by the core (`vyrn_lower::core::Builder::fit`).
     Rebuild,
     /// A borrowed record read as a case of a union of records: the tag, then
-    /// its fields, owning nothing. An owned record is moved by the core
+    /// its fields, owning nothing. So is a borrowed value in an `any P`. An owned record is moved by the core
     /// (`vyrn_lower::core::Builder::into_union`), as is an owned [`Rung::Retag`].
     Case,
     /// A borrowed sum read as one with more cases: its tag renumbered.
@@ -534,6 +534,9 @@ pub fn coerce_plan(from: &Type, to: &Type, types: &HashMap<String, TypeDecl>) ->
     }
     // Before the shapes, which say nothing of which case a tag names.
     if crate::types::is_union(to, types) {
+        if crate::any::case(from, to, types).is_some() {
+            return Rung::Case;
+        }
         match (sum_variants(&rf), sum_variants(&rt)) {
             (Some(a), Some(b)) if a != b => {
                 return match a.iter().all(|c| b.contains(c)) {

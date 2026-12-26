@@ -1426,6 +1426,15 @@ impl ProtocolDecl {
         self.methods.iter().any(MethodSig::of_ctor)
     }
 
+    /// The first member that takes the value alone and answers something, by
+    /// which two values of an `any P` may be compared.
+    pub fn reads(&self) -> Option<&MethodSig> {
+        let alone = |r: &Receiver| r.cap == Capability::Read;
+        (self.methods.iter()).find(|m| {
+            m.recv.as_ref().is_some_and(alone) && m.params.is_empty() && m.ret != Type::Unit
+        })
+    }
+
     /// Every type the declaration writes: its members' signatures, the types
     /// their bounds fix, and its associated types' defaults.
     pub fn types_mut(&mut self) -> impl Iterator<Item = &mut Type> {
@@ -3418,8 +3427,8 @@ impl<'a> Speech<'a> {
     }
 
     /// The declaration `linked` as this sentence spells it: an impl method
-    /// `Filterable$Array$filter` as `Array.filter`, and a short function
-    /// ([`short_name`]) as its full one.
+    /// `Filterable$Array$filter` as `Array.filter`, with no operand's key, and
+    /// a short function ([`short_name`]) as its full one.
     pub fn name(&self, linked: &str) -> String {
         let linked = full_name(linked).unwrap_or(linked);
         let written = self.table.written(linked);
@@ -3429,6 +3438,7 @@ impl<'a> Speech<'a> {
             (parts.next(), parts.next(), parts.next(), parts.next())
         {
             if p.starts_with(|c: char| c.is_ascii_uppercase()) {
+                let key = key.split(BY).next().unwrap_or(key);
                 return format!("{key}.{method}");
             }
         }

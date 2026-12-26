@@ -239,6 +239,10 @@ fn chained(st: &State, n: Option<Name>, k: Name) -> bool {
     std::iter::successors(n, |n| st.alias(*n).and_then(|x| x.via)).any(|n| n == k)
 }
 
+/// Where a function hands its `modify` parameters back
+/// ([`Kernel::params_filled`]).
+const RETURNS: &str = "the function ends";
+
 /// A path as a sentence spells it: `.[]` reads `[..]`, any index.
 fn spell(path: &str) -> String {
     path.replace(".[]", "[..]")
@@ -257,7 +261,7 @@ enum Write<'s> {
     Modify(&'s Arg),
     /// The callee may store into these globals
     /// ([`crate::effects::writes_state`]).
-    State(Vec<String>),
+    State(Vec<vyrn_frontend::ast::Name>),
 }
 
 /// Whether a store at `rel`, a path under a container's header, lands in an
@@ -317,13 +321,21 @@ fn writes_of<'s>(
 }
 
 /// The globals the call row `r` may store into: its callee's.
-fn writes_state_of(state: &StateCallees, frame: Option<FnId>, r: &Rhs) -> Vec<String> {
+fn writes_state_of(
+    state: &StateCallees,
+    frame: Option<FnId>,
+    r: &Rhs,
+) -> Vec<vyrn_frontend::ast::Name> {
     state_of(r.callees(), frame, state)
 }
 
 /// The globals the declared releases `runs` may store into, by the effect
 /// judgment of the frame `frame`.
-fn release_state(runs: &[String], frame: Option<FnId>, state: &StateCallees) -> Vec<String> {
+fn release_state(
+    runs: &[String],
+    frame: Option<FnId>,
+    state: &StateCallees,
+) -> Vec<vyrn_frontend::ast::Name> {
     state_of(runs.iter().map(String::as_str), frame, state)
 }
 
@@ -333,7 +345,7 @@ fn state_of<'c>(
     callees: impl IntoIterator<Item = &'c str>,
     frame: Option<FnId>,
     state: &StateCallees,
-) -> Vec<String> {
+) -> Vec<vyrn_frontend::ast::Name> {
     let mut gs = (callees.into_iter())
         .map(|c| crate::effects::writes_state(state, frame, c))
         .reduce(|mut gs, more| {
@@ -494,7 +506,7 @@ impl Writes<'_> {
                 Write::Release(k) => self.alias.contains(&k),
                 Write::State(gs) => match &self.on {
                     Root::N(_) => true,
-                    Root::G(g) => gs.contains(g),
+                    Root::G(g) => gs.iter().any(|w| **w == *g),
                 },
             });
         if hit {
@@ -808,6 +820,8 @@ fn run(
             Some(St::Block { site, .. }) => *site,
             _ => NodeId::NONE,
         };
+        let filled = k.params_filled(&st, RETURNS);
+        k.also(filled);
         let live = st.live();
         let ended = k.scope_end(&mut st, &live, End::Exit(Exit::Block, site));
         k.also(ended);
@@ -1163,7 +1177,7 @@ impl<'b> Kernel<'b> {
         // under a global.
         if let Write::State(gs) = w {
             for g in gs {
-                let whole = Arg::Place(Place::Global(g));
+                let whole = Arg::Place(Place::Global(g.to_string()));
                 self.end(st, Write::Modify(&whole));
             }
             return;
@@ -1335,7 +1349,7 @@ impl<'b> Kernel<'b> {
         &self,
         st: &State,
         args: &[(Arg, Capability)],
-        gs: &[String],
+        gs: &[vyrn_frontend::ast::Name],
     ) -> Result<(), Refusal> {
         let mut after = st.clone();
         self.end(&mut after, Write::State(gs.to_vec()));
@@ -1345,7 +1359,7 @@ impl<'b> Kernel<'b> {
                 Arg::Val(Val::Name(n)) => *n,
                 Arg::Place(p) => match root(p) {
                     (Root::N(n), _) => n,
-                    (Root::G(g), _) if guard!(StateRead, gs.contains(&g)) => {
+                    (Root::G(g), _) if guard!(StateRead, gs.iter().any(|w| **w == *g)) => {
                         let s = self.place_text(p);
                         let place = self.body.spelled(&g);
                         let here = self.here;
@@ -1761,8 +1775,28 @@ impl<'b> Kernel<'b> {
         out
     }
 
+    /// Refuses an exit with a `modify` parameter, or a part of one, still
+    /// taken: the caller goes on to read and release its place.
+    fn params_filled(&self, st: &State, at: &str) -> Result<(), Refusal> {
+        for n in &self.body.params {
+            if !self.owned(*n) || !self.body.names[n.index()].is_modify_param() {
+                continue;
+            }
+            let hole = match st.own(*n) {
+                Own::Gone => Some(""),
+                _ => st.holes(*n).first().map(String::as_str),
+            };
+            if let Some(h) = hole.filter(|_| guard!(ModifyLeftEmpty, true)) {
+                let s = format!("{}{}", self.src(*n), spell(h));
+                return Err(self.refuse(self.here, rule!(ModifyLeftEmpty, s, at)));
+            }
+        }
+        Ok(())
+    }
+
     fn name_end(&mut self, st: &mut State, n: Name, end: End) -> Result<(), Refusal> {
-        if !self.owned(n) {
+        // The caller releases a `modify` parameter ([`Kernel::params_filled`]).
+        if !self.owned(n) || self.body.names[n.index()].is_modify_param() {
             return Ok(());
         }
         if st.own(n) == Own::Static {
@@ -2341,6 +2375,7 @@ impl<'b> Kernel<'b> {
         let mut edge = st.clone();
         self.stmts(&c.rows, &mut edge)?;
         self.here = c.line;
+        self.params_filled(&edge, "a cancelled wait ends the function")?;
         let live = edge.live();
         self.scope_end(&mut edge, &live, End::Exit(Exit::Cancel, c.site))?;
         (self.here, self.stmt, self.by) = (row.0, row.1, row.2);
@@ -2959,6 +2994,8 @@ impl<'b> Kernel<'b> {
                     self.ends(st, s);
                 }
                 let exit = if *is_try { Exit::Try } else { Exit::Return };
+                let filled = self.params_filled(st, RETURNS);
+                self.also(filled);
                 let live = st.live();
                 self.scope_end(st, &live, End::Exit(exit, *site))?;
                 st.ended = true;
