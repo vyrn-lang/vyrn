@@ -9627,7 +9627,11 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
         let full = crate::ast::full_name(callee)?;
         let mut out: Vec<Expr> = Vec::new();
         while let Some(d) = defaults.get(crate::ast::short_name(full, n).as_str()) {
-            let scalar = matches!(d, Expr::Int(..) | Expr::Float(..) | Expr::Bool(..));
+            let literal = |e: &Expr| matches!(e, Expr::Int(..) | Expr::Float(..) | Expr::Bool(..));
+            let scalar = match d {
+                Expr::Unary { expr, .. } => literal(expr),
+                d => literal(d),
+            };
             out.push(scalar.then(|| d.clone())?);
             n += 1;
         }
