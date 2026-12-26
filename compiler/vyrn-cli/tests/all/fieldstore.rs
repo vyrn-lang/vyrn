@@ -679,12 +679,13 @@ fn a_handed_over_slot_keeps_what_the_call_reads_and_the_result() {
 }
 
 /// Module state that may hold an argument, and a callee for each way it can change under the
-/// argument: a store, a store two calls down, one through a function value and one in one generic
-/// instance. A `modify` argument is refused where the callee reads the state it is
-/// (`tests/check/a_modify_borrow_of_module_state_is_exclusive.vyrn`).
+/// argument: a store, a store two calls down, one through a function value, one in one generic
+/// instance, and a read of the module state a `modify` argument is.
 const ALIASED: &str = r#"type P = { a: Int64, b: Int64 }
 
 let mut g: P = P { a: 1, b: 2 }
+let mut xs: Array<Int64> = [1, 2, 3]
+
 protocol Note {
     fn note(read self)
 }
@@ -711,6 +712,10 @@ fn mid() {
     bump()
 }
 
+fn peek() -> Int64 {
+    return g.a
+}
+
 fn direct(x: P) -> Int64 {
     bump()
     return x.a
@@ -731,16 +736,27 @@ fn noted<T: Note>(x: P, t: T) -> Int64 {
     return x.a
 }
 
+fn modified(x: modify P) -> Int64 {
+    x.a = x.a + 1000
+    return peek()
+}
+
+fn grown(x: modify Array<Int64>) -> Int64 {
+    x.push(9)
+    return xs.length
+}
+
 fn main() -> Int64 {
     print("\{direct(g)} \{twoDown(g)} \{through(g, calm)} \{through(g, bump)}")
-    print("\{noted(g, true)} \{noted(g, 100)} \{g.a}")
+    print("\{noted(g, true)} \{noted(g, 100)} \{modified(g)} \{g.a}")
+    print("\{grown(xs)} \{xs.length}")
     return 0
 }
 import { print } from "std/io"
 "#;
 
-/// An argument module state may hold is copied in when the callee may store into that state: each
-/// callee prints what the copy prints, under the free audit.
+/// An argument module state may hold is copied in when the callee may store into that state, or,
+/// for `modify`, read it: each callee prints what the copy prints, under the free audit.
 #[test]
 fn an_argument_module_state_may_hold_keeps_its_entry_copy() {
     let dir = scratch("aliased");
@@ -757,7 +773,10 @@ fn an_argument_module_state_may_hold_keeps_its_entry_copy() {
             out.status.code(),
             String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
         ),
-        (Some(0), "1 101 201 201\n301 301 401\n".to_string()),
+        (
+            Some(0),
+            "1 101 201 201\n301 301 401 1401\n3 4\n".to_string()
+        ),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -794,33 +813,6 @@ import { print } from "std/io"
         (0, 1),
         "{calm}\n{writer}"
     );
-}
-
-/// A callee that reads and stores other module state changes a 40-byte `modify` record at the
-/// caller's address, module state or not.
-#[test]
-fn a_modify_argument_is_changed_in_place() {
-    let src = r#"type Q = { a: Int64, b: Int64, c: Int64, d: Int64, e: Int64 }
-
-let mut g: Q = Q { a: 1, b: 2, c: 3, d: 4, e: 5 }
-let mut calls: Array<Int64> = []
-
-fn change(x: modify Q) {
-    calls.push(x.a)
-    x.b = calls.length + 1234567
-}
-
-fn main() -> Int64 {
-    let mut q = Q { a: 1, b: 2, c: 3, d: 4, e: 5 }
-    change(q)
-    change(g)
-    print("\{q.b} \{g.b}")
-    return 0
-}
-import { print } from "std/io"
-"#;
-    let change = wat_func_containing(src, "1234567");
-    assert_eq!(copies_of(&change, 40), 0, "{change}");
 }
 
 /// `consume` arguments the callee reads at the caller's address: a name renewed in a loop

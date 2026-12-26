@@ -378,8 +378,6 @@ pub struct Walked {
     pub own: Effects,
     /// The globals the frame's own statements store into.
     pub writes: std::collections::BTreeSet<String>,
-    /// The globals the frame's own statements read.
-    pub reads: std::collections::BTreeSet<String>,
     pub calls: Vec<Call>,
     /// The frames of the lambdas it builds, as offsets forward in
     /// `Body::frames` order.
@@ -428,8 +426,6 @@ pub struct Call {
     /// Whether a marked call passes a function value, which the callee may
     /// call; `false` on a call with no mark.
     pub passes: bool,
-    /// Whether the call has a `modify` argument that module state may hold.
-    pub lends: bool,
     pub mark: Mark,
 }
 

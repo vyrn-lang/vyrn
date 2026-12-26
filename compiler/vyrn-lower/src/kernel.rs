@@ -1361,39 +1361,6 @@ impl<'b> Kernel<'b> {
         Ok(())
     }
 
-    /// Refuses a `modify` argument that module state holds where the callee
-    /// reads that state: the callee would find the value half changed. A
-    /// callee that stores into it is [`Kernel::state_args`]'s.
-    fn exclusive_state(
-        &self,
-        st: &State,
-        r: &Rhs,
-        args: &[(Arg, Capability)],
-    ) -> Result<(), Refusal> {
-        for (a, _) in args.iter().filter(|(_, c)| *c == Capability::Modify) {
-            let at = match a {
-                Arg::Place(p) => self.srcs_of(st, p),
-                Arg::Val(Val::Name(n)) => self.srcs_of(st, &Place::Name(*n)),
-                Arg::Val(_) => continue,
-            };
-            for g in at.iter().filter_map(|o| match &o.root {
-                Root::G(g) => Some(g),
-                Root::N(_) => None,
-            }) {
-                let reads = |c: &&str| {
-                    crate::effects::state_callee(self.state, self.body.id, c)
-                        .is_some_and(|c| c.reads.contains(g))
-                };
-                if let Some(callee) = r.callees().find(|c| guard!(ModifyState, reads(c))) {
-                    let (path, fname) = (self.arg_text(st, a), self.callee_text(callee));
-                    let state = self.body.spelled(g);
-                    return Err(self.refuse(self.here, rule!(ModifyState, path, fname, state)));
-                }
-            }
-        }
-        Ok(())
-    }
-
     fn ends(&self, st: &mut State, s: &St) {
         for w in writes_of(s, &self.body.names, self.body.id, self.state) {
             self.end(st, w);
@@ -2330,7 +2297,6 @@ impl<'b> Kernel<'b> {
                 if !gs.is_empty() {
                     self.state_args(st, args, &gs)?;
                 }
-                self.exclusive_state(st, r, args)?;
                 for (i, (a, cap)) in args.iter().enumerate() {
                     if let (Arg::Val(v), Capability::Consume) = (a, cap) {
                         // Only a declared `consume` parameter moves a heapless

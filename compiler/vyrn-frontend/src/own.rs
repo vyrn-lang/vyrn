@@ -168,24 +168,14 @@ pub struct Ownership {
     pub accumulators: std::collections::BTreeSet<String>,
 }
 
-/// Per frame ([`crate::core::Body::id`]), what its callees do with module
-/// state.
+/// Per frame ([`crate::core::Body::id`]), each callee name that may store
+/// into module state, with the globals it may store into. The kernel ends a
+/// borrow of one of them at the call.
 pub type StateCallees = HashMap<FnId, StateRow>;
 
-/// One frame's callees that the kernel asks about module state.
-pub type StateRow = Vec<StateCallee>;
-
-/// What a call of one callee may do with module state, by the effect judgment.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StateCallee {
-    pub callee: crate::ast::Name,
-    /// The globals it may store into. The call ends every borrow of one.
-    pub writes: Vec<String>,
-    /// The globals it may read, where the frame gives it a `modify` argument
-    /// that module state may hold ([`crate::effects::Call::lends`]): such an
-    /// argument is exclusive. Empty at any other callee.
-    pub reads: Vec<String>,
-}
+/// One frame's callees that may store into module state, each with the
+/// globals it may store into.
+pub type StateRow = Vec<(crate::ast::Name, Vec<String>)>;
 
 /// One edge release.
 #[derive(Clone, Debug, PartialEq)]

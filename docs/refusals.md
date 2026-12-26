@@ -2166,14 +2166,6 @@ a lambda body may not contain another lambda literal in v1 (line {line})
 
 [Example](../compiler/vyrn-cli/tests/check/a_modify_of_module_state_beside_its_element_is_refused.vyrn)
 
-## ModifyState
-
-`{path}` is passed to `{fname}` as `modify`, and `{fname}` reads `{state}`: a `modify` borrow is exclusive
-
-- Fix: read what `{fname}` needs of `{state}` before the call, and pass it
-
-[Example](../compiler/vyrn-cli/tests/check/a_modify_borrow_of_module_state_is_exclusive.vyrn)
-
 ## UnterminatedString
 
 unterminated string literal
