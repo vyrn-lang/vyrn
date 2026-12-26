@@ -13,7 +13,7 @@ Type::Omit	2	2	0	4	0	0	8
 Type::Pick	2	2	0	4	0	0	8
 Type::Merge	2	2	0	4	0	0	8
 Type::Partial	2	2	0	4	0	0	8
-Type::Enum	15	3	9	13	1	0	41
+Type::Enum	15	3	7	13	1	0	39
 Type::Param	38	3	2	5	7	2	57
 Type::App	34	9	39	48	8	5	143
 Type::Order	9	1	0	2	0	0	12
@@ -23,4 +23,4 @@ Type::Fn	29	4	20	10	2	0	65
 Type::Lazy	5	2	2	6	0	0	15
 Type::Never	3	3	3	1	1	0	11
 Type::Err	96	1	0	4	2	0	103
-all	419	64	257	253	44	21	1058
+all	419	64	255	253	44	21	1056

@@ -2011,7 +2011,7 @@ examples/option.vyrn	0	cbf29ce484222325	20	18	38a3fc8542ccc105
 examples/options.vyrn	0	cbf29ce484222325	20	17	4f4d4370bb1082ac
 examples/own_fn_beside_imported_variant.vyrn	0	cbf29ce484222325	20	20	3d8ab7fdd59aac8d
 examples/ownedcontainer.vyrn	0	cbf29ce484222325	20	19	386491657d8867ac
-examples/ownedmoves.vyrn	0	cbf29ce484222325	20	17	ca0b62e1925dc84e
+examples/ownedmoves.vyrn	0	cbf29ce484222325	20	19	ef584dde6b4e3ba4
 examples/ownership.vyrn	0	cbf29ce484222325	20	18	756a611c53c4d1de
 examples/ownnames.vyrn	0	cbf29ce484222325	20	17	7295acbbc500453e
 examples/pages/index.vyrn	0	cbf29ce484222325	20	18	c730a426f17ddffb
@@ -2071,6 +2071,7 @@ examples/release_one_match_of_two.vyrn	0	cbf29ce484222325	20	18	55a98072da460ff5
 examples/releaseacrossexit.vyrn	0	cbf29ce484222325	20	19	191038444ffde549
 examples/releaseacrosstry.vyrn	0	cbf29ce484222325	20	19	890d428fac09dca5
 examples/releasepayloads.vyrn	0	cbf29ce484222325	20	19	63a86c6fd7f4ffe4
+examples/releaserest.vyrn	0	cbf29ce484222325	20	19	321009b6462d1713
 examples/renamed_apart_local.vyrn	0	cbf29ce484222325	20	17	0e8606271edf1f31
 examples/reservewrap.vyrn	0	cbf29ce484222325	20	9	50fa71189276e6c2
 examples/rest.vyrn	0	cbf29ce484222325	20	18	024cf9441df6e0e5

@@ -1087,7 +1087,7 @@ examples/matchown.vyrn	unwrapWords	yes	no, `w` is Wrap, not an integer, Float32,
 examples/matchown.vyrn	byReturn	yes	no, its effect set is alloc
 examples/matchown.vyrn	attrKey	yes	no, its effect set is alloc
 examples/matchown.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
-examples/matchown.vyrn	Wrap.release	yes	no, it is recursive
+examples/matchown.vyrn	Wrap.release	yes	no, `self` is Empty | Words, not an integer, Float32, Bool or a read array of one
 examples/maxof.vyrn	maxOf	yes	yes, emulated Int64
 examples/maxof.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/membench.vyrn	pad	yes	no, the result is String, not an integer, Float32, Bool or a read array of one
@@ -1577,6 +1577,21 @@ examples/releaseacrosstry.vyrn	Ring.release	yes	no, its effect set is alloc, wri
 examples/releasepayloads.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/releasepayloads.vyrn	Node.release	yes	no, its effect set is alloc, write-output
 examples/releasepayloads.vyrn	Leaf.release	yes	no, its effect set is alloc, write-output
+examples/releaserest.vyrn	lamp	yes	no, its effect set is alloc, write-output
+examples/releaserest.vyrn	room	yes	no, its effect set is alloc, write-output
+examples/releaserest.vyrn	rooms	yes	no, its effect set is alloc, write-output
+examples/releaserest.vyrn	unions	yes	no, its effect set is alloc, write-output
+examples/releaserest.vyrn	chain	yes	no, its effect set is alloc, write-output
+examples/releaserest.vyrn	shelves	yes	no, its effect set is alloc, write-output
+examples/releaserest.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/releaserest.vyrn	Lamp.release	yes	no, its effect set is alloc, write-output
+examples/releaserest.vyrn	Room.release	yes	no, its effect set is alloc, write-output
+examples/releaserest.vyrn	Said.release	yes	no, its effect set is alloc, write-output
+examples/releaserest.vyrn	Kept.release	yes	no, its effect set is write-output
+examples/releaserest.vyrn	Seen.release	yes	no, its effect set is alloc, write-output
+examples/releaserest.vyrn	Chain.release	yes	no, its effect set is alloc, write-output
+examples/releaserest.vyrn	Shelf.release	yes	no, its effect set is unknown
+examples/releaserest.vyrn	describe	yes	no, its effect set is unknown
 examples/renamed_apart_local.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/reservewrap.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/rest.vyrn	handle	no, it keeps a where rule check	no, its effect set is alloc, module-state, trap
