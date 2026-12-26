@@ -6419,7 +6419,12 @@ impl<'a> Builder<'a> {
     /// Makes a refusal about the value `a ?? b` hands on quote it as `a`, the
     /// scrutinee the reader wrote.
     fn name_success(&mut self, p: &Pattern, binds: &[Name], scrutinee: &Expr) {
-        if let (Pattern::Success(_), [n]) = (p, binds) {
+        let (Pattern::Success(_), [n]) = (p, binds) else {
+            return;
+        };
+        // Only a borrow of heap is ever refused.
+        let info = &self.body.names[n.index()];
+        if info.borrow && self.owns(&info.ty) {
             self.body.names[n.index()].path = self.reader_path(scrutinee);
         }
     }
