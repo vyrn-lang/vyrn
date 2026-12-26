@@ -1,0 +1,14 @@
+// Equal values hash alike. A type that says for itself when two are equal has
+// no implied `hash`, which would read the fields its `eq` passes over.
+type Name = { text: String }
+
+impl Eq for Name {
+    fn eq(self, other: Name) -> Bool {
+        return self.text.byteLength == other.text.byteLength
+    }
+}
+
+fn main() -> Int64 {
+    let m: Map<Name, Int64> = [:]
+    return m.length
+}

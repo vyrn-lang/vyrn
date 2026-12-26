@@ -21,6 +21,7 @@ pub mod floor;
 pub mod fmt;
 pub mod gen;
 pub mod hash;
+pub mod implied;
 pub mod laws;
 pub mod layout;
 pub mod lexer;
@@ -146,8 +147,7 @@ pub fn check_and_synthesize(
         (order::name(program).into_iter())
             .map(|(line, r)| diagnostics::Diagnostic::refusal(line, 0, "check", r)),
     );
-    let ((mut diags, derived, mut refused), binders, record) =
-        checker::check_accum_with_sites(program);
+    let ((mut diags, derived, mut refused), binders, record) = checker::check_implied(program);
     if let Some((_, opts, resolver)) = linker {
         loader::name_std_homes(&mut diags, opts, resolver);
     }

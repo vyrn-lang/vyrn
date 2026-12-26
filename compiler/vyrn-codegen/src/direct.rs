@@ -10429,11 +10429,16 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<(), String> {
         let f = ftypes::type_key(key_t)
             .map(|key| ftypes::impl_method_name(role.name(), &key, role.member(0)));
-        let Some(sig) = f.as_ref().and_then(|f| self.cx.sigs.get(f)).cloned() else {
-            return unsupported(
-                &format!("the `{}` impl of the key `{key_t}`", role.name()),
-                line,
-            );
+        let of = f.as_deref().unwrap_or_default();
+        let sig = match (self.cx.sigs.get(of), self.cx.generics.get(of)) {
+            (Some(sig), _) => sig.clone(),
+            (None, Some(f)) => self.generic_sig(m, f, &vec![key_t.clone(); args.len()], line)?,
+            (None, None) => {
+                return unsupported(
+                    &format!("the `{}` impl of the key `{key_t}`", role.name()),
+                    line,
+                )
+            }
         };
         for (a, param) in args.iter().zip(&sig.params) {
             self.push_place(b, Place::Local(*a), key_t, line)?;

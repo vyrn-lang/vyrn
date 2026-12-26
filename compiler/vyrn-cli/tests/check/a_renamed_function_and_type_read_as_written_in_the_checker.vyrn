@@ -1,7 +1,7 @@
 // A refusal quotes a function and a type as the reader wrote them, though
 // the loader renamed both apart from the import's.
 import { run } from "./a_module_with_a_function_and_a_type_a_root_also_names.vyrn"
-type Cfg = { n: Int64 }
+type Cfg = { n: Int64, f: fn(Int64) -> Int64 }
 fn helper(n: Int64) -> Int64 { return n }
 fn grow(xs: modify Array<Int64>) { xs.push(1) }
 let c: Cfg = 5

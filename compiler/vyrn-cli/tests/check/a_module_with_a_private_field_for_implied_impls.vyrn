@@ -1,0 +1,14 @@
+/// A type one field of which only this module reads.
+export type Shut = { export a: Int64, b: Int64 }
+
+export fn shut() -> Shut {
+    return Shut { a: 1, b: 2 }
+}
+
+export fn alike(x: Shut, y: Shut) -> Bool {
+    return x == y
+}
+
+fn main() -> Int64 {
+    return if alike(shut(), shut()) { 0 } else { 1 }
+}

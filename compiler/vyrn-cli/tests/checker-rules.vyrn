@@ -639,13 +639,13 @@ test "arms" {
     let r = match B { B => 1 }
     assertEq(r, 1)
 }
-// `Show` on `print` and `toString` is the typed judgment's: a record
-// with no `impl Show`, and a type parameter with no `Show` bound. `fromJson`
-// has no witness here: a program the checker refuses that calls it is not
+// `Show` on `print` and `toString`: a record that holds a function, and a
+// type parameter with no `Show` bound. `fromJson` has no witness here: its
+// bound is the typed judgment's, and a program the checker refuses is not
 // built for the judgment.
-type Plain = { x: Int64 }
+type Plain = { x: Int64, f: fn(Int64) -> Int64 }
 fn printPlain() -> Int64 {
-    print(Plain { x: 1 })
+    print(Plain { x: 1, f: x -> x })
     return 0
 }
 fn labelOf<T>(x: T) -> String {

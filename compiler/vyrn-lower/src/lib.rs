@@ -625,6 +625,28 @@ impl<'a, 'r> Walk<'a, 'r> {
         self.member_instance(owned, 0, &ty);
     }
 
+    /// Follows the `Hashable` and `Eq` members a map `e` calls on its keys,
+    /// where the key's impls are generic: an instance is reached by no
+    /// written call.
+    fn key_calls(&mut self, e: &Expr) {
+        use vyrn_frontend::prelude::Role::{Eq, Hashable};
+        if !self.impls.any_of(Hashable.name()) {
+            return;
+        }
+        let key = (self.recorded.node_types.get(&e.id())).and_then(|t| t.map_of());
+        let Some(key) = key.map(|(k, _)| apply(k, &self.chain)) else {
+            return;
+        };
+        for role in [Hashable, Eq] {
+            let imp = vyrn_frontend::types::type_key(&key)
+                .and_then(|k| self.impls.get(role.name(), &k))
+                .filter(|i| !i.type_params.is_empty());
+            if imp.is_some() {
+                self.member_instance(role, 0, &key);
+            }
+        }
+    }
+
     /// Follows member `m` of `role`'s impl for `ty`, instantiated at `ty`,
     /// where the impl exists.
     fn member_instance(&mut self, role: vyrn_frontend::prelude::Role, m: usize, ty: &Type) {
@@ -963,8 +985,9 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
 
     fn after_expr(&mut self, e: &'a Expr, _: &std::collections::HashSet<String>) {
         // An operator on a user type calls its `Eq`, `Ord`, `Add` or `Mul`
-        // member, `x.length` its `Length` member, and a string literal of a
-        // user type its `FromString` member: no written call records them.
+        // member, `x.length` its `Length` member, `print(x)` its `Show` member,
+        // and a string literal of a user type its `FromString` member: no
+        // written call records them.
         if let Expr::Binary { op, lhs, rhs, .. } = e {
             self.operator_call(*op, lhs, rhs);
         }
@@ -976,6 +999,9 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
                 Some((vyrn_frontend::prelude::Role::Length, &**expr))
             }
             Expr::Str(..) => Some((vyrn_frontend::prelude::Role::FromString, e)),
+            Expr::Call { name, args, .. } if vyrn_frontend::prelude::renders(name) => {
+                (args.first()).map(|a| (vyrn_frontend::prelude::Role::Show, a))
+            }
             _ => None,
         };
         if let Some((role, recv)) = member.filter(|(r, _)| self.impls.any_of(r.name())) {
@@ -983,6 +1009,7 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
                 self.member_instance(role, 0, &ty);
             }
         }
+        self.key_calls(e);
         // `?` on a failure returns the frame's result through its `fail`.
         if matches!(e, Expr::Try { .. }) && self.declares_fallible() {
             let rt = match self.lambda_rets.last() {

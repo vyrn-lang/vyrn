@@ -1,9 +1,10 @@
 /// What the built-in types can do: each protocol impl the compiler supplies,
-/// whose members are intrinsic. The compiler reads them from a table written
-/// from this module (`prelude::BUILT_IN`), and no module imports it. Only
-/// a compile whose clauses state an opaque atom lexes it, for the clause of
-/// a member no call spells (`prelude::built_in_member`). A program may not
-/// implement these protocols for these types again.
+/// whose members are intrinsic, and the `Eq` and `Show` impls of the arrays
+/// and the map, which a program that uses one is given. The compiler reads
+/// the first from a table written from this module (`prelude::BUILT_IN`), and
+/// no module imports it. Only a compile whose clauses state an opaque atom, or
+/// one that uses an impl with a body, lexes it. A program may not implement a
+/// protocol again for a type whose impl here is intrinsic.
 
 /// `xs[i]` reads the element at `i`. `Array<T, N>` and `SmallArray<T, N>`
 /// have the home and the impls of `Array<T>`.
@@ -785,3 +786,130 @@ impl<T> Scoped for Stream<T> {}
 /// A task has one owner, which joins or cancels it, so module state and a
 /// forked call's result hold none.
 impl<T> Scoped for Task<T> {}
+
+/// Two arrays are equal when they hold equal elements in one order.
+impl<T: Eq> Eq for Array<T> {
+    fn eq(self, other: Array<T>) -> Bool {
+        if self.length != other.length {
+            return false
+        }
+        for i in 0..self.length {
+            if self[i] != other[i] {
+                return false
+            }
+        }
+        return true
+    }
+}
+
+/// Two inline arrays are equal when their elements are, in order.
+impl<T: Eq, N: UInt32> Eq for Array<T, N> {
+    fn eq(self, other: Array<T, N>) -> Bool {
+        for i in 0..self.length {
+            if self[i] != other[i] {
+                return false
+            }
+        }
+        return true
+    }
+}
+
+/// Two small arrays are equal when they hold equal elements in one order.
+impl<T: Eq, N: UInt32> Eq for SmallArray<T, N> {
+    fn eq(self, other: SmallArray<T, N>) -> Bool {
+        if self.length != other.length {
+            return false
+        }
+        for i in 0..self.length {
+            if self[i] != other[i] {
+                return false
+            }
+        }
+        return true
+    }
+}
+
+/// Two maps are equal when they hold equal values at the same keys, in any
+/// order.
+impl<K: Hashable, V: Eq> Eq for Map<K, V> {
+    fn eq(self, other: Map<K, V>) -> Bool {
+        if self.length != other.length {
+            return false
+        }
+        for k in self {
+            let same = match self[k] {
+                Some(v) => match other[k] {
+                    Some(w) => v == w,
+                    None => false,
+                },
+                None => false,
+            }
+            if !same {
+                return false
+            }
+        }
+        return true
+    }
+}
+
+/// `[1, 2, 3]`: each element as its own `Show` writes it.
+impl<T: Show> Show for Array<T> {
+    fn toString(self) -> String {
+        let mut text = "["
+        for i in 0..self.length {
+            if i > 0 {
+                text = text + ", "
+            }
+            text = text + self[i].toString()
+        }
+        return text + "]"
+    }
+}
+
+/// `[1, 2, 3]`: each element as its own `Show` writes it.
+impl<T: Show, N: UInt32> Show for Array<T, N> {
+    fn toString(self) -> String {
+        let mut text = "["
+        for i in 0..self.length {
+            if i > 0 {
+                text = text + ", "
+            }
+            text = text + self[i].toString()
+        }
+        return text + "]"
+    }
+}
+
+/// `[1, 2, 3]`: each element as its own `Show` writes it.
+impl<T: Show, N: UInt32> Show for SmallArray<T, N> {
+    fn toString(self) -> String {
+        let mut text = "["
+        for i in 0..self.length {
+            if i > 0 {
+                text = text + ", "
+            }
+            text = text + self[i].toString()
+        }
+        return text + "]"
+    }
+}
+
+/// `[a: 1, b: 2]` in the order of the keys, and `[:]` for an empty map.
+impl<K: Hashable + Show, V: Show> Show for Map<K, V> {
+    fn toString(self) -> String {
+        if self.length == 0 {
+            return "[:]"
+        }
+        let mut text = "["
+        for k in self {
+            if text.byteLength > 1 {
+                text = text + ", "
+            }
+            text = text + k.toString() + ": "
+            if let Some(v) = self[k] {
+                text = text + v.toString()
+            }
+        }
+        return text + "]"
+    }
+}

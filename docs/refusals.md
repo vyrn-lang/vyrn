@@ -263,6 +263,8 @@ duplicate {noun} name {name:?} (already declared on line {prev})
 
 `{key}` holds a float, and a `Map` key must hash and compare by equality: `NaN != NaN`, and `+0.0 == -0.0` would hash apart
 
+[Example](../compiler/vyrn-cli/tests/check/an_implied_impl_needs_every_field_and_reads_it.vyrn)
+
 ## MapKeyNeedsEq
 
 `{key}` owns heap or a payload, so a `Map` compares its keys through `impl Eq for {key}`, which it lacks
@@ -524,6 +526,8 @@ field `{k}` is not in the transformer's base record
 ## MapKeyNeedsHashable
 
 `{key}` can be a `Map` key once it declares the obligation: `impl Hashable for {key}`; equal values must return equal hashes
+
+[Example](../compiler/vyrn-cli/tests/check/a_key_with_its_own_eq_writes_its_hash.vyrn)
 
 ## MapKeyType
 
@@ -2057,7 +2061,7 @@ extern fn `{func}` parameter `{param}` may not be `consume`: the caller across t
 
 `{shown}` needs a number, Bool, or String, found {found}: say how it renders with `impl Show for {key}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_renamed_function_and_type_read_as_written_in_the_checker.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/an_implied_impl_needs_every_field_and_reads_it.vyrn)
 
 ## LambdaAssignsCapture
 

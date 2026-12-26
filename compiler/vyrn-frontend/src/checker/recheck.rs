@@ -455,6 +455,7 @@ impl Checker<'_> {
 fn in_unit(r: &Recorded, unit: u32) -> Recorded {
     let at = |k: &crate::ast::NodeId| k.in_unit(unit);
     Recorded {
+        asks: r.asks.clone(),
         node_types: (r.node_types.iter())
             .map(|(k, t)| (at(k), t.clone()))
             .collect(),

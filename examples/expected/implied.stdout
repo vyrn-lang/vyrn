@@ -1,0 +1,18 @@
+Point { x: 1, name: a }
+true
+true
+Ring { radius: 2, at: Point { x: 3, name: c } } and Dot
+false
+Node { left: Leaf, value: 1, right: Node { left: Leaf, value: 2, right: Leaf } }
+true
+false
+Report { days: [4 C], range: [1, 4], notes: [wind: 3, rain: 4], best: Some { value: 4 C }, saved: Err { value: full } }
+true
+false
+true
+[Point { x: 1, name: a }, Point { x: 1, name: a }]
+false
+[:]
+true
+[Pair { first: 1, second: k }: 2]
+[Some { value: 1 }: 2, None: 1]

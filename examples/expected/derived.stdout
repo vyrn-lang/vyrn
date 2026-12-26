@@ -14,7 +14,7 @@ true
 false
 true
 Point(x: 2, name: 'a')
-Pair(0: 4, 1: 'q')
+Pair(key: 4, name: 'q')
 Dot()
 5
 0

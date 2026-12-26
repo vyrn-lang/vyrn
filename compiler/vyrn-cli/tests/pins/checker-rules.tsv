@@ -116,8 +116,6 @@ checker-rules.vyrn:618:13: `match` is missing variant `A`
 checker-rules.vyrn:622:13: `match` is missing variant `Just`
 checker-rules.vyrn:626:34: `match` is missing variant `A`
 checker-rules.vyrn:634:17: duplicate `A` arm
-checker-rules.vyrn:648:5: `print` needs a number, Bool, or String, found Plain: say how it renders with `impl Show for Plain`
-checker-rules.vyrn:652:16: `toString` needs a number, Bool, or String, found T
 checker-rules.vyrn:664:12: `declaredOne` expects 1 argument(s), got 2
 checker-rules.vyrn:667:12: `declaredOne` declares no type parameters, so it takes no type arguments
 checker-rules.vyrn:670:12: `declaredGeneric` takes 1 type argument(s), got 2
@@ -166,6 +164,8 @@ checker-rules.vyrn:320:13: cannot infer the element type of `[]`; annotate it, e
 checker-rules.vyrn:444:13: cannot infer the type of `None`; add an annotation (e.g. `let x: Option<Int64> = None;`)
 checker-rules.vyrn:574:13: call to unknown function `Label`
 checker-rules.vyrn:582:13: call to unknown function `Label`
+checker-rules.vyrn:648:5: `print` needs a number, Bool, or String, found Plain: say how it renders with `impl Show for Plain`
+checker-rules.vyrn:652:16: `toString` needs a number, Bool, or String, found T
 checker-rules.vyrn:862:12: `addPair` is a local of type Int64, not a function
   fix: rename the local to call the function `addPair`
 checker-rules.vyrn:868:14: `clz` needs Int32, UInt32, Int64 or UInt64, found Float64

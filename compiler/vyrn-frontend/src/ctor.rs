@@ -724,9 +724,10 @@ pub fn before_check(program: &mut Program) -> Vec<crate::diagnostics::Diagnostic
 /// members ([`forwarded`]). The members join the impl and, flattened, the
 /// program, as the parser's do; any other impl is left for the checker to
 /// refuse.
-fn derive_members(program: &mut Program) {
+pub fn derive_members(program: &mut Program) {
     let at = program.functions.len();
     let mut made: Vec<(usize, usize)> = Vec::new();
+    let mut own_types = None;
     for (i, imp) in program.impls.iter().enumerate() {
         if !imp.methods.is_empty() || !imp.places.is_empty() || imp.is_built_in() {
             continue;
@@ -753,24 +754,32 @@ fn derive_members(program: &mut Program) {
         let Some(key) = crate::types::type_key(&imp.ty) else {
             continue;
         };
-        let Some(td) = program.type_decls.iter().find(|d| d.name == *key) else {
+        // `Option` and `Result` are declared in their homes alone.
+        let declared = match crate::sums::named(&key) {
+            Some(sum) => sum.declared(),
+            None => &program.type_decls,
+        };
+        let Some(td) = declared.iter().find(|d| d.name == *key) else {
             continue;
         };
-        let types = matches!(td.base, Type::Union(_))
-            .then(|| crate::types::decl_index(&program.type_decls));
-        let sum = types.as_ref().and_then(|types| {
-            let ms = crate::types::written_cases(&td.base, types)?;
-            Some(crate::types::sum_of_cases(&ms, types))
-        });
-        let members: Option<Vec<Function>> = match (&types, derives) {
-            (Some(types), []) => forwarded(program, imp, decl, types).and_then(Result::ok),
-            _ => (decl.methods.iter())
-                .map(|sig| {
-                    let d = derives.iter().find(|d| d.member == sig.name)?;
-                    let base = sum.as_ref().unwrap_or(&td.base);
-                    derived_member(imp, &decl.assoc, sig, d, &td.name, base)
-                })
-                .collect(),
+        let ambient;
+        let types = match std::ptr::eq(declared, &program.type_decls[..]) {
+            true => own_types.get_or_insert_with(|| crate::types::decl_index(declared)),
+            false => {
+                ambient = crate::types::decl_index(declared);
+                &ambient
+            }
+        };
+        let members: Option<Vec<Function>> = match (&td.base, derives) {
+            (Type::Union(_), []) => forwarded(program, imp, decl, types).and_then(Result::ok),
+            _ => Shape::of(td, types).and_then(|shape| {
+                (decl.methods.iter())
+                    .map(|sig| {
+                        let d = derives.iter().find(|d| d.member == sig.name)?;
+                        derived_member(imp, &decl.assoc, sig, d, &shape)
+                    })
+                    .collect()
+            }),
         };
         let Some(members) = members else { continue };
         made.push((i, members.len()));
@@ -1005,14 +1014,44 @@ fn forwarded_to(
     decl.methods.iter().map(member).collect()
 }
 
-/// The member `sig` of `imp` that `d` derives over the type `name` of `base`.
+/// What a derivation folds over: each record the type is, its name and its
+/// fields, leaving out a field whose type has one value, as the record's
+/// literal does.
+struct Shape {
+    /// Whether a value is matched to tell which case it is.
+    union: bool,
+    cases: Vec<(String, Vec<String>)>,
+}
+
+impl Shape {
+    /// The shape of `td`, a record or a union of records; `None` for any other
+    /// declaration.
+    fn of(td: &TypeDecl, types: &dyn crate::types::Decls) -> Option<Shape> {
+        let stored = |t: &Type| -> Vec<String> {
+            let fields = crate::types::case_fields(t, types);
+            fields.into_iter().map(|f| f.name).collect()
+        };
+        let cases = match &td.base {
+            t @ Type::Record(_) => vec![(td.name.clone(), stored(t))],
+            t => (crate::types::written_cases(t, types)?.iter())
+                .map(|m| {
+                    let name = crate::types::decl_name(m).unwrap_or_default();
+                    (name.to_string(), stored(m))
+                })
+                .collect(),
+        };
+        let union = !matches!(td.base, Type::Record(_));
+        Some(Shape { union, cases })
+    }
+}
+
+/// The member `sig` of `imp` that `d` derives over `shape`.
 fn derived_member(
     imp: &ImplBlock,
     assoc: &[(String, Option<Type>)],
     sig: &crate::ast::MethodSig,
     d: &crate::ast::Derive,
-    name: &str,
-    base: &Type,
+    shape: &Shape,
 ) -> Option<Function> {
     let recv = sig.recv.as_ref()?;
     let line = imp.line;
@@ -1100,15 +1139,20 @@ fn derived_member(
     // Each is bound only where its clause names it.
     let named_tag = d.start.binders.len() > 1;
     let named_at = d.field.binders.len() > 3 + usize::from(other.is_some());
+    let named_count =
+        d.start.binders.len() > 2 || (d.finish.as_ref()).is_some_and(|f| f.binders.len() > 1);
     let fold = |name: &str, tag: usize, parts: Vec<(Expr, Option<Expr>, String)>| {
         let mut stmts = Vec::new();
         if named_tag {
             stmts.push(index("@tag".into(), tag));
         }
-        let tag = Expr::var("@tag", line);
-        let start = at(&d.start.body, &d.start.binders, &[Expr::str(name), tag]);
-        stmts.push(bind(0, start));
         let n = parts.len();
+        if named_count {
+            stmts.push(index("@count".into(), n));
+        }
+        let (tag, count) = (Expr::var("@tag", line), Expr::var("@count", line));
+        let with = [Expr::str(name), tag, count.clone()];
+        stmts.push(bind(0, at(&d.start.body, &d.start.binders, &with)));
         for (k, (a, b, field)) in parts.into_iter().enumerate() {
             let mut with = vec![Expr::var(accs(k), line), a];
             with.extend(b);
@@ -1134,7 +1178,7 @@ fn derived_member(
         }
         let done = Expr::var(accs(n), line);
         let done = match &d.finish {
-            Some(f) => at(&f.body, &f.binders, &[done]),
+            Some(f) => at(&f.body, &f.binders, &[done, count]),
             None => done,
         };
         stmts.push(Stmt::ret(done, line));
@@ -1142,28 +1186,25 @@ fn derived_member(
     };
     let this = || Expr::var("self", line);
     let that = |o: &str| Expr::var(o, line);
-    let body = match base {
-        Type::Record(fields) => fold(
+    let body = match &shape.cases[..] {
+        [(name, fields)] if !shape.union => fold(
             name,
             0,
             (fields.iter())
                 .map(|f| {
-                    let a = Expr::field(this(), &f.name, line);
-                    let b = other
-                        .as_deref()
-                        .map(|o| Expr::field(that(o), &f.name, line));
-                    (a, b, f.name.clone())
+                    let a = Expr::field(this(), f, line);
+                    let b = other.as_deref().map(|o| Expr::field(that(o), f, line));
+                    (a, b, f.clone())
                 })
                 .collect(),
         ),
-        Type::Enum(variants) => {
-            let binders = |tag: &str, v: &crate::ast::EnumVariant| -> Vec<crate::ast::Binder> {
-                (0..v.payload.len())
+        variants => {
+            let binders = |tag: &str, fields: &[String]| -> Vec<crate::ast::Binder> {
+                (0..fields.len())
                     .map(|k| crate::ast::Binder::synthetic(format!("@{tag}{k}")))
                     .collect()
             };
-            let pattern =
-                |v: &crate::ast::EnumVariant, xs| crate::ast::Pattern::variant(v.name.clone(), xs);
+            let pattern = |name: &str, xs| crate::ast::Pattern::variant(name.to_string(), xs);
             let arm = |pattern, body| {
                 crate::ast::MatchArm::new(pattern, crate::ast::ArmBody::Block(block(body)))
             };
@@ -1175,11 +1216,13 @@ fn derived_member(
                 line,
                 id: Id::NEW,
             };
-            let payload = |xs: &[crate::ast::Binder], ys: Option<&[crate::ast::Binder]>| {
-                (xs.iter().enumerate())
-                    .map(|(k, x)| {
+            let payload = |fields: &[String],
+                           xs: &[crate::ast::Binder],
+                           ys: Option<&[crate::ast::Binder]>| {
+                (xs.iter().zip(fields).enumerate())
+                    .map(|(k, (x, field))| {
                         let y = ys.map(|ys| Expr::var(&ys[k].name, line));
-                        (Expr::var(&x.name, line), y, k.to_string())
+                        (Expr::var(&x.name, line), y, field.clone())
                     })
                     .collect::<Vec<_>>()
             };
@@ -1194,9 +1237,9 @@ fn derived_member(
             if let (Some(o), Some(c)) = (other.as_deref(), apart) {
                 if c.binders.len() > 1 {
                     let arms = (variants.iter().enumerate())
-                        .map(|(t, v)| {
+                        .map(|(t, (name, fields))| {
                             crate::ast::MatchArm::new(
-                                pattern(v, binders("z", v)),
+                                pattern(name, binders("z", fields)),
                                 crate::ast::ArmBody::Expr(Expr::int(t as i64)),
                             )
                         })
@@ -1209,14 +1252,14 @@ fn derived_member(
                 }
             }
             let arms = (variants.iter().enumerate())
-                .map(|(t, v)| {
-                    let xs = binders("x", v);
+                .map(|(t, (name, fields))| {
+                    let xs = binders("x", fields);
                     let body = match (other.as_deref(), apart) {
-                        (None, _) => fold(&v.name, t, payload(&xs, None)),
+                        (None, _) => fold(name, t, payload(fields, &xs, None)),
                         (Some(o), apart) => {
-                            let ys = binders("y", v);
-                            let same = fold(&v.name, t, payload(&xs, Some(&ys)));
-                            let mut inner = vec![arm(pattern(v, ys), same)];
+                            let ys = binders("y", fields);
+                            let same = fold(name, t, payload(fields, &xs, Some(&ys)));
+                            let mut inner = vec![arm(pattern(name, ys), same)];
                             if let Some(c) = apart {
                                 let tags = [Expr::int(t as i64), Expr::var(that_tag, line)];
                                 let give = at(&c.body, &c.binders, &tags);
@@ -1228,18 +1271,18 @@ fn derived_member(
                             vec![Stmt::expr(matching(that(o), inner, true))]
                         }
                     };
-                    arm(pattern(v, xs), body)
+                    arm(pattern(name, xs), body)
                 })
                 .collect();
             stmts.push(Stmt::expr(matching(this(), arms, true)));
             stmts
         }
-        _ => return None,
     };
     Some(Function {
         type_params: imp.type_params.clone(),
         type_bounds: imp.type_bounds.clone(),
         line,
+        module: imp.module.clone(),
         ..Function::synth(sig.name.clone(), params, ret, body)
     })
 }

@@ -1,0 +1,7 @@
+an_implied_impl_needs_every_field_and_reads_it.vyrn:25:39: `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found Job and Job
+an_implied_impl_needs_every_field_and_reads_it.vyrn:27:18: `print` needs a number, Bool, or String, found Outer: say how it renders with `impl Show for Outer`
+an_implied_impl_needs_every_field_and_reads_it.vyrn:29:41: `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found Shut and Shut
+an_implied_impl_needs_every_field_and_reads_it.vyrn:31:17: `print` needs a number, Bool, or String, found Shut: say how it renders with `impl Show for Shut`
+an_implied_impl_needs_every_field_and_reads_it.vyrn:33:43: `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found Voice and Voice
+an_implied_impl_needs_every_field_and_reads_it.vyrn:35:0: `Reading` holds a float, and a `Map` key must hash and compare by equality: `NaN != NaN`, and `+0.0 == -0.0` would hash apart
+an_implied_impl_needs_every_field_and_reads_it.vyrn:37:52: `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found Array<T> and Array<T>

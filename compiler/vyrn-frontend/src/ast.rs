@@ -558,6 +558,11 @@ pub struct Program {
     /// module (`examples/shadowbuiltin.vyrn`). `None` is the root module, as on
     /// [`Function::module`].
     pub surface_shadows: std::collections::HashSet<(Option<Name>, String)>,
+    /// Whether a `Map` type or literal may be keyed by a type other than a
+    /// built-in one. Such a key's implied `hash` ([`crate::implied`]) is
+    /// found after the load has read the names a program spells, so the load
+    /// reaches what it calls.
+    pub keyed: bool,
     /// The logging threshold ordinal; a log call below it is dropped at compile
     /// time. [`DEFAULT_LOG_LEVEL`] without a `logging` block.
     pub log_level: usize,
@@ -1258,21 +1263,22 @@ pub struct ProtocolDecl {
 /// `derive m { .. }` in a protocol: how the member `m` folds over a record's
 /// fields, or a variant's payload, for an impl that writes no members.
 ///
-/// * `start(name, tag) => s`: the value the fold starts from; `name` is the
+/// * `start(name, tag, count) => s`: the value the fold starts from; `name` is the
 ///   type's or the variant's name as a String, `tag` the variant's index (0 for
-///   a record).
+///   a record), and `count` how many fields the fold takes.
 /// * `field(acc, a, b, name, at, of) => step`: the value after each field;
 ///   `acc` is the value so far, `a` the receiver's field, `b` the other
 ///   operand's for a member that takes one of `Self`'s type, `name` the
-///   field's name (a payload's is its position), `at` its position, and `of`
+///   field's name, `at` its position, and `of`
 ///   the type's or variant's name.
 /// * `stop if c`: read after each step, over the step's binders; when it
 ///   holds, the member returns the value so far.
-/// * `finish(acc) => f`: what the member returns after the last field.
+/// * `finish(acc, count) => f`: what the member returns after the last field.
 /// * `apart(a, b) => d`: for a member of two values, what it returns when
 ///   their variants differ, `a` and `b` their indexes.
 ///
-/// Every binder list is optional from its end.
+/// Every binder list is optional from its end. A field whose type has one
+/// value, as `kind: "circle"`, is no part of the fold.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Derive {
     pub member: String,
@@ -1602,6 +1608,8 @@ pub struct ImplBlock {
     /// Whether the protocol's derivation wrote `methods`: the source wrote
     /// none ([`crate::ctor`]).
     pub derived: bool,
+    /// Whether no source writes the impl ([`crate::implied`]).
+    pub implied: bool,
     /// `None` for the root module.
     pub module: Option<Name>,
     pub line: usize,
@@ -1717,6 +1725,7 @@ impl ImplBlock {
             // by the impl or by the protocol's own proofs.
             None => {
                 self.proofs.is_empty()
+                    && !self.implied
                     && crate::types::built_in_key(&self.ty).is_some()
                     && crate::prelude::protocol_named(&[], &self.protocol).is_some()
             }
@@ -2715,11 +2724,10 @@ impl Intrinsic {
 
     /// Whether a value of the constructor carries the name its impls are
     /// keyed by ([`crate::types::type_key`]): a growable or small array, a
-    /// `Map`, a `Stream` or a `Task`. An inline array keys none, as it has no
-    /// `Array` method.
+    /// `Map`, a `Stream` or a `Task`, or an inline array under its own name.
     pub fn keys_impls(self) -> bool {
         use Intrinsic::*;
-        matches!(self, Array | SmallArray | Map | Stream | Task)
+        matches!(self, Array | ArrayN | SmallArray | Map | Stream | Task)
     }
 
     /// Returns a SIMD type's lane count and lane type; a mask's lane is a `Bool`.

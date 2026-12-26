@@ -1,0 +1,41 @@
+// A type has an implied `Eq`, `Show` or `Hashable` only where every field
+// answers it, where the code that asks may read each field, and where no case
+// of a union writes its own.
+import { print } from "std/io"
+import { shut, Shut } from "./a_module_with_a_private_field_for_implied_impls.vyrn"
+
+type Job = { id: Int64, run: fn(Int64) -> Int64 }
+
+type Outer = { jobs: Array<Job> }
+
+type Reading = { value: Float64 }
+
+type Loud = { n: Int64 }
+
+impl Eq for Loud {
+    fn eq(self, other: Loud) -> Bool {
+        return true
+    }
+}
+
+type Quiet = {}
+
+type Voice = Loud | Quiet
+
+fn a(x: Job, y: Job) -> Bool { return x == y }
+
+fn b(x: Outer) { print(x) }
+
+fn c(x: Shut, y: Shut) -> Bool { return x == y }
+
+fn d(x: Shut) { print(x) }
+
+fn e(x: Voice, y: Voice) -> Bool { return x == y }
+
+fn f(m: Map<Reading, Int64>) -> Int64 { return m.length }
+
+fn g<T>(x: Array<T>, y: Array<T>) -> Bool { return x == y }
+
+fn main() -> Int64 {
+    return 0
+}

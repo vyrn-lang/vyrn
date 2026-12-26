@@ -648,6 +648,7 @@ examples/handlers.vyrn	reply	yes	no, its effect set is alloc, waits
 examples/handlers.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output, module-state, trap, waits
 examples/hashkey.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/hashkey.vyrn	Point.hash	yes	no, `self` is Point, not an integer, Float32, Bool or a read array of one
+examples/hashkey.vyrn	Point.eq	yes	no, `self` is Point, not an integer, Float32, Bool or a read array of one
 examples/hashkey.vyrn	tally	yes	no, its effect set is alloc
 examples/header_line_fail.vyrn	handle	no, it keeps a where rule check	no, its effect set is alloc
 examples/header_line_fail.vyrn	main	no, it calls `handle`, which is not trap-free	no, its effect set is alloc, write-output
@@ -694,6 +695,36 @@ examples/impl_of_renamed_privates.vyrn	main	yes	no, its effect set is alloc, wri
 examples/impl_protocols_spelled_alike.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/impl_protocols_spelled_alike.vyrn	A__B.tag	yes	no, `self` is A__B, not an integer, Float32, Bool or a read array of one
 examples/impl_protocols_spelled_alike.vyrn	B.tag	yes	no, `self` is B, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	report	yes	no, its effect set is alloc
+examples/implied.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/implied.vyrn	Celsius.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	Point.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	Point.eq	yes	no, `self` is Point, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	Shape.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	Shape.eq	yes	no, `self` is Shape, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	Tree.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	Tree.eq	yes	no, it is recursive
+examples/implied.vyrn	Report.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	Report.eq	yes	no, its effect set is alloc
+examples/implied.vyrn	Celsius.eq	yes	no, `self` is Celsius, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	where$p"ring"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	where$c"ring"	no, it calls `panic`	no, its effect set is trap
+examples/implied.vyrn	Array.eq	yes	no, `self` is Array<Celsius>, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	ArrayN.eq	yes	no, `self` is Array<Int64, 2>, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	Map.eq	yes	no, its effect set is alloc
+examples/implied.vyrn	Option.eq	yes	no, `self` is Option<Celsius>, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	Pair.eq	yes	no, `self` is Pair<Int64, String>, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	Result.eq	yes	no, `self` is Result<Int64, String>, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	Option.hash	yes	no, `self` is Option<Int64>, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	Pair.hash	yes	no, `self` is Pair<Int64, String>, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	Array.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	ArrayN.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	Map.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	Option.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	Pair.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	Result.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	counts	yes	no, its effect set is alloc
+examples/implied.vyrn	same	yes	no, `a` is Pair<Int64, String>, not an integer, Float32, Bool or a read array of one
 examples/indexbuffer.vyrn	addVertex	yes	no, its effect set is alloc
 examples/indexbuffer.vyrn	addTriangle	yes	no, its effect set is alloc
 examples/indexbuffer.vyrn	weight	yes	no, `m` is Mesh, not an integer, Float32, Bool or a read array of one

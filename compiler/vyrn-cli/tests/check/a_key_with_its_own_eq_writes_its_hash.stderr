@@ -1,0 +1,1 @@
+a_key_with_its_own_eq_writes_its_hash.vyrn:12:0: `Name` can be a `Map` key once it declares the obligation: `impl Hashable for Name`; equal values must return equal hashes

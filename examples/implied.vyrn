@@ -1,0 +1,89 @@
+/// Implied impls: `==`, `print` and a map key need no `impl` line where every
+/// field has what they ask for.
+///
+/// A record, a union, an array, a map, an `Option` and a `Result` compare
+/// field by field and print as they are built. An impl a type writes wins,
+/// here `Celsius`'s `Show`, wherever the type stands.
+import { print } from "std/io"
+
+type Point = { x: Int64, name: String }
+
+type Dot = {}
+
+type Ring = { kind: "ring", radius: Int64, at: Point }
+
+type Shape = Dot | Ring
+
+type Pair<A, B> = { first: A, second: B }
+
+type Tree = Leaf | Node
+
+type Leaf = {}
+
+type Node = { left: Tree, value: Int64, right: Tree }
+
+type Celsius = { degrees: Int64 }
+
+impl Show for Celsius {
+    fn toString(self) -> String {
+        return "\{self.degrees} C"
+    }
+}
+
+type Report = {
+    days: Array<Celsius>,
+    range: Array<Int64, 2>,
+    notes: Map<String, Int64>,
+    best: Option<Celsius>,
+    saved: Result<Int64, String>,
+}
+
+fn same<T: Eq>(a: T, b: T) -> Bool {
+    return a == b
+}
+
+fn counts<K: Hashable>(keys: consume Array<K>) -> Map<K, Int64> {
+    let mut m: Map<K, Int64> = [:]
+    for k in consume keys {
+        m[k] = (m[k] ?? 0) + 1
+    }
+    return m
+}
+
+fn report(day: Int64) -> Report {
+    return Report {
+        days: [Celsius { degrees: day }],
+        range: [1, day],
+        notes: ["wind": 3, "rain": day],
+        best: Some(Celsius { degrees: day }),
+        saved: Err("full"),
+    }
+}
+
+fn main() -> Int64 {
+    let p = Point { x: 1, name: "a" }
+    print(p)
+    print(p == Point { x: 1, name: "a" })
+    print(p != Point { x: 1, name: "b" })
+    let ring: Shape = Ring(2, Point { x: 3, name: "c" })
+    let dot: Shape = Dot
+    print("\{ring} and \{dot}")
+    print(ring == dot)
+    let tree: Tree = Node(Leaf, 1, Node(Leaf, 2, Leaf))
+    print(tree)
+    print(tree == tree)
+    print(same(Pair { first: 1, second: "x" }, Pair { first: 1, second: "y" }))
+    print(report(4))
+    print(report(4) == report(4))
+    print(report(4) == report(5))
+    let xs: Array<Int64> = [1, 2]
+    print([1, 2] == xs)
+    print([p.copy(), p])
+    print(report(4).best == None)
+    let none: Map<String, Int64> = [:]
+    print(none)
+    print(none == [:])
+    print(counts([Pair { first: 1, second: "k" }, Pair { first: 1, second: "k" }]))
+    print(counts([Some(1), None, Some(1)]))
+    return 0
+}

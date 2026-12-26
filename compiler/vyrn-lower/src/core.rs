@@ -1135,48 +1135,23 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
         .collect()
 }
 
-/// The calls in `facts` whose solved type argument fails a bound of the
-/// callee's seeded row or intrinsic: `@Decodable` (`fromJson`) and `Show`
-/// (`print`, `toString`). A type parameter of the body satisfies `Show` where `outer`,
-/// the body's bounds, gives it. A type argument that fails as written (`Array<T>`) is named as
-/// written, so every instance gives one sentence.
-fn unbound(
-    facts: &NodeTypes<'_>,
-    own: &Ownership,
-    program: &Program,
-    outer: &vyrn_frontend::ast::Bounds,
-    sp: &Speech,
-) -> Vec<Said> {
+/// The calls in `facts` whose solved type argument fails `@Decodable`, the
+/// bound of `fromJson`'s row. The checker holds a call to every bound a
+/// protocol declares. A type argument that fails as written (`Array<T>`) is
+/// named as written, so every instance gives one sentence.
+fn unbound(facts: &NodeTypes<'_>, own: &Ownership, program: &Program, sp: &Speech) -> Vec<Said> {
     use vyrn_frontend::prelude::{signature, DECODABLE};
-    use vyrn_frontend::types;
-    let impls = &program.impls;
-    let show = Role::Show.name();
     let decls = own.proto.types();
     let fails = |t: &Type, bound: &str| {
-        let base = types::resolved(t, decls);
-        match bound {
-            DECODABLE => vyrn_frontend::codec::decodable(t, decls).is_err(),
-            _ if bound == show => match &*base {
-                Type::Param(p) => !(outer.get(p)).is_some_and(|bs| {
-                    (bs.iter()).any(|b| {
-                        vyrn_frontend::prelude::grants(&program.protocols, &b.protocol, show)
-                    })
-                }),
-                _ => types::show_dispatch(impls, t, &base).is_none() && !types::renders(&base),
-            },
-            _ => false,
-        }
+        bound == DECODABLE && vyrn_frontend::codec::decodable(t, decls).is_err()
     };
-    let sentence = |shown: &str, t: &Type, bound: &str| match bound {
-        DECODABLE => {
-            // The codec names the offender by its declaration where it has one.
-            let off = match vyrn_frontend::codec::decodable(t, decls) {
-                Err(off) => sp.name(&off),
-                Ok(()) => sp.ty(t).to_string(),
-            };
-            rule!(NotCodable, shown, off)
-        }
-        _ => types::needs_show(shown, t),
+    // The codec names the offender by its declaration where it has one.
+    let sentence = |shown: &str, t: &Type| {
+        let off = match vyrn_frontend::codec::decodable(t, decls) {
+            Err(off) => sp.name(&off),
+            Ok(()) => sp.ty(t).to_string(),
+        };
+        rule!(NotCodable, shown, off)
     };
     facts
         .exprs
@@ -1208,13 +1183,13 @@ fn unbound(
                     .unwrap_or(t);
                 if [t, w]
                     .iter()
-                    .any(|t| *types::resolved(t, decls) == Type::Err)
+                    .any(|t| *vyrn_frontend::types::resolved(t, decls) == Type::Err)
                 {
                     return None;
                 }
                 bounds.get(tp)?.iter().map(|b| &b.protocol).find_map(|b| {
                     let named = [w, t].into_iter().find(|t| fails(t, b))?;
-                    Some(Said::of(e.line(), subject, sentence(shown, named, b)))
+                    Some(Said::of(e.line(), subject, sentence(shown, named)))
                 })
             })
         })
@@ -2031,9 +2006,8 @@ impl<'a> Builder<'a> {
             placed.entry((r.exit, r.site)).or_default().push(r);
         }
         let sp = program.spellings.speech(file.as_deref());
-        let none = vyrn_frontend::ast::Bounds::default();
         let (refused, mistyped) = (
-            unbound(facts, own, program, bounds.unwrap_or(&none), &sp),
+            unbound(facts, own, program, &sp),
             judged(facts, own, &sp, islanded(program)),
         );
         let consts = match source {
@@ -8122,7 +8096,7 @@ impl<'a> Builder<'a> {
     /// calls, where the program declares it.
     fn render_callee(&self, name: &str, args: &[Expr]) -> Option<String> {
         let [a] = args else { return None };
-        if !matches!(name, "print" | "@str" | "value") {
+        if !prelude::renders(name) {
             return None;
         }
         let t = self.ty_of(a).ok()?;
@@ -8634,7 +8608,17 @@ impl<'a> Builder<'a> {
                 // `impl Show`. `print` releases the String after; `value`
                 // takes it.
                 if let Some(f) = self.render_callee(name, args) {
-                    let r = self.call(&f, args, *line, Some(Type::string()), None, out)?;
+                    let mut r = self.call(&f, args, *line, Some(Type::string()), None, out)?;
+                    // The checker types the call of `print`, so the instance of a
+                    // generic type's impl is solved here.
+                    let generic = (args.first().and_then(|a| self.ty_of(a).ok()))
+                        .is_some_and(|t| matches!(&*t, Type::App(..) | Type::Enum(_)));
+                    let at = generic.then(|| {
+                        self.impl_args(&f, args.iter().map(|a| self.ty_of(a).ok()), None, &[])
+                    });
+                    if let (Rhs::Call { solved, .. }, Some(Some(at))) = (&mut r, at) {
+                        *solved = at;
+                    }
                     if name == "@str" {
                         return Ok(r);
                     }

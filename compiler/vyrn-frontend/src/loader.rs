@@ -2236,6 +2236,7 @@ fn load_modules(
                     run_queue: None,
                     log_level: DEFAULT_LOG_LEVEL,
                     surface_shadows: std::collections::HashSet::new(),
+                    keyed: false,
                     log_sink: LogSink::Stderr,
                     units: 0,
                     host: Host::default(),
@@ -8115,6 +8116,7 @@ fn link(
     // Per-module import and visibility checks. `surface_shadows` gathers the
     // shadowing fact for the checker (see `ast::Program::surface_shadows`).
     let mut surface_shadows: HashSet<(Option<Name>, String)> = HashSet::new();
+    let keyed = (modules.iter()).any(|m| m.program.keyed && m.cut.is_none());
     // The `export to` paths of `def_module`'s `name` when they leave out
     // `importer`. Every refusal of a qualified export asks this one function.
     let mut real_paths = HashMap::new();
@@ -8536,6 +8538,7 @@ fn link(
     // Which modules can see a declaration of a surface builtin. The
     // checker cannot compute it, because `imports` are consumed here.
     program.surface_shadows = surface_shadows;
+    program.keyed = keyed;
     // One declaration per shared-extern name: the copies are identical, and a
     // second wasm import is waste. One per impl method name too, as in one
     // module: the checker refuses the second impl. The root's copy, or the
@@ -9279,6 +9282,10 @@ fn parse_reached(
         for d in m.program.derivations() {
             d.spelled(&mut names);
         }
+        // A cut module is std's, whose maps take their caller's keys.
+        if m.program.keyed && m.cut.is_none() {
+            names.push(crate::prelude::Role::Hashable.member(0));
+        }
         // A proof names an import's function by itself, which the imports
         // hold, or as `ns.f`.
         for e in crate::movecheck::proof_exprs(&m.program) {
@@ -9717,6 +9724,9 @@ fn reached<'a>(program: &'a Program, mut work: Vec<&'a str>) -> HashSet<&'a str>
     }
     for d in program.derivations() {
         d.spelled(&mut work);
+    }
+    if program.keyed {
+        work.push(crate::prelude::Role::Hashable.member(0));
     }
     for m in (program.impls.iter()).flat_map(|i| i.methods.iter().chain(&i.places)) {
         if let Some(b) = m.body.written() {
