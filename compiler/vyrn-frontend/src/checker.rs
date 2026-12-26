@@ -605,6 +605,7 @@ fn dispatches_on(ty: &Type, types: &HashMap<&str, (DeclId, &TypeDecl)>) -> bool 
         Type::Bool => true,
         t if t.is_string() || t.is_numeric() => true,
         Type::App(Head::Intrinsic(k), _) => k.keys_impls(),
+        Type::Record(fs) => crate::ast::positional(fs),
         // The two built-in sums, under either spelling.
         _ if crate::types::is_sum_alias(ty) => true,
         // A refinement type is its own type: dispatch is static, by the
@@ -1308,8 +1309,9 @@ fn check_accum_inner(
                 ));
             }
         }
+        let tuple = matches!(imp.ty, Type::Record(_));
         match crate::types::type_key(&imp.ty) {
-            Some(key) if dispatches_on(&imp.ty, &types) => {
+            Some(key) if dispatches_on(&imp.ty, &types) && (imp.implied || !tuple) => {
                 // A second impl for one (protocol, type constructor) key is
                 // refused at its declaration, naming the first. Not "overlaps":
                 // `Option<Int64>` and `Option<String>` are disjoint, but
@@ -1347,6 +1349,12 @@ fn check_accum_inner(
                         "`{}` erases to `{base}` at run time, so a value of it carries no name \
                          to dispatch on; implement `{}` for `{base}`, or give `{}` a record type",
                         imp.ty, imp.protocol, imp.ty
+                    )
+                } else if tuple {
+                    format!(
+                        "a tuple has the impls its parts give it; name it, `type Pair = {}`, \
+                         and implement `{}` for that",
+                        imp.ty, imp.protocol
                     )
                 } else {
                     "implement protocols for a number, `Bool`, `String`, a record, a union, `Option` \
@@ -4445,9 +4453,10 @@ impl<'a> Checker<'a> {
     /// Whether `ty` has an impl of `bound`: a declared one whose own bounds
     /// `ty`'s arguments meet, or, where it declares none, an implied one.
     fn conforms(&self, ty: &Type, base: &Type, bound: &str) -> bool {
+        // A tuple's implied impl is none of a type that names the tuple.
         let declared = [ty, base].into_iter().find_map(|t| {
             let key = crate::types::type_key(t)?;
-            self.impls.get(bound, &key)
+            (self.impls.get(bound, &key)).filter(|i| t == ty || !i.implied)
         });
         match declared {
             Some(i) => {
@@ -7385,16 +7394,18 @@ impl<'a> Checker<'a> {
         recv: &Type,
         operand: &Type,
     ) -> Option<Type> {
-        let base = self.base(recv);
-        if !crate::implied::may(&base) || !self.assignable(operand, recv) {
+        if !crate::implied::may(&self.base(recv)) {
             return None;
         }
+        // As a written impl's member does, it takes the operands' one type.
+        let of =
+            crate::types::first_reading(recv, operand, self, |r, o| (r == o).then(|| r.clone()))?;
         let sig = (crate::prelude::declared_or(self.protocols, o.protocol)?
             .methods
             .iter())
         .find(|m| m.name == o.member)?;
-        self.has_impl(o.protocol, recv)
-            .then(|| crate::types::with_self(sig.ret.clone(), recv))
+        self.has_impl(o.protocol, &of)
+            .then(|| crate::types::with_self(sig.ret.clone(), &of))
     }
 
     /// The result of `o` on `recv`, a type parameter, and `operand`, by a
@@ -7560,8 +7571,19 @@ impl<'a> Checker<'a> {
                 if l == r && has(Role::Eq, &l) {
                     Ok(Type::Bool)
                 } else {
-                    let any = self.any_compared(op, Role::Eq, &l, line);
-                    Err(any.unwrap_or_else(|| cerr!(line, EqualityOperands, l, r)))
+                    let part = (l == r).then(|| self.lacking(Role::Eq, &l, true));
+                    let part = part.unwrap_or_else(|| l.clone());
+                    let any = self.any_compared(op, Role::Eq, &part, line);
+                    Err(any.unwrap_or_else(|| match part == l {
+                        true => cerr!(line, EqualityOperands, l, r),
+                        false => cerr!(
+                            line,
+                            EqualityPart,
+                            op = crate::parser::binop_text(op),
+                            ty = l,
+                            part
+                        ),
+                    }))
                 }
             }
             And | Or => {
@@ -7788,27 +7810,33 @@ impl<'a> Checker<'a> {
         crate::types::show_dispatch(self.impls, t, &self.base(t))
     }
 
-    /// The type inside `t`, which nothing renders, that lacks its own `impl
-    /// Show`: an array of `F` renders once `F` does.
-    fn unshown(&self, t: &Type) -> Type {
+    /// The type inside `t`, which has no impl of `role`, that lacks one of its
+    /// own: an array of `F` renders once `F` does. A declared type's fields are
+    /// read where `fields` asks.
+    fn lacking(&self, role: Role, t: &Type, fields: bool) -> Type {
         let mut t = t.clone();
-        while crate::types::decl_name(&t).is_none() {
+        // A type inside itself lacks nothing its other fields have.
+        let mut seen = Vec::new();
+        while (fields || crate::types::decl_name(&t).is_none()) && !seen.contains(&t) {
             let base = self.base(&t);
             let parts: Vec<Type> = match (&base, base.map_of()) {
+                _ if crate::any::of(&t).is_some() => break,
                 (_, Some((k, v))) => vec![k.clone(), v.clone()],
                 (Type::Enum(vs), _) => match crate::sums::of_variants(vs) {
                     Some(sum) => sum.args(vs).cloned().collect(),
                     None => break,
                 },
+                (Type::Record(fs), _) => fs.iter().map(|f| f.ty.clone()).collect(),
+                (Type::Union(_), _) => crate::types::written_cases(&t, self).unwrap_or_default(),
                 _ => base.elem().cloned().into_iter().collect(),
             };
             let lacks = |t: &Type| {
                 !self.base(t).is_scalar()
                     && !self.base(t).is_string()
-                    && !self.has_impl(Role::Show.name(), t)
+                    && !self.has_impl(role.name(), t)
             };
             match parts.into_iter().find(lacks) {
-                Some(part) => t = part,
+                Some(part) => seen.push(std::mem::replace(&mut t, part)),
                 None => break,
             }
         }
@@ -9072,10 +9100,12 @@ impl<'a> Checker<'a> {
                 if self.renders_by_declaration(&written, args, line, scope, fn_ret)? {
                     return Ok(Type::Named("Value".into()));
                 }
-                return Err(match crate::types::show_key(&self.unshown(&written)) {
-                    Some(key) => cerr!(line, ValueTypeNoShow, t, key = DeclName(&key)),
-                    None => cerr!(line, ValueType, t),
-                });
+                return Err(
+                    match crate::types::show_key(&self.lacking(Role::Show, &written, false)) {
+                        Some(key) => cerr!(line, ValueTypeNoShow, t, key = DeclName(&key)),
+                        None => cerr!(line, ValueType, t),
+                    },
+                );
             }
             return Ok(Type::Named("Value".into()));
         }
@@ -9607,7 +9637,7 @@ impl<'a> Checker<'a> {
                             // A user `T: Show` bound is the union `print` and
                             // `toString` take, in their words.
                             if b.protocol == Role::Show.name() {
-                                let d = cerr!(line; crate::types::needs_show(shown, concrete, &self.unshown(concrete)));
+                                let d = cerr!(line; crate::types::needs_show(shown, concrete, &self.lacking(Role::Show, concrete, false)));
                                 // No source spells the call of a template's hole.
                                 return Err(match args {
                                     [hole] if unspelled => on_start(d, hole.start()),

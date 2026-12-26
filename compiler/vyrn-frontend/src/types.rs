@@ -85,7 +85,8 @@ pub fn const_lane(idx: &Expr, lanes: i64) -> Option<u8> {
 
 /// The key a type has as a protocol-impl target, or `None` for a structural
 /// type. A generic type keys on its constructor alone, so one impl serves every
-/// instance and two impls for one constructor collide.
+/// instance and two impls for one constructor collide. A tuple keys on how many
+/// parts it has; only an implied impl ([`crate::implied`]) is for one.
 pub fn type_key(ty: &Type) -> Option<std::borrow::Cow<'_, str>> {
     use std::borrow::Cow::Borrowed;
     match ty {
@@ -94,6 +95,8 @@ pub fn type_key(ty: &Type) -> Option<std::borrow::Cow<'_, str>> {
         t if t.is_numeric() => built_in_key(t).map(Borrowed),
         Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name.into()),
         Type::App(Head::Intrinsic(k), _) if k.keys_impls() => Some(Borrowed(k.key())),
+        // No declaration's name starts with a parenthesis.
+        Type::Record(fs) if crate::ast::positional(fs) => Some(format!("({})", fs.len()).into()),
         _ => None,
     }
 }
@@ -538,7 +541,7 @@ pub fn needs_show(shown: &str, t: &Type, lacks: &Type) -> crate::rules::Rule {
 /// type has no spelling at the call site, so it gets no hint.
 pub fn show_key(t: &Type) -> Option<String> {
     type_key(t)
-        .filter(|k| !k.contains('$'))
+        .filter(|k| !k.contains(['$', '(']))
         .map(std::borrow::Cow::into_owned)
 }
 
@@ -582,15 +585,20 @@ pub fn iterate_impl<'a>(
 
 /// The first answer of `f` to a receiver and an operand as written, else with
 /// either read as its base: a value of a refinement type counts as one of its
-/// base, as it does at a parameter.
-fn first_reading<T>(
+/// base, as it does at a parameter. A type that names a tuple is its own type,
+/// as any record's is.
+pub(crate) fn first_reading<T>(
     recv: &Type,
     operand: &Type,
     decls: &dyn Decls,
     f: impl Fn(&Type, &Type) -> Option<T>,
 ) -> Option<T> {
     f(recv, operand).or_else(|| {
-        let (r, o) = (resolved(recv, decls), resolved(operand, decls));
+        let read = |t| match resolved(t, decls) {
+            b if matches!(*b, Type::Record(_)) => Cow::Borrowed(t),
+            b => b,
+        };
+        let (r, o) = (read(recv), read(operand));
         (f(recv, &o))
             .or_else(|| f(&r, operand))
             .or_else(|| f(&r, &o))

@@ -1280,17 +1280,18 @@ pub struct ProtocolDecl {
 /// `derive m { .. }` in a protocol: how the member `m` folds over a record's
 /// fields, or a variant's payload, for an impl that writes no members.
 ///
-/// * `start(name, tag, count) => s`: the value the fold starts from; `name` is the
+/// * `start(name, tag, count, named) => s`: the value the fold starts from; `name` is the
 ///   type's or the variant's name as a String, `tag` the variant's index (0 for
-///   a record), and `count` how many fields the fold takes.
-/// * `field(acc, a, b, name, at, of) => step`: the value after each field;
+///   a record), `count` how many fields the fold takes, and `named` whether they
+///   have names: a tuple's have none, nor does a tuple itself.
+/// * `field(acc, a, b, name, at, of, named) => step`: the value after each field;
 ///   `acc` is the value so far, `a` the receiver's field, `b` the other
 ///   operand's for a member that takes one of `Self`'s type, `name` the
 ///   field's name, `at` its position, and `of`
 ///   the type's or variant's name.
 /// * `stop if c`: read after each step, over the step's binders; when it
 ///   holds, the member returns the value so far.
-/// * `finish(acc, count) => f`: what the member returns after the last field.
+/// * `finish(acc, count, named) => f`: what the member returns after the last field.
 /// * `apart(a, b) => d`: for a member of two values, what it returns when
 ///   their variants differ, `a` and `b` their indexes.
 ///

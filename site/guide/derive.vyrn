@@ -1,5 +1,5 @@
-// `Show` renders a value in text and `Eq` compares two. An `impl` with no body
-// asks for the derived one, where the protocol says how to derive it.
+// `Show` renders a value in text and `Eq` compares two. A type has both when its
+// fields do, and an `impl` it writes wins.
 type Point = { x: Int64, y: Int64 }
 
 impl Show for Point {
@@ -7,8 +7,6 @@ impl Show for Point {
         return "(\{self.x}, \{self.y})"
     }
 }
-
-impl Eq for Point {}
 
 fn count<T: Eq>(xs: Array<T>, wanted: T) -> Int64 {
     let mut n = 0

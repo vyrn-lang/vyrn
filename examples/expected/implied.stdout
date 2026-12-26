@@ -18,3 +18,7 @@ true
 [Some { value: 1 }: 2, None: 1]
 7
 true Point { x: 2, name: b } true
+(1, a, (true, [2]))
+true
+Spot(1, a) false
+[(1, 2): second] true

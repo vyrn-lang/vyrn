@@ -811,7 +811,10 @@ pub fn derive_members(program: &mut Program) {
             Some(sum) => sum.declared(),
             None => &program.type_decls,
         };
-        let Some(td) = declared.iter().find(|d| d.name == *key) else {
+        let tuple = matches!(imp.ty, Type::Record(_))
+            .then(|| refinement(String::new(), imp.ty.clone(), None, Vec::new()));
+        let own = || declared.iter().find(|d| d.name == *key);
+        let Some(td) = tuple.as_ref().or_else(own) else {
             continue;
         };
         let ambient;
@@ -1401,6 +1404,21 @@ fn derived_member(
                 }
             }
         });
+        // `named` is known here, so an `if` on it is the branch it takes.
+        crate::project::walk_bare(&mut e, &mut |x| {
+            if let Expr::IfExpr {
+                cond,
+                then_branch,
+                else_branch: Some(other),
+                ..
+            } = x
+            {
+                if let Expr::Bool(holds, _) = **cond {
+                    let taken = if holds { then_branch } else { other };
+                    *x = std::mem::replace(&mut **taken, Expr::int(0));
+                }
+            }
+        });
         e
     };
     let block = |stmts| Block { id: Id::NEW, stmts };
@@ -1426,6 +1444,9 @@ fn derived_member(
         d.start.binders.len() > 2 || (d.finish.as_ref()).is_some_and(|f| f.binders.len() > 1);
     let fold = |name: &str, tag: usize, parts: Vec<(Expr, Option<Expr>, String)>| {
         let mut stmts = Vec::new();
+        let positional = |f: &String| f.starts_with(|c: char| c.is_ascii_digit());
+        let named = !parts.first().is_some_and(|(_, _, f)| positional(f));
+        let named = Expr::Bool(named, Id::NEW);
         if named_tag {
             stmts.push(index("@tag".into(), tag));
         }
@@ -1434,7 +1455,7 @@ fn derived_member(
             stmts.push(index("@count".into(), n));
         }
         let (tag, count) = (Expr::var("@tag", line), Expr::var("@count", line));
-        let with = [Expr::str(name), tag, count.clone()];
+        let with = [Expr::str(name), tag, count.clone(), named.clone()];
         stmts.push(bind(0, at(&d.start.body, &d.start.binders, &with)));
         for (k, (a, b, field)) in parts.into_iter().enumerate() {
             let mut with = vec![Expr::var(accs(k), line), a];
@@ -1443,7 +1464,7 @@ fn derived_member(
                 stmts.push(index(format!("@at{k}"), k));
             }
             let position = Expr::var(format!("@at{k}"), line);
-            with.extend([Expr::str(field), position, Expr::str(name)]);
+            with.extend([Expr::str(field), position, Expr::str(name), named.clone()]);
             stmts.push(bind(k + 1, at(&d.field.body, &d.field.binders, &with)));
             // After the last field, a stop returns what the fold returns,
             // unless a finish shapes that.
@@ -1461,7 +1482,7 @@ fn derived_member(
         }
         let done = Expr::var(accs(n), line);
         let done = match &d.finish {
-            Some(f) => at(&f.body, &f.binders, &[done, count]),
+            Some(f) => at(&f.body, &f.binders, &[done, count, named]),
             None => done,
         };
         stmts.push(Stmt::ret(done, line));

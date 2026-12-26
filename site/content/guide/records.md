@@ -39,7 +39,7 @@ The fields of a type are private to its file unless you write `export` before th
 
 ## Compare records {#equality}
 
-`==` works on numbers, `Bool` and `String`. For a record, write `impl Eq for User {}` and the compiler compares field by field. [Protocols](/guide/protocols.html#derive) shows it.
+`==` compares two records field by field, `print` writes one as `User { name: Ada }`, and a record can be the key of a `Map`. You write nothing for any of them. A field that is a function has no `==`, so a record that holds one has none either. [Protocols](/guide/protocols.html#derive) shows how to choose your own.
 
 ## A field worked out on demand {#lazy}
 

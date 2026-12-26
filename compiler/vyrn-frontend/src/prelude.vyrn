@@ -273,9 +273,9 @@ protocol Show {
     // As the source writes the value: `Point { x: 1, y: 2 }`, and a type
     // with no field by its name.
     derive toString {
-        start(name, tag, count) => if count == 0 { name } else { name + " { " }
-        field(text, x, name, at) => text + (if at > 0 { ", " } else { "" }) + name + ": " + x.toString()
-        finish(text, count) => if count == 0 { text } else { text + " }" }
+        start(name, tag, count, named) => if count == 0 { name } else { name + (if named { " { " } else { "(" }) }
+        field(text, x, name, at, of, named) => if named { text + (if at > 0 { ", " } else { "" }) + name + ": " + x.toString() } else { text + (if at > 0 { ", " } else { "" }) + x.toString() }
+        finish(text, count, named) => if count == 0 { text } else { text + (if named { " }" } else { ")" }) }
     }
 }
 

@@ -735,6 +735,8 @@ rules! {
         found {l} and {r}";
     EqualityOperands { l, r }
         "`==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found {l} and {r}";
+    EqualityPart { op, ty, part }
+        "`{op}` compares two values of {ty} by what they hold, and {part} inside them has no `Eq`";
     NeverEqual { cv, name, pred, verdict }
         "a `{name}` is never {cv} (predicate `where {pred}` is false), so this comparison is \
         always `{verdict}`";

@@ -4,7 +4,7 @@
 //! A type has an implied impl of a protocol that derives each of its members
 //! ([`crate::ast::Derive`]) where every field implements what the derivation
 //! asks of a field, and where the code that asks may read each field. It is
-//! what `impl P for T {}` writes. An array and a map have the impl std/builtins
+//! what `impl P for T {}` writes. A tuple has one by the same rule. An array and a map have the impl std/builtins
 //! writes with a body. An impl the program writes wins.
 //!
 //! None is implied where it might disagree with something written: for a union
@@ -124,6 +124,22 @@ fn field_needs<'a>(protocols: &'a [ProtocolDecl], protocol: &'a str, d: &Derive)
     out
 }
 
+fn is_tuple(ty: &Type) -> bool {
+    matches!(ty, Type::Record(fs) if positional(fs))
+}
+
+/// A declaration of the tuples of `n` parts, `(T0, T1)`, with no name.
+fn tuple_decl(n: usize) -> TypeDecl {
+    let params: Vec<TypeParam> = (0..n).map(|i| TypeParam::ty(format!("T{i}"))).collect();
+    let part = |p: &TypeParam| Type::Param(p.name.clone().into());
+    let base = Type::tuple(params.iter().map(part).collect());
+    TypeDecl {
+        base,
+        type_params: params,
+        ..crate::ctor::refinement(String::new(), Type::Unit, None, Vec::new())
+    }
+}
+
 /// Whether a type that resolves to `base` may have an implied impl: it holds
 /// fields, elements or entries. Asked first, because it reads no declaration.
 pub fn may(base: &Type) -> bool {
@@ -215,7 +231,8 @@ impl Implied<'_> {
             asks.push((protocol.to_string(), base.clone().into_owned()));
             return parts(&sum.args(vs).collect::<Vec<_>>(), asks);
         }
-        if (crate::types::decl_name(ty).and_then(|n| self.decls.decl(n))).is_none() {
+        let named = crate::types::decl_name(ty).and_then(|n| self.decls.decl(n));
+        if named.is_none() && !is_tuple(ty) {
             return false;
         }
         let cases = match &*base {
@@ -286,9 +303,14 @@ pub fn add(program: &mut Program, asks: &[Ask]) -> bool {
             continue;
         }
         let sum = sum_of(ty);
-        let td = match sum {
-            Some(sum) => sum.decl(),
-            None => match program.type_decls.iter().find(|d| d.name == *key) {
+        let tuple = match ty {
+            Type::Record(fs) if positional(fs) => Some(tuple_decl(fs.len())),
+            _ => None,
+        };
+        let td = match (sum, &tuple) {
+            (Some(sum), _) => sum.decl(),
+            (None, Some(td)) => td,
+            (None, None) => match program.type_decls.iter().find(|d| d.name == *key) {
                 Some(td) => td,
                 None => continue,
             },
@@ -297,6 +319,7 @@ pub fn add(program: &mut Program, asks: &[Ask]) -> bool {
         let name = Name::from(td.name.as_str());
         let head = match sum {
             Some(sum) => sum.of(params().filter_map(|a| a.ty().cloned())),
+            None if tuple.is_some() => td.base.clone(),
             None if td.type_params.is_empty() => Type::Named(name),
             None => Type::App(Head::Decl(name), params().collect()),
         };

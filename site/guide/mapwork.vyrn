@@ -1,10 +1,5 @@
-// A key is any type that says how to hash itself. Here a record is one, and its
-// `impl`s have no body: the compiler derives them from the fields.
+// A key is any type whose fields can be compared and hashed, such as this record.
 type Seat = { row: Int64, letter: String }
-
-impl Eq for Seat {}
-
-impl Hashable for Seat {}
 
 fn countWords(text: String) -> Map<String, Int64> {
     let mut counts: Map<String, Int64> = [:]

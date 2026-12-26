@@ -1,0 +1,48 @@
+// `==` and `print` on a tuple, and on a type that holds an `any P`, are refused
+// by the part that has no impl, and `==` takes two values of one type.
+import { print } from "std/io"
+
+protocol Area {
+    fn area(self) -> Int64
+}
+
+type Circle = { r: Int64 }
+
+type Square = { side: Int64 }
+
+type Shape = Circle | Square
+
+type Pair = (Int64, String)
+
+type Job = { run: fn(Int64) -> Int64 }
+
+type Page = { main: any Area }
+
+impl Area for Circle {
+    fn area(self) -> Int64 { return self.r }
+}
+
+// A tuple takes no written impl.
+impl Eq for (Int64, Int64, Bool, Bool) {
+    fn eq(self, other: (Int64, Int64, Bool, Bool)) -> Bool { return true }
+}
+
+fn a(x: (Int64, Job), y: (Int64, Job)) -> Bool { return x == y }
+
+fn b(x: (Int64, Job)) { print(x) }
+
+fn c(x: (Int64, Int64), y: (Int64, Int64, Int64)) -> Bool { return x == y }
+
+fn d(x: Pair, y: (Int64, String)) -> Bool { return x == y }
+
+fn e(x: Shape, y: Circle) -> Bool { return x == y }
+
+fn f(x: Page, y: Page) -> Bool { return x == y }
+
+fn g(x: (Int64, any Area), y: (Int64, any Area)) -> Bool { return x == y }
+
+fn h(m: Map<(Int64, Float64), Int64>) -> Int64 { return m.length }
+
+fn main() -> Int64 {
+    return 0
+}

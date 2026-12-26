@@ -28,7 +28,7 @@ An absent value is an `Option` and a failure is a `Result`. `?` hands a failure 
 ## From Rust {#rust}
 
 - `struct` is `type User = { name: String }`. `enum` is a union of record types: `type Shape = Circle | Square`.
-- `trait` is `protocol`, and `#[derive(PartialEq)]` is `impl Eq for User {}` with no body.
+- `trait` is `protocol`, and `#[derive(PartialEq, Debug, Hash)]` is nothing: every type whose fields have them has them too.
 - `&T` is the default way to pass a value, `&mut T` is `modify`, and passing by value is `consume`.
 - `clone()` is `copy()`. A value that owns memory moves, as in Rust.
 - `macro_rules!` and derive macros are generators: ordinary functions that run while you compile. See [Generators](/guide/generators.html).

@@ -13,13 +13,15 @@ order: 1
 
 `<T: Pretty>` lets `label` take any type that has `Pretty`. Ask for two with `<T: Show + Eq>`. The compiler makes one `label` for each type you use, so the call costs nothing extra.
 
-## Show, Eq and an impl with no body {#derive}
+## Show, Eq and Hashable for free {#derive}
 
-The language knows some protocols. `Show` puts a value into text, and `Eq` gives it `==`.
+The language knows some protocols. `Show` puts a value into text, `Eq` gives it `==`, and `Hashable` makes it a map key. A type has each of them when all its fields do. Write an `impl` only to choose something else.
 
 [derive](../../guide/derive.vyrn)
 
-`impl Eq for Point {}` has no body. The compiler compares field by field, because `Eq` says how that is done. `Hashable`, which a map key needs, works the same way.
+`Point` has no `impl Eq`, so `==` compares field by field. Its `impl Show` wins over the usual text, `Point { x: 3, y: 4 }`.
+
+Two rules keep this safe. A type that writes its own `Eq` writes its own `Hashable` too, because equal keys need equal hashes. And a type with private fields is compared and printed only in its own module, until that module writes the `impl`.
 
 ## Your type in a for loop {#iterate}
 
