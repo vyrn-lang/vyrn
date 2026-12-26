@@ -39,7 +39,7 @@ The rules are in the type of the body, and `fromJson` checks every one. A bad re
 
 [websession](../../guide/websession.vyrn)
 
-`cookie` picks the safe settings: scripts cannot read it, and it is sent over HTTPS only. Change a field for anything else. The rest is in [std/cookies](/docs/std/cookies.html).
+By default, scripts cannot read a cookie made with `cookie`, and it is sent over HTTPS only. To change that, set the fields. They are listed in [std/cookies](/docs/std/cookies.html).
 
 ## Waiting {#waiting}
 

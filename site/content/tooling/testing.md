@@ -46,11 +46,11 @@ A test tries a few values. A [theorem](/guide/theorems.html) covers all of them,
 bench "hash to 1000"   min 4.03 µs   median 4.06 µs   mean 4.08 µs
 ```
 
-`blackBox` keeps the compiler from working the answer out in advance, or from dropping work whose answer nobody uses.
+`blackBox` keeps the compiler from working the answer out in advance, and from removing a calculation if its result is not used.
 
 ## Benchmarks in CI {#compare}
 
 - `--check` runs each once and times nothing.
-- `--json` prints the numbers. Save them and pass them later with `--compare old.json`, which fails when one is more than half as slow again. `--threshold 1.2` is stricter.
+- `--json` prints the numbers. Save them and pass them later with `--compare old.json`, which fails if one takes more than 1.5 times as long. `--threshold 1.2` is stricter.
 
 To find out why something is slow, use the [profiler](/guide/profiling.html).

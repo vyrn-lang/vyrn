@@ -17,7 +17,7 @@ Enter, a comma or leaving the field turns what is typed into a tag. Backspace in
 
 ## What the form sends {#form}
 
-The form sends one text with a comma between two tags, and `tagsOf` in `std/components` reads it back. A tag holds no comma, and appears once. Where scripts are off, the field shows that text and the reader edits it.
+The form sends one text with a comma between two tags, and `tagsOf` in `std/components` reads it back. A tag holds no comma, and appears once. If scripts are off, the field shows that text and the reader edits it.
 
 ## Props {#props}
 

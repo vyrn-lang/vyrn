@@ -7,7 +7,7 @@ order: 3
 
 ## Example {#example}
 
-A slot that nothing fills writes no element.
+If a slot is empty, its element is left out.
 
 [PlanCard](../../demos/PlanCard.vyx)
 

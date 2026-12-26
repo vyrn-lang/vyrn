@@ -7,7 +7,7 @@ order: 1
 
 ## Every file below {#walk}
 
-`listDirKinds` ends the name of a directory with `/`, which tells the function where to go down.
+`listDirKinds` ends the name of a directory with `/`. If a name ends that way, the function calls itself for it.
 
 [howwalk](../../guide/howwalk.vyrn)
 
@@ -18,4 +18,4 @@ walk.tmp/notes/b.txt 12
 17 bytes
 ```
 
-`?` stops at the first directory or file that cannot be read, and the message names it. To go on past it, use `match` there.
+`?` stops at the first directory or file that cannot be read, and the message names it. To skip it and continue, use `match` there.

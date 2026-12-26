@@ -30,7 +30,7 @@ If two of them fit a literal equally well, the call is refused, and the message 
 
 ## Large values {#assign}
 
-`a + b` makes a new value. For a type with a big buffer, add `AddAssign`. The compiler then adds in place wherever nobody needs the old value, and `total = total + x` allocates nothing. Your code does not change.
+`a + b` makes a new value. For a type with a big buffer, add `AddAssign`. If the old value is not used again, as in `total = total + x`, the compiler then adds in place and allocates nothing.
 
 ## Keep it honest {#honest}
 

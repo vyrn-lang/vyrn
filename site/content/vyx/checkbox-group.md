@@ -1,6 +1,6 @@
 ---
 title: "Checkbox group"
-description: "A question with a few answers, of which the reader picks any number."
+description: "A question with a few answers. The reader can pick several."
 group: "Forms"
 order: 12
 ---

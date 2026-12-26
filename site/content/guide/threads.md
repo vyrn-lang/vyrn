@@ -1,6 +1,6 @@
 ---
 title: "Work on every CPU"
-description: "Spread a slow, pure function over the CPU's threads. The program prints what it would print on one."
+description: "Spread a slow, pure function over the CPU's threads. The output is the same as with one thread."
 group: "Speed"
 order: 2
 ---
@@ -16,7 +16,7 @@ $ vyrn run site/guide/threads.vyrn
 primes below 100000: 9592
 ```
 
-`parFilter` keeps some elements, `parRuns` hands over whole runs of them, and `par(a, b)` makes two calls at once. All are in [std/par](/docs/std/par.html).
+`parFilter` keeps some elements, `parRuns` calls your function with a whole slice at a time, and `par(a, b)` makes two calls at once. All are in [std/par](/docs/std/par.html).
 
 ## What a job may do {#pure}
 
@@ -28,6 +28,6 @@ If a job traps, the program reports the same trap as on one thread: the first in
 
 Threads share no memory. What a job reads is copied to its thread and its answer is copied back, so a job must cost more than the copy. Adding up an array is faster in a plain loop. Give each job a large piece, such as a thousand numbers.
 
-`workers()` says how many threads there are. `VYRN_WORKERS=4` sets the number. In a browser page there is one, and the same program runs in place.
+`workers()` says how many threads there are. `VYRN_WORKERS=4` sets the number. In a browser there is one thread, and the program runs on it.
 
 Threads are for computing. To wait for several timers or requests at once, use [tasks](/guide/tasks.html).

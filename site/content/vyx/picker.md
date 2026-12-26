@@ -17,7 +17,7 @@ Focus starts in the search. Enter picks the first match, and the arrow keys move
 
 ## Without a script {#script}
 
-The choices are radio buttons or checkboxes, so a form sends them as it sends those. The search and the text on the button need `vyrn-ui.js`. Where scripts are off, the choices stand on the page as a plain list.
+The choices are radio buttons or checkboxes, so a form sends them as it sends those. The search and the text on the button need `vyrn-ui.js`. If scripts are off, the choices are a plain list on the page.
 
 ## When to use it {#when}
 

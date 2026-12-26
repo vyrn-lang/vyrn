@@ -15,7 +15,7 @@ The link works as any link, and the card is an extra.
 
 The card waits a fifth of a second, so it does not flash as the pointer passes. The pointer and the Tab key can go into it, and it may hold links. It shows with no script, and with `vyrn-ui.js` Escape closes it.
 
-A phone follows the link and never shows the card. Put nothing in it that the page behind the link does not say.
+A phone follows the link and never shows the card. If something is only in the card, a reader on a phone misses it.
 
 ## What it may hold {#content}
 

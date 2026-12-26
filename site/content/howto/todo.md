@@ -11,14 +11,14 @@ This module knows nothing of files or arguments, so its test needs neither.
 
 [todolist](../../guide/todolist.vyrn)
 
-`Title` has a rule. Nothing past the arguments has to ask whether a title is empty.
+`Title` has a rule. Only the reading of the arguments checks whether a title is empty.
 
 ## The command {#command}
 
 [todo](../../guide/todo.vyrn)
 
 - `@cli` writes `parseTodo` and `helpTodo` from the record.
-- `loadFile` tells a missing file from a damaged one, so a damaged list is never written over.
+- If the file is damaged, `loadFile` returns an error, and the program stops before it overwrites the list.
 - `writeAtomic` leaves the old file whole if the program stops in the middle.
 
 ## Try it {#run}

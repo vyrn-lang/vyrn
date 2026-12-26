@@ -1,6 +1,6 @@
 ---
 title: "Errors"
-description: "An absent value is an `Option` and a failure is a `Result`. Handle one where you can, and hand it on with `?` where you cannot."
+description: "An absent value is an `Option` and a failure is a `Result`. Handle it in the function, or pass it to the caller with `?`."
 group: "Programs"
 order: 1
 ---
@@ -19,7 +19,7 @@ The type shows which calls can fail, and you cannot read the value without looki
 ## Pick the shortest form {#forms}
 
 - `value ?? 3` gives a default.
-- `value?` hands the failure to the caller.
+- `value?` returns the failure to the caller.
 - `let Some(x) = value else { .. }` leaves early.
 - `if let Some(x) = value { .. }` does something only when there is a value.
 - `value.map(f)` changes a success and leaves a failure alone.

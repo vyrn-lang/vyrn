@@ -13,7 +13,7 @@ A collapsible works on its own too. The accordion only draws the frame around se
 
 ## What the browser does {#native}
 
-Each one is a `<details>`, so it opens with no script, and the search of the browser finds the text in a closed one where the browser supports it.
+Each one is a `<details>`, and it opens without a script. If the browser supports it, its text search also looks in closed ones.
 
 ## Props {#props}
 

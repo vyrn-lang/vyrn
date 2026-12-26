@@ -32,7 +32,7 @@
 /// `vyrn-ignore <code>` on the reported line, or on the line above it, drops
 /// that one report. The marker is plain text inside the input's own comment:
 ///
-/// ```text
+/// ```vyx
 /// <!-- vyrn-ignore a11y/tabindex-positive: the tour sets the order -->
 /// <div tabindex="2">Start here</div>
 /// ```

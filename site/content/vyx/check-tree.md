@@ -13,7 +13,7 @@ The box of a group is half checked while some of its rows are.
 
 ## What the form sends {#form}
 
-The form sends `name` once for each row that is checked, and nothing for a group. Where scripts are off, a group has no box of its own, and its rows work as they are.
+The form sends `name` once for each row that is checked, and nothing for a group. If scripts are off, a group has no box of its own. Its rows work the same.
 
 ## Keyboard {#keyboard}
 

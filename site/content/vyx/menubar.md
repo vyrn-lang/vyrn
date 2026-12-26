@@ -13,7 +13,7 @@ The bar holds the `<Submenu>` and `<MenuItem>` of a [menu](/vyx/menu.html).
 
 ## Keyboard {#keyboard}
 
-The bar is one stop of the Tab key. The left and right arrow keys move along it, and the down arrow opens a list. In an open list they go on to the next one. Once a list is open, the mouse opens another by moving to its item.
+The bar is one stop of the Tab key. The left and right arrow keys move along it, and the down arrow opens a list. In an open list they go on to the next one. If a list is open, moving the mouse to another item opens that list.
 
 ## When to use it {#when}
 

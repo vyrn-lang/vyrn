@@ -7,7 +7,7 @@ order: 4
 
 ## Example {#example}
 
-A side with no page writes no link. A class on the tag puts the two links apart.
+If there is no page before or after, that link is left out. A class on the tag puts the two links apart.
 
 [ChapterPager](../../demos/ChapterPager.vyx)
 

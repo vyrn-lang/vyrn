@@ -40,7 +40,7 @@ You can write plain CSS instead, or as well. Names in `safelist` count as classe
 
 [iconuse](../../guide/iconuse.vyrn)
 
-A name the collection lacks fails the build with the nearest one. The icon is an inline SVG as large as the text and in its colour, so nothing is loaded when the page opens.
+If the collection has no icon of that name, the build fails and suggests the nearest name. The icon is an inline SVG as large as the text and in its colour, so nothing is loaded when the page opens.
 
 A collection is a dependency like any other. Add one with its name:
 

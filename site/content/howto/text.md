@@ -11,7 +11,7 @@ order: 1
 
 [howtext](../../guide/howtext.vyrn)
 
-- `padEnd` and `padStart` count bytes, so a column of non-English text can be uneven.
+- `padEnd` and `padStart` count bytes. If the text has letters outside ASCII, the columns can be uneven.
 - `replace` replaces every occurrence.
-- To find a pattern in place of a fixed text, see [Regular expressions](/guide/patterns.html).
+- To search for a pattern, see [Regular expressions](/guide/patterns.html).
 - To put many parts together, collect them in an array and join them once.

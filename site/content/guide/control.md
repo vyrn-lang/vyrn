@@ -7,7 +7,7 @@ order: 4
 
 ## if {#if}
 
-The condition needs no brackets, and the braces are required. In the place of a value, `if` is an expression, and then it needs an `else`.
+The condition needs no brackets, and the braces are required. An `if` used as a value needs an `else`.
 
 [branches](../../guide/branches.vyrn)
 
@@ -29,11 +29,11 @@ There is no `i++` and no `+=`. Write `i = i + 1`, or use a range.
 
 In `for i in 0..xs.length`, the compiler knows that `i` is inside the array, so `xs[i]` needs no check at run time. The two ends are read once, before the first turn. A loop whose body adds to `xs` therefore still ends.
 
-A range with an end at or below its start runs no turn at all.
+If the end of a range is not above its start, the loop does not run.
 
 ## while let {#while-let}
 
-`while let` runs as long as a pattern matches. It fits anything that gives values until it has none:
+`while let` runs as long as a pattern matches. Use it to take values from a queue or a stream until it is empty:
 
 ```vyrn
 while let Some(job) = queue.pop() {

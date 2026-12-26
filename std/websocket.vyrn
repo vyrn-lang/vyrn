@@ -401,8 +401,7 @@ fn holds(xs: Array<String>, x: String) -> Bool {
 }
 
 /// Takes the bytes `b` the client sent. An empty array means that it left. Answers
-/// whether to
-/// read on. Waits while the program is a megabyte of messages behind.
+/// whether to read on. Waits while the program is a megabyte of messages behind.
 export fn socketHears(client: WebSocket, b: consume Array<UInt8>) -> Bool {
     let h = client.line
     if b.length == 0 {

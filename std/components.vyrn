@@ -6,7 +6,7 @@
 /// `web/vyrn-ui.js` adds arrow keys, copying and the current section if a page loads
 /// it.
 ///
-/// ```text
+/// ```vyrn
 /// import { componentsWith } from "std/vyx"
 /// import { home } from componentsWith("./components", "std/components")
 /// ```
