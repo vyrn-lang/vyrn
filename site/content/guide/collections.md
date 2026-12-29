@@ -9,27 +9,47 @@ order: 2
 
 [arrays](../../guide/arrays.vyrn)
 
-`xs[i]` stops the program if `i` is outside the array. `pop` returns an `Option`, which is `None` for an empty array.
-
-The type `Array<Int64>` is written out because `[1, 2, 3]` without it is an array with a fixed length of three, and `push` does not compile on that.
+1. `Array<Int64>` Written out, because `[1, 2, 3]` alone is an array with a fixed length of three.
+2. `xs[0] = 10` An index outside the array stops the program.
+3. `xs.pop()` An `Option`, which is `None` for an empty array.
 
 ## Work on a whole array {#work}
 
 [arraywork](../../guide/arraywork.vyrn)
 
-`sortBy`, `map` and `filter` return a new array, and `players` keeps its order. The key of `sortBy` can be a number, a string or another type with an order, and `-p.points` puts the largest first. To compare two elements yourself, pass a function to `sortWith`.
+1. `players.sortBy` Returns a new array, and `players` keeps its order. The minus puts the largest first.
+2. `players.filter` Keeps the elements for which the function returns `true`.
+3. `players.fold` Combines all elements into one value, starting with 0.
 
-`a.append(b)` moves the elements of `b` to the end of `a`. `swapRemove(i)` puts the last element in the place of the removed one, which changes the order and does not shift the rest. [std/arrays](/docs/std/arrays.html) lists all functions.
+Two functions change an array in place:
+
+| Call | Effect |
+| --- | --- |
+| `a.append(b)` | moves the elements of `b` to the end of `a` |
+| `a.swapRemove(i)` | removes one element and puts the last one in its place |
+
+To sort by comparing two elements, pass a function to `sortWith`. [std/arrays](/docs/std/arrays.html) lists all functions.
 
 ## Small arrays {#small}
 
-`SmallArray<T, 8>` stores its first eight elements inside the value. Heap memory is allocated when a ninth is added. It has the functions of `Array`, and suits lists that are short in most cases.
+A `SmallArray` stores its first elements inside the value. It suits lists that are short in most cases:
+
+```vyrn
+let mut tags: SmallArray<String, 8> = []
+tags.push("new")
+```
+
+Heap memory is allocated when a ninth element is added. The functions are those of `Array`.
 
 ## Maps {#maps}
 
 [maps](../../guide/maps.vyrn)
 
-`m[k]` is an `Option`, because the key may be missing. The keys are kept in the order in which they were first added.
+1. `[:]` An empty map.
+2. `scores["ada"] = 6` Replaces the value and keeps the key's place.
+3. `if let Some(score)` Reading a key returns an `Option`, because the key may be missing.
+4. `?? 0` The value for a missing key.
+5. `scores.keys()` The order in which the keys were first added.
 
 In JSON, a map with string keys is an object. See [JSON and validation](/guide/json.html).
 
@@ -37,9 +57,12 @@ In JSON, a map with string keys is an object. See [JSON and validation](/guide/j
 
 [mapwork](../../guide/mapwork.vyrn)
 
-`counts[word] ?? 0` is 0 the first time a word appears. `entries()` returns the keys with their values, and `for word in counts` visits the keys alone. `m.remove(k)` removes one.
+1. `impl Eq for Seat` A record can be a key after these two lines. Neither needs a body.
+2. `?? 0` The count of a word that appears for the first time.
+3. `counts.entries()` The keys with their values. `for word in counts` visits the keys alone.
+4. `taken.has(` Tests for a key. `taken.remove(k)` removes one.
 
-A key is a `String`, an `Int64`, or a type with `Eq` and `Hashable`, whose `impl`s need no body. `Float64` has no `Hashable`: `NaN` is not equal to itself, and an entry stored under it could not be found again.
+`Float64` cannot be a key. `NaN` is not equal to itself, and an entry stored under it could not be found again.
 
 ## Sets {#sets}
 
@@ -47,4 +70,7 @@ A `Set` holds each value once:
 
 [sets](../../guide/sets.vyrn)
 
-`add` returns `false` if the value was already in the set. `union` and `difference` combine two sets as `intersection` does, and the values keep the order in which they were added. A set takes the same types as the keys of a map.
+1. `seen.add("fig")` `false`, because the value is already in the set.
+2. `seen.intersection(green)` The values of both sets. `union` and `difference` work the same way.
+
+The values keep the order in which they were added. A set takes the same types as the keys of a map.

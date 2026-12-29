@@ -7,19 +7,24 @@ order: 1
 
 ## Clauses {#clauses}
 
+A `where` states what the caller has to provide, or what the function promises:
+
 [rules](../../guide/rules.vyrn)
 
-The `where` of a parameter is a condition for the caller. The `where` after a result type is a promise of the function. `value` stands for the parameter or the result.
-
-`get` reads `xs[i]` without a bounds check, because its clause already states that `i` is in range. In `nearest`, the compiler proves the condition for the call to `get` from the `if` and from the promise of `clamp`.
+1. `fn get` A condition for the caller. `value` stands for the parameter.
+2. `return xs[i]` Reads without a bounds check, because the condition states that `i` is in range.
+3. `fn clamp` The `where` after the result type is a promise. `value` stands for the result.
+4. `return get(xs, clamp` Compiles without a check, because of the `if` above and the promise of `clamp`.
 
 ## Proved, checked or refused {#verdicts}
 
-- **Proved.** The condition follows from the code. It costs nothing at run time.
-- **Checked.** The compiler has no proof. The condition is tested at run time, and the program stops if it is false.
-- **Refused.** A constant breaks the condition, or the condition cannot be tested at run time. In a [proved module](/guide/proved.html), a condition without a proof is refused as well.
+The compiler gives each condition one of three answers:
 
-A program that compiles can contain checks of the second kind. `vyrn why --cost` lists them:
+[Only the middle case costs time in the running program](../../pictures.von#verdicts)
+
+In a [proved module](/guide/proved.html), a condition without a proof is refused as well.
+
+A program that compiles can contain run-time checks. `vyrn why --cost` lists them:
 
 ```console
 $ vyrn why --cost site/guide/rules.vyrn

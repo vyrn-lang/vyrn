@@ -26,11 +26,13 @@ The promises of exported functions are recorded in `vyrn.lock`. A change that we
 
 ## What a proof means {#meaning}
 
-The tactics produce a proof, and a separate small program, the kernel, checks each step of it. The kernel implements the type theory of Lean 4. In the CI of Vyrn, the exported theorems are checked a second time by a checker that ships with Lean and shares no code with Vyrn.
+The tactics produce a proof, and a separate small program, the kernel, checks each step of it.
+
+[Two programs without common code check each exported theorem](../../pictures.von#proof-check)
 
 A proof depends on these parts being correct:
 
-- The kernel, and the translation from Vyrn source to claims and to machine code.
+- The kernel, which implements the type theory of Lean 4, and the translation from Vyrn source to claims and to machine code.
 - One axiom, which says that two claims that imply each other are equal. `vyrn why --axioms` shows whether a theorem uses it.
 - The stated behaviour of built-in functions, for example that `push` makes an array longer by one. `vyrn why --postulates` lists these statements.
 

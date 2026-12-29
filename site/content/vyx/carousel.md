@@ -13,9 +13,10 @@ Each element in the slot is a slide with the full width of the row.
 
 ## What it does {#behaviour}
 
-The row is a scrolling element that stops at each slide. Touch, mouse wheel and arrow keys work without a script. `vyrn-ui.js` adds the buttons and the text with the current position, which a screen reader reads after each change. The slides do not move by themselves.
-
-If the reader has turned on reduced motion, a slide change has no animation.
+- The row stops at each slide. Touch, mouse wheel and arrow keys work without a script.
+- `vyrn-ui.js` adds the buttons and the text with the position. A screen reader reads that text after each change.
+- The slides do not move by themselves.
+- If the reader has turned on reduced motion, a slide change has no animation.
 
 ## When to use it {#when}
 

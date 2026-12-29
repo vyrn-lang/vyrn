@@ -68,5 +68,169 @@ Pictures {
                 ],
             },
         },
+        Picture {
+            id: "stream-pull",
+            shape: Flow {
+                stages: [
+                    Stage { by: "", boxes: [Box { name: "`naturals`", text: "1, 2, 3, 4, 5" }] },
+                    Stage { by: "", boxes: [Box { name: "`map`", text: "1, 4, 9, 16, 25" }] },
+                    Stage { by: "", boxes: [Box { name: "`filter`", text: "1, 9, 25" }] },
+                    Stage { by: "", boxes: [Box { name: "`take(odd, 3)`", text: "stops after 25" }] },
+                ],
+            },
+        },
+        Picture {
+            id: "par-map",
+            shape: Flow {
+                stages: [
+                    Stage { by: "", boxes: [Box { name: "`starts`", text: "100 elements" }] },
+                    Stage { by: "", boxes: [Box { name: "Thread 1", text: "some of the jobs" }, Box { name: "Thread 2", text: "some of the jobs" }, Box { name: "Thread 3", text: "some of the jobs" }] },
+                    Stage { by: "", boxes: [Box { name: "`counts`", text: "100 results, in the order of `starts`" }] },
+                ],
+            },
+        },
+        Picture {
+            id: "induction",
+            shape: Flow {
+                stages: [
+                    Stage { by: "", boxes: [Box { name: "`Zero`", text: "proved directly" }] },
+                    Stage { by: "`ih`", boxes: [Box { name: "`1`", text: "follows from 0" }] },
+                    Stage { by: "`ih`", boxes: [Box { name: "`2`", text: "follows from 1" }] },
+                    Stage { by: "`ih`", boxes: [Box { name: "and so on", text: "" }] },
+                ],
+            },
+        },
+        Picture {
+            id: "verdicts",
+            shape: Flow {
+                stages: [
+                    Stage { by: "", boxes: [Box { name: "A condition", text: "`i < xs.length`" }] },
+                    Stage {
+                        by: "",
+                        boxes: [
+                            Box { name: "Proved", text: "follows from the code, and costs nothing" },
+                            Box { name: "Checked", text: "no proof; tested at run time, and the program stops if it is false" },
+                            Box { name: "Refused", text: "a constant breaks it, or it cannot be tested; a compile error" },
+                        ],
+                    },
+                ],
+            },
+        },
+        Picture {
+            id: "proof-check",
+            shape: Flow {
+                stages: [
+                    Stage { by: "", boxes: [Box { name: "Tactics", text: "search for a proof" }] },
+                    Stage {
+                        by: "proof",
+                        boxes: [
+                            Box { name: "The kernel", text: "checks each step, on your machine" },
+                            Box { name: "Lean's checker", text: "checks exported theorems again, in Vyrn's CI" },
+                        ],
+                    },
+                    Stage { by: "", boxes: [Box { name: "Theorem", text: "proved" }] },
+                ],
+            },
+        },
+        Picture {
+            id: "audience",
+            shape: Flow {
+                stages: [
+                    Stage {
+                        by: "",
+                        boxes: [
+                            Box { name: "`client/`", text: "the browser program" },
+                            Box { name: "`server/`", text: "database, passwords" },
+                        ],
+                    },
+                    Stage { by: "import", boxes: [Box { name: "`shared/`", text: "types for both sides" }] },
+                ],
+            },
+        },
+        Picture {
+            id: "resume",
+            shape: Flow {
+                stages: [
+                    Stage { by: "", boxes: [Box { name: "Browser", text: "received 1 and 2, then the connection was lost" }] },
+                    Stage { by: "last id: 2", boxes: [Box { name: "`feed`", text: "called with `since` = 2" }] },
+                    Stage { by: "event 3", boxes: [Box { name: "Browser", text: "continues with 3" }] },
+                ],
+            },
+        },
+        Picture {
+            id: "open-text",
+            shape: Flow {
+                stages: [
+                    Stage {
+                        by: "",
+                        boxes: [
+                            Box { name: "Received so far", text: "`Prices hold **cen`" },
+                        ],
+                    },
+                    Stage {
+                        by: "`open`",
+                        boxes: [
+                            Box { name: "Shown", text: "Prices hold **cen**" },
+                        ],
+                    },
+                ],
+            },
+        },
+        Picture {
+            id: "scoped",
+            shape: Flow {
+                stages: [
+                    Stage {
+                        by: "",
+                        boxes: [
+                            Box { name: "`Card.vyx`", text: "`.title { color: red }`" },
+                            Box { name: "`Menu.vyx`", text: "`.title { color: blue }`" },
+                        ],
+                    },
+                    Stage {
+                        by: "build",
+                        boxes: [
+                            Box { name: "Titles of cards", text: "red" },
+                            Box { name: "Titles of menus", text: "blue" },
+                        ],
+                    },
+                ],
+            },
+        },
+        Picture {
+            id: "theme",
+            shape: Flow {
+                stages: [
+                    Stage {
+                        by: "",
+                        boxes: [
+                            Box { name: "`ui.json`", text: "`color`, `variant`, `size`" },
+                        ],
+                    },
+                    Stage {
+                        by: "std/theme",
+                        boxes: [
+                            Box { name: "Stylesheet", text: "colours and sizes" },
+                            Box { name: "Types", text: "one for each axis" },
+                        ],
+                    },
+                ],
+            },
+        },
+        Picture {
+            id: "references",
+            shape: Flow {
+                stages: [
+                    Stage { by: "", boxes: [Box { name: "`fn total`", text: "Shift+F12 on this name" }] },
+                    Stage {
+                        by: "",
+                        boxes: [
+                            Box { name: "Found", text: "`total(cart)` in any file" },
+                            Box { name: "Skipped", text: "a variable `total` of another function" },
+                        ],
+                    },
+                ],
+            },
+        },
     ],
 }

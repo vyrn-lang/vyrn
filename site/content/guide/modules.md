@@ -9,7 +9,8 @@ order: 5
 
 [imports](../../guide/imports.vyrn)
 
-`* as math` puts all exported names behind a prefix. `hexEncode as hex` imports one name under another, for example when two modules export the same one.
+1. `* as math` All exported names, behind a prefix.
+2. `hexEncode as hex` One name under another, for example when two modules export the same one.
 
 The text after `from` has one of four forms:
 
@@ -34,17 +35,30 @@ export fn freezing() -> Temperature {
 }
 ```
 
-Another file can call `freezing` and pass the `Temperature` on. It cannot build one or read `celsius`, because the field is not exported. `export celsius: Int64` opens the field.
+Another file can call `freezing` and pass the result on. It cannot read the field or build the record itself.
 
-`export to "./editor" fn f()` exports a name to one module.
+| Form | Visible to |
+| --- | --- |
+| `export fn f()` | all modules |
+| `export celsius: Int64` | all modules, for a field |
+| `export to "./editor" fn f()` | one module |
 
 ## State of a module {#state}
 
-A `let mut` outside a function exists for the whole run of the program. It cannot be exported. Other files read and change it through functions such as `freshId`:
+A `let mut` outside a function exists for the whole run of the program:
 
 [counter](../../guide/counter.vyrn)
 
-A function that uses module state can return different results for the same arguments, and tests of it depend on their order. A server with module state is limited to one worker. For a constant, use `let` without `mut`.
+1. `let mut next` Cannot be exported.
+2. `export fn freshId` Other files change the variable through this function.
+
+Module state has a price:
+
+- A function that uses it can return different results for the same arguments.
+- Tests of such a function depend on their order.
+- A server with module state is limited to one worker.
+
+For a constant, use `let` without `mut`.
 
 ## Tests beside the code {#tests}
 

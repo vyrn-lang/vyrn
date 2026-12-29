@@ -7,7 +7,7 @@ order: 7
 
 ## await and fork {#await}
 
-A call that waits, such as `sleep` or `fetch`, needs `await`. `fork` starts a call as a task, and the caller continues while the task waits.
+`await` stands before a call that waits. `fork` starts such a call as a task, and the caller continues in the meantime.
 
 [tasks](../../guide/tasks.vyrn)
 
@@ -68,4 +68,10 @@ $ vyrn run site/guide/groups.vyrn
 1300 bytes in all
 ```
 
-[std/task](/docs/std/task.html) also has `race`, `cancelGroup`, and `joinOr` for a task that has to clean up after it is cancelled.
+[std/task](/docs/std/task.html) has more ways to wait:
+
+| Function | Use |
+| --- | --- |
+| `race` | wait for the first of two tasks, and cancel the other |
+| `cancelGroup` | stop all tasks of a group |
+| `joinOr` | clean up when the function that waits is cancelled itself |

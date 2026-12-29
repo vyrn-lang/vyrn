@@ -15,7 +15,7 @@ import { Snippet } from "./snippets"
 import { base64Encode } from "std/codecs"
 import { escapeHtml, escapeText, terminalHtml, inlineCode } from "./code"
 import { blob } from "./repo"
-import { componentKeys, demoNames, demoOf, vyxHtml, vyxKey } from "./kit"
+import { componentKeys, demoNames, demoOf, demoText, vyxHtml, vyxKey } from "./kit"
 import { blurbFrom, stripTags } from "./meta"
 import { staticHref } from "std/static"
 import { Markup, markupString, TrustedMarkup } from "std/html"
@@ -173,7 +173,7 @@ export fn sectionBody(s: Section) -> Markup {
             }
         }
         if let Some(id) = programOf(b) {
-            let notes = if at < s.blocks.length { notesAt(id, s.blocks[at]) } else { [] }
+            let notes = notesAt(guideSrc(id), s, at)
             let added = match buildsOn(b) {
                 Some(before) => addedLines(guideSrc(before), guideSrc(id)),
                 None => [],
@@ -185,17 +185,25 @@ export fn sectionBody(s: Section) -> Markup {
             }
         }
         if let Some(key) = vyxOf(b) {
-            out = out + vyxHtml(key)
+            let src = demoText(key) ?? ""
+            let notes = notesAt(src, s, at)
+            out = out + vyxHtml(key, marksHtml(src, notes, []))
+            if notes.length > 0 {
+                out = out + notesHtml(notes)
+                at = at + 1
+            }
         }
     }
     return TrustedMarkup(out)
 }
 
-fn notesAt(id: String, b: ContentBlock) -> Array<Note> {
-    return match b {
-        Prose(text) => notesOn(guideSrc(id), text),
-        Embed(label, target) => [],
+fn notesAt(src: String, s: Section, at: Int64) -> Array<Note> {
+    if at < s.blocks.length && src.byteLength > 0 {
+        if let Prose(text) = s.blocks[at] {
+            return notesOn(src, text)
+        }
     }
+    return []
 }
 
 /// The same thing in each language a section compares; empty for a section that
@@ -364,7 +372,7 @@ test "every program of the book is on one page, and every page's programs exist"
                     assert(!shown.includes(id))
                     shown.push(id.copy())
                 } else if let Some(key) = vyxOf(b) {
-                    assert(vyxHtml(key).byteLength > 0)
+                    assert(vyxHtml(key, "").byteLength > 0)
                 } else if let Embed(label, target) = b {
                     if let Some(id) = pictureId(target) {
                         assert(pictureIds().includes(id))

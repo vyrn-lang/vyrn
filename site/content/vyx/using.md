@@ -7,7 +7,7 @@ order: 1
 
 ## Give a folder a kit {#kit}
 
-A kit is a folder of `.vyx` files. `std/uikit` is the styled one in the standard library. `componentsWith` compiles the components of your folder together with it:
+A kit is a folder of components. The standard library contains a styled one, `std/uikit`. This import compiles your folder together with it:
 
 ```vyrn
 import { componentsWith } from "std/vyx"
@@ -35,13 +35,18 @@ Copy `web/vyrn-ui.js` from the repository into your public files and load it as 
 
 These parts depend on the script:
 
-- arrow keys in tabs and menus, and keyboard shortcuts of buttons
-- the context menu, and Escape in tips and hover cards
-- the search in a picker and in the command palette
-- the calendar, the tags input, the buttons of a carousel and the bar of a splitter
-- the group boxes of a checkbox tree
-- the timer and the screen reader announcement of a toast
-- the copy button, the theme button and the highlight of the current section
+| Component | What the script adds |
+| --- | --- |
+| tabs, menus | arrow keys |
+| buttons | keyboard shortcuts |
+| tips, hover cards | Escape |
+| picker, command palette | the search |
+| carousel | the buttons |
+| checkbox tree | the boxes of groups |
+| toast | the timer and the announcement for screen readers |
+| page contents | the mark of the current section |
+
+The context menu, the calendar, the tags input, the bar of a splitter, the copy button and the theme button work only with it.
 
 The page of each component describes what works without it. The copy and theme buttons are hidden in that case.
 

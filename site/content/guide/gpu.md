@@ -33,7 +33,7 @@ The 1,000 squares above are faster on the CPU. To compare the two on your machin
 
 ## What the function can contain {#kernel}
 
-The compiler checks every function passed to `fill`, `map` or `reduce`:
+The compiler checks each function that is passed to a device:
 
 | Allowed | A compile error |
 | --- | --- |
@@ -53,7 +53,7 @@ An index out of bounds inside the function stops the program with the usual inde
 
 ## Float32 {#floats}
 
-Some GPU drivers round `Float32` differently from the CPU. A function that computes `Float32` therefore needs a `FloatGpu`:
+Some GPU drivers round `Float32` differently from the CPU. A function that computes with it therefore needs a `FloatGpu`:
 
 - `FloatGpu.open()` returns `None` if the driver does not guarantee the CPU's rounding.
 - `--native-float` skips that check. Use it when a different last digit is acceptable.

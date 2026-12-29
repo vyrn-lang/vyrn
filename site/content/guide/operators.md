@@ -9,9 +9,10 @@ order: 2
 
 [operators](../../guide/operators.vyrn)
 
-`coffee * 3` calls `coffee.mul(3)`, and `+` calls `add`. The right side can have a different type from the left, as in `Money * Int64`.
-
-`Ord` has one required method, `less`. `>`, `<=` and `>=` are derived from it.
+1. `impl Add for Money` Called for `a + b`.
+2. `fn mul(self, times: Int64)` The right side can have a different type from the left.
+3. `impl Ord for Money` Requires `less`. The operators `>`, `<=` and `>=` are derived from it.
+4. `coffee * 3` Calls `coffee.mul(3)`.
 
 ## Which protocol for which operator {#list}
 
@@ -26,17 +27,27 @@ order: 2
 | `x[i]` | `Index` |
 | `x[i] = v` | `IndexStore` |
 
-`&&`, `||` and `??` have no protocol. They skip their right side in some cases, and a method call evaluates all its arguments.
+The logical operators and `??` have no protocol. They skip their right side in some cases, and a method call evaluates all its arguments.
 
 ## Several operands {#several}
 
-One type can have several `impl`s of an operator with different right sides, for example `Matrix * Matrix` and `Matrix * Vector`. For `2.0 * v`, write `impl Mul for Float64` in the module of the vector type.
+One type can have several `impl`s of an operator with different right sides:
 
-If a literal fits two of the `impl`s, the call is a compile error that names both.
+| Expression | Write |
+| --- | --- |
+| `matrix * matrix` | `impl Mul for Matrix` with `other: Matrix` |
+| `matrix * vector` | `impl Mul for Matrix` with `other: Vector` |
+| `2.0 * vector` | `impl Mul for Float64`, in the module of the vector type |
+
+If a literal fits two of them, the call is a compile error that names both.
 
 ## Large values {#assign}
 
-`a + b` creates a new value. For a type that owns a large buffer, also implement `AddAssign`. It is used when the left side is not needed afterwards, as in `total = total + x`, and adds into the existing buffer.
+`a + b` creates a new value. For a type that owns a large buffer, also implement `AddAssign`, which adds into the existing buffer. It is used when the left side is not needed afterwards:
+
+```vyrn
+total = total + x
+```
 
 ## Keep it honest {#honest}
 
