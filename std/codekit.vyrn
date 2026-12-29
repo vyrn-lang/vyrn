@@ -285,6 +285,9 @@ export fn diffMarkup(d: FileDiff, split: Bool, undo: String) -> Markup {
         }
         put(out, "<div class=\"hunk\">")
         putRows(out, d, old, new, h, split, oldAhead, newAhead)
+        if d.oldCut != d.newCut && h.to == d.rows.length {
+            put(out, "<p class=\"fold\">The " + if d.oldCut { "old" } else { "new" } + " text has no newline at its end</p>")
+        }
         if undo != "" {
             put(out, "<button type=\"button\" class=\"undo\" data-undo=\"" + n.toString() + "\">" + escaped(undo) + "</button>")
         }

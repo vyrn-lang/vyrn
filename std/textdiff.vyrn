@@ -42,6 +42,7 @@ export type FileChange = "added" | "deleted" | "modified" | "renamed" | "same"
 
 /// One file's changes. `was` is its name before. The lines are all of a text for `fileDiff`,
 /// and the ones the patch shows for `patchFiles`. `binary` says that the patch shows none.
+/// `oldCut` and `newCut` say that the last line of a text has no newline after it.
 export type FileDiff = {
     export name: String,
     export was: String,
@@ -49,6 +50,8 @@ export type FileDiff = {
     export binary: Bool,
     export oldLines: Array<String>,
     export newLines: Array<String>,
+    export oldCut: Bool,
+    export newCut: Bool,
     export rows: Array<DiffRow>,
     export hunks: Array<Hunk>,
 }
@@ -305,16 +308,38 @@ fn linesOf(text: String) -> Array<String> {
     return out
 }
 
+fn isCut(text: String) -> Bool {
+    return text != "" && !text.endsWith("\n")
+}
+
+fn markLast(lines: modify Array<String>, whole: Bool) {
+    if whole && lines.length > 0 {
+        lines[lines.length - 1] = lines[lines.length - 1] + "\n"
+    }
+}
+
 /// The changes from the text `before` to the text `after` of the file `name`, with `around`
 /// lines before and after each. A file with no text before is new, and one with none after
 /// is deleted.
 export fn fileDiff(name: String, before: String, after: String, around: Int64 where value >= 0 = 3) -> FileDiff {
-    let oldLines = linesOf(before)
-    let newLines = linesOf(after)
+    let mut oldLines = linesOf(before)
+    let mut newLines = linesOf(after)
+    let oldCut = isCut(before)
+    let newCut = isCut(after)
+    // A last line with a newline and one without are two lines, so the longer one keeps its
+    // newline while they are compared.
+    if oldCut != newCut {
+        markLast(oldLines, !oldCut)
+        markLast(newLines, !newCut)
+    }
     let rows = diffRows(oldLines, newLines)
+    if oldCut != newCut {
+        oldLines = linesOf(before)
+        newLines = linesOf(after)
+    }
     let change: FileChange = if before == after { "same" } else if before == "" { "added" } else if after == "" { "deleted" } else { "modified" }
     let hunks = hunksOf(rows, around)
-    return FileDiff { name: name.copy(), was: name.copy(), change: change, binary: false, oldLines: oldLines, newLines: newLines, rows: rows, hunks: hunks }
+    return FileDiff { name: name.copy(), was: name.copy(), change: change, binary: false, oldLines: oldLines, newLines: newLines, oldCut: oldCut, newCut: newCut, rows: rows, hunks: hunks }
 }
 
 /// The hunks of `rows`: each change with `around` rows before and after it. Two that touch are one.
@@ -378,17 +403,21 @@ export fn splitRows(d: FileDiff, h: Hunk) -> Array<SplitRow> {
 /// The text after the change with the rows of `h` as they were before it.
 export fn withoutHunk(d: FileDiff, h: Hunk) -> String {
     let mut out: Array<String> = []
+    // Whether the line written last has no newline after it.
+    let mut cut = false
     let mut i = 0
     for r in d.rows {
         let undone = i >= h.from && i < h.to
         if r.sign == ' ' || r.sign == '+' && !undone {
             out.push(d.newLines[r.new].copy())
+            cut = d.newCut && r.new == d.newLines.length - 1
         } else if r.sign == '-' && undone {
             out.push(d.oldLines[r.old].copy())
+            cut = d.oldCut && r.old == d.oldLines.length - 1
         }
         i = i + 1
     }
-    return if out.length == 0 { "" } else { String.join(out, "\n") + "\n" }
+    return if out.length == 0 { "" } else { String.join(out, "\n") + if cut { "" } else { "\n" } }
 }
 
 // ---- words ----
@@ -494,6 +523,10 @@ export fn patchText(d: FileDiff) -> String {
             old = old + if r.sign == '+' { 0 } else { 1 }
             new = new + if r.sign == '-' { 0 } else { 1 }
             body = body + if r.sign == '-' { "-" + d.oldLines[r.old] } else if r.sign == '+' { "+" + d.newLines[r.new] } else { " " + d.newLines[r.new] } + "\n"
+            let cut = if r.sign == '-' { d.oldCut && r.old == d.oldLines.length - 1 } else { d.newCut && r.new == d.newLines.length - 1 }
+            if cut {
+                body = body + "\\ No newline at end of file\n"
+            }
             i = i + 1
         }
         let heading = if h.heading == "" { "" } else { " " + h.heading }
@@ -537,7 +570,7 @@ fn unquoted(name: String) -> String {
 }
 
 fn noDiff(name: String) -> FileDiff {
-    return FileDiff { name: name.copy(), was: name.copy(), change: "modified", binary: false, oldLines: [], newLines: [], rows: [], hunks: [] }
+    return FileDiff { name: name.copy(), was: name.copy(), change: "modified", binary: false, oldLines: [], newLines: [], oldCut: false, newCut: false, rows: [], hunks: [] }
 }
 
 /// The name in `diff --git a/x b/x`, which names a file whose patch has no `+++` line.
@@ -563,6 +596,12 @@ export fn patchFiles(text: String) -> Array<FileDiff> {
     let mut before = ""
     for raw in text.split("\n") {
         let line = if raw.endsWith("\r") { raw.substring(0, raw.byteLength - 1) } else { raw.copy() }
+        if line.startsWith("\\ ") && d.rows.length > 0 {
+            let sign = d.rows[d.rows.length - 1].sign
+            d.oldCut = d.oldCut || sign != '+'
+            d.newCut = d.newCut || sign != '-'
+            continue
+        }
         if old > 0 || new > 0 {
             let sign: UInt8 = if line == "" { ' ' } else { line[0] }
             let rest = if line == "" { "" } else { line.substring(1, line.byteLength) }
@@ -577,7 +616,7 @@ export fn patchFiles(text: String) -> Array<FileDiff> {
                     d.newLines.push(rest)
                     new = new - 1
                 }
-            } else if sign != '\\' {
+            } else {
                 old = 0
                 new = 0
             }
@@ -774,6 +813,19 @@ test "taking a hunk back leaves the others" {
     let d = fileDiff("t", before, "x\n2\n3\n4\n", 1)
     assertEq(withoutHunk(d, d.hunks[0]), "1\n2\n3\n4\n")
     assertEq(withoutHunk(d, d.hunks[1]), "x\n2\n3\n4\n5\n")
+}
+
+test "a newline at the end of a text is part of its last line" {
+    let d = fileDiff("t", "a\nb\nc\nd", "x\nb\nc\nd\n", 0)
+    assertEq(d.hunks.length, 2)
+    assertEq(withoutHunk(d, d.hunks[0]), "a\nb\nc\nd\n")
+    assertEq(withoutHunk(d, d.hunks[1]), "x\nb\nc\nd")
+    assertEq(patchText(d), "--- a/t\n+++ b/t\n@@ -1 +1 @@\n-a\n+x\n@@ -4 +4 @@\n-d\n\\ No newline at end of file\n+d\n")
+    let read = patchFiles(patchText(d))
+    assertEq(read[0].oldCut && !read[0].newCut, true)
+    assertEq(patchText(read[0]), patchText(d))
+    let both = fileDiff("t", "a\nb", "x\nb", 0)
+    assertEq(withoutHunk(both, both.hunks[0]), "a\nb")
 }
 
 fn marked(s: String, marks: Array<Mark>) -> String {
