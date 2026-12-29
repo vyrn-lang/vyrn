@@ -104,6 +104,22 @@ shapes[1].area()
 }
 
 #[test]
+fn a_map_takes_keys_of_a_type_the_session_declares() {
+    says(
+        r#"type P = { a: Int64 }
+let mut m: Map<P, Int64> = [:]
+m[P { a: 1 }] = 7
+m[P { a: 1 }]
+let mut deep: Array<Map<P, String>> = []
+deep.push([P { a: 2 }: "two"])
+deep[0][P { a: 2 }]
+P { a: 1 } == P { a: 1 }
+"#,
+        "Some(7)\nSome(\"two\")\ntrue\nexit 0\n",
+    );
+}
+
+#[test]
 fn a_declaration_replaces_the_one_of_its_name() {
     says(
         r#"fn f() -> Int64 { return 1 }
