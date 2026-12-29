@@ -4,8 +4,9 @@
 //! A type has an implied impl of a protocol that derives each of its members
 //! ([`crate::ast::Derive`]) where every field implements what the derivation
 //! asks of a field, and where the code that asks may read each field. It is
-//! what `impl P for T {}` writes. A tuple has one by the same rule. An array and a map have the impl std/builtins
-//! writes with a body. An impl the program writes wins.
+//! what `impl P for T {}` writes. A tuple has one by the same rule. An array
+//! and a map have the impl std/builtins writes with a body. An impl the program
+//! writes wins.
 //!
 //! None is implied where it might disagree with something written: for a union
 //! with a case that writes its own impl, which the derivation, reading the
@@ -25,10 +26,6 @@ use std::borrow::Cow;
 /// An impl a program rests on and does not write: the protocol, and the type
 /// at the arguments that asked.
 pub type Ask = (String, Type);
-
-/// How deep a type may nest before its implied impls are not looked for: a
-/// type that grows as it recurs has no last field to look at.
-const DEPTH: usize = 64;
 
 /// The declarations an answer reads.
 pub struct Implied<'a> {
@@ -140,6 +137,14 @@ fn tuple_decl(n: usize) -> TypeDecl {
     }
 }
 
+/// Whether the record `ty` names has a field that the module `here` may not read.
+pub fn hidden(ty: &Type, here: &Option<Name>, decls: &dyn Decls) -> bool {
+    let owner = crate::types::decl_name(ty).and_then(|n| decls.decl(n));
+    owner.is_some_and(|d| {
+        d.module.is_some() && d.module != *here && d.first_private_field().is_some()
+    })
+}
+
 /// Whether a type that resolves to `base` may have an implied impl: it holds
 /// fields, elements or entries. Asked first, because it reads no declaration.
 pub fn may(base: &Type) -> bool {
@@ -160,42 +165,25 @@ impl Implied<'_> {
         here: &Option<Name>,
         asks: &mut Vec<Ask>,
     ) -> bool {
-        self.at(protocol, ty, here, asks, DEPTH)
+        self.at(protocol, ty, here, asks)
     }
 
     /// Whether the arguments `ty` gives the parameters of `imp` meet their
     /// bounds.
-    fn fits(
-        &self,
-        imp: &ImplBlock,
-        ty: &Type,
-        here: &Option<Name>,
-        asks: &mut Vec<Ask>,
-        depth: usize,
-    ) -> bool {
+    fn fits(&self, imp: &ImplBlock, ty: &Type, here: &Option<Name>, asks: &mut Vec<Ask>) -> bool {
         let mut solved = std::collections::HashMap::new();
         crate::types::solve_param(&imp.ty, ty, &mut solved);
         imp.type_bounds
             .iter()
             .all(|(p, bounds)| match solved.get(p) {
                 Some(crate::types::Bound::Type(t)) => {
-                    (bounds.iter()).all(|b| self.at(&b.protocol, t, here, asks, depth))
+                    (bounds.iter()).all(|b| self.at(&b.protocol, t, here, asks))
                 }
                 _ => true,
             })
     }
 
-    fn at(
-        &self,
-        protocol: &str,
-        ty: &Type,
-        here: &Option<Name>,
-        asks: &mut Vec<Ask>,
-        depth: usize,
-    ) -> bool {
-        let Some(depth) = depth.checked_sub(1) else {
-            return false;
-        };
+    fn at(&self, protocol: &str, ty: &Type, here: &Option<Name>, asks: &mut Vec<Ask>) -> bool {
         let base = crate::types::resolved(ty, self.decls);
         if let Type::Param(p) = &*base {
             return (self.bound)(p, protocol);
@@ -206,12 +194,12 @@ impl Implied<'_> {
         for t in [ty, &*base] {
             let Some(key) = type_key(t) else { continue };
             if let Some(imp) = self.impls.get(protocol, &key).filter(|i| !i.implied) {
-                return self.fits(imp, t, here, asks, depth);
+                return self.fits(imp, t, here, asks);
             }
         }
         if let Some(imp) = written_home(protocol, &base) {
             asks.push((protocol.to_string(), base.clone().into_owned()));
-            return self.fits(imp, &base, here, asks, depth);
+            return self.fits(imp, &base, here, asks);
         }
         // Which type an `any P` holds is for `P`'s members alone, and what a
         // pointer of a C library means is for the library.
@@ -222,7 +210,7 @@ impl Implied<'_> {
             return false;
         };
         let parts = |fields: &[&Type], asks: &mut Vec<Ask>| {
-            (fields.iter()).all(|t| (needs.iter()).all(|n| self.at(n, t, here, asks, depth)))
+            (fields.iter()).all(|t| (needs.iter()).all(|n| self.at(n, t, here, asks)))
         };
         // An ambient sum's cases are public records of its parameters.
         if let Some(sum) = sum_of(&base) {
@@ -233,18 +221,13 @@ impl Implied<'_> {
             return parts(&sum.args(vs).collect::<Vec<_>>(), asks);
         }
         let named = crate::types::decl_name(ty).and_then(|n| self.decls.decl(n));
-        if named.is_none() && !is_tuple(ty) {
+        // A type that grows as it recurs has no last field to look at.
+        if named.is_none() && !is_tuple(ty) || crate::types::grows(ty, self.decls) {
             return false;
         }
         let cases = match &*base {
             Type::Record(_) => vec![ty.clone()],
             _ => crate::types::written_cases(ty, self.decls).unwrap_or_default(),
-        };
-        let hidden = |case: &Type| {
-            let owner = crate::types::decl_name(case).and_then(|n| self.decls.decl(n));
-            owner.is_some_and(|d| {
-                d.module.is_some() && d.module != *here && d.first_private_field().is_some()
-            })
         };
         // The derivation reads a case's fields, so it would pass over the
         // members a case writes itself.
@@ -259,7 +242,9 @@ impl Implied<'_> {
             own.is_some_and(|i| !i.derived)
         };
         if cases.is_empty()
-            || cases.iter().any(|c| hidden(c) || writes(c))
+            || cases
+                .iter()
+                .any(|c| hidden(c, here, self.decls) || writes(c))
             || crate::prelude::required(self.protocols, protocol).any(apart)
         {
             return false;
@@ -277,7 +262,7 @@ impl Implied<'_> {
         let fields: Vec<&Type> = fields.iter().map(|f| &f.ty).collect();
         parts(&fields, asks)
             && crate::prelude::required(self.protocols, protocol)
-                .all(|r| self.at(r, ty, here, asks, depth))
+                .all(|r| self.at(r, ty, here, asks))
     }
 }
 

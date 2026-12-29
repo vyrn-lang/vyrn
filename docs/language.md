@@ -971,6 +971,7 @@ This prints `Point { x: 1, name: a }` and `true`. `examples/implied.vyrn` shows 
 - An impl the program writes wins. A union with a case that writes its own impl has none implied, because the derived members would pass the case's own over: write the union's.
 - `Hashable` requires `Eq`, because equal values hash alike. A type that writes its own `Eq` has no implied `Hashable`: it writes the `hash` that agrees with it.
 - An implied impl reads every field, so a module asks for one only where it may read each, down through the fields of its fields: a record with a private field is compared and printed by its own module, and by others once that module writes the impl.
+- A type that holds itself at an argument that grows, as `type Grow<T> = { v: T, next: Option<Grow<(T, T)>> }` does, has none: reading its fields never ends.
 - A protocol that states theorems is never implied: `impl LawfulEq for Point {}` asks for its proof.
 - `==` takes two values of one type. A `Circle` and a `Shape` are two: write the `let` with the union's type.
 - A field that is a function has no `Eq` and no `Show`, so a record that holds one is refused, and the message names the part. So is one that holds an `any P` with no `impl Eq for any P`. A C library's type (`extern "z" type z_stream`) has none of the three: what its pointer means is for the library.

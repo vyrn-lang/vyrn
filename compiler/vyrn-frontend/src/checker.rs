@@ -7872,7 +7872,7 @@ impl<'a> Checker<'a> {
         while (fields || crate::types::decl_name(&t).is_none()) && !seen.contains(&t) {
             let base = self.base(&t);
             let parts: Vec<Type> = match (&base, base.map_of()) {
-                _ if crate::any::of(&t).is_some() => break,
+                _ if crate::any::of(&t).is_some() || crate::types::grows(&t, self) => break,
                 (_, Some((k, v))) => vec![k.clone(), v.clone()],
                 (Type::Enum(vs), _) => match crate::sums::of_variants(vs) {
                     Some(sum) => sum.args(vs).cloned().collect(),
@@ -9702,7 +9702,10 @@ impl<'a> Checker<'a> {
                             // A user `T: Show` bound is the union `print` and
                             // `toString` take, in their words.
                             if b.protocol == Role::Show.name() {
-                                let d = cerr!(line; crate::types::needs_show(shown, concrete, &self.lacking(Role::Show, concrete, false)));
+                                let lacks = self.lacking(Role::Show, concrete, false);
+                                let here = self.frame.borrow().here.clone();
+                                let hidden = crate::implied::hidden(&lacks, &here, self);
+                                let d = cerr!(line; crate::types::needs_show(shown, concrete, &lacks, hidden));
                                 // No source spells the call of a template's hole.
                                 return Err(match args {
                                     [hole] if unspelled => on_start(d, hole.start()),

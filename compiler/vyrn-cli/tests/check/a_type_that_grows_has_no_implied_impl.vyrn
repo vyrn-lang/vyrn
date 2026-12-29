@@ -1,0 +1,32 @@
+// `Grow` holds itself at a larger argument each time, so reading its fields
+// never ends: it has no implied `Eq`, `Show` or `Hashable`, alone or through
+// `There` and `Back`. `Box`, `Page` and `Swap` end, though each meets a
+// declaration again at another argument.
+import { print } from "std/io"
+
+type Grow<T> = { v: T, b: Option<Grow<(T, T)>>, a: Option<Grow<Array<T>>> }
+
+type There<T> = { x: Option<Back<(T, T)>> }
+
+type Back<T> = { y: Option<There<T>> }
+
+type Box<T> = { v: T }
+
+type Page = { b: Box<Array<Int64>> }
+
+type Swap<A, B> = { a: A, b: B, next: Option<Swap<B, A>> }
+
+fn a(x: Grow<Int64>, y: Grow<Int64>) -> Bool { return x == y }
+
+fn b(x: Option<There<Int64>>) { print(x) }
+
+fn c(m: Map<There<Int64>, Int64>) -> Int64 { return m.length }
+
+fn d(x: Box<Page>, y: Swap<Int64, String>, z: Swap<Int64, String>) -> Bool {
+    print(x)
+    return y == z
+}
+
+fn main() -> Int64 {
+    return 0
+}

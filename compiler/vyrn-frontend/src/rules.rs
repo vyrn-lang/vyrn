@@ -1197,6 +1197,9 @@ rules! {
     NeedsShowImpl { shown, found, key }
         "`{shown}` needs a number, Bool, or String, found {found}: say how it \
         renders with `impl Show for {key}`";
+    NeedsShowHidden { shown, found, key }
+        "`{shown}` needs a number, Bool, or String, found {found}: `{key}` has a private field, so \
+        write an `impl Show for {key} {{}}` in its own module, or one with a `toString` here";
     LambdaAssignsCapture { name, line }
         "a lambda captures by read; it cannot assign to the captured \
         binding `{name}` (line {line})";
