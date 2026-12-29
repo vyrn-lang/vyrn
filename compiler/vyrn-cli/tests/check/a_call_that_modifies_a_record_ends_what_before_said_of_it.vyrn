@@ -1,0 +1,21 @@
+import { Asc, before, sorted } from "std/order"
+
+type P = { age: Int64, id: Int64 }
+
+fn need(xs: Array<P> where sorted<Asc<P, age>>(value)) -> Int64 { return xs.length }
+
+fn age(p: modify P) { p.age = 99 }
+
+/// `before` compared the record as it was, with its old age.
+fn go(p: P, q: P) -> Int64 {
+    let mut a = p
+    let mut xs: Array<P> = []
+    if before<Asc<P, age>>(a, q) {
+        age(a)
+        xs.push(a)
+        xs.push(q)
+    }
+    return need(xs)
+}
+
+fn main() -> Int64 { return go(P { age: 1, id: 1 }, P { age: 2, id: 2 }) }

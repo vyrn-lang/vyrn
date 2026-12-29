@@ -1,0 +1,1 @@
+a_number_a_call_modifies_loses_its_predicate.vyrn:13:0: this call drops `small(value)`, which the call to `low` on line 14 needs
