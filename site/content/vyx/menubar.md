@@ -13,7 +13,13 @@ The bar contains the `<Submenu>` and `<MenuItem>` of a [menu](/vyx/menu.html).
 
 ## Keyboard {#keyboard}
 
-Tab moves to the bar and then past it. Inside, the left and right arrow keys move from menu to menu, and the down arrow key opens one. While a menu is open, left and right open the next one, and so does moving the pointer.
+| Key | Effect |
+| --- | --- |
+| Tab | moves to the bar, and then past it |
+| left, right | move from menu to menu. If one is open, the next one opens |
+| down | opens a menu |
+
+While a menu is open, moving the pointer to another one opens that one.
 
 ## When to use it {#when}
 

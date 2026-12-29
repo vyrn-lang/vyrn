@@ -9,27 +9,51 @@ order: 3
 
 [files](../../guide/files.vyrn)
 
+1. `readFile(path)?` The text of a file. It fails if the file is missing or is not valid UTF-8.
+2. `writeAtomic(path` Writes to a temporary file and renames it over the old one.
+3. `appendFile(path` Adds to the end.
+4. `removeFile(path)?` Deletes the file.
+
 ```console
 $ vyrn run site/guide/files.vyrn
 3 lines
 error: cannot read `missing.txt`
 ```
 
-`readFile` returns the text of a file. It fails if the file is missing or is not valid UTF-8. `readFileBytes` reads any file as bytes.
+`readFileBytes` reads any file as bytes.
 
-`writeFile` overwrites a file in place. If the program is stopped in the middle, the file is cut short. `writeAtomic`, used here, writes to a temporary file and renames it over the old one, and the file has either the old content or the new content at every moment.
+## Writes that are interrupted {#atomic}
+
+A program can be stopped in the middle of a write:
+
+| Function | The file afterwards |
+| --- | --- |
+| `writeFile` | cut short |
+| `writeAtomic` | the old content or the new content |
 
 After a power cut, the rename can be on disk while the content is not. For data that has to survive that, call `fsyncFile` as described in [std/storage](/docs/std/storage.html).
 
 ## Directories {#directories}
 
-`createDir` creates a directory with its missing parents. `listDir` returns the names in a directory in sorted order, and `listDirKinds` adds a `/` to the names of directories.
+| Function | Effect |
+| --- | --- |
+| `createDir` | creates a directory with its missing parents |
+| `listDir` | returns the names in sorted order |
+| `listDirKinds` | the same, with a `/` after the names of directories |
+| `removeDir`, `removeFile` | `Ok(true)` if something was removed, `Ok(false)` if the path did not exist |
 
-`removeFile` and `removeDir` return `Ok(true)` if something was removed and `Ok(false)` if the path did not exist. [std/fs](/docs/std/fs.html) lists all functions.
+[std/fs](/docs/std/fs.html) lists all functions.
 
 ## A value as a file {#values}
 
+A record can be saved as JSON and is checked when it is read again:
+
 [savedvalue](../../guide/savedvalue.vyrn)
+
+1. `loadFile<Config>` Reads the file and passes the text to the function in the second argument.
+2. `Corrupt(issues)` The file is not valid JSON or breaks a rule of `Config`.
+3. `toJson(Config` Writes the value.
+4. `writeFile(path` Stands for a file edited by hand, with a port that breaks the rule.
 
 ```console
 $ vyrn run site/guide/savedvalue.vyrn
@@ -38,6 +62,4 @@ shop on port 8080
 corrupt: port validation failed for `Config.port`
 ```
 
-The value is written as JSON. `loadFile` reads the file and passes the text to the function in its second argument, here `fromJson<Config>`, which checks the rules of `Config`. The third line of the output is the result for a file that was edited by hand to port 0.
-
-`loadFileOr` returns a default for a missing and for a corrupt file. A program that then saves overwrites the corrupt file. If its content matters, handle `Corrupt` separately with `loadFile`.
+`loadFileOr` returns a default for a missing and for a corrupt file. A program that then saves overwrites the corrupt file. If its content matters, handle `Corrupt` separately.

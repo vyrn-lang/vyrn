@@ -17,7 +17,16 @@ With `to`, each file is a link that starts with that text. Without it, each file
 
 ## Keyboard {#keyboard}
 
-The tree is one stop of the Tab key. The up and down arrows move between rows, the right arrow opens a folder, and the left arrow closes it. A letter typed on a row starts the filter, and Escape clears it. [vyrn-ui.js](/vyx/using.html#assets) handles these keys. Without it, folders still open, and every row is a stop.
+The Tab key moves to the tree and then past it. Inside:
+
+| Key | Effect |
+| --- | --- |
+| up, down | move between rows |
+| right, left | open and close a folder |
+| a letter | starts the filter |
+| Escape | clears the filter |
+
+[vyrn-ui.js](/vyx/using.html#assets) handles these keys. Without it, folders still open, and Tab stops at every row.
 
 ## Icons {#icons}
 

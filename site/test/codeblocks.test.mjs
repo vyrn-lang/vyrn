@@ -10,11 +10,11 @@ function rule(selector) {
   return m[2];
 }
 
-const BLOCKS = ["pre.code", "pre.doccode", ".cmd"];
+const BLOCKS = ["pre.code", ".cmd"];
 
 test("no code block sets a line taller than 1.5", () => {
   const tall = [];
-  for (const m of CSS.matchAll(/(^|})\s*([^{}]*(?:pre\.code|pre\.doccode|pre\.hl|\.cmd code|\.out)[^{}]*)\{([^}]*)\}/g)) {
+  for (const m of CSS.matchAll(/(^|})\s*([^{}]*(?:pre\.code|pre\.hl|\.cmd code|\.out)[^{}]*)\{([^}]*)\}/g)) {
     const [, , selector, body] = m;
     const lh = /(?:^|;|\s)line-height:\s*([0-9.]+)\s*;/.exec(body) || /font:\s*[^;]*?\/([0-9.]+)\s/.exec(body);
     if (lh && Number(lh[1]) > 1.5) tall.push(`${selector.trim()} sets ${lh[1]}`);
@@ -35,7 +35,7 @@ test("a code block carries one edge, not three", () => {
 });
 
 test("a code block's vertical padding is no taller than one of its lines", () => {
-  const size = { "pre.code": 13.5, "pre.doccode": 13, ".cmd": 14 };
+  const size = { "pre.code": 13.5, ".cmd": 14 };
   for (const selector of BLOCKS) {
     const body = selector === ".cmd" ? rule(".cmd code") : rule(selector);
     const m = /(?:^|;|\s)padding:\s*([0-9]+)px/.exec(body);

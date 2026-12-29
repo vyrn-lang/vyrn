@@ -9,33 +9,56 @@ order: 5
 
 [records](../../guide/records.vyrn)
 
-`User("Ada", 36)` builds the same value as `User { name: "Ada", age: 36 }`, with the fields in the order of the declaration.
+1. `fn greet` Takes any record with a `name` that is a `String`.
+2. `let user` The same value as `User("Ada", 36)`, with the fields in the order of the declaration.
+3. `greet(user)` Compiles although a `User` has one field more. The two types need no declared relation.
+4. `user.copy()` Without `copy`, the record would move to `older`, and `user` could not be used again.
+5. `older.age += 1` Changing a field requires `let mut`.
 
-`greet` takes a `Named`, and `user` is a `User`. The call compiles because a `User` has a `name` of the right type. Extra fields are accepted, and the two types need no declared relation. Inside an array or another record the fields have to be the same: an `Array<User>` is not an `Array<Named>`.
+Inside an array, the fields have to be the same. An `Array<User>` is not an `Array<Named>`.
 
-## Change a field {#change}
-
-A field is assigned like a variable, and the record has to be declared with `let mut`. The example changes a copy. `let mut older = user` would move the record to `older`, and `user.age` in the last line would not compile. [Ownership](/guide/ownership.html) covers moves and copies.
+[Ownership](/guide/ownership.html) covers moves and copies.
 
 ## Methods {#methods}
 
+A method is a function in an `impl` block:
+
 [methods](../../guide/methods.vyrn)
 
-The first parameter of a method is `self`. `modify self` is for a method that changes the record, and it can be called on a `let mut` variable. `consume self` is for one that takes the record over. The caller cannot use the record after that call.
+1. `fn forOwner` Has no `self` and is called on the type, here as a constructor.
+2. `fn deposit` Changes the account. The variable needs `let mut`.
+3. `fn line` Reads the account.
 
-A function without `self` is called on the type. `Account.forOwner("Ada")` is a constructor written this way.
+A method with `consume self` takes the record over, and the caller cannot use it afterwards.
 
-Fields are private to their file unless `export` stands before them. [Modules](/guide/modules.html#export) shows how a type is used from another file.
+Fields are private to their file unless `export` stands before them. [Modules](/guide/modules.html#export) shows how another file uses a type.
 
 ## A type from another type {#utility}
 
 [derivedrecords](../../guide/derivedrecords.vyrn)
 
-`Omit` removes fields from a record type, and `Pick` keeps the ones you name. When a field of `User` changes its type, `Public` and `Login` change with it. `Merge<A, B>` has the fields of both records. In `Partial<T>` every field is an `Option`.
+1. `type Public` All fields except `password`.
+2. `type Login` Only these two fields.
+3. `card(ada)` A `User` has the fields of a `Public`, and no conversion is needed.
+
+When a field of `User` changes its type, the derived types follow. Two more forms exist:
+
+| Type | Fields |
+| --- | --- |
+| `Merge<A, B>` | those of both records |
+| `Partial<T>` | the same as `T`, each one an `Option` |
 
 ## Compare records {#equality}
 
-`==` compares two records field by field, `print` writes one as `User { name: Ada }`, and a record can be a key of a `Map`. None of them needs an `impl`. A function has no `==`, so a record that holds one has none either. [Protocols](/guide/protocols.html#derive) shows how to choose your own.
+Records work with these three without an `impl`, if all their fields do:
+
+| Code | Effect |
+| --- | --- |
+| `a == b` | compares field by field |
+| `print(ada)` | prints `User { name: Ada, age: 36 }` |
+| `Map<User, String>` | uses the record as a key |
+
+A record that contains a function has none of them. [Protocols](/guide/protocols.html#derive) shows how to choose your own.
 
 ## Values without a name {#tuples}
 
@@ -43,7 +66,12 @@ A tuple groups values by position. It suits a function that returns two results:
 
 [tuples](../../guide/tuples.vyrn)
 
-`let (boxes, left)` takes a tuple apart, and `both.1` reads the second value. Tuples compare with `==`, print as `(1, one)` and work as map keys. They have no JSON form. For more than two or three values, a record with named fields is easier to read.
+1. `let (boxes, left)` Takes the tuple apart.
+2. `both.1` The second value.
+
+Tuples can be compared, printed and used as map keys. They have no JSON form.
+
+For more than two or three values, a record with named fields is easier to read.
 
 ## A field worked out on demand {#lazy}
 
@@ -51,4 +79,6 @@ A `lazy` field stores a function, and reading the field calls it. This suits a p
 
 [lazyfield](../../guide/lazyfield.vyrn)
 
-The text is loaded after the title is printed, when `page.body` is read. The value is not stored in the record. If you need it twice, read it into a `let` once.
+1. `body: lazy String` Read like any other field.
+2. `() -> load(1)` Not called yet.
+3. `print(page.body)` Loads the text. A second read would load it again; read it into a `let` to have it twice.

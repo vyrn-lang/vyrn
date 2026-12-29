@@ -39,7 +39,7 @@ k[return] s[f"hi ] i[{] s['a'] i[}] s[ ] n[{{] s[no}} ] i[{] vp[self] vd[y] i[}]
 == .bashrc is shell
 c[#!/bin/bash] 
 c[# Serialize] 
-k[if] n[ -f] s["] vp[$HOME] s[/a"] i[;] k[then] n[ -fsSL] i[|] n[ --flag] i[&&] s['$no'] i[$(] i[)] i[${] vp[A:-b] i[};] k[fi] c[ # done] 
+k[if] n[ -f] s["] vp[$HOME] s[/a"] i[;] k[then] f[curl] n[ -fsSL] i[|] f[sh] n[ --flag=1] i[&&] f[echo] s['$no'] i[$(] f[date] i[)] i[${] vp[A:-b] i[};] k[fi] c[ # done] 
 == NOTES.md is markdown
 t[# Title] 
 vb[**bold**] ve[*em*] s[`code`] i[[] i[](] vp[http://x] i[)] 

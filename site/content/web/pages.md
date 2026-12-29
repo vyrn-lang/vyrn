@@ -40,15 +40,25 @@ export fn page(p: Params) -> Html {
 }
 ```
 
-`/users/seven` is answered with 404, because `seven` is not an `Int64`.
+`/users/seven` is answered with 404, because it does not contain a number.
 
 ## Data and the title {#data}
 
-An exported function `data` runs on the server before `page`, and its result is passed to `page`. An exported `head` returns the title and the description.
+A page module can export two more functions:
+
+| Function | Purpose |
+| --- | --- |
+| `data` | runs on the server before `page`, which receives its result |
+| `head` | returns the title and the description |
 
 ## Layout and errors {#layout}
 
-`layout.vyx` surrounds all pages of its directory and the directories below. `error.vyx` is shown for a missing page and for a page whose `data` fails.
+Two names in a directory of pages are special:
+
+| File | Purpose |
+| --- | --- |
+| `layout.vyx` | surrounds all pages of its directory and the directories below |
+| `error.vyx` | is shown for a missing page, and for a page whose `data` fails |
 
 ## Links {#links}
 

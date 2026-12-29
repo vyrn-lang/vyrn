@@ -13,7 +13,9 @@ The first click sets the first day, and the second click sets the last day. If a
 
 ## What the form sends {#form}
 
-A range with the name `trip` is sent as `trip-start` and `trip-end`. The browser does not send the form if the end is before the start or if the range contains a taken day.
+A range is sent as two fields. In the example, they are `trip-start` and `trip-end`.
+
+The browser does not send the form if the end is before the start, or if the range contains a taken day.
 
 ## Props {#props}
 
@@ -31,7 +33,7 @@ Keyboard and language work as in the [date picker](/vyx/date-picker.html).
 
 ## Without styles {#base}
 
-The script renders a `<header>` with two buttons and an `<h2>`, and a `<table>`. For your styles, days have these attributes:
+The script renders a header with two buttons and a heading, and a table of days. For your styles, days have these attributes:
 
 - `aria-selected="true"` on days in the range
 - `data-edge` on the first and the last day

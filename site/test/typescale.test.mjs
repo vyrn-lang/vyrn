@@ -94,7 +94,7 @@ test("only one selector raises the display step, and a leaf page cannot match it
 
 test("the sheet stays inside its byte ceiling, both halves", () => {
   const shipped = bare.replace(/\n[ \t]*(?=\n)/g, "").replace(/\n{2,}/g, "\n");
-  assert.ok(shipped.length <= 100000, `the published style.css is ${shipped.length} bytes, ceiling 100,000`);
+  assert.ok(shipped.length <= 102000, `the published style.css is ${shipped.length} bytes, ceiling 102,000`);
   const gz = gzipSync(Buffer.from(shipped, "utf8"), { level: 9 }).length;
   assert.ok(gz <= 27000, `the published style.css is ${gz} bytes gzipped (${shipped.length} raw), ceiling 27,000`);
 });

@@ -9,17 +9,30 @@ order: 3
 
 [Hint](../../demos/Hint.vyx)
 
-Each line of the `props` block has a name and a type. A prop with a default after `=` is optional. A `///` comment above a prop is shown by the editor.
+1. `title: String` Each line has a name and a type.
+2. `/// Runs when` The editor shows this comment.
+3. `onClose: fn()` A prop with a default after `=` is optional.
+4. `<slot/>` The content of the tag goes here.
+5. `<slot name="end">` A second place, with a button as its default.
 
-In a tag, `title="Keep a copy"` passes text and `:title="heading"` passes the value of an expression. A name without a value passes `true`. Unknown props and values of the wrong type are compile errors.
+The caller writes props as attributes:
+
+| In the tag | The value |
+| --- | --- |
+| `title="Keep a copy"` | the text |
+| `:title="heading"` | the value of an expression |
+| `disabled` | `true` |
+
+Unknown props and values of the wrong type are compile errors.
 
 ## Slots {#slots}
 
-The content of a tag is placed at `<slot/>`. A component can have more places with names, such as `<slot name="end">`. The caller fills one with `slot="end"` on an element:
+The caller fills a slot with a name by `slot="…"` on an element. The rest of the content goes to `<slot/>`:
 
 [BackupHint](../../demos/BackupHint.vyx)
 
-Content written inside `<slot>..</slot>` in the component is the default for a slot that is not filled.
+1. `<p>The key` Goes to `<slot/>`.
+2. `slot="end"` Replaces the button that is the default of this slot.
 
 ## Events {#events}
 
@@ -30,8 +43,12 @@ A prop whose name starts with `on` and whose type is a function is an event. The
 <Stepper label="Guests" @change="setGuests(event)"/>
 ```
 
-`event` is the argument passed by the component. On an ordinary element such as `<button @click="..">`, it is the event of the browser, with fields such as `event.key`.
+`event` is the argument passed by the component. On an ordinary HTML element, it is the event of the browser, with fields such as `event.key`.
 
 ## Attributes of the root {#rest}
 
-`class`, attributes with a hyphen such as `aria-label`, and events that the component does not declare are added to its root element. `<Button class="wide">` works without a `class` prop in `Button`.
+These attributes are added to the root element of the component, which does not have to declare them:
+
+- `class`
+- names with a hyphen, such as `aria-label`
+- events that the component does not declare

@@ -21,12 +21,15 @@ order: 4
 
 [styled](../../guide/styled.vyrn)
 
+1. `import { cls } from tw(` Generates the classes of this theme.
+2. `p-4 bg-paper` A padding of `4` from `spacing`, and a background in the colour `paper`. `md:p-2` applies from a width of 768 pixels.
+
 ```console
 $ vyrn run site/guide/styled.vyrn
 <div class="p-4 bg-paper text-ink rounded md:p-2">Order 12</div>
 ```
 
-`p-4` is padding with the value `4` from `spacing`, and `bg-paper` is a background with the colour `paper`. `md:p-2` applies from a width of 768 pixels. A class that the theme does not define, such as `p-3` here, is a compile error. The editor completes the names.
+A class that the theme does not define, such as `p-3` here, is a compile error. The editor completes the names.
 
 `css()`, imported from the same generator, returns the stylesheet. It contains all classes of the theme, including unused ones. A theme with fewer values gives a smaller file.
 
@@ -39,6 +42,9 @@ Plain CSS files work together with a theme. List their class names under `safeli
 [std/icons](/docs/std/icons.html) generates one function for each icon you name, from a collection in the Iconify format:
 
 [iconuse](../../guide/iconuse.vyrn)
+
+1. `icons("bytesize", "search book")` The collection, and the icons to take from it.
+2. `icon.search()` One function for each icon.
 
 The icon is an inline SVG with the size and colour of the surrounding text. A name that the collection does not contain is a compile error with the closest existing name.
 

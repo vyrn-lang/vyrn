@@ -7,11 +7,13 @@ order: 6
 
 ## Unions {#unions}
 
+A union is a value of one of several types:
+
 [unions](../../guide/unions.vyrn)
 
-`Circle`, `Rect` and `Point` are ordinary record types, and `Shape` is a value of any one of them. The case is stored with the value. A field such as `kind` is not needed.
-
-`Circle(r)` in a `match` arm names the case and binds its fields in order. `_` stands for a field you do not use.
+1. `type Circle` An ordinary record type.
+2. `type Shape` A value of any one of the three. The case is stored with it, and a field such as `kind` is not needed.
+3. `Circle(r)` Names the case and binds its fields in order. `_` stands for a field you do not use.
 
 ## A missing case does not compile {#missing}
 
@@ -26,23 +28,33 @@ An arm `_` for "all other cases" of a union is refused, because it would hide th
 
 ## match gives a value {#match}
 
-`match` is an expression, and each arm produces a value of the same type. `if let` handles one case and skips the others.
+`match` is an expression, and its value can be stored:
 
 [matching](../../guide/matching.vyrn)
 
+1. `let line = match` Each arm produces a value of the same type.
+2. `if let Some(at)` Handles one case and skips the others.
+
 ## Patterns {#patterns}
+
+A pattern can contain values, other patterns and alternatives:
 
 [patternforms](../../guide/patternforms.vyrn)
 
-A pattern can contain a literal (`true`), another pattern (`Some(Found(_))`), or alternatives joined with `|`.
-
-`Method` is a union of strings. A `match` on it needs an arm for each string and no `_`. A `match` on a plain `Int64` or `String` has to end with `_`.
+1. `type Method` A union of strings. A `match` on it needs an arm for each string.
+2. `"POST" | "DELETE"` Either of the two.
+3. `Some(Found(_))` A pattern inside a pattern.
+4. `Some(Moved(_, true))` A literal in place of a name.
+5. `_ => "\{n} files"` A `match` on a plain number or string has to end with `_`.
 
 ## Leave early with let else {#let-else}
 
-`let Some(x) = value else { .. }` binds `x` for the rest of the function. The `else` block runs when the pattern does not match, and it has to leave the function or the loop with `return`, `break`, `continue` or `panic`.
+`let else` binds a value for the rest of the function, or leaves it:
 
 [letelse](../../guide/letelse.vyrn)
+
+1. `let Some(colon)` `colon` can be used in all lines below.
+2. `let Some(port)` The `else` block has to leave the function or the loop, for example with `return` or `continue`.
 
 ## Unions that hold themselves {#recursive}
 
@@ -50,22 +62,29 @@ This binary tree is a union whose `Node` case holds two more trees:
 
 [tree](../../guide/tree.vyrn)
 
-`match consume t` moves the subtrees out of `t`. `insert` puts them into the new node, and no part of the tree is copied.
+1. `type Tree<T>` A leaf, or a node with two trees.
+2. `match consume t` Moves the subtrees out of `t`.
+3. `Node(l, v, r) => if` Puts them into the new node. No part of the tree is copied.
 
-`Option` and `Result` are unions declared in the standard library. [Errors](/guide/errors.html) covers them.
+`Option` and `Result` are unions of the standard library. [Errors](/guide/errors.html) covers them.
 
 ## Types you do not know yet {#any}
 
-A union lists its types in one place. A library whose users add their own types can take `any Widget` instead, which is a value of any type with an `impl Widget`:
+A union lists its types in one place. A library whose users add their own types can take `any Widget` instead:
 
 [anyprotocol](../../guide/anyprotocol.vyrn)
 
-An `any Widget` has the methods of the protocol. It has these limits:
+1. `protocol Widget` The methods that each type has to have.
+2. `Array<any Widget>` Holds values of all types with an `impl Widget`.
+3. `w.draw()` Calls the method of the value's own type.
 
-- `==` is refused, because the two values can have different types. Compare what a method returns, or write `impl Eq for any Widget`.
-- `match` cannot find out which type is inside.
-- `toJson` and `fromJson` refuse it.
-- An `Array<Button>` is not an `Array<any Widget>`. The values have to be put into the new array one at a time.
-- Each member of the protocol has to take `self`, and it can mention `Self` only as its result.
+If all the types are known, use a union. `any Widget` has limits that a union does not have:
 
-If all the types are known, a union has none of these limits. The [reference](https://github.com/vyrn-lang/vyrn/blob/main/docs/language.md#values-of-any-type-behind-a-protocol) has the full list.
+| Use | Result |
+| --- | --- |
+| `a == b` | refused, because the types can differ; compare what a method returns, or write `impl Eq for any Widget` |
+| `match` | cannot find out which type is inside |
+| `toJson`, `fromJson` | refused |
+| an `Array<Button>` as an `Array<any Widget>` | refused; put the values into a new array one at a time |
+
+Each member of the protocol has to take `self`. The [reference](https://github.com/vyrn-lang/vyrn/blob/main/docs/language.md#values-of-any-type-behind-a-protocol) has the full list.

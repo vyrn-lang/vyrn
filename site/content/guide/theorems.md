@@ -11,9 +11,12 @@ This theorem says that the sum of the first `n` odd numbers is `n` squared:
 
 [firsttheorem](../../guide/firsttheorem.vyrn)
 
-The `where` is the claim, for every `n`. The braces contain the proof, a list of tactics.
+1. `theorem oddSumSquare` The `where` is the claim, for every `n`. The braces contain the proof, a list of tactics.
+2. `induction n` Splits the proof into two parts.
+3. `Zero => simp` The claim for zero.
+4. `Succ(k), ih` The claim for the number after `k`. `ih` is the claim for `k`, which may be used here.
 
-`induction n` splits the proof into two parts. The first proves the claim for `Zero`. The second proves it for `Succ(k)`, the number after `k`, and may use the claim for `k`, which has the name `ih` here.
+[Two parts prove the claim for all numbers](../../pictures.von#induction)
 
 ## Read the goals {#goals}
 
@@ -30,7 +33,10 @@ theorem `oddSumSquare` is proved
 summary: 2 closed, 0 kept as checks, 0 refused, 0 open
 ```
 
-`simp(oddSum, ih)` replaces `oddSum(Succ(k))` with its definition and then `oddSum(k)` with `k * k`. The remaining equation contains sums and products, and `ring` proves it.
+The second part takes two tactics:
+
+1. `simp(oddSum, ih)` replaces `oddSum(Succ(k))` with its definition, and `oddSum(k)` with `k * k`.
+2. `ring` proves the equation that remains. It contains only sums and products.
 
 In VS Code, the command "Vyrn: Show Goals" shows the goal at the cursor.
 
@@ -47,6 +53,12 @@ There is no counterpart to Lean's `sorry`, which accepts a theorem without a pro
 
 ## Two kinds of number {#nat}
 
-`Nat` from `std/logic` is a natural number without an upper limit. It exists in proofs. A function that takes a `Nat`, such as `oddSum`, produces no code and cannot be called at run time.
+Proofs use a number without an upper limit:
 
-`Int64` has an upper limit, and its sums wrap around. Some equations that hold for `Nat` are false for `Int64`, for example `n < n + 1`.
+| Property | `Nat` from `std/logic` | `Int64` |
+| --- | --- | --- |
+| Largest value | none | 9,223,372,036,854,775,807 |
+| `n < n + 1` | true for every `n` | false for the largest value, because the sum wraps around |
+| Exists | in proofs | in the running program |
+
+A function that takes a `Nat`, such as `oddSum`, produces no code and cannot be called at run time.

@@ -7,11 +7,15 @@ order: 9
 
 ## A function that writes code {#genfn}
 
+A `gen fn` runs while the program compiles and returns code:
+
 [gentiny](../../guide/gentiny.vyrn)
 
-A `gen fn` runs while the program compiles. This one returns a module with a single function, `squareOf`, which has one `if` for each number from 1 to 9.
+1. `export gen fn` Called by the compiler, not by the running program.
+2. `arms.push(` Vyrn code in quotes. `\{ }` inserts a value.
+3. `return vyrn"""` A module with one function, which has an `if` for each number from 1 to 9.
 
-The text in `vyrn"..."` is Vyrn code, and `\{ }` inserts a value. The compiler parses this text when it checks `gentiny.vyrn`. A syntax error is reported there, at its line in the generator.
+The compiler parses the quoted code when it checks this file. A syntax error is reported here, at its line in the generator.
 
 ## Import what it wrote {#genimport}
 
@@ -19,7 +23,10 @@ A call to a generator can stand after `from`:
 
 [genuse](../../guide/genuse.vyrn)
 
-`squareOf` is then an ordinary function. `vyrn emit-gen file.vyrn` prints the generated code. The result is stored, and the generator runs again when its input has changed.
+1. `from squares()` Runs the generator and imports from the module it returns.
+2. `squareOf(3)` An ordinary function.
+
+The result is stored, and the generator runs again when its input has changed. To print the generated code, run `vyrn emit-gen file.vyrn`.
 
 ## What a hole means {#holes}
 
@@ -38,15 +45,27 @@ A generator can be applied to a declaration with `@`. It receives the type and g
 
 [csvgen](../../guide/csvgen.vyrn)
 
+1. `t: TypeCode` The type that the annotation stands before.
+2. `for field in` Its fields.
+3. `let made` The name of the new function, such as `csvOfSale`.
+
 [csvuse](../../guide/csvuse.vyrn)
 
-`@csv` generates `csvOfSale` from the name and the fields of `Sale`. `@cli` in [Command line programs](/guide/cli.html) works the same way.
+1. `@csv` Runs the generator for `Sale`.
+2. `csvOfSale(` Calls the generated function.
 
-An annotation can also be a record, such as `@Opt { short: "n" }` in front of a field. It is data for a generator, and an annotation that no generator reads is a compile error.
+An annotation can also be a record in front of a field, such as `@Opt { short: "n" }`. It is data for a generator. An annotation that no generator reads is a compile error.
 
 ## Read a file or a module {#inputs}
 
-A generator can read files under the paths passed to it, and `moduleInterface(path)` returns the functions and types of a module. It has no access to the network or the clock and cannot write files. The same input produces the same code on every machine.
+A generator has its own limits:
+
+| A generator can | It cannot |
+| --- | --- |
+| read files under the paths passed to it | write files |
+| read the functions and types of a module with `moduleInterface(path)` | use the network or the clock |
+
+The same input therefore produces the same code on every machine.
 
 The pages of this website are read by a generator, and the [reference](/docs.html) is generated from the comments of the standard library.
 

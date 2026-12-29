@@ -21,17 +21,28 @@ Each language is a file in one directory. This is `site/locales/en.json`:
 
 [translate](../../guide/translate.vyrn)
 
+1. `from i18n("../locales")` Reads the directory at compile time.
+2. `t("title")` A message without parameters, by its key.
+3. `setLocale(En)` Sets the language of the messages that follow.
+
 ```console
 $ vyrn run site/guide/translate.vyrn
 Your cart: Hello, Ada! 1 item, 3 items, 5 items
 Ваш кошик: Привіт, Ada! 1 товар, 3 товари, 5 товарів
 ```
 
-`tGreeting` has a parameter because `greeting` contains `{$name}`. Messages without parameters can also be read by key, as in `t("title")`.
+`tGreeting` takes a name, because its message contains `{$name}`.
 
 ## Plurals {#plurals}
 
-`.match` selects a text by the plural form of a number, following the rules of each language. English has the form `one`, and `*` covers the rest. Ukrainian has `one`, `few` and `many`. The syntax is Unicode MessageFormat 2.
+`.match` selects a text by the plural form of a number, following the rules of each language:
+
+| Language | 1 | 3 | 5 |
+| --- | --- | --- | --- |
+| English | `one` | `*` | `*` |
+| Ukrainian | `one` | `few` | `many` |
+
+`*` covers all forms that are not listed. The syntax is Unicode MessageFormat 2.
 
 ## What is checked {#checked}
 

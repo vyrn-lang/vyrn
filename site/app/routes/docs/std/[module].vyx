@@ -1,5 +1,5 @@
 <script>
-import { ApiEntry, apiBlurb, apiEntries, apiIntro, apiKnown, apiModules, apiSource, apiSourceLine, apiTests, apiHref, apiPath, exportPhrase } from "../../../docs"
+import { ApiEntry, apiBlurb, apiEntries, apiIntro, apiKnown, apiModules, apiSource, apiSourceLine, apiTests, apiHref, apiPath, docHtml, exportPhrase } from "../../../docs"
 import { demosFor } from "../../../guide"
 import { examplesUsing, usesOfModule, usedByModule } from "../../../stdgraph"
 import { blob } from "../../../repo"
@@ -12,7 +12,7 @@ import { Icon } from "../../../icons"
 import { Markup } from "std/html"
 params { module: String }
 
-type ModuleDoc = { name: String, intro: Markup, entries: Array<ApiEntry> }
+type ModuleDoc = { name: String, intro: String, entries: Array<ApiEntry> }
 
 export fn head(d: ModuleDoc) -> Head {
     return pageHeadWith("std/" + d.name + " — Vyrn", apiBlurb(d.name))
@@ -136,7 +136,7 @@ fn sections(entries: Array<ApiEntry>) -> Array<NavLink> {
     </section>
 
     <section class="band" id="about">
-        <div class="prose" v-html="data.intro"></div>
+        <div class="prose" v-html="docHtml(data.intro)"></div>
     </section>
 
     <section class="band" id="graph">
@@ -171,7 +171,7 @@ fn sections(entries: Array<ApiEntry>) -> Array<NavLink> {
                 </span>
             </div>
             <pre class="code" v-html="e.sig"></pre>
-            <div class="prose" v-html="e.prose"></div>
+            <div class="prose" v-html="docHtml(e.doc)"></div>
         </article>
     </section>
 

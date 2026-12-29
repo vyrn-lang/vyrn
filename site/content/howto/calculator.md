@@ -7,19 +7,24 @@ order: 1
 
 ## The tree {#tree}
 
-The formula `1 + 2 * 3` is an addition whose right side is a multiplication. An `Expr` is a number, or an operator with an `Expr` on each side:
+The formula `1 + 2 * 3` is an addition with a multiplication on its right side. The type follows that shape:
 
 [calctree](../../guide/calctree.vyrn)
 
-`eval` computes both sides and then applies the operator. A division by zero anywhere in the tree is returned through the `?`.
+1. `export left: Expr` An operator has a formula on each side.
+2. `eval(left)?, eval(right)?` Both sides are computed first. The `?` passes on a division by zero from anywhere in the tree.
 
 ## The reader {#reader}
 
+There is one function for each level of the grammar, and each calls the function of the level that binds tighter:
+
 [calcread](../../guide/calcread.vyrn)
 
-There is one function for each level of the grammar. `sum` calls `product` for each of its parts, and `product` calls `single`. By the time `sum` sees a `+`, the `2 * 3` next to it has already been read as one `Expr`. This is what gives `*` its precedence.
-
-All functions share one `Reader` through `modify`, and each continues at the position where the last one stopped.
+1. `r: modify Reader` All functions share one reader. Each continues where the last one stopped.
+2. `left = Op(sign, left, product(r)?)` The right side of a `+` is a whole product. In `1 + 2 * 3`, the `2 * 3` is read here.
+3. `left = Op(sign, left, single(r)?)` The right side of a `*` is a single value.
+4. `let inner = sum(r)?` Brackets start again at the first level.
+5. `Err("unexpected` Text after the end of the formula is an error.
 
 ## The program {#program}
 
