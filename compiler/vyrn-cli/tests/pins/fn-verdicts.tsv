@@ -126,7 +126,7 @@ examples/bin/server.vyrn	where$p"unreachable"	yes	no, `value` is String, not an 
 examples/bin/server.vyrn	where$c"unreachable"	no, it calls `panic`	no, its effect set is trap
 examples/bin/server.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
 examples/bin/server.vyrn	where$c"untrusted"	no, it calls `panic`	no, its effect set is trap
-examples/bin/server/api/pastes.http.vyrn	routes	no, it calls `recent`, which is not trap-free	no, its effect set is alloc, module-state, trap
+examples/bin/server/api/pastes.http.vyrn	routes	no, it calls `recent`, which is not trap-free	no, its effect set is alloc, trap
 examples/bin/server/api/pastes.http.vyrn	tailStep	no, it calls `cursorGet`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/bin/server/api/pastes.http.vyrn	tail	no, it calls `unfold`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/bin/server/api/pastes.http.vyrn	feeds	no, it calls `sse`, which is not trap-free	no, its effect set is alloc, module-state, trap
@@ -5064,7 +5064,7 @@ std/serve.vyrn	serve	no, it calls `Held.release`, which is not trap-free	no, its
 std/serve.vyrn	serveWithin	no, it calls `answerAll`, which is not trap-free	no, its effect set is alloc, write-output, clock, socket, module-state, trap, waits, process
 std/serve.vyrn	answerAll	no, it calls `accepting`, which has no body to judge	no, its effect set is alloc, write-output, clock, socket, module-state, trap, waits, process
 std/serve.vyrn	accepting	no, it calls `connection`, which has no body to judge	no, its effect set is alloc, write-output, clock, socket, module-state, trap, waits
-std/serve.vyrn	finish	no, it calls `closeSockets`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/serve.vyrn	finish	no, it calls `closeSockets`, which is not trap-free	no, its effect set is alloc, module-state, trap, waits
 std/serve.vyrn	serveArgs	no, it calls `exit`	no, its effect set is alloc, write-output, args, clock, socket, module-state, trap, waits, process
 std/serve.vyrn	connection	no, it calls `converse`, which has no body to judge	no, its effect set is alloc, write-output, clock, socket, module-state, trap, waits
 std/serve.vyrn	talks	yes	no, its effect set is alloc, module-state
@@ -5074,19 +5074,19 @@ std/serve.vyrn	readBody	no, it calls `parseHead`, which is not trap-free	no, its
 std/serve.vyrn	readRest	no, it calls `part`, which is not trap-free	no, its effect set is alloc, socket, waits
 std/serve.vyrn	handles	yes	no, its effect set is alloc, module-state
 std/serve.vyrn	clientAddress	yes	no, its effect set is alloc, module-state
-std/serve.vyrn	answer	no, it calls `call`, which is not trap-free	no, its effect set is alloc, socket, module-state, waits
+std/serve.vyrn	answer	no, it calls `call`, which is not trap-free	no, its effect set is alloc, module-state, waits
 std/serve.vyrn	call	no, it calls a function value	no, its effect set is alloc
 std/serve.vyrn	answers	yes	no, its effect set is alloc, write-output, module-state
 std/serve.vyrn	respond	no, it keeps a where rule check	no, its effect set is alloc, write-output, clock, socket, module-state, trap, waits
 std/serve.vyrn	isHtml	yes	no, `kind` is String, not an integer, Float32, Bool or a read array of one
-std/serve.vyrn	tailed	no, it calls `Array.filter`, which is not trap-free	no, its effect set is alloc, socket, module-state
+std/serve.vyrn	tailed	no, it calls `Array.filter`, which is not trap-free	no, its effect set is alloc
 std/serve.vyrn	validates	yes	no, its effect set is alloc
 std/serve.vyrn	stream	no, it keeps a where rule check	no, its effect set is alloc, socket, module-state, waits
 std/serve.vyrn	socket	no, it keeps an index check	no, its effect set is alloc, socket, module-state, trap, waits
 std/serve.vyrn	hears	no, it calls `socketHears`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
 std/serve.vyrn	says	no, it calls `socketSays`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
 std/serve.vyrn	speaks	no, it calls `answerEnd`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
-std/serve.vyrn	beat	no, it calls `socketsBeat`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/serve.vyrn	beat	no, it calls `socketsBeat`, which is not trap-free	no, its effect set is alloc, module-state, trap, waits
 std/serve.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
 std/serve.vyrn	where$c"badResponse"	no, it calls `panic`	no, its effect set is trap
 std/serve.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
