@@ -48,32 +48,6 @@ export type SiteAddress = String where value.byteLength > 0 && value[value.byteL
 /// runs it, where `{origin}` is the site's address.
 export type InstallTarget = { export id: Line, export name: Line, export script: Line, export cmd: Line }
 
-/// `site/editors.von`. Every text is Markdown.
-export type EditorsPage = {
-    export title: Line,
-    export lede: Line,
-    export notice: Line,
-    export featuresHeading: Line,
-    export featuresIntro: Line,
-    export featuresCap: Line,
-    export featuresNotice: Line,
-    export features: Array<Feature>,
-    export installHeading: Line,
-    export installIntro: Line,
-    export installNotice: Line,
-    export installCap: Line,
-    export steps: Array<Step>,
-    export otherHeading: Line,
-    export otherIntro: Line,
-    export otherClose: Line,
-}
-
-/// What an editor does, and the file and the declaration that implement it.
-export type Feature = { export name: Line, export what: Line, export path: Line, export symbol: Line }
-
-/// A step of the installation: its command, and what it leaves you with.
-export type Step = { export title: Line, export command: Line, export what: Line }
-
 /// `site/why.von`: the page's sections in order, the words on a parameter, and what
 /// the language leaves out.
 export type WhyPage = { export parts: Array<Part>, export capabilities: Array<Capability>, export nonGoals: Array<NonGoal> }

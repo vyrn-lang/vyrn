@@ -9,8 +9,7 @@ import { siteOrigin } from "./site"
 import { decodeEntities } from "./meta"
 import { urlEncode } from "std/codecs"
 import { markupString } from "std/html"
-import { editors } from "./editors"
-import { filled, sayMarkdown } from "./say"
+import { sayMarkdown } from "./say"
 import { edgeCount, searchRows, graphLede, graphIntro, graphCaption } from "./stdgraph"
 import { assert, assertEq } from "std/assert"
 
@@ -37,15 +36,11 @@ export fn mdPaths() -> Array<String> {
     for m in apiModules() {
         out.push(apiPath(m.name))
     }
-    out.push("/tooling/editors")
     out.push("/docs/graph")
     return out
 }
 
 export fn markdownOf(path: String) -> String {
-    if path == "/tooling/editors" {
-        return editorsMd()
-    }
     if path == "/docs/graph" {
         return graphMd()
     }
@@ -56,23 +51,6 @@ export fn markdownOf(path: String) -> String {
         return moduleMd(path.substring(10, path.byteLength))
     }
     return ""
-}
-
-fn editorsMd() -> String {
-    let page = editors()
-    let mut out = "# \{page.title}\n\n\{sayMarkdown(page.lede)}\n\n\{sayMarkdown(page.notice)}\n"
-    out = out + "\n## \{page.features.length} \{page.featuresHeading}\n\n\{sayMarkdown(page.featuresIntro)}\n\n"
-    for f in page.features {
-        out = out + "- **\{f.name}** — \{sayMarkdown(f.what)} Implemented by `\{f.path}` (`\{f.symbol}`).\n"
-    }
-    out = out + "\n\{sayMarkdown(page.featuresCap)}\n\n\{sayMarkdown(page.featuresNotice)}\n"
-    out = out + "\n## \{page.installHeading}\n\n\{sayMarkdown(page.installIntro)}\n"
-    for s in page.steps {
-        out = out + "\n### \{s.title}\n\n" + fenced("sh", filled(s.command)) + sayMarkdown(s.what) + "\n\n"
-    }
-    out = out + "\{sayMarkdown(page.installNotice)}\n\n\{sayMarkdown(page.installCap)}\n"
-    out = out + "\n## \{page.otherHeading}\n\n\{sayMarkdown(page.otherIntro)}\n\n\{sayMarkdown(page.otherClose)}\n"
-    return collapse(out + "\n") + trailer(absolute("/tooling/editors.html"))
 }
 
 fn graphMd() -> String {
@@ -257,10 +235,9 @@ test "the two names beside a page are the page's own" {
 
 test "every chapter and every module publishes a markdown twin" {
     let paths = mdPaths()
-    assertEq(paths.length, chapters().length + apiModules().length + 2)
+    assertEq(paths.length, chapters().length + apiModules().length + 1)
     assertEq(markdownOf("/install"), "")
     assertEq(markdownOf("/nowhere/at/all"), "")
-    assert(markdownOf("/tooling/editors").byteLength > 0)
     assert(markdownOf("/docs/graph").byteLength > 0)
 }
 

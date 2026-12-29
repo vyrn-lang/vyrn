@@ -1241,9 +1241,8 @@ repository root and compares what it prints with the lines under it, where a lin
 refused. `site/site.von` holds the areas and their groups
 in order, the icons, the menu, the titles and descriptions of the pages written
 as components, the group of each `std` module, the address of the site, the
-install commands, and the addresses that moved. `site/editors.von`,
-`site/why.von` and `site/bench.von` hold the rows and the texts of those three
-pages. The sidebar, the pager, the search index, the page heads, the sitemap and the
+install commands, and the addresses that moved. `site/why.von`
+and `site/bench.von` hold the rows and the texts of those two pages. The sidebar, the pager, the search index, the page heads, the sitemap and the
 Markdown copies are read from these files. `site/app/shape.vyrn` declares their
 types, so a missing field fails the build at its line.
 
