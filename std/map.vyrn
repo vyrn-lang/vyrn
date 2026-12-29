@@ -1,5 +1,5 @@
-/// The home of `Map<K, V>`, the hash map that keeps insertion order. What a
-/// map can do is in `std/builtins`.
+/// The home of `Map<K, V>`, the hash map that keeps insertion order: its keys,
+/// values and entries, and `tally`, which counts.
 
 // Two parallel columns sharing one length and capacity; `idx` is `cap * 2`
 // `Int64` hash buckets.
@@ -10,6 +10,9 @@ export intrinsic type Map<K, V> { keys: Int32, vals: Int32, len: Int64, cap: Int
 
 import { Key } from "std/keys"
 import { panic } from "std/assert"
+
+/// One entry of a map, as `entries` hands it out.
+export type MapEntry<K, V> = { export key: K, export value: V }
 
 // The map builtins. The machine supplies each body; a module that imports
 // this one skips the blocks unread.
@@ -32,6 +35,31 @@ impl<K: Hashable, V> Map<K, V> {
             Some(v) => v.copy(),
             None => panic("a Key of a map the map does not hold"),
         }
+    }
+
+    /// Copies the values, in insertion order.
+    fn values(self) -> Array<V> {
+        let mut out: Array<V> = []
+        out.reserve(self.length)
+        for k in self {
+            if let Some(v) = self[k] {
+                out.push(v.copy())
+            }
+        }
+        return out
+    }
+
+    /// Copies the entries, in insertion order, so `for e in m.entries()`
+    /// reads `e.key` and `e.value`.
+    fn entries(self) -> Array<MapEntry<K, V>> {
+        let mut out: Array<MapEntry<K, V>> = []
+        out.reserve(self.length)
+        for k in self {
+            if let Some(v) = self[k] {
+                out.push(MapEntry { key: k.copy(), value: v.copy() })
+            }
+        }
+        return out
     }
 }
 

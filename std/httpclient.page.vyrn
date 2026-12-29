@@ -1,0 +1,55 @@
+/// `std/httpclient` in a page: the browser sends each request, and keeps its
+/// connections. The two cross as packed fields (compiler.md, Host waits).
+
+import { NoReply } from "std/http1"
+import { Header, HeaderValue, Response, headerOf } from "std/message"
+import { Fields, field, fieldBytes, fieldCount, fieldText, packed, unpacked } from "std/packed"
+
+/// Sends a packed request and waits for the packed reply while the page runs
+/// other tasks.
+intrinsic fn hostFetch(request: Array<UInt8>) -> Array<UInt8> effects net
+
+/// Sends the request and waits for the whole response.
+export fn exchange(method: String, url: String, headers: Array<Header>, body: Array<UInt8>) -> Result<Response, NoReply> {
+    let mut hs = ""
+    for h in headers {
+        hs = hs + field(h.name) + field(h.value)
+    }
+    return replyOf(await hostFetch(packed(field(method) + field(url) + field(headers.length.toString()) + hs, body.copy())))
+}
+
+/// The response a packed reply holds, or why there is none; a reply that does
+/// not unpack is `badResponse`.
+fn replyOf(reply: consume Array<UInt8>) -> Result<Response, NoReply> {
+    if let Some(f) = unpacked(reply) {
+        let outcome = fieldText(f, 0)
+        if outcome == "ok" {
+            return responseOf(f, Int64.parse(fieldText(f, 1)) ?? 0, Int64.parse(fieldText(f, 2)) ?? -1)
+        }
+        return Err(match outcome {
+            "badUrl" => "badUrl",
+            "unreachable" => "unreachable",
+            _ => "badResponse",
+        })
+    }
+    return Err("badResponse")
+}
+
+/// The response in `f`: `ok`, the status, the header count `n`, each header's
+/// name and value, the body.
+fn responseOf(f: Fields, status: Int64, n: Int64) -> Result<Response, NoReply> {
+    if n < 0 || fieldCount(f) != 4 + 2 * n {
+        return Err("badResponse")
+    }
+    let mut contentType = HeaderValue("")
+    let mut headers: Array<Header> = []
+    for i in 0..n {
+        let Some(h) = headerOf(fieldText(f, 3 + 2 * i), fieldText(f, 4 + 2 * i)) else { return Err("badResponse") }
+        if h.name == "content-type" {
+            contentType = h.value.copy()
+        } else {
+            headers.push(h)
+        }
+    }
+    return Ok(Response { status: status, contentType: contentType, headers: headers, body: fieldBytes(f, 3 + 2 * n) })
+}

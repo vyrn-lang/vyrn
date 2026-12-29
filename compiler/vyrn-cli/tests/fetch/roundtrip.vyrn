@@ -1,7 +1,7 @@
 // The round trips `tests/all/fetch.rs` runs on every host. The test serves
 // `upstream` and gives `closed` a port nothing listens on; the ports here are
 // placeholders it replaces.
-import { fetch, fetchText, FetchRequest, FetchError, BadUrl, Unreachable, Untrusted, BadResponse } from "std/fetch"
+import { fetch, fetchText, FetchRequest, FetchError, BadUrl, Unreachable, Untrusted, BadResponse, TooManyRedirects } from "std/fetch"
 import { timeout } from "std/task"
 import { Header } from "std/message"
 
@@ -14,6 +14,7 @@ fn why(e: FetchError) -> String {
         Unreachable => "unreachable",
         Untrusted => "untrusted",
         BadResponse => "a bad response",
+        TooManyRedirects => "too many redirects",
     }
 }
 
@@ -44,6 +45,11 @@ fn main() -> Int64 {
     show(await fetchText(upstream + "/latin"))
     match await fetch(FetchRequest { method: "GET", url: upstream + "/latin", headers: [], body: [] }) {
         Ok(r) => print("\{r.body.length} bytes, \{r.bodyText() ?? "not text"}"),
+        Err(e) => print("error: \{why(e)}"),
+    }
+    let hop = FetchRequest { method: "POST", url: upstream + "/a/hop", headers: [Header { name: "x-echo", value: "hop" }], body: bytes("payload") }
+    match await fetch(hop) {
+        Ok(r) => print("\{r.status} \{r.bodyText() ?? ""}"),
         Err(e) => print("error: \{why(e)}"),
     }
     show(await fetchText(closed + "/"))

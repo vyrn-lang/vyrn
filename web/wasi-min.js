@@ -621,7 +621,8 @@ export async function runVyrn(wasmBytes, hooks = {}) {
         method: text(f[0]),
         headers,
         body: body.length ? body : undefined,
-        redirect: "manual",
+        // A page is shown no redirect, so the page's fetch follows it.
+        redirect: "follow",
         signal,
       });
       bytes = new Uint8Array(await r.arrayBuffer());

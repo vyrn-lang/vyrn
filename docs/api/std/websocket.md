@@ -178,10 +178,11 @@ a step of its own: a trap ends the whole step it comes in.
 ## socketBegin
 
 ```vyrn
-fn socketBegin(most: Int64) -> WebSocket
+fn socketBegin(most: Int64, masked: Bool) -> WebSocket
 ```
 
 A socket whose handshake is written, with frames of at most `most` bytes.
+`masked` says that a client is at the other end.
 
 ## socketEnd
 

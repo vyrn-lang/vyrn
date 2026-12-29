@@ -467,7 +467,7 @@ impl String {
         while pad.byteLength < len - self.byteLength {
             pad = pad + fill
         }
-        return (pad.slice(0, len - self.byteLength) ?? pad) + self
+        return (String.slice(pad, 0, len - self.byteLength) ?? pad) + self
     }
 
     /// `self` right-padded as `padStart` pads on the left.
@@ -479,7 +479,7 @@ impl String {
         while pad.byteLength < len - self.byteLength {
             pad = pad + fill
         }
-        return self + (pad.slice(0, len - self.byteLength) ?? pad)
+        return self + (String.slice(pad, 0, len - self.byteLength) ?? pad)
     }
 
     /// The optimal-string-alignment edit distance between `self` and `b`, in bytes:

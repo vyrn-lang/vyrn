@@ -59,6 +59,8 @@ type Line = {
     gone: Bool,
     // Whether bytes came since the last beat.
     heard: Bool,
+    // Whether the frames that come are masked: a client is at the other end.
+    masked: Bool,
     // The most bytes a frame may take, 0 for any.
     most: Int64,
     // Rung when its inbox changes, when its outbox does, and both when it
@@ -130,6 +132,10 @@ impl WebSocket {
                 return Some(m)
             }
             if isSome(lines[h].code) {
+                // Nothing is left to read or to write.
+                if lines[h].gone {
+                    socketEnd(self)
+                }
                 return None
             }
             let news = lines[h].inward.copy()
@@ -329,7 +335,8 @@ fn callTalk(f: Talk, client: WebSocket, req: Request, ps: Map<String, String>) {
 }
 
 /// A socket whose handshake is written, with frames of at most `most` bytes.
-export fn socketBegin(most: Int64) -> WebSocket {
+/// `masked` says that a client is at the other end.
+export fn socketBegin(most: Int64, masked: Bool) -> WebSocket {
     let h = insert(lines, Line {
         taken: 0,
         unread: 0,
@@ -337,6 +344,7 @@ export fn socketBegin(most: Int64) -> WebSocket {
         code: None,
         gone: false,
         heard: true,
+        masked: masked,
         most: most,
         inward: newBell(),
         outward: newBell(),
@@ -360,6 +368,16 @@ export fn socketEnd(client: WebSocket) {
         outboxes[h.slot] = []
         partials[h.slot] = []
         halves[h.slot] = []
+    }
+}
+
+/// Both directions of a socket this program opened ended. Messages nobody read
+/// stay until `receive` hands them out.
+export to "./wsclient" fn socketOver(w: WebSocket) {
+    let h = w.line
+    socketGone(w)
+    if alive(lines, h) && inboxes[h.slot].length == 0 {
+        socketEnd(w)
     }
 }
 
@@ -416,7 +434,7 @@ export fn socketHears(client: WebSocket, b: consume Array<UInt8>) -> Bool {
     let mut at = 0
     let mut whole = true
     while whole && isNone(lines[h].code) {
-        match inbound(partials[h.slot], at) {
+        match inbound(partials[h.slot], at, lines[h].masked) {
             Ok(got) => {
                 if let Some(f) = consume got {
                     at = f.end
@@ -551,7 +569,7 @@ fn heardText(w: WebSocket) -> String {
 }
 
 test "messages come whole, in order, and are read after the close" {
-    let w = socketBegin(0)
+    let w = socketBegin(0, true)
     let mut b = sent(129, "one")
     b.append(sent(1, "tw"))
     // A ping may stand between the frames of a message (section 5.4).
@@ -575,17 +593,17 @@ test "messages come whole, in order, and are read after the close" {
 test "a client that breaks the protocol is closed with the code that says so" {
     // A message goes on that did not start, one starts inside another, and text
     // that is no UTF-8.
-    let w = socketBegin(0)
+    let w = socketBegin(0, true)
     await socketHears(w, sent(128, "a"))
     assertEq(codeOf(w), 1002)
     socketEnd(w)
-    let v = socketBegin(0)
+    let v = socketBegin(0, true)
     let mut twice = sent(1, "a")
     twice.append(sent(1, "b"))
     await socketHears(v, twice)
     assertEq(codeOf(v), 1002)
     socketEnd(v)
-    let u = socketBegin(0)
+    let u = socketBegin(0, true)
     await socketHears(u, [129, 129, 0, 0, 0, 0, 255])
     assertEq(codeOf(u), 1007)
     socketEnd(u)
@@ -595,7 +613,7 @@ test "a close is answered with its code, or with what is wrong with it" {
     let cases: Array<Array<UInt8>> = [[], [3], [0, 0], [3, 232], [3, 236], [3, 237], [3, 238], [3, 247], [7, 208], [19, 135], [19, 136], [3, 232, 111, 107], [3, 232, 255]]
     let want = [1000, 1002, 1002, 1000, 1002, 1002, 1002, 1002, 1002, 4999, 1002, 1000, 1007]
     for i in 0..cases.length {
-        let w = socketBegin(0)
+        let w = socketBegin(0, true)
         let mut b: Array<UInt8> = [136, 128 + UInt8(cases[i].length), 0, 0, 0, 0]
         b.append(cases[i].copy())
         assert(!await socketHears(w, b))
@@ -606,8 +624,8 @@ test "a close is answered with its code, or with what is wrong with it" {
 }
 
 test "a topic reaches who hears it, until they leave" {
-    let a = socketBegin(0)
-    let b = socketBegin(0)
+    let a = socketBegin(0, true)
+    let b = socketBegin(0, true)
     a.subscribe("t")
     a.subscribe("t")
     b.subscribe("t")
@@ -626,7 +644,7 @@ test "a topic reaches who hears it, until they leave" {
 }
 
 test "a client that answers no ping is gone at the second beat" {
-    let w = socketBegin(0)
+    let w = socketBegin(0, true)
     assertEq(socketsBeat(), 1)
     assertEq((await socketSays(w) ?? []).length, 2)
     await socketHears(w, sent(138, ""))

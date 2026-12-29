@@ -2,7 +2,7 @@ function	provenance	unknown because	hand label	verdict
 std/arrays Array.map	identity pointwise		identity pointwise	agrees
 std/arrays Array.filter	subsequence		subsequence	agrees
 std/arrays Array.sortWith	no core body		permutation	differs
-std/arrays Array.sortBy	unknown	a call may change it	permutation	differs
+std/arrays Array.sortBy	unknown	it returns an array the body did not build	permutation	differs
 std/bench sortedCopy	unknown	no order relates its indexes	permutation	differs
 std/graphql copyGqlErrs	identity pointwise		identity	differs
 std/graphql gqlStep	identity+fresh(end) pointwise		identity+fresh(end)	differs

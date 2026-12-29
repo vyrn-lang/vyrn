@@ -1,12 +1,14 @@
-/* TLS for the native host: the clients that `wasi_net.c` shares, and the sessions
-   a module opens through `vyrn_wait.tls`, which `std/tls` packs. The driver links
-   this object only into a program that imports that function or `vyrn_wait.fetch`.
+/* TLS for the native host: the sessions a module opens through `vyrn_wait.tls`,
+   which `std/tls` packs. The driver links this object only into a program that
+   imports that function.
 
    It does what `vyrn-cli/src/tls.rs` does for the embedded engine, which says what
    each operation takes and answers. It is rustls through rustls-ffi with the
    `ring` provider, the same rustls the embedded engine runs, and trusts the PEM
    bundle the driver links as `vyrn_roots_pem` where the module names no roots. A
    session touches no socket. Only the event loop's thread reaches the sessions. */
+
+#include "rustls.h"
 
 /* The roots, PEM: an object the driver compiles from its bundle. */
 extern const unsigned char vyrn_roots_pem[];
@@ -18,6 +20,11 @@ struct client {
     const struct rustls_client_config* config;
     struct client* next;
 };
+
+/* Whether `rr` says that the server's certificate does not verify. */
+static int untrusted(rustls_result rr) {
+    return rustls_result_is_cert_error(rr) || rr == RUSTLS_RESULT_NO_CERTIFICATES_PRESENTED;
+}
 
 static const struct rustls_client_config* build_client(const uint8_t* pem, size_t n, bool strict) {
     const struct rustls_client_config* out = NULL;
@@ -41,9 +48,10 @@ static const struct rustls_client_config* build_client(const uint8_t* pem, size_
     return out;
 }
 
-const struct rustls_client_config* vyrn_tls_client(const uint8_t* pem, size_t n) {
+/* The client that trusts the PEM certificates `pem` and no others, or the web's
+   roots where `n` is 0; NULL when they do not load. Built once for each. */
+static const struct rustls_client_config* client_of(const uint8_t* pem, size_t n) {
     static struct client* clients;
-    vyrn_ops_lock();
     struct client* c = clients;
     while (c && (c->n != n || (n && memcmp(c->pem, pem, n)))) c = c->next;
     if (!c) {
@@ -55,7 +63,6 @@ const struct rustls_client_config* vyrn_tls_client(const uint8_t* pem, size_t n)
         c->next = clients;
         clients = c;
     }
-    vyrn_ops_unlock();
     return c->config;
 }
 
@@ -147,7 +154,7 @@ static size_t number(struct span s) {
 }
 
 static int client(struct op* q, struct span name, struct span pem) {
-    const struct rustls_client_config* config = vyrn_tls_client(pem.p, pem.n);
+    const struct rustls_client_config* config = client_of(pem.p, pem.n);
     if (!config) return refuse(q, "untrusted", "the roots are no PEM certificates");
     char host[256], why[300];
     if (name.n >= sizeof host || memchr(name.p, 0, name.n)) return refuse(q, "noHost", "that is no host");
