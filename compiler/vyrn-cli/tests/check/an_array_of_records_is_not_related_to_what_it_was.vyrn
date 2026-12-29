@@ -1,0 +1,9 @@
+import { perm } from "std/perm"
+
+type P = { a: Int64, b: Int64 }
+/// A record is no single word either.
+fn f(xs: modify Array<P>) -> Unit where perm(xs, old(xs)) {
+} proof {
+    case result => omega
+}
+fn main() -> Int64 { return 0 }

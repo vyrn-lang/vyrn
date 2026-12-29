@@ -1,0 +1,46 @@
+import { hatched } from "./a_job_that_holds_a_function_that_holds_a_door_is_refused_lib"
+import { print } from "std/io"
+import { parMap } from "std/par"
+
+// The release of a function value runs the releases of what it captures, however a job comes by
+// the value. Each case has a function type of its own, and the last one captures no door.
+type Door = { at: Array<Int64> }
+
+impl Owned for Door {
+    fn release(consume self) { print("shut \{self.at[0]}") }
+}
+
+type Case = { run: fn(Int64) -> String }
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [1, 2]
+    let door = Door { at: [9] }
+
+    let held: fn(Int64) -> Int64 = n -> n + door.at[0]
+    print(parMap(xs, n -> held(n)).length)
+
+    let wrapped: fn(Int64) -> Bool = n -> held(n) > 3
+    print(parMap(xs, n -> wrapped(n)).length)
+
+    let field = Case { run: n -> "\{n + door.at[0]}" }
+    print(parMap(xs, n -> {
+        let run = field.run
+        return run(n)
+    }).length)
+
+    let items: Array<fn(Bool) -> Int64> = [b -> if b { door.at[0] } else { 0 }]
+    print(parMap(xs, n -> {
+        let run = items[0]
+        return run(n > 1)
+    }).length)
+
+    let imported = hatched(4)
+    print(parMap(xs, n -> imported("\{n}")).length)
+
+    // No call: the job's copies of `items` are released all the same.
+    print(parMap(xs, n -> n + items.length).length)
+
+    let free: fn(Bool) -> Bool = b -> !b
+    print(parMap(xs, n -> free(n > 1)).length)
+    return 0
+}

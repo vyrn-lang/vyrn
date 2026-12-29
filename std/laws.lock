@@ -399,13 +399,15 @@ log	Logger.error
 logic	append
 logic	reverse
 map	Map.remove	-> !self.has(k)	-> forall j: K, j != k ==> (self.has(j) == old(self).has(j))
-map	Map.keys
+map	Map.keys	-> all(i in 0..value.length, self.has(value[i]))	-> forall j: K, self.has(j) ==> any(i in 0..value.length, value[i] == j)
 map	Map.tally
 map	Map.tallyBytes
 mapmodel	get
 mapmodel	has
 mapmodel	set
 mapmodel	remove
+mapmodel	keyList
+mapmodel	inList
 markdown	plainLook
 markdown	plainCode
 markdown	markdownHtml
@@ -570,6 +572,7 @@ password	hashPassword
 password	hashPasswordAt
 password	verifyPassword
 password	needsRehash
+perm	perm
 process	hostProcess
 process	runCommand
 process	exit

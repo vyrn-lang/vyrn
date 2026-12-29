@@ -1,0 +1,15 @@
+// Where the result is a comparison, the clause's `value ==>` knows both of
+// its sides, as a branch on the comparison does.
+fn first(xs: Array<Int64>, key: Int64) -> Bool where value ==> all(k in 0..1, xs[k] < key) {
+    if xs.length == 0 {
+        return false
+    }
+    return xs[0] < key
+}
+
+fn main() -> Int64 {
+    if first([1, 9], 2) && !first([2], 2) {
+        return 0
+    }
+    return 1
+}

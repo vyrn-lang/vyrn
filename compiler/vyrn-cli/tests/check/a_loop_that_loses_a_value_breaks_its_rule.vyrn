@@ -1,0 +1,16 @@
+import { perm } from "std/perm"
+
+/// Each turn writes over a value, so no turn keeps the loop's rule.
+fn fill(xs: modify Array<Int64>) -> Unit where xs.length == old(xs.length) {
+    let mut i = 0
+    while i < xs.length where 0 <= i && perm(xs, old(xs)) {
+        xs[i] = 4
+        i = i + 1
+    }
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

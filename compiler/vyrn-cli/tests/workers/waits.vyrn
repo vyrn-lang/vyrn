@@ -1,0 +1,40 @@
+import { print } from "std/io"
+import { parMap } from "std/par"
+import { join, sleep } from "std/task"
+
+type Door = { name: String }
+
+impl Owned for Door {
+    fn release(consume self) { print("shut \{self.name}") }
+}
+
+fn waited(n: Int64) -> Int64 {
+    await sleep(1)
+    return n
+}
+
+type Step = { run: fn(Int64) -> Int64 }
+
+fn adds(k: Int64) -> fn(Int64) -> Int64 { return n -> n + k }
+
+// The program releases a task and a door, whose releases have effects. No job holds either, nor
+// does a function a job holds.
+fn main() -> Int64 {
+    let door = Door { name: "front" }
+    let task = fork waited(3)
+    let by = await waited(2)
+    let mut xs: Array<Int64> = []
+    for i in 0..4000 { xs.push(i) }
+    let tripled = parMap(xs, x -> x * by + 1)
+    let texts = parMap(xs, x -> "\{x}")
+    let one: fn(Int64) -> Int64 = n -> n + 1
+    let two: fn(Int64) -> Int64 = n -> one(n) + 1
+    let step = Step { run: adds(by) }
+    let held = parMap(xs, x -> {
+        let run = step.run
+        return run(two(x))
+    })
+    print("\{held[1999]}")
+    print("\{tripled[1999]} \{texts[1999]} \{await join(task)} \{door.name}")
+    return 0
+}
