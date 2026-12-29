@@ -1,5 +1,5 @@
 //! The system's `poll`, and what ends one from another thread. The event loop
-//! ([`crate::fetch::Net`]) waits here for every socket at once, so an operation
+//! ([`crate::ops::Net`]) waits here for every socket at once, so an operation
 //! that waits costs no thread. `vyrn-codegen`'s `wasi_ops.c` waits the same way.
 
 use std::net::UdpSocket;
