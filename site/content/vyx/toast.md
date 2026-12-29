@@ -31,6 +31,8 @@ A message rendered with `open` is displayed and does not disappear. Showing a me
 
 ## Props {#props}
 
+The props of `Toasts` are for the place where the messages appear, and those of `Toast` for one message.
+
 [Toasts](../../../std/uikit/Toasts.vyx)
 
 [Toast](../../../std/uikit/Toast.vyx)

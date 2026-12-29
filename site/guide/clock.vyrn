@@ -1,17 +1,9 @@
 import { print } from "std/io"
 import { civil, formatIso, fromMillis } from "std/time"
-import { nextInRange, seededRng } from "std/random"
 
 fn main() -> Int64 {
     let start = fromMillis(1767225600000)
     print(formatIso(start))
     print("the year is \{civil(start).year}")
-
-    let mut rng = seededRng(42)
-    for turn in 0..3 {
-        let roll = nextInRange(rng, 1, 6)
-        print("rolled \{roll.value}")
-        rng = roll.rng.copy()
-    }
     return 0
 }

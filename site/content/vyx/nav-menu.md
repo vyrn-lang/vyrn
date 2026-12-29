@@ -31,6 +31,8 @@ Panels open on a click and not on hover, which is the same on a phone.
 
 ## Without styles {#base}
 
+For your own CSS, use `NavMenu`, `NavMenuLink` and `NavMenuPanel` from `std/components`.
+
 [NavMenu](../../../std/components/NavMenu.vyx)
 
 [NavMenuLink](../../../std/components/NavMenuLink.vyx)

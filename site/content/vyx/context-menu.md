@@ -27,4 +27,6 @@ Safari on a phone does not report a long press, and without the script the menu 
 
 ## Without styles {#base}
 
+For your own CSS, use `ContextMenu` from `std/components`.
+
 [ContextMenu](../../../std/components/ContextMenu.vyx)

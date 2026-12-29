@@ -1,6 +1,6 @@
 ---
 title: "Checkbox group"
-description: "A question with several checkboxes as answers."
+description: "A question with several checkboxes, of which any number can be ticked."
 group: "Forms"
 order: 12
 ---

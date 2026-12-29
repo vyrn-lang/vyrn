@@ -1,7 +1,6 @@
 import { highlightRows } from "./hl"
 import { quotedList, branch, lookup, vyrnStems } from "./gensrc"
 import { assertEq } from "std/assert"
-import { join } from "std/code"
 import { readFile } from "std/fs"
 import { isSome } from "std/option"
 

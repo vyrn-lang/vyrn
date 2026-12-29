@@ -29,6 +29,8 @@ Each tab is a link to its pane. CSS shows the pane whose id is in the address of
 
 ## Without styles {#base}
 
+For your own CSS, use `Tabs` and `TabPane` from `std/components`.
+
 [Tabs](../../../std/components/Tabs.vyx)
 
 [TabPane](../../../std/components/TabPane.vyx)

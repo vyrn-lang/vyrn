@@ -1,6 +1,6 @@
 ---
 title: "Checkbox"
-description: "A checkbox or a switch with a label and a hint."
+description: "A checkbox or a switch, with a label and an optional hint."
 group: "Forms"
 order: 11
 ---

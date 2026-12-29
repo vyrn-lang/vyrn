@@ -21,7 +21,7 @@ added: 201
 1 buy milk
 ```
 
-`fetchText` sends a GET request and returns the body as text. `fetch` takes a request with a method, headers and a body. Its `Err` means that no response arrived. A response with status 404 or 500 is an `Ok`, and `res.status` has the number.
+`fetchText` sends a GET request and returns the body as text. `fetch` takes a request with a method, headers and a body. Its `Err` means that no usable response arrived, and its cases in [std/fetch](/docs/std/fetch.html) name the cause, such as `Unreachable` for a refused connection. A response with status 404 or 500 is an `Ok`, and `res.status` has the number. Up to twenty redirects are followed, and `fetchOnce` returns the first response instead.
 
 `timeout(2000, ..)` cancels the request after two seconds and returns `None`.
 

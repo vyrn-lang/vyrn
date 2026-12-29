@@ -1,6 +1,6 @@
 ---
 title: "Rating"
-description: "A row of stars, built from radio buttons."
+description: "A row of stars to choose from, built from radio buttons."
 group: "Forms"
 order: 19
 ---

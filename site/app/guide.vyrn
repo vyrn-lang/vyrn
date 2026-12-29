@@ -416,7 +416,7 @@ test "the block on the page is the program that ran" {
 }
 
 test "an export a program in the book imports or calls carries that program" {
-    let d = demosFor("num", "parseInt64")[0]
+    let d = demosFor("order", "sort")[0]
     assert(d.chapter.startsWith("/"))
     assert(d.section.byteLength > 0)
     assert(d.play.startsWith("/play.html#c="))

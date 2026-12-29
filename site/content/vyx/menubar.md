@@ -27,4 +27,6 @@ A screen reader treats a menu bar as part of an application and changes how its 
 
 ## Without styles {#base}
 
+For your own CSS, use `Menubar` from `std/components`.
+
 [Menubar](../../../std/components/Menubar.vyx)

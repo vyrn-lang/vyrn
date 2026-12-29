@@ -27,6 +27,12 @@ Integer division and `Int64(2.9)` both drop the fraction. A result that is too l
 
 The last line is ordinary 64-bit float arithmetic, the same as in JavaScript or Python. `toFixed(x, 2)` from [std/num](/docs/std/num.html) formats a float with two decimals.
 
+For prices, use `Decimal`, which stores decimal fractions exactly:
+
+[decimals](../../guide/decimals.vyrn)
+
+`+`, `-` and `*` do not round. A quotient can have endless digits, so `divide` takes the number of decimals and the way to round. [std/bigint](/docs/std/bigint.html) has whole numbers of any size, and [std/math](/docs/std/math.html) has `min`, `max`, `pow`, logarithms and trigonometry.
+
 ## True and false {#bool}
 
 The condition of an `if` has the type `Bool`. For a number `n`, write `if n != 0`, because `if n` is a compile error. `&&`, `||` and `!` combine conditions.

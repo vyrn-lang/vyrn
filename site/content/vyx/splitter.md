@@ -29,4 +29,6 @@ With `stacked`, the panes are above each other, and the splitter needs a height 
 
 ## Without styles {#base}
 
+For your own CSS, use `Splitter` from `std/components`.
+
 [Splitter](../../../std/components/Splitter.vyx)

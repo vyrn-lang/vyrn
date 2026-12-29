@@ -19,6 +19,8 @@ The choices are the same records as for a [select](/vyx/select.html). `look` dis
 
 ## Without styles {#base}
 
+For your own CSS, use `RadioGroup` from `std/components`. This group has only the styles of the browser:
+
 [SizeChoice](../../demos/SizeChoice.vyx)
 
 [RadioGroup](../../../std/components/RadioGroup.vyx)

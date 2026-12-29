@@ -33,4 +33,6 @@ There is no `required`. The server has to check that a tag was given.
 
 ## Without styles {#base}
 
+For your own CSS, use `TagsInput` from `std/components`.
+
 [TagsInput](../../../std/components/TagsInput.vyx)

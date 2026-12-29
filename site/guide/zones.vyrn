@@ -1,0 +1,14 @@
+import { print } from "std/io"
+import { formatDateTime, formatIso, parseDateTime } from "std/time"
+import { zone } from "std/zone"
+
+fn main() -> Int64 {
+    let Some(kyiv) = zone("Europe/Kyiv") else { return 1 }
+    let Some(tokyo) = zone("Asia/Tokyo") else { return 1 }
+    let Some(meeting) = parseDateTime("2026-07-01T10:00") else { return 1 }
+
+    let moment = kyiv.instantOf(meeting)
+    print("UTC:   \{formatIso(moment)}")
+    print("Tokyo: \{formatDateTime(tokyo.dateTime(moment))}")
+    return 0
+}

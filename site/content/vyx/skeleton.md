@@ -1,6 +1,6 @@
 ---
 title: "Skeleton"
-description: "Grey lines in place of text that is loading."
+description: "Grey lines and boxes in place of text that is still loading."
 group: "Status"
 order: 4
 ---

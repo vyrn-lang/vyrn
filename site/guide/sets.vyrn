@@ -1,0 +1,15 @@
+import { print } from "std/io"
+import { Set } from "std/set"
+
+fn main() -> Int64 {
+    let mut seen: Set<String> = Set.of(["pear", "fig"])
+    print(seen.add("fig"))
+    print(seen.add("kiwi"))
+    print("\{seen.length} fruits")
+
+    let green = Set.of(["kiwi", "lime"])
+    for fruit in seen.intersection(green) {
+        print("\{fruit} is in both")
+    }
+    return 0
+}

@@ -29,4 +29,6 @@ All texts of the component are props and can be translated.
 
 ## Without styles {#base}
 
+For your own CSS, use `Carousel` from `std/components`.
+
 [Carousel](../../../std/components/Carousel.vyx)

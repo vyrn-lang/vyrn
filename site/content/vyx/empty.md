@@ -13,4 +13,6 @@ The content of the tag is placed below the text.
 
 ## Props {#props}
 
+`title` says what is missing, and `body` what the reader can do about it.
+
 [Empty](../../../std/uikit/Empty.vyx)

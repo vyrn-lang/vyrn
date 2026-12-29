@@ -33,4 +33,6 @@ All texts of the component are props and can be translated.
 
 ## Without styles {#base}
 
+For your own CSS, use `Picker` from `std/components`.
+
 [Picker](../../../std/components/Picker.vyx)

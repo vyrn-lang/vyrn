@@ -1,6 +1,6 @@
 ---
 title: "Arrays and maps"
-description: "Arrays that grow, sorting and filtering, small arrays, and maps with your own types as keys."
+description: "Arrays that grow, sorting and filtering, small arrays, maps with your own types as keys, and sets."
 group: "The memory model"
 order: 2
 ---
@@ -17,7 +17,7 @@ The type `Array<Int64>` is written out because `[1, 2, 3]` without it is an arra
 
 [arraywork](../../guide/arraywork.vyrn)
 
-`sortBy`, `map` and `filter` return a new array, and `players` keeps its order. The key of `sortBy` is a number, and `0 - p.points` puts the largest first. To sort by something else, pass `sortWith` a function that compares two elements.
+`sortBy`, `map` and `filter` return a new array, and `players` keeps its order. The key of `sortBy` can be a number, a string or another type with an order, and `-p.points` puts the largest first. To compare two elements yourself, pass a function to `sortWith`.
 
 `a.append(b)` moves the elements of `b` to the end of `a`. `swapRemove(i)` puts the last element in the place of the removed one, which changes the order and does not shift the rest. [std/arrays](/docs/std/arrays.html) lists all functions.
 
@@ -37,6 +37,14 @@ In JSON, a map with string keys is an object. See [JSON and validation](/guide/j
 
 [mapwork](../../guide/mapwork.vyrn)
 
-`counts[word] ?? 0` is 0 the first time a word appears. `for word in counts` visits the keys. `m.remove(k)` removes one.
+`counts[word] ?? 0` is 0 the first time a word appears. `entries()` returns the keys with their values, and `for word in counts` visits the keys alone. `m.remove(k)` removes one.
 
-A key is a `String`, an integer, or a type with `Eq` and `Hashable`, whose `impl`s need no body. `Float64` has no `Hashable`: `NaN` is not equal to itself, and an entry stored under it could not be found again.
+A key is a `String`, an `Int64`, or a type with `Eq` and `Hashable`, whose `impl`s need no body. `Float64` has no `Hashable`: `NaN` is not equal to itself, and an entry stored under it could not be found again.
+
+## Sets {#sets}
+
+A `Set` holds each value once:
+
+[sets](../../guide/sets.vyrn)
+
+`add` returns `false` if the value was already in the set. `union` and `difference` combine two sets as `intersection` does, and the values keep the order in which they were added. A set takes the same types as the keys of a map.

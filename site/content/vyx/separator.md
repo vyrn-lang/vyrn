@@ -7,6 +7,8 @@ order: 8
 
 ## Example {#example}
 
+This line separates two ways to sign in, with a word in the middle:
+
 [SignInDivider](../../demos/SignInDivider.vyx)
 
 ## Props {#props}

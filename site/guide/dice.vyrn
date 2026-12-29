@@ -1,0 +1,12 @@
+import { print } from "std/io"
+import { nextInRange, seededRng } from "std/random"
+
+fn main() -> Int64 {
+    let mut rng = seededRng(42)
+    for turn in 0..3 {
+        let roll = nextInRange(rng, 1, 6)
+        print("rolled \{roll.value}")
+        rng = roll.rng.copy()
+    }
+    return 0
+}

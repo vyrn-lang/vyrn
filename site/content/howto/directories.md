@@ -1,6 +1,6 @@
 ---
 title: "Walk a directory"
-description: "List all files below a directory with their sizes."
+description: "List all files below a directory, each with its size in bytes."
 group: "Files and network"
 order: 1
 ---

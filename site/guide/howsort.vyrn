@@ -24,9 +24,8 @@ fn main() -> Int64 {
     for p in sort<Expensive>(all.copy()) {
         print("\{p.item} in \{p.city}: \{p.amount}")
     }
-    let sums = totals(all)
-    for city in sums.keys() {
-        print("\{city}: \{sums[city] ?? 0} in all")
+    for e in totals(all).entries() {
+        print("\{e.key}: \{e.value} in all")
     }
     return 0
 }

@@ -7,6 +7,8 @@ order: 10
 
 ## Example {#example}
 
+Move the pointer to the link to see the card:
+
 [AuthorCard](../../demos/AuthorCard.vyx)
 
 ## What it does {#behaviour}
@@ -26,5 +28,7 @@ The slot is the content of the card.
 [HoverCard](../../../std/uikit/HoverCard.vyx)
 
 ## Without styles {#base}
+
+For your own CSS, use `HoverCard` from `std/components`.
 
 [HoverCard](../../../std/components/HoverCard.vyx)

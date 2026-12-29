@@ -16,8 +16,8 @@ fn countWords(text: String) -> Map<String, Int64> {
 
 fn main() -> Int64 {
     let counts = countWords("the cat and the dog")
-    for word in counts {
-        print("\{word}: \{counts[word] ?? 0}")
+    for e in counts.entries() {
+        print("\{e.key}: \{e.value}")
     }
 
     let mut taken: Map<Seat, String> = [:]
