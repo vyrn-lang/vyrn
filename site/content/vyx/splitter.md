@@ -17,7 +17,7 @@ The arrow keys move the bar by 5% of the width. Home and End move it to its limi
 
 ## Sizes {#sizes}
 
-`share` is the size of the first pane at the start: `1/4`, `1/3`, `1/2`, `2/3` or `3/4`. Another value is a compile error. These sizes are part of the stylesheet, and the panes have the right size before the script has loaded.
+`share` is the size of the first pane at the start. The five sizes are part of the stylesheet, and the panes have the right size before the script has loaded.
 
 With `stacked`, the panes are above each other, and the splitter needs a height from your styles. For three panes, put a splitter into a pane.
 

@@ -7,7 +7,7 @@ order: 1
 
 ## Start one {#manifest}
 
-A single `.vyrn` file needs no project. `vyrn new shop` creates a directory with `src/main.vyrn`, a `.gitignore` and this `vyrn.json`:
+A single file needs no project. For a larger program, `vyrn new shop` creates a directory with a first file and this `vyrn.json`:
 
 ```json
 {
@@ -17,7 +17,7 @@ A single `.vyrn` file needs no project. `vyrn new shop` creates a directory with
 }
 ```
 
-`main` is the file that `vyrn run`, `check` and `build` use if no file is named.
+`main` is the file that commands such as `vyrn run` use if no file is named.
 
 ## Add a dependency {#deps}
 
@@ -27,7 +27,9 @@ A dependency is a file on GitHub or at any `https:` address. There is no package
 vyrn add github:owner/repo@v1.2.0/src/parse.vyrn
 ```
 
-The command downloads the file, adds it to `vyrn.json` with the name `parse`, and records its hash in `vyrn.lock`. `--name` sets a different name. The import uses the name:
+The command downloads the file, adds it to `vyrn.json` and records its hash in `vyrn.lock`.
+
+The import uses the name of the file, or the one you set with `--name`:
 
 ```vyrn
 import { parse } from "parse"
@@ -41,7 +43,9 @@ Commit `vyrn.lock`. If a downloaded file does not match its hash, the build stop
 
 ## Build with no network {#vendor}
 
-`vyrn vendor` copies all dependencies into `vyrn_vendor/`. If this directory is committed, the project can be built after a dependency has been deleted from its server. `--offline` turns a build that needs the network into an error.
+`vyrn vendor` copies all dependencies into `vyrn_vendor/`. If you commit this directory, the project can be built after a dependency has been deleted from its server.
+
+`--offline` turns a build that needs the network into an error.
 
 ## Pin the tools {#toolchain}
 
@@ -55,7 +59,9 @@ Commit `vyrn.lock`. If a downloaded file does not match its hash, the build stop
 
 ## C libraries {#c}
 
-The `c` key describes the C libraries that a program can call, with their headers, C files and linker options. A module then declares a function with `extern "sqlite3" fn`, and clang compares the declaration with the header. The key of a dependency is ignored. Only the project itself can allow C code.
+The `c` key describes the C libraries that a program can call, with their headers, C files and linker options. A module then declares a function with `extern "sqlite3" fn`, and clang compares the declaration with the header.
+
+Only the project itself can allow C code. The `c` key of a dependency is ignored.
 
 ## Server and browser code {#audience}
 
@@ -65,7 +71,9 @@ The `c` key describes the C libraries that a program can call, with their header
 "audience": { "server": ["server"], "client": ["client"], "universal": ["shared"] }
 ```
 
-A file under `client` that imports one under `server` is a compile error. This keeps passwords and database code out of the browser program. `vyrn why file.vyrn` prints the side of a file.
+[A file imports only from its own side and from shared](../../pictures.von#audience)
+
+An import across is a compile error. This keeps passwords and database code out of the browser program. `vyrn why file.vyrn` prints the side of a file.
 
 ## Prove every check {#proved}
 

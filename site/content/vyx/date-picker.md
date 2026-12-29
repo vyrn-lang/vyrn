@@ -30,6 +30,6 @@ The calendar needs `vyrn-ui.js`. Without it, the field opens the calendar of the
 
 ## Props {#props}
 
-`min`, `max` and `taken` limit the dates. The browser checks them, and a request sent without a browser can contain any date. Check it on the server again.
+The browser checks the limits. A request sent without a browser can contain any date, and the server has to check it again.
 
 [DatePicker](../../../std/uikit/DatePicker.vyx)

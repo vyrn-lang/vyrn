@@ -7,11 +7,20 @@ order: 1
 
 ## Option and Result {#option}
 
-An `Option<T>` is `Some(value)` or `None`. A `Result<T, E>` is `Ok(value)` or `Err(error)`. Neither can be used as a `T` directly. The value has to be taken out first, with `match` or one of the forms below.
+A value that can be absent or can fail has a type that says so:
+
+| Type | Cases |
+| --- | --- |
+| `Option<T>` | `Some(value)` or `None` |
+| `Result<T, E>` | `Ok(value)` or `Err(error)` |
+
+Neither can be used as a `T` directly. The value has to be taken out first:
 
 [options](../../guide/options.vyrn)
 
-In `double`, `number(text)?` is the number if `number` returned `Ok`. If it returned `Err`, `double` returns that `Err` at this point.
+1. `Int64.parse(text)` Returns an `Option<Int64>`.
+2. `number(text)?` The number after an `Ok`. After an `Err`, `double` returns that error here.
+3. `match double(text)` Handles both cases.
 
 ## Pick the shortest form {#forms}
 
@@ -24,9 +33,14 @@ In `double`, `number(text)?` is the number if `number` returned `Ok`. If it retu
 | `value.map(f)` | applies `f` to the value and keeps a failure as it is |
 | `match value { .. }` | one arm for each case |
 
+This program uses four of them:
+
 [chain](../../guide/chain.vyrn)
 
-`?` requires that the function returns the same error type. It does not turn a `None` into an `Err`. `number` does that with `let .. else` and a message.
+1. `let Some(n)` Turns a `None` into an `Err` with a message. `?` cannot do that.
+2. `number(a)? + number(b)?` The first failure is returned. The function has to return the same error type.
+3. `.map(n -> n * 10)` Multiplies a success and keeps a failure.
+4. `?? 3` The value if the text is not a number.
 
 ## A failure you ignore {#ignored}
 
@@ -38,18 +52,41 @@ let _ = removeFile("old.txt")
 
 ## Many problems at once {#validation}
 
-`?` stops at the first failure. For a form or a config file, a list of all problems is more useful. `Validation<T>` has the cases `Valid(value)` and `Invalid(issues)`, and each issue has the path of the field and a message. `fromJson` returns one, as shown in [JSON and validation](/guide/json.html).
+`?` stops at the first failure. For a form or a config file, a list of all problems is more useful, and `Validation<T>` holds one:
+
+| Case | Contents |
+| --- | --- |
+| `Valid(value)` | the value |
+| `Invalid(issues)` | the path of the field and a message for each problem |
+
+`fromJson` returns this type, as shown in [JSON and validation](/guide/json.html).
 
 ## Panic {#panic}
 
-`panic("why")` prints the message and ends the program with exit code 1. It cannot be caught. Use it for a state that means the program itself is wrong. For bad input, return a `Result`.
+`panic("why")` prints the message and ends the program with exit code 1. It cannot be caught.
 
-An index outside an array, a division by zero and a rule that fails at run time end the program the same way. In a server, they end the request with status 500, and the server continues.
+| Situation | Use |
+| --- | --- |
+| the input is wrong | `Result` |
+| the program itself is wrong | `panic` |
+
+These end the program the same way:
+
+- an index outside an array
+- an integer division by zero
+- a rule that fails at run time
+
+In a server, they end the request with status 500, and the server continues.
 
 ## ? on your own type {#fallible}
 
-`?` works on every type with an `impl Fallible`. `Reply` is a union of a body and a failed status:
+`?` works on every type with an `impl Fallible`, such as this union of a body and a failed status:
 
 [fallible](../../guide/fallible.vyrn)
 
-`isSuccess` selects between `success`, whose result is the value of the `?` expression, and `failure`, whose result is passed to `fail` to build the value the function returns.
+1. `type Output` The type that `?` produces.
+2. `fn isSuccess` Selects between the next two methods.
+3. `fn success` The value of the `?` expression.
+4. `fn failure` The part of a failure that is passed on.
+5. `fn fail` Builds the value that the function returns after a failure.
+6. `load(path)?` The text of the body, or `shout` returns the failed status.

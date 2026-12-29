@@ -43,21 +43,6 @@ export function copyPageButtons() {
   }
 }
 
-function inlineCode(node) {
-  const el = node && node.closest ? node.closest("code") : null;
-  if (!el || el.closest("pre, .cmd, .lines")) return null;
-  return el;
-}
-
-export const codeText = (el) => el.textContent.replace(/\s+/g, " ").trim();
-
-export function isPlainCopyClick(down, up, selected) {
-  if (up.detail >= 2) return false;
-  if (selected) return false;
-  if (!down) return true;
-  return Math.abs(up.x - down.x) <= 3 && Math.abs(up.y - down.y) <= 3;
-}
-
 export function announce(msg) {
   let region = document.getElementById("copy-status");
   if (!region) {
@@ -68,37 +53,4 @@ export function announce(msg) {
     document.body.appendChild(region);
   }
   region.textContent = msg;
-}
-
-async function copySpan(el) {
-  const text = codeText(el);
-  const ok = await writeClipboard(text);
-  el.classList.add(ok ? "copied" : "copyfail");
-  setTimeout(() => el.classList.remove("copied", "copyfail"), 900);
-  if (ok) {
-    announce("Copied " + text);
-  } else {
-    getSelection().selectAllChildren(el);
-    announce("Copy failed. " + text + " is selected — press Control C.");
-  }
-}
-
-export function markCopyable() {
-  for (const el of $$("code")) {
-    if (inlineCode(el)) el.classList.add("copyable");
-  }
-}
-
-export function bindInlineCopy() {
-  let downAt = null;
-  document.addEventListener("pointerdown", (e) => {
-    downAt = inlineCode(e.target) ? { x: e.clientX, y: e.clientY } : null;
-  });
-  document.addEventListener("click", (e) => {
-    const el = inlineCode(e.target);
-    if (!el) return;
-    const sel = getSelection();
-    const selected = !!sel && !sel.isCollapsed && sel.toString().length > 0;
-    if (isPlainCopyClick(downAt, e, selected)) copySpan(el);
-  });
 }

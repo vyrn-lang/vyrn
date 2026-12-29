@@ -9,8 +9,10 @@ order: 1
 
 [howtext](../../guide/howtext.vyrn)
 
-`padEnd` fills up on the right and `padStart` on the left, which aligns names to the left and numbers to the right. Both count bytes. With letters outside ASCII, the columns are uneven.
+1. `.splitWhitespace()` Several spaces in a row count as one.
+2. `String.join(words, "-")` Also the way to build a long text: push the parts to an array and join them once.
+3. `padEnd(6, " ")` Fills up on the right, for names. `padStart` fills up on the left, for numbers.
 
-`slug` replaces two punctuation characters. For other titles, replace everything except letters and digits with a pattern from [std/regex](/guide/patterns.html#search).
+Padding counts bytes. With letters outside ASCII, the columns are uneven.
 
-To build a long text from many parts, push the parts to an array and call `String.join` once.
+`slug` replaces two punctuation characters. For other titles, use a [pattern](/guide/patterns.html#search) that replaces everything except letters and digits.

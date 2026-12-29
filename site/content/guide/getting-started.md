@@ -20,15 +20,22 @@ For VS Code, install the [Vyrn extension](/tooling/editors.html) as well. It mar
 
 [first](../../guide/first.vyrn)
 
-Save this as `first.vyrn` and run it with `vyrn run first.vyrn`.
+1. `fn main` Execution starts here.
+2. `\{name}` Replaced by the value of `name`.
+3. `return 0` The exit code of the process. 0 means success.
 
-Execution starts at `main`, and the number that `main` returns becomes the exit code of the process, where 0 means success. Inside a string, `\{name}` is replaced by the value of `name`.
+Save this as `first.vyrn` and run it:
+
+```sh
+vyrn run first.vyrn
+```
 
 ## Write a function {#shape}
 
 [firstfn](../../guide/firstfn.vyrn)
 
-The types of parameters and results are written out. The type of `size` can be left out because `area` returns an `Int64`.
+1. `fn area` Parameters and results have written types.
+2. `let size` The type can be left out, because `area` returns an `Int64`.
 
 Most programs in this guide can be edited on the page. Change `area(3, 4)` to `area(5, 6)` and press Run.
 
@@ -36,7 +43,8 @@ Most programs in this guide can be edited on the page. Change `area(3, 4)` to `a
 
 [temperature](../../guide/temperature.vyrn)
 
-`0..4` contains 0, 1, 2 and 3, without the 4. An `if` with an `else` has a value, which is stored in `note` here. This form replaces the `? :` operator of other languages.
+1. `0..4` The numbers 0, 1, 2 and 3, without the 4.
+2. `let note` An `if` with an `else` has a value. Vyrn has no `? :` operator.
 
 ## Make a mistake {#wrong}
 
@@ -47,11 +55,22 @@ $ vyrn check site/refused/mismatch.vyrn
 site/refused/mismatch.vyrn:8:11: `area` argument 2 expects Int64, found String
 ```
 
-The message starts with the file, the line and the column of the mistake. `vyrn check` reports errors without running the program. `vyrn run` reports the same errors and starts the program if there are none.
+The message starts with the file, the line and the column of the mistake.
+
+| Command | Errors | Program |
+| --- | --- | --- |
+| `vyrn check` | reported | not started |
+| `vyrn run` | reported | started if there are none |
 
 ## Build a native program {#build}
 
-`vyrn build first.vyrn -o first` writes an executable that runs on machines without Vyrn. The build uses `clang` and two more tools, and [Commands](/tooling/commands.html#output) explains how to install them.
+`vyrn build` writes an executable that runs on machines without Vyrn:
+
+```sh
+vyrn build first.vyrn -o first
+```
+
+The build uses `clang` and two more tools. [Commands](/tooling/commands.html#output) explains how to install them.
 
 ## Where to go next {#next}
 

@@ -226,13 +226,6 @@ Site {
             place: None,
         },
         PageRow {
-            path: "/tooling/editors",
-            title: "Editors — Vyrn",
-            description: "One VS Code extension and one language server, both in this repository, both answering from the compiler front end itself.",
-            landing: false,
-            place: Some(Place { group: "Workspace", label: "Editors" }),
-        },
-        PageRow {
             path: "/docs/graph",
             title: "The import graph — Vyrn",
             description: "Every import between the standard library's modules, drawn from the import lines themselves.",

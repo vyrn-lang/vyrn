@@ -1,5 +1,5 @@
 import { $$ } from "./dom.js";
-import { announce, bindInlineCopy, copyPageButtons, markCopyable } from "./copy.js";
+import { announce, copyPageButtons } from "./copy.js";
 import { closeLanes, lanesWidget } from "./lanes.js";
 import { moduleSearch } from "./search.js";
 import { bindFind } from "./find.js";
@@ -53,7 +53,6 @@ function guessOs(root) {
 function boot() {
   markEditorChrome();
   copyPageButtons();
-  markCopyable();
   entrance();
   anchorShell();
   markNav();
@@ -70,7 +69,6 @@ function boot() {
   for (const el of $$('[data-widget="vortex"]')) vortexWidget(el);
 }
 
-bindInlineCopy();
 addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeLanes();
 });

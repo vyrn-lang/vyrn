@@ -592,3 +592,10 @@ test "random Markdown and random patches have an answer" {
         round = round + 1
     }
 }
+
+test "a command in a shell or a console has its program in colour" {
+    let sh = "cd a && make -j 4 > b.log 2>&1"
+    assertEq(inkHtml(sh, inksOf(LANGUAGES, "sh", sh)), "<span class=\"f\">cd</span> a <span class=\"i\">&amp;&amp;</span> <span class=\"f\">make</span><span class=\"n\"> -j</span> 4 &gt; b.log 2&gt;&amp;1")
+    let console = "$ vyrn run\nno `let` here"
+    assertEq(inkHtml(console, inksOf(LANGUAGES, "console", console)), "<span class=\"c\">$ </span><span class=\"f\">vyrn</span> run\nno `<span class=\"k\">let</span>` here")
+}

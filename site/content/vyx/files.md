@@ -9,9 +9,12 @@ order: 1
 
 [PriceTag](../../demos/PriceTag.vyx)
 
-The `<template>` is required and has one root element. The `<script>` and the `<style>` can be left out. The sections are in this order.
+1. `props {` The values a caller passes. [Props, slots and events](/vyx/props.html) describes them.
+2. `fn shown(` Functions, types and imports are private to the file.
+3. `<template>` This section is required and has one root element. It is compiled to a function that returns the HTML tree.
+4. `<style>` Applies to the elements of this file.
 
-The script contains imports, types and functions in Vyrn. They are private to the file. The `props` block lists the values a caller passes. The template is compiled to a function that returns the HTML tree.
+The script and the style can be left out. The order of the sections is fixed.
 
 ## Use it in a template {#use}
 
@@ -39,7 +42,7 @@ The arguments are the props in the order of the `props` block. All of them are r
 
 ## Pages and layouts {#pages}
 
-In a folder of routes, each `.vyx` file is a page. `layout.vyx` surrounds the pages of its folder and the folders below, and `error.vyx` is shown if a page fails. A page can export `head()` for its title and `data()` for data loaded on the server. See [Pages and routes](/web/pages.html).
+In a folder of routes, each `.vyx` file is a page. [Pages and routes](/web/pages.html) describes the layout, the error page and the functions that a page can export.
 
 ## When something is wrong {#errors}
 

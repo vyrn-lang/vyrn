@@ -23,13 +23,19 @@ The dialog also closes after a command was chosen.
 
 ## Keys that open it {#shortcut}
 
-`shortcut="Control+K Meta+K"` on the button sets the keys. A screen reader reads them with the name of the button. Each shortcut has to contain Control, Alt or Meta. A single letter is a compile error, because it would open the dialog while the reader is typing.
+The `shortcut` of the button sets the keys. `Control+K Meta+K` works on all systems. A screen reader reads the keys with the name of the button.
+
+A shortcut without Control, Alt or Meta is a compile error, because a single letter would open the dialog while the reader is typing.
 
 On a keyboard without Latin letters, the shortcut is the key at the same position.
 
 ## What a command does {#commands}
 
-A command with `href` is a link. With `command` and `target`, it acts on another element, for example to open a dialog. A client program can handle `@click`.
+| Attribute | The command |
+| --- | --- |
+| `href` | opens a page |
+| `command` and `target` | acts on another element, for example opens a dialog |
+| `@click` | calls a function of your client program |
 
 ## Props {#props}
 
