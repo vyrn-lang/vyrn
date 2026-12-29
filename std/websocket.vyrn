@@ -53,7 +53,7 @@ type Line = {
     unread: Int64,
     // The opcode of the message whose last frame did not come, 0 for none.
     kind: UInt8,
-    // The code the socket closes with, `None` while it is open, 1006 where it
+    // The code the socket closes with, `None` while it is open, 1006 if it
     // broke off, and whether the client can still read it.
     code: Option<Int64>,
     gone: Bool,

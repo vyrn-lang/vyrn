@@ -5,7 +5,7 @@
 /// A connection whose response ended stays open for the next request to its
 /// origin, for a minute at most. A server may close one at any moment, so a
 /// connection is asked whether it is still open before it carries a request,
-/// and a request that may be sent twice goes again on a new one where no byte
+/// and a request that may be sent twice goes again on a new one if no byte
 /// of an answer came (RFC 9110, section 9.2.2).
 
 import { assertEq } from "std/assert"
@@ -30,7 +30,7 @@ fn idleMost() -> Int64 {
     return 64
 }
 
-/// Sends the request once, on a connection that is open already where one is,
+/// Sends the request once, on an open connection if one exists,
 /// and waits for the whole response.
 export fn exchange(method: String, url: String, headers: Array<Header>, body: Array<UInt8>) -> Result<Response, NoReply> {
     let Some(to) = addressOf(url) else { return Err("badUrl") }
@@ -106,7 +106,7 @@ fn takeIdle(origin: String) -> Option<Wire> {
 type Answer = { response: Response, stays: Bool }
 
 /// The response of `a`. Its connection waits for the next request to `origin`
-/// where it can.
+/// if it can.
 fn kept(origin: String, a: consume Answer, r: consume Reader) -> Response {
     let mut done = a
     let mut left = r

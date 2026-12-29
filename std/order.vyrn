@@ -62,7 +62,7 @@ where (value ==> all(k in 1..xs.length, before<O>(xs[k - 1], xs[k])))
 }
 
 /// `xs` sorted by `O`, stably: values that tie keep their order. A merge
-/// sort: about `n log2 n` comparisons, and `n - 1` where `xs` is sorted.
+/// sort: about `n log2 n` comparisons, and `n - 1` if `xs` is sorted.
 export fn sort<O: Order>(xs: consume Array<Elem<O>>) -> Array<Elem<O>> where sorted<O>(value) {
     if sorted<O>(xs) {
         return xs

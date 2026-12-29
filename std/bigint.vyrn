@@ -155,7 +155,7 @@ impl BigInt {
         return Some(signed(s.startsWith("-"), digits))
     }
 
-    /// The number as an `Int64`, or `None` where it does not fit one.
+    /// The number as an `Int64`, or `None` if it does not fit one.
     fn toInt64(self) -> Option<Int64> {
         if self.digits.length > 2 {
             return None
@@ -170,7 +170,7 @@ impl BigInt {
         return if self.negative && bits == limit { Some(Int64(bits)) } else { None }
     }
 
-    /// `/` and `%` in one division. Traps where `other` is zero.
+    /// `/` and `%` in one division. Traps if `other` is zero.
     fn divide(self, other: BigInt) -> Division {
         let mut left = self.digits.copy()
         let quotient = quotientOf(left, other.digits)
@@ -264,7 +264,7 @@ fn minus(a: Array<UInt32>, b: Array<UInt32>) -> Array<UInt32> {
     let mut borrow: UInt64 = 0
     for i in 0..a.length {
         let taken = borrow + if i < b.length { UInt64(b[i]) } else { 0 }
-        // The wrapped difference's high half is all ones where it borrows.
+        // The wrapped difference's high half is all ones if it borrows.
         let d = UInt64(a[i]) - taken
         out.push(UInt32(d & 4294967295))
         borrow = (d >> 32) & 1

@@ -161,7 +161,7 @@ impl Decimal {
         return Decimal.scaled(rounded(self.units, by, how), places)
     }
 
-    /// `self / other` to `places` digits after the point. Traps where `other`
+    /// `self / other` to `places` digits after the point. Traps if `other`
     /// is zero.
     fn divide(self, other: Decimal, places: Int64 where value >= 0, how: Rounding) -> Decimal {
         // The quotient of the units is off by 10^(other.scale - self.scale).
@@ -226,7 +226,7 @@ fn pointed(units: BigInt, scale: Int64) -> String {
     return "\{sign}\{digits.substring(0, at)}.\{digits.substring(at, digits.byteLength)}"
 }
 
-/// The offset of the first byte from `at` that is no digit.
+/// The offset of the first byte from `at` that is not a digit.
 fn digitsEnd(s: String, at: Int64) -> Int64 {
     let mut i = at
     while i < s.byteLength && s[i] >= '0' && s[i] <= '9' {
