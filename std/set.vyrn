@@ -33,10 +33,24 @@ impl<K: Hashable> Iterate for Set<K> {
     }
 }
 
-/// Two sets are equal where each holds what the other does, in any order.
+/// Two sets are equal if each holds what the other does, in any order.
 impl<K: Hashable> Eq for Set<K> {
     fn eq(self, other: Set<K>) -> Bool {
         return self.length == other.length && self.isSubsetOf(other)
+    }
+}
+
+/// `{1, 2}` in the order the values were added.
+impl<K: Hashable + Show> Show for Set<K> {
+    fn toString(self) -> String {
+        let mut text = "{"
+        for k in self {
+            if text.byteLength > 1 {
+                text = text + ", "
+            }
+            text = text + k.toString()
+        }
+        return text + "}"
     }
 }
 
@@ -141,10 +155,6 @@ test "sets combine" {
 
 type Cell = { row: Int64, col: Int64 }
 
-impl Eq for Cell {}
-
-impl Hashable for Cell {}
-
 test "a set of records" {
     let cells = Set.of([Cell { row: 1, col: 2 }, Cell { row: 2, col: 1 }, Cell { row: 1, col: 2 }])
     assertEq(cells.length, 2)
@@ -153,4 +163,10 @@ test "a set of records" {
         rows = rows * 10 + c.row
     }
     assertEq(rows, 12)
+}
+
+test "a set prints its values, inside a record too" {
+    assertEq("\{Set.of([Cell { row: 1, col: 2 }])}", "{Cell { row: 1, col: 2 }}")
+    let none: Set<String> = Set.of([])
+    assertEq("\{none}", "{}")
 }

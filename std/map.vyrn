@@ -19,7 +19,7 @@ export type MapEntry<K, V> = { export key: K, export value: V }
 impl<K, V> Map<K, V> {
     /// Removes the entry for `k`, keeping the order of the rest, and returns
     /// whether it was present. Afterwards the map holds no `k`, and holds
-    /// every other key exactly where it held it before.
+    /// every other key exactly if it held it before.
     intrinsic fn remove(modify self, k: K) -> Bool where K: LawfulHash => !self.has(k) && forall j: K, j != k ==> self.has(j) == old(self).has(j)
 
     /// Copies the keys, in insertion order. The map holds each of them, and
@@ -29,8 +29,8 @@ impl<K, V> Map<K, V> {
 }
 
 impl<K: Hashable, V> Map<K, V> {
-    /// A copy of the value at `k`, a key the map holds, so no `None` to
-    /// handle; `m[k]` reads it in place.
+    /// A copy of the value at `k`, a key the map holds, so there is no `None` to handle;
+    /// `m[k]` reads it in place.
     fn get(read self, k: Key<self>) -> V {
         return match self[k] {
             Some(v) => v.copy(),

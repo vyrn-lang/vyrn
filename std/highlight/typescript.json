@@ -1,0 +1,17 @@
+{
+  "names": ["typescript", "ts", "mts", "cts"],
+  "files": ["ts", "mts", "cts"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "like": "javascript/code",
+      "words": {
+        "keyword": "abstract as asserts declare enum implements infer interface is keyof namespace override private protected public readonly satisfies type unique",
+        "type": "any bigint boolean never number object string symbol unknown void"
+      }
+    },
+    "braces": { "like": "code", "rules": [{"text": "}", "back": true}] },
+    "hole": { "like": "code", "rules": [{"text": "}", "paint": "mark", "back": true}] },
+    "template": { "like": "javascript/template" }
+  }
+}

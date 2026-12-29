@@ -210,6 +210,8 @@ protocol `{protocol}` states no theorem `{theorem}`: an impl proves only the the
 
 `impl {protocol} for {ty}` is not supported: {why}
 
+[Example](../compiler/vyrn-cli/tests/check/an_equality_of_a_tuple_reads_its_parts.vyrn)
+
 ## NoMain
 
 no `main` function found
@@ -293,6 +295,8 @@ duplicate {noun} name {name:?} (already declared on line {prev})
 ## MapKeyFloat
 
 `{key}` holds a float, and a `Map` key must hash and compare by equality: `NaN != NaN`, and `+0.0 == -0.0` would hash apart
+
+[Example](../compiler/vyrn-cli/tests/check/an_implied_impl_needs_every_field_and_reads_it.vyrn)
 
 ## MapKeyNeedsEq
 
@@ -534,6 +538,16 @@ the value type's rule takes a value of {want} here, and this value is {got}
 
 [Example](../compiler/vyrn-cli/tests/refusals/r367_a_construction_of_a_protocol_kind_value_type.vyrn)
 
+## FieldGrows
+
+`{name}` has no end: field `{field}` holds `{held}`, so each `{name}` holds another one with a new argument in place of `{param}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_type_that_grows_is_refused.vyrn)
+
+## TypeGrows
+
+`{name}` has no end: it holds `{held}`, so each `{name}` holds another one with a new argument in place of `{param}`
+
 ## TransformerBaseNotRecord
 
 the transformer's base must be a record type
@@ -561,6 +575,14 @@ field `{k}` is not in the transformer's base record
 ## MapKeyNeedsHashable
 
 `{key}` can be a `Map` key once it declares the obligation: `impl Hashable for {key}`; equal values must return equal hashes
+
+[Example](../compiler/vyrn-cli/tests/check/a_key_with_its_own_eq_writes_its_hash.vyrn)
+
+## MapKeyPart
+
+`{key}` can be a `Map` key once every part of it can, and `{part}` inside it has no `Hashable`
+
+[Example](../compiler/vyrn-cli/tests/check/a_store_into_a_refused_binding_says_nothing_more.vyrn)
 
 ## MapKeyType
 
@@ -1128,6 +1150,12 @@ comparison needs matching numeric or String operands, or a type with `impl Ord`,
 `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found {l} and {r}
 
 [Example](../compiler/vyrn-cli/tests/check/fn_types_still_rejected_where_illegal_3.vyrn)
+
+## EqualityPart
+
+`{op}` compares two values of {ty} by what they hold, and {part} inside them has no `Eq`
+
+[Example](../compiler/vyrn-cli/tests/check/an_implied_impl_needs_every_field_and_reads_it.vyrn)
 
 ## NeverEqual
 
@@ -2201,7 +2229,13 @@ extern fn `{func}` parameter `{param}` may not be `consume`: the caller across t
 
 `{shown}` needs a number, Bool, or String, found {found}: say how it renders with `impl Show for {key}`
 
-[Example](../compiler/vyrn-cli/tests/check/foreign_pointer_is_no_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/an_implied_impl_needs_every_field_and_reads_it.vyrn)
+
+## NeedsShowHidden
+
+`{shown}` needs a number, Bool, or String, found {found}: `{key}` has a private field, so write an `impl Show for {key} {{}}` in its own module, or one with a `toString` here
+
+[Example](../compiler/vyrn-cli/tests/check/an_implied_impl_needs_every_field_and_reads_it.vyrn)
 
 ## LambdaAssignsCapture
 

@@ -1,6 +1,6 @@
-// Refused on purpose: a `Map` key with a heap field and no `impl Eq`.
+// Refused on purpose: a `Map` key with a field that has no `Eq`.
 
-type Tag = { name: String, n: Int64 }
+type Tag = { name: String, n: Int64, step: fn(Int64) -> Int64 }
 
 impl Hashable for Tag {
     fn hash(self) -> UInt64 {

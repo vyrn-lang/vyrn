@@ -1,11 +1,11 @@
-// A function takes typed parameters and returns a typed result. `\{...}` puts a
-// value into a string.
+import { print } from "std/io"
+
 fn area(width: Int64, height: Int64) -> Int64 {
     return width * height
 }
 
-export fn demo() -> String {
-    let w = 3
-    let h = 4
-    return "\{w} by \{h} is \{area(w, h)}"
+fn main() -> Int64 {
+    let size = area(3, 4)
+    print("3 by 4 is \{size}")
+    return 0
 }

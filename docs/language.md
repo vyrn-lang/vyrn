@@ -112,7 +112,7 @@ What Rust writes as an attribute, Vyrn writes as the construct that does the wor
 
 | Rust | Vyrn |
 |---|---|
-| `#[derive(PartialEq, Hash)]` | `impl Eq for T` and `impl Hashable for T` with no body ([Generics and protocols](#generics-and-protocols)) |
+| `#[derive(PartialEq, Hash)]` | Nothing: a type whose fields have `Eq` and `Hashable` has them too ([Implied impls](#implied-impls)) |
 | `#[derive(Serialize, Deserialize)]` | Nothing: `toJson(x)` and `fromJson<T>(s)` read the type |
 | `#[derive(Parser)]` of clap, any derive macro | A generator annotation, such as `@cli` |
 | `#[get("/users")]`, any helper attribute | A data annotation, such as `@Route { .. }` |
@@ -187,7 +187,7 @@ import { print } from "std/io"
 print("\{w} by \{h} is \{w * h}")
 ```
 
-A value renders if it is a number, a `Bool`, a `String`, or its type has `impl Show`. Anything else is refused, with a hint to add the impl.
+A value renders if it is a number, a `Bool`, a `String`, or its type has an `impl Show`, written or [implied](#implied-impls): `print(p)` writes `Point { x: 1, y: 2 }`, and an array writes `[1, 2]`. Anything else is refused, with a hint to add the impl.
 
 A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(["a ", " b"], [value(x)])`: the literal parts arrive as `Array<String>` and the holes as `Array<Value>`, where `Value = IntVal | StrVal | BoolVal`, each a record of one `value`. A hole is always data and never structure, which is how a `sql` tag builds a parameterized query that no input can inject into.
 
@@ -227,7 +227,7 @@ let ada = scores["ada"]    // Option<Int64>
 - `type Key<m: Contains> = m.Key where m.has(value)` is a key `m` holds, with no run-time check, for a `Map` and for any type that implements `Contains`; `std/keys` declares it (`import { Key } from "std/keys"`), and a program may declare its own: a branch on `m.has(k)`, an insert `m[k] = v`, a map literal that writes `k` and a parameter of the type prove it, and `m.remove(k)` drops it. A remove keeps a key that is another literal, or a name whose one `let` binds another literal: `Map.remove` states `!self.has(k)` and the frame over every other key (`examples/mapkeys.vyrn`). `m.get(k)` takes a `Key<m>` and hands back a copy of its value, with no `None` to handle; `m[k]` reads it in place as an `Option` (`compiler/vyrn-cli/tests/check/a_map_get_takes_a_key_the_map_holds.vyrn`).
 - `for k in m` walks a snapshot of the keys in order, the array `m.keys()` hands back, so the body may store into `m`. The map holds each of them while the body removes none, so `m.get(k)` in the loop needs no `Option`.
 - `m.tally(k, n)` adds `n` to a count map in one probe. `m.tallyBytes(w, n)` keys a `Map<String, Int64>` by raw bytes and builds the `String` only on a miss.
-- A key implements `Hashable`: a `String` or an `Int64` (`std/builtins`), a type parameter bounded by `Hashable`, or a user record or union that declares `impl Hashable`. The map hashes a record of scalars or a union of records with no fields by its bytes and never calls the impl. A key that owns heap or a payload also declares `impl Eq`, and the map calls both impls: `hash` once per lookup or insert, `eq` on each entry with an equal hash.
+- A key implements `Hashable`: a `String` or an `Int64` (`std/builtins`), a type parameter bounded by `Hashable`, or a user record or union with an `impl Hashable`, written or [implied](#implied-impls). The map hashes a record of scalars or a union of records with no fields by its bytes and never calls the impl. For a key that owns heap or a payload the map calls both impls: `hash` once per lookup or insert, `eq` on each entry with an equal hash.
 - A float key is refused, because `NaN != NaN` and `+0.0 == -0.0` break key equality. Any other key type is refused by name.
 
 On the wire a map is a JSON object.
@@ -248,8 +248,9 @@ next.age = next.age + 1
 - A type argument counts even where no field mentions it: a `Handle<Order>` is no `Handle<Person>`, at the top of a value or inside one, as in `Array<Handle<Order>>`. Two arguments with the same fields are interchangeable, so the brand is the argument's shape. A record type with the same fields and no argument fits in either direction, which is how `Handle { .. }` builds a handle of any brand.
 - A record is built by position too: `User("Ada", 36)` is `User { name: "Ada", age: 36 }`, and `Nil` alone builds `type Nil = {}`. A field whose type is one literal, as `kind` is in `type Circle = { kind: "circle", r: Int64 }`, has one value, so either form leaves it out: `Circle(2)`, `Circle { r: 2 }`. A variable of the type's name hides it.
 - A field of a `mut` binding is assigned in place.
+- A record or a union may hold itself, `type Tree<T> = { v: T, kids: Array<Tree<T>> }`. One that holds itself at an argument that is more than its own parameter, as `Tree<(T, T)>` or `Row<N + 1>`, has no end and is refused where it is declared, because each type is written out before the program runs. `Swap<B, A>` inside `Swap<A, B>` ends.
 - `Omit<T, f, ..>`, `Pick<T, f, ..>`, `Merge<A, B>` (B wins a conflict) and `Partial<T>` (every field an `Option`) derive record types at compile time.
-- `==` and `!=` work on scalars and `String` only. Comparing two records or two values of a union is refused; compare fields or `match`.
+- `==` and `!=` compare two records, two values of a union, two arrays or two maps by what they hold, through an `impl Eq` that is written or [implied](#implied-impls).
 
 ### Tuples
 
@@ -269,7 +270,8 @@ for (n, square) in squares { print("\{n} \{square}") }
 - A tuple is built, stored, copied and freed as a record is. A part of a `mut` binding is assigned in place, `t.0 = 5`, and `t.1.0` reads a part of a part.
 - A tuple fits only a tuple with the same number of parts, each fitting the one in its place: width drops a named field that nothing asks for, and `(1, 2, 3)` is refused for `(Int64, Int64)`.
 - `type Pair = (Int64, String)` names one. `(1, "one")` and `Pair(1, "one")` both build it, and a union may list `Pair`.
-- The parts have no names, so a tuple takes no `where` rule and no `Merge`, and it has no JSON form. `==` and `print` refuse it, as they refuse any record with no impl. Where a reader needs names, write a record.
+- The parts have no names, so a tuple takes no `where` rule and no `Merge`, and it has no JSON form. Where a reader needs names, write a record.
+- A tuple compares, prints as `(1, one)` and keys a `Map` where its parts do ([Implied impls](#implied-impls)): `grid[(x, y)] = 1`. It takes no written impl: name it, `type Pair = (Int64, String)`, and implement the protocol for `Pair`.
 - Patterns take a tuple apart: see [Pattern matching](#pattern-matching).
 
 ### Unions of records
@@ -947,6 +949,34 @@ An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares 
 | `Fallible` | `type Output`, `type Failure`, `isSuccess`, `success`, `failure`, `fn fail(f: consume Failure) -> Self` | `?` on a value of the type, and its failure returned in a function result of the type. `std/option` and `std/result` implement it. |
 | `Num` | none; it requires `Ord`, `Add`, `Sub`, `Mul`, `Div` and `Neg` | The operators every number has, on a parameter bounded by it. `%` is not one of them, since `Float64` has none: bound the parameter by `Rem`. `std/builtins` implements it for the numbers, and `impl Num for Ratio {}` makes a type with those operators one (`examples/numbertypes.vyrn`). |
 
+### Implied impls
+
+A type has `Eq`, `Show` and `Hashable` with no `impl` line where every field has them:
+
+```vyrn
+import { print } from "std/io"
+
+type Point = { x: Int64, name: String }
+
+fn main() -> Int64 {
+    let p = Point { x: 1, name: "a" }
+    print(p)
+    print(p == Point { x: 1, name: "a" })
+    return 0
+}
+```
+
+This prints `Point { x: 1, name: a }` and `true`. `examples/implied.vyrn` shows each form.
+
+- The rule is the protocol's, not the type's: a protocol that states a `derive` for each of its members is implied for every type whose fields have what the `derive` asks of them, and a program's own protocol may be one (`examples/derived.vyrn`). `impl Eq for Point {}` writes the same impl by hand.
+- A union compares and prints the case it is. A tuple, an array, a map, an `Option` and a `Result` compare and print when their elements do; a map is equal to one with the same entries in any order. An array and a map have no `Hashable`, so neither is part of a `Map` key.
+- An impl the program writes wins. A union with a case that writes its own impl has none implied, because the derived members would pass the case's own over: write the union's.
+- `Hashable` requires `Eq`, because equal values hash alike. A type that writes its own `Eq` has no implied `Hashable`: it writes the `hash` that agrees with it.
+- An implied impl reads every field, so a module asks for one only where it may read each, down through the fields of its fields: a record with a private field is compared and printed by its own module, and by others once that module writes the impl.
+- A protocol that states theorems is never implied: `impl LawfulEq for Point {}` asks for its proof.
+- `==` takes two values of one type. A `Circle` and a `Shape` are two: write the `let` with the union's type.
+- A field that is a function has no `Eq` and no `Show`, so a record that holds one is refused, and the message names the part. So is one that holds an `any P` with no `impl Eq for any P`. A C library's type (`extern "z" type z_stream`) has none of the three: what its pointer means is for the library.
+
 ## Projections
 
 A member whose result carries a capability, `-> read T` or `-> modify T`, is a projection. It returns a place inside its receiver, not a copy. It is never called: every access site inlines its body, so the borrow cannot outlive the access.
@@ -1276,8 +1306,8 @@ Each line is a program the compiler refuses, and the reason.
 - `?` in a function whose result type does not implement `Fallible`, fails with a type the operand's failure is not assignable to, or must carry a `Unit` failure as a value.
 - A `Stream` or `MustUse` value that is not disposed on every path.
 - A heap value stored out of a `region`: it would dangle.
-- A float `Map` key, a user key type without `impl Hashable`, or one that owns heap or a payload without `impl Eq`.
-- `==` on records or unions: equality is defined for scalars and `String`.
+- A float `Map` key, or a user key type with no `Hashable`, written or implied, such as one that holds a float or a function.
+- `==` on a type with no `Eq`, written or implied, such as a record that holds a function: nothing says when two are equal.
 - `==`, `match` and JSON on an `any P`: which type it holds is for its members alone ([Values of any type behind a protocol](#values-of-any-type-behind-a-protocol)).
 - A `gen fn` that reaches an effect: a build must be deterministic.
 - A waiting call without `await`, and `await` before a call that does not wait: the mark shows where other code may run.

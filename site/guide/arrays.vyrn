@@ -1,20 +1,18 @@
-// An array is subject-first: `xs.push(x)`, `xs[i]`, `xs.length`, `xs.pop()`.
-// `pop` answers `Option`, because an empty array has nothing to give.
+import { print } from "std/io"
 
-export fn demo() -> String {
+fn main() -> Int64 {
     let mut xs: Array<Int64> = [1, 2, 3]
     xs.push(4)
     xs[0] = 10
 
     let mut total = 0
     for x in xs {
-        total = total + x
+        total += x
     }
+    print("\{xs.length} numbers, \{total} in all")
 
-    let last = match xs.pop() {
-        Some(v) => v.toString(),
-        None => "nothing",
+    if let Some(last) = xs.pop() {
+        print("took \{last}, \{xs.length} left")
     }
-
-    return String.join(["length \{xs.length}", "total \{total}", "popped \{last}"], "\n")
+    return 0
 }

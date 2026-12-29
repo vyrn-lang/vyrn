@@ -1,17 +1,7 @@
-// A String is UTF-8 bytes. `byteLength` counts bytes, `charCount()` counts
-// characters, and the two differ the moment the text leaves ASCII.
+import { print } from "std/io"
 
-export fn demo() -> String {
-    let name = "Ada"
-    let mixed = "naïve"
-    let parts = "a,b,c".split(",")
-    let rejoined = String.join(parts, " + ")
-
-    return String.join([
-        "upper     \{name.toUpper()}",
-        "bytes     \{mixed.byteLength}",
-        "chars     \{mixed.charCount()}",
-        "parts     \{parts.length}",
-        "rejoined  \{rejoined}",
-    ], "\n")
+fn main() -> Int64 {
+    let word = "naïve"
+    print("\{word.charCount()} characters, \{word.byteLength} bytes")
+    return 0
 }

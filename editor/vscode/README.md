@@ -6,7 +6,8 @@ A minimal VS Code extension that adds **syntax highlighting** (including
 **hover**, **go-to-definition**, **completion**, **document symbols / outline**
 (including `test` blocks), **document formatting** (format-on-save
 works with zero extra config, since the server advertises
-`documentFormattingProvider`), **▶ Run / ▶ Run test CodeLenses**, and
+`documentFormattingProvider`), **▶ Run / ▶ Run test CodeLenses**, a
+**debugger**, and
 **snippets** for the Vyrn language (`.vyrn` files).
 
 It is deliberately tiny and plain-JavaScript (no TypeScript compile step):
@@ -37,6 +38,17 @@ Beside it, **◷ Profile** samples the program's wall time (`vyrn run --profile=
 Code's own profile viewer: a table of functions, where a click opens the source, and a flame
 graph once its extension, `ms-vscode.vscode-js-profile-flame`, is installed. The report and its
 queries are `vyrn profile <file>` in the terminal.
+
+## Debug a file
+
+**◆ Debug** beside **▶ Run**, or F5 in an open `.vyrn` file, runs the program under
+`vyrn debug`. Click left of a line number to set a breakpoint; a right click on it adds a
+condition or a log message. The program stops there, and where it fails, with the call stack,
+the variables and the module's state in the Run and Debug view. A `launch.json` entry of type
+`vyrn` takes `program`, `args`, `cwd` and `stopOnEntry`; without `program` it debugs the open
+file. `docs/tooling.md` lists what an expression in a condition or a watch may use.
+
+## Test a file
 
 For tests, a **▶ Run test** CodeLens sits above every
 `test "name" { .. }` block — it runs `vyrn test <file> --name "name"` — and a

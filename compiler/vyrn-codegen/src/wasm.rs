@@ -11,7 +11,9 @@
 //! [`SP`] past the end of memory, which is how a host tells this overflow from
 //! another out-of-bounds trap.
 
+use crate::debug::{At, Func, Var};
 use std::collections::HashMap;
+use vyrn_frontend::ast::Type;
 
 use crate::paths;
 use vyrn_frontend::layout::Leaf;
@@ -556,7 +558,13 @@ impl Module {
     /// # Panics
     ///
     /// If a kept reservation was never filled.
-    pub fn finish(mut self) -> Result<Vec<u8>, String> {
+    pub fn finish(self) -> Result<Vec<u8>, String> {
+        Ok(self.finish_debug()?.0)
+    }
+
+    /// [`Module::finish`], with what each body [`Frame::debug`] asked for says to a
+    /// debugger.
+    pub fn finish_debug(mut self) -> Result<(Vec<u8>, Vec<Func>), String> {
         if self.sweep {
             self.prune();
         }
@@ -737,6 +745,7 @@ impl Module {
         let first = self.imports.len() as u32;
         let mut code = CodeSection::new();
         let mut lines: Vec<String> = Vec::new();
+        let mut debug: Vec<Func> = Vec::new();
         for (i, d) in self.bodies.into_iter().enumerate() {
             let body = d
                 .body
@@ -746,7 +755,12 @@ impl Module {
                 enter,
                 func: first + i as u32,
             });
-            let (body, marks) = encode(body, counter);
+            let (body, marks, about) = encode(body, counter);
+            debug.extend(about.map(|f| Func {
+                index: first + i as u32,
+                lines: marks.clone(),
+                ..*f
+            }));
             code.function(&body);
             if !marks.is_empty() {
                 let marks: Vec<String> = marks.iter().map(|(at, l)| format!("{at} {l}")).collect();
@@ -789,7 +803,7 @@ impl Module {
                 data: payload.as_slice().into(),
             });
         }
-        Ok(m.finish())
+        Ok((m.finish(), debug))
     }
 }
 
@@ -971,7 +985,11 @@ fn count(f: &mut Frame, c: Counter) -> Vec<Instruction<'static>> {
 /// One finished body, with the shadow-stack prologue and epilogue around it. `counter` rewrites
 /// the body to count itself; a body that does not returns where each of its lines begins
 /// ([`Frame::line`]).
-fn encode(mut f: Frame, counter: Option<Counter>) -> (Function, Vec<(usize, u32)>) {
+fn encode(
+    mut f: Frame,
+    counter: Option<Counter>,
+) -> (Function, Vec<(usize, u32)>, Option<Box<Func>>) {
+    let mut debug = f.debug.take();
     let mut marks = std::mem::take(&mut f.lines);
     if counter.is_some() {
         marks.clear();
@@ -1002,7 +1020,11 @@ fn encode(mut f: Frame, counter: Option<Counter>) -> (Function, Vec<(usize, u32)
         }
     }
     let mut next = 0;
+    let mut offsets = Vec::new();
     for (k, i) in body.iter().enumerate() {
+        if debug.is_some() {
+            offsets.push(out.byte_len());
+        }
         while next < marks.len() && marks[next].0 == k {
             marks[next].0 = out.byte_len();
             next += 1;
@@ -1010,6 +1032,14 @@ fn encode(mut f: Frame, counter: Option<Counter>) -> (Function, Vec<(usize, u32)
         out.instruction(i);
     }
     marks.truncate(next);
+    if let Some(f) = &mut debug {
+        let end = out.byte_len();
+        let at = |k: usize| offsets.get(k).copied().unwrap_or(end);
+        f.vars.sort_by_key(|v| v.first);
+        for v in &mut f.vars {
+            (v.from, v.to) = (at(v.from), at(v.to));
+        }
+    }
     // Base plus frame is the value the prologue found.
     if frame != 0 && !f.heap {
         out.instruction(&Instruction::LocalGet(f.base))
@@ -1018,7 +1048,7 @@ fn encode(mut f: Frame, counter: Option<Counter>) -> (Function, Vec<(usize, u32)
             .instruction(&Instruction::GlobalSet(SP));
     }
     out.instruction(&Instruction::End);
-    (out, marks)
+    (out, marks, debug)
 }
 
 /// The stack's floor: the bytes from address 0 that stay zero, which an `Array`
@@ -1094,6 +1124,9 @@ pub struct Frame {
     addressed: bool,
     /// The source line of the instructions from each position on ([`Frame::line`]).
     lines: Vec<(usize, u32)>,
+    /// What a debugger reads of the body, its offsets positions in `body` until
+    /// [`encode`] ([`Frame::debug`]). `None` outside a debugger's module.
+    debug: Option<Box<Func>>,
 }
 
 impl Frame {
@@ -1118,7 +1151,57 @@ impl Frame {
             heap: false,
             addressed: false,
             lines: Vec::new(),
+            debug: None,
         }
+    }
+
+    /// Asks for what a debugger reads of the body: the function `name` of `file`, with
+    /// its [`Func::resuming`].
+    pub fn debug(&mut self, name: String, file: Option<String>, resuming: Option<u32>) {
+        self.debug = Some(Box::new(Func {
+            index: 0,
+            name,
+            file,
+            lines: Vec::new(),
+            resuming,
+            vars: Vec::new(),
+        }));
+    }
+
+    /// Notes that `name` is at `at` from here on, in a body [`Frame::debug`] asked
+    /// for. Returns the note, for [`Frame::var_gone`].
+    pub fn var(&mut self, name: &str, ty: &Type, at: At) -> Option<usize> {
+        let from = self.body.len();
+        let f = self.debug.as_mut()?;
+        f.vars.push(Var {
+            name: name.to_string(),
+            ty: ty.clone(),
+            at,
+            from,
+            to: usize::MAX,
+            first: f.vars.len(),
+        });
+        Some(f.vars.len() - 1)
+    }
+
+    /// Notes that the variable of note `k` holds no value from here on, or from the first
+    /// call since `row`: the callee may release what it was handed.
+    pub fn var_gone(&mut self, k: usize, row: usize) {
+        let here = self.body.len();
+        if let Some(f) = &mut self.debug {
+            let calls = |i: &Instruction| matches!(i, Instruction::Call(_));
+            let since = self.body.get(row..).unwrap_or_default();
+            let to = since.iter().position(calls).map_or(here, |at| row + at);
+            f.vars[k].to = f.vars[k].to.min(to);
+        }
+    }
+
+    /// Notes that the variable of note `k` holds a value again. Returns the new note.
+    pub fn var_back(&mut self, k: usize) -> Option<usize> {
+        let v = self.debug.as_ref()?.vars[k].clone();
+        let back = self.var(&v.name, &v.ty, v.at)?;
+        self.debug.as_mut()?.vars[back].first = v.first;
+        Some(back)
     }
 
     /// Appends one instruction. Never append `return`: it skips the epilogue
@@ -1240,8 +1323,12 @@ impl Frame {
 
     /// Gives back the slot from `from`, the [`Frame::mark`] before its
     /// [`Frame::alloc`], to `to`. A slot below the top waits until every slot
-    /// above it is given back.
+    /// above it is given back. A body a debugger reads keeps every slot, so a variable
+    /// shows its value to the end of its scope.
     pub fn give_back(&mut self, from: u32, to: u32) {
+        if self.debug.is_some() {
+            return;
+        }
         self.freed.push((from, to));
         while let Some(i) = self.freed.iter().position(|&(_, end)| end == self.frame) {
             self.frame = self.freed.swap_remove(i).0;
@@ -1382,6 +1469,9 @@ impl Frame {
         }
         for l in &mut self.lines {
             l.0 += n;
+        }
+        for v in self.debug.iter_mut().flat_map(|f| &mut f.vars) {
+            (v.from, v.to) = (v.from + n, v.to.saturating_add(n));
         }
         self.heap = true;
     }

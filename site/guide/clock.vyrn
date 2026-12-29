@@ -1,21 +1,9 @@
-// Dates, random numbers and settings from outside.
-import { civil, format, formatIso, fromMillis } from "std/time"
-import { nextInRange, seededRng } from "std/random"
+import { print } from "std/io"
+import { civil, formatIso, fromMillis } from "std/time"
 
-export fn demo() -> String {
+fn main() -> Int64 {
     let start = fromMillis(1767225600000)
-    let day = civil(start)
-    let mut rng = seededRng(42)
-    let mut rolls: Array<String> = []
-    for turn in 0..5 {
-        let draw = nextInRange(rng, 1, 6)
-        rolls.push("\{draw.value}")
-        rng = draw.rng.copy()
-    }
-    return String.join([
-        "\{day.year}-\{day.month}-\{day.day}",
-        format(start),
-        formatIso(start),
-        "dice: \{String.join(rolls, " ")}",
-    ], "\n")
+    print(formatIso(start))
+    print("the year is \{civil(start).year}")
+    return 0
 }

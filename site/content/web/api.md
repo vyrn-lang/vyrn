@@ -1,44 +1,41 @@
 ---
 title: "APIs"
-description: "Write plain functions once, and offer them as typed calls, REST, GraphQL and OpenAPI."
+description: "One module of functions as an RPC, REST, GraphQL and OpenAPI interface."
 group: "The server"
 order: 2
 ---
 
 ## Procedures {#procedures}
 
-An API starts as a module of ordinary functions. Each takes one record or nothing.
+An API is a module of exported functions, each with one record as its parameter or with none:
 
 [booksapi](../../guide/booksapi.vyrn)
 
-The sections below make four kinds of API from this one file. In each, a request is checked against the types first, so a bad one never reaches your function.
+The sections below generate four kinds of API from this file. In all of them, a request is checked against the parameter's type before the function is called.
 
 ## Typed calls {#rpc}
 
-[std/rpc](/docs/std/rpc.html) writes both ends of a call. The browser calls a function, and the server runs it.
+[std/rpc](/docs/std/rpc.html) generates a client function for each function of the module. The browser calls `byId`, and the server runs it:
 
 [booksrpc](../../guide/booksrpc.vyrn)
 
-```
+```console
 $ vyrn run site/guide/booksrpc.vyrn
 book 1: Dune
 no such book
 ```
 
-An answer is one of three. `Done` holds the result, `Rejected` lists what was wrong with the request, and `Failed` says that no answer came.
+A reply has three cases. `Done` contains the result, `Rejected` the problems of the request, and `Failed` means that no response arrived.
 
-This program uses `rpcInProcess`, which calls the function directly and suits tests. In a project:
-
-- the server imports `rpcHandle` from `rpc("./server/api")`, which mounts every module of that directory.
-- the browser imports the functions from `client("../server/api")`. It gets the types and the calls, and none of the server's code.
+`rpcInProcess` calls the functions directly, for examples and tests. In a project, the server imports `rpcHandle` from `rpc("./server/api")`, which serves all modules of that directory. The browser program imports the functions from `client("../server/api")`, which contains the types and the calls and no code of the server.
 
 ## REST {#rest}
 
-When other people call your API, you choose the addresses:
+For clients that expect ordinary HTTP addresses, `std/http` assigns a method and a path to each function:
 
 [booksrest](../../guide/booksrest.vyrn)
 
-```
+```console
 $ vyrn run site/guide/booksrest.vyrn
 GET /booksapi -> 200 {"books":[{"id":1,"title":"Dune"},{"id":2,"title":"Emma"}]}
 GET /booksapi/2 -> 200 {"Ok":{"id":2,"title":"Emma"}}
@@ -48,13 +45,13 @@ POST /booksapi -> 201 /booksapi/3{"id":3,"title":"Ulysses"}
 POST /booksapi -> 422 {"issues":[{"key":"validate","path":"title","message":"validation failed for `Title`"}]}
 ```
 
-The start of the address is the file's name. `{id}` must be a field of the request, so a misspelled one does not compile. `cacheFor`, `etag`, `createdAt` and `notFoundWhen` set the headers and the status. [std/http](/docs/std/http.html) lists them all.
+Paths start with the name of the file. `{id}` is filled into the field `id` of the request, and a name that is not a field is a compile error. `cacheFor`, `notFoundWhen` and `createdAt` set headers and status codes. [std/http](/docs/std/http.html) lists the others.
 
 ## GraphQL {#graphql}
 
 [booksgraphql](../../guide/booksgraphql.vyrn)
 
-```
+```console
 $ vyrn run site/guide/booksgraphql.vyrn
 {"data":{"list":{"books":[{"title":"Dune"},{"title":"Emma"}]}}}
 ...
@@ -68,10 +65,10 @@ type Mutation {
 ...
 ```
 
-A `mut fn` becomes a mutation and every other function a query. The server and the schema come from the same types, so they agree.
+A function declared with `mut` becomes a mutation, and the others become queries. The schema is generated from the same types as the server.
 
 ## OpenAPI {#openapi}
 
-`openapi("./booksapi")` from [std/openapi](/docs/std/openapi.html) writes an OpenAPI 3.1 document for the typed calls, with every rule of the types in its schemas. Tools for other languages can read it.
-
 [booksopenapi](../../guide/booksopenapi.vyrn)
+
+The program prints an OpenAPI 3.1 document for the typed calls, with the rules of the types in its schemas. Tools for other languages can generate clients from it.

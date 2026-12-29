@@ -19,7 +19,7 @@ fn Map.remove<K, V>(modify self: Map<K, V>, k: K) -> Bool where !@has(..) && for
 
 Removes the entry for `k`, keeping the order of the rest, and returns
 whether it was present. Afterwards the map holds no `k`, and holds
-every other key exactly where it held it before.
+every other key exactly if it held it before.
 
 ## Map.keys
 
@@ -36,8 +36,8 @@ no other key.
 fn Map.get<K, V>(self: Map<K, V>, k: Key<self>) -> V
 ```
 
-A copy of the value at `k`, a key the map holds, so no `None` to
-handle; `m[k]` reads it in place.
+A copy of the value at `k`, a key the map holds, so there is no `None` to handle;
+`m[k]` reads it in place.
 
 ## Map.values
 

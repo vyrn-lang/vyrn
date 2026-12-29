@@ -1,5 +1,3 @@
-// The record is the command line: its fields are the options, their types check
-// the values, and their doc comments are the help.
 import { cli, Opt, wantsHelp } from "std/cli"
 import { print } from "std/io"
 

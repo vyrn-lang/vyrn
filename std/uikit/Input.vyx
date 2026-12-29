@@ -23,7 +23,7 @@ props {
     kind: FieldKind = "text",
     /// The value the field starts with.
     value: String = "",
-    /// An example, shown while the field is empty. It is no label.
+    /// An example, shown while the field is empty. It does not replace the label.
     placeholder: String = "",
     /// What the browser may fill in, such as `email` or `new-password`.
     autocomplete: String = "",

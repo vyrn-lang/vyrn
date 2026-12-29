@@ -1,1 +1,2 @@
+heapfieldkey.vyrn:5:1: `impl Hashable for Tag` needs `impl Eq for Tag`: protocol `Hashable` requires `Eq`, so a `T: Hashable` bound grants its members
 heapfieldkey.vyrn:12:0: `Tag` owns heap or a payload, so a `Map` compares its keys through `impl Eq for Tag`, which it lacks

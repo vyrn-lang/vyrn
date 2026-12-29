@@ -1,0 +1,11 @@
+<script>
+import { x } from "y"
+props { name: String = "a \{x + "b"}", }
+</script>
+<template>
+<figure v-if='name != ""' class="a" @click="go(1)" v-else><Tabs :n="1"/>{{ name.copy() }} for text</figure><!-- c -->
+</template>
+<style>
+.group > details:hover { flex: 1; color: #fff; margin: 0 auto calc(1px + 2rem) }
+@media (scripting: none) { .all { display: none; } }
+</style>

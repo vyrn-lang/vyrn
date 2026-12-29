@@ -1,0 +1,24 @@
+// A type that holds itself at an argument that grows is refused where it is
+// declared: reading its fields never ends. `There` grows through `Back`, `Step`
+// by a constant, and `Chain` through a union's case.
+import { print } from "std/io"
+
+type Grow<T> = { v: T, b: Option<Grow<(T, T)>>, a: Option<Grow<Array<T>>> }
+
+type There<T> = { x: Option<Back<(T, T)>> }
+
+type Back<T> = { y: Option<There<T>> }
+
+type Step<N: Int64> = { v: Int64, next: Option<Step<N + 1>> }
+
+type Link<T> = { head: T, tail: Chain<Array<T>> }
+
+type End = {}
+
+type Chain<T> = Link<T> | End
+
+fn main() -> Int64 {
+    let x: Step<1> = Step { v: 1, next: None }
+    print(x == x)
+    return 0
+}

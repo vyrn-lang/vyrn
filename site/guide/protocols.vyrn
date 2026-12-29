@@ -1,6 +1,4 @@
-// A protocol names methods a type can implement. A generic bounded by it calls
-// those methods, and the compiler picks the implementation while it compiles —
-// one function per concrete type, no table lookup at run time.
+import { print } from "std/io"
 
 protocol Pretty {
     fn pretty(self) -> String
@@ -25,6 +23,8 @@ fn label<T: Pretty>(x: T) -> String {
     return "[" + x.pretty() + "]"
 }
 
-export fn demo() -> String {
-    return String.join([label(41), label(true)], "\n")
+fn main() -> Int64 {
+    print(label(41))
+    print(label(true))
+    return 0
 }

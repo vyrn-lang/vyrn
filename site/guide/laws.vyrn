@@ -1,5 +1,3 @@
-// A protocol may state a theorem. Each impl proves it for its own type, and a
-// proof over any type with the protocol may cite it.
 import { Nat } from "std/logic"
 import { LawfulEq } from "std/lawful"
 
@@ -26,8 +24,6 @@ where a.combine(b).combine(c).combine(d) == a.combine(b.combine(c.combine(d))) {
 
 /// The key of a map. Its `==` is derived, so its laws are given.
 type Seat = { row: Int64, number: Int64 }
-
-impl Eq for Seat {}
 
 impl LawfulEq for Seat {}
 

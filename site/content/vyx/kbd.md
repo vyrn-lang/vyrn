@@ -1,18 +1,18 @@
 ---
 title: "Kbd"
-description: "The name of a key, drawn as a key, inside a line of text."
+description: "The name of a key, such as Ctrl, displayed as a key in a line of text."
 group: "Content"
 order: 9
 ---
 
 ## Example {#example}
 
-Write one tag for each key.
-
 [SearchKeys](../../demos/SearchKeys.vyx)
+
+Use one tag for each key.
 
 ## Props {#props}
 
-The name of the key is the content of the tag.
+`Kbd` has no props. The content of the tag is the name of the key.
 
 [Kbd](../../../std/uikit/Kbd.vyx)

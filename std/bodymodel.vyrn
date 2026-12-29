@@ -188,7 +188,7 @@ fn quotient(v: Int, less: Nat) -> Int {
     }
 }
 
-/// The value a run gives `e`: each `Fit` goes through `over` where its operand is outside its window.
+/// The value a run gives `e`: each `Fit` goes through `over` if its operand is outside its window.
 fn valueOf(w: World, e: Ex, s: State) -> Int {
     return match e {
         Var(k) => pick(s.words, k, 0),
@@ -208,7 +208,7 @@ fn valueOf(w: World, e: Ex, s: State) -> Int {
     }
 }
 
-/// `valueOf` where every `Fit` keeps its operand.
+/// `valueOf` if every `Fit` keeps its operand.
 fn exact(w: World, e: Ex, s: State) -> Int {
     return match e {
         Var(k) => pick(s.words, k, 0),
@@ -265,7 +265,7 @@ theorem bothSame<T>(f: fn(Int, Int) -> T, a: Int, b: Int, x: Int, y: Int) where 
     rw(k)
 }
 
-/// Where each `Fit` keeps its operand, a run computes the exact value.
+/// If each `Fit` keeps its operand, a run computes the exact value.
 theorem exactly(w: World, e: Ex, s: State) where fits(w, e, s) ==> valueOf(w, e, s) == exact(w, e, s) {
     induction e {
         Var(k) => simp(valueOf, exact),
@@ -744,7 +744,7 @@ fn gives(p: fn(Int, State) -> Prop, v: Int, s: State) -> Prop {
     return p(v, s)
 }
 
-/// Goes on by `k` where `o` falls through.
+/// Goes on by `k` if `o` falls through.
 fn after(o: Outcome, k: fn(State) -> Outcome) -> Outcome {
     return match o {
         Trap => Trap,
@@ -947,7 +947,7 @@ theorem turnedEnds(o: Outcome, k: fn(State) -> Outcome, mw: Marks, ma: Marks, z:
     }
 }
 
-/// A loop ends as asked where each turn keeps its invariant, from a state that
+/// A loop ends as asked if each turn keeps its invariant, from a state that
 /// differs from the first at marked entries only.
 theorem turnsEnds(f: Nat, body: fn(State, Nat) -> Outcome, mw: Marks, ma: Marks, z: State, inv: fn(State) -> Prop, q: Posts) where (forall t: State, forall g: Nat, nearState(mw, ma, z, t) ==> inv(t) ==> kept(body(t, g), t -> nearState(mw, ma, z, t))) ==> (forall t: State, forall g: Nat, nearState(mw, ma, z, t) ==> inv(t) ==> ends(body(t, g), turnPosts(inv, q))) ==> forall s: State, nearState(mw, ma, z, s) ==> inv(s) ==> ends(turns(f, body, s), q) {
     induction f {
@@ -1114,7 +1114,7 @@ theorem decidedNot(w: World, p: Prop) where honest(w) ==> !p ==> decided(w.decid
     exact e
 }
 
-/// What is left of `x` once each of `m`, twice `m` and so on for `n` doublings is taken from it where it fits.
+/// What is left of `x` once each of `m`, twice `m` and so on for `n` doublings is taken from it if it fits.
 fn folded(n: Nat, m: Int, x: Int) -> Int {
     return match n {
         Zero => x,
@@ -1136,7 +1136,7 @@ fn lessWindows(m: Int, x: Int) -> Int {
     return if x - m < m { x - m } else { folded(70, m, x) }
 }
 
-/// `w`, where every overflow is the machine's.
+/// `w`, if every overflow is the machine's.
 fn wrapping(w: World) -> World {
     return World { rel: w.rel, call: w.call, over: machine, anyWords: w.anyWords, anyArrays: w.anyArrays, decides: w.decides }
 }

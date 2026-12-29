@@ -1,26 +1,28 @@
 ---
 title: "Call another server"
-description: "Get JSON, send JSON, and give up when the answer takes too long."
+description: "Send HTTP requests with JSON, and stop waiting after a time limit."
 group: "Files and network"
 order: 2
 ---
 
 ## Read, send, give up {#fetch}
 
-This program talks to [webnotes](/web/server.html#json), the server of another page.
-
 [howfetch](../../guide/howfetch.vyrn)
 
-Start the server, then run the program in a second terminal:
+The program sends a note to [webnotes](/web/server.html#json) and reads the list back. Start that server first, and run the program in a second terminal:
 
-```
+```sh
 vyrn serve site/guide/webnotes.vyrn
 vyrn run site/guide/howfetch.vyrn
 ```
 
-It prints `added: 201` and `1 buy milk`.
+```text
+added: 201
+1 buy milk
+```
 
-- `fromJson` checks the answer against the type, so a server that changed its format gives `Invalid` and not a wrong value.
-- `timeout` ends the request where it waits, and gives `None`.
-- `fetch` does not treat a 404 as an error. Read `res.status`.
-- To send many requests at once, see [Many tasks](/guide/tasks.html#many).
+`fetchText` sends a GET request and returns the body as text. `fetch` takes a request with a method, headers and a body. Its `Err` means that no usable response arrived, and its cases in [std/fetch](/docs/std/fetch.html) name the cause, such as `Unreachable` for a refused connection. A response with status 404 or 500 is an `Ok`, and `res.status` has the number. Up to twenty redirects are followed, and `fetchOnce` returns the first response instead.
+
+`timeout(2000, ..)` cancels the request after two seconds and returns `None`.
+
+To send many requests at once, see [Many tasks](/guide/tasks.html#many).

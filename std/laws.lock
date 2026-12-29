@@ -70,6 +70,18 @@ codecs	base64UrlEncode
 codecs	base64UrlDecode
 codecs	urlEncode
 codecs	urlDecode
+codekit	filesIn
+codekit	iconName
+codekit	codeMarkup
+codekit	codeLook
+codekit	markdownParts
+codekit	diffMarkup
+codekit	diffId
+codekit	countIn
+codekit	counted
+codekit	fileTree
+codekit	patchTree
+codekit	fileHref
 columns	columns
 components	oneGroup
 components	looseChoices
@@ -188,6 +200,19 @@ hash	shaPadding
 hash	bigEndian
 hash	sha1
 hash	sha1Hex
+highlight	inkClasses
+highlight	hasLanguage
+highlight	languageOf
+highlight	ruleTexts
+highlight	languageNames
+highlight	reading
+highlight	sameReading
+highlight	inksOf
+highlight	readOn
+highlight	languagesFrom
+highlight	inkHtml
+highlight	inkHtmlBetween
+highlight	languagesIn
 hints	noPolicy
 hints	policyOf
 hints	levelOf
@@ -383,6 +408,11 @@ mapmodel	set
 mapmodel	remove
 mapmodel	keyList
 mapmodel	inList
+markdown	plainLook
+markdown	plainCode
+markdown	markdownHtml
+markdown	markdownLine
+markdown	markdownBlocks
 math	min
 math	max
 math	clamp
@@ -768,6 +798,16 @@ text	lineAt
 text	colAt
 text	showCps
 text	stringFromBytes
+textdiff	partners
+textdiff	diffRows
+textdiff	fileDiff	around: value >= 0
+textdiff	hunksOf	around: value >= 0
+textdiff	countOf
+textdiff	splitRows
+textdiff	withoutHunk
+textdiff	wordMarks
+textdiff	patchText
+textdiff	patchFiles
 theme	theme
 tile	mmaInt8
 tile	mmaUInt8

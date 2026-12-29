@@ -1,7 +1,6 @@
-// A value is exactly one of the records its union names, and `match` must
-// cover every one: leave an arm out and the file does not compile.
+import { print } from "std/io"
 
-type Circle = { value: Int64 }
+type Circle = { radius: Int64 }
 
 type Rect = { width: Int64, height: Int64 }
 
@@ -9,7 +8,7 @@ type Point = {}
 
 type Shape = Circle | Rect | Point
 
-fn describeShape(s: Shape) -> String {
+fn describe(s: Shape) -> String {
     return match s {
         Circle(r) => "circle of radius \{r}",
         Rect(w, h) => "rect \{w} by \{h}",
@@ -17,11 +16,10 @@ fn describeShape(s: Shape) -> String {
     }
 }
 
-export fn demo() -> String {
+fn main() -> Int64 {
     let shapes: Array<Shape> = [Circle(2), Rect(3, 4), Point]
-    let mut out: Array<String> = []
     for s in shapes {
-        out.push(describeShape(s))
+        print(describe(s))
     }
-    return String.join(out, "\n")
+    return 0
 }

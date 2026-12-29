@@ -627,6 +627,33 @@ impl<'a, 'r> Walk<'a, 'r> {
         self.member_instance(owned, 0, &ty);
     }
 
+    /// Follows the `Hashable` and `Eq` members a map `e` calls on its keys,
+    /// where the key's impls are generic: an instance is reached by no
+    /// written call.
+    fn key_calls(&mut self, e: &Expr) {
+        use vyrn_frontend::prelude::Role::{Eq, Hashable};
+        if !self.impls.any_of(Hashable.name()) {
+            return;
+        }
+        let key = (self.recorded.node_types.get(&e.id())).and_then(|t| t.map_of());
+        let Some(key) = key.map(|(k, _)| apply(k, &self.chain)) else {
+            return;
+        };
+        // A key that is its bytes is hashed and compared inline.
+        let base = vyrn_frontend::types::resolve(&key, self.decls);
+        if vyrn_frontend::types::key_packs(&base, self.decls) == Some(true) {
+            return;
+        }
+        for role in [Hashable, Eq] {
+            let imp = vyrn_frontend::types::type_key(&key)
+                .and_then(|k| self.impls.get(role.name(), &k))
+                .filter(|i| !i.type_params.is_empty());
+            if imp.is_some() {
+                self.member_instance(role, 0, &key);
+            }
+        }
+    }
+
     /// Follows the member of its role a builtin's call runs on its argument
     /// `a`, where the impl is generic: only that member has an instance.
     fn argument_member(&mut self, role: vyrn_frontend::prelude::Role, a: &Expr) {
@@ -1007,6 +1034,7 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
                 self.member_instance(role, 0, &ty);
             }
         }
+        self.key_calls(e);
         // `?` on a failure returns the frame's result through its `fail`.
         if matches!(e, Expr::Try { .. }) && self.declares_fallible() {
             let rt = match self.lambda_rets.last() {

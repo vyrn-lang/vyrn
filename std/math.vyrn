@@ -7,17 +7,17 @@
 
 import { assert, assertEq } from "std/assert"
 
-/// The lesser of two values, `a` where they are equal.
+/// The lesser of two values, `a` if they are equal.
 export fn min<T: Ord>(a: T, b: T) -> T {
     return if b < a { b.copy() } else { a.copy() }
 }
 
-/// The greater of two values, `a` where they are equal.
+/// The greater of two values, `a` if they are equal.
 export fn max<T: Ord>(a: T, b: T) -> T {
     return if a < b { b.copy() } else { a.copy() }
 }
 
-/// `x` where it lies between `lo` and `hi`, and the nearer of them otherwise.
+/// `x` if it lies between `lo` and `hi`, otherwise the nearer of them.
 export fn clamp<T: Ord>(x: T, lo: T, hi: T) -> T {
     return if x < lo { lo.copy() } else if hi < x { hi.copy() } else { x.copy() }
 }
@@ -63,7 +63,7 @@ export fn floorMod(a: Int64, b: Int64 where value > 0) -> Int64 {
     return if r < 0 { r + b } else { r }
 }
 
-/// The greatest number that divides both `a` and `b`, never negative; 0 where
+/// The greatest number that divides both `a` and `b`, never negative; 0 if
 /// both are 0.
 export fn gcd(a: Int64, b: Int64) -> Int64 {
     let mut x = a
@@ -76,14 +76,14 @@ export fn gcd(a: Int64, b: Int64) -> Int64 {
     return abs(x)
 }
 
-/// The least number that both `a` and `b` divide, never negative; 0 where
+/// The least number that both `a` and `b` divide, never negative; 0 if
 /// either is 0. Wraps past `Int64`, as `*` does.
 export fn lcm(a: Int64, b: Int64) -> Int64 {
     let g = gcd(a, b)
     return if g == 0 { 0 } else { abs(a / g * b) }
 }
 
-/// Whether `x` is NaN, which is the one `Float64` that no `==` finds.
+/// Whether `x` is NaN, the one `Float64` that is not equal to itself.
 export fn isNaN(x: Float64) -> Bool {
     return x != x
 }
@@ -247,7 +247,7 @@ export fn log(x: Float64) -> Float64 {
     return s * (hfsq + r) + dk * 0.00000000019082149292705877 - hfsq + f + dk * 0.6931471803691238
 }
 
-/// `x` raised to `y`. Within 1 ulp, and exact where the result is a whole
+/// `x` raised to `y`. Within 1 ulp, and exact if the result is a whole
 /// number a `Float64` holds. `pow(x, 0.0)` and `pow(1.0, y)` are 1 even for
 /// NaN; a negative `x` to a fractional `y` is NaN; otherwise the C99 rules
 /// for zeros and infinities hold.
@@ -641,7 +641,7 @@ export fn acos(x: Float64) -> Float64 {
     return 2.0 * atan2((1.0 - x).sqrt(), (1.0 + x).sqrt())
 }
 
-/// `exp(x) - 1`, which keeps its digits where `x` is near zero. Within 2 ulps.
+/// `exp(x) - 1`, which keeps its digits if `x` is near zero. Within 2 ulps.
 export fn expm1(x: Float64) -> Float64 {
     let u = exp(x)
     if u == 1.0 {
@@ -652,7 +652,7 @@ export fn expm1(x: Float64) -> Float64 {
     return if less == -1.0 || !isFinite(u) { less } else { less * (x / log(u)) }
 }
 
-/// `log(1 + x)`, which keeps its digits where `x` is near zero. Within 2 ulps.
+/// `log(1 + x)`, which keeps its digits if `x` is near zero. Within 2 ulps.
 export fn log1p(x: Float64) -> Float64 {
     let u = 1.0 + x
     if u == 1.0 {

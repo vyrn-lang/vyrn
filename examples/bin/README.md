@@ -2,7 +2,7 @@
 
 A paste bin: write a paste, get a link, read it back as a page or as raw text.
 
-```
+```sh
 cd examples/bin
 vyrn dev
 ```

@@ -1,6 +1,6 @@
-// A type of yours works in `for` once it says how long it is and what its
-// elements are.
-type Countdown = { from: Int64, steps: Array<Int64> }
+import { print } from "std/io"
+
+type Countdown = { steps: Array<Int64> }
 
 impl Iterate for Countdown {
     fn size(self) -> Int64 {
@@ -12,11 +12,10 @@ impl Iterate for Countdown {
     }
 }
 
-export fn demo() -> String {
-    let c = Countdown { from: 3, steps: [3, 2, 1] }
-    let mut out: Array<String> = []
-    for n in c {
-        out.push(n.toString())
+fn main() -> Int64 {
+    let countdown = Countdown { steps: [3, 2, 1] }
+    for n in countdown {
+        print(n)
     }
-    return String.join(out, " ")
+    return 0
 }

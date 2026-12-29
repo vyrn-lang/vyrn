@@ -1,5 +1,5 @@
-// `Show` renders a value in text and `Eq` compares two. An `impl` with no body
-// asks for the derived one, where the protocol says how to derive it.
+import { print } from "std/io"
+
 type Point = { x: Int64, y: Int64 }
 
 impl Show for Point {
@@ -8,19 +8,9 @@ impl Show for Point {
     }
 }
 
-impl Eq for Point {}
-
-fn count<T: Eq>(xs: Array<T>, wanted: T) -> Int64 {
-    let mut n = 0
-    for x in xs {
-        if x == wanted {
-            n = n + 1
-        }
-    }
-    return n
-}
-
-export fn demo() -> String {
-    let path: Array<Point> = [Point(0, 0), Point(3, 4), Point(0, 0)]
-    return "\{path[1]}, and \{path[0]} is there \{count(path, Point(0, 0))} times"
+fn main() -> Int64 {
+    let here = Point(3, 4)
+    print("I am at \{here}")
+    print(here == Point(3, 4))
+    return 0
 }

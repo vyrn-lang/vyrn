@@ -2,7 +2,7 @@
 
 A book shelf: add, rate, tag and delete books, in two languages, with every API document generated from one module.
 
-```
+```sh
 cd examples/shelf
 vyrn dev
 ```

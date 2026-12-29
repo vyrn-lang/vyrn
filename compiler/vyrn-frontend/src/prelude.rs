@@ -143,6 +143,9 @@ pub struct Protocol {
     /// [`ProtocolDecl::is_ctor`] of the parsed protocol.
     pub ctor: bool,
     pub members: &'static [Member],
+    /// What each field owes an implied impl ([`crate::implied`]); `None`
+    /// where none is implied.
+    implied: Option<&'static [&'static str]>,
     line: usize,
 }
 
@@ -232,6 +235,12 @@ pub fn derives(name: &str) -> &'static [crate::ast::Derive] {
         crate::parser::parse_bare(tokens).0.protocols
     });
     parsed.first().map_or(&[], |p| &p.derives[..])
+}
+
+/// The protocols each field of a type implements where the prelude protocol
+/// `name` is implied for it; `None` where it never is.
+pub fn implied(name: &str) -> Option<&'static [&'static str]> {
+    PROTOCOLS.iter().find(|p| p.name == name)?.implied
 }
 
 /// Returns `PROTOCOLS[i]`'s declaration, built from the table on its first
@@ -3043,13 +3052,16 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                     None => format!("({a:?}, None)"),
                 })
                 .collect();
+            let shown = (crate::implied::of(&parsed, p))
+                .map_or("None".into(), |ns| format!("Some(&{ns:?})"));
             let requires: Vec<String> = p.requires.iter().map(|r| format!("{r:?}")).collect();
             rows += &format!(
-                "    Protocol {{ name: {:?}, requires: &[{}], assoc: &[{}], ctor: {}, line: {}, members: &[\n",
+                "    Protocol {{ name: {:?}, requires: &[{}], assoc: &[{}], ctor: {}, implied: {}, line: {}, members: &[\n",
                 p.name,
                 requires.join(", "),
                 assoc.join(", "),
                 p.is_ctor(),
+                shown,
                 p.line
             );
             for m in &p.methods {

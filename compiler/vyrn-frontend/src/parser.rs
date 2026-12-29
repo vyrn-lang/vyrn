@@ -887,6 +887,7 @@ fn build(
         log_sink: LogSink::Stderr,
         // The loader fills this once every module is linked.
         surface_shadows: std::collections::HashSet::new(),
+        keyed: false,
         host: Host::default(),
         module_hashes: std::collections::BTreeMap::new(),
         units: 0,
@@ -914,6 +915,7 @@ fn build(
         b.at += 1;
     }
     std::mem::take(&mut b.consts).release();
+    program.keyed = b.keyed;
     (program, bodies)
 }
 
@@ -970,6 +972,8 @@ struct Build<'a> {
     /// member of a type one's bound. A declaration pushes its binder's and
     /// truncates them as it closes.
     consts: Params,
+    /// [`Program::keyed`].
+    keyed: bool,
 }
 
 /// The parameters [`Build::consts`] holds: each name's span in one buffer, so
@@ -1102,6 +1106,7 @@ impl<'a> Build<'a> {
             extra_stmts: Vec::new(),
             cases: 0,
             consts: Params::lease(),
+            keyed: false,
         }
     }
 
@@ -1121,6 +1126,7 @@ impl<'a> Build<'a> {
             extra_stmts: Vec::new(),
             cases: 0,
             consts: Params::default(),
+            keyed: false,
         }
     }
 
@@ -2086,6 +2092,7 @@ impl<'a> Build<'a> {
             places,
             proofs,
             derived: false,
+            implied: false,
             module: None,
             line,
             col,
@@ -3460,6 +3467,8 @@ impl<'a> Build<'a> {
             // rule, because a validated string type resolves to `String` only there.
             "Map" => {
                 let (key, val) = two(self);
+                self.keyed |=
+                    !crate::prelude::built_in(crate::prelude::Role::Hashable.name(), &key);
                 Type::map(key, val)
             }
             // Compile-time transformers.
@@ -4449,6 +4458,7 @@ impl<'a> Build<'a> {
             let first = self.expr();
             if self.eat(&Tok::Colon) {
                 let first_val = self.expr();
+                self.keyed |= !matches!(first, Expr::Int(..) | Expr::Str(..));
                 let mut entries = vec![(first, first_val)];
                 while !self.eat(&Tok::RBracket) {
                     self.eat(&Tok::Comma);
@@ -4577,8 +4587,10 @@ impl<'a> Build<'a> {
             extra_stmts: Vec::new(),
             cases: 0,
             consts: std::mem::take(&mut self.consts),
+            keyed: self.keyed,
         };
         let e = sub.expr();
+        self.keyed = sub.keyed;
         self.aliases = sub.aliases;
         self.consts = sub.consts;
         e
