@@ -18,5 +18,5 @@ the argument's type.
 fn printError(line: String) -> Unit
 ```
 
-Writes `line` and a newline to standard error, where a program that prints a
-result says everything else.
+Writes `line` and a newline to standard error. Use it for messages, so that standard
+output holds only the result.

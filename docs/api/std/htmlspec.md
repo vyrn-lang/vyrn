@@ -16,8 +16,8 @@ type HtmlElement = { is: Option<Array<String>>, void: Option<Bool>, removed: Opt
 
 One element. A missing field states no fact.
 
-`is` lists its categories; `"interactive if href"` holds where the attribute is
-written, and `"interactive unless type=hidden"` where it has not that value. An
+`is` lists its categories; `"interactive if href"` holds if the attribute is
+written, and `"interactive unless type=hidden"` if it does not have that value. An
 element that is `transparent` holds what its parent may hold. `holds`, `never` and
 `within` list element names and `@category` names: the children allowed, the
 descendants refused at any depth, and the parents allowed. The contents of an
@@ -51,7 +51,7 @@ fn htmlNames() -> Code
 Writes what a generator asks for every attribute it meets, so that it need not decode
 the file again: `isHtmlFlag(name) -> Bool`, whether HTML reads the attribute `name` by
 its presence alone; `htmlEventNames()`, every event; and `htmlEventKind(name) ->
-String`, the kind of one, or `""` for a name that is no event.
+String`, the kind of one, or `""` for a name that is not an event.
 
 ## specHas
 
@@ -75,4 +75,4 @@ Whether a flag of an element is set.
 fn htmlElement(spec: HtmlSpec, tag: String) -> HtmlElement
 ```
 
-The facts of `tag`, or an element that states none for a name HTML does not have.
+The facts of `tag`, or an element without facts if HTML has no such name.

@@ -13,7 +13,7 @@ export fn lengthOf<V>(xs: List<V>) -> Nat {
     }
 }
 
-/// Element `i` of `xs`, or `d` where `i` is past its end.
+/// Element `i` of `xs`, or `d` if `i` is past its end.
 export fn elementAt<V>(xs: List<V>, i: Nat, d: V) -> V {
     return match xs {
         Nil => d,
@@ -32,7 +32,7 @@ export fn snoc<V>(xs: List<V>, v: V) -> List<V> {
     }
 }
 
-/// The first `n` elements of `xs`, or all of them where it has fewer.
+/// The first `n` elements of `xs`, or all of them if it has fewer.
 export fn takeN<V>(xs: List<V>, n: Nat) -> List<V> {
     return match n {
         Zero => Nil,
@@ -54,7 +54,7 @@ export fn dropN<V>(xs: List<V>, n: Nat) -> List<V> {
     }
 }
 
-/// `xs` with element `i` replaced by `v`; `xs` itself where `i` is past its end.
+/// `xs` with element `i` replaced by `v`; `xs` itself if `i` is past its end.
 export fn replaceAt<V>(xs: List<V>, i: Nat, v: V) -> List<V> {
     return match xs {
         Nil => Nil,
@@ -100,7 +100,7 @@ export fn below(i: Nat, n: Nat) -> Bool {
     }
 }
 
-/// A read of the index just stored is the stored value, where it is in range.
+/// A read of the index just stored is the stored value, if it is in range.
 theorem elementReplaceAt<V>(xs: List<V>, v: V, d: V) where forall i: Nat, elementAt(replaceAt(xs, i, v), i, d) == (if below(i, lengthOf(xs)) { v } else { d }) {
     induction xs {
         Nil => intro(i) simp(replaceAt, elementAt, lengthOf, below),
@@ -173,8 +173,8 @@ export fn extended<V>(d: V, t: List<V>, xs: List<V>, v: V) -> Prop {
     return lengthOf(t) == Succ(lengthOf(xs)) && takeN(t, lengthOf(xs)) == xs && elementAt(t, lengthOf(xs), d) == v
 }
 
-/// What a truncation's clauses state of `xs`, cut from `old`: where it took
-/// `y`, that `old` extends `xs` by `y`; where it took nothing, that `xs` is
+/// What a truncation's clauses state of `xs`, cut from `old`: if it took
+/// `y`, that `old` extends `xs` by `y`; if it took nothing, that `xs` is
 /// empty.
 export fn truncated<V>(d: V, old: List<V>, xs: List<V>, o: Option<V>) -> Prop {
     return match o {
@@ -248,7 +248,7 @@ export fn lastFrom<V>(h: V, t: List<V>) -> V {
     }
 }
 
-/// The last element of `xs`, or `d` where it is empty.
+/// The last element of `xs`, or `d` if it is empty.
 export fn lastOf<V>(d: V, xs: List<V>) -> V {
     return match xs {
         Nil => d,
@@ -290,7 +290,7 @@ export fn notAfter<V>(r: fn(V, V) -> Bool, a: V, b: V) -> Prop {
     return r(b, a) == false
 }
 
-/// What holds of `b` holds of `a`, where `a` is `b`.
+/// What holds of `b` holds of `a`, if `a` is `b`.
 theorem rewriteBack<A>(p: fn(A) -> Prop, a: A, b: A) where a == b ==> p(b) ==> p(a) {
     intro(h) rw(h) intro(q) exact q
 }
@@ -384,7 +384,7 @@ theorem someNone<V>(p: Prop, t: Option<V>, y: V) where t == None ==> t == Some(y
     intro(h1) rw(h1)
 }
 
-/// A Bool a row bound to `y` answers `b` where it answers it.
+/// A Bool a row bound to `y` answers `b` if it answers it.
 theorem condOf(x: Bool, y: Bool, b: Bool) where x == y ==> x == b ==> y == b {
     intro(g) rw(g) intro(h) exact h
 }
@@ -439,7 +439,7 @@ theorem falseOf(x: Bool, q: Bool) where (x == true ==> q == true) ==> q == false
     }
 }
 
-/// `b` is not before `a` where that would put `a` before itself, and it
+/// `b` is not before `a` if that would put `a` before itself, and it
 /// is not.
 theorem afterBefore<V>(r: fn(V, V) -> Bool, a: V, b: V) where (r(b, a) == true ==> r(a, a) == true) ==> r(a, a) == false ==> r(b, a) == false {
     intro(f) intro(n) apply falseOf exact f exact n
@@ -477,7 +477,7 @@ theorem falseOfOr(x: Bool, p: Bool, q: Bool) where (x == true ==> p == true || q
     }
 }
 
-/// `c` is not before `a` where a split through `b` would put `c` before
+/// `c` is not before `a` if a split through `b` would put `c` before
 /// `b` or `b` before `a`, and neither is.
 theorem notBeforeBy<V>(r: fn(V, V) -> Bool, a: V, b: V, c: V) where (r(c, a) == true ==> r(c, b) == true || r(b, a) == true) ==> r(c, b) == false ==> r(b, a) == false ==> r(c, a) == false {
     intro(f) intro(h1) intro(h2) apply falseOfOr exact f exact h1 exact h2
@@ -496,7 +496,7 @@ theorem bothTrueFalse(y: Bool, p: Prop) where y == true ==> y == false ==> p {
     }
 }
 
-/// The left of two truths, where the right is false.
+/// The left of two truths, if the right is false.
 theorem orLeft(x: Bool, y: Bool) where x == true || y == true ==> y == false ==> x == true {
     intro(h) cases h {
         inl(a) => intro(n) exact a,
@@ -504,7 +504,7 @@ theorem orLeft(x: Bool, y: Bool) where x == true || y == true ==> y == false ==>
     }
 }
 
-/// The right of two truths, where the left is false.
+/// The right of two truths, if the left is false.
 theorem orRight(x: Bool, y: Bool) where y == true || x == true ==> y == false ==> x == true {
     intro(h) cases h {
         inl(a) => intro(n) apply bothTrueFalse exact a exact n,
@@ -600,12 +600,12 @@ theorem notHolds(x: Bool) where (!x) == true ==> x == false {
     }
 }
 
-/// An `||` holds where its left side does.
+/// An `||` holds if its left side does.
 theorem orOfLeft(x: Bool, y: Bool) where x == true ==> (x || y) == true {
     intro(h) rw(h) rfl
 }
 
-/// An `||` holds where its right side does.
+/// An `||` holds if its right side does.
 theorem orOfRight(x: Bool, y: Bool) where y == true ==> (x || y) == true {
     intro(h) rw(h) cases x {
         true => rfl,
@@ -613,7 +613,7 @@ theorem orOfRight(x: Bool, y: Bool) where y == true ==> (x || y) == true {
     }
 }
 
-/// `!x && y` holds where `x` is false and `y` holds.
+/// `!x && y` holds if `x` is false and `y` holds.
 theorem notAndOf(x: Bool, y: Bool) where x == false ==> y == true ==> (!x && y) == true {
     intro(h1) intro(h2) rw(h1) rw(h2) rfl
 }
@@ -636,7 +636,7 @@ theorem notOfFalse(x: Bool) where x == false ==> x != true {
     intro(h) rw(h)
 }
 
-/// The right of two truths, where the left is not true.
+/// The right of two truths, if the left is not true.
 theorem orRightNot(x: Bool, y: Bool) where y == true || x == true ==> y != true ==> x == true {
     intro(h) cases h {
         inl(a) => intro(n) simp(),
@@ -655,7 +655,7 @@ theorem notBeforeTrans<V>(r: fn(V, V) -> Bool, a: V, b: V, c: V) where weak(r) =
     intro(w) intro(h1) intro(h2) intro(f) apply h1 apply splitRight exact w exact f exact h2
 }
 
-/// Either disjunct of each side's second part, where both guards hold.
+/// Either disjunct of each side's second part, if both guards hold.
 theorem eitherTail(x: Prop, y: Prop, p1: Prop, q1: Prop, p2: Prop, q2: Prop) where q1 || q2 ==> p1 ==> p2 ==> (x || p1 && q1) || (y || p2 && q2) {
     intro(h) intro(g1) intro(g2) cases h {
         inl(a) => apply inl apply inr apply intro exact g1 exact a,
@@ -663,7 +663,7 @@ theorem eitherTail(x: Prop, y: Prop, p1: Prop, q1: Prop, p2: Prop, q2: Prop) whe
     }
 }
 
-/// Keys in turn split where the first key and the rest do.
+/// Keys in turn split if the first key and the rest do.
 theorem keysSplit<V>(k: fn(V, V) -> Bool, rest: List<fn(V, V) -> Bool>, a: V, b: V, c: V) where weak(k) ==> weak(lexicographic(rest)) ==> keysBefore(Cons(k, rest), a, c) == true ==> keysBefore(Cons(k, rest), a, b) == true || keysBefore(Cons(k, rest), b, c) == true {
     intro(wk) intro(wl) simp(keysBefore) intro(h) cases h {
         inl(x) => cases k(a, b) {
@@ -685,7 +685,7 @@ theorem keysSplit<V>(k: fn(V, V) -> Bool, rest: List<fn(V, V) -> Bool>, a: V, b:
     }
 }
 
-/// Keys in turn are a strict weak order where the first key and the rest
+/// Keys in turn are a strict weak order if the first key and the rest
 /// are.
 theorem weakKeys<V>(k: fn(V, V) -> Bool, rest: List<fn(V, V) -> Bool>) where weak(k) ==> weak(lexicographic(rest)) ==> weak(lexicographic(Cons(k, rest))) {
     intro(wk) intro(wl) simp(weak) apply intro apply intro
@@ -739,7 +739,7 @@ theorem belowTransitive(k: Nat) where forall i: Nat, forall j: Nat, below(i, j) 
     }
 }
 
-/// Anything is above `i` or below `k` where `i` is below `k`.
+/// Anything is above `i` or below `k` if `i` is below `k`.
 theorem belowSplit(k: Nat) where forall i: Nat, forall j: Nat, below(i, k) == true ==> below(i, j) == true || below(j, k) == true {
     induction k {
         Zero => intro(i) intro(j) simp(below),
@@ -801,7 +801,7 @@ theorem intTransitive(x: Int, y: Int, z: Int) where intBefore(x, y) == true ==> 
     }
 }
 
-/// Any integer is above `x` or below `z` where `x` is below `z`.
+/// Any integer is above `x` or below `z` if `x` is below `z`.
 theorem intSplit(x: Int, y: Int, z: Int) where intBefore(x, z) == true ==> intBefore(x, y) == true || intBefore(y, z) == true {
     cases x {
         OfNat(a) => cases z {
@@ -824,7 +824,7 @@ theorem intSplit(x: Int, y: Int, z: Int) where intBefore(x, z) == true ==> intBe
     }
 }
 
-/// An integer key: `a` before `b` where `g(a) < g(b)`.
+/// An integer key: `a` before `b` if `g(a) < g(b)`.
 export fn intKey<V>(g: fn(V) -> Int) -> fn(V, V) -> Bool {
     return (a, b) -> intBefore(g(a), g(b))
 }
@@ -837,7 +837,7 @@ theorem weakIntKey<V>(g: fn(V) -> Int) where weak(intKey(g)) {
     intro(a) intro(b) intro(c) simp(intKey) apply intSplit
 }
 
-/// Whether `x` is before `y` where `false` is before `true`.
+/// Whether `x` is before `y`, with `false` before `true`.
 export fn boolBefore(x: Bool, y: Bool) -> Bool {
     return !x && y
 }
@@ -860,7 +860,7 @@ theorem boolTransitive(x: Bool, y: Bool, z: Bool) where boolBefore(x, y) == true
     }
 }
 
-/// Any Bool is after `x` or before `z` where `x` is before `z`.
+/// Any Bool is after `x` or before `z` if `x` is before `z`.
 theorem boolSplit(x: Bool, y: Bool, z: Bool) where boolBefore(x, z) == true ==> boolBefore(x, y) == true || boolBefore(y, z) == true {
     cases x {
         true => simp(boolBefore),
@@ -950,7 +950,7 @@ theorem bytesTransitive(xs: List<Nat>) where forall ys: List<Nat>, forall zs: Li
     }
 }
 
-/// A split of bytes that start with a byte each, where their rests split.
+/// A split of bytes that start with a byte each, if their rests split.
 theorem bytesSplitStep(x: Nat, y: Nat, z: Nat, xr: List<Nat>, yr: List<Nat>, zr: List<Nat>) where (bytesBefore(xr, zr) == true ==> bytesBefore(xr, yr) == true || bytesBefore(yr, zr) == true) ==> bytesBefore(Cons(x, xr), Cons(z, zr)) == true ==> bytesBefore(Cons(x, xr), Cons(y, yr)) == true || bytesBefore(Cons(y, yr), Cons(z, zr)) == true {
     intro(ih) simp(bytesBefore) intro(h) cases h {
         inl(p) => cases below(x, y) {
@@ -972,7 +972,7 @@ theorem bytesSplitStep(x: Nat, y: Nat, z: Nat, xr: List<Nat>, yr: List<Nat>, zr:
     }
 }
 
-/// Any bytes are after `xs` or before `zs` where `xs` is before `zs`.
+/// Any bytes are after `xs` or before `zs` if `xs` is before `zs`.
 theorem bytesSplit(xs: List<Nat>) where forall ys: List<Nat>, forall zs: List<Nat>, bytesBefore(xs, zs) == true ==> bytesBefore(xs, ys) == true || bytesBefore(ys, zs) == true {
     induction xs {
         Nil => intro(ys) cases ys {
@@ -1026,7 +1026,7 @@ theorem everyKeep<S, K>(f: fn(S, K) -> Bool, s: S, t: S, j: K, b: Bool) where (f
     intro(fr) intro(h) rw(fr) exact h
 }
 
-/// A guarded frame keeps the key `j` where the atom at its own key has the
+/// A guarded frame keeps the key `j` if the atom at its own key has the
 /// same truth before and after.
 theorem frameSameAt<S, K: Eq>(f: fn(S, K) -> Bool, s: S, t: S, k: K, c: Bool, j: K) where (forall i: K, i != k ==> f(t, i) == f(s, i)) ==> f(s, k) == c ==> f(t, k) == c ==> f(t, j) == f(s, j) {
     intro(fr) intro(hb) intro(ha) cases j == k {
@@ -1035,7 +1035,7 @@ theorem frameSameAt<S, K: Eq>(f: fn(S, K) -> Bool, s: S, t: S, k: K, c: Bool, j:
     }
 }
 
-/// A guarded frame keeps every key where the atom at its own key has the
+/// A guarded frame keeps every key if the atom at its own key has the
 /// same truth before and after (`m[k] = v` at a key `m` holds).
 theorem frameSame<S, K: Eq>(f: fn(S, K) -> Bool, s: S, t: S, k: K, c: Bool) where (forall i: K, i != k ==> f(t, i) == f(s, i)) ==> f(s, k) == c ==> f(t, k) == c ==> forall j: K, f(t, j) == f(s, j) {
     intro(fr) intro(hb) intro(ha) intro(j) apply frameSameAt exact fr exact hb exact ha

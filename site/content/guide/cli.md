@@ -1,38 +1,35 @@
 ---
 title: "Command-line programs"
-description: "Read arguments, options and standard input, print help, and end with the right exit code."
+description: "Options, help text, standard input and exit codes for a command line program."
 group: "Programs"
 order: 4
 ---
 
 ## A command from a record {#cli}
 
-Declare the options as a record and put `@cli` before it. [std/cli](/docs/std/cli.html) writes a function that reads the arguments and one that prints the help.
+`@cli` on a record type generates a parser and a help text from its fields:
 
 [greetcli](../../guide/greetcli.vyrn)
 
-```
+```console
 $ vyrn run site/guide/greetcli.vyrn --name Ada -n 2 --loud
 HELLO, ADA
 HELLO, ADA
 ```
 
-- A `String` field is a required option, and an `Option` field may be left out.
-- A `Bool` is a switch.
-- An `Array<String>` takes the arguments that belong to no option.
-- A type with a rule checks its value.
+A `String` field is a required option. An `Option` field can be left out, and a `Bool` field is a switch. An `Array<String>` field collects the arguments that are not options.
 
-Every problem is reported at once:
+`Times` has a rule, and its value is checked with the rest. All problems are reported together:
 
-```
+```console
 $ vyrn run site/guide/greetcli.vyrn --times 9
 name: required option `--name` is missing
 times: option `--times` expects a whole number, 1 to 5
 ```
 
-The help comes from the doc comments:
+The help text uses the doc comments of the fields:
 
-```
+```console
 $ vyrn run site/guide/greetcli.vyrn --help
 Greets someone.
 
@@ -45,24 +42,28 @@ Options:
   -h, --help           Show this help.
 ```
 
+[std/cli](/docs/std/cli.html) has the other annotations.
+
 ## Read the arguments yourself {#args}
 
-`args()` is the plain list, without the program's name. [std/args](/docs/std/args.html) asks simple questions about it, which is enough for a small tool.
+For one or two options, [std/args](/docs/std/args.html) is shorter:
 
 [cliargs](../../guide/cliargs.vyrn)
 
-`cli()` reads the real arguments, and `cliOf(list)` reads a list you give it, so a test needs no process.
+`cli()` reads the arguments of the program. `cliOf` reads a list, for this example and for tests. The raw list is `args()`, without the name of the program.
 
 ## Standard input {#stdin}
 
-`readLine()` gives the next line, and `None` at the end:
+`readLine()` returns the next line, and `None` at the end of the input:
 
 [countlines](../../guide/countlines.vyrn)
 
 ## Output and exit code {#output}
 
-`print` writes to standard output. Use `printError` for messages about the program, so that a pipe receives only the result. The number `main` returns is the exit code: 0 for success, and anything else for a failure.
+`print` writes to standard output and `printError` to standard error. In `tool > result.txt`, messages written with `printError` appear on the terminal and stay out of the file.
+
+The number `main` returns is the exit code. 0 means success, and shells and CI treat any other number as a failure.
 
 ## One file to give away {#build}
 
-`vyrn build tool.vyrn -o tool` makes a native program that needs no Vyrn on the other machine.
+`vyrn build tool.vyrn -o tool` compiles a native executable. It runs on machines where Vyrn is not installed.

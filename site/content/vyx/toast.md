@@ -1,33 +1,37 @@
 ---
 title: "Toast"
-description: "A short message in a corner of the window that a screen reader hears and that goes by itself."
+description: "A short message in a corner of the window that disappears after a few seconds and is read by screen readers."
 group: "Status"
 order: 7
 ---
 
 ## Example {#example}
 
-The messages stand in one `<Toasts>`, near the end of the page. A button shows one by its id.
+A page has one `<Toasts>` near its end, with the messages inside. A button shows a message by its id.
 
 [DraftSaved](../../demos/DraftSaved.vyx)
 
 ## Show one from your code {#show}
 
-After a form was sent, the server renders the message with `open`, and the page starts with it. A client program renders a `<Toast>` for each message it holds, also with `open`, and takes one out when its `@close` runs. A script of your own sets the `hidden` attribute of a message.
+- On the server, for example after a form was sent, render the `<Toast>` with `open`. It is visible when the page loads.
+- In a client program, render one `<Toast>` with `open` for each message in your data, and remove the message in `@close`.
+- In a script of your own, change the `hidden` attribute.
 
 ## Time and focus {#time}
 
-A message never takes the focus. Its time stops while the pointer or the focus is on a message, or while the tab is in the background. F8 moves the focus to the messages, Escape closes one, and the focus then goes back to where it was.
+`seconds` is at least 5. A shorter time is a compile error, because a slow reader could not finish the message. 0 keeps the message until it is closed. Use 0 for errors, and for messages with a link or a button.
 
-`seconds` takes 5 or more, or 0 for a message that stays. Any other value does not compile, since a shorter one is gone before it is read. Use 0 for an error, and for a message that holds a link or a button.
+The time stops while the pointer or the focus is on the message, and while the browser tab is in the background.
+
+A new message does not take the focus. F8 moves the focus to the messages. Escape closes one and returns the focus to its previous place.
 
 ## Without a script {#script}
 
-A message rendered with `open` is shown and stays. The commands, the time and the voice need `vyrn-ui.js`.
+A message rendered with `open` is displayed and does not disappear. Showing a message with a button, the timer and the announcement need `vyrn-ui.js`.
 
 ## Props {#props}
 
-A page has one `<Toasts>`, whose children are the messages.
+The props of `Toasts` are for the place where the messages appear, and those of `Toast` for one message.
 
 [Toasts](../../../std/uikit/Toasts.vyx)
 
@@ -35,7 +39,7 @@ A page has one `<Toasts>`, whose children are the messages.
 
 ## Without styles {#base}
 
-The same two for your own styles. The slot `close` takes a button of your own.
+In the unstyled version, the slot `close` replaces the close button.
 
 [Toasts](../../../std/components/Toasts.vyx)
 

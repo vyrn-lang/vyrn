@@ -1,36 +1,38 @@
 ---
 title: "Helping the prover"
-description: "State what a loop keeps true, prove that it ends, and carry the fact that an array is sorted from the sort to the search."
+description: "Loop invariants, loops that end, tactics for a condition the compiler cannot prove by itself, and sorted arrays."
 group: "Proofs"
 order: 2
 ---
 
 ## Loop invariants {#invariants}
 
-The compiler finds simple facts about a loop, such as the range of its counter. State the others in a `where` after the loop's condition: what holds at the start of every turn. The compiler proves it twice: where the loop starts, and where a turn ends.
-
-`all(k in a..b, P)` says that `P` holds for every `k` in the range. `any` says that it holds for one.
+An invariant is a condition that holds at the start of each turn of a loop. The compiler finds simple ones, such as the range of a counter. Others are written in a `where` after the condition of the loop:
 
 [invariants](../../guide/invariants.vyrn)
 
-An invariant never runs, so one that the compiler cannot prove is an error. The message names the line where it may fail.
+In `maxOf`, `all(k in 0..i, xs[k] <= m)` states that `m` is at least as large as all elements read so far, and `any(..)` states that it is one of them. When the loop ends, `i` is `xs.length`, and the two conditions are what the function promises.
+
+The compiler proves an invariant for the first turn and for the step from one turn to the next. A failed proof is a compile error with the line. Invariants are not tested at run time.
 
 ## Loops that end {#measure}
 
-`decreases(m)` names a number that is never negative and falls on every turn. A loop with one ends.
+`decreases(k)` in `halvings` proves that the loop ends. The number has to be at least 0 and has to get smaller in each turn.
 
 ## A proof block {#proof}
 
-`sumOdd` states a product, and products are beyond the default proof. The `proof` block names the case that is left and the tactic for it: `loop.keeps` is the end of a turn, and `ring` does algebra. [docs/tactics.md](https://github.com/vyrn-lang/vyrn/blob/main/docs/tactics.md) lists every tactic.
+`sumOdd` promises `n * n`, and a product of variables is beyond what is proved without help. The `proof` block after the function names the open case and a tactic for it. `loop.keeps` is the step from one turn to the next, and `ring` proves equations of sums and products.
+
+[docs/tactics.md](https://github.com/vyrn-lang/vyrn/blob/main/docs/tactics.md) lists the tactics.
 
 ## Facts about order {#sorted}
 
-`sorted` is a fact about a whole array. `sort` proves it of its result, and `lowerBound` asks for it. A search of an array that nobody sorted is a compile error.
+`lowerBound` is a binary search and requires a sorted array. `sort` promises one:
 
 [sortedfacts](../../guide/sortedfacts.vyrn)
 
-[std/order](/docs/std/order.html) has the orders: by a field, in reverse, and one after another.
+`below` passes the condition on to its caller with `sorted<Asc<Int64>>(value)`. Calling it with an array that is not known to be sorted is a compile error. [std/order](/docs/std/order.html) has orders by a field, in reverse, and by several fields.
 
 ## Split a long proof {#helpers}
 
-If the compiler cannot show a rule, put the middle step in the result clause of a small function and call it. The caller then has a fact to start from.
+If a condition is not proved, move the middle step into a small function and state it in the `where` of its result. The caller can then use it as a fact.

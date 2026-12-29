@@ -1,18 +1,18 @@
 ---
 title: "Empty"
-description: "What a list shows when nothing is in it: what is missing, and what to do about it."
+description: "A message for a list without items, with a place for a button."
 group: "Status"
 order: 5
 ---
 
 ## Example {#example}
 
-The content of the tag is the place for a button.
-
 [NoPosts](../../demos/NoPosts.vyx)
+
+The content of the tag is placed below the text.
 
 ## Props {#props}
 
-The title and the body are text.
+`title` says what is missing, and `body` what the reader can do about it.
 
 [Empty](../../../std/uikit/Empty.vyx)

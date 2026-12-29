@@ -1,18 +1,18 @@
 ---
 title: "Badge"
-description: "A word or a number in a small coloured box, for the state of the thing beside it."
+description: "A word or a number in a small coloured box, such as a status or a count."
 group: "Status"
 order: 2
 ---
 
 ## Example {#example}
 
-A badge is text and not a control.
-
 [Labels](../../demos/Labels.vyx)
+
+A badge is plain text and cannot be clicked.
 
 ## Props {#props}
 
-It takes the colours and the variants a [button](/vyx/button.html) takes.
+`color` and `variant` have the same values as for a [button](/vyx/button.html).
 
 [Badge](../../../std/uikit/Badge.vyx)

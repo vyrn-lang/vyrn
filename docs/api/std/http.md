@@ -109,7 +109,7 @@ router, in the `handle` shape.
 ## Policy
 
 ```vyrn
-protocol Policy { fn cacheFor(self, Int64) -> Route; fn etag(self) -> Route; fn lastModified(self, String) -> Route; fn vary(self, String) -> Route; fn status(self, Int64) -> Route; fn createdAt(self, String) -> Route; fn notFoundWhen(self, IsMissing) -> Route }
+protocol Policy { fn cacheFor(self, seconds: Int64) -> Route; fn etag(self) -> Route; fn lastModified(self, field: String) -> Route; fn vary(self, headers: String) -> Route; fn status(self, code: Int64) -> Route; fn createdAt(self, template: String) -> Route; fn notFoundWhen(self, isMissing: IsMissing) -> Route }
 ```
 
 The route policy. Every method is `Route -> Route`, so the chain stays one
@@ -119,7 +119,7 @@ nominal value to the checker:
 GET(byId("/{id}")).cacheFor(3600).etag().notFoundWhen(|why| why == "no such user")
 ```
 
-### `fn cacheFor(self, Int64) -> Route`
+### `fn cacheFor(self, seconds: Int64) -> Route`
 
 `Cache-Control: max-age=N` on a successful answer. Neither `public`, which
 would let a shared cache store a credentialed response (RFC 9111 section
@@ -132,28 +132,28 @@ A strong `ETag`, and `If-None-Match` answered with 304. The tag is
 `Vary` variants differ, and content only, so every process emits the same
 tag. A 64-bit collision serves a 304 for content the client lacks.
 
-### `fn lastModified(self, String) -> Route`
+### `fn lastModified(self, field: String) -> Route`
 
 `Last-Modified` from the named epoch-millis field, and `If-Modified-Since`
 answered with 304. A missing field writes no header rather than trapping.
 
-### `fn vary(self, String) -> Route`
+### `fn vary(self, headers: String) -> Route`
 
 The `Vary` header, in place of the handler's.
 
-### `fn status(self, Int64) -> Route`
+### `fn status(self, code: Int64) -> Route`
 
 The status a successful answer carries, such as 202. An error keeps its
 own status.
 
-### `fn createdAt(self, String) -> Route`
+### `fn createdAt(self, template: String) -> Route`
 
 `201 Created` with a `Location` built from the response: `"/pastes/{id}"`
 takes `{id}` from the created object's `id` field. A template, because a
 closure over the output type would make `Route` generic. An unknown
 `{name}` stays verbatim in the URL.
 
-### `fn notFoundWhen(self, IsMissing) -> Route`
+### `fn notFoundWhen(self, isMissing: IsMissing) -> Route`
 
 Which `Err` payloads are an absence: `.notFoundWhen(|why| why == "no such
 paste")` makes that error a 404, and every other `Err` stays a 200.
@@ -191,13 +191,13 @@ record, so there are no fields to check the placeholders against.
 ## Wire
 
 ```vyrn
-protocol Wire { fn retryAfter(self, Int64) -> Live; fn resumable(self) -> Live }
+protocol Wire { fn retryAfter(self, ms: Int64) -> Live; fn resumable(self) -> Live }
 ```
 
 A stream's policy. No `keepAlive`: a pull producer with nothing to say ends
 rather than idling.
 
-### `fn retryAfter(self, Int64) -> Live`
+### `fn retryAfter(self, ms: Int64) -> Live`
 
 `retry: N` before the first frame. A producer cannot say "nothing yet",
 so a feed that catches up ends and the client returns `ms` later: this is
@@ -242,7 +242,7 @@ to call.
 ## Frames
 
 ```vyrn
-protocol Frames { fn closeCode(self, CloseCode) -> Socket; fn subprotocol(self, String) -> Socket; fn maxFrame(self, Int64) -> Socket }
+protocol Frames { fn closeCode(self, code: CloseCode) -> Socket; fn subprotocol(self, name: String) -> Socket; fn maxFrame(self, size: Int64) -> Socket }
 ```
 
 A socket's policy.

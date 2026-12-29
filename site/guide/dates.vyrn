@@ -1,0 +1,10 @@
+import { print } from "std/io"
+import { addMonths, dayNumber, formatDate, parseDate } from "std/time"
+
+fn main() -> Int64 {
+    let Some(paid) = parseDate("2026-01-31") else { return 1 }
+    let Some(ended) = parseDate("2026-03-15") else { return 1 }
+    print(formatDate(addMonths(paid, 1)))
+    print("\{dayNumber(ended) - dayNumber(paid)} days")
+    return 0
+}

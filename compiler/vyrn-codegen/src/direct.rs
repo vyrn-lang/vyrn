@@ -32,7 +32,7 @@ use vyrn_frontend::core::check::{integer_rule, Check, Guard, Raises, Verdict};
 /// The core's statements and values.
 use vyrn_frontend::core::{
     Arg, Arm, Await, BorrowKind, Callee, Ctor, Lit, Name, NameInfo, NotOwned, Op, Rhs, St, Target,
-    Test, Val,
+    Test, Use, Val,
 };
 use vyrn_frontend::gen::GenError;
 use vyrn_frontend::loader::{RtWord, RuntimeCalls, RUNTIME_CALLS, TASK_PREFIX};
@@ -47,6 +47,7 @@ use vyrn_frontend::prelude;
 use vyrn_frontend::prelude::layouts::{array, map, small_array};
 use vyrn_frontend::prelude::{host_op_import, HOST_OPS};
 
+use crate::debug;
 use crate::wasm::{
     self, mem_arg, BlockType, Frame, Imports, Instruction, MemArg, Module, ValType, MEMORY_COPY,
     SITE, STATICS_LIMIT,
@@ -238,7 +239,24 @@ pub fn compile(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec<u
         return Err("a compile needs the load's shared projection expansions".to_string());
     }
     crate::check_instantiations(program, &world)?;
-    compile_inner(program, world).map_err(|e| program.spellings.unlinked(e))
+    let made = compile_inner(program, world, false);
+    Ok(made.map_err(|e| program.spellings.unlinked(e))?.0)
+}
+
+/// [`compile`], with what a debugger reads beside the module.
+///
+/// # Panics
+///
+/// As [`compile`].
+pub fn compile_debug(
+    program: &Program,
+    world: Arc<vyrn_lower::World>,
+) -> Result<(Vec<u8>, debug::Info), String> {
+    if !program.expansions.is_shared() {
+        return Err("a compile needs the load's shared projection expansions".to_string());
+    }
+    crate::check_instantiations(program, &world)?;
+    compile_inner(program, world, true).map_err(|e| program.spellings.unlinked(e))
 }
 
 /// Returns the module [`compile`] emits, as WAT (`vyrn emit-wat`), so a test can pin its shape.
@@ -290,12 +308,19 @@ pub fn compile_gen_host(program: &Program) -> Result<Vec<u8>, GenError> {
         typed => typed.to_vec(),
     };
     match refused.is_empty() {
-        true => compile_inner(program, world).map_err(GenError::Failed),
+        true => (compile_inner(program, world, false))
+            .map(|made| made.0)
+            .map_err(GenError::Failed),
         false => Err(GenError::Refused(refused)),
     }
 }
 
-fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec<u8>, String> {
+/// The module, and what a debugger reads of it, empty unless `debug`.
+fn compile_inner(
+    program: &Program,
+    world: Arc<vyrn_lower::World>,
+    debug: bool,
+) -> Result<(Vec<u8>, debug::Info), String> {
     let _cg = vyrn_frontend::prof::phase("codegen");
     // Imports share the function index space with definitions and take its bottom, so the
     // module is made of them once the last is declared.
@@ -468,7 +493,8 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         log_fd: matches!(program.log_sink, LogSink::File(_)).then(|| m.reserve(4, 4)),
         audit,
         profile,
-        named: vyrn_frontend::loader::named_build(),
+        named: debug || vyrn_frontend::loader::named_build(),
+        debug,
         waits,
         seed: Caches::default(),
     };
@@ -1131,7 +1157,29 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         rows.extend((sites.iter()).map(|(f, line, label)| format!("{f}\t{line}\t{label}")));
         m.custom("vyrn:sites", rows.join("\n").into_bytes());
     }
-    m.finish()
+    let state = match debug {
+        true => debug_state(&cx),
+        false => Vec::new(),
+    };
+    let (bytes, funcs) = m.finish_debug()?;
+    Ok((bytes, debug::Info { funcs, state }))
+}
+
+/// The program's module state, by name.
+fn debug_state(cx: &Cx) -> Vec<debug::State> {
+    let mut out: Vec<debug::State> = (cx.program.globals.iter())
+        .filter_map(|g| {
+            let (place, ty) = cx.globals.get(g.name.as_str())?;
+            Some(debug::State {
+                name: cx.program.spellings.written(&g.name).to_string(),
+                file: g.module.as_ref().map(|m| m.to_string()),
+                ty: ty.clone(),
+                at: place.debug(0),
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| (&a.file, &a.name).cmp(&(&b.file, &b.name)));
+    out
 }
 
 /// The end of a waiting export's root, `(word, status)`: a root that returned (status 0) hands
@@ -2050,6 +2098,8 @@ struct Base<'a> {
     profile: bool,
     /// Whether each row's line is kept ([`vyrn_frontend::loader::named_build`]).
     named: bool,
+    /// Whether each body notes where its variables are ([`compile_debug`]).
+    debug: bool,
     /// An audited build emits `std/runtime`'s `audit` calls and `_start`
     /// arms the instrument. Otherwise the calls are dropped and [`wasm::Module::sweep`] takes the
     /// bodies.
@@ -2731,6 +2781,18 @@ enum Place {
     Words(u32),
 }
 
+impl Place {
+    /// The place as a debugger reads it, in a frame whose base the local `base` holds.
+    fn debug(self, base: u32) -> debug::At {
+        match self {
+            Place::Local(l) => debug::At::Local(l),
+            Place::Slot(offset) => debug::At::Slot { base, offset },
+            Place::Static(at) => debug::At::Static(at),
+            Place::Words(l) => debug::At::Words(l),
+        }
+    }
+}
+
 /// The chain a switch is being written as - see [`Fn_::chain_open`].
 struct Chain {
     /// The arm the two-way collapse tests, and its tag; `None` for the chain.
@@ -3104,9 +3166,24 @@ struct Fn_<'a, 'p> {
     handed: std::cell::OnceCell<Vec<bool>>,
     /// A waiting body's point locals; `None` in a body that does not wait.
     resume: Option<Resume>,
+    /// What a debugger was told of each source name in scope ([`Fn_::note`]).
+    notes: Vec<Noted>,
+    /// Where the code of the row last begun starts.
+    row: usize,
     /// The awaited call the row being walked makes, with its point: [`Fn_::core_user_call`] or
     /// [`Fn_::host_wait`] takes it for the row's call.
     awaiting: Option<(u32, &'a Await)>,
+}
+
+/// A source name a debugger was told of.
+struct Noted {
+    name: Name,
+    /// The names in scope before it; it leaves with them.
+    scope: usize,
+    /// Its note ([`Frame::var`]).
+    var: usize,
+    /// Whether the note ended because the value was moved out or released.
+    gone: bool,
 }
 
 /// What the per-name screens ask of the whole body, collected once and kept
@@ -3183,6 +3260,8 @@ fn top_level<'a, 'p>(cx: &'a Cx<'p>) -> Fn_<'a, 'p> {
         lists: Default::default(),
         handed: Default::default(),
         resume: None,
+        notes: Vec::new(),
+        row: 0,
         awaiting: None,
     }
 }
@@ -3328,6 +3407,15 @@ fn lower_body(
         at: b.local(ValType::I32),
         cancelled: b.local(ValType::I32),
     });
+    if let Some(core) = core.as_deref().filter(|_| cx.debug) {
+        let file = core.file.as_ref().map(|m| m.to_string());
+        let speech = cx.program.spellings.speech(None);
+        let name = match f.name.starts_with(LAMBDA) {
+            true => format!("lambda in {}", speech.name(&owner)),
+            false => speech.name(&f.name),
+        };
+        b.debug(name, file, resume.map(|r| r.at));
+    }
     let mut cx_fn = Fn_ {
         ret: sig.ret.clone(),
         // As declared, not resolved: a function returning `Age` validates at its `return`,
@@ -3429,16 +3517,18 @@ fn lower_body(
     // The core's parameters are the declaration's, in order.
     if let Some(core) = cx_fn.core.clone() {
         for (i, n) in core.params.iter().enumerate() {
-            if let Some((_, place, ty)) = cx_fn.scope.get(i) {
-                cx_fn.core_w.at[n.index()] = Some((*place, ty.clone()));
+            if let Some((_, place, ty)) = cx_fn.scope.get(i).cloned() {
+                cx_fn.note(&mut b, *n, place, &ty);
+                cx_fn.core_w.at[n.index()] = Some((place, ty));
             }
         }
     }
 
     // The trap site: a failed check stores its trap-table row and value in these two locals
     // and branches out of the trap block to the one `trapAt` call. One call site per function,
-    // not per check, halved nbody's time under Cranelift.
-    cx_fn.trap_site = Some((b.local(ValType::I32), b.local(ValType::I64)));
+    // not per check, halved nbody's time under Cranelift. A debugger stops in that call, so
+    // its module makes one where each check is, on the check's line.
+    cx_fn.trap_site = (!cx.debug).then(|| (b.local(ValType::I32), b.local(ValType::I64)));
     // A waiting frame's two outer blocks: a suspension branches out of the inner one, past the
     // done exit, to the save of its locals.
     if resume.is_some() {
@@ -4770,7 +4860,7 @@ impl<'p> Fn_<'_, 'p> {
     }
 
     /// Release the sum payload word at `a + off`, the mirror of [`Fn_::copy_word`]. A `String`
-    /// rides in the word; a wider payload is a pointer to a box.
+    /// rides in the word, and a payload of two words in both; any other is a pointer to a box.
     fn rel_word(
         &mut self,
         m: &mut Log,
@@ -4791,8 +4881,9 @@ impl<'p> Fn_<'_, 'p> {
                     .ins(&Instruction::Call(self.cx.rt.free));
                 Ok(())
             }
-            // An `Array` is the word's low half, released where it lies.
-            Word::Ext(ValType::I32) => {
+            // An `Array` is the word's low half, and a `fn` value is two words: each is
+            // released where it lies.
+            Word::Ext(ValType::I32) | Word::Inline2 => {
                 let p = self.addr_local(b, Place::Local(a), off);
                 self.rel_at(m, b, p, pty, line)
             }
@@ -9523,8 +9614,9 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::I64Store(at(off)));
                 Ok(())
             }
-            // An `Array` is the word's low half, copied where it lies.
-            Word::Ext(ValType::I32) => {
+            // An `Array` is the word's low half, and a `fn` value is two words: each is
+            // copied where it lies.
+            Word::Ext(ValType::I32) | Word::Inline2 => {
                 let p = self.addr_local(b, Place::Local(a), off);
                 self.copy_at(m, b, p, pty, line)
             }
@@ -10545,12 +10637,12 @@ impl<'p> Fn_<'_, 'p> {
     fn map_key(&mut self, key_t: &Type, line: usize) -> Result<MapKey, String> {
         Ok(match self.cx.resolve(key_t) {
             Type::Int => MapKey::I64,
-            t @ (Type::Record(_) | Type::Enum(_)) => match ftypes::key_packs(&t, self.cx.types) {
-                Some(true) => MapKey::Pack(self.cx.layout(key_t, line)?.size),
-                _ if matches!(self.cx.repr(key_t, line)?, Repr::Agg(_)) => {
+            t @ (Type::Record(_) | Type::Enum(_)) => match ftypes::key_hashed(&t, self.cx.types) {
+                false => MapKey::Pack(self.cx.layout(key_t, line)?.size),
+                true if matches!(self.cx.repr(key_t, line)?, Repr::Agg(_)) => {
                     MapKey::Impls(self.stride(key_t, line)?)
                 }
-                _ => return unsupported(&format!("a `Map` key of `{key_t}`"), line),
+                true => return unsupported(&format!("a `Map` key of `{key_t}`"), line),
             },
             _ => MapKey::Bytes,
         })
@@ -12169,17 +12261,21 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     }
                     _ => self.bind_payload(b, addr, &sl, &ptys, i, &ty, line, free_box)?,
                 };
-                self.core_bind(*bn, at, ty);
+                self.core_bind(b, *bn, at, ty);
             }
             if resume.is_some() {
                 b.ins(&Instruction::End);
                 self.depth -= 1;
             }
             let to = b.mark();
+            if let (true, Val::Name(n)) = (owns, on) {
+                // The binders hold what the value held.
+                self.note_gone(b, *n);
+            }
             self.core_stmts(m, b, &arm.body[arm.reads(on).len()..], starts[ix])?;
             // A binder's scope is its arm, so its name and its slots go back
             // at the arm's end.
-            self.scope.truncate(scope);
+            self.leave(b, scope);
             if from < to {
                 b.give_back(from, to);
             }
@@ -12291,6 +12387,91 @@ impl<'a, 'p> Fn_<'a, 'p> {
         self.lookup(&info.source, info.line).ok()
     }
 
+    /// Tells a debugger that the source name `n` is at `place` from here on.
+    fn note(&mut self, b: &mut Frame, n: Name, place: Place, ty: &Type) {
+        let info = &self.body().names[n.index()];
+        // A projection inlined at its access site renames its bindings to `@b<tag>.<name>`.
+        if !self.cx.debug || info.source.starts_with('@') {
+            return;
+        }
+        let at = place.debug(b.base());
+        if let Some(var) = b.var(&info.source, &self.cx.sub(ty), at) {
+            self.notes.push(Noted {
+                name: n,
+                scope: self.scope.len(),
+                var,
+                gone: false,
+            });
+        }
+    }
+
+    /// Tells a debugger what row `s` did to the names it moves out, releases or
+    /// stores again. Only a name that owns heap is unreadable after a move.
+    fn note_row(&mut self, b: &mut Frame, s: &St) {
+        if self.notes.is_empty() {
+            return;
+        }
+        // The value of an owned name moves, though the row only reads it.
+        if let St::Let(_, Rhs::Val(Val::Name(n))) = s {
+            self.note_gone(b, *n);
+        }
+        s.operands(&mut |v, how| {
+            if let (Val::Name(n), Use::Hand | Use::Release) = (v, how) {
+                self.note_gone(b, *n);
+            }
+        });
+        let notes = &mut self.notes;
+        if let St::Store {
+            place: vyrn_frontend::core::Place::Name(n),
+            ..
+        } = s
+        {
+            Self::note_back(b, notes.iter_mut().filter(|k| k.name == *n));
+        }
+    }
+
+    /// Tells a debugger that `n` was moved out or released, where it owns heap.
+    fn note_gone(&mut self, b: &mut Frame, n: Name) {
+        if !self.body().names[n.index()].heap {
+            return;
+        }
+        for k in (self.notes.iter_mut()).filter(|k| k.name == n && !k.gone) {
+            b.var_gone(k.var, self.row);
+            k.gone = true;
+        }
+    }
+
+    /// Tells a debugger that the names of `notes` that are gone hold a value again.
+    fn note_back<'n>(b: &mut Frame, notes: impl Iterator<Item = &'n mut Noted>) {
+        for k in notes.filter(|k| k.gone) {
+            if let Some(var) = b.var_back(k.var) {
+                (k.var, k.gone) = (var, false);
+            }
+        }
+    }
+
+    /// The notes whose names hold a value, before rows that leave this path of the body.
+    fn held_notes(&self) -> Vec<usize> {
+        let held = self.notes.iter().enumerate().filter(|(_, k)| !k.gone);
+        held.map(|(i, _)| i).collect()
+    }
+
+    /// Tells a debugger that `held` ([`Fn_::held_notes`]) hold their values on the path
+    /// that did not leave.
+    fn hold_again(&mut self, b: &mut Frame, held: &[usize]) {
+        let notes = self.notes.iter_mut().enumerate();
+        Self::note_back(b, notes.filter(|(i, _)| held.contains(i)).map(|(_, k)| k));
+    }
+
+    /// Leaves the names bound since `scope`, the length [`Fn_::scope`] had.
+    fn leave(&mut self, b: &mut Frame, scope: usize) {
+        self.scope.truncate(scope);
+        while self.notes.last().is_some_and(|k| k.scope >= scope) {
+            let k = self.notes.pop().expect("just seen");
+            b.var_gone(k.var, usize::MAX);
+        }
+    }
+
     /// Marks where row `s` begins ([`Frame::line`]). A row this pass made up has no line and
     /// stays with the row before it.
     fn core_line(&self, b: &mut Frame, s: &St) {
@@ -12338,7 +12519,33 @@ impl<'a, 'p> Fn_<'a, 'p> {
         b.instrument_since(at);
     }
 
+    /// [`Fn_::core_rows`] of the list `ss`. Where the list leaves, what it moved out or
+    /// released is still held on the paths that did not take it.
     fn core_stmts(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        ss: &'a [St],
+        base: u32,
+    ) -> Result<(), String> {
+        let leaves = matches!(
+            ss.last(),
+            Some(St::Return { .. } | St::Break { .. } | St::Continue { .. } | St::Trap)
+        );
+        let held = match leaves {
+            true => self.held_notes(),
+            false => Vec::new(),
+        };
+        self.core_rows(m, b, ss, base)?;
+        // Each row told of the one before it.
+        if let Some(s) = ss.last() {
+            self.note_row(b, s);
+        }
+        self.hold_again(b, &held);
+        Ok(())
+    }
+
+    fn core_rows(
         &mut self,
         m: &mut Log,
         b: &mut Frame,
@@ -12384,6 +12591,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 continue;
             }
             if let Some(j) = last {
+                self.note_row(b, &ss[j]);
                 core_row_done(b, &self.core_w, &ss[j], mark);
                 self.core_give_back(b, &mut due, &ends[j]);
             }
@@ -12394,6 +12602,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             let first = firsts.get(i).copied().unwrap_or(0);
             self.awaiting = s.awaits().map(|c| (first + 1, c));
             (last, mark) = (Some(i), b.mark());
+            self.row = b.here();
             self.core_line(b, s);
             self.core_site(m, b, s);
             if let St::Store {
@@ -12473,7 +12682,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                     place
                                 }
                             };
-                            self.core_bind(*n, place, body.names[n.index()].ty.clone());
+                            self.core_bind(b, *n, place, body.names[n.index()].ty.clone());
                             continue;
                         }
                         let Some((place, _)) = self.core_place(*x) else {
@@ -12491,7 +12700,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         if back.is_none() {
                             self.core_hand_slot(&ends, *x, *n);
                         }
-                        self.core_bind(*n, place, body.names[n.index()].ty.clone());
+                        self.core_bind(b, *n, place, body.names[n.index()].ty.clone());
                     }
                 }
                 // The head of a `for` over a stream: the element goes into a
@@ -12515,7 +12724,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     let place = self.place_for(b, &r, line)?;
                     let has = self.stream_next(m, b, src, place, &elem, line)?;
                     self.core_w.pulled[n.index()] = Some((place, elem));
-                    self.core_bind(*n, Place::Local(has), Type::Bool);
+                    self.core_bind(b, *n, Place::Local(has), Type::Bool);
                 }
                 St::Let(n, Rhs::Read(vyrn_frontend::core::Place::Elem(s, c)))
                     if self.core_pulls(s) =>
@@ -12527,7 +12736,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     }) else {
                         return internal("an element read of a stream no pull wrote", line);
                     };
-                    self.core_bind(*n, place, ty);
+                    self.core_bind(b, *n, place, ty);
                 }
                 // The store that puts the rebuilt receiver back, which the
                 // rebuild already wrote.
@@ -12558,7 +12767,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                     Place::Local(self.addr_local(b, Place::Local(l), off))
                                 }
                             };
-                            self.core_bind(*n, place, ty);
+                            self.core_bind(b, *n, place, ty);
                         }
                         continue;
                     }
@@ -12568,6 +12777,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         let dest = Dest::Addr(self.core_out(line)?, 0);
                         let ty = self.ret_ty.clone();
                         self.core_make(m, b, dest, &ty, rhs, taken, line)?;
+                        let out = Place::Local(self.core_out(line)?);
+                        self.note(b, *n, out, &ty);
                         self.core_w.landed = Some(*n);
                         continue;
                     }
@@ -12579,7 +12790,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         let l = b.local(*v);
                         self.array_word(m, b, &inner, vs, taken, line)?;
                         b.ins(&Instruction::LocalSet(l));
-                        self.core_bind(*n, Place::Local(l), ty);
+                        self.core_bind(b, *n, Place::Local(l), ty);
                         continue;
                     }
                     if !matches!(r, Repr::Agg(_)) {
@@ -12591,7 +12802,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     };
                     let dest = Dest::of(place).expect("a slot is a destination");
                     self.core_make(m, b, dest, &ty, rhs, taken, line)?;
-                    self.core_bind(*n, place, ty);
+                    self.core_bind(b, *n, place, ty);
                 }
                 // A layout taken out of a field in part position: the header moves to the part's
                 // offset, as `consume t.d` in a literal does, and the field is the hole the
@@ -12639,7 +12850,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         return internal("an address with no local", line);
                     };
                     b.ins(&Instruction::LocalSet(l));
-                    self.core_bind(*n, Place::Local(l), ty);
+                    self.core_bind(b, *n, Place::Local(l), ty);
                 }
                 // A literal's growable array: `@list` takes the literal, which was made in its
                 // heap buffer, so the name takes its place.
@@ -12658,7 +12869,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         return internal("a list of a literal with no place", info.line);
                     };
                     self.core_hand_slot(&ends, x, *n);
-                    self.core_bind(*n, place, info.ty.clone());
+                    self.core_bind(b, *n, place, info.ty.clone());
                 }
                 // A move of a layout: the name takes the moved name's place and slot extent.
                 St::Let(n, Rhs::Val(Val::Name(x))) if self.core_renames(*n).is_some() => {
@@ -12667,7 +12878,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         return internal("a move of a name with no place", info.line);
                     };
                     self.core_hand_slot(&ends, *x, *n);
-                    self.core_bind(*n, place, info.ty.clone());
+                    self.core_bind(b, *n, place, info.ty.clone());
                 }
                 St::Let(n, _) if self.core_copies(*n).is_some() => {
                     let line = body.names[n.index()].line;
@@ -12684,7 +12895,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     let (_, off) = self.core_addr(m, b, &p, line)?;
                     self.core_step(b, off);
                     agg_landed(b, l.size, false);
-                    self.core_bind(*n, Place::Slot(slot), ty);
+                    self.core_bind(b, *n, Place::Slot(slot), ty);
                 }
                 // An aggregate call result, written through the out-pointer ([`Fn_::out_ptr`])
                 // into the binding's slot, into the caller's storage when the next `return`
@@ -12783,14 +12994,18 @@ impl<'a, 'p> Fn_<'a, 'p> {
                             self.core_w.slot.set(*n, Some((from, b.mark())));
                             let a = b.local(ValType::I32);
                             b.ins(&Instruction::LocalSet(a));
-                            self.core_bind(*n, Place::Local(a), ty);
+                            self.core_bind(b, *n, Place::Local(a), ty);
                         }
                         (Some(_), place) => {
                             agg_landed(b, l.size, used);
                             match place {
-                                Some(place) => self.core_bind(*n, place, ty),
+                                Some(place) => self.core_bind(b, *n, place, ty),
                                 None if part.is_some() => {}
-                                None => self.core_w.landed = Some(*n),
+                                None => {
+                                    let out = Place::Local(self.core_out(line)?);
+                                    self.note(b, *n, out, &body.names[n.index()].ty);
+                                    self.core_w.landed = Some(*n);
+                                }
                             }
                         }
                     }
@@ -12823,8 +13038,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         self.core_hand_slot(&ends, *x, *n);
                     }
                     // A temporary the next statement reads once, first, and nothing else reads
-                    // stays on the operand stack. Every other name takes a local, in row order.
-                    if info.binding.is_none() && self.core_holds(ss, i, *n) {
+                    // stays on the operand stack. Every other name takes a local, in row order,
+                    // and so does one the source names where a debugger reads it.
+                    let read = self.cx.debug && !info.source.starts_with('@');
+                    if info.binding.is_none() && !read && self.core_holds(ss, i, *n) {
                         self.core_w.held = Some(*n);
                         continue;
                     }
@@ -12837,7 +13054,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         return internal("a core `let` of an aggregate", line);
                     };
                     b.ins(&Instruction::LocalSet(l));
-                    self.core_bind(*n, place, info.ty.clone());
+                    self.core_bind(b, *n, place, info.ty.clone());
                     if let (true, Some(site)) = (info.grows, info.binding) {
                         let literal = matches!(rhs, Rhs::Val(Val::Lit(Lit::Str(_))));
                         self.core_word(b, *n, l, site, literal);
@@ -12881,7 +13098,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                             let Place::Local(l) = self.place_for(b, &r, *line)? else {
                                 return internal("a core store of an aggregate", *line);
                             };
-                            self.core_bind(*n, Place::Local(l), ty.clone());
+                            self.core_bind(b, *n, Place::Local(l), ty.clone());
                             (l, ty)
                         }
                     };
@@ -13009,7 +13226,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     self.loops.push((brk, cont, self.regions.len()));
                     let scope = self.scope.len();
                     let r = self.core_stmts(m, b, inner, first);
-                    self.scope.truncate(scope);
+                    self.leave(b, scope);
                     self.loops.pop();
                     self.core_w.over.truncate(over);
                     r?;
@@ -13055,7 +13272,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     } else {
                         self.core_stmts(m, b, inner, first)?;
                     }
-                    self.scope.truncate(scope);
+                    self.leave(b, scope);
                 }
                 St::Return { value, line, .. } => {
                     match (value, self.ret.out().map(|l| l.size)) {
@@ -13265,6 +13482,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
         r: Resume,
         rows: &'a [St],
     ) -> Result<(), String> {
+        // What this edge releases still holds its value where the wait went on.
+        let (held, row) = (self.held_notes(), self.row);
         self.core_stmts(m, b, rows, 0)?;
         self.exit_regions_above(b, 0, true)?;
         b.ins(&Instruction::I32Const(1));
@@ -13273,6 +13492,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
             b.ins(&zero(v));
         }
         b.ins(&Instruction::Br(self.depth));
+        self.hold_again(b, &held);
+        self.row = row;
         Ok(())
     }
 
@@ -14092,7 +14313,13 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let ty = self.core_ty(v, &Type::Int);
                 self.core_val(m, b, v, &ty, line)?;
                 match ret {
-                    Type::Unit => self.print_value(b, &ty, line)?,
+                    Type::Unit => {
+                        self.print_value(b, &ty, line)?;
+                        // A program that stops shows what it printed before.
+                        if self.cx.debug {
+                            flush(b, self.cx.rt.write_all);
+                        }
+                    }
                     _ => self.str_value(b, &ty, line)?,
                 }
                 return Ok(ret.clone());
@@ -14945,7 +15172,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             self.core_stmts(m, b, if on_then { els } else { then }, first)?;
             self.core_w.stacked.pop();
             self.core_w.held = Some(n);
-            self.scope.truncate(mark);
+            self.leave(b, mark);
             self.core_give_back(b, due, &ends[i]);
             let mut j = i + 1;
             while let Some(x) = self.core_passes(ss, j) {
@@ -14970,11 +15197,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
         }));
         self.depth += 1;
         self.core_stmts(m, b, then, first)?;
-        self.scope.truncate(mark);
+        self.leave(b, mark);
         if !els.is_empty() {
             b.ins(&Instruction::Else);
             self.core_stmts(m, b, els, first + list_points(then))?;
-            self.scope.truncate(mark);
+            self.leave(b, mark);
         }
         self.depth -= 1;
         b.ins(&Instruction::End);
@@ -15317,7 +15544,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             _ => return internal("a value in locals this walk does not make", line),
         }
-        self.core_bind(n, Place::Words(first), ty);
+        self.core_bind(b, n, Place::Words(first), ty);
         Ok(())
     }
 
@@ -15355,7 +15582,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         }
         let first = fl.locals(b);
         fl.set(b, first);
-        self.core_bind(n, Place::Words(first), ty);
+        self.core_bind(b, n, Place::Words(first), ty);
         Ok(())
     }
 
@@ -16266,7 +16493,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let ty = self.body().names[n.index()].ty.clone();
         let r = self.cx.repr(&ty, line)?;
         let off = self.core_slot(b, n, &r, line)?;
-        self.core_bind(n, Place::Slot(off), ty);
+        self.core_bind(b, n, Place::Slot(off), ty);
         Ok(())
     }
 
@@ -16338,10 +16565,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
 
     /// Binds the core name `n` at `place`. A name with a
     /// [`NameInfo::binding`] also goes on the scope.
-    fn core_bind(&mut self, n: Name, place: Place, ty: Type) {
+    fn core_bind(&mut self, b: &mut Frame, n: Name, place: Place, ty: Type) {
         let body = self.body();
         let info = &body.names[n.index()];
         self.core_w.at[n.index()] = Some((place, ty.clone()));
+        self.note(b, n, place, &ty);
         if info.binding.is_some() {
             self.scope.push((info.source.clone(), place, ty));
         }
@@ -18169,6 +18397,7 @@ mod tests {
             )),
             types: Box::leak(Box::default()),
             oracle: None,
+            debug: false,
             sigs: HashMap::new(),
             gen: None,
             generics: HashMap::new(),

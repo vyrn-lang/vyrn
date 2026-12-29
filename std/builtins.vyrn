@@ -58,7 +58,7 @@ impl<K, V> Index for Map<K, V> {
 }
 
 /// `m[k] = v` inserts or updates the value at `k`. Afterwards the map holds
-/// `k`, and holds every other key exactly where it held it before.
+/// `k`, and holds every other key exactly if it held it before.
 impl<K, V> IndexStore for Map<K, V> {
     intrinsic fn atSet(modify self, k: K) -> modify V where K: LawfulHash => self.has(k) && forall j: K, j != k ==> self.has(j) == old(self).has(j)
 }
@@ -643,7 +643,7 @@ impl BitNot for UInt64 {
     intrinsic fn bitNot(self) -> UInt64
 }
 
-/// `a << b` on an integer shifts left, and traps where `b` is not under the width.
+/// `a << b` on an integer shifts left, and traps if `b` is not under the width.
 impl Shl for Int8 {
     intrinsic fn shl(self, other: Int8) -> Int8
 }
@@ -676,7 +676,7 @@ impl Shl for UInt64 {
     intrinsic fn shl(self, other: UInt64) -> UInt64
 }
 
-/// `a >> b` on an integer shifts right, and traps where `b` is not under the width.
+/// `a >> b` on an integer shifts right, and traps if `b` is not under the width.
 impl Shr for Int8 {
     intrinsic fn shr(self, other: Int8) -> Int8
 }

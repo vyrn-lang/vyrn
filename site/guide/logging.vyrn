@@ -1,4 +1,3 @@
-// The root module sets the threshold and the stream for the whole program.
 import { print } from "std/io"
 
 logging { level: info, sink: stdout }

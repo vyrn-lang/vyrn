@@ -3797,3 +3797,195 @@ fn main() -> Int64 {
     let want = "new\n50\nnew\n8 4100\nin place\n9\nnew\nin place\n5\n";
     assert_eq!(audited_run("opview", src), (Some(0), want.to_string()));
 }
+
+/// What each program of [`PAYLOADS`] starts with: unions of its own that hold a function
+/// value, and the functions the shapes share.
+const PAYLOAD_HEAD: &str = r#"import { print } from "std/io"
+type Run = { f: fn(Int64) -> Int64 }
+type Both = { n: Int64, f: fn(Int64) -> Int64, g: fn(Int64) -> Int64, s: String }
+type Quiet = { why: String }
+type Act = Run | Both | Quiet
+type Slot = { w: Option<fn(Int64) -> Int64>, k: Int64 }
+type Late = { v: lazy String, n: Int64 }
+type Idle = {}
+type Page = Late | Idle
+
+let mut held: Option<fn(Int64) -> Int64> = None
+
+fn adds(s: String) -> fn(Int64) -> Int64 { return x -> x + s.byteLength }
+fn ran(w: Option<fn(Int64) -> Int64>) -> Int64 { return match w { Some(f) => f(1), None => 0 } }
+fn act(a: Act) -> Int64 {
+    return match a { Run(f) => f(1), Both(n, f, g, s) => f(n) + g(n), Quiet(q) => q.byteLength }
+}
+fn made(s: String, ok: Bool) -> Result<fn(Int64) -> Int64, String> {
+    if ok { return Ok(adds(s)) }
+    return Err("no \{s}")
+}
+fn tried(s: String) -> Result<Int64, String> {
+    let f = made(s, true)?
+    return Ok(f(2))
+}
+"#;
+
+/// A shape that holds a two-word payload, what its program adds to [`PAYLOAD_HEAD`], the body of
+/// its `main` and what it prints.
+const PAYLOADS: &[(&str, &str, &str, &str)] = &[
+    (
+        "a local",
+        "",
+        r#"let w: Option<fn(Int64) -> Int64> = Some(x -> x + t.byteLength)"#,
+        "",
+    ),
+    (
+        "a store in a loop",
+        "",
+        r#"let mut w: Option<fn(Int64) -> Int64> = None
+    for i in 0..1000 { let s = "\{i}"  w = Some(x -> x + s.byteLength) }
+    print(ran(w))"#,
+        "4\n",
+    ),
+    (
+        "module state",
+        "",
+        r#"for i in 0..12 { let s = "\{i}"  held = Some(x -> x + s.byteLength) }
+    print(ran(held))
+    held = None"#,
+        "3\n",
+    ),
+    (
+        "a field",
+        "",
+        r#"let mut r = Slot { w: Some(adds(t)), k: 1 }
+    r.w = Some(adds("\{123}"))
+    let c = r.copy()
+    print(ran(r.w) + ran(c.w))"#,
+        "8\n",
+    ),
+    (
+        "an array",
+        "",
+        r#"let mut xs: Array<Option<fn(Int64) -> Int64>> = [None]
+    xs.push(Some(adds(t)))
+    xs[0] = Some(adds("\{12}"))
+    xs[0] = Some(adds("\{123}"))
+    print(ran(xs[0]) + ran(xs[1]))
+    let last = xs.pop()"#,
+        "14\n",
+    ),
+    (
+        "a map",
+        "",
+        r#"let mut m: Map<String, Option<fn(Int64) -> Int64>> = [:]
+    m["k"] = Some(adds(t))
+    m["k"] = Some(adds("\{123}"))
+    print(m.length)"#,
+        "1\n",
+    ),
+    (
+        "a copy",
+        "",
+        r#"let w = Some(adds(t))
+    let c = w.copy()
+    print(ran(w) + ran(c))"#,
+        "20\n",
+    ),
+    (
+        "an `Option` in an `Option`",
+        "",
+        r#"let w = Some(Some(adds(t)))
+    let c = w.copy()
+    print(match c { Some(i) => ran(i), None => 0 })"#,
+        "10\n",
+    ),
+    (
+        "a `Result`",
+        "",
+        r#"let a = made(t, true)
+    let b = made(t, false)
+    print(match b { Ok(f) => 0, Err(m) => m.byteLength })
+    print(match tried(t) { Ok(n) => n, Err(m) => 0 })"#,
+        "12\n11\n",
+    ),
+    (
+        "a union of the program's own",
+        "",
+        r#"let a: Act = Run { f: adds(t) }
+    let mut b: Act = Both { n: 1, f: adds(t), g: adds(t), s: "\{5}" }
+    let c = b.copy()
+    b = Quiet { why: "\{1234}" }
+    print(act(a) + act(b) + act(c))"#,
+        "34\n",
+    ),
+    (
+        "a `lazy` field",
+        "",
+        r#"let p: Page = Late { v: () -> "\{t}x", n: 1 }"#,
+        "",
+    ),
+    (
+        "a body that waits",
+        r#"import { sleep } from "std/task"
+fn waited(f: consume fn(Int64) -> Int64) -> Int64 {
+    let h: Option<fn(Int64) -> Int64> = Some(f)
+    await sleep(1)
+    let c = h.copy()
+    await sleep(1)
+    return ran(h) + ran(c)
+}
+"#,
+        r#"print(await waited(adds(t)))"#,
+        "20\n",
+    ),
+    (
+        "a result of another thread",
+        r#"import { parMap } from "std/par"
+"#,
+        r#"let mut ns: Array<Int64> = []
+    for i in 0..5000 { ns.push(i) }
+    let mut sum = 0
+    for w in parMap(ns, n -> Some(adds("\{n}"))) { sum += ran(w) }
+    print(sum)"#,
+        "23890\n",
+    ),
+    (
+        "a record of two numbers with a `release`",
+        r#"type Door = { a: Int64, b: Int64 }
+
+impl Owned for Door {
+    fn release(consume self) { print("shut \{self.a}") }
+}
+"#,
+        r#"let mut d: Option<Door> = Some(Door { a: 1, b: 0 })
+    d = None
+    let e: Option<Door> = Some(Door { a: 2, b: 0 })
+    print("end")"#,
+        "shut 1\nend\nshut 2\n",
+    ),
+];
+
+/// A payload that rides in a union as two words is released and copied by its own type, whatever
+/// the union and wherever it lies.
+#[test]
+fn a_payload_of_two_words_is_released_and_copied() {
+    let dir = common::scratch("two-words");
+    for (shape, top, body, want) in PAYLOADS {
+        let file = dir.join("s.vyrn");
+        let source = format!(
+            "{PAYLOAD_HEAD}{top}\nfn main() -> Int64 {{\n    let t = \"captured\\{{1}}\"\n    {body}\n    return 0\n}}\n"
+        );
+        std::fs::write(&file, source).unwrap();
+        let run = Command::new(env!("CARGO_BIN_EXE_vyrn"))
+            .env("VYRN_LEAK_CHECK", "1")
+            .arg("run")
+            .arg(&file)
+            .output()
+            .expect("vyrn run");
+        let out = String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n");
+        let err = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(
+            (run.status.code(), out.as_str(), err.as_ref()),
+            (Some(0), *want, ""),
+            "{shape}"
+        );
+    }
+}
