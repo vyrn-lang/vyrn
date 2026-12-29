@@ -20,7 +20,7 @@ use vyrn_frontend::ast::Bound;
 use vyrn_frontend::ast::{
     ArmBody, At, BinOp, Binder, Block, CallForm, Capability, Expr, FnId, Function, Head, Id,
     Intrinsic, Kind, LambdaBody, Literal, Mark, MethodId, MethodSig, NodeId, Pattern, Program,
-    Sign, SourceBody, Speech, Step, Stmt, Type, TypeDecl, UnOp, TUPLE,
+    Sign, SourceBody, Speech, Step, Stmt, Turns, Type, TypeDecl, UnOp, TUPLE,
 };
 use vyrn_frontend::declared::{CapsOf, NameMemo, Owned};
 use vyrn_frontend::diagnostics::{Diagnostic, Fix};
@@ -40,8 +40,8 @@ use crate::{Instance, NodeTypes, OutsideBody, World};
 use vyrn_frontend::core::check::{Ensures, Guard, Invariant, Promise, Raises, Verdict};
 use vyrn_frontend::core::{
     count_reads, names_in, rows, Arg, Arm, AtRead, Await, Body, BorrowKind, Callee, Cand, Copied,
-    Ctor, Facts, Forked, Lit, Memory, Name, NameInfo, NotOwned, Old, Op, Opaque, Payload, Place,
-    ReadFrom, Rhs, Said, Site, Span, Spelled, St, Target, Test, Use, Val, Walk,
+    Ctor, Facts, Forked, Lanes, Lit, Memory, Name, NameInfo, NotOwned, Old, Op, Opaque, Payload,
+    Place, ReadFrom, Rhs, Said, Site, Span, Spelled, St, Target, Test, Use, Val, Walk,
 };
 use vyrn_frontend::rule;
 use vyrn_frontend::rules::{DeclName, Rule};
@@ -4785,6 +4785,7 @@ impl<'a> Builder<'a> {
                     body: l,
                     site: sid,
                     invariant,
+                    lanes: None,
                 });
             }
             Stmt::ForIn {
@@ -4792,13 +4793,29 @@ impl<'a> Builder<'a> {
                 iter,
                 body,
                 line,
-                consuming,
+                turns,
                 col: _,
                 id: _,
             } => {
+                let consuming = &(*turns == Turns::Consume);
                 let mut ity = self.ty_of(iter)?.into_owned();
                 if let Some(ends) = iter.as_range() {
                     return self.for_range(var, ends, ity, body, *line, sid, out);
+                }
+                let lanes = vyrn_frontend::types::lanes_impl(&self.program.impls, &ity);
+                if let (Turns::AtOnce, None) | (Turns::Borrow | Turns::Consume, Some(_)) =
+                    (turns, &lanes)
+                {
+                    let ([t], []) = self.body.speech().say([&ity], []);
+                    let refusal = match turns {
+                        Turns::AtOnce => rule!(ParallelNeedsLanes, t),
+                        _ => rule!(ForOverLanes, t),
+                    };
+                    self.body.mistyped.push(Said::of(*line, iter, refusal));
+                    return gap("a loop over what it does not walk", *line);
+                }
+                if let Some((_, members)) = lanes {
+                    return self.for_lanes(var, (iter, ity, members), body, *line, sid, out);
                 }
                 // A user container's element is what its `nth` projection
                 // yields. A `for` over a map walks a snapshot of its keys, the
@@ -5069,6 +5086,7 @@ impl<'a> Builder<'a> {
                     body: l,
                     site: sid,
                     invariant: None,
+                    lanes: None,
                 });
                 if streaming {
                     self.frame.stream_loops.pop();
@@ -5391,6 +5409,7 @@ impl<'a> Builder<'a> {
             body: l,
             site: NodeId::NONE,
             invariant: None,
+            lanes: None,
         });
     }
 
@@ -5983,6 +6002,23 @@ impl<'a> Builder<'a> {
         r
     }
 
+    /// A call of `member`, a flattened member of an `impl` for `ty`, on `recv`, which
+    /// answers how many turns a `for` over it takes.
+    fn counted(&self, member: String, recv: Val, ty: &Type) -> Rhs {
+        let solved = self.impl_args(&member, [Some(Cow::Borrowed(ty))], None, &[]);
+        Rhs::Call {
+            kind: (self.fn_id(&member).filter(|_| solved.is_some()))
+                .map_or(Callee::Method, Callee::Fn),
+            callee: member,
+            args: vec![(Arg::Val(recv), Capability::Read)],
+            write_back: false,
+            ret: Some(Type::Int),
+            solved: solved.unwrap_or_default(),
+            targets: Vec::new(),
+            awaits: None,
+        }
+    }
+
     /// The length a `for` over `it` walks to: a header read for a built-in
     /// container, the `Iterate` impl's `size` for a user one.
     fn length_of(&self, it: Name, ity: &Type, line: usize) -> Result<Rhs, Gap> {
@@ -5994,20 +6030,7 @@ impl<'a> Builder<'a> {
                 field(prelude::LENGTH)
             }
             _ => match vyrn_frontend::types::iterate_impl(&self.program.impls, ity) {
-                Some((_, size, _)) => {
-                    let solved = self.impl_args(&size, [Some(Cow::Borrowed(ity))], None, &[]);
-                    Rhs::Call {
-                        kind: (self.fn_id(&size).filter(|_| solved.is_some()))
-                            .map_or(Callee::Method, Callee::Fn),
-                        callee: size,
-                        args: vec![(Arg::Val(Val::Name(it)), Capability::Read)],
-                        write_back: false,
-                        ret: Some(Type::Int),
-                        solved: solved.unwrap_or_default(),
-                        targets: Vec::new(),
-                        awaits: None,
-                    }
-                }
+                Some((_, size, _)) => self.counted(size, Val::Name(it), ity),
                 None => return gap("a `for` over a container with no length", line),
             },
         })
@@ -6037,6 +6060,49 @@ impl<'a> Builder<'a> {
         let i = end(self, a)?;
         let n = end(self, b)?;
         self.drop_since(mark, out);
+        self.for_count(var, (i, n), ty, body, line, sid, None, out)
+    }
+
+    /// `parallel var in run { body }` over a value that implements `Lanes`: a count from 0 to
+    /// what `turns`, its flattened member, answers, on as many threads as `jobs` does.
+    #[allow(clippy::too_many_arguments)]
+    fn for_lanes(
+        &mut self,
+        var: &str,
+        (iter, ity, [turns, jobs]): (&'a Expr, Type, [String; 2]),
+        body: &'a Block,
+        line: usize,
+        sid: NodeId,
+        out: &mut Vec<St>,
+    ) -> Result<(), Gap> {
+        let mark = self.frame.after.len();
+        let run = self.read_val(iter, out)?;
+        let count = self.counted(turns, run.clone(), &ity);
+        let most = self.counted(jobs, run, &ity);
+        let jobs = self.temp(Type::Int, line);
+        out.push(St::Let(jobs, most));
+        let n = self.temp(Type::Int, line);
+        out.push(St::Let(n, count));
+        let i = self.temp(Type::Int, line);
+        out.push(St::Let(i, Rhs::Val(Val::Lit(Lit::Int(0)))));
+        self.drop_since(mark, out);
+        self.for_count(var, (i, n), Type::Int, body, line, sid, Some(jobs), out)
+    }
+
+    /// The loop of [`Builder::for_range`] from the value of `i` up to that of `n`. Its
+    /// turns may run at once, on as many threads as `jobs` holds, where that is given.
+    #[allow(clippy::too_many_arguments)]
+    fn for_count(
+        &mut self,
+        var: &str,
+        (i, n): (Name, Name),
+        ty: Type,
+        body: &'a Block,
+        line: usize,
+        sid: NodeId,
+        jobs: Option<Name>,
+        out: &mut Vec<St>,
+    ) -> Result<(), Gap> {
         let mut l = Vec::new();
         let c = self.temp(Type::Bool, line);
         let test = Rhs::Prim(
@@ -6071,6 +6137,12 @@ impl<'a> Builder<'a> {
             body: l,
             site: sid,
             invariant: None,
+            lanes: jobs.map(|jobs| Lanes {
+                turn: x,
+                counter: i,
+                count: n,
+                jobs,
+            }),
         });
         self.drops_at(Exit::Scrutinee, sid, out)
     }
@@ -11952,7 +12024,7 @@ fn proves(b: &Body, proved: &dyn Fn(&Type) -> bool) -> bool {
                     St::Loop {
                         invariant: Some(_),
                         ..
-                    }
+                    } | St::Loop { lanes: Some(_), .. }
                 ) || ruled.is_some_and(|r| proved(&b.names[r.index()].ty))
                     || s.lists().any(|l| any(l, b, proved))
             })
@@ -12026,6 +12098,7 @@ fn typed(
     let (out, seen) = (&mut r.typed, &mut r.seen);
     let mut found = crate::typed::stores(top, &rules, seen);
     found.extend(crate::typed::loops(top, seen));
+    found.extend(crate::lanes::refused(top));
     found.extend(crate::typed::logic_values(top, &|t| program.logic_type(t)));
     // One sentence per line: a declaration's predicate is also the body
     // of its constructor, and the instances of a generic function share
@@ -12079,7 +12152,10 @@ fn typed(
         for f in body.frames() {
             for (s, _) in rows(&f.stmts) {
                 let St::Check(c) = s else { continue };
-                if c.verdict == Verdict::Proved || !(proved || c.rule.proof()) {
+                if c.verdict == Verdict::Proved
+                    || c.rule == Raises::Near
+                    || !(proved || c.rule.proof())
+                {
                     continue;
                 }
                 let why = crate::insight::said(&c.why, f, &named);
@@ -12113,6 +12189,7 @@ fn typed(
                         let ty = &f.names[record.index()].ty;
                         rule!(ValueFieldUnproved, ty, why)
                     }
+                    Raises::Lane => rule!(LaneApart, window = inv(), why),
                     Raises::Payload => {
                         let name = f.spelled(&f.name);
                         rule!(PayloadUnshown, name, clause = inv(), why)
@@ -12588,6 +12665,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                         say(&mut waiting, line, rule);
                     }
                     for (line, rule) in judged.bound_rules(i, &sources) {
+                        say(&mut bounds, line, rule);
+                    }
+                    for (line, rule) in judged.lane_rules(i, &sources) {
                         say(&mut bounds, line, rule);
                     }
                 };

@@ -5521,6 +5521,7 @@ impl<'a> Checker<'a> {
                         (None, t) if let Some((key, _)) = t.map_of() => key.clone(),
                         _ => Type::Int,
                     },
+                    _ if crate::types::lanes_impl(self.impls, &ity).is_some() => Type::Int,
                     _ => {
                         // A user container's element is what its `nth` yields,
                         // looked up by the declared type.

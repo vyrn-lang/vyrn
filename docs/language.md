@@ -22,7 +22,7 @@ fn main() -> Int64 {
 - A statement ends at the end of its line. `;` is an optional separator, so `let x = 1; let y = 2` is two statements.
 - `//` starts a comment. `///` is a documentation comment on the declaration that follows, or on a field of its outermost record; `vyrn doc`, editor hover, `jsonSchema` and `@cli` help read it. There are no block comments.
 - Names are lowerCamelCase for values and functions, UpperCamelCase for types and variants.
-- Keywords: `fn let mut if else while for in drop protocol import export impl self return true false type where match region break continue`. The words `gen`, `extern`, `test`, `bench`, `contract`, `logging`, `read`, `modify`, `consume`, `await`, `fork`, `lazy` and `as` are keywords only where the grammar expects them.
+- Keywords: `fn let mut if else while for in drop protocol import export impl self return true false type where match region break continue`. The words `gen`, `extern`, `test`, `bench`, `contract`, `logging`, `read`, `modify`, `consume`, `await`, `fork`, `lazy`, `parallel` and `as` are keywords only where the grammar expects them.
 
 Literals:
 
@@ -307,7 +307,7 @@ fn area(s: Shape) -> Int64 {
 - A record without its own method answers with the one union that lists it: `Circle(2).area()` calls the `area` of `impl Shape`. Two unions that both have the member leave the call refused, and so does a method that takes `modify self`, because it could write another member into the record's place.
 - A member is never read as another by its fields: with `let mut l = Debug`, a later `l = Info` is refused, and `let mut l: Level = Debug` takes both. Outside a union two records fit by shape. The union that counts is one declared in the module of either record or in the module that uses them.
 - `type Locale = En`, with `En` a record, is the union of that one member, so a list of cases may start with one.
-- `impl Run for Device {}` with no members gives the union `Device = Gpu | Cpu` each member type's own: a call matches on the value and calls the `run` of the record it holds (`examples/unionimpls.vyrn`). It is refused where a member type has no impl of the protocol, and where the protocol fixes an associated type or constant, states a `where` clause, declares a projection or a member without `self`, or names `Self` other than as the receiver or the whole result. The records' private fields stay private: no module that calls a given member needs them. A member that only reads or modifies `self` is given for records whose fields own no memory, because the call would copy them. A protocol that derives its members, such as `Eq`, derives them for the union as before.
+- `impl Run for Device {}` with no members gives the union `Device = Gpu | Cpu` each member type's own: a call matches on the value and calls the `run` of the record it holds (`examples/unionimpls.vyrn`). It is refused where a member type has no impl of the protocol, and where the protocol fixes an associated type or constant, states a `where` clause about `self`, declares a projection or a member without `self`, or names `Self` other than as the receiver or the whole result. The records' private fields stay private: no module that calls a given member needs them. A member that only reads or modifies `self` is given for records whose fields own no memory, because the call would copy them. A protocol that derives its members, such as `Eq`, derives them for the union as before.
 - A union takes impls, derived ones too, and may be recursive and generic. `Array<Circle>` is no `Array<Shape>`, because the elements are stored differently.
 - Crossing into a union moves the record's fields beside a tag, so a value that is only read is refused where it would be kept, as in any other move: write `.copy()`. A `read` parameter takes it as it is.
 
@@ -623,6 +623,53 @@ fn squares(xs: Array<Int64>) -> Array<Int64> {
 - No memory is shared. A job's captures and elements are copied to the thread, and its result is copied back, so a job must cost more than its copies. A plain loop adds an `Array<Float64>` faster than any split of it.
 - A trap is the one a sequential run reports: the first in the order of the elements.
 - `workers()` is the number of threads the host offers. `VYRN_WORKERS` sets it; the default is what the machine has. A browser page, a generator and a job itself have one, and then every call runs where it stands.
+
+#### Parallel loops
+
+`parallel i in dev.lanes(n) { .. }` runs its body once for each `i` from 0 up to
+`n`, several turns at once. `dev` is a device of `std/kernels`:
+
+```vyrn
+import { Cpu, Kernels } from "std/kernels"
+
+fn move(cpu: Cpu, x: modify Array<Int64>, v: Array<Int64>) {
+    parallel i in cpu.lanes(x.length) {
+        x[i] += v[i]
+    }
+}
+```
+
+The result is what the same loop gives with `for`, whatever the number of
+threads. For that, each turn may write only its own elements of an array from
+outside the loop, and the compiler must be able to prove it. The first write of
+an array says which elements are a turn's:
+
+| First write | Elements of turn `i` |
+|---|---|
+| `x[i + c]` | that one |
+| `x[4 * i]` | the 4 from `4 * i` |
+| `x[i * w + k]` | the row of `w` from `i * w` |
+
+A turn may read any array the loop does not write, and its own elements of one
+the loop writes. These are refused:
+
+- an access that may reach another turn's elements
+- a write of any other name from outside the loop
+- a read of a whole array the loop writes
+- `break`, `return` or `?` out of the loop
+- a turn that prints, reads module state or has another effect than to
+  allocate, trap or loop
+
+If a turn traps, the program stops with the trap of the first such turn in
+order.
+
+Threads share no memory, so each run of turns is copied to a thread and its
+elements are copied back. Of an array the loop only reads, a thread gets the
+part near its turns if every index is proved to be there, otherwise the whole
+array. So a loop gains when a turn computes much more than it reads: 1,000
+turns that count the words of a page do, and `x[i] += v[i]` is faster with `for`.
+
+`for` always runs its turns one after another, and takes no `dev.lanes(n)`.
 
 ### Lazy fields
 

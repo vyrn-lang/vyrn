@@ -1285,6 +1285,48 @@ fn census() -> Vec<Row> {
             "`mark` is the allocator of a `region`, and its type `Mark` is no record or union",
             Kernel::Elsewhere,
         ),
+        row(
+            "r395_two_turns_may_meet_at_one_element.vyrn",
+            "an element another turn of a `parallel` loop may touch",
+            "two turns of this loop may meet at one element: a turn has `xs[i]` to itself, and this index may be outside it: it needs i <= the value of line 10, and the compiler cannot show that here",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r396_a_turn_writes_a_shared_name.vyrn",
+            "a turn of a `parallel` loop writes no name that the turns share",
+            "a turn of this loop writes `last`, which every other turn shares: a turn may write only its own elements of an array from outside the loop",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r397_a_turn_reads_a_written_array_whole.vyrn",
+            "a turn of a `parallel` loop reads no array whole that the turns write",
+            "a turn of this loop reads `xs` whole, and other turns write its elements",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r398_a_break_out_of_turns_at_once.vyrn",
+            "no turn of a `parallel` loop ends the others",
+            "`break` may not leave a loop whose turns run at once: the other turns run to their end",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r399_a_turn_that_prints.vyrn",
+            "a turn of a `parallel` loop allocates, traps and loops, and has no other effect",
+            "the turns of this `parallel` loop run at once, so their effects are at most `alloc`, `trap`, `unbounded`, and a turn also has `write-output`",
+            Kernel::Its,
+        ),
+        row(
+            "r400_a_for_over_turns_at_once.vyrn",
+            "`for` runs its turns one after another, so it takes no value whose turns run at once",
+            "`for` runs its turns one after another, and Turns gives turns that may run at once",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r401_a_parallel_loop_over_an_array.vyrn",
+            "`parallel` takes only a value that implements `Lanes`",
+            "`parallel` needs a type that implements `Lanes`, such as what `lanes(n)` of a device gives, found Array<Int64, 3>",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

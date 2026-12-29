@@ -1209,8 +1209,15 @@ pub(crate) fn forwards(decl: &crate::ast::ProtocolDecl) -> Result<(), Hole> {
         if sig.result_cap.is_some() {
             return why(format!("`{name}` is a projection"));
         }
-        if sig.clause.is_some() {
-            return why(format!("`{name}` states a `where` clause"));
+        let mut of_self = false;
+        if let Some(c) = &sig.clause {
+            crate::ast::each_expr_in(c, &mut |e| {
+                of_self |= matches!(e, Expr::Var { name, .. } if name == "self");
+                true
+            });
+        }
+        if of_self {
+            return why(format!("`{name}` states a `where` clause about `self`"));
         }
         let whole = matches!(&sig.ret, Type::Named(n) if n == crate::ast::SELF);
         let names_self = |t: &Type| crate::types::with_self(t.clone(), &Type::Unit) != *t;

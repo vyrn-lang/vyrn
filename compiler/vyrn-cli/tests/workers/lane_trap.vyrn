@@ -1,0 +1,21 @@
+// Turns 9 and 10 trap: the program stops where the loop in order does.
+
+import { panic } from "std/assert"
+import { print } from "std/io"
+import { Cpu, Kernels } from "std/kernels"
+fn half(i: Int64, x: Int64) -> Int64 {
+    if x == 0 {
+        panic("no half of \{i}")
+    }
+    return x / 2
+}
+
+fn main() -> Int64 {
+    let mut xs = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0, 1]
+    let mut out: Array<Int64> = []
+    for _ in 0..12 { out.push(0) }
+    print("start")
+    parallel i in Cpu.threads().lanes(12) { out[i] = half(i, xs[i]) }
+    print("not here")
+    return out[0]
+}

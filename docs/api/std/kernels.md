@@ -5,7 +5,7 @@ A device that runs one function over many indexes, and the CPU's threads as one.
 ## Kernels
 
 ```vyrn
-protocol Kernels { fn fill(self, n: Int64, f: fn(Int64) -> T effects trap) -> Array<T>; fn map(self, xs: Array<T>, f: fn(T) -> R effects trap) -> Array<R>; fn reduce(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn keep(self, n: Int64, f: fn(Int64) -> T effects trap) -> DeviceArray<T>; fn send(self, xs: consume Array<T>) -> DeviceArray<T>; fn reduceKept(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T }
+protocol Kernels { fn fill(self, n: Int64, f: fn(Int64) -> T effects trap) -> Array<T>; fn map(self, xs: Array<T>, f: fn(T) -> R effects trap) -> Array<R>; fn reduce(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn keep(self, n: Int64, f: fn(Int64) -> T effects trap) -> DeviceArray<T>; fn send(self, xs: consume Array<T>) -> DeviceArray<T>; fn reduceKept(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn lanes(self, n: Int64) -> Turns }
 ```
 
 A device that computes arrays by one function of an index or an element. Each
@@ -36,6 +36,21 @@ on every device, and an associative `f` the fold of `xs`.
 ### `fn reduceKept(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T`
 
 `reduce` of an array on the device, which stays there.
+
+### `fn lanes(self, n: Int64) -> Turns`
+
+The turns of a loop, from 0 up to `n`, for `parallel i in dev.lanes(n)`. A turn writes only
+its own elements of an array from outside the loop, so the turns may run at once, and
+the loop gives what it gives in order.
+
+## Turns
+
+```vyrn
+type Turns = { count: Int64 where value <= 2147483648, jobs: Int64 }
+```
+
+The turns of a loop that may run at once: at most 2^31, so that an index computed from a
+turn's number does not wrap.
 
 ## DeviceArray
 

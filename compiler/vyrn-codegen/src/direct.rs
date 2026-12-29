@@ -20,6 +20,8 @@
 //! - An aggregate `if`-expression has no value to leave on the stack, so its slot is allocated
 //!   before the branch and each arm copies into it.
 
+mod turns;
+
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -471,6 +473,7 @@ fn compile_inner(
         types: analysis.ownership.proto.types(),
         oracle,
         sigs: HashMap::new(),
+        turns_run: None,
         rt,
         gen,
         generics,
@@ -594,6 +597,10 @@ fn compile_inner(
     base.fnval_copy = m.reserve_func(&[ValType::I64, ValType::I32], &[ValType::I32]);
     base.fnval_move = m.reserve_func(&[ValType::I64, ValType::I32], &[ValType::I32]);
     base.fnval_free = m.reserve_func(&[ValType::I64, ValType::I32], &[]);
+    base.turns_run = (base
+        .sigs
+        .contains_key(vyrn_frontend::loader::TURNS_CALLS[0]))
+    .then(|| m.reserve_func([ValType::I32; 2], [ValType::I64]));
     let base = &base;
 
     // Each body is emitted against the registries as they are here, on any thread, then applied
@@ -675,11 +682,16 @@ fn compile_inner(
             // list of type arguments, which `vyrn-lower`'s worklist keys on.
             match &p.key {
                 Key::Generic(n, args) | Key::Ho(n, args, _) => crate::observe::note_inst(n, args),
-                Key::Lambda(..) => {}
+                Key::Lambda(..) | Key::Turns(_) => {}
             }
             cx.subst = p.subst.clone();
             let body = emit_here(&mut m, &cx, |log| {
-                lower_body(log, &p.f, &p.core_key, &p.sig, &cx, p.binds.clone())
+                let body = match &p.key {
+                    Key::Turns(k) => Some(turns::loop_body(&cx, *k)),
+                    _ => None,
+                };
+                let body = body.as_ref().map(|o| &o.body);
+                lower_body(log, &p.f, (&p.core_key, body), &p.sig, &cx, p.binds.clone())
             });
             cx.subst = HashMap::new();
             cx.reg.borrow_mut().mono.done += 1;
@@ -698,6 +710,22 @@ fn compile_inner(
             let body = emit_here(&mut m, &cx, |log| lower_fork_root(log, &cx, &r, k))?;
             fill_named(&mut m, r.index, body, "fork")?;
             cx.reg.borrow_mut().forks.done += 1;
+            continue;
+        }
+        // The two functions beside each loop whose turns may go to workers.
+        let t = {
+            let reg = cx.reg.borrow();
+            let k = reg.turns.jobs.len();
+            reg.turns.loops.get(k).cloned().map(|t| (k, t))
+        };
+        if let Some((k, t)) = t {
+            cx.subst = HashMap::new();
+            let body = emit_here(&mut m, &cx, |log| turns::lower_turns(log, &cx, &t, k))?;
+            fill_named(&mut m, t.index, body, "share turns")?;
+            let job = m.reserve_func([ValType::I32; 2], [ValType::I64]);
+            let body = emit_here(&mut m, &cx, |log| turns::lower_job(log, &cx, &t, k))?;
+            fill_named(&mut m, job, body, "run turns")?;
+            cx.reg.borrow_mut().turns.jobs.push(job);
             continue;
         }
         // One release or copy body per type. Drained after the instances and before the
@@ -747,6 +775,10 @@ fn compile_inner(
         }
         let fnfree = emit_here(&mut m, &cx, |log| lower_fnval_free(log, &cx))?;
         fill_named(&mut m, cx.fnval_free, fnfree, "release fn value")?;
+    }
+    if let Some(index) = cx.turns_run {
+        let body = turns::lower_jobs(&cx.reg.borrow().turns.jobs);
+        fill_named(&mut m, index, body, "turns")?;
     }
     drop(dr);
     let _fin = vyrn_frontend::prof::phase("codegen: finish");
@@ -1503,6 +1535,8 @@ enum Key {
         Vec<(String, Bound)>,
         Vec<(String, Target)>,
     ),
+    /// The loop of that number in [`TurnLoops`], on its own.
+    Turns(usize),
 }
 
 /// One body discovered while another was being emitted, with its promised function index.
@@ -1689,6 +1723,15 @@ struct Reg {
     /// Written by [`merge`] alone: a body logs the site it asks for ([`Log::site`]).
     sites: Sites,
     forks: Forks,
+    turns: TurnLoops,
+}
+
+/// The loops whose turns may go to workers, by the job number their images start with. The
+/// functions of the first `jobs.len()` are written.
+#[derive(Clone, Default)]
+struct TurnLoops {
+    loops: Vec<turns::Turns>,
+    jobs: Vec<u32>,
 }
 
 /// The calls `fork` starts, one root body each ([`lower_fork_root`]). The `done` first are
@@ -1725,6 +1768,7 @@ struct Lens {
     dispatch: usize,
     shapes: usize,
     forks: usize,
+    turns: usize,
 }
 
 /// The entries one emission added to a [`Reg`], each list in the order they were added.
@@ -1734,6 +1778,7 @@ struct Added {
     dispatch: Vec<(Type, Sig)>,
     shapes: Vec<(u32, ShapeKey, usize)>,
     forks: Vec<ForkRoot>,
+    turns: Vec<turns::Turns>,
 }
 
 impl Reg {
@@ -1744,6 +1789,7 @@ impl Reg {
             dispatch: self.dispatch.sigs.len(),
             shapes: self.shapes.todo.len(),
             forks: self.forks.roots.len(),
+            turns: self.turns.loops.len(),
         }
     }
 
@@ -1755,6 +1801,7 @@ impl Reg {
             dispatch: self.dispatch.sigs.split_off(at.dispatch),
             shapes: self.shapes.todo.split_off(at.shapes),
             forks: self.forks.roots.split_off(at.forks),
+            turns: self.turns.loops.split_off(at.turns),
         }
     }
 
@@ -1793,6 +1840,8 @@ enum Owner {
     Shape,
     /// A fork root, whose signature is `(i32) -> i32`.
     Fork,
+    /// The function that shares out a loop's turns, which returns nothing.
+    Turns(Vec<ValType>),
 }
 
 /// A constant in a body's code that the module decides. A [`Hole`] indexes [`Log::consts`].
@@ -1909,7 +1958,9 @@ fn merge(m: &mut Module, cx: &Cx<'_>, e: Emitted) -> Option<Result<Frame, String
         dispatch,
         shapes,
         forks,
+        turns,
     } = e.added;
+    let mut turns = turns.into_iter();
     let (mut insts, mut dispatch, mut shapes, mut forks) = (
         insts.into_iter(),
         dispatch.into_iter(),
@@ -1961,6 +2012,13 @@ fn merge(m: &mut Module, cx: &Cx<'_>, e: Emitted) -> Option<Result<Frame, String
                     }
                 }
             }
+            Owner::Turns(params) => {
+                let mut t = turns.next().expect("an added loop per reservation");
+                t.index = m.reserve_func(params, []);
+                let index = t.index;
+                reg.turns.loops.push(t);
+                index
+            }
             Owner::Fork => {
                 let mut r = forks.next().expect("an added fork root per reservation");
                 r.sig.index = real(&funcs, r.sig.index);
@@ -1981,7 +2039,8 @@ fn merge(m: &mut Module, cx: &Cx<'_>, e: Emitted) -> Option<Result<Frame, String
         insts.next().is_none()
             && dispatch.next().is_none()
             && shapes.next().is_none()
-            && forks.next().is_none(),
+            && forks.next().is_none()
+            && turns.next().is_none(),
         "a registry entry added with no reservation"
     );
     let tags: Vec<u32> = (fnvals.into_iter())
@@ -2039,6 +2098,9 @@ struct Base<'a> {
     /// [`vyrn_lower::check::Mode::Count`]; `None` in every other build.
     oracle: Option<Oracle>,
     sigs: HashMap<String, Sig>,
+    /// The function `std/par`'s `runTurns` calls ([`turns::lower_jobs`]), in a program that links
+    /// `std/turns`.
+    turns_run: Option<u32>,
     rt: Rt,
     /// The `vyrn_gen` host imports on the generator path. `None` in an ordinary build, where those
     /// builtins are refused by name.
@@ -3366,7 +3428,7 @@ fn lower_globals_teardown(
 /// Lowers the declared function `f`, which [`Cx::sigs`] holds.
 fn lower_fn(m: &mut Log, f: &Function, cx: &Cx<'_>) -> Result<Frame, String> {
     let sig = &cx.sigs[f.name.as_str()];
-    lower_body(m, f, &f.name, sig, cx, HashMap::new())
+    lower_body(m, f, (&f.name, None), sig, cx, HashMap::new())
 }
 
 /// Fills function `index` with `body` and, in a named build
@@ -3388,10 +3450,11 @@ fn fill_named(
 /// reads. `sig` is passed because a specialization has no entry in `Cx::sigs`: several instances
 /// share one `Function`. `binds` is non-empty only for a specialization; its keys are the
 /// callee's `fn`-typed parameter names, which the synthesized signature replaces with captures.
+/// `body` stands in for the body under `key` ([`turns`]).
 fn lower_body(
     m: &mut Log,
     f: &Function,
-    key: &str,
+    (key, body): (&str, Option<&vyrn_frontend::core::Body>),
     sig: &Sig,
     cx: &Cx<'_>,
     binds: HashMap<String, FnBinding>,
@@ -3418,7 +3481,10 @@ fn lower_body(
         Ret::Words(fl) => Some(fl.locals(&mut b)),
         _ => None,
     };
-    let core = core_body(key, f, &binds, cx);
+    let core = match body {
+        Some(b) => Some(Cow::Borrowed(b)),
+        None => core_body(key, f, &binds, cx),
+    };
     // A waiting frame is a heap block with its points in two locals; its last parameter is the
     // frame's address, 0 on the first call.
     let resume = sig.waits.then(|| Resume {
@@ -8086,7 +8152,7 @@ impl<'p> Fn_<'_, 'p> {
         let line = c.site.line;
         // A proof row runs nowhere: a program keeps one only where the logic
         // kernel proved its body (`vyrn_lower::vcgen`), and is refused otherwise.
-        if c.rule.proof() {
+        if !c.rule.runs() {
             return Ok(());
         }
         let Some(row) = self.row(m, b, c.clone()) else {
@@ -8276,7 +8342,9 @@ impl<'p> Fn_<'_, 'p> {
                 | Raises::Measure { .. }
                 | Raises::Depends { .. }
                 | Raises::Fields { .. }
-                | Raises::Payload => {
+                | Raises::Payload
+                | Raises::Lane
+                | Raises::Near => {
                     b.ins(&Instruction::Unreachable);
                 }
             },
@@ -13284,7 +13352,13 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
                 // `block { loop { .. br 0 } }`: `St::Break` targets the block and `St::Continue`
                 // the loop. `St::Loop` is infinite, so the back edge is unconditional.
-                St::Loop { body: inner, .. } => {
+                St::Loop {
+                    body: inner, lanes, ..
+                } => {
+                    let out = match lanes {
+                        Some(l) => self.turns_out(m, b, *l, body.names[l.turn.index()].line)?,
+                        None => false,
+                    };
                     let over = self.core_w.over.len();
                     for p in ss[..i].iter().rev() {
                         match p {
@@ -13316,6 +13390,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     b.ins(&Instruction::End);
                     self.depth -= 1;
                     b.ins(&Instruction::End);
+                    if out {
+                        self.depth -= 1;
+                        b.ins(&Instruction::End);
+                    }
                 }
                 St::Break { .. } | St::Continue { .. } => {
                     let Some(&(brk, cont, regions)) = self.loops.last() else {
@@ -14125,6 +14203,17 @@ impl<'a, 'p> Fn_<'a, 'p> {
         hint: Option<(Dest, Type)>,
         line: usize,
     ) -> Result<Type, String> {
+        if callee == "runTurns" {
+            for i in 0..2 {
+                self.core_arg(m, b, callee, args, i, Some(&INT32), line)?;
+            }
+            // No image starts turns in a program that does not link `std/turns`.
+            b.ins(&match self.cx.turns_run {
+                Some(run) => Instruction::Call(run),
+                None => Instruction::Unreachable,
+            });
+            return Ok(Type::Int);
+        }
         if callee == "blockFor" {
             let t = self.core_arg(m, b, callee, args, 0, None, line)?;
             let size = self.cx.layout(&t, line)?.size;
@@ -18650,6 +18739,7 @@ mod tests {
             oracle: None,
             debug: false,
             sigs: HashMap::new(),
+            turns_run: None,
             gen: None,
             generics: HashMap::new(),
             higher_order: HashMap::new(),

@@ -2087,6 +2087,42 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 
 [Example](../compiler/vyrn-cli/tests/check/a_job_whose_capture_prints_at_release_is_refused.vyrn)
 
+## LaneApart
+
+two turns of this loop may meet at one element: a turn has {window} to itself, and this index may be outside it: {why}
+
+- Fix: index by the loop's variable, or read from an array the loop does not write
+
+[Example](../compiler/vyrn-cli/tests/refusals/r395_two_turns_may_meet_at_one_element.vyrn)
+
+## LaneStore
+
+a turn of this loop writes `{name}`, which every other turn shares: a turn may write only its own elements of an array from outside the loop
+
+[Example](../compiler/vyrn-cli/tests/refusals/r396_a_turn_writes_a_shared_name.vyrn)
+
+## LaneWhole
+
+a turn of this loop reads `{name}` whole, and other turns write its elements
+
+- Fix: read its elements by the loop's variable, or copy the array before the loop
+
+[Example](../compiler/vyrn-cli/tests/refusals/r397_a_turn_reads_a_written_array_whole.vyrn)
+
+## LaneLeaves
+
+`{what}` may not leave a loop whose turns run at once: the other turns run to their end
+
+[Example](../compiler/vyrn-cli/tests/refusals/r398_a_break_out_of_turns_at_once.vyrn)
+
+## LaneEffects
+
+the turns of this `parallel` loop run at once, so their effects are at most {most}, and a turn also has {over}{why}
+
+- Fix: do that work before or after the loop
+
+[Example](../compiler/vyrn-cli/tests/refusals/r399_a_turn_that_prints.vyrn)
+
 ## EffectsOfNoFn
 
 the `effects` clause of parameter `{param}` of `{name}` bounds a function, and its type is no `fn` type
@@ -3966,6 +4002,22 @@ cannot bind `{name}` to a Unit value
 return type mismatch: expected {ret}, found {vty}
 
 [Example](../compiler/vyrn-cli/tests/check/a_larger_union_is_no_smaller_one.vyrn)
+
+## ForOverLanes
+
+`for` runs its turns one after another, and {t} gives turns that may run at once
+
+- Fix: write `parallel i in ..`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r400_a_for_over_turns_at_once.vyrn)
+
+## ParallelNeedsLanes
+
+`parallel` needs a type that implements `Lanes`, such as what `lanes(n)` of a device gives, found {t}
+
+- Fix: write `for` if the turns run one after another
+
+[Example](../compiler/vyrn-cli/tests/refusals/r401_a_parallel_loop_over_an_array.vyrn)
 
 ## ForNeedsIterable
 

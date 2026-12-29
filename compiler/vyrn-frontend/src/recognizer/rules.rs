@@ -3061,6 +3061,7 @@ impl Recognizer<'_> {
             || me._if()?
             || me._while()?
             || me._for()?
+            || me._parallel()?
             || me._region()?
             || me._drop()?
             || me._assign()?
@@ -3328,6 +3329,21 @@ impl Recognizer<'_> {
                     || { me.back(p0); false }
                 }); me.flags.nostruct = old; hit })
             ) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
+                && (me._block()? || (me.committed(p0) && me.expected("LBrace")?)))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _parallel(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            ((matches!(me.peek(), Tok::Ident(w) if w == "parallel") && matches!(me.ahead(1), Tok::Ident(_)) && matches!(me.ahead(2), Tok::In))
+                && (me.word("parallel") || (me.committed(p0) && me.expected("\"parallel\"")?))
+                && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                && (me.eat(&Tok::In) || (me.committed(p0) && me.expected("In")?))
+                && (({ let old = std::mem::replace(&mut me.flags.nostruct, true); let hit = me._expr()?; me.flags.nostruct = old; hit }) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
                 && (me._block()? || (me.committed(p0) && me.expected("LBrace")?)))
             || { me.back(p0); false }
         });

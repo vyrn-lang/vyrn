@@ -1,0 +1,937 @@
+//! `parallel i in run { .. }` on worker instances.
+//!
+//! A worker has its own memory, so a run of turns travels as a job: an image of what the turns
+//! read, with only the run's own elements of each array they write. `std/turns` sends the
+//! images and takes the answers in. One loop makes three functions: the loop with its bounds as
+//! parameters ([`Fn_::lower_body`]'s `body`), the one that shares its turns out
+//! ([`lower_turns`]), and the job a worker runs ([`lower_job`]). What a frame outside may see
+//! is what the loop gives in order, because [`vyrn_lower::lanes`] proves the runs' elements
+//! apart.
+
+use super::*;
+use vyrn_frontend::loader::TURNS_CALLS;
+use vyrn_lower::lanes::{Outline, Path};
+
+/// One loop whose turns may go to workers.
+#[derive(Clone)]
+pub(super) struct Turns {
+    /// The function that shares the turns out: the loop's parameters, then per written array the
+    /// elements a turn has and where turn 0's start, then the most threads.
+    pub index: u32,
+    out: Arc<Outline>,
+    /// The loop's parameters under their concrete types.
+    params: Vec<Param>,
+    subst: HashMap<String, Bound>,
+    core_key: String,
+    owner: String,
+    line: usize,
+}
+
+/// A parameter of the loop, and how a job gets it.
+#[derive(Clone)]
+struct Given {
+    ty: Type,
+    from: From,
+}
+
+#[derive(Clone)]
+enum From {
+    /// The run's first turn, and the turn after its last.
+    First,
+    End,
+    /// The image holds the value.
+    Image,
+    /// The value at these fields of the parameter given.
+    Part(usize, Vec<String>),
+}
+
+/// What an image's walk does.
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    Send,
+    Arrive,
+}
+
+/// The locals of one written array.
+struct Own {
+    /// The array's block.
+    array: u32,
+    from: u32,
+    to: u32,
+    len: u32,
+    elem: Type,
+    stride: u32,
+}
+
+impl Turns {
+    fn lanes(&self) -> vyrn_frontend::core::Lanes {
+        self.out.lanes
+    }
+
+    fn given(&self) -> Vec<Given> {
+        let paths: Vec<&Path> = (self.out.body.params.iter())
+            .map(|n| {
+                &self
+                    .out
+                    .paths
+                    .iter()
+                    .find(|(p, _)| p == n)
+                    .expect("a path per parameter")
+                    .1
+            })
+            .collect();
+        let bound = |n: &Name| *n == self.lanes().counter || *n == self.lanes().count;
+        (self.out.body.params.iter().enumerate())
+            .map(|(i, n)| {
+                let holds = |j: usize| {
+                    let (a, b) = (paths[j], paths[i]);
+                    let first = a.1.len() < b.1.len() || j < i;
+                    !bound(&self.out.body.params[j]) && a.0 == b.0 && b.1.starts_with(&a.1) && first
+                };
+                // The one with the shortest path, which no other holds.
+                let root = (0..paths.len())
+                    .filter(|&j| j != i && holds(j))
+                    .min_by_key(|&j| (paths[j].1.len(), j));
+                let from = match root {
+                    _ if *n == self.lanes().counter => From::First,
+                    _ if *n == self.lanes().count => From::End,
+                    Some(j) => From::Part(j, paths[i].1[paths[j].1.len()..].to_vec()),
+                    None => From::Image,
+                };
+                let ty = self.params[i].ty.clone();
+                Given { ty, from }
+            })
+            .collect()
+    }
+
+    fn path(&self, i: usize) -> &Path {
+        let n = self.out.body.params[i];
+        &(self.out.paths.iter().find(|(p, _)| *p == n))
+            .expect("a path per parameter")
+            .1
+    }
+
+    /// An image: the job's number, its first turn, the turn after its last, per written array
+    /// the run's elements and the length, then each parameter the image holds.
+    fn image(&self, cx: &Cx<'_>, given: &[Given]) -> Result<Layout, String> {
+        let words = 3 + 3 * self.out.parts.len();
+        let mut parts = vec![cx.shape(&Type::Int); words];
+        parts.extend(
+            (given.iter())
+                .filter(|g| matches!(g.from, From::Image))
+                .map(|g| cx.shape(&g.ty)),
+        );
+        Shape::Struct(parts)
+            .layout()
+            .map_err(|e| format!("direct backend: layout of a run of turns: {e}"))
+    }
+
+    /// The function of the loop alone.
+    fn run(&self, cx: &Cx<'_>, m: &mut Log, k: usize) -> Result<Sig, String> {
+        let f = Function {
+            name: format!("{LAMBDA} {}", self.owner).into(),
+            params: self.params.clone(),
+            ..f_shell(self.line)
+        };
+        let subst = self.subst.clone();
+        cx.enqueue(
+            m,
+            Key::Turns(k),
+            Arc::new(f),
+            subst,
+            HashMap::new(),
+            self.core_key.clone(),
+        )
+    }
+}
+
+impl<'p> Fn_<'_, 'p> {
+    /// Calls the function that shares the turns of the loop `lanes` out, under the test that
+    /// more than one thread may run them, and leaves its `else` open: the loop in order.
+    /// `false`, with nothing written, where the turns can only run here.
+    pub(super) fn turns_out(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        lanes: vyrn_frontend::core::Lanes,
+        line: usize,
+    ) -> Result<bool, String> {
+        let here = self.cx.turns_run.is_none()
+            || self.cx.debug
+            || self.cx.oracle.is_some()
+            || self.resume.is_some()
+            || !self.fn_binds.is_empty();
+        if here {
+            return Ok(false);
+        }
+        let Some(mut out) = vyrn_lower::lanes::outline(self.body(), lanes) else {
+            return Ok(false);
+        };
+        let body = self.body();
+        out.body
+            .params
+            .retain(|n| !self.core_unit(&body.names[n.index()].ty));
+        let mut params = Vec::new();
+        for n in &out.body.params {
+            let info = &body.names[n.index()];
+            let ty = self.cx.sub(&info.ty).into_owned();
+            if self.core_place(*n).is_none() || !self.crosses(&ty, &mut Vec::new()) {
+                return Ok(false);
+            }
+            let agg = matches!(self.cx.repr(&ty, line)?, Repr::Agg(_));
+            params.push(Param {
+                capability: match agg {
+                    true => Capability::Modify,
+                    false => Capability::Read,
+                },
+                ..Param::synth(info.source.clone(), ty)
+            });
+        }
+        let mut parts = Vec::new();
+        for p in std::mem::take(&mut out.parts) {
+            let whole = (out.body.params.iter()).any(|n| {
+                (out.paths.iter())
+                    .any(|(q, at)| q == n && at.0 == p.array.0 && p.array.1.starts_with(&at.1))
+            });
+            let ty = self.core_place_ty(&place_of(&p.array));
+            let elem = ty.and_then(|t| self.cx.represented(&t).array_of().cloned());
+            let known = |v: &Val| match v {
+                Val::Name(n) => self.core_place(*n).is_some(),
+                Val::Lit(_) => true,
+            };
+            let there = p.spans.iter().all(|s| {
+                s.from.iter().all(|(_, v)| known(v))
+                    && s.by.as_ref().is_none_or(|(n, _)| known(&Val::Name(*n)))
+            });
+            let moves = elem.is_some_and(|e| {
+                self.crosses(&e, &mut Vec::new()) && !(p.written && self.ends(&e))
+            });
+            match (whole && there && moves, p.written) {
+                (true, _) => parts.push(p),
+                (false, true) => return Ok(false),
+                // Read whole.
+                (false, false) => {}
+            }
+        }
+        out.parts = parts;
+        b.ins(&Instruction::LocalGet(match self.core_place(lanes.jobs) {
+            Some((Place::Local(l), _)) => l,
+            _ => return Ok(false),
+        }))
+        .ins(&Instruction::I64Const(1))
+        .ins(&Instruction::I64GtS)
+        .ins(&Instruction::If(BlockType::Empty));
+        self.depth += 1;
+        for (n, p) in out.body.params.iter().zip(&params) {
+            self.core_val(m, b, &Val::Name(*n), &p.ty, line)?;
+        }
+        for p in out.parts.iter().flat_map(|p| &p.spans) {
+            b.ins(&Instruction::I64Const(p.times));
+            if let Some(by) = &p.by {
+                self.core_read(m, b, &place_of(by), line)?;
+                b.ins(&Instruction::I64Mul);
+            }
+            b.ins(&Instruction::I64Const(0));
+            for (k, v) in &p.from {
+                b.ins(&Instruction::I64Const(*k));
+                self.core_val(m, b, v, &Type::Int, line)?;
+                b.ins(&Instruction::I64Mul).ins(&Instruction::I64Add);
+            }
+        }
+        self.core_val(m, b, &Val::Name(lanes.jobs), &Type::Int, line)?;
+        let mut takes = Vec::new();
+        for p in &params {
+            takes.extend(self.cx.repr(&p.ty, line)?.val());
+        }
+        takes.extend(vec![
+            ValType::I64;
+            2 * out
+                .parts
+                .iter()
+                .map(|p| p.spans.len())
+                .sum::<usize>()
+                + 1
+        ]);
+        let index = m.func(Owner::Turns(takes));
+        self.cx.reg.borrow_mut().turns.loops.push(Turns {
+            index,
+            out: Arc::new(out),
+            params,
+            subst: self.cx.subst.clone(),
+            core_key: self.core_key.clone(),
+            owner: self.owner.clone(),
+            line,
+        });
+        b.ins(&Instruction::Call(index)).ins(&Instruction::Else);
+        Ok(true)
+    }
+
+    /// Whether a copy of a `ty` means in another instance what it means here: it holds no
+    /// function, task or stream.
+    fn crosses(&self, ty: &Type, seen: &mut Vec<Type>) -> bool {
+        self.parts_all(ty, seen, &|t| {
+            !matches!(t, Type::Fn(..) | Type::Lazy(_))
+                && t.task_of().is_none()
+                && t.stream_of().is_none()
+        })
+    }
+
+    /// Whether the release of a `ty` runs a declared body.
+    fn ends(&self, ty: &Type) -> bool {
+        !self.parts_all(ty, &mut Vec::new(), &|t| !runs_release(self.cx, t))
+    }
+
+    /// Whether `ok` holds of `ty` and of each type in it.
+    fn parts_all(&self, ty: &Type, seen: &mut Vec<Type>, ok: &dyn Fn(&Type) -> bool) -> bool {
+        let ty = self.cx.sub(ty).into_owned();
+        if seen.contains(&ty) {
+            return true;
+        }
+        seen.push(ty.clone());
+        let t = self.cx.resolve(&ty);
+        if !ok(&ty) || !ok(&t) {
+            return false;
+        }
+        if let Type::App(_, args) = &t {
+            if !(args.iter().filter_map(|a| a.ty())).all(|a| self.parts_all(a, seen, ok)) {
+                return false;
+            }
+        }
+        let fields = self.cx.fields(&t);
+        let fields = fields
+            .iter()
+            .flat_map(|f| f.iter())
+            .all(|f| self.parts_all(&f.ty, seen, ok));
+        let sums = self.cx.sum_vs(&t).unwrap_or_default();
+        fields && (sums.iter().flat_map(|v| &v.payload)).all(|p| self.parts_all(p, seen, ok))
+    }
+
+    /// Walks the `ty` value at `a` of an image, the part of what `at` names: a written array
+    /// gets the run's own elements alone, and every other block is copied, or found where it
+    /// lies.
+    #[allow(clippy::too_many_arguments)]
+    fn image_walk(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        way: Way,
+        (t, own): (&Turns, &[Own]),
+        a: u32,
+        ty: &Type,
+        at: &Path,
+        by: u32,
+    ) -> Result<(), String> {
+        let parts = &t.out.parts;
+        if let Some(k) = parts.iter().position(|p| p.array == *at) {
+            let o = &own[k];
+            let (piece, buf) = (b.local(ValType::I32), b.local(ValType::I32));
+            if way == Way::Send {
+                self.bytes(
+                    b,
+                    |b| {
+                        count(b, o);
+                    },
+                    o.stride,
+                );
+                b.ins(&Instruction::LocalSet(piece));
+                elements(b, o, |b| arr_data(b, o.array));
+                b.ins(&Instruction::LocalSet(buf));
+                move_elements(b, piece, buf, o);
+                self.each_of(m, b, ShapeWalk::Copy, piece, o, t.line)?;
+                b.ins(&Instruction::LocalGet(a))
+                    .ins(&Instruction::LocalGet(piece))
+                    .ins(&Instruction::I32Store(word()));
+                return Ok(());
+            }
+            b.ins(&Instruction::LocalGet(a))
+                .ins(&Instruction::I32Load(word()))
+                .ins(&Instruction::LocalGet(by))
+                .ins(&Instruction::I32Add)
+                .ins(&Instruction::LocalSet(piece));
+            // The whole array, of which the turns reach only their own elements.
+            b.ins(&Instruction::LocalGet(o.len))
+                .ins(&Instruction::I64Const(i64::from(o.stride)))
+                .ins(&Instruction::I64Mul)
+                .ins(&Instruction::I64Const(i64::from(arr_data_at())))
+                .ins(&Instruction::I64Add)
+                .ins(&Instruction::Call(self.cx.turns(BLOCK)?))
+                .ins(&Instruction::LocalTee(o.array))
+                .ins(&Instruction::LocalGet(o.len))
+                .ins(&Instruction::I64Store(super::at(arr_len())))
+                .ins(&Instruction::LocalGet(o.array))
+                .ins(&Instruction::LocalGet(o.len))
+                .ins(&Instruction::I64Store(super::at(arr_cap())));
+            elements(b, o, |b| arr_data(b, o.array));
+            b.ins(&Instruction::LocalSet(buf));
+            move_elements(b, buf, piece, o);
+            self.each_of(m, b, ShapeWalk::Move, buf, o, t.line)?;
+            b.ins(&Instruction::LocalGet(a))
+                .ins(&Instruction::LocalGet(o.array))
+                .ins(&Instruction::I32Store(word()));
+            return Ok(());
+        }
+        let inside = |p: &Path| p.0 == at.0 && p.1.starts_with(&at.1);
+        if !parts.iter().any(|p| inside(&p.array)) {
+            self.dup = match way {
+                Way::Send => Dup::Fresh,
+                Way::Arrive => Dup::Moved,
+            };
+            let walked = self.copy_at(m, b, a, ty, t.line);
+            self.dup = Dup::Fresh;
+            return walked;
+        }
+        let Some(fields) = self.cx.fields(ty) else {
+            return internal("a written array in no record", t.line);
+        };
+        for f in fields.iter() {
+            let (off, fty) = self.field_of(ty, &f.name, t.line)?;
+            let p = b.local(ValType::I32);
+            b.ins(&Instruction::LocalGet(a))
+                .ins(&Instruction::I32Const(off as i32))
+                .ins(&Instruction::I32Add)
+                .ins(&Instruction::LocalSet(p));
+            let mut at = at.clone();
+            at.1.push(f.name.to_string());
+            self.image_walk(m, b, way, (t, own), p, &fty, &at, by)?;
+        }
+        Ok(())
+    }
+
+    /// Pushes a fresh block for `n` elements of `stride` bytes; one of no element has room too.
+    fn bytes(&self, b: &mut Frame, n: impl FnOnce(&mut Frame), stride: u32) {
+        n(b);
+        b.ins(&Instruction::I64ExtendI32U)
+            .ins(&Instruction::I64Const(i64::from(stride)))
+            .ins(&Instruction::I64Mul)
+            .ins(&Instruction::I64Const(8))
+            .ins(&Instruction::I64Add)
+            .ins(&Instruction::Call(self.cx.sigs[BLOCK].index));
+    }
+
+    /// [`Fn_::each`] over the run's own elements of `o`, which lie at `buf`.
+    fn each_of(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        walk: ShapeWalk,
+        buf: u32,
+        o: &Own,
+        line: usize,
+    ) -> Result<(), String> {
+        let n = b.local(ValType::I32);
+        count(b, o);
+        b.ins(&Instruction::LocalSet(n));
+        self.dup = match walk {
+            ShapeWalk::Move => Dup::Moved,
+            _ => Dup::Fresh,
+        };
+        let walked = self.each(m, b, walk, buf, n, o.stride, &o.elem, line);
+        self.dup = Dup::Fresh;
+        walked
+    }
+
+    /// The written arrays of `t`, each with fresh locals.
+    fn own(&self, b: &mut Frame, t: &Turns) -> Result<Vec<Own>, String> {
+        (t.out.parts.iter())
+            .map(|p| {
+                let mut ty = t.out.body.names[p.array.0.index()].ty.clone();
+                for f in &p.array.1 {
+                    ty = self.field_of(&ty, f, t.line)?.1;
+                }
+                let Some(elem) = self.cx.represented(&ty).array_of().cloned() else {
+                    return internal("turns that write no array", t.line);
+                };
+                Ok(Own {
+                    array: b.local(ValType::I32),
+                    from: b.local(ValType::I64),
+                    to: b.local(ValType::I64),
+                    len: b.local(ValType::I64),
+                    stride: self.stride(&elem, t.line)?,
+                    elem,
+                })
+            })
+            .collect()
+    }
+
+    /// Pushes the address of, or for a word the word at, the fields `path` of the value of type
+    /// `ty` in local `v`.
+    fn project(
+        &self,
+        b: &mut Frame,
+        v: u32,
+        ty: &Type,
+        path: &[String],
+        line: usize,
+    ) -> Result<(), String> {
+        b.ins(&Instruction::LocalGet(v));
+        let (mut ty, mut off) = (ty.clone(), 0);
+        for f in path {
+            let (at, fty) = self.field_of(&ty, f, line)?;
+            (ty, off) = (fty, off + at);
+        }
+        match self.cx.repr(&ty, line)? {
+            _ if path.is_empty() => {}
+            Repr::Scalar(_) => {
+                b.ins(&self.cx.load(&ty, off));
+            }
+            _ => self.core_step(b, Some(off)),
+        }
+        Ok(())
+    }
+}
+
+const RUN_OF: &str = TURNS_CALLS[0];
+const OPEN: &str = TURNS_CALLS[1];
+const BLOCK: &str = TURNS_CALLS[2];
+const SEND: &str = TURNS_CALLS[3];
+const LAND: &str = TURNS_CALLS[4];
+const ANSWER: &str = TURNS_CALLS[5];
+const CLOSE: &str = TURNS_CALLS[6];
+
+impl Cx<'_> {
+    /// The index of `std/turns`' function `name`.
+    fn turns(&self, name: &str) -> Result<u32, String> {
+        match self.sigs.get(name) {
+            Some(sig) => Ok(sig.index),
+            None => internal(&format!("turns at once and no `{name}`"), 0),
+        }
+    }
+}
+
+fn place_of((n, fields): &Path) -> vyrn_frontend::core::Place {
+    use vyrn_frontend::core::Place as At;
+    (fields.iter()).fold(At::Name(*n), |p, f| At::Field(Box::new(p), f.clone()))
+}
+
+/// Pushes how many elements of `o` are the run's.
+fn count(b: &mut Frame, o: &Own) {
+    b.ins(&Instruction::LocalGet(o.to))
+        .ins(&Instruction::LocalGet(o.from))
+        .ins(&Instruction::I64Sub)
+        .ins(&Instruction::I32WrapI64);
+}
+
+/// Pushes where the run's own elements of `o` start in the elements at `data`.
+fn elements(b: &mut Frame, o: &Own, data: impl FnOnce(&mut Frame)) {
+    data(b);
+    b.ins(&Instruction::LocalGet(o.from))
+        .ins(&Instruction::I32WrapI64)
+        .ins(&Instruction::I32Const(o.stride as i32))
+        .ins(&Instruction::I32Mul)
+        .ins(&Instruction::I32Add);
+}
+
+/// Copies the bytes of the run's own elements of `o` from `src` to `dst`.
+fn move_elements(b: &mut Frame, dst: u32, src: u32, o: &Own) {
+    b.ins(&Instruction::LocalGet(dst))
+        .ins(&Instruction::LocalGet(src));
+    count(b, o);
+    b.ins(&Instruction::I32Const(o.stride as i32))
+        .ins(&Instruction::I32Mul)
+        .ins(&MEMORY_COPY);
+}
+
+/// Sets `x` to itself held between `lo` and local `hi`.
+fn clamp(b: &mut Frame, x: u32, lo: impl Fn(&mut Frame), hi: u32) {
+    for (bound, past) in [
+        (&lo as &dyn Fn(&mut Frame), Instruction::I64LtS),
+        (
+            &|b: &mut Frame| {
+                b.ins(&Instruction::LocalGet(hi));
+            },
+            Instruction::I64GtS,
+        ),
+    ] {
+        bound(b);
+        b.ins(&Instruction::LocalGet(x));
+        b.ins(&Instruction::LocalGet(x));
+        bound(b);
+        b.ins(&past)
+            .ins(&Instruction::Select)
+            .ins(&Instruction::LocalSet(x));
+    }
+}
+
+/// The body of loop `k` for [`lower_body`].
+pub(super) fn loop_body(cx: &Cx<'_>, k: usize) -> Arc<Outline> {
+    cx.reg.borrow().turns.loops[k].out.clone()
+}
+
+/// The function that shares out the turns of loop `k`. It sends each run to a worker, then in
+/// order takes each answer in, or runs the run here where no worker gave one.
+pub(super) fn lower_turns(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Result<Frame, String> {
+    let line = t.line;
+    let given = t.given();
+    let mut takes = Vec::new();
+    for g in &given {
+        takes.extend(cx.repr(&g.ty, line)?.val());
+    }
+    let parts = t.out.parts.len();
+    let spans: usize = t.out.parts.iter().map(|p| p.spans.len()).sum();
+    let first_part = takes.len() as u32;
+    takes.extend(vec![ValType::I64; 2 * spans + 1]);
+    let most = first_part + 2 * spans as u32;
+    let mut b = Frame::new(&takes, &[], &[], 0);
+    let mut f = top_level(cx);
+    let run = t.run(cx, m, k)?;
+    let image = t.image(cx, &given)?;
+    let own = f.own(&mut b, t)?;
+    for (p, o) in t.out.parts.iter().zip(&own) {
+        let holds = |i: &usize| {
+            let at = t.path(*i);
+            at.0 == p.array.0 && p.array.1.starts_with(&at.1)
+        };
+        let i = (0..given.len())
+            .find(holds)
+            .expect("a parameter that holds each written array");
+        let rest = &p.array.1[t.path(i).1.len()..];
+        f.project(&mut b, i as u32, &given[i].ty, rest, line)?;
+        b.ins(&Instruction::LocalSet(o.array));
+        arr_length(&mut b, o.array);
+        b.ins(&Instruction::LocalSet(o.len));
+    }
+    let end = (given.iter())
+        .position(|g| matches!(g.from, From::End))
+        .expect("a count") as u32;
+    let (size, lo, hi) = (
+        b.local(ValType::I64),
+        b.local(ValType::I64),
+        b.local(ValType::I64),
+    );
+    let (ids, id) = (b.local(ValType::I32), b.local(ValType::I32));
+    let (saved, root) = (b.local(ValType::I32), b.local(ValType::I32));
+    b.ins(&Instruction::LocalGet(end))
+        .ins(&Instruction::LocalGet(most))
+        .ins(&Instruction::Call(cx.turns(RUN_OF)?))
+        .ins(&Instruction::LocalSet(size));
+    // A turn's elements start at a sum that must not wrap.
+    for q in 0..spans as u32 {
+        b.ins(&Instruction::I64Const(0))
+            .ins(&Instruction::LocalGet(size))
+            .ins(&Instruction::LocalGet(first_part + 2 * q + 1))
+            .ins(&Instruction::I64Const(1 << 61))
+            .ins(&Instruction::I64Add)
+            .ins(&Instruction::I64Const(1 << 62))
+            .ins(&Instruction::I64GtU)
+            .ins(&Instruction::Select)
+            .ins(&Instruction::LocalSet(size));
+    }
+    let call = |b: &mut Frame, from: Option<(u32, u32)>| {
+        for (i, g) in given.iter().enumerate() {
+            b.ins(&Instruction::LocalGet(match (&g.from, from) {
+                (From::First, Some((lo, _))) => lo,
+                (From::End, Some((_, hi))) => hi,
+                _ => i as u32,
+            }));
+        }
+        b.ins(&Instruction::Call(run.index));
+    };
+    b.ins(&Instruction::LocalGet(size))
+        .ins(&Instruction::I64Eqz)
+        .ins(&Instruction::If(BlockType::Empty));
+    call(&mut b, None);
+    b.ins(&Instruction::Else);
+    // The frame's stack pop follows the body, so no `return`: the rest is the `else`.
+    f.depth += 1;
+    b.ins(&Instruction::LocalGet(end))
+        .ins(&Instruction::LocalGet(size))
+        .ins(&Instruction::I64DivS)
+        .ins(&Instruction::I64Const(4))
+        .ins(&Instruction::I64Mul)
+        .ins(&Instruction::I64Const(8))
+        .ins(&Instruction::I64Add)
+        .ins(&Instruction::Call(cx.turns(BLOCK)?))
+        .ins(&Instruction::LocalSet(ids));
+    let (low, high) = (b.local(ValType::I64), b.local(ValType::I64));
+    let mine = |b: &mut Frame| {
+        let mut q = first_part;
+        for (p, o) in t.out.parts.iter().zip(&own) {
+            let zero = |b: &mut Frame| {
+                b.ins(&Instruction::I64Const(0));
+            };
+            for k in 0..p.spans.len() {
+                for (turn, to) in [(lo, low), (hi, high)] {
+                    b.ins(&Instruction::LocalGet(q))
+                        .ins(&Instruction::LocalGet(turn))
+                        .ins(&Instruction::I64Mul)
+                        .ins(&Instruction::LocalGet(q + 1))
+                        .ins(&Instruction::I64Add)
+                        .ins(&Instruction::LocalSet(to));
+                    clamp(b, to, zero, o.len);
+                }
+                // From the least start to the greatest end.
+                for (x, to, less) in [
+                    (low, o.from, Instruction::I64LtS),
+                    (high, o.to, Instruction::I64GtS),
+                ] {
+                    b.ins(&Instruction::LocalGet(x));
+                    if k > 0 {
+                        b.ins(&Instruction::LocalGet(to))
+                            .ins(&Instruction::LocalGet(x))
+                            .ins(&Instruction::LocalGet(to))
+                            .ins(&less)
+                            .ins(&Instruction::Select);
+                    }
+                    b.ins(&Instruction::LocalSet(to));
+                }
+                q += 2;
+            }
+            let from = |b: &mut Frame| {
+                b.ins(&Instruction::LocalGet(o.from));
+            };
+            clamp(b, o.to, from, o.len);
+        }
+    };
+    f.runs(&mut b, (size, end), (lo, hi), (ids, id), |f, b| {
+        mine(b);
+        b.ins(&Instruction::Call(cx.turns(OPEN)?))
+            .ins(&Instruction::LocalSet(saved))
+            .ins(&Instruction::I64Const(i64::from(image.size)))
+            .ins(&Instruction::Call(cx.turns(BLOCK)?))
+            .ins(&Instruction::LocalTee(root))
+            .ins(&Instruction::I64Const(k as i64))
+            .ins(&Instruction::I64Store(at(0)));
+        let words = [lo, hi]
+            .into_iter()
+            .chain(own.iter().flat_map(|o| [o.from, o.to, o.len]));
+        for (w, off) in words.zip(&image.fields[1..]) {
+            b.ins(&Instruction::LocalGet(root))
+                .ins(&Instruction::LocalGet(w))
+                .ins(&Instruction::I64Store(at(*off)));
+        }
+        let held = (given.iter().enumerate()).filter(|(_, g)| matches!(g.from, From::Image));
+        for ((i, g), off) in held.zip(&image.fields[3 + 3 * parts..]) {
+            let a = b.local(ValType::I32);
+            b.ins(&Instruction::LocalGet(root))
+                .ins(&Instruction::I32Const(*off as i32))
+                .ins(&Instruction::I32Add)
+                .ins(&Instruction::LocalTee(a))
+                .ins(&Instruction::LocalGet(i as u32));
+            match cx.repr(&g.ty, line)? {
+                Repr::Agg(l) => {
+                    b.copy(l.size);
+                }
+                _ => {
+                    b.ins(&cx.store(&g.ty, 0));
+                }
+            }
+            f.image_walk(m, b, Way::Send, (t, &own), a, &g.ty, t.path(i), root)?;
+        }
+        b.ins(&Instruction::LocalGet(id))
+            .ins(&Instruction::LocalGet(saved))
+            .ins(&Instruction::LocalGet(root))
+            .ins(&Instruction::Call(cx.turns(SEND)?))
+            .ins(&Instruction::I32Store(word()));
+        Ok(())
+    })?;
+    let written = || (t.out.parts.iter().zip(&own)).filter(|(p, _)| p.written);
+    f.runs(&mut b, (size, end), (lo, hi), (ids, id), |f, b| {
+        let by = b.local(ValType::I32);
+        b.ins(&Instruction::LocalGet(id))
+            .ins(&Instruction::I32Load(word()))
+            .ins(&Instruction::Call(cx.turns(LAND)?))
+            .ins(&Instruction::LocalTee(root))
+            .ins(&Instruction::If(BlockType::Empty));
+        f.depth += 1;
+        mine(b);
+        b.ins(&Instruction::LocalGet(root))
+            .ins(&Instruction::I32Const(8))
+            .ins(&Instruction::I32Sub)
+            .ins(&Instruction::I32Load(word()))
+            .ins(&Instruction::LocalSet(by));
+        f.moved_by(b, by);
+        // The blocks that arrived lie past the heap, where only copies of them are the
+        // program's: an audited build counts nothing while the heap is set aside.
+        let heap = cx.audit && written().any(|(_, o)| f.owns_heap(&o.elem));
+        if heap {
+            b.ins(&Instruction::Call(cx.turns(OPEN)?))
+                .ins(&Instruction::LocalSet(saved));
+        }
+        let mut arrived = Vec::new();
+        for (q, (_, o)) in written().enumerate() {
+            let src = b.local(ValType::I32);
+            b.ins(&Instruction::LocalGet(root))
+                .ins(&Instruction::I32Load(word_at(4 * q as u32)))
+                .ins(&Instruction::LocalGet(by))
+                .ins(&Instruction::I32Add)
+                .ins(&Instruction::LocalSet(src));
+            f.each_of(m, b, ShapeWalk::Move, src, o, line)?;
+            arrived.push(src);
+        }
+        if heap {
+            b.ins(&Instruction::LocalGet(saved))
+                .ins(&Instruction::Call(cx.turns(CLOSE)?));
+        }
+        for (src, (_, o)) in arrived.into_iter().zip(written()) {
+            let dst = b.local(ValType::I32);
+            elements(b, o, |b| arr_data(b, o.array));
+            b.ins(&Instruction::LocalSet(dst));
+            f.each_of(m, b, ShapeWalk::Rel, dst, o, line)?;
+            move_elements(b, dst, src, o);
+            f.each_of(m, b, ShapeWalk::Copy, dst, o, line)?;
+        }
+        b.ins(&Instruction::Else);
+        call(b, Some((lo, hi)));
+        b.ins(&Instruction::End);
+        f.depth -= 1;
+        Ok(())
+    })?;
+    b.ins(&Instruction::LocalGet(ids))
+        .ins(&Instruction::Call(cx.rt.free));
+    f.depth -= 1;
+    b.ins(&Instruction::End);
+    Ok(b)
+}
+
+impl Fn_<'_, '_> {
+    /// Repeats `each` over the runs of `size` turns up to local `end`, with the run's bounds in
+    /// `lo` and `hi`, and in `id` the address of its word in the block `ids`.
+    fn runs(
+        &mut self,
+        b: &mut Frame,
+        (size, end): (u32, u32),
+        (lo, hi): (u32, u32),
+        (ids, id): (u32, u32),
+        each: impl FnOnce(&mut Self, &mut Frame) -> Result<(), String>,
+    ) -> Result<(), String> {
+        b.ins(&Instruction::I64Const(0))
+            .ins(&Instruction::LocalSet(lo))
+            .ins(&Instruction::LocalGet(ids))
+            .ins(&Instruction::LocalSet(id))
+            .ins(&Instruction::Loop(BlockType::Empty));
+        self.depth += 1;
+        b.ins(&Instruction::LocalGet(lo))
+            .ins(&Instruction::LocalGet(size))
+            .ins(&Instruction::I64Add)
+            .ins(&Instruction::LocalSet(hi));
+        let floor = |b: &mut Frame| {
+            b.ins(&Instruction::LocalGet(lo));
+        };
+        clamp(b, hi, floor, end);
+        each(self, b)?;
+        b.ins(&Instruction::LocalGet(id))
+            .ins(&Instruction::I32Const(4))
+            .ins(&Instruction::I32Add)
+            .ins(&Instruction::LocalSet(id))
+            .ins(&Instruction::LocalGet(hi))
+            .ins(&Instruction::LocalTee(lo))
+            .ins(&Instruction::LocalGet(end))
+            .ins(&Instruction::I64LtS)
+            .ins(&Instruction::BrIf(0))
+            .ins(&Instruction::End);
+        self.depth -= 1;
+        Ok(())
+    }
+
+    /// Says how far the blocks a [`Dup::Moved`] walk meets travelled.
+    fn moved_by(&self, b: &mut Frame, by: u32) {
+        b.ins(&Instruction::I32Const((STATICS_LIMIT + MOVED_BY) as i32))
+            .ins(&Instruction::LocalGet(by))
+            .ins(&Instruction::I32Store(word()));
+    }
+}
+
+/// `(at, by) -> image`: the job of loop `k` on a worker, whose image's first block is at `at`,
+/// `by` bytes past where it was made. The answer's image holds the run's own elements of each
+/// written array.
+pub(super) fn lower_job(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Result<Frame, String> {
+    let line = t.line;
+    let given = t.given();
+    let parts = t.out.parts.len();
+    let mut b = Frame::new(&[ValType::I32; 2], &[ValType::I64], &[], 0);
+    let mut f = top_level(cx);
+    let run = t.run(cx, m, k)?;
+    let image = t.image(cx, &given)?;
+    let own = f.own(&mut b, t)?;
+    let (root, by) = (0, 1);
+    f.moved_by(&mut b, by);
+    let (lo, hi) = (b.local(ValType::I64), b.local(ValType::I64));
+    let words = [lo, hi]
+        .into_iter()
+        .chain(own.iter().flat_map(|o| [o.from, o.to, o.len]));
+    for (w, off) in words.zip(&image.fields[1..]) {
+        b.ins(&Instruction::LocalGet(root))
+            .ins(&Instruction::I64Load(at(*off)))
+            .ins(&Instruction::LocalSet(w));
+    }
+    let mut vals = vec![0; given.len()];
+    let held = (given.iter().enumerate()).filter(|(_, g)| matches!(g.from, From::Image));
+    for ((i, g), off) in held.zip(&image.fields[3 + 3 * parts..]) {
+        let a = b.local(ValType::I32);
+        b.ins(&Instruction::LocalGet(root))
+            .ins(&Instruction::I32Const(*off as i32))
+            .ins(&Instruction::I32Add)
+            .ins(&Instruction::LocalSet(a));
+        f.image_walk(m, &mut b, Way::Arrive, (t, &own), a, &g.ty, t.path(i), by)?;
+        vals[i] = match cx.repr(&g.ty, line)? {
+            Repr::Scalar(v) => {
+                let l = b.local(v);
+                b.ins(&Instruction::LocalGet(a))
+                    .ins(&cx.load(&g.ty, 0))
+                    .ins(&Instruction::LocalSet(l));
+                l
+            }
+            _ => a,
+        };
+    }
+    for g in &given {
+        match &g.from {
+            From::First => b.ins(&Instruction::LocalGet(lo)),
+            From::End => b.ins(&Instruction::LocalGet(hi)),
+            From::Image => {
+                let i = (given.iter())
+                    .position(|x| std::ptr::eq(x, g))
+                    .expect("itself");
+                b.ins(&Instruction::LocalGet(vals[i]))
+            }
+            From::Part(j, rest) => {
+                f.project(&mut b, vals[*j], &given[*j].ty, rest, line)?;
+                continue;
+            }
+        };
+    }
+    let out = b.local(ValType::I32);
+    b.ins(&Instruction::Call(run.index))
+        .ins(&Instruction::Call(cx.turns(OPEN)?))
+        .ins(&Instruction::Drop)
+        .ins(&Instruction::I64Const(4 * parts as i64 + 8))
+        .ins(&Instruction::Call(cx.turns(BLOCK)?))
+        .ins(&Instruction::LocalSet(out));
+    let written = (t.out.parts.iter().zip(&own)).filter(|(p, _)| p.written);
+    for (q, (_, o)) in written.enumerate() {
+        let (piece, src) = (b.local(ValType::I32), b.local(ValType::I32));
+        f.bytes(&mut b, |b| count(b, o), o.stride);
+        b.ins(&Instruction::LocalSet(piece));
+        elements(&mut b, o, |b| arr_data(b, o.array));
+        b.ins(&Instruction::LocalSet(src));
+        move_elements(&mut b, piece, src, o);
+        f.each_of(m, &mut b, ShapeWalk::Copy, piece, o, line)?;
+        b.ins(&Instruction::LocalGet(out))
+            .ins(&Instruction::LocalGet(piece))
+            .ins(&Instruction::I32Store(word_at(4 * q as u32)));
+    }
+    b.ins(&Instruction::LocalGet(out))
+        .ins(&Instruction::Call(cx.turns(ANSWER)?));
+    Ok(b)
+}
+
+/// `(at, by) -> image`: runs the job whose number the image starts with.
+pub(super) fn lower_jobs(jobs: &[u32]) -> Frame {
+    let mut b = Frame::new(&[ValType::I32; 2], &[ValType::I64], &[], 0);
+    for (k, job) in jobs.iter().enumerate() {
+        b.ins(&Instruction::LocalGet(0))
+            .ins(&Instruction::I64Load(at(0)))
+            .ins(&Instruction::I64Const(k as i64))
+            .ins(&Instruction::I64Eq)
+            .ins(&Instruction::If(BlockType::Result(ValType::I64)))
+            .ins(&Instruction::LocalGet(0))
+            .ins(&Instruction::LocalGet(1))
+            .ins(&Instruction::Call(*job))
+            .ins(&Instruction::Else);
+    }
+    b.ins(&Instruction::Unreachable);
+    for _ in jobs {
+        b.ins(&Instruction::End);
+    }
+    b
+}

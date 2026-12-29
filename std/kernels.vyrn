@@ -2,6 +2,7 @@
 
 import { panic } from "std/assert"
 import { parMap, parRuns, workers } from "std/par"
+import { runOf } from "std/turns"
 
 /// A device that computes arrays by one function of an index or an element. Each
 /// device gives the same results.
@@ -25,6 +26,33 @@ export protocol Kernels {
 
     /// `reduce` of an array on the device, which stays there.
     fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T
+
+    /// The turns of a loop, from 0 up to `n`, for `parallel i in dev.lanes(n)`. A turn writes only
+    /// its own elements of an array from outside the loop, so the turns may run at once, and
+    /// the loop gives what it gives in order.
+    fn lanes(self, n: Int64) -> Turns where value.count == n
+}
+
+/// The turns of a loop that may run at once: at most 2^31, so that an index computed from a
+/// turn's number does not wrap.
+export type Turns = { export count: Int64 where value <= 2147483648, jobs: Int64 }
+
+impl Lanes for Turns {
+    fn turns(self) -> Int64 where value <= 2147483648 && value == self.count {
+        return self.count
+    }
+
+    fn jobs(self) -> Int64 {
+        return self.jobs
+    }
+}
+
+/// `n` turns, on at most `jobs` threads.
+export to "std/gpu" fn turnsOf(n: Int64, jobs: Int64) -> Turns where value.count == n {
+    if n > 2147483648 {
+        panic("a loop has at most 2^31 turns")
+    }
+    return Turns { count: n, jobs: jobs }
 }
 
 /// `xs`, which the device also holds from here on.
@@ -177,6 +205,10 @@ fn joined<T>(runs: consume Array<Array<T>>, n: Int64) -> Array<T> {
 // ends early takes another. Only the elements a job reads are copied to it, so
 // `map` and `reduce` are no `fill` that captures `xs`.
 impl Kernels for Cpu {
+    fn lanes(self, n: Int64) -> Turns where value.count == n {
+        return turnsOf(n, self.count)
+    }
+
     fn fill<T>(self, n: Int64, f: fn(Int64) -> T effects alloc + trap + unbounded) -> Array<T> {
         if self.count < 2 || n < 2 {
             return each(0, n, f)

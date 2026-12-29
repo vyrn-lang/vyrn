@@ -983,8 +983,16 @@ pub(crate) fn spoken(importer: &str, key: &str, opts: &LoadOptions) -> String {
 /// runtime, whose exports `std/task`, `std/par` and `std/places` build on, and what the
 /// compiler writes around a C declaration.
 pub const FENCES: [(&str, &[&str], &str); 3] = [
-    (MEM_SPEC, &[RUNTIME_SPEC, PAR_SPEC, PLACES_SPEC], SURFACE),
-    (RUNTIME_SPEC, &[TASK_SPEC, PAR_SPEC, PLACES_SPEC], SURFACE),
+    (
+        MEM_SPEC,
+        &[RUNTIME_SPEC, PAR_SPEC, PLACES_SPEC, TURNS_SPEC],
+        SURFACE,
+    ),
+    (
+        RUNTIME_SPEC,
+        &[TASK_SPEC, PAR_SPEC, PLACES_SPEC, TURNS_SPEC],
+        SURFACE,
+    ),
     (
         crate::foreign::SPEC,
         &[],
@@ -1570,6 +1578,21 @@ pub const INSTANCE_STATE: &[&str] = &[TASK_SPEC, "std/httpclient"];
 /// The worker instances, whose copies between memories need the primitives.
 pub const PAR_SPEC: &str = "std/par";
 
+/// The runs of a loop's turns on worker instances.
+pub const TURNS_SPEC: &str = "std/turns";
+
+/// `std/turns`' functions the emitter calls: how many turns a run has, open an image, a block
+/// of it, send it, take an answer in, end one, and put the heap back.
+pub const TURNS_CALLS: [&str; 7] = [
+    "turns$runOf",
+    "turns$runOpen",
+    "turns$runBlock",
+    "turns$runSend",
+    "turns$runLand",
+    "turns$runAnswer",
+    "turns$runClose",
+];
+
 /// The allocators a program writes, and the regions that use them.
 pub const PLACES_SPEC: &str = "std/places";
 
@@ -1749,6 +1772,15 @@ pub const RT_MODULES: &[RtModule] = &[
             "task$taskHold",
             "task$waitFor",
         ]),
+    },
+    // The runs of a loop's turns, in a program that links `std/kernels`.
+    RtModule {
+        spec: TURNS_SPEC,
+        prefix: "turns$",
+        desugared: &[],
+        always: false,
+        global: true,
+        entries: Entries::Named(&TURNS_CALLS),
     },
     // The regions with an allocator, in every program that opens one or writes one.
     RtModule {

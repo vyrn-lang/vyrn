@@ -1546,7 +1546,7 @@ impl<'a> Walk<'a> {
     /// Whether the walk names the goal's row and goes on where no search
     /// shows it. No build runs a proof row, so that one is shown.
     fn names_row(&self) -> bool {
-        let runs = matches!(self.ob, Ob::Check(rule) if !rule.proof());
+        let runs = matches!(self.ob, Ob::Check(rule) if rule.runs());
         self.every && runs && self.row.is_some()
     }
 

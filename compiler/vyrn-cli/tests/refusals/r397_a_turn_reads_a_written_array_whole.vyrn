@@ -1,0 +1,12 @@
+// A turn copies an array while other turns write it.
+
+import { Cpu, Kernels } from "std/kernels"
+
+fn main() -> Int64 {
+    let mut xs = [1, 2, 3]
+    parallel i in Cpu.threads().lanes(xs.length) {
+        let all = xs.copy()
+        xs[i] = all[0]
+    }
+    return xs[2]
+}

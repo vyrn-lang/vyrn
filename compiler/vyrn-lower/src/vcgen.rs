@@ -577,7 +577,7 @@ pub fn removed(body: &Body, types: &Types, contracts: &model::Contracts, part: b
     for (s, _) in vyrn_frontend::core::rows(&body.stmts) {
         if let St::Check(c) = s {
             // A proof row is no check a build could run instead.
-            let removed = c.verdict == Verdict::Proved && !c.rule.proof();
+            let removed = c.verdict == Verdict::Proved && c.rule.runs();
             if removed && !open.contains(&c.site) {
                 open.push(c.site);
             }
@@ -903,7 +903,7 @@ fn prove(
                     None => cands[n][j] = Poly::constant(0),
                     Some(i) => every[n][i].body.clear(),
                 },
-                (Ob::Check(rule), Some(row)) if whole && !rule.proof() => failed.push(row),
+                (Ob::Check(rule), Some(row)) if whole && rule.runs() => failed.push(row),
                 _ => goal = goal.or(Some(miss)),
             }
         }

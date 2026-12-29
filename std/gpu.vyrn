@@ -1,7 +1,7 @@
 /// The machine's GPU as a device, with the results the CPU gives.
 
 import { panic } from "std/assert"
-import { Cpu, DeviceArray, Kernels, deviceArray, reduceEnd, reduceRuns, reduceSize, sentArray } from "std/kernels"
+import { Cpu, DeviceArray, Kernels, deviceArray, reduceEnd, reduceRuns, reduceSize, sentArray, turnsOf, Turns } from "std/kernels"
 
 // The compiler writes `f` as a SPIR-V kernel, or refuses it: a kernel holds
 // integers, `Float32`, `Bool` and `read` arrays of them. The host runs a lane of
@@ -122,6 +122,10 @@ fn fullRun<T>(xs: Array<T>, at: Int64, f: fn(T, T) -> T effects trap) -> T {
 }
 
 impl Kernels for Gpu {
+    fn lanes(self, n: Int64) -> Turns where value.count == n {
+        return turnsOf(n, 1)
+    }
+
     fn fill<T>(self, n: Int64, f: fn(Int64) -> T) -> Array<T> {
         if !sized(n) {
             return []
@@ -164,6 +168,10 @@ impl Kernels for Gpu {
 }
 
 impl Kernels for FloatGpu {
+    fn lanes(self, n: Int64) -> Turns where value.count == n {
+        return turnsOf(n, 1)
+    }
+
     fn fill<T>(self, n: Int64, f: fn(Int64) -> T) -> Array<T> {
         if !sized(n) {
             return []

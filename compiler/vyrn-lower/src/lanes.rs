@@ -1,0 +1,715 @@
+//! The rules of a loop over a value that implements `Lanes`, whose turns may run at once.
+//!
+//! Such a loop means what it does run in order. It may run in any order where no turn touches
+//! what another writes, so [`refused`] lets a turn write only elements of arrays from outside
+//! the loop, and [`Windows`] gives each such array a window per turn: with the turn's number
+//! `i`, the elements from `c * i + d` up to `c * i + d + c`. The windows of two turns share no
+//! element. A proof row before each access of a written array states that it is in its turn's
+//! window ([`Raises::Lane`]), and the typed judgment refuses a program that keeps one.
+
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+
+use vyrn_frontend::ast::{BinOp, Capability, Type};
+use vyrn_frontend::core::check::{Atom, Guard, Operand, Raises, Side, Verdict};
+use vyrn_frontend::core::{rows, Arg, Body, Lanes, Lit, Name, Op, Place, Rhs, Said, St, Use, Val};
+use vyrn_frontend::prelude::LENGTH;
+use vyrn_frontend::rule;
+
+/// A name and the fields from it to an array.
+pub type Path = (Name, Vec<String>);
+
+/// The windows of the arrays one loop writes.
+pub struct Windows<'a> {
+    turn: Name,
+    /// What each name of a turn is bound to, where no row writes it later.
+    lets: HashMap<Name, Rhs>,
+    /// The names a turn binds.
+    inner: BTreeSet<Name>,
+    /// The names a turn writes or binds.
+    changes: BTreeSet<Name>,
+    of: Vec<Window>,
+    /// The place each name reads: an access through a borrow is one of the place.
+    reads: &'a Reads,
+}
+
+/// The elements of one array a turn has to itself: `each` of them, from `each` times the
+/// turn's number plus `from`.
+struct Window {
+    array: Path,
+    each: Each,
+    from: Vec<(i64, Val)>,
+}
+
+/// How many elements a turn has: a number, or a number times a value every turn shares, as
+/// the row of `w` elements of `out[y * w + x]`.
+#[derive(Clone, PartialEq)]
+enum Each {
+    Num(i64),
+    Of(i64, Place),
+}
+
+/// The most elements a turn's `Each::Of` may have. A loop has as many turns at most, so the
+/// product of the two does not wrap.
+const WIDEST: i64 = 1 << 31;
+
+/// The place each name of a frame reads.
+pub type Reads = HashMap<Name, Place>;
+
+/// The windows of a loop, and those of the `Lanes` loops around it.
+pub struct Nest<'a> {
+    pub windows: Windows<'a>,
+    pub outer: Option<&'a Nest<'a>>,
+}
+
+impl<'a> Nest<'a> {
+    /// The windows of each loop, the innermost first.
+    pub fn each(&'a self) -> impl Iterator<Item = &'a Windows<'a>> {
+        std::iter::successors(Some(self), |n| n.outer).map(|n| &n.windows)
+    }
+}
+
+/// The place each name of `b` reads. A name of a value with heap is a borrow of it, as a
+/// copy of one is a call.
+pub fn reads(b: &Body) -> Reads {
+    (rows(&b.stmts))
+        .filter_map(|(s, _)| match s {
+            St::Let(n, Rhs::Read(p)) => Some((*n, p.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The path of `p` up to its first element, and that element's index where it has one.
+/// `None` where `p` is module state.
+fn path<'p>(reads: &'p Reads, p: &'p Place) -> Option<(Path, Option<&'p Val>)> {
+    match p {
+        // A name is bound by one row and reads a place of names bound before it, so this ends.
+        Place::Name(n) => match reads.get(n) {
+            Some(q) => path(reads, q),
+            None => Some(((*n, Vec::new()), None)),
+        },
+        Place::Global(_) => None,
+        Place::Field(b, f) => {
+            let (mut at, i) = path(reads, b)?;
+            if i.is_none() {
+                at.1.push(f.clone());
+            }
+            Some((at, i))
+        }
+        Place::Elem(b, i) | Place::Key(b, i) => {
+            let (at, outer) = path(reads, b)?;
+            Some((at, outer.or(Some(i))))
+        }
+    }
+}
+
+/// Whether one of the two paths leads through the other.
+fn meet(a: &Path, b: &Path) -> bool {
+    a.0 == b.0 && a.1.iter().zip(&b.1).all(|(x, y)| x == y)
+}
+
+/// The names the rows of `ss` bind.
+pub(crate) fn bound(ss: &[St]) -> BTreeSet<Name> {
+    let mut out = BTreeSet::new();
+    for (s, _) in rows(ss) {
+        s.operands(&mut |v, u| {
+            if let (Val::Name(n), Use::Bind) = (v, u) {
+                out.insert(*n);
+            }
+        });
+        if let St::Switch { arms, .. } = s {
+            out.extend(arms.iter().flat_map(|a| a.binds.iter().copied()));
+        }
+    }
+    out
+}
+
+/// Each place the row `s` writes, with its line.
+fn written(s: &St, b: &Body, f: &mut dyn FnMut(&Place, usize)) {
+    let rhs = match s {
+        St::Store { place, line, .. } => return f(place, *line),
+        St::Let(_, rhs) | St::Do { rhs, .. } => rhs,
+        _ => return,
+    };
+    let line = crate::verdict::line_of(s, b).unwrap_or(0);
+    let args = match rhs {
+        Rhs::Take(p) => return f(p, line),
+        Rhs::Call { args, .. } => args,
+        _ => return,
+    };
+    for (a, c) in args {
+        match a {
+            _ if *c != Capability::Modify => {}
+            Arg::Place(p) => f(p, line),
+            Arg::Val(Val::Name(n)) => f(&Place::Name(*n), line),
+            Arg::Val(_) => {}
+        }
+    }
+}
+
+/// `v` as a sum of terms, each a name with its factor, or `1` for a number: through the names
+/// `lets` binds, which are those of the turn. A name of any other value is a term itself.
+fn sum(lets: &HashMap<Name, Rhs>, v: &Val, by: i64, out: &mut Vec<(i64, Val)>) {
+    let add = |out: &mut Vec<(i64, Val)>, v: Val, k: i64| match out.iter_mut().find(|t| t.1 == v) {
+        Some(t) => t.0 = t.0.saturating_add(k),
+        None => out.push((k, v)),
+    };
+    let one = |v: &Val| match v {
+        Val::Lit(Lit::Int(k)) => Some(*k),
+        Val::Name(n) => match lets.get(n) {
+            Some(Rhs::Val(Val::Lit(Lit::Int(k)))) => Some(*k),
+            _ => None,
+        },
+        _ => None,
+    };
+    match v {
+        Val::Lit(Lit::Int(k)) => add(out, Val::Lit(Lit::Int(1)), k.saturating_mul(by)),
+        Val::Name(n) => match lets.get(n) {
+            Some(Rhs::Val(v)) => sum(lets, v, by, out),
+            Some(Rhs::Prim(Op::Bin(BinOp::Add), vs, _)) => {
+                vs.iter().for_each(|v| sum(lets, v, by, out))
+            }
+            Some(Rhs::Prim(Op::Bin(BinOp::Sub), vs, _)) if vs.len() == 2 => {
+                sum(lets, &vs[0], by, out);
+                sum(lets, &vs[1], by.saturating_neg(), out);
+            }
+            Some(Rhs::Prim(Op::Bin(BinOp::Mul), vs, _)) if vs.len() == 2 => {
+                match (one(&vs[0]), one(&vs[1])) {
+                    (Some(k), _) => sum(lets, &vs[1], by.saturating_mul(k), out),
+                    (_, Some(k)) => sum(lets, &vs[0], by.saturating_mul(k), out),
+                    _ => add(out, v.clone(), by),
+                }
+            }
+            _ => add(out, v.clone(), by),
+        },
+        _ => add(out, v.clone(), by),
+    }
+}
+
+impl<'a> Windows<'a> {
+    /// The windows of the loop over `body` in `b`: an array's first write says where a turn's
+    /// elements start and how many it has, what its index multiplies the turn's number by.
+    pub fn of(b: &Body, reads: &'a Reads, lanes: Lanes, body: &[St]) -> Windows<'a> {
+        let mut changes = BTreeSet::new();
+        for (s, _) in rows(body) {
+            written(s, b, &mut |p, _| changes.extend(p.root()));
+        }
+        let lets: HashMap<Name, Rhs> = (rows(body))
+            .filter_map(|(s, _)| match s {
+                St::Let(n, rhs) => Some((*n, rhs.clone())),
+                _ => None,
+            })
+            .filter(|(n, _)| *n != lanes.turn && !changes.contains(n))
+            .collect();
+        let inner = bound(body);
+        changes.extend(inner.iter().copied());
+        let mut out = Windows {
+            turn: lanes.turn,
+            lets,
+            inner,
+            changes,
+            of: Vec::new(),
+            reads,
+        };
+        for (s, _) in rows(body) {
+            written(s, b, &mut |p, _| {
+                let Some((array, Some(i))) = path(reads, p) else {
+                    return;
+                };
+                if out.inner.contains(&array.0) || out.of.iter().any(|w| w.array == array) {
+                    return;
+                }
+                let w = out.window(array, i);
+                out.of.push(w);
+            });
+        }
+        out
+    }
+
+    /// The window of `array` that element `i` of it says.
+    fn window(&self, array: Path, i: &Val) -> Window {
+        let mut from = Vec::new();
+        sum(&self.lets, i, 1, &mut from);
+        let turn = Val::Name(self.turn);
+        let each = match from.iter().find(|t| t.1 == turn) {
+            Some((k, _)) => Each::Num((*k).max(1)),
+            None => (from.iter().find_map(|t| self.row(t)))
+                .map_or(Each::Num(1), |(k, _, w)| Each::Of(k, w)),
+        };
+        // A turn of more elements says where in them it is by numbers and names of its
+        // own, and one of a single element has only numbers to add.
+        from.retain(|(k, v)| match v {
+            Val::Name(n) => *k != 0 && *n != self.turn && !self.changes.contains(n),
+            _ => *k != 0 && each == Each::Num(1),
+        });
+        Window { array, each, from }
+    }
+
+    /// The term `k * v` as `k` times a product of the turn's number and a value every turn
+    /// shares: `k`, that value's name, and its place.
+    fn row(&self, (k, v): &(i64, Val)) -> Option<(i64, Name, Place)> {
+        let Val::Name(n) = v else { return None };
+        let Some(Rhs::Prim(Op::Bin(BinOp::Mul), vs, _)) = self.lets.get(n) else {
+            return None;
+        };
+        let turn = Val::Name(self.turn);
+        let by = match &vs[..] {
+            [t, Val::Name(w)] | [Val::Name(w), t] if *t == turn => *w,
+            _ => return None,
+        };
+        Some((*k, by, self.shared(by)?)).filter(|(k, ..)| *k > 0)
+    }
+
+    /// The place the name `n` has its value from, where no turn writes it.
+    fn shared(&self, n: Name) -> Option<Place> {
+        let place = match self.lets.get(&n) {
+            Some(Rhs::Val(Val::Name(m))) => return self.shared(*m),
+            Some(Rhs::Read(p)) => p.clone(),
+            Some(_) => return None,
+            None => Place::Name(n),
+        };
+        let fields = |mut p: &Place| loop {
+            match p {
+                Place::Field(b, _) => p = b,
+                Place::Name(n) => return !self.changes.contains(n),
+                _ => return false,
+            }
+        };
+        fields(&place).then_some(place)
+    }
+
+    /// What element `i` of `base` must meet to be in its turn's window. An array from outside
+    /// that the loop only reads has a window per index, which the index itself says: a proved
+    /// row then bounds what a turn reads of it ([`Raises::Near`]).
+    pub fn guard(&self, b: &Body, base: &Place, i: &Val) -> Option<(Raises, Guard)> {
+        let (at, None) = path(self.reads, base)? else {
+            return None;
+        };
+        let own;
+        let (raises, w) = match self.of.iter().find(|w| w.array == at) {
+            Some(w) => (Raises::Lane, w),
+            None if self.inner.contains(&at.0) || self.of.iter().any(|w| meet(&w.array, &at)) => {
+                return None
+            }
+            None => {
+                own = self.window(at.clone(), i);
+                (Raises::Near, &own)
+            }
+        };
+        let term = |(k, v): &(i64, Val)| (*k, Operand::of(v.clone()));
+        let one = |k: i64| (k, Val::Lit(Lit::Int(1)));
+        // The turn's first element, and how many it has.
+        let (first, size) = match &w.each {
+            Each::Num(k) => ((*k, Val::Name(self.turn)), one(*k)),
+            Each::Of(k, place) => {
+                let mut terms = Vec::new();
+                sum(&self.lets, i, 1, &mut terms);
+                let own = (terms.iter())
+                    .find_map(|t| Some((t, self.row(t)?)))
+                    .filter(|(_, r)| (r.0, &r.2) == (*k, place));
+                match own {
+                    Some((t, (k, by, _))) => (t.clone(), (k, Val::Name(by))),
+                    // An index with no such product is in no turn's row.
+                    None => (one(0), one(0)),
+                }
+            }
+        };
+        let index = Side::sum((1, Operand::of(i.clone())), []);
+        let from = |past: Option<&(i64, Val)>| {
+            let rest: Vec<_> = w.from.iter().chain(past).map(term).collect();
+            Side::sum(term(&first), rest)
+        };
+        let atom = |l: Side, op, r: Side| Atom {
+            l,
+            op,
+            r,
+            ty: Type::Int,
+        };
+        let source = |n: Name| b.names[n.index()].source.as_str();
+        let array = std::iter::once(source(at.0))
+            .chain(at.1.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join(".");
+        let name = |p: &Place| match (p, p.root()) {
+            (Place::Field(_, f), Some(n)) => format!("{}.{f}", source(n)),
+            (_, n) => n.map_or("", source).to_string(),
+        };
+        let times = |k: i64, what: String| match k {
+            1 => what,
+            k => format!("{k} * {what}"),
+        };
+        let turn = source(self.turn);
+        let each = match &w.each {
+            Each::Num(k) => times(*k, turn.to_string()),
+            Each::Of(k, p) => times(*k, format!("{turn} * {}", name(p))),
+        };
+        let mut start = format!("{array}[{each}");
+        for (k, v) in &w.from {
+            let what = match v {
+                Val::Name(n) => times(k.abs(), source(*n).to_string()),
+                _ => k.unsigned_abs().to_string(),
+            };
+            start += if *k < 0 { " - " } else { " + " };
+            start += &what;
+        }
+        let says = match &w.each {
+            Each::Num(1) => format!("`{start}]`"),
+            Each::Num(k) => format!("`{start}]` to `{start} + {}]`", k - 1),
+            Each::Of(k, p) => format!("the {} elements from `{start}]`", times(*k, name(p))),
+        };
+        let mut atoms = vec![
+            atom(from(None), BinOp::LtEq, index.clone()),
+            atom(index, BinOp::Lt, from(Some(&size))),
+        ];
+        if let Each::Of(..) = w.each {
+            let most = Side::sum(term(&one(WIDEST)), []);
+            atoms.insert(0, atom(Side::sum(term(&size), []), BinOp::LtEq, most));
+        }
+        let guard = Guard::Clause {
+            atoms,
+            or: Vec::new(),
+            products: Vec::new(),
+            says: says.into(),
+        };
+        Some((raises, guard))
+    }
+}
+
+/// The loop of a body as a function of its own, for a thread that runs some of its turns.
+pub struct Outline {
+    /// The body of the loop alone. Its parameters are the names the loop reads from outside,
+    /// the counter and the count of turns among them.
+    pub body: Body,
+    pub lanes: Lanes,
+    /// The parameters' places, a borrow's being the one it reads.
+    pub paths: Vec<(Name, Path)>,
+    /// The arrays the turns write, then those of which a turn reads only what is near it.
+    pub parts: Vec<Part>,
+}
+
+/// An array of which each turn touches only the elements of its spans.
+pub struct Part {
+    pub array: Path,
+    /// Whether the turns write it. It then has one span.
+    pub written: bool,
+    pub spans: Vec<Stretch>,
+}
+
+/// The elements from `times * by * i + from` for turn `i`, `times * by` of them.
+#[derive(Clone, PartialEq)]
+pub struct Stretch {
+    pub times: i64,
+    /// What `times` multiplies, where a turn's count of elements is no literal.
+    pub by: Option<Path>,
+    pub from: Vec<(i64, Val)>,
+}
+
+/// The loop of `b` whose turns are `lanes` as an [`Outline`]. `None` where a thread cannot have
+/// what it reads: module state, or an element borrowed before the loop.
+pub fn outline(b: &Body, lanes: Lanes) -> Option<Outline> {
+    let mut stmts = alone(&b.stmts, b, lanes)?;
+    let Some(St::Loop {
+        body, lanes: at, ..
+    }) = stmts.last_mut()
+    else {
+        return None;
+    };
+    *at = None;
+    let body = &std::mem::take(body);
+    let reads = reads(b);
+    let windows = Windows::of(b, &reads, lanes, body);
+    let joins = joins(b, body);
+    let mut inner = bound(&stmts);
+    inner.extend(bound(body));
+    let mut params = BTreeSet::from([lanes.counter, lanes.count]);
+    let mut state = false;
+    for (s, _) in rows(&stmts).chain(rows(body)) {
+        s.operands(&mut |v, _| {
+            if let Val::Name(n) = v {
+                params.insert(*n);
+            }
+        });
+        each_place(s, &mut |p| state |= p.global().is_some());
+    }
+    params.retain(|n| !inner.contains(n) && !joins.contains(n));
+    let paths: Option<Vec<(Name, Path)>> = (params.iter())
+        .map(|n| match path(&reads, &Place::Name(*n))? {
+            (at, None) => Some((*n, at)),
+            _ => None,
+        })
+        .collect();
+    let stretch = |w: &Window| {
+        let (times, by) = match &w.each {
+            Each::Num(k) => (*k, None),
+            Each::Of(k, p) => match path(&reads, p)? {
+                (at, None) => (*k, Some(at)),
+                _ => return None,
+            },
+        };
+        let from = w.from.clone();
+        Some(Stretch { times, by, from })
+    };
+    let parts: Option<Vec<Part>> = (windows.of.iter())
+        .map(|w| {
+            Some(Part {
+                array: w.array.clone(),
+                written: true,
+                spans: vec![stretch(w)?],
+            })
+        })
+        .collect();
+    let (paths, mut parts) = (paths.filter(|_| !state)?, parts?);
+    // The arrays only read, each with the stretch of every read, or none where a read may be
+    // anywhere.
+    let mut near: Vec<(Path, Option<Vec<Stretch>>)> = Vec::new();
+    let mut lists: Vec<&[St]> = vec![body];
+    while let Some(ss) = lists.pop() {
+        lists.extend(ss.iter().flat_map(St::lists).map(Vec::as_slice));
+        for run in ss.chunk_by(|a, b| matches!((a, b), (St::Check(_), St::Check(_)))) {
+            let checks = || {
+                run.iter().filter_map(|s| match s {
+                    St::Check(c) => Some(c),
+                    _ => None,
+                })
+            };
+            for c in checks() {
+                let Guard::Index(base, i) = &c.guard else {
+                    continue;
+                };
+                let Some((Raises::Near, want)) = windows.guard(b, base, i) else {
+                    continue;
+                };
+                let Some((at, None)) = path(&reads, base) else {
+                    continue;
+                };
+                let proved = checks().any(|c| {
+                    c.rule == Raises::Near && c.verdict == Verdict::Proved && c.guard == want
+                });
+                let new = stretch(&windows.window(at.clone(), i)).filter(|_| proved);
+                match near.iter_mut().find(|(p, _)| *p == at) {
+                    Some((_, held)) => match (&mut *held, new) {
+                        (Some(all), Some(s)) if all.contains(&s) => {}
+                        (Some(all), Some(s)) if all.len() < MOST => all.push(s),
+                        _ => *held = None,
+                    },
+                    None => near.push((at, new.map(|s| vec![s]))),
+                }
+            }
+        }
+    }
+    whole(b, &reads, body, &mut |at, length, _| {
+        if !length || !near.iter().any(|(p, _)| *p == at) {
+            near.retain(|(p, _)| !meet(p, &at));
+        }
+    });
+    let body = body.clone();
+    if let Some(St::Loop { body: at, .. }) = stmts.last_mut() {
+        *at = body;
+    }
+    let apart: Vec<Path> = near.iter().map(|(p, _)| p.clone()).collect();
+    parts.extend(near.into_iter().filter_map(|(array, spans)| {
+        let alone = apart.iter().filter(|p| meet(p, &array)).count() == 1;
+        let spans = spans.filter(|_| alone)?;
+        Some(Part {
+            array,
+            written: false,
+            spans,
+        })
+    }));
+    Some(Outline {
+        body: Body {
+            params: params.into_iter().collect(),
+            stmts,
+            released: None,
+            ensures: None,
+            unmet: None,
+            post: Vec::new(),
+            bounds: Vec::new(),
+            ..b.clone()
+        },
+        lanes,
+        paths,
+        parts,
+    })
+}
+
+/// The loop whose turns are `lanes`, after the rows just before it that borrow a container it
+/// walks ([`vyrn_frontend::core::NameInfo::walked`]).
+fn alone(ss: &[St], b: &Body, lanes: Lanes) -> Option<Vec<St>> {
+    for (i, s) in ss.iter().enumerate() {
+        if matches!(s, St::Loop { lanes: Some(l), .. } if *l == lanes) {
+            let walks = |s: &&St| match s {
+                St::Let(n, Rhs::Read(_)) => b.names[n.index()].walked.is_some(),
+                _ => false,
+            };
+            let held = ss[..i].iter().rev().take_while(walks).count();
+            return Some(ss[i - held..=i].to_vec());
+        }
+        if let Some(found) = s.lists().find_map(|l| alone(l, b, lanes)) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// The most stretches a [`Part`] has.
+const MOST: usize = 8;
+
+/// Calls `f` with each path from outside that a row of `body` reads whole, whether it reads
+/// only its length, and the line. A borrow stands for the place it reads, so only its uses
+/// read the array.
+fn whole(b: &Body, reads: &Reads, body: &[St], f: &mut dyn FnMut(Path, bool, usize)) {
+    let borrows = |n: Name| b.names[n.index()].borrow || b.names[n.index()].heap;
+    for (s, _) in rows(body) {
+        let line = crate::verdict::line_of(s, b).unwrap_or(0);
+        let mut read = |p: &Place| match (path(reads, p), p) {
+            (Some((mut at, None)), Place::Field(_, name)) if name == LENGTH => {
+                at.1.pop();
+                f(at, true, line);
+            }
+            (Some((at, None)), _) => f(at, false, line),
+            _ => {}
+        };
+        match s {
+            St::Let(n, Rhs::Read(_)) if borrows(*n) => {}
+            St::Let(_, Rhs::Read(p) | Rhs::Take(p)) => read(p),
+            St::Let(_, Rhs::Call { args, .. })
+            | St::Do {
+                rhs: Rhs::Call { args, .. },
+                ..
+            } => {
+                for (a, _) in args {
+                    if let Arg::Place(p) = a {
+                        read(p);
+                    }
+                }
+            }
+            _ => {}
+        }
+        s.operands(&mut |v, u| {
+            if let (Val::Name(n), Use::Read | Use::Hand | Use::Key) = (v, u) {
+                if reads.contains_key(n) && !borrows(*n) {
+                    return;
+                }
+                if let Some((at, None)) = path(reads, &Place::Name(*n)) {
+                    f(at, false, line);
+                }
+            }
+        });
+    }
+}
+
+/// Calls `f` with each place the row `s` itself names.
+fn each_place(s: &St, f: &mut dyn FnMut(&Place)) {
+    let rhs = match s {
+        St::Store { place, .. } => return f(place),
+        St::Let(_, rhs) | St::Do { rhs, .. } => rhs,
+        _ => return,
+    };
+    match rhs {
+        Rhs::Read(p) | Rhs::Take(p) => f(p),
+        Rhs::Call { args, .. } => args.iter().for_each(|(a, _)| {
+            if let Arg::Place(p) = a {
+                f(p)
+            }
+        }),
+        _ => {}
+    }
+}
+
+/// What a turn of a `Lanes` loop of `b` does that another turn may see, apart from the elements
+/// [`Windows`] tells apart: a write of anything but an element, a read of a written array whole,
+/// and a jump out of the loop.
+pub fn refused(b: &Body) -> Vec<Said> {
+    let mut out = Vec::new();
+    for f in b.frames() {
+        for (s, _) in rows(&f.stmts) {
+            if let St::Loop {
+                body,
+                lanes: Some(lanes),
+                ..
+            } = s
+            {
+                turn(f, body, *lanes, &mut out);
+            }
+        }
+    }
+    out
+}
+
+/// The names no row binds and only rows of `body` use: the value an `if` or a `match` in it
+/// leaves, which its arms store.
+fn joins(b: &Body, body: &[St]) -> BTreeSet<Name> {
+    let uses = |ss: &[St]| {
+        let mut out = HashMap::new();
+        for (s, _) in rows(ss) {
+            s.operands(&mut |v, _| {
+                if let Val::Name(n) = v {
+                    *out.entry(*n).or_insert(0usize) += 1;
+                }
+            });
+        }
+        out
+    };
+    let (every, within) = (uses(&b.stmts), uses(body));
+    let bound = bound(&b.stmts);
+    let made = |n: &Name| b.names[n.index()].source.starts_with('@') && !bound.contains(n);
+    (within.into_iter())
+        .filter(|(n, k)| made(n) && every.get(n) == Some(k))
+        .map(|(n, _)| n)
+        .collect()
+}
+
+/// Calls `f` with the line of each `break` in `ss` that leaves the loop around `ss`. The one
+/// that ends the count has no line.
+fn leaves(ss: &[St], f: &mut dyn FnMut(usize)) {
+    for s in ss {
+        match s {
+            St::Break { line, .. } if *line > 0 => f(*line),
+            St::Loop { .. } => {}
+            _ => s.lists().for_each(|l| leaves(l, f)),
+        }
+    }
+}
+
+fn turn(b: &Body, body: &[St], lanes: Lanes, out: &mut Vec<Said>) {
+    let reads = &reads(b);
+    let windows = Windows::of(b, reads, lanes, body);
+    let inner = bound(body);
+    let source = |n: Name| b.names[n.index()].source.clone();
+    let found = RefCell::new(out);
+    let say = |line: usize, rule| {
+        let said = Said::line(line, rule);
+        let mut out = found.borrow_mut();
+        if !out.contains(&said) {
+            out.push(said);
+        }
+    };
+    leaves(body, &mut |line| {
+        say(line, rule!(LaneLeaves, what = "break"))
+    });
+    let joins = joins(b, body);
+    let own = |n: Name| n == lanes.counter || inner.contains(&n) || joins.contains(&n);
+    for (s, _) in rows(body) {
+        written(s, b, &mut |p, line| match path(reads, p) {
+            Some((at, Some(_))) if !matches!(p, Place::Key(..)) || own(at.0) => {}
+            Some((at, _)) if own(at.0) => {}
+            Some((at, _)) => say(line, rule!(LaneStore, name = source(at.0))),
+            None => {
+                let name = p.global().unwrap_or_default().to_string();
+                say(line, rule!(LaneStore, name))
+            }
+        });
+        if let St::Return { line, is_try, .. } = s {
+            let what = if *is_try { "?" } else { "return" };
+            say(*line, rule!(LaneLeaves, what));
+        }
+    }
+    whole(b, reads, body, &mut |at, length, line| {
+        let own = length && windows.of.iter().any(|w| w.array == at);
+        if !own && windows.of.iter().any(|w| meet(&w.array, &at)) {
+            say(line, rule!(LaneWhole, name = source(at.0)));
+        }
+    });
+}

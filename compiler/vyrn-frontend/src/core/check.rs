@@ -29,7 +29,7 @@ impl Check {
     /// proof row of a program that checks is one the logic kernel proved
     /// ([`Raises::proof`]), so it counts as proved.
     pub fn runs(&self) -> bool {
-        self.verdict == Verdict::Kept && !self.rule.proof()
+        self.verdict == Verdict::Kept && self.rule.runs()
     }
 }
 
@@ -119,6 +119,15 @@ pub enum Raises {
     /// [`Guard::Clause`] carries with the clause as its `says`. No build
     /// runs it: a program that keeps one is refused.
     Payload,
+    /// The access of an array that the turns of a `Lanes` loop write, at an
+    /// element of the turn's own window, which [`Guard::Clause`] carries with
+    /// the window as its `says`. No build runs it: a program that keeps one is
+    /// refused.
+    Lane,
+    /// The read, in a `Lanes` loop, of an array no turn writes, at an element near the turn's
+    /// own, which [`Guard::Clause`] carries. No build runs it, and a kept one refuses nothing:
+    /// a thread then gets the whole array and not the part its turns read.
+    Near,
 }
 
 impl Raises {
@@ -135,6 +144,8 @@ impl Raises {
             Raises::Depends { .. } => "depends",
             Raises::Fields { .. } => "fields",
             Raises::Payload => "where-some",
+            Raises::Lane => "lane",
+            Raises::Near => "near",
         }
     }
 
@@ -149,7 +160,13 @@ impl Raises {
                 | Raises::Depends { .. }
                 | Raises::Fields { .. }
                 | Raises::Payload
+                | Raises::Lane
         )
+    }
+
+    /// Whether some build runs the row where no pass proves it.
+    pub fn runs(self) -> bool {
+        !self.proof() && self != Raises::Near
     }
 }
 
@@ -365,6 +382,14 @@ impl Side {
     /// Each operand with its factor, the first first.
     pub fn terms(&self) -> impl Iterator<Item = &(i64, Operand)> {
         std::iter::once(&self.first).chain(&self.rest)
+    }
+
+    /// The sum of the terms `first` and `rest`.
+    pub fn sum(first: (i64, Operand), rest: impl Into<Vec<(i64, Operand)>>) -> Side {
+        Side {
+            first,
+            rest: rest.into(),
+        }
     }
 
     fn one(o: Operand) -> Side {

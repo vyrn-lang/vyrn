@@ -639,7 +639,7 @@ fn why_names_the_compiler_as_the_declarer_of_std_mems_audience() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
         text.contains(
-            "audience: `std/runtime` and `std/par` and `std/places`, declared by the compiler"
+            "audience: `std/runtime` and `std/par` and `std/places` and `std/turns`, declared by the compiler"
         ),
         "{text}"
     );

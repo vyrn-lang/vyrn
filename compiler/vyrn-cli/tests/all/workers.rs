@@ -91,3 +91,43 @@ fn the_first_trap_in_order_is_the_programs() {
     let hosts = on_every_host(&workers_dir(), "trap.vyrn");
     assert_eq!(hosts, format!("exit Some(1)\nbefore\n{err}"));
 }
+
+/// A `parallel` loop gives what it gives in order, whatever its turns read and write.
+#[test]
+fn turns_at_once_give_what_they_give_in_order() {
+    // `lane_shapes.vyrn` hands two workers up to eight runs of each loop that has two turns. A
+    // run that failed on its worker would run again in the program, and count for less.
+    for (name, jobs) in [("lanes.vyrn", None), ("lane_shapes.vyrn", Some(417))] {
+        let (one, ran) = the_same_at_any_count(name);
+        assert_eq!((one.code, norm(&one.stderr)), (0, String::new()), "{name}");
+        assert!(
+            !norm(&one.stdout).contains("differs"),
+            "{}",
+            norm(&one.stdout)
+        );
+        assert!(
+            jobs.is_none_or(|j| j == ran) && ran > 0,
+            "{name}: {ran} jobs"
+        );
+        let hosts = on_every_host(&workers_dir(), name);
+        assert_eq!(
+            hosts,
+            format!("exit Some(0)\n{}", norm(&one.stdout)),
+            "{name}"
+        );
+    }
+}
+
+/// The trap of a `parallel` loop is the one the loop in order reports.
+#[test]
+fn turns_at_once_stop_where_the_loop_in_order_does() {
+    let (one, _) = the_same_at_any_count("lane_trap.vyrn");
+    assert_eq!((one.code, norm(&one.stdout)), (1, "start\n".to_string()));
+    let err = norm(&one.stderr);
+    assert!(
+        err.starts_with("error: no half of 9 (lane_trap.vyrn:"),
+        "{err}"
+    );
+    let hosts = on_every_host(&workers_dir(), "lane_trap.vyrn");
+    assert_eq!(hosts, format!("exit Some(1)\nstart\n{err}"));
+}

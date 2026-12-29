@@ -364,6 +364,7 @@ jsonread	admitJsonKey
 jsonread	refuseJsonDuplicate
 jsonread	skipJsonValue
 jsonread	parseJson
+kernels	turnsOf	-> value.count == n
 kernels	arraySend
 kernels	arrayHome
 kernels	arrayCount
@@ -536,9 +537,16 @@ par	hostJoin
 par	hostTake
 par	blockFor
 par	blockPut
+par	runTurns
 par	blockMoved
+par	setAside
+par	putBack
+par	blockEnd
 par	parRoom
 par	parRun
+par	sendImage
+par	waitFor
+par	landing
 par	workers
 par	parRuns
 par	parMap
@@ -816,6 +824,13 @@ time	parseDateTime
 time	parseIso
 time	parseHttp
 tls	hostTls
+turns	runOf
+turns	runOpen
+turns	runBlock
+turns	runSend
+turns	runLand
+turns	runAnswer
+turns	runClose
 tw.editor	vyrnClassCallTw
 tw.editor	vyrnStylesheetTw
 tw	tw

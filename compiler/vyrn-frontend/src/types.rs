@@ -580,6 +580,17 @@ pub fn iterate_impl<'a>(
     ))
 }
 
+/// The flattened `turns` and `jobs` of the `impl Lanes` of `ty`: a `for` over such a value
+/// counts its turns, which may run at once.
+pub fn lanes_impl<'a>(impls: &'a Impls, ty: &Type) -> Option<(&'a ImplBlock, [String; 2])> {
+    use crate::prelude::Role::Lanes;
+    let key = type_key(ty)?;
+    let imp = impls.get(Lanes.name(), &key)?;
+    let has = |i| imp.methods.iter().any(|m| m.name == Lanes.member(i));
+    let name = |i| impl_method_name(Lanes.name(), &key, Lanes.member(i));
+    (has(0) && has(1)).then(|| (imp, [name(0), name(1)]))
+}
+
 /// The first answer of `f` to a receiver and an operand as written, else with
 /// either read as its base: a value of a refinement type counts as one of its
 /// base, as it does at a parameter.

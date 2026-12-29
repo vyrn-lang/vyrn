@@ -414,7 +414,7 @@ nest Block = '{' many BItem until ('}' / eof) recover stmt '}'
 // A bracket on the line after a hole reads as a call or an index of a name, or, where
 // that reading fails, as a statement after the hole's.
 BItem = doc / ';' / ?quote &(splice !nonl ('(' / '[')) (@Stmt / splice) / Stmt
-Stmt = Let / Return / Break / Continue / If / While / For / Region / Drop / Assign / ExprStmt
+Stmt = Let / Return / Break / Continue / If / While / For / Parallel / Region / Drop / Assign / ExprStmt
 Let = l:'let' ( &('mut' ident ('(' / '{')) 'mut' v:ident ^LetMutPattern(variant=v)@(l,v)
               / &('mut' '(') 'mut' p:'(' ^LetMutTuple@(l,p)
               / &('(' / ident ('.' ident)* ('(' / '{')) RefLet
@@ -428,6 +428,8 @@ Else = 'else' ('if' ('let' Pattern '=' +nostruct(Expr) Block Else? / +nostruct(E
 While = 'while' ('let' Pattern '=' +nostruct(Expr) Block / +nostruct(Expr) ('where' +nostruct(Expr))? Block)
 // `for i in a..b` counts from `a` to the value before `b`.
 For = 'for' Binding 'in' (&('consume' ident) 'consume' +nostruct(Expr) / +nostruct(Expr ('..' Expr)?)) Block
+// The turns of a loop that may run at once.
+Parallel = &('parallel' ident 'in') 'parallel' Ident 'in' +nostruct(Expr) Block
 // A name, or the parts of a tuple or a record by name.
 Binding = &('(' / ident ('.' ident)* '{') PatAtom / Ident
 Region = 'region' ('in' +nostruct(Expr))? Block

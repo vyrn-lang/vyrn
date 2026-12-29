@@ -1144,6 +1144,22 @@ rules! {
         given here also has {over}{why}"
         fix "do that work before or after the call, or give a parameter passed on here an \
         `effects` clause of its own";
+    LaneApart { window, why }
+        "two turns of this loop may meet at one element: a turn has {window} to itself, and \
+        this index may be outside it: {why}"
+        fix "index by the loop's variable, or read from an array the loop does not write";
+    LaneStore { name }
+        "a turn of this loop writes `{name}`, which every other turn shares: a turn may \
+        write only its own elements of an array from outside the loop";
+    LaneWhole { name }
+        "a turn of this loop reads `{name}` whole, and other turns write its elements"
+        fix "read its elements by the loop's variable, or copy the array before the loop";
+    LaneLeaves { what }
+        "`{what}` may not leave a loop whose turns run at once: the other turns run to their end";
+    LaneEffects { most, over, why }
+        "the turns of this `parallel` loop run at once, so their effects are at most {most}, and a turn \
+        also has {over}{why}"
+        fix "do that work before or after the loop";
     EffectsOfNoFn { name, param }
         "the `effects` clause of parameter `{param}` of `{name}` bounds a function, and \
         its type is no `fn` type";
@@ -1920,6 +1936,13 @@ rules! {
     BindUnit { name } "cannot bind `{name}` to a Unit value";
     AssignMismatch { name, to, vty } "`{name}` is {to} but assigned {vty}";
     ReturnMismatch { ret, vty } "return type mismatch: expected {ret}, found {vty}";
+    ForOverLanes { t }
+        "`for` runs its turns one after another, and {t} gives turns that may run at once"
+        fix "write `parallel i in ..`";
+    ParallelNeedsLanes { t }
+        "`parallel` needs a type that implements `Lanes`, such as what `lanes(n)` of a device \
+        gives, found {t}"
+        fix "write `for` if the turns run one after another";
     ForNeedsIterable { t }
         "`for` needs an Array, a String, a Map, or a type that declares `impl Iterate` (a `size` \
         method and an `nth` projection, `fn nth(read self, ..) -> read T`), found {t}";

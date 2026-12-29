@@ -43,6 +43,10 @@ intrinsic fn blockFor<T>(like: Option<T>) -> Int32 effects alloc
 /// Moves `x` into the block at `at`.
 intrinsic fn blockPut<T>(at: Int32, x: consume T)
 
+/// Runs the turns of a loop whose image has its first block at `at`, `by` bytes past where it
+/// was made, and returns what `parRun` does.
+intrinsic fn runTurns(at: Int32, by: Int32) -> Int64
+
 /// The value of the block at `at`, which was filled in a memory where each
 /// block lay `by` bytes lower. Frees that block; the value owns the others.
 intrinsic fn blockMoved<T>(at: Int32, by: Int32) -> T effects alloc
@@ -52,7 +56,7 @@ intrinsic fn blockMoved<T>(at: Int32, by: Int32) -> T effects alloc
 // the end of the heap, so an image is one span.
 
 /// Sets the allocator's words aside and returns the block that keeps them.
-fn setAside() -> Int32 {
+export to "std/turns" fn setAside() -> Int32 {
     let saved = malloc(484)
     copyBytes(saved, heapBase(), 480)
     let word = load32(regionWord())
@@ -65,7 +69,7 @@ fn setAside() -> Int32 {
 
 /// Puts back what `setAside` kept. What was allocated since stays with `keep`
 /// and is gone without it.
-fn putBack(saved: Int32, keep: Bool) {
+export to "std/turns" fn putBack(saved: Int32, keep: Bool) {
     let top = load32(heapBase() + 464)
     copyBytes(heapBase(), saved, 480)
     store32(regionWord(), load32(saved + 480))
@@ -76,7 +80,7 @@ fn putBack(saved: Int32, keep: Bool) {
 }
 
 /// The end of the heap.
-fn heapEnd() -> Int32 {
+export to "std/turns" fn blockEnd() -> Int32 {
     return heapBase() + 8768 + Int32(load32(heapBase() + 464))
 }
 
@@ -99,6 +103,10 @@ export extern fn parRoom(n: Int32) -> Int32 {
 /// past where it was made. Its result's image starts at the low half of the
 /// answer and ends at the high half.
 export extern fn parRun(at: Int32, by: Int32) -> Int64 {
+    // `std/turns` marks its images by a size no block has.
+    if load32(at) == 4294967295 {
+        return runTurns(at + 8, by)
+    }
     let job = blockMoved<fn() -> Int64>(at + 8, by)
     return job()
 }
@@ -109,14 +117,36 @@ fn answer<B>(x: B) -> Int64 {
     let like: Option<B> = None
     let root = blockFor(like)
     blockPut(root, x.copy())
-    return Int64(UInt32(root - 8)) | (Int64(heapEnd()) << 32)
+    return Int64(UInt32(root - 8)) | (Int64(blockEnd()) << 32)
 }
 
 /// Hands `job` to a worker, and returns its id. `root` is the block made for
 /// it first of its image, and every block the job owns was made since.
 fn send(root: Int32, job: consume fn() -> Int64 effects alloc + trap + unbounded) -> Int32 {
     blockPut(root, job)
-    return hostStart(root - 8, heapEnd())
+    return sendImage(root - 8)
+}
+
+/// Hands the image from `at` to the end of the heap to a worker, and returns the job's id.
+export to "std/turns" fn sendImage(at: Int32) -> Int32 {
+    return hostStart(at, blockEnd())
+}
+
+/// Waits for job `id`: the size of its result's image, or -1 when no worker gave one.
+export to "std/turns" fn waitFor(id: Int32) -> Int32 {
+    return hostJoin(id)
+}
+
+/// Where the image of a result lies, and how far it travelled.
+export to "std/turns" type Landed = { export at: Int32, export by: Int32 }
+
+/// Copies the result of job `id`, an image of `n` bytes, past the end of the heap, with
+/// room before it for a copy. The caller holds `setAside` around the call. 512 bytes are for what
+/// `setAside` keeps.
+export to "std/turns" fn landing(id: Int32, n: Int32) -> Landed {
+    span(n + 512)
+    let at = span(n)
+    return Landed { at: at, by: at - hostTake(id, at) }
 }
 
 /// Starts `work` of the elements of `xs` from `lo` up to `hi` on a worker. The
@@ -137,18 +167,17 @@ fn startJob<B>(job: fn() -> B effects alloc + trap + unbounded) -> Int32 {
 }
 
 /// The result of job `id`, or `None` when no worker gave one. Its image lands
-/// past the end of the heap, with room before it for a copy, and only the copy
+/// past the end of the heap (`landing`), and only a copy
 /// stays: blocks of the image itself would each need a later request of their
-/// own size to be used again. 512 bytes are for what `setAside` keeps.
+/// own size to be used again.
 fn finish<B>(id: Int32) -> Option<B> {
     let n = hostJoin(id)
     if n < 0 {
         return None
     }
     let mut saved = setAside()
-    span(n + 512)
-    let at = span(n)
-    let mut landed = Some(blockMoved<B>(at + 8, at - hostTake(id, at)))
+    let to = landing(id, n)
+    let mut landed = Some(blockMoved<B>(to.at + 8, to.by))
     putBack(saved, false)
     let out = landed.copy()
     saved = setAside()

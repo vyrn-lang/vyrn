@@ -22,6 +22,7 @@ pub mod facts;
 mod fixpoint;
 pub mod insight;
 pub mod kernel;
+pub mod lanes;
 mod laws;
 pub mod model;
 mod pipeline;
@@ -906,6 +907,12 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
                         let mut solved = HashMap::new();
                         vyrn_frontend::types::solve_param(&imp.ty, &ty, &mut solved);
                         self.calls.push((size, solved));
+                    }
+                    if let Some((imp, members)) = vyrn_frontend::types::lanes_impl(impls, &ty) {
+                        let mut solved = HashMap::new();
+                        vyrn_frontend::types::solve_param(&imp.ty, &ty, &mut solved);
+                        let calls = members.map(|m| (m, solved.clone()));
+                        self.calls.extend(calls);
                     }
                     if let Ok(Some(p)) = self.expansions.for_element(impls, &ty, iter, *line) {
                         self.projection(p);

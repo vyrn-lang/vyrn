@@ -81,7 +81,7 @@ const PLACES: &[(&str, &str, &str)] = &[
     ("Some(0 - 9223372036854775807)", "3000", OUTSIDE),
     ("None", "3000", FULL),
     ("Some(0)", "0 - 1", ROOM),
-    ("Some(0)", "1099511627776", ROOM),
+    ("Some(0)", "2147483648", ROOM),
     // From the end down, with units left between the blocks.
     ("Some(3000 - self.n * 300)", "3000", ""),
 ];

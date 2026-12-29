@@ -1300,6 +1300,18 @@ allocates nothing, so a type that copies also crosses. The import names are
 `direct::PAR_HOST` and the exports `direct::PAR_EXPORTS`; the hosts are
 `vyrn_cli::workers` and the `VYRN_PAR` part of `wasi_host.c`.
 
+A `parallel` loop is a `St::Loop` whose `lanes` names the turn, the counter, the
+count and the most threads. `vyrn_lower::lanes` states a `Raises::Lane` row
+before each access of an array the turns write, and the program is refused if
+one is kept. A `Raises::Near` row bounds each read of another array; a kept one
+refuses nothing. `lanes::outline` makes the loop a body of its own, and
+`direct::turns` emits three functions for it: the loop, the one that shares the
+turns out, and the job. The emitter writes these images part by part, because an
+image holds only a run's own elements of a written array, and `std/turns` sends
+them. The size word of an image's first block is 0xFFFFFFFF, which no block has,
+so `parRun` tells it from one of a closure. A run that no worker finished runs in
+the program, in its order among the runs, so the first trap is the loop's.
+
 ## Switches for diagnosis
 
 | Variable | Effect |

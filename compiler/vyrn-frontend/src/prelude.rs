@@ -433,12 +433,13 @@ pub enum Role {
     Bytes,
     FromNat,
     Contains,
+    Lanes,
 }
 
 /// The roles whose members the language calls where no body spells them: a
 /// release, a rendering, a hash, `?`, a copy, an index, a `for`, a length
 /// fact, a literal, a key probe. `MustUse` and `Scoped` have no members, and a program reaches `Bytes`'s members by name.
-const UNSPELLED: [Role; 12] = [
+const UNSPELLED: [Role; 13] = [
     Role::Owned,
     Role::Show,
     Role::Hashable,
@@ -451,6 +452,7 @@ const UNSPELLED: [Role; 12] = [
     Role::FromString,
     Role::FromNat,
     Role::Contains,
+    Role::Lanes,
 ];
 
 /// Whether `name` is the protocol of a role in [`UNSPELLED`] or of an
@@ -1982,6 +1984,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("blockFor", Spec::Blocks),
             op("blockPut", Spec::Blocks),
             op("blockMoved", Spec::Blocks),
+            op("runTurns", Spec::Blocks),
             op("places$moveInto", Spec::Blocks),
             op("runLanes", Spec::Kernels(false)),
             op("runFloatLanes", Spec::Kernels(true)),
@@ -2433,7 +2436,9 @@ mod tests {
                 ty.unwrap_or(Type::Param("Self".into())),
             )]
         };
+        // The language alone calls a member with no row, and reads its clause there.
         let members: Vec<Function> = (protocols.iter().flat_map(|p| &p.methods))
+            .filter(|m| declared_row(&m.name).is_some())
             .filter_map(|m| {
                 Some(Function {
                     ret_clause: Some(m.clause.clone()?),
@@ -2964,6 +2969,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Bytes",
                 "FromNat",
                 "Contains",
+                "Lanes",
                 "Div",
                 "Rem",
                 "BitAnd",
@@ -3159,7 +3165,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         use Role::*;
         let roles = [
             Owned, MustUse, Scoped, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate,
-            Length, Eq, Ord, Add, Sub, Mul, FromString, Bytes, FromNat, Contains,
+            Length, Eq, Ord, Add, Sub, Mul, FromString, Bytes, FromNat, Contains, Lanes,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).take(roles.len()).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);

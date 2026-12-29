@@ -5,10 +5,10 @@ intrinsic_types	1	1	0	0	0	3	0	5
 functions	9	74	32	2	0	11	18	146
 protocols	1	25	34	0	0	8	0	68
 contracts	1	11	4	0	0	1	1	18
-impls	2	40	58	3	0	7	0	110
+impls	2	40	59	3	0	7	0	111
 globals	1	23	14	1	0	2	0	41
 tests	1	13	2	1	0	1	4	22
 benches	1	13	2	1	0	1	5	23
 theorems	2	16	2	0	0	3	3	26
 lemmas	4	16	0	0	0	0	0	20
-all	28	315	155	9	0	58	33	598
+all	28	315	156	9	0	58	33	599
