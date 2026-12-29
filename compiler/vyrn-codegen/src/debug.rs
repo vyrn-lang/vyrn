@@ -28,6 +28,9 @@ pub struct Var {
     /// Offsets in the function's body: from here on, and up to here.
     pub from: usize,
     pub to: usize,
+    /// Where its first range is among the function's, which are in this order: so a
+    /// variable keeps its place in a list once it holds a value again.
+    pub first: usize,
 }
 
 /// One function the module kept.

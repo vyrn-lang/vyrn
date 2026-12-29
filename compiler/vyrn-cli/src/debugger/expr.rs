@@ -4,6 +4,7 @@
 use super::value::{nth, Parts, Scalar, Value, View};
 use vyrn_frontend::ast::{BinOp, Expr, Stmt, UnOp};
 use vyrn_frontend::parser::binop_text;
+use vyrn_frontend::prelude;
 
 pub enum Got {
     Value(Value),
@@ -93,12 +94,14 @@ fn walk(e: &Expr, names: &[(String, Value)], view: &View) -> Result<Got, String>
         Expr::Field { expr, field, .. } => {
             let v = value(expr)?;
             let parts = view.open(&v);
-            let length = match (&parts, view.scalar(&v)) {
-                (_, Some(Scalar::Text(s))) => Some(s.len() as u64),
-                (Parts::Row { len, .. } | Parts::Entries { len, .. }, _) => Some(*len),
+            let length = match (&parts, field.as_str()) {
+                (_, prelude::BYTE_LENGTH) => view.byte_length(&v),
+                (Parts::Row { len, .. } | Parts::Entries { len, .. }, prelude::LENGTH) => {
+                    Some(*len)
+                }
                 _ => None,
             };
-            if let Some(n) = length.filter(|_| field == "length") {
+            if let Some(n) = length {
                 return Ok(Got::Scalar(Scalar::Int(n.into())));
             }
             let none = || format!("{} holds no `{field}`", view.type_name(&v.ty));

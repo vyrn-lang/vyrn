@@ -377,6 +377,62 @@ fn steps_go_into_calls_over_them_and_out() {
     assert_eq!(d.go("continue"), "exit 0");
 }
 
+const WAITS: &str = r#"import { sleep } from "std/task"
+import { print } from "std/io"
+
+fn slow(s: Int64) -> Int64 {
+    let url = "u\{s}"
+    let sizes = [s, s + 1]
+    let gone = "g\{s}"
+    let n = took(gone)
+    await sleep(2)
+    let k = n + sizes[1]
+    print("\{url} \{k}")
+    return k
+}
+
+fn took(s: consume String) -> Int64 {
+    return s.byteLength
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [2, 4, each(3, x -> x * 2)]
+    let k = await slow(3)
+    let long = "ab".repeat(40000)
+    let other = long + "!"
+    return k + xs.length + long.byteLength - other.byteLength - 8
+}
+
+fn each(n: Int64, f: fn(Int64) -> Int64) -> Int64 {
+    return f(n)
+}
+"#;
+
+#[test]
+fn a_value_that_outlives_a_wait_is_shown_after_it() {
+    let (_dir, file) = program("debug-waits", WAITS);
+    let mut d = Adapter::new(&[]);
+    d.start(&file, &["11", "20", "24"], "");
+    assert_eq!(d.stop(), "breakpoint main:20");
+    assert_eq!(
+        d.go("continue"),
+        "breakpoint lambda in main:20 each:28 main:20"
+    );
+    d.points(&file, &[r#""line":11"#, r#""line":24"#]);
+    assert_eq!(d.go("continue"), "breakpoint slow:11 main:21");
+    assert_eq!(
+        d.variables(0),
+        "s: Int64 = 3\nurl: String = \"u3\"\nsizes: Array<Int64, 2> = [3, 4]\nn: Int64 = 2\nk: Int64 = 6\n"
+    );
+    assert_eq!(d.go("continue"), "breakpoint main:24");
+    assert_eq!(d.eval("xs"), "[2, 4, 6]");
+    assert_eq!(d.eval("long.byteLength"), "80000");
+    assert_eq!(d.eval("long == other"), "false");
+    assert!(d.eval("long.length").starts_with("refused: "));
+    assert!(d.ask("scopes", r#""frameId":0"#).is_err());
+    assert_eq!(d.go("continue"), "exit 0");
+}
+
 const LOOP: &str = r#"import { print } from "std/io"
 
 fn main() -> Int64 {

@@ -1035,6 +1035,7 @@ fn encode(
     if let Some(f) = &mut debug {
         let end = out.byte_len();
         let at = |k: usize| offsets.get(k).copied().unwrap_or(end);
+        f.vars.sort_by_key(|v| v.first);
         for v in &mut f.vars {
             (v.from, v.to) = (at(v.from), at(v.to));
         }
@@ -1178,6 +1179,7 @@ impl Frame {
             at,
             from,
             to: usize::MAX,
+            first: f.vars.len(),
         });
         Some(f.vars.len() - 1)
     }
@@ -1197,7 +1199,9 @@ impl Frame {
     /// Notes that the variable of note `k` holds a value again. Returns the new note.
     pub fn var_back(&mut self, k: usize) -> Option<usize> {
         let v = self.debug.as_ref()?.vars[k].clone();
-        self.var(&v.name, &v.ty, v.at)
+        let back = self.var(&v.name, &v.ty, v.at)?;
+        self.debug.as_mut()?.vars[back].first = v.first;
+        Some(back)
     }
 
     /// Appends one instruction. Never append `return`: it skips the epilogue

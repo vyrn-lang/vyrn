@@ -616,7 +616,7 @@ impl Session {
                 Ok(obj([("stackFrames", list(frames)), ("totalFrames", total)]))
             }
             "scopes" => {
-                let frame = r.number("frameId").unwrap_or(1) as usize - 1;
+                let frame = frame_of(r)?.unwrap_or(0);
                 let scope = |name: &str, held: &mut Vec<Held>, h: Held| {
                     held.push(h);
                     obj([
@@ -633,7 +633,7 @@ impl Session {
             }
             "variables" => self.variables(store, stop, r),
             "evaluate" => {
-                let frame = r.number("frameId").map_or(0, |f| f as usize - 1);
+                let frame = frame_of(r)?.unwrap_or(0);
                 let written = r.text("expression").unwrap_or_default();
                 let got = self.evaluate(store, stop.frames.get(frame), &written)?;
                 let view = self.view(store);
@@ -801,6 +801,12 @@ impl Session {
         }
         expr::evaluate(written, &names, &self.view(store))
     }
+}
+
+/// The call a request's `frameId` names, which counts from 1.
+fn frame_of(r: &Request) -> Result<Option<usize>, String> {
+    let frame = |id: i64| usize::try_from(id - 1).map_err(|_| "no such call".to_string());
+    r.number("frameId").map(frame).transpose()
 }
 
 impl DebugHandler for Session {

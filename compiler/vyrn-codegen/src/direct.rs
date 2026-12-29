@@ -3406,7 +3406,11 @@ fn lower_body(
     });
     if let Some(core) = core.as_deref().filter(|_| cx.debug) {
         let file = core.file.as_ref().map(|m| m.to_string());
-        let name = cx.program.spellings.speech(None).name(&f.name);
+        let speech = cx.program.spellings.speech(None);
+        let name = match f.name.starts_with(LAMBDA) {
+            true => format!("lambda in {}", speech.name(&owner)),
+            false => speech.name(&f.name),
+        };
         b.debug(name, file, resume.map(|r| r.at));
     }
     let mut cx_fn = Fn_ {
@@ -12441,6 +12445,19 @@ impl<'a, 'p> Fn_<'a, 'p> {
         }
     }
 
+    /// The notes whose names hold a value, before rows that leave this path of the body.
+    fn held_notes(&self) -> Vec<usize> {
+        let held = self.notes.iter().enumerate().filter(|(_, k)| !k.gone);
+        held.map(|(i, _)| i).collect()
+    }
+
+    /// Tells a debugger that `held` ([`Fn_::held_notes`]) hold their values on the path
+    /// that did not leave.
+    fn hold_again(&mut self, b: &mut Frame, held: &[usize]) {
+        let notes = self.notes.iter_mut().enumerate();
+        Self::note_back(b, notes.filter(|(i, _)| held.contains(i)).map(|(_, k)| k));
+    }
+
     /// Leaves the names bound since `scope`, the length [`Fn_::scope`] had.
     fn leave(&mut self, b: &mut Frame, scope: usize) {
         self.scope.truncate(scope);
@@ -12510,17 +12527,16 @@ impl<'a, 'p> Fn_<'a, 'p> {
             ss.last(),
             Some(St::Return { .. } | St::Break { .. } | St::Continue { .. } | St::Trap)
         );
-        let held: Vec<usize> = (self.notes.iter().enumerate())
-            .filter(|(_, k)| leaves && !k.gone)
-            .map(|(i, _)| i)
-            .collect();
+        let held = match leaves {
+            true => self.held_notes(),
+            false => Vec::new(),
+        };
         self.core_rows(m, b, ss, base)?;
         // Each row told of the one before it.
         if let Some(s) = ss.last() {
             self.note_row(b, s);
         }
-        let notes = self.notes.iter_mut().enumerate();
-        Self::note_back(b, notes.filter(|(i, _)| held.contains(i)).map(|(_, k)| k));
+        self.hold_again(b, &held);
         Ok(())
     }
 
@@ -13461,6 +13477,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
         r: Resume,
         rows: &'a [St],
     ) -> Result<(), String> {
+        // What this edge releases still holds its value where the wait went on.
+        let (held, row) = (self.held_notes(), self.row);
         self.core_stmts(m, b, rows, 0)?;
         self.exit_regions_above(b, 0, true)?;
         b.ins(&Instruction::I32Const(1));
@@ -13469,6 +13487,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
             b.ins(&zero(v));
         }
         b.ins(&Instruction::Br(self.depth));
+        self.hold_again(b, &held);
+        self.row = row;
         Ok(())
     }
 

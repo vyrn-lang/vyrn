@@ -64,7 +64,7 @@ pub enum Scalar {
 /// The text of a value ends with `…` once it is this long; its parts still open.
 const TEXT: usize = 160;
 
-/// The most bytes of a string one read takes.
+/// The most bytes of a string its text shows.
 const STRING: u64 = 1 << 16;
 
 /// A stopped program's memory and its types.
@@ -133,7 +133,7 @@ impl View<'_> {
     }
 
     fn write_whole(&self, v: &Value, out: &mut String, depth: usize) -> Read<()> {
-        if let Some(s) = self.scalar_of(v)? {
+        if let Some(s) = self.scalar_of(v, STRING)? {
             match s {
                 Scalar::Int(n) => _ = write!(out, "{n}"),
                 Scalar::Float(x) => _ = write!(out, "{x:?}"),
@@ -243,14 +243,21 @@ impl View<'_> {
 
     /// The value where it is a number, a `Bool` or a string.
     pub fn scalar(&self, v: &Value) -> Option<Scalar> {
-        self.scalar_of(v).ok().flatten()
+        self.scalar_of(v, u64::MAX).ok().flatten()
     }
 
-    fn scalar_of(&self, v: &Value) -> Read<Option<Scalar>> {
+    /// The length in bytes of a string.
+    pub fn byte_length(&self, v: &Value) -> Option<u64> {
+        let string = resolved(&v.ty, self.types).is_string();
+        string.then(|| self.block(v).ok()).flatten().map(|b| b.0)
+    }
+
+    /// [`View::scalar`], with the first `most` bytes of a string.
+    fn scalar_of(&self, v: &Value, most: u64) -> Read<Option<Scalar>> {
         let ty = resolved(&v.ty, self.types);
         if ty.is_string() {
             let (len, first) = self.block(v)?;
-            let bytes = self.bytes(&first, 0, len.min(STRING) as usize)?;
+            let bytes = self.bytes(&first, 0, len.min(most) as usize)?;
             return Ok(Some(Scalar::Text(String::from_utf8_lossy(bytes).into())));
         }
         let ty = represented(&ty, self.types);
@@ -350,7 +357,7 @@ impl View<'_> {
     }
 
     fn parts(&self, v: &Value) -> Read<Parts> {
-        if self.scalar_of(v)?.is_some() {
+        if self.scalar_of(v, 0)?.is_some() {
             return Ok(Parts::None);
         }
         let ty = represented(&v.ty, self.types);
