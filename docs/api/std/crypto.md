@@ -35,7 +35,7 @@ the program.
 ## Hasher
 
 ```vyrn
-protocol Hasher { fn start() -> Self; fn update(modify self, Array<UInt8>) -> Unit; fn finish(consume self) -> Array<UInt8> }
+protocol Hasher { fn start() -> Self; fn update(modify self, data: Array<UInt8>) -> Unit; fn finish(consume self) -> Array<UInt8> }
 ```
 
 A hash function that takes its input in parts. `hmac` works with any
@@ -45,7 +45,7 @@ type that implements it.
 
 The state before any input.
 
-### `fn update(modify self, Array<UInt8>) -> Unit`
+### `fn update(modify self, data: Array<UInt8>) -> Unit`
 
 Takes `data` as the next part of the input.
 
