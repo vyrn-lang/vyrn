@@ -28,7 +28,7 @@ props {
 .counts { flex: none; font-variant-numeric: tabular-nums; }
 .more { color: var(--code-added); }
 .less { color: var(--code-removed); }
-.actions { position: absolute; inset: 0.25rem 0.375rem auto auto; z-index: 2; display: flex; gap: 0.25rem; }
+.actions { position: absolute; inset: 0 0.375rem auto auto; z-index: 2; display: flex; align-items: center; gap: 0.25rem; block-size: calc(var(--code-size) * var(--code-high) + 0.75rem); }
 .none { margin: 0; padding: 0.75rem; color: var(--code-muted); }
 .lines { overflow-x: auto; font-family: var(--code-face); tab-size: 4; }
 .lines :global(.hunk), .lines :global(.fold) { position: relative; min-width: 100%; width: max-content; }

@@ -17,7 +17,7 @@ props {
 <Inks :palette="palette"><div class="prose"><div v-for="p in markdownParts(text, look, open)" :key="p.at" v-html="p.html"></div></div></Inks>
 </template>
 <style>
-.prose { line-height: 1.6; overflow-wrap: break-word; }
+.prose { font-synthesis: weight style; line-height: 1.6; overflow-wrap: break-word; }
 .prose > div + div { margin-block-start: 1rem; }
 .prose > div:has(+ div > :global(:is(h1, h2, h3, h4, h5, h6))) { margin-block-end: 1.75rem; }
 .prose :global(:is(h1, h2, h3, h4, h5, h6, p, ul, ol, pre, blockquote, table)) { margin: 0; }
