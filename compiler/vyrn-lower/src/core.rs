@@ -2015,7 +2015,8 @@ struct Frame {
     /// The owning temporaries evaluated for a consumer that has not run yet,
     /// which a `?` in a later operand releases on its failure exit
     /// ([`Builder::leave_try`]). An `rhs` and a join arm truncate it to its
-    /// length at entry; a statement and a lambda frame start it empty.
+    /// length at entry, and so does a statement: one of an inlined projection
+    /// runs inside an expression. A lambda frame starts it empty.
     held: Vec<Name>,
     /// The check `rhs` owes a record literal of a validated type, with its
     /// line: [`Builder::bind`] states it after the literal's row.
@@ -4241,11 +4242,11 @@ impl<'a> Builder<'a> {
     }
 
     fn stmt(&mut self, s: &'a Stmt, out: &mut Vec<St>) -> Result<(), Gap> {
-        let held = std::mem::take(&mut self.frame.held);
+        let held = self.frame.held.len();
         let outer = std::mem::replace(&mut self.frame.stmt, s.id());
         let r = self.stmt_rows(s, out);
         self.frame.stmt = outer;
-        self.frame.held = held;
+        self.frame.held.truncate(held);
         r?;
         match self.frame.owed.take() {
             Some((to, line)) => gap_d("an unbound check of a record refinement type", &to, line),

@@ -418,6 +418,13 @@ u
 joined u
 ",
         ),
+        (
+            "operands.vyrn",
+            "exit Some(0)
+s1b1a2
+main ends
+",
+        ),
     ] {
         assert_eq!(on_every_host(&waits_dir(), name), want, "{name}");
     }

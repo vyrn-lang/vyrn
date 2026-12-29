@@ -1764,6 +1764,7 @@ compiler/vyrn-cli/tests/waits/holder.vyrn	0	cbf29ce484222325	20	16	c277d403aee2e
 compiler/vyrn-cli/tests/waits/lambda.vyrn	0	cbf29ce484222325	20	13	9b0cc9f279d872d9
 compiler/vyrn-cli/tests/waits/linked.vyrn	0	cbf29ce484222325	20	17	2381a0cba090ea24
 compiler/vyrn-cli/tests/waits/longsleep.vyrn	0	cbf29ce484222325	20	17	e34f3c641d90ca11
+compiler/vyrn-cli/tests/waits/operands.vyrn	0	cbf29ce484222325	20	15	88845b60e61d10e6
 compiler/vyrn-cli/tests/waits/outlived.vyrn	0	cbf29ce484222325	20	19	76d2b1d10e2abefe
 compiler/vyrn-cli/tests/waits/race.vyrn	0	cbf29ce484222325	20	19	f9e18ee8b4e92f60
 compiler/vyrn-cli/tests/waits/released.vyrn	0	cbf29ce484222325	20	12	20e032dffed1c257

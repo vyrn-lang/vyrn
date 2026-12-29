@@ -4140,6 +4140,14 @@ fn slab() -> Slab<Words> { return Slab { vals: [words("s"), words("t")] } }
 
 fn none() -> Option<String> { return None }
 
+fn opt(n: Int64) -> Option<Words> { return if n < 3 { Some(words("u\{n}")) } else { None } }
+
+fn sum(n: Int64) -> Option<String> { return Some("v\{n}" + opt(n)?[1] + opt(n + 1)?[0]) }
+
+fn parts(n: Int64) -> Option<Array<String>> { return Some(["v\{n}", opt(n)?[1], opt(n + 1)?[0]]) }
+
+fn hole(n: Int64) -> Option<String> { return Some("\{"v" + "\{n}"} \{opt(n)?[1]} \{opt(n + 1)?[0]}") }
+
 fn returned() -> String { return words("r")[1] }
 
 fn keep(s: consume String) -> Int64 { return s.byteLength }
@@ -4212,6 +4220,14 @@ const RESULTS: &[(&str, &str, &str)] = &[
         if let Some(x) = words("o").tryAt(i) { print(x) } else { print("none") }
     }"#,
         "o1\nnone\n",
+    ),
+    (
+        "after a `?`, while an earlier operand is held",
+        r#"for n in 1..4 {
+        let last = match parts(n) { Some(p) => p[0] + p[1] + p[2], None => "none" }
+        print("\{sum(n) ?? "none"} \{hole(n) ?? "none"} \{last}")
+    }"#,
+        "v1u11u20 v1 u11 u20 v1u11u20\nnone none none\nnone none none\n",
     ),
     (
         "an index with an effect runs once",
