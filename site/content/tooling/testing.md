@@ -33,7 +33,7 @@ The files run in parallel, one on each core. A failed test makes the command exi
 
 A mark goes in front of a test. Import it from [`std/test`](/api/std/test.html).
 
-```
+```vyrn
 @BeforeEach
 test "an empty cart" {
     cart = []
@@ -60,7 +60,7 @@ test "it reaches the server" { .. }
 
 [`std/screen`](/api/std/screen.html) shows a view with no browser:
 
-```
+```vyrn
 showView(() -> taskList())
 typeInto("input[name=title]", "Milk")
 clickOn("button.add")

@@ -18,7 +18,8 @@ test "a new task joins the list" {
 An event goes the way a browser's goes: `std/dom` runs the handlers from the element
 outwards, then the view renders again. A click on a submit button sends its form, a
 click on a checkbox turns it over, and a disabled control does nothing. What only a
-browser has is not here: layout, focus, scripts and following a link.
+browser has is not here: layout, focus, scripts, following a link, and the check of a
+form's fields, so a form whose `required` field is empty is sent.
 
 A selector is CSS's: `button`, `#total`, `.row`, `[name=title]`, `ul > li`,
 `form input` and a list of them joined by `,`. `button:has-text("Save")` is a button
