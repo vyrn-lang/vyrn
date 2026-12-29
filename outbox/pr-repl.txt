@@ -1,0 +1,39 @@
+kind: pr
+head: repl
+base: main
+title: feat(cli): vyrn repl runs each entry as it is typed
+
+`vyrn repl` reads an entry, runs it and shows its value. Variables, functions, types and imports stay for the entries after it.
+
+## What changed
+
+- An entry may hold several lines. A declaration replaces the one of its name, the last value is kept as `it`, and an entry that fails leaves the session as it was before.
+- Each entry is a module of its own in the session's memory, so nothing runs twice. `compile_entry` makes it: its statics follow those of the entries before, and a call of an earlier entry's function value goes to that entry's module. A plain build is the same.
+- Ctrl-C ends an entry that runs or waits and keeps the variables. The history holds each entry from the moment it is entered. Tab completes names.
+- A pipe works too, and the exit code tells if an entry failed.
+- Compiler fix: a function held in a top-level `let` can be an argument, and `1 + 2`, `Some(4)` or `(1, 2)` can stand as a statement. Both ended in "no lowering for the body of `main`".
+
+New dependency: `rustyline` (MIT), which reads the terminal. `THIRD-PARTY-NOTICES.md` names it.
+
+Limit: Ctrl-C does not end an entry inside a call of the host's, such as a read of a file. The second one ends the session.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| lines, without pins | | +2,931 / -185, tests and docs included |
+| binary | | +1.1% |
+| an entry | | about 30 ms, the first 42 ms |
+| refusals lost / gained | 0 | 0 |
+| allocations, `site/export.vyrn` | | +0.03% |
+| wasm manifest | | unchanged |
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,335 passed with the debugger merged in
+- [x] ignored suites with `VYRN_WASM_MANIFEST=check`: wasm manifest, modelgate, refusaldoc, canon, verdicts and the debugger's sweep
+- [x] `site/export.vyrn` 26; API pages verified
+- [ ] language server: ran before the debugger was merged in; this PR's checks run it again
+- [ ] corpus diff against main: this PR's checks
