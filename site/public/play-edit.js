@@ -1,24 +1,6 @@
-// Edits a textarea keeps its undo history over, and the editor's commands. The table is the one list of them: the
-// keys, the toolbar buttons and the help all read it.
+// Edits a textarea keeps its undo history over, and what the editor asks the compiler to do.
 import { cellAt, lineCol, pointOf } from "./play-intel.js";
-
-export const COMMANDS = [
-  { id: "run", keys: "Shift+F10", label: "Run" },
-  { id: "test", keys: "Shift+F9", label: "Run the file's tests" },
-  { id: "format", keys: "Shift+Alt+F", label: "Format" },
-  { id: "definition", keys: "F12", label: "Go to definition, also Ctrl+click" },
-  { id: "rename", keys: "F2", label: "Rename a function or type in every file" },
-  { id: "complete", keys: "Ctrl+Space", label: "Complete" },
-];
-
-export function matches(keys, e) {
-  const parts = keys.split("+");
-  const key = parts.pop();
-  const held = { Shift: e.shiftKey, Alt: e.altKey, Ctrl: e.ctrlKey || e.metaKey };
-  // Alt changes the character a letter key types, so a letter and the space are matched by their key.
-  const same = e.key === key || e.code === key || e.code === "Key" + key;
-  return same && Object.entries(held).every(([mod, on]) => on === parts.includes(mod));
-}
+import { applyEdit } from "./play-keys.js";
 
 // The index of the 1-based line and code-point column in `text`, clamped to the line.
 export function indexOf(text, line, col) {
@@ -51,11 +33,7 @@ export function setText(t, text) {
   const top = t.scrollTop;
   const [from, to, put] = difference(t.value, text);
   t.focus();
-  t.setSelectionRange(from, to);
-  if (!document.execCommand || !document.execCommand(put ? "insertText" : "delete", false, put)) {
-    t.setRangeText(put, from, to, "end");
-    t.dispatchEvent(new Event("input", { bubbles: true }));
-  }
+  applyEdit(t, { from, to, put, select: [from, from] });
   const at = indexOf(text, line, col);
   t.setSelectionRange(at, at);
   t.scrollTop = top;
@@ -64,7 +42,13 @@ export function setText(t, text) {
 // Selects the columns [col, end) of `line` in `t`, scrolled into view.
 export function reveal(t, line, col, end) {
   t.focus();
-  t.setSelectionRange(indexOf(t.value, line, col), indexOf(t.value, line, end));
+  pick(t, indexOf(t.value, line, col), indexOf(t.value, line, end));
+}
+
+// Selects [from, to) of `t` and scrolls it into view. The focus stays where it is.
+export function pick(t, from, to) {
+  t.setSelectionRange(from, to);
+  const { line } = lineCol(t.value, from);
   const top = (line - 1) * parseFloat(getComputedStyle(t).lineHeight);
   if (top < t.scrollTop || top > t.scrollTop + t.clientHeight * 0.8) t.scrollTop = top - t.clientHeight / 3;
 }
@@ -112,7 +96,7 @@ export function editorCommands(t, api, vyrn, project, ide) {
       return;
     }
     const p = pointOf(t, line, col);
-    askName(p.x, p.y + p.lh, target.name, async (name) => {
+    askName(p.x, p.y + p.lh, target.name, "New name", async (name) => {
       t.focus();
       if (!name || name === target.name) return;
       const answer = await ask("rename", line, col, name);
@@ -122,17 +106,29 @@ export function editorCommands(t, api, vyrn, project, ide) {
     });
   }
 
+  // A field for the number of a line, and of a column after a colon.
+  function line() {
+    const here = at();
+    const p = pointOf(t, here.line, here.col);
+    askName(p.x, p.y + p.lh, String(here.line), "Line, or line:column", (typed) => {
+      t.focus();
+      const [, line, col] = /^(\d+)(?::(\d+))?$/.exec(typed ?? "") ?? [];
+      const last = t.value.split("\n").length;
+      if (line) reveal(t, Math.max(1, Math.min(Number(line), last)), Number(col ?? 1), Number(col ?? 1));
+    });
+  }
+
   t.addEventListener("click", (e) => {
     if (e.ctrlKey || e.metaKey) definition(cellAt(t, e.clientX, e.clientY));
   });
-  return { definition: () => definition(), format, rename };
+  return { definition: () => definition(), format, rename, line };
 }
 
-// A one-line field at (x, y) of the window. `done` hears the name, or null when it was left.
-function askName(x, y, name, done) {
+// A one-line field at (x, y) of the window, named `label`. `done` hears the name, or null when it was left.
+function askName(x, y, name, label, done) {
   const field = document.createElement("input");
   field.className = "newname intel";
-  field.setAttribute("aria-label", "New name");
+  field.setAttribute("aria-label", label);
   field.value = name;
   field.style.left = x + "px";
   field.style.top = y + "px";

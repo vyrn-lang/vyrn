@@ -40,6 +40,26 @@ fn main() {
     }
     out.push_str("];\n");
 
+    let editor = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../editor/vscode");
+    println!("cargo:rerun-if-changed={}", editor.display());
+    out.push_str(
+        "/// The extension's language configurations, by the path its manifest names.\n\
+         pub static CONFIGURATIONS: &[(&str, &str)] = &[\n",
+    );
+    let mut configurations: Vec<String> = std::fs::read_dir(&editor)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", editor.display()))
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|name| name.ends_with("language-configuration.json"))
+        .collect();
+    configurations.sort();
+    for name in &configurations {
+        out.push_str(&format!(
+            "    (\"./{name}\", include_str!(r\"{}\")),\n",
+            editor.join(name).display()
+        ));
+    }
+    out.push_str("];\n");
+
     let dest = Path::new(&std::env::var("OUT_DIR").unwrap()).join("std_modules.rs");
     std::fs::write(&dest, out).unwrap();
 }

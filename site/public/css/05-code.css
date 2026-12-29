@@ -20,7 +20,13 @@ pre.code::-webkit-scrollbar { display: none; }
 .c { color: var(--syn-com); font-style: italic; }
 .t { color: var(--syn-type); font-weight: 600; }
 .n { color: var(--syn-num); }
-.f { font-weight: 600; }
+.f { color: var(--syn-fn); font-weight: 600; }
+/* What a name resolves to, which the playground's editor asks the compiler: a module, a parameter, a field, and a
+   binding that can change. */
+.vo { color: var(--syn-type); }
+.vp { color: var(--syn-param); }
+.vd { color: var(--syn-field); }
+.vm { text-decoration: underline 1px color-mix(in oklab, currentColor 45%, transparent); text-underline-offset: 3px; }
 
 .out {
   margin: var(--s2) 0 0;

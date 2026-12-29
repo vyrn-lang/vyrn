@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { instantiatePlay } from "../public/play-wasm.js";
-import { highlight } from "../public/play-paint.js";
+import { highlight, overlay } from "../public/play-paint.js";
 
 const root = new URL("../../", import.meta.url);
 const read = (p) => readFile(fileURLToPath(new URL(p, root)));
@@ -38,4 +38,16 @@ test("a grammar tab is coloured and checked as a grammar, and a tab of no known 
   const [refused] = play.check(grammar.replace("'true'", "'true"), "syntax").diagnostics;
   assert.equal(refused.stage, "syntax");
   assert.deepEqual(play.tokens(grammar, "text"), {});
+});
+
+test("a name takes the place of the run it resolves, and one that only partly covers a run is left out", () => {
+  const runs = [[0, 2, "k"], [3, 4, "f"], [10, 5, "s"]];
+  const names = [[3, 4, "vp"], [8, 1, "vd"], [12, 1, "vp"], [16, 1, "vm"]];
+  assert.deepEqual(overlay(runs, names), [[0, 2, "k"], [3, 4, "vp"], [8, 1, "vd"], [10, 5, "s"], [16, 1, "vm"]]);
+});
+
+test("a parameter, a field and a function have colours of their own", () => {
+  const src = "type P = { x: Int64 }\nfn go(p: P) -> Int64 {\n    return p.x\n}\n";
+  const html = highlight(src, overlay(play.tokens(src, "vyrn").spans, play.names(src, {}).spans));
+  for (const part of ['<span class="f">go</span>', '<span class="vp">p</span>', '<span class="vd">x</span>']) assert.ok(html.includes(part), html);
 });

@@ -178,6 +178,29 @@ export function squiggle(t, diags) {
   s.draw();
 }
 
+// Marks the spans [from, to, class] of the text in `t`, in the place of those `layer` had.
+export function markText(t, layer, spans) {
+  const s = squiggles.get(t);
+  if (!s || (!spans.length && !s.marks[layer]?.length)) return;
+  s.marks[layer] = spans;
+  s.draw();
+}
+
+// The parts of the spans [from, to, class] on each line of `text`, as {line, from, to, cls} with 1-based columns.
+export function lineMarks(text, spans) {
+  const out = [];
+  for (const [from, to, cls] of spans) {
+    let { line, col } = lineCol(text, from);
+    for (const part of text.slice(from, to).split("\n")) {
+      const len = [...part].length;
+      if (len) out.push({ line, from: col, to: col + len, cls });
+      line++;
+      col = 1;
+    }
+  }
+  return out;
+}
+
 // `kind()` is the kind of the tab `t` shows; completion, signature and hover read only a "vyrn" tab, in `project()`.
 export function bindIntel(t, editorEl, api, kind, project) {
   const vyrn = () => (kind() === "vyrn" ? api() : null);
@@ -187,7 +210,7 @@ export function bindIntel(t, editorEl, api, kind, project) {
   const sheet = document.createElement("div");
   box.append(sheet);
   editorEl.append(box);
-  const state = { diags: [], draw };
+  const state = { diags: [], marks: {}, draw };
   squiggles.set(t, state);
 
   function draw() {
@@ -196,15 +219,23 @@ export function bindIntel(t, editorEl, api, kind, project) {
     sheet.style.transform = `translate(${-t.scrollLeft}px, ${-t.scrollTop}px)`;
     sheet.textContent = "";
     const lines = t.value.split("\n");
+    const put = (line, from, to, cls) => {
+      const mark = document.createElement("i");
+      mark.className = cls;
+      mark.textContent = "\u00a0".repeat(Math.max(1, to - from));
+      mark.style.left = m.left + (from - 1) * m.cw + "px";
+      mark.style.top = m.top + (line - 1) * m.lh + "px";
+      sheet.append(mark);
+    };
     for (const d of state.diags) {
       const span = lines[d.line - 1] === undefined ? null : markOf(d, lines[d.line - 1]);
-      if (!span) continue;
-      const mark = document.createElement("i");
-      mark.className = d.severity;
-      mark.textContent = "\u00a0".repeat(Math.max(1, span[1] - span[0]));
-      mark.style.left = m.left + (span[0] - 1) * m.cw + "px";
-      mark.style.top = m.top + (d.line - 1) * m.lh + "px";
-      sheet.append(mark);
+      if (span) put(d.line, ...span, d.severity);
+    }
+    // A search can find thousands, so only those in sight are drawn. A scroll draws again.
+    const top = Math.floor(t.scrollTop / m.lh);
+    const bottom = top + Math.ceil(t.clientHeight / m.lh) + 1;
+    for (const s of lineMarks(t.value, Object.values(state.marks).flat())) {
+      if (s.line >= top && s.line <= bottom) put(s.line, s.from, s.to, s.cls);
     }
   }
 

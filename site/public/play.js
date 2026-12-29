@@ -7,7 +7,7 @@ import { encodeSource, sourceFromHash } from "./play-share.js";
 import { mountIde } from "./play-ide.js";
 import { lineCol, squiggle } from "./play-intel.js";
 import { reveal } from "./play-edit.js";
-import { INDENT } from "./play-keys.js";
+import { bindTyping } from "./play-keys.js";
 import { showGoals, showTests, showWhy } from "./play-why.js";
 
 const CHECK_DELAY_MS = 350;
@@ -96,11 +96,20 @@ export function mountPlay(root, opts = {}) {
       recheck();
     } else if (srcHost() === host && host.value === src) {
       showDiags(diags);
+      nameColours(host, src);
+      if (ide) ide.showChanges();
       refreshTests();
       refreshWhy();
     } else {
       scheduleCheck();
     }
+  }
+
+  // What each name resolves to. A text the compiler cannot read keeps the names it carries.
+  async function nameColours(host, src) {
+    if ((await kindOf(host)) !== "vyrn" || host.readOnly) return;
+    const { spans } = await play.names(src, project()).catch(() => ({}));
+    if (spans) (ide ? ide.painterAt(host) : paint)?.names(src, spans);
   }
 
   const testPane = $('[data-play-pane="tests"]', root);
@@ -227,24 +236,6 @@ export function mountPlay(root, opts = {}) {
   input.addEventListener("input", edited);
   input.addEventListener("scroll", () => scrollLayer(input, layer));
 
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-      e.preventDefault();
-      run();
-      return;
-    }
-    if (e.key === "Tab" && !e.shiftKey && !input.readOnly) {
-      e.preventDefault();
-      // insertText keeps the browser's undo stack; the splice below loses undo but not the text.
-      if (!document.execCommand || !document.execCommand("insertText", false, INDENT)) {
-        const at = input.selectionStart;
-        input.value = input.value.slice(0, at) + INDENT + input.value.slice(input.selectionEnd);
-        input.setSelectionRange(at + INDENT.length, at + INDENT.length);
-      }
-      edited();
-    }
-  });
-
   runBtn.addEventListener("click", run);
 
   if (resetBtn) {
@@ -262,6 +253,15 @@ export function mountPlay(root, opts = {}) {
   }
 
   ide = mountIde(root, { input, layer, editor, runBtn, stdin, examples, diagPane, paint, painterOf, scheduleCheck, ready: () => play !== null, startCompiler, api: () => play, test, say: (text) => (status.textContent = text) });
+  // The keys of an editor that stands alone in a page. The playground's own are its commands.
+  if (!ide) {
+    input.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      run();
+    });
+    bindTyping(input, () => null, paint.runs);
+  }
   const srcHost = ide ? ide.srcHost : () => input;
   // The tab being read and every tab's text: a relative import or a generator's
   // read resolves to a tab.
