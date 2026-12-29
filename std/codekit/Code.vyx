@@ -29,6 +29,6 @@ props {
 .block :global(code) { font-family: var(--code-face); tab-size: 4; }
 .block > :global(button) { position: absolute; inset: 0.375rem 0.375rem auto auto; min-height: 1.5rem; padding: 0 0.5rem; border: 1px solid var(--code-line); border-radius: 0.375rem; background: var(--code-page); color: var(--code-text); font: inherit; font-size: 0.75rem; cursor: pointer; }
 .block > :global(button:focus-visible) { outline: 2px solid var(--code-key); }
-.block[data-numbers] :global(code) { counter-reset: line; }
-.block[data-numbers] :global(.line)::before { content: counter(line); counter-increment: line; display: inline-block; min-width: 2ch; margin-inline-end: 1.5ch; color: var(--code-muted); text-align: end; user-select: none; }
+.block[data-numbers="true"] :global(code) { counter-reset: line; }
+.block[data-numbers="true"] :global(.line)::before { content: counter(line); counter-increment: line; display: inline-block; min-width: 2ch; margin-inline-end: 1.5ch; color: var(--code-muted); text-align: end; user-select: none; }
 </style>
