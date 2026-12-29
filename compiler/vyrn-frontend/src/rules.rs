@@ -515,6 +515,12 @@ rules! {
     ValueConstructKind { name }
         "`{name}` takes a value of a protocol kind, whose associated type no signature names, so \
         it has no constructor: a `let` of the type checks a value";
+    FieldGrows { name, field, held, param }
+        "`{name}` has no end: field `{field}` holds `{held}`, so each `{name}` holds another one \
+        with a new argument in place of `{param}`";
+    TypeGrows { name, held, param }
+        "`{name}` has no end: it holds `{held}`, so each `{name}` holds another one with a new \
+        argument in place of `{param}`";
     TransformerBaseNotRecord {} "the transformer's base must be a record type";
     TransformerFieldMissing { k } "field `{k}` is not in the transformer's base record";
     MergeTuple {}
@@ -523,6 +529,8 @@ rules! {
     PartialNeedsRecord {} "`Partial` requires a record type";
     MapKeyNeedsHashable { key }
         "`{key}` can be a `Map` key once it declares the obligation: `impl Hashable for {key}`; equal values must return equal hashes";
+    MapKeyPart { key, part }
+        "`{key}` can be a `Map` key once every part of it can, and `{part}` inside it has no `Hashable`";
     MapKeyType { key }
         "a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or union with `impl Hashable`, found `{key}`";
     FnTypeTakesFn {} "a function type may not take another function value";
@@ -735,6 +743,8 @@ rules! {
         found {l} and {r}";
     EqualityOperands { l, r }
         "`==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found {l} and {r}";
+    EqualityPart { op, ty, part }
+        "`{op}` compares two values of {ty} by what they hold, and {part} inside them has no `Eq`";
     NeverEqual { cv, name, pred, verdict }
         "a `{name}` is never {cv} (predicate `where {pred}` is false), so this comparison is \
         always `{verdict}`";
@@ -1193,6 +1203,9 @@ rules! {
     NeedsShowImpl { shown, found, key }
         "`{shown}` needs a number, Bool, or String, found {found}: say how it \
         renders with `impl Show for {key}`";
+    NeedsShowHidden { shown, found, key }
+        "`{shown}` needs a number, Bool, or String, found {found}: `{key}` has a private field, so \
+        write an `impl Show for {key} {{}}` in its own module, or one with a `toString` here";
     LambdaAssignsCapture { name, line }
         "a lambda captures by read; it cannot assign to the captured \
         binding `{name}` (line {line})";

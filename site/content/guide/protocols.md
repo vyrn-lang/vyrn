@@ -13,13 +13,15 @@ order: 1
 
 A separate `label` is compiled for `Int64` and for `Bool`, with a direct call to the right `pretty` in each.
 
-## Show, Eq and an impl with no body {#derive}
+## Show, Eq and Hashable for free {#derive}
 
-`Show` turns a value into text, for `print` and for `\{..}` in a string. `Eq` is the protocol behind `==`.
+`Show` turns a value into text, for `print` and for `\{..}` in a string. `Eq` is the protocol behind `==`, and `Hashable` makes a type a [map key](/guide/collections.html#mapwork). A type has each of them when all its fields do. Write an `impl` only to choose something else.
 
 [derive](../../guide/derive.vyrn)
 
-`impl Eq for Point {}` has no body, and the comparison is generated from the fields. The same works for `Hashable`, which a [map key](/guide/collections.html#mapwork) needs. `Show` has no generated form.
+`Point` has no `impl Eq`, so `==` compares field by field. Its `impl Show` replaces the usual text, `Point { x: 3, y: 4 }`.
+
+A type that writes its own `Eq` also writes its own `Hashable`, because equal keys need equal hashes. A type with private fields is compared and printed only in its own file, until that file writes the `impl`.
 
 ## Your type in a for loop {#iterate}
 

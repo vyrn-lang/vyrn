@@ -35,7 +35,7 @@ Fields are private to their file unless `export` stands before them. [Modules](/
 
 ## Compare records {#equality}
 
-`==` on a record needs `impl Eq for User {}`. The impl has no body, and the generated comparison goes field by field. [Protocols](/guide/protocols.html#derive) has an example.
+`==` compares two records field by field, `print` writes one as `User { name: Ada }`, and a record can be a key of a `Map`. None of them needs an `impl`. A function has no `==`, so a record that holds one has none either. [Protocols](/guide/protocols.html#derive) shows how to choose your own.
 
 ## Values without a name {#tuples}
 
@@ -43,7 +43,7 @@ A tuple groups values by position. It suits a function that returns two results:
 
 [tuples](../../guide/tuples.vyrn)
 
-`let (boxes, left)` takes a tuple apart, and `both.1` reads the second value. Tuples have no `==` and no JSON form. For more than two or three values, a record with named fields is easier to read.
+`let (boxes, left)` takes a tuple apart, and `both.1` reads the second value. Tuples compare with `==`, print as `(1, one)` and work as map keys. They have no JSON form. For more than two or three values, a record with named fields is easier to read.
 
 ## A field worked out on demand {#lazy}
 

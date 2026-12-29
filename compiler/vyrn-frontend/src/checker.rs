@@ -496,8 +496,9 @@ use crate::types::INT32;
 /// trapped statements state ([`Recorded::trapped`]), so every other body is
 /// typed; it is `None` when a refusal stands anywhere else.
 ///
-/// Only a check says which types enter an `any P`, so a program that holds one
-/// is checked again with those cases added ([`crate::any`]).
+/// Only a check says which types enter an `any P` ([`crate::any`]) and which
+/// implied impls the program rests on ([`crate::implied`]), so a program with
+/// one is checked again with them added.
 pub fn check_accum_with_sites(program: &mut Program) -> (Appended, Binders, Recorded) {
     // One at a time, because a call sorts the cases it adds. The check below states again
     // what a case is refused for.
@@ -508,9 +509,17 @@ pub fn check_accum_with_sites(program: &mut Program) -> (Appended, Binders, Reco
         let (mut out, binders, _, derived, mut refused, made) =
             check_accum_inner(program, true, 0, &[]);
         let made = made.unwrap_or_default();
+        // Both grow the program from one check, so it is typed once for them.
         match crate::any::close(program, &made.entered) {
-            Ok(true) => continue,
-            Ok(false) => {}
+            Ok(entered) => {
+                let asked = out.is_empty() && crate::implied::add(program, &made.asks);
+                if asked {
+                    crate::ctor::derive_members(program);
+                }
+                if entered || asked {
+                    continue;
+                }
+            }
             Err(why) => {
                 let said = |(line, r)| Diagnostic::refusal(line, 0, "check", r);
                 out.extend(why.into_iter().map(said));
@@ -639,6 +648,7 @@ fn dispatches_on(ty: &Type, types: &HashMap<&str, (DeclId, &TypeDecl)>) -> bool 
         Type::Bool => true,
         t if t.is_string() || t.is_numeric() => true,
         Type::App(Head::Intrinsic(k), _) => k.keys_impls(),
+        Type::Record(fs) => crate::ast::positional(fs),
         // The two built-in sums, under either spelling.
         _ if crate::types::is_sum_alias(ty) => true,
         // A refinement type is its own type: dispatch is static, by the
@@ -653,6 +663,11 @@ fn dispatches_on(ty: &Type, types: &HashMap<&str, (DeclId, &TypeDecl)>) -> bool 
         ),
         _ => false,
     }
+}
+
+/// Whether `e` is the `Option` case that holds nothing, which names no type.
+fn is_none(e: &Expr) -> bool {
+    matches!(e, Expr::Var { name, .. } if name == crate::sums::option().failure())
 }
 
 /// `f`'s `self`, where it takes one, and its other parameters.
@@ -788,6 +803,8 @@ fn check_accum_inner(
     let mut refused: HashSet<String> = HashSet::new();
     let mut in_bodies = 0usize;
 
+    let mut required_asks = Vec::new();
+
     // 1. Collect and validate type declarations.
     let mut types: HashMap<&str, (DeclId, &TypeDecl)> = HashMap::new();
     for (i, t) in program.type_decls.iter().enumerate() {
@@ -811,6 +828,31 @@ fn check_accum_inner(
             continue;
         }
         types.insert(&t.name, (DeclId::nth(DeclKind::Type, i), t));
+    }
+
+    // A type with no end stops the check: whatever reads its fields would not
+    // stop.
+    let whole = out.len();
+    for (_, t) in types.values() {
+        if let Some((field, held, param)) = crate::types::grows(t, &Declared(&types)) {
+            let (name, param) = (DeclName(&t.name), param.to_string());
+            let rule = match field {
+                Some(field) => rule!(FieldGrows, name, field, held, param),
+                None => rule!(TypeGrows, name, held, param),
+            };
+            out.push(cerr!(t.line; rule).in_file(t.module.clone()));
+        }
+    }
+    if out.len() > whole {
+        out[whole..].sort_by_key(|d| (d.file.clone(), d.line));
+        return (
+            out,
+            Default::default(),
+            Default::default(),
+            Vec::new(),
+            None,
+            None,
+        );
     }
 
     // 2. Collect function signatures (forward references allowed). A call
@@ -1281,10 +1323,29 @@ fn check_accum_inner(
                     .find(|p| p.name == imp.protocol)
                     .map_or(Vec::new(), |p| p.requires.to_vec()),
             };
+            let bound = |t: &str, p: &str| {
+                (imp.type_bounds.get(t).into_iter().flatten())
+                    .any(|b| crate::prelude::grants(&program.protocols, &b.protocol, p))
+            };
+            let implied = crate::implied::Implied {
+                decls: &Declared(&types),
+                impls: &program.impls,
+                protocols: &program.protocols,
+                bound: &bound,
+            };
+            let proves = (program.protocols.iter())
+                .any(|p| p.name == imp.protocol && !p.theorems.is_empty());
             for required in requires {
+                let mut asks = Vec::new();
                 let held = crate::prelude::built_in(required, &imp.ty)
-                    || program.impls.get(required, &key).is_some();
-                if !held {
+                    || program.impls.get(required, &key).is_some()
+                    || implied.holds(required, &imp.ty, &imp.module, &mut asks);
+                if held {
+                    // A proof reads the members of what its protocol requires.
+                    if proves {
+                        required_asks.extend(asks);
+                    }
+                } else {
                     out.push(cerr_at!(
                         imp.line,
                         imp.head_span(),
@@ -1326,8 +1387,9 @@ fn check_accum_inner(
                 ));
             }
         }
+        let tuple = matches!(imp.ty, Type::Record(_));
         match crate::types::type_key(&imp.ty) {
-            Some(key) if dispatches_on(&imp.ty, &types) => {
+            Some(key) if dispatches_on(&imp.ty, &types) && (imp.implied || !tuple) => {
                 // A second impl for one (protocol, type constructor) key is
                 // refused at its declaration, naming the first. Not "overlaps":
                 // `Option<Int64>` and `Option<String>` are disjoint, but
@@ -1365,6 +1427,12 @@ fn check_accum_inner(
                         "`{}` erases to `{base}` at run time, so a value of it carries no name \
                          to dispatch on; implement `{}` for `{base}`, or give `{}` a record type",
                         imp.ty, imp.protocol, imp.ty
+                    )
+                } else if tuple {
+                    format!(
+                        "a tuple has the impls its parts give it; name it, `type Pair = {}`, \
+                         and implement `{}` for that",
+                        imp.ty, imp.protocol
                     )
                 } else {
                     "implement protocols for a number, `Bool`, `String`, a record, a union, `Option` \
@@ -1633,6 +1701,7 @@ fn check_accum_inner(
     reads.retain(|r| seen.insert(r.clone()));
     let record = acc.record.map(|r| Recorded {
         stored: effects.clone(),
+        asks: required_asks.into_iter().chain(acc.asks).collect(),
         reads,
         trapped: acc.trapped.into_iter().collect(),
         ..r
@@ -1662,6 +1731,8 @@ struct Typed {
     members: Members,
     stored: StoredFnEffects,
     derive: Vec<crate::gen::Site>,
+    /// The implied impls the bodies rest on ([`Recorded::asks`]).
+    asks: Vec<crate::implied::Ask>,
     /// The statements this accumulation trapped ([`Recorded::trapped`]).
     trapped: Vec<NodeId>,
 }
@@ -1692,6 +1763,7 @@ impl Typed {
         self.members.extend(t.members);
         self.stored.extend(t.stored);
         self.derive.extend(t.derive);
+        self.asks.extend(t.asks);
         self.trapped.extend(t.trapped);
     }
 }
@@ -2025,6 +2097,9 @@ pub struct CallDecl {
 /// What the checker decided, keyed by node.
 #[derive(Debug, Clone, Default)]
 pub struct Recorded {
+    /// The implied impls the program rests on and does not hold
+    /// ([`crate::implied`]), in the order asked.
+    pub asks: Vec<crate::implied::Ask>,
     /// The static type of every expression the checker typed, and of the
     /// binding each `drop` names, keyed by the statement.
     pub node_types: HashMap<NodeId, Type>,
@@ -2901,6 +2976,28 @@ impl<'a> Checker<'a> {
         (self.impls.get(protocol, key)).is_some_and(|i| dispatches_on(&i.ty, self.types))
     }
 
+    /// Whether `ty` implements `protocol`, an implied impl included, which the
+    /// record then asks for ([`crate::implied`]).
+    fn has_impl(&self, protocol: &str, ty: &Type) -> bool {
+        let bound = |t: &str, p: &str| self.param_has_bound(t, p);
+        let implied = crate::implied::Implied {
+            decls: self,
+            impls: self.impls,
+            protocols: self.protocols,
+            bound: &bound,
+        };
+        let here = self.frame.borrow().here.clone();
+        let mut asks = Vec::new();
+        let holds = implied.holds(protocol, ty, &here, &mut asks);
+        if holds {
+            asks.retain(|(p, t)| {
+                crate::types::type_key(t).is_some_and(|k| self.impls.get(p, &k).is_none())
+            });
+            self.acc.borrow_mut().asks.extend(asks);
+        }
+        holds
+    }
+
     /// The impl member that answers the row `name` for a receiver of type
     /// `t` whose type declares an impl of the row's role
     /// ([`crate::prelude::row_role`]): `x.copy()` calls the type's `impl
@@ -3475,16 +3572,21 @@ impl<'a> Checker<'a> {
                         let Some(packs) = crate::types::key_packs(&shape, self) else {
                             return Err(cerr!(line, MapKeyFloat, key));
                         };
-                        let hash = self.impls.method(hashable, key, Role::Hashable.member(0));
-                        let Some(hash) = hash else {
-                            return Err(cerr!(line, MapKeyNeedsHashable, key));
-                        };
+                        let member = |r: Role| self.impls.method(r.name(), key, r.member(0));
+                        let hash = member(Role::Hashable);
+                        if hash.is_none() && !self.has_impl(hashable, key) {
+                            let part = self.lacking(Role::Hashable, key, true);
+                            return Err(match part == *key {
+                                true => cerr!(line, MapKeyNeedsHashable, key),
+                                false => cerr!(line, MapKeyPart, key, part),
+                            });
+                        }
                         if !packs {
-                            let eq = Role::Eq;
-                            let Some(eq) = self.impls.method(eq.name(), key, eq.member(0)) else {
+                            let eq = member(Role::Eq);
+                            if eq.is_none() && !self.has_impl(Role::Eq.name(), key) {
                                 return Err(cerr!(line, MapKeyNeedsEq, key));
-                            };
-                            self.dispatch([hash, eq]);
+                            }
+                            self.dispatch(hash.into_iter().chain(eq));
                         }
                     }
                     _ => {
@@ -4441,17 +4543,36 @@ impl<'a> Checker<'a> {
             // Only `Asc`, `Desc` and `Then` make an order; no impl does.
             t if order => matches!(t, Type::Order(_)),
             // A protocol: satisfied if the type implements it, in the program
-            // or, for a built-in type, in std/builtins. What a protocol
-            // requires its impl already has (`ImplLacksRequired`); a
+            // or, for a built-in type, in std/builtins. An impl's type has
+            // what the protocol requires (`ImplLacksRequired`), which a
+            // generic body may call, so an implied one is asked for here; a
             // `T: Hashable` key that owns heap or a payload is compared
             // through `Eq`, so such a user type needs both impls.
             _ => {
                 let compares = bound == Role::Hashable.name()
                     && crate::types::key_packs(base, self) != Some(true);
                 crate::prelude::built_in(bound, base)
-                    || (self.declares_an_impl(ty, base, bound)
-                        && (!compares || self.declares_an_impl(ty, base, Role::Eq.name())))
+                    || (self.conforms(ty, base, bound)
+                        && (!compares || self.conforms(ty, base, Role::Eq.name())))
             }
+        }
+    }
+
+    /// Whether `ty` has an impl of `bound`: a declared one whose own bounds
+    /// `ty`'s arguments meet, or, where it declares none, an implied one.
+    fn conforms(&self, ty: &Type, base: &Type, bound: &str) -> bool {
+        // A tuple's implied impl is none of a type that names the tuple.
+        let declared = [ty, base].into_iter().find_map(|t| {
+            let key = crate::types::type_key(t)?;
+            (self.impls.get(bound, &key)).filter(|i| t == ty || !i.implied)
+        });
+        match declared {
+            Some(i) => {
+                self.declares_an_impl(ty, base, bound)
+                    && (i.type_bounds.iter().next().is_none() || self.has_impl(bound, ty))
+                    && crate::prelude::required(self.protocols, bound).all(|r| self.has_impl(r, ty))
+            }
+            None => self.has_impl(bound, ty),
         }
     }
 
@@ -5364,6 +5485,12 @@ impl<'a> Checker<'a> {
                     self.unknown.set(true);
                     return Ok(());
                 };
+                // A name a failed statement bound: its refusals are that
+                // statement's, and nothing types the parts of this one.
+                if b.ty == Type::Err {
+                    self.acc.borrow_mut().trapped.push(stmt.id());
+                    return Ok(());
+                }
                 // The type of the place before each step, then of the place the leaf writes into.
                 let mut tys = vec![b.ty.clone()];
                 for step in base {
@@ -6074,9 +6201,21 @@ impl<'a> Checker<'a> {
                 // A literal operand takes the other operand's sized or
                 // `FromNat` type, so the other is read first: `h ^
                 // 14695981039346656037` is a `UInt64` where `h` is one.
+                let reads_other = |e: &Expr| {
+                    matches!(
+                        e,
+                        Expr::Int(..)
+                            | Expr::StructLit { .. }
+                            | Expr::ArrayLit { .. }
+                            | Expr::MapLit { .. }
+                    ) || is_none(e)
+                };
                 let (lt, rt) = match (&**lhs, &**rhs) {
-                    (Expr::Int(..) | Expr::StructLit { .. }, r)
-                        if std::mem::discriminant(&**lhs) != std::mem::discriminant(r) =>
+                    (l, r)
+                        if reads_other(l)
+                            && !is_none(r)
+                            && (is_none(l)
+                                || std::mem::discriminant(l) != std::mem::discriminant(r)) =>
                     {
                         let rt = self.expr(rhs, scope, None, fn_ret)?;
                         (self.literal(lhs, &rt, scope, fn_ret)?, rt)
@@ -6096,7 +6235,12 @@ impl<'a> Checker<'a> {
                 if let Some(o) = operator {
                     let (x, y) = if o.swap { (&rt, &lt) } else { (&lt, &rt) };
                     let (proto, member) = (o.protocol, o.member);
-                    if let Some((_, _, ret)) = self.impls.taking(proto, member, x, y, self) {
+                    if let Some((imp, _, ret)) = self.impls.taking(proto, member, x, y, self) {
+                        let open = !imp.implied && imp.type_bounds.iter().next().is_none();
+                        if open || self.has_impl(proto, x) {
+                            return Ok(ret);
+                        }
+                    } else if let Some(ret) = self.implied_operator(o, x, y) {
                         return Ok(ret);
                     }
                     if let Some(ret) = self.bound_operator(o, x, Some(y)) {
@@ -7346,8 +7490,10 @@ impl<'a> Checker<'a> {
     }
 
     /// The type of the operand `e` beside one of type `other`: a literal
-    /// takes `other` where it is sized or has a `FromNat` impl, and a record
-    /// literal where `other` is a union with a member of its name.
+    /// takes `other` where it is sized or has a `FromNat` impl, a record
+    /// literal where `other` is a union with a member of its name, an array
+    /// or map literal where `other` is a list or a map, and `None` where it is
+    /// an `Option`.
     fn literal(
         &self,
         e: &Expr,
@@ -7358,6 +7504,9 @@ impl<'a> Checker<'a> {
         let takes = match e {
             Expr::Int(..) => matches!(self.base(other), Type::IntN { .. }) || self.from_nat(other),
             Expr::StructLit { name, .. } => crate::types::case_named(other, name, self).is_some(),
+            Expr::ArrayLit { .. } => self.base(other).elem().is_some(),
+            Expr::MapLit { .. } => self.base(other).map_of().is_some(),
+            e if is_none(e) => crate::types::option_payload(&self.base(other)).is_some(),
             _ => false,
         };
         let expected = takes.then_some(other);
@@ -7450,6 +7599,28 @@ impl<'a> Checker<'a> {
             }
             _ => Ok((self.impls.unary(o.protocol, o.member, ty, self)).map(|(_, _, ret)| ret)),
         }
+    }
+
+    /// The result of `o` on `recv` and `operand` by an implied impl
+    /// ([`crate::implied`]), whose member takes two values of one type.
+    fn implied_operator(
+        &self,
+        o: &crate::prelude::Operator,
+        recv: &Type,
+        operand: &Type,
+    ) -> Option<Type> {
+        if !crate::implied::may(&self.base(recv)) {
+            return None;
+        }
+        // As a written impl's member does, it takes the operands' one type.
+        let of =
+            crate::types::first_reading(recv, operand, self, |r, o| (r == o).then(|| r.clone()))?;
+        let sig = (crate::prelude::declared_or(self.protocols, o.protocol)?
+            .methods
+            .iter())
+        .find(|m| m.name == o.member)?;
+        self.has_impl(o.protocol, &of)
+            .then(|| crate::types::with_self(sig.ret.clone(), &of))
     }
 
     /// The result of `o` on `recv`, a type parameter, and `operand`, by a
@@ -7615,8 +7786,19 @@ impl<'a> Checker<'a> {
                 if l == r && has(Role::Eq, &l) {
                     Ok(Type::Bool)
                 } else {
-                    let any = self.any_compared(op, Role::Eq, &l, line);
-                    Err(any.unwrap_or_else(|| cerr!(line, EqualityOperands, l, r)))
+                    let part = (l == r).then(|| self.lacking(Role::Eq, &l, true));
+                    let part = part.unwrap_or_else(|| l.clone());
+                    let any = self.any_compared(op, Role::Eq, &part, line);
+                    Err(any.unwrap_or_else(|| match part == l {
+                        true => cerr!(line, EqualityOperands, l, r),
+                        false => cerr!(
+                            line,
+                            EqualityPart,
+                            op = crate::parser::binop_text(op),
+                            ty = l,
+                            part
+                        ),
+                    }))
                 }
             }
             And | Or => {
@@ -7843,6 +8025,39 @@ impl<'a> Checker<'a> {
         crate::types::show_dispatch(self.impls, t, &self.base(t))
     }
 
+    /// The type inside `t`, which has no impl of `role`, that lacks one of its
+    /// own: an array of `F` renders once `F` does. A declared type's fields are
+    /// read where `fields` asks.
+    fn lacking(&self, role: Role, t: &Type, fields: bool) -> Type {
+        let mut t = t.clone();
+        // A type inside itself lacks nothing its other fields have.
+        let mut seen = Vec::new();
+        while (fields || crate::types::decl_name(&t).is_none()) && !seen.contains(&t) {
+            let base = self.base(&t);
+            let parts: Vec<Type> = match (&base, base.map_of()) {
+                _ if crate::any::of(&t).is_some() => break,
+                (_, Some((k, v))) => vec![k.clone(), v.clone()],
+                (Type::Enum(vs), _) => match crate::sums::of_variants(vs) {
+                    Some(sum) => sum.args(vs).cloned().collect(),
+                    None => break,
+                },
+                (Type::Record(fs), _) => fs.iter().map(|f| f.ty.clone()).collect(),
+                (Type::Union(_), _) => crate::types::written_cases(&t, self).unwrap_or_default(),
+                _ => base.elem().cloned().into_iter().collect(),
+            };
+            let lacks = |t: &Type| {
+                !self.base(t).is_scalar()
+                    && !self.base(t).is_string()
+                    && !self.has_impl(role.name(), t)
+            };
+            match parts.into_iter().find(lacks) {
+                Some(part) => seen.push(std::mem::replace(&mut t, part)),
+                None => break,
+            }
+        }
+        t
+    }
+
     /// Whether an `impl Show` renders `args[0]`, of written type `t`. A
     /// concrete type's `toString` call is typed here. A type parameter only needs
     /// the `Show` bound: the impl is selected per specialization.
@@ -7858,7 +8073,7 @@ impl<'a> Checker<'a> {
             return Ok(self.param_has_bound(p, Role::Show.name()));
         }
         let Some(m) = self.show_dispatch(t) else {
-            return Ok(false);
+            return Ok(!self.base(t).is_scalar() && self.has_impl(Role::Show.name(), t));
         };
         self.call_declared(
             &m,
@@ -8319,7 +8534,10 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                0 => candidates[0].clone(),
+                0 => (candidates.iter())
+                    .find(|(p, _)| self.has_impl(p, &recv))
+                    .unwrap_or(&candidates[0])
+                    .clone(),
                 _ => {
                     return Err(cerr!(
                         line,
@@ -8421,24 +8639,7 @@ impl<'a> Checker<'a> {
         if proto == Role::Show.name()
             && crate::types::renders_written(self.impls, &recv, &self.base(&recv))
         {
-            return self.check_declared_call(
-                &DeclaredCall {
-                    key: name,
-                    shown: name,
-                    params: std::slice::from_ref(&recv),
-                    ret: &sig.ret,
-                    type_params: None,
-                    caps: Some(&vec![sig.recv_cap()]),
-                    bounds: None,
-                    recv: Some(&recv),
-                    written: &[],
-                },
-                args,
-                scope,
-                expected,
-                fn_ret,
-                line,
-            );
+            return self.check_signature_call(&sig, &recv, args, scope, (expected, fn_ret), line);
         }
         match crate::types::type_key(&recv) {
             Some(key) if self.implements(&proto, &key) => {
@@ -8523,10 +8724,49 @@ impl<'a> Checker<'a> {
                 let (imp, f) = f.ok_or_else(|| cerr!(line, NotImplemented, recv, proto, name))?;
                 self.check_built_in_member((imp, f), &recv, args, scope, (expected, fn_ret), line)
             }
+            // An implied impl's member is typed by the protocol's
+            // declaration: its body is written once this check has asked.
+            _ if self.has_impl(&proto, &recv) => {
+                self.check_signature_call(&sig, &recv, args, scope, (expected, fn_ret), line)
+            }
             // `any::declare` refused the type, so its members have no impl.
             _ if crate::any::of(&recv) == Some(&*proto) => Ok(Type::Err),
             _ => Err(cerr!(line, NotImplemented, recv, proto, name)),
         }
+    }
+
+    /// The call of the protocol member `sig` on `recv`, typed by its
+    /// declaration, with no impl selected.
+    fn check_signature_call(
+        &self,
+        sig: &crate::ast::MethodSig,
+        recv: &Type,
+        args: &[Expr],
+        scope: &Scope,
+        (expected, fn_ret): (Option<&Type>, Option<&Type>),
+        line: usize,
+    ) -> Result<Type, Diagnostic> {
+        let selfed = |t: &Type| crate::types::with_self(t.clone(), recv);
+        let mut params = vec![recv.clone()];
+        params.extend(sig.params.iter().map(selfed));
+        self.check_declared_call(
+            &DeclaredCall {
+                key: &sig.name,
+                shown: &sig.name,
+                params: &params,
+                ret: &selfed(&sig.ret),
+                type_params: Some(&sig.type_params).filter(|tps| !tps.is_empty()),
+                caps: Some(&sig.caps()),
+                bounds: Some(&sig.type_bounds.map_types(selfed)),
+                recv: Some(recv),
+                written: &[],
+            },
+            args,
+            scope,
+            expected,
+            fn_ret,
+            line,
+        )
     }
 
     /// Types `recv.f(..)`, `args[0]` the receiver, where `f` is the member
@@ -8699,7 +8939,11 @@ impl<'a> Checker<'a> {
                 if matches!(a, Type::Err) || matches!(b, Type::Err) {
                     return Ok(Type::Unit);
                 }
-                if a != b || !a.is_scalar() {
+                let equal = || {
+                    let bounds = &self.functions[d.index()].type_bounds;
+                    (bounds.values().flatten()).all(|b| self.has_impl(&b.protocol, &a))
+                };
+                if a != b || !(a.is_scalar() || equal()) {
                     return Err(cerr!(line, AssertEqOperands, a, b));
                 }
                 if self.recording() {
@@ -9084,10 +9328,12 @@ impl<'a> Checker<'a> {
                 if self.renders_by_declaration(&written, args, line, scope, fn_ret)? {
                     return Ok(Type::Named("Value".into()));
                 }
-                return Err(match crate::types::show_key(&written) {
-                    Some(key) => cerr!(line, ValueTypeNoShow, t, key = DeclName(&key)),
-                    None => cerr!(line, ValueType, t),
-                });
+                return Err(
+                    match crate::types::show_key(&self.lacking(Role::Show, &written, false)) {
+                        Some(key) => cerr!(line, ValueTypeNoShow, t, key = DeclName(&key)),
+                        None => cerr!(line, ValueType, t),
+                    },
+                );
             }
             return Ok(Type::Named("Value".into()));
         }
@@ -9288,8 +9534,8 @@ impl<'a> Checker<'a> {
                 ret,
                 type_params: self.type_params(name).or(seeded_generics),
                 caps: caps.as_ref().or(seeded_caps.as_ref()),
-                // A seeded row's bounds are the typed judgment's.
-                bounds: self.all_bounds.get(name).copied(),
+                bounds: (self.all_bounds.get(name).copied())
+                    .or_else(|| seeded.map(|f| &f.type_bounds)),
                 recv: None,
                 written,
             },
@@ -9314,6 +9560,7 @@ impl<'a> Checker<'a> {
         fn_ret: Option<&Type>,
         line: usize,
     ) -> Result<Type, Diagnostic> {
+        let unspelled = d.key.starts_with('@');
         let DeclaredCall {
             shown,
             params,
@@ -9604,7 +9851,9 @@ impl<'a> Checker<'a> {
                     if matches!(self.base(concrete), Type::Err) {
                         continue;
                     }
-                    for b in bs {
+                    // The typed judgment holds a call to a bound no protocol
+                    // declares, `fromJson`'s.
+                    for b in bs.iter().filter(|b| !b.protocol.starts_with('@')) {
                         let solved = (!b.fixes.is_empty()).then(|| {
                             b.map_types(&|t| {
                                 let t = crate::types::substitute(t, &pairs[..]);
@@ -9616,7 +9865,15 @@ impl<'a> Checker<'a> {
                             // A user `T: Show` bound is the union `print` and
                             // `toString` take, in their words.
                             if b.protocol == Role::Show.name() {
-                                return Err(cerr!(line; crate::types::needs_show(shown, concrete)));
+                                let lacks = self.lacking(Role::Show, concrete, false);
+                                let here = self.frame.borrow().here.clone();
+                                let hidden = crate::implied::hidden(&lacks, &here, self);
+                                let d = cerr!(line; crate::types::needs_show(shown, concrete, &lacks, hidden));
+                                // No source spells the call of a template's hole.
+                                return Err(match args {
+                                    [hole] if unspelled => on_start(d, hole.start()),
+                                    _ => d,
+                                });
                             }
                             let shown = DeclName(shown);
                             return Err(cerr!(line, BoundUnsatisfied, shown, tp, b, concrete));

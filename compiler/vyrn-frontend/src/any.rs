@@ -80,6 +80,9 @@ pub fn held<'a>(m: &Type, types: &'a dyn Decls) -> Option<&'a Type> {
 /// The way to a place of type `to` for a value of `from` that does not fit it,
 /// where either is an `any P` or holds one.
 pub(crate) fn way(to: &Type, from: &Type) -> Option<Rule> {
+    if to == from {
+        return None;
+    }
     if let Some(p) = of(to) {
         return Some(match from {
             Type::Param(t) => rule!(AnyOfParam, p, t),
@@ -205,6 +208,7 @@ pub(crate) fn declare(program: &mut Program) -> Vec<(usize, Rule)> {
                 places: Vec::new(),
                 proofs: Vec::new(),
                 derived: true,
+                implied: false,
                 module: None,
                 line,
                 col: 0,
