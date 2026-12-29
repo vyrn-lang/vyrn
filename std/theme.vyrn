@@ -1,8 +1,8 @@
 /// A design system as data: tokens, and the values each variant may take.
 ///
 /// `theme("./theme.json")` writes, for each axis of the file such as `color`, a type
-/// `Color` that only its values satisfy and `defaultColor()`, and one stylesheet in
-/// `vyxCss()`. A `.vyx` component whose script imports `vyxCss` with the types serves the sheet.
+/// `Color` that only its values satisfy, `defaultColor()` and `everyColor()`, and one
+/// stylesheet in `vyxCss()`. A `.vyx` component whose script imports `vyxCss` with the types serves the sheet.
 ///
 /// ```json
 /// {
@@ -73,11 +73,19 @@ gen fn themeModule(path: String, file: ThemeFile) -> Code {
     for axis in file.axes {
         if let Some(a) = file.axes[axis] {
             let ty = themeType(axis)
+            let mut names: Array<Code> = []
+            for value in a.values {
+                names.push(vyrn"\{value}")
+            }
             out.push(vyrn"""
                 export type \{name(ty)} = String where value =~ \{String.join(a.values.keys(), "|")}
 
                 export fn \{name("default" + ty)}() -> \{name(ty)} {
                     return \{a.default}
+                }
+
+                export fn \{name("every" + ty)}() -> Array<\{name(ty)}> {
+                    return [\{join(names, vyrn", ")}]
                 }
 
                 """)
