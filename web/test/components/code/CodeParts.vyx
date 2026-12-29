@@ -1,0 +1,14 @@
+<script>
+import { fileTree } from "std/codekit"
+import { fileDiff } from "std/textdiff"
+</script>
+<template>
+<div data-kit="codekit">
+<section data-of="Code Inks"><Code :code='"let a = \"b\" // one\n"' lang="js" name="a.js" numbers/></section>
+<section data-of="Diff"><Diff :diff='fileDiff("a.rs", "let a = 1;\nlet b = 2;\n", "let a = 1;\nlet b = 3;\n")' undo="Restore these lines"/><Diff :diff='fileDiff("a.rs", "let a = 1;\n", "")' split/></section>
+<section data-of="FileTree FileRows"><FileTree :nodes='fileTree(["src/web/app.ts", "src/main.rs", "docs/a.md", "README.md"], [], ["docs"], ["src/main.rs": "added"])' filter="Filter files" current="README.md"/></section>
+<section data-of="FileIcon"><FileIcon path="main.rs"/></section>
+<section data-of="Markdown"><Markdown :text='"A **bold** [link](#first).\n\n- [x] done\n\n```py\nx = 1\n```\n"'/></section>
+<section data-of="Patch"><Patch :files='[fileDiff("b/x.py", "a = 1\n", "a = 2\n")]'/></section>
+</div>
+</template>

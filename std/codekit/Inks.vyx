@@ -1,0 +1,28 @@
+<script>
+import { given } from "std/components"
+import { vyxCss } from theme("./code.json")
+import { theme } from "std/theme"
+
+props {
+    /// The palette for all that stands in it, one of `code.json`'s, or "" for the page's.
+    palette: String = "",
+}
+</script>
+<template>
+<div class="inks" :data-palette="given(palette)"><slot/></div>
+</template>
+<style>
+.inks { min-width: 0; color: var(--code-text); }
+.inks :global(:is(.k, .i)) { color: var(--code-key); }
+.inks :global(.s) { color: var(--code-string); }
+.inks :global(.c) { color: var(--code-note); font-style: italic; }
+.inks :global(.t) { color: var(--code-type); font-weight: 600; }
+.inks :global(.n) { color: var(--code-number); }
+.inks :global(.f) { color: var(--code-call); }
+.inks :global(.vp) { color: var(--code-param); }
+.inks :global(.vd) { color: var(--code-field); }
+.inks :global(.vb) { font-weight: 700; }
+.inks :global(.ve) { font-style: italic; }
+.inks :global(.ins) { color: var(--code-added); }
+.inks :global(.del) { color: var(--code-removed); }
+</style>
