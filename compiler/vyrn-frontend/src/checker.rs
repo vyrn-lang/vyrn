@@ -3013,16 +3013,13 @@ impl<'a> Checker<'a> {
             .flatten()
     }
 
-    /// Refuses a structural copy of `t`: a type with a release inside (a field
-    /// copy would run it twice) and a self-referring type, whose copy never
-    /// bottoms out (the backends overflowed the stack).
+    /// Refuses a structural copy of `t` with a release inside: a field copy would
+    /// run it twice. A type that refers to itself is copied by a walk per type,
+    /// which ends because no type grows ([`crate::types::grows`]).
     fn structural_copy(&self, t: &Type, line: usize) -> Result<(), Diagnostic> {
         let mut owned_seen = std::collections::HashSet::new();
         if let Some(owned) = self.declared_owned_in(t, &mut owned_seen) {
             return Err(cerr!(line, CopyOwned, owned = &owned));
-        }
-        if let Some(name) = crate::declared::self_referring(t, self) {
-            return Err(cerr!(line, CopyRecursive, name));
         }
         Ok(())
     }

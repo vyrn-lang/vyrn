@@ -221,7 +221,6 @@ hints	reports
 hints	findingsText
 hints	waived
 hints	unusedWaivers
-html	copyHtmlArray
 html	el
 html	text
 html	empty
@@ -313,9 +312,6 @@ int64	Int64.ctz
 int64	Int64.popcount
 io	print
 io	printError
-json	copyJson
-json	copyJsonArray
-json	copyJsonFields
 json	sortKeys
 json	emit
 json	emitPretty
@@ -907,9 +903,6 @@ viewstate	shownState
 viewstate	keepState
 viewstate	rowPlace
 viewstate	dropUnshown
-von	copyVonArray
-von	copyVonFields
-von	copyVonEntries
 von	parseVon
 von	emitVon
 von	toVon

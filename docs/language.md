@@ -363,7 +363,6 @@ Limits:
 - A protocol cannot be used where a call would need to know the type: one with an associated type or constant, a projection, a `where` clause, a member with no `self`, or `Self` other than as the receiver or the whole result. So there is no `any Eq`. The refusal names the member.
 - A member that takes `modify self` and waits is refused for a type that enters, because a cancelled wait would leave the value empty. Take `self` or `consume self` and answer what changes.
 - A call may wait where a member of one entering type does, so it is marked `await` as a call through a function value is ([Tasks](#waiting)), and the mark is never refused.
-- `.copy()` of a value that may hold another `any P` is refused as a recursive union's is, until its type has an `impl Copy`.
 
 ### Option and Result
 

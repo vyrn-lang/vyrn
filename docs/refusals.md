@@ -1439,10 +1439,6 @@ indexing needs an Array or String, found {other}
 
 [Example](../compiler/vyrn-cli/tests/check/copy_refuses_a_stream.vyrn)
 
-## CopyRecursive
-
-`copy` cannot copy `{name}`: it refers to itself, so a structural copy has no bottom to stop at. Write a recursive function that copies it one variant at a time, and declare it with `impl Copy for {name}`
-
 ## MapOpReceiver
 
 `{op}` needs a Map as its receiver, found {other}

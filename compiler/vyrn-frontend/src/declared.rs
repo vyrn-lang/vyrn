@@ -413,42 +413,6 @@ impl Owned {
     }
 }
 
-/// Returns the name of a type `ty` reaches from itself, if any. A structural
-/// walk such as `copy` has no bottom there, so a caller refuses the type by name
-/// instead of overflowing the stack; the type declares its own `Copy`.
-pub fn self_referring(ty: &Type, types: &dyn Decls) -> Option<String> {
-    fn go(ty: &Type, types: &dyn Decls, seen: &mut Vec<String>) -> Option<String> {
-        if let Type::Named(n) | Type::App(Head::Decl(n), _) = ty {
-            if seen.iter().any(|s| s == n) {
-                return Some(n.to_string());
-            }
-            if types.decl(n).is_none() {
-                return None;
-            }
-            // A name that resolves to itself (`String`) is a leaf.
-            let resolved = crate::types::resolved(ty, types);
-            if *resolved == *ty {
-                return None;
-            }
-            seen.push(n.to_string());
-            let r = go(&resolved, types, seen);
-            seen.pop();
-            return r;
-        }
-        let mut deeper = |t: &Type| go(t, types, seen);
-        match ty {
-            Type::App(Head::Intrinsic(_), _) => ty.children().find_map(deeper),
-            Type::Lazy(t) => deeper(t),
-            Type::Record(fs) => fs.iter().find_map(|f| go(&f.ty, types, seen)),
-            Type::Enum(vs) => vs
-                .iter()
-                .find_map(|v| v.payload.iter().find_map(|p| go(p, types, seen))),
-            _ => None,
-        }
-    }
-    go(ty, types, &mut Vec::new())
-}
-
 /// Whether a value of `ty` transitively owns heap or a value whose type says
 /// how it is released, so it moves rather than copies and its end releases it.
 pub fn owns_heap(ty: &Type, types: &dyn Decls) -> bool {

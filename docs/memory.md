@@ -53,6 +53,9 @@ a `consume` parameter always takes its argument, whatever the type.
 `x.copy()` makes an independent deep copy. It is the only copy of heap the
 language makes; no assignment, call or return copies heap on its own. A type
 can replace the structural copy with `impl Copy for T { fn copy(self) -> T }`.
+That impl answers `x.copy()` of a `T` alone: the copy of a value that holds a
+`T` is structural and does not call it. A type that refers to itself, such as a
+tree, is copied like any other type, one call deeper at each level.
 A value that holds a type with a release and no `impl Copy`, such as a
 `Task<T>`, has no structural copy: the copy would release it twice.
 

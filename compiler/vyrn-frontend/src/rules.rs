@@ -848,10 +848,6 @@ rules! {
         field-by-field copy would release it twice"
         fix "copy the parts you need; a type's own module may declare what a copy means \
         with `impl Copy`";
-    CopyRecursive { name }
-        "`copy` cannot copy `{name}`: it refers to itself, so a \
-        structural copy has no bottom to stop at. Write a recursive function that \
-        copies it one variant at a time, and declare it with `impl Copy for {name}`";
     MapOpReceiver { op, other } "`{op}` needs a Map as its receiver, found {other}";
     MapOpArity { op } "`{op}` takes 1 argument (a key)";
     MapRemoveReceiver {} "`remove` needs a plain map variable as its receiver";

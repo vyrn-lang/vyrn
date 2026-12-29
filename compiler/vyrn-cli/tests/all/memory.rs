@@ -599,12 +599,8 @@ const ROWS: &[Row] = &[
         today: Shape::Steady,
         why: "the type is in an INJECTED module. `std/json` is linked by \
               the `toJson` desugar rather than by an import, and the linker renames its every \
-              declaration by prefix — so the type key this row's bindings carry is \
-              `json$Json`, and its declared `Copy` has to be keyed by the renamed spelling too. \
-              It is: the impl \
-              method follows its TYPE's rename, and `rewrite_module_refs` rewrites the impl \
-              HEAD, so one link has one key. The row also runs the composition of the \
-              structural release and a declared copy: a copy \
+              declaration by prefix. `Json` refers to itself, so its release and its copy are \
+              each a walk that calls itself: a copy \
               shares nothing, so the tree and its copy are released once each. It builds one \
               object of two ~900-byte Strings a turn, copies it, and emits both — a leak \
               grows it, and a double free traps rather than reading steady, which is why \
