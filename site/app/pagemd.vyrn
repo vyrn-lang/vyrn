@@ -107,13 +107,12 @@ fn chapterMd(p: ContentPage<PageHeader>) -> String {
 }
 
 fn moduleMd(name: String) -> String {
-    let mut out = "# std/\{name}\n\n" + asMarkdown(markupString(apiIntro(name))) + "\n"
+    let mut out = "# std/\{name}\n\n" + apiIntro(name) + "\n"
     for e in apiEntries(name) {
         out = out + "\n## \{e.name}\n\n`\{e.kind}`, at line \{e.line}.\n\n"
         out = out + fenced("vyrn", asMarkdown(markupString(e.sig)))
-        let prose = asMarkdown(markupString(e.prose))
-        if prose.byteLength > 0 {
-            out = out + prose + "\n\n"
+        if e.doc != "" {
+            out = out + e.doc + "\n\n"
         }
     }
     return collapse(out) + trailer(absolute(apiHref(name)))
