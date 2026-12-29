@@ -1328,6 +1328,8 @@ fn check_accum_inner(
                 protocols: &program.protocols,
                 bound: &bound,
             };
+            let proves = (program.protocols.iter())
+                .any(|p| p.name == imp.protocol && !p.theorems.is_empty());
             for required in requires {
                 let mut asks = Vec::new();
                 let held = crate::prelude::built_in(required, &imp.ty)
@@ -1335,7 +1337,9 @@ fn check_accum_inner(
                     || implied.holds(required, &imp.ty, &imp.module, &mut asks);
                 if held {
                     // A proof reads the members of what its protocol requires.
-                    required_asks.extend(asks);
+                    if proves {
+                        required_asks.extend(asks);
+                    }
                 } else {
                     out.push(cerr_at!(
                         imp.line,

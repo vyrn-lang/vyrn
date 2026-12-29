@@ -1511,24 +1511,19 @@ pub fn grows<'a>(
     d: &'a TypeDecl,
     types: &'a dyn Decls,
 ) -> Option<(Option<&'a str>, Type, &'a str)> {
-    let fields: Vec<(Option<&str>, &Type)> = match &d.base {
-        Type::Record(fs) => (fs.iter())
-            .map(|f| (Some(f.name.as_str()), &f.ty))
-            .collect(),
-        base => vec![(None, base)],
-    };
-    for (field, ty) in fields {
+    let held = |field: Option<&'a str>, ty: &'a Type| {
         let mut found = None;
         steps(d, ty, &mut |i, app, j, grows| {
             if grows && found.is_none() && leads(types, (decl_name(app), j), (&d.name, i)) {
                 found = Some((field, app.clone(), d.type_params[i].name.as_str()));
             }
         });
-        if found.is_some() {
-            return found;
-        }
+        found
+    };
+    match &d.base {
+        Type::Record(fs) => fs.iter().find_map(|f| held(Some(&f.name), &f.ty)),
+        base => held(None, base),
     }
-    None
 }
 
 /// Calls `f` for each parameter of `d` written in an argument of a declared
