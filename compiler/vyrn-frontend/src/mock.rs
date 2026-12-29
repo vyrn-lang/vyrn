@@ -62,6 +62,13 @@ pub(crate) fn weave(
     program: &mut Program,
     spellings: &mut Spellings,
 ) -> Result<(), Vec<Diagnostic>> {
+    // A program that does not load `std/test` spells neither.
+    if ![MOCK, CALLS]
+        .iter()
+        .any(|n| spellings.decls.contains_key(*n))
+    {
+        return Ok(());
+    }
     let mut errors = Vec::new();
     let verb = |b: &Block| {
         let mut names = Vec::new();

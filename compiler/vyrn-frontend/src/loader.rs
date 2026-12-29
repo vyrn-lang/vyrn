@@ -422,8 +422,10 @@ fn site_stamp<'a>(
     let std = file.starts_with("std/");
     let names_caller = move |message: &Expr| {
         let mut names = Vec::new();
-        crate::ast::expr_spelled(message, &mut names);
-        std && names.contains(&crate::ast::CALLER_LINE)
+        if std {
+            crate::ast::expr_spelled(message, &mut names);
+        }
+        names.contains(&crate::ast::CALLER_LINE)
     };
     move |e: &mut Expr| {
         if let Expr::Call {
