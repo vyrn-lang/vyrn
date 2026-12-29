@@ -806,7 +806,7 @@ fn gqlProjectCore(
     schema: fn(String, String) -> String,
 ) -> GqlOut {
     if sels.length == 0 {
-        // `v` is the caller's, so the leaf answers a copy; `Json` has no `.copy()`.
+        // `v` is the caller's, so the leaf answers a copy.
         return gqlOk(v.copy())
     }
     return match v {
