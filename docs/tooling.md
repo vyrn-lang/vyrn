@@ -68,7 +68,10 @@ thread with an instance of the module. The host copies the bytes from `at` to
 `end` to where the worker's `parRoom` says, and calls `parRun` with the
 distance they moved. The low half of `span` is where the result starts and the
 high half where it ends. `hostJoin` answers -1 for a job that trapped or that
-no worker took, and the program runs that job itself. `vyrn run`, `serve`,
+no worker took, and the program runs that job itself. A program with a
+`parallel` loop also imports `hostTurns(block, n, jobs, room) -> done` and `hostHalt() -> 0`,
+and exports `__vyrn_turns(block, from, to)`, which runs those turns of the loop in `block`.
+A host without threads answers 0 to `hostTurns`, and the loop runs in order. `vyrn run`, `serve`,
 `test` and a native binary start up to `VYRN_WORKERS` threads, by default as
 many as the machine runs at once. A run that counts (`--profile`, `VYRN_FUEL`)
 starts none, and neither do the shim and a generator, which answer 1 worker.

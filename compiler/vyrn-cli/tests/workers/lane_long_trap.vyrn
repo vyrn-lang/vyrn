@@ -1,0 +1,24 @@
+// Turns of several threads trap, each with a message of its own: the program reports the first
+// in order, after what it printed.
+
+import { panic } from "std/assert"
+import { print } from "std/io"
+import { Cpu, Kernels } from "std/kernels"
+
+fn checked(i: Int64, x: Int64) -> Int64 {
+    let mut s = x
+    for k in 0..20 { s = (s * 31 + k) % 1000003 }
+    if x < 0 {
+        panic("no turn \{i}")
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    let mut x: Array<Int64> = []
+    for i in 0..400000 { x.push(if i % 1000 == 777 && i > 150000 { 0 - i } else { i }) }
+    print("start")
+    parallel i in Cpu.threads().lanes(x.length) { x[i] = checked(i, x[i]) }
+    print("not here")
+    return 0
+}

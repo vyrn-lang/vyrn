@@ -1790,6 +1790,8 @@ compiler/vyrn-cli/tests/waits/trapped.vyrn	0	cbf29ce484222325	20	18	9dec915b62aa
 compiler/vyrn-cli/tests/waits/zerogroup.vyrn	0	cbf29ce484222325	20	17	ca2f601049b5cb2d
 compiler/vyrn-cli/tests/workers/again.vyrn	0	cbf29ce484222325	20	18	bbdc9a1debea5965
 compiler/vyrn-cli/tests/workers/forms.vyrn	0	cbf29ce484222325	20	17	fe769f5f497a5feb
+compiler/vyrn-cli/tests/workers/lane_long.vyrn	0	cbf29ce484222325	20	18	8f0ed65ef7f4338e
+compiler/vyrn-cli/tests/workers/lane_long_trap.vyrn	0	cbf29ce484222325	20	17	c446f2a9e319f103
 compiler/vyrn-cli/tests/workers/lane_shapes.vyrn	0	cbf29ce484222325	20	15	90748fd11da368a9
 compiler/vyrn-cli/tests/workers/lane_trap.vyrn	0	cbf29ce484222325	20	18	ff5bc0d75dde46af
 compiler/vyrn-cli/tests/workers/lanes.vyrn	0	cbf29ce484222325	20	19	72c802fdf167a19f
@@ -2514,7 +2516,7 @@ std/openapi.vyrn	0	cbf29ce484222325	20	18	c38ddba68db3e531
 std/option.vyrn	0	cbf29ce484222325	20	17	7b5293f9a9a7ae63
 std/order.vyrn	0	cbf29ce484222325	20	18	14626df48e6d4341
 std/packed.vyrn	0	cbf29ce484222325	20	17	9364fbe7ccead96e
-std/par.vyrn	0	cbf29ce484222325	20	17	bf6717ed27fcb327
+std/par.vyrn	0	cbf29ce484222325	20	19	01ac676f78750e84
 std/password.vyrn	0	cbf29ce484222325	20	16	8af7946ae1dd1ca5
 std/places.vyrn	0	cbf29ce484222325	20	19	f8c3cb8854e35585
 std/process.vyrn	0	cbf29ce484222325	20	17	a7f4445559d3d261
@@ -2544,7 +2546,7 @@ std/theme.vyrn	0	cbf29ce484222325	20	18	4a55cb0d67a5d786
 std/tile.vyrn	0	cbf29ce484222325	20	14	f4007d623b9b364d
 std/time.vyrn	0	cbf29ce484222325	20	16	aa9cc58bdd8cda43
 std/tls.vyrn	0	cbf29ce484222325	20	17	54781f892dc82896
-std/turns.vyrn	0	cbf29ce484222325	20	18	1ff7f0f77b4224bd
+std/turns.vyrn	0	cbf29ce484222325	20	18	5b9366de9487b0f6
 std/tw.editor.vyrn	0	cbf29ce484222325	20	15	cd03084d14a3c131
 std/tw.vyrn	0	cbf29ce484222325	20	15	befbd3b7de44ddf5
 std/ui.editor.vyrn	0	cbf29ce484222325	20	14	2e9a6a0cfcd0a738

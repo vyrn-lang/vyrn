@@ -535,6 +535,8 @@ par	hostWorkers
 par	hostStart
 par	hostJoin
 par	hostTake
+par	hostTurns
+par	hostHalt
 par	blockFor
 par	blockPut
 par	runTurns

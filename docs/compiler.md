@@ -1312,6 +1312,18 @@ them. The size word of an image's first block is 0xFFFFFFFF, which no block has,
 so `parRun` tells it from one of a closure. A run that no worker finished runs in
 the program, in its order among the runs, so the first trap is the loop's.
 
+If a loop's function reaches no allocator, no host call and no function that
+calls itself, its turns need no images. `Module::share` finds that out in the
+finished module, with the most stack a turn takes, and `hostTurns` then runs the
+turns on threads in the program's memory. A thread has an instance of its own,
+whose globals are its own and whose stack lies below the program's. Natively that is a
+copy of the instance's struct. Under `vyrn run` it is an instance on an engine
+whose memories `lanes::Aimed` makes, which point at the program's. A trap is
+written through the runtime's own bytes, so a thread that traps calls `hostHalt`
+first, which lets one through at a time, and the host keeps the text of the
+earliest turn. The host takes the images' way instead where the instance outlives a trap
+and a turn may trap, because later turns' writes would stay.
+
 ## Switches for diagnosis
 
 | Variable | Effect |

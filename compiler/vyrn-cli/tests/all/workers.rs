@@ -7,6 +7,7 @@ use super::waits::on_every_host;
 use crate::common;
 use common::*;
 use std::path::{Path, PathBuf};
+use vyrn_cli::lanes::Which;
 use vyrn_cli::wasmrun::{run, Outcome, Run};
 
 fn workers_dir() -> PathBuf {
@@ -28,13 +29,14 @@ fn audited(name: &str) -> Vec<u8> {
     std::fs::read(&wasm).expect("the built module")
 }
 
-fn on(bytes: &[u8], name: &str, workers: usize, patient: bool) -> Outcome {
+fn on(bytes: &[u8], name: &str, workers: usize, patient: bool, lanes: Which) -> Outcome {
     let how = Run {
         argv: vec![name.to_string()],
         capture_stdout: true,
         capture_stderr: true,
         workers: Some(workers),
         patient,
+        lanes,
         ..Default::default()
     };
     run(bytes, how).expect("the module runs")
@@ -44,18 +46,33 @@ fn on(bytes: &[u8], name: &str, workers: usize, patient: bool) -> Outcome {
 /// leaves them every job. In the other runs the program may take each job back first.
 fn the_same_at_any_count(name: &str) -> (Outcome, usize) {
     let bytes = audited(name);
-    let one = on(&bytes, name, 1, false);
+    let one = on(&bytes, name, 1, false, Which::Worth);
     assert_eq!(one.jobs, 0, "{name}: one worker starts no job");
     let seen = |o: &Outcome| (o.code, norm(&o.stdout), norm(&o.stderr));
     for workers in [2, 8] {
         for _ in 0..5 {
-            let many = on(&bytes, name, workers, false);
+            let many = on(&bytes, name, workers, false, Which::Worth);
             assert_eq!(seen(&many), seen(&one), "{name} at {workers} workers");
         }
     }
-    let left = on(&bytes, name, 2, true);
+    let left = on(&bytes, name, 2, true, Which::None);
     assert_eq!(seen(&left), seen(&one), "{name} by its workers alone");
     (one, left.jobs)
+}
+
+/// `name` with every loop that can on two threads and on eight, in the program's memory, against
+/// one worker: the run on one, and the fewest loops the threads ran.
+fn the_same_in_place(name: &str) -> (Outcome, usize) {
+    let bytes = audited(name);
+    let one = on(&bytes, name, 1, false, Which::Worth);
+    let seen = |o: &Outcome| (o.code, norm(&o.stdout), norm(&o.stderr));
+    let mut ran = usize::MAX;
+    for workers in [2, 2, 8, 8] {
+        let many = on(&bytes, name, workers, false, Which::All);
+        assert_eq!(seen(&many), seen(&one), "{name} on {workers} threads");
+        ran = ran.min(many.lanes);
+    }
+    (one, ran)
 }
 
 /// Strings, maps, enums, closures and recursive types cross both ways, a job may itself call
@@ -130,4 +147,30 @@ fn turns_at_once_stop_where_the_loop_in_order_does() {
     );
     let hosts = on_every_host(&workers_dir(), "lane_trap.vyrn");
     assert_eq!(hosts, format!("exit Some(1)\nstart\n{err}"));
+}
+
+/// Threads that write the program's own memory give what the loop in order gives, and stop at
+/// the trap it stops at.
+#[test]
+fn turns_in_place_give_what_they_give_in_order() {
+    for (name, code, loops) in [
+        ("lanes.vyrn", 0, 4),
+        ("lane_shapes.vyrn", 0, 44),
+        ("lane_long.vyrn", 0, 15),
+        ("lane_trap.vyrn", 1, 0),
+        ("lane_long_trap.vyrn", 1, 0),
+    ] {
+        let (one, ran) = the_same_in_place(name);
+        assert_eq!(one.code, code, "{name}");
+        // A worker of `std/par` that takes a job runs the job's loops itself.
+        assert!(ran >= loops, "{name}: {ran} loops");
+        // A native build wakes threads for the long loops alone.
+        let hosts = on_every_host(&workers_dir(), name);
+        let want = format!(
+            "exit Some({code})\n{}{}",
+            norm(&one.stdout),
+            norm(&one.stderr)
+        );
+        assert_eq!(hosts, want, "{name}");
+    }
 }

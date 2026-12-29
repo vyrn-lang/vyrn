@@ -416,6 +416,9 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
     if starts_jobs(w2c_header) {
         let stack = vyrn_frontend::trap::RUN_STACK_BYTES;
         block.push_str(&format!("#define VYRN_PAR 1\n#define VYRN_STACK {stack}\n"));
+        if w2c_header.contains("vyrn_turns(") {
+            block.push_str("#define VYRN_TURNS 1\n");
+        }
     }
     if runs_kernels(w2c_header) {
         block.push_str("#define VYRN_GPU 1\n");

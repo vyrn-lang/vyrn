@@ -1,6 +1,6 @@
 kind	count
 prelude row	97
-intrinsic fn	145
+intrinsic fn	147
 extern fn	2
 empty std body	2
 noBody stub	0

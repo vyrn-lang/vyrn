@@ -139,6 +139,15 @@ static uint64_t g_started;
 /* Whether this thread is a worker. Its instance prints nothing and ends no
    process: a job that traps is run again by the program, which says so. */
 static WASM_RT_THREAD_LOCAL int t_worker;
+/* What a turn this thread runs in the program's memory says as it traps, and
+   how much of it; NULL outside such a turn. */
+struct said {
+    char* text;
+    size_t len;
+    uint32_t code;
+    int trap;
+};
+static WASM_RT_THREAD_LOCAL struct said* t_said;
 
 static uint64_t mono_ns(void) {
 #ifdef _WIN32
@@ -425,7 +434,7 @@ uint32_t w2c_wasi__snapshot__preview1_fd_write(struct w2c_wasi__snapshot__previe
                                                uint32_t fd, uint32_t iovs, uint32_t n,
                                                uint32_t nwritten) {
     (void)w;
-    if (t_worker) return E_BADF;
+    if (t_worker && !t_said) return E_BADF;
     /* The chunks are gathered before anything is written, so an out-of-bounds
        chunk refuses the whole call and writes nothing, as the engine's host. */
     size_t total = 0;
@@ -433,6 +442,19 @@ uint32_t w2c_wasi__snapshot__preview1_fd_write(struct w2c_wasi__snapshot__previe
         uint32_t* iov = mem_at(iovs + i * 8, 8);
         if (!iov || !mem_at(iov[0], iov[1])) return E_BADF;
         total += iov[1];
+    }
+    if (t_said) {
+        /* A trap of a turn: the program says it once it knows which is first. */
+        char* more = realloc(t_said->text, t_said->len + total + 1);
+        for (uint32_t i = 0; more && i < n; i++) {
+            const uint32_t* iov = mem_at(iovs + i * 8, 8);
+            memcpy(more + t_said->len, mem_at(iov[0], iov[1]), iov[1]);
+            t_said->len += iov[1];
+        }
+        if (more) t_said->text = more;
+        uint32_t* wrote = mem_at(nwritten, 4);
+        if (wrote) *wrote = (uint32_t)total;
+        return E_SUCCESS;
     }
     int os = fd == 1 ? 1 : fd == 2 ? 2 : -1;
     if (os < 0) {
@@ -541,10 +563,10 @@ uint32_t w2c_wasi__snapshot__preview1_fd_sync(struct w2c_wasi__snapshot__preview
 #endif
 }
 
-void w2c_wasi__snapshot__preview1_proc_exit(struct w2c_wasi__snapshot__preview1* w,
-                                            uint32_t code) {
-    (void)w;
-    if (t_worker) wasm_rt_trap(WASM_RT_TRAP_UNREACHABLE);
+/* Ends the program, or what this thread or this server's task runs of it. */
+static void leave(uint32_t code) {
+    if (t_said) t_said->code = code;
+    if (t_worker || t_said) wasm_rt_trap(WASM_RT_TRAP_UNREACHABLE);
 #ifdef VYRN_SOCKET
     if (g_guarded) {
         g_exit = (int)code;
@@ -552,6 +574,12 @@ void w2c_wasi__snapshot__preview1_proc_exit(struct w2c_wasi__snapshot__preview1*
     }
 #endif
     exit((int)code);
+}
+
+void w2c_wasi__snapshot__preview1_proc_exit(struct w2c_wasi__snapshot__preview1* w,
+                                            uint32_t code) {
+    (void)w;
+    leave(code);
 }
 
 uint32_t w2c_wasi__snapshot__preview1_path_open(struct w2c_wasi__snapshot__preview1* w,
@@ -923,7 +951,8 @@ static int deliver_reply(void) {
 #ifdef VYRN_PAR
 /* The worker instances of `std/par`, as `vyrn-cli/src/workers.rs` runs them:
    threads that each hold an instance of the module. A job and its result cross
-   as images, the bytes `std/par` lays out, so no two threads share a memory. */
+   as images, the bytes `std/par` lays out. Only the turns of a loop that reach no
+   allocator run in one memory (`hostTurns`). */
 #ifdef _WIN32
 static SRWLOCK g_board = SRWLOCK_INIT;
 static CONDITION_VARIABLE g_queued = CONDITION_VARIABLE_INIT;
@@ -959,6 +988,94 @@ struct job {
 static struct job* g_jobs;
 static uint32_t g_next_job = 1;
 static uint32_t g_hired;
+
+#ifdef VYRN_TURNS
+/* The loop whose turns run in the program's memory, one at a time. `want` and
+   `in`, how many threads may still join it and how many are in, are under the
+   lock; `next`, the first turn nobody took, and `failed`, the first turn of the
+   earliest run that trapped, are atomic. */
+static struct {
+    uint32_t want, in, joined;
+    uint32_t block, room;
+    int64_t n, size;
+    int64_t next, failed;
+    struct said said;
+} g_turns = {.failed = INT64_MAX};
+/* Held from the first thing a trapping turn does to its end. */
+#ifdef _WIN32
+static SRWLOCK g_halt = SRWLOCK_INIT;
+#define HALT() AcquireSRWLockExclusive(&g_halt)
+#define UNHALT() ReleaseSRWLockExclusive(&g_halt)
+#else
+static pthread_mutex_t g_halt = PTHREAD_MUTEX_INITIALIZER;
+#define HALT() pthread_mutex_lock(&g_halt)
+#define UNHALT() pthread_mutex_unlock(&g_halt)
+#endif
+static WASM_RT_THREAD_LOCAL int t_halting;
+
+uint32_t w2c_vyrn__par_hostHalt(struct w2c_vyrn__par* w) {
+    (void)w;
+    if (t_said && !t_halting) {
+        HALT();
+        t_halting = 1;
+    }
+    return 0;
+}
+
+/* Runs the turns from `lo` up to `hi` on `inst`. A trap is kept where no
+   earlier run of turns trapped. */
+static void run_turns(w2c_prog* inst, int64_t lo, int64_t hi) {
+    struct said said = {0};
+    wasm_rt_jmp_buf outer;
+    memcpy(&outer, &g_wasm_rt_jmp_buf, sizeof outer);
+    u32* sp = w2c_prog_0x5F_stack_pointer(inst);
+    const u32 top = *sp;
+    t_said = &said;
+    int trap = WASM_RT_SETJMP(g_wasm_rt_jmp_buf);
+    if (!trap) w2c_prog_0x5F_vyrn_turns(inst, g_turns.block, (u64)lo, (u64)hi);
+    memcpy(&g_wasm_rt_jmp_buf, &outer, sizeof outer);
+    t_said = NULL;
+    if (!trap) return;
+    said.trap = trap;
+    *sp = top;
+    if (!t_halting) HALT();
+    t_halting = 0;
+    if (lo < g_turns.failed) {
+        free(g_turns.said.text);
+        g_turns.said = said;
+        __atomic_store_n(&g_turns.failed, lo, __ATOMIC_RELAXED);
+    } else {
+        free(said.text);
+    }
+    UNHALT();
+}
+
+/* Takes runs of turns until none is left. One after a run that trapped is not
+   run: in order it is never reached. */
+static void take_turns(w2c_prog* inst) {
+    for (;;) {
+        int64_t lo = __atomic_fetch_add(&g_turns.next, g_turns.size, __ATOMIC_RELAXED);
+        if (lo >= g_turns.n || lo > __atomic_load_n(&g_turns.failed, __ATOMIC_RELAXED)) return;
+        int64_t hi = g_turns.n - lo > g_turns.size ? lo + g_turns.size : g_turns.n;
+        run_turns(inst, lo, hi);
+    }
+}
+
+/* A worker's part of the loop, with the lock held on both ends: an instance
+   that shares the program's memory, whose stack lies below the program's. */
+static void join_turns(void) {
+    g_turns.want--;
+    g_turns.in++;
+    const uint32_t k = ++g_turns.joined;
+    UNLOCK();
+    w2c_prog here = g_inst;
+    *w2c_prog_0x5F_stack_pointer(&here) -= k * g_turns.room;
+    WASM_RT_SAVE_STACK_DEPTH();
+    take_turns(&here);
+    LOCK();
+    if (!--g_turns.in) WAKE_ALL(g_ended);
+}
+#endif
 
 static struct job** job_at(uint32_t id) {
     struct job** at = &g_jobs;
@@ -1012,6 +1129,12 @@ static void* work(void* unused) {
     wasm_rt_init_thread();
     LOCK();
     for (;;) {
+#ifdef VYRN_TURNS
+        if (g_turns.want) {
+            join_turns();
+            continue;
+        }
+#endif
         struct job* j = g_jobs;
         while (j && j->state != QUEUED) j = j->next;
         if (!j) {
@@ -1056,9 +1179,11 @@ static void hire(void) {
 uint32_t w2c_vyrn__par_hostWorkers(struct w2c_vyrn__par* w) {
     (void)w;
     if (t_worker) return 1;
+    static uint32_t known;
+    if (known) return known;
     const char* said = getenv("VYRN_WORKERS");
     long n = said ? strtol(said, NULL, 10) : 0;
-    if (n > 0) return (uint32_t)n;
+    if (n > 0) return known = (uint32_t)n;
 #ifdef _WIN32
     SYSTEM_INFO info;
     GetSystemInfo(&info);
@@ -1066,8 +1191,86 @@ uint32_t w2c_vyrn__par_hostWorkers(struct w2c_vyrn__par* w) {
 #else
     n = sysconf(_SC_NPROCESSORS_ONLN);
 #endif
-    return n > 0 ? (uint32_t)n : 1;
+    return known = n > 0 ? (uint32_t)n : 1;
 }
+
+#ifdef VYRN_TURNS
+/* What waking a thread must save to be worth it, in nanoseconds. */
+#define WAKE_NS 20000
+/* The least time of some turns that says what others take. */
+#define PROBE_NS 2000
+
+uint32_t w2c_vyrn__par_hostTurns(struct w2c_vyrn__par* w, uint32_t block, uint64_t turns, uint64_t jobs, uint32_t room) {
+    if (t_worker || t_said || (int64_t)turns < 2) return 0;
+#ifdef VYRN_SOCKET
+    /* A trap ends one task of a program that serves, and what the later turns
+       wrote would stay. */
+    if (vyrn_serving() && (room & 1)) return 2;
+#endif
+    const int64_t n = (int64_t)turns;
+    room &= ~(uint32_t)1;
+    uint64_t most = w2c_vyrn__par_hostWorkers(w);
+    if (jobs < most) most = jobs;
+    /* Half of what is left of the stack may go to the threads. */
+    const u32 sp = *w2c_prog_0x5F_stack_pointer(&g_inst);
+    if (sp > g_inst.w2c_memory.size) return 2;
+    if (most < 2) return 0;
+    if (most > sp / 2 / room) most = sp / 2 / room;
+    if (most < 2) return 2;
+    g_turns.block = block;
+    g_turns.room = room;
+    g_turns.n = n;
+    g_turns.joined = 0;
+    /* The first turns say what the rest costs: more of them each time, until the
+       clock can tell. */
+    int64_t some = 0;
+    uint64_t rest = 0;
+    for (int64_t more = n / 1024 + 1; some < n && g_turns.failed == INT64_MAX; more *= 4) {
+        if (more > n - some) more = n - some;
+        const uint64_t began = mono_ns();
+        run_turns(&g_inst, some, some + more);
+        const uint64_t took = mono_ns() - began;
+        some += more;
+        rest = (uint64_t)((double)took * (double)(n - some) / (double)more);
+        if (took >= PROBE_NS) break;
+    }
+    if (rest / WAKE_NS + 1 < most) most = rest / WAKE_NS + 1;
+    g_turns.next = some;
+    g_turns.size = (n - some) / (int64_t)(most * 4) + 1;
+    if (most > 1 && g_turns.failed == INT64_MAX) {
+        while (g_hired + 1 < most) {
+            const uint32_t was = g_hired;
+            hire();
+            if (g_hired == was) break;
+        }
+        LOCK();
+        g_turns.want = (uint32_t)most - 1;
+        WAKE_ALL(g_queued);
+        UNLOCK();
+        take_turns(&g_inst);
+        LOCK();
+        g_turns.want = 0;
+        while (g_turns.in) WAIT(g_ended);
+        UNLOCK();
+    } else {
+        take_turns(&g_inst);
+    }
+    if (g_turns.failed != INT64_MAX) {
+        g_turns.failed = INT64_MAX;
+        fflush(stderr);
+        fwrite(g_turns.said.text, 1, g_turns.said.len, stderr);
+        fflush(stderr);
+        free(g_turns.said.text);
+        const uint32_t code = g_turns.said.code;
+        const int trap = g_turns.said.trap;
+        /* One the module did not spell. */
+        if (!code) wasm_rt_trap((wasm_rt_trap_t)trap);
+        memset(&g_turns.said, 0, sizeof g_turns.said);
+        leave(code);
+    }
+    return 1;
+}
+#endif
 
 uint32_t w2c_vyrn__par_hostStart(struct w2c_vyrn__par* w, uint32_t at, uint32_t end) {
     if (t_worker) return 0;

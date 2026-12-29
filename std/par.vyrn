@@ -37,6 +37,18 @@ intrinsic fn hostJoin(id: Int32) -> Int32
 /// address the image had in the worker.
 intrinsic fn hostTake(id: Int32, at: Int32) -> Int32
 
+// The compiler calls the next two for a loop whose turns run in the program's memory.
+
+/// Runs the `n` turns of the loop `block` holds in the program's memory, on at most `jobs`
+/// threads, and returns 1. Otherwise it ran none, and returns 0 for the caller to run them in
+/// order or 2 to send copies to the workers. `room` is what a thread needs of the stack, plus 1
+/// where a turn may trap. The first trap in the order of the turns ends the program.
+intrinsic fn hostTurns(block: Int32, n: Int64, jobs: Int64, room: Int32) -> Int32
+
+/// Says that this thread traps. A thread of `hostTurns` waits here for any other that does:
+/// a trap is written through the runtime's own bytes. Returns 0.
+intrinsic fn hostHalt() -> Int32
+
 /// A new block with room for the value `like` may hold.
 intrinsic fn blockFor<T>(like: Option<T>) -> Int32 effects alloc
 

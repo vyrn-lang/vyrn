@@ -725,7 +725,12 @@ fn compile_inner(
             let job = m.reserve_func([ValType::I32; 2], [ValType::I64]);
             let body = emit_here(&mut m, &cx, |log| turns::lower_job(log, &cx, &t, k))?;
             fill_named(&mut m, job, body, "run turns")?;
-            cx.reg.borrow_mut().turns.jobs.push(job);
+            let here = m.reserve_func(turns::HERE, []);
+            let body = emit_here(&mut m, &cx, |log| turns::lower_here(log, &cx, &t, k))?;
+            fill_named(&mut m, here, body, "run turns here")?;
+            let mut reg = cx.reg.borrow_mut();
+            reg.turns.jobs.push(job);
+            reg.turns.here.push(here);
             continue;
         }
         // One release or copy body per type. Drained after the instances and before the
@@ -779,6 +784,30 @@ fn compile_inner(
     if let Some(index) = cx.turns_run {
         let body = turns::lower_jobs(&cx.reg.borrow().turns.jobs);
         fill_named(&mut m, index, body, "turns")?;
+        let here = cx.reg.borrow().turns.here.clone();
+        if let Some(halt) = cx.turns_host(1).filter(|_| !here.is_empty()) {
+            let at = m.reserve_func(turns::HERE, []);
+            fill_named(&mut m, at, turns::lower_all(&here), "turns here")?;
+            m.export(TURNS_EXPORT, at);
+            // A thread's trap says so before it touches the runtime's own bytes.
+            let mut halts = Vec::new();
+            let traps: [(u32, &[ValType]); 2] = [
+                (cx.rt.trap, &[ValType::I32]),
+                (cx.rt.trap_at, &[ValType::I32, ValType::I64, ValType::I32]),
+            ];
+            for (trap, takes) in traps {
+                let stand_in = m.reserve_func(takes, []);
+                let mut b = Frame::new(takes, &[], &[], 0);
+                b.ins(&Instruction::Call(halt)).ins(&Instruction::Drop);
+                for i in 0..takes.len() as u32 {
+                    b.ins(&Instruction::LocalGet(i));
+                }
+                b.ins(&Instruction::Call(trap));
+                fill_named(&mut m, stand_in, b, "halt")?;
+                halts.push((trap, stand_in));
+            }
+            m.share(halts, vec![cx.rt.region_sp]);
+        }
     }
     drop(dr);
     let _fin = vyrn_frontend::prof::phase("codegen: finish");
@@ -1732,6 +1761,7 @@ struct Reg {
 struct TurnLoops {
     loops: Vec<turns::Turns>,
     jobs: Vec<u32>,
+    here: Vec<u32>,
 }
 
 /// The calls `fork` starts, one root body each ([`lower_fork_root`]). The `done` first are
@@ -2190,7 +2220,18 @@ pub const PAR_EXPORTS: [&str; 2] = ["parRoom", "parRun"];
 
 /// Each host function `std/par` declares, which is its field in [`PAR_IMPORTS`]: how many
 /// workers there are, start a job, join it and take its result.
-pub const PAR_HOST: [&str; 4] = ["hostWorkers", "hostStart", "hostJoin", "hostTake"];
+pub const PAR_HOST: [&str; 6] = [
+    "hostWorkers",
+    "hostStart",
+    "hostJoin",
+    "hostTake",
+    "hostTurns",
+    "hostHalt",
+];
+
+/// The export a host's threads run turns by: `(block, lo, hi)`, the turns `lo` up to `hi` of the
+/// loop `block` holds, in the memory of the instance the block is in.
+pub const TURNS_EXPORT: &str = "__vyrn_turns";
 
 /// The import module of the GPU host (`gpu.c`).
 pub const GPU_IMPORTS: &str = "vyrn_gpu";

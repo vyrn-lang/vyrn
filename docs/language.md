@@ -663,11 +663,18 @@ the loop writes. These are refused:
 If a turn traps, the program stops with the trap of the first such turn in
 order.
 
-Threads share no memory, so each run of turns is copied to a thread and its
-elements are copied back. Of an array the loop only reads, a thread gets the
-part near its turns if every index is proved to be there, otherwise the whole
-array. So a loop gains when a turn computes much more than it reads: 1,000
-turns that count the words of a page do, and `x[i] += v[i]` is faster with `for`.
+The threads read and write the arrays where they are. The loop runs its first
+turns on the thread that reached it, to see how long they take, and wakes other
+threads only if the rest is worth it. So a short loop costs about what it costs
+with `for`, and `x[i] += v[i]` over 4,000,000 numbers takes a third of the time
+on 4 threads.
+
+If a turn allocates memory or calls a function that calls itself, each run of
+turns is copied to a thread instead, and its elements are copied back. Of an
+array the loop only reads, a thread gets the part near its turns if every index
+is proved to be there, otherwise the whole array. Such a loop gains when a turn
+computes much more than it reads, as 1,000 turns that count the words of a page
+do.
 
 `for` always runs its turns one after another, and takes no `dev.lanes(n)`.
 

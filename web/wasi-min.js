@@ -499,6 +499,8 @@ export async function runVyrn(wasmBytes, hooks = {}) {
     hostWorkers: () => 1,
     hostStart: () => 0,
     hostJoin: () => -1,
+    hostTurns: () => 0,
+    hostHalt: () => 0,
     hostTake: () => 0,
   };
   // A page has no kernel host: the module computes each array itself.

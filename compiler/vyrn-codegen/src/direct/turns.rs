@@ -1,12 +1,13 @@
 //! `parallel i in run { .. }` on worker instances.
 //!
-//! A worker has its own memory, so a run of turns travels as a job: an image of what the turns
-//! read, with only the run's own elements of each array they write. `std/turns` sends the
-//! images and takes the answers in. One loop makes three functions: the loop with its bounds as
-//! parameters ([`Fn_::lower_body`]'s `body`), the one that shares its turns out
-//! ([`lower_turns`]), and the job a worker runs ([`lower_job`]). What a frame outside may see
-//! is what the loop gives in order, because [`vyrn_lower::lanes`] proves the runs' elements
-//! apart.
+//! Where the turns reach no allocator, threads run them in the program's memory
+//! ([`lower_here`]). Otherwise a worker has its own memory, and a run of turns travels as a
+//! job: an image of what the turns read, with only the run's own elements of each array they
+//! write. `std/turns` sends the images and takes the answers in. One loop makes three
+//! functions: the loop with its bounds as parameters ([`Fn_::lower_body`]'s `body`), the one
+//! that shares its turns out ([`lower_turns`]), and the job a worker runs ([`lower_job`]). What
+//! a frame outside may see is what the loop gives in order, because [`vyrn_lower::lanes`]
+//! proves the runs' elements apart.
 
 use super::*;
 use vyrn_frontend::loader::TURNS_CALLS;
@@ -489,6 +490,12 @@ const ANSWER: &str = TURNS_CALLS[5];
 const CLOSE: &str = TURNS_CALLS[6];
 
 impl Cx<'_> {
+    /// The host's function that runs turns in the program's own memory, or the one a trap of
+    /// such a turn calls first ([`PAR_HOST`]).
+    pub(super) fn turns_host(&self, k: usize) -> Option<u32> {
+        self.host.get(PAR_HOST[4 + k]).copied()
+    }
+
     /// The index of `std/turns`' function `name`.
     fn turns(&self, name: &str) -> Result<u32, String> {
         match self.sigs.get(name) {
@@ -557,6 +564,9 @@ pub(super) fn loop_body(cx: &Cx<'_>, k: usize) -> Arc<Outline> {
     cx.reg.borrow().turns.loops[k].out.clone()
 }
 
+/// What `hostTurns` answers for a loop whose turns go to worker instances, as copies.
+const COPIES: i32 = 2;
+
 /// The function that shares out the turns of loop `k`. It sends each run to a worker, then in
 /// order takes each answer in, or runs the run here where no worker gave one.
 pub(super) fn lower_turns(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Result<Frame, String> {
@@ -576,6 +586,56 @@ pub(super) fn lower_turns(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Resu
     let run = t.run(cx, m, k)?;
     let image = t.image(cx, &given)?;
     let own = f.own(&mut b, t)?;
+    let end = (given.iter())
+        .position(|g| matches!(g.from, From::End))
+        .expect("a count") as u32;
+    let shared = cx.turns_host(0).filter(|_| !cx.profile);
+    if let Some(host) = shared {
+        let said = b.local(ValType::I32);
+        b.ins(&Instruction::I32Const(COPIES))
+            .ins(&Instruction::LocalSet(said));
+        let block = b.alloc(WORD * (given.len() as u32 + 1), WORD);
+        let room = b.local(ValType::I32);
+        b.room_of(run.index)
+            .ins(&Instruction::LocalTee(room))
+            .ins(&Instruction::If(BlockType::Empty));
+        // What the program printed comes before what a trap says, and the threads leave the
+        // buffer alone.
+        b.ins(&Instruction::LocalGet(room))
+            .ins(&Instruction::I32Const(1))
+            .ins(&Instruction::I32And)
+            .ins(&Instruction::If(BlockType::Empty));
+        flush(&mut b, cx.rt.write_all);
+        b.ins(&Instruction::End)
+            .slot(block)
+            .ins(&Instruction::I64Const(k as i64))
+            .ins(&Instruction::I64Store(at(0)));
+        for (i, v) in (0..).zip(&takes[..first_part as usize]) {
+            b.slot(block + WORD * (i + 1))
+                .ins(&Instruction::LocalGet(i))
+                .ins(&word_store(*v));
+        }
+        b.slot(block)
+            .ins(&Instruction::LocalGet(end))
+            .ins(&Instruction::LocalGet(most))
+            .ins(&Instruction::LocalGet(room))
+            .ins(&Instruction::Call(host))
+            .ins(&Instruction::LocalSet(said))
+            .ins(&Instruction::End)
+            .ins(&Instruction::LocalGet(said))
+            .ins(&Instruction::I32Eqz)
+            .ins(&Instruction::If(BlockType::Empty));
+        for i in 0..first_part {
+            b.ins(&Instruction::LocalGet(i));
+        }
+        b.ins(&Instruction::Call(run.index))
+            .ins(&Instruction::End)
+            .ins(&Instruction::LocalGet(said))
+            .ins(&Instruction::I32Const(COPIES))
+            .ins(&Instruction::I32Eq)
+            .ins(&Instruction::If(BlockType::Empty));
+        f.depth += 1;
+    }
     for (p, o) in t.out.parts.iter().zip(&own) {
         let holds = |i: &usize| {
             let at = t.path(*i);
@@ -590,9 +650,6 @@ pub(super) fn lower_turns(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Resu
         arr_length(&mut b, o.array);
         b.ins(&Instruction::LocalSet(o.len));
     }
-    let end = (given.iter())
-        .position(|g| matches!(g.from, From::End))
-        .expect("a count") as u32;
     let (size, lo, hi) = (
         b.local(ValType::I64),
         b.local(ValType::I64),
@@ -780,6 +837,10 @@ pub(super) fn lower_turns(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Resu
         .ins(&Instruction::Call(cx.rt.free));
     f.depth -= 1;
     b.ins(&Instruction::End);
+    if shared.is_some() {
+        f.depth -= 1;
+        b.ins(&Instruction::End);
+    }
     Ok(b)
 }
 
@@ -913,6 +974,71 @@ pub(super) fn lower_job(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Result
     b.ins(&Instruction::LocalGet(out))
         .ins(&Instruction::Call(cx.turns(ANSWER)?));
     Ok(b)
+}
+
+/// What [`TURNS_EXPORT`] takes.
+pub(super) const HERE: [ValType; 3] = [ValType::I32, ValType::I64, ValType::I64];
+
+/// The bytes of each word of a loop's block, which hold any value of the machine.
+const WORD: u32 = 16;
+
+/// Stores a value of type `v` in a word of a loop's block, and loads it.
+fn word_store(v: ValType) -> Instruction<'static> {
+    match v {
+        ValType::I32 => Instruction::I32Store(word()),
+        ValType::F32 => Instruction::F32Store(word()),
+        ValType::F64 => Instruction::F64Store(at(0)),
+        ValType::V128 => Instruction::V128Store(mem_arg(0, 4)),
+        _ => Instruction::I64Store(at(0)),
+    }
+}
+
+fn word_load(v: ValType) -> Instruction<'static> {
+    match v {
+        ValType::I32 => Instruction::I32Load(word()),
+        ValType::F32 => Instruction::F32Load(word()),
+        ValType::F64 => Instruction::F64Load(at(0)),
+        ValType::V128 => Instruction::V128Load(mem_arg(0, 4)),
+        _ => Instruction::I64Load(at(0)),
+    }
+}
+
+/// `(block, lo, hi)`: the turns `lo` up to `hi` of loop `k`, whose parameters are in `block`.
+pub(super) fn lower_here(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Result<Frame, String> {
+    let mut b = Frame::new(&HERE, &[], &[], 0);
+    let run = t.run(cx, m, k)?;
+    for (i, g) in (1..).zip(&t.given()) {
+        match g.from {
+            From::First => b.ins(&Instruction::LocalGet(1)),
+            From::End => b.ins(&Instruction::LocalGet(2)),
+            _ => {
+                let v = cx.repr(&g.ty, t.line)?.val().unwrap_or(ValType::I32);
+                b.ins(&Instruction::LocalGet(0))
+                    .ins(&Instruction::I32Const(WORD as i32 * i))
+                    .ins(&Instruction::I32Add)
+                    .ins(&word_load(v))
+            }
+        };
+    }
+    b.ins(&Instruction::Call(run.index));
+    Ok(b)
+}
+
+/// [`TURNS_EXPORT`] over the functions [`lower_here`] writes.
+pub(super) fn lower_all(here: &[u32]) -> Frame {
+    let mut b = Frame::new(&HERE, &[], &[], 0);
+    for (k, of) in here.iter().enumerate() {
+        b.ins(&Instruction::LocalGet(0))
+            .ins(&Instruction::I64Load(at(0)))
+            .ins(&Instruction::I64Const(k as i64))
+            .ins(&Instruction::I64Eq)
+            .ins(&Instruction::If(BlockType::Empty));
+        for i in 0..HERE.len() as u32 {
+            b.ins(&Instruction::LocalGet(i));
+        }
+        b.ins(&Instruction::Call(*of)).ins(&Instruction::End);
+    }
+    b
 }
 
 /// `(at, by) -> image`: runs the job whose number the image starts with.
