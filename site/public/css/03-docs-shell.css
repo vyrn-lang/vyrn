@@ -1,12 +1,13 @@
 #root > .page.docs {
   display: grid;
   grid-column: 1 / 13;
-  grid-template-columns: subgrid;
+  grid-template-columns: 16.5rem minmax(0, 1fr) 11.5rem;
+  column-gap: var(--s3);
   row-gap: 0;
 }
-.page.docs > * { grid-column: 3 / 11; }
-.page.docs > .docstree { grid-column: 1 / 3; }
-.page.docs > .onpage { grid-column: 11 / 13; }
+.page.docs > * { grid-column: 2; }
+.page.docs > .docstree { grid-column: 1; }
+.page.docs > .onpage { grid-column: 3; }
 
 .subnav {
   display: flex; gap: var(--s3); align-items: center;
@@ -75,14 +76,12 @@
   padding-top: var(--s3);
   max-height: calc(100vh - var(--s4));
   overflow-y: auto;
-  scrollbar-width: none;
   font: var(--t-eyebrow)/1.9 var(--sans);
   letter-spacing: 0.01em;
   color: var(--muted);
 }
-.docstree::-webkit-scrollbar, .onpage::-webkit-scrollbar { display: none; }
-.docstree { border-right: 1px solid var(--hair); padding-right: var(--s3); }
-.onpage { padding-left: var(--s3); }
+/* The bar stands on the column's edge and is drawn at rest, since the list is longer than most windows. */
+.docstree { border-right: 1px solid var(--hair); padding-right: var(--s2); scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--ink) 30%, transparent) transparent; }
 
 .docstree ul, .onpage ul, .crumbs ol { margin: 0; padding: 0; list-style: none; }
 .docstree a, .onpage a {

@@ -7,6 +7,8 @@ import { sharedMembers } from "./docs"
 import { PageHeader } from "./shape"
 import { pageHtml } from "./markdown"
 import { say, siteLink } from "./say"
+import { addedLines, marksHtml, Note, notesHtml, notesOn } from "./marks"
+import { pictureHtml, pictureId, pictureIds } from "./pictures"
 import { compared } from "./compared"
 import { comparison } from compared("../compare")
 import { Snippet } from "./snippets"
@@ -52,11 +54,12 @@ fn lineCount(s: String) -> Int64 {
     return n
 }
 
-fn blockHtml(b: Program) -> String {
+/// `marks` is the layer of [`marksHtml`].
+fn blockHtml(b: Program, marks: String) -> String {
     if b.play.byteLength == 0 {
         let mut plain = "<div class=\"plate block\">"
         plain = plain + "<div class=\"plate-head\"><a class=\"eyebrow src\" href=\"" + b.source + "\">site/guide/" + b.id + ".vyrn</a></div>"
-        plain = plain + "<pre class=\"code\">" + String.join(b.lines, "\n") + "</pre>"
+        plain = plain + "<pre class=\"code\">" + String.join(b.lines, "\n") + marks + "</pre>"
         if b.output.byteLength > 0 {
             plain = plain + "<div class=\"out\">" + terminalHtml(b.output) + "</div>"
         }
@@ -69,8 +72,8 @@ fn blockHtml(b: Program) -> String {
     out = out + "<button type=\"button\" class=\"btn jsonly\" data-play-reset>Reset</button>"
     out = out + "<button type=\"button\" class=\"btn primary jsonly\" data-play-run title=\"Ctrl+Enter\">Run</button></div>"
     out = out + "<div class=\"editor\" data-play-editor>"
-    out = out + "<pre class=\"code hl\" aria-hidden=\"true\"><code data-play-hl>" + String.join(b.lines, "\n") + "</code></pre>"
-    out = out + "<textarea data-play-src readonly=\"readonly\" rows=\"" + lineCount(src).toString() + "\" spellcheck=\"false\" autocapitalize=\"off\" autocorrect=\"off\" autocomplete=\"off\" wrap=\"off\" aria-label=\"Vyrn source, editable after the first press\">" + escapeText(src) + "</textarea></div>"
+    out = out + "<pre class=\"code hl\" aria-hidden=\"true\"><code data-play-hl>" + String.join(b.lines, "\n") + "</code>" + marks + "</pre>"
+    out = out + "<textarea data-play-src readonly=\"readonly\" rows=\"" + lineCount(src).toString() + "\" style=\"--rows:" + lineCount(src).toString() + "\" spellcheck=\"false\" autocapitalize=\"off\" autocorrect=\"off\" autocomplete=\"off\" wrap=\"off\" aria-label=\"Vyrn source, editable after the first press\">" + escapeText(src.trimEnd()) + "</textarea></div>"
     out = out + "<div class=\"diags\" data-play-diags hidden=\"hidden\" aria-live=\"polite\"></div>"
     if b.output.byteLength > 0 {
         out = out + "<div class=\"out\" data-play-out aria-live=\"polite\">" + terminalHtml(b.output) + "</div>"
@@ -88,8 +91,19 @@ export fn blockCode(id: String) -> Markup {
 export fn programOf(b: ContentBlock) -> Option<String> {
     return match b {
         Prose(text) => None,
-        Embed(label, target) => stemOf(target, ".vyrn"),
+        Embed(label, target) => stemOf(target.split("#")[0], ".vyrn"),
     }
+}
+
+/// The program that the one a block shows builds on: `b` for a link to `../a.vyrn#b`.
+fn buildsOn(b: ContentBlock) -> Option<String> {
+    if let Embed(label, target) = b {
+        let parts = target.split(".vyrn#")
+        if parts.length == 2 {
+            return Some(parts[1].copy())
+        }
+    }
+    return None
 }
 
 /// The name of the comparison a block shows.
@@ -146,19 +160,42 @@ export fn programsOf(s: Section) -> Array<String> {
 /// [`sectionSpecs`].
 export fn sectionBody(s: Section) -> Markup {
     let mut out = ""
-    for b in s.blocks {
-        out = out + match b {
-            Prose(text) => pageHtml(text, siteLink),
-            Embed(label, target) => "",
+    let mut at = 0
+    while at < s.blocks.length {
+        let b = s.blocks[at].copy()
+        at = at + 1
+        if let Prose(text) = b {
+            out = out + pageHtml(text, siteLink)
+        }
+        if let Embed(label, target) = b {
+            if let Some(id) = pictureId(target) {
+                out = out + pictureHtml(id, label)
+            }
         }
         if let Some(id) = programOf(b) {
-            out = out + blockHtml(blockOf(id))
+            let notes = if at < s.blocks.length { notesAt(id, s.blocks[at]) } else { [] }
+            let added = match buildsOn(b) {
+                Some(before) => addedLines(guideSrc(before), guideSrc(id)),
+                None => [],
+            }
+            out = out + blockHtml(blockOf(id), marksHtml(guideSrc(id), notes, added))
+            if notes.length > 0 {
+                out = out + notesHtml(notes)
+                at = at + 1
+            }
         }
         if let Some(key) = vyxOf(b) {
             out = out + vyxHtml(key)
         }
     }
     return TrustedMarkup(out)
+}
+
+fn notesAt(id: String, b: ContentBlock) -> Array<Note> {
+    return match b {
+        Prose(text) => notesOn(guideSrc(id), text),
+        Embed(label, target) => [],
+    }
 }
 
 /// The same thing in each language a section compares; empty for a section that
@@ -329,7 +366,11 @@ test "every program of the book is on one page, and every page's programs exist"
                 } else if let Some(key) = vyxOf(b) {
                     assert(vyxHtml(key).byteLength > 0)
                 } else if let Embed(label, target) = b {
-                    assertEq(sectionSpecs(s).length, 4)
+                    if let Some(id) = pictureId(target) {
+                        assert(pictureIds().includes(id))
+                    } else {
+                        assertEq(sectionSpecs(s).length, 4)
+                    }
                 }
             }
         }

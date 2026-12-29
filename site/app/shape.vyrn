@@ -93,3 +93,37 @@ export type Engine = { export key: Line, export name: Line, export tone: Line }
 /// A program of the Benchmarks Game, which calls it `game`. `cause` says what makes the
 /// verdict, under `label`; both are empty when there is nothing to explain.
 export type BenchProgram = { export key: Line, export name: Line, export game: Line, export verdict: Line, export label: String, export cause: String }
+
+/// `site/pictures.von`: the pictures of the documentation. A page shows one with a link to
+/// `pictures.von#<id>`, whose label is the caption.
+export type Pictures = { export all: Array<Picture> }
+
+export type Picture = { export id: Line, export shape: Shape }
+
+/// What a picture draws: measured times, how long values live, or what follows what.
+export type Shape = Bars | Lives | Flow
+
+/// Measured times. Each set has a scale of its own.
+export type Bars = { export sets: Array<BarSet> }
+
+/// `bars` are times of the same work.
+export type BarSet = { export label: Line, export bars: Array<Bar> }
+
+export type Bar = { export label: Line, export micros: Order }
+
+/// Values, and the steps during which each exists. A step is Markdown, such as a line of
+/// a program or a time.
+export type Lives = { export steps: Array<Line>, export lives: Array<Life> }
+
+/// `from` and `to` are steps, counted from 1. `end` says what happens at the last one.
+export type Life = { export name: Line, export from: Order, export to: Order, export end: Line }
+
+/// Stages from left to right, and on a narrow screen from top to bottom.
+export type Flow = { export stages: Array<Stage> }
+
+/// The boxes of a stage stand side by side in time: each comes after the stage before.
+/// `by` is what leads here, or empty.
+export type Stage = { export by: String, export boxes: Array<Box> }
+
+/// `name` and `text` are Markdown. `text` can be empty.
+export type Box = { export name: Line, export text: String }

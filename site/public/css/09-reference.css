@@ -51,7 +51,8 @@
 /* Three classes: .play .editor textarea in 10-play.css comes later. */
 .plate.block.play .editor { margin: 0; }
 .plate.block.play .editor pre.hl { background: none; padding: 12px var(--s2); font-size: var(--t-code-s); line-height: 1.5; }
-.play.plate.block .editor textarea { height: auto; min-height: 0; resize: none; padding: 12px var(--s2); font-size: var(--t-code-s); line-height: 1.5; }
+/* `rows` alone adds the height of a scroll bar that is not drawn. */
+.play.plate.block .editor textarea { height: calc(var(--rows) * 1.5em + 26px); min-height: 0; resize: none; padding: 12px var(--s2); font-size: var(--t-code-s); line-height: 1.5; }
 .plate.block.play .editor pre, .plate.block.play .editor textarea { scrollbar-width: none; border: 1px solid transparent; }
 .plate.block.play .editor pre::-webkit-scrollbar, .plate.block.play .editor textarea::-webkit-scrollbar { display: none; }
 .plate-head .btn { text-decoration: none; }

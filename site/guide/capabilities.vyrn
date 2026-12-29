@@ -16,6 +16,6 @@ fn main() -> Int64 {
     let mut list: Array<String> = ["eggs"]
     addMilk(list)
     print("\{count(list)} items")
-    print("bought: " + finish(list)) // `list` is gone after this call
+    print("bought: " + finish(list))
     return 0
 }

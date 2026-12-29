@@ -1,0 +1,15 @@
+import { Request, Response } from "std/message"
+
+fn handle(req: Request) -> Response {
+    if req.path == "/" {
+        return Response.text(200, "text/plain", "hello")
+    }
+    if req.path.startsWith("/greet/") {
+        let name = req.path.substring(7, req.path.byteLength)
+        return Response.text(200, "text/plain", "hello, \{name}")
+    }
+    if req.path == "/old" {
+        return Response.text(301, "text/plain", "moved").with("Location", "/")
+    }
+    return Response.text(404, "text/plain", "no page at \{req.path}")
+}

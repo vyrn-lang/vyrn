@@ -1,5 +1,6 @@
-import { ContentBlock, ContentPage, Prose } from "std/content"
+import { ContentBlock, ContentPage, Embed, Prose } from "std/content"
 import { PageHeader } from "./shape"
+import { pictureId, pictureMarkdown } from "./pictures"
 import { chapters, chapterAt, programOf, blockOf, blockSource, vyxOf } from "./guide"
 import { vyxMarkdown } from "./kit"
 import { apiModules, apiEntries, apiIntro, apiHref, apiPath } from "./docs"
@@ -90,6 +91,11 @@ fn chapterMd(p: ContentPage<PageHeader>) -> String {
         for b in s.blocks {
             if let Prose(text) = b {
                 out = out + text.replace("](/", "](" + siteOrigin()) + "\n\n"
+            }
+            if let Embed(label, target) = b {
+                if let Some(id) = pictureId(target) {
+                    out = out + pictureMarkdown(id, label) + "\n"
+                }
             }
             if let Some(id) = programOf(b) {
                 out = out + fenced("vyrn", blockSource(id))
