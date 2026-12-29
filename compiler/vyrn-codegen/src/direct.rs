@@ -13996,6 +13996,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     .ins(&Instruction::I32Add);
                 b.copy(l.size);
                 self.dest_used = used;
+            Rhs::Val(v) => Ok(self.core_ty(v, &Type::Int)),
+            Rhs::Prim(_, _, Some(ty)) => Ok(ty.clone()),
                 Some(match dest {
                     Dest::Slot(off) => Place::Slot(off),
                     d => {

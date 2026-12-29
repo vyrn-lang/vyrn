@@ -5131,7 +5131,16 @@ impl<'a> Builder<'a> {
             Stmt::Expr(e, _) => {
                 let ty = self.ty_of(e).map_or(Type::Unit, Cow::into_owned);
                 let rhs = self.rhs(e, out)?;
-                if self.owns(&ty) || self.frame.owed.is_some() {
+                // A made layout is built in the place of a name.
+                let made = matches!(
+                    rhs,
+                    Rhs::Make(..)
+                        | Rhs::Call {
+                            kind: Callee::Ctor,
+                            ..
+                        }
+                );
+                if self.owns(&ty) || self.frame.owed.is_some() || made {
                     let owns = self.owns(&ty);
                     let t = self.temp(ty, e.line());
                     self.quote(t, e);
@@ -10624,7 +10633,9 @@ impl<'a> Builder<'a> {
                     }
                     Some(_) => value,
                     None if self.concrete_fn(v) => Target::Fn(v.clone()),
-                    None => return Vec::new(),
+                    None if self.declared(v).is_some() => return Vec::new(),
+                    // Module state.
+                    None => value,
                 },
                 _ => value,
             };
