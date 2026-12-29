@@ -1477,9 +1477,9 @@ impl World {
             }
             path.push(next);
         }
-        let decls = self.ownership.proto.types();
+        let own = &self.ownership.proto;
         let global = match self.body_at(path[path.len() - 1]) {
-            Some(b) => Some(crate::effects::first_global(b, decls)?),
+            Some(b) => Some(crate::effects::first_global(b, own)?),
             None => None,
         };
         Some((path, global))
