@@ -1115,8 +1115,6 @@ examples/mapfor.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/mapkey.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/mapkey.vyrn	Point.hash	yes	no, `self` is Point, not an integer, Float32, Bool or a read array of one
 examples/mapkey.vyrn	Suit.hash	yes	no, `self` is Suit, not an integer, Float32, Bool or a read array of one
-examples/mapkey.vyrn	Point.eq	yes	no, `self` is Point, not an integer, Float32, Bool or a read array of one
-examples/mapkey.vyrn	Suit.eq	yes	no, `self` is Suit, not an integer, Float32, Bool or a read array of one
 examples/mapkeyborrowed.vyrn		does not check	does not check
 examples/mapkeycopies.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/mapkeycopies.vyrn	Cell.eq	yes	no, `self` is Cell, not an integer, Float32, Bool or a read array of one
@@ -1554,8 +1552,6 @@ examples/recordorder.vyrn	boxed	yes	no, `b` is Box1<A>, not an integer, Float32,
 examples/recordorder.vyrn	main	no, it calls `callMake`, which is not trap-free	no, its effect set is alloc, write-output
 examples/recordorder.vyrn	A.hash	yes	no, `self` is A, not an integer, Float32, Bool or a read array of one
 examples/recordorder.vyrn	B.hash	yes	no, `self` is B, not an integer, Float32, Bool or a read array of one
-examples/recordorder.vyrn	A.eq	yes	no, `self` is A, not an integer, Float32, Bool or a read array of one
-examples/recordorder.vyrn	B.eq	yes	no, `self` is B, not an integer, Float32, Bool or a read array of one
 examples/recordpatterns.vyrn	user	yes	no, its effect set is alloc
 examples/recordpatterns.vyrn	about	yes	no, its effect set is alloc
 examples/recordpatterns.vyrn	describe	yes	no, its effect set is alloc
@@ -3032,7 +3028,6 @@ site/guide/operators.vyrn	Money.add	yes	no, `self` is Money, not an integer, Flo
 site/guide/operators.vyrn	Money.mul	yes	no, `self` is Money, not an integer, Float32, Bool or a read array of one
 site/guide/operators.vyrn	Money.less	yes	no, `self` is Money, not an integer, Float32, Bool or a read array of one
 site/guide/operators.vyrn	Money.toString	yes	no, its effect set is alloc
-site/guide/operators.vyrn	Money.eq	yes	no, `self` is Money, not an integer, Float32, Bool or a read array of one
 site/guide/options.vyrn	number	yes	no, its effect set is alloc
 site/guide/options.vyrn	double	yes	no, its effect set is alloc
 site/guide/options.vyrn	main	yes	no, its effect set is alloc, write-output
