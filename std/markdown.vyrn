@@ -11,6 +11,11 @@
 /// code looks, and which heading is the first. `markdownBlocks` gives each block by itself. A
 /// page that receives a text in parts calls it for each part and replaces the blocks that
 /// differ. With `open`, it closes what the text has begun, so `**bo` is bold at once.
+///
+/// Of the 588 examples of CommonMark 0.31.2 outside its two sections on HTML, 565 give the
+/// specified HTML. The other 23 hold an HTML tag, a bare address, an address with another scheme
+/// such as `irc:`, an entity in the language of a block of code, or a label with a capital sharp s,
+/// or differ by one newline.
 
 import { assert, assertEq } from "std/assert"
 
@@ -503,15 +508,16 @@ fn begin(r: modify Reader, src: String, at: Int64) -> UInt8 {
         }
         let columns = columnsOf(src.substring(r.next, r.end))
         if columns != "" {
-            let text = String.fromBytesOr(r.nodes[at].text, "").trim()
-            let head = (text.lastIndexOf("\n") ?? 0 - 1) + 1
-            if cellsOf(text.substring(head, text.byteLength)).length == columns.byteLength {
+            // The last line alone is read here: a long paragraph has a row of dashes after each line.
+            let head = lastLine(r.nodes[at].text)
+            if cellsOf(textFrom(r.nodes[at].text, head)).length == columns.byteLength {
                 if head == 0 {
                     r.nodes[at].kind = 'T'
                 } else {
+                    let text = String.fromBytesOr(r.nodes[at].text, "")
                     r.nodes[at].text = bytes(text.substring(0, head))
                     addNode(r, 'T')
-                    r.nodes[r.tip].text = bytes(text.substring(head, text.byteLength) + "\n")
+                    r.nodes[r.tip].text = bytes(text.substring(head, text.byteLength).trim() + "\n")
                 }
                 r.nodes[r.tip].info = columns
                 // The row of dashes is read, and is no row.
@@ -526,6 +532,28 @@ fn begin(r: modify Reader, src: String, at: Int64) -> UInt8 {
         return 'R'
     }
     return if beginItem(r, src, at) { 'I' } else { 0 }
+}
+
+/// Where the last line of `text` starts. A newline at the end of `text` starts none.
+fn lastLine(text: Array<UInt8>) -> Int64 {
+    let mut i = text.length
+    while i > 0 && isBlank(text[i - 1]) || i > 0 && text[i - 1] == '\n' {
+        i = i - 1
+    }
+    while i > 0 && text[i - 1] != '\n' {
+        i = i - 1
+    }
+    return i
+}
+
+fn textFrom(text: Array<UInt8>, from: Int64) -> String {
+    let mut out: Array<UInt8> = []
+    let mut i = from
+    while i < text.length {
+        out.push(text[i])
+        i = i + 1
+    }
+    return String.fromBytesOr(out, "").trim()
 }
 
 fn isRule(r: Reader, src: String, b: UInt8) -> Bool {
@@ -956,6 +984,18 @@ fn entityEnd(s: String, at: Int64) -> Int64 {
     return if i < s.byteLength && s[i] == ';' && i > from && i - from <= most { i + 1 } else { 0 }
 }
 
+/// Whether `word` stands in `s` at `at`.
+fn hasAt(s: String, at: Int64, word: String) -> Bool {
+    let mut i = 0
+    while i < word.byteLength {
+        if at + i >= s.byteLength || s[at + i] != word[i] {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
 /// Whether a page may lead to `url`: it is relative, or its scheme is one that runs nothing.
 /// `&#58;` and `&colon;` are a `:` too.
 fn isSafe(url: String) -> Bool {
@@ -965,7 +1005,7 @@ fn isSafe(url: String) -> Bool {
         if b == '/' || b == '?' || b == '#' {
             return true
         }
-        if b == ':' || url.substring(i, if i + 6 < url.byteLength { i + 6 } else { url.byteLength }) == "&colon" || b == '&' && i + 1 < url.byteLength && url[i + 1] == '#' {
+        if b == ':' || hasAt(url, i, "&colon") || b == '&' && i + 1 < url.byteLength && url[i + 1] == '#' {
             let low = url.toLower()
             for scheme in ["http:", "https:", "mailto:", "tel:"] {
                 if low.startsWith(scheme) {
@@ -989,8 +1029,9 @@ type Run = { piece: Int64, mark: UInt8, count: Int64, all: Int64, opens: Bool, c
 /// A `[` or `![` that may begin a link: its piece, where its text starts, and the runs before.
 type Bracket = { piece: Int64, from: Int64, image: Bool, active: Bool, runs: Int64, followed: Bool }
 
-/// What one line has so far. `last` is the last open run, or -1.
-type Line = { pieces: Array<Piece>, runs: Array<Run>, last: Int64, brackets: Array<Bracket> }
+/// What one line has so far. `last` is the last open run, or -1. `lastShut` is where the last `)`
+/// of the line is, or -1.
+type Line = { pieces: Array<Piece>, runs: Array<Run>, last: Int64, brackets: Array<Bracket>, lastShut: Int64 }
 
 fn textPiece(s: consume String) -> Piece {
     return Piece { close: "", text: s, open: "", alt: "" }
@@ -1031,7 +1072,7 @@ fn sortAt(s: String, at: Int64) -> Int64 {
 }
 
 fn inlines(s: String, refs: Map<String, Target>, look: MarkdownLook, open: Bool, out: modify Array<UInt8>) {
-    let mut l = Line { pieces: [], runs: [], last: 0 - 1, brackets: [] }
+    let mut l = Line { pieces: [], runs: [], last: 0 - 1, brackets: [], lastShut: s.lastIndexOf(")") ?? 0 - 1 }
     // The last run of backticks of each length, so a search for one that is missing ends.
     let mut ticksAt: Map<Int64, Int64> = [:]
     let mut ticksKnown = false
@@ -1335,7 +1376,7 @@ fn closeBracket(l: modify Line, s: String, at: Int64, refs: Map<String, Target>,
                         next = end + 1
                     }
                 }
-                if open && next == at + 1 && !s.substring(next, s.byteLength).contains(")") {
+                if open && next == at + 1 && l.lastShut < next {
                     // The address is still being written: the link shows its text alone.
                     l.pieces[b.piece].text = ""
                     return s.byteLength
@@ -1354,12 +1395,16 @@ fn closeBracket(l: modify Line, s: String, at: Int64, refs: Map<String, Target>,
             if let Some(t) = found {
                 pairRuns(l, b.runs, false)
                 if b.image {
-                    let mut alt = ""
-                    while l.pieces.length > b.piece + 1 {
-                        if let Some(p) = l.pieces.pop() {
-                            alt = p.alt + p.text + alt
-                        }
+                    let mut said: Array<String> = []
+                    let mut each = b.piece + 1
+                    while each < l.pieces.length {
+                        said.push(l.pieces[each].alt + l.pieces[each].text)
+                        each = each + 1
                     }
+                    while l.pieces.length > b.piece + 1 {
+                        l.pieces.pop()
+                    }
+                    let alt = String.join(said, "")
                     l.pieces[b.piece] = Piece { close: imageTag(t, alt, look), text: "", open: "", alt: alt }
                 } else {
                     l.pieces[b.piece] = markup(linkTag(t, look))
@@ -1444,8 +1489,7 @@ fn angleEnd(s: String, at: Int64) -> Int64 {
 /// Where the bare address at `at` ends, `https://a.dev/x` or `www.a.dev`, or -1. The marks that
 /// end a sentence are not part of it, and a `)` only if it closes a `(` of the address.
 fn bareEnd(s: String, at: Int64) -> Int64 {
-    let rest = s.substring(at, if at + 8 < s.byteLength { at + 8 } else { s.byteLength })
-    let from = if rest.startsWith("https://") { at + 8 } else if rest.startsWith("http://") { at + 7 } else if rest.startsWith("www.") { at + 4 } else { 0 - 1 }
+    let from = if hasAt(s, at, "https://") { at + 8 } else if hasAt(s, at, "http://") { at + 7 } else if hasAt(s, at, "www.") { at + 4 } else { 0 - 1 }
     if from < 0 {
         return 0 - 1
     }
@@ -1548,4 +1592,10 @@ test "deep nesting is text past a limit" {
         n = n + 1
     }
     assert(html(deep + "x").contains("&gt; - x"))
+}
+
+test "an address with a letter of two bytes, and tables after long text, are read" {
+    assertEq(html("www.a.b\u{e9}"), "<p><a href=\"http://www.a.b\u{e9}\">www.a.b\u{e9}</a></p>")
+    assertEq(html("[a](abcde\u{e9})"), "<p><a href=\"abcde\u{e9}\">a</a></p>")
+    assertEq(html("one\na|b\n-|-\n1|2\n"), "<p>one</p><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>")
 }
