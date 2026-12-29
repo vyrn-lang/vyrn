@@ -1145,6 +1145,9 @@ rules! {
         given here also has {over}{why}"
         fix "do that work before or after the call, or give a parameter passed on here an \
         `effects` clause of its own";
+    EffectsOverClause { name, most, over, why }
+        "`{name}` states effects of at most {most}, and its body also has {over}{why}"
+        fix "move that work out of `{name}`, or add the missing effects to its clause";
     EffectsOfNoFn { name, param }
         "the `effects` clause of parameter `{param}` of `{name}` bounds a function, and \
         its type is no `fn` type";

@@ -1271,38 +1271,24 @@ impl World {
     /// each reaches the other by calls, and a body that calls itself
     /// shares its own with itself.
     fn groups(&self, ids: &[FnId]) -> HashMap<FnId, usize> {
-        let calls: HashMap<FnId, Vec<FnId>> = (ids.iter())
-            .filter_map(|f| Some((*f, self.ran(&self.bodies.get(f)?.as_ref()?.body))))
+        let at: HashMap<FnId, usize> = ids.iter().enumerate().map(|(i, f)| (*f, i)).collect();
+        let calls: Vec<Vec<usize>> = (ids.iter())
+            .map(|f| match self.bodies.get(f) {
+                Some(Some(s)) => (self.ran(&s.body).iter())
+                    .filter_map(|g| at.get(g).copied())
+                    .collect(),
+                _ => Vec::new(),
+            })
             .collect();
-        let reach = |f: FnId| -> HashSet<FnId> {
-            let mut seen = HashSet::new();
-            let mut todo = vec![f];
-            while let Some(g) = todo.pop() {
-                for h in calls.get(&g).into_iter().flatten() {
-                    if seen.insert(*h) {
-                        todo.push(*h);
-                    }
-                }
-            }
-            seen
-        };
-        let reaches: HashMap<FnId, HashSet<FnId>> = ids.iter().map(|f| (*f, reach(*f))).collect();
         // A lambda's calls are its function's, so they lie in its recursion.
         let frames = |f: FnId| {
             let s = self.bodies.get(&f).and_then(Option::as_ref);
             let ids = s.into_iter().flat_map(|s| s.body.frames());
             ids.filter_map(|b| b.id).filter(move |g| *g != f)
         };
-        (ids.iter())
-            .flat_map(|f| {
-                let mine = (reaches[f].iter())
-                    .filter(|g| reaches.get(g).is_some_and(|r| r.contains(f)))
-                    .map(|g| g.index())
-                    .chain([f.index()])
-                    .min()
-                    .unwrap_or(f.index());
-                [*f].into_iter().chain(frames(*f)).map(move |g| (g, mine))
-            })
+        (crate::fixpoint::components(&calls).iter().enumerate())
+            .flat_map(|(group, of)| of.iter().map(move |&i| (ids[i], group)))
+            .flat_map(|(f, group)| [f].into_iter().chain(frames(f)).map(move |g| (g, group)))
             .collect()
     }
 
