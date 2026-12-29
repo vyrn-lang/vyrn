@@ -78,7 +78,7 @@ pub const ROW: u32 = 65535;
 pub fn compile(program: &Program, world: &World, native: bool) -> Result<Module, String> {
     crate::check_instantiations(program, world)?;
     let kernels: Vec<FnId> = (verdict::table(program, world).into_iter())
-        .filter(|v| v.kernel.is_ok())
+        .filter(|v| v.kernel.is_ok() && v.trap.is_none())
         .map(|v| v.id)
         .collect();
     let erased = verdict::erased(program, world);

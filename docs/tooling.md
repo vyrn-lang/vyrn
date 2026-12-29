@@ -552,8 +552,9 @@ compile, except `--contract`.
   caller shows it: `main` ``, or the body that does not, as ``unproved:
   caller `main` does not show it``, and a line per record type states its
   invariant. `kernel:` says
-  whether a GPU could run it, by these rules in this order: its effect set
-  is empty; it is trap-free; it is in no cycle of the call graph; every
+  whether a GPU could run it, by these rules in this order: it has
+  no effect but `trap`; it traps only by a kept check or a `panic`, which ends
+  the lane; it is in no cycle of the call graph; every
   parameter, local and result is an integer, `Float32` or `Bool`, or a `read`
   array or record of them, so `Float64` is a named reason; it runs no `Float32` division
   and no conversion from `Float32`, which a GPU rounds in its own way; every loop is a counter
@@ -564,7 +565,7 @@ compile, except `--contract`.
   `kernel: yes, emulated Int64`. A callee's form counts, so the type may be a
   callee's. A counter loop opens with `while k < c`, where `c` is a literal
   or a value the loop does not write, and each turn steps `k` by a positive
-  literal, its only write. `vyrn build --target spirv` writes the kernels, with
+  literal, its only write. `vyrn build --target spirv` writes the trap-free kernels, with
   the device's own `Float32` and 8-, 16- and 64-bit integers in place of the packed and
   emulated forms.
 - `vyrn why --postulates <file>`: each clause on a declaration with no body,

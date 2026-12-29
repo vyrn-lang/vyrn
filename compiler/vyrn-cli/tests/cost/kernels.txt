@@ -8,7 +8,7 @@ summary: allocating rows 9 (0 in loops), growing rows 0 (0 in loops), copies 0 (
   add32: trap-free: yes; kernel: yes, native
   tri: trap-free: yes; kernel: yes, native
   shout: trap-free: yes; kernel: no, its effect set is write-output
-  div32: trap-free: no, it keeps a division check at line 26; kernel: no, it is not trap-free
+  div32: trap-free: no, it keeps a division check at line 26; kernel: yes, native
   down: trap-free: yes; kernel: no, it is recursive
   wide: trap-free: yes; kernel: yes, emulated Int64
   half: trap-free: yes; kernel: yes, emulated Float32
