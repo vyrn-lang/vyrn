@@ -36,6 +36,11 @@ pub fn is_place_read(e: &Expr) -> bool {
     }
 }
 
+/// What the name of a temporary for an operand of a place starts with: an index,
+/// or an argument of an inlined projection. Such a `let` reads the name or the
+/// place it is given, as a call's `read` parameter does.
+pub const OPERAND: &str = "@p";
+
 /// One access site's lowering: statements to run first, then the place.
 #[derive(Debug, Clone)]
 pub struct Projection {
@@ -538,10 +543,11 @@ fn member<'a>(
     Some((crate::types::type_key(recv?)?.into_owned(), f))
 }
 
-/// Inlines `f` at an access site. Each argument and each index of the receiver
-/// runs once, before the place is read: one the body uses exactly once is
-/// substituted, and any other binds a temporary. So does the root of a receiver
-/// that is a value, as in `make(4)[0]`: a place needs one to lie in.
+/// Inlines `f` at an access site. The indices of the receiver and then the
+/// arguments run once each, in that order, before the body. One that the order
+/// cannot tell apart is substituted: it calls nothing, nothing after it does, and
+/// the body uses it exactly once. Any other binds a temporary. So does the root of
+/// a receiver that is a value, as in `make(4)[0]`: a place needs one to lie in.
 pub fn inline(
     f: &Function,
     recv: &Expr,
@@ -606,17 +612,15 @@ fn substituted(
     };
     let mut prologue = Vec::new();
     let mut map: HashMap<String, Expr> = HashMap::new();
-    // An argument that binds a temporary runs before the place is read, and the
-    // receiver's indices run before every argument.
-    let binds = !once("self") || f.params[1..].iter().any(|p| !once(&p.name));
     let mut place = recv.clone();
-    settle(&mut place, binds, tag, line, &mut prologue);
+    let later = args.iter().any(calls);
+    settle(&mut place, once("self"), later, tag, line, &mut prologue);
     map.insert("self".to_string(), place);
-    for (p, a) in f.params[1..].iter().zip(args) {
-        if once(&p.name) {
+    for (i, (p, a)) in f.params[1..].iter().zip(args).enumerate() {
+        if once(&p.name) && !args[i..].iter().any(calls) {
             map.insert(p.name.to_string(), a.clone());
         } else {
-            let tmp = format!("@p{tag}.{}", p.name);
+            let tmp = format!("{OPERAND}{tag}.{}", p.name);
             prologue.push(Stmt::let_(tmp.clone(), a.clone(), line));
             map.insert(p.name.to_string(), Expr::var(tmp, line));
         }
@@ -636,22 +640,34 @@ pub struct OptionalProjection {
     pub place: Expr,
 }
 
+/// Whether `e` calls anything, so running it may change what is read after it.
+fn calls(e: &Expr) -> bool {
+    let mut found = false;
+    crate::ast::each_expr_in(e, &mut |e| {
+        found |= matches!(e, Expr::Call { name, .. } if name != AT && name != ELEM);
+        !found
+    });
+    found
+}
+
 /// Makes `e`, a receiver, a place that reads the same each time: a root that is
-/// a value binds a temporary in `out`, and with `binds` so does each index but a
-/// name or a literal, in the order they run. A place keeps its root, which a
-/// `let` would copy.
-fn settle(e: &mut Expr, binds: bool, tag: &str, line: usize, out: &mut Vec<Stmt>) {
-    let mut bind = |e: &mut Expr, out: &mut Vec<Stmt>| {
-        let tmp = format!("@p{tag}.@{}", out.len());
+/// a value binds a temporary in `out`, and so does each index that calls
+/// something, that runs before something that does (`later`), or that the body
+/// would run more than `once`. A place keeps its root, which a `let` would copy.
+fn settle(e: &mut Expr, once: bool, later: bool, tag: &str, line: usize, out: &mut Vec<Stmt>) {
+    let bind = |e: &mut Expr, out: &mut Vec<Stmt>| {
+        let tmp = format!("{OPERAND}{tag}.@{}", out.len());
         let value = std::mem::replace(e, Expr::var(tmp.clone(), line));
         out.push(Stmt::let_(tmp, value, line));
     };
     match e {
         Expr::Var { .. } => {}
-        Expr::Field { expr, .. } => settle(expr, binds, tag, line, out),
+        Expr::Field { expr, .. } => settle(expr, once, later, tag, line, out),
         Expr::Call { name, args, .. } if (name == AT || name == ELEM) && args.len() == 2 => {
-            settle(&mut args[0], binds, tag, line, out);
-            if binds && !matches!(args[1], Expr::Int(..) | Expr::Var { .. }) {
+            let later_or_here = later || calls(&args[1]);
+            settle(&mut args[0], once, later_or_here, tag, line, out);
+            let again = !once && !matches!(args[1], Expr::Var { .. });
+            if !matches!(args[1], Expr::Int(..)) && (later_or_here || again) {
                 bind(&mut args[1], out);
             }
         }

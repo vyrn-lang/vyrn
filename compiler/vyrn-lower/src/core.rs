@@ -4321,16 +4321,20 @@ impl<'a> Builder<'a> {
         };
         let global = self.in_module_state(read);
         let union = annotation.filter(|t| self.crosses(&ty, t));
+        let operand = name.starts_with(vyrn_frontend::project::OPERAND);
         if check.is_none()
             && union.is_none()
             && !copied
-            && (global || !matches!(read, Expr::Var { .. }))
+            && (global || operand && moved || !matches!(read, Expr::Var { .. }))
             && is_place_read(read)
             && !self.forces(read)
         {
             let mark = self.frame.after.len();
             let place = self.place(read, out)?;
             let n = self.name(name, ty.clone(), false, line);
+            if operand {
+                self.body.names[n.index()].path = self.reader_path(read);
+            }
             let rhs = Rhs::Read(place);
             self.body.names[n.index()].not_owned =
                 self.report_reason(&rhs, &ty, false, false, self.lends(read));

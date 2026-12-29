@@ -4250,3 +4250,134 @@ fn the_result_of_a_call_is_indexed() {
         prints(&dir.join("s.vyrn"), &source, shape, want);
     }
 }
+
+/// A user's container in a user's container, and calls that change a name an
+/// index before them reads.
+const ORDER_HEAD: &str = r#"import { print } from "std/io"
+
+type Row = { xs: Array<Int64> }
+
+impl Index for Row {
+    fn at(read self, i: Int64) -> read Int64 { return self.xs[i % self.xs.length] }
+}
+
+impl IndexStore for Row {
+    fn atSet(modify self, i: Int64) -> modify Int64 { return self.xs[i % self.xs.length] }
+}
+
+type Grid = { list: Array<Row> }
+
+impl Index for Grid {
+    fn at(read self, i: Int64) -> read Row { return self.list[i] }
+}
+
+impl IndexStore for Grid {
+    fn atSet(modify self, i: Int64) -> modify Row { return self.list[i] }
+}
+
+protocol Cell { fn cell(read self, i: Int64, j: Int64) -> read Int64 }
+
+impl Cell for Grid {
+    fn cell(read self, i: Int64, j: Int64) -> read Int64 { return self.list[j].xs[i] }
+}
+
+type Book = { keys: Array<String>, rows: Array<Row> }
+
+impl Index for Book {
+    fn at(read self, k: String) -> read Row {
+        let first = self.keys[0] == k
+        let second = self.keys[1] == k
+        return self.rows[if first { 0 } else if second { 1 } else { 2 }]
+    }
+}
+
+let mut k = 0
+
+fn next() -> Int64 {
+    k += 1
+    return k
+}
+
+fn bump(n: modify Int64) -> Int64 {
+    n += 1
+    return n
+}
+
+fn up(n: modify Int64) { n += 9 }
+
+fn grid() -> Grid {
+    k = 0
+    return Grid { list: [Row { xs: [1, 2] }, Row { xs: [3, 4] }] }
+}
+
+fn show(g: Grid) { print("\{g.list[0].xs[0]} \{g.list[0].xs[1]} \{g.list[1].xs[0]} \{g.list[1].xs[1]}") }
+"#;
+
+/// Each way to write an index and then a call that changes it: its name, the
+/// statements of `main` and what they print.
+const ORDERS: &[(&str, &str, &str)] = &[
+    (
+        "read",
+        r#"let g = grid()
+    print("\{g[k][next()]}")
+    k = 0
+    print("\{g.list[k].xs[next()]} \{grid()[k][next()]}")
+    k = 0
+    print("\{g.list[k][next()]} \{g.cell(k, next() - 1)}")
+    let mut n = 0
+    print("\{g[n][bump(n)]}")"#,
+        "2\n2 2\n2 4\n2\n",
+    ),
+    (
+        "stored",
+        r#"let mut g = grid()
+    g[k][next()] = 7
+    show(g)
+    g = grid()
+    g.list[k].xs[next()] = 7
+    show(g)"#,
+        "1 7 3 4\n1 7 3 4\n",
+    ),
+    (
+        "stored with an operator, and pushed",
+        r#"let mut g = grid()
+    g[k].xs[next()] += 5
+    show(g)
+    g = grid()
+    g.list[k].xs[next()] += 5
+    show(g)
+    k = 0
+    let mut deep: Array<Array<Array<Int64>>> = [[[1], [2]], [[3], [4]]]
+    deep[k][next()].push(9)
+    print("\{deep[0][1].length} \{deep[1][1].length}")"#,
+        "1 7 3 4\n1 7 3 4\n2 1\n",
+    ),
+    (
+        "passed as `modify`",
+        r#"let mut g = grid()
+    up(g[k].xs[next()])
+    show(g)
+    g = grid()
+    up(g.list[k][next()])
+    show(g)"#,
+        "1 11 3 4\n1 11 3 4\n",
+    ),
+    (
+        "a name that owns its text, which the index only reads",
+        r#"let b = Book { keys: ["x" + "1", "y" + "1"], rows: grid().list }
+    let key = "y" + "1"
+    print("\{b[key][0]} \{b[key][next()]} \{key}")"#,
+        "3 4 y1\n",
+    ),
+];
+
+/// The indices of a place run in the order they are written, a name among them
+/// too: a call after it that changes the name changes no index before it.
+#[test]
+fn the_indices_of_a_place_run_in_order() {
+    let dir = common::scratch("index-order");
+    for (shape, body, want) in ORDERS {
+        let source = format!("{ORDER_HEAD}\nfn main() -> Int64 {{\n    {body}\n    return 0\n}}\n");
+        prints(&dir.join("s.vyrn"), &source, shape, want);
+    }
+}

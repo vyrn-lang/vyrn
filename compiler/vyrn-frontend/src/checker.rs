@@ -5751,12 +5751,14 @@ impl<'a> Checker<'a> {
     }
 
     /// Types the nodes a projection site lowers through: its body inlined
-    /// at the site ([`Checker::record_desugar`]).
+    /// at the site ([`Checker::record_desugar`]), then what `then` records in the
+    /// scope of its place.
     fn record_projection(
         &self,
         p: &crate::project::Projection,
         scope: &Scope,
         fn_ret: Option<&Type>,
+        then: impl FnOnce(&Self, &Scope),
     ) {
         let ret = fn_ret.cloned().unwrap_or(Type::Unit);
         self.record_desugar(scope, |c, sc| {
@@ -5767,6 +5769,7 @@ impl<'a> Checker<'a> {
                 }
             }
             let _ = c.expr(&p.place, sc, None, fn_ret);
+            then(c, sc);
         });
     }
 
@@ -5779,8 +5782,9 @@ impl<'a> Checker<'a> {
         }
         let ty = |e: &Expr| self.expr(e, scope, None, fn_ret).ok();
         if let Ok(Some((_, p))) = self.expansions.modify_site(self.impls, recv, ty, line) {
-            self.record_projection(p, scope, fn_ret);
-            self.record_modify_place(&p.place, scope, fn_ret, line);
+            self.record_projection(p, scope, fn_ret, |c, sc| {
+                c.record_modify_place(&p.place, sc, fn_ret, line)
+            });
         }
     }
 
@@ -8973,7 +8977,7 @@ impl<'a> Checker<'a> {
                         &args[1..],
                         line,
                     ) {
-                        self.record_projection(p, scope, fn_ret);
+                        self.record_projection(p, scope, fn_ret, |_, _| {});
                     }
                 }
                 return Ok(t);
@@ -9401,7 +9405,7 @@ impl<'a> Checker<'a> {
                         &args[1..],
                         line,
                     ) {
-                        self.record_projection(p, scope, fn_ret);
+                        self.record_projection(p, scope, fn_ret, |_, _| {});
                     }
                 }
                 return Ok(t);
