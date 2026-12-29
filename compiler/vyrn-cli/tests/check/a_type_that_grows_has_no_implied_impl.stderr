@@ -1,3 +1,0 @@
-a_type_that_grows_has_no_implied_impl.vyrn:19:55: `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found Grow<Int64> and Grow<Int64>
-a_type_that_grows_has_no_implied_impl.vyrn:21:33: `print` needs a number, Bool, or String, found Option<There<Int64>>: say how it renders with `impl Show for There`
-a_type_that_grows_has_no_implied_impl.vyrn:23:0: `There<Int64>` can be a `Map` key once it declares the obligation: `impl Hashable for There<Int64>`; equal values must return equal hashes

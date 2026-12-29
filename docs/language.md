@@ -248,6 +248,7 @@ next.age = next.age + 1
 - A type argument counts even where no field mentions it: a `Handle<Order>` is no `Handle<Person>`, at the top of a value or inside one, as in `Array<Handle<Order>>`. Two arguments with the same fields are interchangeable, so the brand is the argument's shape. A record type with the same fields and no argument fits in either direction, which is how `Handle { .. }` builds a handle of any brand.
 - A record is built by position too: `User("Ada", 36)` is `User { name: "Ada", age: 36 }`, and `Nil` alone builds `type Nil = {}`. A field whose type is one literal, as `kind` is in `type Circle = { kind: "circle", r: Int64 }`, has one value, so either form leaves it out: `Circle(2)`, `Circle { r: 2 }`. A variable of the type's name hides it.
 - A field of a `mut` binding is assigned in place.
+- A record or a union may hold itself, `type Tree<T> = { v: T, kids: Array<Tree<T>> }`. One that holds itself at an argument that is more than its own parameter, as `Tree<(T, T)>` or `Row<N + 1>`, has no end and is refused where it is declared, because each type is written out before the program runs. `Swap<B, A>` inside `Swap<A, B>` ends.
 - `Omit<T, f, ..>`, `Pick<T, f, ..>`, `Merge<A, B>` (B wins a conflict) and `Partial<T>` (every field an `Option`) derive record types at compile time.
 - `==` and `!=` compare two records, two values of a union, two arrays or two maps by what they hold, through an `impl Eq` that is written or [implied](#implied-impls).
 
@@ -971,7 +972,6 @@ This prints `Point { x: 1, name: a }` and `true`. `examples/implied.vyrn` shows 
 - An impl the program writes wins. A union with a case that writes its own impl has none implied, because the derived members would pass the case's own over: write the union's.
 - `Hashable` requires `Eq`, because equal values hash alike. A type that writes its own `Eq` has no implied `Hashable`: it writes the `hash` that agrees with it.
 - An implied impl reads every field, so a module asks for one only where it may read each, down through the fields of its fields: a record with a private field is compared and printed by its own module, and by others once that module writes the impl.
-- A type that holds itself at an argument that grows, as `type Grow<T> = { v: T, next: Option<Grow<(T, T)>> }` does, has none: reading its fields never ends.
 - A protocol that states theorems is never implied: `impl LawfulEq for Point {}` asks for its proof.
 - `==` takes two values of one type. A `Circle` and a `Shape` are two: write the `let` with the union's type.
 - A field that is a function has no `Eq` and no `Show`, so a record that holds one is refused, and the message names the part. So is one that holds an `any P` with no `impl Eq for any P`. A C library's type (`extern "z" type z_stream`) has none of the three: what its pointer means is for the library.

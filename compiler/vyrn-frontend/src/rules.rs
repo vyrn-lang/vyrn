@@ -515,6 +515,12 @@ rules! {
     ValueConstructKind { name }
         "`{name}` takes a value of a protocol kind, whose associated type no signature names, so \
         it has no constructor: a `let` of the type checks a value";
+    FieldGrows { name, field, held, param }
+        "`{name}` has no end: field `{field}` holds `{held}`, so each `{name}` holds another one \
+        with a new argument in place of `{param}`";
+    TypeGrows { name, held, param }
+        "`{name}` has no end: it holds `{held}`, so each `{name}` holds another one with a new \
+        argument in place of `{param}`";
     TransformerBaseNotRecord {} "the transformer's base must be a record type";
     TransformerFieldMissing { k } "field `{k}` is not in the transformer's base record";
     MergeTuple {}

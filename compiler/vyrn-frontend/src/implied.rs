@@ -221,8 +221,7 @@ impl Implied<'_> {
             return parts(&sum.args(vs).collect::<Vec<_>>(), asks);
         }
         let named = crate::types::decl_name(ty).and_then(|n| self.decls.decl(n));
-        // A type that grows as it recurs has no last field to look at.
-        if named.is_none() && !is_tuple(ty) || crate::types::grows(ty, self.decls) {
+        if named.is_none() && !is_tuple(ty) {
             return false;
         }
         let cases = match &*base {

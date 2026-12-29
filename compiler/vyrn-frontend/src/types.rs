@@ -1498,60 +1498,87 @@ pub fn names_type(of: &TypeDecl, name: &str, types: &dyn Decls) -> bool {
     seen.iter().any(|s| s == name)
 }
 
-/// Whether reading the fields of `ty` down through its types never ends: a
-/// declaration it names holds itself at arguments that grow, as
-/// `type N<T> = { v: T, next: Option<N<(T, T)>> }` does.
+/// Where the declaration `d` holds itself, through any types, at an argument
+/// that grows, so that reading its fields never ends: the field, the type in it
+/// that grows and the parameter it grows from. `type N<T> = { v: T, next:
+/// Option<N<(T, T)>> }` does so, and `V<N + 1>` inside `V<N>`.
 ///
-/// A parameter that a type names in an argument leads to the parameter it is
-/// an argument of, and the step grows where the argument holds more than the
-/// parameter. The walk ends unless a growing step lies on a cycle (Kennedy and
+/// A parameter written in an argument leads to the parameter that the argument
+/// gives, and the step grows where the argument is more than the parameter
+/// alone. The walk ends unless a growing step lies on a cycle (Kennedy and
 /// Pierce, "On Decidability of Nominal Subtyping with Variance", 2007).
-pub fn grows(ty: &Type, types: &dyn Decls) -> bool {
-    let Type::App(Head::Decl(root), _) = ty else {
-        return false;
+pub fn grows<'a>(
+    d: &'a TypeDecl,
+    types: &'a dyn Decls,
+) -> Option<(Option<&'a str>, Type, &'a str)> {
+    let fields: Vec<(Option<&str>, &Type)> = match &d.base {
+        Type::Record(fs) => (fs.iter())
+            .map(|f| (Some(f.name.as_str()), &f.ty))
+            .collect(),
+        base => vec![(None, base)],
     };
-    type Node = (String, usize);
-    let mut steps: Vec<(Node, Node, bool)> = Vec::new();
-    let mut names = vec![root.to_string()];
-    let mut at = 0;
-    while let Some(name) = names.get(at).cloned() {
-        at += 1;
-        let Some(d) = types.decl(&name).filter(|d| !d.type_params.is_empty()) else {
-            continue;
-        };
-        walk_type(&d.base, &mut |t| {
-            let Type::App(Head::Decl(to), args) = t else {
-                return;
-            };
-            for (j, arg) in args.iter().enumerate() {
-                let Arg::Type(arg) = arg else { continue };
-                walk_type(arg, &mut |t| {
-                    let Type::Param(p) = t else { return };
-                    if let Some(i) = d.type_params.iter().position(|q| q.name == **p) {
-                        let grows = !matches!(arg, Type::Param(_));
-                        steps.push(((name.clone(), i), (to.to_string(), j), grows));
-                    }
-                });
-            }
-            if !names.iter().any(|n| **n == **to) {
-                names.push(to.to_string());
+    for (field, ty) in fields {
+        let mut found = None;
+        steps(d, ty, &mut |i, app, j, grows| {
+            if grows && found.is_none() && leads(types, (decl_name(app), j), (&d.name, i)) {
+                found = Some((field, app.clone(), d.type_params[i].name.as_str()));
             }
         });
+        if found.is_some() {
+            return found;
+        }
     }
-    let reaches = |from: &Node, to: &Node| {
-        let mut seen = vec![from];
-        let mut at = 0;
-        while let Some(&n) = seen.get(at) {
-            at += 1;
-            for (_, next, _) in steps.iter().filter(|(a, _, _)| a == n) {
-                if !seen.contains(&next) {
-                    seen.push(next);
-                }
+    None
+}
+
+/// Calls `f` for each parameter of `d` written in an argument of a declared
+/// type inside `ty`: the parameter's index, the type applied, the argument's
+/// index, and whether the argument is more than the parameter alone.
+fn steps(d: &TypeDecl, ty: &Type, f: &mut dyn FnMut(usize, &Type, usize, bool)) {
+    if d.type_params.is_empty() {
+        return;
+    }
+    let at = |p: &str| d.type_params.iter().position(|q| q.name == p);
+    walk_type(ty, &mut |app| {
+        let Type::App(Head::Decl(_), args) = app else {
+            return;
+        };
+        for (j, arg) in args.iter().enumerate() {
+            match arg {
+                Arg::Type(arg) => walk_type(arg, &mut |t| {
+                    let Type::Param(p) = t else { return };
+                    if let Some(i) = at(p) {
+                        f(i, app, j, !matches!(arg, Type::Param(_)));
+                    }
+                }),
+                Arg::Const(n) => n.each_param(&mut |p| {
+                    if let Some(i) = at(p) {
+                        f(i, app, j, n.as_param().is_none());
+                    }
+                }),
+                Arg::Bool(_) | Arg::Variant(..) => {}
             }
         }
-        seen.contains(&to)
-    };
-    (steps.iter()).any(|(a, b, grows)| *grows && reaches(b, a))
+    });
+}
+
+/// Whether the parameter `from` of a declaration leads to `to`, by [`steps`].
+fn leads(types: &dyn Decls, from: (Option<&str>, usize), to: (&str, usize)) -> bool {
+    let Some(name) = from.0 else { return false };
+    let mut seen = vec![(name.to_string(), from.1)];
+    let mut at = 0;
+    while let Some((name, i)) = seen.get(at).cloned() {
+        if (name.as_str(), i) == to {
+            return true;
+        }
+        at += 1;
+        let Some(d) = types.decl(&name) else { continue };
+        steps(d, &d.base, &mut |k, app, j, _| {
+            let next = decl_name(app).map(|n| (n.to_string(), j));
+            seen.extend(next.filter(|n| k == i && !seen.contains(n)));
+        });
+    }
+    false
 }
 
 /// `ty` with each bare `Self` replaced by `by`: in a protocol member, `Self`

@@ -789,6 +789,31 @@ fn check_accum_inner(
         types.insert(&t.name, (DeclId::nth(DeclKind::Type, i), t));
     }
 
+    // A type with no end stops the check: whatever reads its fields would not
+    // stop.
+    let whole = out.len();
+    for (_, t) in types.values() {
+        if let Some((field, held, param)) = crate::types::grows(t, &Declared(&types)) {
+            let (name, param) = (DeclName(&t.name), param.to_string());
+            let rule = match field {
+                Some(field) => rule!(FieldGrows, name, field, held, param),
+                None => rule!(TypeGrows, name, held, param),
+            };
+            out.push(cerr!(t.line; rule).in_file(t.module.clone()));
+        }
+    }
+    if out.len() > whole {
+        out[whole..].sort_by_key(|d| (d.file.clone(), d.line));
+        return (
+            out,
+            Default::default(),
+            Default::default(),
+            Vec::new(),
+            None,
+            None,
+        );
+    }
+
     // 2. Collect function signatures (forward references allowed). A call
     // writes no caller's line ([`Function::caller_line`]).
     let sigs = Sigs::of(&program.functions);
@@ -7872,7 +7897,7 @@ impl<'a> Checker<'a> {
         while (fields || crate::types::decl_name(&t).is_none()) && !seen.contains(&t) {
             let base = self.base(&t);
             let parts: Vec<Type> = match (&base, base.map_of()) {
-                _ if crate::any::of(&t).is_some() || crate::types::grows(&t, self) => break,
+                _ if crate::any::of(&t).is_some() => break,
                 (_, Some((k, v))) => vec![k.clone(), v.clone()],
                 (Type::Enum(vs), _) => match crate::sums::of_variants(vs) {
                     Some(sum) => sum.args(vs).cloned().collect(),
