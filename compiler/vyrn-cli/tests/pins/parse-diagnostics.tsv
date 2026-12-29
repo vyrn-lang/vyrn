@@ -1346,7 +1346,7 @@ compiler/vyrn-cli/tests/gpu/kept.vyrn	0	cbf29ce484222325	20	15	e7f06ce250cf4f0c
 compiler/vyrn-cli/tests/gpu/maps.vyrn	0	cbf29ce484222325	20	18	2d5e69822e5e7df2
 compiler/vyrn-cli/tests/gpu/records.vyrn	0	cbf29ce484222325	20	19	8db810a0a1e3e2b2
 compiler/vyrn-cli/tests/gpu/rules.vyrn	0	cbf29ce484222325	20	17	098244e54988a3d0
-compiler/vyrn-cli/tests/gpu/speed.vyrn	0	cbf29ce484222325	20	15	58e1a1450d871738
+compiler/vyrn-cli/tests/gpu/speed.vyrn	0	cbf29ce484222325	20	19	3c0d5905b66868ca
 compiler/vyrn-cli/tests/gpu/sums.vyrn	0	cbf29ce484222325	20	18	43896ed49da1568d
 compiler/vyrn-cli/tests/net/lost.vyrn	0	cbf29ce484222325	20	20	d601ce3896e53fcc
 compiler/vyrn-cli/tests/net/sockets.vyrn	0	cbf29ce484222325	20	19	a71807189f767c33

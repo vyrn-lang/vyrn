@@ -116,6 +116,37 @@ fn sums<D: Kernels>(dev: D, n: Int64) {
     print("sum \{n}: gpu \{row(gpu)}, threads \{row(threads)}, one thread \{row(one)}, same results: \{same}")
 }
 
+fn mixed(l: Int64, m: Int64, r: Int64) -> Int64 {
+    return (l + 2 * m + r) / 4
+}
+
+/// Ten kernels between a first and a sum, each reading the array of the one before: by `fill`,
+/// which copies every array between them, and by `keep`, which copies none.
+fn chain<D: Kernels>(dev: D, n: Int64) {
+    let mut copied: Array<Int64> = []
+    let mut kept: Array<Int64> = []
+    let mut same = true
+    for turn in 0..11 {
+        let t0 = monotonic()
+        let mut a = dev.fill(n, i -> i * 7919 % 100003)
+        for step in 0..10 {
+            a = dev.fill(n, i -> mixed(a[(i + n - 1) % n], a[i], a[(i + 1) % n]))
+        }
+        let x = dev.reduce(a, turn, (a, b) -> a + b)
+        let t1 = monotonic()
+        let mut b = dev.keep(n, i -> i * 7919 % 100003)
+        for step in 0..10 {
+            b = dev.keep(n, i -> mixed(b[(i + n - 1) % n], b[i], b[(i + 1) % n]))
+        }
+        let y = dev.reduceKept(b, turn, (a, b) -> a + b)
+        let t2 = monotonic()
+        copied.push(t1 - t0)
+        kept.push(t2 - t1)
+        if x != y { same = false }
+    }
+    print("chain \{n}: fill \{row(copied)}, keep \{row(kept)}, same results: \{same}")
+}
+
 fn main() -> Int64 {
     let k = 3
     print("\{workers()} workers; microseconds, fastest (middle) of 11")
@@ -125,6 +156,7 @@ fn main() -> Int64 {
             compare(dev, "cheap", n, i -> i * k + 1)
             compare(dev, "collatz", n, collatz)
             sums(dev, n)
+            chain(dev, n)
         }
     } else {
         print("no GPU")
