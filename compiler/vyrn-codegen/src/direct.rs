@@ -48,6 +48,7 @@ use vyrn_frontend::prelude::layouts::{array, map, small_array};
 use vyrn_frontend::prelude::{host_op_import, HOST_OPS};
 
 use crate::debug;
+use crate::session::{self, Left, Link};
 use crate::wasm::{
     self, mem_arg, BlockType, Frame, Instruction, MemArg, Module, ValType, MEMORY_COPY, SITE,
     STATICS_LIMIT,
@@ -259,6 +260,23 @@ pub fn compile_debug(
     compile_inner(program, world, true).map_err(|e| program.spellings.unlinked(e))
 }
 
+/// Compiles `program` as an entry of a session: a module that runs in the session's memory
+/// ([`crate::session`]).
+///
+/// # Panics
+///
+/// As [`compile`].
+pub fn compile_entry(
+    program: &Program,
+    world: Arc<vyrn_lower::World>,
+    link: &Link,
+) -> Result<(Vec<u8>, Left), String> {
+    crate::check_instantiations(program, &world)?;
+    let made = compile_linked(program, world, false, Some(link));
+    let (bytes, _, left) = made.map_err(|e| program.spellings.unlinked(e))?;
+    Ok((bytes, left))
+}
+
 /// Returns the module [`compile`] emits, as WAT (`vyrn emit-wat`), so a test can pin its shape.
 /// Printing stays off `compile`, because `vyrn build` writes bytes only.
 pub fn wat(program: &Program, world: Arc<vyrn_lower::World>) -> Result<String, String> {
@@ -321,8 +339,29 @@ fn compile_inner(
     world: Arc<vyrn_lower::World>,
     debug: bool,
 ) -> Result<(Vec<u8>, debug::Info), String> {
+    let (bytes, info, _) = compile_linked(program, world, debug, None)?;
+    Ok((bytes, info))
+}
+
+/// [`compile_inner`], as an entry of a session if there is a `link`.
+fn compile_linked(
+    program: &Program,
+    world: Arc<vyrn_lower::World>,
+    debug: bool,
+    link: Option<&Link>,
+) -> Result<(Vec<u8>, debug::Info, Left), String> {
     let _cg = vyrn_frontend::prof::phase("codegen");
-    let mut m = Module::new();
+    let mut m = match link {
+        Some(l) => Module::in_memory((session::IMPORTS, "memory"), l.base),
+        None => Module::new(),
+    };
+    let relay = link.map(|l| Relay {
+        entry: l.entry,
+        call: {
+            let params = [ValType::I32, ValType::I32, ValType::I64, ValType::I32];
+            m.import(session::IMPORTS, "call", &params, &[])
+        },
+    });
     // Imports first - they share the function index space with definitions, so
     // `wasm::Module` panics if one arrives late.
     let wasi = Wasi::declare(&mut m);
@@ -492,6 +531,7 @@ fn compile_inner(
         profile,
         named: debug || vyrn_frontend::loader::named_build(),
         debug,
+        entry: link.map_or(0, |l| l.entry),
         waits,
         seed: Caches::default(),
     };
@@ -545,10 +585,9 @@ fn compile_inner(
         if cx.repr(&ty, g.line)? == Repr::Unit {
             return unsupported("module state of Unit", g.line);
         }
-        globals.insert(
-            g.name.clone(),
-            (Place::Static(m.reserve(l.size, l.align)), ty),
-        );
+        let held = link.and_then(|l| l.held.get(&g.name).copied());
+        let at = held.unwrap_or_else(|| m.reserve(l.size, l.align));
+        globals.insert(g.name.clone(), (Place::Static(at), ty));
     }
     let aliasing = (globals.iter())
         .filter(|(_, (_, ty))| {
@@ -579,7 +618,8 @@ fn compile_inner(
     // The teardown drops every module-state binding after `main`, so the
     // instrument reports the program's residue. Reserved only in an audited build, so an ordinary
     // module's indices do not move.
-    let teardown_index = (base.audit && has_globals).then(|| m.reserve_func(&[], &[]));
+    let teardown_index =
+        (base.audit && has_globals && link.is_none()).then(|| m.reserve_func(&[], &[]));
     // The derived `fn`-value copy and release, reserved like a dispatcher: their switch covers
     // every construction in the module, so their bodies wait for the last body, while a copy site
     // mid-walk must be able to call them.
@@ -719,13 +759,46 @@ fn compile_inner(
             let body = emit_here(&mut m, &cx, |log| {
                 lower_dispatcher(log, &cx, &sig_ty, &dsig)
             })?;
-            fill_named(&mut m, dsig.index, body, format_args!("call {sig_ty}"))?;
+            let (params, results) = cx.wasm_sig(&dsig, 0)?;
+            let from = TagAt::Value {
+                param: u32::from(dsig.ret.out().is_some()),
+                offset: cx.layout(&sig_ty, 0)?.fields[0],
+                waits: dsig.waits,
+            };
+            let name = format!("call {sig_ty}");
+            fill_relayed(
+                &mut m,
+                relay.as_ref(),
+                dsig.index,
+                (&params, &results),
+                from,
+                body,
+                &name,
+            )?;
             cx.reg.borrow_mut().dispatch.done += 1;
             continue;
         }
         // The registry closes once every body is walked, so the two derived walks over it are
         // written here. They stay inside the loop because each releases or copies a capture type,
         // which queues a shape body.
+        // An entry's module calls every function value it makes, because another entry's may
+        // ask it to.
+        if relay.is_some() && !derived {
+            let made: Vec<Type> = (cx.reg.borrow().fnvals.iter())
+                .map(|v| v.sig.clone())
+                .collect();
+            let before = cx.reg.borrow().dispatch.sigs.len();
+            for sig in &made {
+                // Asked for from no body: the empty one is dropped.
+                emit_here(&mut m, &cx, |log| {
+                    top_level(&cx).dispatcher(log, sig, 0)?;
+                    Ok(Frame::new(&[], &[], &[], 0))
+                })?;
+            }
+            if cx.reg.borrow().dispatch.sigs.len() > before {
+                continue;
+            }
+        }
         if derived {
             break;
         }
@@ -735,10 +808,21 @@ fn compile_inner(
             (cx.fnval_move, Dup::Moved, "move fn value"),
         ] {
             let body = emit_here(&mut m, &cx, |log| lower_fnval_copy(log, &cx, dup))?;
-            fill_named(&mut m, index, body, name)?;
+            let sig: Signature = (&[ValType::I64, ValType::I32], &[ValType::I32]);
+            fill_relayed(&mut m, relay.as_ref(), index, sig, TagAt::Param, body, name)?;
         }
         let fnfree = emit_here(&mut m, &cx, |log| lower_fnval_free(log, &cx))?;
-        fill_named(&mut m, cx.fnval_free, fnfree, "release fn value")?;
+        let sig: Signature = (&[ValType::I64, ValType::I32], &[]);
+        let (index, name) = (cx.fnval_free, "release fn value");
+        fill_relayed(
+            &mut m,
+            relay.as_ref(),
+            index,
+            sig,
+            TagAt::Param,
+            fnfree,
+            name,
+        )?;
     }
     drop(dr);
     let _fin = vyrn_frontend::prof::phase("codegen: finish");
@@ -1158,8 +1242,17 @@ fn compile_inner(
         true => debug_state(&cx),
         false => Vec::new(),
     };
+    let left = Left {
+        end: m.data_end(),
+        state: (cx.globals.iter())
+            .filter_map(|(name, (place, ty))| match place {
+                Place::Static(at) if link.is_some() => Some((name.clone(), *at, ty.clone())),
+                _ => None,
+            })
+            .collect(),
+    };
     let (bytes, funcs) = m.finish_debug()?;
-    Ok((bytes, debug::Info { funcs, state }))
+    Ok((bytes, debug::Info { funcs, state }, left))
 }
 
 /// The program's module state, by name.
@@ -1993,10 +2086,13 @@ fn merge(m: &mut Module, cx: &Cx<'_>, e: Emitted) -> Option<Result<Frame, String
         Const::Reserve(size, align) => Instruction::I32Const(m.reserve(size, align) as i32),
         Const::Site(key, true) => Instruction::I32Const(reg.sites.fresh(key) as i32),
         Const::Site(key, false) => Instruction::I32Const(reg.sites.id(key) as i32),
-        Const::Tag(at) => Instruction::I64Const(match at.checked_sub(e.seen.fnvals as u32) {
-            Some(k) => tags[k as usize],
-            None => at,
-        } as i64),
+        Const::Tag(at) => {
+            let at = match at.checked_sub(e.seen.fnvals as u32) {
+                Some(k) => tags[k as usize],
+                None => at,
+            };
+            Instruction::I64Const(cx.tag(at as usize))
+        }
     });
     crate::observe::absorb(e.rows);
     // Every constant takes its place in the module, whether the body's code holds it or not.
@@ -2097,6 +2193,8 @@ struct Base<'a> {
     named: bool,
     /// Whether each body notes where its variables are ([`compile_debug`]).
     debug: bool,
+    /// The entry of a session this module is, or 0.
+    entry: i64,
     /// An audited build emits `std/runtime`'s `audit` calls and `_start`
     /// arms the instrument. Otherwise the calls are dropped and [`wasm::Module::sweep`] takes the
     /// bodies.
@@ -2301,6 +2399,11 @@ impl<'a> Cx<'a> {
 }
 
 impl<'a> Cx<'a> {
+    /// The number of the function value [`Reg::fnvals`] holds at `at`.
+    fn tag(&self, at: usize) -> i64 {
+        self.entry << session::OWNER | at as i64
+    }
+
     /// Whether the container's release at this `for` walks the buffer alone, as the core states
     /// ([`Facts::loop_buffer_only`]).
     fn loop_buffer_only(&self, node: NodeId) -> bool {
@@ -3300,7 +3403,9 @@ fn lower_globals_init(m: &mut Log, program: &Program, cx: &Cx<'_>) -> Result<Fra
     };
     for g in &program.globals {
         if let Some(&at) = cx.gappend.get(&g.name) {
-            let owns = !stores_static(&g.name);
+            // A kept accumulator's buffer is copied by the first append: what its entry
+            // knew of the buffer is not kept.
+            let owns = g.held.is_none() && !stores_static(&g.name);
             b.ins(&Instruction::I32Const(at as i32))
                 .ins(&Instruction::I32Const(owns as i32))
                 .ins(&Instruction::I32Store(word()));
@@ -3361,6 +3466,127 @@ fn fill_named(
         m.name(index, &name.to_string());
     }
     Ok(())
+}
+
+/// How an entry of a session reaches the code of another ([`crate::session`]).
+struct Relay {
+    entry: i64,
+    /// The import `call`.
+    call: u32,
+}
+
+/// Where a function that switches over the function values finds the number it switches on.
+#[derive(Clone, Copy)]
+enum TagAt {
+    /// In the first parameter.
+    Param,
+    /// `offset` bytes into the value at parameter `param`. Where the function `waits`, a
+    /// resume finds it at the start of the frame, the last parameter.
+    Value {
+        param: u32,
+        offset: u32,
+        waits: bool,
+    },
+}
+
+type Signature<'t> = (&'t [ValType], &'t [ValType]);
+
+/// [`fill_named`] for a function that switches over the function values. With a `relay`,
+/// `body` goes out under `name` and answers for this entry's own values, and `index` sends
+/// a value of another entry to that entry's.
+fn fill_relayed(
+    m: &mut Module,
+    relay: Option<&Relay>,
+    index: u32,
+    (params, results): Signature,
+    from: TagAt,
+    body: Frame,
+    name: &str,
+) -> Result<(), String> {
+    let Some(relay) = relay else {
+        return fill_named(m, index, body, name);
+    };
+    let own = m.reserve_func(params, results);
+    fill_named(m, own, body, name)?;
+    m.export(name, own);
+    let called = m.data(name.as_bytes(), 1);
+    let mut b = Frame::new(params, results, &[], 0);
+    let tag = b.local(ValType::I64);
+    match from {
+        TagAt::Param => _ = b.ins(&Instruction::LocalGet(0)),
+        TagAt::Value {
+            param,
+            offset,
+            waits,
+        } => {
+            let frame = params.len() as u32 - 1;
+            if waits {
+                b.ins(&Instruction::LocalGet(frame))
+                    .ins(&Instruction::If(BlockType::Result(ValType::I64)))
+                    .ins(&Instruction::LocalGet(frame))
+                    .ins(&word_ops(ValType::I64).1)
+                    .ins(&Instruction::Else);
+            }
+            b.ins(&Instruction::LocalGet(param))
+                .ins(&Instruction::I64Load(at(offset)));
+            if waits {
+                b.ins(&Instruction::End);
+            }
+        }
+    }
+    // A value that was moved out is zeros: it names no entry, and has no captures.
+    b.ins(&Instruction::LocalSet(tag))
+        .ins(&Instruction::LocalGet(tag))
+        .ins(&Instruction::I64Const(session::OWNER))
+        .ins(&Instruction::I64ShrU)
+        .ins(&Instruction::I64Const(relay.entry))
+        .ins(&Instruction::I64Eq)
+        .ins(&Instruction::LocalGet(tag))
+        .ins(&Instruction::I64Eqz)
+        .ins(&Instruction::I32Or)
+        .ins(&Instruction::If(BlockType::Empty));
+    for i in 0..params.len() as u32 {
+        b.ins(&Instruction::LocalGet(i));
+    }
+    b.ins(&Instruction::Call(own));
+    let out: Vec<u32> = results.iter().map(|t| b.local(*t)).collect();
+    for l in out.iter().rev() {
+        b.ins(&Instruction::LocalSet(*l));
+    }
+    b.ins(&Instruction::Else);
+    let words = params.len().max(results.len()) as u32;
+    let args = b.alloc(words * session::WORD, session::WORD);
+    for (i, t) in params.iter().enumerate() {
+        b.slot(args + i as u32 * session::WORD);
+        b.ins(&Instruction::LocalGet(i as u32));
+        b.ins(&word_ops(*t).0);
+    }
+    b.ins(&Instruction::I32Const(called as i32))
+        .ins(&Instruction::I32Const(name.len() as i32))
+        .ins(&Instruction::LocalGet(tag));
+    b.slot(args);
+    b.ins(&Instruction::Call(relay.call));
+    for (i, (t, l)) in results.iter().zip(&out).enumerate() {
+        b.slot(args + i as u32 * session::WORD);
+        b.ins(&word_ops(*t).1).ins(&Instruction::LocalSet(*l));
+    }
+    b.ins(&Instruction::End);
+    for l in &out {
+        b.ins(&Instruction::LocalGet(*l));
+    }
+    m.fill(index, b)
+}
+
+/// The store and the load of one word of `t`.
+fn word_ops(t: ValType) -> (Instruction<'static>, Instruction<'static>) {
+    let at = |align| mem_arg(0, align);
+    match t {
+        ValType::I32 => (Instruction::I32Store(at(2)), Instruction::I32Load(at(2))),
+        ValType::I64 => (Instruction::I64Store(at(3)), Instruction::I64Load(at(3))),
+        ValType::F32 => (Instruction::F32Store(at(2)), Instruction::F32Load(at(2))),
+        ValType::F64 => (Instruction::F64Store(at(3)), Instruction::F64Load(at(3))),
+        _ => (Instruction::V128Store(at(4)), Instruction::V128Load(at(4))),
+    }
 }
 
 /// `f` is the declaration, `key` the name the core built the body under, whose rows the walk
@@ -3700,7 +3926,7 @@ fn lower_fnval_copy(m: &mut Log, cx: &Cx<'_>, dup: Dup) -> Result<Frame, String>
         }
         let bl = f.cap_block(&cap_tys)?;
         b.ins(&Instruction::LocalGet(tag));
-        b.ins(&Instruction::I64Const(i as i64));
+        b.ins(&Instruction::I64Const(cx.tag(i)));
         b.ins(&Instruction::I64Eq);
         b.ins(&Instruction::If(BlockType::Empty));
         let dst = b.local(ValType::I32);
@@ -3739,7 +3965,7 @@ fn lower_fnval_free(m: &mut Log, cx: &Cx<'_>) -> Result<Frame, String> {
         }
         let bl = f.cap_block(&cap_tys)?;
         b.ins(&Instruction::LocalGet(tag));
-        b.ins(&Instruction::I64Const(i as i64));
+        b.ins(&Instruction::I64Const(cx.tag(i)));
         b.ins(&Instruction::I64Eq);
         b.ins(&Instruction::If(BlockType::Empty));
         fnval_captures(m, &mut f, &mut b, pay, &bl, &cap_tys, true)?;
@@ -4108,7 +4334,7 @@ fn lower_dispatcher(m: &mut Log, cx: &Cx<'_>, sig_ty: &Type, dsig: &Sig) -> Resu
     };
     for (i, v) in &variants {
         b.ins(&Instruction::LocalGet(tag));
-        b.ins(&Instruction::I64Const(*i as i64));
+        b.ins(&Instruction::I64Const(cx.tag(*i)));
         b.ins(&Instruction::I64Eq);
         b.ins(&Instruction::If(arm_ty));
         f.depth += 1;
@@ -13770,6 +13996,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Rhs::Read(p) => self
                 .core_place_ty(p)
                 .ok_or_else(|| defect("a discarded read the walk does not type", line)),
+            Rhs::Val(v) => Ok(self.core_ty(v, &Type::Int)),
+            Rhs::Prim(_, _, Some(ty)) => Ok(ty.clone()),
             _ => internal("a discarded value the row does not type", line),
         }
     }
@@ -13996,8 +14224,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     .ins(&Instruction::I32Add);
                 b.copy(l.size);
                 self.dest_used = used;
-            Rhs::Val(v) => Ok(self.core_ty(v, &Type::Int)),
-            Rhs::Prim(_, _, Some(ty)) => Ok(ty.clone()),
                 Some(match dest {
                     Dest::Slot(off) => Place::Slot(off),
                     d => {
@@ -14287,14 +14513,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 };
                 let addr = m.reserve(16, 16);
                 let tmp = self.scratch(b, t, 9);
-                let at = |align| mem_arg(0, align);
-                let (store, load) = match t {
-                    ValType::I32 => (Instruction::I32Store(at(2)), Instruction::I32Load(at(2))),
-                    ValType::I64 => (Instruction::I64Store(at(3)), Instruction::I64Load(at(3))),
-                    ValType::F32 => (Instruction::F32Store(at(2)), Instruction::F32Load(at(2))),
-                    ValType::F64 => (Instruction::F64Store(at(3)), Instruction::F64Load(at(3))),
-                    _ => (Instruction::V128Store(at(4)), Instruction::V128Load(at(4))),
-                };
+                let (store, load) = word_ops(t);
                 b.ins(&Instruction::LocalSet(tmp))
                     .hole(addr.0)
                     .ins(&Instruction::LocalGet(tmp))
@@ -18395,6 +18614,7 @@ mod tests {
             types: Box::leak(Box::default()),
             oracle: None,
             debug: false,
+            entry: 0,
             sigs: HashMap::new(),
             gen: None,
             generics: HashMap::new(),

@@ -635,6 +635,8 @@ pub struct Program {
     /// module runs a function of one only where an entry calls it
     /// (`vyrn_lower::World::runs`).
     pub lazy: Option<std::sync::Arc<std::collections::BTreeSet<String>>>,
+    /// The first cases of its `any P` types, in order ([`crate::held::States::entered`]).
+    pub entered: Box<[crate::any::Entry]>,
     /// What the load that linked the program found of each file a cache
     /// entry records, which its check's entries go on from. Empty for a
     /// program no load linked.
@@ -933,6 +935,19 @@ pub struct GlobalDecl {
     /// diagnostics uniform.
     pub module: Option<Name>,
     pub line: usize,
+    /// Set for a program that continues another ([`crate::loader::LoadOptions::held`]).
+    /// The initializer of the root's is then a placeholder ([`crate::held::State::ty`]).
+    pub held: Option<Held>,
+}
+
+/// Where the value of a module-state binding comes from when a program continues another,
+/// as an entry of `vyrn repl` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Held {
+    /// The program stores it once, from `main`.
+    Fresh,
+    /// A program before this one stored it.
+    Kept,
 }
 
 /// One imported binding: `original`, bound locally as `alias` when written

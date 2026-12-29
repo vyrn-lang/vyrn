@@ -217,7 +217,7 @@ impl Recognizer<'_> {
         Ok(hit)
     }
 
-    fn _item(&mut self) -> R {
+    pub(super) fn _item(&mut self) -> R {
         let me = self;
         let open = me.mark();
         let start = me.cur;
@@ -3052,7 +3052,7 @@ impl Recognizer<'_> {
         Ok(hit)
     }
 
-    fn _stmt(&mut self) -> R {
+    pub(super) fn _stmt(&mut self) -> R {
         let me = self;
         let hit = me._let()?
             || me._return()?
@@ -4466,7 +4466,7 @@ impl Recognizer<'_> {
         Ok(hit)
     }
 
-    fn _decl_start(&mut self) -> R {
+    pub(super) fn _decl_start(&mut self) -> R {
         let me = self;
         let hit = ({
             let p0 = me.save();

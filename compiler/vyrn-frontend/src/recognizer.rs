@@ -199,6 +199,44 @@ pub fn nodes(tokens: &[Token], start: Start) -> Vec<Spanned> {
     }
 }
 
+/// Splits a text that mixes declarations and statements, as one entry of `vyrn repl` may:
+/// each item's tokens, and whether it is a declaration. A `let` is a statement here.
+///
+/// # Errors
+///
+/// The refusal of the first item that does not read. One at the `Eof` token means that the
+/// text ends inside an item.
+pub fn pieces(tokens: &[Token]) -> Result<Vec<(std::ops::Range<usize>, bool)>, Diagnostic> {
+    let answers = HashSet::new();
+    let mut r = Recognizer::over(tokens, Cx::plain(&answers), &[]);
+    let mut out = Vec::new();
+    while !matches!(r.peek(), Tok::Eof) {
+        let from = r.cur.at as usize;
+        while matches!(r.peek(), Tok::Doc(_)) {
+            r.bump();
+        }
+        let start = r.save();
+        let declares = matches!(r._decl_start(), Ok(true));
+        r.back(start);
+        r.refusal = None;
+        let read = match declares {
+            true => r._item(),
+            false => r._stmt(),
+        };
+        // A block or a list of declarations keeps the refusals it recovered from.
+        if !matches!(read, Ok(true)) || !r.errors.is_empty() || !r.decl_errors.is_empty() {
+            if r.refusal.is_none() {
+                let at = (r.token().line, r.token().col);
+                let _ = r.refuse_past(at, |r| rule!(UnexpectedToken, found = r.found()));
+            }
+            let refusals = r.sorted_refusals();
+            return Err(refusals.into_iter().next().expect("a refusal was recorded"));
+        }
+        out.push((from..r.cur.at as usize, declares));
+    }
+    Ok(out)
+}
+
 /// Reads a file.
 pub(crate) fn file(tokens: &[Token], cx: Cx<'_>) -> Run {
     let mut r = Recognizer::over(tokens, cx, &[]);
