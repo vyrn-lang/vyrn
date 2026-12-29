@@ -85,7 +85,7 @@ fn a_place_store_owns_what_it_displaces() {
         matches!(
             s,
             Stmt::Store {
-                leaf: Step::Field(_),
+                leaf: Step::Field(..),
                 ..
             }
         )
@@ -182,7 +182,7 @@ fn an_early_exiting_take_does_not_block_a_later_field_store() {
         matches!(
             s,
             Stmt::Store {
-                leaf: Step::Field(_),
+                leaf: Step::Field(..),
                 ..
             }
         )

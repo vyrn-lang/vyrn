@@ -16,6 +16,7 @@ use vyrn_genwasm::engine;
 
 mod contracts;
 mod cost;
+mod references;
 mod rename;
 
 use lsp_server::{Connection, Message, Notification, Request, Response};
@@ -487,6 +488,7 @@ fn handle_initialize(
         // The one code action: rename an export a closed contract does not name
         // (`laod` -> `data`).
         code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
+        references_provider: Some(OneOf::Left(true)),
         // Scope-aware, so it replaces the client's textual word highlight.
         document_highlight_provider: Some(OneOf::Left(true)),
         // `prepare` refuses a bad cursor before the user types a new name.
@@ -578,12 +580,13 @@ const TRIGGERS: [&str; 7] = [".", "<", "@", ":", "-", " ", "\""];
 
 /// The methods a generator input is served, each with the client capability
 /// that says whether the client registers it dynamically.
-const INPUT_METHODS: [(&str, &str); 11] = [
+const INPUT_METHODS: [(&str, &str); 12] = [
     ("textDocument/didOpen", "synchronization"),
     ("textDocument/didChange", "synchronization"),
     ("textDocument/didClose", "synchronization"),
     ("textDocument/hover", "hover"),
     ("textDocument/definition", "definition"),
+    ("textDocument/references", "references"),
     ("textDocument/completion", "completion"),
     ("textDocument/documentSymbol", "documentSymbol"),
     ("textDocument/documentHighlight", "documentHighlight"),
@@ -750,7 +753,7 @@ fn main_loop(connection: &Connection, server: &mut Server) {
                 let m = req.method.clone();
                 let u = request_uri(&req).map(|u| u.to_string()).unwrap_or_default();
                 dbg_log(&format!("REQ  {m} uri={u}"));
-                let resp = handle_request(server, req);
+                let resp = handle_request(connection, server, req);
                 let empty = match &resp.result {
                     None => true,
                     Some(serde_json::Value::Null) => true,
@@ -804,7 +807,17 @@ fn main_loop(connection: &Connection, server: &mut Server) {
 }
 
 /// Dispatch a request to its handler, or answer method-not-found.
-fn handle_request(server: &mut Server, req: Request) -> Response {
+/// Shows `message` to the user as a warning.
+fn show_warning(connection: &Connection, message: String) {
+    let params = lsp_types::ShowMessageParams {
+        typ: lsp_types::MessageType::WARNING,
+        message,
+    };
+    let note = Notification::new("window/showMessage".to_string(), params);
+    let _ = connection.sender.send(Message::Notification(note));
+}
+
+fn handle_request(connection: &Connection, server: &mut Server, req: Request) -> Response {
     // Owner discovery for a generator input also runs here, in case a request precedes
     // the open's discovery. It publishes no diagnostics; didOpen does.
     if let Some(uri) = request_uri(&req) {
@@ -821,6 +834,28 @@ fn handle_request(server: &mut Server, req: Request) -> Response {
                     .unwrap_or(false)
             ));
         }
+    }
+    match req.method.as_str() {
+        // Both read files the server has not opened, and wire the owner of
+        // each generator input among them.
+        "textDocument/references" => {
+            return match references::handle(server, req.params) {
+                Ok((found, unread)) => {
+                    if let Some(message) = unread {
+                        show_warning(connection, message);
+                    }
+                    Response::new_ok(req.id, found)
+                }
+                Err(msg) => Response::new_err(req.id, -32803 /* RequestFailed */, msg),
+            };
+        }
+        "textDocument/rename" => {
+            return match handle_rename(server, req.params) {
+                Ok(e) => Response::new_ok(req.id, Some(e)),
+                Err(msg) => Response::new_err(req.id, -32803, msg),
+            }
+        }
+        _ => {}
     }
     let server: &Server = server;
     match req.method.as_str() {
@@ -847,10 +882,6 @@ fn handle_request(server: &mut Server, req: Request) -> Response {
         // shows the message.
         "textDocument/prepareRename" => match handle_prepare_rename(server, req.params) {
             Ok(r) => Response::new_ok(req.id, Some(r)),
-            Err(msg) => Response::new_err(req.id, -32803 /* RequestFailed */, msg),
-        },
-        "textDocument/rename" => match handle_rename(server, req.params) {
-            Ok(e) => Response::new_ok(req.id, Some(e)),
             Err(msg) => Response::new_err(req.id, -32803, msg),
         },
         "textDocument/formatting" => {
@@ -1480,12 +1511,7 @@ fn handle_document_highlight(
     let uri = &p.text_document_position_params.text_document.uri;
     let text = doc_text(server, uri).unwrap_or_default();
     let (line, col) = to_frontend(&text, &p.text_document_position_params.position);
-    let refs = if is_vyrn_uri(uri) {
-        let (analysis, _) = lookup(server, uri)?;
-        references(&analysis, line, col)
-    } else {
-        input_highlights(server, uri, line, col)
-    };
+    let refs = document_references(server, uri, line, col);
     Some(
         refs.into_iter()
             .map(|r| DocumentHighlight {
@@ -1498,6 +1524,14 @@ fn handle_document_highlight(
             })
             .collect(),
     )
+}
+
+/// The references in the document `uri` to what its 1-based cursor names.
+fn document_references(server: &Server, uri: &Url, line: usize, col: usize) -> Vec<RefRange> {
+    match is_vyrn_uri(uri) {
+        true => lookup(server, uri).map_or_else(Vec::new, |(a, _)| references(&a, line, col)),
+        false => input_highlights(server, uri, line, col),
+    }
 }
 
 /// One verbatim origin region of a generator input, aligned with its generated line.
@@ -1543,6 +1577,17 @@ impl<'a> InputSpan<'a> {
         line == self.region.gen_start_line
             && col >= self.gcol
             && end_col <= self.gcol + self.span_len
+    }
+
+    /// The generated ranges `refs` the span holds, at their input positions.
+    fn held<'r>(&'r self, refs: &'r [RefRange]) -> impl Iterator<Item = RefRange> + 'r {
+        let inside = (refs.iter()).filter(|r| self.within(r.line, r.col, r.end_col));
+        inside.map(|r| RefRange {
+            line: self.region.origin.line,
+            col: self.back(r.col),
+            end_col: self.back(r.end_col),
+            ..r.clone()
+        })
     }
 
     /// The input column of a generated column inside the span.
@@ -1617,16 +1662,7 @@ fn input_highlights(server: &Server, input_uri: &Url, line: usize, col: usize) -
             if !Rc::ptr_eq(sp.synth, &fwd.synth) {
                 return;
             }
-            for r in &refs {
-                if sp.within(r.line, r.col, r.end_col) {
-                    out.push(RefRange {
-                        line: sp.region.origin.line,
-                        col: sp.back(r.col),
-                        end_col: sp.back(r.end_col),
-                        write: r.write,
-                    });
-                }
-            }
+            out.extend(sp.held(&refs));
         },
         |r| (r.line, r.col),
     )
@@ -3515,25 +3551,22 @@ fn handle_prepare_rename(
 }
 
 /// The rename edit, over source files only.
-fn handle_rename(server: &Server, params: serde_json::Value) -> Result<WorkspaceEdit, String> {
+fn handle_rename(server: &mut Server, params: serde_json::Value) -> Result<WorkspaceEdit, String> {
     let p: RenameParams = serde_json::from_value(params).map_err(|e| e.to_string())?;
     let (target, uri) = rename_target(server, &p.text_document_position)?;
     let path = uri_path(&uri).ok_or_else(|| "this document has no file path".to_string())?;
-    // The manifest's aliases, so an import through one resolves as in the linker.
-    let (opts, files, _, _) = load_context(&server.session, &uri, &overlays_of(server))
-        .ok_or_else(|| "this document has no file path".to_string())?;
     let maps = all_mapped_symbols(server, &path);
     let (analysis, _) = lookup(server, &uri).ok_or_else(|| "no analysis".to_string())?;
-    rename::workspace_edit(
-        &target,
-        &p.new_name,
-        &maps,
-        &analysis,
-        &uri,
-        &opts,
-        &files,
-        &|u: &Url| input_view(server, u).map(|v| v.code),
-    )
+    let named = (vyrn_frontend::target_at(&analysis, target.line, target.col))
+        .ok_or("this name declares nothing")?
+        .from(&path);
+    let names = vyrn_frontend::rename::spellings(&target, &maps);
+    let (found, unread) = references::in_project(server, &path, &uri, &named, &names)?;
+    // A rename that leaves a file out would break the build.
+    if let Some(unread) = unread {
+        return Err(unread);
+    }
+    rename::workspace_edit(&target, &p.new_name, &maps, &found, |u| doc_text(server, u))
 }
 
 /// The `.vyrn` files among the [`MAX_OWNER_CANDIDATES`] nearest `path` whose
