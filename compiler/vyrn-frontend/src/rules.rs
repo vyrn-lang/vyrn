@@ -1580,6 +1580,10 @@ rules! {
         "`{verb}` cannot stand for `{name}`: it is generic or takes a function, so the \
         program holds a body of it for each use"
         fix "`{verb}` a function that calls `{name}`";
+    MockTakesFn { verb, name, param }
+        "`{verb}` cannot stand for `{name}`: its `{param}` holds a function, and a \
+        function type may not take one"
+        fix "`{verb}` a function that calls `{name}`";
 
     // The ownership and typed judgments' rules, which `vyrn-lower` states.
     // A hole there is text the site renders: a type as its body speaks it,

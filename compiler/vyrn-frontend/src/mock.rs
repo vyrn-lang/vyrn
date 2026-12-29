@@ -183,6 +183,11 @@ fn target(program: &Program, sp: &Spellings, verb: &str, e: &Expr) -> Result<Tar
     if !f.type_params.is_empty() || f.params.iter().any(takes_fn) {
         return Err(rule!(MockManyBodies, verb, name));
     }
+    // The replacement's type is a function type of these parameters.
+    let holds_fn = |p: &&Param| crate::types::contains_fn(&p.ty, &program.type_decls);
+    if let Some(p) = f.params.iter().find(holds_fn) {
+        return Err(rule!(MockTakesFn, verb, name, param = p.name.to_string()));
+    }
     if f.is_gen {
         return Err(rule!(MockGen, verb, name));
     }

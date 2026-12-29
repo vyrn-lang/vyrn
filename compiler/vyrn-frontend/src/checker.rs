@@ -2977,14 +2977,7 @@ impl<'a> Checker<'a> {
     /// Whether `ty` contains a function-value type anywhere, for
     /// the positions a function value may not take.
     fn contains_fn(&self, ty: &Type) -> bool {
-        self.reaches(ty, &|t| match t {
-            // A `lazy T` field is a function value.
-            Type::Fn(..) | Type::Lazy(_) => Reach::Yes,
-            // A `Stream<T>`'s element is not looked at, unlike the other
-            // walks. Looking would refuse programs that check today.
-            Type::App(Head::Intrinsic(Intrinsic::Stream), _) => Reach::No,
-            _ => Reach::Parts,
-        })
+        crate::types::contains_fn(ty, self)
     }
 
     /// Types a claim, where a `Prop` is expected: a quantifier, an

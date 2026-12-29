@@ -1285,6 +1285,12 @@ fn census() -> Vec<Row> {
             "`calls` cannot stand for `made`, a `gen fn`: it runs in the compiler, before any test",
             Kernel::Elsewhere,
         ),
+        row(
+            "r386_a_mock_of_a_function_that_takes_a_handler.vyrn",
+            "a mock stands for a function whose type a function type can take",
+            "`mock` cannot stand for `run`: its `h` holds a function, and a function type may not take one",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

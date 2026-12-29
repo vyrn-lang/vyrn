@@ -1,0 +1,12 @@
+import { mock } from "std/test"
+
+type Handler = { go: fn(Int64) -> Int64 }
+
+fn run(h: Handler, n: Int64) -> Int64 {
+    let go = h.go.copy()
+    return go(n)
+}
+
+test "a mock stands for a function a function type can hold" {
+    mock(run, (h, n) -> n)
+}
