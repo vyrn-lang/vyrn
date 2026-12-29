@@ -1,0 +1,26 @@
+/// Shows a Markdown text as it arrives: after each part, only the blocks that differ from the
+/// ones on the page are printed.
+
+import { markdownBlocks, plainLook } from "std/markdown"
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    let parts = ["# Shop\n\nOpen **to", "day** until [six](hou", "rs.md).\n\n- bread\n", "- milk\n\n```sh\nshop --op", "en\n```\n"]
+    let mut text = ""
+    let mut page: Array<String> = []
+    let mut n = 0
+    for part in parts {
+        n = n + 1
+        text = text + part
+        let blocks = markdownBlocks(text, plainLook(), n < parts.length)
+        let mut i = 0
+        for block in blocks {
+            if i >= page.length || page[i] != block {
+                print("part \{n}, block \{i + 1}: \{block}")
+            }
+            i = i + 1
+        }
+        page = blocks
+    }
+    return 0
+}

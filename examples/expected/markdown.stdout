@@ -1,0 +1,10 @@
+part 1, block 1: <h1>Shop</h1>
+part 1, block 2: <p>Open <strong>to</strong></p>
+part 2, block 2: <p>Open <strong>today</strong> until six</p>
+part 3, block 2: <p>Open <strong>today</strong> until <a href="hours.md">six</a>.</p>
+part 3, block 3: <ul><li>bread</li></ul>
+part 4, block 3: <ul><li>bread</li><li>milk</li></ul>
+part 4, block 4: <pre><code class="language-sh">shop --op
+</code></pre>
+part 5, block 4: <pre><code class="language-sh">shop --open
+</code></pre>
