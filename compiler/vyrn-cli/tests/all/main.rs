@@ -28,6 +28,7 @@ mod contracts;
 mod coredrive;
 mod coretables;
 mod cost;
+mod debugger;
 mod derived;
 mod doc;
 mod effects;
