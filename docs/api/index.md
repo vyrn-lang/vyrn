@@ -84,6 +84,7 @@
 - [std/packed](std/packed.md) — Packed fields: how a request to the host and its reply cross the boundary.
 - [std/par](std/par.md) — Runs pure functions on several CPU threads, with the results a sequential run gives.
 - [std/password](std/password.md) — Password storage: a slow, salted hash that a stolen database does not give
+- [std/perm](std/perm.md) — Permutations: `perm(xs, ys)` states in a clause that two arrays hold the
 - [std/process](std/process.md) — Other programs, and the end of this one: `runCommand` starts a program and
 - [std/random](std/random.md) — Deterministic pseudo-randomness with a host-seeded escape.
 - [std/regex](std/regex.md) — A regular expression that searches, counts and replaces.

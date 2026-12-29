@@ -1,7 +1,4 @@
-import { highlightWith, wordsOf } from "./code"
-import { highlightSrc } from "./hl"
 import { entriesOf, branch, lookup } from "./gensrc"
-import { Markup, markupString } from "std/html"
 import { join } from "std/code"
 import { readFile } from "std/fs"
 import { assertEq } from "std/assert"
@@ -17,8 +14,7 @@ export gen fn compared(dir: String) -> Code {
         if entry.endsWith(".md") {
             let mut sides: Array<Code> = []
             for s in sidesOf(readFile(dir + "/" + entry) ?? "") {
-                let html = if s.lang == "vyrn" { highlightSrc(s.src).trimEnd() } else { markupString(highlightWith(s.src, wordsOf(s.lang))) }
-                sides.push(vyrn"Snippet { id: \{s.lang}, label: \{s.label}, html: TrustedMarkup(\{html}) }")
+                sides.push(vyrn"Snippet { id: \{s.lang}, label: \{s.label}, html: codeMarkup(\{s.lang}, \{s.src.trimEnd()}) }")
             }
             arms.push(branch("name", entry.substring(0, entry.byteLength - 3), vyrn"[\{join(sides, vyrn", ")}]"))
         }
@@ -26,7 +22,7 @@ export gen fn compared(dir: String) -> Code {
     let pick = lookup("comparison", "name", vyrn"Array<Snippet>", arms, vyrn"[]")
     return vyrn"""
         import { Snippet } from "./snippets"
-        import { Markup, TrustedMarkup } from "std/html"
+        import { codeMarkup } from "./code"
 
         /// The same program in each language of one comparison.
         \{pick}

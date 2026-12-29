@@ -9,9 +9,12 @@ order: 4
 
 [Stepper](../../demos/Stepper.vyx)
 
-The `state` block gives each value a type and an initial value, which can use the props. Each copy of the component on a page has its own state.
+1. `state { count: Int64 = start }` Each value has a type and an initial value, which can use the props.
+2. `state: modify State` A function that changes the state takes it as `modify`.
+3. `state.count == 0` The template reads the state.
+4. `@click="add(state, -1` Assignments are allowed in event handlers. In any other place they are compile errors.
 
-The template reads `state.count`. Assignments are allowed in event handlers and in functions they call, which take `state: modify State`. An assignment in any other place is a compile error.
+Each copy of the component on a page has its own state.
 
 ## Which copy is which {#copies}
 

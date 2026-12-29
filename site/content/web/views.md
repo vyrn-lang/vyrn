@@ -9,13 +9,18 @@ order: 1
 
 [html](../../guide/html.vyrn)
 
-`el` takes a tag, a list of attributes and a list of children. `text` escapes its argument, as the `&amp;` in the output shows. Most pages are written as [.vyx files](/vyx/files.html), which look like HTML and are compiled to these calls.
+1. `el("li", [cls("row")]` A tag, its attributes and its children.
+2. `row("Gadget & Co")` `text` escapes its argument. The output contains `&amp;`.
+
+Most pages are written as [.vyx files](/vyx/files.html), which look like HTML and are compiled to these calls.
 
 ## Lists and conditions {#lists}
 
 [viewlist](../../guide/viewlist.vyrn)
 
-`tasks.map(row)` creates one `li` for each task. `Key` identifies a row. If the order of the list changes, the browser moves the existing elements, and text typed into an input of a row is kept.
+1. `if t.done { "done" }` Conditions are ordinary code.
+2. `Key("\{t.id}")` Identifies the row. If the order changes, the browser moves the existing elements, and text typed into a row is kept.
+3. `tasks.map(row)` One `li` for each task.
 
 ## HTML you trust {#raw}
 

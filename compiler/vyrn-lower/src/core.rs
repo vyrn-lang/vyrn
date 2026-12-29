@@ -1733,11 +1733,9 @@ fn seeded<'a>(
                     &func,
                 )
                 .unwrap_or(None);
-                b.body.post = vyrn_frontend::core::check::Ensures::bounded(
-                    f,
-                    b.proto.types(),
-                    &program.orders,
-                );
+                let mut post = quantified(program, b.proto.types(), f);
+                b.instance(&mut post);
+                b.body.post = post;
                 b.body.bounded = !b.body.post.is_empty();
             }
             b.olds(&mut out);
@@ -1774,8 +1772,14 @@ fn seeded<'a>(
                         });
                     b.body.implied.extend(plain);
                 }
+                let atoms = b.body.implied.iter_mut();
+                let atoms = atoms.flat_map(|i| i.when.iter_mut().chain(&mut i.then));
+                solve_atoms(program, atoms, &|n| match n.index().checked_sub(1) {
+                    None => Some(f.ret.clone()),
+                    Some(k) => Some(f.params.get(k % f.params.len().max(1))?.ty.clone()),
+                });
             }
-            if !f.proof.is_empty() {
+            if !f.proof.is_empty() || b.body.bounded {
                 let decls = b.proto.types();
                 let opaque = vyrn_frontend::core::check::opaques(f, decls, &program.orders);
                 let facts = vyrn_frontend::core::check::requirements(f, decls, &program.orders);
@@ -1806,6 +1810,7 @@ fn seeded<'a>(
                 .cloned()
                 .collect();
             b.body.implied_fns = implied_fns(program, &implied, &needs);
+            b.body.claims = crate::claims::of(program, &b.body.implied_fns);
             b.body.called = called_posts(program, b.proto.types(), &b.body);
             if !f.proof.is_empty() || b.body.bounded || program.proved.contains(&b.body.file) {
                 b.body.ensured = ensured(program, b.proto.types(), &b.body);
@@ -2200,6 +2205,8 @@ impl<'a> Builder<'a> {
                 laws: Vec::new(),
                 heads: Vec::new(),
                 implied_fns: Vec::new(),
+                starts: Vec::new(),
+                claims: Vec::new(),
                 before: None,
                 promises: Vec::new(),
                 stmts: Vec::new(),
@@ -3397,10 +3404,38 @@ impl<'a> Builder<'a> {
         names
     }
 
+    /// Gives each call of the quantifiers `qs` the type arguments of the
+    /// instance the body is.
+    fn instance(&self, qs: &mut [vyrn_frontend::core::check::Bounded]) {
+        let Some(subst) = self.statics.filter(|s| !s.is_empty() && !qs.is_empty()) else {
+            return;
+        };
+        let subst = subst.iter().map(|(p, b)| (p.clone(), b.clone())).collect();
+        qs.iter_mut().for_each(|q| q.instance(&subst));
+    }
+
     /// The invariant `e` of the `while` on `line` with body `body`, over the
     /// names in scope at the loop's head; `None` where the checker refused it.
     fn invariant(&mut self, e: &Expr, body: &Block, line: usize) -> Option<Box<Invariant>> {
-        let names = self.clause_names(e);
+        let mut names = self.clause_names(e);
+        for p in vyrn_frontend::core::check::olds_in(e) {
+            let of = |n: &Name| self.body.names[n.index()].source == p;
+            let Some(param) = self.body.params.iter().copied().find(of) else {
+                continue;
+            };
+            let said = vyrn_frontend::core::check::old_name(&p);
+            let known = self.body.starts.iter().find(|(q, _)| *q == param);
+            let start = match known {
+                Some((_, n)) => *n,
+                None => {
+                    let ty = self.body.names[param.index()].ty.clone();
+                    let n = self.name(&said, ty, false, line);
+                    self.body.starts.push((param, n));
+                    n
+                }
+            };
+            names.push((said, start));
+        }
         let typed: Vec<(String, Type)> = (names.iter())
             .map(|(s, n)| (s.clone(), self.body.names[n.index()].ty.clone()))
             .collect();
@@ -3420,7 +3455,13 @@ impl<'a> Builder<'a> {
         )
         .ok()?;
         let at = |j: usize| names.get(j).map(|(_, n)| Val::Name(*n));
-        let inv = inv.with(&at).map(Box::new)?;
+        let mut inv = inv.with(&at).map(Box::new)?;
+        let names = &self.body.names;
+        let ty = |n: Name| names.get(n.index()).map(|n| n.ty.clone());
+        let callee = |n: &str| signature(self.program, n);
+        (inv.bounded.iter_mut()).for_each(|q| q.solve(&callee, &ty));
+        solve_atoms(self.program, inv.opaque.iter_mut(), &ty);
+        self.instance(&mut inv.bounded);
         self.body.bounded |= !inv.bounded.is_empty();
         Some(inv)
     }
@@ -7255,7 +7296,12 @@ impl<'a> Builder<'a> {
             {
                 true
             }
+            // A closure answers no storage it captures, so a lambda argument
+            // hands nothing back unless the call's value can hold a closure.
             Expr::Call { name, args, .. } => args.iter().all(|a| {
+                if matches!(a, Expr::Lambda { .. }) {
+                    return !self.may_hold_closure(e);
+                }
                 if !reads_of(a, root) {
                     return self.read_only_mentions(a, root, part);
                 }
@@ -7319,6 +7365,19 @@ impl<'a> Builder<'a> {
         };
         // A heapless mention hands nothing back (`Frag { start: f.start }`).
         read || self.ty_of(e).is_ok_and(|t| !self.proto.owns_heap(&t))
+    }
+
+    /// Whether the value of `e` may hold a closure, and so what one captured.
+    fn may_hold_closure(&self, e: &Expr) -> bool {
+        use vyrn_frontend::types::{reaches, Reach};
+        self.ty_of(e).map_or(true, |t| {
+            reaches(&t, self.proto.types(), &|t| match t {
+                Type::Fn(..) | Type::Lazy(_) | Type::App(Head::Intrinsic(Intrinsic::Stream), _) => {
+                    Reach::Yes
+                }
+                _ => Reach::Parts,
+            })
+        })
     }
 
     /// The types of the fields the case `name` of the union of records `ty`
@@ -8190,6 +8249,8 @@ impl<'a> Builder<'a> {
                 laws: Vec::new(),
                 heads: Vec::new(),
                 implied_fns: Vec::new(),
+                starts: Vec::new(),
+                claims: Vec::new(),
                 before: None,
                 promises: Vec::new(),
                 stmts: Vec::new(),
@@ -11762,6 +11823,78 @@ fn requires(
     out
 }
 
+/// The type parameters and the parameters' types of the generic function
+/// linked as `name`.
+fn signature(program: &Program, name: &str) -> Option<(Vec<String>, Vec<Type>)> {
+    let f = program.functions.iter().find(|f| f.name == name)?;
+    if f.type_params.is_empty() {
+        return None;
+    }
+    let tys = f.params.iter().map(|p| p.ty.clone()).collect();
+    Some((
+        f.type_params.iter().map(|t| t.name.to_string()).collect(),
+        tys,
+    ))
+}
+
+/// Gives each call of a function to `Prop` in `atoms` that writes no type
+/// arguments the ones its arrays give: `ty` answers the type of a name.
+fn solve_atoms<'a>(
+    program: &Program,
+    atoms: impl Iterator<Item = &'a mut vyrn_frontend::core::check::Stated>,
+    ty: &dyn Fn(Name) -> Option<Type>,
+) {
+    use vyrn_frontend::core::check::{Head, Term};
+    for st in atoms {
+        let Head::Call(name, ts) = &mut st.atom.head else {
+            continue;
+        };
+        let f = program.functions.iter().find(|f| f.name == *name);
+        let Some(f) = f.filter(|f| ts.is_empty() && f.ret == Type::PROP) else {
+            continue;
+        };
+        let mut sub = HashMap::new();
+        for (p, a) in f.params.iter().zip(&st.atom.args) {
+            let Term::Side(s) = a else { continue };
+            let of = s
+                .alone()
+                .filter(|o| o.part.is_none())
+                .and_then(|o| match o.of {
+                    Val::Name(n) => ty(n),
+                    Val::Lit(_) => None,
+                });
+            // An array reads as the list of its elements.
+            let elem = of.as_ref().and_then(Type::array_of);
+            if let (Some(t), Type::App(_, xs)) = (elem, &p.ty) {
+                if let [vyrn_frontend::ast::Arg::Type(x)] = &xs[..] {
+                    vyrn_frontend::types::solve_param(x, t, &mut sub);
+                }
+            }
+        }
+        let solved = f.type_params.iter().map(|p| sub.get(&*p.name).cloned());
+        if let Some(solved) = solved.collect::<Option<Vec<_>>>() {
+            *ts = solved;
+        }
+    }
+}
+
+/// The bounded quantifiers of `f`'s result clause, each call at its type
+/// arguments.
+fn quantified(
+    program: &Program,
+    decls: &HashMap<String, TypeDecl>,
+    f: &vyrn_frontend::ast::Function,
+) -> Vec<vyrn_frontend::core::check::Bounded> {
+    let mut post = vyrn_frontend::core::check::Ensures::bounded(f, decls, &program.orders);
+    let ty = |n: Name| match n.index().checked_sub(1) {
+        None => Some(f.ret.clone()),
+        Some(k) => Some(f.params.get(k)?.ty.clone()),
+    };
+    let callee = |n: &str| signature(program, n);
+    post.iter_mut().for_each(|q| q.solve(&callee, &ty));
+    post
+}
+
 /// The bounded quantifiers of the result clause of each declared function
 /// `body` calls, or an implication of its result clause names, that states
 /// one ([`Body::called`]).
@@ -11793,7 +11926,7 @@ fn called_posts(
             continue;
         }
         let post = match f.ret_clause {
-            Some(_) => vyrn_frontend::core::check::Ensures::bounded(f, decls, &program.orders),
+            Some(_) => quantified(program, decls, f),
             None => Vec::new(),
         };
         if !post.is_empty() || required {
@@ -11804,10 +11937,18 @@ fn called_posts(
         let Some(f) = program.functions.get(g.index()) else {
             continue;
         };
-        if out.iter().any(|(h, _)| h == g) || f.ret_clause.is_none() {
+        if out.iter().any(|(h, _)| h == g) {
             continue;
         }
-        let post = vyrn_frontend::core::check::Ensures::bounded(f, decls, &program.orders);
+        // A function to `Prop` runs nowhere and states no clause: its value
+        // is what its theorems show.
+        if f.ret == Type::PROP {
+            out.push((*g, Vec::new()));
+        }
+        if f.ret_clause.is_none() {
+            continue;
+        }
+        let post = quantified(program, decls, f);
         if !post.is_empty() {
             out.push((*g, post));
         }
@@ -12035,7 +12176,7 @@ fn typed(
     top: &Body,
     file: &Option<vyrn_frontend::ast::Name>,
     as_written: bool,
-    decl: Option<FnId>,
+    decl: Option<&vyrn_frontend::ast::Function>,
 ) -> bool {
     let global_mutable = |g: &str| program.globals.iter().any(|d| d.name == g && d.mutable);
     let global_ty = |g: &str| global_ty(program, own, g);
@@ -12079,14 +12220,17 @@ fn typed(
     let std = file
         .as_deref()
         .is_some_and(|k| std_keys(program).contains(k));
-    let clause = !std && proves(top, &ruled);
     let mut unshown: Vec<(Diagnostic, Raises)> = Vec::new();
     // A quantifier is no run-time check, so a body that states one is
     // proved by `vcgen` as a body with a `proof` block is.
-    // A generic function's body as written has no row of its own: its
-    // declaration names the function.
-    let written = (decl.or(top.id)).and_then(|g| program.functions.get(g.index()));
-    let cased = written.filter(|f| as_written && !std && (!f.proof.is_empty() || top.bounded));
+    let named = || program.functions.get(top.id?.index());
+    let written = decl.or_else(named);
+    let cased = written.filter(|f| !std && (!f.proof.is_empty() || top.bounded));
+    // The proof of a generic body as written knows nothing of its type
+    // arguments, so it is the proof of every instance.
+    let instance = cased.is_some() && !as_written;
+    let cased = cased.filter(|_| as_written);
+    let clause = !std && !instance && proves(top, &ruled);
     // A call that breaks the result clause, refused with the call, which the
     // logic kernel confirms.
     let falsified = |r: crate::vcgen::Refuted| {
@@ -12114,7 +12258,8 @@ fn typed(
         for f in body.frames() {
             for (s, _) in rows(&f.stmts) {
                 let St::Check(c) = s else { continue };
-                if c.verdict == Verdict::Proved || !(proved || c.rule.proof()) {
+                let asked = if c.rule.proof() { !instance } else { proved };
+                if c.verdict == Verdict::Proved || !asked {
                     continue;
                 }
                 let why = crate::insight::said(&c.why, f, &named);
@@ -12362,6 +12507,8 @@ fn refuse_gap(g: Gap, file: &Option<vyrn_frontend::ast::Name>, body: &str, r: &m
 #[derive(Default)]
 struct Refused {
     kernel: Vec<Refusal>,
+    /// What [`World::passed`] holds.
+    passed: HashMap<FnId, Vec<String>>,
     typed: Vec<Diagnostic>,
     /// The statements the typed judgment refused.
     seen: std::collections::HashSet<NodeId>,
@@ -12583,47 +12730,49 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 m.as_deref().is_some_and(|k| std.contains(k))
             };
             let served_jobs = (states.iter().filter(|s| s.answered().is_some())).map(|s| &s.job);
-            let mut foreign: Vec<bool> = refs.iter().map(|b| lazy(&b.file)).collect();
-            foreign.resize(judged.frames.len(), false);
+            let mut files: Vec<_> = refs.iter().map(|b| &b.file).collect();
+            files.resize(judged.frames.len(), &None);
             for ((job, at), (_, frames)) in served_jobs.clone().zip(served_at).zip(&late) {
-                foreign[*at..*at + frames.len()].fill(lazy(job.module()));
+                files[*at..*at + frames.len()].fill(job.module());
             }
+            let foreign: Vec<bool> = files.iter().map(|f| lazy(f)).collect();
             let sources = crate::effects::Sources {
                 bodies: refs,
+                files: &files,
                 foreign: &foreign,
                 decls: own.proto.types(),
             };
             // The waiting rules and the bounds of `effects` clauses over every frame, built,
             // served or alone. The memo keeps none of their refusals, because they read the
             // judgment.
+            let file =
+                |f: &Option<vyrn_frontend::ast::Name>, body: &str| (f.clone(), body.to_string());
+            let say = |out: &mut Vec<Refusal>, (file, body), line: usize, rule: Rule| {
+                let mut d = Diagnostic::refusal(line, 0, "check", rule).in_file(file);
+                // A callee of `std/task` is linked as `task$sleep`.
+                d.speak(&program.spellings);
+                // The instances of a generic function share their lines.
+                let same = |r: &Refusal| {
+                    let o = &r.diagnostic;
+                    (&o.file, o.line, &o.message) == (&d.file, d.line, &d.message)
+                };
+                if !out.iter().any(same) {
+                    out.push(Refusal {
+                        diagnostic: d,
+                        body,
+                    });
+                }
+            };
             let mut rules =
-                |i: usize, at: Waiting, file: &Option<vyrn_frontend::ast::Name>, body: &str| {
-                    let say = |out: &mut Vec<Refusal>, line: usize, rule: Rule| {
-                        let mut d =
-                            Diagnostic::refusal(line, 0, "check", rule).in_file(file.clone());
-                        // A callee of `std/task` is linked as `task$sleep`.
-                        d.speak(&program.spellings);
-                        // The instances of a generic function share their lines.
-                        let same = |r: &Refusal| {
-                            let o = &r.diagnostic;
-                            (&o.file, o.line, &o.message) == (&d.file, d.line, &d.message)
-                        };
-                        if !out.iter().any(same) {
-                            let body = body.to_string();
-                            out.push(Refusal {
-                                diagnostic: d,
-                                body,
-                            });
-                        }
-                    };
+                |i: usize, at: Waiting, f: &Option<vyrn_frontend::ast::Name>, body: &str| {
                     for (line, rule) in judged.wait_rules(i, at, &foreign) {
-                        say(&mut waiting, line, rule);
+                        say(&mut waiting, file(f, body), line, rule);
                     }
                     for (line, rule) in judged.lend_rules(i) {
-                        say(&mut waiting, line, rule);
+                        say(&mut waiting, file(f, body), line, rule);
                     }
                     for (line, rule) in judged.bound_rules(i, &sources) {
-                        say(&mut bounds, line, rule);
+                        say(&mut bounds, file(f, body), line, rule);
                     }
                 };
             for (i, b) in refs.iter().enumerate() {
@@ -12637,6 +12786,23 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             let first = judged.frames.len() - alone.len();
             for (k, e) in inits.iter().filter(|e| e.3.is_ok()).enumerate() {
                 rules(first + k, Waiting::Initializer, e.1, e.2);
+            }
+            // Each function that states its own effects, at its declaration: a generic
+            // one once, by its first instance that does more.
+            let mut told: HashSet<&str> = HashSet::new();
+            let built = (states.iter().filter(|s| s.built().is_some())).zip(top);
+            let served = (states.iter().filter(|s| s.answered().is_some())).zip(served_at);
+            for (s, at) in built.chain(served) {
+                let Job::Inst(inst) = &s.job else { continue };
+                let f = &inst.func;
+                if f.effects.is_empty() || told.contains(f.name.as_str()) {
+                    continue;
+                }
+                let most = vyrn_frontend::effects::clause(&f.effects);
+                if let Some(rule) = judged.clause_rule(*at, &f.name, most, &sources) {
+                    told.insert(&f.name);
+                    say(&mut bounds, file(&f.module, &f.name), f.line, rule);
+                }
             }
             waiting_values = judged.waiting_values(own.proto.types());
             (
@@ -12736,8 +12902,11 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     let served = memo.as_ref().map(|_| {
         (states.iter())
             .filter_map(|s| match (&s.job, &s.made) {
-                (Job::Inst(inst), Made::Served(_, j)) if !j.summary.is_empty() => {
-                    Some((inst.func_id, inst.type_args.clone(), j.summary.clone()))
+                (Job::Inst(inst), Made::Served(_, j))
+                    if !(j.summary.is_empty() && j.carries.is_empty()) =>
+                {
+                    let told = (j.summary.clone(), j.carries.clone());
+                    Some((inst.func_id, inst.type_args.clone(), told))
                 }
                 _ => None,
             })
@@ -12786,7 +12955,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     key,
                     (kept, j.calls()),
                     &r.kernel[refused_before..],
-                    Vec::new,
+                    Default::default,
                 );
                 into.push(None);
                 continue;
@@ -12808,12 +12977,34 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             &mut r.kernel,
             trace,
         );
-        let refused = typed(program, own, &mut r, &top, j.module(), j.as_written(), None);
+        let refused = typed(
+            program,
+            own,
+            &mut r,
+            &top,
+            j.module(),
+            j.as_written(),
+            j.func(),
+        );
         let b = j.built(&top, &unsolved);
         if let Some(facts) = &facts {
             facts.judge(&b, &mut r.kernel);
         }
         let summary = || facts.as_ref().map(|f| f.summary(&b)).unwrap_or_default();
+        let carries = facts.as_ref().map(|f| f.carries(&b)).unwrap_or_default();
+        if !carries.is_empty() {
+            let name = |n: vyrn_frontend::core::Name| match n.index().checked_sub(1) {
+                None => "result".to_string(),
+                Some(k) => (top.params.get(k))
+                    .map_or("a parameter".into(), |p| top.spoken(*p).into_owned()),
+            };
+            let of = r.passed.entry(j.id()).or_default();
+            for said in carries.iter().map(|c| c.said(&name)) {
+                if !of.contains(&said) {
+                    of.push(said);
+                }
+            }
+        }
         let key = key.filter(|_| !refused);
         remember(
             memo.as_ref(),
@@ -12825,6 +13016,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         into.push(Some(top));
     }
     drop(facts);
+    w.passed = std::mem::take(&mut r.passed);
     // Every generic function is built once more with its parameters as
     // written, the way the checker typed it, for the judgment alone. It
     // places no row and is never emitted. A body whose rows owe a declared
@@ -12841,7 +13033,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     &top,
                     &inst.func.module,
                     true,
-                    Some(inst.func_id),
+                    Some(&inst.func),
                 );
                 for body in top.frames() {
                     if let Err(rs) = crate::kernel::placement(body, &own.state_callees) {
@@ -13120,6 +13312,14 @@ impl Job<'_, '_> {
         }
     }
 
+    /// The declared function the body is of.
+    fn func(&self) -> Option<&vyrn_frontend::ast::Function> {
+        match self {
+            Job::Inst(inst) => Some(&inst.func),
+            Job::Outside(_) => None,
+        }
+    }
+
     /// The name the effect judgment and a gap's refusal name the body by.
     fn owner(&self) -> &str {
         match self {
@@ -13267,19 +13467,24 @@ fn remember(
     key: Option<JudgmentKey>,
     ((frames, state), calls): (Kept, impl FnOnce() -> Calls),
     refused: &[Refusal],
-    summary: impl FnOnce() -> Vec<vyrn_frontend::core::check::Fact>,
+    summary: impl FnOnce() -> (
+        Vec<vyrn_frontend::core::check::Fact>,
+        Vec<vyrn_frontend::core::check::Carry>,
+    ),
 ) {
     let (Some(memo), Some(key)) = (memo, key) else {
         return;
     };
     let verdict = refused.to_vec();
+    let (summary, carries) = summary();
     memo.put(
         key,
         Judgment {
             verdict,
             frames,
             state,
-            summary: summary(),
+            summary,
+            carries,
             calls: calls(),
         },
     );

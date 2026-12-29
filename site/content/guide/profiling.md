@@ -11,6 +11,8 @@ This program counts the different words of a text with a list it searches again 
 
 [slowwords](../../guide/slowwords.vyrn)
 
+1. `seen.includes(w)` Compares the word with each one in the list.
+
 `--profile` prints a report after the output of the program:
 
 ```console
@@ -22,9 +24,15 @@ $ vyrn run --profile site/guide/slowwords.vyrn
 ...
 ```
 
-`self` is the work inside the function, and `with callees` includes the functions it calls. `includes` and the string comparisons it makes are 98% of the work: 3,000 calls compare 2,250,000 pairs of words. With a `Map` in place of the array, each word is found in one lookup.
+| Column | Meaning |
+| --- | --- |
+| `self` | the work inside the function |
+| `with callees` | the same, plus the functions it calls |
+| `calls` | how often it was called |
 
-The numbers are counts of executed operations. They are the same in each run with the same input, and a difference of a few percent between two versions is real. The report continues with the lines that allocate and the tree of calls.
+3,000 calls of `includes` compare 2,250,000 pairs of words, 98% of the work. With a `Map` in place of the array, each word is found in one lookup.
+
+The numbers are counts of executed operations and are the same in each run with the same input. A difference of a few percent between two versions is real.
 
 ## Measure time {#time}
 
@@ -45,10 +53,27 @@ The last profile is saved. `vyrn profile` reads it without running the program a
 
 ## Profile a server {#server}
 
-Start the server with `vyrn serve --profile=time app.vyrn`, send it requests, and run `vyrn profile app.vyrn` in a second terminal. For tests, use `vyrn test --profile`.
+Start the server with the profiler and send it requests:
+
+```sh
+vyrn serve --profile=time app.vyrn
+```
+
+Then read the profile in a second terminal:
+
+```sh
+vyrn profile app.vyrn
+```
+
+For tests, use `vyrn test --profile`.
 
 ## Without running {#cost}
 
-`vyrn why --cost app.vyrn` lists the lines that allocate, copy, grow an array or contain a run-time check, and names the rule that would remove each check. After a profiled run, the list includes the bytes each line allocated.
+`vyrn why --cost app.vyrn` lists the lines that can be slow:
+
+- lines that allocate, copy or grow an array
+- lines with a run-time check, and the rule that would remove it
+
+After a profiled run, the list includes the bytes each line allocated.
 
 To measure the time of one function, write a [benchmark](/tooling/testing.html#bench).

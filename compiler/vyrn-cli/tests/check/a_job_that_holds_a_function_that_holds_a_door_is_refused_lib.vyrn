@@ -1,0 +1,16 @@
+import { print } from "std/io"
+
+type Hatch = { at: Array<Int64> }
+
+impl Owned for Hatch {
+    fn release(consume self) { print("hatch \{self.at[0]}") }
+}
+
+impl Copy for Hatch {
+    fn copy(self) -> Hatch { return Hatch { at: self.at.copy() } }
+}
+
+export fn hatched(k: Int64) -> fn(String) -> Int64 {
+    let h = Hatch { at: [k] }
+    return s -> s.byteLength + h.at[0]
+}

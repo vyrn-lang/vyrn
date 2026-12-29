@@ -19,13 +19,13 @@ import { shop } from componentsWith("./components", "std/codekit")
 
 ## Languages {#languages}
 
-`std/highlight` holds one JSON file per language, and `lang` takes each name in them, such as `ts`, `python` or `diff`. A block in another language is shown without colours.
+The folder `std/highlight` contains one JSON file for each language, with the names that `lang` accepts. A block in another language is shown without colours.
 
 To add a language, copy the folder `std/highlight` into your project and add a file to it. [std/highlight](/docs/std/highlight.html) describes the format and colours a text without a component.
 
 ## Palettes {#palettes}
 
-`palette` takes `harbor`, `orchard`, `violet` or `graphite`. Each has a light and a dark version.
+There are four palettes: harbor, orchard, violet and graphite. Each has a light and a dark version.
 
 [OrchardCode](../../demos/OrchardCode.vyx)
 

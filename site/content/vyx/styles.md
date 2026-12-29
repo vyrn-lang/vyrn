@@ -7,7 +7,9 @@ order: 5
 
 ## One file, its own rules {#scope}
 
-A `<style>` block contains plain CSS. Its selectors match elements written in the same file. Two components can both have a class `title` with different styles. In [PriceTag](/vyx/files.html#sections), the rule for `b` applies to the `<b>` of that file.
+A `<style>` block contains plain CSS. Its selectors match elements written in the same file:
+
+[Two components can use the same class name](../../pictures.von#scoped)
 
 The root element of a component also counts as an element of the caller. A caller can set its margin, but not the style of elements inside it.
 

@@ -11,15 +11,22 @@ order: 4
 
 [greetcli](../../guide/greetcli.vyrn)
 
+1. `type Times` A rule for the value of an option.
+2. `name: String` A required option.
+3. `@Opt { short: "n" }` A short form, `-n`.
+4. `times: Option<Times>` An option that can be left out.
+5. `loud: Bool` A switch.
+6. `parseGreet(argv)` The generated parser.
+
+An `Array<String>` field collects the arguments that are not options.
+
 ```console
 $ vyrn run site/guide/greetcli.vyrn --name Ada -n 2 --loud
 HELLO, ADA
 HELLO, ADA
 ```
 
-A `String` field is a required option. An `Option` field can be left out, and a `Bool` field is a switch. An `Array<String>` field collects the arguments that are not options.
-
-`Times` has a rule, and its value is checked with the rest. All problems are reported together:
+All problems are reported together:
 
 ```console
 $ vyrn run site/guide/greetcli.vyrn --times 9
@@ -50,7 +57,12 @@ For one or two options, [std/args](/docs/std/args.html) is shorter:
 
 [cliargs](../../guide/cliargs.vyrn)
 
-`cli()` reads the arguments of the program. `cliOf` reads a list, for this example and for tests. The raw list is `args()`, without the name of the program.
+1. `cliOf(` Reads a list, for this example and for tests. `cli()` reads the arguments of the program.
+2. `flag(args` Whether a switch is given.
+3. `opt(args` The value of an option, or `None`.
+4. `positionals(args)` The arguments that are not options.
+
+`args()` returns the arguments as they were typed, without the name of the program.
 
 ## Standard input {#stdin}
 
@@ -60,10 +72,19 @@ For one or two options, [std/args](/docs/std/args.html) is shorter:
 
 ## Output and exit code {#output}
 
-`print` writes to standard output and `printError` to standard error. In `tool > result.txt`, messages written with `printError` appear on the terminal and stay out of the file.
+Results and messages go to different places:
+
+| Function | Goes to | With `tool > result.txt` |
+| --- | --- | --- |
+| `print` | standard output | written to the file |
+| `printError` | standard error | shown on the terminal |
 
 The number `main` returns is the exit code. 0 means success, and shells and CI treat any other number as a failure.
 
 ## One file to give away {#build}
 
-`vyrn build tool.vyrn -o tool` compiles a native executable. It runs on machines where Vyrn is not installed.
+`vyrn build` compiles a native executable. It runs on machines where Vyrn is not installed:
+
+```sh
+vyrn build tool.vyrn -o tool
+```

@@ -155,6 +155,7 @@ export function mountPlay(root, opts = {}) {
   }
 
   function edited() {
+    editor.classList.toggle("edited", input.value !== original);
     paint();
     scheduleCheck();
   }

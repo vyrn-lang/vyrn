@@ -110,7 +110,7 @@ export fn pushType(iss: modify Array<Issue>, path: String, expected: String, fou
     })
 }
 
-/// ``json.missing``: ``missing required field `name` ``.
+/// ``json.missing``: `` missing required field `name` ``.
 export fn pushMissing(iss: modify Array<Issue>, path: String, field: String) -> Unit {
     iss.push(Issue {
         key: "json.missing",

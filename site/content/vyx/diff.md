@@ -17,13 +17,19 @@ With `split`, the old text is on the left and the new one on the right.
 
 ## A pull request {#patch}
 
-`patchFiles` reads the output of `git diff`, or the `.diff` file of a pull request. `<Patch>` shows its files as a tree beside their changes.
+A patch of several files is shown as a tree beside the changes:
 
 [PullRequest](../../demos/PullRequest.vyx)
 
+1. `let PATCH` The output of `git diff`, or the `.diff` file of a pull request.
+2. `patchFiles(PATCH)` Splits it into files.
+
 ## Take a change back {#undo}
 
-`undo` is the label of a button at each group of changed lines. The button has the number of its group in `data-undo`, and your script handles the click. `withoutHunk` of [std/textdiff](/docs/std/textdiff.html) returns the new text without that group.
+Set `undo` to a label, and each group of changed lines gets a button with it. Your script handles the click:
+
+1. Read the number of the group from the button's `data-undo`.
+2. Call `withoutHunk` of [std/textdiff](/docs/std/textdiff.html). It returns the new text without that group.
 
 ## Props {#props}
 

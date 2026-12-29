@@ -11,6 +11,7 @@ pub mod append;
 pub mod bodyproof;
 pub mod canon;
 pub mod check;
+mod claims;
 mod clash;
 pub mod core;
 pub mod effects;

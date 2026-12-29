@@ -11,6 +11,11 @@ For updates in one direction, from the server to the browser, use server-sent ev
 
 [ticker](../../guide/ticker.vyrn)
 
+1. `return None` Ends the stream after three events.
+2. `event("\{n + 1}", "tick"` An event has an id, a name and data.
+3. `since: Int64` The id of the last event this browser received.
+4. `.resumable().retryAfter(2000)` The browser connects again after two seconds and continues after that id.
+
 Start it with `vyrn serve site/guide/ticker.vyrn`. The first event in the output is:
 
 ```console
@@ -31,7 +36,9 @@ ticks.addEventListener("tick", e => console.log(JSON.parse(e.data)))
 
 ## After a break {#resume}
 
-The browser connects again when a feed ends or the connection is lost. `retryAfter(2000)` sets the pause before that to two seconds. With `resumable()`, the `id` of the last received event is passed to `feed` as `since`. `tick` continues from there, and the browser receives each event once.
+[The browser connects again, and receives each event once](../../pictures.von#resume)
+
+The browser connects again when a feed ends or the connection is lost. It sends the id of the last event it received, and `tick` continues from there.
 
 When the browser leaves, the stream is closed.
 
@@ -41,7 +48,11 @@ For messages in both directions, `ws` starts a function for each client. This ch
 
 [chatroom](../../guide/chatroom.vyrn)
 
-`receive` waits for the next message and returns `None` after the client has left. The socket is closed when `chat` returns. `client.sendText("hi")` sends to one client, and `publishTo` to all that have subscribed to the topic.
+1. `client.subscribe("room")` This client receives what is published to `room`.
+2. `await client.receive()` Waits for the next message. It returns `None` after the client has left.
+3. `publishTo("room", message)` Sends to all subscribers. `client.sendText("hi")` sends to one client.
+
+The socket is closed when `chat` returns. In the browser:
 
 ```js
 const chat = new WebSocket("ws://localhost:8080/chat")
@@ -49,4 +60,9 @@ chat.onmessage = e => console.log(e.data)
 chat.onopen = () => chat.send("hello")
 ```
 
-`EventSource` reconnects after a lost connection, and `WebSocket` does not. Use a WebSocket if the browser sends messages often. For single requests, a [typed call](/web/api.html#rpc) is enough. [std/websocket](/docs/std/websocket.html) describes the limits on message size and slow clients.
+| | Server-sent events | WebSocket | [Typed call](/web/api.html#rpc) |
+| --- | --- | --- | --- |
+| Use it for | updates from the server | messages in both directions | single requests |
+| After a lost connection | the browser connects again | your script connects again | the call returns `Failed` |
+
+[std/websocket](/docs/std/websocket.html) describes the limits on message size and slow clients.

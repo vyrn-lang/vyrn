@@ -9,13 +9,20 @@ order: 3
 
 [passwords](../../guide/passwords.vyrn)
 
-`hashPassword` returns the text to store in the database. It contains the hash, a random salt and the cost settings, and `verifyPassword` reads all three from it. The hash is Argon2id, whose text format is read by the libraries of other languages.
+1. `let stored = hashPassword(` The text to store in the database: the hash, a random salt and the cost settings.
+2. `verifyPassword("correct horse", stored)` Reads the salt and the settings from the stored text.
 
-One hash fills 19 MiB of memory twice. An attacker with a stolen database has to do the same work for each guess. `sha256` is fast to compute and is not suited to passwords.
+The hash is Argon2id. Libraries of other languages read the same format.
+
+One hash fills 19 MiB of memory twice, and an attacker with a stolen database has to do that work for each guess. `sha256` is fast to compute and is not suited to passwords.
 
 ## Ids and tokens {#tokens}
 
 [tokens](../../guide/tokens.vyrn)
+
+1. `Uuid.random()` Contains no information.
+2. `Uuid.ordered()` Starts with the time it was made. New rows go to the end of a database index, and the time can be read from the id.
+3. `base64UrlEncode(randomBytes(32))` A token for a session or a link in an email.
 
 The output is different in each run, for example:
 
@@ -25,8 +32,4 @@ The output is different in each run, for example:
 Mhtp_w9v7dqiGZ9J3cxPi6xDCKXFIM3LQpb3Skhf7tU
 ```
 
-- `Uuid.random()` contains no information.
-- `Uuid.ordered()` starts with the time it was made. Rows with these ids are added at the end of a database index. The time can be read from the id.
-- 32 random bytes in base64 are a token for a session or a link in an email.
-
-If a server compares a secret token with one from a request, use `timingSafeEqual` from [std/crypto](/docs/std/crypto.html). The time `==` takes depends on how many leading characters are right. For a hidden token in a form, see [std/csrf](/docs/std/csrf.html).
+Compare a secret token with `timingSafeEqual` from [std/crypto](/docs/std/crypto.html). The time `==` takes depends on how many leading characters are right. For a hidden token in a form, see [std/csrf](/docs/std/csrf.html).

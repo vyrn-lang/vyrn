@@ -13,19 +13,32 @@ The text may hold what CommonMark has, and the tables, task lists and struck tex
 
 ## Text from users {#safe}
 
-HTML in the text is shown as text. A link keeps its address if the address is relative, or starts with `http`, `https`, `mailto` or `tel`.
+HTML in the text is shown as text. A link keeps its address only if one of these is true:
+
+- It is relative.
+- It starts with `http`, `https`, `mailto` or `tel`.
 
 ## Text that is still arriving {#open}
 
-Set `open` while a text comes in parts, such as the answer of a language model. Bold text, a link or a code block that has begun is then shown as if it were closed. Each block of the text is one element with a key, and a page that renders the component again replaces only the blocks that changed.
+Set `open` while a text comes in parts, such as the answer of a language model:
 
 ```vyx
 <Markdown :text="answer" open/>
 ```
 
+[Unfinished Markdown is shown as if it were closed](../../pictures.von#open-text)
+
+After each new part, only the blocks that changed are replaced in the page.
+
 ## Links and headings {#look}
 
-`look` is a `MarkdownLook` of [std/markdown](/docs/std/markdown.html). `address` maps the target of each link, `code` writes a code block, and `under` moves headings down: with `under: 1`, `#` becomes an `h2`.
+A `MarkdownLook` of [std/markdown](/docs/std/markdown.html), passed as `look`, changes the output:
+
+| Field | Effect |
+| --- | --- |
+| `address` | maps the target of each link |
+| `code` | writes a code block |
+| `under` | moves headings down. With `under: 1`, a `#` becomes an `h2` |
 
 ## Props {#props}
 

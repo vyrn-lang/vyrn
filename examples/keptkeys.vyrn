@@ -1,0 +1,37 @@
+// A key of a map stays a key through two generic calls: neither `redact` nor
+// `stamp` states a clause, and `rows.get(k)` answers no `Option`.
+import { print } from "std/io"
+
+type Key<m: Contains> = m.Key where m.has(value)
+type User = { name: String, age: Int64, password: String }
+type Public = { name: String, age: Int64 }
+type Seen = { name: String, age: Int64, seenBy: Int64 }
+
+fn ageOf(rows: Map<Int64, Seen>, k: Key<rows>) -> Int64 {
+    return rows.get(k).age
+}
+
+fn redact<F<_>: Mappable>(users: consume F<User>) -> F<Public> {
+    return users.map((u) -> Public { name: u.name.copy(), age: u.age })
+}
+
+fn stamp<F<_>: Mappable>(rows: consume F<Public>, by: Int64) -> F<Seen> {
+    return rows.map((p) -> Seen { name: p.name.copy(), age: p.age, seenBy: by })
+}
+
+fn main() -> Int64 {
+    let users: Map<Int64, User> = [
+        17: User { name: "ada", age: 31, password: "x1" },
+        42: User { name: "bob", age: 45, password: "x2" },
+    ]
+    let seen = stamp(redact(users), 7)
+    print(ageOf(seen, 42))
+    if seen.has(99) {
+        print(ageOf(seen, 99))
+    }
+    let mut more = seen.copy()
+    more[5] = Seen { name: "cy", age: 22, seenBy: 7 }
+    print(ageOf(more, 5))
+    print(ageOf(more, 17))
+    return 0
+}

@@ -9,6 +9,11 @@ order: 1
 
 [howwalk](../../guide/howwalk.vyrn)
 
+1. `listDirKinds(dir)?` The names in one directory. If it cannot be read, the walk ends with an error that contains the path.
+2. `name.endsWith("/")` The names of directories end in `/`.
+3. `total += walk(` The function calls itself for a directory.
+4. `createDir("walk.tmp/notes")` The example makes its own files, and removes them at the end.
+
 ```console
 $ vyrn run site/guide/howwalk.vyrn
 walk.tmp/a.txt 5
@@ -16,6 +21,4 @@ walk.tmp/notes/b.txt 12
 17 bytes
 ```
 
-`listDirKinds` returns the names in one directory and adds a `/` to those of directories. `walk` calls itself for these. `main` creates a small directory first and removes it at the end.
-
-If a directory cannot be read, `?` ends the walk with an error that contains its path. To skip such a directory, handle the `Result` with `match` in the loop.
+To skip a directory that cannot be read, handle the `Result` with `match` in the loop.

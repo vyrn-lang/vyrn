@@ -9,17 +9,18 @@ order: 2
 
 [todolist](../../guide/todolist.vyrn)
 
-The module has no code for files or arguments, and its test uses an array.
-
-`add` takes a `Title`. The length is checked where a `Title` is created, which is when the arguments are parsed or the file is read.
+1. `type Title = String where` The length is checked when the arguments are parsed or the file is read.
+2. `items: modify Array<Item>` The function changes the caller's list.
+3. `test "an item` No file is needed for the test, because this module does not read any.
 
 ## The command {#command}
 
 [todo](../../guide/todo.vyrn)
 
-`@cli` generates `parseTodo` and `helpTodo` from the record. `run` loads the list, applies the options and saves it.
-
-If the file is damaged, `load` returns an error and the program ends before it writes. `writeAtomic` replaces the file in one step, and a crash during the write leaves the old list in place.
+1. `@cli` Generates `parseTodo` and `helpTodo` from the record.
+2. `Missing => Ok([])` The first run starts with an empty list.
+3. `Corrupt(issues)` A damaged file ends the program before it writes.
+4. `writeAtomic(path` Replaces the file in one step. A crash during the write leaves the old list in place.
 
 ## Try it {#run}
 

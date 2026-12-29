@@ -1,0 +1,26 @@
+// The other direction, a strict order where equal elements may meet, another
+// array, and the array after a write.
+import { Asc, Desc, sorted } from "std/order"
+
+fn wrongWay(xs: Array<Int64> where sorted<Desc<Asc<Int64>>>(value)) -> Bool where value ==> all(k in 0..xs.length, xs[0] <= xs[k]) {
+    return true
+}
+
+fn strictly(xs: Array<Int64> where sorted<Asc<Int64>>(value)) -> Bool where value ==> all(k in 1..xs.length, xs[0] < xs[k]) {
+    return true
+}
+
+fn another(xs: Array<Int64> where sorted<Asc<Int64>>(value), ys: Array<Int64>) -> Bool where value ==> all(k in 0..ys.length, ys[0] <= ys[k]) {
+    return xs.length == ys.length
+}
+
+fn written(xs: modify Array<Int64> where sorted<Asc<Int64>>(value)) -> Bool where value ==> all(k in 1..xs.length, xs[k - 1] <= xs[k]) {
+    if xs.length > 1 {
+        xs[0] = 99
+    }
+    return true
+}
+
+fn main() -> Int64 {
+    return 0
+}

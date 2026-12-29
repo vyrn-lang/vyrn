@@ -19,6 +19,7 @@
         { "text": "\"\"\"", "to": "text3" },
         { "text": "'", "paint": "string", "when": "char" },
         { "text": "->", "paint": "keyword" },
+        { "text": "read ", "paint": "keyword", "when": "word letter" },
         { "text": "=>", "paint": "keyword" },
         { "text": "@", "when": "letter", "paint": "function", "name": "function" },
         { "text": "\"", "to": "string" }
