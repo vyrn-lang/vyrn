@@ -1,50 +1,31 @@
-let menuEl = null;
+// A menu at a point of the window. It is a popover with the roles web/vyrn-ui.js reads, which gives it the arrow keys,
+// the letters and the focus.
 
-function closeMenu() {
-  if (menuEl) {
-    menuEl.remove();
-    menuEl = null;
-  }
-}
-
+// `items` are {label, keys, act}, or "-" for a line between two groups.
 export function openMenu(x, y, items) {
-  closeMenu();
-  menuEl = document.createElement("div");
-  menuEl.className = "ctxmenu";
-  menuEl.setAttribute("role", "menu");
+  const menu = document.createElement("div");
+  menu.className = "ctxmenu";
+  menu.popover = "auto";
+  menu.setAttribute("role", "menu");
   for (const it of items) {
     if (it === "-") {
-      const hr = document.createElement("div");
-      hr.className = "sep";
-      menuEl.append(hr);
+      menu.append(Object.assign(document.createElement("div"), { className: "sep" }));
       continue;
     }
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "mi";
+    const b = Object.assign(document.createElement("button"), { type: "button", className: "mi", textContent: it.label });
     b.setAttribute("role", "menuitem");
-    b.textContent = it.label;
-    if (it.keys) {
-      const k = document.createElement("span");
-      k.className = "mk";
-      k.textContent = it.keys;
-      b.append(k);
-    }
+    if (it.keys) b.append(Object.assign(document.createElement("span"), { className: "mk", textContent: it.keys }));
     b.addEventListener("click", () => {
-      closeMenu();
+      // The focus goes back first, so the item may move it.
+      menu.hidePopover();
       it.act();
     });
-    menuEl.append(b);
+    menu.append(b);
   }
-  document.body.append(menuEl);
-  const r = menuEl.getBoundingClientRect();
-  menuEl.style.left = Math.min(x, innerWidth - r.width - 6) + "px";
-  menuEl.style.top = Math.min(y, innerHeight - r.height - 6) + "px";
+  menu.addEventListener("toggle", (e) => e.newState === "closed" && menu.remove());
+  document.body.append(menu);
+  menu.showPopover();
+  const r = menu.getBoundingClientRect();
+  menu.style.left = Math.min(x, innerWidth - r.width - 6) + "px";
+  menu.style.top = Math.min(y, innerHeight - r.height - 6) + "px";
 }
-
-addEventListener("pointerdown", (e) => {
-  if (menuEl && !menuEl.contains(e.target)) closeMenu();
-});
-addEventListener("keydown", (e) => {
-  if (e.key === "Escape") closeMenu();
-});

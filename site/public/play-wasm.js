@@ -240,6 +240,10 @@ function api(instance) {
       const [k, n, p] = put([kind, src, JSON.stringify(project || {})]);
       return take(wasm.play_check(k, n, p));
     },
+    names(src, project) {
+      const [n, p] = put([src, JSON.stringify(project || {})]);
+      return take(wasm.play_names(n, p));
+    },
     complete(src, project, line, col) {
       const [n, p] = put([src, JSON.stringify(project || {})]);
       return take(wasm.play_complete(n, p, line, col));
