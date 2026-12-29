@@ -563,10 +563,31 @@ fn patchName(line: String) -> String {
     return if name.startsWith("a/") || name.startsWith("b/") { name.substring(2, name.byteLength) } else { name }
 }
 
-/// A name git put in quotes, without them.
+/// A name git put in quotes, without them. In quotes, git writes a byte of a letter such as
+/// `e` with an accent as `\303\251`.
 fn unquoted(name: String) -> String {
-    let quoted = name.byteLength > 1 && name.startsWith("\"") && name.endsWith("\"")
-    return if quoted { name.substring(1, name.byteLength - 1).replace("\\\"", "\"").replace("\\\\", "\\") } else { name.copy() }
+    if name.byteLength < 2 || !name.startsWith("\"") || !name.endsWith("\"") {
+        return name.copy()
+    }
+    let mut out: Array<UInt8> = []
+    let stop = name.byteLength - 1
+    let mut i = 1
+    while i < stop {
+        if name[i] != '\\' || i + 1 == stop {
+            out.push(name[i])
+            i = i + 1
+            continue
+        }
+        let b = name[i + 1]
+        if b >= '0' && b <= '3' && i + 3 < stop {
+            out.push(UInt8((Int64(b) - 48) * 64 + (Int64(name[i + 2]) - 48 & 7) * 8 + (Int64(name[i + 3]) - 48 & 7)))
+            i = i + 4
+        } else {
+            out.push(if b == 't' { 9 } else if b == 'n' { 10 } else { b })
+            i = i + 2
+        }
+    }
+    return String.fromBytesOr(out, name)
 }
 
 fn noDiff(name: String) -> FileDiff {
@@ -576,8 +597,11 @@ fn noDiff(name: String) -> FileDiff {
 /// The name in `diff --git a/x b/x`, which names a file whose patch has no `+++` line.
 fn gitName(line: String) -> String {
     let rest = line.substring(11, line.byteLength)
-    let half = unquoted(rest.substring((rest.byteLength + 1) / 2, rest.byteLength))
-    return half.substring(2, half.byteLength)
+    let middle = (rest.byteLength + 1) / 2
+    // The two names are as long as each other unless the file was renamed, which other lines say.
+    let even = middle > 0 && middle < rest.byteLength && rest[middle - 1] == ' '
+    let name = unquoted(if even { rest.substring(middle, rest.byteLength) } else { rest })
+    return if name.startsWith("b/") { name.substring(2, name.byteLength) } else { name }
 }
 
 /// The files of the patch `text`: the answer of `git diff` or `diff -u`, or a file of
@@ -604,8 +628,8 @@ export fn patchFiles(text: String) -> Array<FileDiff> {
         }
         if old > 0 || new > 0 {
             let sign: UInt8 = if line == "" { ' ' } else { line[0] }
-            let rest = if line == "" { "" } else { line.substring(1, line.byteLength) }
             if sign == ' ' || sign == '-' || sign == '+' {
+                let rest = if line == "" { "" } else { line.substring(1, line.byteLength) }
                 d.rows.push(DiffRow { sign: sign, old: d.oldLines.length, new: d.newLines.length })
                 d.hunks[d.hunks.length - 1].to = d.rows.length
                 if sign != '+' {
@@ -883,4 +907,11 @@ test "text that is no patch has no files, and one cut short keeps what it has" {
     let cut = patchFiles("--- a/x\n+++ b/x\n@@ -1,9 +1,9 @@\n a\n-b\n")
     assertEq(cut[0].rows.length, 3)
     assert(cut[0].hunks[0].to == 3)
+}
+
+test "a header that names nothing, and a letter where a sign belongs, are read past" {
+    for text in ["diff --git \"\"", "diff --git ", "diff --git \u{e9}", "--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n\u{e9}\n"] {
+        assertEq(patchFiles(text).length, 1)
+    }
+    assertEq(patchFiles("diff --git \"a/\\303\\251 x\" \"b/\\303\\251 x\"\n")[0].name, "\u{e9} x")
 }
