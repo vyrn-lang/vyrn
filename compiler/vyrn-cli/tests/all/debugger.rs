@@ -524,7 +524,12 @@ fn every_example_runs_the_same_under_the_debugger() {
     const STEPS: usize = 60;
     let fixed = [("VYRN_FIXED_SEED", "1"), ("VYRN_FIXED_TIME", "1000")];
     // Fields a pattern or a copy moved out of a value that is still shown whole.
-    const MOVED: [&str; 3] = ["anyprotocol", "modify_moved_out", "mustuse"];
+    const MOVED: [&str; 4] = [
+        "anyprotocol",
+        "consume_hole_for_break",
+        "modify_moved_out",
+        "mustuse",
+    ];
     let files: Vec<PathBuf> = (std::fs::read_dir(examples_dir()).unwrap())
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|x| x == "vyrn"))

@@ -3165,6 +3165,8 @@ struct Fn_<'a, 'p> {
     resume: Option<Resume>,
     /// What a debugger was told of each source name in scope ([`Fn_::note`]).
     notes: Vec<Noted>,
+    /// Where the code of the row last begun starts.
+    row: usize,
     /// The awaited call the row being walked makes, with its point: [`Fn_::core_user_call`] or
     /// [`Fn_::host_wait`] takes it for the row's call.
     awaiting: Option<(u32, &'a Await)>,
@@ -3256,6 +3258,7 @@ fn top_level<'a, 'p>(cx: &'a Cx<'p>) -> Fn_<'a, 'p> {
         handed: Default::default(),
         resume: None,
         notes: Vec::new(),
+        row: 0,
         awaiting: None,
     }
 }
@@ -12424,7 +12427,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             return;
         }
         for k in (self.notes.iter_mut()).filter(|k| k.name == n && !k.gone) {
-            b.var_gone(k.var);
+            b.var_gone(k.var, self.row);
             k.gone = true;
         }
     }
@@ -12443,7 +12446,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         self.scope.truncate(scope);
         while self.notes.last().is_some_and(|k| k.scope >= scope) {
             let k = self.notes.pop().expect("just seen");
-            b.var_gone(k.var);
+            b.var_gone(k.var, usize::MAX);
         }
     }
 
@@ -12578,6 +12581,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             let first = firsts.get(i).copied().unwrap_or(0);
             self.awaiting = s.awaits().map(|c| (first + 1, c));
             (last, mark) = (Some(i), b.mark());
+            self.row = b.here();
             self.core_line(b, s);
             self.core_site(m, b, s);
             if let St::Store {

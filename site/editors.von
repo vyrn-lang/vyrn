@@ -54,6 +54,12 @@ EditorsPage {
             symbol: "handle_document_highlight",
         },
         Feature {
+            name: "Debugger",
+            what: "Breakpoints with conditions, steps, the call stack and variables shown by their Vyrn types. A failed check stops on its line. F5, or the Debug lens above `main`, starts it.",
+            path: "editor/vscode/extension.js",
+            symbol: "registerDebug",
+        },
+        Feature {
             name: "Rename, including what a generator derived",
             what: "Renaming a procedure rewrites the call sites your source never names: the client stub a page calls, the dispatch name, the re-export a projection made. A spelling it cannot derive refuses the whole rename rather than doing half of it.",
             path: "compiler/vyrn-lsp/src/rename.rs",

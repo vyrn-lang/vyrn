@@ -1182,11 +1182,15 @@ impl Frame {
         Some(f.vars.len() - 1)
     }
 
-    /// Notes that the variable of note `k` holds no value from here on.
-    pub fn var_gone(&mut self, k: usize) {
+    /// Notes that the variable of note `k` holds no value from here on, or from the first
+    /// call since `row`: the callee may release what it was handed.
+    pub fn var_gone(&mut self, k: usize, row: usize) {
         let here = self.body.len();
         if let Some(f) = &mut self.debug {
-            f.vars[k].to = f.vars[k].to.min(here);
+            let calls = |i: &Instruction| matches!(i, Instruction::Call(_));
+            let since = self.body.get(row..).unwrap_or_default();
+            let to = since.iter().position(calls).map_or(here, |at| row + at);
+            f.vars[k].to = f.vars[k].to.min(to);
         }
     }
 
