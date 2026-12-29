@@ -1,0 +1,29 @@
+compiler/vyrn-cli/tests/cost/lambdas.vyrn
+fn make(k: Int64) -> R
+    7           allocates `Array<Int64>`, `R`
+fn read(r: R) -> Int64
+   11           index check: the value of line 11 is read from a field, an element or module state, and the compiler keeps no facts about such reads
+fn turns(xs: Array<Int64>, n: Int64) -> Array<Int64>
+   40           index check: it needs the value of line 40 non-empty, and that value is the result of `turns(..)` at line 40, whose signature does not state it
+fn at(xs: Array<Int64>, i: Int64) -> Int64
+   44           index check: it needs `i >= 0`, and `i` is a parameter, so the function cannot know what its callers pass; add `where value >= 0` to `i`, and each call checks it where the caller cannot show it
+fn early(k: Int64) -> Int64
+   56           allocates `closure`
+fn main() -> Int64
+   62           allocates `Array<Int64>`
+   66           allocates `Array<Int64>`
+   67           index check: it needs `b.length >= 2`, and `b` is the result of `some(..)` at line 64, whose signature does not state it; index check: it needs `c.length >= 2`, and `c` is the result of `turns(..)` at line 65, whose signature does not state it
+summary: allocating rows 5 (0 in loops), growing rows 0 (0 in loops), copies 0 (0 in loops), checks kept 5 (0 in loops), checks proved 4 (2 in loops)
+  make: trap-free: yes; kernel: no, its effect set is alloc
+  read: trap-free: no, it keeps an index check at line 11; kernel: no, it is not trap-free
+  stamped: trap-free: no, it calls `Array.map` at line 16, which is not trap-free; kernel: no, its effect set is alloc
+    ensures xs.length <= result.length (inferred); each return shows it
+  some: trap-free: no, it calls `Array.filter` at line 21, which is not trap-free; kernel: no, its effect set is alloc
+  twice: trap-free: no, it calls `Array.map` at line 26, which is not trap-free; kernel: no, its effect set is alloc
+  turns: trap-free: no, it calls `Array.map` at line 40, which is not trap-free; kernel: no, its effect set is alloc
+  at: trap-free: no, it keeps an index check at line 44; kernel: no, it is not trap-free
+  picked: trap-free: no, it calls `Array.map` at line 49, which is not trap-free; kernel: no, its effect set is alloc
+    ensures xs.length <= result.length (inferred); each return shows it
+  early: trap-free: no, it calls a function value at line 58; kernel: no, its effect set is alloc
+  main: trap-free: no, it keeps an index check at line 67; kernel: no, its effect set is alloc
+  type R: invariant n >= 0 (inferred); every body that writes one shows it

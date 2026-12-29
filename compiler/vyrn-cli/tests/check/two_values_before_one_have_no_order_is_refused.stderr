@@ -1,0 +1,1 @@
+two_values_before_one_have_no_order_is_refused.vyrn:4:4: the proof of `through<O>` does not hold: `omega; bounds` finds no polynomial proof of `result`, at the goal `k == 0 |- rel0(a, c) >= 1`

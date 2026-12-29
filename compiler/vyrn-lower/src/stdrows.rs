@@ -185,6 +185,7 @@ impl Given {
             frames: j.frames.clone(),
             state: j.state.clone(),
             summary: j.summary.clone(),
+            carries: j.carries.clone(),
             calls: Vec::new(),
         };
         let key = (m.to_string(), hash, func.name.to_string());
@@ -1294,6 +1295,8 @@ impl<'t> Dec<'t> {
             frames,
             state,
             summary,
+            // Not stored: a function of std that hands keys on states so.
+            carries: Vec::new(),
             calls,
         };
         let fenced = Fenced {

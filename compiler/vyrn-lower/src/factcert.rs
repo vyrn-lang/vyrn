@@ -73,6 +73,10 @@ pub(crate) enum Given {
     /// `c` (post) answers whether `xs` (pre) holds the fact: a call of its
     /// order predicate.
     Answers { c: Name, xs: Name, held: Held },
+    /// `n` (post) is the literal `b`.
+    Bool { n: Name, b: bool },
+    /// `n` (post) is `!of`.
+    Not { n: Name, of: Name },
     /// `n` (post) holds the fact: a callee's result clause states it, which
     /// the callee's own judgment proves.
     Fact { n: Name, held: Held },
@@ -222,10 +226,17 @@ enum P {
         c: u32,
         b: bool,
     },
+    /// `of` is `!b` where `n` is `b`.
+    Flip {
+        n: u32,
+        b: bool,
+        of: u32,
+    },
     /// `arr x` holds the order predicate `w` at the order `ord` where `c` is
-    /// true.
+    /// `b`.
     Tells {
         c: u32,
+        b: bool,
         w: usize,
         ord: usize,
         x: u32,
@@ -376,16 +387,26 @@ pub(crate) fn settled(s: &Step) -> bool {
                     .iter()
                     .any(|g| matches!(g, Given::Copy { to, .. } if *to == n))
             };
-            // A fact a callee's clause gives is its own hypothesis.
+            // A fact a callee's clause gives, what a literal is and what a
+            // `!` answers are their own hypotheses.
             let mut post = post.clone();
             for g in given {
-                if let Given::Fact { n, held } = g {
-                    if let Some(hs) = post.held.get_mut(n) {
-                        hs.remove(held);
-                        if hs.is_empty() {
-                            post.held.remove(n);
+                match g {
+                    Given::Fact { n, held } => {
+                        if let Some(hs) = post.held.get_mut(n) {
+                            hs.remove(held);
+                            if hs.is_empty() {
+                                post.held.remove(n);
+                            }
                         }
                     }
+                    Given::Bool { n, b } if post.bools.get(n) == Some(b) => {
+                        post.bools.remove(n);
+                    }
+                    Given::Not { n, of } if post.nots.get(n) == Some(of) => {
+                        post.nots.remove(n);
+                    }
+                    _ => {}
                 }
             }
             pre.dead || (!post.dead && within(&post, pre, &|n| writes.contains(&n) || copied(n)))
@@ -415,7 +436,13 @@ fn within(a: &State, b: &State, touched: &dyn Fn(Name) -> bool) -> bool {
         && a.conds.iter().all(|(c, cs)| {
             !touched(*c) && cs.iter().flatten().all(atom) && b.conds.get(c) == Some(cs)
         })
-        && (a.tells.iter()).all(|(c, v)| !touched(*c) && !touched(v.0) && b.tells.get(c) == Some(v))
+        && (a.tells.iter()).all(|(c, xs)| {
+            !touched(c.0)
+                && xs.iter().all(|(n, _)| !touched(*n))
+                && b.tells.get(c).is_some_and(|ys| xs.is_subset(ys))
+        })
+        && (a.nots.iter()).all(|(n, of)| !touched(*n) && !touched(*of) && b.nots.get(n) == Some(of))
+        && (a.bools.iter()).all(|(n, v)| !touched(*n) && b.bools.get(n) == Some(v))
         && (a.taken.iter()).all(|(t, v)| !touched(*t) && !touched(v.0) && b.taken.get(t) == Some(v))
 }
 
@@ -941,8 +968,13 @@ impl<'e, 's> Ob<'e, 's> {
                 let (bc, ty, lit) = (self.bool_of(c), self.bool_ty(), self.boolean(b));
                 self.eq(ty, bc, lit)
             }
-            P::Tells { c, w, ord, x } => {
-                let h = self.prop(&P::BoolIs { c, b: true })?;
+            P::Flip { n, b, of } => {
+                let h = self.prop(&P::BoolIs { c: n, b })?;
+                let body = self.prop(&P::BoolIs { c: of, b: !b })?;
+                self.arrow(h, body)
+            }
+            P::Tells { c, b, w, ord, x } => {
+                let h = self.prop(&P::BoolIs { c, b })?;
                 let body = self.prop(&P::Word { w, ord, x })?;
                 self.arrow(h, body)
             }
@@ -1014,23 +1046,40 @@ impl<'e, 's> Ob<'e, 's> {
                 );
                 self.hyps.push((P::Pop { a, b, t }, e));
             }
-            P::BoolIs { c, b: true } => {
-                let told: Vec<_> = (self.hyps.iter())
-                    .filter_map(|(p, t)| match *p {
-                        P::Tells { c: c2, w, ord, x } if c2 == c => {
-                            Some((P::Word { w, ord, x }, *t))
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                for (word, t) in told {
-                    let e = self.app(t, &[h]);
-                    self.hyps.push((word, e));
-                }
-            }
+            P::BoolIs { c, b } => self.answered(c, b, h),
             _ => {}
         }
         Ok(())
+    }
+
+    /// Adds what `c = b`, which `h` proves, gives: each fact told of it, and
+    /// the answer of the name `c` is the `!` of.
+    fn answered(&mut self, c: u32, b: bool, h: ExprId) {
+        let given: Vec<_> = (self.hyps.iter())
+            .filter_map(|(p, t)| match *p {
+                P::Tells {
+                    c: c2,
+                    b: b2,
+                    w,
+                    ord,
+                    x,
+                } if (c2, b2) == (c, b) => Some((P::Word { w, ord, x }, *t)),
+                P::Flip { n, b: b2, of } if (n, b2) == (c, b) => {
+                    Some((P::BoolIs { c: of, b: !b }, *t))
+                }
+                _ => None,
+            })
+            .collect();
+        for (p, t) in given {
+            if self.find(&p).is_some() {
+                continue;
+            }
+            let e = self.app(t, &[h]);
+            self.hyps.push((p.clone(), e));
+            if let P::BoolIs { c, b } = p {
+                self.answered(c, b, e);
+            }
+        }
     }
 
     // Steps.
@@ -1223,14 +1272,25 @@ impl<'e, 's> Ob<'e, 's> {
                 }
             }
         }
-        for (c, (xs, h)) in &st.tells {
-            let (c, x) = (at(*c, self), at(*xs, self));
-            out.push(P::Tells {
-                c,
-                w: h.word,
-                ord: h.order,
-                x,
-            });
+        for ((c, b), facts) in &st.tells {
+            for (xs, h) in facts {
+                let (c, x) = (at(*c, self), at(*xs, self));
+                out.push(P::Tells {
+                    c,
+                    b: *b,
+                    w: h.word,
+                    ord: h.order,
+                    x,
+                });
+            }
+        }
+        for (n, of) in &st.nots {
+            let (n, of) = (at(*n, self), at(*of, self));
+            out.extend([true, false].map(|b| P::Flip { n, b, of }));
+        }
+        for (n, b) in &st.bools {
+            let c = at(*n, self);
+            out.push(P::BoolIs { c, b: *b });
         }
         for (t, (xs, _, none)) in &st.taken {
             let (x, y) = (at(*t, self), at(*xs, self));
@@ -1282,10 +1342,20 @@ impl<'e, 's> Ob<'e, 's> {
             }
             Given::Answers { c, xs, held } => vec![P::Tells {
                 c: qv(c, self, pre),
+                b: true,
                 w: held.word,
                 ord: held.order,
                 x: qv(xs, self, pre),
             }],
+            Given::Bool { n, b } => vec![P::BoolIs {
+                c: qv(n, self, pre),
+                b,
+            }],
+            Given::Not { n, of } => {
+                let of = pv(of, self);
+                let n = qv(n, self, pre);
+                vec![P::Flip { n, b: true, of }, P::Flip { n, b: false, of }]
+            }
             Given::Fact { n, held } => vec![P::Word {
                 w: held.word,
                 ord: held.order,
@@ -1381,7 +1451,10 @@ impl<'e, 's> Ob<'e, 's> {
             }
             P::Small(x) => self.small_of(x),
             P::Rel(r) => self.rel(r),
-            P::Cond { c, yes, rel } => self.cond(c, yes, rel),
+            P::Cond { c, yes, rel } => {
+                (self.cond(c, yes, rel)).or_else(|| self.under(c, yes, &P::Rel(rel)))
+            }
+            P::Tells { c, b, w, ord, x } => self.under(c, b, &P::Word { w, ord, x }),
             P::NoneEmpties { t, xs } => {
                 let (a, hp) = self.pop_into(xs, t)?;
                 let (aa, b, o) = (self.arr_of(a), self.arr_of(xs), self.opt_of(t));
@@ -1563,6 +1636,26 @@ impl<'e, 's> Ob<'e, 's> {
         };
         let out = (self.canon(stated) == self.canon(rel)).then_some(fact)?;
         Some(self.bind(false, &[h], out))
+    }
+
+    /// `c = b -> goal`: from the other answer, which `c` has, or from what
+    /// `c = b` gives.
+    fn under(&mut self, c: u32, b: bool, goal: &P) -> Option<ExprId> {
+        let not = self.find(&P::BoolIs { c, b: !b });
+        let hyps = self.hyps.len();
+        self.hyp(P::BoolIs { c, b }).ok()?;
+        let h = self.hyps[hyps].1;
+        let pf = match not {
+            Some(not) => {
+                let (y, p) = (self.bool_of(c), self.prop(goal).ok());
+                let (yes, no) = if b { (h, not) } else { (not, h) };
+                p.map(|p| self.seq("std.seqmodel.bothTrueFalse", &[y, p, yes, no]))
+            }
+            None => self.prove(goal),
+        };
+        self.hyps.truncate(hyps);
+        self.unbind(&[h]);
+        Some(self.bind(false, &[h], pf?))
     }
 
     /// `r` in its canonical order's direction.
@@ -1979,17 +2072,30 @@ pub struct Modeled {
     /// The type key of the `impl` the member is declared in, and its name.
     pub owner: &'static str,
     pub member: &'static str,
-    /// The model's receiver after the call, of the receiver before, the key
-    /// and, where `valued`, a value of any choice. Only the test that checks
-    /// each entry reads these three.
+    /// The model of the call and what it is a function of. Only the test
+    /// that checks each entry reads these three.
     #[cfg_attr(not(test), allow(dead_code))]
-    write: &'static str,
+    model: &'static str,
     #[cfg_attr(not(test), allow(dead_code))]
-    valued: bool,
+    of: Of,
     /// The theorem whose statement is each part of the clause over the
-    /// model, in the clause's order: its atoms, then its frames.
+    /// model: its atoms, its frames, its implications, what it states of
+    /// every element of the result, then what it states at each key.
     #[cfg_attr(not(test), allow(dead_code))]
     theorems: &'static [&'static str],
+}
+
+/// What the model of a [`Modeled`] member takes and answers. Each takes the
+/// receiver before the call.
+#[cfg_attr(not(test), allow(dead_code))]
+enum Of {
+    /// The key and, where `valued`, a value of any choice; the receiver after
+    /// the call.
+    Update { valued: bool },
+    /// The key; the result, with the receiver as it was.
+    Read,
+    /// The receiver alone; the result, with the receiver as it was.
+    Whole,
 }
 
 /// Every std intrinsic whose clause is a theorem of its model.
@@ -1997,16 +2103,30 @@ pub const MODELED: &[Modeled] = &[
     Modeled {
         owner: "Map",
         member: "atSet",
-        write: "std.mapmodel.set",
-        valued: true,
+        model: "std.mapmodel.set",
+        of: Of::Update { valued: true },
         theorems: &["std.mapmodel.hasSetSelf", "std.mapmodel.hasSetOther"],
     },
     Modeled {
         owner: "Map",
         member: "remove",
-        write: "std.mapmodel.remove",
-        valued: false,
+        model: "std.mapmodel.remove",
+        of: Of::Update { valued: false },
         theorems: &["std.mapmodel.hasRemoveSelf", "std.mapmodel.hasRemoveOther"],
+    },
+    Modeled {
+        owner: "Map",
+        member: "at",
+        model: "std.mapmodel.get",
+        of: Of::Read,
+        theorems: &["std.mapmodel.hasNotNone"],
+    },
+    Modeled {
+        owner: "Map",
+        member: "keys",
+        model: "std.mapmodel.keyList",
+        of: Of::Whole,
+        theorems: &["std.mapmodel.hasEachKey", "std.mapmodel.eachKeyIsListed"],
     },
 ];
 
@@ -2021,8 +2141,14 @@ impl Certifier {
     /// clause read over the model: each atom `f(self, k)` as the model's
     /// function over the receiver after the call, `old(self)` as the receiver
     /// before, and each frame as `forall j, j ≠ k -> g(after, j) = g(before, j)`.
+    /// An array the call answers is the model's list, so `all(i.., f(value[i]))`
+    /// is `forall j, inList(value, j) -> f(j)`, and `any(i.., value[i] == j)`
+    /// is `inList(value, j)`.
     pub fn models(&mut self, f: &vyrn_frontend::ast::Function, m: &Modeled) -> Result<(), String> {
-        use vyrn_frontend::core::check::{frames, opaques, Head, Term as Element};
+        use vyrn_frontend::core::check::{
+            carries, frames, implications, opaques, Ensures, Head, Implied, Keyed, Opaque,
+            Term as Element, To,
+        };
         let decls: HashMap<String, vyrn_frontend::ast::TypeDecl> = HashMap::new();
         let orders = vyrn_frontend::order::Names::default();
         let atoms = opaques(f, &decls, &orders).map_err(|(_, r)| r.render())?;
@@ -2047,16 +2173,23 @@ impl Certifier {
         let k = ob.local(key);
         let mut binders = vec![key, val];
         binders.extend(same);
-        binders.extend([before, k]);
-        let mut write = vec![key, val, inst, before, k];
-        if m.valued {
+        binders.push(before);
+        let mut call = vec![key, val, inst, before];
+        if !matches!(m.of, Of::Whole) {
+            binders.push(k);
+            call.push(k);
+        }
+        if matches!(m.of, Of::Update { valued: true }) {
             let v = ob.local(val);
             binders.push(v);
-            write.push(v);
+            call.push(v);
         }
-        let write_fn = ob.at(m.write);
-        let after = ob.app(write_fn, &write);
-        // A name of the clause: `self` after the call, `old(self)` and `k`.
+        let call_fn = ob.at(m.model);
+        let answer = ob.app(call_fn, &call);
+        let update = matches!(m.of, Of::Update { .. });
+        let after = if update { answer } else { before };
+        // A name of the clause: the result, `self` after the call, `k` and
+        // `old(self)`.
         let name = |e: &Element| match e {
             Element::Side(s) => match s.alone() {
                 Some(o) if o.part.is_none() => match o.of {
@@ -2068,8 +2201,9 @@ impl Certifier {
             _ => None,
         };
         let term = |i: usize| match i {
+            0 if !update => Some(answer),
             1 => Some(after),
-            2 => Some(k),
+            2 if params > 1 => Some(k),
             i if i == 1 + params => Some(before),
             _ => None,
         };
@@ -2086,11 +2220,15 @@ impl Certifier {
         };
         let mut parts = Vec::new();
         let bool_ty = ob.bool_ty();
-        for (_, s) in &atoms {
-            let o = &s.atom;
+        // `o`, where the argument at `at.0` is `at.1`.
+        let atom = |o: &Opaque, at: Option<(usize, ExprId)>, ob: &mut Ob| {
             let def = model(&o.head)
                 .ok_or_else(|| format!("an atom the model does not define: {:?}", o.head))?;
-            let args = (o.args.iter().map(|a| name(a).and_then(term)))
+            let arg = |(i, a)| match at {
+                Some((k, j)) if k == i => Some(j),
+                _ => name(a).and_then(term),
+            };
+            let args = (o.args.iter().enumerate().map(arg))
                 .collect::<Option<Vec<_>>>()
                 .ok_or("an argument the model does not name")?;
             let mut all = vec![key, val, inst];
@@ -2098,7 +2236,10 @@ impl Certifier {
             let def = ob.at(def);
             let lhs = ob.app(def, &all);
             let rhs = ob.boolean(!o.neg);
-            parts.push(ob.eq(bool_ty, lhs, rhs));
+            Ok::<_, String>(ob.eq(bool_ty, lhs, rhs))
+        };
+        for (_, s) in &atoms {
+            parts.push(atom(&s.atom, None, &mut ob)?);
         }
         for fr in &frames {
             let def = model(&fr.atom.head).ok_or("a frame the model does not define")?;
@@ -2131,6 +2272,51 @@ impl Certifier {
             };
             parts.push(ob.bind(true, &[j], body));
             ob.unbind(&[j]);
+        }
+        for i in implications(f, &decls, &orders).map_err(|(_, r)| r.render())? {
+            let (Some(("None", 0)), [then]) = (Implied::variant(&i.when), &i.then[..]) else {
+                return Err(format!(
+                    "an implication the model does not read: {}",
+                    i.says
+                ));
+            };
+            let some = ob.at("std.option.Option");
+            let some = ob.app(some, &[val]);
+            let none = ob.at("std.option.Option.None");
+            let none = ob.app(none, &[val]);
+            let when = ob.eq(some, answer, none);
+            let then = atom(&then.atom, None, &mut ob)?;
+            parts.push(ob.arrow(when, then));
+        }
+        // `forall j, from(j) -> to(j)`, a side with no atom as `j` an element
+        // of the result.
+        let each = |from: Option<&Keyed>, to: Option<&Keyed>, ob: &mut Ob| {
+            let j = ob.local(key);
+            let side = |k: Option<&Keyed>, ob: &mut Ob| match k {
+                Some(k) => atom(&k.atom, Some((k.key, j)), ob),
+                None => {
+                    let def = ob.at("std.mapmodel.inList");
+                    let held = ob.app(def, &[key, inst, answer, j]);
+                    let on = ob.boolean(true);
+                    Ok(ob.eq(bool_ty, held, on))
+                }
+            };
+            let (from, to) = (side(from, ob)?, side(to, ob)?);
+            let body = ob.arrow(from, to);
+            let all = ob.bind(true, &[j], body);
+            ob.unbind(&[j]);
+            Ok::<_, String>(all)
+        };
+        for b in Ensures::bounded(f, &decls, &orders) {
+            let (o, at) = b.each().ok_or("a quantifier the model does not read")?;
+            parts.push(each(None, Some(&Keyed::of(&o, at)), &mut ob)?);
+        }
+        for c in carries(f, &decls, &orders) {
+            let to = match &c.to {
+                To::Holds(k) => Some(k),
+                To::Element => None,
+            };
+            parts.push(each(Some(&c.from), to, &mut ob)?);
         }
         if parts.len() != m.theorems.len() {
             return Err(format!(
@@ -2176,8 +2362,8 @@ impl Modeled {
 mod tests {
     use super::*;
 
-    /// `Map`'s `atSet` and `remove` state their clauses as postulates of a
-    /// builtin; each part is the statement of a theorem of std/mapmodel.
+    /// The members of `Map` the compiler carries out state their clauses with
+    /// no body to prove them; each part is the statement of a theorem of std/mapmodel.
     #[test]
     fn each_modeled_clause_is_its_theorem() {
         let mut c = Certifier {
