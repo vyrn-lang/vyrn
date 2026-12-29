@@ -12512,13 +12512,15 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 m.as_deref().is_some_and(|k| std.contains(k))
             };
             let served_jobs = (states.iter().filter(|s| s.answered().is_some())).map(|s| &s.job);
-            let mut foreign: Vec<bool> = refs.iter().map(|b| lazy(&b.file)).collect();
-            foreign.resize(judged.frames.len(), false);
+            let mut files: Vec<_> = refs.iter().map(|b| &b.file).collect();
+            files.resize(judged.frames.len(), &None);
             for ((job, at), (_, frames)) in served_jobs.clone().zip(served_at).zip(&late) {
-                foreign[*at..*at + frames.len()].fill(lazy(job.module()));
+                files[*at..*at + frames.len()].fill(job.module());
             }
+            let foreign: Vec<bool> = files.iter().map(|f| lazy(f)).collect();
             let sources = crate::effects::Sources {
                 bodies: refs,
+                files: &files,
                 foreign: &foreign,
                 decls: own.proto.types(),
             };

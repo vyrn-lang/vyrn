@@ -124,6 +124,8 @@ pub struct Judged<'a> {
 pub struct Sources<'a> {
     /// The bodies of the first frames, in their order.
     pub bodies: &'a [&'a Body],
+    /// Per frame, the module it is in, a served frame's included.
+    pub files: &'a [&'a Option<vyrn_frontend::ast::Name>],
     /// Per frame, whether it is outside the program's own modules.
     pub foreign: &'a [bool],
     pub decls: &'a HashMap<String, TypeDecl>,
@@ -471,7 +473,7 @@ impl Judged<'_> {
         }
         let text = |s: &str| Hole::Text(s.to_string());
         let place = |frame: usize, line: usize| {
-            let file = |j: usize| src.bodies.get(j).and_then(|b| b.file.as_deref());
+            let file = |j: usize| src.files[j].as_deref();
             match file(frame) {
                 Some(f) if file(from) != Some(f) => {
                     let shown = vyrn_frontend::loader::shown_key(f, None);
