@@ -1,0 +1,29 @@
+import { Asc, sorted } from "std/order"
+
+fn small(x: Int64) -> Bool {
+    return x < 9
+}
+
+fn first(xs: Array<Int64> where sorted<Asc<Int64>>(value), n: Int64 where small(value)) -> Int64 {
+    return xs.length + n
+}
+
+/// `ok` is true only where a turn found both.
+fn go(xs: Array<Int64>, n: Int64) -> Int64 {
+    let mut ok = false
+    let mut i = 0
+    while i < n {
+        if sorted<Asc<Int64>>(xs) && small(n) {
+            ok = true
+        }
+        i = i + 1
+    }
+    if ok {
+        return first(xs, n)
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    return go([1, 2], 3)
+}

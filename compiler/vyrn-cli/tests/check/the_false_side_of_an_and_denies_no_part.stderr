@@ -1,0 +1,2 @@
+the_false_side_of_an_and_denies_no_part.vyrn:14:0: the call to `first` needs `small(value)`, and nothing shows it holds here
+the_false_side_of_an_and_denies_no_part.vyrn:14:0: `first` needs `sorted<Asc<Int64>>` of `xs`, and nothing shows it holds

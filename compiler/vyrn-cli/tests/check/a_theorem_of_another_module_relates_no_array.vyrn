@@ -1,0 +1,7 @@
+import { tie } from "./relations/tie"
+/// `tieSelf` is in the other module, and no check of this file proves it.
+fn f(xs: modify Array<Int64>) -> Unit where tie(xs, old(xs)) {
+} proof {
+    case result => omega
+}
+fn main() -> Int64 { return 0 }

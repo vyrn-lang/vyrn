@@ -1,0 +1,1 @@
+a_falling_array_s_last_value_bounds_nothing_is_refused.vyrn:13:4: the proof of `below` does not hold: `omega; bounds` finds no polynomial proof of `result`, at the goal `xs.length >= 1, the value of line 14 >= 1, key > xs[xs.length - 1], k >= 0, xs.length > k |- key > xs[k]`

@@ -1,0 +1,20 @@
+// A map literal stores its entries in order, so it holds each key it writes,
+// a number, a String or a name, and a copy holds them too.
+import { Key } from "std/keys"
+
+fn at(m: Map<Int64, Int64>, k: Key<m>) -> Int64 {
+    return m.get(k)
+}
+
+fn of(m: Map<String, Int64>, k: Key<m>) -> Int64 {
+    return m.get(k)
+}
+
+fn main() -> Int64 {
+    let k = 9
+    let m: Map<Int64, Int64> = [17: 1, 42: 2, 17: 5]
+    let one: Map<Int64, Int64> = [k: 3]
+    let named: Map<String, Int64> = ["a": 1, "b": 2]
+    let copied = named.copy()
+    return at(m, 42) + at(m, 17) + at(one, k) + of(named, "a") + of(copied, "b") - 13
+}

@@ -1,0 +1,1 @@
+an_array_of_records_is_not_related_to_what_it_was.vyrn:5:4: the proof of `f` does not hold: `vcgen` reads no body with a call that relates an array to its `old(..)` where an element is not one word: a String and a record are not

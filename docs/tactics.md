@@ -96,7 +96,7 @@ bounds
 
 Closes a goal of a function's `proof` block from its premises and their products. A theorem cannot use it.
 
-Used in [squarefits.vyrn](../examples/squarefits.vyrn).
+Used in [search.vyrn](../examples/search.vyrn), [squarefits.vyrn](../examples/squarefits.vyrn).
 
 ## decide
 

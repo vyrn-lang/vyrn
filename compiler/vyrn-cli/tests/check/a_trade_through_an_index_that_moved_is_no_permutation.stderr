@@ -1,0 +1,1 @@
+a_trade_through_an_index_that_moved_is_no_permutation.vyrn:4:4: the proof of `astray` does not hold: `omega` finds no linear proof of `result`, at the goal `old(xs.length) >= 3, any value >= 1, old(xs.length) == xs.length, xs.length >= 3 |- any value >= 1`

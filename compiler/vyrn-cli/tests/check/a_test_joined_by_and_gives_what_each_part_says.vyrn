@@ -1,0 +1,25 @@
+import { Asc, sorted } from "std/order"
+
+fn small(x: Int64) -> Bool {
+    return x < 9
+}
+
+fn first(xs: Array<Int64> where sorted<Asc<Int64>>(value), n: Int64 where small(value)) -> Int64 {
+    return xs.length + n
+}
+
+/// Each part of `&&` holds where the whole does.
+fn go(xs: Array<Int64>, n: Int64) -> Int64 {
+    if xs.length > 0 && sorted<Asc<Int64>>(xs) && small(n) {
+        return first(xs, n)
+    }
+    let ok = small(n) && n > 1 && sorted<Asc<Int64>>(xs)
+    if ok {
+        return first(xs, n)
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    return go([1, 2], 3)
+}

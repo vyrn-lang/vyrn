@@ -1041,6 +1041,10 @@ rules! {
         "the result clause of `{name}` keeps every key of `{state}`, and a write \
         of `{state}` before this return may add or drop one: only a write \
         whose callee keeps every key, or one at a key `{state}` holds, keeps them";
+    CarryUnshown { name, says }
+        "the result clause of `{name}` states `{says}` for every `j`, and this \
+        return does not show it: a call whose clause states it, or a `for` over \
+        every key that ends each turn with it, does";
     FactUnproved { why }
         "the logic kernel accepts no proof of a fact the judgment derives here: {why}";
     ResultFactBroken { name, word, order, write, at }
@@ -1073,7 +1077,7 @@ rules! {
         over `Int64`, joined by `&&` and `||` and negated by `!`";
     OldOutside {}
         "`old(e)` is the value of `e` where a call starts, so only a result clause \
-        names it";
+        names it, and a loop's rule where a call takes `old(xs)` of a `modify` parameter";
     MeasureForm { line }
         "the loop on line {line} states at most one measure, `decreases(m)` with `m` an \
         `Int64` sum of its names and integer literals";
@@ -1334,11 +1338,13 @@ rules! {
         "a `forall` stands only as a frame conjunct of a result clause: \
         `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or \
         `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a \
-        parameter and `s` a `modify` parameter";
+        parameter and `s` a `modify` parameter, or as what the result has at \
+        each key of an argument, `forall j: K, f(s, j) ==> g(value, j)`";
     BoundedForm {}
         "a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a \
         conjunct of a loop invariant or a result clause, guarded by `value ==>` or \
-        `!value ==>` where the result is a `Bool`, and `P` is a conjunction of \
+        `!value ==>` where the result is a `Bool`, or by `value == N ==>` where \
+        `N` is a variant of it, as `None` is of an `Option`, and `P` is a conjunction of \
         comparisons of `Int64` sums and of calls that answer `Bool`, negated or not, \
         whose arguments are names and elements `xs[k]`, `xs[k + 1]` or `xs[k - 1]`";
     FrameOfBody { name }

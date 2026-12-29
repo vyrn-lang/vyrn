@@ -1,0 +1,18 @@
+// What `find` states of `ys` says nothing of `xs`.
+fn find(xs: Array<Int64>, key: Int64) -> Option<Int64> where value == None ==> all(k in 0..xs.length, xs[k] < key) {
+    let mut i = 0
+    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, xs[k] < key) && decreases(xs.length - i) {
+        if xs[i] >= key { return Some(i) }
+        i = i + 1
+    }
+    return None
+}
+
+fn below(xs: Array<Int64>, ys: Array<Int64>, key: Int64) -> Bool where value ==> all(k in 0..xs.length, xs[k] < key) {
+    return match find(ys, key) {
+        Some(i) => false,
+        None => true,
+    }
+}
+
+fn main() -> Int64 { return 0 }

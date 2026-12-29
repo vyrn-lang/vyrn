@@ -4934,7 +4934,7 @@ impl<'a> Checker<'a> {
                     o.atom.args.len(),
                     g.params.len()
                 )),
-                Some(g) if self.base(&g.ret) != Type::Bool => {
+                Some(g) if ![Type::Bool, Type::PROP].contains(&self.base(&g.ret)) => {
                     Some(format!("which answers `{}`", g.ret))
                 }
                 Some(g) => (g.params.iter())
@@ -10997,7 +10997,17 @@ impl<'a> Checker<'a> {
         });
         match unbound {
             Some(name) => Err(cerr!(line, InvariantBinds, line, name)),
-            None => Ok(Self::local_names(e, scope)),
+            None => {
+                let mut names = Self::local_names(e, scope);
+                for p in crate::core::check::olds_in(e) {
+                    let f = self.declared(&self.frame.borrow().name);
+                    let param = f.and_then(|f| f.params.iter().find(|q| q.name == p));
+                    if let Some(q) = param.filter(|q| q.capability == Capability::Modify) {
+                        names.push((crate::core::check::old_name(&p), q.ty.clone()));
+                    }
+                }
+                Ok(names)
+            }
         }
     }
 
