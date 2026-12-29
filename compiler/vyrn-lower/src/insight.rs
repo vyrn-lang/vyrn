@@ -77,6 +77,9 @@ pub enum Kind {
     /// bound (`where K: LawfulHash => ..`) the call's types do not meet: the
     /// callee as spelled, and the bound and the type no impl gives it.
     Unstated(String, String),
+    /// A call whose kernel reads an array no device holds ([`crate::sends`]), so each run copies
+    /// it there: the array's name.
+    Sends(String),
 }
 
 /// What a fact does, in the order a reader asks: what is copied, what is
@@ -101,6 +104,8 @@ pub enum Verb {
     /// A call whose result clause holds only under a bound its types do not
     /// meet, so it states nothing here.
     Unstated,
+    /// A call whose kernel gets a copy of an array.
+    Sends,
 }
 
 impl Verb {
@@ -118,6 +123,7 @@ impl Verb {
             Verb::Erases => "call erased",
             Verb::Backtracks => "backtracks",
             Verb::Unstated => "clause unstated",
+            Verb::Sends => "sends",
         }
     }
 
@@ -139,6 +145,7 @@ impl Verb {
                 | Verb::Erases
                 | Verb::Backtracks
                 | Verb::Unstated
+                | Verb::Sends
         )
     }
 }
@@ -155,6 +162,7 @@ impl Kind {
             Kind::Stays(..) => Some(Verb::Stays),
             Kind::Backtracks => Some(Verb::Backtracks),
             Kind::Unstated(..) => Some(Verb::Unstated),
+            Kind::Sends(_) => Some(Verb::Sends),
             Kind::Check { kept, refused, .. } => match (kept, refused) {
                 (_, true) => Some(Verb::Refuses),
                 (true, false) => Some(Verb::Keeps),
@@ -474,6 +482,47 @@ pub fn declared(program: &Program, id: FnId) -> FnId {
         .map_or(id, FnId::nth)
 }
 
+/// The arrays each call of the root file copies to a device ([`Kind::Sends`]), with the source
+/// function: of every instance, because the device may be a type parameter.
+fn sends(program: &Program, world: &World) -> Vec<(FnId, Fact)> {
+    let rows = world.fn_rows();
+    let sends = crate::sends::Sends::of(world);
+    let mut out = Vec::new();
+    if sends.is_empty() {
+        return out;
+    }
+    for i in 0..rows.len() {
+        let Some(body) = world.body_at(FnId::nth(i)).filter(|b| b.file.is_none()) else {
+            continue;
+        };
+        let holder = body.name.split("@lambda").next().unwrap_or_default();
+        let Some(source) = (world.fn_id(holder))
+            .map(|h| rows[h.index()].generic.as_ref().map_or(h, |g| g.0))
+            .filter(|s| s.index() < program.functions.len())
+        else {
+            continue;
+        };
+        for (s, depth) in vyrn_frontend::core::rows(&body.stmts) {
+            let line = match s {
+                St::Let(n, _) => body.names[n.index()].line,
+                St::Do { line, .. } => *line,
+                _ => continue,
+            };
+            for n in sends.copied(world, body, s) {
+                let fact = Fact {
+                    line: line as u32,
+                    ordinal: 0,
+                    depth,
+                    span: s.span(&body.names),
+                    kind: Kind::Sends(body.spoken(n).to_string()),
+                };
+                out.push((source, fact));
+            }
+        }
+    }
+    out
+}
+
 /// The facts of each function the root file declares ([`root_frames`]), as
 /// `(source function, facts)`, a lifted lambda and a default counted with
 /// their function. A
@@ -487,6 +536,15 @@ pub fn root(program: &Program, world: &World) -> Vec<(FnId, Vec<Fact>)> {
         match out.iter_mut().find(|r| r.0 == s) {
             Some(r) => r.1.extend(facts),
             None => out.push((s, facts)),
+        }
+    }
+    for (s, fact) in sends(program, world) {
+        let s = declared(program, s);
+        match out.iter_mut().find(|r| r.0 == s) {
+            // Each instance of a generic function runs on a device of its own.
+            Some(r) if r.1.contains(&fact) => {}
+            Some(r) => r.1.push(fact),
+            None => out.push((s, vec![fact])),
         }
     }
     out.into_iter()
@@ -620,6 +678,7 @@ impl CostRow {
             Verb::Erases => format!("{nouns} erased"),
             Verb::Backtracks => format!("{nouns} backtracks"),
             Verb::Unstated => format!("{nouns} clause not stated"),
+            Verb::Sends => format!("copies {nouns} to the device"),
         }
     }
 
@@ -646,6 +705,14 @@ impl CostRow {
             Verb::Erases => (|n| format!("`{n}(..)` erased"), ""),
             Verb::Backtracks => (|n| format!("`{n}` backtracks"), ": "),
             Verb::Unstated => (|n| format!("`{n}(..)` states no clause"), ": "),
+            // A value with no name is words: `the value of line 3`.
+            Verb::Sends => (
+                |n| match n.contains(' ') {
+                    true => n.to_string(),
+                    false => format!("`{n}`"),
+                },
+                "",
+            ),
         };
         (self.whats.iter())
             .map(|(noun, why, at)| CostItem {
@@ -680,6 +747,10 @@ impl CostRow {
             Verb::Stays => format!("call kept: {}", items.join("; ")),
             Verb::Proves | Verb::Erases => items.join("; "),
             Verb::Backtracks | Verb::Unstated => items.join("; "),
+            Verb::Sends => format!(
+                "each run on a GPU copies {} there, because no device holds it",
+                items.join(", ")
+            ),
         }
     }
 }
@@ -725,6 +796,7 @@ pub fn table(
                 Kind::Erased(c) => (None, (c.clone(), String::new())),
                 Kind::Backtracks => (None, ("=~".to_string(), BACKTRACKS.to_string())),
                 Kind::Unstated(c, why) => (None, (c.clone(), why.clone())),
+                Kind::Sends(name) => (None, (name.clone(), String::new())),
             };
             if let Some(slot) = slot {
                 tally[slot].0 += 1;

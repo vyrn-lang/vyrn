@@ -35,7 +35,7 @@ const PROVED: &str = "\u{21d2}";
 fn blocks(verb: &str) -> bool {
     !matches!(
         verb,
-        KEPT | "check refused" | "call kept" | "backtracks" | "clause unstated"
+        KEPT | "check refused" | "call kept" | "backtracks" | "clause unstated" | "sends"
     ) && !PROOFS.contains(&verb)
 }
 

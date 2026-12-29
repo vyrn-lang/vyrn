@@ -28,6 +28,7 @@ mod pipeline;
 pub mod profile;
 pub mod provenance;
 pub mod rules;
+pub mod sends;
 pub mod stdrows;
 pub mod theorem;
 pub mod typed;

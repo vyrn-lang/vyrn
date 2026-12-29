@@ -523,7 +523,9 @@ compile, except `--contract`.
   A `=~` over a pattern with a backreference, an atomic group or a possessive
   repeat reads `` `=~` backtracks ``, with why its time has no linear bound.
   A call into a function of
-  another file counts that function's allocations at the calling line. A
+  another file counts that function's allocations at the calling line. A call
+  that runs a kernel names each array the kernel reads and no device holds, ``each
+  run on a GPU copies `xs` there``. A
   function with nothing to report is left out. The LSP's hover keeps the
   per-binding memory rows. After a `vyrn run --profile` of the same source and
   imports, each allocating, copying, growing or entering row also reads

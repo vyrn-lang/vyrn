@@ -63,7 +63,8 @@ print("\{sum} \{b[0]}")                          // `b` comes back here, once
 
 `dev.send(xs)` puts an array of the program's there, for more than one kernel to
 read. A `DeviceArray` never changes, so where it is shows in the time alone, and
-on `Cpu.threads()` it is an array.
+on `Cpu.threads()` it is an array. `vyrn why --cost` names each array a run
+copies.
 
 Twelve kernels in a row, the last a sum, native on Mesa's lavapipe with 4 cores,
 where a copy is one of memory to memory, best of 9, in microseconds on

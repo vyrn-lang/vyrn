@@ -981,6 +981,10 @@ blocks. In a kernel every array is on the device, so the checks of `at` are
 constants there. A worker has none of the buffers: a job that reads such an
 array fails, and the program runs it itself, as any job that fails.
 
+`vyrn why --cost` follows each lambda to the intrinsic (`vyrn-lower/src/sends.rs`)
+and names the arrays a run copies: those of a call's lambdas, and those a callee
+hands on. An array is held where its type's release calls `arrayForget`.
+
 `vyrn-cli/tests/spirv.rs` runs each kernel of
 `tests/spirv/kernels.vyrn` on every Vulkan device of the machine and compares
 each result with `vyrn run`, and runs the programs of `tests/gpu` with a GPU and
