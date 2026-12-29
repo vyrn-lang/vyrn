@@ -1,0 +1,78 @@
+{
+  "names": ["javascript", "js", "jsx", "mjs", "cjs"],
+  "files": ["js", "jsx", "mjs", "cjs"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "numbers": true,
+      "called": "function",
+      "capital": "type",
+      "built": "type",
+      "member": "property",
+      "words": {
+        "keyword": "async await break case catch class const continue debugger default delete do else export extends finally for from function get if import in instanceof let new of return set static super switch this throw try typeof var void while with yield",
+        "number": "true false null undefined NaN Infinity"
+      },
+      "rules": [
+        { "text": "//", "to": "text/line" },
+        { "text": "/*", "to": "text/block" },
+        { "text": "\"", "to": "text/string" },
+        { "text": "'", "to": "text/quoted" },
+        { "text": "{", "to": "braces" },
+        { "text": "`", "to": "template" },
+        { "text": "/", "to": "pattern", "when": "operand" },
+        { "text": "=>", "paint": "keyword" },
+        { "text": "@", "when": "letter", "paint": "function", "name": "function" },
+        { "text": "#!", "to": "text/line", "when": "first" },
+        { "text": "<", "when": "operand letter", "name": "tag", "to": "open" },
+        { "text": "<>", "when": "operand", "to": "children" }
+      ],
+      "label": "property",
+      "names": "$"
+    },
+    "braces": { "like": "code", "rules": [{"text": "}", "back": true}] },
+    "hole": { "like": "code", "rules": [{"text": "}", "paint": "mark", "back": true}] },
+    "template": {
+      "paint": "string",
+      "escape": "\\",
+      "rules": [
+        { "text": "`", "back": true },
+        { "text": "${", "paint": "mark", "to": "hole" }
+      ]
+    },
+    "pattern": {
+      "paint": "string",
+      "escape": "\\",
+      "line": true,
+      "rules": [
+        { "text": "/", "back": true },
+        { "text": "[", "to": "class" }
+      ]
+    },
+    "class": { "paint": "string", "escape": "\\", "line": true, "rules": [{"text": "]", "back": true}] },
+    "open": {
+      "named": "attribute",
+      "capital": "type",
+      "names": "-:.",
+      "rules": [
+        { "text": "/>", "back": true },
+        { "text": ">", "back": true, "to": "children" },
+        { "text": "\"", "to": "value" },
+        { "text": "'", "to": "value1" },
+        { "text": "{", "paint": "mark", "to": "hole" }
+      ]
+    },
+    "children": {
+      "plain": true,
+      "rules": [
+        { "text": "</", "back": true, "to": "close" },
+        { "text": "<", "when": "letter", "name": "tag", "to": "open" },
+        { "text": "<>", "to": "children" },
+        { "text": "{", "paint": "mark", "to": "hole" }
+      ]
+    },
+    "close": { "named": "tag", "capital": "type", "names": "-:.", "rules": [{"text": ">", "back": true}] },
+    "value": { "paint": "string", "rules": [{"text": "\"", "back": true}] },
+    "value1": { "paint": "string", "rules": [{"text": "'", "back": true}] }
+  }
+}

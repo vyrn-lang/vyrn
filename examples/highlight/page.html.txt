@@ -1,0 +1,2 @@
+<!doctype html>
+<body class=x><script type="module">let a = "</script><p>&amp; hi</p>

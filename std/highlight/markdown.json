@@ -1,0 +1,177 @@
+{
+  "names": ["markdown", "md"],
+  "files": ["md", "markdown"],
+  "start": "text",
+  "contexts": {
+    "text": {
+      "plain": true,
+      "escape": "\\",
+      "rules": [
+        { "text": "#", "when": "first", "to": "heading" },
+        { "text": ">", "when": "first", "paint": "mark" },
+        { "text": "- ", "when": "first", "paint": "mark" },
+        { "text": "* ", "when": "first", "paint": "mark" },
+        { "text": "+ ", "when": "first", "paint": "mark" },
+        { "text": "`", "to": "code" },
+        { "text": "``", "to": "code2" },
+        { "text": "**", "to": "strong" },
+        { "text": "*", "to": "emphasis", "when": "letter" },
+        { "text": "<!--", "to": "html/comment" },
+        { "text": "](", "paint": "mark", "to": "target" },
+        { "text": "[", "paint": "mark" },
+        { "text": "```js", "when": "first word", "paint": "comment", "to": "fence-javascript" },
+        { "text": "```jsx", "when": "first word", "paint": "comment", "to": "fence-javascript" },
+        { "text": "```javascript", "when": "first word", "paint": "comment", "to": "fence-javascript" },
+        { "text": "```ts", "when": "first word", "paint": "comment", "to": "fence-typescript" },
+        { "text": "```typescript", "when": "first word", "paint": "comment", "to": "fence-typescript" },
+        { "text": "```tsx", "when": "first word", "paint": "comment", "to": "fence-tsx" },
+        { "text": "```json", "when": "first word", "paint": "comment", "to": "fence-json" },
+        { "text": "```jsonc", "when": "first word", "paint": "comment", "to": "fence-json" },
+        { "text": "```css", "when": "first word", "paint": "comment", "to": "fence-css" },
+        { "text": "```html", "when": "first word", "paint": "comment", "to": "fence-html" },
+        { "text": "```vyrn", "when": "first word", "paint": "comment", "to": "fence-vyrn" },
+        { "text": "```vyx", "when": "first word", "paint": "comment", "to": "fence-vyx" },
+        { "text": "```rust", "when": "first word", "paint": "comment", "to": "fence-rust" },
+        { "text": "```rs", "when": "first word", "paint": "comment", "to": "fence-rust" },
+        { "text": "```go", "when": "first word", "paint": "comment", "to": "fence-go" },
+        { "text": "```python", "when": "first word", "paint": "comment", "to": "fence-python" },
+        { "text": "```py", "when": "first word", "paint": "comment", "to": "fence-python" },
+        { "text": "```sh", "when": "first word", "paint": "comment", "to": "fence-shell" },
+        { "text": "```bash", "when": "first word", "paint": "comment", "to": "fence-shell" },
+        { "text": "```shell", "when": "first word", "paint": "comment", "to": "fence-shell" },
+        { "text": "```console", "when": "first word", "paint": "comment", "to": "fence-console" },
+        { "text": "```c", "when": "first word", "paint": "comment", "to": "fence-c" },
+        { "text": "```cpp", "when": "first word", "paint": "comment", "to": "fence-cpp" },
+        { "text": "```yaml", "when": "first word", "paint": "comment", "to": "fence-yaml" },
+        { "text": "```yml", "when": "first word", "paint": "comment", "to": "fence-yaml" },
+        { "text": "```toml", "when": "first word", "paint": "comment", "to": "fence-toml" },
+        { "text": "```sql", "when": "first word", "paint": "comment", "to": "fence-sql" },
+        { "text": "```diff", "when": "first word", "paint": "comment", "to": "fence-diff" },
+        { "text": "```", "when": "first", "to": "fence" },
+        { "text": "~~~", "when": "first", "to": "tildes" }
+      ]
+    },
+    "heading": { "paint": "heading", "line": true },
+    "code": { "paint": "string", "rules": [{"text": "`", "back": true}], "line": true },
+    "code2": { "paint": "string", "rules": [{"text": "``", "back": true}], "line": true },
+    "strong": { "paint": "strong", "line": true, "rules": [{"text": "**", "back": true}] },
+    "emphasis": { "paint": "emphasis", "line": true, "rules": [{"text": "*", "back": true}] },
+    "target": { "paint": "link", "line": true, "rules": [{"text": ")", "paint": "mark", "back": true}] },
+    "fence": { "paint": "string", "rules": [{"text": "```", "when": "first", "back": true}] },
+    "tildes": { "paint": "string", "rules": [{"text": "~~~", "when": "first", "back": true}] },
+    "fence-javascript": {
+      "like": "javascript/code",
+      "rules": [
+        { "text": "```", "when": "first", "paint": "comment", "back": true, "through": true }
+      ]
+    },
+    "fence-typescript": {
+      "like": "typescript/code",
+      "rules": [
+        { "text": "```", "when": "first", "paint": "comment", "back": true, "through": true }
+      ]
+    },
+    "fence-tsx": {
+      "like": "tsx/code",
+      "rules": [
+        { "text": "```", "when": "first", "paint": "comment", "back": true, "through": true }
+      ]
+    },
+    "fence-json": {
+      "like": "json/code",
+      "rules": [
+        { "text": "```", "when": "first", "paint": "comment", "back": true, "through": true }
+      ]
+    },
+    "fence-css": {
+      "like": "css/code",
+      "rules": [
+        { "text": "```", "when": "first", "paint": "comment", "back": true, "through": true }
+      ]
+    },
+    "fence-html": {
+      "like": "html/markup",
+      "rules": [
+        { "text": "```", "when": "first", "paint": "comment", "back": true, "through": true }
+      ]
+    },
+    "fence-vyrn": {
+      "like": "vyrn/code",
+      "rules": [
+        { "text": "```", "when": "first", "paint": "comment", "back": true, "through": true }
+      ]
+    },
+    "fence-vyx": {
+      "like": "vyx/markup",
+      "rules": [
+        { "text": "```", "when": "first", "paint": "comment", "back": true, "through": true }
+      ]
+    },
+    "fence-rust": {
+      "like": "rust/code",
+      "rules": [
+        { "text": "```", "when": "first", "paint": "comment", "back": true, "through": true }
+      ]
+    },
+    "fence-go": {
+      "like": "go/code",
+      "rules": [
+        { "text": "```", "when": "first", "paint": "comment", "back": true, "through": true }
+      ]
+    },
+    "fence-python": {
+      "like": "python/code",
+      "rules": [
+        { "text": "```", "when": "first", "paint": "comment", "back": true, "through": true }
+      ]
+    },
+    "fence-shell": {
+      "like": "shell/code",
+      "rules": [
+        { "text": "```", "when": "first", "paint": "comment", "back": true, "through": true }
+      ]
+    },
+    "fence-console": {
+      "like": "console/output",
+      "rules": [
+        { "text": "```", "when": "first", "paint": "comment", "back": true, "through": true }
+      ]
+    },
+    "fence-c": {
+      "like": "c/code",
+      "rules": [
+        { "text": "```", "when": "first", "paint": "comment", "back": true, "through": true }
+      ]
+    },
+    "fence-cpp": {
+      "like": "cpp/code",
+      "rules": [
+        { "text": "```", "when": "first", "paint": "comment", "back": true, "through": true }
+      ]
+    },
+    "fence-yaml": {
+      "like": "yaml/code",
+      "rules": [
+        { "text": "```", "when": "first", "paint": "comment", "back": true, "through": true }
+      ]
+    },
+    "fence-toml": {
+      "like": "toml/code",
+      "rules": [
+        { "text": "```", "when": "first", "paint": "comment", "back": true, "through": true }
+      ]
+    },
+    "fence-sql": {
+      "like": "sql/code",
+      "rules": [
+        { "text": "```", "when": "first", "paint": "comment", "back": true, "through": true }
+      ]
+    },
+    "fence-diff": {
+      "like": "diff/patch",
+      "rules": [
+        { "text": "```", "when": "first", "paint": "comment", "back": true, "through": true }
+      ]
+    }
+  }
+}

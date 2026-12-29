@@ -1,0 +1,27 @@
+{
+  "names": ["java"],
+  "files": ["java"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "numbers": true,
+      "called": "function",
+      "capital": "type",
+      "built": "type",
+      "member": "property",
+      "words": {
+        "keyword": "abstract assert break case catch class continue default do else enum extends final finally for if implements import instanceof interface native new non-sealed package permits private protected public record return sealed static strictfp super switch synchronized this throw throws transient try var volatile while yield",
+        "type": "boolean byte char double float int long short void",
+        "number": "true false null"
+      },
+      "rules": [
+        { "text": "//", "to": "text/line" },
+        { "text": "/*", "to": "text/block" },
+        { "text": "\"", "to": "text/string" },
+        { "text": "'", "to": "text/quoted" },
+        { "text": "\"\"\"", "to": "text/triple" },
+        { "text": "@", "when": "letter", "paint": "function", "name": "function" }
+      ]
+    }
+  }
+}

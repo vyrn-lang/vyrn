@@ -1,0 +1,13 @@
+{
+  "names": ["dockerfile", "docker"],
+  "files": ["dockerfile", "containerfile"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "like": "shell/code",
+      "words": {
+        "keyword": "ADD ARG AS CMD COPY ENTRYPOINT ENV EXPOSE FROM HEALTHCHECK LABEL ONBUILD RUN SHELL STOPSIGNAL USER VOLUME WORKDIR"
+      }
+    }
+  }
+}

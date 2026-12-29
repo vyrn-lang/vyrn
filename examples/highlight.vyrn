@@ -1,0 +1,72 @@
+/// Colours a sample of each of some languages with `std/highlight`, and prints each coloured
+/// part with its class. Each text is also read line by line, as an editor reads it, which has
+/// to give the same parts.
+import { print } from "std/io"
+import { embedFile } from "std/embed"
+import { embedded as serviceTs } from embedFile("./highlight/service.ts.txt")
+import { embedded as listTsx } from embedFile("./highlight/list.tsx.txt")
+import { embedded as figureVyx } from embedFile("./highlight/figure.vyx.txt")
+import { embedded as pageHtml } from embedFile("./highlight/page.html.txt")
+import { embedded as parseRs } from embedFile("./highlight/parse.rs.txt")
+import { embedded as routePy } from embedFile("./highlight/route.py.txt")
+import { embedded as installSh } from embedFile("./highlight/install.sh.txt")
+import { embedded as notesMd } from embedFile("./highlight/notes.md.txt")
+import { embedded as rowJson } from embedFile("./highlight/row.json.txt")
+import { embedded as siteYaml } from embedFile("./highlight/site.yaml.txt")
+import { embedded as countSql } from embedFile("./highlight/count.sql.txt")
+import { Ink, Languages, hasLanguage, inkClasses, inkHtml, inksOf, languageOf, languagesIn, readOn, reading } from "std/highlight"
+import { languages } from languagesIn("std/highlight")
+
+/// The parts of `src`, read one line at a time.
+fn byLine(all: Languages, lang: String, src: String) -> Array<Ink> {
+    let mut out: Array<Ink> = []
+    let mut state = reading(all, lang)
+    let mut at = 0
+    for line in src.split("\n") {
+        let next = at + line.byteLength + 1
+        readOn(all, state, src, at, if next < src.byteLength { next } else { src.byteLength }, out)
+        at = next
+    }
+    return out
+}
+
+fn show(all: Languages, path: String, src: String) {
+    let lang = languageOf(all, path)
+    let classes = inkClasses()
+    let inks = inksOf(all, lang, src)
+    print("== \{path} is \{lang}")
+    let mut at = 0
+    let mut line = ""
+    for i in inks {
+        if src.substring(at, i.start).contains("\n") {
+            print(line)
+            line = ""
+        }
+        line = line + "\{classes[i.role]}[\{src.substring(i.start, i.stop)}] "
+        at = i.stop
+    }
+    print(line)
+    if inkHtml(src, byLine(all, lang, src)) != inkHtml(src, inks) {
+        print("read by line, it differs")
+    }
+}
+
+fn main() -> Int64 {
+    let all = languages()
+    show(all, "src/service.ts", serviceTs())
+    show(all, "List.tsx", listTsx())
+    show(all, "Figure.vyx", figureVyx())
+    show(all, "index.html", pageHtml())
+    show(all, "parse.rs", parseRs())
+    show(all, "route.py", routePy())
+    show(all, ".bashrc", installSh())
+    show(all, "NOTES.md", notesMd())
+    show(all, "row.json", rowJson())
+    show(all, "site.yaml", siteYaml())
+    show(all, "count.sql", countSql())
+    print(inkHtml("a < \"b\"", inksOf(all, "js", "a < \"b\"")))
+    // Unfinished text, no text and an unknown language are coloured as far as they go.
+    print(inkHtml("f(\"a", inksOf(all, "js", "f(\"a")))
+    print("[\{inkHtml("", inksOf(all, "js", ""))}] \{inkHtml("a & b", inksOf(all, "cobol", "a & b"))} \{hasLanguage(all, "cobol")} [\{languageOf(all, "a/README")}]")
+    return 0
+}

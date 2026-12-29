@@ -1,0 +1,43 @@
+{
+  "names": ["csharp", "cs", "c#"],
+  "files": ["cs"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "numbers": true,
+      "called": "function",
+      "capital": "type",
+      "member": "property",
+      "words": {
+        "keyword": "abstract as async await base break case catch checked class const continue default delegate do else enum event explicit extern finally fixed for foreach get goto if implicit in init interface internal is lock namespace new operator out override params partial private protected public readonly record ref required return sealed set sizeof static struct switch this throw try typeof unchecked unsafe using var virtual volatile when where while with yield",
+        "type": "bool byte char decimal double dynamic float int long nint nuint object sbyte short string uint ulong ushort void",
+        "number": "true false null"
+      },
+      "rules": [
+        { "text": "//", "to": "text/line" },
+        { "text": "/*", "to": "text/block" },
+        { "text": "\"", "to": "text/string" },
+        { "text": "'", "to": "text/quoted" },
+        { "text": "{", "to": "braces" },
+        { "text": "\"\"\"", "to": "text/triple" },
+        { "text": "$\"", "to": "filled" },
+        { "text": "@\"", "to": "verbatim" },
+        { "text": "#", "when": "first", "paint": "keyword", "name": "keyword" },
+        { "text": "=>", "paint": "keyword" }
+      ]
+    },
+    "braces": { "like": "code", "rules": [{"text": "}", "back": true}] },
+    "hole": { "like": "code", "rules": [{"text": "}", "paint": "mark", "back": true}] },
+    "filled": {
+      "paint": "string",
+      "escape": "\\",
+      "line": true,
+      "rules": [
+        { "text": "\"", "back": true },
+        { "text": "{{", "paint": "escape" },
+        { "text": "{", "paint": "mark", "to": "hole" }
+      ]
+    },
+    "verbatim": { "paint": "string", "rules": [{"text": "\"\""}, {"text": "\"", "back": true}] }
+  }
+}

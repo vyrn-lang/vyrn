@@ -1,0 +1,16 @@
+{
+  "names": ["text", "txt", "plain", "plaintext"],
+  "files": ["txt"],
+  "start": "none",
+  "contexts": {
+    "none": { "plain": true },
+    "line": { "paint": "comment", "line": true },
+    "block": { "paint": "comment", "rules": [{"text": "*/", "back": true}] },
+    "nested": { "paint": "comment", "rules": [{"text": "*/", "back": true}, {"text": "/*", "to": "nested"}] },
+    "string": { "paint": "string", "escape": "\\", "line": true, "rules": [{"text": "\"", "back": true}] },
+    "quoted": { "paint": "string", "escape": "\\", "line": true, "rules": [{"text": "'", "back": true}] },
+    "raw": { "paint": "string", "rules": [{"text": "'", "back": true}] },
+    "triple": { "paint": "string", "escape": "\\", "rules": [{"text": "\"\"\"", "back": true}] },
+    "ticks": { "paint": "string", "rules": [{"text": "`", "back": true}] }
+  }
+}

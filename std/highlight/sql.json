@@ -1,0 +1,27 @@
+{
+  "names": ["sql", "postgres", "mysql", "sqlite"],
+  "files": ["sql"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "numbers": true,
+      "called": "function",
+      "words": {
+        "keyword": "add all alter and as asc begin between by cascade case check column commit constraint create cross default delete desc distinct drop else end except exists foreign from full group having if in index inner insert intersect into is join key left like limit not null offset on or order outer primary references returning right rollback select set table then transaction trigger union unique update using values view when where with ADD ALL ALTER AND AS ASC BEGIN BETWEEN BY CASCADE CASE CHECK COLUMN COMMIT CONSTRAINT CREATE CROSS DEFAULT DELETE DESC DISTINCT DROP ELSE END EXCEPT EXISTS FOREIGN FROM FULL GROUP HAVING IF IN INDEX INNER INSERT INTERSECT INTO IS JOIN KEY LEFT LIKE LIMIT NOT NULL OFFSET ON OR ORDER OUTER PRIMARY REFERENCES RETURNING RIGHT ROLLBACK SELECT SET TABLE THEN TRANSACTION TRIGGER UNION UNIQUE UPDATE USING VALUES VIEW WHEN WHERE WITH",
+        "type": "bigint boolean bytea char date decimal double float int integer json jsonb numeric real serial smallint text time timestamp timestamptz uuid varchar BIGINT BOOLEAN BYTEA CHAR DATE DECIMAL DOUBLE FLOAT INT INTEGER JSON JSONB NUMERIC REAL SERIAL SMALLINT TEXT TIME TIMESTAMP TIMESTAMPTZ UUID VARCHAR",
+        "number": "true false TRUE FALSE"
+      },
+      "rules": [
+        { "text": "--", "to": "text/line" },
+        { "text": "/*", "to": "text/block" },
+        { "text": "'", "to": "string" },
+        { "text": "\"", "to": "name" },
+        { "text": "$", "paint": "parameter", "name": "parameter" },
+        { "text": ":", "when": "letter", "paint": "parameter", "name": "parameter" },
+        { "text": "::" }
+      ]
+    },
+    "string": { "paint": "string", "rules": [{"text": "''", "paint": "escape"}, {"text": "'", "back": true}] },
+    "name": { "paint": "property", "rules": [{"text": "\"", "back": true}] }
+  }
+}

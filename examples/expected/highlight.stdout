@@ -1,0 +1,67 @@
+== src/service.ts is typescript
+k[import] k[type] t[ReactNode] k[from] s["react"] 
+k[type] t[Status] s["open"] s['merged'] 
+c[/** A doc.] 
+c[ * more */] 
+k[export] k[class] t[A] t[T] k[extends] t[Foo] k[private] vd[x] t[number] n[0x1f] k[get] t[string] k[void] k[return] s[/a[/]b] n[\/] s["/] f[test] n[1_000.5e-3] n[2] k[this] vd[x] f[y] s[`t ] i[${] s[`in ] i[${] i[}] s[ "`] i[}] s[ }`] 
+f[@] t[Injectable] k[const] vd[a] n[1] s["b"] s['c'] c[// end] 
+== List.tsx is tsx
+k[return] 
+k[section] vd[aria-label] s["Pull requests"] vd[onClick] i[{] k[=>] f[go] vd[a] n[1] i[}] 
+k[label] vd[htmlFor] i[{] i[}] k[label] 
+i[{] f[map] k[=>] t[Item.Row] vd[key] i[{] i[}] i[{] vd[x] i[}] i[}] 
+k[section] 
+== Figure.vyx is vyx
+k[<script] 
+k[import] k[from] s["y"] 
+k[props] vd[name] t[String] s["a ] i[\{] s["b"] i[}] s["] 
+k[</script] 
+k[template] 
+k[figure] k[v-if] s[""] vd[class] s["a"] k[@click] f[go] n[1] k[v-else] t[Tabs] k[:n] n[1] i[{{] f[copy] i[}}] k[figure] c[<!-- c -->] 
+k[template] 
+k[<style] 
+t[.group] t[details] k[:hover] vd[flex] n[1] vd[color] n[#fff] vd[margin] n[0] f[calc] n[1px] n[2rem] 
+k[@media] vd[scripting] t[.all] vd[display] 
+k[</style] 
+== index.html is html
+k[<!] vd[doctype] vd[html] 
+k[body] vd[class] vd[x] k[<script] vd[type] s["module"] k[let] s["] k[</script] k[p] n[&amp] k[p] 
+== parse.rs is rust
+i[#[] f[derive] f[Debug] i[]] 
+k[pub] k[fn] vp['a] vd[x] vp['a] t[str] k[->] t[Result] t[u8] t[String] k[let] s['x'] k[let] s['\n'] k[let] s[r#"a "b" "#] f[println] s["multi] 
+s[line {}"] n[1] n[10] c[/* a /* b */ c */] t[Foo] vd[a] n[1] 
+== route.py is python
+f[@app] f[route] s["/"] 
+k[async] k[def] f[f] vp[self] t[int] n[3] t[str] 
+s["""Doc] 
+s[    more"""] 
+k[return] s[f"hi ] i[{] s['a'] i[}] s[ ] n[{{] s[no}} ] i[{] vp[self] vd[y] i[}] s["] c[# c] 
+== .bashrc is shell
+c[#!/bin/bash] 
+c[# Serialize] 
+k[if] n[ -f] s["] vp[$HOME] s[/a"] i[;] k[then] n[ -fsSL] i[|] n[ --flag] i[&&] s['$no'] i[$(] i[)] i[${] vp[A:-b] i[};] k[fi] c[ # done] 
+== NOTES.md is markdown
+t[# Title] 
+vb[**bold**] ve[*em*] s[`code`] i[[] i[](] vp[http://x] i[)] 
+i[- ] 
+c[```ts] 
+k[let] s["open] 
+c[```] 
+c[```diff] 
+ins[+ a] 
+del[- b] 
+c[```] 
+i[>] 
+== row.json is json
+vd["a"] s["b"] n[1] n[2.5] n[true] vd["c d"] n[null] 
+== site.yaml is yaml
+vd[name] 
+vd[on] 
+vd[push] vd[branches] c[ # c] 
+i[- ] vd[uses] 
+vd[run] i[${{] vd[ref] i[}}] s["x"] 
+== count.sql is sql
+k[select] f[count] k[from] k[where] s['it] n[''] s[s'] k[and] vp[$1] c[-- c] 
+a &lt; <span class="s">&quot;b&quot;</span>
+<span class="f">f</span>(<span class="s">&quot;a</span>
+[] a &amp; b false []

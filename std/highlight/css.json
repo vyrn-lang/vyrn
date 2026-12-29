@@ -1,0 +1,65 @@
+{
+  "names": ["css"],
+  "files": ["css"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "named": "type",
+      "names": "-",
+      "rules": [
+        { "text": "/*", "to": "text/block" },
+        { "text": "\"", "to": "text/string" },
+        { "text": "'", "to": "text/quoted" },
+        { "text": "@", "when": "letter", "paint": "keyword", "name": "keyword", "to": "at" },
+        { "text": ".", "when": "letter", "paint": "type", "name": "type" },
+        { "text": "#", "when": "letter", "paint": "type", "name": "type" },
+        { "text": "[", "to": "attribute" },
+        { "text": "::", "when": "letter", "paint": "keyword", "name": "keyword" },
+        { "text": ":", "when": "letter", "paint": "keyword", "name": "keyword" },
+        { "text": "{", "to": "block" }
+      ]
+    },
+    "attribute": {
+      "named": "attribute",
+      "names": "-",
+      "rules": [
+        { "text": "]", "back": true },
+        { "text": "\"", "to": "text/string" },
+        { "text": "'", "to": "text/quoted" }
+      ]
+    },
+    "at": {
+      "numbers": true,
+      "names": "-",
+      "label": "property",
+      "called": "function",
+      "words": { "keyword": "and not or only from to" },
+      "rules": [
+        { "text": ";", "back": true },
+        { "text": "{", "back": true, "to": "block" },
+        { "text": "/*", "to": "text/block" },
+        { "text": "\"", "to": "text/string" },
+        { "text": "'", "to": "text/quoted" }
+      ]
+    },
+    "block": {
+      "numbers": true,
+      "names": "-",
+      "label": "property",
+      "called": "function",
+      "rules": [
+        { "text": "}", "back": true },
+        { "text": "{", "to": "block" },
+        { "text": "/*", "to": "text/block" },
+        { "text": "\"", "to": "text/string" },
+        { "text": "'", "to": "text/quoted" },
+        { "text": "#", "paint": "number", "name": "number" },
+        { "text": "--", "when": "letter", "paint": "parameter", "name": "parameter" },
+        { "text": "@", "when": "letter", "paint": "keyword", "name": "keyword" },
+        { "text": "!", "when": "letter", "paint": "keyword", "name": "keyword" },
+        { "text": "&", "paint": "type" },
+        { "text": ".", "when": "letter", "paint": "type", "name": "type" }
+      ]
+    }
+  }
+}

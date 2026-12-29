@@ -1,0 +1,49 @@
+{
+  "names": ["swift"],
+  "files": ["swift"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "numbers": true,
+      "called": "function",
+      "capital": "type",
+      "built": "type",
+      "member": "property",
+      "words": {
+        "keyword": "actor any as associatedtype async await break case catch class consume continue convenience copy default defer deinit didSet do dynamic each else enum extension fallthrough fileprivate final for func get guard if import in indirect infix init inout internal is lazy let macro mutating nonisolated nonmutating open operator optional override postfix precedencegroup prefix private protocol public repeat required rethrows return self set some static struct subscript super switch throw throws try typealias unowned var weak where while willSet",
+        "number": "true false nil",
+        "type": "Self"
+      },
+      "rules": [
+        { "text": "//", "to": "text/line" },
+        { "text": "\"", "to": "string" },
+        { "text": "\"\"\"", "to": "text3" },
+        { "text": "/*", "to": "text/nested" },
+        { "text": "(", "to": "round" },
+        { "text": "@", "when": "letter", "paint": "function", "name": "function" },
+        { "text": "#", "when": "letter", "paint": "keyword", "name": "keyword" },
+        { "text": "->", "paint": "keyword" }
+      ],
+      "label": "property"
+    },
+    "round": { "like": "code", "rules": [{"text": ")", "back": true}] },
+    "hole": { "like": "code", "rules": [{"text": ")", "paint": "mark", "back": true}] },
+    "string": {
+      "paint": "string",
+      "escape": "\\",
+      "line": true,
+      "rules": [
+        { "text": "\"", "back": true },
+        { "text": "\\(", "paint": "mark", "to": "hole" }
+      ]
+    },
+    "text3": {
+      "paint": "string",
+      "escape": "\\",
+      "rules": [
+        { "text": "\"\"\"", "back": true },
+        { "text": "\\(", "paint": "mark", "to": "hole" }
+      ]
+    }
+  }
+}

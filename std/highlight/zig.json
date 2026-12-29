@@ -1,0 +1,27 @@
+{
+  "names": ["zig"],
+  "files": ["zig"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "numbers": true,
+      "called": "function",
+      "capital": "type",
+      "member": "property",
+      "words": {
+        "keyword": "addrspace align allowzero and anyframe anytype asm async await break callconv catch comptime const continue defer else enum errdefer error export extern fn for if inline linksection noalias noinline nosuspend opaque or orelse packed pub resume return struct suspend switch test threadlocal try union unreachable usingnamespace var volatile while",
+        "type": "anyerror anyopaque bool comptime_float comptime_int f16 f32 f64 f80 f128 i8 i16 i32 i64 i128 isize noreturn type u8 u16 u32 u64 u128 usize void",
+        "number": "true false null undefined"
+      },
+      "rules": [
+        { "text": "//", "to": "text/line" },
+        { "text": "\"", "to": "text/string" },
+        { "text": "'", "to": "text/quoted" },
+        { "text": "@", "when": "letter", "paint": "function", "name": "function" },
+        { "text": "\\\\", "to": "textline" },
+        { "text": "=>", "paint": "keyword" }
+      ]
+    },
+    "textline": { "paint": "string", "line": true }
+  }
+}

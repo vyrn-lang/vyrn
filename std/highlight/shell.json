@@ -1,0 +1,47 @@
+{
+  "names": ["shell", "sh", "bash", "zsh"],
+  "files": ["sh", "bash", "zsh", ".bashrc", ".zshrc", ".profile"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "names": "-./+:~%",
+      "words": {
+        "keyword": "if then else elif fi for while until do done case esac in function select return exit export local readonly declare unset source set shift break continue trap eval exec"
+      },
+      "rules": [
+        { "text": "#", "to": "text/line", "when": "first" },
+        { "text": " #", "to": "text/line" },
+        { "text": "\"", "to": "string" },
+        { "text": "'", "to": "text/raw" },
+        { "text": "$", "when": "letter", "paint": "parameter", "name": "parameter" },
+        { "text": "${", "paint": "mark", "to": "variable" },
+        { "text": "$(", "paint": "mark", "to": "command" },
+        { "text": " -", "when": "letter", "paint": "number", "name": "number" },
+        { "text": " --", "when": "letter", "paint": "number", "name": "number" },
+        { "text": "&&", "paint": "mark" },
+        { "text": "||", "paint": "mark" },
+        { "text": "|", "paint": "mark" },
+        { "text": ";", "paint": "mark" }
+      ]
+    },
+    "string": {
+      "paint": "string",
+      "escape": "\\",
+      "rules": [
+        { "text": "\"", "back": true },
+        { "text": "$", "when": "letter", "paint": "parameter", "name": "parameter" },
+        { "text": "${", "paint": "mark", "to": "variable" },
+        { "text": "$(", "paint": "mark", "to": "command" }
+      ]
+    },
+    "variable": { "paint": "parameter", "rules": [{"text": "}", "paint": "mark", "back": true}] },
+    "command": {
+      "like": "code",
+      "rules": [
+        { "text": ")", "paint": "mark", "back": true },
+        { "text": "(", "to": "group" }
+      ]
+    },
+    "group": { "like": "code", "rules": [{"text": ")", "back": true}] }
+  }
+}

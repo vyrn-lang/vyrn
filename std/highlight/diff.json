@@ -1,0 +1,23 @@
+{
+  "names": ["diff", "patch"],
+  "files": ["diff", "patch"],
+  "start": "patch",
+  "contexts": {
+    "patch": {
+      "plain": true,
+      "rules": [
+        { "text": "+", "when": "first", "to": "added" },
+        { "text": "-", "when": "first", "to": "removed" },
+        { "text": "@@", "when": "first", "to": "place" },
+        { "text": "+++", "when": "first", "to": "file" },
+        { "text": "---", "when": "first", "to": "file" },
+        { "text": "diff ", "when": "first", "to": "file" },
+        { "text": "index ", "when": "first", "to": "text/line" }
+      ]
+    },
+    "added": { "paint": "inserted", "line": true },
+    "removed": { "paint": "deleted", "line": true },
+    "place": { "paint": "function", "line": true },
+    "file": { "paint": "heading", "line": true }
+  }
+}

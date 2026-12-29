@@ -1,0 +1,38 @@
+{
+  "names": ["yaml", "yml"],
+  "files": ["yaml", "yml"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "numbers": true,
+      "names": "-./",
+      "label": "property",
+      "words": { "number": "true false null yes no on off" },
+      "rules": [
+        { "text": "#", "to": "text/line", "when": "first" },
+        { "text": " #", "to": "text/line" },
+        { "text": "\"", "to": "string" },
+        { "text": "'", "to": "quoted" },
+        { "text": "- ", "paint": "mark" },
+        { "text": "---", "when": "first", "paint": "mark" },
+        { "text": "&", "when": "letter", "paint": "parameter", "name": "parameter" },
+        { "text": "*", "when": "letter", "paint": "parameter", "name": "parameter" },
+        { "text": "!", "when": "letter", "paint": "type", "name": "type" },
+        { "text": "|", "paint": "mark" },
+        { "text": ">", "paint": "mark" },
+        { "text": "${{", "paint": "mark", "to": "hole" }
+      ]
+    },
+    "string": { "like": "text/string", "key": "property" },
+    "quoted": { "like": "text/raw", "key": "property" },
+    "hole": {
+      "names": "-",
+      "called": "function",
+      "member": "property",
+      "rules": [
+        { "text": "}}", "paint": "mark", "back": true },
+        { "text": "'", "to": "text/quoted" }
+      ]
+    }
+  }
+}
