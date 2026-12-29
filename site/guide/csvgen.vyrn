@@ -1,5 +1,3 @@
-// A generator annotation. It receives the declaration it stands on and writes
-// code beside it: here a header line and a function that writes a row.
 import { join } from "std/code"
 
 export gen fn csv(t: TypeCode, iface: ModuleInterface) -> Code {

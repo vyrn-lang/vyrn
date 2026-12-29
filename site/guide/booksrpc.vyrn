@@ -1,4 +1,3 @@
-// The same call as a browser would make it, run in this process.
 import { print } from "std/io"
 import { rpcInProcess } from "std/rpc"
 import { byId, RpcReply, Done, Rejected, Failed } from rpcInProcess("./booksapi")

@@ -1,18 +1,18 @@
 ---
 title: "File input"
-description: "A field that takes files, with its label, a hint and the kinds of file it offers."
+description: "A field for one or several files, with a label and a hint."
 group: "Forms"
 order: 16
 ---
 
 ## Example {#example}
 
-The browser opens its own file picker, and a file can be dropped on the field.
-
 [PhotoUpload](../../demos/PhotoUpload.vyx)
+
+The field opens the file dialog of the browser. Files can also be dropped on it. [Forms and uploads](/web/server.html#forms) shows how a server reads them.
 
 ## Props {#props}
 
-`accept` changes what the picker offers. The server still checks what arrives.
+`accept` filters the files in the dialog. The reader can turn the filter off, and the server has to check the type of a file.
 
 [FileInput](../../../std/uikit/FileInput.vyx)

@@ -1,22 +1,22 @@
 ---
 title: "Button"
-description: "A button or a link that looks like one, in the colours, variants and sizes of the theme."
+description: "A button or a link in the colours, variants and sizes of the theme."
 group: "Actions"
 order: 1
 ---
 
 ## Example {#example}
 
-A button with an `href` is a link, so it opens in a new tab as a link does.
+With `href`, the component renders an `<a>`, which can be opened in a new tab. Without it, it renders a `<button>`.
 
 [SaveButton](../../demos/SaveButton.vyx)
 
 ## Props {#props}
 
-`color`, `variant` and `size` take the values of the [theme](/vyx/theming.html), and any other value does not compile.
+The values of `color`, `variant` and `size` come from the [theme](/vyx/theming.html).
 
 [Button](../../../std/uikit/Button.vyx)
 
 ## Open something {#open}
 
-`popover` names a panel the button opens and closes. `command` and `target` tell another element what to do, such as `command="close" target="terms"` for a dialog. The browser does both without a script.
+`popover="id"` opens and closes the popover with that id. `command` and `target` send a command to another element, for example `command="close" target="terms"` to close the dialog `terms`. Both are features of the browser and need no script.

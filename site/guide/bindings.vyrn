@@ -3,7 +3,7 @@ import { print } from "std/io"
 fn main() -> Int64 {
     let name = "Ada"
     let mut visits = 1
-    visits = visits + 1
+    visits += 1
     print("\{name}: \{visits} visits")
     return 0
 }

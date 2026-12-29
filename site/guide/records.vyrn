@@ -12,7 +12,7 @@ fn main() -> Int64 {
     print(greet(user))
 
     let mut older = user.copy()
-    older.age = older.age + 1
+    older.age += 1
     print("\{user.age}, then \{older.age}")
     return 0
 }

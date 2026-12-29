@@ -1,0 +1,20 @@
+import { mount, Socket } from "std/http"
+import { ws } from "std/live"
+import { Request, Response } from "std/message"
+import { WebSocket, publishTo } from "std/websocket"
+
+/// Runs once for each client, until the client leaves.
+fn chat(client: WebSocket, req: Request, params: Map<String, String>) {
+    client.subscribe("room")
+    while let Some(message) = await client.receive() {
+        publishTo("room", message)
+    }
+}
+
+fn sockets() -> Array<Socket> {
+    return [ws("/chat", chat)]
+}
+
+fn handle(req: Request) -> Response {
+    return mount(req, [], [], sockets()) ?? Response.text(404, "text/plain", "no such page")
+}

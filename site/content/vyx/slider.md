@@ -1,15 +1,15 @@
 ---
 title: "Slider"
-description: "A field for a number in a range, set by dragging or with the arrow keys."
+description: "A field for a number that is set by dragging or with the arrow keys."
 group: "Forms"
 order: 14
 ---
 
 ## Example {#example}
 
-Use it if the exact number does not matter much, otherwise use a [number input](/vyx/number-input.html).
-
 [Volume](../../demos/Volume.vyx)
+
+A slider suits values such as a volume, where the exact number does not matter. Otherwise, use a [number input](/vyx/number-input.html).
 
 ## Props {#props}
 

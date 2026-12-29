@@ -12,7 +12,7 @@ fn remember<N: UInt32>(r: modify Recent<Int64, N>, x: Int64) {
     } else {
         r.items[r.next % N] = x
     }
-    r.next = r.next + 1
+    r.next += 1
 }
 
 fn main() -> Int64 {

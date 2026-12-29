@@ -16,8 +16,8 @@ fn main() -> Int64 {
     let mut n = 40960
     let mut digits = 1
     while n >= 10 {
-        n = n / 10
-        digits = digits + 1
+        n /= 10
+        digits += 1
     }
     print("40960 has \{digits} digits")
     return 0

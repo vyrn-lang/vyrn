@@ -1,19 +1,19 @@
 ---
 title: "Scoped styles"
-description: "The rules in a style block apply to the elements of that file alone, and the compiler tells you when a rule matches nothing."
+description: "CSS that applies to the elements of one component file."
 group: "Writing components"
 order: 5
 ---
 
 ## One file, its own rules {#scope}
 
-A `<style>` block is plain CSS. Each selector is limited to the elements that the same file writes, so two components can both use `.title`. The block of [PriceTag](/vyx/files.html#sections) colours its own `<b>` and no other.
+A `<style>` block contains plain CSS. Its selectors match elements written in the same file. Two components can both have a class `title` with different styles. In [PriceTag](/vyx/files.html#sections), the rule for `b` applies to the `<b>` of that file.
 
-A component's root element belongs to its caller too. A rule of the caller can set its margin, and it reaches nothing deeper.
+The root element of a component also counts as an element of the caller. A caller can set its margin, but not the style of elements inside it.
 
 ## Reach further {#global}
 
-`:global(..)` takes the limit off a part of a selector. Use it for markup from `v-html`, or for the inside of a component without styles:
+`:global(..)` turns the limit off for a part of a selector. It is needed for HTML inserted with `v-html` and for the elements inside an unstyled component:
 
 ```css
 .trail > :global(ol) { display: flex; }
@@ -21,10 +21,10 @@ A component's root element belongs to its caller too. A rule of the caller can s
 
 ## What is checked {#checks}
 
-A syntax error in the CSS stops the build at its line. In a file with a style block, a class that no style sheet defines is a warning, and so is a rule whose class the template never uses.
+A syntax error in the CSS is a compile error with its line. In a file with a `<style>` block, two things are warnings: a class in the template that no stylesheet defines, and a rule for a class that the template does not use.
 
 ## How they reach the page {#sheet}
 
-A router serves the rules of all its components at `/vyx.css` and links that sheet before your own, so your sheet wins a tie. Without a router, `vyxCss()` of the components module returns the rules.
+A router serves the styles of all components at `/vyx.css`. The link to this file comes before the link to your own stylesheet, and your rules win if both have the same specificity. Without a router, `vyxCss()` of the generated module returns the styles.
 
-For utility classes instead of rules, see [Styling and icons](/web/styling.html).
+[Styling and icons](/web/styling.html) describes utility classes.

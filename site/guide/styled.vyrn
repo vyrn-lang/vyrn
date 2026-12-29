@@ -1,4 +1,3 @@
-// The classes come from theme.json, so a misspelled one is a compile error.
 import { print } from "std/io"
 import { el, text, toHtmlString, Html } from "std/html"
 import { tw } from "std/tw"

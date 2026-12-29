@@ -8,7 +8,7 @@ impl Account {
     }
 
     fn deposit(modify self, cents: Int64) {
-        self.cents = self.cents + cents
+        self.cents += cents
     }
 
     fn line(self) -> String {

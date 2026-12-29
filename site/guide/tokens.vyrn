@@ -1,0 +1,11 @@
+import { base64UrlEncode } from "std/codecs"
+import { randomBytes } from "std/crypto"
+import { print } from "std/io"
+import { Uuid } from "std/uuid"
+
+fn main() -> Int64 {
+    print(Uuid.random())
+    print(Uuid.ordered())
+    print(base64UrlEncode(randomBytes(32)))
+    return 0
+}

@@ -1,6 +1,6 @@
 ---
 title: "Views"
-description: "A view is a function that returns a tree of elements. The server writes it as HTML, and the browser updates the page from it."
+description: "Build HTML as a tree of values, on the server and in the browser."
 group: "The page"
 order: 1
 ---
@@ -9,25 +9,23 @@ order: 1
 
 [html](../../guide/html.vyrn)
 
-`el` takes a tag, its attributes and its children. `text` is always escaped, so text from a user cannot become markup. Most pages are written as [.vyx files](/vyx/files.html), which look like HTML and compile to these calls.
+`el` takes a tag, a list of attributes and a list of children. `text` escapes its argument, as the `&amp;` in the output shows. Most pages are written as [.vyx files](/vyx/files.html), which look like HTML and are compiled to these calls.
 
 ## Lists and conditions {#lists}
 
-A view is ordinary code, so a list is a `map` and a condition is an `if`.
-
 [viewlist](../../guide/viewlist.vyrn)
 
-`Key` names a row. When the list changes order, the browser moves that row and keeps what the user typed in it.
+`tasks.map(row)` creates one `li` for each task. `Key` identifies a row. If the order of the list changes, the browser moves the existing elements, and text typed into an input of a row is kept.
 
 ## HTML you trust {#raw}
 
-A string never becomes markup by accident. `Raw` takes only a `Markup`: a tree you rendered with `toMarkup`, or text you mark with `TrustedMarkup`. Mark only text your program owns.
+To insert HTML from a string, such as the output of a Markdown converter, mark it with `TrustedMarkup` and pass it to `Raw`. The string is not escaped. Do not use it for text from users.
 
 ## On the server and in the browser {#twice}
 
-The same function runs on both sides. The server writes a full document, so the page is there before a script runs, and works without one. In the browser, the program calls the function again after an event and changes only the parts that differ.
+The server renders a view to a complete HTML document, which is readable before any script has loaded. In the browser, the same function is called again after each event, and the changed parts of the page are updated.
 
-A small browser program exports three functions for that:
+The browser program exports three functions for this:
 
 ```vyrn
 import { fireEvent, mountedView, patchView } from "std/dom"
@@ -37,4 +35,4 @@ export extern fn vyrnView() -> String { return mountedView() }
 export extern fn vyrnEvent(event: String) -> Bool { return fireEvent(event) }
 ```
 
-`web/vyrn-dom.js` calls them. `vyrn dev` builds the browser program and serves both. [State](/vyx/state.html) shows a component that changes.
+They are called by `web/vyrn-dom.js`. `vyrn dev` compiles the browser program and serves both files. [State](/vyx/state.html) shows a component that changes.

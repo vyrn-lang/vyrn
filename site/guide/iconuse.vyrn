@@ -1,4 +1,3 @@
-// Each named glyph becomes a function that returns the drawing.
 import { print } from "std/io"
 import { toHtmlString } from "std/html"
 import { icons } from "std/icons"

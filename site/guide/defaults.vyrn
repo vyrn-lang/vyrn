@@ -1,0 +1,12 @@
+import { print } from "std/io"
+
+fn address(host: String, port: Int64 = 80, path: String = "/") -> String {
+    return "http://\{host}:\{port}\{path}"
+}
+
+fn main() -> Int64 {
+    print(address("localhost"))
+    print(address("localhost", 8080))
+    print(address("localhost", 8080, "/docs"))
+    return 0
+}

@@ -1,16 +1,22 @@
 ---
 title: "Numbers, bytes and encodings"
-description: "Read a number from text, move between text and bytes, and use hex, base64, URL encoding and SHA-1."
+description: "Convert between numbers, text, bytes, hex, base64 and URL encoding."
 group: "Text and data"
 order: 2
 ---
 
 ## Convert a value {#convert}
 
-A conversion that can fail returns an `Option` or a `Result`. `??` sets the value to use if it fails.
-
 [howconvert](../../guide/howconvert.vyrn)
 
-`"\{n}"` puts any value with `Show` into text. [std/codecs](/docs/std/codecs.html) has the encodings, and [std/num](/docs/std/num.html) reads floats and numbers of a given range.
+| From | To | Function |
+| --- | --- | --- |
+| text | number | `Int64.parse(s)`, an `Option` |
+| number | text | `"\{n}"` |
+| text | bytes | `bytes(s)` |
+| bytes | text | `stringFromBytes(b)`, a `Result` |
+| text | hex, base64, URL | `hexEncode`, `base64Encode`, `urlEncode` |
 
-SHA-1 is not secure. Use it only for old formats that require it.
+[std/codecs](/docs/std/codecs.html) has the decoders as well. [std/num](/docs/std/num.html) parses floats.
+
+SHA-1 is included for formats that require it, such as Git object ids. It is not secure. For a checksum of your own, use `sha256` from [std/crypto](/docs/std/crypto.html).

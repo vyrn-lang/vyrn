@@ -1,7 +1,6 @@
-// A guest book: one page, one form, and a file that keeps the entries.
+import { Form, formOf } from "std/forms"
 import { Request, Response } from "std/message"
 import { Author, Words, Entry, entries, keep } from "./guestentries"
-import { formValue } from "./guestform"
 import { page } from "./guestpage"
 
 fn problem(message: String) -> Response {
@@ -9,11 +8,11 @@ fn problem(message: String) -> Response {
 }
 
 /// Keeps a new entry, and sends the browser back to the page.
-fn sign(form: String) -> Response {
-    let Some(name) = Author?(formValue(form, "name")) else {
+fn sign(form: Form) -> Response {
+    let Some(name) = Author?(form.field("name") ?? "") else {
         return problem("The name is empty or too long.")
     }
-    let Some(words) = Words?(formValue(form, "words")) else {
+    let Some(words) = Words?(form.field("words") ?? "") else {
         return problem("The message is empty or too long.")
     }
     return match keep(Entry { name: name, words: words }) {
@@ -24,12 +23,15 @@ fn sign(form: String) -> Response {
 
 fn handle(req: Request) -> Response {
     if req.method == "POST" {
-        return sign(req.bodyText() ?? "")
+        return match formOf(req) {
+            Ok(form) => sign(form),
+            Err(e) => Response.text(e.status, "text/plain", e.why),
+        }
     }
     return Response.text(200, "text/html", page(entries(), ""))
 }
 
 test "an entry with no name is refused" {
-    let req = Request { method: "POST", path: "/", headers: [:], body: bytes("name=&words=hi") }
+    let req = Request { method: "POST", path: "/", headers: ["content-type": "application/x-www-form-urlencoded"], body: bytes("name=&words=hi") }
     assertEq(handle(req).status, 422)
 }

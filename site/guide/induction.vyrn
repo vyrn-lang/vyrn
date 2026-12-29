@@ -1,5 +1,3 @@
-// Reversing a list twice gives it back. Each theorem is one step, and the
-// last one cites the others by name.
 import { List, append, reverse, Nil, Cons } from "std/logic"
 
 theorem appendNil<T>(xs: List<T>) where append(xs, Nil) == xs {

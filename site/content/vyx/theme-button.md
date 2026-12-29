@@ -1,22 +1,22 @@
 ---
 title: "Theme button"
-description: "A button that goes through the system theme, light and dark, and keeps the choice. It has no styles of its own."
+description: "A button that switches between the system theme, light and dark. The component has no styles."
 group: "Navigation"
 order: 6
 ---
 
 ## Example {#example}
 
-It writes the choice to `data-theme` on `<html>`, which this page follows.
-
 [ThemeSwitch](../../demos/ThemeSwitch.vyx)
+
+The button sets `data-theme` on `<html>` and stores the choice. This page uses the same attribute.
 
 ## Avoid a flash {#flash}
 
-Read the stored value in a script in `<head>`, before the first style sheet, and set `data-theme` there. A page that waits for the button shows the wrong theme first.
+Read the stored choice in a script in `<head>`, before the first stylesheet, and set `data-theme` there. If this happens later, the page is first displayed in the wrong theme.
 
 ## Props {#props}
 
-The button needs [vyrn-ui.js](/vyx/using.html#assets), and without it the button is hidden.
+The button needs [vyrn-ui.js](/vyx/using.html#assets) and is hidden without it.
 
 [ThemeButton](../../../std/components/ThemeButton.vyx)

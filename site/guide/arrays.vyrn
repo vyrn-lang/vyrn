@@ -7,7 +7,7 @@ fn main() -> Int64 {
 
     let mut total = 0
     for x in xs {
-        total = total + x
+        total += x
     }
     print("\{xs.length} numbers, \{total} in all")
 

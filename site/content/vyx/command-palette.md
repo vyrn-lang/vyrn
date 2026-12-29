@@ -1,31 +1,39 @@
 ---
 title: "Command palette"
-description: "A dialog with a search over links and actions, opened by a button or by keys from anywhere on the page."
+description: "A dialog with a search over links and actions, opened with a button or a keyboard shortcut."
 group: "Actions"
 order: 9
 ---
 
 ## Example {#example}
 
-Press the button or its keys, then type a part of a name.
-
 [PageCommands](../../demos/PageCommands.vyx)
+
+Click the button or press the keys shown on it, and type a part of a name.
 
 ## Keyboard {#keyboard}
 
-Focus starts in the search. Enter runs the first match, the arrow keys move through the matches, and Escape closes the dialog. A command that is chosen closes it too.
+| Key | Effect |
+| --- | --- |
+| Enter | runs the first match, or the selected one |
+| up, down | move through the matches |
+| Escape | closes the dialog |
+
+The dialog also closes after a command was chosen.
 
 ## Keys that open it {#shortcut}
 
-The keys belong to the button, as `shortcut="Control+K Meta+K"`, and a screen reader says them. Each needs Control, Alt or Meta, or the page does not compile: a letter alone would fire while a reader types or speaks. On a keyboard without Latin letters the place of the key counts.
+`shortcut="Control+K Meta+K"` on the button sets the keys. A screen reader reads them with the name of the button. Each shortcut has to contain Control, Alt or Meta. A single letter is a compile error, because it would open the dialog while the reader is typing.
+
+On a keyboard without Latin letters, the shortcut is the key at the same position.
 
 ## What a command does {#commands}
 
-A command with an `href` is a link. One with `command` and `target` acts on another element, such as a dialog it opens, and your program can bind `@click` to any of them.
+A command with `href` is a link. With `command` and `target`, it acts on another element, for example to open a dialog. A client program can handle `@click`.
 
 ## Props {#props}
 
-The texts a reader meets are props, so a page in another language sets its own.
+All texts of the component are props and can be translated.
 
 [CommandPalette](../../../std/uikit/CommandPalette.vyx)
 
@@ -35,7 +43,7 @@ The texts a reader meets are props, so a page in another language sets its own.
 
 ## Without styles {#base}
 
-The same palette for your own styles. The slot `close` takes a button of your own.
+In the unstyled version, the slot `close` replaces the close button.
 
 [CommandPalette](../../../std/components/CommandPalette.vyx)
 

@@ -1,19 +1,19 @@
 ---
 title: "Code block"
-description: "Code with the name of its file and a button that copies it. It has no styles of its own."
+description: "Code with a file name and a copy button. The component has no styles."
 group: "Content"
 order: 7
 ---
 
 ## Example {#example}
 
-The button copies the text of the block and says so to a screen reader.
-
 [HelloCode](../../demos/HelloCode.vyx)
+
+After copying, the button announces this to a screen reader.
 
 ## Props {#props}
 
-The slot `actions` takes other buttons in place of the copy button. [vyrn-ui.js](/vyx/using.html#assets) does the copying, and without it the button is hidden.
+The copy button needs [vyrn-ui.js](/vyx/using.html#assets) and is hidden without it. The slot `actions` replaces it with buttons of your own.
 
 [CodeBlock](../../../std/components/CodeBlock.vyx)
 

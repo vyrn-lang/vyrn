@@ -1,4 +1,3 @@
-// REST addresses for the procedures of booksapi.vyrn.
 import { print } from "std/io"
 import { http, mount, Policy, Route, GET, POST } from "std/http"
 import { Request, Response } from "std/message"

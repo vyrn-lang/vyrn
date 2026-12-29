@@ -1,4 +1,3 @@
-// The same procedures as GraphQL: one query, then the schema.
 import { print } from "std/io"
 import { graphqlServer, sdl } from "std/graphql"
 import { graphqlHandle } from graphqlServer("./booksapi")

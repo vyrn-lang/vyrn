@@ -1,4 +1,3 @@
-// Requests to another server: read JSON, send JSON, and give up in time.
 import { fetch, fetchText, FetchRequest } from "std/fetch"
 import { timeout } from "std/task"
 import { print } from "std/io"

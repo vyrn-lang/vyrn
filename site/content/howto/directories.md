@@ -1,13 +1,11 @@
 ---
 title: "Walk a directory"
-description: "List every file under a directory with its size, and add the sizes up."
+description: "List all files below a directory with their sizes."
 group: "Files and network"
 order: 1
 ---
 
 ## Every file below {#walk}
-
-`listDirKinds` ends the name of a directory with `/`. If a name ends that way, the function calls itself for it.
 
 [howwalk](../../guide/howwalk.vyrn)
 
@@ -18,4 +16,6 @@ walk.tmp/notes/b.txt 12
 17 bytes
 ```
 
-`?` stops at the first directory or file that cannot be read, and the message names it. To skip it and continue, use `match` there.
+`listDirKinds` returns the names in one directory and adds a `/` to those of directories. `walk` calls itself for these. `main` creates a small directory first and removes it at the end.
+
+If a directory cannot be read, `?` ends the walk with an error that contains its path. To skip such a directory, handle the `Result` with `match` in the loop.

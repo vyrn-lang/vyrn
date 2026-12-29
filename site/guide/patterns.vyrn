@@ -1,5 +1,3 @@
-// `=~` asks whether a whole string matches a pattern the build knows.
-// `std/regex` compiles a pattern once, then searches and replaces with it.
 import { compile, countMatches, replaceAll, captures, named } from "std/regex"
 import { print } from "std/io"
 

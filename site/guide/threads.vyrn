@@ -1,4 +1,3 @@
-// Counts primes on every CPU thread the machine offers.
 import { print } from "std/io"
 import { parMap, parReduce } from "std/par"
 
@@ -9,10 +8,10 @@ fn primesFrom(from: Int64) -> Int64 {
         let mut d = 2
         while prime && d * d <= n {
             prime = n % d != 0
-            d = d + 1
+            d += 1
         }
         if prime {
-            found = found + 1
+            found += 1
         }
     }
     return found

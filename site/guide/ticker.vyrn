@@ -1,4 +1,3 @@
-// A feed of three events, sent to the browser as they are made.
 import { print } from "std/io"
 import { event, mount, Live, Wire } from "std/http"
 import { sse } from "std/live"

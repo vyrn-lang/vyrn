@@ -1,5 +1,3 @@
-// The procedures of a small library. Nothing here knows about HTTP.
-
 /// A book's number.
 export type BookId = Int64 where value > 0
 

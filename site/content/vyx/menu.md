@@ -1,31 +1,37 @@
 ---
 title: "Menu"
-description: "A button that opens a list of links and actions, with the arrow keys and letters a menu has in a desktop program."
+description: "A button that opens a list of links and actions, with submenus and keyboard control."
 group: "Actions"
 order: 2
 ---
 
 ## Example {#example}
 
-The list is a popover, so the browser puts it above the page and closes it on a click outside.
+The list is a popover. The browser displays it above the page and closes it after a click outside.
 
 [PageMenu](../../demos/PageMenu.vyx)
 
 ## A menu inside a menu {#submenu}
 
-A `<Submenu>` is an item that opens a list of its own, beside it.
+`<Submenu>` is an item with a list of its own, which opens beside it:
 
 [FileMenu](../../demos/FileMenu.vyx)
 
-The arrow key along the text opens the list and the other one closes it. A mouse opens it by resting on the item. A chosen item closes every list.
+It opens when the pointer rests on the item, or with the right arrow key in a left-to-right language. The left arrow key closes it. Choosing an item closes all lists.
 
 ## Keyboard {#keyboard}
 
-The menu takes focus when it opens. The arrow keys, Home and End move, and a letter goes to the next item that starts with it. Escape closes the menu and puts focus back on the button. Without the script, Tab moves through the items.
+| Key | Effect |
+| --- | --- |
+| up, down, Home, End | move through the items |
+| a letter | moves to the next item that starts with it |
+| Escape | closes the menu and returns the focus to the button |
+
+Without the script, Tab moves through the items.
 
 ## Props {#props}
 
-An item with an `href` is a link.
+An item with `href` is a link.
 
 [Menu](../../../std/uikit/Menu.vyx)
 
@@ -33,13 +39,13 @@ An item with an `href` is a link.
 
 [Submenu](../../../std/uikit/Submenu.vyx)
 
-`<MenuLook>` gives the lists inside it their border and their colours. A menu writes it itself, so you need it only around a list of your own.
+`<MenuLook>` contains the border and the colours of the list. `<Menu>` uses it, and you can put it around a list of your own.
 
 [MenuLook](../../../std/uikit/MenuLook.vyx)
 
 ## Without styles {#base}
 
-The same menu for your own styles. The slot `button` takes the whole button, and `label` only what is in it.
+In the unstyled version, the slot `button` replaces the whole button, and `label` replaces its content.
 
 [Menu](../../../std/components/Menu.vyx)
 

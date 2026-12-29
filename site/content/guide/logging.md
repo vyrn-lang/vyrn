@@ -1,15 +1,11 @@
 ---
 title: "Logging"
-description: "Five levels, a name on every line, and one setting for the whole program. A call below the threshold is removed while the program compiles."
+description: "Log messages with a level and a name, and remove the low levels at compile time."
 group: "Programs"
 order: 6
 ---
 
 ## A logger {#logger}
-
-`logger(name)` returns a logger with five levels: `trace`, `debug`, `info`, `warn` and `error`. Every module may log.
-
-The root module alone sets the threshold and the sink, because they hold for the whole program. Without a `logging` block, the threshold is `info` and the sink is standard error. A sink may also be a file: `sink: file("app.log")`.
 
 [logging](../../guide/logging.vyrn)
 
@@ -21,4 +17,6 @@ true
 false
 ```
 
-`log.debug` prints nothing here. The compiler removed the call, because `debug` is below `info`.
+The levels are `trace`, `debug`, `info`, `warn` and `error`. The threshold here is `info`. The `log.debug` call is below it and is removed at compile time.
+
+The `logging` block belongs in the file that is run or built, and applies to all modules of the program. Without it, the threshold is `info` and the messages go to standard error. The sink can also be a file: `sink: file("app.log")`.

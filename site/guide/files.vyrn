@@ -1,4 +1,3 @@
-// A file is read or written whole, and each call answers a `Result`.
 import { readFile, appendFile, removeFile } from "std/fs"
 import { writeAtomic } from "std/storage"
 import { print } from "std/io"
