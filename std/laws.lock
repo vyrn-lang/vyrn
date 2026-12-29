@@ -203,6 +203,8 @@ hash	sha1Hex
 highlight	inkClasses
 highlight	hasLanguage
 highlight	languageOf
+highlight	ruleTexts
+highlight	languageNames
 highlight	reading
 highlight	sameReading
 highlight	inksOf
