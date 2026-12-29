@@ -907,6 +907,10 @@ descriptor set 0:
 | 1 | the results, laid out as an `Array` of the result type |
 | 2 and up | each `read` array's elements, in parameter order |
 
+A record parameter is each scalar and array it holds, in field order, as a
+parameter of its own (`verdict::leaves`), so a kernel reads a record of arrays
+by its fields and its projections.
+
 A host proves nothing of what it passes, so a kernel that assumes a fact of its
 arguments has no entry point and runs only as a callee: one with a `where`
 clause on a parameter or on a parameter's type, and a private one whose
@@ -950,7 +954,7 @@ in, writes no result and sets the last slot. The intrinsic then answers an empty
 array too, and `fill` runs the lanes in order on the CPU, so the first that fails
 prints its message there. Where none fails, the device was lost, and `fill`
 panics with that. What is left is refused by `spirv::called`: a value that is no
-integer, `Bool`, `Float32` or `read` array of one, a `Float32` in `runLanes`, and
+integer, `Bool`, `Float32` or `read` array or record of them, a `Float32` in `runLanes`, and
 an operation a GPU rounds in its own way. Only the emitter knows which function a call hands on, so
 `vyrn check` emits a program with a `main` that uses `std/gpu`. A library with
 none and the editor show no such refusal.

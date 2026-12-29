@@ -114,7 +114,7 @@ a lambda:
 ## Open
 
 - A record as an element. A kernel holds integers, `Bool`, `Float32` and `read`
-  arrays of them, and `vyrn check` refuses any other function by its calls and
+  arrays and records of them, and `vyrn check` refuses any other function by its calls and
   line.
 
 ## Not built

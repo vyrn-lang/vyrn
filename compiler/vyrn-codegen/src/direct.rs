@@ -14088,6 +14088,30 @@ impl<'a, 'p> Fn_<'a, 'p> {
         Ok(t)
     }
 
+    /// Pushes the part of `v` the fields of `path` lead to, of type `t`: a scalar, the word of an
+    /// `Array`, or the address of another layout.
+    fn leaf(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        v: &Val,
+        path: &[String],
+        t: &Type,
+        line: usize,
+    ) -> Result<(), String> {
+        use vyrn_frontend::core::Place as At;
+        let (Val::Name(n), [_, ..]) = (v, path) else {
+            return self.core_val(m, b, v, t, line);
+        };
+        let place = (path.iter()).fold(At::Name(*n), |p, f| At::Field(Box::new(p), f.clone()));
+        if let Repr::Agg(_) = self.cx.repr(t, line)? {
+            let (_, off) = self.core_addr(m, b, &place, line)?;
+            self.core_step(b, off);
+            return Ok(());
+        }
+        self.core_read(m, b, &place, line).map(drop)
+    }
+
     /// `std/gpu`'s `runLanes(n, f)`: an `Array` with room for `n` results, filled by a GPU's
     /// lanes 0 to `n` of `f`, or empty where none ran them or a lane failed a check. `f`'s
     /// captures follow `n` in `args`, and it computes `Float32` only where `floats` lets it.
@@ -14124,7 +14148,13 @@ impl<'a, 'p> Fn_<'a, 'p> {
         b.ins(&Instruction::LocalGet(out));
         // The host's contract ([`crate::spirv`]): the slots, the results, then each array. The
         // first lane is 0, and no lane has failed.
-        let captures = &args[1..];
+        let mut captures = Vec::new();
+        for (v, _) in &args[1..] {
+            let ty = cx.sub(&self.core_ty(v, &Type::Int)).into_owned();
+            for (path, leaf) in vyrn_lower::verdict::leaves(&ty, cx.types) {
+                captures.push((v, path, leaf));
+            }
+        }
         let slots = b.alloc(8 * (captures.len() as u32 + 3), 8);
         let spans = b.alloc(8 * (captures.len() as u32 + 2), 4);
         let word = |b: &mut Frame, off: u32, v: &dyn Fn(&mut Frame)| {
@@ -14138,14 +14168,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
             b.ins(&Instruction::I64Store(at(0)));
         };
         let mut bound = 2;
-        for (i, (v, _)) in (0..).zip(captures) {
-            let t = self.core_ty(v, &Type::Int);
-            let r = self.cx.resolve(&t);
+        for (i, (v, path, t)) in (0..).zip(&captures) {
             // The kernel takes every sequence ([`crate::spirv`]), and each keeps its elements
             // elsewhere.
-            if r.is_seq() {
-                self.core_val(m, b, v, &t, line)?;
-                let w = self.walk(b, &t, line)?;
+            if self.cx.resolve(t).is_seq() {
+                self.leaf(m, b, v, path, t, line)?;
+                let w = self.walk(b, t, line)?;
                 long(b, slots + 8 * i, &|b| {
                     _ = b.ins(&Instruction::LocalGet(w.len))
                 });
@@ -14164,9 +14192,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 continue;
             }
             b.slot(slots + 8 * i);
-            self.core_val(m, b, v, &t, line)?;
+            self.leaf(m, b, v, path, t, line)?;
             // A `Bool` or a narrow integer rides an `i32`, which the slot holds.
-            b.ins(&match self.cx.repr(&t, line)?.val() {
+            b.ins(&match self.cx.repr(t, line)?.val() {
                 Some(ValType::I32) => Instruction::I32Store(word_at(0)),
                 Some(ValType::I64) => Instruction::I64Store(at(0)),
                 Some(ValType::F32) => Instruction::F32Store(word_at(0)),

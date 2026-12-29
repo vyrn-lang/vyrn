@@ -12,6 +12,9 @@
 //! - binding 1, the results, laid out as `Array` of the result type.
 //! - binding 2 and up, each `read` array's elements, in parameter order.
 //!
+//! A record parameter is each scalar and array it holds, in field order, as a parameter of its
+//! own ([`verdict::leaves`]).
+//!
 //! A group is [`GROUP`] lanes, a row of a dispatch is [`ROW`] groups, and a lane past the number of lanes stores nothing.
 //!
 //! The values are the ones `direct` computes, bit for bit: an integer narrower than 32 bits rides
@@ -625,12 +628,32 @@ struct Reading {
 }
 
 /// What a kernel's name is.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Held {
     /// The variable that holds it.
     Var(u32, Scalar),
     /// The array it borrows, in [`Sections::buffers`].
     Array(usize),
+    /// The record it borrows: what each of its [`verdict::leaves`] is.
+    Record(Vec<(Vec<String>, Held)>),
+}
+
+impl Held {
+    /// What the field `f` of it is; `None` where it has none.
+    fn field(&self, f: &str) -> Option<Held> {
+        let Held::Record(leaves) = self else {
+            return None;
+        };
+        let inside: Vec<_> = (leaves.iter())
+            .filter(|(path, _)| path.first().is_some_and(|p| p == f))
+            .map(|(path, held)| (path[1..].to_vec(), held.clone()))
+            .collect();
+        match inside.as_slice() {
+            [] => None,
+            [(path, held)] if path.is_empty() => Some(held.clone()),
+            _ => Some(Held::Record(inside)),
+        }
+    }
 }
 
 struct Emitter<'p> {
@@ -713,6 +736,11 @@ impl<'p> Emitter<'p> {
             .transpose()
     }
 
+    /// [`verdict::leaves`] of `ty`.
+    fn leaves(&self, ty: &Type) -> Vec<(Vec<String>, Type)> {
+        verdict::leaves(ty, self.world.ownership.proto.types())
+    }
+
     /// The result of `body`; `None` for a function that answers nothing.
     fn result(&self, body: &Body) -> Result<Option<Scalar>, String> {
         let id = body.id.ok_or("a frame with no row")?;
@@ -782,8 +810,9 @@ impl<'p> Emitter<'p> {
 
     /// The entry point `name`, which runs `body` once per lane.
     fn entry(&mut self, name: &str, body: &Body, targets: &[Target]) -> Result<(), String> {
-        let types: Vec<&Type> = (body.params.iter())
-            .map(|p| &body.names[p.index()].ty)
+        let types: Vec<Type> = (body.params.iter())
+            .flat_map(|p| self.leaves(&body.names[p.index()].ty))
+            .map(|(_, ty)| ty)
             .collect();
         let lane = match types.last().map(|t| self.scalar(t)) {
             Some(Ok(s @ Scalar::Int(_))) => s,
@@ -921,20 +950,28 @@ impl<'p> Emitter<'p> {
         let mut arrays = buffers.iter();
         let (mut types, mut params) = (Vec::new(), Vec::new());
         for p in &body.params {
-            if f.m.element(&body.names[p.index()].ty)?.is_some() {
-                let b = arrays.next().ok_or("an array parameter with no buffer")?;
-                f.held[p.index()] = Some(Held::Array(*b));
-                continue;
-            }
             // Only a `panic` reads a text, and the CPU prints it.
             if f.m.text(&body.names[p.index()].ty) {
                 continue;
             }
-            let (var, s) = f.var(*p)?;
-            let id = f.m.out.id();
-            types.push(f.m.out.held(s));
-            params.push(id);
-            f.ins(spv::STORE, &[var, id]);
+            let mut held = Vec::new();
+            for (path, ty) in f.m.leaves(&body.names[p.index()].ty) {
+                if f.m.element(&ty)?.is_some() {
+                    let b = arrays.next().ok_or("an array parameter with no buffer")?;
+                    held.push((path, Held::Array(*b)));
+                    continue;
+                }
+                let s = f.m.scalar(&ty)?;
+                let (var, id) = (f.local(s), f.m.out.id());
+                types.push(f.m.out.held(s));
+                params.push(id);
+                f.ins(spv::STORE, &[var, id]);
+                held.push((path, Held::Var(var, s)));
+            }
+            f.held[p.index()] = Some(match held.as_slice() {
+                [(path, one)] if path.is_empty() => one.clone(),
+                _ => Held::Record(held),
+            });
         }
         if f.stmts(&body.stmts)? {
             match result {
@@ -1299,15 +1336,22 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
         match self.held[n.index()] {
             Some(Held::Var(v, s)) => return Ok((v, s)),
             Some(Held::Array(_)) => return Err("an array read as a scalar".into()),
+            Some(Held::Record(_)) => return Err("a record read as a scalar".into()),
             None => {}
         }
         let s = self.m.scalar(&self.body()?.0.names[n.index()].ty)?;
+        let id = self.local(s);
+        self.held[n.index()] = Some(Held::Var(id, s));
+        Ok((id, s))
+    }
+
+    /// A new variable of the function that holds an `s`.
+    fn local(&mut self, s: Scalar) -> u32 {
         let held = self.m.out.held(s);
         let ty = self.m.out.pointer(spv::LOCAL, held);
         let id = self.m.out.id();
         put(&mut self.vars, spv::VARIABLE, &[ty, id, spv::LOCAL]);
-        self.held[n.index()] = Some(Held::Var(id, s));
-        Ok((id, s))
+        id
     }
 
     /// The type of `v`; a literal integer has none of its own.
@@ -1356,23 +1400,33 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
         }
     }
 
-    /// The array `place` names, if it names one.
-    fn array(&self, place: &Place) -> Option<usize> {
+    /// What `place` is, where a row bound it whole.
+    fn whole(&self, place: &Place) -> Option<Held> {
         match place {
-            Place::Name(n) => match self.held[n.index()] {
-                Some(Held::Array(b)) => Some(b),
-                _ => None,
-            },
+            Place::Name(n) => self.held[n.index()].clone(),
+            Place::Field(base, f) => self.whole(base)?.field(f),
             _ => None,
         }
+    }
+
+    /// The array `place` names, if it names one.
+    fn array(&self, place: &Place) -> Option<usize> {
+        match self.whole(place) {
+            Some(Held::Array(b)) => Some(b),
+            _ => None,
+        }
+    }
+
+    fn load(&mut self, var: u32, s: Scalar) -> u32 {
+        let ty = self.m.out.held(s);
+        self.value(spv::LOAD, ty, &[var])
     }
 
     fn read(&mut self, place: &Place) -> Result<(u32, Scalar), String> {
         match place {
             Place::Name(n) => {
                 let (var, s) = self.var(*n)?;
-                let ty = self.m.out.held(s);
-                Ok((self.value(spv::LOAD, ty, &[var]), s))
+                Ok((self.load(var, s), s))
             }
             Place::Elem(base, at) => {
                 let b = self.array(base).ok_or("an element of no `read` array")?;
@@ -1384,8 +1438,12 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
                 let v = self.value(spv::LOAD, of, &[from]);
                 Ok((self.loaded(v, b.element), b.element))
             }
-            // An array's one field is its length.
-            Place::Field(base, _) => self.length(base),
+            Place::Field(base, _) => match self.whole(place) {
+                Some(Held::Var(var, s)) => Ok((self.load(var, s), s)),
+                Some(_) => Err("a part of a record read as a scalar".into()),
+                // An array's one field is its length.
+                None => self.length(base),
+            },
             Place::Global(_) => Err("a read of module state".into()),
             Place::Key(..) => Err("a read of a map".into()),
         }
@@ -1493,14 +1551,27 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
             if self.m.text(ty) {
                 continue;
             }
-            let array = match arg {
-                Arg::Val(Val::Name(n)) => self.array(&Place::Name(*n)),
+            let whole = match arg {
+                Arg::Val(Val::Name(n)) => self.whole(&Place::Name(*n)),
                 Arg::Val(_) => None,
-                Arg::Place(p) => self.array(p),
+                Arg::Place(p) => self.whole(p),
             };
-            if let Some(b) = array {
-                buffers.push(b);
-                continue;
+            match whole {
+                Some(Held::Array(b)) => {
+                    buffers.push(b);
+                    continue;
+                }
+                Some(Held::Record(leaves)) => {
+                    for (_, leaf) in leaves {
+                        match leaf {
+                            Held::Array(b) => buffers.push(b),
+                            Held::Var(var, s) => values.push(self.load(var, s)),
+                            Held::Record(_) => return Err("a record in a leaf".into()),
+                        }
+                    }
+                    continue;
+                }
+                Some(Held::Var(..)) | None => {}
             }
             let want = self.m.scalar(ty)?;
             values.push(match arg {
@@ -1719,12 +1790,12 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
         match s {
             St::Let(n, rhs) => {
                 let borrowed = match rhs {
-                    Rhs::Val(Val::Name(from)) => self.array(&Place::Name(*from)),
-                    Rhs::Read(p) => self.array(p),
+                    Rhs::Val(Val::Name(from)) => self.whole(&Place::Name(*from)),
+                    Rhs::Read(p) => self.whole(p),
                     _ => None,
                 };
-                if let Some(b) = borrowed {
-                    self.held[n.index()] = Some(Held::Array(b));
+                if let Some(whole @ (Held::Array(_) | Held::Record(_))) = borrowed {
+                    self.held[n.index()] = Some(whole);
                     return Ok(true);
                 }
                 let (v, from) = self.rhs(rhs)?;

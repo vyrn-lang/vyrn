@@ -105,7 +105,7 @@ pub enum Unfit {
     /// It is in a cycle of the call graph.
     Recursive,
     /// A parameter, local or result is not an integer, `Float32` or `Bool`,
-    /// or a `read` array of one: who, its type as spelled, and the type's kind.
+    /// or a `read` array or record of them: who, its type as spelled, and the type's kind.
     Type(String, String, Scalar),
     /// An operation on `Float32` that Vulkan does not round as the CPU does
     /// ([`exact`]), as spelled, and its line.
@@ -181,7 +181,8 @@ impl Unfit {
                 "{who} is {ty}, {}",
                 match kind {
                     Scalar::Float64 => "and WGSL has no 64-bit float",
-                    Scalar::Other => "not an integer, Float32, Bool or a read array of one",
+                    Scalar::Other =>
+                        "not an integer, Float32, Bool or a read array or record of them",
                 }
             ),
             Unfit::Inexact(what, l) => {
@@ -722,6 +723,22 @@ pub fn line_of(s: &St, b: &Body) -> Option<usize> {
     (line > 0).then_some(line)
 }
 
+/// Each scalar and array a value of `ty` holds, by the fields that lead to it: one with no
+/// field where `ty` is no record. A kernel takes a record as these.
+pub fn leaves(ty: &Type, types: &dyn vyrn_frontend::types::Decls) -> Vec<(Vec<String>, Type)> {
+    let Some(fields) = vyrn_frontend::types::record_fields(ty, types) else {
+        return vec![(Vec::new(), ty.clone())];
+    };
+    (fields.iter())
+        .flat_map(|f| {
+            (leaves(&f.ty, types).into_iter()).map(|(mut path, leaf)| {
+                path.insert(0, f.name.clone());
+                (path, leaf)
+            })
+        })
+        .collect()
+}
+
 /// The form of the frame `b` of row `id` by its own types, the names in order
 /// and then the result, or the first whose type no kernel holds.
 fn kernel_form(world: &World, b: &Body, returns: Option<Type>) -> Result<Form, Unfit> {
@@ -742,12 +759,20 @@ fn kernel_form(world: &World, b: &Body, returns: Option<Type>) -> Result<Form, U
         let ty = resolve(&info.ty);
         let read =
             !matches!(&info.borrow_kind, Some(BorrowKind::Param { cap, .. }) if *cap != "read");
-        let kind = match ty.elem().filter(|_| ty.is_seq()) {
-            Some(e) => scalar(e).and_then(|f| match info.borrow && read {
-                true => Ok(f),
-                false => Err(Scalar::Other),
-            }),
-            None => scalar(&ty),
+        // An array is a borrow, and a record one or a parameter: one with no heap is a value.
+        let lent = info.borrow || b.params.iter().any(|p| p.index() == i);
+        let part = |ty: &Type| {
+            let ty = resolve(ty);
+            match ty.elem().filter(|_| ty.is_seq()) {
+                Some(e) => scalar(e),
+                None => scalar(&ty),
+            }
+        };
+        let kind = match ty.is_seq() || matches!(ty, Type::Record(_)) {
+            true if !(lent && read) => Err(Scalar::Other),
+            true => (leaves(&ty, decls).iter())
+                .try_fold(Form::Native, |f, (_, leaf)| Ok(f.join(&part(leaf)?))),
+            false => scalar(&ty),
         };
         match kind {
             Ok(f) => form = form.join(&f),

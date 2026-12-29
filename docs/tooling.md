@@ -555,7 +555,7 @@ compile, except `--contract`.
   whether a GPU could run it, by these rules in this order: its effect set
   is empty; it is trap-free; it is in no cycle of the call graph; every
   parameter, local and result is an integer, `Float32` or `Bool`, or a `read`
-  array of one, so `Float64` is a named reason; it runs no `Float32` division
+  array or record of them, so `Float64` is a named reason; it runs no `Float32` division
   and no conversion from `Float32`, which a GPU rounds in its own way; every loop is a counter
   loop or states a measure; and every callee is a kernel, a call the emitter erases aside. Its `yes` names the form the kernel
   needs on a GPU and the first type that needs it: `native` for 32-bit
