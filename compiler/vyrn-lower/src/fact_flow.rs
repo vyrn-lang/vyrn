@@ -1238,12 +1238,16 @@ pub(crate) struct State {
     pub(crate) atoms: BTreeSet<Atom>,
     /// Per Bool name, the atoms its truth and its falsehood give.
     pub(crate) conds: BTreeMap<Name, [Vec<Atom>; 2]>,
-    /// Per Bool name a call of an order predicate bound, the array it read
-    /// and the fact of it that the Bool's truth gives.
-    pub(crate) tells: BTreeMap<Name, (Name, Held)>,
+    /// Per Bool name and answer, the facts of arrays that answer gives: of the
+    /// call of an order predicate its truth, and of a test joined by `&&` or
+    /// `||` what each part says ([`Walk::told`]).
+    pub(crate) tells: BTreeMap<(Name, bool), BTreeSet<(Name, Held)>>,
     /// Per Bool name bound to `!c`, the name `c`: a branch on one is a branch
     /// on the other with its sides exchanged.
-    nots: BTreeMap<Name, Name>,
+    pub(crate) nots: BTreeMap<Name, Name>,
+    /// The Bool names bound to a literal, which the short side of `&&` or
+    /// `||` binds.
+    pub(crate) bools: BTreeMap<Name, bool>,
     /// Per `Option` name a [`Flow::Truncate`] bound, the array it shortened,
     /// the tag of `Some`, and whether the array was known empty, so `Some`
     /// is dead.
@@ -1307,14 +1311,24 @@ impl State {
         self.conds.remove(&n);
         let about = |c: &[Atom]| c.iter().any(|a| a.lo.names(n) || a.hi.names(n));
         self.conds.retain(|_, [yes, no]| !about(yes) && !about(no));
-        self.tells.retain(|c, (xs, _)| *c != n && *xs != n);
+        self.tells.retain(|(c, _), _| *c != n);
+        self.untell(n);
         self.nots.retain(|c, of| *c != n && *of != n);
+        self.bools.remove(&n);
         self.taken.retain(|t, (xs, _, _)| *t != n && *xs != n);
         self.lost.remove(&n);
         self.forget(n);
         self.broken.retain(|(o, _, _)| !o.reads(n));
         self.said.remove(&n);
         self.variants.remove(&n);
+    }
+
+    /// Drops what an answer gives of the array `n`.
+    fn untell(&mut self, n: Name) {
+        self.tells.retain(|_, facts| {
+            facts.retain(|(xs, _)| *xs != n);
+            !facts.is_empty()
+        });
     }
 
     /// Drops every opaque atom that reads `n`.
@@ -1328,7 +1342,10 @@ impl State {
         self.seen.retain(|(o, _)| !o.reads(n));
         self.carried.retain(|(_, to)| !to.atom.reads(n));
         let about = |c: &[Opaque]| c.iter().any(|o| o.reads(n));
-        self.said.retain(|_, [yes, no]| !about(yes) && !about(no));
+        self.said.retain(|_, sides| {
+            sides.iter_mut().for_each(|s| s.retain(|o| !o.reads(n)));
+            sides.iter().any(|s| !s.is_empty())
+        });
         self.variants
             .retain(|_, on| on.values().all(|atoms| !about(atoms)));
     }
@@ -1442,7 +1459,7 @@ impl State {
     fn lose(&mut self, n: Name, write: Write, line: usize) {
         self.empty.remove(&n);
         self.full.remove(&n);
-        self.tells.retain(|_, (xs, _)| *xs != n);
+        self.untell(n);
         if self.held.remove(&n).is_some_and(|h| !h.is_empty()) | self.single.remove(&n) {
             self.lost.insert(n, (write, line));
         }
@@ -1479,8 +1496,13 @@ impl State {
         if let Some(c) = self.conds.get(&from).cloned() {
             self.conds.insert(to, c);
         }
-        if let Some(t) = self.tells.get(&from).copied() {
-            self.tells.insert(to, t);
+        for b in [true, false] {
+            if let Some(t) = self.tells.get(&(from, b)).cloned() {
+                self.tells.insert((to, b), t);
+            }
+        }
+        if let Some(b) = self.bools.get(&from).copied() {
+            self.bools.insert(to, b);
         }
         if let Some(c) = self.nots.get(&from).copied() {
             self.nots.insert(to, c);
@@ -1905,7 +1927,7 @@ impl<'a> Judge<'a> {
         for (n, l) in &b.lost {
             lost.entry(*n).or_insert(*l);
         }
-        State {
+        let mut out = State {
             dead: false,
             held,
             empty: a.empty.intersection(&b.empty).copied().collect(),
@@ -1920,8 +1942,9 @@ impl<'a> Judge<'a> {
                 .filter(|(n, c)| b.nots.get(n) == Some(c))
                 .map(|(n, c)| (*n, *c))
                 .collect(),
-            tells: (a.tells.iter())
-                .filter(|(n, x)| b.tells.get(n) == Some(x))
+            tells: BTreeMap::new(),
+            bools: (a.bools.iter())
+                .filter(|(n, x)| b.bools.get(n) == Some(x))
                 .map(|(n, x)| (*n, *x))
                 .collect(),
             taken: (a.taken.iter())
@@ -1966,6 +1989,91 @@ impl<'a> Judge<'a> {
                 .filter(|(n, c)| b.variants.get(n) == Some(c))
                 .map(|(n, c)| (*n, c.clone()))
                 .collect(),
+        };
+        self.told(&a, &b, &mut out);
+        out
+    }
+
+    /// Adds to `out`, the join of `a` and `b`, what each answer of a Bool
+    /// gives. `x && y` binds a name to `y` on one side and to `false` on the
+    /// other, so its truth means the first side ran: it gives what held there
+    /// and what `y`'s truth gives. `||` is the same of `true` and falsehood.
+    fn told(&self, a: &State, b: &State, out: &mut State) {
+        let names: BTreeSet<Name> = (a.bools.keys().chain(b.bools.keys()))
+            .chain(a.tells.keys().map(|(c, _)| c))
+            .filter(|c| !out.bools.contains_key(c))
+            .copied()
+            .collect();
+        for c in names {
+            // Where the names of `!` lead, with the answer there.
+            let at = |s: &State, mut b: bool| {
+                let mut c = c;
+                while let Some(of) = s.nots.get(&c) {
+                    (c, b) = (*of, !b);
+                }
+                (c, b)
+            };
+            let never = |s: &State, v: bool| s.bools.get(&c) == Some(&!v);
+            let short = [a, b].iter().any(|s| s.bools.contains_key(&c));
+            let mut conds: [Vec<Atom>; 2] = Default::default();
+            let mut said: [Vec<Opaque>; 2] = Default::default();
+            for v in [true, false] {
+                let facts = |s: &State| -> BTreeSet<(Name, Held)> {
+                    let held = s
+                        .held
+                        .iter()
+                        .flat_map(|(n, hs)| hs.iter().map(|h| (*n, *h)));
+                    let told = s.tells.get(&(c, v)).into_iter();
+                    let not = s.tells.get(&at(s, v)).into_iter();
+                    held.chain(told.chain(not).flatten().copied()).collect()
+                };
+                let atoms = |s: &State| -> Vec<Atom> {
+                    let (of, v) = at(s, v);
+                    let given = s.conds.get(&of).into_iter();
+                    let given = given.flat_map(|c| &c[usize::from(!v)]);
+                    s.atoms.iter().chain(given).copied().collect()
+                };
+                let opaque = |s: &State| -> Vec<Opaque> {
+                    let (of, v) = at(s, v);
+                    let given = s.said.get(&of).into_iter();
+                    let given = given.flat_map(|c| &c[usize::from(!v)]);
+                    s.opaque.iter().chain(given).cloned().collect()
+                };
+                let (gives, says, holds) = match (never(a, v), never(b, v)) {
+                    (true, true) => continue,
+                    (true, false) => (facts(b), atoms(b), opaque(b)),
+                    (false, true) => (facts(a), atoms(a), opaque(a)),
+                    (false, false) => (
+                        facts(a).intersection(&facts(b)).copied().collect(),
+                        both(&atoms(a), &atoms(b)),
+                        both(&opaque(a), &opaque(b)),
+                    ),
+                };
+                let new = |(n, h): &(Name, Held)| !out.held.get(n).is_some_and(|k| k.contains(h));
+                let gives: BTreeSet<_> = gives.into_iter().filter(new).collect();
+                if !gives.is_empty() {
+                    out.tells.insert((c, v), gives);
+                }
+                if short {
+                    let side = usize::from(!v);
+                    for x in says {
+                        if !out.atoms.contains(&x) && !conds[side].contains(&x) {
+                            conds[side].push(x);
+                        }
+                    }
+                    for o in holds {
+                        if !out.opaque.contains(&o) && !said[side].contains(&o) {
+                            said[side].push(o);
+                        }
+                    }
+                }
+            }
+            if conds.iter().any(|s| !s.is_empty()) {
+                out.conds.insert(c, conds);
+            }
+            if said.iter().any(|s| !s.is_empty()) {
+                out.said.insert(c, said);
+            }
         }
     }
 
@@ -2096,6 +2204,10 @@ impl<'a> Judge<'a> {
                             st.copy(*t, *x);
                             self.give(Given::Copy { to: *x, from: *t });
                         }
+                        if let Val::Lit(Lit::Bool(b)) = value {
+                            st.bools.insert(*x, *b);
+                            self.give(Given::Bool { n: *x, b: *b });
+                        }
                         if had && !st.held.contains_key(x) {
                             st.lost.insert(*x, (Write::Store, *line));
                         }
@@ -2157,14 +2269,14 @@ impl<'a> Judge<'a> {
                     let pre = self.certify.then(|| sides[0].clone());
                     let conds = sides[0].conds.get(&c).cloned().unwrap_or_default();
                     let said = sides[0].said.get(&c).cloned().unwrap_or_default();
-                    let told = sides[0].tells.get(&c).copied();
                     let answers = [then_is, !then_is];
-                    for (post, b) in sides.iter_mut().zip(answers) {
+                    let told = answers.map(|b| sides[0].tells.get(&(c, b)).cloned());
+                    for ((post, b), told) in sides.iter_mut().zip(answers).zip(told) {
                         post.atoms.extend(&conds[usize::from(!b)]);
                         for o in &said[usize::from(!b)] {
                             post.state(o.clone());
                         }
-                        if let (true, Some((xs, h))) = (b, told) {
+                        for (xs, h) in told.into_iter().flatten() {
                             post.held.entry(xs).or_default().insert(h);
                         }
                     }
@@ -2465,12 +2577,17 @@ impl<'a> Judge<'a> {
             Rhs::Prim(Op::Un(UnOp::Not), vs, _) => {
                 if let (Some(n), [Val::Name(c)]) = (n, vs.as_slice()) {
                     st.nots.insert(n, *c);
+                    self.give(Given::Not { n, of: *c });
                 }
             }
             // `n = 3` after `m[3] = v`: what an atom says of the literal it
             // says of `n`.
             Rhs::Val(lit @ Val::Lit(_)) => {
                 if let Some(n) = n {
+                    if let Val::Lit(Lit::Bool(b)) = lit {
+                        st.bools.insert(n, *b);
+                        self.give(Given::Bool { n, b: *b });
+                    }
                     let lit = Element::Side(one(lit.clone()));
                     let named = Element::Side(one(Val::Name(n)));
                     let more: Vec<Opaque> = (st.opaque.iter())
@@ -2695,7 +2812,7 @@ impl<'a> Judge<'a> {
         };
         let none = st.empty.contains(&xs);
         st.full.remove(&xs);
-        st.tells.retain(|_, (ys, _)| *ys != xs);
+        st.untell(xs);
         if st.single.contains(&xs) {
             st.empty.insert(xs);
         }
@@ -2786,7 +2903,7 @@ impl<'a> Judge<'a> {
             let order = o.ty().and_then(|t| self.order_of(t, &[]));
             if let (Some(order), Some(Val::Name(xs))) = (order, arg_val(a)) {
                 let held = Held { word, order };
-                st.tells.insert(c, (xs, held));
+                st.tells.insert((c, true), BTreeSet::from([(xs, held)]));
                 self.give(Given::Answers { c, xs, held });
             }
         }

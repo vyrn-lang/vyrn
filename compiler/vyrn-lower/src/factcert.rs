@@ -73,6 +73,10 @@ pub(crate) enum Given {
     /// `c` (post) answers whether `xs` (pre) holds the fact: a call of its
     /// order predicate.
     Answers { c: Name, xs: Name, held: Held },
+    /// `n` (post) is the literal `b`.
+    Bool { n: Name, b: bool },
+    /// `n` (post) is `!of`.
+    Not { n: Name, of: Name },
     /// `n` (post) holds the fact: a callee's result clause states it, which
     /// the callee's own judgment proves.
     Fact { n: Name, held: Held },
@@ -222,10 +226,17 @@ enum P {
         c: u32,
         b: bool,
     },
+    /// `of` is `!b` where `n` is `b`.
+    Flip {
+        n: u32,
+        b: bool,
+        of: u32,
+    },
     /// `arr x` holds the order predicate `w` at the order `ord` where `c` is
-    /// true.
+    /// `b`.
     Tells {
         c: u32,
+        b: bool,
         w: usize,
         ord: usize,
         x: u32,
@@ -376,16 +387,26 @@ pub(crate) fn settled(s: &Step) -> bool {
                     .iter()
                     .any(|g| matches!(g, Given::Copy { to, .. } if *to == n))
             };
-            // A fact a callee's clause gives is its own hypothesis.
+            // A fact a callee's clause gives, what a literal is and what a
+            // `!` answers are their own hypotheses.
             let mut post = post.clone();
             for g in given {
-                if let Given::Fact { n, held } = g {
-                    if let Some(hs) = post.held.get_mut(n) {
-                        hs.remove(held);
-                        if hs.is_empty() {
-                            post.held.remove(n);
+                match g {
+                    Given::Fact { n, held } => {
+                        if let Some(hs) = post.held.get_mut(n) {
+                            hs.remove(held);
+                            if hs.is_empty() {
+                                post.held.remove(n);
+                            }
                         }
                     }
+                    Given::Bool { n, b } if post.bools.get(n) == Some(b) => {
+                        post.bools.remove(n);
+                    }
+                    Given::Not { n, of } if post.nots.get(n) == Some(of) => {
+                        post.nots.remove(n);
+                    }
+                    _ => {}
                 }
             }
             pre.dead || (!post.dead && within(&post, pre, &|n| writes.contains(&n) || copied(n)))
@@ -415,7 +436,13 @@ fn within(a: &State, b: &State, touched: &dyn Fn(Name) -> bool) -> bool {
         && a.conds.iter().all(|(c, cs)| {
             !touched(*c) && cs.iter().flatten().all(atom) && b.conds.get(c) == Some(cs)
         })
-        && (a.tells.iter()).all(|(c, v)| !touched(*c) && !touched(v.0) && b.tells.get(c) == Some(v))
+        && (a.tells.iter()).all(|(c, xs)| {
+            !touched(c.0)
+                && xs.iter().all(|(n, _)| !touched(*n))
+                && b.tells.get(c).is_some_and(|ys| xs.is_subset(ys))
+        })
+        && (a.nots.iter()).all(|(n, of)| !touched(*n) && !touched(*of) && b.nots.get(n) == Some(of))
+        && (a.bools.iter()).all(|(n, v)| !touched(*n) && b.bools.get(n) == Some(v))
         && (a.taken.iter()).all(|(t, v)| !touched(*t) && !touched(v.0) && b.taken.get(t) == Some(v))
 }
 
@@ -941,8 +968,13 @@ impl<'e, 's> Ob<'e, 's> {
                 let (bc, ty, lit) = (self.bool_of(c), self.bool_ty(), self.boolean(b));
                 self.eq(ty, bc, lit)
             }
-            P::Tells { c, w, ord, x } => {
-                let h = self.prop(&P::BoolIs { c, b: true })?;
+            P::Flip { n, b, of } => {
+                let h = self.prop(&P::BoolIs { c: n, b })?;
+                let body = self.prop(&P::BoolIs { c: of, b: !b })?;
+                self.arrow(h, body)
+            }
+            P::Tells { c, b, w, ord, x } => {
+                let h = self.prop(&P::BoolIs { c, b })?;
                 let body = self.prop(&P::Word { w, ord, x })?;
                 self.arrow(h, body)
             }
@@ -1014,23 +1046,40 @@ impl<'e, 's> Ob<'e, 's> {
                 );
                 self.hyps.push((P::Pop { a, b, t }, e));
             }
-            P::BoolIs { c, b: true } => {
-                let told: Vec<_> = (self.hyps.iter())
-                    .filter_map(|(p, t)| match *p {
-                        P::Tells { c: c2, w, ord, x } if c2 == c => {
-                            Some((P::Word { w, ord, x }, *t))
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                for (word, t) in told {
-                    let e = self.app(t, &[h]);
-                    self.hyps.push((word, e));
-                }
-            }
+            P::BoolIs { c, b } => self.answered(c, b, h),
             _ => {}
         }
         Ok(())
+    }
+
+    /// Adds what `c = b`, which `h` proves, gives: each fact told of it, and
+    /// the answer of the name `c` is the `!` of.
+    fn answered(&mut self, c: u32, b: bool, h: ExprId) {
+        let given: Vec<_> = (self.hyps.iter())
+            .filter_map(|(p, t)| match *p {
+                P::Tells {
+                    c: c2,
+                    b: b2,
+                    w,
+                    ord,
+                    x,
+                } if (c2, b2) == (c, b) => Some((P::Word { w, ord, x }, *t)),
+                P::Flip { n, b: b2, of } if (n, b2) == (c, b) => {
+                    Some((P::BoolIs { c: of, b: !b }, *t))
+                }
+                _ => None,
+            })
+            .collect();
+        for (p, t) in given {
+            if self.find(&p).is_some() {
+                continue;
+            }
+            let e = self.app(t, &[h]);
+            self.hyps.push((p.clone(), e));
+            if let P::BoolIs { c, b } = p {
+                self.answered(c, b, e);
+            }
+        }
     }
 
     // Steps.
@@ -1223,14 +1272,25 @@ impl<'e, 's> Ob<'e, 's> {
                 }
             }
         }
-        for (c, (xs, h)) in &st.tells {
-            let (c, x) = (at(*c, self), at(*xs, self));
-            out.push(P::Tells {
-                c,
-                w: h.word,
-                ord: h.order,
-                x,
-            });
+        for ((c, b), facts) in &st.tells {
+            for (xs, h) in facts {
+                let (c, x) = (at(*c, self), at(*xs, self));
+                out.push(P::Tells {
+                    c,
+                    b: *b,
+                    w: h.word,
+                    ord: h.order,
+                    x,
+                });
+            }
+        }
+        for (n, of) in &st.nots {
+            let (n, of) = (at(*n, self), at(*of, self));
+            out.extend([true, false].map(|b| P::Flip { n, b, of }));
+        }
+        for (n, b) in &st.bools {
+            let c = at(*n, self);
+            out.push(P::BoolIs { c, b: *b });
         }
         for (t, (xs, _, none)) in &st.taken {
             let (x, y) = (at(*t, self), at(*xs, self));
@@ -1282,10 +1342,20 @@ impl<'e, 's> Ob<'e, 's> {
             }
             Given::Answers { c, xs, held } => vec![P::Tells {
                 c: qv(c, self, pre),
+                b: true,
                 w: held.word,
                 ord: held.order,
                 x: qv(xs, self, pre),
             }],
+            Given::Bool { n, b } => vec![P::BoolIs {
+                c: qv(n, self, pre),
+                b,
+            }],
+            Given::Not { n, of } => {
+                let of = pv(of, self);
+                let n = qv(n, self, pre);
+                vec![P::Flip { n, b: true, of }, P::Flip { n, b: false, of }]
+            }
             Given::Fact { n, held } => vec![P::Word {
                 w: held.word,
                 ord: held.order,
@@ -1381,7 +1451,10 @@ impl<'e, 's> Ob<'e, 's> {
             }
             P::Small(x) => self.small_of(x),
             P::Rel(r) => self.rel(r),
-            P::Cond { c, yes, rel } => self.cond(c, yes, rel),
+            P::Cond { c, yes, rel } => {
+                (self.cond(c, yes, rel)).or_else(|| self.under(c, yes, &P::Rel(rel)))
+            }
+            P::Tells { c, b, w, ord, x } => self.under(c, b, &P::Word { w, ord, x }),
             P::NoneEmpties { t, xs } => {
                 let (a, hp) = self.pop_into(xs, t)?;
                 let (aa, b, o) = (self.arr_of(a), self.arr_of(xs), self.opt_of(t));
@@ -1563,6 +1636,26 @@ impl<'e, 's> Ob<'e, 's> {
         };
         let out = (self.canon(stated) == self.canon(rel)).then_some(fact)?;
         Some(self.bind(false, &[h], out))
+    }
+
+    /// `c = b -> goal`: from the other answer, which `c` has, or from what
+    /// `c = b` gives.
+    fn under(&mut self, c: u32, b: bool, goal: &P) -> Option<ExprId> {
+        let not = self.find(&P::BoolIs { c, b: !b });
+        let hyps = self.hyps.len();
+        self.hyp(P::BoolIs { c, b }).ok()?;
+        let h = self.hyps[hyps].1;
+        let pf = match not {
+            Some(not) => {
+                let (y, p) = (self.bool_of(c), self.prop(goal).ok());
+                let (yes, no) = if b { (h, not) } else { (not, h) };
+                p.map(|p| self.seq("std.seqmodel.bothTrueFalse", &[y, p, yes, no]))
+            }
+            None => self.prove(goal),
+        };
+        self.hyps.truncate(hyps);
+        self.unbind(&[h]);
+        Some(self.bind(false, &[h], pf?))
     }
 
     /// `r` in its canonical order's direction.
