@@ -715,6 +715,15 @@ pub const COPY: &str = "@copy";
 /// the copy is its receiver.
 pub const COPY_PARTS: &str = "@copyParts";
 
+/// The name a program writes for the row `callee`: a copy is `copy` whether or not a
+/// part of the value has its own.
+pub fn written_row(callee: &str) -> &str {
+    match callee {
+        COPY | COPY_PARTS => prelude::method_surface(COPY),
+        c => c,
+    }
+}
+
 /// `@copyFrom` of elements that hold a type with an `impl Copy` of its own,
 /// which states no clause either.
 pub const COPY_FROM_PARTS: &str = "@copyFromParts";

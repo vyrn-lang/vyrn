@@ -5749,8 +5749,7 @@ impl<'p> Fn_<'_, 'p> {
                 };
                 // The predicate reads the base's representation. The recursion ends because a
                 // base is one step nearer a builtin than the name it backs.
-                let base = ftypes::resolved(to, &self.cx.types).into_owned();
-                self.coerce(m, b, from, &base, line)?;
+                self.coerce(m, b, from, &ftypes::resolved(to, &self.cx.types).into_owned(), line)?;
                 self.emit_validation(m, b, &decl, to, line)
             }
             // Widening reads the source's signedness; narrowing renormalizes into the target's.
@@ -6121,8 +6120,11 @@ impl<'p> Fn_<'_, 'p> {
             ftypes::solve_param(&own, &self.cx.sub(ty), &mut solved);
         }
         let solved: Vec<(String, Bound)> = solved.into_iter().collect();
-        match self.core_instance(name, Callee::Bound, &solved) {
-            Some((f, targs, subst)) => self.cx.instantiate(m, f, targs, subst).ok(),
+        match self.cx.generics.get(name).copied() {
+            Some(f) => {
+                let (targs, subst) = solved_instance(f, &solved)?;
+                self.cx.instantiate(m, f, targs, subst).ok()
+            }
             None => self.cx.sigs.get(name).cloned(),
         }
     }

@@ -2013,6 +2013,22 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 
 [Example](../compiler/vyrn-cli/tests/check/a_waiting_call_without_await_is_refused.vyrn)
 
+## ReleaseWaits
+
+`{callee}` waits, and the end of the value calls it, where no `await` can stand
+
+- Fix: do what waits in a function that takes the value with `consume`, `await` that call where the value ends, and keep in `release` only what does not wait
+
+[Example](../compiler/vyrn-cli/tests/check/a_release_that_waits_is_refused.vyrn)
+
+## CopyWaits
+
+`{callee}` waits, and the copy of a value that holds one calls it, where no `await` can stand
+
+- Fix: write `await part.copy()` for that part and build the value from the copies
+
+[Example](../compiler/vyrn-cli/tests/check/a_copied_part_that_waits_is_refused.vyrn)
+
 ## AwaitMissingValue
 
 `{callee}` waits, and its call has no `await`

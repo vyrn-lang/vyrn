@@ -1,0 +1,5 @@
+a_copy_bound_refuses_a_release.vyrn:15:1: `impl Snapshot for Hall` needs `impl Copy for Hall`: protocol `Snapshot` requires `Copy`, so a `T: Snapshot` bound grants its members
+a_copy_bound_refuses_a_release.vyrn:26:12: `twice` requires `T: Copy`, but T does not satisfy `Copy`
+a_copy_bound_refuses_a_release.vyrn:30:13: `twice` requires `T: Copy`, but Door does not satisfy `Copy`
+a_copy_bound_refuses_a_release.vyrn:31:13: `twice` requires `T: Copy`, but Hall does not satisfy `Copy`
+a_copy_bound_refuses_a_release.vyrn:32:13: `twice` requires `T: Copy`, but Array<Door, 1> does not satisfy `Copy`

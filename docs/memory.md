@@ -64,6 +64,16 @@ A value that holds a type with a release and no `impl Copy`, such as a
 holds where a copy is made for you: a closure that outlives its call, `m.keys()`
 and `for k in m`.
 
+Write an `impl Copy` that answers a value equal to its receiver. `parMap` and
+the other functions of `std/par` hand each job a copy where they run on workers
+and the value itself where they do not, so a copy that answers another value
+gives the two runs different results.
+
+The end of a value calls `release`, and the copy of a value calls the `copy` of
+its parts, with no call written. So neither may wait there: do what waits in a
+function that takes the value with `consume`, and write `await part.copy()` for
+a part whose copy waits.
+
 Every move diagnostic ends with a menu of `fix:` lines. `vyrn fix <file>`
 applies the one entry that is an edit, `.copy()`. It refuses the others,
 because each is a decision about ownership.

@@ -1,0 +1,37 @@
+// The end of a value calls its release, so the call has no place for an `await`,
+// and an `await` on the copy of a value reaches no copy of a part.
+import { print } from "std/io"
+import { sleep } from "std/task"
+
+type Seat = { n: Int64 }
+
+impl Copy for Seat {
+    fn copy(self) -> Seat {
+        await sleep(1)
+        return Seat { n: self.n }
+    }
+}
+
+type Row = { seat: Seat }
+
+type Link = { n: Int64 }
+
+impl Owned for Link {
+    fn release(consume self) {
+        await sleep(1)
+    }
+}
+
+fn parts(row: Row) -> Row {
+    return Row { seat: await row.seat.copy() }
+}
+
+fn whole(row: Row) -> Row {
+    return await row.copy()
+}
+
+fn main() -> Int64 {
+    let link = Link { n: 1 }
+    print(link.n)
+    return 0
+}

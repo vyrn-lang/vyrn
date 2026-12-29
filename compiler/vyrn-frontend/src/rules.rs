@@ -1111,6 +1111,14 @@ rules! {
     AwaitMissing { callee }
         "`{callee}` waits, and its call has no `await` or `fork`"
         fix "write `await` to wait for it here, or `fork` to run it in a task of its own";
+    ReleaseWaits { callee }
+        "`{callee}` waits, and the end of the value calls it, where no `await` can stand"
+        fix "do what waits in a function that takes the value with `consume`, `await` that \
+        call where the value ends, and keep in `release` only what does not wait";
+    CopyWaits { callee }
+        "`{callee}` waits, and the copy of a value that holds one calls it, where no \
+        `await` can stand"
+        fix "write `await part.copy()` for that part and build the value from the copies";
     AwaitMissingValue { callee }
         "`{callee}` waits, and its call has no `await`"
         fix "write `await` before the call";
