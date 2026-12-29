@@ -1,7 +1,7 @@
 /// The machine's GPU as a device, with the results the CPU gives.
 
 import { panic } from "std/assert"
-import { Cpu, DeviceArray, Kernels, kept, reduceEnd, reduceRuns, reduceSize, sent } from "std/kernels"
+import { Cpu, DeviceArray, Kernels, deviceArray, reduceEnd, reduceRuns, reduceSize, sentArray } from "std/kernels"
 
 // The compiler writes `f` as a SPIR-V kernel, or refuses it: a kernel holds
 // integers, `Float32`, `Bool` and `read` arrays of them. The host runs a lane of
@@ -135,9 +135,9 @@ impl Kernels for Gpu {
 
     fn keep<T>(self, n: Int64, f: fn(Int64) -> T) -> DeviceArray<T> {
         if !sized(n) {
-            return kept([])
+            return deviceArray([])
         }
-        let out = kept(runLanes(n, true, f))
+        let out = deviceArray(runLanes(n, true, f))
         if out.length < n {
             rerun(n, f)
         }
@@ -145,7 +145,7 @@ impl Kernels for Gpu {
     }
 
     fn send<T>(self, xs: consume Array<T>) -> DeviceArray<T> {
-        return sent(xs)
+        return sentArray(xs)
     }
 
     fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T) -> T {
@@ -177,9 +177,9 @@ impl Kernels for FloatGpu {
 
     fn keep<T>(self, n: Int64, f: fn(Int64) -> T) -> DeviceArray<T> {
         if !sized(n) {
-            return kept([])
+            return deviceArray([])
         }
-        let out = kept(runFloatLanes(n, true, f))
+        let out = deviceArray(runFloatLanes(n, true, f))
         if out.length < n {
             rerun(n, f)
         }
@@ -187,7 +187,7 @@ impl Kernels for FloatGpu {
     }
 
     fn send<T>(self, xs: consume Array<T>) -> DeviceArray<T> {
-        return sent(xs)
+        return sentArray(xs)
     }
 
     fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T) -> T {

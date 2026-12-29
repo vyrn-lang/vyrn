@@ -38,7 +38,7 @@ use std::collections::{BTreeSet, HashMap};
 use vyrn_frontend::ast::{BinOp, Capability, FnId, Function, Program, Type, UnOp};
 use vyrn_frontend::core::check::{Atom, Guard, Side};
 use vyrn_frontend::core::{Arg, Body, Callee, Lit, Name, Op, Place, Rhs, St, Target, Val};
-use vyrn_frontend::prelude::Spec;
+use vyrn_frontend::prelude::{Away, Spec};
 use vyrn_frontend::validate;
 use vyrn_lower::verdict::{self, Erased};
 use vyrn_lower::World;
@@ -1489,8 +1489,9 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
         if let (vyrn_lower::core::COPY, [(arg, _)]) = (callee.as_str(), args.as_slice()) {
             return self.copied(arg).map(Some);
         }
-        if let Some(Spec::Away) = vyrn_frontend::prelude::intrinsic_op(callee).map(|o| &o.spec) {
-            return self.on_device(callee, args).map(Some);
+        if let Some(Spec::Away(op)) = vyrn_frontend::prelude::intrinsic_op(callee).map(|o| &o.spec)
+        {
+            return self.on_device(*op, callee, args).map(Some);
         }
         let world = self.m.world;
         let body = match (kind, Target::called(callee, targets)) {
@@ -1534,17 +1535,18 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
     /// What an operation on an array a device holds answers in a lane, where each array is.
     fn on_device(
         &mut self,
+        op: Away,
         callee: &str,
         args: &[(Arg, Capability)],
     ) -> Result<(u32, Scalar), String> {
-        match (callee, args) {
-            ("arrayHome", _) => {
+        match (op, args) {
+            (Away::Home, _) => {
                 let bool = self.m.out.held(Scalar::Bool);
                 let yes = self.m.out.constant(spv::CONSTANT_TRUE, bool, &[]);
                 Ok((yes, Scalar::Bool))
             }
-            ("arrayCount", [(Arg::Val(Val::Name(n)), _)]) => self.length(&Place::Name(*n)),
-            ("arrayCount", [(Arg::Place(p), _)]) => self.length(p),
+            (Away::Count, [(Arg::Val(Val::Name(n)), _)]) => self.length(&Place::Name(*n)),
+            (Away::Count, [(Arg::Place(p), _)]) => self.length(p),
             _ => Err(format!("a call to `{callee}`")),
         }
     }

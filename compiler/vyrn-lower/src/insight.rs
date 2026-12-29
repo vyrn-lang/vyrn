@@ -123,7 +123,7 @@ impl Verb {
             Verb::Erases => "call erased",
             Verb::Backtracks => "backtracks",
             Verb::Unstated => "clause unstated",
-            Verb::Sends => "sends",
+            Verb::Sends => "sent to a device",
         }
     }
 
@@ -447,22 +447,15 @@ fn number(facts: &mut [Fact]) {
 /// function of `program`.
 pub fn root_frames<'w>(program: &Program, world: &'w World) -> Vec<(FnId, &'w Body)> {
     let rows = world.fn_rows();
-    let source = |id: FnId| rows[id.index()].generic.as_ref().map_or(id, |g| g.0);
     let mut holders: Vec<(FnId, FnId)> = Vec::new();
     let mut out = Vec::new();
     for i in 0..rows.len() {
         let Some(body) = world.body_at(FnId::nth(i)).filter(|b| b.file.is_none()) else {
             continue;
         };
-        // `f@lambda:L:C` is the lambda lifted out of `f`.
-        let Some(holder) = world.fn_id(body.name.split("@lambda").next().unwrap_or_default())
-        else {
+        let Some((s, holder)) = held_by(program, world, body) else {
             continue;
         };
-        let s = source(holder);
-        if s.index() >= program.functions.len() {
-            continue;
-        }
         match holders.iter().find(|h| h.0 == s) {
             Some(h) if h.1 != holder => continue,
             Some(_) => {}
@@ -471,6 +464,15 @@ pub fn root_frames<'w>(program: &Program, world: &'w World) -> Vec<(FnId, &'w Bo
         out.push((s, body));
     }
     out
+}
+
+/// The source function whose code `body` is, and the instance of it that `body` is or was lifted
+/// out of: `f@lambda:L:C` is a lambda of `f`.
+fn held_by(program: &Program, world: &World, body: &Body) -> Option<(FnId, FnId)> {
+    let holder = world.fn_id(body.name.split("@lambda").next().unwrap_or_default())?;
+    let generic = world.fn_rows()[holder.index()].generic.as_ref();
+    let source = generic.map_or(holder, |g| g.0);
+    (source.index() < program.functions.len()).then_some((source, holder))
 }
 
 /// The function whose declaration holds the code of `id`: a default is written
@@ -495,11 +497,7 @@ fn sends(program: &Program, world: &World) -> Vec<(FnId, Fact)> {
         let Some(body) = world.body_at(FnId::nth(i)).filter(|b| b.file.is_none()) else {
             continue;
         };
-        let holder = body.name.split("@lambda").next().unwrap_or_default();
-        let Some(source) = (world.fn_id(holder))
-            .map(|h| rows[h.index()].generic.as_ref().map_or(h, |g| g.0))
-            .filter(|s| s.index() < program.functions.len())
-        else {
+        let Some((source, _)) = held_by(program, world, body) else {
             continue;
         };
         for (s, depth) in vyrn_frontend::core::rows(&body.stmts) {

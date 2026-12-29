@@ -45,7 +45,7 @@ use vyrn_lower::core::Spec;
 
 use vyrn_frontend::prelude;
 use vyrn_frontend::prelude::layouts::{array, map, small_array};
-use vyrn_frontend::prelude::{host_op_import, HOST_OPS};
+use vyrn_frontend::prelude::{host_op_import, Away, HOST_OPS};
 
 use crate::debug;
 use crate::wasm::{
@@ -13753,7 +13753,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(Spec::HostWait(ret)) => Ok(ret.clone()),
                 Some(Spec::Resumes) => Ok(INT32),
                 Some(Spec::Joins) => Ok(Type::string()),
-                Some(Spec::Tasks | Spec::Blocks | Spec::Kernels(_) | Spec::Away) => at
+                Some(Spec::Tasks | Spec::Blocks | Spec::Kernels(_) | Spec::Away(_)) => at
                     .clone()
                     .ok_or_else(|| defect("a block the checker did not type", line)),
                 Some(Spec::Logs) if callee == "logger" => Ok(Type::Logger),
@@ -14137,19 +14137,16 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// device alone is away: its length is 0 and its capacity the count below zero ([`arr_count`]).
     /// So an index of it fails its check, and nothing else asks where an array is.
     ///
-    /// `arraySend(xs)` is `xs`, which the device holds a copy of from here on where it has room.
-    /// `arrayHome(xs)` copies the elements back if they are away, and answers whether they are
-    /// here. `arrayCount(xs)` is how many there are. `arrayForget(xs)` ends the device's hold.
     /// A program with no device host has no array away.
     fn away_op(
         &mut self,
         m: &mut Log,
         b: &mut Frame,
-        callee: &str,
+        op: Away,
         args: &[(Val, Capability)],
         line: usize,
     ) -> Result<Type, String> {
-        let ty = self.core_arg(m, b, callee, args, 0, None, line)?;
+        let ty = self.core_arg(m, b, "a device's hold", args, 0, None, line)?;
         let Some(of) = self.cx.resolve(&ty).into_array() else {
             return internal("a device's hold of no array", line);
         };
@@ -14157,20 +14154,20 @@ impl<'a, 'p> Fn_<'a, 'p> {
         b.ins(&Instruction::LocalSet(xs));
         let host = GPU_HOST.map(|name| self.cx.host.get(name).copied());
         let [_, Some(send), Some(home), Some(forget)] = host else {
-            return Ok(match callee {
-                "arrayCount" => {
+            return Ok(match op {
+                Away::Count => {
                     arr_length(b, xs);
                     Type::Int
                 }
-                "arrayHome" => {
+                Away::Home => {
                     b.ins(&Instruction::I32Const(1));
                     Type::Bool
                 }
-                "arraySend" => {
+                Away::Send => {
                     b.ins(&Instruction::LocalGet(xs));
                     ty
                 }
-                _ => Type::Unit,
+                Away::Forget => Type::Unit,
             });
         };
         let size = self.stride(&of, line)?;
@@ -14182,24 +14179,24 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 .ins(&Instruction::I32Const(size as i32))
                 .ins(&Instruction::I32Mul);
         };
-        Ok(match callee {
-            "arrayCount" => {
+        Ok(match op {
+            Away::Count => {
                 arr_count(b, xs);
                 Type::Int
             }
-            "arrayForget" => {
+            Away::Forget => {
                 arr_data(b, xs);
                 b.ins(&Instruction::Call(forget)).ins(&Instruction::Drop);
                 Type::Unit
             }
-            "arraySend" => {
+            Away::Send => {
                 span(b);
                 b.ins(&Instruction::Call(send))
                     .ins(&Instruction::Drop)
                     .ins(&Instruction::LocalGet(xs));
                 ty
             }
-            "arrayHome" => {
+            Away::Home => {
                 let n = b.local(ValType::I64);
                 arr_capacity(b, xs);
                 b.ins(&Instruction::I64Const(0))
@@ -14225,7 +14222,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     .ins(&Instruction::End);
                 Type::Bool
             }
-            _ => return internal(&format!("`{callee}` of an array"), line),
         })
     }
 
@@ -14250,11 +14246,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
             return internal("a kernel run of no array", line);
         };
         let (size, head) = (self.stride(&of, line)?, arr_data_at());
-        self.core_arg(m, b, "runLanes", args, 0, Some(&Type::Int), line)?;
+        self.core_arg(m, b, "a kernel run", args, 0, Some(&Type::Int), line)?;
         let (n, out) = (b.local(ValType::I64), b.local(ValType::I32));
         let (keep, ran) = (b.local(ValType::I32), b.local(ValType::I32));
         b.ins(&Instruction::LocalSet(n));
-        self.core_arg(m, b, "runLanes", args, 1, Some(&Type::Bool), line)?;
+        self.core_arg(m, b, "a kernel run", args, 1, Some(&Type::Bool), line)?;
         b.ins(&Instruction::LocalSet(keep))
             .ins(&Instruction::LocalGet(n))
             .ins(&Instruction::I64Const(size.into()))
@@ -14656,7 +14652,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Some(Spec::Kernels(floats)) => {
                 return self.run_lanes(m, b, *floats, targets, args, ret, line)
             }
-            Some(Spec::Away) => return self.away_op(m, b, callee, args, line),
+            Some(Spec::Away(op)) => return self.away_op(m, b, *op, args, line),
             Some(Spec::Joins) => return self.str_join(m, b, args, line),
             // The step of a task the run queue resumes: a call of the root dispatcher.
             Some(Spec::Resumes) => {
@@ -17541,9 +17537,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                 .is_some_and(|t| matches!(self.cx.repr(t, 0), Ok(Repr::Agg(_)))),
                             // `taskTake` and `blockMoved` of a layout copy it into the
                             // destination.
-                            Some(Spec::Tasks | Spec::Blocks | Spec::Kernels(_) | Spec::Away) => ret
-                                .as_ref()
-                                .is_some_and(|t| matches!(self.cx.repr(t, 0), Ok(Repr::Agg(_)))),
+                            Some(Spec::Tasks | Spec::Blocks | Spec::Kernels(_) | Spec::Away(_)) => {
+                                ret.as_ref()
+                                    .is_some_and(|t| matches!(self.cx.repr(t, 0), Ok(Repr::Agg(_))))
+                            }
                             // `x.copy()` of a layout: [`Fn_::copy_stack`] builds
                             // the copy in a slot of its own, as `Builds` does.
                             Some(Spec::OwnType) => {
@@ -17850,7 +17847,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 | Spec::Tasks
                 | Spec::Blocks
                 | Spec::Kernels(_)
-                | Spec::Away
+                | Spec::Away(_)
                 | Spec::Logs
                 | Spec::Traps(_),
             ) => true,

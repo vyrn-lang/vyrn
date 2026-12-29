@@ -94,12 +94,12 @@ impl<T> DeviceArray<T> {
 }
 
 /// The array whose elements a run left in `xs` or on the device.
-export to "std/gpu" fn kept<T>(xs: consume Array<T>) -> DeviceArray<T> {
+export to "std/gpu" fn deviceArray<T>(xs: consume Array<T>) -> DeviceArray<T> {
     return DeviceArray { xs: xs }
 }
 
 /// `xs` on the device.
-export to "std/gpu" fn sent<T>(xs: consume Array<T>) -> DeviceArray<T> {
+export to "std/gpu" fn sentArray<T>(xs: consume Array<T>) -> DeviceArray<T> {
     return DeviceArray { xs: arraySend(xs) }
 }
 
@@ -197,11 +197,11 @@ impl Kernels for Cpu {
     }
 
     fn keep<T>(self, n: Int64, f: fn(Int64) -> T effects alloc + trap + unbounded) -> DeviceArray<T> {
-        return kept(self.fill(n, f))
+        return deviceArray(self.fill(n, f))
     }
 
     fn send<T>(self, xs: consume Array<T>) -> DeviceArray<T> {
-        return kept(xs)
+        return deviceArray(xs)
     }
 
     fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects alloc + trap + unbounded) -> T {

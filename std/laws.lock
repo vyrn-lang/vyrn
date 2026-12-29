@@ -162,6 +162,9 @@ fs	exists
 fs	listDir
 fs	listDirKinds
 gpu	hostLanes
+gpu	hostSend
+gpu	hostHome
+gpu	hostDrop
 gpu	runLanes
 gpu	runFloatLanes
 grammar.editor	vyrnCheckGrammar
@@ -361,6 +364,12 @@ jsonread	admitJsonKey
 jsonread	refuseJsonDuplicate
 jsonread	skipJsonValue
 jsonread	parseJson
+kernels	arraySend
+kernels	arrayHome
+kernels	arrayCount
+kernels	arrayForget
+kernels	deviceArray
+kernels	sentArray
 kernels	reduceSize
 kernels	reduceRuns
 kernels	reduceEnd

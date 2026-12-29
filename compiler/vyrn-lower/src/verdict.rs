@@ -62,12 +62,15 @@ pub struct Cause {
     pub line: usize,
 }
 
+/// The name [`Trap::Explicit`] holds for a `panic`.
+const PANIC: &str = "panic";
+
 impl Trap {
     /// Whether a lane can hold it: a failed check or a `panic` ends the lane, and
     /// the CPU runs the lanes again to report it.
     fn ends_a_lane(&self) -> bool {
         match self {
-            Trap::Explicit(f) => f.as_deref().is_none_or(|f| f == "panic"),
+            Trap::Explicit(f) => f.as_deref().is_none_or(|f| f == PANIC),
             Trap::Kept(_) | Trap::Callee(_) | Trap::Default(_) => true,
             Trap::Value | Trap::Extern(_) | Trap::Unbuilt(_) | Trap::Backtracks => false,
         }
@@ -501,7 +504,7 @@ fn reach(program: &Program, world: &World, b: &Body, rhs: &Rhs) -> Reach {
     if atom(callee) == Some(Effect::Trap) || traps.is_some_and(|e| e.has(Effect::Trap)) {
         // The loader stamps each `panic`, which no source spells so.
         let said = if vyrn_frontend::ast::is_panic(callee) {
-            "panic".to_string()
+            PANIC.to_string()
         } else {
             name()
         };

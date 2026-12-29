@@ -1984,10 +1984,10 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("blockMoved", Spec::Blocks),
             op("runLanes", Spec::Kernels(false)),
             op("runFloatLanes", Spec::Kernels(true)),
-            op("arraySend", Spec::Away),
-            op("arrayHome", Spec::Away),
-            op("arrayCount", Spec::Away),
-            op("arrayForget", Spec::Away),
+            op("arraySend", Spec::Away(Away::Send)),
+            op("arrayHome", Spec::Away(Away::Home)),
+            op("arrayCount", Spec::Away(Away::Count)),
+            op("arrayForget", Spec::Away(Away::Forget)),
             routed(
                 "fs$readFile",
                 "runtime$readFileV",
@@ -2169,6 +2169,20 @@ pub fn all<'a>() -> impl Iterator<Item = &'a Function> {
     builtins().iter().filter_map(|b| b.sig.as_ref())
 }
 
+/// What `std/kernels` asks of an array a device holds, whose elements may be there alone. In a
+/// kernel each array is on the device, so [`Away::Home`] holds and [`Away::Count`] is the length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Away {
+    /// The array itself, which the device also holds from here on.
+    Send,
+    /// Copies the elements back if they are away, and answers whether they are here.
+    Home,
+    /// How many elements there are, here or away.
+    Count,
+    /// Ends the device's hold.
+    Forget,
+}
+
 /// What a builtin's specification row states about its operands and its
 /// result. A builtin with such a row is a `call`, not a gap.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2265,10 +2279,8 @@ pub enum Spec {
     /// an empty array with room for them where none ran it. Holds whether `f` may
     /// compute `Float32`.
     Kernels(bool),
-    /// `std/kernels`' operations on an array a device holds, whose elements may be
-    /// there alone. In a kernel each array is on the device, so `arrayHome` holds
-    /// and `arrayCount` is the length.
-    Away,
+    /// An operation of `std/kernels` on an array a device holds.
+    Away(Away),
     /// An interpolation's join: two or more operands at `String`, read and
     /// copied in order into one fresh `String`, allocated once.
     Joins,

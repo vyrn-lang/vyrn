@@ -149,7 +149,7 @@ impl Sends {
 fn copies(world: &World, ty: &Type) -> bool {
     let proto = &world.ownership.proto;
     let forgets = |f: &String| {
-        let away = |b| calls_intrinsic(b, |s| matches!(s, Spec::Away));
+        let away = |b| calls_intrinsic(b, |s| matches!(s, Spec::Away(_)));
         world.fn_id(f).is_some_and(|f| {
             (world.summaries().instances_of(f).chain([f]))
                 .any(|f| world.body_at(f).is_some_and(away))
