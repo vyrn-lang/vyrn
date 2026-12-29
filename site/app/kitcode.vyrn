@@ -1,11 +1,9 @@
 import { componentApi, ComponentApi } from "std/vyx"
-import { highlightSrc } from "./hl"
-import { escapeHtml } from "./code"
+import { colouredRows } from "./languages"
 import { quotedList, branch, lookup, entriesOf } from "./gensrc"
 import { reportHere, Error } from "std/diag"
 import { join } from "std/code"
 import { readFile, listDirKinds } from "std/fs"
-import { assertEq } from "std/assert"
 
 /// The names of the `.vyx` files of `dir`, without the ending.
 fn vyxStems(dir: String) -> Array<String> {
@@ -71,7 +69,7 @@ export gen fn demoCode(dir: String, kit: String) -> Code {
             views.push(branch("id", id, vyrn"Some(shown.\{name(id.toAsciiLowerFirst())}())"))
         }
         srcs.push(branch("id", id, vyrn"\{src}"))
-        lines.push(branch("id", id, quotedList(vyxRows(src))))
+        lines.push(branch("id", id, quotedList(colouredRows("vyx", src))))
     }
     let viewFn = lookup("demoView", "id", vyrn"Option<Html>", views, vyrn"None")
     let srcFn = lookup("demoSource", "id", vyrn"String", srcs, vyrn"\"\"")
@@ -92,64 +90,4 @@ export gen fn demoCode(dir: String, kit: String) -> Code {
         /// The rules of the examples and of the components they call.
         export fn demoCss() -> Array<String> { return shown.vyxCss() }
         """
-}
-
-/// The lines of the `.vyx` text `src`, coloured: its script as Vyrn, the rest as markup.
-gen fn vyxRows(src: String) -> Array<String> {
-    let close = "</script>"
-    let open = "<script>"
-    let mut out = ""
-    if let Some(stop) = src.indexOf(close) {
-        let from = (src.indexOf(open) ?? 0) + open.byteLength
-        out = markupHtml(src.substring(0, from)) + highlightSrc(src.substring(from, stop)) + markupHtml(src.substring(stop, src.byteLength))
-    } else {
-        out = markupHtml(src)
-    }
-    return out.trimEnd().split("\n")
-}
-
-/// Markup, coloured: the names of its tags, a component's as a type, and the values of
-/// their attributes.
-fn markupHtml(src: String) -> String {
-    let mut out = ""
-    let mut plain = 0
-    let mut inTag = false
-    let mut i = 0
-    while i < src.byteLength {
-        let b = src[i]
-        let mut stop = i
-        let mut class = "s"
-        if b == '<' {
-            let slash = if i + 1 < src.byteLength && src[i + 1] == '/' { 1 } else { 0 }
-            i = i + 1 + slash
-            stop = i
-            while stop < src.byteLength && src[stop] != ' ' && src[stop] != '>' && src[stop] != '/' && src[stop] != '\n' {
-                stop = stop + 1
-            }
-            let upper = i < stop && src[i] >= 'A' && src[i] <= 'Z'
-            class = if upper || src.substring(i, stop).contains(".") { "t" } else { "k" }
-            inTag = true
-        } else if b == '>' {
-            inTag = false
-        } else if inTag && (b == '"' || b == '\'') {
-            stop = i + 1
-            while stop < src.byteLength && src[stop] != b {
-                stop = stop + 1
-            }
-            stop = if stop < src.byteLength { stop + 1 } else { stop }
-        }
-        if stop > i {
-            out = out + escapeHtml(src.substring(plain, i)) + "<span class=\"" + class + "\">" + escapeHtml(src.substring(i, stop)) + "</span>"
-            plain = stop
-            i = stop
-        } else {
-            i = i + 1
-        }
-    }
-    return out + escapeHtml(src.substring(plain, src.byteLength))
-}
-
-test "a tag's name and its values are coloured, and its text is not" {
-    assertEq(markupHtml("<p a=\"x > y\">\"b\"</p>"), "&lt;<span class=\"k\">p</span> a=<span class=\"s\">&quot;x &gt; y&quot;</span>&gt;&quot;b&quot;&lt;/<span class=\"k\">p</span>&gt;")
-    assertEq(markupHtml("<base.Tabs/><Tabs/>"), "&lt;<span class=\"t\">base.Tabs</span>/&gt;&lt;<span class=\"t\">Tabs</span>/&gt;")
 }

@@ -18,7 +18,7 @@ props {
     required: Bool = false,
     /// The field takes no input and is not sent.
     disabled: Bool = false,
-    /// The number the field starts with, or none for an empty field.
+    /// The number the field starts with. Leave it out for an empty field.
     value: Option<Int64> = None,
     /// The lowest number the browser sends.
     min: Option<Int64> = None,

@@ -1,15 +1,15 @@
 ---
 title: "Projects and dependencies"
-description: "Start a project, add a package, pin what a build may fetch, and build with no network."
+description: "The `vyrn.json` file: dependencies, tool versions, C libraries, and the split into server and browser code."
 group: "Workspace"
 order: 1
 ---
 
 ## Start one {#manifest}
 
-A single file needs no project. For more, `vyrn new shop` makes a directory with three files: `src/main.vyrn`, a `.gitignore` and this `vyrn.json`:
+A single `.vyrn` file needs no project. `vyrn new shop` creates a directory with `src/main.vyrn`, a `.gitignore` and this `vyrn.json`:
 
-```
+```json
 {
     "name": "shop",
     "main": "src/main.vyrn",
@@ -17,52 +17,56 @@ A single file needs no project. For more, `vyrn new shop` makes a directory with
 }
 ```
 
-`main` is the file that `vyrn run`, `check` and `build` use when you name none.
-
-## C libraries {#c}
-
-The manifest's `c` key names each C library a program may call: its headers, your own C files and what to link. A module then declares a function as `extern "sqlite3" fn`, and clang checks the declaration against the header. Only the root project's key counts, so a dependency cannot start to call C on its own.
+`main` is the file that `vyrn run`, `check` and `build` use if no file is named.
 
 ## Add a dependency {#deps}
 
-There is no package server. A dependency is an address on GitHub or any `https:` address:
+A dependency is a file on GitHub or at any `https:` address. There is no package registry.
 
-```
+```sh
 vyrn add github:owner/repo@v1.2.0/src/parse.vyrn
 ```
 
-This fetches the file, adds it to `vyrn.json` under a short name and records its hash in `vyrn.lock`. Import it by that name: `import { parse } from "parse"`. `--name` chooses another.
+The command downloads the file, adds it to `vyrn.json` with the name `parse`, and records its hash in `vyrn.lock`. `--name` sets a different name. The import uses the name:
 
-Commit `vyrn.lock`. Every later build compares the file with its hash and stops if it differs. [Explore](/explore.html) lists packages.
+```vyrn
+import { parse } from "parse"
+```
+
+Commit `vyrn.lock`. If a downloaded file does not match its hash, the build stops. [Explore](/explore.html) lists packages.
 
 ## Update {#update}
 
-Only `vyrn update` changes a pin. `vyrn update parse` does it for one dependency.
+`vyrn update` looks up all dependencies again and records their new versions, and `vyrn update parse` does this for one. No other command changes a recorded version.
 
 ## Build with no network {#vendor}
 
-`vyrn vendor` copies every dependency into `vyrn_vendor/`. Commit it, and the project builds even if the original is deleted. `--offline` refuses the network, which is useful in CI.
+`vyrn vendor` copies all dependencies into `vyrn_vendor/`. If this directory is committed, the project can be built after a dependency has been deleted from its server. `--offline` turns a build that needs the network into an error.
 
 ## Pin the tools {#toolchain}
 
-The `toolchain` key sets the versions of the tools the compiler uses, such as `wabt` for native builds:
+`toolchain` sets the versions of the tools for native builds:
 
-```
+```json
 "toolchain": { "wabt": "1.0.41", "simde": "0.8.2" }
 ```
 
-`vyrn update --locked` downloads exactly those. `vyrn deps` lists each tool, its version and where it was found. It also shows which modules a program loads.
+`vyrn update --locked` downloads these versions. `vyrn deps` lists each tool with its version and location, and the modules the program loads.
+
+## C libraries {#c}
+
+The `c` key describes the C libraries that a program can call, with their headers, C files and linker options. A module then declares a function with `extern "sqlite3" fn`, and clang compares the declaration with the header. The key of a dependency is ignored. Only the project itself can allow C code.
 
 ## Server and browser code {#audience}
 
-`audience` says which directories belong to which side:
+`audience` assigns directories to one side:
 
-```
+```json
 "audience": { "server": ["server"], "client": ["client"], "universal": ["shared"] }
 ```
 
-A browser file that imports a server file is then an error, so a secret or a database call cannot reach the page. `vyrn why file.vyrn` says which side a file is on.
+A file under `client` that imports one under `server` is a compile error. This keeps passwords and database code out of the browser program. `vyrn why file.vyrn` prints the side of a file.
 
 ## Prove every check {#proved}
 
-`proved` lists files in which every run-time check must be [proved away](/guide/proved.html). `vyrn laws` records what their functions promise, and a later version that promises less is refused.
+`proved` lists files in which every run-time check has to be [proved](/guide/proved.html). `vyrn laws` records the promises of their functions, and a later version that promises less is an error.

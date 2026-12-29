@@ -1,4 +1,3 @@
-// A to-do list on the command line, kept in a JSON file.
 import { cli, wantsHelp } from "std/cli"
 import { LoadResult, Loaded, Corrupt, Missing, loadFile, writeAtomic } from "std/storage"
 import { print, printError } from "std/io"

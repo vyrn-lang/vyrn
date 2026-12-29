@@ -83,7 +83,7 @@ fn sort<O>(xs: consume Array<Elem<O>>) -> Array<Elem<O>> where sorted<O>(value)
 ```
 
 `xs` sorted by `O`, stably: values that tie keep their order. A merge
-sort: about `n log2 n` comparisons, and `n - 1` where `xs` is sorted.
+sort: about `n log2 n` comparisons, and `n - 1` if `xs` is sorted.
 
 ## insertSorted
 

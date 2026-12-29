@@ -1,4 +1,3 @@
-// What a calculation is, and what it comes to.
 export type Number = { export n: Int64 }
 
 export type Op = { export sign: String, export left: Expr, export right: Expr }

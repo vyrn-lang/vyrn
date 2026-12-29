@@ -2,7 +2,7 @@
 
 A project's own language: `*.calc` ledgers, read by the grammar `calc.syntax` through the module `calc`.
 
-```
+```sh
 cd examples/dsl
 vyrn run main.vyrn
 ```

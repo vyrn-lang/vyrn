@@ -1,0 +1,14 @@
+import { print } from "std/io"
+import { Command, runCommand } from "std/process"
+
+fn main() -> Int64 {
+    match await runCommand(Command.of("git", ["--version"])) {
+        Ok(done) => print("exit code \{done.code}: \{done.text()}"),
+        Err(e) => print(e.reason()),
+    }
+    match await runCommand(Command.of("no-such-program", [])) {
+        Ok(done) => print("exit code \{done.code}"),
+        Err(e) => print(e.reason()),
+    }
+    return 0
+}

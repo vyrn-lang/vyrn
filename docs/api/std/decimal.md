@@ -89,7 +89,7 @@ The number with at most `places` digits after the point.
 fn Decimal.divide(self: Decimal, other: Decimal, places: Int64 where value >= 0, how: Rounding) -> Decimal
 ```
 
-`self / other` to `places` digits after the point. Traps where `other`
+`self / other` to `places` digits after the point. Traps if `other`
 is zero.
 
 ## Decimal.toFixed

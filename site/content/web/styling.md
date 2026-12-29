@@ -1,15 +1,15 @@
 ---
 title: "Styling and icons"
-description: "Utility classes from your own theme, checked when the program is built, and icons as functions."
+description: "Utility classes generated from a theme file, plain CSS, and SVG icons as functions."
 group: "The page"
 order: 4
 ---
 
 ## A theme {#theme}
 
-[std/tw](/docs/std/tw.html) makes utility classes, in the style of Tailwind, from a small JSON file. This is `site/guide/theme.json`:
+[std/tw](/docs/std/tw.html) generates utility classes in the style of Tailwind from a JSON file. This is `site/guide/theme.json`:
 
-```
+```json
 {
     "colors": { "ink": "#1b1f24", "paper": "#ffffff", "brand": { "500": "#4f46e5" } },
     "spacing": { "0": "0", "2": "0.5rem", "4": "1rem" },
@@ -21,29 +21,29 @@ order: 4
 
 [styled](../../guide/styled.vyrn)
 
-```
+```console
 $ vyrn run site/guide/styled.vyrn
 <div class="p-4 bg-paper text-ink rounded md:p-2">Order 12</div>
 ```
 
-`p-4` exists because `spacing` has a `4`. A class the theme does not make is a compile error, and the editor completes the ones it does. `md:` applies a class from that width up.
+`p-4` is padding with the value `4` from `spacing`, and `bg-paper` is a background with the colour `paper`. `md:p-2` applies from a width of 768 pixels. A class that the theme does not define, such as `p-3` here, is a compile error. The editor completes the names.
 
-`css()` from the same import is the stylesheet. Serve it as a file. It holds every class of the theme, used or not, so keep the theme small.
+`css()`, imported from the same generator, returns the stylesheet. It contains all classes of the theme, including unused ones. A theme with fewer values gives a smaller file.
 
 ## Your own CSS {#own}
 
-You can write plain CSS instead, or as well. Names in `safelist` count as classes of the theme. A [component](/vyx/styles.html) can carry a style of its own that touches nothing else on the page.
+Plain CSS files work together with a theme. List their class names under `safelist` in the theme, and `cls` accepts them. A [component](/vyx/styles.html) can contain styles that apply to its own elements.
 
 ## Icons {#icons}
 
-[std/icons](/docs/std/icons.html) reads an Iconify collection and makes a function for each icon you name:
+[std/icons](/docs/std/icons.html) generates one function for each icon you name, from a collection in the Iconify format:
 
 [iconuse](../../guide/iconuse.vyrn)
 
-A name the collection lacks fails the build with the nearest one. The icon is an inline SVG as large as the text and in its colour, so nothing is loaded when the page opens.
+The icon is an inline SVG with the size and colour of the surrounding text. A name that the collection does not contain is a compile error with the closest existing name.
 
-A collection is a dependency like any other. Add one with its name:
+`bytesize` is a dependency in `vyrn.json`. This command adds another collection:
 
-```
+```sh
 vyrn add github:iconify/icon-sets@<commit>/json/lucide.json --name icons
 ```

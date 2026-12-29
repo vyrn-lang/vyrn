@@ -1,11 +1,9 @@
-type Ticket = { id: Int64, seat: String }
-
-fn redeem(t: consume Ticket) -> Int64 {
-    return t.id
+fn finish(list: consume Array<String>) -> String {
+    return String.join(list, ", ")
 }
 
 fn main() -> Int64 {
-    let t = Ticket { id: 7, seat: "12A" }
-    let id = redeem(t)
-    return id + t.id
+    let list: Array<String> = ["milk", "eggs"]
+    let text = finish(list)
+    return list.length
 }

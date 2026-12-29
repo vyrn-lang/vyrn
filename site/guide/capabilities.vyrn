@@ -1,25 +1,21 @@
-// A parameter's capability states what the function does with the value:
-// `read` observes it, `modify` changes it in place, `consume` takes it.
+import { print } from "std/io"
 
-type Ticket = { id: Int64, seats: Int64 }
-
-fn seatCount(t: read Ticket) -> Int64 {
-    return t.seats
+fn count(list: Array<String>) -> Int64 {
+    return list.length
 }
 
-fn addSeat(t: modify Ticket) {
-    t.seats = t.seats + 1
+fn addMilk(list: modify Array<String>) {
+    list.push("milk")
 }
 
-fn redeem(t: consume Ticket) -> Int64 {
-    return t.id
+fn finish(list: consume Array<String>) -> String {
+    return String.join(list, ", ")
 }
 
-export fn demo() -> String {
-    let mut t = Ticket { id: 7, seats: 1 }
-    addSeat(t)
-    let before = seatCount(t)
-    let id = redeem(t)
-    // seatCount(t) here is a compile error: `redeem` consumed t.
-    return String.join(["seats \{before}", "redeemed \{id}"], "\n")
+fn main() -> Int64 {
+    let mut list: Array<String> = ["eggs"]
+    addMilk(list)
+    print("\{count(list)} items")
+    print("bought: " + finish(list)) // `list` is gone after this call
+    return 0
 }

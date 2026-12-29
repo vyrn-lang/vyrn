@@ -25,7 +25,7 @@ keep subnormals and signed zeros and to round to nearest even.
 type Device = Gpu | Cpu
 ```
 
-A GPU where the machine has one, or the CPU's threads.
+A GPU if the machine has one, otherwise the CPU's threads.
 
 ## FloatDevice
 
@@ -41,7 +41,7 @@ A GPU that computes `Float32` exactly, or the CPU's threads.
 fn Gpu.open() -> Option<Gpu>
 ```
 
-The machine's GPU; `None` where it has none.
+The machine's GPU; `None` if there is no GPU.
 
 ## FloatGpu.open
 
@@ -49,5 +49,5 @@ The machine's GPU; `None` where it has none.
 fn FloatGpu.open() -> Option<FloatGpu>
 ```
 
-The machine's GPU where its driver promises exact `Float32`, or where the
+The machine's GPU if its driver promises exact `Float32`, or if the
 program was built with `--native-float`.

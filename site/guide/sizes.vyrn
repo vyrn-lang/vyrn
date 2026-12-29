@@ -1,5 +1,5 @@
-// `N` is a number known while the program compiles, so the size of the buffer
-// is part of the type.
+import { print } from "std/io"
+
 type Recent<T, N: UInt32> = { items: SmallArray<T, N>, next: Int64 }
 
 fn recent<T, N: UInt32>() -> Recent<T, N> {
@@ -12,17 +12,16 @@ fn remember<N: UInt32>(r: modify Recent<Int64, N>, x: Int64) {
     } else {
         r.items[r.next % N] = x
     }
-    r.next = r.next + 1
+    r.next += 1
 }
 
-export fn demo() -> String {
+fn main() -> Int64 {
     let mut last: Recent<Int64, 3> = recent()
     for x in 1..6 {
         remember(last, x * 10)
     }
-    let mut out: Array<String> = []
     for x in last.items {
-        out.push(x.toString())
+        print(x)
     }
-    return String.join(out, " ")
+    return 0
 }

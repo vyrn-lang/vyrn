@@ -1,18 +1,18 @@
 ---
 title: "Textarea"
-description: "A text field of several lines, with its label, a hint and an error."
+description: "A text field with several lines, a label, a hint and an error message."
 group: "Forms"
 order: 2
 ---
 
 ## Example {#example}
 
-The label, the hint and the error belong to the field: a screen reader reads all three with it.
-
 [Feedback](../../demos/Feedback.vyx)
+
+A screen reader reads the label, the hint and the error when the field has focus.
 
 ## Props {#props}
 
-They are the props of an [input](/vyx/input.html) for longer text.
+The props are the same as for an [input](/vyx/input.html), with the number of lines in addition.
 
 [Textarea](../../../std/uikit/Textarea.vyx)

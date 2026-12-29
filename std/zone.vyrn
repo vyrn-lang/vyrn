@@ -21,8 +21,8 @@ import {
 } from "std/time"
 
 /// What a zone's clocks keep for a while: the seconds they are ahead of UTC,
-/// negative west of it, the letters that name it (`CET`, or `+04` where a
-/// place has none), and whether it is daylight time.
+/// negative west of it, the letters that name it (`CET`, or `+04` if the
+/// place has no letters), and whether it is daylight time.
 export type Offset = { export seconds: Int64, export abbreviation: String, export daylight: Bool }
 
 /// The day and second of the year at which a yearly rule moves the clocks: the
@@ -109,7 +109,7 @@ impl Zone {
         }
     }
 
-    /// The offset `r` gives at the second `at`, or `known` where it has not
+    /// The offset `r` gives at the second `at`, or `known` if it has not
     /// turned since the second `since`.
     fn ruled(self, r: Rule, at: Int64, known: Int64, since: Int64) -> Int64 {
         let year = civil(fromMillis(at * 1000)).year
@@ -267,7 +267,7 @@ fn digit(b: UInt8) -> Int64 {
 // ahead of UTC, 1 for daylight time), its yearly rule or `-`, and the kind
 // it starts in with each change after it. A kind is a letter, A the first.
 // A change is its kind and the time since the change before it in base 36:
-// quarter hours, then a dot and the seconds left over where there are any.
+// quarter hours, then a dot and any seconds left over.
 // The first counts from -5000000000 seconds. A rule names the standard and
 // the daylight kind, then the month, week, weekday and second at which each
 // year starts daylight and standard time.

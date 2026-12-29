@@ -11,7 +11,7 @@ beside `std/grammar` by its name.
 fn vyrnCheckGrammar(root: String, path: String) -> Code
 ```
 
-What the grammar at `path` refuses: the report `syntax` gives where it does not
+What the grammar at `path` refuses: the report `syntax` gives if it does not
 load or does not lower, at its line and column. `root` is the same path.
 
 ## vyrnDefinitionGrammar
@@ -21,7 +21,7 @@ fn vyrnDefinitionGrammar(root: String, path: String, line: Int64, col: Int64) ->
 ```
 
 The head of the rule a reference at 1-based `line` and `col` of the grammar at
-`path` names, as a `path:line:col` anchor, or "" where the name is no rule.
+`path` names, as a `path:line:col` anchor, or "" if the name is no rule.
 
 ## vyrnHoverGrammar
 

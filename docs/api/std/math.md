@@ -13,7 +13,7 @@ its error in ulps against the exact result.
 fn min<T>(a: T, b: T) -> T
 ```
 
-The lesser of two values, `a` where they are equal.
+The lesser of two values, `a` if they are equal.
 
 ## max
 
@@ -21,7 +21,7 @@ The lesser of two values, `a` where they are equal.
 fn max<T>(a: T, b: T) -> T
 ```
 
-The greater of two values, `a` where they are equal.
+The greater of two values, `a` if they are equal.
 
 ## clamp
 
@@ -29,7 +29,7 @@ The greater of two values, `a` where they are equal.
 fn clamp<T>(x: T, lo: T, hi: T) -> T
 ```
 
-`x` where it lies between `lo` and `hi`, and the nearer of them otherwise.
+`x` if it lies between `lo` and `hi`, otherwise the nearer of them.
 
 ## Magnitude
 
@@ -70,7 +70,7 @@ What `floorDiv` leaves, from 0 up to `b`: `floorMod(-1, 7)` is 6.
 fn gcd(a: Int64, b: Int64) -> Int64
 ```
 
-The greatest number that divides both `a` and `b`, never negative; 0 where
+The greatest number that divides both `a` and `b`, never negative; 0 if
 both are 0.
 
 ## lcm
@@ -79,7 +79,7 @@ both are 0.
 fn lcm(a: Int64, b: Int64) -> Int64
 ```
 
-The least number that both `a` and `b` divide, never negative; 0 where
+The least number that both `a` and `b` divide, never negative; 0 if
 either is 0. Wraps past `Int64`, as `*` does.
 
 ## isNaN
@@ -88,7 +88,7 @@ either is 0. Wraps past `Int64`, as `*` does.
 fn isNaN(x: Float64) -> Bool
 ```
 
-Whether `x` is NaN, which is the one `Float64` that no `==` finds.
+Whether `x` is NaN, the one `Float64` that is not equal to itself.
 
 ## isFinite
 
@@ -165,7 +165,7 @@ negative `x` or NaN gives NaN, and infinity gives infinity.
 fn pow(x: Float64, y: Float64) -> Float64
 ```
 
-`x` raised to `y`. Within 1 ulp, and exact where the result is a whole
+`x` raised to `y`. Within 1 ulp, and exact if the result is a whole
 number a `Float64` holds. `pow(x, 0.0)` and `pow(1.0, y)` are 1 even for
 NaN; a negative `x` to a fractional `y` is NaN; otherwise the C99 rules
 for zeros and infinities hold.
@@ -240,7 +240,7 @@ The angle whose cosine is `x`, within [0, pi]. Within 2 ulps. NaN outside
 fn expm1(x: Float64) -> Float64
 ```
 
-`exp(x) - 1`, which keeps its digits where `x` is near zero. Within 2 ulps.
+`exp(x) - 1`, which keeps its digits if `x` is near zero. Within 2 ulps.
 
 ## log1p
 
@@ -248,7 +248,7 @@ fn expm1(x: Float64) -> Float64
 fn log1p(x: Float64) -> Float64
 ```
 
-`log(1 + x)`, which keeps its digits where `x` is near zero. Within 2 ulps.
+`log(1 + x)`, which keeps its digits if `x` is near zero. Within 2 ulps.
 
 ## sinh
 

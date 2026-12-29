@@ -6,7 +6,7 @@ A component of the folder reads the theme `std/uikit/ui.json` through `std/theme
 field takes its label as a prop with no default, so a field without a name does not
 compile, and its `name` is its id, which the ids of its hint and its error follow.
 
-```text
+```vyrn
 import { componentsWith } from "std/vyx"
 import { signup } from componentsWith("./components", "std/uikit")
 ```
@@ -130,8 +130,8 @@ The id of the texts a `<Combobox>` named `name` offers.
 fn noted(name: String, hint: String, error: String) -> Option<String>
 ```
 
-The value of `aria-describedby` on the field `name`: its error, then its hint, each
-where it has text.
+The value of `aria-describedby` on the field `name`: its error, then its hint. An
+empty one is left out.
 
 ## invalid
 
@@ -196,8 +196,8 @@ fn countTo(n: Int64) -> Array<Int64>
 fn reached(value: Option<Int64>, max: Int64) -> Option<Int64>
 ```
 
-The `value` of a `<progress>` held to `0` through `max`, or none while how much is
-left is unknown.
+The `value` of a `<progress>` held to `0` through `max`, or `None` while the amount is
+unknown.
 
 ## PagePlace
 
@@ -215,8 +215,8 @@ fn pagesAround(page: Int64, count: Int64) -> Array<PagePlace>
 ```
 
 The places a reader on `page` of `count` is shown: the first page, the last, `page`
-with one on each side, and a gap over two pages or more. A page left out alone is
-shown in place of its gap.
+with one on each side, and a gap over two pages or more. A gap of only one page shows
+that page instead.
 
 ## StepState
 
