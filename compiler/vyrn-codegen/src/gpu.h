@@ -33,15 +33,31 @@ struct vyrn_gpu_floats {
     uint32_t subnormals, round_to_even, signed_zero_inf_nan;
 };
 
-/* The bytes of one binding. */
+/* The bytes of one binding. `key` names them where the device may hold an array of them: the
+   program's memory in its high half and their address there in its low one. */
 struct vyrn_gpu_span {
     uint8_t* at;
     uint32_t len;
+    uint64_t key;
 };
 
 /* Runs `groups` groups of the module `code` with `spans` bound in order, and writes the
-   results back; 0 where no device could, and then nothing is written. One thread at a time. */
-int vyrn_gpu_run(const uint8_t* code, size_t len, const struct vyrn_gpu_span* spans, uint32_t count, uint32_t groups);
+   results back, or with `keep` holds them on the device under their key; 0 where no device
+   could, and then nothing is written. A span the device holds is not copied. One thread at a
+   time, here and below. */
+int vyrn_gpu_run(const uint8_t* code, size_t len, const struct vyrn_gpu_span* spans, uint32_t count, uint32_t groups, int keep);
+
+/* Holds a copy of `span` on the device, under its key; 0 where no device could. */
+int vyrn_gpu_send(const struct vyrn_gpu_span* span);
+
+/* Copies what the device holds under `span`'s key into it; 0 where it could not. */
+int vyrn_gpu_home(const struct vyrn_gpu_span* span);
+
+/* Forgets what the device holds under `key`, if anything. */
+void vyrn_gpu_drop(uint64_t key);
+
+/* Forgets what the device holds of the memory `memory`, the high half of its keys. */
+void vyrn_gpu_leave(uint32_t memory);
 
 /* The same for the entry point `entry` on one device, for the tests, which run every one. A result
    no lane writes keeps its bytes. */

@@ -5,7 +5,7 @@ A device that runs one function over many indexes, and the CPU's threads as one.
 ## Kernels
 
 ```vyrn
-protocol Kernels { fn fill(self, n: Int64, f: fn(Int64) -> T effects trap) -> Array<T>; fn map(self, xs: Array<T>, f: fn(T) -> R effects trap) -> Array<R>; fn reduce(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T }
+protocol Kernels { fn fill(self, n: Int64, f: fn(Int64) -> T effects trap) -> Array<T>; fn map(self, xs: Array<T>, f: fn(T) -> R effects trap) -> Array<R>; fn reduce(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn keep(self, n: Int64, f: fn(Int64) -> T effects trap) -> DeviceArray<T>; fn send(self, xs: consume Array<T>) -> DeviceArray<T>; fn reduceKept(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T }
 ```
 
 A device that computes arrays by one function of an index or an element. Each
@@ -24,6 +24,36 @@ device gives the same results.
 `xs` folded by `f` from `zero`: each run of 256 elements from its first,
 then `zero` and those answers in order. So a rounding `f` gives one answer
 on every device, and an associative `f` the fold of `xs`.
+
+### `fn keep(self, n: Int64, f: fn(Int64) -> T effects trap) -> DeviceArray<T>`
+
+`fill` whose elements stay on the device, for its next kernels to read.
+
+### `fn send(self, xs: consume Array<T>) -> DeviceArray<T>`
+
+`xs` on the device, so each kernel that reads it finds it there.
+
+### `fn reduceKept(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T`
+
+`reduce` of an array on the device, which stays there.
+
+## DeviceArray
+
+```vyrn
+type DeviceArray<T> = { xs: Array<T> }
+```
+
+An array a device holds. A kernel of that device reads it with no copy, and `a[i]`
+or `toArray` elsewhere first copies it back, once. It never changes, so where its
+elements are shows in the time alone.
+
+## DeviceArray.toArray
+
+```vyrn
+fn DeviceArray.toArray<T>(consume self: DeviceArray<T>) -> Array<T>
+```
+
+The elements as an array of the program's, and the end of the device's hold.
 
 ## reduceSize
 

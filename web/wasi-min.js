@@ -502,7 +502,7 @@ export async function runVyrn(wasmBytes, hooks = {}) {
     hostTake: () => 0,
   };
   // A page has no kernel host: the module computes each array itself.
-  const vyrnGpu = { hostLanes: () => 0 };
+  const vyrnGpu = { hostLanes: () => 0, hostSend: () => 0, hostHome: () => 0, hostDrop: () => 0 };
   // Each request in flight, by its operation's id, with what aborts it.
   const flying = new Map();
   // Each task a waiting export started and has not ended, by the id this side

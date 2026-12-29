@@ -1,5 +1,6 @@
 /// A device that runs one function over many indexes, and the CPU's threads as one.
 
+import { panic } from "std/assert"
 import { parMap, parRuns, workers } from "std/par"
 
 /// A device that computes arrays by one function of an index or an element. Each
@@ -15,6 +16,91 @@ export protocol Kernels {
     /// then `zero` and those answers in order. So a rounding `f` gives one answer
     /// on every device, and an associative `f` the fold of `xs`.
     fn reduce<T>(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T
+
+    /// `fill` whose elements stay on the device, for its next kernels to read.
+    fn keep<T>(self, n: Int64, f: fn(Int64) -> T effects trap) -> DeviceArray<T>
+
+    /// `xs` on the device, so each kernel that reads it finds it there.
+    fn send<T>(self, xs: consume Array<T>) -> DeviceArray<T>
+
+    /// `reduce` of an array on the device, which stays there.
+    fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T
+}
+
+/// `xs`, which the device also holds from here on.
+intrinsic fn arraySend<T>(xs: consume Array<T>) -> Array<T>
+
+/// Copies the elements of `xs` back if the device alone has them. Whether they are here.
+intrinsic fn arrayHome<T>(xs: Array<T>) -> Bool
+
+/// How many elements `xs` has, here or on the device.
+intrinsic fn arrayCount<T>(xs: Array<T>) -> Int64
+
+/// Ends the device's hold of `xs`.
+intrinsic fn arrayForget<T>(xs: Array<T>)
+
+/// An array a device holds. A kernel of that device reads it with no copy, and `a[i]`
+/// or `toArray` elsewhere first copies it back, once. It never changes, so where its
+/// elements are shows in the time alone.
+export type DeviceArray<T> = { xs: Array<T> }
+
+fn lost() {
+    panic("the device lost an array")
+}
+
+impl<T> Index for DeviceArray<T> {
+    fn at(read self, i: Int64) -> read T {
+        // An array on the device alone has no length here.
+        if i >= self.xs.length && !arrayHome(self.xs) {
+            lost()
+        }
+        return self.xs[i]
+    }
+}
+
+impl<T> Length for DeviceArray<T> {
+    fn length(self) -> Int64 {
+        return arrayCount(self.xs)
+    }
+}
+
+impl<T> Copy for DeviceArray<T> {
+    fn copy(self) -> DeviceArray<T> {
+        if !arrayHome(self.xs) {
+            lost()
+        }
+        return DeviceArray { xs: self.xs.copy() }
+    }
+}
+
+impl<T> Owned for DeviceArray<T> {
+    fn release(consume self) {
+        arrayForget(self.xs)
+    }
+}
+
+impl<T> DeviceArray<T> {
+    /// The elements as an array of the program's, and the end of the device's hold.
+    fn toArray(consume self) -> Array<T> {
+        if !arrayHome(self.xs) {
+            lost()
+        }
+        arrayForget(self.xs)
+        let mut rest = self
+        let xs = consume rest.xs
+        rest.xs = []
+        return xs
+    }
+}
+
+/// The array whose elements a run left in `xs` or on the device.
+export to "std/gpu" fn kept<T>(xs: consume Array<T>) -> DeviceArray<T> {
+    return DeviceArray { xs: xs }
+}
+
+/// `xs` on the device.
+export to "std/gpu" fn sent<T>(xs: consume Array<T>) -> DeviceArray<T> {
+    return DeviceArray { xs: arraySend(xs) }
 }
 
 /// How many elements a device folds in one run of `reduce`. The answer depends on
@@ -108,5 +194,20 @@ impl Kernels for Cpu {
         let size = (xs.length / (self.count * 4 * reduceSize()) + 1) * reduceSize()
         let parts = parRuns(xs, size, some -> reduceRuns(some, 0, [], f))
         return reduceEnd(joined(parts, xs.length / reduceSize() + 1), zero, f)
+    }
+
+    fn keep<T>(self, n: Int64, f: fn(Int64) -> T effects alloc + trap + unbounded) -> DeviceArray<T> {
+        return kept(self.fill(n, f))
+    }
+
+    fn send<T>(self, xs: consume Array<T>) -> DeviceArray<T> {
+        return kept(xs)
+    }
+
+    fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects alloc + trap + unbounded) -> T {
+        if !arrayHome(xs.xs) {
+            lost()
+        }
+        return self.reduce(xs.xs, zero, f)
     }
 }

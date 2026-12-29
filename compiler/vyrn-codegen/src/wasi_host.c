@@ -1128,9 +1128,13 @@ uint32_t w2c_vyrn__par_hostTake(struct w2c_vyrn__par* w, uint32_t id, uint32_t t
 #endif
 
 #ifdef VYRN_GPU
+/* The key `gpu.c` holds an array at `at` under: a native program has one memory it may hold
+   arrays of, and a worker's holds none. */
+#define GPU_KEY(at) ((uint64_t)1 << 32 | (at))
+
 /* Runs a kernel through `gpu.c`, which one thread at a time may call: a worker's kernel
    runs on the CPU. */
-uint32_t w2c_vyrn__gpu_hostLanes(struct w2c_vyrn__gpu* w, uint32_t code, uint32_t size, uint32_t spans, uint32_t count, uint32_t groups) {
+uint32_t w2c_vyrn__gpu_hostLanes(struct w2c_vyrn__gpu* w, uint32_t code, uint32_t size, uint32_t spans, uint32_t count, uint32_t groups, uint32_t keep) {
     (void)w;
     struct vyrn_gpu_span bound[VYRN_MOST_SPANS];
     if (t_worker || count > VYRN_MOST_SPANS) return 0;
@@ -1140,9 +1144,34 @@ uint32_t w2c_vyrn__gpu_hostLanes(struct w2c_vyrn__gpu* w, uint32_t code, uint32_
     for (uint32_t i = 0; i < count; i++) {
         bound[i].at = mem_at(pairs[2 * i], pairs[2 * i + 1]);
         bound[i].len = pairs[2 * i + 1];
+        bound[i].key = GPU_KEY(pairs[2 * i]);
         if (!bound[i].at) return 0;
     }
-    return (uint32_t)vyrn_gpu_run(module, size, bound, count, groups);
+    return (uint32_t)vyrn_gpu_run(module, size, bound, count, groups, keep != 0);
+}
+
+/* The span of `len` bytes at `at`; one at NULL outside the memory. */
+static struct vyrn_gpu_span gpu_span(uint32_t at, uint32_t len) {
+    struct vyrn_gpu_span s = {mem_at(at, len), len, GPU_KEY(at)};
+    return s;
+}
+
+uint32_t w2c_vyrn__gpu_hostSend(struct w2c_vyrn__gpu* w, uint32_t at, uint32_t len) {
+    (void)w;
+    struct vyrn_gpu_span s = gpu_span(at, len);
+    return !t_worker && s.at && vyrn_gpu_send(&s);
+}
+
+uint32_t w2c_vyrn__gpu_hostHome(struct w2c_vyrn__gpu* w, uint32_t at, uint32_t len) {
+    (void)w;
+    struct vyrn_gpu_span s = gpu_span(at, len);
+    return !t_worker && s.at && vyrn_gpu_home(&s);
+}
+
+uint32_t w2c_vyrn__gpu_hostDrop(struct w2c_vyrn__gpu* w, uint32_t at) {
+    (void)w;
+    if (!t_worker) vyrn_gpu_drop(GPU_KEY(at));
+    return 0;
 }
 #endif
 

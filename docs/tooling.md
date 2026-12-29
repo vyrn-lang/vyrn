@@ -75,12 +75,14 @@ starts none, and neither do the shim and a generator, which answer 1 worker.
 `wasmtime run` lacks these imports and refuses such a module.
 
 A module that uses `std/gpu` imports `vyrn_gpu.hostLanes(code, size, spans,
-count, groups) -> ran` (compiler.md, "A kernel called from a program"). `vyrn
+count, groups, keep) -> ran`, `hostSend(at, size) -> ran`, `hostHome(at, size) ->
+ran` and `hostDrop(at)` (compiler.md, "A kernel called from a program"). `vyrn
 run` and a native binary run the kernel through the machine's Vulkan driver, on
 a discrete GPU first. `VYRN_GPU=off` uses none, and `VYRN_GPU=<part of a name>`
 picks the device with that name, a software one included. `VYRN_GPU_LOG=1`
-prints a line per kernel on stderr: the device, and whether it ran. The first
-is the kernel `Gpu.open()` tries.
+prints a line per kernel on stderr: the device, whether it ran, and the bytes
+it copied to the device and back, and a line per array copied by itself. The
+first is the kernel `Gpu.open()` tries.
 
 The clock is logical. `sleep(ms)` is due `ms` after the deadline of the wake
 the program runs in: 0 at the start, and in `serve`, `dev` and a page's call

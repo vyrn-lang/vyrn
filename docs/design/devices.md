@@ -1,14 +1,14 @@
 # Devices: a GPU, an NPU or CPU threads as a value
 
 Decided by Max on 2026-12-25. Built so far: one Vulkan host, and `Kernels` with
-`fill`, `map` and `reduce` on `Gpu`, `FloatGpu` and `Cpu.threads()`
+`fill`, `map`, `reduce` and arrays that stay on the device, on `Gpu`, `FloatGpu` and `Cpu.threads()`
 (`std/kernels`, `std/gpu`). Everything under "Not built" waits
 for a program that needs it and a measurement.
 
 ## A device is a value, and a protocol is what it can do
 
 ```vyrn
-protocol Kernels { fill, map, reduce }      // Gpu, FloatGpu, Cpu.threads()
+protocol Kernels { fill, map, reduce, .. }  // Gpu, FloatGpu, Cpu.threads()
 protocol Tensors { matmul, conv, .. }       // Npu, Gpu, Cpu
 protocol Digest  { sha256, .. }             // a hashing ASIC, Cpu
 
@@ -47,6 +47,41 @@ driver does not promise it, and a `Float32` kernel on a `Gpu` is refused by
 elements from its first, then `zero` and the runs' answers in order. So a sum of
 `Float32` is one value, though not the one of a fold from left to right. Precision is the element's type, `Tensor<Float16>`, and
 nothing converts down unasked.
+
+## Arrays that stay on the device
+
+`fill` copies each array its kernel reads to the GPU and the result back. In a
+chain of kernels nothing in between is read by the program, so `keep` leaves the
+result there:
+
+```vyrn
+let a = dev.keep(n, i -> i * i)
+let b = dev.keep(n, i -> a[i] + a[(i + 1) % n])  // reads `a` where it is
+let sum = dev.reduceKept(b, 0, (x, y) -> x + y)
+print("\{sum} \{b[0]}")                          // `b` comes back here, once
+```
+
+`dev.send(xs)` puts an array of the program's there, for more than one kernel to
+read. A `DeviceArray` never changes, so where it is shows in the time alone, and
+on `Cpu.threads()` it is an array.
+
+Twelve kernels in a row, the last a sum, native on Mesa's lavapipe with 4 cores,
+where a copy is one of memory to memory, best of 9, in microseconds on
+2026-12-29:
+
+| Elements | `fill` and `reduce` | `keep` and `reduceKept` |
+|---|---|---|
+| 4,096 | 2,084 | 1,652 |
+| 65,536 | 6,492 | 3,890 |
+| 1,048,576 | 88,360 | 45,503 |
+
+A loop of the program that adds up 1,048,576 elements takes 512 microseconds over
+a `DeviceArray` and 422 over an array, because each index also asks whether the
+elements are here.
+
+It holds memory twice: the program keeps a block of the array's size for it to
+come back to. `Cpu.threads()` reads an array another device alone holds slowly,
+because its workers do not have it; `toArray` first is the way.
 
 ## What it costs
 

@@ -1984,6 +1984,10 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("blockMoved", Spec::Blocks),
             op("runLanes", Spec::Kernels(false)),
             op("runFloatLanes", Spec::Kernels(true)),
+            op("arraySend", Spec::Away),
+            op("arrayHome", Spec::Away),
+            op("arrayCount", Spec::Away),
+            op("arrayForget", Spec::Away),
             routed(
                 "fs$readFile",
                 "runtime$readFileV",
@@ -2257,10 +2261,14 @@ pub enum Spec {
     /// `std/par`'s blocks: `blockFor` and `blockPut` move a value of any type into
     /// one, and `blockMoved` reads one another instance made.
     Blocks,
-    /// `std/gpu`'s `runLanes(n, f)`: the results of a GPU's lanes of `f`, or
+    /// `std/gpu`'s `runLanes(n, keep, f)`: the results of a GPU's lanes of `f`, or
     /// an empty array with room for them where none ran it. Holds whether `f` may
     /// compute `Float32`.
     Kernels(bool),
+    /// `std/kernels`' operations on an array a device holds, whose elements may be
+    /// there alone. In a kernel each array is on the device, so `arrayHome` holds
+    /// and `arrayCount` is the length.
+    Away,
     /// An interpolation's join: two or more operands at `String`, read and
     /// copied in order into one fresh `String`, allocated once.
     Joins,

@@ -275,9 +275,9 @@ pub const GPU_C: &str = concat!(
 );
 
 /// Whether the module whose wasm2c header is `w2c_header` runs kernels: it imports
-/// `vyrn_gpu.hostLanes`, so its host defines `VYRN_GPU` and links [`GPU_C`].
+/// `vyrn_gpu`, so its host defines `VYRN_GPU` and links [`GPU_C`].
 pub fn runs_kernels(w2c_header: &str) -> bool {
-    w2c_header.contains("w2c_vyrn__gpu_hostLanes(")
+    w2c_header.contains("w2c_vyrn__gpu_host")
 }
 
 /// The sockets, which a module that imports `vyrn_wait.socket` links beside the host:

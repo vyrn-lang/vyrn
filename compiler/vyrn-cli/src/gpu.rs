@@ -2,6 +2,7 @@
 //! links ([`vyrn_codegen::toolchain::GPU_C`]).
 
 use std::ffi::{c_char, c_int, CStr, CString};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
 /// What a device promises of `Float32` (`struct vyrn_gpu_floats`): that it keeps subnormals,
@@ -18,6 +19,7 @@ pub struct Floats {
 struct Span {
     at: *mut u8,
     len: u32,
+    key: u64,
 }
 
 extern "C" {
@@ -27,7 +29,12 @@ extern "C" {
         spans: *const Span,
         count: u32,
         groups: u32,
+        keep: c_int,
     ) -> c_int;
+    fn vyrn_gpu_send(span: *const Span) -> c_int;
+    fn vyrn_gpu_home(span: *const Span) -> c_int;
+    fn vyrn_gpu_drop(key: u64);
+    fn vyrn_gpu_leave(memory: u32);
     fn vyrn_gpu_run_on(
         device: u32,
         entry: *const c_char,
@@ -44,9 +51,80 @@ extern "C" {
 /// `gpu.c` takes one thread at a time.
 static ONE: Mutex<()> = Mutex::new(());
 
+fn one() -> std::sync::MutexGuard<'static, ()> {
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The arrays a GPU holds of one program's memory. Dropping it forgets them.
+pub struct Held(u32);
+
+impl Default for Held {
+    fn default() -> Self {
+        static MADE: AtomicU32 = AtomicU32::new(1);
+        Held(MADE.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _one = one();
+        // SAFETY: no pointer crosses.
+        unsafe { vyrn_gpu_leave(self.0) }
+    }
+}
+
+impl Held {
+    /// What the host names the array at `at` by.
+    fn key(&self, at: u32) -> u64 {
+        u64::from(self.0) << 32 | u64::from(at)
+    }
+
+    /// The `len` bytes at `at` of `memory`, or `None` where it has no such bytes.
+    fn span(&self, memory: &mut [u8], at: u32, len: u32) -> Option<Span> {
+        let bytes = memory.get_mut(at as usize..at as usize + len as usize)?;
+        Some(Span {
+            at: bytes.as_mut_ptr(),
+            len,
+            key: self.key(at),
+        })
+    }
+
+    /// Holds the `len` bytes at `at` on the GPU. `false` where none took them.
+    pub fn send(&self, memory: &mut [u8], at: u32, len: u32) -> bool {
+        let span = self.span(memory, at, len);
+        let _one = one();
+        // SAFETY: the span lies in `memory`, which this call borrows alone.
+        span.is_some_and(|s| unsafe { vyrn_gpu_send(&s) != 0 })
+    }
+
+    /// Copies what the GPU holds of the `len` bytes at `at` into them. `false` where it could
+    /// not.
+    pub fn home(&self, memory: &mut [u8], at: u32, len: u32) -> bool {
+        let span = self.span(memory, at, len);
+        let _one = one();
+        // SAFETY: the span lies in `memory`, which this call borrows alone.
+        span.is_some_and(|s| unsafe { vyrn_gpu_home(&s) != 0 })
+    }
+
+    /// Forgets what the GPU holds of the bytes at `at`.
+    pub fn drop_at(&self, at: u32) {
+        let _one = one();
+        // SAFETY: no pointer crosses.
+        unsafe { vyrn_gpu_drop(self.key(at)) }
+    }
+}
+
 /// Runs a module of `memory` on the machine's GPU. `code` and `spans` are an address and a
-/// count, of bytes and of `(address, length)` pairs. `false` where none ran it.
-pub fn run(memory: &mut [u8], code: (usize, usize), spans: (usize, usize), groups: u32) -> bool {
+/// count, of bytes and of `(address, length)` pairs. A span `held` names is not copied, and the
+/// results stay on the GPU where `keep` says so. `false` where none ran it.
+pub fn run(
+    held: &Held,
+    memory: &mut [u8],
+    code: (usize, usize),
+    spans: (usize, usize),
+    groups: u32,
+    keep: bool,
+) -> bool {
     let Some(code) = code
         .0
         .checked_add(code.1)
@@ -67,24 +145,23 @@ pub fn run(memory: &mut [u8], code: (usize, usize), spans: (usize, usize), group
         .collect();
     let mut bound = Vec::new();
     for (at, len) in pairs {
-        let (from, to) = (at as usize, at as usize + len as usize);
-        let Some(bytes) = memory.get_mut(from..to) else {
+        let Some(span) = held.span(memory, at, len) else {
             return false;
         };
-        bound.push(Span {
-            at: bytes.as_mut_ptr(),
-            len,
-        });
+        bound.push(span);
     }
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = one();
     // SAFETY: the code and each span lie in `memory`, which this call borrows alone. The host
     // copies the spans one at a time and writes only the results'.
-    unsafe { vyrn_gpu_run(code, len, bound.as_ptr(), bound.len() as u32, groups) != 0 }
+    unsafe {
+        let count = bound.len() as u32;
+        vyrn_gpu_run(code, len, bound.as_ptr(), count, groups, keep.into()) != 0
+    }
 }
 
 /// Each device that runs every kernel, by name, with what it promises.
 pub fn devices() -> Vec<(String, Floats)> {
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = one();
     let mut out = Vec::new();
     loop {
         let mut floats = Floats::default();
@@ -114,9 +191,10 @@ pub fn run_on(
         .map(|b| Span {
             at: b.as_mut_ptr(),
             len: b.len() as u32,
+            key: 0,
         })
         .collect();
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = one();
     // SAFETY: each pointer covers its length for the call, and no two buffers overlap.
     unsafe {
         vyrn_gpu_run_on(

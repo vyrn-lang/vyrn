@@ -428,13 +428,15 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
             .expect("the program runs");
         let log = norm(&out.stderr);
         let (gpu, said): (Vec<&str>, Vec<&str>) = log.lines().partition(|l| l.starts_with("gpu: "));
+        // An array that crosses by itself has a line of its own.
+        let tried = gpu.iter().filter(|l| l.contains(" groups")).count();
         let ran = gpu.iter().filter(|l| l.contains(" ran ")).count();
         let printed = (norm(&out.stdout), said.join("\n"), out.status.code());
-        (printed, ran, gpu.len())
+        (printed, ran, tried)
     };
     let devices = gpu::devices();
     assert!(!devices.is_empty(), "no Vulkan device");
-    // Each with its fills. `records`, `checks`, `maps` and `rules` end at the check their last kernel fails.
+    // Each with its fills. `records`, `kept`, `checks`, `maps` and `rules` end at the check their last kernel fails.
     let programs = [
         ("fills.vyrn", 5, false, ""),
         ("floats.vyrn", 2, true, ""),
@@ -446,6 +448,7 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
             false,
             "error: array index 5 out of bounds",
         ),
+        ("kept.vyrn", 51, false, "error: division by zero"),
         ("maps.vyrn", 16, false, "error: division by zero"),
         ("checks.vyrn", 2, false, "error: "),
         (

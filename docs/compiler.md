@@ -938,12 +938,12 @@ passed on and a function a lambda captured, each known at the call
 (`core::Target`): `spirv::function` writes one function per target. `reduce`
 gives a lane to each full run and folds the last run and the answers on the CPU.
 
-`fill(n, f)` on a `std/gpu` device calls the intrinsic `runLanes(n, f)`, or
+`fill(n, f)` on a `std/gpu` device calls the intrinsic `runLanes(n, keep, f)`, or
 `runFloatLanes` where the device may compute `Float32`, and each `f` gives an
 instance of its own. The emitter writes that function as a module of
 one kernel into the data segment (`spirv::called`). The captures come before the
 lane, as a lambda's lifted function takes them. The program calls the import
-`vyrn_gpu.hostLanes(code, size, spans, count, groups)` with the address and the
+`vyrn_gpu.hostLanes(code, size, spans, count, groups, keep)` with the address and the
 length of each binding. The host answers 1 where a device ran it. On 0 the
 intrinsic answers an empty array. `Gpu.open()` and `FloatGpu.open()` run a kernel
 of one lane and answer `None` on it, so a program knows before its first fill.
@@ -966,6 +966,20 @@ needs a Vulkan SDK or a GPU. A device it cannot use, a module it may not run
 there and a failure at any step are each an answer of 0. It keeps up to 64
 kernels ready, by their bytes. A worker of `std/par`, a generator and the
 browser shim answer 0.
+
+A `DeviceArray` is a record of one `Array`, whose block in the program's memory
+stays where it is. The host holds a buffer of the device under the block's
+address (`gpu.c`, `held`), and a run binds that buffer where a span has the
+address of one, with no copy. `keep` runs the lanes with `keep` set, and the
+elements are then on the device alone. The array's header says so: a length of 0
+and a capacity of the count below zero. So `a[i]` fails its bound and nothing
+else asks where an array is; `at` then calls `hostHome`, which fills the block,
+and the header is an ordinary one from there on. The buffer stays, so the next
+kernel still copies nothing. A release calls `hostDrop`. An address names a
+buffer whoever chose it, so an allocator other than the runtime's can place these
+blocks. In a kernel every array is on the device, so the checks of `at` are
+constants there. A worker has none of the buffers: a job that reads such an
+array fails, and the program runs it itself, as any job that fails.
 
 `vyrn-cli/tests/spirv.rs` runs each kernel of
 `tests/spirv/kernels.vyrn` on every Vulkan device of the machine and compares
