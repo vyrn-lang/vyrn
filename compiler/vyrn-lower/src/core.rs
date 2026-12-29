@@ -7254,7 +7254,12 @@ impl<'a> Builder<'a> {
             {
                 true
             }
+            // A closure answers no storage it captures, so a lambda argument
+            // hands nothing back unless the call's value can hold a closure.
             Expr::Call { name, args, .. } => args.iter().all(|a| {
+                if matches!(a, Expr::Lambda { .. }) {
+                    return !self.may_hold_closure(e);
+                }
                 if !reads_of(a, root) {
                     return self.read_only_mentions(a, root, part);
                 }
@@ -7318,6 +7323,19 @@ impl<'a> Builder<'a> {
         };
         // A heapless mention hands nothing back (`Frag { start: f.start }`).
         read || self.ty_of(e).is_ok_and(|t| !self.proto.owns_heap(&t))
+    }
+
+    /// Whether the value of `e` may hold a closure, and so what one captured.
+    fn may_hold_closure(&self, e: &Expr) -> bool {
+        use vyrn_frontend::types::{reaches, Reach};
+        self.ty_of(e).map_or(true, |t| {
+            reaches(&t, self.proto.types(), &|t| match t {
+                Type::Fn(..) | Type::Lazy(_) | Type::App(Head::Intrinsic(Intrinsic::Stream), _) => {
+                    Reach::Yes
+                }
+                _ => Reach::Parts,
+            })
+        })
     }
 
     /// The types of the fields the case `name` of the union of records `ty`
