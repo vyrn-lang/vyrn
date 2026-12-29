@@ -11,6 +11,10 @@ impl Area for Square {
     }
 }
 
+impl Owned for Square {
+    fn release(consume self) {}
+}
+
 fn main() -> Int64 {
     let s = Square { side: 2 }
     let t = s::Copy.copy()

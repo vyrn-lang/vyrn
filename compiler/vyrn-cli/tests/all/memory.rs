@@ -3322,6 +3322,12 @@ fn fill<T: Copy>(x: T, n: Int64) -> Array<T> {
     return out
 }
 
+type Odd = { n: Int64 }
+
+impl Copy for Odd {
+    fn copy(self) -> Odd { return Odd { n: self.n + 1 } }
+}
+
 fn main() -> Int64 {
     let k = "k\{4}"
     let t = again(Tree { kids: [Tree { kids: [], n: 2 }], n: 1 })
@@ -3331,10 +3337,12 @@ fn main() -> Int64 {
     let m = twice(["a": 1])
     let xs = fill((1, "b\{k}"), 3)
     print("\{t.1.kids[0].n} \{g()} \{o.0 ?? "-"} \{m.1["a"] ?? 0} \{xs[2].1} \{again(7).1}")
+    let q = (Odd { n: 1 }, "q\{k}")::Copy.copy()
+    print("\{q.0.n} \{q.1} \{k::Copy.copy()} \{Odd { n: 5 }::Copy.copy().n}")
     return 0
 }
 "#;
-    let want = "2 2 xk4 1 bk4 7\n";
+    let want = "2 2 xk4 1 bk4 7\n2 qk4 k4 6\n";
     assert_eq!(audited_run("copybound", src), (Some(0), want.to_string()));
 }
 

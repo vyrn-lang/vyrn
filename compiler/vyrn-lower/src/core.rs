@@ -10347,6 +10347,9 @@ impl<'a> Builder<'a> {
             // `x.toString()` where the language renders `x` and no impl does
             // is `@str`.
             return self.call("@str", args, line, ret, dest, out);
+        } else if name == Role::Copy.member(0) {
+            // `x::Copy.copy()` of a type with no impl is the language's copy.
+            return self.call(COPY, args, line, ret, dest, out);
         } else {
             return gap_d("a call this slice cannot attribute", name, line);
         };
