@@ -1454,18 +1454,20 @@ impl State {
         self.void = false;
     }
 
-    /// Drops the facts of the array `n` and the atoms about its last element,
-    /// recording the row that did.
+    /// Forgets everything about `n`, which the row on `line` gives another
+    /// value or a part of one, recording the facts and the opaque atoms it
+    /// drops.
     fn lose(&mut self, n: Name, write: Write, line: usize) {
-        self.empty.remove(&n);
-        self.full.remove(&n);
-        self.untell(n);
-        if self.held.remove(&n).is_some_and(|h| !h.is_empty()) | self.single.remove(&n) {
-            self.lost.insert(n, (write, line));
-        }
-        self.atoms
-            .retain(|a| a.lo != Term::Last(n) && a.hi != Term::Last(n));
+        let held = self.held.get(&n).is_some_and(|h| !h.is_empty()) || self.single.contains(&n);
+        let lost = match held {
+            true => Some((write, line)),
+            false => self.lost.get(&n).copied(),
+        };
         self.changed(n, write, line);
+        let broken = std::mem::take(&mut self.broken);
+        self.kill(n);
+        self.broken = broken;
+        self.lost.extend(lost.map(|l| (n, l)));
     }
 
     /// Drops each opaque atom that reads `n`, which the row on `line` writes.
