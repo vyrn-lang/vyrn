@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { instantiatePlay } from "../public/play-wasm.js";
 import { EDITS, pairAt, typed } from "../public/play-keys.js";
-import { matchesIn, patternOf, replaced } from "../public/play-find.js";
+import { matchesIn, patternOf, replaced, replacements } from "../public/play-find.js";
 import { lineMarks } from "../public/play-intel.js";
 
 const play = await instantiatePlay(await readFile(fileURLToPath(new URL("../../out/play.wasm", import.meta.url))));
@@ -83,6 +83,20 @@ test("a search is plain text unless it is asked to be a pattern", () => {
   assert.throws(() => patternOf({ query: "(", regex: true }));
   assert.equal(replaced("ab ab", patternOf({ query: "ab" }), "$&", false), "$& $&");
   assert.equal(replaced("ab", patternOf({ query: "(a)(b)", regex: true }), "$2$1", true), "ba");
+});
+
+test("a replacement is of the matches the bar shows, in the whole text", () => {
+  const all = (text, query, put) => replaced(text, patternOf({ query, regex: true }), put, true);
+  assert.equal(all("xax", "a*", "b"), "xbx");
+  assert.equal(all("foobar foo", "foo(?=bar)", "x"), "xbar foo");
+  assert.deepEqual(replacements("foobar", patternOf({ query: "foo(?=bar)", regex: true }), "x", true), [{ from: 0, to: 3, put: "x" }]);
+  assert.deepEqual(replacements("foobar", patternOf({ query: "(?<=(foo))bar", regex: true }), "$1", true), [{ from: 3, to: 6, put: "foo" }]);
+  assert.equal(all("a".repeat(6000), "a", "b"), "b".repeat(6000));
+  for (const put of ["$1$2", "$12", "$10", "$0", "$3", "$&$&", "$$1", "$`|$'", "$<n>", "$<no>", "$<n", "$", "$x"]) {
+    for (const query of ["(b)(c)?", "(?<n>b)", "b"]) {
+      assert.equal(all("abcab", query, put), "abcab".replace(patternOf({ query, regex: true }), put), `${query} ${put}`);
+    }
+  }
 });
 
 test("a mark over several lines is one on each, in columns of code points", () => {

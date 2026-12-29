@@ -16,10 +16,10 @@ Expr::Byte	2	4	0	0	8	0	0	1	15
 Expr::Float	1	5	0	0	6	0	0	1	13
 Expr::Bool	6	2	0	0	5	0	0	1	14
 Expr::Str	2	3	0	0	14	0	0	2	21
-Expr::Var	13	35	1	0	68	0	0	0	117
+Expr::Var	13	35	1	0	66	0	0	0	115
 Expr::Unary	2	5	0	0	8	0	0	1	16
 Expr::Binary	6	4	0	0	15	0	0	0	25
-Expr::Call	16	23	1	0	60	0	0	0	100
+Expr::Call	16	24	1	0	62	0	0	0	103
 Expr::Match	7	5	0	0	17	0	0	0	29
 Expr::IfExpr	1	3	0	0	6	0	0	0	10
 Expr::Try	3	2	0	0	6	0	0	0	11
@@ -31,7 +31,7 @@ Expr::MapLit	2	2	0	0	5	0	0	0	9
 Expr::Lambda	1	8	0	0	19	0	0	0	28
 Expr::Forall	3	4	0	0	3	0	0	1	11
 Expr::Bounded	2	3	0	0	3	0	0	0	8
-Expr::Consume	1	2	0	0	15	0	0	0	18
+Expr::Consume	1	2	0	0	14	0	0	0	17
 Pattern::Variant	0	3	0	0	5	0	0	0	8
 Pattern::Fields	0	2	0	0	1	0	0	0	3
 Pattern::Literals	0	2	0	0	3	0	0	0	5
@@ -39,4 +39,4 @@ Pattern::Wild	0	2	0	0	5	0	0	0	7
 Pattern::Success	1	4	0	0	6	0	0	0	11
 Pattern::Failure	1	3	0	0	3	0	0	0	7
 Pattern::Other	1	3	0	0	3	0	0	0	7
-all	107	201	3	0	400	0	0	11	722
+all	107	202	3	0	399	0	0	11	722

@@ -1,3 +1,6 @@
 [DEBUG] factorial: computing factorial of 5
 [INFO] factorial: factorial(5) = 120
 [WARN] factorial: result 120 is getting large
+[INFO] factorial: started request=42 path="/a b"
+[WARN] factorial: done request=42 path="/a b" ok=true reason="line one\nuser=\"admin\""
+[ERROR] factorial: odd values request=42 path="/a b" raw="\x1b[31mé" none=""

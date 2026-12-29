@@ -1,0 +1,17 @@
+type Bag<K: Hashable> = { items: Map<K, Bool> }
+
+fn count(b: Bag<String>) -> Int64 {
+    return b.items.length
+}
+
+fn wrong(b: Bag<Float64>) -> Int64 {
+    return b.items.length
+}
+
+fn open<T>(b: Bag<T>) -> Int64 {
+    return b.items.length
+}
+
+fn main() -> Int64 {
+    return 0
+}

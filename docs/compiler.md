@@ -707,7 +707,10 @@ measure is no smaller. `emit-lowered` marks each `unproven`, and the tests in
 
 `answers::ask` proves a claim once. Its key is a hash of the claim itself: the
 model's statements, what holds at the start, what holds of the result and the
-types' windows, with no name, line or file. Std's answers are in
+types' windows, with no name, line or file. The steps of a fact walk are one
+claim too, with the orders and the laws they rest on (`factcert::claim`): each
+instance of a generic sort is one, and a program proves it on its first check
+only. Std's answers are in
 `std/proofs.lock`, which the compiler embeds and the ignored test `stdproofs`
 proves again; the rest lie in the generator cache as `proof-<key>`, under its
 per-user secret. `VYRN_NO_GEN_CACHE` reads and writes only the first.
@@ -1008,16 +1011,15 @@ calls, and only the declarations it names.
 A module that imports a host wait but `sleep` also links `wasi_ops.c`, which
 polls the operations that wait for a socket and runs the ones that block on
 threads, and one that imports `vyrn_wait.socket` links `wasi_socket.c`. One that
-imports `vyrn_wait.fetch` links the client `wasi_net.c`,
-and one that imports it or `vyrn_wait.tls` links the TLS client `wasi_tls.c`,
-rustls-ffi's static library and an object of the roots. `vyrn-cli/build.rs`
+imports `vyrn_wait.tls` links the TLS client `wasi_tls.c`, rustls-ffi's static
+library and an object of the roots. `vyrn-cli/build.rs`
 builds the library with fat LTO through a cargo of its own, takes `rustls.h`
 from rustls-ffi's include directory and writes the roots of
 `webpki-root-certs` as PEM; `vyrn` embeds the three, so a user's machine needs
 no cargo. The library and header names carry `VYRN_TLS_KEY`, a hash of
 the three files. The client's object name hashes that key and its text; the
 roots' object name hashes the PEM, so a `VYRN_TEST_TLS_ROOT` build gets an
-entry of its own. `wasi_net.c` loads the PEM through rustls-ffi's
+entry of its own. `wasi_tls.c` loads the PEM through rustls-ffi's
 `rustls_root_cert_store_builder_add_pem`.
 
 ### C libraries
@@ -1043,7 +1045,7 @@ calls it through `dlopen`, one call at a time.
 ### Host waits
 
 A host wait is an `intrinsic fn` whose `prelude::intrinsic_ops` row is
-`Spec::HostWait`: `hostSleep` (`std/task`), `hostFetch` (`std/fetch`),
+`Spec::HostWait`: `hostSleep` (`std/task`), `hostFetch` (`std/httpclient.page`),
 `hostSocket` (`std/net`), `hostTls` (`std/tls`) and `hostProcess` (`std/process`), each an import of `vyrn_wait`. Its call starts the operation, takes the host's id
 and waits on it; the wake's payload is its result. `hostFetch` declares `net`,
 so it is the floor's `net` carrier (`floor::declared_carriers`), as `hostSocket`
@@ -1053,16 +1055,23 @@ program waits.
 
 A request or a reply crosses the boundary as an `Array<UInt8>`, a list of fields: each its
 byte length in decimal ASCII, `:`, then its bytes (`vyrn_cli::wire`,
-`std/packed`). `std/fetch` packs a request as the method,
+`std/packed`). `hostFetch`, which only a page answers, takes a request as the method,
 the URL, the header count, each header's name and value, and the body. A reply
 is `ok`, the status, the header count, each header's name and value and the
 body, or one of `badUrl`, `unreachable`, `untrusted` and `badResponse` alone.
 Its headers are the Fetch standard's sort and combine, which a page's `fetch`
 applies itself: names lower-case and sorted by bytes, the values of one name
-joined by `, `, and `set-cookie` left out. A header that is not UTF-8
-makes the reply `badResponse`; a body is any bytes. The embedded host (`vyrn-cli/src/fetch.rs`),
-the native host (`wasi_net.c`) and `web/wasi-min.js` each produce these bytes,
-and `tests/all/fetch.rs` holds the three to one output.
+joined by `, `, and `set-cookie` left out, which `std/httpclient` hands out, a line for each. A header that is not UTF-8
+makes the reply `badResponse`; a body is any bytes. `web/wasi-min.js` produces
+these bytes, and the other hosts answer `unreachable`: outside a page `std/fetch`
+runs `std/httpclient`, HTTP/1.1 in Vyrn over `hostSocket` and `hostTls`.
+`tests/all/fetch.rs` holds the two clients to one output.
+
+A std module `<stem>.page.vyrn` is the page twin of `<stem>`: a load for a page
+reads it wherever the program imports `std/<stem>` (`loader::PAGE_MODULES`,
+`LoadOptions::page`), and the two export the same functions. A load is for a page
+where its root is the entry of a `browser` artifact, where `vyrn build --target
+wasm` builds a root that is no artifact's entry, and in the playground.
 
 `hostProcess`'s request is `run`, with a program, its folder, whether it shares
 the standard streams, its arguments, its variables and its input, or `signal`.

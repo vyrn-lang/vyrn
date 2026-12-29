@@ -29,4 +29,6 @@ Set `open` while a text comes in parts, such as the answer of a language model. 
 
 ## Props {#props}
 
+`<Markdown>` takes the text as `text`. All other props are optional.
+
 [Markdown](../../../std/codekit/Markdown.vyx)

@@ -685,6 +685,9 @@ impl<'t> Recognizer<'t> {
             Hook::PName | Hook::MName => {
                 self.method = name(start.at);
                 self.opened = (self.scope.len(), self.params);
+                if matches!(hook, Hook::PName) {
+                    self.answers_to(name(start.at));
+                }
             }
             Hook::PMethod => self.close_member(),
             Hook::Recv => {
@@ -799,7 +802,6 @@ impl<'t> Recognizer<'t> {
                     self.refuse((first.line, first.col), |_| Rule::DuplicateLogging {})?;
                 }
             }
-            Hook::MemberName => self.answers_to(name(start.at)),
             Hook::DeclName | Hook::ImportName => {}
             Hook::SkimBody | Hook::TestBody | Hook::OwnBody => {}
             Hook::Module
@@ -835,13 +837,13 @@ impl<'t> Recognizer<'t> {
         }
     }
 
-    /// Records that a type or a protocol of the module declares the member `name`,
+    /// Records that a protocol of the module declares the member `name`,
     /// if it spells a method-form builtin ([`crate::prelude::Builtin::method`]): a
     /// written `recv.m(..)` with `m` among these is the module's `m`, not the builtin.
     ///
     /// A function, an import or a value of that name takes nothing: a dot call never
-    /// reaches it. Members of an `impl P for T` are absent too: `impl Copy for T`
-    /// overrides `@copy` for receivers of type `T` only.
+    /// reaches it. A member of an `impl` takes nothing either: it answers its own
+    /// receivers alone, and the check finds it there.
     fn answers_to(&mut self, name: &str) {
         if crate::prelude::method_builtin(name).is_some() {
             self.answered.push(name.to_string());

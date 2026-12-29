@@ -652,6 +652,7 @@ fn options(expansions: std::sync::Arc<vyrn_frontend::project::Expansions>) -> Lo
     LoadOptions {
         std_root: Some("std".into()),
         expansions,
+        page: true,
         ..Default::default()
     }
 }

@@ -138,8 +138,14 @@ export function applyEdit(t, edit) {
 export const selectionOf = (t, language) => ({ text: t.value, from: t.selectionStart, to: t.selectionEnd, language });
 
 // The keys every editor of the site has. `language()` and `runs()` are the tab's configuration and coloured spans.
+// Escape gives the next Tab back to the browser, so the keyboard can leave the editor.
 export function bindTyping(t, language, runs) {
+  let leaving = false;
+  t.setAttribute("aria-description", "Tab indents. Press Escape, then Tab, to leave the editor.");
+  t.addEventListener("blur", () => (leaving = false));
   t.addEventListener("keydown", (e) => {
+    if (e.key === "Shift" || (e.key === "Tab" && leaving)) return;
+    leaving = e.key === "Escape" && !e.defaultPrevented;
     if (e.defaultPrevented || t.readOnly || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
     const at = selectionOf(t, language());
     const plain = { Tab: e.shiftKey ? "outdent" : "indent", Enter: "newline", Backspace: "unpair" }[e.key];

@@ -29,6 +29,8 @@ The tree is one stop of the Tab key. The up and down arrows move between rows, t
 
 ## Props {#props}
 
+`<FileTree>` takes its rows as `nodes`. All other props are optional.
+
 [FileTree](../../../std/codekit/FileTree.vyx)
 
 `<FileRows>` writes the rows of one folder, and `<FileTree>` calls it.

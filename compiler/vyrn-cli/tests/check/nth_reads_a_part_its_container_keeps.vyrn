@@ -1,0 +1,22 @@
+type Box = { s: String }
+
+fn eat(s: consume String) -> Int64 {
+    return s.byteLength
+}
+
+fn returned(m: Map<String, Int64>) -> String {
+    return m.nth(0)
+}
+
+fn main() -> Int64 {
+    let mut m: Map<String, Int64> = ["a" + "b": 1]
+    let xs: Array<String> = [m.nth(0)]
+    let b = Box { s: m.nth(0) }
+    let n = eat(m.nth(0))
+    let k = m.nth(0)
+    let _ = m.remove("ab")
+    let q = k.byteLength
+    let j = m.nth(0)
+    m["c"] = 2
+    return n + q + j.byteLength + xs.length + b.s.byteLength + returned(m).byteLength
+}

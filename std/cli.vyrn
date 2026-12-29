@@ -103,7 +103,7 @@ export to "./cli" fn readArgv(opts: Array<CliOpt>, argv: Array<String>) -> CliRe
             let mut name = tok.copy()
             let mut inlineValue = ""
             let mut inlined = false
-            if let Some(eq) = tok.indexOf("=") {
+            if let Some(eq) = String.indexOf(tok, "=") {
                 name = tok.substring(0, eq)
                 inlineValue = tok.substring(eq + 1, tok.byteLength)
                 inlined = true

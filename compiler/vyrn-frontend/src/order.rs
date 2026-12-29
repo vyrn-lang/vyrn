@@ -245,6 +245,12 @@ impl Order {
         !self.params.is_empty()
     }
 
+    /// Whether an instance may join orders of two types: another key beside a
+    /// type parameter's. One parameter's order, reversed or not, joins none.
+    pub fn joins(&self) -> bool {
+        self.is_generic() && self.keys.len() > 1
+    }
+
     /// The order an instance makes of `self`: each parameter key the keys of
     /// the order `bound` gives it, reversed where the key runs descending.
     /// `None` where a parameter's order compares another type than the

@@ -125,7 +125,7 @@ fn firstKey(c: Command) -> String {
 
         <div class="idestatus">
             <!-- Markup, not `title`: a native `title` clips and cannot wrap. -->
-            <span class="idehelp" tabindex="0" aria-describedby="playtip">?<span class="tipbox" id="playtip" role="tooltip">The compiler runs in this tab as WebAssembly, and so does the program it compiles. Nothing is uploaded. A program is stopped after five seconds, and a recursion that outgrows the tab's stack stops with the error <code>vyrn run</code> gives. The tab has no filesystem and no arguments. <code>std/</code> is built in.<span class="keys"><span v-for="c in withKeys()" :key="c.id"><kbd>{{ firstKey(c) }}</kbd>{{ c.label }}</span></span></span></span>
+            <span class="idehelp" tabindex="0" aria-describedby="playtip">?<span class="tipbox" id="playtip" role="tooltip">The compiler runs in this tab as WebAssembly, and so does the program it compiles. Nothing is uploaded. A program is stopped after five seconds, and a recursion that outgrows the tab's stack stops with the error <code>vyrn run</code> gives. The tab has no filesystem and no arguments. <code>std/</code> is built in. Tab indents: press Escape, then Tab, to leave the editor.<span class="keys"><span v-for="c in withKeys()" :key="c.id"><kbd>{{ firstKey(c) }}</kbd>{{ c.label }}</span></span></span></span>
             <span class="stat" data-play-status>Loading the compiler…</span>
             <span class="errs"><span aria-hidden="true">⊗</span> <span data-play-errs>0</span></span>
             <span class="spacer"></span>

@@ -256,27 +256,15 @@ pub fn simde_from(start: &Path) -> Option<(PathBuf, &'static str)> {
 /// doing what the embedded engine does in `vyrn-genwasm/src/wasi.rs`.
 const WASI_HOST_C: &str = include_str!("wasi_host.c");
 
-/// The threads that run the operations of [`WASI_NET_C`] and [`WASI_SOCKET_C`]: a module that
-/// links either links this beside the host. `wasi_ops.h` opens each of the three.
+/// The event loop and the threads of a module's host operations, which a module that starts
+/// one links beside the host. `wasi_ops.h` opens this and each operation's own source.
 pub const WASI_OPS_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_ops.c"));
 /// The line of [`WASI_HOST_C`] that the header wasm2c wrote replaces.
 const HEADER_MARKER: &str = "/* @VYRN_W2C_HEADER@ */";
 
-/// The outbound-request client a module that imports `vyrn_wait.fetch` links beside the
-/// host: HTTP/1.1 and TLS, the same requests `vyrn-cli/src/fetch.rs` sends.
-pub const WASI_NET_C: &str = concat!(
-    include_str!("wasi_ops.h"),
-    include_str!("wasi_tls.h"),
-    include_str!("wasi_net.c")
-);
-
-/// The TLS client, which a module that imports `vyrn_wait.tls` or `vyrn_wait.fetch` links
+/// The TLS client, which a module that imports `vyrn_wait.tls` links
 /// beside the host: the operations of `vyrn-cli/src/tls.rs`.
-pub const WASI_TLS_C: &str = concat!(
-    include_str!("wasi_ops.h"),
-    include_str!("wasi_tls.h"),
-    include_str!("wasi_tls.c")
-);
+pub const WASI_TLS_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_tls.c"));
 
 /// The GPU host, which a module that imports `vyrn_gpu` links beside the host, and which
 /// `vyrn` links for `vyrn run`: a Vulkan dispatch over the contract of [`crate::spirv`].

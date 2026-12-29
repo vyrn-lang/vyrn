@@ -22,6 +22,12 @@ fn main() -> Int64 {
         log.warn("result \{result} is getting large")
     }
 
+    // Fields end each line, and a value with a space or a line break is quoted.
+    let request = log.with("request", 42).with("path", "/a b")
+    request.info("started")
+    request.with("ok", true).with("reason", "line one\nuser=\"admin\"").warn("done")
+    request.with("raw", "\u{1b}[31mé").with("none", "").error("odd values")
+
     print(result) // 120, on stdout
     return 0
 }

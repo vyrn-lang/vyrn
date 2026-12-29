@@ -3398,6 +3398,22 @@ impl<'a> Checker<'a> {
                 for a in args.iter().filter_map(Arg::ty) {
                     self.ensure_type_exists(a, line)?;
                 }
+                for (tp, a) in d.type_params.iter().zip(args) {
+                    let bs = d.type_bounds.get(&tp.name).into_iter().flatten();
+                    for (b, a) in bs.filter_map(|b| Some((b, a.ty()?))) {
+                        if !self.satisfies(a, b) {
+                            let shown = DeclName(name);
+                            return Err(cerr!(
+                                line,
+                                BoundUnsatisfied,
+                                shown,
+                                tp = &tp.name,
+                                b,
+                                concrete = a
+                            ));
+                        }
+                    }
+                }
             }
             // A key implements `Hashable`: a built-in type where std/builtins
             // says so, a parameter by its bound, or a user type by its impl.
@@ -3918,9 +3934,6 @@ impl<'a> Checker<'a> {
     ) -> Result<(), Diagnostic> {
         let mut defaulted = false;
         for (i, tp) in tps.iter().enumerate() {
-            if let (Kind::Type, Some(kind)) = (&tp.kind, &tp.refined) {
-                return Err(cerr!(line, KindNotInteger, tp = &tp.name, kind));
-            }
             match &tp.default {
                 Some(d) => {
                     defaulted = true;
@@ -3938,15 +3951,23 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// Checks a type declaration with its const parameters in scope.
+    /// Checks a type declaration with its const parameters and its bounds in
+    /// scope.
     fn check_type_decl(&self, t: &TypeDecl) -> Result<(), Diagnostic> {
         let outer = std::mem::replace(
             &mut self.frame.borrow_mut().consts,
             consts_of(&t.type_params),
         );
+        for (tp, b) in (t.type_bounds.iter()).flat_map(|(tp, bs)| bs.iter().map(move |b| (tp, b))) {
+            if !self.is_protocol(&b.protocol) {
+                return Err(cerr!(t.line, KindNotInteger, tp, kind = &b.protocol));
+            }
+        }
+        let bounds = std::mem::replace(&mut self.frame.borrow_mut().bounds, t.type_bounds.clone());
         let r = (self.check_type_params(&t.name, &t.type_params, t.line))
             .and_then(|()| self.check_type_decl_body(t));
-        self.frame.borrow_mut().consts = outer;
+        let mut frame = self.frame.borrow_mut();
+        (frame.consts, frame.bounds) = (outer, bounds);
         r
     }
 
@@ -5114,6 +5135,19 @@ impl<'a> Checker<'a> {
 
     fn stmt(&self, stmt: &Stmt, ret: &Type, scope: &mut Scope) -> Result<(), Diagnostic> {
         *self.stmt_line.borrow_mut() = stmt.line();
+        if let Some(
+            e @ Expr::Call {
+                name, args, line, ..
+            },
+        ) = stmt.stored_call()
+        {
+            let name = crate::prelude::method_surface(name);
+            if self.owned.by.contains_key(name)
+                && (self.owned_callee(name, &args[0], scope, Some(ret), *line)?).is_some()
+            {
+                return self.discarded(e, ret, scope);
+            }
+        }
         if let Stmt::Assign { name, line, id, .. }
         | Stmt::Store { name, line, id, .. }
         | Stmt::Drop { name, line, id } = stmt
@@ -5430,19 +5464,23 @@ impl<'a> Checker<'a> {
                 }
                 Ok(())
             }
-            Stmt::Expr(e, _) => {
-                let ty = self.expr(e, scope, None, Some(ret))?;
-                match self.failure_of(&ty) {
-                    None | Some(Type::Unit | Type::Never | Type::Err) => Ok(()),
-                    Some(failure) => Err(cerr!(e.line(), FailureUnread, ty, failure)),
-                }
-            }
+            Stmt::Expr(e, _) => self.discarded(e, ret, scope),
             Stmt::Region { body, .. } => {
                 self.region_floor.borrow_mut().push(scope.len());
                 self.block(body, ret, scope);
                 self.region_floor.borrow_mut().pop();
                 Ok(())
             }
+        }
+    }
+
+    /// Types the statement `e`, whose value nothing reads: refused where the
+    /// value may be a failure.
+    fn discarded(&self, e: &Expr, ret: &Type, scope: &Scope) -> Result<(), Diagnostic> {
+        let ty = self.expr(e, scope, None, Some(ret))?;
+        match self.failure_of(&ty) {
+            None | Some(Type::Unit | Type::Never | Type::Err) => Ok(()),
+            Some(failure) => Err(cerr!(e.line(), FailureUnread, ty, failure)),
         }
     }
 
@@ -8601,36 +8639,49 @@ impl<'a> Checker<'a> {
             return Ok(rebuild(elem));
         }
         // `a[i]` parses to `@at`, which dispatches to the receiver's `place at`.
-        // `@slot` is the element-place primitive the seeded row bottoms out in.
-        // The two type alike; only `@at` dispatches.
-        if name == crate::project::AT || name == crate::project::ELEM {
+        if name == crate::project::AT {
             if args.len() != 2 {
                 return Err(cerr!(line, TakesTwo, name = "at", got = args.len()));
             }
             let at = self.expr(&args[0], scope, None, fn_ret)?;
             // A user container: the projection's declared return type, with
             // the impl head's type variables solved from the receiver.
-            if name == crate::project::AT {
-                if let Some(t) = self.place_result(&at, "at", args, scope, fn_ret, line)? {
-                    self.refuse_chained_projection(&args[0], scope, line)?;
-                    // Record the nodes the site lowers through: the
-                    // projection's body inlined here ([`record_desugar`]).
-                    if self.recording() {
-                        if let Ok(Some(p)) = self.expansions.site(
-                            self.impls,
-                            Some(&at),
-                            "at",
-                            &args[0],
-                            &args[1..],
-                            line,
-                        ) {
-                            self.record_projection(p, scope, fn_ret);
-                        }
+            if let Some(t) = self.place_result(&at, "at", args, scope, fn_ret, line)? {
+                self.refuse_chained_projection(&args[0], scope, line)?;
+                // Record the nodes the site lowers through: the
+                // projection's body inlined here ([`record_desugar`]).
+                if self.recording() {
+                    if let Ok(Some(p)) = self.expansions.site(
+                        self.impls,
+                        Some(&at),
+                        "at",
+                        &args[0],
+                        &args[1..],
+                        line,
+                    ) {
+                        self.record_projection(p, scope, fn_ret);
                     }
-                    return Ok(t);
                 }
+                return Ok(t);
             }
             return self.builtin_at(&at, &args[1], scope, fn_ret, line);
+        }
+        // `x.nth(i)` a projection returns ([`crate::project::positions`]).
+        if name == crate::project::ELEM {
+            let at = self.expr(&args[0], scope, None, fn_ret)?;
+            let base = self.base(&at);
+            let Some(item) = base.nth() else {
+                let name = Role::Iterate.member(1);
+                return match base {
+                    Type::Err => Ok(Type::Err),
+                    _ => Err(cerr!(line, ProjectionReturnsValue, name)),
+                };
+            };
+            let i = self.expr(&args[1], scope, Some(&Type::Int), fn_ret)?;
+            if !self.coercible(&i, &Type::Int) {
+                return Err(cerr!(line, ArrayOpIndex, op = "nth", i));
+            }
+            return Ok(item.clone());
         }
         // `boxStream(s)` moves a stream into a heap box and answers its address,
         // `unboxStream(a)` takes it back out, `pullAt(a)` pulls one element;
@@ -9446,9 +9497,9 @@ impl<'a> Checker<'a> {
                 }
             }
             // Each order the callee writes over its `Order` parameters
-            // compares one type in this instance; one that still names the
-            // caller's parameters is the caller's to answer for, so it must
-            // write it too.
+            // compares one type in this instance; one that joins a caller's
+            // parameter to another key is the caller's to answer for, so it
+            // must write it too.
             for o in self.cx.param_orders.get(d.key).into_iter().flatten() {
                 let order = Type::Order(Box::new(o.clone()));
                 let fresh = crate::types::substitute(&order, &pairs[..]);
@@ -9464,7 +9515,7 @@ impl<'a> Checker<'a> {
                         let call = DeclName(shown);
                         return Err(cerr!(line, OrderInstance, call, order));
                     }
-                    Type::Order(i) if i.is_generic() => {
+                    Type::Order(i) if i.joins() => {
                         let caller = self.frame.borrow().name.to_string();
                         let own = self.cx.param_orders.get(&caller);
                         if !own.is_some_and(|os| os.contains(&i)) {
@@ -10260,6 +10311,9 @@ impl<'a> Checker<'a> {
             return Ok(());
         }
         match pty {
+            // `[]` typed against `Array<T>` says nothing of `T`: another argument
+            // or the expected type solves it.
+            Type::Param(_) if aty == pty => Ok(()),
             Type::Param(t) => match subst.get(t.as_str()) {
                 Some(Bound::Type(bound)) if fits(aty, bound) => Ok(()),
                 Some(bound) => {

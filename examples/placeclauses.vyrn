@@ -1,0 +1,29 @@
+// A `where` clause that names a `modify` parameter holds where the argument is
+// a field or module state: the caller reads the length there.
+import { print } from "std/io"
+
+type Queue = { waiting: Array<Int64>, served: Int64 }
+
+type Desk = { queue: Queue }
+
+let mut history: Array<Int64> = [1, 2, 3]
+
+fn leave(line: modify Array<Int64>, at: Int64 where value >= 0 && value < line.length) -> Int64 {
+    return line.removeAt(at)
+}
+
+fn skip(served: modify Int64, back: Int64 where value < served) -> Int64 {
+    served = served - back
+    return served
+}
+
+fn main() -> Int64 {
+    let mut d = Desk { queue: Queue { waiting: [7, 8, 9], served: 5 } }
+    print("\{leave(d.queue.waiting, 1)}, then \{d.queue.waiting.length} wait")
+    d.queue.waiting.insertAt(2, 10)
+    print("\{d.queue.waiting[2]} is last of \{d.queue.waiting.length}")
+    print("\{leave(history, 0)} \{history.removeAt(1)} \{history.length}")
+    print("\{skip(d.queue.served, 4)}")
+    print("\{leave(history, d.queue.waiting.length)}")
+    return 0
+}

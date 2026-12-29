@@ -1,0 +1,2 @@
+a_declaration_bound_holds_at_each_use.vyrn:7:0: `Bag` requires `K: Hashable`, but Float64 does not satisfy `Hashable`
+a_declaration_bound_holds_at_each_use.vyrn:11:0: `Bag` requires `K: Hashable`, but T does not satisfy `Hashable`

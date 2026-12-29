@@ -232,8 +232,9 @@ part.
 A release takes `self` apart: `consume self.field` takes a part, and one
 `match consume self` takes a union. Every other move of `self` is refused, and
 so is a closure that outlives its call and captures `self`, because a new owner
-would release it by calling this release. The caller frees the boxes of
-`self`'s payloads after the call.
+would release it by calling this release. The release owns `self`, so the end
+of its body releases every part it did not take, on every path. A part with a
+release of its own runs it then, after the body's own statements.
 
 `impl MustUse for T` gives `T` an obligation: its owner discharges it exactly
 once on every path, by passing it to a `consume` parameter, returning it, or
@@ -369,7 +370,10 @@ one owner is not enough:
 Each sentence is followed by `fix:` lines. `compiler/vyrn-cli/tests/all/refusals.rs`
 holds one minimal program per refusal and pins its whole sentence.
 
-Module state is not released at exit; it lives until the process ends.
+Module state is not released at exit; it lives until the process ends. An
+audited build releases it before its report: first the bindings whose release
+runs a declared `release`, then, once the tasks those releases forked have
+ended, the rest.
 
 ## The run-time layout
 

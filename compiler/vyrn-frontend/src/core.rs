@@ -177,6 +177,50 @@ pub struct NameInfo {
 }
 
 impl NameInfo {
+    /// A name of `ty` bound on `line` that owns nothing and of which nothing
+    /// else is known.
+    pub fn plain(source: String, ty: Type, line: usize) -> NameInfo {
+        NameInfo {
+            source,
+            ty,
+            line,
+            releases: false,
+            heap: false,
+            borrow: false,
+            linear: None,
+            runs: Vec::new(),
+            hides: 0,
+            borrow_kind: None,
+            most: None,
+            binder: None,
+            value_col: 0,
+            value_span: Span::NONE,
+            stmt: NodeId::NONE,
+            binding: None,
+            receiver: None,
+            producer: None,
+            arg_drop: None,
+            read_from: ReadFrom::Unstated,
+            holes: Vec::new(),
+            payload: None,
+            receiver_malloc: false,
+            grows: false,
+            path: None,
+            for_consume: false,
+            owns_part: false,
+            unreached: None,
+            fields: Vec::new(),
+            loop_var: None,
+            walked: None,
+            bound_by_let: false,
+            annotation: None,
+            implicit_copy: false,
+            mutable: false,
+            closure_reads: None,
+            not_owned: None,
+        }
+    }
+
     /// Whether this name is a `modify` parameter itself: the caller keeps its
     /// slot, and a store into it replaces the value the caller sees.
     pub fn is_modify_param(&self) -> bool {
@@ -814,8 +858,6 @@ pub enum St {
         /// `consume`, a call's result, a literal, a taken name, a `Map`
         /// lookup), so the boxes the binders come out of are the construct's
         /// to free. `consuming` is about the name; this is about the boxes.
-        /// Never set on a declared release's receiver, whose caller frees
-        /// them (`vyrn_lower::core::Builder::owns_boxes`).
         owns: bool,
         /// The node the plan keys this switch and its [`Arm`]s by: the `if
         /// let` statement, or the `match` or `?` expression. `0` for a switch
@@ -1407,11 +1449,10 @@ pub struct Body {
     /// What every entry guarantees besides the parameters' promises: a
     /// const parameter's refined kind and a proved record parameter's rule.
     pub assumes: Vec<check::Atom>,
-    /// The receiver of a declared release, `impl Owned`'s `self`. The body
-    /// owes it no release: the caller frees its payload boxes after the call.
-    /// So a new owner would release it again, and the kernel refuses every
-    /// whole take except a `match consume self`, a consuming [`St::Switch`]
-    /// that owns no boxes.
+    /// The receiver of a declared release, `impl Owned`'s `self`, under the
+    /// type its own stands for: the body owes what it holds. A new owner
+    /// would call the release again, so the kernel refuses every whole take
+    /// except a `match consume self`.
     pub released: Option<Name>,
     /// What every return guarantees: the result's `where` clause. A check
     /// row before each return states it, and a direct caller assumes it

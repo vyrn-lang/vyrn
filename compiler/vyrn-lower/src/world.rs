@@ -1452,7 +1452,7 @@ impl World {
     /// The frames from `f` to one whose own statements read or store module
     /// state, on a shortest call path by the effect judgment, with the first
     /// global that frame names. `None` when a call into `f` reaches no module
-    /// state but the run queue's.
+    /// state but what each instance keeps for itself.
     pub fn state_path(&self, f: FnId) -> Option<(Vec<FnId>, Option<&str>)> {
         let mut path = vec![f];
         self.state_use(f)

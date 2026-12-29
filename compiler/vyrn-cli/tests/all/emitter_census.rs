@@ -121,7 +121,7 @@ fn sections() -> Vec<Section> {
         sec("fn frame_fits", Decision, Neither),
         sec("fn lower_fnval_copy", Shared, Neither),
         sec("fn scratch", Shared, Neither),
-        sec("fn register_rel", Mapping, Core),
+        sec("fn emit_rel", Mapping, Core),
         sec("fn rel_for", Mapping, Neither),
         sec("fn addr_local", Mapping, Neither),
         sec("fn region_enter", Mapping, Neither),

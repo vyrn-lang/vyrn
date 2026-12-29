@@ -323,11 +323,10 @@ impl Native {
     }
 
     /// Returns what a module that speaks TLS links beside its host: the client
-    /// ([`vyrn_codegen::toolchain::WASI_TLS_C`]), the one of its requests where it
-    /// `fetches` ([`vyrn_codegen::toolchain::WASI_NET_C`]), rustls-ffi's static library,
-    /// and the roots' object. `extra` is a PEM certificate the roots end with: the test harness's
+    /// ([`vyrn_codegen::toolchain::WASI_TLS_C`]), rustls-ffi's static library, and the
+    /// roots' object. `extra` is a PEM certificate the roots end with: the test harness's
     /// (`VYRN_TEST_TLS_ROOT`), which names entries of its own.
-    pub fn tls(&self, extra: Option<&str>, fetches: bool) -> Result<Vec<PathBuf>, ()> {
+    pub fn tls(&self, extra: Option<&str>) -> Result<Vec<PathBuf>, ()> {
         use std::fmt::Write;
         let key = env!("VYRN_TLS_KEY");
         let lib = format!("rustls-{key}.{}", if cfg!(windows) { "lib" } else { "a" });
@@ -342,9 +341,6 @@ impl Native {
             self.compiled(&format!("{name}-{sum}"), text, &[&include])
         };
         let mut all = vec![part("tls", vyrn_codegen::toolchain::WASI_TLS_C)?];
-        if fetches {
-            all.push(part("net", vyrn_codegen::toolchain::WASI_NET_C)?);
-        }
         let pem = format!("{TLS_ROOTS}{}", extra.unwrap_or_default());
         let mut c = format!(
             "#include <stddef.h>\nconst size_t vyrn_roots_pem_len = {};\n\

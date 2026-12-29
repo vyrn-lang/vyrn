@@ -3,8 +3,8 @@
 //! programs through one host.
 
 pub mod clib;
-pub mod fetch;
 pub mod gpu;
+pub mod ops;
 mod poll;
 pub mod process;
 mod sampler;

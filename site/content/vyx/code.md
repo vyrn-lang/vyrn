@@ -33,6 +33,8 @@ To add a language, copy the folder `std/highlight` into your project and add a f
 
 ## Props {#props}
 
+`<Code>` takes the text as `code`. All other props are optional.
+
 [Code](../../../std/codekit/Code.vyx)
 
 The colours come from `<Inks>`, which wraps each component of the folder. Your own component can use it for the same colours.

@@ -18,6 +18,11 @@
 # the capture a source mints, and the value `?` copies — so every leak from
 # here is a regression and a red gate, which is the only state this column is
 # meant to have.
+# nestedsum read 6 when this file was written and 7 once the typed judgment's
+# slice merged beside it: that slice's manifest note says the program trades
+# one free for a memory.copy, and the block that free reclaimed is the one
+# that now stays. Grown by hand, with this reason, for the leak triage to
+# read at the source (2026-09-07).
 aliascontext	clean
 appendreserve	clean
 args	clean
@@ -28,11 +33,6 @@ autorelease	clean
 autovalidate	clean
 benching	clean
 binarytrees	clean
-# nestedsum read 6 when this file was written and 7 once the typed judgment's
-# slice merged beside it: that slice's manifest note says the program trades
-# one free for a memory.copy, and the block that free reclaimed is the one
-# that now stays. Grown by hand, with this reason, for the leak triage to
-# read at the source (2026-09-07).
 bits	other
 blockarms	clean
 branchtypes	clean
@@ -130,11 +130,13 @@ numparse	clean
 option	clean
 ownedcontainer	clean
 ownership	other
+ownnames	other
 pagesdemo	clean
 parallel	clean
 patchdemo	clean
 patterns	other
 pidigits	clean
+placeclauses	other
 placeorder	clean
 processes	other
 projection	clean
@@ -164,6 +166,7 @@ rpcsplit	clean
 scan	clean
 schemaimport	clean
 server	clean
+sets	other
 sha1	clean
 shadowbuiltin	clean
 shadowing	clean
