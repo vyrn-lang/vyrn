@@ -36,6 +36,8 @@ wasmtime = { version = "51", default-features = false, features = [
     "parallel-compilation",
     # The sampler's view of a host call (`src/sampler.rs`).
     "call-hook",
+    # Breakpoints and the locals of a stopped program (`src/debugger.rs`).
+    "debug",
 ] }
 
 # `https://` for `std/fetch` on the embedded engine: TLS through rustls, its

@@ -2995,6 +2995,13 @@ fn normalize_in(t: &Type, types: &HashMap<String, TypeDecl>, inside: Option<&Ins
     }
 }
 
+/// Whether a `Map` holds each key of type `ty` behind its hash, eight bytes before it: a
+/// record or a union that is not its own bytes ([`key_packs`]).
+pub fn key_hashed(ty: &Type, types: &dyn Decls) -> bool {
+    let t = resolved(ty, types);
+    matches!(*t, Type::Record(_) | Type::Enum(_)) && key_packs(&t, types) != Some(true)
+}
+
 /// Reduces `ty` to its structural form: a named type to its base, an
 /// application to its substituted base, a transformer to a `Record`, and
 /// `lazy T` to `fn() -> T`. An unknown name is `Unit`.
