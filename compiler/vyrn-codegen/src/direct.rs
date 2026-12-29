@@ -14531,8 +14531,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 match ret {
                     Type::Unit => {
                         self.print_value(b, &ty, line)?;
-                        // A program that stops shows what it printed before.
-                        if self.cx.debug {
+                        // A program that stops, or an entry that is stopped, shows what it
+                        // printed before.
+                        if self.cx.debug || self.cx.entry != 0 {
                             flush(b, self.cx.rt.write_all);
                         }
                     }

@@ -376,11 +376,11 @@ mod terminal {
         t.sees("3> ");
         for (line, entry) in [
             (3, "await sleep(60000)"),
-            (4, "while true { }"),
+            (4, "if true { print(\"sh\" + \"own\") while true { } }"),
             (5, "await sleep(60000)"),
         ] {
             t.types(&format!("{entry}\r"));
-            t.sees("\r\n");
+            t.sees(if line == 4 { "\r\nshown\r\n" } else { "\r\n" });
             // Long enough for the entry to run; before that the stop ends it as well.
             std::thread::sleep(Duration::from_millis(300));
             t.types("\x03");
