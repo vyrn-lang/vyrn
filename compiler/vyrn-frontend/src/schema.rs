@@ -37,6 +37,39 @@ impl Json {
     }
 }
 
+/// Writes the value as JSON text on one line.
+impl std::fmt::Display for Json {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = |s: &str, f: &mut std::fmt::Formatter<'_>| {
+            let mut out = String::from("\"");
+            crate::codec::escape_into(s, &mut out);
+            write!(f, "{out}\"")
+        };
+        match self {
+            Json::Null => f.write_str("null"),
+            Json::Bool(b) => write!(f, "{b}"),
+            Json::Num(n) => write!(f, "{n}"),
+            Json::Str(s) => text(s, f),
+            Json::Arr(items) => {
+                f.write_str("[")?;
+                for (i, v) in items.iter().enumerate() {
+                    write!(f, "{}{v}", if i > 0 { "," } else { "" })?;
+                }
+                f.write_str("]")
+            }
+            Json::Obj(fields) => {
+                f.write_str("{")?;
+                for (i, (k, v)) in fields.iter().enumerate() {
+                    f.write_str(if i > 0 { "," } else { "" })?;
+                    text(k, f)?;
+                    write!(f, ":{v}")?;
+                }
+                f.write_str("}")
+            }
+        }
+    }
+}
+
 /// Nesting limit for `{` and `[`.
 ///
 /// The parser recurses, and `find_manifest` reads a `vyrn.json` from every
