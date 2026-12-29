@@ -4474,8 +4474,13 @@ impl Program {
 
     /// Numbers every node of the program, overwriting any id it held. The
     /// parser and the loader call it once the tree is whole; a side table
-    /// built before it is stale.
+    /// built before it is stale. The expansions are keyed by node, so a program
+    /// that shares a table starts an empty one: a kept entry would answer for
+    /// whichever node took its number.
     pub fn number(&mut self) {
+        if self.expansions.is_shared() {
+            self.expansions = crate::project::Expansions::shared();
+        }
         let mut units = 0;
         let mut unit = || {
             units += 1;

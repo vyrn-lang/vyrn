@@ -1,0 +1,9 @@
+<script>
+import { components } from "std/vyx"
+import * as code from components("std/codekit")
+import { fileDiff } from "std/textdiff"
+</script>
+
+<template>
+<code.Diff split :diff='fileDiff("shop.css", "a {\n  color: red;\n}\n", "a {\n  color: blue;\n}\n")'/>
+</template>

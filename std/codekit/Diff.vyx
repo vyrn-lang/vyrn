@@ -1,0 +1,62 @@
+<script>
+import { given } from "std/components"
+import { diffMarkup } from "std/codekit"
+import { FileDiff, countOf } from "std/textdiff"
+
+props {
+    /// The changes of the file: `fileDiff(name, before, after)`, or one of `patchFiles(text)`.
+    diff: FileDiff,
+    /// Whether the old text and the new one stand side by side.
+    split: Bool = false,
+    /// Whether the lines are shown from the start.
+    open: Bool = true,
+    /// The label of a button at each hunk, or "" for none. A script takes the hunk back.
+    undo: String = "",
+    /// The palette, one of `code.json`'s, or "" for the page's.
+    palette: String = "",
+}
+</script>
+<template>
+<Inks :palette="palette"><div class="file"><details :open="open"><summary><FileIcon :path="diff.name"/><span class="name"><span v-if="diff.was != diff.name">{{ diff.was }} → </span>{{ diff.name }}</span><span v-if="!diff.binary" class="counts"><span class="more">+{{ countOf(diff, '+') }}</span> <span class="less">−{{ countOf(diff, '-') }}</span></span></summary><p v-if="diff.binary" class="none">A binary file.</p><p v-else-if="diff.hunks.length == 0" class="none">No line is different.</p><div v-else class="lines" tabindex="0" role="group" :aria-label='"Changes in " + diff.name' v-html="diffMarkup(diff, split, undo)"></div></details><div class="actions"><slot name="actions"/></div></div></Inks>
+</template>
+<style>
+.file { position: relative; border: 1px solid var(--code-line); border-radius: 0.5rem; background: var(--code-page); font-size: var(--code-size); line-height: var(--code-high); overflow: clip; }
+.file summary { display: flex; align-items: center; gap: 0.5rem; padding: 0.375rem 0.75rem; cursor: pointer; list-style: none; }
+.file details[open] > summary { position: sticky; inset-block-start: 0; z-index: 1; border-block-end: 1px solid var(--code-line); background: var(--code-page); }
+.file summary:focus-visible, .lines:focus-visible, .lines :global(:is(summary, button):focus-visible) { outline: 2px solid var(--code-key); outline-offset: -2px; }
+.name { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.counts { flex: none; font-variant-numeric: tabular-nums; }
+.more { color: var(--code-added); }
+.less { color: var(--code-removed); }
+.actions { position: absolute; inset: 0 0.375rem auto auto; z-index: 2; display: flex; align-items: center; gap: 0.25rem; block-size: calc(var(--code-size) * var(--code-high) + 0.75rem); }
+.none { margin: 0; padding: 0.75rem; color: var(--code-muted); }
+.lines { overflow-x: auto; font-family: var(--code-face); tab-size: 4; }
+.lines :global(.hunk), .lines :global(.fold) { position: relative; min-width: 100%; width: max-content; }
+.lines :global(.row) { display: grid; grid-template-columns: 5ch 5ch 1fr; }
+.lines :global(.row > *) { min-height: calc(var(--code-size) * var(--code-high)); white-space: pre; text-decoration: none; }
+.lines :global(.row > :is(span, ins, del):not([data-n], :empty)) { padding-inline: 2ch 1ch; }
+.lines :global([data-n])::before { content: attr(data-n); display: block; padding-inline-end: 1ch; color: var(--code-muted); text-align: end; }
+.lines :global(:is(ins, del)) { position: relative; }
+.lines :global(:is(ins, del))::before { position: absolute; inset-inline-start: 0.5ch; }
+.lines :global(ins)::before { content: "+" / ""; color: var(--code-added); }
+.lines :global(del)::before { content: "\2212" / ""; color: var(--code-removed); }
+.lines :global(.row:not(.two):has(> ins)), .lines :global(.two > ins), .lines :global(.two > [data-n]:has(+ ins)) { background: var(--code-plus); }
+.lines :global(.row:not(.two):has(> del)), .lines :global(.two > del), .lines :global(.two > [data-n]:has(+ del)) { background: var(--code-minus); }
+.lines :global(b) { font-weight: inherit; border-radius: 0.1875rem; }
+.lines :global(ins > b) { background: var(--code-plus-word); }
+.lines :global(del > b) { background: var(--code-minus-word); }
+.lines :global(:is(.hunk, .fold):has(> .two)) { width: auto; }
+.lines :global(.two) { grid-template-columns: 5ch minmax(0, 1fr) 5ch minmax(0, 1fr); }
+.lines :global(.two > *) { white-space: pre-wrap; overflow-wrap: anywhere; }
+.lines :global(.two > i) { background: repeating-linear-gradient(-45deg, transparent 0 4px, var(--code-line) 4px 5px); }
+.lines :global(p.fold), .lines :global(.fold > summary) { margin: 0; padding: 0.25rem 0.75rem; border-block: 1px solid var(--code-line); background: none; color: var(--code-muted); font-family: ui-sans-serif, system-ui, sans-serif; }
+.lines > :global(:first-child:is(p)), .lines > :global(:first-child > summary) { border-block-start: 0; }
+.lines > :global(:last-child:not([open]) > summary) { border-block-end: 0; }
+.lines :global(p.fold > span) { margin-inline-start: 1.5ch; font-family: var(--code-face); }
+.lines :global(.fold > summary) { list-style: revert; display: list-item; }
+.lines :global(.undo) { position: absolute; inset: 0.25rem 0.375rem auto auto; min-height: 1.5rem; padding: 0 0.5rem; border: 1px solid var(--code-line); border-radius: 0.375rem; background: var(--code-page); color: var(--code-text); font: 0.75rem ui-sans-serif, system-ui, sans-serif; cursor: pointer; opacity: 0; }
+.lines :global(.hunk:is(:hover, :focus-within) > .undo) { opacity: 1; }
+@media (hover: none) {
+    .lines :global(.undo) { opacity: 1; }
+}
+</style>
