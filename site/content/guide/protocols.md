@@ -16,7 +16,7 @@ order: 1
 
 A separate `label` is compiled for each type, with a direct call to the right `pretty`.
 
-## Show, Eq and Hashable for free {#derive}
+## Show, Eq and Hashable {#derive}
 
 Three protocols connect a type to the language. A type has each of them if all its fields do, and no `impl` is needed:
 
