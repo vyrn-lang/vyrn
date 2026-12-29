@@ -1,0 +1,1 @@
+a_loop_that_loses_a_value_breaks_its_rule.vyrn:6:0: the proof of `fill` does not hold: `omega; bounds` finds no polynomial proof of `loop.keeps`, at the goal `old(xs.length) >= 0, any value >= 1, i == 0, xs.length >= 0, old(xs.length) == xs.length, xs.length > i |- any value >= 1`

@@ -25,15 +25,17 @@
 //! a query builds is released when the query ends ([`Logic::scoped`]), so a
 //! held [`ExprId`] never outlives its query.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 
 use vyrn_frontend::ast::{BinOp, Field, FnId, NodeId, Type, TypeDecl, UnOp};
 use vyrn_frontend::core::check::{
-    Arm, Arms, Atom, Bounded, Ensures, Flow, Guard, Head, Implied, Opaque, Operand, Product,
-    Raises, Side, Site, Stated, Term,
+    Answer, Arm, Arms, Atom, Bounded, Ensures, Flow, Guard, Head, Implied, Opaque, Operand,
+    Product, Raises, Side, Site, Stated, Term,
 };
 use vyrn_frontend::core::{
-    rows, Arg, Body, Callee, Ctor, HeadTerm, Lit, Name, Op, Place, Rhs, St, Test, Use, Val,
+    rows, Arg, Body, Callee, Claims, Ctor, HeadTerm, Lit, Name, Op, Place, Rhs, St, Test, Use, Val,
 };
 use vyrn_frontend::prelude::{self, is_length, ShapeMap};
 use vyrn_frontend::types::{substitute_bound, Bound};
@@ -47,6 +49,9 @@ pub struct Logic {
 
 /// A monomial: the product of the atoms it lists, sorted.
 pub type Mono = Vec<usize>;
+
+/// The largest factor a printed `!=` gives its first name.
+const ROOT: i128 = 64;
 
 /// The atoms below it are locals.
 pub const ATOMS: usize = 1 << 20;
@@ -118,11 +123,33 @@ enum Kind {
     /// value of its type ([`Arrays::havoc`]).
     Opaque,
     /// A sum: its tag, the variant's position in its declaration, in slot
-    /// `tag`, and payload `j` of variant `i` in slot `variants[i].1 + j`.
-    Sum {
-        tag: usize,
-        variants: Vec<(String, usize, Vec<Type>)>,
-    },
+    /// `tag`, and what its variants hold in the slots after it. The names of
+    /// one type share its variants.
+    Sum { tag: usize, variants: Rc<[Variant]> },
+}
+
+/// A variant of a [`Kind::Sum`].
+struct Variant {
+    name: String,
+    /// How far past the tag's slot payload 0 is.
+    past: usize,
+    held: Vec<Type>,
+}
+
+impl Kind {
+    /// The kind of a further name of the type of this sum, its slots from
+    /// `next`; `None` where this is no sum.
+    fn again(&self, next: &mut usize) -> Option<Kind> {
+        let Kind::Sum { variants, .. } = self else {
+            return None;
+        };
+        let tag = *next;
+        *next += variants.last().map_or(1, |v| v.past + v.held.len());
+        Some(Kind::Sum {
+            tag,
+            variants: variants.clone(),
+        })
+    }
 }
 
 /// Why a type argument leaves a declaration outside the model.
@@ -203,6 +230,12 @@ fn part_window(ty: &Type, most: i128) -> Option<(i128, i128)> {
     }
 }
 
+/// The type a declaration's values are stored as: a union of records is the
+/// sum of its members, each a variant of the fields it stores.
+fn stored(d: &TypeDecl) -> &Type {
+    d.sum.as_ref().map_or(&d.base, |c| &c.sum)
+}
+
 /// What a name of type `ty` holds, its parts numbered from `next`, which
 /// moves past them; `Err` for a type outside the fragment.
 fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
@@ -263,7 +296,7 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
             }
             // A name of an integer with a rule holds the integer.
             Some(_) if bounds(word_of(ty, types)).is_some() => return Ok(Kind::Scalar),
-            Some(d) if d.type_params.is_empty() => d.base.clone(),
+            Some(d) if d.type_params.is_empty() => Cow::Borrowed(stored(d)),
             _ => return Ok(Kind::Opaque),
         },
         Type::App(vyrn_frontend::ast::Head::Decl(n), args) => {
@@ -280,8 +313,8 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
                 }
                 t => Some(t.clone()),
             };
-            match &d.base {
-                Type::Record(fs) => Type::Record(
+            match stored(d) {
+                Type::Record(fs) => Cow::Owned(Type::Record(
                     (fs.iter())
                         .map(|f| {
                             Some(Field {
@@ -291,8 +324,8 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
                         })
                         .collect::<Option<_>>()
                         .ok_or(OUTSIDE)?,
-                ),
-                Type::Enum(vs) => Type::Enum(
+                )),
+                Type::Enum(vs) => Cow::Owned(Type::Enum(
                     (vs.iter())
                         .map(|v| {
                             let payload = v.payload.iter().map(at).collect::<Option<_>>()?;
@@ -303,42 +336,46 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
                         })
                         .collect::<Option<_>>()
                         .ok_or(OUTSIDE)?,
-                ),
+                )),
                 _ => return Ok(Kind::Opaque),
             }
         }
-        t => t.clone(),
+        t => Cow::Borrowed(t),
     };
-    match base {
+    match &*base {
         Type::Record(fs) => {
             let mut fields = Vec::with_capacity(fs.len());
-            flat(&fs, types, "", &mut fields)?;
+            flat(fs, types, "", &mut fields)?;
             let first = *next;
             *next += fields.len();
             Ok(Kind::Record { first, fields })
         }
         Type::Enum(vs) => {
+            // A payload of a string or an array of words holds its length; a
+            // binder of a record, a sum or another array would hold nothing
+            // its rows read, so such a sum is opaque.
+            let fits = |p: &Type| {
+                bounds(p).is_some() || opaque(p) || inner_elem(p).is_some() || !composite(p, types)
+            };
+            if !vs.iter().flat_map(|v| &v.payload).all(fits) {
+                return Ok(Kind::Opaque);
+            }
             let tag = *next;
             *next += 1;
             let mut variants = Vec::with_capacity(vs.len());
             for v in vs {
-                // A payload of a string or an array of words holds its length;
-                // a binder of a record, a sum or another array would hold
-                // nothing its rows read, so such a sum is opaque.
-                let fits = |p: &Type| {
-                    bounds(p).is_some()
-                        || opaque(p)
-                        || inner_elem(p).is_some()
-                        || !composite(p, types)
-                };
-                if !v.payload.iter().all(fits) {
-                    return Ok(Kind::Opaque);
-                }
-                let first = *next;
+                let past = *next - tag;
                 *next += v.payload.len();
-                variants.push((v.name, first, v.payload));
+                variants.push(Variant {
+                    name: v.name.clone(),
+                    past,
+                    held: v.payload.clone(),
+                });
             }
-            Ok(Kind::Sum { tag, variants })
+            Ok(Kind::Sum {
+                tag,
+                variants: variants.into(),
+            })
         }
         _ => Ok(Kind::Opaque),
     }
@@ -503,6 +540,8 @@ pub struct Slots {
     /// `b` ([`Typing::t`]).
     orders: Vec<usize>,
     thens: Vec<(usize, (usize, usize))>,
+    /// How each relation compares two integers ([`compares`]).
+    compares: Vec<Option<bool>>,
     /// Each name of a validated integer type, with what the type's rule
     /// states of it.
     rules: Vec<(usize, Vec<Poly>)>,
@@ -526,6 +565,8 @@ struct Called {
     /// The call's type arguments, by the callee's parameter name.
     solved: HashMap<String, Bound>,
     post: Vec<Bounded>,
+    /// What theorems show of a function to `Prop`.
+    claims: Claims,
 }
 
 /// The implications of law `l` at a call's type arguments `solved`.
@@ -635,14 +676,36 @@ fn laws(before: Option<&str>, rels: &mut Vec<Rel>) -> (Vec<usize>, Vec<(usize, (
     (orders, thens)
 }
 
+/// How the relation of the order `args` names compares two integers, where
+/// the element is its one key: `false` as `<`, `true` as `>`.
+fn compares(args: &[Bound], types: &Types) -> Option<bool> {
+    let [Bound::Type(Type::Order(o))] = args else {
+        return None;
+    };
+    let [key] = o.keys() else { return None };
+    let value = matches!(key.leaf, vyrn_frontend::order::Leaf::Value);
+    (value && bounds(word_of(o.elem(), types)).is_some()).then_some(key.desc)
+}
+
 impl Slots {
     /// The slots of `body`'s names, whose record types `types` declares;
     /// `Err` for a name of a type outside the fragment.
     pub fn of(body: &Body, types: &Types) -> Result<Slots, Unfit> {
         let mut next = body.names.len();
-        let kinds = (body.names.iter())
-            .map(|n| kind_of(&n.ty, types, &mut next))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut kinds: Vec<Kind> = Vec::with_capacity(body.names.len());
+        // The first name of each type that is a sum.
+        let mut sums: Vec<usize> = Vec::new();
+        for (x, n) in body.names.iter().enumerate() {
+            let same = sums.iter().find(|y| body.names[**y].ty == n.ty);
+            let k = match same.and_then(|y| kinds[*y].again(&mut next)) {
+                Some(k) => k,
+                None => kind_of(&n.ty, types, &mut next)?,
+            };
+            if same.is_none() && matches!(k, Kind::Sum { .. }) {
+                sums.push(x);
+            }
+            kinds.push(k);
+        }
         let words = body.names.iter().map(|n| word_of(&n.ty, types));
         let (windows, named) = words.map(|t| (window(t), bounds(t))).unzip();
         let opaque = (body.names.iter())
@@ -727,6 +790,7 @@ impl Slots {
                 row: *g,
                 solved,
                 post: post.clone(),
+                claims: Claims::default(),
             });
         }
         // An atom of an implication of the result clause is a call that
@@ -809,6 +873,9 @@ impl Slots {
                             row: *g,
                             solved,
                             post: post.clone(),
+                            claims: (body.claims.iter().find(|(h, _)| h == g))
+                                .map(|(_, c)| *c)
+                                .unwrap_or_default(),
                         });
                     }
                 }
@@ -840,6 +907,19 @@ impl Slots {
                 continue;
             };
             let args: Vec<&Bound> = solved.iter().map(|(_, b)| b).collect();
+            // An order of integers the body asks is their comparison, named in
+            // a clause or not.
+            let named = |r: &Rel| r.name == *callee && r.args.iter().eq(args.iter().copied());
+            if body.before.as_ref() == Some(callee) && !rels.iter().any(named) {
+                let args: Vec<Bound> = args.iter().copied().cloned().collect();
+                if compares(&args, types).is_some() {
+                    rels.push(Rel {
+                        name: callee.clone(),
+                        args,
+                        row: None,
+                    });
+                }
+            }
             let same = |r: &&mut Rel| r.name == *callee && r.args.iter().eq(args.iter().copied());
             if let Some(r) = rels.iter_mut().find(same) {
                 if r.row.is_some_and(|h| h != *g) {
@@ -848,7 +928,17 @@ impl Slots {
                 r.row = Some(*g);
             }
         }
-        let (orders, thens) = laws(body.before.as_deref(), &mut rels);
+        let (mut orders, thens) = laws(body.before.as_deref(), &mut rels);
+        let compares: Vec<Option<bool>> = (rels.iter().enumerate())
+            .map(|(k, r)| {
+                let built = |(t, (a, b)): &(usize, (usize, usize))| [t, a, b].contains(&&k);
+                match orders.contains(&k) && !thens.iter().any(built) {
+                    true => compares(&r.args, types),
+                    false => None,
+                }
+            })
+            .collect();
+        orders.retain(|k| compares[*k].is_none());
         let words = body.names.iter().map(|n| decides(&n.ty, types)).collect();
         let elem = |k: &Kind| matches!(k, Kind::Array { elem } if decides(elem, types));
         let elem_words = kinds.iter().map(elem).collect();
@@ -873,6 +963,7 @@ impl Slots {
             ghost,
             orders,
             thens,
+            compares,
             rules: Vec::new(),
             r: next,
         };
@@ -963,6 +1054,15 @@ impl Slots {
         (fields.iter().enumerate()).map(move |(i, f)| (first + i, f))
     }
 
+    /// Relation `k` on the words `x` and `y`.
+    fn relates(&self, k: usize, x: Ex, y: Ex) -> Ex {
+        match self.compares[k] {
+            None => Ex::Rel(k, Box::new(x), Box::new(y)),
+            Some(false) => Ex::Op(Calc::Lt, vec![x, y]),
+            Some(true) => Ex::Op(Calc::Lt, vec![y, x]),
+        }
+    }
+
     /// Whether the word slot `x` holds decides the value it stands for, so a
     /// relation may read it: two values of one word are one value. A string or
     /// an array holds its length there and a record its parts, which two
@@ -992,8 +1092,9 @@ impl Slots {
                 .map(|(i, f)| (first + i, f.name.clone()))
                 .collect(),
             Kind::Sum { tag, variants } => {
-                let payloads = variants.iter().flat_map(|(v, first, ps)| {
-                    (0..ps.len()).map(move |j| (first + j, format!("{v}.{j}")))
+                let payloads = variants.iter().flat_map(|v| {
+                    let slot = move |j| (tag + v.past + j, format!("{}.{j}", v.name));
+                    (0..v.held.len()).map(slot)
                 });
                 std::iter::once((*tag, "tag".to_string()))
                     .chain(payloads)
@@ -1008,7 +1109,7 @@ impl Slots {
     }
 
     /// The tag slot and the variants of sum name `x`.
-    fn sum(&self, x: usize) -> Option<(usize, &[(String, usize, Vec<Type>)])> {
+    fn sum(&self, x: usize) -> Option<(usize, &Rc<[Variant]>)> {
         match self.kind(x) {
             Kind::Sum { tag, variants } => Some((*tag, variants)),
             _ => None,
@@ -1017,7 +1118,7 @@ impl Slots {
 
     /// The tag of variant `c` of sum name `x`.
     fn variant(&self, x: usize, c: &str) -> Option<usize> {
-        self.sum(x)?.1.iter().position(|(v, ..)| v == c)
+        self.sum(x)?.1.iter().position(|v| v.name == c)
     }
 
     /// The [`window`] literal `v` returned reads in; `Err` for a negative
@@ -1046,9 +1147,9 @@ impl Slots {
                     let f = fields.get(x.checked_sub(*first)?)?;
                     Some(window(&f.ty))
                 }
-                Kind::Sum { variants, .. } => variants
+                Kind::Sum { tag, variants } => variants
                     .iter()
-                    .find_map(|(_, first, ps)| Some(window(ps.get(x.checked_sub(*first)?)?))),
+                    .find_map(|v| Some(window(v.held.get(x.checked_sub(tag + v.past)?)?))),
                 Kind::Scalar
                 | Kind::Array { .. }
                 | Kind::Records { .. }
@@ -1097,9 +1198,9 @@ impl Slots {
                 Kind::Sum { tag, variants } => {
                     t.v.push((*tag, (0, variants.len() as i128)));
                     let window = |ty: &Type| part_window(ty, MAX);
-                    for (_, first, ps) in variants {
-                        let ps = ps.iter().enumerate();
-                        t.v.extend(ps.filter_map(|(j, p)| Some((first + j, window(p)?))));
+                    for v in variants.iter() {
+                        let ps = v.held.iter().enumerate();
+                        t.v.extend(ps.filter_map(|(j, p)| Some((tag + v.past + j, window(p)?))));
                     }
                 }
             }
@@ -1244,8 +1345,9 @@ impl Slots {
                 .collect(),
             Kind::Sum { tag, variants } => {
                 let tags = (tag.to_owned(), (0..variants.len() as i64).collect());
-                let payloads = variants.iter().flat_map(|(_, first, ps)| {
-                    ps.iter().enumerate().map(move |(j, t)| of(first + j, t))
+                let payloads = variants.iter().flat_map(|v| {
+                    let held = v.held.iter().enumerate();
+                    held.map(move |(j, t)| of(tag + v.past + j, t))
                 });
                 std::iter::once(tags).chain(payloads).collect()
             }
@@ -1265,16 +1367,15 @@ impl Slots {
                 format!("{ty} {{ {} }}", fs.join(", "))
             }
             Kind::Sum { tag, variants } => {
-                let Some((v, first, ps)) =
-                    usize::try_from(at(*tag)).ok().and_then(|t| variants.get(t))
-                else {
+                let Some(v) = usize::try_from(at(*tag)).ok().and_then(|t| variants.get(t)) else {
                     return format!("{ty}");
                 };
-                match ps.len() {
-                    0 => v.clone(),
+                match v.held.len() {
+                    0 => v.name.clone(),
                     n => {
-                        let vs: Vec<String> = (0..n).map(|j| at(first + j).to_string()).collect();
-                        format!("{v}({})", vs.join(", "))
+                        let vs = (0..n).map(|j| at(tag + v.past + j).to_string());
+                        let vs: Vec<String> = vs.collect();
+                        format!("{}({})", v.name, vs.join(", "))
                     }
                 }
             }
@@ -1295,8 +1396,9 @@ impl Slots {
     fn part(&self, x: usize, f: &str) -> Option<usize> {
         use vyrn_frontend::core::check::payload_of;
         if let Some((c, i)) = payload_of(f) {
-            let (_, first, ps) = &self.sum(x)?.1[self.variant(x, c)?];
-            return bounds(ps.get(i)?).map(|_| first + i);
+            let (tag, variants) = self.sum(x)?;
+            let v = &variants[self.variant(x, c)?];
+            return bounds(v.held.get(i)?).map(|_| tag + v.past + i);
         }
         self.field(x, f).or_else(|| {
             let (g, _) = f.rsplit_once('.').filter(|(_, l)| is_length(l))?;
@@ -1339,8 +1441,8 @@ impl Slots {
     /// field of one, or what a variant of a sum holds of one.
     pub fn length(&self, x: usize) -> bool {
         let held = |k: &Kind| match k {
-            Kind::Sum { variants, .. } => variants.iter().any(|(_, first, ps)| {
-                (x.checked_sub(*first).and_then(|j| ps.get(j)))
+            Kind::Sum { tag, variants } => variants.iter().any(|v| {
+                (x.checked_sub(tag + v.past).and_then(|j| v.held.get(j)))
                     .is_some_and(|p| inner_elem(p).is_some())
             }),
             _ => false,
@@ -1649,6 +1751,33 @@ impl Poly {
             }
         }
         Some(out)
+    }
+
+    /// What is at least zero where the integer `d` is not zero: its square,
+    /// less one.
+    pub fn apart(d: &Poly) -> Option<Poly> {
+        Some(d.mul(d)?.shift(-1))
+    }
+
+    /// The linear `d` of which `self` is [`Poly::apart`].
+    pub fn parted(&self) -> Option<Poly> {
+        let square = |m: &Mono| matches!(m[..], [i, j] if i == j);
+        let (first, k) = self.ts.iter().find(|(m, _)| square(m))?;
+        let first = first[0];
+        let lead = (1..=ROOT).find(|a| a * a == *k)?;
+        // Each other term of `d` meets the first one twice in the square.
+        let mut d = Poly::constant(0);
+        for (m, k) in &self.ts {
+            let rest: Mono = match m[..] {
+                [i, j] if i == first => vec![j],
+                [i, j] if j == first => vec![i],
+                [i] if i == first => Vec::new(),
+                _ => continue,
+            };
+            let by = if rest == [first] { lead } else { 2 * lead };
+            d = d.plus_term(rest, k / by);
+        }
+        (Poly::apart(&d).as_ref() == Some(self)).then_some(d)
     }
 
     /// `self` with slot `x` replaced by `e`.
@@ -1982,6 +2111,10 @@ fn quant(
                     part: None,
                 } => Some(Ok(j.index())),
                 Operand {
+                    of: Val::Name(j),
+                    part: Some(f),
+                } if !is_length(&f) => Some(Ok(slots.part(j.index(), &f)?)),
+                Operand {
                     of: Val::Lit(Lit::Int(j)),
                     part: None,
                 } => Some(Err(i128::from(j))),
@@ -2057,7 +2190,30 @@ fn quant(
         side_poly(&s.with(&by)?, slots, None)
     };
     let mut body = Vec::new();
+    // What `x` before `y` says where the order compares integers.
+    let before = |t: &Arm| -> Option<Poly> {
+        let Arm::Call(n, ts, xs) = t else { return None };
+        let ts: Vec<Bound> = ts.iter().map(|b| substitute_bound(b, sub)).collect();
+        let desc = slots.compares[slots.rel(n, &ts)?]?;
+        let [x, y] = &xs[..] else { return None };
+        let (x, y) = if desc { (y, x) } else { (x, y) };
+        let past = |t: &Arm| Some(Poly::var(word(t)?, 1));
+        Some(past(y)?.plus(&past(x)?, -1).shift(-1))
+    };
     for (l, op, r) in &q.atoms {
+        let held = match &l[..] {
+            [(1, call)] => before(call),
+            _ => None,
+        };
+        if let Some(p) = held {
+            let bit = arms(r)?;
+            body.push(match op {
+                BinOp::GtEq if bit == Poly::constant(1) => p,
+                BinOp::LtEq if bit == Poly::constant(0) => p.scale(-1).shift(-1),
+                _ => return None,
+            });
+            continue;
+        }
         let (l, r) = (arms(l)?, arms(r)?);
         body.extend(match op {
             BinOp::LtEq => vec![r.plus(&l, -1)],
@@ -2065,6 +2221,7 @@ fn quant(
             BinOp::GtEq => vec![l.plus(&r, -1)],
             BinOp::Gt => vec![l.plus(&r, -1).shift(-1)],
             BinOp::Eq => vec![r.plus(&l, -1), l.plus(&r, -1)],
+            BinOp::NotEq => vec![Poly::apart(&l.plus(&r, -1))?],
             _ => return None,
         });
     }
@@ -2075,10 +2232,15 @@ fn quant(
         hi: side(&q.hi)?,
         inner: inner.into_inner(),
         body,
-        guard: match q.when {
+        guard: match &q.when {
             None => Vec::new(),
-            Some(true) => vec![Poly::var(at(Name(0))?, 1).shift(-1)],
-            Some(false) => vec![Poly::var(at(Name(0))?, -1)],
+            Some(Answer::Bool(true)) => vec![Poly::var(at(Name(0))?, 1).shift(-1)],
+            Some(Answer::Bool(false)) => vec![Poly::var(at(Name(0))?, -1)],
+            Some(Answer::Variant(c)) => {
+                let x = at(Name(0))?;
+                let ((tag, _), v) = (slots.sum(x)?, slots.variant(x, c)? as i128);
+                vec![Poly::var(tag, 1).shift(-v), Poly::var(tag, -1).shift(v)]
+            }
         }
         .into_iter()
         .chain(pre?)
@@ -2855,7 +3017,14 @@ fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
                     for q in qs {
                         let u = quant_units(q);
                         let elems = |x: &Unit| matches!(x, Unit::Elems(_));
-                        if u.iter().any(|x| elems(x) && need.contains(x)) {
+                        // A fact that binds nothing says something of what
+                        // it concludes on, once its premises are known.
+                        let mut says = BTreeSet::new();
+                        if q.k == Quant::NONE {
+                            q.body.iter().for_each(|p| poly_units(p, &mut says));
+                        }
+                        let read = |x: &Unit| need.contains(x);
+                        if u.iter().any(|x| elems(x) && read(x)) || says.iter().any(read) {
                             need.extend(u);
                         }
                     }
@@ -3669,9 +3838,9 @@ fn model_of(
     contract: Option<Contract>,
 ) -> Result<Vec<Stmt>, Unfit> {
     // A lambda reads copies of what it captures, so it writes no name of the
-    // body's. Its own rows are another frame's, which a body that shows the
-    // removed ones proves beside its own ([`crate::vcgen::removed`]).
-    if !body.lambdas.is_empty() && contract.is_none_or(|c| c.oblige) {
+    // body's. Its own rows are another frame's, which a body proves beside its
+    // own ([`crate::vcgen::removed`], [`crate::vcgen::obliged`]).
+    if !body.lambdas.is_empty() && contract.is_none() {
         return Err("a lambda");
     }
     if slots.bound() + INNER + FRESH >= WIDE {
@@ -3870,6 +4039,10 @@ fn model_of(
     let mut init = Vec::new();
     for (k, a, g) in &ghosts.known {
         call_stmts(*k, vec![*a], Vec::new(), &[*a], *g, slots, &mut init)?;
+        // Nothing wrote the array yet, so it is what it was.
+        if slots.calls[*k].claims.same {
+            init.push(Stmt::Assume(vec![Poly::var(*g, 1).shift(-1)], Vec::new()));
+        }
     }
     let mut temp = slots.ghost + GHOSTS;
     Ok(init
@@ -3915,14 +4088,14 @@ fn implied(
     body: &Body,
     slots: &Slots,
     ghosts: &Ghosts,
-    result: Option<usize>,
+    result: Option<&Val>,
 ) -> Result<(Vec<Stmt>, Vec<Stmt>), Unfit> {
     let params = body.params.len();
-    // A name of the clause: the result, the array `result` where a return
-    // hands one back, a parameter, or `old(..)` of one, which the body reads
+    // A name of the clause: the result, the value `result` a return hands
+    // back, a parameter, or `old(..)` of one, which the body reads
     // where it starts.
     let by = |n: usize| match n.checked_sub(1) {
-        None => result.map(|r| Val::Name(Name(r as u32))),
+        None => result.cloned(),
         Some(k) if k < params => Some(Val::Name(body.params[k])),
         Some(k) => body.params.get(k - params).map(|p| Val::Name(*p)),
     };
@@ -3973,6 +4146,11 @@ fn implied(
                 // An atom read where the body starts sees each parameter as
                 // it was, so one that also reads a parameter as it ends is
                 // outside the model.
+                if let Some(k) = since(&st.atom, params) {
+                    let k = body.params[k].index();
+                    let g = since_slot(&st.atom, k, slots, &body.implied_fns, ghosts)?;
+                    return Ok(Held::word(g, !st.atom.neg));
+                }
                 if mixed(&st.atom) {
                     return Err("an atom of both `old(..)` and a parameter as it ends");
                 }
@@ -3981,11 +4159,12 @@ fn implied(
                 let o = match (st.atom.with(&by), result) {
                     (Some(o), _) => o,
                     (None, None) if !old(&st.atom) && names_result => {
+                        next += atom_width(st);
                         return Ok(Held {
                             slot: 0,
                             truth: true,
                             polys: Vec::new(),
-                        })
+                        });
                     }
                     (None, _) => return Err("an implication that names the result"),
                 };
@@ -4030,13 +4209,73 @@ fn implied(
                 entry.push(Stmt::Assume(h.polys, Vec::new()));
             }
             _ => {
-                let at_args = st.atom.args.iter().filter(|t| matches!(t, Term::At(..)));
-                next = at + 1 + at_args.count();
+                next = at + atom_width(st);
             }
         }
     }
     at_ret.extend(checks);
     Ok((entry, at_ret))
+}
+
+/// The parameter `k` where atom `o` of a result clause of `params`
+/// parameters is `p(xs, old(xs))` of it.
+fn since(o: &Opaque, params: usize) -> Option<usize> {
+    let of = |t: &Term| match t {
+        Term::Side(s) => match s.alone()? {
+            Operand {
+                of: Val::Name(n),
+                part: None,
+            } => Some(n.index()),
+            _ => None,
+        },
+        _ => None,
+    };
+    let [x, y] = &o.args[..] else { return None };
+    let k = of(x)?.checked_sub(1).filter(|k| *k < params)?;
+    (of(y)? == 1 + params + k).then_some(k)
+}
+
+/// The slot of `p(xs, old(xs))`, atom `o` of array `a`: a ghost that holds
+/// `p` of `xs` as it stands. The value `xs` had where the body starts is one
+/// through the run, so the model reads the call as one of `xs` alone.
+fn since_slot(
+    o: &Opaque,
+    a: usize,
+    slots: &Slots,
+    fns: &[(String, FnId, Vec<String>)],
+    ghosts: &Ghosts,
+) -> Result<usize, Unfit> {
+    let Head::Call(callee, ts) = &o.head else {
+        return Err("an atom of both `old(..)` and a parameter as it ends");
+    };
+    let g = fns.iter().find(|(n, ..)| n == callee);
+    let solved = |ps: &[String]| -> Vec<(String, Bound)> {
+        ps.iter().cloned().zip(ts.iter().cloned()).collect()
+    };
+    let k = g.and_then(|(_, g, ps)| slots.call(*g, &solved(ps)));
+    if !slots.array(a) {
+        return Err(
+            "a call that relates an array to its `old(..)` where an element is not one \
+                    word: a String and a record are not",
+        );
+    }
+    let k = k.ok_or("an atom of both `old(..)` and a parameter as it ends")?;
+    if !slots.calls[k].claims.same {
+        return Err(
+            "a call `p(xs, old(xs))` where no theorem of this file or of std shows \
+                    `p(xs, xs)` for every element type; a swap also needs one that a trade of two \
+                    elements keeps `p`",
+        );
+    }
+    // The first build only learns the ghost; its slot comes later.
+    Ok(ghosts.slot(k, a).unwrap_or(0))
+}
+
+/// How many slots atom `st` takes: its value's, and one for each index it
+/// reads at.
+fn atom_width(st: &Stated) -> usize {
+    let at = |t: &&Term| matches!(t, Term::At(..));
+    1 + st.atom.args.iter().filter(at).count()
 }
 
 /// How an atom of an implication holds: where slot `slot` holds `truth`,
@@ -4187,7 +4426,7 @@ fn clause_atom(
                 return Err("a relation on other than two words");
             };
             let (x, y) = (word(x)?, word(y)?);
-            out.push(Stmt::Set(b, Ex::Rel(k, Box::new(x), Box::new(y))));
+            out.push(Stmt::Set(b, slots.relates(k, x, y)));
             None
         }
         None => {
@@ -4262,6 +4501,82 @@ fn posts(k: usize, slot: &[usize], b: usize, slots: &Slots) -> Result<Vec<Quant>
         .ok_or("a call whose clause is outside the fragment")
 }
 
+/// Two stores of one array, which trade two of its elements where each writes
+/// what the other's place held before both.
+struct Trade {
+    array: usize,
+    /// Where the stores are in their list.
+    first: usize,
+    second: usize,
+    /// The index and the value of each.
+    at: [Ex; 2],
+    put: [Ex; 2],
+    /// Per ghost of the array, its slot, and the slots of the two elements,
+    /// the first value and the ghost, as each was before both stores.
+    held: Vec<(usize, [usize; 4])>,
+}
+
+/// Each pair of stores of `ss` next to each other on one array, with only rows
+/// between that check a value or set a slot the second's index does not read. The
+/// second reads no element itself: the first store may have changed it.
+/// The second store of a pair starts no other.
+fn trades(ss: &[Stmt]) -> Vec<Trade> {
+    let mut out: Vec<Trade> = Vec::new();
+    let mut last: Option<usize> = None;
+    let mut set: Vec<(usize, &Ex)> = Vec::new();
+    for (n, s) in ss.iter().enumerate() {
+        match s {
+            Stmt::Store(a, i, v) => {
+                let first = last.and_then(|m| match &ss[m] {
+                    Stmt::Store(b, j, w) if a == b => Some((m, j, w)),
+                    _ => None,
+                });
+                // An index a row between computed is what that row computes.
+                let i = match i {
+                    Ex::Var(x) => set.iter().find(|(y, _)| y == x).map_or(i, |(_, e)| *e),
+                    i => i,
+                };
+                let steady = !set.iter().any(|(x, _)| reads_slot(i, *x))
+                    && (1..set.len()).all(|k| set[..k].iter().all(|(x, _)| *x != set[k].0))
+                    && ![i, v].iter().any(|e| reads_slot(e, *a));
+                last = match first.filter(|_| steady) {
+                    Some((m, j, w)) => {
+                        out.push(Trade {
+                            array: *a,
+                            first: m,
+                            second: n,
+                            at: [j.clone(), i.clone()],
+                            put: [w.clone(), v.clone()],
+                            held: Vec::new(),
+                        });
+                        None
+                    }
+                    None => Some(n),
+                };
+                set.clear();
+            }
+            Stmt::Set(x, e) => set.push((*x, e)),
+            Stmt::Check(..) | Stmt::Assume(..) => {}
+            _ => last = None,
+        }
+    }
+    out
+}
+
+/// Whether `e` reads slot `x`, an array of which it reads an element or the
+/// length included.
+fn reads_slot(e: &Ex, x: usize) -> bool {
+    match e {
+        Ex::Var(y) | Ex::Len(y) => *y == x,
+        Ex::Lit(_) => false,
+        Ex::Get(a, i) => *a == x || reads_slot(i, x),
+        Ex::Div(a, _) | Ex::Fit(_, _, a) => reads_slot(a, x),
+        Ex::Rel(_, a, b) => reads_slot(a, x) || reads_slot(b, x),
+        Ex::Call(_, arrays, words) => arrays.iter().chain(words).any(|y| *y == x),
+        Ex::Op(_, es) => es.iter().any(|e| reads_slot(e, x)),
+    }
+}
+
 /// Each statement of `ss` with each ghost of an array set again after each
 /// write of the array.
 fn reghost(
@@ -4271,7 +4586,47 @@ fn reghost(
     temp: &mut usize,
 ) -> Result<Vec<Stmt>, Unfit> {
     let mut out = Vec::new();
-    for s in ss {
+    let mut trades = trades(&ss);
+    for (at, s) in ss.into_iter().enumerate() {
+        // What a second store that trades two elements reads of the array
+        // before the first one: each slot is set once.
+        let mut traded = Vec::new();
+        let first = trades.iter().position(|t| t.first == at);
+        let second = trades.iter().position(|t| t.second == at);
+        if let Some(t) = first.map(|i| &mut trades[i]) {
+            for (k, b, g) in &ghosts.known {
+                if *b != t.array || !slots.calls[*k].claims.trade {
+                    continue;
+                }
+                if *temp + 6 > slots.ghost + GHOSTS + REGHOSTS {
+                    return Err("more writes of an array a ghost reads than the model keeps");
+                }
+                let [i, j, x, y, v, was] = std::array::from_fn(|n| *temp + n);
+                *temp += 6;
+                let read = |i: usize| Ex::Get(t.array, Box::new(Ex::Var(i)));
+                out.push(Stmt::Set(i, t.at[0].clone()));
+                out.push(Stmt::Set(j, t.at[1].clone()));
+                out.push(Stmt::Set(x, read(i)));
+                out.push(Stmt::Set(y, read(j)));
+                out.push(Stmt::Set(v, t.put[0].clone()));
+                out.push(Stmt::Set(was, Ex::Var(*g)));
+                t.held.push((*g, [x, y, v, was]));
+            }
+        }
+        if let Some(t) = second.map(|i| &trades[i]) {
+            for (g, [x, y, v, was]) in &t.held {
+                let put = crate::vcgen::ex_poly(&t.put[1]).ok_or("a store outside the fragment")?;
+                let same = |a: Poly, b: Poly| [a.plus(&b, -1), b.plus(&a, -1)];
+                // `p` of the array with elements `i` and `j` traded holds
+                // where `p` of the array before did.
+                let guard = same(Poly::var(*v, 1), Poly::var(*y, 1))
+                    .into_iter()
+                    .chain(same(put, Poly::var(*x, 1)))
+                    .chain([Poly::var(*was, 1).shift(-1)])
+                    .collect();
+                traded.push(Quant::plain(vec![Poly::var(*g, 1).shift(-1)], guard));
+            }
+        }
         let written = match &s {
             Stmt::Push(a, _) | Stmt::Pop(a) | Stmt::Store(a, ..) | Stmt::Forget(a) => Some(*a),
             _ => None,
@@ -4310,6 +4665,9 @@ fn reghost(
                     *temp += 1;
                 }
             }
+        }
+        if !traded.is_empty() {
+            out.push(Stmt::Assume(Vec::new(), traded));
         }
     }
     Ok(out)
@@ -4411,6 +4769,30 @@ impl Arrays<'_> {
         let Head::Call(callee, ts) = &o.head else {
             return Err("an invariant's atom other than a call");
         };
+        let start = |n: Name| self.body.starts.iter().find(|(_, s)| *s == n);
+        if let [x, y] = &o.args[..] {
+            let of = |t: &Term| match t {
+                Term::Side(s) => match s.alone()? {
+                    Operand {
+                        of: Val::Name(n),
+                        part: None,
+                    } => Some(*n),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let whole = of(x).zip(of(y)).filter(|(x, y)| {
+                start(*y).is_some_and(|(p, _)| p == x) && self.root[x.index()] == x.index()
+            });
+            if let Some((x, _)) = whole {
+                let fns = &self.body.implied_fns;
+                let g = since_slot(o, x.index(), self.slots, fns, self.ghosts)?;
+                return Ok(match o.neg {
+                    true => Poly::var(g, -1),
+                    false => Poly::var(g, 1).shift(-1),
+                });
+            }
+        }
         let [Term::Side(side)] = &o.args[..] else {
             return Err("an invariant's call of other than one array");
         };
@@ -4693,11 +5075,12 @@ impl Arrays<'_> {
         let Some((tag, variants)) = self.slots.sum(on.index()) else {
             return self.any_arm(on, arms);
         };
-        let variants = variants.to_vec();
+        let variants = variants.clone();
         let start = self.known.clone();
         let (from, mut every) = (self.sized.len(), None);
         let mut branches = Vec::with_capacity(variants.len());
-        for (v, (_, first, ps)) in variants.iter().enumerate() {
+        for (v, variant) in variants.iter().enumerate() {
+            let (first, ps) = (tag + variant.past, &variant.held);
             let arm = (arms.iter())
                 .find(|a| match a.test {
                     Test::Tag(t) => t == v as u64,
@@ -5455,6 +5838,13 @@ impl Arrays<'_> {
                     }
                 }
             }
+            // A stored lambda reads its captures as they are here.
+            St::Let(_, Rhs::Prim(vyrn_frontend::core::Op::Closure(_), caps, _)) => {
+                names.extend(caps.iter().filter_map(|v| match v {
+                    Val::Name(n) => Some(*n),
+                    Val::Lit(_) => None,
+                }));
+            }
             _ => {}
         }
         s.operands(&mut |v, u| {
@@ -6179,10 +6569,10 @@ impl Arrays<'_> {
             (Term::Len(_), Val::Name(m)) => crate::vcgen::ex_poly(&self.length_of(*m).ok()?),
             (Term::Field(r, i), Val::Name(m)) if r.index() == 0 => {
                 let (t, p) = crate::elide::payload(*i)?;
-                let (_, variants) = self.slots.sum(m.index())?;
-                let (_, first, ps) = variants.get(usize::try_from(t).ok()?)?;
-                bounds(ps.get(p)?)?;
-                Some(Poly::var(first + p, 1))
+                let (tag, variants) = self.slots.sum(m.index())?;
+                let v = variants.get(usize::try_from(t).ok()?)?;
+                bounds(v.held.get(p)?)?;
+                Some(Poly::var(tag + v.past + p, 1))
             }
             (t, Val::Name(m)) => {
                 let types = self.contract?.types;
@@ -6679,8 +7069,45 @@ impl Arrays<'_> {
             out.extend(self.assumed(s));
             // Past the row, which decides what holds its result's length.
             out.extend(self.ensured(s));
+            out.extend(self.quantified(s));
         }
         Ok(out)
+    }
+
+    /// The quantifiers the result clause of the callee of row `s` states of a
+    /// result of several parts: a call that binds one word assumes its own
+    /// ([`Arrays::call`]). A quantifier over an argument the callee may write,
+    /// or one the model does not read, is left out, which assumes less.
+    fn quantified(&self, s: &St) -> Option<Stmt> {
+        let St::Let(
+            n,
+            Rhs::Call {
+                kind: Callee::Fn(g),
+                args,
+                solved,
+                ..
+            },
+        ) = s
+        else {
+            return None;
+        };
+        let k = self.slots.call(*g, solved).filter(|_| self.whole(*n))?;
+        let at = |p: Name| match p.index().checked_sub(1) {
+            None => Some(n.index()),
+            Some(j) => match args.get(j)? {
+                (
+                    Arg::Val(Val::Name(m)) | Arg::Place(Place::Name(m)),
+                    vyrn_frontend::ast::Capability::Read,
+                ) => Some(self.root[m.index()]),
+                _ => None,
+            },
+        };
+        let c = &self.slots.calls[k];
+        let held = c.post.iter();
+        let held: Vec<Quant> = held
+            .filter_map(|q| quant(q, self.slots, &at, &c.solved))
+            .collect();
+        (!held.is_empty()).then(|| Stmt::Assume(Vec::new(), held))
     }
 
     /// The declared result clause of the callee of row `s`, a direct call
@@ -6778,6 +7205,17 @@ impl Arrays<'_> {
         for a in e.payload_over(result, &param, &old).flatten() {
             let assume = |ps| Stmt::Assume(ps, Vec::new());
             after.extend(n.and_then(|n| self.of_variant(n, &a, assume)));
+        }
+        // An implication is one guarded fact, so it also serves a premise the
+        // body tests later. It is left out where a premise is not read.
+        for (when, then) in e.guarded_over(result, &param, &old) {
+            let polys = |a: &Atom| read(atom_polys(a, self.slots));
+            let when = when.iter().map(polys).collect::<Option<Vec<_>>>();
+            let then: Vec<Poly> = then.iter().filter_map(polys).flatten().collect();
+            if let (Some(when), false) = (when, then.is_empty()) {
+                let fact = Quant::plain(then, when.concat());
+                after.push(Stmt::Assume(Vec::new(), vec![fact]));
+            }
         }
         // One of several cases holds, and the oracle's Boolean picks it, so
         // every run is the model's. Where one says nothing the model reads,
@@ -7132,10 +7570,10 @@ impl Arrays<'_> {
             ),
             Kind::Sum { tag, variants } => {
                 let mut sets = vec![Stmt::Set(*tag, any(Some((0, variants.len() as i128))))];
-                for (_, first, ps) in variants {
-                    for (j, p) in ps.iter().enumerate() {
+                for v in variants.iter() {
+                    for (j, p) in v.held.iter().enumerate() {
                         let w = part_window(p, most);
-                        sets.extend(w.map(|w| Stmt::Set(first + j, any(Some(w)))));
+                        sets.extend(w.map(|w| Stmt::Set(tag + v.past + j, any(Some(w)))));
                     }
                 }
                 Stmt::Block(sets)
@@ -7359,15 +7797,15 @@ impl Arrays<'_> {
             ) if self.whole(*n) => {
                 let (tag, variants) = self.slots.sum(n.index()).ok_or("a variant of a record")?;
                 let word = callee.rsplit('.').next().unwrap_or(callee);
-                let (t, (_, first, ps)) = (variants.iter().enumerate())
-                    .find(|(_, v)| v.0 == word)
+                let (t, v) = (variants.iter().enumerate())
+                    .find(|(_, v)| v.name == word)
                     .ok_or("a variant its sum does not declare")?;
-                let (first, count) = (*first, ps.len());
+                let (first, count) = (tag + v.past, v.held.len());
                 let mut sets = vec![Stmt::Set(tag, Ex::Lit(t as i128))];
                 if args.len() != count {
                     return Err("a variant with other than its payloads");
                 }
-                let lists: Vec<bool> = ps.iter().map(|p| inner_elem(p).is_some()).collect();
+                let lists: Vec<bool> = v.held.iter().map(|p| inner_elem(p).is_some()).collect();
                 for (j, (a, _)) in args.iter().enumerate() {
                     let v = match a {
                         Arg::Val(Val::Name(x)) | Arg::Place(Place::Name(x)) if lists[j] => {
@@ -7435,11 +7873,11 @@ impl Arrays<'_> {
                     return Err("a pop of a record or an array");
                 }
                 let (tag, variants) = self.slots.sum(n.index()).ok_or("a pop into a record")?;
-                let at = |k: usize| variants.iter().position(|v| v.2.len() == k);
+                let at = |k: usize| variants.iter().position(|v| v.held.len() == k);
                 let (Some(some), Some(none), 2) = (at(1), at(0), variants.len()) else {
                     return Err("a pop into a sum other than an option");
                 };
-                let payload = variants[some].1;
+                let payload = tag + variants[some].past;
                 let test = self.slots.test;
                 let last = Ex::Op(Calc::Sub, vec![Ex::Len(a), Ex::Lit(1)]);
                 let full = vec![
@@ -7864,7 +8302,7 @@ impl Arrays<'_> {
                     return Err("a return of no parts");
                 };
                 if let Some(body) = self.returned {
-                    let (_, at) = implied(body, self.slots, self.ghosts, Some(o.index()))?;
+                    let (_, at) = implied(body, self.slots, self.ghosts, Some(&Val::Name(*o)))?;
                     sets.extend(at);
                 }
                 sets.push(Stmt::Ret(Ex::Lit(0)));
@@ -7876,13 +8314,25 @@ impl Arrays<'_> {
                 ..
             } if self.returned.is_some() => {
                 let body = self.returned.expect("matched above");
-                let o = match v {
-                    Val::Name(o) if self.array(*o) => o,
-                    _ => return Err("an implication that names a result of one word"),
+                // An array is read where its elements stand, and a word where
+                // its slot or its literal does.
+                let (named, e) = match v {
+                    Val::Name(o) if self.array(*o) => (self.rooted(*o), Ex::Lit(0)),
+                    v => {
+                        let w = self.slots.result_window(v)?;
+                        let e = match v {
+                            Val::Name(_) => self.val(v)?,
+                            v => val(v, self.slots, w)?,
+                        };
+                        match (v, &e) {
+                            (Val::Lit(_), Ex::Lit(_)) => (v.clone(), e),
+                            (_, Ex::Var(x)) => (Val::Name(Name(*x as u32)), e),
+                            _ => return Err("an implication that names a result no slot holds"),
+                        }
+                    }
                 };
-                let (_, mut at) =
-                    implied(body, self.slots, self.ghosts, Some(self.root[o.index()]))?;
-                at.push(Stmt::Ret(Ex::Lit(0)));
+                let (_, mut at) = implied(body, self.slots, self.ghosts, Some(&named))?;
+                at.push(Stmt::Ret(e));
                 Stmt::Block(at)
             }
             St::Return {
@@ -8091,7 +8541,7 @@ fn ex(rhs: &Rhs, slots: &Slots, w: Option<(i128, u128)>) -> Result<Ex, Unfit> {
                 _ => Err("a relation on other than two words"),
             };
             return match &args[..] {
-                [(a, _), (b, _)] => Ok(Ex::Rel(k, Box::new(word(a)?), Box::new(word(b)?))),
+                [(a, _), (b, _)] => Ok(slots.relates(k, word(a)?, word(b)?)),
                 _ => Err("a relation on other than two words"),
             };
         }

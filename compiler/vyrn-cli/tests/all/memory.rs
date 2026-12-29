@@ -4381,3 +4381,63 @@ fn the_indices_of_a_place_run_in_order() {
         prints(&dir.join("s.vyrn"), &source, shape, want);
     }
 }
+
+/// Each value is built by a call whose closure reads the value it replaces.
+const REPLACED: &str = r#"import { print } from "std/io"
+
+type Row = { name: String, xs: Array<String> }
+fn made(n: Int64, f: fn(Int64) -> Int64) -> Array<Int64> { return [f(0), f(1), n] }
+fn names(n: Int64, f: fn(Int64) -> String) -> Array<String> { return [f(0), f(1), "\{n}"] }
+fn both(xs: Array<String>, f: fn(Int64) -> String) -> Array<String> { return [xs[1] + "b", f(0)] }
+fn maybe(f: fn(Int64) -> Int64) -> Option<Array<Int64>> { return Some([f(0), f(1)]) }
+fn chained(n: Int64) -> Option<Int64> {
+    let mut a = [n, 2]
+    for step in 0..3 { a = maybe(i -> a[i] * 2)? }
+    return Some(a[0])
+}
+fn main() -> Int64 {
+    let mut a = made(3, i -> i)
+    for step in 0..10 {
+        a = made(3, i -> a[i] + 1)
+        a = made(3, i -> {
+            let x = a[i]
+            return x + 1
+        })
+    }
+    let mut s = names(2, i -> "s\{i}")
+    for step in 0..4 {
+        s = names(2, i -> s[i] + "x")
+        s = names(2, i -> s[i].copy())
+        s = both(s, i -> s[i] + "c")
+        s = if step > 1 { names(1, i -> s[i] + "t") } else { names(1, i -> "e\{i}") }
+    }
+    let mut r = Row { name: "r\{1}", xs: names(2, i -> "q\{i}") }
+    for step in 0..3 {
+        r.xs = names(2, i -> r.xs[i] + r.name)
+        r = Row { name: r.name + "z", xs: names(2, i -> r.xs[i] + "k") }
+    }
+    print("\{a[0]} \{s[0]} \{s[1]} \{r.xs[0]} \{r.name} \{chained(1) ?? 0}")
+    return 0
+}
+"#;
+
+/// A closure hands back nothing it captured, so a store whose value a call builds from one frees
+/// what it replaces.
+#[test]
+fn a_value_its_own_closure_reads_is_freed_when_it_is_replaced() {
+    let dir = common::scratch("closure-replaces");
+    let file = dir.join("s.vyrn");
+    std::fs::write(&file, REPLACED).unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_vyrn"))
+        .env("VYRN_LEAK_CHECK", "1")
+        .arg("run")
+        .arg(&file)
+        .output()
+        .expect("vyrn run");
+    let out = String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(
+        (run.status.code(), out.as_str(), err.as_ref()),
+        (Some(0), "20 e0xctxbt e1xbtxct q0r1kr1zkr1zzk r1zzz 8\n", "")
+    );
+}

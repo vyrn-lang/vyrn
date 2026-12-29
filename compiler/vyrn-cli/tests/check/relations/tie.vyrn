@@ -1,0 +1,12 @@
+import { List } from "std/logic"
+
+/// Whether two lists are one.
+export fn tie<V>(xs: List<V>, ys: List<V>) -> Prop {
+    return forall p: fn(V) -> Bool, xs == ys
+}
+
+export theorem tieSelf<V>(xs: List<V>) where tie(xs, xs) {
+    simp(tie)
+    intro(p)
+    rfl
+}

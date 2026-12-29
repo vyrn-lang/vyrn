@@ -4,7 +4,8 @@ The logic's model of a `Map<K, V>`: its entries in insertion order, each
 key once, and the theorems that prove a map's update clauses.
 
 A key's equality is decided (`K: Eq`). The clauses std/builtins and
-std/map state of `m[k] = v` and `m.remove(k)` are theorems here.
+std/map state of `m[k] = v`, `m.remove(k)`, `m[k]` and `m.keys()` are
+theorems here.
 
 ## Entry
 
@@ -45,3 +46,19 @@ fn remove<K, V>(m: List<Entry<K, V>>, k: K) -> List<Entry<K, V>>
 ```
 
 `m.remove(k)`: the entries without `k`'s.
+
+## keyList
+
+```vyrn
+fn keyList<K, V>(m: List<Entry<K, V>>) -> List<K>
+```
+
+`m.keys()`: each entry's key, in insertion order.
+
+## inList
+
+```vyrn
+fn inList<K>(ks: List<K>, k: K) -> Bool
+```
+
+Whether an element of `ks` is `k`.

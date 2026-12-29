@@ -175,6 +175,7 @@ pull request.
 
 - Parallel code is `std/par` over worker instances, before any GPU emitter (decided 2026-12-24 by the user). The compiler knows no parallel construct: `fn` parameters carry an `effects` bound that any function may state, and the host copies a job's memory. Threads share no memory, so the allocator has no atomics and a module needs no shared-memory feature of its engine.
 - `unbounded` is an effect like any other, so what a kernel may run is a bound a `fn` parameter states, `effects trap`, and no rule of its own. A loop with a measure is bounded, and a recursive function is not, because no measure of a recursion is stated.
+- A function states the most it does with the same `effects` clause a `fn` parameter has, and the effect judgment checks its body against it (`effects::Judged::clause_rule`). No word such as `noalloc` exists: the clause without `alloc` says it. A clause is never required and changes no emitted code.
 - `std/par` has no parallel sum. On 4 cores a split exact sum of 4 million `Float64` ran at 0.46 to 0.66 times the speed of `sum`, because copying an element costs more than adding it.
 
 ### Test, bench, logging

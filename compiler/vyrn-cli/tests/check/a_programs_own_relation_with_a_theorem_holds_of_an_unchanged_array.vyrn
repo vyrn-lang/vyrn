@@ -1,0 +1,14 @@
+import { List, Nat, Nil, Cons } from "std/logic"
+fn tie<V>(xs: List<V>, ys: List<V>) -> Prop {
+    return forall p: fn(V) -> Bool, xs == ys
+}
+theorem tieSelf<V>(xs: List<V>) where tie(xs, xs) {
+    simp(tie)
+    intro(p)
+    rfl
+}
+fn f(xs: modify Array<Int64>) -> Unit where tie(xs, old(xs)) {
+} proof {
+    case result => omega
+}
+fn main() -> Int64 { return 0 }

@@ -2,7 +2,7 @@
 type Key<m: Map<K, V>> = K where m.has(value)
 
 fn main() -> Int64 {
-    let rows: Map<Int64, String> = [3: "x"]
+    let rows: Map<Int64, String> = [4: "x"]
     let k = 3
     let key: Key<rows> = k
     return key

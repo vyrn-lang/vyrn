@@ -55,7 +55,7 @@ impl Hashable for String {
 
 /// `m[k]` answers the value at `k`, or `None`.
 impl<K, V> Index for Map<K, V> {
-    intrinsic fn at(read self, k: K) -> read Option<V>
+    intrinsic fn at(read self, k: K) -> read Option<V> where value == None ==> !self.has(k)
 }
 
 /// `m[k] = v` inserts or updates the value at `k`. Afterwards the map holds

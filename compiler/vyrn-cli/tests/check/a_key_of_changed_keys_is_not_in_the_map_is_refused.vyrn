@@ -1,0 +1,62 @@
+// A key read from a map's keys is in the map only while both are as they were.
+fn theMapLosesKeys() -> Int64 {
+    let mut m: Map<Int64, Int64> = [1: 10, 2: 20]
+    let ks = m.keys()
+    let mut t = 0
+    for k in ks {
+        t = t + m.get(k)
+        let gone = m.remove(k)
+    }
+    return t
+}
+
+fn aKeyIsReplaced() -> Int64 {
+    let m: Map<Int64, Int64> = [1: 10, 2: 20]
+    let mut ks = m.keys()
+    ks[0] = 7
+    let mut t = 0
+    for k in ks { t = t + m.get(k) }
+    return t
+}
+
+fn anotherMap() -> Int64 {
+    let m: Map<Int64, Int64> = [1: 10, 2: 20]
+    let o: Map<Int64, Int64> = [3: 1]
+    let mut t = 0
+    for k in m { t = t + o.get(k) }
+    return t
+}
+
+fn aKeyIsAdded() -> Int64 {
+    let m: Map<Int64, Int64> = [1: 10, 2: 20]
+    let mut ks = m.keys()
+    ks.push(9)
+    let mut t = 0
+    for k in ks { t = t + m.get(k) }
+    return t
+}
+
+fn theKeysAreAnotherMaps() -> Int64 {
+    let mut m: Map<Int64, Int64> = [1: 10, 2: 20]
+    let o: Map<Int64, Int64> = [3: 1]
+    let mut ks = m.keys()
+    let mut t = 0
+    for i in 0..2 {
+        for k in ks { t = t + m.get(k) }
+        ks = o.keys()
+    }
+    return t
+}
+
+fn theMapIsReplaced() -> Int64 {
+    let mut m: Map<Int64, Int64> = [1: 10, 2: 20]
+    let ks = m.keys()
+    m = [3: 1]
+    let mut t = 0
+    for k in ks { t = t + m.get(k) }
+    return t
+}
+
+fn main() -> Int64 {
+    return theMapLosesKeys() + aKeyIsReplaced() + anotherMap() + aKeyIsAdded() + theKeysAreAnotherMaps() + theMapIsReplaced()
+}

@@ -1661,19 +1661,29 @@ static METHOD_SOURCES: &[&str] = include!(concat!(env!("OUT_DIR"), "/method_sour
 /// the first call: `vyrn why --postulates`, the tests, and a checker or
 /// judgment that reads a clause calling a method ([`method_decl`]) ask.
 pub fn methods() -> impl Iterator<Item = &'static Function> {
-    home_methods().iter().chain(given_methods())
+    home_methods().chain(given_methods())
 }
 
-/// The methods the homes declare, each parsed once.
-fn home_methods() -> &'static [Function] {
-    static METHODS: OnceLock<Vec<Function>> = OnceLock::new();
-    METHODS.get_or_init(|| {
-        let parsed = METHOD_SOURCES.iter().flat_map(|src| {
-            let tokens = crate::lexer::lex(src).expect("a std home lexes");
-            crate::parser::parse_accum(tokens).0.functions
-        });
-        parsed.filter(declares_method).collect()
-    })
+/// The methods the homes declare.
+fn home_methods() -> impl Iterator<Item = &'static Function> {
+    homes_with("")
+}
+
+/// The methods of the homes whose text holds `text`, each home parsed once,
+/// on the first ask for it.
+fn homes_with(text: &str) -> impl Iterator<Item = &'static Function> + '_ {
+    static HOMES: OnceLock<Vec<OnceLock<Vec<Function>>>> = OnceLock::new();
+    let homes = HOMES.get_or_init(|| METHOD_SOURCES.iter().map(|_| OnceLock::new()).collect());
+    let homes = METHOD_SOURCES.iter().zip(homes);
+    homes
+        .filter(move |(src, _)| src.contains(text))
+        .flat_map(|(src, home)| {
+            home.get_or_init(|| {
+                let tokens = crate::lexer::lex(src).expect("a std home lexes");
+                let parsed = crate::parser::parse_accum(tokens).0.functions;
+                parsed.into_iter().filter(declares_method).collect()
+            })
+        })
 }
 
 /// [`built_in_methods`], built once, apart from [`home_methods`] so a
@@ -1733,7 +1743,8 @@ pub fn method_decl(internal: &str) -> Option<&'static Function> {
     match (rows.next(), rows.next()) {
         (Some(m), None) => {
             let name = crate::ast::owned_name(m.owner, m.name);
-            let home = home_methods().iter().find(|f| f.name == name);
+            let text = format!("intrinsic fn {}", m.name);
+            let home = homes_with(&text).find(|f| f.name == name);
             home.or_else(|| given_methods().iter().find(|f| f.name == name))
         }
         (None, _) => {
@@ -2379,15 +2390,18 @@ mod tests {
 
     #[test]
     fn the_method_resizes_are_fresh() {
-        // A frame is the fact judgment's (`Map.remove`), and states no length.
-        let framed = |f: &Function| {
+        // What holds at every key is the fact judgment's (`Map.remove`,
+        // `Map.keys`), and states no length.
+        let keyed = |f: &Function| {
+            use crate::core::check::{carries, frames};
             let (decls, orders) = (
                 std::collections::HashMap::new(),
                 crate::order::Names::default(),
             );
-            crate::core::check::frames(f, &decls, &orders).is_ok_and(|fs| !fs.is_empty())
+            frames(f, &decls, &orders).is_ok_and(|fs| !fs.is_empty())
+                || !carries(f, &decls, &orders).is_empty()
         };
-        let clauses = || methods().filter(|f| f.ret_clause.is_some() && !framed(f));
+        let clauses = || methods().filter(|f| f.ret_clause.is_some() && !keyed(f));
         let names: Vec<&str> = clauses().map(|f| f.name.as_str()).collect();
         assert_eq!(
             names,

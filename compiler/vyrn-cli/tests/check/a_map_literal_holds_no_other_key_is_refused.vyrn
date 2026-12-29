@@ -1,0 +1,21 @@
+// A key the literal does not write, and one removed since, are not held.
+import { Key } from "std/keys"
+
+fn at(m: Map<Int64, Int64>, k: Key<m>) -> Int64 {
+    return m.get(k)
+}
+
+fn missing() -> Int64 {
+    let m: Map<Int64, Int64> = [17: 1, 42: 2]
+    return at(m, 43)
+}
+
+fn removed() -> Int64 {
+    let mut m: Map<Int64, Int64> = [17: 1, 42: 2]
+    m.remove(17)
+    return at(m, 42) + at(m, 17)
+}
+
+fn main() -> Int64 {
+    return missing() + removed()
+}
