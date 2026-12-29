@@ -1,7 +1,7 @@
 /// Runs pure functions on several CPU threads, with the results a sequential run gives.
 
 import { free, malloc } from "std/runtime"
-import { copy as copyBytes, fill, heapBase, load32, memorySize, store32 } from "std/mem"
+import { copy as copyBytes, fill, heapBase, load32, memorySize, regionWord, store32 } from "std/mem"
 import { assert, panic } from "std/assert"
 
 // A worker is another instance of the program's own module on another thread,
@@ -47,14 +47,17 @@ intrinsic fn blockPut<T>(at: Int32, x: consume T)
 /// block lay `by` bytes lower. Frees that block; the value owns the others.
 intrinsic fn blockMoved<T>(at: Int32, by: Int32) -> T effects alloc
 
-// The allocator's words an image sets aside: a free list per class and the
-// arena's words (`std/runtime`). With them at zero each new block comes from
+// The allocator's words an image sets aside: a free list per class, the arena's
+// words (`std/runtime`) and the open buffer of a region (`std/places`). With them at zero each new block comes from
 // the end of the heap, so an image is one span.
 
 /// Sets the allocator's words aside and returns the block that keeps them.
 fn setAside() -> Int32 {
-    let saved = malloc(480)
+    let saved = malloc(484)
     copyBytes(saved, heapBase(), 480)
+    let word = load32(regionWord())
+    store32(saved + 480, word)
+    store32(regionWord(), word & 255)
     fill(heapBase(), 0, 464)
     fill(heapBase() + 468, 0, 12)
     return saved
@@ -65,6 +68,7 @@ fn setAside() -> Int32 {
 fn putBack(saved: Int32, keep: Bool) {
     let top = load32(heapBase() + 464)
     copyBytes(heapBase(), saved, 480)
+    store32(regionWord(), load32(saved + 480))
     if keep {
         store32(heapBase() + 464, top)
     }

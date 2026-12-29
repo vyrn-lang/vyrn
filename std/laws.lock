@@ -435,6 +435,7 @@ mem	fill
 mem	memorySize
 mem	grow
 mem	heapBase
+mem	regionWord
 mem	site
 mem	addr
 mem	adopt
@@ -549,6 +550,12 @@ password	hashPassword
 password	hashPasswordAt
 password	verifyPassword
 password	needsRehash
+places	units
+places	moveInto
+places	open
+places	close
+places	allocate
+places	release
 process	hostProcess
 process	runCommand
 process	exit

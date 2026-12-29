@@ -3865,9 +3865,14 @@ impl<'a> Build<'a> {
             }
             Tok::Region => {
                 self.at += 1;
+                let open = self.eat(&Tok::In).then(|| {
+                    let call = Expr::call(crate::loader::PLACES_OPEN, vec![self.expr()], line);
+                    Box::new(Stmt::Expr(call, Id::NEW))
+                });
                 let body = self.block();
                 Stmt::Region {
                     id: Id::NEW,
+                    open,
                     body,
                     line,
                 }

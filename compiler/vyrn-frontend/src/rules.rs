@@ -1115,6 +1115,19 @@ rules! {
         fix "fork a function that takes no function value, or `await` the call here";
     ForkInRegion {}
         "`fork` cannot start a task inside a `region`: the task may outlive the region's arena";
+    RegionAllocator {}
+        "`region in` takes a local variable declared with `let mut`, or a `modify` parameter"
+        fix "store the allocator in a `let mut` before the region";
+    RegionAllocatorScalar { name, ty }
+        "`{name}` is the allocator of a `region`, and its type `{ty}` is no record or union"
+        fix "keep the value in a field of a record that implements `Places`";
+    RegionUsesAllocator { name }
+        "`{name}` is the allocator of the enclosing `region`, so nothing in the region may \
+        use it";
+    AwaitInRegion {}
+        "`await` may not stand inside a `region in`: another task would allocate from this \
+        region's allocator"
+        fix "wait before the region, or after it";
     ForkScopedResult { ty }
         "`fork` cannot start a call that answers `{ty}`, which holds a `Scoped` value"
         fix "discharge the scoped value inside the call, and return what it gave";

@@ -4386,6 +4386,29 @@ std/password.vyrn	where$pHashMemory	yes	yes, emulated Int64
 std/password.vyrn	where$cHashMemory	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
 std/password.vyrn	where$pHashPasses	yes	yes, emulated Int64
 std/password.vyrn	where$cHashPasses	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
+std/places.vyrn	units	yes	yes, emulated Int64
+std/places.vyrn	Bump.of	yes	no, the value of line 42 is Bump, not an integer, Float32, Bool or a read array or record of them
+std/places.vyrn	FreeLists.of	yes	no, its effect set is alloc
+std/places.vyrn	listOf	yes	no, the loop is no counter loop
+std/places.vyrn	start	no, it calls `load32`	no, its effect set is alloc, trap
+std/places.vyrn	close	no, it calls `load32`	no, it calls `load32`
+std/places.vyrn	put	no, it calls `load32`	no, its effect set is alloc, trap
+std/places.vyrn	wordOf	yes	yes, emulated Int64
+std/places.vyrn	maskOf	no, it keeps a shift check	yes, emulated Int64
+std/places.vyrn	markFree	no, it calls `load64`	no, it calls `load64`
+std/places.vyrn	take	no, it calls `load64`	no, it calls `load64`
+std/places.vyrn	raise	no, it calls `store64`	no, it calls `store64`
+std/places.vyrn	allocate	no, it calls `load32`	no, its effect set is alloc, trap
+std/places.vyrn	settle	no, it calls `load64`	no, it calls `load64`
+std/places.vyrn	release	no, it calls `load32`	no, its effect set is alloc, trap
+std/places.vyrn	Bump.room	yes	yes, emulated Int64
+std/places.vyrn	Bump.place	yes	no, `self` is Bump, not an integer, Float32, Bool or a read array or record of them
+std/places.vyrn	Bump.free	yes	no, `self` is Bump, not an integer, Float32, Bool or a read array or record of them
+std/places.vyrn	Bump.reset	yes	no, `self` is Bump, not an integer, Float32, Bool or a read array or record of them
+std/places.vyrn	FreeLists.room	yes	no, `self` is FreeLists, not an integer, Float32, Bool or a read array or record of them
+std/places.vyrn	FreeLists.place	no, it keeps an index check	no, `self` is FreeLists, not an integer, Float32, Bool or a read array or record of them
+std/places.vyrn	FreeLists.free	no, it keeps an index check	no, its effect set is alloc
+std/places.vyrn	FreeLists.reset	yes	no, its effect set is alloc
 std/process.vyrn	Command.of	yes	no, its effect set is alloc
 std/process.vyrn	CommandOutput.text	yes	no, its effect set is alloc
 std/process.vyrn	CommandOutput.errorText	yes	no, its effect set is alloc

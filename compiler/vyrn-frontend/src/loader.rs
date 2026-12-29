@@ -980,11 +980,11 @@ pub(crate) fn spoken(importer: &str, key: &str, opts: &LoadOptions) -> String {
 
 /// The modules the compiler keeps from a program, each with the modules that may
 /// import it and what a program uses instead: the raw-memory primitives, the
-/// runtime, whose exports `std/task` and `std/par` build on, and what the
+/// runtime, whose exports `std/task`, `std/par` and `std/places` build on, and what the
 /// compiler writes around a C declaration.
 pub const FENCES: [(&str, &[&str], &str); 3] = [
-    (MEM_SPEC, &[RUNTIME_SPEC, PAR_SPEC], SURFACE),
-    (RUNTIME_SPEC, &[TASK_SPEC, PAR_SPEC], SURFACE),
+    (MEM_SPEC, &[RUNTIME_SPEC, PAR_SPEC, PLACES_SPEC], SURFACE),
+    (RUNTIME_SPEC, &[TASK_SPEC, PAR_SPEC, PLACES_SPEC], SURFACE),
     (
         crate::foreign::SPEC,
         &[],
@@ -1570,6 +1570,25 @@ pub const INSTANCE_STATE: &[&str] = &[TASK_SPEC, "std/httpclient"];
 /// The worker instances, whose copies between memories need the primitives.
 pub const PAR_SPEC: &str = "std/par";
 
+/// The allocators a program writes, and the regions that use them.
+pub const PLACES_SPEC: &str = "std/places";
+
+/// `std/places`' functions the emitter and `region in` call: open and end a region, and what
+/// `malloc` and `free` are in a program that links the module.
+pub const PLACES_PREFIX: &str = "places$";
+pub const PLACES_OPEN: &str = "places$open";
+pub const PLACES_CLOSE: &str = "places$close";
+pub const PLACES_ALLOCATE: &str = "places$allocate";
+pub const PLACES_RELEASE: &str = "places$release";
+
+/// The runtime's allocator, by its reserved spellings.
+pub const HEAP_MALLOC: &str = "runtime$malloc";
+pub const HEAP_FREE: &str = "runtime$free";
+
+/// The runtime's functions that keep a block for the whole program: the arena's chunks and the
+/// environment. A block of theirs in a region's buffer would hold the buffer for good.
+pub const HEAP_KEEPERS: [&str; 2] = ["runtime$arenaAlloc", "runtime$envGet"];
+
 /// The module whose backtracking search `=~` calls over a pattern no DFA matches
 /// ([`crate::regex::BACKTRACK_MATCH`]). A module that holds such a `=~` mentions
 /// [`crate::gen::REGEX_ISLAND`] ([`backtracking_refs`]).
@@ -1730,6 +1749,15 @@ pub const RT_MODULES: &[RtModule] = &[
             "task$taskHold",
             "task$waitFor",
         ]),
+    },
+    // The regions with an allocator, in every program that opens one or writes one.
+    RtModule {
+        spec: PLACES_SPEC,
+        prefix: PLACES_PREFIX,
+        desugared: &[PLACES_OPEN],
+        always: false,
+        global: true,
+        entries: Entries::Named(&[PLACES_OPEN, PLACES_CLOSE, PLACES_ALLOCATE, PLACES_RELEASE]),
     },
     // The backtracking search, in every program that holds a `=~` over a pattern no
     // DFA matches: the emitter calls its whole match by the reserved spelling.

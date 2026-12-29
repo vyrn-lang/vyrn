@@ -3593,7 +3593,15 @@ pub enum Stmt {
     Expr(Expr, Id),
     /// `region { .. }`: an arena scope. Its allocations are freed when the block
     /// exits, and the checker refuses a value that escapes it.
-    Region { body: Block, line: usize, id: Id },
+    ///
+    /// `region in a { .. }` takes its memory from the allocator `a`: `open` is the call
+    /// `open(a)` of `std/places`, and every allocation until the block ends comes from `a`.
+    Region {
+        open: Option<Box<Stmt>>,
+        body: Block,
+        line: usize,
+        id: Id,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4624,7 +4632,12 @@ impl Numbering {
                 self.block(body);
             }
             Stmt::Expr(e, _) => self.expr(e),
-            Stmt::Region { body, .. } => self.block(body),
+            Stmt::Region { open, body, .. } => {
+                if let Some(open) = open {
+                    self.stmt(open);
+                }
+                self.block(body)
+            }
         }
     }
 
@@ -4996,7 +5009,10 @@ macro_rules! body_scope_descent {
                 }
                 Stmt::Drop { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => {}
                 Stmt::Expr(e, _) => $ex(e, locals, v),
-                Stmt::Region { body, .. } => {
+                Stmt::Region { open, body, .. } => {
+                    if let Some(open) = open {
+                        $st(open, locals, v);
+                    }
                     let mut inner = locals.clone();
                     $blk(body, &mut inner, v);
                 }

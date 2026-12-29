@@ -1261,6 +1261,30 @@ fn census() -> Vec<Row> {
             "`Even` is no proposition by its rules: its rule `Next` concludes another claim",
             Kernel::Elsewhere,
         ),
+        row(
+            "r391_a_region_in_an_allocator_that_is_no_local.vyrn",
+            "a region holds its allocator alone, so the allocator is a local variable",
+            "`region in` takes a local variable declared with `let mut`, or a `modify` parameter",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r392_a_region_that_uses_its_allocator.vyrn",
+            "nothing in a region uses the region's allocator",
+            "`frame` is the allocator of the enclosing `region`, so nothing in the region may use it",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r393_an_await_in_a_region_with_an_allocator.vyrn",
+            "a region with an allocator does not wait, or another task would allocate from it",
+            "`await` may not stand inside a `region in`: another task would allocate from this region's allocator",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r394_an_allocator_that_is_a_number.vyrn",
+            "a region reaches its allocator by its address, so it is a record or a union",
+            "`mark` is the allocator of a `region`, and its type `Mark` is no record or union",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

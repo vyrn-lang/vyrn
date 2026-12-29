@@ -746,6 +746,19 @@ pub enum Old {
     Pending,
 }
 
+/// Where the allocations of a source block come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Memory {
+    /// Wherever those around the block come from.
+    Around,
+    /// `region { .. }`: an arena, whose mark an emitter takes on entry and
+    /// returns on exit.
+    Arena,
+    /// `region in a { .. }`: the allocator the statement before the block
+    /// opened, which the exit closes.
+    Placed,
+}
+
 #[derive(Debug, Clone)]
 pub enum St {
     Let(Name, Rhs),
@@ -821,10 +834,9 @@ pub enum St {
     Block {
         site: NodeId,
         body: Vec<St>,
-        /// `region { .. }`: an arena scope whose values the exit
-        /// frees together. The kernel judges it as a plain block; an emitter
-        /// takes a mark on entry and returns it on exit.
-        region: bool,
+        /// The memory the block's allocations come from. The kernel judges every
+        /// kind as a plain block.
+        memory: Memory,
     },
     /// `site` is the statement's node and `line` its line; both 0 for a break
     /// this pass made up.

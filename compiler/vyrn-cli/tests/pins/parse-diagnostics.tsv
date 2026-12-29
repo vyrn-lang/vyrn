@@ -1,4 +1,8 @@
 root	said	hash	mutants	refused	hash
+compiler/vyrn-cli/tests/allocators/a_trap_leaves_a_region.vyrn	0	cbf29ce484222325	20	16	03ca728b334789f5
+compiler/vyrn-cli/tests/allocators/down.vyrn	0	cbf29ce484222325	20	16	fab9c6b240bd3b7f
+compiler/vyrn-cli/tests/allocators/kernels.vyrn	0	cbf29ce484222325	20	19	3d3e67b1051408a5
+compiler/vyrn-cli/tests/allocators/ways_out.vyrn	0	cbf29ce484222325	20	13	0377463070f465ce
 compiler/vyrn-cli/tests/boundaries/array-index.vyrn	0	cbf29ce484222325	20	18	6cd5ea0420dd91c5
 compiler/vyrn-cli/tests/boundaries/char-boundary.vyrn	0	cbf29ce484222325	20	15	edf537660beb2f94
 compiler/vyrn-cli/tests/boundaries/file-utf8.vyrn	0	cbf29ce484222325	20	16	56cc4cd5c53453dd
@@ -1511,6 +1515,10 @@ compiler/vyrn-cli/tests/refusals/r37_join_of_a_borrow_then_an_owned_if_arm.vyrn	
 compiler/vyrn-cli/tests/refusals/r380_a_private_field_read_from_another_module.vyrn	0	cbf29ce484222325	20	15	de80917a8bb40277
 compiler/vyrn-cli/tests/refusals/r381_a_rule_concludes_its_proposition.vyrn	0	cbf29ce484222325	20	19	9d54ed336e03f737
 compiler/vyrn-cli/tests/refusals/r38_join_of_an_owned_then_a_borrowed_if_arm.vyrn	0	cbf29ce484222325	20	17	fa90c279fe920d54
+compiler/vyrn-cli/tests/refusals/r391_a_region_in_an_allocator_that_is_no_local.vyrn	0	cbf29ce484222325	20	18	d818159af0682536
+compiler/vyrn-cli/tests/refusals/r392_a_region_that_uses_its_allocator.vyrn	0	cbf29ce484222325	20	17	6fcc873aed0858e9
+compiler/vyrn-cli/tests/refusals/r393_an_await_in_a_region_with_an_allocator.vyrn	0	cbf29ce484222325	20	18	67b3b1fc034792c2
+compiler/vyrn-cli/tests/refusals/r394_an_allocator_that_is_a_number.vyrn	0	cbf29ce484222325	20	17	c071c4537c6739fc
 compiler/vyrn-cli/tests/refusals/r39_join_of_a_borrowed_then_an_owned_match_arm.vyrn	0	cbf29ce484222325	20	18	7077ab084d0b5dea
 compiler/vyrn-cli/tests/refusals/r40_join_of_an_owned_then_a_borrowed_match_arm.vyrn	0	cbf29ce484222325	20	17	b6239f75c2624b3e
 compiler/vyrn-cli/tests/refusals/r41_read_parameter_of_a_type_parameter_into_consume_self.vyrn	0	cbf29ce484222325	20	19	9e4b26b12773ebce
@@ -2484,7 +2492,7 @@ std/logic.vyrn	0	cbf29ce484222325	20	20	63621e013d6e504d
 std/map.vyrn	0	cbf29ce484222325	20	18	cd6d40a41ccab8ac
 std/mapmodel.vyrn	0	cbf29ce484222325	20	17	d9df6583bd0c8839
 std/math.vyrn	0	cbf29ce484222325	20	17	2c5833a24fd1fa88
-std/mem.vyrn	0	cbf29ce484222325	20	19	9e974b5c3b19fea7
+std/mem.vyrn	0	cbf29ce484222325	20	18	b91f3f39a553110e
 std/message.vyrn	0	cbf29ce484222325	20	16	97704911d3e0e674
 std/metrics.vyrn	0	cbf29ce484222325	20	18	51c6c6148ef294e9
 std/narrow.vyrn	0	cbf29ce484222325	20	17	fa93377175af5c46
@@ -2494,8 +2502,9 @@ std/openapi.vyrn	0	cbf29ce484222325	20	18	c38ddba68db3e531
 std/option.vyrn	0	cbf29ce484222325	20	17	7b5293f9a9a7ae63
 std/order.vyrn	0	cbf29ce484222325	20	18	14626df48e6d4341
 std/packed.vyrn	0	cbf29ce484222325	20	17	9364fbe7ccead96e
-std/par.vyrn	0	cbf29ce484222325	20	19	4226706ffb6cde78
+std/par.vyrn	0	cbf29ce484222325	20	20	00522dc82312a5e8
 std/password.vyrn	0	cbf29ce484222325	20	16	8af7946ae1dd1ca5
+std/places.vyrn	0	cbf29ce484222325	20	19	f8c3cb8854e35585
 std/process.vyrn	0	cbf29ce484222325	20	17	a7f4445559d3d261
 std/random.vyrn	0	cbf29ce484222325	20	18	3f706e66329bb964
 std/regex.vyrn	0	cbf29ce484222325	20	18	46c1addfa6cda363

@@ -2019,6 +2019,36 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 
 [Example](../compiler/vyrn-cli/tests/refusals/r106_a_fork_inside_a_region.vyrn)
 
+## RegionAllocator
+
+`region in` takes a local variable declared with `let mut`, or a `modify` parameter
+
+- Fix: store the allocator in a `let mut` before the region
+
+[Example](../compiler/vyrn-cli/tests/refusals/r391_a_region_in_an_allocator_that_is_no_local.vyrn)
+
+## RegionAllocatorScalar
+
+`{name}` is the allocator of a `region`, and its type `{ty}` is no record or union
+
+- Fix: keep the value in a field of a record that implements `Places`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r394_an_allocator_that_is_a_number.vyrn)
+
+## RegionUsesAllocator
+
+`{name}` is the allocator of the enclosing `region`, so nothing in the region may use it
+
+[Example](../compiler/vyrn-cli/tests/refusals/r392_a_region_that_uses_its_allocator.vyrn)
+
+## AwaitInRegion
+
+`await` may not stand inside a `region in`: another task would allocate from this region's allocator
+
+- Fix: wait before the region, or after it
+
+[Example](../compiler/vyrn-cli/tests/refusals/r393_an_await_in_a_region_with_an_allocator.vyrn)
+
 ## ForkScopedResult
 
 `fork` cannot start a call that answers `{ty}`, which holds a `Scoped` value

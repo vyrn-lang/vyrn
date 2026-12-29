@@ -856,6 +856,14 @@ The module's shape:
   `regionCarry` end it. They use `std/runtime`'s `arenaSwap`, exported only
   to `std/task`, and `regionExit` and `free`, so the emitter writes no arena
   layout.
+- Regions with an allocator: `region in a { .. }` is a call of `std/places`'
+  `open(a)` and a block whose memory is `Memory::Placed`. The region word holds
+  the count of open regions in its low byte and the open buffer's address above
+  it, so a host that restores the word after a trap leaves the buffer too.
+  `Fn_::placed_sig` sends `std/runtime`'s `malloc` and `free` to `std/places`'
+  `allocate` and `release` in a program that links the module. Each exit edge
+  calls `close` with the word the region opened with. A `return` that releases
+  the allocator closes the region first (`Fn_::core_drop`).
 - Function values: a waiting type's dispatcher (`World::waits_through`) takes
   and returns a frame as a waiting body does, and holds a block of its own
   with the tag and its target's frame while the target waits

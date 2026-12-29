@@ -1982,6 +1982,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("blockFor", Spec::Blocks),
             op("blockPut", Spec::Blocks),
             op("blockMoved", Spec::Blocks),
+            op("places$moveInto", Spec::Blocks),
             op("runLanes", Spec::Kernels(false)),
             op("runFloatLanes", Spec::Kernels(true)),
             op("arraySend", Spec::Away(Away::Send)),

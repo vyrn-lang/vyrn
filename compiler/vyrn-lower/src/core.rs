@@ -40,8 +40,8 @@ use crate::{Instance, NodeTypes, OutsideBody, World};
 use vyrn_frontend::core::check::{Ensures, Guard, Invariant, Promise, Raises, Verdict};
 use vyrn_frontend::core::{
     count_reads, names_in, rows, Arg, Arm, AtRead, Await, Body, BorrowKind, Callee, Cand, Copied,
-    Ctor, Facts, Forked, Lit, Name, NameInfo, NotOwned, Old, Op, Opaque, Payload, Place, ReadFrom,
-    Rhs, Said, Site, Span, Spelled, St, Target, Test, Use, Val, Walk,
+    Ctor, Facts, Forked, Lit, Memory, Name, NameInfo, NotOwned, Old, Op, Opaque, Payload, Place,
+    ReadFrom, Rhs, Said, Site, Span, Spelled, St, Target, Test, Use, Val, Walk,
 };
 use vyrn_frontend::rule;
 use vyrn_frontend::rules::{DeclName, Rule};
@@ -3768,7 +3768,7 @@ impl<'a> Builder<'a> {
         out.push(St::Block {
             site,
             body,
-            region: false,
+            memory: Memory::Around,
         });
         Ok(())
     }
@@ -5161,13 +5161,20 @@ impl<'a> Builder<'a> {
             // The arena owns only what `direct.rs`'s `arena_route` routes into
             // it, and the closing brace is the runtime's, so the body is an
             // ordinary block here.
-            Stmt::Region { body, .. } => {
-                self.frame.region += 1;
+            Stmt::Region { open, body, .. } => {
+                if let Some(open) = open {
+                    self.stmt(open, out)?;
+                }
+                let arena = u32::from(open.is_none());
+                self.frame.region += arena;
                 let r = self.block(body, out);
-                self.frame.region -= 1;
+                self.frame.region -= arena;
                 r?;
-                if let Some(St::Block { region, .. }) = out.last_mut() {
-                    *region = true;
+                if let Some(St::Block { memory, .. }) = out.last_mut() {
+                    *memory = match open {
+                        None => Memory::Arena,
+                        Some(_) => Memory::Placed,
+                    };
                 }
             }
         }
@@ -6686,7 +6693,7 @@ impl<'a> Builder<'a> {
         out.push(St::Block {
             site: mid,
             body,
-            region: false,
+            memory: Memory::Around,
         });
         let Some(res) = res else {
             return Ok(Rhs::Val(Val::Lit(Lit::Opaque(Opaque::Trapped))));
@@ -11270,16 +11277,27 @@ pub fn runs<'a>(s: &St, names: &'a [NameInfo]) -> &'a [String] {
 /// heap holds to its release. A name read out of a place may hold the
 /// place's address, so the place's root holds as long as the name. A name
 /// that `occurs` (from [`Body::occurrences`]) counts outside `ss` ends at no
-/// row of `ss`.
+/// row of `ss`. A [`Memory::Placed`] block reads the allocator that the row
+/// before it opened, so that row's names hold through the block.
 pub fn extent_ends(ss: &[St], occurs: &[u32]) -> Vec<Vec<Name>> {
     let mut seen: HashMap<Name, (usize, u32)> = HashMap::new();
     let mut ns = Vec::new();
     for (i, s) in ss.iter().enumerate() {
         ns.clear();
         names_in(s, &mut ns);
+        let placed = |s: &St| {
+            matches!(
+                s,
+                St::Block {
+                    memory: Memory::Placed,
+                    ..
+                }
+            )
+        };
+        let to = i + usize::from(ss.get(i + 1).is_some_and(placed));
         for &n in &ns {
-            let e = seen.entry(n).or_insert((i, 0));
-            *e = (i, e.1 + 1);
+            let e = seen.entry(n).or_insert((to, 0));
+            *e = (to, e.1 + 1);
         }
     }
     let mut end: HashMap<Name, Option<usize>> = seen

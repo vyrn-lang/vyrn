@@ -430,7 +430,7 @@ While = 'while' ('let' Pattern '=' +nostruct(Expr) Block / +nostruct(Expr) ('whe
 For = 'for' Binding 'in' (&('consume' ident) 'consume' +nostruct(Expr) / +nostruct(Expr ('..' Expr)?)) Block
 // A name, or the parts of a tuple or a record by name.
 Binding = &('(' / ident ('.' ident)* '{') PatAtom / Ident
-Region = 'region' Block
+Region = 'region' ('in' +nostruct(Expr))? Block
 Drop = 'drop' Ident ';'?
 Assign = &((ident / 'self') Store) (Ident / 'self') Store Expr ';'?
 Store = '=' / '+=' / '-=' / '*=' / '/=' / '%=' / '&=' / '|=' / '^=' / '<<=' / '>>='

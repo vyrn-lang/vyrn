@@ -706,7 +706,7 @@ fn redeem(t: consume Ticket) -> Int64 {
 - An index in a `modify` argument runs once, before the call, and is checked as in `xs[i] = v`. An element of a user type is the place its `atSet` gives. An entry of a map is no place, because the key may be missing: change a copy and store it with `m[k] = v`. Neither is a byte of a `String`.
 - The words are erased before the program runs.
 
-`consume place` in an expression moves a value out of a binding or a field chain; the place is dead afterwards. `drop x` releases a value and ends the binding. `region { .. }` frees every allocation made inside it at its closing brace; storing a heap value made inside into a binding that outlives the region is refused. [memory.md](memory.md) states when the compiler releases each value.
+`consume place` in an expression moves a value out of a binding or a field chain; the place is dead afterwards. `drop x` releases a value and ends the binding. `region { .. }` frees every allocation made inside it at its closing brace; storing a heap value made inside into a binding that outlives the region is refused. `region in a { .. }` takes every allocation made inside it from the allocator `a`, a value of a type that implements `std/places`' `Places`. [memory.md](memory.md) states when the compiler releases each value.
 
 ### Lambdas and closures
 

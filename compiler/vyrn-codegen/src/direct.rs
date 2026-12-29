@@ -31,11 +31,14 @@ use vyrn_frontend::ast::*;
 use vyrn_frontend::core::check::{integer_rule, Check, Guard, Raises, Verdict};
 /// The core's statements and values.
 use vyrn_frontend::core::{
-    Arg, Arm, Await, BorrowKind, Callee, Ctor, Lit, Name, NameInfo, NotOwned, Op, Rhs, St, Target,
-    Test, Use, Val,
+    Arg, Arm, Await, BorrowKind, Callee, Ctor, Lit, Memory, Name, NameInfo, NotOwned, Op, Rhs, St,
+    Target, Test, Use, Val,
 };
 use vyrn_frontend::gen::GenError;
-use vyrn_frontend::loader::{RtWord, RuntimeCalls, RUNTIME_CALLS, TASK_PREFIX};
+use vyrn_frontend::loader::{
+    RtWord, RuntimeCalls, HEAP_FREE, HEAP_KEEPERS, HEAP_MALLOC, PLACES_ALLOCATE, PLACES_CLOSE,
+    PLACES_PREFIX, PLACES_RELEASE, RUNTIME_CALLS, TASK_PREFIX,
+};
 use vyrn_frontend::own::DropKind;
 /// Shared with `vyrn-lower` and the other engines, so exits compare without a translation.
 use vyrn_frontend::own::Exit as ExitKind;
@@ -571,6 +574,11 @@ fn compile_inner(
     }
     base.seed = cx.caches.into_inner();
     (base.sigs, base.globals, base.aliasing, base.gappend) = (sigs, globals, aliasing, gappend);
+    // Every allocation and release a lowering writes goes where `std/places` sends it
+    // ([`Fn_::placed_sig`]).
+    if let [Some(new), Some(free)] = [PLACES_ALLOCATE, PLACES_RELEASE].map(|f| base.sigs.get(f)) {
+        (base.rt.fns.malloc, base.rt.fns.free) = (new.index, free.index);
+    }
 
     // The initializer's index, reserved like every other so nothing depends on
     // where in the sequence it lands.
@@ -2189,6 +2197,8 @@ enum Region {
     /// A region that holds an `await` and has an arena of its own: the arena outside it, which
     /// `std/task`'s `regionSwap` exchanges for the region's at each suspension and resume.
     Own(u32),
+    /// A `region in a { .. }`: the region word while it is open, and `a`.
+    Placed(u32, Name),
 }
 
 /// How many awaited call rows `s` holds, itself included: the points of its subtree.
@@ -2463,6 +2473,14 @@ impl<'a> Cx<'a> {
                 &format!("waiting code with no `{name}` in `std/task`"),
                 line,
             ),
+        }
+    }
+
+    /// The index of `std/places`' function `name`.
+    fn places(&self, name: &str) -> Result<u32, String> {
+        match self.sigs.get(name) {
+            Some(sig) => Ok(sig.index),
+            None => internal(&format!("a region with an allocator and no `{name}`"), 0),
         }
     }
 
@@ -2939,6 +2957,7 @@ fn mem_ins(
         "memorySize" => I::MemorySize(0),
         "grow" => I::MemoryGrow(0),
         "heapBase" => I::I32Const(STATICS_LIMIT as i32),
+        "regionWord" => I::I32Const(rt.region_sp as i32),
         "site" if cx.profile => return Some(crate::paths::made(SITE)),
         "site" => return Some((vec![], vec![I::Drop, I::I32Const(0)])),
         "ioTable" => I::I32Const(rt.io as i32),
@@ -4989,8 +5008,12 @@ impl<'p> Fn_<'_, 'p> {
     fn region_enter(&mut self, b: &mut Frame, waits: bool) -> Result<(), String> {
         let sp = self.cx.rt.region_sp;
         b.ins(&Instruction::I32Const(sp as i32))
-            .ins(&Instruction::I32Load(word()))
-            .ins(&Instruction::I32Const(REGION_MAX as i32))
+            .ins(&Instruction::I32Load(word()));
+        // The bytes above the count name the open allocator's buffer.
+        if self.cx.sigs.contains_key(PLACES_ALLOCATE) {
+            b.ins(&Instruction::I32Const(255)).ins(&Instruction::I32And);
+        }
+        b.ins(&Instruction::I32Const(REGION_MAX as i32))
             .ins(&Instruction::I32GeU)
             .ins(&Instruction::If(BlockType::Empty));
         self.depth += 1;
@@ -5020,6 +5043,26 @@ impl<'p> Fn_<'_, 'p> {
         Ok(())
     }
 
+    /// Notes the region the row before a [`Memory::Placed`] block opened.
+    fn region_placed(&mut self, b: &mut Frame, before: &[St]) -> Result<(), String> {
+        let Some(St::Do {
+            rhs: Rhs::Call { args, .. },
+            ..
+        }) = before.last()
+        else {
+            return internal("a region with an allocator and no `open` before it", 0);
+        };
+        let Some((Arg::Val(Val::Name(a)), _)) = args.first() else {
+            return internal("a region's allocator that is no name", 0);
+        };
+        let word = b.local(ValType::I32);
+        b.ins(&Instruction::I32Const(self.cx.rt.region_sp as i32))
+            .ins(&Instruction::I32Load(self::word()))
+            .ins(&Instruction::LocalSet(word));
+        self.regions.push(Region::Placed(word, *a));
+        Ok(())
+    }
+
     /// Pop a region scope: free its arena back to the mark [`Fn_::region_enter`] took, or free
     /// its own arena and make the one outside it current. Stack-neutral, so a return value may
     /// sit on the operand stack.
@@ -5034,6 +5077,11 @@ impl<'p> Fn_<'_, 'p> {
             Region::Own(outer) => b
                 .ins(&Instruction::LocalGet(outer))
                 .ins(&Instruction::Call(self.cx.task("regionClose", 0)?)),
+            Region::Placed(word, _) => {
+                b.ins(&Instruction::LocalGet(word))
+                    .ins(&Instruction::Call(self.cx.places(PLACES_CLOSE)?));
+                return Ok(());
+            }
         };
         self.region_bump(b, -1);
         Ok(())
@@ -5261,7 +5309,7 @@ impl<'p> Fn_<'_, 'p> {
     /// The call sites are `rt.concat`, [`Fn_::str_join`], [`Fn_::str_dup`] and `rt.int_str`. They must stay equal
     /// to `Gen::str_alloc`'s, or the two backends own a block differently.
     fn arena_route(&mut self, b: &mut Frame, on: bool) {
-        if !self.regions.is_empty() {
+        if matches!(self.regions.last(), Some(Region::Mark(_) | Region::Own(_))) {
             b.ins(&Instruction::I32Const(STATICS_LIMIT as i32))
                 .ins(&Instruction::I32Const(i32::from(on)))
                 .ins(&Instruction::I32Store(word_at(ARENA_ON)));
@@ -5272,6 +5320,10 @@ impl<'p> Fn_<'_, 'p> {
     /// A region without an `await` moves only the nesting counter, so the frame's other blocks
     /// leak; one with an arena of its own hands its chunks to the arena outside it.
     fn region_pop(&self, b: &mut Frame, region: Region) -> Result<(), String> {
+        // A block of an allocator's region outlives it, so every edge closes it alike.
+        if let Region::Placed(..) = region {
+            return self.region_exit(b, region);
+        }
         if let Region::Own(outer) = region {
             b.ins(&Instruction::LocalGet(outer))
                 .ins(&Instruction::Call(self.cx.task("regionCarry", 0)?));
@@ -12108,6 +12160,16 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let Some((place, ty)) = self.core_place(n) else {
             return internal("a release of a name with no place", line);
         };
+        // Nothing in a region may name its allocator, so its release there leaves the region:
+        // the region ends first, and the edge's own close finds it ended.
+        let left = (self.regions.iter()).position(|r| matches!(r, Region::Placed(_, a) if *a == n));
+        if let Some(at) = left {
+            for &region in self.regions[at..].iter().rev() {
+                if let Region::Placed(..) = region {
+                    self.region_exit(b, region)?;
+                }
+            }
+        }
         let info = &body.names[n.index()];
         let rel = match info.binding {
             Some(key) => self.rel_owed(key, &ty, line)?,
@@ -13277,12 +13339,15 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 // here because it is a fact about the code being written.
                 St::Block {
                     body: inner,
-                    region,
+                    memory,
                     ..
                 } => {
                     let scope = self.scope.len();
-                    if *region {
-                        self.region_enter(b, pt(i) > 0)?;
+                    if *memory != Memory::Around {
+                        match memory {
+                            Memory::Placed => self.region_placed(b, &ss[..i])?,
+                            _ => self.region_enter(b, pt(i) > 0)?,
+                        }
                         let r = self.core_stmts(m, b, inner, first);
                         let region = self.regions.pop().expect("one scope per open region");
                         r?;
@@ -14045,7 +14110,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     }
 
     /// `std/par`'s blocks: `blockFor(like)` is a fresh block with room for the
-    /// value `like` may hold, `blockPut(at, x)`
+    /// value `like` may hold, `blockPut(at, x)`, which is `std/places`' `moveInto` too,
     /// moves `x` into one, and `blockMoved(at, by)` is the value of the block at `at`, which
     /// another instance filled at `at - by` and whose every block lies `by` bytes past the
     /// address it names. The value owns its blocks; the one at `at` is freed.
@@ -14069,7 +14134,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             return Ok(INT32);
         }
         let blk = b.local(ValType::I32);
-        if callee == "blockPut" {
+        if matches!(callee, "blockPut" | "places$moveInto") {
             self.core_arg(m, b, callee, args, 0, Some(&INT32), line)?;
             b.ins(&Instruction::LocalSet(blk));
             let t = self.core_arg(m, b, callee, args, 1, None, line)?;
@@ -14743,7 +14808,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     }
                     (None, Some((f, targs, subst))) => self.cx.instantiate(m, f, targs, subst)?,
                     (None, None) => match self.core_sig(callee, kind, solved, targets) {
-                        Some(sig) => sig,
+                        Some(sig) => self.placed_sig(callee, sig),
                         None if self.cx.skipped.contains(callee) => {
                             return unsupported(&format!("the call `{callee}`"), line);
                         }
@@ -14760,6 +14825,27 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 )
             }
         })
+    }
+
+    /// `sig`, the signature of `callee`, or that of `std/places`' function in its stead: in a
+    /// program that links the module, the runtime's `malloc` and `free` are the heap under its
+    /// `allocate` and `release`, which alone call them. So does a runtime function whose block
+    /// outlives every region ([`HEAP_KEEPERS`]).
+    fn placed_sig(&self, callee: &str, sig: Sig) -> Sig {
+        let stead = match callee {
+            HEAP_MALLOC => PLACES_ALLOCATE,
+            HEAP_FREE => PLACES_RELEASE,
+            _ => return sig,
+        };
+        match self.cx.sigs.get(stead) {
+            Some(placed)
+                if !self.owner.starts_with(PLACES_PREFIX)
+                    && !HEAP_KEEPERS.contains(&self.owner.as_str()) =>
+            {
+                placed.clone()
+            }
+            _ => sig,
+        }
     }
 
     /// Calls a declared function. A place argument ([`Arg`]) crosses as its address, as a
