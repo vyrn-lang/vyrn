@@ -1764,6 +1764,7 @@ compiler/vyrn-cli/tests/workers/nested.vyrn	0	cbf29ce484222325	20	18	48ca2ba5c5c
 compiler/vyrn-cli/tests/workers/recursive.vyrn	0	cbf29ce484222325	20	18	be1b439e4ab62bc0
 compiler/vyrn-cli/tests/workers/trap.vyrn	0	cbf29ce484222325	20	16	e519cd0732483b8f
 compiler/vyrn-cli/tests/workers/values.vyrn	0	cbf29ce484222325	20	20	a2dd279cf00c614b
+compiler/vyrn-cli/tests/workers/waits.vyrn	0	cbf29ce484222325	20	19	7167806266cfe98a
 examples/a1_afterjoin.vyrn	0	cbf29ce484222325	20	15	d2be87121ee9ad09
 examples/a2_capture.vyrn	0	cbf29ce484222325	20	17	2e59638caceb9429
 examples/a2_capture_escape.vyrn	0	cbf29ce484222325	20	18	1719f5744f446da1
