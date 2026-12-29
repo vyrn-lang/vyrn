@@ -1,0 +1,31 @@
+kind: pr
+head: free-functions-in-unions
+base: main
+title: fix(codegen): release and copy a union payload of two words
+
+A function value, a `lazy` field and a record of two 64-bit integers are released and copied by their type when a union holds them.
+
+## What changed
+
+- They ride in a union as two words, and the backend's release walk and copy walk skipped that case. Both now treat such a payload as they treat a field. No rule names `Option` or a function type.
+- Fixed by it, all on main today: `Some(x -> x + t.byteLength)` never freed its captures, so a server that swaps a handler grew forever; `.copy()` of it freed them twice; `parMap` that returns `Some(fn)` handed back freed captures; the record's own `release` did not run.
+- `a_payload_of_two_words_is_released_and_copied` runs 14 shapes under the free audit: locals, stores in a loop, module state, fields, arrays, maps, copies, nested options, `Result`, a union of the program's own, `lazy`, waiting code, a worker thread, and an own `release`.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| lines of compiler | | +2 |
+| blocks left by 1,000 stores of `Some(x -> ..)` | 1,000 | 0 |
+| refusals lost / gained | | 0 / 0 |
+| wasm of `examples/fnvalarg.vyrn` | | +11 bytes, the only example that moves |
+| allocations | | level |
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,317 of 2,318. `fetch::a_connection_carries_the_next_request` failed once under load, then passed 5 of 5
+- [x] ignored suites: 33 passed, the manifest written; 172 backend and memory tests with debug assertions
+- [x] corpus diff against main at cc7194fc: empty
+- Not run here: the editor server, the GPU suites, benches. The change is in the backend's release and copy walks only
