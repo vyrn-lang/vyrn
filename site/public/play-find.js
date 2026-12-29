@@ -11,18 +11,48 @@ export function patternOf({ query, matchCase, regex }) {
   return new RegExp(regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gmu" + (matchCase ? "" : "i"));
 }
 
-// The [from, to) of every match, the first `MOST` of them. An empty match is none.
+// Every match in order. An empty match is none.
+function* hits(text, pattern) {
+  for (const m of text.matchAll(pattern)) if (m[0]) yield m;
+}
+
+// The [from, to) of every match, the first `MOST` of them.
 export function matchesIn(text, pattern) {
   const found = [];
-  for (const m of text.matchAll(pattern)) {
-    if (m[0]) found.push([m.index, m.index + m[0].length]);
-    if (found.length === MOST) break;
+  for (const m of hits(text, pattern)) {
+    if (found.push([m.index, m.index + m[0].length]) === MOST) break;
   }
   return found;
 }
 
-// `text` with every match replaced. In a search by regular expression, `put` may name its groups, as `$1`.
-export const replaced = (text, pattern, put, regex) => text.replace(pattern, regex ? put : () => put);
+// `put` with the names `String.replace` reads in it: `$1`, `$<name>`, `$&`, `` $` ``, `$'` and `$$`.
+function filled(put, m) {
+  const end = m.index + m[0].length;
+  const signs = { $: () => "$", "&": () => m[0], "`": () => m.input.slice(0, m.index), "'": () => m.input.slice(end) };
+  return put.replace(/\$(?:([$&`'])|(\d\d?)|<([^>]*)>)/g, (all, sign, n, name) => {
+    if (sign) return signs[sign]();
+    if (name !== undefined) return m.groups ? (m.groups[name] ?? "") : all;
+    // `$12` is group 12 if there is one, otherwise group 1 and a `2`.
+    const digits = [n, n[0]].find((d) => +d > 0 && +d < m.length);
+    return digits ? (m[digits] ?? "") + n.slice(digits.length) : all;
+  });
+}
+
+// `{from, to, put}` for each match, worked out against the whole text. In a search by regular expression, `put` may name
+// the match's groups.
+export const replacements = (text, pattern, put, regex) =>
+  Array.from(hits(text, pattern), (m) => ({ from: m.index, to: m.index + m[0].length, put: regex ? filled(put, m) : put }));
+
+// `text` with every match replaced, those past the first `MOST` too.
+export function replaced(text, pattern, put, regex) {
+  let at = 0;
+  let out = "";
+  for (const r of replacements(text, pattern, put, regex)) {
+    out += text.slice(at, r.from) + r.put;
+    at = r.to;
+  }
+  return out + text.slice(at);
+}
 
 // `show(from, to)` brings a match into view, and `editor()` is the textarea with the focus and the box it stands in.
 export function bindFind(bar, editor, show) {
@@ -68,9 +98,9 @@ export function bindFind(bar, editor, show) {
     if (t.readOnly || !pattern) return;
     const at = here();
     if (at < 0) return step(1);
-    const [from, to] = found[at];
-    const next = replaced(t.value.slice(from, to), pattern, put.value, on("regex"));
-    applyEdit(focused(), { from, to, put: next, select: [from + next.length, from + next.length] });
+    const edit = replacements(t.value, pattern, put.value, on("regex")).find((r) => r.from === found[at][0]);
+    const caret = edit.from + edit.put.length;
+    applyEdit(focused(), { ...edit, select: [caret, caret] });
     search();
     step(1);
   }

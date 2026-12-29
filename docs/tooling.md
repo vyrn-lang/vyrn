@@ -1088,7 +1088,8 @@ file that does not lex keeps the colours of `play_tokens`.
 The row `play_files` returns for a tab carries `editing`, the VS Code language
 configuration of its language. The comment command, the bracket pairs, the
 closing bracket the editor types and the pair marked at the cursor all come from
-it, so a tab with no such file has none of them.
+it, so a tab with no such file has none of them. Tab indents and Shift+Tab
+takes the indentation back. After Escape, the next Tab leaves the editor.
 
 The Changes pane compares each file with its text when it was opened from a
 template, a link or the disk, and takes back one change or a whole file.
