@@ -363,4 +363,8 @@ fn check_json_prints_every_diagnostic_as_one_array() {
         panic!("`edits` is an array")
     };
     assert_eq!(text(&edits[0], "insert"), ".copy()");
+    let Some(Json::Arr(fixes)) = rows[0].get("fixes") else {
+        panic!("`fixes` is an array")
+    };
+    assert!(!fixes.is_empty() && !text(&rows[0], "message").contains("fix:"));
 }

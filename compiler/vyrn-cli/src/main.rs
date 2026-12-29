@@ -3434,13 +3434,15 @@ fn print_diagnostics(
 }
 
 /// One diagnostic as `check --json` prints it: the fields of its printed line, its
-/// end column, the name of its rule in `docs/refusals.md`, and the edits a program
-/// can apply.
+/// end column, the name of its rule in `docs/refusals.md`, each way out in words, and
+/// the edits a program can apply.
 fn diagnostic_json(d: &Diagnostic, root_key: &str, opts: &loader::LoadOptions) -> String {
     let severity = match d.severity {
         Severity::Error => "error",
         Severity::Warning => "warning",
     };
+    let (message, ways) = d.sentence_and_ways();
+    let ways: Vec<String> = ways.into_iter().map(json_str).collect();
     let or_null = |s: Option<&str>| s.map_or_else(|| "null".to_string(), json_str);
     let edits: Vec<String> = (d.fixes.iter())
         .map(|f| {
@@ -3450,13 +3452,14 @@ fn diagnostic_json(d: &Diagnostic, root_key: &str, opts: &loader::LoadOptions) -
         })
         .collect();
     format!(
-        r#"{{"file": {}, "line": {}, "col": {}, "endCol": {}, "severity": "{severity}", "rule": {}, "message": {}, "note": {}, "edits": [{}]}}"#,
+        r#"{{"file": {}, "line": {}, "col": {}, "endCol": {}, "severity": "{severity}", "rule": {}, "message": {}, "fixes": [{}], "note": {}, "edits": [{}]}}"#,
         json_str(&d.shown_file(root_key, opts.std_root.as_deref())),
         d.line,
         d.col,
         d.end_col,
         or_null(d.rule.as_ref().map(|r| r.name())),
-        json_str(&d.message),
+        json_str(message),
+        ways.join(", "),
         or_null(d.note.as_deref()),
         edits.join(", ")
     )

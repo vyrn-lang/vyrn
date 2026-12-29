@@ -245,7 +245,8 @@ code is the same as without the flag. An object has these fields:
 | `file`, `line`, `col`, `endCol` | where, counted from 1; `col` is 0 when a stage knows only the line, and `endCol` is 0 for a single character |
 | `severity` | `"error"` or `"warning"` |
 | `rule` | the name of its rule in refusals.md, or `null` |
-| `message` | the printed text, with its `fix:` lines |
+| `message` | the printed text, without its `fix:` lines |
+| `fixes` | the text of each `fix:` line, because an error may have several ways out; `[]` for none |
 | `note` | the printed note, or `null` |
 | `edits` | the edits `vyrn fix` would apply, each `{"line", "col", "delete", "insert"}`: at that place, delete that many characters and insert the text |
 
