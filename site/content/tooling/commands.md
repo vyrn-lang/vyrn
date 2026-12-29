@@ -10,7 +10,7 @@ order: 1
 | Command | Effect |
 | --- | --- |
 | `vyrn run app.vyrn` | compiles and runs a program. Arguments after the file go to the program |
-| `vyrn check app.vyrn` | reports errors without running |
+| `vyrn check app.vyrn` | reports errors without running. `--json` prints them as JSON, for scripts |
 | `vyrn test app.vyrn` | runs the [tests](/tooling/testing.html) |
 | `vyrn fmt` | formats the files. `--check` reports unformatted ones and changes nothing, for CI |
 | `vyrn dev` | serves a web project and reloads the page after each save |
