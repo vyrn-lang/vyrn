@@ -698,6 +698,7 @@ fn dot(a: Array<Float64>, b: Array<Float64>) -> Float64 effects pure {
 The words are the ones a `fn` parameter's bound uses ([Function types](#function-types)), and `effects pure` allows none. The clause counts everything the function runs: the functions it calls, the function values it calls and the values it releases. A function that lacks `alloc` therefore allocates no heap memory anywhere below it. If the body does more, the function is refused at its declaration: `` `hot` states effects of at most `trap`, and its body also has `alloc`; `hot` calls `grown` at line 29, which allocates at line 24 via `push` ``.
 
 - A function without the clause has the effects its body has, and nothing is checked.
+- A call of a `fn` parameter with no bound of its own counts what every function of that type in the program does. So `fn f(g: fn(Int64) -> Int64, n: Int64) -> Int64 effects trap { return g(n) }` is accepted in one program and refused in another. A bound on `g`, `g: fn(Int64) -> Int64 effects trap`, makes the clause hold in every program, and each call of `f` is then checked against it. A library should state the bound.
 - A generic function is checked at each type the program uses it with, and the first type that does more is reported.
 - A failed check, such as an index out of bounds, is no effect. `unbounded` is the effect of a loop with no bound and of recursion.
 - A method and an `export extern fn` take the clause too. A protocol's member and an `extern fn` do not.
