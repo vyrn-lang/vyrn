@@ -1,0 +1,3 @@
+#[derive(Debug)]
+pub fn f<'a>(x: &'a str) -> Result<u8, String> { let c = 'x'; let n = '\n'; let s = r#"a "b" "#; println!("multi
+line {}", x); 1..10; /* a /* b */ c */ Foo { a: 1 } }

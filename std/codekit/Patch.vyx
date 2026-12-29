@@ -1,0 +1,29 @@
+<script>
+import { counted, countIn, diffId, patchTree } from "std/codekit"
+import { FileDiff } from "std/textdiff"
+
+props {
+    /// The files, such as `patchFiles(text)` of what `git diff` prints.
+    files: Array<FileDiff>,
+    /// Whether the old text and the new one stand side by side.
+    split: Bool = false,
+    /// The palette, one of `code.json`'s, or "" for the page's.
+    palette: String = "",
+}
+</script>
+<template>
+<Inks :palette="palette"><div class="patch"><div class="side"><p>{{ counted(files.length, "file") }} <span class="more">+{{ countIn(files, '+') }}</span> <span class="less">−{{ countIn(files, '-') }}</span></p><FileTree label="Files changed" :nodes="patchTree(files)" to="#" filter="Filter files"/></div><div class="list"><div v-for="f in files" :key="f.name" class="one" :id="diffId(f.name)"><Diff :diff="f" :split="split"/></div></div></div></Inks>
+</template>
+<style>
+.patch { display: grid; grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.side { position: sticky; inset-block-start: 0.5rem; max-height: calc(100vh - 1rem); overflow-y: auto; font-size: 0.8125rem; }
+.side > p { margin: 0.25rem 0 0.625rem; font-variant-numeric: tabular-nums; }
+.more { color: var(--code-added); }
+.less { color: var(--code-removed); }
+.list { display: grid; gap: 0.75rem; min-width: 0; }
+.one { min-width: 0; scroll-margin-block-start: 0.5rem; content-visibility: auto; contain-intrinsic-block-size: auto 24rem; }
+@media (width < 48rem) {
+    .patch { grid-template-columns: minmax(0, 1fr); }
+    .side { position: static; max-height: 40vh; }
+}
+</style>

@@ -1,0 +1,22 @@
+{
+  "names": ["toml"],
+  "files": ["toml"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "numbers": true,
+      "names": "-",
+      "named": "property",
+      "words": { "number": "true false inf nan" },
+      "rules": [
+        { "text": "#", "to": "text/line" },
+        { "text": "\"", "to": "text/string" },
+        { "text": "'", "to": "text/raw" },
+        { "text": "\"\"\"", "to": "text/triple" },
+        { "text": "[", "when": "first", "paint": "type", "to": "table" },
+        { "text": "[[", "when": "first", "paint": "type", "to": "table" }
+      ]
+    },
+    "table": { "paint": "type", "line": true }
+  }
+}

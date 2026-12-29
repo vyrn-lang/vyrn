@@ -1,0 +1,18 @@
+{
+  "names": ["http"],
+  "files": ["http"],
+  "start": "head",
+  "contexts": {
+    "head": {
+      "names": "-",
+      "label": "property",
+      "words": { "keyword": "GET HEAD POST PUT DELETE CONNECT OPTIONS TRACE PATCH", "type": "HTTP" },
+      "numbers": true,
+      "rules": [
+        { "text": "\"", "to": "text/string" },
+        { "text": "{", "when": "first", "to": "body" }
+      ]
+    },
+    "body": { "like": "json/code" }
+  }
+}

@@ -1,0 +1,11 @@
+<script>
+import { components } from "std/vyx"
+import * as code from components("std/codekit")
+import { fileTree } from "std/codekit"
+
+let PATHS: Array<String> = ["src/main.rs", "src/web/app.ts", "docs/start.md", "Cargo.toml"]
+</script>
+
+<template>
+<code.FileTree label="Project" :nodes="fileTree(PATHS)" filter="Filter files"/>
+</template>

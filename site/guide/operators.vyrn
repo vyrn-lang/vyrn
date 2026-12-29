@@ -14,8 +14,6 @@ impl Mul for Money {
     }
 }
 
-impl Eq for Money {}
-
 impl Ord for Money {
     fn less(self, other: Money) -> Bool {
         return self.cents < other.cents

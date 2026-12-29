@@ -372,7 +372,8 @@ fn a_moved_body_is_replayed_on_its_new_lines() {
         rechecked[2]
     );
     // The move adds the refused body alone to what the same refusal checks. Each
-    // analysis types it once, or twice in a program that holds an `any P`.
+    // analysis types it once, or twice in a program that holds an `any P` or asks
+    // for implied impls.
     let refusal = rechecked[5].0 - rechecked[4].0;
     assert!(
         (1..=2).contains(&refusal),

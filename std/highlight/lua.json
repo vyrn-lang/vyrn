@@ -1,0 +1,25 @@
+{
+  "names": ["lua"],
+  "files": ["lua"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "numbers": true,
+      "called": "function",
+      "member": "property",
+      "words": {
+        "keyword": "and break do else elseif end for function goto if in local not or repeat return then until while",
+        "number": "true false nil"
+      },
+      "rules": [
+        { "text": "--", "to": "text/line" },
+        { "text": "--[[", "to": "long" },
+        { "text": "\"", "to": "text/string" },
+        { "text": "'", "to": "text/quoted" },
+        { "text": "[[", "to": "text2" }
+      ]
+    },
+    "long": { "paint": "comment", "rules": [{"text": "]]", "back": true}] },
+    "text2": { "paint": "string", "rules": [{"text": "]]", "back": true}] }
+  }
+}

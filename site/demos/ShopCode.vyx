@@ -1,0 +1,11 @@
+<script>
+import { components } from "std/vyx"
+import * as code from components("std/codekit")
+</script>
+
+<template>
+<code.Code lang="rust" name="shop.rs" numbers code='fn total(prices: &[u32]) -> u32 {
+    // Prices are in cents.
+    prices.iter().sum()
+}'/>
+</template>

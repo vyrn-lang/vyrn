@@ -1,0 +1,18 @@
+{
+  "names": ["json", "jsonc", "json5"],
+  "files": ["json", "jsonc", "json5", "webmanifest"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "numbers": true,
+      "label": "property",
+      "words": { "number": "true false null" },
+      "rules": [
+        { "text": "\"", "to": "string" },
+        { "text": "//", "to": "text/line" },
+        { "text": "/*", "to": "text/block" }
+      ]
+    },
+    "string": { "like": "text/string", "key": "property" }
+  }
+}
