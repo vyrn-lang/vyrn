@@ -3880,6 +3880,28 @@ fn fact_under(e: &Expr, orders: &crate::order::Names) -> Option<Word> {
 /// `old(e)`.
 pub const OLD: &str = "old";
 
+/// The name a loop's rule gives the value the `modify` parameter `param` had
+/// where the call started, `old(param)`: no program spells it.
+pub fn old_name(param: &str) -> String {
+    format!("{OLD}({param})")
+}
+
+/// Each name `e` reads as `old(name)`.
+pub fn olds_in(e: &Expr) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    crate::ast::each_expr_in(e, &mut |x| {
+        if let Expr::Call { name, args, .. } = x {
+            if let (OLD, [Expr::Var { name, .. }]) = (name.as_str(), args.as_slice()) {
+                if !out.contains(name) {
+                    out.push(name.clone());
+                }
+            }
+        }
+        true
+    });
+    out
+}
+
 /// The word of a loop clause that names its measure: `decreases(m)`.
 const DECREASES: &str = "decreases";
 
@@ -4129,9 +4151,13 @@ fn sibling<'f>(of: Of<'f>, name: &str, old: bool) -> Result<(usize, &'f Type), c
             };
         }
         Of::Loop { line, names, .. } => {
-            let at = names.iter().position(|(n, _)| n == name);
+            let at = names.iter().position(|(n, _)| match old {
+                true => *n == old_name(name),
+                false => n == name,
+            });
             return match at {
                 Some(j) => Ok((j, &names[j].1)),
+                None if old => Err(rule!(OldOutside)),
                 None => Err(rule!(InvariantName, line, name)),
             };
         }

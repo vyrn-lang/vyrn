@@ -748,7 +748,8 @@ fn census() -> Vec<Row> {
         row(
             "r114_old_outside_a_result_clause.vyrn",
             "only a result clause names a value where the call starts",
-            "`old(e)` is the value of `e` where a call starts, so only a result clause names it",
+            "`old(e)` is the value of `e` where a call starts, so only a result clause \
+             names it, and a loop's rule where a call takes `old(xs)` of a `modify` parameter",
             Kernel::Elsewhere,
         ),
         row(

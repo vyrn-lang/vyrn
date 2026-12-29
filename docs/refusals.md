@@ -1905,7 +1905,7 @@ the `where` clause on the result of `{name}` may compare only `value`, a `read` 
 
 ## OldOutside
 
-`old(e)` is the value of `e` where a call starts, so only a result clause names it
+`old(e)` is the value of `e` where a call starts, so only a result clause names it, and a loop's rule where a call takes `old(xs)` of a `modify` parameter
 
 [Example](../compiler/vyrn-cli/tests/refusals/r114_old_outside_a_result_clause.vyrn)
 
