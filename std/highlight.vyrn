@@ -79,6 +79,11 @@ fn inkRoles() -> Array<InkRole> {
     ]
 }
 
+/// The numbers of the roles that `readOn` itself gives: their places in `inkRoles`, from 1.
+let KEYWORD = 1
+let NUMBER = 5
+let ESCAPE = 10
+
 /// The class of each role, by its number. Role 0 is text with no colour.
 export fn inkClasses() -> Array<String> {
     let mut out = [""]
@@ -169,8 +174,9 @@ type InkFrame = { context: Int64, ink: Int64 }
 /// Where the reading of a text stands between two lines.
 export type Reading = {
     frames: Array<InkFrame>,
-    /// How many frames have a rule that ends what they hold.
-    guards: Int64,
+    /// The frames with a rule that ends what they hold, by depth: of each context the outermost.
+    /// One that opens again inside itself ends at the same place, so it is not listed.
+    guards: Array<Int64>,
     /// The last thing read is a value, so a `/` after it divides.
     value: Bool,
     /// Nothing but blanks was read on this line.
@@ -254,19 +260,51 @@ fn nameAt(l: Languages, context: Int64) -> String {
     return ""
 }
 
+/// The texts the rules of `l` look for, each once. A test of a new language joins them at random.
+export fn ruleTexts(l: Languages) -> Array<String> {
+    let mut out: Array<String> = []
+    for r in l.rules {
+        let text = l.pool.substring(r.text, r.text + r.length)
+        if !out.includes(text) {
+            out.push(text)
+        }
+    }
+    return out
+}
+
+/// The first name of each language of `l`.
+export fn languageNames(l: Languages) -> Array<String> {
+    let mut out: Array<String> = []
+    for n in l.names {
+        let first = nameAt(l, n.context)
+        if !out.includes(first) {
+            out.push(first)
+        }
+    }
+    return out
+}
+
 /// The state before the first line of a text in `lang`. A language `l` does not have paints nothing.
 export fn reading(l: Languages, lang: String) -> Reading {
     let start = startOf(l, lang)
-    let mut frames: Array<InkFrame> = []
+    let mut r = Reading { frames: [], guards: [], value: false, fresh: true }
     if start >= 0 {
-        frames.push(InkFrame { context: start, ink: 0 - 1 })
+        openFrame(l, r, start, 0 - 1)
     }
-    let guards = if start >= 0 { guardsOf(l, start) } else { 0 }
-    return Reading { frames: frames, guards: guards, value: false, fresh: true }
+    return r
 }
 
-fn guardsOf(l: Languages, context: Int64) -> Int64 {
-    return if l.contexts[context].through >= 0 { 1 } else { 0 }
+fn openFrame(l: Languages, r: modify Reading, context: Int64, ink: Int64) {
+    if l.contexts[context].through >= 0 {
+        let mut listed = false
+        for g in r.guards {
+            listed = listed || r.frames[g].context == context
+        }
+        if !listed {
+            r.guards.push(r.frames.length)
+        }
+    }
+    r.frames.push(InkFrame { context: context, ink: ink })
 }
 
 /// Whether two states colour what follows them alike.
@@ -402,27 +440,36 @@ fn wordSlot(s: String, from: Int64, stop: Int64, set: Int64, size: Int64) -> Int
     return Int64(h ^ h >> 15) & size - 1
 }
 
+/// The first place from `at` where a character starts, or `stop`.
+fn wholeAt(src: String, at: Int64, stop: Int64) -> Int64 {
+    let mut i = at
+    while i < stop && src[i] >= 128 && src[i] < 192 {
+        i = i + 1
+    }
+    return i
+}
+
 /// Closes every context down to `depth` of them.
 fn closeTo(l: Languages, r: modify Reading, depth: Int64) {
     while r.frames.length > depth {
-        if let Some(f) = r.frames.pop() {
-            r.guards = r.guards - guardsOf(l, f.context)
+        r.frames.pop()
+        if r.guards.length > 0 && r.guards[r.guards.length - 1] == r.frames.length {
+            r.guards.pop()
         }
     }
 }
 
 /// How many contexts stay open where the text at `at` ends what one of them holds, or -1.
 fn guardAt(l: Languages, r: Reading, src: String, at: Int64, stop: Int64) -> Int64 {
-    let mut i = 0
-    while i < r.frames.length - 1 {
-        let c = l.contexts[r.frames[i].context]
-        if c.through >= 0 {
+    for g in r.guards {
+        // The context on top reads its own rules.
+        if g < r.frames.length - 1 {
+            let c = l.contexts[r.frames[g].context]
             let rule = l.rules[c.through]
             if standsAt(l, rule.text, rule.length, src, at, stop) && holdsAt(rule.when, r, c.names, src, at, at + rule.length, stop) {
-                return i + 1
+                return g + 1
             }
         }
-        i = i + 1
     }
     return 0 - 1
 }
@@ -450,7 +497,7 @@ export fn readOn(l: Languages, r: modify Reading, src: String, from: Int64, stop
             at = at + 1
             continue
         }
-        if r.guards > 0 {
+        if r.guards.length > 0 {
             let depth = guardAt(l, r, src, at, stop)
             if depth >= 0 {
                 closeTo(l, r, depth)
@@ -466,8 +513,9 @@ export fn readOn(l: Languages, r: modify Reading, src: String, from: Int64, stop
             }
         }
         if c.escape > 0 && Int64(b) == c.escape && at + 1 < stop && src[at + 1] != 10 {
-            putInk(out, if c.paint == 0 { 0 } else { 10 }, at, at + 2)
-            at = at + 2
+            let next = wholeAt(src, at + 2, stop)
+            putInk(out, if c.paint == 0 { 0 } else { ESCAPE }, at, next)
+            at = next
             r.fresh = false
             continue
         }
@@ -479,7 +527,7 @@ export fn readOn(l: Languages, r: modify Reading, src: String, from: Int64, stop
             // Plain text up to the next byte that can mean something.
             let start = at
             at = at + 1
-            while at < stop && src[at] != 10 && !inSet(c.marks, src[at]) && Int64(src[at]) != c.escape && r.guards == 0 {
+            while at < stop && src[at] != 10 && !inSet(c.marks, src[at]) && Int64(src[at]) != c.escape && r.guards.length == 0 {
                 at = at + 1
             }
             putInk(out, c.paint, start, at)
@@ -494,7 +542,7 @@ export fn readOn(l: Languages, r: modify Reading, src: String, from: Int64, stop
             let known = if dotted && c.member != 0 { 0 - 1 } else { wordRole(l, c.words, src, start, at) }
             let after = if at < stop { src[at] } else { 10 }
             let next = if at + 1 < stop { src[at + 1] } else { 10 }
-            let role = if c.label != 0 && known != 1 && after == ':' && next != ':' {
+            let role = if c.label != 0 && known != KEYWORD && after == ':' && next != ':' {
                 c.label
             } else if known >= 0 {
                 known
@@ -511,14 +559,14 @@ export fn readOn(l: Languages, r: modify Reading, src: String, from: Int64, stop
             }
             putInk(out, role, start, at)
             // `return /x/` holds a pattern and `size / 2` does not.
-            r.value = role != 1
+            r.value = role != KEYWORD
             r.fresh = false
             continue
         }
         if c.numbers && isInkDigit(b) {
             let start = at
             at = numberStop(src, start, stop)
-            putInk(out, 5, start, at)
+            putInk(out, NUMBER, start, at)
             r.value = true
             r.fresh = false
             continue
@@ -567,8 +615,7 @@ fn ruleAt(l: Languages, r: modify Reading, c: InkContext, src: String, at: Int64
             r.value = true
         }
         if rule.opens >= 0 {
-            r.frames.push(InkFrame { context: rule.opens, ink: if first < out.length { first } else { 0 - 1 } })
-            r.guards = r.guards + guardsOf(l, rule.opens)
+            openFrame(l, r, rule.opens, if first < out.length { first } else { 0 - 1 })
             r.value = false
         }
         return next
@@ -792,8 +839,11 @@ export fn inkHtml(src: String, inks: Array<Ink>) -> String {
     return inkHtmlBetween(src, inks, 0, src.byteLength)
 }
 
-/// The part `from..stop` of `src` as HTML, as `inkHtml` writes it.
-export fn inkHtmlBetween(src: String, inks: Array<Ink>, from: Int64, stop: Int64) -> String {
+/// The part `begin..end` of `src` as HTML, as `inkHtml` writes it. An edge of the part or of an
+/// ink that stands inside a character moves to the end of that character.
+export fn inkHtmlBetween(src: String, inks: Array<Ink>, begin: Int64, end: Int64) -> String {
+    let from = wholeAt(src, begin, src.byteLength)
+    let stop = wholeAt(src, end, src.byteLength)
     let classes = inkClasses()
     let mut out: Array<UInt8> = []
     out.reserve((stop - from) * 2)
@@ -801,8 +851,8 @@ export fn inkHtmlBetween(src: String, inks: Array<Ink>, from: Int64, stop: Int64
     let mut i = firstInk(inks, from)
     while i < inks.length && inks[i].start < stop {
         let ink = inks[i]
-        let start = if ink.start < at { at } else { ink.start }
-        let end = if ink.stop < stop { ink.stop } else { stop }
+        let start = wholeAt(src, if ink.start < at { at } else { ink.start }, stop)
+        let end = wholeAt(src, if ink.stop < stop { ink.stop } else { stop }, stop)
         putEscaped(out, src, at, start)
         out.append(bytes("<span class=\""))
         out.append(bytes(classes[ink.role]))
@@ -1065,7 +1115,8 @@ fn ordered(rules: Array<RuleOf>) -> Array<RuleOf> {
     for r in rules {
         length = if r.rule.text.byteLength > length { r.rule.text.byteLength } else { length }
     }
-    while length > 0 {
+    // Down to 0: a rule with no text stays, and is a fault.
+    while length >= 0 {
         for r in rules {
             let mut taken = r.rule.text.byteLength != length
             for o in out {
@@ -1171,6 +1222,11 @@ gen fn languagesCode(dir: String, read: Array<LanguageRead>) -> Code {
         let mut through = 0 - 1
         for r in c.rules {
             let rule = r.rule.copy()
+            let fault = startFault(rule.text)
+            if fault != "" {
+                faults.push("rule `\{rule.text}`: " + fault)
+                continue
+            }
             marks = marks + rule.text.substring(0, 1)
             let conditions = whenOf(rule.when ?? "")
             if conditions.unknown != "" {
@@ -1203,6 +1259,9 @@ gen fn languagesCode(dir: String, read: Array<LanguageRead>) -> Code {
         }
         let f = c.file.copy()
         let escape = f.escape ?? ""
+        if escape != "" && (startFault(escape) != "" || escape.byteLength > 1) {
+            faults.push("escape `\{escape}`: it is one ASCII character")
+        }
         contextRows = contextRows + contextText(InkContext {
             paint: roleOf(f.paint),
             plain: f.plain ?? false,
@@ -1243,6 +1302,19 @@ gen fn languagesCode(dir: String, read: Array<LanguageRead>) -> Code {
         """
 }
 
+/// Why no rule can have the text `text`, or "".
+fn startFault(text: String) -> String {
+    return if text == "" {
+        "a rule needs a text"
+    } else if text.contains("\n") {
+        "a rule reads one line, and its text has a newline"
+    } else if text[0] >= 128 {
+        "its text starts with a character that is not ASCII"
+    } else {
+        ""
+    }
+}
+
 fn addFaults(t: modify Tables, place: String, faults: Array<String>) {
     for f in faults {
         t.faults.push(place + ": " + f)
@@ -1274,4 +1346,19 @@ test "a condition no rule has is named" {
 test "a set keeps the bytes 63 and 127" {
     let s = setFrom(numbersOf(setText(setOf("?-~"))), 0)
     assert(inSet(s, '?') && inSet(s, '-') && inSet(s, '~') && !inSet(s, 'a') && !inSet(s, 200))
+}
+
+test "the roles that the reader gives have their names" {
+    let roles = inkRoles()
+    assertEq("\{roles[KEYWORD - 1].name} \{roles[NUMBER - 1].name} \{roles[ESCAPE - 1].name}", "keyword number escape")
+}
+
+test "a text no rule can start with is a fault" {
+    assert(startFault("") != "" && startFault("\u{e9}") != "" && startFault("a\n") != "")
+    assertEq(startFault("a\u{e9}"), "")
+}
+
+test "an ink that ends inside a character takes all of it" {
+    assertEq(inkHtml("\u{e9}a", [Ink { start: 0, stop: 1, role: ESCAPE }]), "<span class=\"n\">\u{e9}</span>a")
+    assertEq(inkHtmlBetween("\u{e9}a", [], 1, 3), "a")
 }
