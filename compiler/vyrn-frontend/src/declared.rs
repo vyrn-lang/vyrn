@@ -251,9 +251,23 @@ impl Owned {
     /// function value, a lazy value or a stream may hold a value of any type, so
     /// each answers every row.
     pub fn declared_releases(&self, ty: &Type) -> Vec<String> {
-        fn go(o: &Owned, ty: &Type, seen: &mut Vec<String>, out: &mut Vec<String>) {
+        let (mut out, values) = self.releases_apart(ty);
+        if !values.is_empty() {
+            out.extend(self.impls.values().cloned());
+            out.sort();
+            out.dedup();
+        }
+        out
+    }
+
+    /// Returns the declared `release` bodies a release of `ty` may call outside
+    /// its function values, sorted, and the type of each function value it
+    /// releases, whose captures say what that release calls.
+    pub fn releases_apart(&self, ty: &Type) -> (Vec<String>, Vec<Type>) {
+        type Found = (Vec<String>, Vec<Type>);
+        fn go(o: &Owned, ty: &Type, seen: &mut Vec<String>, out: &mut Found) {
             if let Some(f) = crate::types::type_key(ty).and_then(|k| o.impls.get(&*k)) {
-                out.push(f.clone());
+                out.0.push(f.clone());
                 return;
             }
             if let Type::Named(n) | Type::App(Head::Decl(n), _) = ty {
@@ -264,8 +278,9 @@ impl Owned {
                 return;
             }
             match ty {
-                Type::Fn(..) | Type::Lazy(_) | Type::App(Head::Intrinsic(Intrinsic::Stream), _) => {
-                    out.extend(o.impls.values().cloned())
+                Type::Fn(..) if !out.1.contains(ty) => out.1.push(ty.clone()),
+                Type::Lazy(_) | Type::App(Head::Intrinsic(Intrinsic::Stream), _) => {
+                    out.0.extend(o.impls.values().cloned())
                 }
                 Type::App(Head::Intrinsic(_), _) => ty.children().for_each(|t| go(o, t, seen, out)),
                 Type::Record(fs) => fs.iter().for_each(|f| go(o, &f.ty, seen, out)),
@@ -276,12 +291,12 @@ impl Owned {
                 _ => {}
             }
         }
-        let mut out = Vec::new();
+        let mut out = Found::default();
         if !self.impls.is_empty() {
             go(self, ty, &mut Vec::new(), &mut out);
         }
-        out.sort();
-        out.dedup();
+        out.0.sort();
+        out.0.dedup();
         out
     }
 

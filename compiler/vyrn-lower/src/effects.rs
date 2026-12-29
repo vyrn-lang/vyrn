@@ -12,6 +12,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use vyrn_frontend::ast::{Capability, FnId, Type, TypeDecl};
+use vyrn_frontend::declared::Owned;
 use vyrn_frontend::floor;
 use vyrn_frontend::own::StateCallees;
 
@@ -23,7 +24,8 @@ use vyrn_frontend::rules::{rule, DeclName, Hole, IntoHole, Rule};
 /// The lattice's table lives in `vyrn_frontend::effects` because the
 /// generation fence reads it mid-check and cannot see this crate.
 pub use vyrn_frontend::effects::{
-    atom, atoms, declared, gen_allows, gen_refusal, Call, Effect, Effects, Given, Mark, Walked,
+    atom, atoms, declared, gen_allows, gen_refusal, Call, Effect, Effects, Given, Mark, Release,
+    Walked,
 };
 
 /// An instance that carries a capability of the floor's: its function, the
@@ -622,13 +624,13 @@ pub fn writes_state(
 /// Walks every frame of `bodies`, on every thread. A body's lambdas are
 /// joined only when their frames are in `bodies`, and each comes after the
 /// frame that builds it, as [`Body::frames`] lists them.
-pub fn walk_frames(bodies: &[&Body], decls: &HashMap<String, TypeDecl>) -> Vec<Walked> {
+pub fn walk_frames(bodies: &[&Body], own: &Owned) -> Vec<Walked> {
     let mut out = vyrn_frontend::par::in_parallel(
         bodies,
         // A frame's walk takes about 3 us on `site/export.vyrn`; each weighs one.
         |_| 1,
         || (),
-        |_, b| walk(b, decls).out,
+        |_, b| walk(b, own).out,
     );
     let index: HashMap<*const Body, usize> = bodies
         .iter()
@@ -689,6 +691,7 @@ pub fn judge<'a>(
     let mut callees: Vec<Callee<'a>> = Vec::new();
     let mut named: HashMap<&str, usize> = HashMap::new();
     let mut typed: HashMap<&Type, usize> = HashMap::new();
+    let mut holds: HashMap<&Type, Option<Held<'a>>> = HashMap::new();
     // The frame (plus one) whose edges last took a callee's bodies: many calls
     // to one callee add them once.
     let mut taken: Vec<usize> = Vec::new();
@@ -714,11 +717,20 @@ pub fn judge<'a>(
         let mut e = f.own;
         let mut to: Vec<usize> = Vec::new();
         let mut ids = Vec::with_capacity(f.calls.len());
-        let mut opens = false;
+        let (mut opens, mut anywhere) = (false, false);
         for c in &f.calls {
             // A call through a value reaches what the value's type may hold;
             // any other callee is resolved by name.
-            let k = match (&c.through, c.most) {
+            let value = c.release.as_ref().and_then(|r| r.value.as_ref());
+            let most = c.most.or_else(|| {
+                let held = holds
+                    .entry(value?)
+                    .or_insert_with_key(|ty| held(ty, frames, through));
+                let (rows, most) = held.as_ref()?;
+                (!rows.contains(c.callee.as_str())).then_some(*most)
+            });
+            anywhere |= stores_any(most);
+            let k = match (&c.through, most) {
                 // The clause on the value's parameter answers for it.
                 (_, Some(most)) => {
                     callees.push(Callee::Atom(most));
@@ -773,7 +785,7 @@ pub fn judge<'a>(
             .filter(|(_, stored)| *stored)
             .map(|(g, _)| g.clone())
             .collect();
-        if f.calls.iter().any(|c| stores_any(c.most)) {
+        if anywhere {
             writes.extend(globals.iter().map(|g| vyrn_frontend::ast::Name::from(*g)));
         }
         own.push(Fact(e, writes, opens, BTreeSet::new()));
@@ -885,13 +897,13 @@ fn global_root(p: &Place) -> Option<&String> {
 
 /// Returns the first global `b`'s own statements read or store, as the effect
 /// judgment reads them; `None` when they touch no module state.
-pub fn first_global<'a>(b: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Option<&'a str> {
-    walk(b, decls).global
+pub fn first_global<'a>(b: &'a Body, own: &'a Owned) -> Option<&'a str> {
+    walk(b, own).global
 }
 
 /// Walks the frame `b`: its own statements and its names' releases.
-fn walk<'a>(b: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Walk<'a> {
-    let mut w = Walk::new(b, decls);
+fn walk<'a>(b: &'a Body, own: &'a Owned) -> Walk<'a> {
+    let mut w = Walk::new(b, own.types());
     w.out.bounds = b.bounds.clone();
     for (s, _) in rows(&b.stmts) {
         w.stmt(s);
@@ -904,16 +916,8 @@ fn walk<'a>(b: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Walk<'a> {
     // releases them.
     let owned = |i: &&NameInfo| !i.borrow || i.borrow_kind == Some(BorrowKind::Capture);
     for info in b.names.iter().filter(owned) {
-        for r in &info.runs {
-            // A clause covers the releases of what a function given for it captures.
-            w.call(
-                r,
-                (None, info.most),
-                info.line,
-                (false, false),
-                Mark::None,
-                Vec::new(),
-            );
+        if !info.runs.is_empty() {
+            w.releases(info, own);
         }
     }
     w
@@ -1079,8 +1083,75 @@ impl<'a> Walk<'a> {
             passes,
             mark,
             lends,
+            release: None,
         });
     }
+
+    /// Records the declared releases a release of `info` may call.
+    fn releases(&mut self, info: &NameInfo, own: &Owned) {
+        let captured = info.borrow_kind == Some(BorrowKind::Capture);
+        let mut call = |callee: &str, value: Option<Type>| {
+            self.out.calls.push(Call {
+                callee: callee.into(),
+                through: None,
+                // A clause covers the releases of what a function given for it captures.
+                most: info.most,
+                line: info.line,
+                born: false,
+                passes: false,
+                mark: Mark::None,
+                lends: Vec::new(),
+                release: Some(Release { captured, value }),
+            })
+        };
+        let (rows, values) = own.releases_apart(&info.ty);
+        rows.iter().for_each(|r| call(r, None));
+        for v in &values {
+            let held = info.runs.iter().filter(|r| !rows.contains(r));
+            held.for_each(|r| call(r, Some(v.clone())));
+        }
+    }
+}
+
+/// What the release of a function value calls: the declared releases of what
+/// the functions of its type capture, by name, and the most a clause lets the
+/// captured parameters' own releases do.
+type Held<'a> = (HashSet<&'a str>, Effects);
+
+/// Returns what the release of a value of the function type `ty` calls, by the
+/// captures of every function `through` says the type may hold, and of those
+/// that they capture. `None` where `through` cannot say.
+fn held<'a>(
+    ty: &'a Type,
+    frames: &'a [&'a Walked],
+    through: &mut dyn FnMut(&Type) -> Callee<'a>,
+) -> Option<Held<'a>> {
+    let mut out = Held::default();
+    let mut types = vec![ty];
+    let mut at = 0;
+    // Each type of the program's captures is taken once.
+    while let Some(ty) = types.get(at) {
+        at += 1;
+        let idx = match through(ty) {
+            Callee::Bodies(idx) => idx,
+            Callee::Empty => continue,
+            _ => return None,
+        };
+        for c in idx.iter().flat_map(|i| &frames[*i].calls) {
+            match &c.release {
+                Some(r) if r.captured => match (c.most, &r.value) {
+                    (Some(most), _) => out.1 = out.1.join(most),
+                    (None, None) => {
+                        out.0.insert(&c.callee);
+                    }
+                    (None, Some(t)) if !types.contains(&t) => types.push(t),
+                    (None, Some(_)) => {}
+                },
+                _ => {}
+            }
+        }
+    }
+    Some(out)
 }
 
 /// Returns the floor's judged capabilities each module of a checked `program`
@@ -1381,7 +1452,7 @@ pub(crate) fn judge_built<R>(
     let mut named: Vec<(&str, usize)> = (tops.iter().zip(&top))
         .map(|((name, _), at)| (*name, *at))
         .collect();
-    let mut built = walk_frames(&refs, own.proto.types());
+    let mut built = walk_frames(&refs, &own.proto);
     // A global that is no `mut` binding is never lent, so no answer reads its uses.
     let constant: HashSet<&str> = (program.globals.iter())
         .filter(|g| !g.mutable)
@@ -1403,7 +1474,7 @@ pub(crate) fn judge_built<R>(
         }
         frames.extend(walked.iter());
     }
-    let alone = walk_frames(outside, own.proto.types());
+    let alone = walk_frames(outside, &own.proto);
     frames.extend(alone.iter());
     named.sort_by_key(|n| n.0);
     let at: Vec<usize> = named.iter().map(|n| n.1).collect();
