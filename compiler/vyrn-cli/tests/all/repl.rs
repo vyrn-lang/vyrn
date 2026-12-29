@@ -236,3 +236,132 @@ fn main() -> Int64 {
         .status();
     assert!(run.unwrap().success());
 }
+
+/// A session at a pseudo-terminal, as a person holds one.
+#[cfg(unix)]
+mod terminal {
+    use super::*;
+    use std::fs::File;
+    use std::io::Read;
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::process::CommandExt;
+    use std::path::Path;
+    use std::process::Child;
+    use std::sync::mpsc::{channel, Receiver};
+    use std::time::{Duration, Instant};
+
+    /// Long past any answer; a session that says nothing fails instead of hanging.
+    const PATIENCE: Duration = Duration::from_secs(60);
+
+    #[link(name = "util")]
+    extern "C" {
+        fn openpty(
+            ours: *mut i32,
+            theirs: *mut i32,
+            name: *mut u8,
+            modes: *mut u8,
+            size: *mut u8,
+        ) -> i32;
+        fn login_tty(fd: i32) -> i32;
+    }
+
+    struct Terminal {
+        child: Child,
+        to: File,
+        from: Receiver<Vec<u8>>,
+        /// What the session wrote and no [`Terminal::sees`] took yet.
+        text: String,
+    }
+
+    impl Terminal {
+        fn new(home: &Path) -> Terminal {
+            let (mut ours, mut theirs) = (0, 0);
+            let none = std::ptr::null_mut();
+            // SAFETY: both numbers are written before they are read, and the rest is absent.
+            let made = unsafe { openpty(&mut ours, &mut theirs, none, none, none) };
+            assert_eq!(made, 0, "a pseudo-terminal opens");
+            // SAFETY: `openpty` handed over both descriptors, and nothing else closes them.
+            let (to, theirs) = unsafe { (File::from_raw_fd(ours), File::from_raw_fd(theirs)) };
+            let fd = theirs.as_raw_fd();
+            let mut run = vyrn();
+            run.arg("repl").current_dir(home).env("TERM", "xterm");
+            run.env("HOME", home).env_remove("USERPROFILE");
+            // SAFETY: `login_tty` makes the terminal the child's own and calls nothing that a
+            // child of `fork` may not.
+            unsafe {
+                run.pre_exec(move || match login_tty(fd) {
+                    0 => Ok(()),
+                    _ => Err(std::io::Error::last_os_error()),
+                });
+            }
+            let child = run.spawn().expect("vyrn starts");
+            let mut read = to.try_clone().unwrap();
+            let (tx, from) = channel();
+            std::thread::spawn(move || {
+                let mut buf = [0; 4096];
+                while let Ok(n @ 1..) = read.read(&mut buf) {
+                    if tx.send(buf[..n].to_vec()).is_err() {
+                        break;
+                    }
+                }
+            });
+            let text = String::new();
+            Terminal {
+                child,
+                to,
+                from,
+                text,
+            }
+        }
+
+        fn types(&mut self, keys: &str) {
+            self.to.write_all(keys.as_bytes()).unwrap();
+        }
+
+        /// Waits for `want`, and forgets what came up to its end.
+        fn sees(&mut self, want: &str) {
+            let until = Instant::now() + PATIENCE;
+            loop {
+                if let Some(at) = self.text.find(want) {
+                    self.text.drain(..at + want.len());
+                    return;
+                }
+                let left = until.saturating_duration_since(Instant::now());
+                match self.from.recv_timeout(left) {
+                    Ok(more) => self.text += &String::from_utf8_lossy(&more),
+                    Err(_) => panic!("no `{want}` in {:?}", self.text),
+                }
+            }
+        }
+    }
+
+    impl Drop for Terminal {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    #[test]
+    fn the_history_holds_the_entry_that_a_killed_session_ran() {
+        let home = scratch("repl-history");
+        let mut t = Terminal::new(&home);
+        t.sees("1> ");
+        t.types("40 + 2\r");
+        t.sees("\r\n42\r\n");
+        t.sees("2> ");
+        t.types("while true { }\r");
+        let (until, mut kept) = (Instant::now() + PATIENCE, String::new());
+        while kept != "#V2\n40 + 2\nwhile true { }\n" {
+            assert!(Instant::now() < until, "the history is {kept:?}");
+            std::thread::sleep(Duration::from_millis(5));
+            kept = std::fs::read_to_string(home.join(".vyrn/repl-history")).unwrap();
+        }
+        t.child.kill().unwrap();
+        t.child.wait().unwrap();
+        let mut t = Terminal::new(&home);
+        t.sees("1> ");
+        t.types("\x1b[A\x1b[A\r");
+        t.sees("\r\n42\r\n");
+    }
+}

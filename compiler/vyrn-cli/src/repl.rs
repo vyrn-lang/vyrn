@@ -84,6 +84,7 @@ pub fn repl_cmd(call: &Call) -> Outcome {
         names: names.clone(),
     }));
     let history = vyrn_frontend::manifest::repl_history();
+    let _ = history.parent().map(std::fs::create_dir_all);
     let _ = editor.load_history(&history);
     loop {
         *names.borrow_mut() = session.names().map(str::to_string).collect();
@@ -92,6 +93,8 @@ pub fn repl_cmd(call: &Call) -> Outcome {
             Err(rustyline::error::ReadlineError::Interrupted) => continue,
             Err(_) => break,
         };
+        // Before the entry runs, which may end this process.
+        let _ = editor.append_history(&history);
         RUNNING.store(true, Ordering::Relaxed);
         let turn = answer(&p, &mut session, &entry);
         RUNNING.store(false, Ordering::Relaxed);
@@ -99,8 +102,6 @@ pub fn repl_cmd(call: &Call) -> Outcome {
             break;
         }
     }
-    let _ = history.parent().map(std::fs::create_dir_all);
-    let _ = editor.save_history(&history);
     Ok(ExitCode::SUCCESS)
 }
 
