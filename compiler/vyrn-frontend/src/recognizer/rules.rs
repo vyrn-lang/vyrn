@@ -53,7 +53,6 @@ pub enum Hook {
     TestBody,
     OwnBody,
     DeclName,
-    MemberName,
     ImportName,
     Module,
     Item,
@@ -1795,20 +1794,9 @@ impl Recognizer<'_> {
         let me = self;
         let open = me.mark();
         let start = me.cur;
-        let hit = me._member_name()?;
-        if hit {
-            me.closed(Hook::PName, open, start)?;
-        }
-        Ok(hit)
-    }
-
-    fn _member_name(&mut self) -> R {
-        let me = self;
-        let open = me.mark();
-        let start = me.cur;
         let hit = me._decl_name()?;
         if hit {
-            me.closed(Hook::MemberName, open, start)?;
+            me.closed(Hook::PName, open, start)?;
         }
         Ok(hit)
     }
@@ -2386,7 +2374,7 @@ impl Recognizer<'_> {
         let hit = ({
             let p0 = me.save();
             (me.eat(&Tok::Fn)
-                && ({ let from = me.cur; (me._member_name()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)) && ({ let l_name = Capture { from, to: me.cur };
+                && ({ let from = me.cur; (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)) && ({ let l_name = Capture { from, to: me.cur };
                 ({ let _ = me._type_binder()?; true })
                 && (me.eat(&Tok::LParen) || (me.committed(p0) && me.expected("LParen")?))
                 && ((

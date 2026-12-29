@@ -531,7 +531,7 @@ fn socket(c: String, id: Int64, by: Int64, r: Response) {
         dropOpening(by)
         return
     }
-    let client = socketBegin(most)
+    let client = socketBegin(most, true)
     if stopping {
         client.close(1001)
     }

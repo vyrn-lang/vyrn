@@ -431,6 +431,7 @@ pub fn synthesize(
 fn helper(name: impl Into<String>, base: Type, predicate: Option<Expr>) -> TypeDecl {
     TypeDecl {
         proved: false,
+        type_bounds: Default::default(),
         written: None,
         sum: None,
         released: false,

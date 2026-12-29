@@ -1,0 +1,45 @@
+// The client `tests/all/serve.rs` runs against its own server; the port here is a
+// placeholder the test replaces.
+import { print } from "std/io"
+import { connectWebSocket } from "std/wsclient"
+import { sleep } from "std/task"
+import { SocketMessage, TextMessage, BytesMessage } from "std/websocket"
+
+fn show(m: Option<SocketMessage>) {
+    match m {
+        Some(x) => match x {
+            TextMessage(t) => print("text \{t}"),
+            BytesMessage(b) => print("bytes \{b.length}"),
+        },
+        None => print("closed"),
+    }
+}
+
+fn main() -> Int64 {
+    match await connectWebSocket("ws://127.0.0.1:1/echo", []) {
+        Ok(w) => {
+            await w.sendText("hello")
+            show(await w.receive())
+            await w.send(BytesMessage { bytes: bytes("a".repeat(70000)) })
+            show(await w.receive())
+            w.close(1000)
+            show(await w.receive())
+            print("\{await w.sendText("late")}")
+        },
+        Err(_) => print("no socket"),
+    }
+    match await connectWebSocket("ws://127.0.0.1:1/nothing", []) {
+        Ok(_) => print("open?"),
+        Err(_) => print("no socket"),
+    }
+    match await connectWebSocket("ws://127.0.0.1:1/split", []) {
+        Ok(w) => {
+            // The server closes, and what it said is read all the same.
+            await sleep(100)
+            show(await w.receive())
+            show(await w.receive())
+        },
+        Err(_) => print("no socket"),
+    }
+    return 0
+}

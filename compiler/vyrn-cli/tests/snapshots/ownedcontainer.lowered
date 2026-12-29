@@ -1,12 +1,12 @@
 ; vyrn lowered v2 -- examples/ownedcontainer.vyrn
 
-fn Owned$Ring$release(self)
+fn Owned$Ring$release(self!)
   {
-    let @borrow = read self.label
+    let @borrow = read self!.label
     let @t1! = prim add(lit "release ", @borrow)
     let @t2! = prim add(@t1!, lit " (")
     drop @t1!
-    let @t3 = read self.slots.length
+    let @t3 = read self!.slots.length
     let @t4! = builtin @str(read @t3)
     let @t5! = prim add(@t2!, @t4!)
     drop @t2!
@@ -15,12 +15,13 @@ fn Owned$Ring$release(self)
     drop @t5!
     do builtin print(read @t6!)
     drop @t6!
-    let @t7! = take self.slots
+    let @t7! = take self!.slots
     let slots! = @t7!
     drop slots!
-    let @t8! = take self.label
+    let @t8! = take self!.label
     let label! = @t8!
     drop label!
+    drop self! minus [".label", ".slots"]
   }
 
 fn Owned$Tally$release(self)

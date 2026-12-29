@@ -3,7 +3,7 @@
 /// are compiler-known: an order is a type, never a value, and only `Asc`,
 /// `Desc` and `Then` make one.
 
-import { assertEq } from "std/assert"
+import { assert, assertEq } from "std/assert"
 
 /// The ascending order of `T`: by each named field in turn, or by `T`'s own
 /// value with no field. `Asc<Person, age>` orders people by age. A key is
@@ -61,27 +61,94 @@ where (value ==> all(k in 1..xs.length, before<O>(xs[k - 1], xs[k])))
     return true
 }
 
-/// `xs` sorted by `O`, stably: values that tie keep their order. An
-/// insertion sort, quadratic in the length.
+/// `xs` sorted by `O`, stably: values that tie keep their order. A merge
+/// sort: about `n log2 n` comparisons, and `n - 1` where `xs` is sorted.
 export fn sort<O: Order>(xs: consume Array<Elem<O>>) -> Array<Elem<O>> where sorted<O>(value) {
-    let mut out: Array<Elem<O>> = []
-    // What `out` held above `x`, largest first; empty between inserts.
-    let mut above: Array<Elem<O>> = []
-    for x in consume xs {
-        while let Some(y) = out.pop() {
-            if before<O>(x, y) {
-                above.push(y)
-            } else {
-                out.push(y)
-                break
+    if sorted<O>(xs) {
+        return xs
+    }
+    let mut ys = xs
+    return lastUp<O>(ys, ys.length)
+}
+
+/// Takes the last `n` values of `xs` and returns them sorted by `O`, where
+/// values that tie keep their order.
+fn lastUp<O: Order>(xs: modify Array<Elem<O>>, n: Int64) -> Array<Elem<O>> where sorted<O>(value) {
+    if n <= 0 {
+        return []
+    }
+    let b = lastDown<O>(xs, n / 2)
+    let a = lastDown<O>(xs, n - n / 2)
+    return mergeDown<Desc<O>>(b, a)
+}
+
+/// Takes the last `n` values of `xs` and returns them sorted by `Desc<O>`,
+/// where values that tie turn their order round.
+fn lastDown<O: Order>(xs: modify Array<Elem<O>>, n: Int64) -> Array<Elem<O>> where sorted<Desc<O>>(value) {
+    if n <= 8 {
+        return fewDown<O>(xs, n)
+    }
+    let b = lastUp<O>(xs, n / 2)
+    let a = lastUp<O>(xs, n - n / 2)
+    return mergeDown<O>(a, b)
+}
+
+/// `lastDown` for few values: an insertion sort, which moves them less than
+/// merges do.
+fn fewDown<O: Order>(xs: modify Array<Elem<O>>, n: Int64) -> Array<Elem<O>> where sorted<Desc<O>>(value) {
+    let mut down: Array<Elem<O>> = []
+    down.reserve(n)
+    // What `down` held below `x`, smallest first; empty between inserts.
+    let mut below: Array<Elem<O>> = []
+    for i in 0..n {
+        if let Some(x) = xs.pop() {
+            while let Some(y) = down.pop() {
+                if before<O>(y, x) {
+                    below.push(y)
+                } else {
+                    down.push(y)
+                    break
+                }
+            }
+            down.push(x)
+            while let Some(y) = below.pop() {
+                down.push(y)
             }
         }
-        out.push(x)
-        while let Some(y) = above.pop() {
-            out.push(y)
+    }
+    return down
+}
+
+/// The sorted `a` and `b` as one array, largest first. Of two values that
+/// tie, `b`'s comes first.
+fn mergeDown<O: Order>(
+    a: consume Array<Elem<O>> where sorted<O>(value),
+    b: consume Array<Elem<O>> where sorted<O>(value),
+) -> Array<Elem<O>> where sorted<Desc<O>>(value) {
+    let mut xs = a
+    let mut ys = b
+    let mut down: Array<Elem<O>> = []
+    down.reserve(xs.length + ys.length)
+    while true {
+        if let Some(x) = xs.pop() {
+            if let Some(y) = ys.pop() {
+                if before<O>(y, x) {
+                    ys.push(y)
+                    down.push(x)
+                } else {
+                    xs.push(x)
+                    down.push(y)
+                }
+            } else {
+                down.push(x)
+            }
+        } else if let Some(y) = ys.pop() {
+            down.push(y)
+        } else {
+            break
         }
     }
-    return out
+    return down
 }
 
 /// The sorted `xs` with `v` inserted after every value it is not before.
@@ -113,30 +180,9 @@ export fn mergeSorted<O: Order>(
     a: consume Array<Elem<O>> where sorted<O>(value),
     b: consume Array<Elem<O>> where sorted<O>(value),
 ) -> Array<Elem<O>> where sorted<O>(value) {
-    let mut xs = a
-    let mut ys = b
-    // The merge, largest first.
-    let mut down: Array<Elem<O>> = []
-    while true {
-        if let Some(x) = xs.pop() {
-            if let Some(y) = ys.pop() {
-                if before<O>(y, x) {
-                    ys.push(y)
-                    down.push(x)
-                } else {
-                    xs.push(x)
-                    down.push(y)
-                }
-            } else {
-                down.push(x)
-            }
-        } else if let Some(y) = ys.pop() {
-            down.push(y)
-        } else {
-            break
-        }
-    }
+    let mut down = mergeDown<O>(a, b)
     let mut out: Array<Elem<O>> = []
+    out.reserve(down.length)
     while let Some(x) = down.pop() {
         out.push(x)
     }
@@ -194,6 +240,24 @@ test "sort orders integers stably both ways" {
     let down = sort<Desc<Asc<Int64>>>(xs)
     assertEq(down[0], 3)
     assertEq(down[3], 1)
+}
+
+type Tagged = { key: Int64, tag: Int64 }
+
+test "sort keeps ties in order at every length, both ways" {
+    for n in 0..60 {
+        let mut xs: Array<Tagged> = []
+        for i in 0..n {
+            xs.push(Tagged { key: i * 7 % 5, tag: i })
+        }
+        let up = sort<Asc<Tagged, key>>(xs.copy())
+        let down = sort<Desc<Asc<Tagged, key>>>(xs)
+        assertEq(up.length, n)
+        for i in 1..n {
+            assert(up[i - 1].key < up[i].key || up[i - 1].key == up[i].key && up[i - 1].tag < up[i].tag)
+            assert(down[i - 1].key > down[i].key || down[i - 1].key == down[i].key && down[i - 1].tag < down[i].tag)
+        }
+    }
 }
 
 test "mergeSorted and dedupSorted keep the order" {

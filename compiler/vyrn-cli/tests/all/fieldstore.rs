@@ -1485,3 +1485,99 @@ fn main() -> Int64 {
         (Some(0), "2 ttx\n9\nab\n", "")
     );
 }
+
+/// The result of a rebuilding call under a name of its own is freed once, and a later store into
+/// the receiver, or into the field it was taken from, does not reach it.
+#[test]
+fn a_rebuilt_value_with_its_own_name_is_freed_and_shares_no_storage() {
+    let dir = scratch("rebuilt");
+    let file = dir.join("rebuilt.vyrn");
+    std::fs::write(
+        &file,
+        r##"import { print } from "std/io"
+type R = { xs: Array<String>, s: SmallArray<String, 2>, m: Map<String, Int64> }
+
+fn returned(n: Int64) -> Array<String> {
+    let e: Array<String> = ["\{n}"]
+    let k = e.push("\{n}b").push("\{n}c")
+    return k
+}
+
+fn each(h: Array<String>, n: Int64) -> Int64 {
+    let a = h.copy().push("\{n}")
+    let b = h.copy().reserve(40)
+    let c = h.copy().append(["\{n}"])
+    let d = h.copy().clear()
+    let e = h.copy().copyFrom(h)
+    let m: Map<String, Int64> = ["\{n}": 1]
+    let t = m.tally("\{n}t", 2)
+    return a.length + b.length * 10 + c.length * 100 + d.length * 1000 + e.length * 10000 + t.length * 100000
+}
+
+fn looped(n: Int64) -> Int64 {
+    let mut t = 0
+    let mut i = 0
+    let mut acc: Array<String> = []
+    while true {
+        i += 1
+        let e: Array<String> = ["\{i}"]
+        let k = e.push("\{i}x")
+        let next = acc.push("\{i}")
+        acc = next.reserve(9)
+        if i == 2 { continue }
+        if i == n { break }
+        t += k.length
+    }
+    return t * 10 + acc.length
+}
+
+fn field(n: Int64) -> String {
+    let mut r = R { xs: ["\{n}a"], s: ["\{n}c"], m: ["\{n}": 1] }
+    let q = r.xs.push("\{n}b")
+    let s = r.s.push("\{n}d")
+    let m = r.m.tally("\{n}t", 2)
+    r.xs = ["\{n}z"]
+    r.s = ["\{n}z"]
+    r.m = [:]
+    return "\{q[0]} \{q.length} \{s[0]} \{s.length} \{m.length} \{r.xs[0]} \{r.s[0]} \{r.m.length}"
+}
+
+fn again(n: Int64) -> String {
+    let mut e: Array<String> = ["\{n}"]
+    let k = e.push("\{n}b")
+    e = ["\{n}z"]
+    e.push("\{n}y")
+    let mut s: SmallArray<String, 2> = ["\{n}"]
+    let t = s.push("\{n}b").push("\{n}c")
+    s = ["\{n}z"]
+    return "\{k[0]} \{k.length} \{e[0]} \{e.length} \{t[0]} \{t.length} \{s[0]} \{s.length}"
+}
+
+fn main() -> Int64 {
+    print(returned(1)[2])
+    print(each(["\{7}"], 3))
+    print(looped(4))
+    print(field(5))
+    print(again(6))
+    return 0
+}
+"##,
+    )
+    .unwrap();
+    let out = vyrn()
+        .arg("run")
+        .arg(&file)
+        .env("VYRN_LEAK_CHECK", "1")
+        .output()
+        .expect("vyrn run");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let text = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    assert_eq!(
+        (out.status.code(), text.as_str(), err.as_ref()),
+        (
+            Some(0),
+            "1c\n210212\n44\n5a 2 5c 2 2 5z 5z 0\n6 2 6z 2 6 3 6z 1\n",
+            ""
+        )
+    );
+}

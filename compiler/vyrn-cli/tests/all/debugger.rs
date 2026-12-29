@@ -484,7 +484,11 @@ fn handle(req: Request) -> Response {
     };
     // The program waits for a request, in no code of its own.
     assert_eq!(d.points(&file, &["7"]), "7");
-    write!(to, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
+    write!(
+        to,
+        "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
     assert_eq!(d.stop(), "breakpoint handle:7");
     assert_eq!(d.variables(1), "hits: Int64 = 1\n");
     d.get("continue", r#""threadId":1"#);
