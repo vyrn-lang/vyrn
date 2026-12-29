@@ -7,10 +7,10 @@
       "plain": true,
       "rules": [
         { "text": "$ ", "when": "first", "paint": "comment", "to": "typed" },
-        { "text": "`", "paint": "string", "to": "ticked" }
+        { "text": "`", "to": "ticked" }
       ]
     },
     "typed": { "like": "shell/code", "line": true },
-    "ticked": { "paint": "string", "line": true, "rules": [{"text": "`", "back": true}] }
+    "ticked": { "like": "vyrn/code", "line": true, "rules": [{"text": "`", "back": true}] }
   }
 }

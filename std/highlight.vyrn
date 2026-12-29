@@ -116,6 +116,7 @@ type InkContext = {
     capital: Int64,
     member: Int64,
     label: Int64,
+    lead: Int64,
     /// The bytes a rule starts with.
     marks: ByteSet,
     /// The bytes that continue a name beside letters, digits and `_`.
@@ -546,6 +547,8 @@ export fn readOn(l: Languages, r: modify Reading, src: String, from: Int64, stop
                 c.label
             } else if known >= 0 {
                 known
+            } else if c.lead != 0 && !r.value {
+                c.lead
             } else if c.built != 0 && isInkCapital(b) && after == '(' {
                 c.built
             } else if c.called != 0 && (after == '(' || after == '!' && next == '(') {
@@ -676,7 +679,7 @@ fn setText(s: ByteSet) -> String {
 
 /// How many numbers `contextText` and `ruleText` write.
 fn contextSize() -> Int64 {
-    return 25
+    return 26
 }
 
 fn ruleSize() -> Int64 {
@@ -685,7 +688,7 @@ fn ruleSize() -> Int64 {
 
 fn contextText(c: InkContext) -> String {
     let mut out = ""
-    for n in [c.paint, bit(c.plain), bit(c.line), bit(c.once), bit(c.numbers), c.escape, c.words, c.key, c.named, c.called, c.built, c.capital, c.member, c.label, c.from, c.to, c.through] {
+    for n in [c.paint, bit(c.plain), bit(c.line), bit(c.once), bit(c.numbers), c.escape, c.words, c.key, c.named, c.called, c.built, c.capital, c.member, c.label, c.lead, c.from, c.to, c.through] {
         out = out + "\{n} "
     }
     return out + setText(c.marks) + setText(c.names)
@@ -707,11 +710,12 @@ fn contextFrom(n: Array<Int64>, at: Int64) -> InkContext {
         capital: n[at + 11],
         member: n[at + 12],
         label: n[at + 13],
-        from: n[at + 14],
-        to: n[at + 15],
-        through: n[at + 16],
-        marks: setFrom(n, at + 17),
-        names: setFrom(n, at + 21),
+        lead: n[at + 14],
+        from: n[at + 15],
+        to: n[at + 16],
+        through: n[at + 17],
+        marks: setFrom(n, at + 18),
+        names: setFrom(n, at + 22),
     }
 }
 
@@ -911,6 +915,9 @@ type ContextFile = {
     capital: Option<RoleName>,
     member: Option<RoleName>,
     label: Option<RoleName>,
+    /// The role of a name that begins a command: no name, number or string is before it on its
+    /// line, or since the last sign.
+    lead: Option<RoleName>,
     rules: Option<Array<RuleFile>>,
 }
 
@@ -1072,6 +1079,7 @@ fn overlaid(own: ContextFile, under: ContextFile) -> ContextFile {
         capital: ownOr(own.capital, under.capital),
         member: ownOr(own.member, under.member),
         label: ownOr(own.label, under.label),
+        lead: ownOr(own.lead, under.lead),
         rules: None,
     }
 }
@@ -1277,6 +1285,7 @@ gen fn languagesCode(dir: String, read: Array<LanguageRead>) -> Code {
             capital: roleOf(f.capital),
             member: roleOf(f.member),
             label: roleOf(f.label),
+            lead: roleOf(f.lead),
             marks: setOf(marks),
             names: setOf(f.names ?? ""),
             from: from,
