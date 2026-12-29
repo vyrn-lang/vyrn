@@ -1,0 +1,1 @@
+a_quantifier_s_own_name_hides_a_held_value_is_refused.vyrn:3:4: the proof of `first` does not hold: `omega; bounds` finds no polynomial proof of `result`, at the goal `xs.length >= 1, xs[0] <= 4, k == 0 |- k > xs[k]`

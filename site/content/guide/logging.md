@@ -9,6 +9,10 @@ order: 6
 
 [logging](../../guide/logging.vyrn)
 
+1. `logging {` Sets the lowest level that is written, and where. It belongs in the file that is run or built, and applies to all modules.
+2. `logger("billing")` The name appears in each line.
+3. `log.debug` Below `info`, and removed at compile time.
+
 ```console
 $ vyrn run site/guide/logging.vyrn
 [INFO] billing: charged 500
@@ -17,15 +21,22 @@ true
 false
 ```
 
-The levels are `trace`, `debug`, `info`, `warn` and `error`. The threshold here is `info`. The `log.debug` call is below it and is removed at compile time.
+The levels, from the lowest to the highest, are:
 
-The `logging` block belongs in the file that is run or built, and applies to all modules of the program. Without it, the threshold is `info` and the messages go to standard error. The sink can also be a file: `sink: file("app.log")`.
+```text
+trace  debug  info  warn  error
+```
+
+Without this block, messages from `info` up go to standard error. To write to a file, use the sink `file("app.log")`.
 
 ## Add fields {#fields}
 
 `with` returns a logger that ends each line with a name and a value:
 
 [logfields](../../guide/logfields.vyrn)
+
+1. `.with("user", 42)` Each line of this logger ends with the user.
+2. `log.with(` Adds a field for one message.
 
 ```console
 $ vyrn run site/guide/logfields.vyrn

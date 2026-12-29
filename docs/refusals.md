@@ -1881,6 +1881,12 @@ the result clause of `{name}` keeps every key of `{state}`, and a write of `{sta
 
 [Example](../compiler/vyrn-cli/tests/refusals/r336_a_body_that_may_add_a_key_keeps_no_frame.vyrn)
 
+## CarryUnshown
+
+the result clause of `{name}` states `{says}` for every `j`, and this return does not show it: a call whose clause states it, or a `for` over every key that ends each turn with it, does
+
+[Example](../compiler/vyrn-cli/tests/check/a_result_without_a_key_of_its_argument_is_refused.vyrn)
+
 ## FactUnproved
 
 the logic kernel accepts no proof of a fact the judgment derives here: {why}
@@ -1929,7 +1935,7 @@ the `where` clause on the result of `{name}` may compare only `value`, a `read` 
 
 ## OldOutside
 
-`old(e)` is the value of `e` where a call starts, so only a result clause names it
+`old(e)` is the value of `e` where a call starts, so only a result clause names it, and a loop's rule where a call takes `old(xs)` of a `modify` parameter
 
 [Example](../compiler/vyrn-cli/tests/refusals/r114_old_outside_a_result_clause.vyrn)
 
@@ -2080,6 +2086,14 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 - Fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
 
 [Example](../compiler/vyrn-cli/tests/check/a_job_whose_capture_prints_at_release_is_refused.vyrn)
+
+## EffectsOverClause
+
+`{name}` states effects of at most {most}, and its body also has {over}{why}
+
+- Fix: move that work out of `{name}`, or add the missing effects to its clause
+
+[Example](../compiler/vyrn-cli/tests/check/a_function_with_more_effects_than_it_states_is_refused.vyrn)
 
 ## EffectsOfNoFn
 
@@ -2375,7 +2389,7 @@ theorem `{name}` is not proved: {why}
 
 the proof of `{name}` does not hold: {why}
 
-[Example](../compiler/vyrn-cli/tests/check/a_proof_of_a_clause_over_a_returned_word_is_refused.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_proof_that_does_not_show_a_word_clause_is_refused.vyrn)
 
 ## ProofEmpty
 
@@ -2547,13 +2561,13 @@ an inline field `where` needs a named record type (`type T = {{ field: .. where 
 
 ## ForallForm
 
-a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a parameter and `s` a `modify` parameter
+a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a parameter and `s` a `modify` parameter, or as what the result has at each key of an argument, `forall j: K, f(s, j) ==> g(value, j)`
 
 [Example](../compiler/vyrn-cli/tests/refusals/r203_a_forall_outside_a_result_clause.vyrn)
 
 ## BoundedForm
 
-a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a conjunct of a loop invariant or a result clause, guarded by `value ==>` or `!value ==>` where the result is a `Bool`, and `P` is a conjunction of comparisons of `Int64` sums and of calls that answer `Bool`, negated or not, whose arguments are names and elements `xs[k]`, `xs[k + 1]` or `xs[k - 1]`
+a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a conjunct of a loop invariant or a result clause, guarded by `value ==>` or `!value ==>` where the result is a `Bool`, or by `value == N ==>` where `N` is a variant of it, as `None` is of an `Option`, and `P` is a conjunction of comparisons of `Int64` sums and of calls that answer `Bool`, negated or not, whose arguments are names and elements `xs[k]`, `xs[k + 1]` or `xs[k - 1]`
 
 [Example](../compiler/vyrn-cli/tests/refusals/r316_a_quantifier_is_only_a_clause_conjunct.vyrn)
 

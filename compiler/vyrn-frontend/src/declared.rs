@@ -33,7 +33,7 @@ pub struct Owned {
 }
 
 /// The two walks of a value's parts that run what a type inside declares.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Walk {
     Release,
     Copy,
@@ -98,15 +98,33 @@ impl Owned {
     /// the declarations in place and allocates nothing. A name already on the
     /// walk adds nothing; past sixteen nested names it answers true.
     pub fn may_hold_generic_release(&self, ty: &Type) -> bool {
-        fn go<'t>(o: &'t Owned, ty: &'t Type, up: &mut [&'t str; 16], n_up: usize) -> bool {
+        let generic = |t: &Type| match t {
+            Type::Named(n) | Type::App(Head::Decl(n), _) => self.generic.contains(n.as_str()),
+            _ => false,
+        };
+        !self.generic.is_empty() && self.may_hold(ty, &generic)
+    }
+
+    /// Whether a value of `ty` may hold a function value, as
+    /// [`Owned::may_hold_generic_release`] reads the declarations.
+    pub fn may_hold_function(&self, ty: &Type) -> bool {
+        self.may_hold(ty, &|t| matches!(t, Type::Fn(..)))
+    }
+
+    /// Whether `is` answers true of `ty` or a part of it.
+    fn may_hold(&self, ty: &Type, is: &dyn Fn(&Type) -> bool) -> bool {
+        type Is<'i> = &'i dyn Fn(&Type) -> bool;
+        fn go<'t>(o: &'t Owned, ty: &'t Type, is: Is, up: &mut [&'t str; 16], n_up: usize) -> bool {
             match ty {
-                Type::Named(n) | Type::App(Head::Decl(n), _) if o.generic.contains(n.as_str()) => {
-                    true
-                }
-                Type::Union(ms) => ms.iter().any(|t| go(o, t, up, n_up)),
+                _ if is(ty) => true,
+                Type::Union(ms) => ms.iter().any(|t| go(o, t, is, up, n_up)),
                 Type::Named(n) | Type::App(Head::Decl(n), _) => {
                     if let Type::App(_, args) = ty {
-                        if args.iter().filter_map(Arg::ty).any(|a| go(o, a, up, n_up)) {
+                        if args
+                            .iter()
+                            .filter_map(Arg::ty)
+                            .any(|a| go(o, a, is, up, n_up))
+                        {
                             return true;
                         }
                     }
@@ -120,15 +138,17 @@ impl Owned {
                         return true;
                     }
                     up[n_up] = n;
-                    go(o, &d.base, up, n_up + 1)
+                    go(o, &d.base, is, up, n_up + 1)
                 }
-                Type::App(Head::Intrinsic(_), _) => ty.children().any(|t| go(o, t, up, n_up)),
-                Type::Record(fs) => fs.iter().any(|f| go(o, &f.ty, up, n_up)),
-                Type::Enum(vs) => (vs.iter().flat_map(|v| &v.payload)).any(|t| go(o, t, up, n_up)),
+                Type::App(Head::Intrinsic(_), _) => ty.children().any(|t| go(o, t, is, up, n_up)),
+                Type::Record(fs) => fs.iter().any(|f| go(o, &f.ty, is, up, n_up)),
+                Type::Enum(vs) => {
+                    (vs.iter().flat_map(|v| &v.payload)).any(|t| go(o, t, is, up, n_up))
+                }
                 _ => false,
             }
         }
-        !self.generic.is_empty() && go(self, ty, &mut [""; 16], 0)
+        go(self, ty, is, &mut [""; 16], 0)
     }
 
     /// Returns this table with every type parameter owning heap, for judging a
@@ -298,6 +318,21 @@ impl Owned {
         out.sort();
         out.dedup();
         out
+    }
+
+    /// Returns the functions `walk` runs on a value of `ty` outside its function
+    /// values, sorted, and the type of each function value inside, whose captures
+    /// say what the walk runs there.
+    pub fn apart(&self, walk: Walk, ty: &Type) -> (Vec<String>, Vec<Type>) {
+        let (mut out, mut values) = (Vec::new(), Vec::new());
+        self.parts(walk, ty, &mut |f, at| match at {
+            Type::Fn(..) if values.contains(at) => {}
+            Type::Fn(..) => values.push(at.clone()),
+            _ => out.push(f.to_string()),
+        });
+        out.sort();
+        out.dedup();
+        (out, values)
     }
 
     /// Hands `part` each function `walk` runs on a value of `ty`, with the type

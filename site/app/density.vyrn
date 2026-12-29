@@ -1,0 +1,62 @@
+/// How much a paragraph of a page holds. A reader who scans the page skips one that is
+/// long or full of code.
+import { chapters } from "./guide"
+import { Prose } from "std/content"
+import { print } from "std/io"
+import { assert, assertEq } from "std/assert"
+
+let MOST_WORDS = 45
+let MOST_CODE = 2
+
+/// Whether `text` is a paragraph over the limits. A list, a table and a heading are none.
+fn dense(text: String) -> Bool {
+    let first = text.trim()
+    for start in ["#", "- ", "|", "1. ", "```"] {
+        if first.startsWith(start) {
+            return false
+        }
+    }
+    return first.splitWhitespace().length > MOST_WORDS || first.split("`").length / 2 > MOST_CODE
+}
+
+/// The paragraphs of `text`, without the lines of its code blocks.
+fn paragraphs(text: String) -> Array<String> {
+    let mut lines: Array<String> = []
+    let mut code = false
+    for line in text.split("\n") {
+        if line.startsWith("```") {
+            code = !code
+            lines.push("")
+        } else if !code {
+            lines.push(line.copy())
+        }
+    }
+    return String.join(lines, "\n").split("\n\n")
+}
+
+test "a long paragraph and one with three pieces of code are dense" {
+    assert(!dense("`a` is `b`."))
+    assert(dense("`a` is `b` or `c`."))
+    assert(dense("word ".repeat(46)))
+    assert(!dense("- `a`, `b`, `c`"))
+    assertEq(paragraphs("a\n\n```sh\nx\n\ny\n```\nb").length, 3)
+}
+
+test "no page has a dense paragraph" {
+    let mut found = 0
+    for p in chapters() {
+        for s in p.sections {
+            for b in s.blocks {
+                if let Prose(text) = b {
+                    for one in paragraphs(text) {
+                        if dense(one) {
+                            print("\{p.path}: \{one.trim()}")
+                            found += 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assertEq(found, 0)
+}

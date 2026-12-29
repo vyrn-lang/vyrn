@@ -1,0 +1,28 @@
+// A result clause `P ==> Q` whose sides only compare integers is shown at each
+// return as any other, of a record, an array or a word: without a `proof`
+// block no return here shows it, and the clause is false of each.
+type Pair = { a: Int64, n: Int64 }
+
+fn made() -> Pair {
+    return Pair { a: 1, n: 5 }
+}
+
+fn record(xs: Array<Int64>) -> Pair where value.n >= 5 ==> xs.length > 90 {
+    return made()
+}
+
+fn array(xs: Array<Int64>) -> Array<Int64> where value.length > 0 ==> xs.length > 90 {
+    return [1, 2]
+}
+
+fn word(xs: Array<Int64>) -> Int64 where value >= 5 ==> xs.length > 90 {
+    return 7
+}
+
+fn unit(xs: modify Array<Int64>) -> Unit where xs.length > 0 ==> xs.length > 90 {}
+
+fn main() -> Int64 {
+    let mut xs: Array<Int64> = [1]
+    unit(xs)
+    return record(xs).n + array(xs).length + word(xs)
+}

@@ -1,0 +1,7 @@
+import { perm } from "std/perm"
+/// A String is no single word, so the model keeps no value of it.
+fn f(xs: modify Array<String>) -> Unit where perm(xs, old(xs)) {
+} proof {
+    case result => omega
+}
+fn main() -> Int64 { return 0 }

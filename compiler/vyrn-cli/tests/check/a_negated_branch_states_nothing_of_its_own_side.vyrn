@@ -7,7 +7,7 @@ fn need(m: Map<Int64, Int64>, k: Key<m>) -> Int64 {
 }
 
 fn main() -> Int64 {
-    let mut m: Map<Int64, Int64> = [1: 2]
+    let mut m: Map<Int64, Int64> = [2: 2]
     let k = 1
     if !m.has(k) {
         return need(m, k)

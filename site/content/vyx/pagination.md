@@ -13,6 +13,6 @@ Skipped pages are shown as a gap. A gap stands for two or more pages.
 
 ## Props {#props}
 
-The number of the page is added to `href`: with `/posts?page=`, the link to page 5 is `/posts?page=5`.
+The number of the page is added to `href`, which therefore ends in something like `/posts?page=`.
 
 [Pagination](../../../std/uikit/Pagination.vyx)

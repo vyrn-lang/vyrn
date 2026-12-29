@@ -519,6 +519,16 @@ shown ab
     );
 }
 
+/// A program that waits and links the workers and the GPU, whose host functions it never calls,
+/// builds and runs on every host.
+#[test]
+fn a_waiting_program_links_other_host_functions_on_every_host() {
+    assert_eq!(
+        on_every_host(&waits_dir(), "linked.vyrn"),
+        "exit Some(0)\n7\n"
+    );
+}
+
 /// A task cancelled while it waits in `joinOr` runs on with its child's handle and cancels the
 /// child in its `Cancelled` arm. It frees every value on every host.
 #[test]

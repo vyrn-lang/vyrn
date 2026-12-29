@@ -13,6 +13,6 @@ A slider suits values such as a volume, where the exact number does not matter. 
 
 ## Props {#props}
 
-`min`, `max` and `step` are whole numbers.
+The limits and the step are whole numbers.
 
 [Slider](../../../std/uikit/Slider.vyx)

@@ -10,7 +10,7 @@ order: 1
 | Command | Effect |
 | --- | --- |
 | `vyrn run app.vyrn` | compiles and runs a program. Arguments after the file go to the program |
-| `vyrn check app.vyrn` | reports errors without running |
+| `vyrn check app.vyrn` | reports errors without running. `--json` prints them as JSON, for scripts |
 | `vyrn test app.vyrn` | runs the [tests](/tooling/testing.html) |
 | `vyrn fmt` | formats the files. `--check` reports unformatted ones and changes nothing, for CI |
 | `vyrn dev` | serves a web project and reloads the page after each save |
@@ -28,11 +28,24 @@ $ vyrn repl
 [500, 2400]
 ```
 
-Variables and functions stay until you leave with `:quit`. `:help` lists the other commands.
+Variables and functions stay until you leave. These commands start with a colon:
+
+| Command | Effect |
+| --- | --- |
+| `:type prices` | shows the type of an expression without running it |
+| `:load shop.vyrn` | enters the declarations of a file |
+| `:save shop.vyrn` | writes what you entered as a program |
+| `:quit` | leaves |
+
+`it` is the last value. `:help` lists the other commands.
 
 ## Build {#output}
 
-`vyrn build app.vyrn -o app` creates a native executable. This needs `clang` on your machine. `vyrn update --locked` downloads the other tools that a project pins.
+```sh
+vyrn build app.vyrn -o app
+```
+
+This creates a native executable and needs `clang` on your machine.
 
 | Option | Effect |
 | --- | --- |
@@ -42,11 +55,13 @@ Variables and functions stay until you leave with `:quit`. `:help` lists the oth
 | `--native-target v3` | instructions of newer x86-64 processors |
 | `--native-target native` | all instructions of this machine's processor |
 
-Without `--native-target`, the executable runs on x86-64 processors from about 2009 on.
+Without `--native-target`, the executable runs on x86-64 processors from about 2009 on. `vyrn update --locked` downloads the other tools that a project [pins](/tooling/projects.html#toolchain).
 
 ## Fix a move {#fix}
 
-`vyrn fix app.vyrn` adds `.copy()` where a value is used after it was moved. The error message lists other fixes, such as removing a `consume`. These change the signature of a function, and the command does not apply them.
+`vyrn fix app.vyrn` adds `.copy()` where a value is used after it was moved.
+
+The error message can list other fixes, such as removing a `consume`. The command does not apply those, because they change the signature of a function.
 
 ## Ask why {#why}
 
@@ -61,8 +76,19 @@ Without `--native-target`, the executable runs on x86-64 processors from about 2
 
 ## Documentation {#doc}
 
-A comment with `///` above a declaration is its documentation. `vyrn doc` writes the comments of a module as Markdown pages, and `vyrn doc --verify` fails if existing pages are out of date.
+A comment with `///` above a declaration is its documentation.
+
+| Command | Effect |
+| --- | --- |
+| `vyrn doc` | writes the comments of a module as Markdown pages |
+| `vyrn doc --verify` | fails if existing pages are out of date, for CI |
 
 ## Look inside {#emit}
 
-`vyrn emit-gen app.vyrn` prints the code that [generators](/guide/generators.html) produced, and `vyrn emit-wat app.vyrn` prints the compiled WebAssembly as text. `vyrn routes app.vyrn` lists the addresses of a server.
+These commands print what the compiler makes of a program:
+
+| Command | Output |
+| --- | --- |
+| `vyrn emit-gen app.vyrn` | the code that [generators](/guide/generators.html) produced |
+| `vyrn emit-wat app.vyrn` | the compiled WebAssembly as text |
+| `vyrn routes app.vyrn` | the addresses of a server |

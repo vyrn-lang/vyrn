@@ -5,10 +5,12 @@ import { staticHref } from "std/static"
 import { blob } from "./repo"
 import { areas } from "./site"
 import { blurbFrom } from "./meta"
-import { Markup, markupString } from "std/html"
+import { pageHtml } from "./markdown"
+import { siteLink } from "./say"
+import { Markup, markupString, TrustedMarkup } from "std/html"
 import { assert, assertEq } from "std/assert"
 
-export type ApiEntry = { export name: String, export kind: String, export sig: Markup, export prose: Markup, export line: Int64 }
+export type ApiEntry = { export name: String, export kind: String, export sig: Markup, export doc: String, export line: Int64 }
 
 export type ApiModule = { export name: String, export summary: String, export count: Int64, export internal: Bool }
 
@@ -65,6 +67,11 @@ export fn sharedMembers() -> Array<String> {
     return twice
 }
 
+/// A doc comment's Markdown as HTML. It stands under an `h2`, the name of what it is about.
+export fn docHtml(md: String) -> Markup {
+    return TrustedMarkup(pageHtml(md, siteLink, 2))
+}
+
 export fn exportPhrase(n: Int64) -> String {
     return if n == 1 { "1 export" } else { n.toString() + " exports" }
 }
@@ -76,7 +83,8 @@ export fn apiBlurb(m: String) -> String {
     return blurbFrom(docSummary(m), " " + exportPhrase(docCount(m)) + ".")
 }
 
-export fn apiIntro(m: String) -> Markup {
+/// The head of `std/<m>`, as Markdown.
+export fn apiIntro(m: String) -> String {
     return docIntro(m)
 }
 
@@ -155,7 +163,7 @@ test "the reference covers the modules it lists and nothing else" {
     assert(apiKnown("math"))
     assert(!apiKnown("nope"))
     assertEq(apiEntries("nope").length, 0)
-    assertEq(markupString(apiIntro("nope")), "")
+    assertEq(apiIntro("nope"), "")
 }
 
 test "a summary does not repeat the module's own name" {

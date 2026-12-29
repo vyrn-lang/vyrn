@@ -11,7 +11,11 @@ This function multiplies two arrays element by element and adds up the products:
 
 [simddot](../../guide/simddot.vyrn)
 
-An `F32x4` holds four `Float32` values, and `x * y` multiplies the four pairs in one instruction. `lane(0)` to `lane(3)` read the single values. The arrays have five elements, and the second loop handles the one left over after a group of four.
+1. `F32x4.splat(0.0)` Four `Float32` values, all 0.
+2. `let x = F32x4` The next four elements.
+3. `sum += x * y` Multiplies four pairs in one instruction.
+4. `sum.lane(0)` Reads a single value.
+5. `while i < a.length` The elements left over after the last group of four.
 
 ## Types {#types}
 
@@ -21,7 +25,9 @@ An `F32x4` holds four `Float32` values, and `x * y` multiplies the four pairs in
 | `F64x2` | two `Float64` |
 | `I32x4` | four `Int32`, with bit operators and without division |
 
-A comparison of two vectors returns a mask with one yes or no for each lane, which `anyTrue()` and `allTrue()` turn into a `Bool`. The types work on all targets, including the browser. [std/simd](/docs/std/simd.html) lists the methods.
+A comparison of two vectors returns a mask with one yes or no for each lane. `anyTrue()` and `allTrue()` turn it into one answer.
+
+The types work on all targets, including the browser. [std/simd](/docs/std/simd.html) lists the methods.
 
 ## Is it worth it {#measure}
 

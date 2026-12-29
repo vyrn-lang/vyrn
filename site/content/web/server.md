@@ -7,15 +7,21 @@ order: 1
 
 ## Hello {#hello}
 
+A server is a function from a request to a response:
+
+[Each request is one call of `handle`](../../pictures.von#one-request)
+
 [webhello](../../guide/webhello.vyrn)
 
-`vyrn serve` calls `handle` for each request:
+1. `fn handle` `vyrn serve` calls it for each request.
+2. `"hello, ` The status, the content type and the body.
+3. `404` The answer for every other path.
+
+Start it on `http://localhost:8080`, or on another port with `--port 3000`:
 
 ```sh
 vyrn serve site/guide/webhello.vyrn
 ```
-
-The server listens on `http://localhost:8080`. `--port 3000` sets another port.
 
 ```console
 $ curl localhost:8080/greet/Ada
@@ -23,6 +29,8 @@ hello, Ada
 ```
 
 ## The request {#request}
+
+`handle` reads the request through these members:
 
 | Expression | Value |
 | --- | --- |
@@ -34,13 +42,26 @@ hello, Ada
 
 ## The response {#response}
 
-`Response.text(status, type, body)` creates a response with text, and `Response.bytes` one with bytes. `.with(name, value)` adds a header. A header value that contains a line break is refused, because it could add headers of its own.
+A response has a status, a content type and a body. `with` adds a header, for example to send the browser to another address:
+
+[webredirect](../../guide/webredirect.vyrn#webhello)
+
+1. `.with(` The response with one more header.
+
+`Response.bytes(200, "image/png", data)` creates a response from bytes, such as an image.
+
+A header value that contains a line break is refused, because it could add headers of its own.
 
 ## JSON in and out {#json}
 
+A type describes the JSON a request may contain:
+
 [webnotes](../../guide/webnotes.vyrn)
 
-`fromJson<NewNote>` checks the length of the text. A request that fails the check is answered with the list of problems:
+1. `where value.byteLength` The rule for the text: 1 to 80 bytes.
+2. `let mut notes` A variable of the module. It keeps its value between requests and is lost when the server stops.
+3. `fromJson<NewNote>` Reads the body and checks the rule.
+4. `Invalid(issues)` The client receives the list of problems.
 
 ```console
 $ curl localhost:8080/notes -d '{"text":"buy milk"}'
@@ -49,24 +70,31 @@ $ curl localhost:8080/notes -d '{"text":""}'
 [{"key":"validate","path":"text","message":"validation failed for `NewNote.text`"}]
 ```
 
-`notes` is a variable of the module. It keeps its value between requests and is lost when the server stops.
-
 ## Forms and uploads {#forms}
 
 `formOf` from [std/forms](/docs/std/forms.html) reads the fields and files of an HTML form:
 
 [webupload](../../guide/webupload.vyrn)
 
+1. `form.file(` An `Option`, because a client can leave any field out.
+2. `form.field(` A text field.
+3. `e.status` The status that fits the problem.
+
 ```console
 $ curl -F title=Hello -F photo=@site/guide/first.vyrn localhost:8080/
 Hello: 117 bytes
 ```
 
-`field` and `file` return an `Option`, because a client can leave any field out. `photo.fileName` is text from the client. It can contain `../`, and is not safe to use as a path.
+`photo.fileName` is text from the client. It can contain `../`, and is not safe to use as a path.
 
 ## Cookies {#cookies}
 
+This handler counts the visits of each browser:
+
 [websession](../../guide/websession.vyrn)
+
+1. `cookies(req)` The cookies the browser sent.
+2. `lasting(3600)` The browser deletes the cookie after an hour.
 
 The response contains this header:
 
@@ -74,7 +102,11 @@ The response contains this header:
 Set-Cookie: visits=1; Path=/; Max-Age=3600; HttpOnly; Secure; SameSite=Lax
 ```
 
-`HttpOnly`, `Secure` and `SameSite=Lax` are the defaults: scripts cannot read the cookie, it is sent over HTTPS, and POST requests from other sites do not carry it. [std/cookies](/docs/std/cookies.html) lists the fields that change them.
+The last three are defaults, and [std/cookies](/docs/std/cookies.html) lists the fields that change them:
+
+- `HttpOnly`: scripts cannot read the cookie.
+- `Secure`: the cookie is sent over HTTPS only.
+- `SameSite=Lax`: POST requests from other sites do not carry it.
 
 A visitor can edit a cookie. Store a random [token](/howto/passwords.html#tokens) in it, and keep the data on the server.
 
@@ -106,8 +138,12 @@ If a handler panics, the client gets status 500, and the server continues with t
 ./app --port 8080 --host 0.0.0.0
 ```
 
-Without `--host`, it accepts connections from the same machine. After Ctrl+C or a SIGTERM, it finishes the requests it has, for up to 10 seconds.
+- **Address:** without `--host`, it accepts connections from the same machine only.
+- **Stopping:** after Ctrl+C or a SIGTERM, it finishes the requests it has, for up to 10 seconds.
+- **HTTPS:** the server speaks HTTP/1.1 without encryption. Put a proxy such as Caddy or nginx in front of it.
 
-The server speaks HTTP/1.1 without encryption. For HTTPS, put a proxy such as Caddy or nginx in front of it. `compressed` from [std/compress](/docs/std/compress.html) compresses a response, and [std/metrics](/docs/std/metrics.html) counts requests for Prometheus.
-
-To start the server from your own `main`, use [std/serve](/docs/std/serve.html).
+| For | Use |
+| --- | --- |
+| smaller responses | `compressed` from [std/compress](/docs/std/compress.html) |
+| request counts for Prometheus | [std/metrics](/docs/std/metrics.html) |
+| a server started from your own `main` | [std/serve](/docs/std/serve.html) |

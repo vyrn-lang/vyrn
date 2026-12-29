@@ -1407,6 +1407,16 @@ pub struct Law {
     pub params: Vec<String>,
 }
 
+/// What theorems show of a function `p(xs, ys)` of two lists to `Prop`, read
+/// off their statements.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Claims {
+    /// `p(xs, xs)`.
+    pub same: bool,
+    /// `p(xs, ys)` gives `p` of `xs` with two of its elements traded and `ys`.
+    pub trade: bool,
+}
+
 /// The one step of a [`Law`]'s body, by parameter index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -1502,6 +1512,13 @@ pub struct Body {
     /// `vyrn_lower::vcgen` tries them as invariants.
     pub heads: Vec<(NodeId, Vec<HeadTerm>)>,
     pub implied_fns: Vec<(String, crate::ast::FnId, Vec<String>)>,
+    /// Each `modify` parameter a loop's rule reads as `old(xs)`, with the
+    /// name that stands for its value where the body starts. No row reads or
+    /// writes that name.
+    pub starts: Vec<(Name, Name)>,
+    /// Each function to `Prop` of two lists that an atom of the body calls,
+    /// with what its module's theorems show of it.
+    pub claims: Vec<(crate::ast::FnId, Claims)>,
     /// The name `std/order`'s `before` links under, where the program links
     /// it: `vyrn_lower::model` gives each relation of it an order's laws.
     pub before: Option<String>,

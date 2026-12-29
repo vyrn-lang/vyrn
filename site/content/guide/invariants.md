@@ -11,27 +11,27 @@ An invariant is a condition that holds at the start of each turn of a loop. The 
 
 [invariants](../../guide/invariants.vyrn)
 
-In `maxOf`, `all(k in 0..i, xs[k] <= m)` states that `m` is at least as large as all elements read so far, and `any(..)` states that it is one of them. When the loop ends, `i` is `xs.length`, and the two conditions are what the function promises.
+1. `where all(k in 0..xs.length` The promise: the result is at least as large as every element, and is one of them.
+2. `where 1 <= i` The invariant says the same about the elements read so far. At the end of the loop, these are all elements.
+3. `decreases(k)` Proves that the loop ends. The number is at least 0 and gets smaller in each turn.
+4. `-> Int64 where value == n * n` A product of variables needs help to be proved.
+5. `case loop.keeps` Names the step from one turn to the next, and a tactic for it.
 
-The compiler proves an invariant for the first turn and for the step from one turn to the next. A failed proof is a compile error with the line. Invariants are not tested at run time.
-
-## Loops that end {#measure}
-
-`decreases(k)` in `halvings` proves that the loop ends. The number has to be at least 0 and has to get smaller in each turn.
-
-## A proof block {#proof}
-
-`sumOdd` promises `n * n`, and a product of variables is beyond what is proved without help. The `proof` block after the function names the open case and a tactic for it. `loop.keeps` is the step from one turn to the next, and `ring` proves equations of sums and products.
+The compiler proves an invariant twice: for the first turn, and for the step from one turn to the next. A failed proof is a compile error with the line. Invariants are not tested at run time.
 
 [docs/tactics.md](https://github.com/vyrn-lang/vyrn/blob/main/docs/tactics.md) lists the tactics.
 
 ## Facts about order {#sorted}
 
-`lowerBound` is a binary search and requires a sorted array. `sort` promises one:
+A binary search requires a sorted array, and `sort` promises one:
 
 [sortedfacts](../../guide/sortedfacts.vyrn)
 
-`below` passes the condition on to its caller with `sorted<Asc<Int64>>(value)`. Calling it with an array that is not known to be sorted is a compile error. [std/order](/docs/std/order.html) has orders by a field, in reverse, and by several fields.
+1. `where sorted<Asc<Int64>>(value)` Passes the condition on to the caller. Calling `below` with an array that is not known to be sorted is a compile error.
+2. `lowerBound<` The binary search.
+3. `let times = sort` Sorted from here on.
+
+[std/order](/docs/std/order.html) has orders by a field, in reverse, and by several fields.
 
 ## Split a long proof {#helpers}
 

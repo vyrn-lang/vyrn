@@ -7,21 +7,29 @@ order: 2
 
 ## Rules live in types {#rules}
 
-In most languages, a check such as "at least 18" is code that has to be called: a constructor, a schema, a validation function. In Vyrn it can be part of the type. An `Age` is created through the check, and a function that takes an `Age` contains no check of its own.
+In most languages, a check such as "at least 18" is code that has to be called. In Vyrn it can be part of the type, and a function that takes such a value contains no check of its own.
 
-`Age(30)` is checked at compile time, and `Age(5)` does not compile. `Age?(n)` checks a number at run time and returns an `Option<Age>`.
+| Expression | Result |
+| --- | --- |
+| `Age(30)` | an `Age`, checked at compile time |
+| `Age(5)` | a compile error |
+| `Age?(n)` | an `Option<Age>`, checked at run time |
 
 [Validation](../../compare/types.md)
 
 ## Ownership is a word {#intent}
 
-Rust expresses ownership with references and lifetimes. In Vyrn, a parameter is read-only by default, and `modify` or `consume` before its type changes that. There is no lifetime syntax.
+Rust expresses ownership with references and lifetimes. In Vyrn, a parameter is read-only unless `modify` or `consume` stands before its type. There is no lifetime syntax.
 
 [Ownership](../../compare/memory.md)
 
 ## Failure is a value {#failure}
 
-A function that can fail returns a `Result`, and one that may have nothing to return gives an `Option`. `?` returns a failure to the caller.
+Failures and missing values are ordinary results of a function:
+
+- `Result` is the result of a function that can fail.
+- `Option` is the result of one that may have nothing to return.
+- `?` returns a failure to the caller.
 
 [Errors](../../compare/failure.md)
 
@@ -53,7 +61,11 @@ There are no lifetimes and no `unsafe`. The largest difference is how values are
 
 Record types are compared by shape, and a value with extra fields is accepted, as in TypeScript.
 
-The habit to change is assignment. `let b = a` moves an array or a record to `b`, and `a` cannot be used afterwards. Write `a.copy()` to have both. Read [Values](/guide/values.html), then [Ownership](/guide/ownership.html).
+The habit to change is assignment. `let b = a` moves an array or a record, and `a` cannot be used afterwards.
+
+To have both, write `let b = a.copy()`.
+
+Read [Values](/guide/values.html), then [Ownership](/guide/ownership.html).
 
 ## From Go {#go}
 

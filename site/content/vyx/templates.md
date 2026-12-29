@@ -7,15 +7,17 @@ order: 2
 
 ## Values {#values}
 
-`{{ .. }}` inserts the value of an expression as text. The text is escaped. For an attribute, write a colon before the name, and its value is an expression:
-
 ```vyx
 <a class="card" :href="hrefPostsId(post.id)">{{ post.title }}</a>
 ```
 
-Without the colon, as in `class="card"`, the value is plain text. An attribute whose expression is `None` is left out. `disabled`, `checked` and other attributes without a value take a `Bool`.
+| Written | Meaning |
+| --- | --- |
+| `{{ post.title }}` | the value of an expression as text, escaped |
+| `class="card"` | plain text |
+| `:href="…"` | the value of an expression. If it is `None`, the attribute is left out |
 
-Expressions are Vyrn code, and their types are checked.
+Expressions are Vyrn code, and their types are checked. Attributes without a value, such as `disabled`, take a `Bool`.
 
 ## Conditions {#if}
 
@@ -37,11 +39,20 @@ The elements have to follow each other directly. The first one whose condition i
 
 `:key` is required and has to be different for each item. When the order of the list changes, the elements are matched by key, and each row keeps its focus and its [state](/vyx/state.html).
 
-`v-for` on a `<template>` element is a compile error, because browsers do not display the content of `<template>`.
+Write `v-for` on the element that repeats. On a `<template>` it is a compile error, because browsers do not display its content.
 
 ## Markup {#markup}
 
-`v-html` inserts HTML without escaping. Its type is `Markup`, and a `String` is a compile error. `toMarkup(view)` converts a view to `Markup`. `TrustedMarkup("..")` marks a string as safe, and is meant for HTML that does not contain text from users.
+`v-html` inserts HTML without escaping:
+
+```vyx
+<div v-html="article"></div>
+```
+
+A `String` is a compile error here. The value has to be a `Markup`:
+
+- `toMarkup(view)` converts a view.
+- `TrustedMarkup("..")` marks a string as safe. Do not use it for text from users.
 
 ## Spaces and comments {#spaces}
 

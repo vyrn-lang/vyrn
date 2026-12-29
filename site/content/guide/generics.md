@@ -9,7 +9,12 @@ order: 3
 
 [numeric](../../guide/numeric.vyrn)
 
-`T` is taken from the arguments of each call: `Int64`, then `Float64`, then `String`. The bound after the colon lists what the body can do with a `T`. `Num` covers arithmetic and `Ord` covers comparison. A `T` with no bound can be stored, moved and returned.
+1. `<T: Num>` `T` stands for a type, and the bound lists what the body can do with it. `Num` covers arithmetic.
+2. `<T: Ord>` Covers comparison.
+3. `average(3, 8, 2)` `T` is `Int64`, taken from the arguments.
+4. `average(3.0` `T` is `Float64`.
+
+A `T` with no bound can be stored, moved and returned.
 
 Each type gets its own compiled copy of the function. A program that uses a generic function with many types is larger for it.
 
@@ -19,9 +24,15 @@ A record can have type parameters as well:
 
 ```vyrn
 type Pair<A, B> = { first: A, second: B }
+
+impl<A: Show, B: Show> Show for Pair<A, B> {
+    fn toString(self) -> String {
+        return "\{self.first} and \{self.second}"
+    }
+}
 ```
 
-`impl<A: Show, B: Show> Show for Pair<A, B>` implements a protocol for every pair whose parts have it.
+The `impl` covers each pair whose two parts have a `Show` of their own.
 
 ## Sizes in types {#constants}
 
@@ -29,13 +40,20 @@ A parameter with an integer type as its bound is a number, fixed at compile time
 
 [sizes](../../guide/sizes.vyrn)
 
-The type of `last` sets `N` to 3, and the first two values are overwritten. A `Recent<Int64, 8>` is a different type, and passing one where a `Recent<Int64, 3>` is expected is a compile error.
+1. `N: UInt32` A number, not a type.
+2. `r.next % N` Overwrites the oldest value.
+3. `let mut last` Sets `N` to 3.
 
-A size can be computed, as in `SmallArray<T, N + 1>`, and a parameter can have a default, as in `type Pool<T, N: UInt32 = 64>`.
+A `Recent<Int64, 8>` is a different type. Passing one in place of a `Recent<Int64, 3>` is a compile error.
+
+| Form | Meaning |
+| --- | --- |
+| `SmallArray<T, N + 1>` | a computed size |
+| `type Pool<T, N: UInt32 = 64>` | a default size |
 
 ## Containers in general {#constructors}
 
-`map` works on arrays, `Option`, `Result` and streams, through the protocol `Mappable`. A function can take any of them:
+`map` works on arrays, options, results and streams, through the protocol `Mappable`. A function can take any of them:
 
 ```vyrn
 fn double<F<_>: Mappable>(xs: consume F<Int64>) -> F<Int64> {
@@ -43,4 +61,4 @@ fn double<F<_>: Mappable>(xs: consume F<Int64>) -> F<Int64> {
 }
 ```
 
-`F<_>` stands for a type that itself takes one parameter. Application code rarely needs this form. It is meant for libraries.
+`F<_>` stands for a type that itself takes one parameter. This form is meant for libraries, and application code rarely needs it.

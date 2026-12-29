@@ -28,14 +28,24 @@ fn main() -> Int64 {
 }
 ```
 
-It prints 0, which is not in the array. Click left of the line `if x > best {` to set a breakpoint, then click **Debug** above `main`, or press F5. The program stops there in the first turn of the loop. The Variables view shows `xs`, `best` and `x`: `best` is 0, and `x` is -3. No element is above 0, so `best` keeps its first value. It has to start at `xs[0]`.
+It prints 0, which is not in the array. To find out why:
+
+1. Click left of the line `if x > best {`. A red dot marks the breakpoint.
+2. Click **Debug** above `main`, or press F5. The program stops at the breakpoint in the first turn of the loop.
+3. Look at the Variables view. `best` is 0, and `x` is -3.
+
+No element is above 0, and `best` keeps its first value. It has to start at `xs[0]`.
 
 ## Move on {#step}
 
-- Continue (F5) runs to the next breakpoint.
-- Step over (F10) runs to the next line of this function. It treats a call as one step.
-- Step into (F11) enters the call on this line. Calls into `std` count as one step.
-- Step out (Shift+F11) runs until this function returns.
+From a stop, these keys continue the program:
+
+| Key | Command | Runs to |
+| --- | --- | --- |
+| F5 | Continue | the next breakpoint |
+| F10 | Step over | the next line of this function. A call is one step |
+| F11 | Step into | the first line of the function called here. A call into `std` is one step |
+| Shift+F11 | Step out | the return of this function |
 
 The Call Stack view lists the calls that led here. A click on one shows its line and its variables.
 

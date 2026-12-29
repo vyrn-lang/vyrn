@@ -1,0 +1,31 @@
+// The module of a_projection_reads_private_fields.vyrn.
+export type Row<T> = { cells: Array<T> }
+
+export fn row<T>(cells: consume Array<T>) -> Row<T> {
+    return Row { cells: cells }
+}
+
+fn fromEnd<T>(r: Row<T>, i: Int64) -> Int64 {
+    return r.cells.length - 1 - i
+}
+
+impl<T> Index for Row<T> {
+    fn at(read self, i: Int64) -> read T {
+        return self.cells[fromEnd(self, i)]
+    }
+}
+
+impl<T> IndexStore for Row<T> {
+    fn atSet(modify self, i: Int64) -> modify T {
+        return self.cells[fromEnd(self, i)]
+    }
+}
+
+impl<T> Iterate for Row<T> {
+    fn size(self) -> Int64 {
+        return self.cells.length
+    }
+    fn nth(read self, i: Int64) -> read T {
+        return self.cells[fromEnd(self, i)]
+    }
+}

@@ -9,26 +9,39 @@ order: 3
 
 [gpufill](../../guide/gpufill.vyrn)
 
-`device.fill(1000, f)` returns the array `[f(0), f(1), ..., f(999)]`. `Gpu.open()` is `None` on a machine without a GPU, and the `??` then falls back to `Cpu.threads()`, which divides the 1,000 calls between the processor's cores.
+1. `Gpu.open()` The GPU, or `None` on a machine without one. `Cpu.threads()` is the replacement.
+2. `device.fill` Calls the function with 0, 1, 2 and so on up to 999, and stores the results in order.
 
-The other two operations on a device take an array. `device.map(xs, f)` returns `f(x)` for each element `x` of `xs`, and `device.reduce(xs, 0, (a, b) -> a + b)` returns the sum of `xs`.
+[The program is the same with and without a GPU](../../pictures.von#fill)
+
+## Work on an array {#map}
+
+`map` and `reduce` take an array that already exists:
+
+[gpumap](../../guide/gpumap.vyrn#gpufill)
+
+1. `device.map` Calls the function with each element. The result has one number for each square.
+2. `device.reduce` Combines all elements into one value, here their sum. `0` is the sum of an empty array.
 
 ## When the GPU is faster {#faster}
 
-The 1,000 squares above run faster on the CPU. Each call on the GPU has a fixed cost of about half a millisecond, plus the time to copy the result back, and a function has to do more work than that to come out ahead. The table shows times in milliseconds on an RTX 3060 and a Ryzen 5 9600X:
+A GPU wins when each element takes a lot of work and there are many elements. Each call has a fixed cost of about half a millisecond, plus the time to copy the result back.
 
-| Work | Elements | GPU | 12 threads | 1 thread |
-|---|---|---|---|---|
-| 200 loop turns for each element | 16,000 | 0.6 | 0.4 | 1.2 |
-| the same | 4,000,000 | 4 | 49 | 371 |
-| one multiplication and one addition | 4,000,000 | 4.3 | 10.7 | 5.1 |
-| `reduce` that adds | 4,000,000 | 22 | 13 | 0.5 |
+[Shorter is faster. Each group has its own scale. RTX 3060 and Ryzen 5 9600X](../../pictures.von#gpu-times)
 
-The GPU built into the same Ryzen was slower than its 12 threads on the second row. To compare the two on your machine, run the program a second time with `VYRN_GPU=off`.
+The 1,000 squares above are faster on the CPU. To compare the two on your machine, run a program a second time with `VYRN_GPU=off`.
 
 ## What the function can contain {#kernel}
 
-A function passed to `fill`, `map` or `reduce` can compute with integers, `Bool` and `Float32`, and read arrays of these types. `Float64` is not supported. Code that allocates memory, such as building a string or an array, is a compile error:
+The compiler checks each function that is passed to a device:
+
+| Allowed | A compile error |
+| --- | --- |
+| integers, `Bool`, `Float32` | `Float64` |
+| reading an array of these | building a string or an array |
+| `for turn in 0..200` | a `while` loop the compiler cannot prove to end |
+
+This function builds a string:
 
 ```console
 $ vyrn check site/refused/gputext.vyrn
@@ -36,20 +49,21 @@ site/refused/gputext.vyrn:10:0: `fill` takes a `f` whose effects are at most `tr
   fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
 ```
 
-A `while` loop is also an error unless the compiler can prove that it ends. A `for` loop over a range, such as `for turn in 0..200`, always passes this check.
-
 An index out of bounds inside the function stops the program with the usual index error.
 
 ## Float32 {#floats}
 
-Some GPU drivers round `Float32` differently from the CPU. For this reason a function that computes `Float32` needs a `FloatGpu`, and passing one to a `Gpu` is a compile error. `FloatGpu.open()` returns `None` if the driver does not guarantee the CPU's rounding.
+Some GPU drivers round `Float32` differently from the CPU. A function that computes with it therefore needs a `FloatGpu`:
 
-Use `--native-float` when a different last digit is acceptable. In a program built with it, `FloatGpu.open()` skips the check of the driver.
+- `FloatGpu.open()` returns `None` if the driver does not guarantee the CPU's rounding.
+- `--native-float` skips that check. Use it when a different last digit is acceptable.
 
 ## Pick a GPU {#device}
 
-The GPU is reached through its Vulkan driver, which has to be installed. These environment variables change which GPU is used:
+The GPU needs an installed Vulkan driver. Environment variables select it:
 
-- `VYRN_GPU=off` makes `Gpu.open()` return `None`.
-- `VYRN_GPU=Radeon` selects the GPU whose name contains `Radeon`.
-- `VYRN_GPU_LOG=1` prints the device that ran each call.
+| Variable | Effect |
+| --- | --- |
+| `VYRN_GPU=off` | `Gpu.open()` returns `None` |
+| `VYRN_GPU=Radeon` | uses the GPU whose name contains `Radeon` |
+| `VYRN_GPU_LOG=1` | prints the device that ran each call |

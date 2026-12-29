@@ -240,6 +240,9 @@ Pages of the site (`site/content/`) and std's doc comments, whose reader is a us
 - Four shapes turn prose into a template when they repeat: a conclusion after ", so" or ", which"; an absolute for emphasis ("never", "every", "only") that no guarantee backs; "X rather than Y" when no reader assumes Y; a closing reassurance ("and nothing else changes").
 - An example shows one thing, with no second feature beside it. A program of `site/guide/` has its output recorded in a `.stdout` file, which `pagesays` compares with a run.
 - Every code block names its language. A block without one stops the site's build.
+- A paragraph has at most 45 words and two pieces of code; a test of `site/app/density.vyrn` counts them. Parallel facts are a table or a list, a fact about one line of a program is a note on that line, and a second operation gets its own example.
+- An ordered list right after a program is its notes when each item starts with a quoted piece of the program. A link to `b.vyrn#a` marks the lines that `b` adds to `a`.
+- A diagram is data in `site/pictures.von`, drawn in the page's colours. Its caption states what it shows, not its subject.
 
 Comments:
 - The altitude test. A comment sits above the line (the why, what the block does, a gloss of opaque code) or below it (a unit, a range, what empty means, who frees). A comment a reader could write from the line alone is deleted.

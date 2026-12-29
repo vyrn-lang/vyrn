@@ -9,7 +9,7 @@ fn admit(age: Age) {
 fn main() -> Int64 {
     admit(Age(30))
 
-    let typed = 5 // imagine that a user typed it
+    let typed = 5
     if let Some(age) = Age?(typed) {
         admit(age)
     } else {

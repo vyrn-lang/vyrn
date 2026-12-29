@@ -1,0 +1,17 @@
+import { perm } from "std/perm"
+
+/// Trades the ends of `xs`, whose values stay the ones it started with.
+fn swapEnds(xs: modify Array<Int64>) -> Unit where perm(xs, old(xs)) {
+    if xs.length > 1 {
+        let first = xs[0]
+        let last = xs[xs.length - 1]
+        xs[xs.length - 1] = first
+        xs[0] = last
+    }
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

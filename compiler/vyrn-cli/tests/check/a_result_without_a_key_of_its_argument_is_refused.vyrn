@@ -1,0 +1,100 @@
+// Each body leaves out a key of its argument, or may.
+fn x1(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j) ==> value.has(j) {
+    let mut out: Map<Int64, Int64> = [:]
+    for k in m { if k > 1 { out[k] = 1 } }
+    return out
+}
+
+fn x2(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j) ==> value.has(j) {
+    let mut out: Map<Int64, Int64> = [:]
+    for k in m { if k > 1 { break }
+        out[k] = 1 }
+    return out
+}
+
+fn x3(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j) ==> value.has(j) {
+    let mut out: Map<Int64, Int64> = [:]
+    for k in m { if k > 1 { continue }
+        out[k] = 1 }
+    return out
+}
+
+fn x4(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j) ==> value.has(j) {
+    let mut out: Map<Int64, Int64> = [:]
+    for k in m { out[k + 1] = 1 }
+    return out
+}
+
+fn x5(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j) ==> value.has(j) {
+    let mut out: Map<Int64, Int64> = [:]
+    for k in m { out[k] = 1 }
+    let g = out.remove(2)
+    return out
+}
+
+fn x6(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j) ==> value.has(j) {
+    let mut out: Map<Int64, Int64> = [:]
+    for k in m { out[k] = 1
+        out = [:] }
+    return out
+}
+
+fn x7(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j) ==> value.has(j) {
+    let mut out: Map<Int64, Int64> = [:]
+    let ks = m.keys()
+    let mut i = 0
+    while i < ks.length { out[ks[i]] = 1
+        i = i + 2 }
+    return out
+}
+
+fn x8(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j) ==> value.has(j) {
+    let mut out: Map<Int64, Int64> = [:]
+    for k in out { out[k] = 1 }
+    return out
+}
+
+fn x9(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j) ==> value.has(j) {
+    let mut out: Map<Int64, Int64> = [:]
+
+    return out
+}
+
+fn xa(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j) ==> value.has(j) {
+    let mut out: Map<Int64, Int64> = [:]
+    for k in m { out[k] = 1
+        let g = out.remove(1) }
+    return out
+}
+
+fn xc(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j) ==> value.has(j) {
+    let mut out: Map<Int64, Int64> = [:]
+    let o: Map<Int64, Int64> = [9: 1]
+    for k in o { out[k] = 1 }
+    return out
+}
+
+fn xd(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j) ==> value.has(j) {
+    let mut out: Map<Int64, Int64> = [:]
+    for k in m { for q in m { if q > 1 { break } }
+        if k == 1 { out[k] = 1 } }
+    return out
+}
+
+fn xe(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j) ==> value.has(j) {
+    let mut out: Map<Int64, Int64> = [:]
+    for k in m { if let Some(v) = out[k] { out[k] = v } }
+    return out
+}
+
+fn xb(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j) ==> value.has(j) {
+    let mut out: Map<Int64, Int64> = [:]
+    let mut ks = m.keys()
+    let g = ks.pop()
+    for k in ks { out[k] = 1 }
+    return out
+}
+
+fn main() -> Int64 {
+    return 0
+}
