@@ -440,10 +440,6 @@ rules! {
         "`{key}` holds a float, and a `Map` key must hash and compare by equality: `NaN != NaN`, and `+0.0 == -0.0` would hash apart";
     MapKeyNeedsEq { key }
         "`{key}` owns heap or a payload, so a `Map` compares its keys through `impl Eq for {key}`, which it lacks";
-    ChainedProjectionUnresolved {}
-        "the inner projection's result is not a concrete named type \
-        here, so no engine can resolve the chain: bind the inner \
-        access with a `let`, then read through the binding";
     OptionalPlaceTested { name }
         "an optional place is tested for its hit: write \
         `if let Some(x) = ..{name}(..)`; the miss is the `else` arm";
