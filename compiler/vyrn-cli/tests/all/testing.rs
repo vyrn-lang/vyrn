@@ -731,6 +731,40 @@ test "a mock keeps its function's promise" {
 }
 "#;
 
+// A hook around the tests meets no mock and no call of the last one, and a mock it sets
+// ends with it.
+#[test]
+fn a_mock_ends_before_a_hook_after_all_runs() {
+    let src = r#"import { AfterAll, BeforeAll, calls, mock } from "std/test"
+import { assertEq } from "std/assert"
+
+fn next(n: Int64) -> Int64 {
+    return n + 1
+}
+
+@BeforeAll
+test "open" { mock(next, n -> 5) }
+@BeforeAll
+test "warm" { assertEq(next(1), 2) }
+@AfterAll
+test "close" {
+    assertEq(next(1), 2)
+    assertEq(calls(next).length, 1)
+    mock(next, n -> 7)
+}
+@AfterAll
+test "leave" { assertEq(next(1), 2) }
+
+test "a" {
+    mock(next, n -> 9)
+    assertEq(next(1), 9)
+}
+"#;
+    let (code, said) = tested("mock-hooks", src, &[]);
+    assert_eq!(said, "test \"a\" ... ok\n\n1 passed, 0 failed\n");
+    assert_eq!(code, Some(0));
+}
+
 #[test]
 fn a_mock_stands_for_its_function_until_its_test_ends() {
     let dir = scratch("mock-check");

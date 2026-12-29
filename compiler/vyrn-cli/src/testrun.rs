@@ -871,10 +871,19 @@ fn run_bodies(
     };
     let millis = |from: Instant| from.elapsed().as_secs_f64() * 1000.0;
 
+    // A mock and the calls it saw end with the run they are of: each test's, with the
+    // hooks around it, and each hook's around them all.
+    let fresh = |res: &mut wasmrun::Resident| {
+        if mocks {
+            res.call_body(UNMOCK);
+        }
+    };
+
     // Why no test runs, once a hook before all of them failed.
     let mut stopped = None;
     for &k in hooks[0].iter().filter(|_| any) {
         let from = Instant::now();
+        fresh(&mut res);
         if let (None, Some(m)) = (&stopped, enter(&mut res, k)) {
             stopped = Some(m.clone());
             ends(&mut run, k, Status::Failed, m, 1, millis(from));
@@ -897,9 +906,7 @@ fn run_bodies(
         }
         let from = Instant::now();
         let mut once = || {
-            if mocks {
-                res.call_body(UNMOCK);
-            }
+            fresh(&mut res);
             let mut failure = hooks[1].iter().find_map(|&h| enter(&mut res, h));
             if failure.is_none() {
                 failure = match (enter(&mut res, k), plan.fails) {
@@ -937,6 +944,7 @@ fn run_bodies(
     }
     for &k in hooks[3].iter().filter(|_| any) {
         let from = Instant::now();
+        fresh(&mut res);
         if let Some(m) = enter(&mut res, k) {
             ends(&mut run, k, Status::Failed, m, 1, millis(from));
         }

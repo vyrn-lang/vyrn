@@ -246,10 +246,11 @@ test "a new user gets one mail" {
 
 `f` is a declared function or a method, `Users.find`, of any module, std's too.
 `with` is a lambda or a function of `f`'s types that reads its arguments. A second
-`mock` of `f` replaces the first. A mock set in a `@BeforeEach` holds for its test.
+`mock` of `f` replaces the first. A mock set in a `@BeforeEach` holds for its test,
+and one set in a `@BeforeAll` or `@AfterAll` for that hook alone.
 
-`mock` stands for no function that is generic, takes a function or belongs to the
-host: mock one that calls it.
+`mock` stands for no function that is generic or takes a function, alone or in a
+record: mock one that calls it.
 
 ## calls
 
