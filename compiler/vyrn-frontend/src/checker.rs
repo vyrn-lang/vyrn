@@ -499,6 +499,11 @@ use crate::types::INT32;
 /// Only a check says which types enter an `any P`, so a program that holds one
 /// is checked again with those cases added ([`crate::any`]).
 pub fn check_accum_with_sites(program: &mut Program) -> (Appended, Binders, Recorded) {
+    // One at a time, because a call sorts the cases it adds. The check below states again
+    // what a case is refused for.
+    for held in std::mem::take(&mut program.entered) {
+        let _ = crate::any::close(program, &[held]);
+    }
     loop {
         let (mut out, binders, _, derived, mut refused, made) =
             check_accum_inner(program, true, 0, &[]);
@@ -4602,6 +4607,13 @@ impl<'a> Checker<'a> {
             // A literal initializer's range error names the global's line.
             *self.stmt_line.borrow_mut() = g.line;
             let bty = self.unit(|| -> Result<Type, Diagnostic> {
+                if let (Some(_), None, Some(ty)) = (g.held, &g.module, &g.ty) {
+                    self.ensure_type_exists(ty, g.line)?;
+                    return match self.contains_scoped(ty) {
+                        true => Err(cerr!(g.line, ScopedState, ty)),
+                        false => Ok(ty.clone()),
+                    };
+                }
                 // Before typing, so the refusal names the call or read.
                 init_restrictions(
                     &g.init,

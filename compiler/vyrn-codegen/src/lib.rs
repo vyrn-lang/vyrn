@@ -7,6 +7,7 @@ pub mod cglue;
 pub mod debug;
 pub mod direct;
 pub mod paths;
+pub mod session;
 pub mod spirv;
 pub mod toolchain;
 pub mod wasm;

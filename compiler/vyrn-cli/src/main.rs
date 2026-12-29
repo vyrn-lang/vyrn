@@ -22,6 +22,7 @@ use vyrn_codegen::toolchain::find_clang;
 mod nativec;
 mod profile;
 mod remote;
+mod repl;
 mod w2csplit;
 // In the library target because `vyrn-frontend`'s tests run their programs
 // through it too.
@@ -455,6 +456,7 @@ impl Cmd {
 const COMMANDS: &[Cmd] = &[
     cmd("run", Host::Emit, Pos::Program, run_cmd, "compiles and runs; trailing args reach the program's args()", &[]).profiled(),
     cmd("check", Host::Check, Pos::File, check_cmd, "loads, checks and judges the program, runs every generator, and prints ok", &[]),
+    cmd("repl", Host::Emit, Pos::None, repl::repl_cmd, "a prompt: runs each declaration, statement and expression as it is entered, and shows the value", &[]),
     cmd("debug", Host::Emit, Pos::None, debug_cmd, "a debugger an editor drives, over the Debug Adapter Protocol on stdin and stdout: breakpoints, steps, the call stack and variables", &[]),
     cmd("fix", Host::Report, Pos::File, fix_cmd, "applies the `.copy()` a move diagnostic names, in the file given; every other fix on the menu is a decision and is refused", &[]),
     cmd("build", Host::Emit, Pos::File, build, "a native executable: the module through wasm2c and clang (needs wabt and simde under tools/, or $VYRN_WASM2C and $VYRN_SIMDE)", &[
