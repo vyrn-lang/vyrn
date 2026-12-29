@@ -4857,7 +4857,7 @@ impl<'p> Fn_<'_, 'p> {
     }
 
     /// Release the sum payload word at `a + off`, the mirror of [`Fn_::copy_word`]. A `String`
-    /// rides in the word; a wider payload is a pointer to a box.
+    /// rides in the word, and a payload of two words in both; any other is a pointer to a box.
     fn rel_word(
         &mut self,
         m: &mut Log,
@@ -4878,8 +4878,9 @@ impl<'p> Fn_<'_, 'p> {
                     .ins(&Instruction::Call(self.cx.rt.free));
                 Ok(())
             }
-            // An `Array` is the word's low half, released where it lies.
-            Word::Ext(ValType::I32) => {
+            // An `Array` is the word's low half, and a `fn` value is two words: each is
+            // released where it lies.
+            Word::Ext(ValType::I32) | Word::Inline2 => {
                 let p = self.addr_local(b, Place::Local(a), off);
                 self.rel_at(m, b, p, pty, line)
             }
@@ -9610,8 +9611,9 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::I64Store(at(off)));
                 Ok(())
             }
-            // An `Array` is the word's low half, copied where it lies.
-            Word::Ext(ValType::I32) => {
+            // An `Array` is the word's low half, and a `fn` value is two words: each is
+            // copied where it lies.
+            Word::Ext(ValType::I32) | Word::Inline2 => {
                 let p = self.addr_local(b, Place::Local(a), off);
                 self.copy_at(m, b, p, pty, line)
             }
