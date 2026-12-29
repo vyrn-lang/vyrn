@@ -1,0 +1,25 @@
+type Yes = { n: Int64 }
+
+type No = {}
+
+type Seen = Yes | No
+
+fn small(x: Int64) -> Bool { return x < 9 }
+
+fn low(n: Int64 where small(value)) -> Int64 { return n }
+
+fn find(n: Int64) -> Seen where value == No ==> small(n) {
+    return Yes { n: n }
+}
+
+fn none(o: modify Seen) { o = No {} }
+
+/// `none` makes another `No` than the one `find` states something of.
+fn go(n: Int64) -> Int64 {
+    let mut o = find(n)
+    none(o)
+    match o { No => { return low(n) }, Yes(_) => {} }
+    return 0
+}
+
+fn main() -> Int64 { return go(20) }

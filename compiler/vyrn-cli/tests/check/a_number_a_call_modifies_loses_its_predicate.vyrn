@@ -1,0 +1,19 @@
+fn small(x: Int64) -> Bool { return x < 9 }
+
+fn low(n: Int64 where small(value)) -> Int64 { return n }
+
+fn set(b: modify Bool) { b = true }
+
+fn grow(n: modify Int64) { n = 99 }
+
+/// `grow` writes `n` after the test.
+fn go(k: Int64) -> Int64 {
+    let mut n = k
+    if small(n) {
+        grow(n)
+        return low(n)
+    }
+    return 0
+}
+
+fn main() -> Int64 { return go(20) }
