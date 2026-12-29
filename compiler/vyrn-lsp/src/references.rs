@@ -39,6 +39,7 @@ pub fn handle(
                 .ok_or_else(|| format!("`{file}` declares this name and cannot be read"))?;
             let decl = vyrn_frontend::rename::Target {
                 file,
+                decl: name.clone(),
                 name,
                 line: site.line,
                 col: site.col,

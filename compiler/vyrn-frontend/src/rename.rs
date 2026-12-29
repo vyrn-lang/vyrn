@@ -19,6 +19,9 @@ use crate::{Analysis, RefRange, SymbolKind};
 pub struct Target {
     /// The declaring file, as a slash path.
     pub file: String,
+    /// The declaration as the symbol map names it: `Sq.twice` for a method.
+    pub decl: String,
+    /// The name as the source writes it: `twice`.
     pub name: String,
     pub line: usize,
     pub col: usize,
@@ -80,7 +83,10 @@ pub fn target_at(
     }
     Ok(Target {
         file: file.to_string(),
-        name: decl.name.clone(),
+        name: (analysis.tokens.iter())
+            .find(|t| (t.line, t.col) == (decl.line, decl.col))
+            .map_or_else(|| decl.name.clone(), |t| t.text.clone()),
+        decl: decl.name.clone(),
         line: decl.line,
         col: decl.col,
         end_col: decl.end_col,
@@ -128,7 +134,7 @@ fn derive_generated(generated: &str, old: &str, new: &str) -> Option<String> {
 
 /// The generated symbols among `maps` that stand for `target`.
 ///
-/// Map entries match on the declaration's `(name, file)`, never its line: the
+/// Map entries match on the declaration's `(decl, file)`, never its line: the
 /// map's line is baked when the root last generated, and an edit above the
 /// declaration moves the live line. A module cannot declare two same-named
 /// top-level items, so the name is unambiguous.
@@ -136,7 +142,7 @@ fn derived<'a>(
     target: &'a Target,
     maps: &'a [MappedSymbol],
 ) -> impl Iterator<Item = &'a MappedSymbol> {
-    (maps.iter()).filter(|m| m.decl == target.name && same_file(&m.file, &target.file))
+    (maps.iter()).filter(|m| m.decl == target.decl && same_file(&m.file, &target.file))
 }
 
 /// The spellings a reference to `target` may have in a source: its own name,
@@ -320,6 +326,7 @@ fn f() -> Int64 {\n    return latest()\n}\n";
         assert_eq!(lines_naming(src, &[("api.vyrn", API)], (1, 11)), [1, 1, 3]);
         let target = Target {
             file: "api.vyrn".into(),
+            decl: "recent".into(),
             name: "recent".into(),
             line: 1,
             col: 11,

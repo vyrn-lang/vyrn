@@ -8350,6 +8350,27 @@ fn references_follow_a_method_and_a_field_across_files() {
     let _ = client.child.kill();
 }
 
+/// The outline names a type's own method `Square.twice`, and its source writes
+/// `twice`.
+#[test]
+fn renaming_a_types_own_method_reaches_its_call_in_another_file() {
+    let shapes = "export type Square = { export side: Int64 }\n\
+impl Square { fn twice(self) -> Int64 { return self.side * 2 } }\n";
+    let main = "import { Square } from \"./shapes\"\n\
+fn main() -> Int64 { return Square { side: 2 }.twice() }\n";
+    let dir = project_of(&[("shapes.vyrn", shapes), ("main.vyrn", main)]);
+    let mut client = spawn_client();
+    let uri = file_uri(&dir.join("shapes.vyrn"));
+    did_open(&mut client, &uri, "vyrn", shapes);
+    let (changes, err) = rename_at(&mut client, &uri, 1, 18, "double");
+    assert!(err.is_none(), "{err:?}");
+    assert_eq!(edits_for(&changes, "shapes.vyrn"), ["1:17=double"]);
+    assert_eq!(edits_for(&changes, "main.vyrn"), ["1:47=double"]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = client.child.kill();
+}
+
 /// A file that names the declaration and does not load gives what it can, and a
 /// warning names it. A rename refuses, because it would leave that file behind.
 #[test]
