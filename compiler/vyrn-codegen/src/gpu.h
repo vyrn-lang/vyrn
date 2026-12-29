@@ -13,9 +13,12 @@
 #define VYRN_ENTRY "main"
 /* What a module built with `--native-float` names in its OpModuleProcessed. */
 #define VYRN_NATIVE "native-float"
-/* The bindings a kernel writes; it reads every other. The slots hold whether a lane failed. */
+/* The bindings of the slots, which hold whether a lane failed, and of the results. */
 #define VYRN_SLOTS 0
 #define VYRN_RESULTS 1
+/* How a kernel runs: with this bit its results stay on the device. Bit `b` above it says that
+   the kernel changes the array of binding `b` in place; one with such an array has no results. */
+#define VYRN_KEEP 1
 /* The most buffers one kernel binds: what every Vulkan device allows a stage. */
 #define VYRN_MOST_SPANS 16
 /* The groups in one row of a dispatch: the most every device allows. */
@@ -42,10 +45,11 @@ struct vyrn_gpu_span {
 };
 
 /* Runs `groups` groups of the module `code` with `spans` bound in order, and writes the
-   results back, or with `keep` holds them on the device under their key; 0 where no device
-   could, and then nothing is written. A span the device holds is not copied. One thread at a
-   time, here and below. */
-int vyrn_gpu_run(const uint8_t* code, size_t len, const struct vyrn_gpu_span* spans, uint32_t count, uint32_t groups, int keep);
+   results back, or with VYRN_KEEP in `how` holds them on the device under their key; 0 where
+   no device could, and then nothing is written. An array changed in place is written back
+   unless a lane failed. A span the device holds is not copied. One thread at a time, here and
+   below. */
+int vyrn_gpu_run(const uint8_t* code, size_t len, const struct vyrn_gpu_span* spans, uint32_t count, uint32_t groups, uint32_t how);
 
 /* Holds a copy of `span` on the device, under its key; 0 where no device could. */
 int vyrn_gpu_send(const struct vyrn_gpu_span* span);

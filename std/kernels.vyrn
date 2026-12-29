@@ -47,7 +47,7 @@ impl Lanes for Turns {
     }
 }
 
-/// `n` turns, on at most `jobs` threads.
+/// `n` turns, on at most `jobs` threads, or on a device's lanes where `jobs` is below 0.
 export to "std/gpu" fn turnsOf(n: Int64, jobs: Int64) -> Turns where value.count == n {
     if n > 2147483648 {
         panic("a loop has at most 2^31 turns")

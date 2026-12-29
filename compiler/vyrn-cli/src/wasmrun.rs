@@ -969,7 +969,7 @@ fn link_gpu(linker: &mut wasmtime::Linker<Host>) -> wasmtime::Result<()> {
          spans: i32,
          count: i32,
          groups: i32,
-         keep: i32|
+         how: i32|
          -> i32 {
             let Some(mem) = c.data().wasi.mem else {
                 return 0;
@@ -984,7 +984,7 @@ fn link_gpu(linker: &mut wasmtime::Linker<Host>) -> wasmtime::Result<()> {
                 code,
                 spans,
                 groups as u32,
-                keep != 0,
+                how as u32,
             ))
         },
     )?;

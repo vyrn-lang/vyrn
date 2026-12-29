@@ -474,6 +474,7 @@ fn compile_inner(
         oracle,
         sigs: HashMap::new(),
         turns_run: None,
+        devices: vyrn_lower::lanes::Devices::of(&world),
         rt,
         gen,
         generics,
@@ -2131,6 +2132,8 @@ struct Base<'a> {
     /// The function `std/par`'s `runTurns` calls ([`turns::lower_jobs`]), in a program that links
     /// `std/turns`.
     turns_run: Option<u32>,
+    /// Which loops a device's lanes may run.
+    devices: vyrn_lower::lanes::Devices,
     rt: Rt,
     /// The `vyrn_gen` host imports on the generator path. `None` in an ordinary build, where those
     /// builtins are refused by name.
@@ -13936,6 +13939,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(Spec::Traps(_)) => Ok(Type::Never),
                 Some(Spec::HostWait(ret)) => Ok(ret.clone()),
                 Some(Spec::Resumes) => Ok(INT32),
+                Some(Spec::DeviceTurns(_)) => Ok(Type::Int),
                 Some(Spec::Joins) => Ok(Type::string()),
                 Some(Spec::Tasks | Spec::Blocks | Spec::Kernels(_) | Spec::Away(_)) => at
                     .clone()
@@ -14456,8 +14460,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .ins(&Instruction::LocalSet(out));
         let cx = self.cx;
         let code = crate::spirv::called(cx.program, &cx.world, &cx.erased, targets, &of, floats)?;
-        // The host's contract ([`crate::spirv`]): the slots, the results, then each array. The
-        // first lane is 0, and no lane has failed.
         let mut captures = Vec::new();
         for (v, _) in args.get(2..).unwrap_or_default() {
             let ty = cx.sub(&self.core_ty(v, &Type::Int)).into_owned();
@@ -14465,92 +14467,22 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 captures.push((v, path, leaf));
             }
         }
-        let slots = b.alloc(8 * (captures.len() as u32 + 3), 8);
-        let spans = b.alloc(8 * (captures.len() as u32 + 2), 4);
-        let word = |b: &mut Frame, off: u32, v: &dyn Fn(&mut Frame)| {
-            b.slot(off);
-            v(b);
-            b.ins(&Instruction::I32Store(word_at(0)));
-        };
-        let long = |b: &mut Frame, off: u32, v: &dyn Fn(&mut Frame)| {
-            b.slot(off);
-            v(b);
-            b.ins(&Instruction::I64Store(at(0)));
-        };
-        let mut bound = 2;
-        for (i, (v, path, t)) in (0..).zip(&captures) {
-            // The kernel takes every sequence ([`crate::spirv`]), and each keeps its elements
-            // elsewhere.
-            if self.cx.resolve(t).is_seq() {
-                self.leaf(m, b, v, path, t, line)?;
-                let w = self.walk(b, t, line)?;
-                // One a device holds has a length only here.
-                if self.cx.resolve(t).array_of().is_some() {
-                    arr_count(b, w.data);
-                    b.ins(&Instruction::LocalSet(w.len));
-                }
-                long(b, slots + 8 * i, &|b| {
-                    _ = b.ins(&Instruction::LocalGet(w.len))
-                });
-                word(b, spans + 8 * bound, &|b| {
-                    b.ins(&Instruction::LocalGet(w.data))
-                        .ins(&Instruction::I32Const(w.skip as i32))
-                        .ins(&Instruction::I32Add);
-                });
-                word(b, spans + 8 * bound + 4, &|b| {
-                    b.ins(&Instruction::LocalGet(w.len))
-                        .ins(&Instruction::I32WrapI64)
-                        .ins(&Instruction::I32Const(w.stride as i32))
-                        .ins(&Instruction::I32Mul);
-                });
-                bound += 1;
-                continue;
-            }
-            b.slot(slots + 8 * i);
-            self.leaf(m, b, v, path, t, line)?;
-            // A `Bool` or a narrow integer rides an `i32`, which the slot holds.
-            b.ins(&match self.cx.repr(t, line)?.val() {
-                Some(ValType::I32) => Instruction::I32Store(word_at(0)),
-                Some(ValType::I64) => Instruction::I64Store(at(0)),
-                Some(ValType::F32) => Instruction::F32Store(word_at(0)),
-                _ => return internal("a kernel's capture of no scalar", line),
-            });
-        }
-        let lane = slots + 8 * captures.len() as u32;
-        long(b, lane, &|b| _ = b.ins(&Instruction::I64Const(0)));
-        long(b, lane + 8, &|b| _ = b.ins(&Instruction::LocalGet(n)));
-        long(b, lane + 16, &|b| _ = b.ins(&Instruction::I64Const(0)));
-        word(b, spans, &|b| _ = b.slot(slots));
-        word(b, spans + 4, &|b| {
-            b.ins(&Instruction::I32Const(8 * (captures.len() as i32 + 3)));
-        });
-        word(b, spans + 8, &|b| arr_data(b, out));
-        word(b, spans + 12, &|b| {
-            b.ins(&Instruction::LocalGet(n))
-                .ins(&Instruction::I32WrapI64)
-                .ins(&Instruction::I32Const(size as i32))
-                .ins(&Instruction::I32Mul);
-        });
-        let Some(&host) = self.cx.host.get(GPU_HOST[0]) else {
-            return internal("a kernel run with no host function declared", line);
-        };
-        let len = code.len() as i32;
-        b.hole(m.data(code, 4).0)
-            .ins(&Instruction::I32Const(len))
-            .slot(spans)
-            .ins(&Instruction::I32Const(bound as i32))
-            .ins(&Instruction::LocalGet(n))
-            .ins(&Instruction::I64Const(i64::from(crate::spirv::GROUP) - 1))
-            .ins(&Instruction::I64Add)
-            .ins(&Instruction::I64Const(crate::spirv::GROUP.into()))
-            .ins(&Instruction::I64DivU)
-            .ins(&Instruction::I32WrapI64)
-            .ins(&Instruction::LocalGet(keep))
-            .ins(&Instruction::Call(host))
-            .slot(lane + 16)
-            .ins(&Instruction::I32Load(word_at(0)))
-            .ins(&Instruction::I32GtU)
-            .ins(&Instruction::LocalSet(ran));
+        let types: Vec<Type> = captures.iter().map(|(_, _, t)| t.clone()).collect();
+        self.kernel(
+            m,
+            b,
+            code,
+            &types,
+            Some((out, size)),
+            n,
+            line,
+            &mut |f, m, b, i| {
+                let (v, path, t) = &captures[i];
+                f.leaf(m, b, v, path, t, line)
+            },
+            &|b| _ = b.ins(&Instruction::LocalGet(keep)),
+        )?;
+        b.ins(&Instruction::LocalSet(ran));
         // The length is `n` where the results are here, and the capacity `-n` where they are away.
         b.ins(&Instruction::LocalGet(out))
             .ins(&Instruction::LocalGet(n))
@@ -14572,6 +14504,113 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .ins(&Instruction::I64Store(at(arr_cap())))
             .ins(&Instruction::LocalGet(out));
         Ok(aty)
+    }
+
+    /// Runs the kernel `code` over `n` lanes, and pushes whether it ran and no lane failed. `push`
+    /// pushes the capture of an index of `types`, and `how` what the host's `how` is. The
+    /// results of a kernel that answers any go to the array `results`, by their size.
+    #[allow(clippy::too_many_arguments)]
+    fn kernel(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        code: Vec<u8>,
+        types: &[Type],
+        results: Option<(u32, u32)>,
+        n: u32,
+        line: usize,
+        push: &mut dyn FnMut(&mut Self, &mut Log, &mut Frame, usize) -> Result<(), String>,
+        how: &dyn Fn(&mut Frame),
+    ) -> Result<(), String> {
+        // The host's contract ([`crate::spirv`]): the slots, the results, then each array. The
+        // first lane is 0, and no lane has failed.
+        let slots = b.alloc(8 * (types.len() as u32 + 3), 8);
+        let spans = b.alloc(8 * (types.len() as u32 + 2), 4);
+        let word = |b: &mut Frame, off: u32, v: &dyn Fn(&mut Frame)| {
+            b.slot(off);
+            v(b);
+            b.ins(&Instruction::I32Store(word_at(0)));
+        };
+        let long = |b: &mut Frame, off: u32, v: &dyn Fn(&mut Frame)| {
+            b.slot(off);
+            v(b);
+            b.ins(&Instruction::I64Store(at(0)));
+        };
+        let mut bound = 1 + u32::from(results.is_some());
+        for (i, t) in types.iter().enumerate() {
+            let slot = slots + 8 * i as u32;
+            // The kernel takes every sequence ([`crate::spirv`]), and each keeps its elements
+            // elsewhere.
+            if self.cx.resolve(t).is_seq() {
+                push(self, m, b, i)?;
+                let w = self.walk(b, t, line)?;
+                // One a device holds has a length only here.
+                if self.cx.resolve(t).array_of().is_some() {
+                    arr_count(b, w.data);
+                    b.ins(&Instruction::LocalSet(w.len));
+                }
+                long(b, slot, &|b| _ = b.ins(&Instruction::LocalGet(w.len)));
+                word(b, spans + 8 * bound, &|b| {
+                    b.ins(&Instruction::LocalGet(w.data))
+                        .ins(&Instruction::I32Const(w.skip as i32))
+                        .ins(&Instruction::I32Add);
+                });
+                word(b, spans + 8 * bound + 4, &|b| {
+                    b.ins(&Instruction::LocalGet(w.len))
+                        .ins(&Instruction::I32WrapI64)
+                        .ins(&Instruction::I32Const(w.stride as i32))
+                        .ins(&Instruction::I32Mul);
+                });
+                bound += 1;
+                continue;
+            }
+            b.slot(slot);
+            push(self, m, b, i)?;
+            // A `Bool` or a narrow integer rides an `i32`, which the slot holds.
+            b.ins(&match self.cx.repr(t, line)?.val() {
+                Some(ValType::I32) => Instruction::I32Store(word_at(0)),
+                Some(ValType::I64) => Instruction::I64Store(at(0)),
+                Some(ValType::F32) => Instruction::F32Store(word_at(0)),
+                _ => return internal("a kernel's capture of no scalar", line),
+            });
+        }
+        let lane = slots + 8 * types.len() as u32;
+        long(b, lane, &|b| _ = b.ins(&Instruction::I64Const(0)));
+        long(b, lane + 8, &|b| _ = b.ins(&Instruction::LocalGet(n)));
+        long(b, lane + 16, &|b| _ = b.ins(&Instruction::I64Const(0)));
+        word(b, spans, &|b| _ = b.slot(slots));
+        word(b, spans + 4, &|b| {
+            b.ins(&Instruction::I32Const(8 * (types.len() as i32 + 3)));
+        });
+        if let Some((out, size)) = results {
+            word(b, spans + 8, &|b| arr_data(b, out));
+            word(b, spans + 12, &|b| {
+                b.ins(&Instruction::LocalGet(n))
+                    .ins(&Instruction::I32WrapI64)
+                    .ins(&Instruction::I32Const(size as i32))
+                    .ins(&Instruction::I32Mul);
+            });
+        }
+        let Some(&host) = self.cx.host.get(GPU_HOST[0]) else {
+            return internal("a kernel run with no host function declared", line);
+        };
+        let len = code.len() as i32;
+        b.hole(m.data(code, 4).0)
+            .ins(&Instruction::I32Const(len))
+            .slot(spans)
+            .ins(&Instruction::I32Const(bound as i32))
+            .ins(&Instruction::LocalGet(n))
+            .ins(&Instruction::I64Const(i64::from(crate::spirv::GROUP) - 1))
+            .ins(&Instruction::I64Add)
+            .ins(&Instruction::I64Const(crate::spirv::GROUP.into()))
+            .ins(&Instruction::I64DivU)
+            .ins(&Instruction::I32WrapI64);
+        how(b);
+        b.ins(&Instruction::Call(host))
+            .slot(lane + 16)
+            .ins(&Instruction::I32Load(word_at(0)))
+            .ins(&Instruction::I32GtU);
+        Ok(())
     }
 
     /// [`Fn_::core_call`] with every argument a value.
@@ -14846,6 +14885,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Some(Spec::Blocks) => return self.block_op(m, b, callee, args, ret, hint, line),
             Some(Spec::Kernels(floats)) => {
                 return self.run_lanes(m, b, *floats, targets, args, ret, line)
+            }
+            Some(Spec::DeviceTurns(floats)) => {
+                b.ins(&Instruction::I64Const(-1 - i64::from(*floats)));
+                return Ok(Type::Int);
             }
             Some(Spec::Away(op)) => return self.away_op(m, b, *op, args, line),
             Some(Spec::Joins) => return self.str_join(m, b, args, line),
@@ -18063,6 +18106,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 | Spec::Tasks
                 | Spec::Blocks
                 | Spec::Kernels(_)
+                | Spec::DeviceTurns(_)
                 | Spec::Away(_)
                 | Spec::Logs
                 | Spec::Traps(_),
@@ -18781,6 +18825,7 @@ mod tests {
             debug: false,
             sigs: HashMap::new(),
             turns_run: None,
+            devices: Default::default(),
             gen: None,
             generics: HashMap::new(),
             higher_order: HashMap::new(),

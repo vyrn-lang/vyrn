@@ -167,6 +167,8 @@ gpu	hostHome
 gpu	hostDrop
 gpu	runLanes
 gpu	runFloatLanes
+gpu	laneTurns
+gpu	floatLaneTurns
 grammar.editor	vyrnCheckGrammar
 grammar.editor	vyrnDefinitionGrammar
 grammar.editor	vyrnHoverGrammar
@@ -833,6 +835,7 @@ turns	runSend
 turns	runLand
 turns	runAnswer
 turns	runClose
+turns	unrun
 tw.editor	vyrnClassCallTw
 tw.editor	vyrnStylesheetTw
 tw	tw

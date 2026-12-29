@@ -1,5 +1,6 @@
 /// Runs of a loop's turns on several CPU threads.
 
+import { panic } from "std/assert"
 import { malloc } from "std/runtime"
 import { load32, store32 } from "std/mem"
 import { blockEnd, landing, sendImage, setAside, putBack, waitFor, workers } from "std/par"
@@ -63,4 +64,9 @@ export to "std/kernels" fn runAnswer(root: Int32) -> Int64 {
 /// Puts back what `runOpen` set aside.
 export to "std/kernels" fn runClose(saved: Int32) {
     putBack(saved, false)
+}
+
+/// Ends a program whose GPU ran no lane of a loop no lane of which failed.
+export to "std/kernels" fn unrun() {
+    panic("the GPU did not run a kernel")
 }

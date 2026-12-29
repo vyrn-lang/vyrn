@@ -501,9 +501,17 @@ struct copied {
     uint64_t in, out;
 };
 
-/* `seen` gives the kernel the results' bytes too, so one it leaves shows. With `keep` the
-   results stay on the device, unless a lane failed. */
-static int run(uint32_t device, const char* entry, const uint8_t* code, size_t len, const struct vyrn_gpu_span* spans, uint32_t count, uint32_t groups, int seen, int keep, struct copied* copied) {
+/* What a kernel run as `how` does with binding `b`. */
+enum role { READ, RESULTS, CHANGED };
+static enum role role(uint32_t how, uint32_t b) {
+    if (b && how >> b & 1) return CHANGED;
+    return b == VYRN_RESULTS && how <= VYRN_KEEP ? RESULTS : READ;
+}
+
+/* `seen` gives the kernel the results' bytes too, so one it leaves shows. `how` is
+   `vyrn_gpu_run`'s. */
+static int run(uint32_t device, const char* entry, const uint8_t* code, size_t len, const struct vyrn_gpu_span* spans, uint32_t count, uint32_t groups, int seen, uint32_t how, struct copied* copied) {
+    const int keep = how & VYRN_KEEP;
     find();
     if (device >= g_gpu_count || count > VYRN_MOST_SPANS || count > g_gpus[device].of.limits.maxPerStageDescriptorStorageBuffers) return 0;
     struct gpu* g = &g_gpus[device];
@@ -516,13 +524,14 @@ static int run(uint32_t device, const char* entry, const uint8_t* code, size_t l
     memset(rooms, 0, sizeof rooms);
     int ran = 1;
     for (uint32_t b = 0; ran && b < count; b++) {
-        struct held* h = b > VYRN_RESULTS ? held(spans[b].key) : NULL;
+        const enum role is = role(how, b);
+        struct held* h = b != VYRN_SLOTS && is == READ ? held(spans[b].key) : NULL;
         bound[b] = h ? &h->room : &rooms[b];
         /* An array's length is part of its value, so one of another length is no array held. */
         if (h && h->len != spans[b].len) ran = 0;
         if (h || !ran) continue;
-        ran = make_room(g, &rooms[b], spans[b].len, b != VYRN_RESULTS ? SENT : keep ? KEPT : BACK);
-        if (ran && (seen || b != VYRN_RESULTS)) {
+        ran = make_room(g, &rooms[b], spans[b].len, is == READ ? SENT : keep ? KEPT : BACK);
+        if (ran && (seen || is != RESULTS)) {
             memcpy(rooms[b].at, spans[b].at, spans[b].len);
             copied->in += spans[b].len;
         }
@@ -533,12 +542,15 @@ static int run(uint32_t device, const char* entry, const uint8_t* code, size_t l
         memcpy(slots->at, rooms[VYRN_SLOTS].at, slots->len);
         copied->out += slots->len;
         uint32_t failed = 0;
-        if (keep) memcpy(&failed, slots->at + slots->len - 8, sizeof failed);
+        if (how) memcpy(&failed, slots->at + slots->len - 8, sizeof failed);
         if (keep) {
             ran = failed || hold(g, &spans[VYRN_RESULTS], &rooms[VYRN_RESULTS]);
         } else {
-            memcpy(spans[VYRN_RESULTS].at, rooms[VYRN_RESULTS].at, spans[VYRN_RESULTS].len);
-            copied->out += spans[VYRN_RESULTS].len;
+            for (uint32_t b = 0; !failed && b < count; b++) {
+                if (role(how, b) == READ) continue;
+                memcpy(spans[b].at, rooms[b].at, spans[b].len);
+                copied->out += spans[b].len;
+            }
         }
     }
     for (uint32_t b = 0; b < count; b++) free_room(g, &rooms[b]);
@@ -591,10 +603,10 @@ static const char* name_of(uint32_t device) {
     return device < g_gpu_count ? g_gpus[device].of.deviceName : "no device";
 }
 
-int vyrn_gpu_run(const uint8_t* code, size_t len, const struct vyrn_gpu_span* spans, uint32_t count, uint32_t groups, int keep) {
+int vyrn_gpu_run(const uint8_t* code, size_t len, const struct vyrn_gpu_span* spans, uint32_t count, uint32_t groups, uint32_t how) {
     uint32_t device = chosen();
     struct copied copied = {0};
-    int ran = run(device, VYRN_ENTRY, code, len, spans, count, groups, 0, keep, &copied);
+    int ran = run(device, VYRN_ENTRY, code, len, spans, count, groups, 0, how, &copied);
     if (logs())
         fprintf(stderr, "gpu: %s %s %u groups, copied %llu bytes in and %llu out\n", name_of(device), ran ? "ran" : "did not run", groups, (unsigned long long)copied.in, (unsigned long long)copied.out);
     return ran;

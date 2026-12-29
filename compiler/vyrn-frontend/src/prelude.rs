@@ -1988,6 +1988,8 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("places$moveInto", Spec::Blocks),
             op("runLanes", Spec::Kernels(false)),
             op("runFloatLanes", Spec::Kernels(true)),
+            op("laneTurns", Spec::DeviceTurns(false)),
+            op("floatLaneTurns", Spec::DeviceTurns(true)),
             op("arraySend", Spec::Away(Away::Send)),
             op("arrayHome", Spec::Away(Away::Home)),
             op("arrayCount", Spec::Away(Away::Count)),
@@ -2283,6 +2285,9 @@ pub enum Spec {
     /// an empty array with room for them where none ran it. Holds whether `f` may
     /// compute `Float32`.
     Kernels(bool),
+    /// `std/gpu`'s `laneTurns()`: the `jobs` of a loop whose turns are a GPU's lanes, a number
+    /// below 0. Holds whether a turn may compute `Float32`.
+    DeviceTurns(bool),
     /// An operation of `std/kernels` on an array a device holds.
     Away(Away),
     /// An interpolation's join: two or more operands at `String`, read and

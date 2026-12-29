@@ -78,7 +78,7 @@ starts none, and neither do the shim and a generator, which answer 1 worker.
 `wasmtime run` lacks these imports and refuses such a module.
 
 A module that uses `std/gpu` imports `vyrn_gpu.hostLanes(code, size, spans,
-count, groups, keep) -> ran`, `hostSend(at, size) -> ran`, `hostHome(at, size) ->
+count, groups, how) -> ran`, `hostSend(at, size) -> ran`, `hostHome(at, size) ->
 ran` and `hostDrop(at)` (compiler.md, "A kernel called from a program"). `vyrn
 run` and a native binary run the kernel through the machine's Vulkan driver, on
 a discrete GPU first. `VYRN_GPU=off` uses none, and `VYRN_GPU=<part of a name>`

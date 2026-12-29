@@ -10,10 +10,11 @@
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 
-use vyrn_frontend::ast::{BinOp, Capability, Type};
+use crate::World;
+use vyrn_frontend::ast::{BinOp, Capability, FnId, Type};
 use vyrn_frontend::core::check::{Atom, Guard, Operand, Raises, Side, Verdict};
 use vyrn_frontend::core::{rows, Arg, Body, Lanes, Lit, Name, Op, Place, Rhs, Said, St, Use, Val};
-use vyrn_frontend::prelude::LENGTH;
+use vyrn_frontend::prelude::{Spec, LENGTH};
 use vyrn_frontend::rule;
 
 /// A name and the fields from it to an array.
@@ -373,6 +374,61 @@ impl<'a> Windows<'a> {
             says: says.into(),
         };
         Some((raises, guard))
+    }
+}
+
+/// The functions that may answer turns a device's lanes run ([`Spec::DeviceTurns`]).
+#[derive(Default)]
+pub struct Devices {
+    /// Whether a row is one, of a device without `Float32` and of one with it.
+    reach: [Vec<bool>; 2],
+    any: [bool; 2],
+}
+
+impl Devices {
+    pub fn of(world: &World) -> Devices {
+        let calls = |is: fn(&Spec) -> bool| -> Vec<FnId> {
+            (0..world.fn_rows().len())
+                .map(FnId::nth)
+                .filter(|id| {
+                    (world.body_at(*id)).is_some_and(|b| crate::sends::calls_intrinsic(b, is))
+                })
+                .collect()
+        };
+        let seeds = [
+            calls(|s| matches!(s, Spec::DeviceTurns(false))),
+            calls(|s| matches!(s, Spec::DeviceTurns(true))),
+        ];
+        Devices {
+            any: seeds.each_ref().map(|s| !s.is_empty()),
+            reach: seeds.map(|s| world.callers_closure(s)),
+        }
+    }
+
+    /// Whether a device may run the turns `lanes` of `b`: `Some` of whether each such device
+    /// computes `Float32`. Turns no call of `b` answers may be any device's.
+    pub fn runs(&self, world: &World, b: &Body, lanes: Lanes) -> Option<bool> {
+        let made = |n: Name| {
+            rows(&b.stmts).find_map(|(s, _)| match s {
+                St::Let(m, rhs) if *m == n => Some(rhs),
+                _ => None,
+            })
+        };
+        let of = || {
+            let Some(Rhs::Call { args, .. }) = made(lanes.jobs) else {
+                return None;
+            };
+            let run = match args.first()? {
+                (Arg::Val(Val::Name(n)) | Arg::Place(Place::Name(n)), _) => made(*n)?,
+                _ => return None,
+            };
+            world.summaries().runs(run)
+        };
+        let [plain, floats] = match of() {
+            Some(f) => (self.reach.each_ref()).map(|r| r.get(f.index()) == Some(&true)),
+            None => self.any,
+        };
+        (plain || floats).then_some(!plain)
     }
 }
 

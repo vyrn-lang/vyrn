@@ -26,6 +26,12 @@ pub(super) struct Turns {
     core_key: String,
     owner: String,
     line: usize,
+    /// Where a device's lanes may run them, whether each such device computes `Float32`.
+    device: Option<bool>,
+    /// The arrays they write.
+    writes: Vec<Path>,
+    /// Whether threads can run them. If not, only a device does.
+    threads: bool,
 }
 
 /// A parameter of the loop, and how a job gets it.
@@ -157,18 +163,28 @@ impl<'p> Fn_<'_, 'p> {
         lanes: vyrn_frontend::core::Lanes,
         line: usize,
     ) -> Result<bool, String> {
-        let here = self.cx.turns_run.is_none()
-            || self.cx.debug
-            || self.cx.oracle.is_some()
-            || self.resume.is_some()
-            || !self.fn_binds.is_empty();
-        if here {
+        if self.cx.turns_run.is_none() || self.cx.debug || self.cx.oracle.is_some() {
             return Ok(false);
         }
-        let Some(mut out) = vyrn_lower::lanes::outline(self.body(), lanes) else {
-            return Ok(false);
-        };
         let body = self.body();
+        let device = self.cx.devices.runs(&self.cx.world, body, lanes);
+        // The turns run here where a thread cannot run them; a device's have to be a kernel.
+        let here = |why: &str| match device {
+            Some(_) => Err(format!(
+                "{}a GPU cannot run the `parallel` loop of line {line}: {why}",
+                said_file(body)
+            )),
+            None => Ok(false),
+        };
+        if self.resume.is_some() {
+            return here("the function it is in waits");
+        }
+        if !self.fn_binds.is_empty() {
+            return here("the function it is in takes a function");
+        }
+        let Some(mut out) = vyrn_lower::lanes::outline(body, lanes) else {
+            return here("it reads module state, or an element borrowed before it");
+        };
         out.body
             .params
             .retain(|n| !self.core_unit(&body.names[n.index()].ty));
@@ -177,7 +193,10 @@ impl<'p> Fn_<'_, 'p> {
             let info = &body.names[n.index()];
             let ty = self.cx.sub(&info.ty).into_owned();
             if self.core_place(*n).is_none() || !self.crosses(&ty, &mut Vec::new()) {
-                return Ok(false);
+                return here(&format!(
+                    "`{}` is a function, a task or a stream",
+                    info.source
+                ));
             }
             let agg = matches!(self.cx.repr(&ty, line)?, Repr::Agg(_));
             params.push(Param {
@@ -188,8 +207,12 @@ impl<'p> Fn_<'_, 'p> {
                 ..Param::synth(info.source.clone(), ty)
             });
         }
-        let mut parts = Vec::new();
-        for p in std::mem::take(&mut out.parts) {
+        let parts = std::mem::take(&mut out.parts);
+        let writes = (parts.iter().filter(|p| p.written))
+            .map(|p| p.array.clone())
+            .collect();
+        let mut threads = true;
+        for p in parts {
             let whole = (out.body.params.iter()).any(|n| {
                 (out.paths.iter())
                     .any(|(q, at)| q == n && at.0 == p.array.0 && p.array.1.starts_with(&at.1))
@@ -208,19 +231,27 @@ impl<'p> Fn_<'_, 'p> {
                 self.crosses(&e, &mut Vec::new()) && !(p.written && self.ends(&e))
             });
             match (whole && there && moves, p.written) {
-                (true, _) => parts.push(p),
-                (false, true) => return Ok(false),
+                (true, _) => out.parts.push(p),
+                (false, true) => threads = false,
                 // Read whole.
                 (false, false) => {}
             }
         }
-        out.parts = parts;
+        if !threads {
+            if device.is_none() {
+                return Ok(false);
+            }
+            out.parts.clear();
+        }
         b.ins(&Instruction::LocalGet(match self.core_place(lanes.jobs) {
             Some((Place::Local(l), _)) => l,
-            _ => return Ok(false),
+            _ => return here("how many lanes run it is no number"),
         }))
         .ins(&Instruction::I64Const(1))
-        .ins(&Instruction::I64GtS)
+        .ins(&match device {
+            Some(_) => Instruction::I64Ne,
+            None => Instruction::I64GtS,
+        })
         .ins(&Instruction::If(BlockType::Empty));
         self.depth += 1;
         for (n, p) in out.body.params.iter().zip(&params) {
@@ -262,6 +293,9 @@ impl<'p> Fn_<'_, 'p> {
             core_key: self.core_key.clone(),
             owner: self.owner.clone(),
             line,
+            device,
+            writes,
+            threads,
         });
         b.ins(&Instruction::Call(index)).ins(&Instruction::Else);
         Ok(true)
@@ -488,6 +522,7 @@ const SEND: &str = TURNS_CALLS[3];
 const LAND: &str = TURNS_CALLS[4];
 const ANSWER: &str = TURNS_CALLS[5];
 const CLOSE: &str = TURNS_CALLS[6];
+const UNRUN: &str = TURNS_CALLS[7];
 
 impl Cx<'_> {
     /// The host's function that runs turns in the program's own memory, or the one a trap of
@@ -589,6 +624,16 @@ pub(super) fn lower_turns(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Resu
     let end = (given.iter())
         .position(|g| matches!(g.from, From::End))
         .expect("a count") as u32;
+    if let Some(floats) = t.device {
+        f.on_device(m, &mut b, t, &given, floats, (end, most), run.index)?;
+        if !t.threads {
+            for i in 0..first_part {
+                b.ins(&Instruction::LocalGet(i));
+            }
+            b.ins(&Instruction::Call(run.index)).ins(&Instruction::End);
+            return Ok(b);
+        }
+    }
     let shared = cx.turns_host(0).filter(|_| !cx.profile);
     if let Some(host) = shared {
         let said = b.local(ValType::I32);
@@ -841,10 +886,103 @@ pub(super) fn lower_turns(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Resu
         f.depth -= 1;
         b.ins(&Instruction::End);
     }
+    if t.device.is_some() {
+        f.depth -= 1;
+        b.ins(&Instruction::End);
+    }
     Ok(b)
 }
 
+/// `file: ` of the function of `b`, or nothing for one of the program's file.
+fn said_file(b: &vyrn_frontend::core::Body) -> String {
+    let std = vyrn_frontend::manifest::std_root();
+    let shown = |file: &str| vyrn_frontend::loader::shown_key(file, std.as_deref());
+    (b.file.as_deref()).map_or_else(String::new, |f| format!("{}: ", shown(f)))
+}
+
 impl Fn_<'_, '_> {
+    /// Runs the turns of `t` on a device's lanes where local `most` is below 0, and leaves the
+    /// `else` open. Where a lane fails, no array has changed, and the loop runs here in order to
+    /// the same trap.
+    #[allow(clippy::too_many_arguments)]
+    fn on_device(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        t: &Turns,
+        given: &[Given],
+        floats: bool,
+        (end, most): (u32, u32),
+        run: u32,
+    ) -> Result<(), String> {
+        use crate::spirv::Given as To;
+        let cx = self.cx;
+        let mut body = t.out.body.clone();
+        for (n, p) in body.params.clone().iter().zip(&t.params) {
+            body.names[n.index()].ty = p.ty.clone();
+        }
+        let to: Vec<To> = (given.iter().enumerate())
+            .map(|(i, g)| match g.from {
+                From::First => To::First,
+                From::End => To::End,
+                _ => To::At(t.path(i).clone()),
+            })
+            .collect();
+        let (code, captures) = crate::spirv::turns(
+            cx.program, &cx.world, &cx.erased, &body, &to, &t.writes, floats, t.line,
+        )?;
+        let types: Vec<Type> = captures.iter().map(|c| c.ty.clone()).collect();
+        // The arrays are bound after the slots.
+        let changed = (1..)
+            .zip(captures.iter().filter(|c| c.array))
+            .filter(|(_, c)| c.written)
+            .fold(0, |bits, (binding, _)| bits | 1 << binding);
+        b.ins(&Instruction::LocalGet(most))
+            .ins(&Instruction::I64Const(0))
+            .ins(&Instruction::I64LtS)
+            .ins(&Instruction::If(BlockType::Empty));
+        self.depth += 1;
+        // Turns that write nothing only trap.
+        if changed == 0 {
+            b.ins(&Instruction::I32Const(0));
+        } else {
+            b.ins(&Instruction::LocalGet(end))
+                .ins(&Instruction::I64Const(0))
+                .ins(&Instruction::I64LeS)
+                .ins(&Instruction::If(BlockType::Result(ValType::I32)))
+                .ins(&Instruction::I32Const(1))
+                .ins(&Instruction::Else);
+            self.depth += 1;
+            self.kernel(
+                m,
+                b,
+                code,
+                &types,
+                None,
+                end,
+                t.line,
+                &mut |f, _, b, i| {
+                    let c = &captures[i];
+                    f.project(b, c.param as u32, &given[c.param].ty, &c.path, t.line)
+                },
+                &|b| _ = b.ins(&Instruction::I32Const(changed)),
+            )?;
+            self.depth -= 1;
+            b.ins(&Instruction::End);
+        }
+        b.ins(&Instruction::I32Eqz)
+            .ins(&Instruction::If(BlockType::Empty));
+        for i in 0..given.len() as u32 {
+            b.ins(&Instruction::LocalGet(i));
+        }
+        b.ins(&Instruction::Call(run));
+        if changed != 0 {
+            b.ins(&Instruction::Call(cx.turns(UNRUN)?));
+        }
+        b.ins(&Instruction::End).ins(&Instruction::Else);
+        Ok(())
+    }
+
     /// Repeats `each` over the runs of `size` turns up to local `end`, with the run's bounds in
     /// `lo` and `hi`, and in `id` the address of its word in the block `ids`.
     fn runs(

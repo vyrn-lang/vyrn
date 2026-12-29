@@ -676,6 +676,36 @@ is proved to be there, otherwise the whole array. Such a loop gains when a turn
 computes much more than it reads, as 1,000 turns that count the words of a page
 do.
 
+On a GPU each turn is a lane of a kernel:
+
+```vyrn
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+
+fn main() -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    let mut x = [1, 2, 3]
+    parallel i in dev.lanes(x.length) {
+        x[i] = x[i] * 10
+    }
+    return x[2]
+}
+```
+
+The arrays the loop reads and writes are copied to the GPU, and those it writes
+are copied back. A `DeviceArray` the loop reads is there already. A turn may do
+what a function passed to `dev.fill` may, so it allocates nothing, and the
+elements it reads and writes are integers, `Bool` or, on a `FloatGpu`,
+`Float32`. Any other loop that a GPU may run is refused, also if the machine has
+no GPU:
+
+```
+error: a GPU cannot run the `parallel` loop of line 7: it has `xs`, an array of `String`, which no kernel holds
+```
+
+If a turn traps, the GPU's results are dropped and the loop runs again in order
+on the CPU, up to that trap.
+
 `for` always runs its turns one after another, and takes no `dev.lanes(n)`.
 
 ### Lazy fields

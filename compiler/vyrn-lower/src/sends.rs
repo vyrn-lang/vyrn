@@ -32,7 +32,7 @@ fn call(s: &St) -> Option<&Rhs> {
     }
 }
 
-fn calls_intrinsic(b: &Body, is: fn(&Spec) -> bool) -> bool {
+pub(crate) fn calls_intrinsic(b: &Body, is: fn(&Spec) -> bool) -> bool {
     vyrn_frontend::core::rows(&b.stmts)
         .filter_map(|(s, _)| call(s))
         .any(|r| matches!(r, Rhs::Call { callee, .. } if intrinsic(callee, is)))

@@ -1582,8 +1582,9 @@ pub const PAR_SPEC: &str = "std/par";
 pub const TURNS_SPEC: &str = "std/turns";
 
 /// `std/turns`' functions the emitter calls: how many turns a run has, open an image, a block
-/// of it, send it, take an answer in, end one, and put the heap back.
-pub const TURNS_CALLS: [&str; 7] = [
+/// of it, send it, take an answer in, end one, put the heap back, and end a program whose device
+/// ran no loop.
+pub const TURNS_CALLS: [&str; 8] = [
     "turns$runOf",
     "turns$runOpen",
     "turns$runBlock",
@@ -1591,6 +1592,7 @@ pub const TURNS_CALLS: [&str; 7] = [
     "turns$runLand",
     "turns$runAnswer",
     "turns$runClose",
+    "turns$unrun",
 ];
 
 /// The allocators a program writes, and the regions that use them.

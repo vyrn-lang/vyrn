@@ -951,8 +951,8 @@ gives a lane to each full run and folds the last run and the answers on the CPU.
 instance of its own. The emitter writes that function as a module of
 one kernel into the data segment (`spirv::called`). The captures come before the
 lane, as a lambda's lifted function takes them. The program calls the import
-`vyrn_gpu.hostLanes(code, size, spans, count, groups, keep)` with the address and the
-length of each binding. The host answers 1 where a device ran it. On 0 the
+`vyrn_gpu.hostLanes(code, size, spans, count, groups, how)` with the address and the
+length of each binding, bit 0 of `how` being `keep`. The host answers 1 where a device ran it. On 0 the
 intrinsic answers an empty array. `Gpu.open()` and `FloatGpu.open()` run a kernel
 of one lane and answer `None` on it, so a program knows before its first fill.
 
@@ -988,6 +988,17 @@ buffer whoever chose it, so an allocator other than the runtime's can place thes
 blocks. In a kernel every array is on the device, so the checks of `at` are
 constants there. A worker has none of the buffers: a job that reads such an
 array fails, and the program runs it itself, as any job that fails.
+
+A `parallel` loop whose device may be a `std/gpu` one is a kernel too
+(`spirv::turns`): its body as the threads' function has it (`lanes::outline`),
+with each capture a leaf of a parameter. It has no result binding. An array the
+turns write is bound for writing, the host copies it in, and copies it back if no
+lane failed; bit `b` of `how` names binding `b`. The proof that no two turns
+write one element is the threads' (`Raises::Lane`), so the kernel needs no
+barrier. `lanes::Devices` finds the loops: those whose `lanes` call may reach the
+intrinsic `laneTurns` or `floatLaneTurns`, which `Turns.jobs` carries as -1 or -2
+(`Fn_::on_device`). What a thread cannot have, a loop runs in order; what a GPU
+cannot have is refused, because nothing falls back in silence.
 
 `vyrn why --cost` follows each lambda to the intrinsic (`vyrn-lower/src/sends.rs`)
 and names the arrays a run copies: those of a call's lambdas, and those a callee

@@ -9,9 +9,10 @@ import { Cpu, DeviceArray, Kernels, deviceArray, reduceEnd, reduceRuns, reduceSi
 // fails it on the CPU, where it prints why.
 
 /// Runs the module of `size` bytes at `code` in `groups` groups over `count`
-/// spans, address and length each: 1, or 0 if no GPU ran it. With `keep` the
-/// results stay on the GPU, which holds them as `hostSend` holds an array.
-intrinsic fn hostLanes(code: Int32, size: Int32, spans: Int32, count: Int32, groups: Int32, keep: Int32) -> Int32
+/// spans, address and length each: 1, or 0 if no GPU ran it. With bit 0 of `how`
+/// the results stay on the GPU, which holds them as `hostSend` holds an array.
+/// With bit `b` above it the kernel changes the array of span `b` in place.
+intrinsic fn hostLanes(code: Int32, size: Int32, spans: Int32, count: Int32, groups: Int32, how: Int32) -> Int32
 
 /// Holds a copy of the `size` bytes at `at` on the GPU, for every later run that
 /// reads them: 1, or 0 if no GPU took it.
@@ -32,6 +33,15 @@ intrinsic fn runLanes<T>(n: Int64, keep: Bool, f: fn(Int64) -> T effects trap) -
 /// `runLanes` of an `f` that may compute `Float32`, on a GPU that promises the
 /// CPU's results.
 intrinsic fn runFloatLanes<T>(n: Int64, keep: Bool, f: fn(Int64) -> T effects trap) -> Array<T> effects alloc
+
+/// What `turnsOf` takes for a loop whose turns are lanes of a GPU. The compiler
+/// writes such a loop as a kernel, or refuses it, and copies back each array the
+/// loop writes. A loop with a lane that fails a check runs on the CPU, in order,
+/// and prints why there.
+intrinsic fn laneTurns() -> Int64
+
+/// `laneTurns` of a loop that may compute `Float32`.
+intrinsic fn floatLaneTurns() -> Int64
 
 /// A GPU for kernels of integers and `Bool`.
 export type Gpu = { id: Int64 }
@@ -123,7 +133,7 @@ fn fullRun<T>(xs: Array<T>, at: Int64, f: fn(T, T) -> T effects trap) -> T {
 
 impl Kernels for Gpu {
     fn lanes(self, n: Int64) -> Turns where value.count == n {
-        return turnsOf(n, 1)
+        return turnsOf(n, laneTurns())
     }
 
     fn fill<T>(self, n: Int64, f: fn(Int64) -> T) -> Array<T> {
@@ -169,7 +179,7 @@ impl Kernels for Gpu {
 
 impl Kernels for FloatGpu {
     fn lanes(self, n: Int64) -> Turns where value.count == n {
-        return turnsOf(n, 1)
+        return turnsOf(n, floatLaneTurns())
     }
 
     fn fill<T>(self, n: Int64, f: fn(Int64) -> T) -> Array<T> {

@@ -29,7 +29,7 @@ extern "C" {
         spans: *const Span,
         count: u32,
         groups: u32,
-        keep: c_int,
+        how: u32,
     ) -> c_int;
     fn vyrn_gpu_send(span: *const Span) -> c_int;
     fn vyrn_gpu_home(span: *const Span) -> c_int;
@@ -116,14 +116,15 @@ impl Held {
 
 /// Runs a module of `memory` on the machine's GPU. `code` and `spans` are an address and a
 /// count, of bytes and of `(address, length)` pairs. A span `held` names is not copied, and the
-/// results stay on the GPU where `keep` says so. `false` where none ran it.
+/// results stay on the GPU or an array is changed in place where `how` says so (`gpu.h`).
+/// `false` where none ran it.
 pub fn run(
     held: &Held,
     memory: &mut [u8],
     code: (usize, usize),
     spans: (usize, usize),
     groups: u32,
-    keep: bool,
+    how: u32,
 ) -> bool {
     let Some(code) = code
         .0
@@ -152,10 +153,10 @@ pub fn run(
     }
     let _one = one();
     // SAFETY: the code and each span lie in `memory`, which this call borrows alone. The host
-    // copies the spans one at a time and writes only the results'.
+    // copies the spans one at a time and writes only the results' and those `how` names.
     unsafe {
         let count = bound.len() as u32;
-        vyrn_gpu_run(code, len, bound.as_ptr(), count, groups, keep.into()) != 0
+        vyrn_gpu_run(code, len, bound.as_ptr(), count, groups, how) != 0
     }
 }
 
