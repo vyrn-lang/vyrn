@@ -76,6 +76,21 @@ where a copy is one of memory to memory, best of 9, in microseconds on
 | 65,536 | 6,492 | 3,890 |
 | 1,048,576 | 88,360 | 45,503 |
 
+Twelve kernels in a row, the last a sum, on a Tesla T4 (driver 580, Vulkan), best
+of 11 interleaved runs, in microseconds on 2026-12-29 at 012bd7eb8:
+
+| Elements | `fill` and `reduce` | `keep` and `reduceKept` |
+|---|---|---|
+| 1,000 | 15,712 | 9,562 |
+| 64,000 | 19,634 | 8,927 |
+| 256,000 | 30,405 | 11,226 |
+| 1,000,000 | 128,252 | 40,912 |
+| 4,000,000 | 287,303 | 26,641 |
+
+Each kernel is a call of its own and waits for its end, so twelve cost about 9 ms
+however short they are. The 1,000,000 row was slower than the 4,000,000 row with
+`keep`, and the cause was not looked for.
+
 A loop of the program that adds up 1,048,576 elements takes 512 microseconds over
 a `DeviceArray` and 422 over an array, because each index also asks whether the
 elements are here.
