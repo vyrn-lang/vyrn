@@ -798,6 +798,8 @@ fn check_accum_inner(
     let mut refused: HashSet<String> = HashSet::new();
     let mut in_bodies = 0usize;
 
+    let mut required_asks = Vec::new();
+
     // 1. Collect and validate type declarations.
     let mut types: HashMap<&str, (DeclId, &TypeDecl)> = HashMap::new();
     for (i, t) in program.type_decls.iter().enumerate() {
@@ -1327,10 +1329,14 @@ fn check_accum_inner(
                 bound: &bound,
             };
             for required in requires {
+                let mut asks = Vec::new();
                 let held = crate::prelude::built_in(required, &imp.ty)
                     || program.impls.get(required, &key).is_some()
-                    || implied.holds(required, &imp.ty, &imp.module, &mut Vec::new());
-                if !held {
+                    || implied.holds(required, &imp.ty, &imp.module, &mut asks);
+                if held {
+                    // A proof reads the members of what its protocol requires.
+                    required_asks.extend(asks);
+                } else {
                     out.push(cerr_at!(
                         imp.line,
                         imp.head_span(),
@@ -1686,7 +1692,7 @@ fn check_accum_inner(
     reads.retain(|r| seen.insert(r.clone()));
     let record = acc.record.map(|r| Recorded {
         stored: effects.clone(),
-        asks: acc.asks,
+        asks: required_asks.into_iter().chain(acc.asks).collect(),
         reads,
         trapped: acc.trapped.into_iter().collect(),
         ..r
