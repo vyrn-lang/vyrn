@@ -3338,6 +3338,76 @@ fn main() -> Int64 {
     assert_eq!(audited_run("copybound", src), (Some(0), want.to_string()));
 }
 
+// A generic record's `where` rule is checked wherever a value enters the type or a
+// store changes it: a literal, a field, a `modify` argument, a plain record passed as
+// one, a closure's result, and a copy by a part's own `impl Copy`. A decoder answers an
+// `Issue` for it.
+#[test]
+fn a_generic_record_checks_its_rule() {
+    let head = r#"type Two<T> = { a: T, n: Int64 } where small(n)
+
+type Plain = { a: String, n: Int64 }
+
+type Odd = { n: Int64 }
+
+impl Copy for Odd {
+    fn copy(self) -> Odd { return Odd { n: self.n + 1 } }
+}
+
+type Held<T> = { of: T, n: Int64 } where n <= 3
+
+type Over<T> = { x: Odd, y: T } where x.n <= 3
+
+fn small(n: Int64) -> Bool { return n <= 3 }
+
+fn make<T>(a: consume T, n: Int64) -> Two<T> { return Two { a: a, n: n } }
+
+fn nest<T>(a: consume T, n: Int64) -> Two<Two<T>> { return make(make(a, n), n) }
+
+fn raise(n: modify Int64, by: Int64) { n = n + by }
+
+fn read(t: Two<String>) -> Int64 { return t.n }
+
+fn start() -> Int64 { return "ab".byteLength }
+"#;
+    let fails = [
+        "let t = make(\"a\", start() + 2)",
+        "let t = nest([1], start() + 2)",
+        "let mut t = make([1], start())\n    t.n = start() + 2",
+        "let mut t = make([1], start())\n    raise(t.n, start())",
+        "let p = Plain { a: \"a\", n: start() + 2 }\n    let n = read(p)",
+        "let p = Plain { a: \"a\", n: start() + 2 }\n    let t: Two<String> = p",
+        "let f = (n: Int64) -> Two { a: \"a\", n: n }\n    let n = f(start() + 2).n",
+        "let o = Over { x: Odd { n: start() + 1 }, y: 1 }\n    let c = o.copy()",
+    ];
+    for (k, body) in fails.iter().enumerate() {
+        let src = format!(
+            "{head}\nfn main() -> Int64 {{\n    print(\"runs\")\n    {body}\n    return 0\n}}\n"
+        );
+        let (code, said) = audited_run(&format!("rulefails{k}"), &src);
+        let trapped = said.starts_with("runs\nerror: validation failed: `");
+        assert!(code == Some(1) && trapped, "{body}\n{said}");
+    }
+    let holds = r#"fn main() -> Int64 {
+    let mut t = make("a\{start()}", start())
+    t.n = 9
+    t.a = "b\{start()}"
+    t.n = start() + 1
+    let u = t.copy()
+    let deep = nest([1, 2], start())
+    let h = Held { of: Odd { n: 1 }, n: start() }.copy()
+    let r = fromJson<Two<Int64>>("{\"a\":1,\"n\":2}")
+    let n = match r { Valid(v) => v.n, Invalid(_) => 9 }
+    let w = fromJson<Two<Int64>>("{\"a\":1,\"n\":9}")
+    let m = match w { Valid(_) => 0, Invalid(e) => e.length }
+    print("\{u.a} \{u.n} \{deep.a.a.length} \{h.of.n} \{n} \{m}")
+    return 0
+}
+"#;
+    let ran = audited_run("ruleholds", &format!("{head}\n{holds}"));
+    assert_eq!(ran, (Some(0), "b2 3 2 2 2 1\n".to_string()));
+}
+
 // A union runs the release of the case it holds, once, wherever the union ends,
 // and a pattern takes the value apart only by a written `consume`.
 #[test]

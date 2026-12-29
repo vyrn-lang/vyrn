@@ -2698,8 +2698,7 @@ impl<'a> Cx<'a> {
             return None;
         };
         let proto = &self.world.ownership.proto;
-        let ruled = matches!(ty, Type::Named(n)
-            if self.types.get(n.as_str()).is_some_and(|d| d.predicate.is_some()));
+        let ruled = ftypes::ruled(ty, &self.types);
         if ruled || vyrn_frontend::declared::owns_heap(ty, &self.types) {
             return None;
         }
@@ -5747,8 +5746,9 @@ impl<'p> Fn_<'_, 'p> {
                 };
                 // The predicate reads the base's representation. The recursion ends because a
                 // base is one step nearer a builtin than the name it backs.
-                self.coerce(m, b, from, &decl.base, line)?;
-                self.emit_validation(b, &decl, line)
+                let base = ftypes::resolved(to, &self.cx.types).into_owned();
+                self.coerce(m, b, from, &base, line)?;
+                self.emit_validation(m, b, &decl, to, line)
             }
             // Widening reads the source's signedness; narrowing renormalizes into the target's.
             layout::Rung::Resize => {
@@ -6049,12 +6049,14 @@ impl<'p> Fn_<'_, 'p> {
     /// on the stack.
     fn emit_validation(
         &mut self,
+        m: &mut Log,
         b: &mut Frame,
         decl: &TypeDecl,
+        ty: &Type,
         line: usize,
     ) -> Result<(), String> {
         let name = vyrn_frontend::ctor::ctor_name(&decl.name);
-        if let Some(held) = self.call_generated(b, decl, &name, "constructor", line)? {
+        if let Some(held) = self.call_generated(m, b, decl, ty, &name, "constructor", line)? {
             b.ins(&Instruction::LocalGet(held));
         }
         Ok(())
@@ -6065,12 +6067,14 @@ impl<'p> Fn_<'_, 'p> {
     /// type with no refinement. Scalar bases only: the one caller needs a single-word payload.
     fn predicate_holds(
         &mut self,
+        m: &mut Log,
         b: &mut Frame,
         decl: &TypeDecl,
         line: usize,
     ) -> Result<Option<u32>, String> {
         let name = vyrn_frontend::ctor::pred_name(&decl.name);
-        self.call_generated(b, decl, &name, "predicate", line)
+        let ty = Type::Named(decl.name.as_str().into());
+        self.call_generated(m, b, decl, &ty, &name, "predicate", line)
     }
 
     /// Parks the value on the stack and passes it to the generated function `name`, returning
@@ -6078,8 +6082,10 @@ impl<'p> Fn_<'_, 'p> {
     /// names the function in the refusal.
     fn call_generated(
         &mut self,
+        m: &mut Log,
         b: &mut Frame,
         decl: &TypeDecl,
+        ty: &Type,
         name: &str,
         what: &str,
         line: usize,
@@ -6087,8 +6093,8 @@ impl<'p> Fn_<'_, 'p> {
         if decl.predicate.is_none() {
             return Ok(None);
         }
-        let held = self.park_for_predicate(b, decl, line)?;
-        let Some(sig) = self.cx.sigs.get(name) else {
+        let held = self.park_for_predicate(b, decl, ty, line)?;
+        let Some(sig) = self.rule_sig(m, decl, ty, name) else {
             return internal(
                 &format!(
                     "a `where` clause on `{}` with no {what} in the link",
@@ -6103,15 +6109,31 @@ impl<'p> Fn_<'_, 'p> {
         Ok(Some(held))
     }
 
+    /// The signature of `decl`'s generated function `name` at the instance `ty` is.
+    fn rule_sig(&self, m: &mut Log, decl: &TypeDecl, ty: &Type, name: &str) -> Option<Sig> {
+        let mut solved = HashMap::new();
+        if !decl.type_params.is_empty() {
+            let args = decl.type_params.iter().filter_map(|p| p.bound().arg());
+            let own = Type::App(Head::Decl(decl.name.as_str().into()), args.collect());
+            ftypes::solve_param(&own, &self.cx.sub(ty), &mut solved);
+        }
+        let solved: Vec<(String, Bound)> = solved.into_iter().collect();
+        match self.core_instance(name, Callee::Bound, &solved) {
+            Some((f, targs, subst)) => self.cx.instantiate(m, f, targs, subst).ok(),
+            None => self.cx.sigs.get(name).cloned(),
+        }
+    }
+
     /// Moves the value on the stack into a local. An aggregate base is its address, which is
     /// how a `read` parameter is passed, so one `i32` local holds it.
     fn park_for_predicate(
         &mut self,
         b: &mut Frame,
         decl: &TypeDecl,
+        ty: &Type,
         line: usize,
     ) -> Result<u32, String> {
-        let Some(v) = self.cx.repr(&decl.base, line)?.val() else {
+        let Some(v) = self.cx.repr(ty, line)?.val() else {
             return unsupported(
                 &format!("a `where` clause over the Unit base `{}`", decl.base),
                 line,
@@ -8227,14 +8249,15 @@ impl<'p> Fn_<'_, 'p> {
             return Ok(());
         };
         if row.verdict == Verdict::Kept {
-            let ty = Type::Named(decl.name.clone().into());
+            let ty = self.body().names[n.index()].ty.clone();
             self.core_val(m, b, &Val::Name(n), &ty, line)?;
-            self.emit_validation(b, decl, line)?;
+            self.emit_validation(m, b, decl, &ty, line)?;
             b.ins(&Instruction::Drop);
             return Ok(());
         }
         let pred = vyrn_frontend::ctor::pred_name(&decl.name);
-        let Some(index) = self.cx.sigs.get(&pred).map(|s| s.index) else {
+        let ty = self.body().names[n.index()].ty.clone();
+        let Some(index) = self.rule_sig(m, decl, &ty, &pred).map(|s| s.index) else {
             return internal(&format!("the predicate `{pred}` outside the link"), line);
         };
         // Each field as a `read` argument: a layout crosses as its address.
@@ -8284,9 +8307,10 @@ impl<'p> Fn_<'_, 'p> {
             return Ok(());
         };
         if row.verdict == Verdict::Kept {
-            return self.emit_validation(b, decl, line);
+            let ty = Type::Named(decl.name.as_str().into());
+            return self.emit_validation(m, b, decl, &ty, line);
         }
-        let held = (self.predicate_holds(b, decl, line)?)
+        let held = (self.predicate_holds(m, b, decl, line)?)
             .ok_or_else(|| defect("a rule check of a type with no rule", line))?;
         self.unless_true(m, b, &row);
         b.ins(&Instruction::LocalGet(held));
@@ -9711,17 +9735,14 @@ impl<'p> Fn_<'_, 'p> {
         }
         self.copy_parts(m, b, a, ty, line)?;
         // The part an `impl Copy` answered may break the rule of the type around it.
-        let decl = match ty {
-            Type::Named(n) => self.cx.types.get(n.as_str()),
-            _ => None,
-        };
+        let decl = ftypes::decl_name(ty).and_then(|n| self.cx.types.get(n));
         if let Some(d) = decl.filter(|d| {
             let proto = &self.cx.world.ownership.proto;
             d.predicate.is_some() && self.dup == Dup::Fresh && proto.runs_copy(ty)
         }) {
             let d = d.clone();
             self.push_at(b, a, ty, line)?;
-            self.emit_validation(b, &d, line)?;
+            self.emit_validation(m, b, &d, ty, line)?;
             b.ins(&Instruction::Drop);
         }
         Ok(())
@@ -10290,7 +10311,7 @@ impl<'p> Fn_<'_, 'p> {
         // `predicate_holds` parks the value where the `where` clause binds it, so
         // both halves of the answer are in locals before either store.
         let (held, base_v) = match self.cx.repr(&base, line)? {
-            Repr::Scalar(v) => (self.predicate_holds(b, &decl, line)?, v),
+            Repr::Scalar(v) => (self.predicate_holds(m, b, &decl, line)?, v),
             // Only the record arm of `emit_validation` binds an aggregate base, by field,
             // so no single local can become the payload word. Refuse rather than guess.
             _ => {
@@ -15021,7 +15042,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 (Callee::Named, Val::Name(n)) if integer_rule(&decl) => {
                     self.core_scalar_check(m, b, &decl, *n, line)?
                 }
-                (Callee::Named, _) => self.emit_validation(b, &decl, line)?,
+                (Callee::Named, _) => {
+                    let ty = Type::Named(decl.name.as_str().into());
+                    self.emit_validation(m, b, &decl, &ty, line)?
+                }
                 _ => {}
             }
             return Ok(Type::Named(decl.name.into()));
@@ -16484,7 +16508,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let agg = |t: &Type| matches!(self.cx.repr(t, 0), Ok(Repr::Agg(_)));
         // A record of a validated type is its own: the constructor row after it checks its
         // cross-field `where`, or the checker proved it.
-        let own = matches!(ctor, Ctor::Record(name, _) if *self.cx.sub(ty) == Type::Named(name.clone().into()));
+        let own = matches!(ctor, Ctor::Record(name, _) if ftypes::decl_name(&self.cx.sub(ty)) == Some(name));
         // An `Array` literal is its block's address, a scalar this walk builds the same way.
         let block = self.cx.resolved(ty).array_of().is_some();
         if !((agg(ty) || block) && (own || !self.checks(ty))) {
@@ -17107,7 +17131,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .types
             .get(callee)
             .filter(|d| d.predicate.is_some())?;
-        matches!(self.cx.repr(&decl.base, 0), Ok(Repr::Agg(_))).then(|| (decl.clone(), n))
+        matches!(self.cx.repr(&body.names[n.index()].ty, 0), Ok(Repr::Agg(_)))
+            .then(|| (decl.clone(), n))
     }
 
     /// The signature this walk calls a [`Callee::Fn`] through; `None` for a callee whose
@@ -17611,8 +17636,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// Whether `t`, under this instance's type arguments, names a declaration with a `where`
     /// clause, so a value of it is checked where it is made or stored.
     fn checks(&self, t: &Type) -> bool {
-        matches!(&*self.cx.sub(t), Type::Named(n)
-            if self.cx.types.get(n.as_str()).is_some_and(|d| d.predicate.is_some()))
+        ftypes::ruled(&self.cx.sub(t), &self.cx.types)
     }
 
     /// Whether every statement of `ss` is one [`Fn_::core_stmts`] reads.

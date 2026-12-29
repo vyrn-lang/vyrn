@@ -169,6 +169,9 @@ pub struct Ownership {
     /// The type of each value a built body copies by an `impl Copy`, whose
     /// generic instances the lowering follows. Empty before `augment`.
     pub copied: Vec<Type>,
+    /// The generic record types with a `where` rule the program holds values of, at
+    /// the arguments it holds them at: the check of each is a function to build.
+    pub ruled: Vec<Type>,
 }
 
 /// Per frame ([`crate::core::Body::id`]), each callee name that may store
@@ -234,6 +237,7 @@ pub fn analyze(program: &Program, record: std::sync::Arc<crate::checker::Recorde
         record,
         state_callees: HashMap::new(),
         copied: Vec::new(),
+        ruled: Vec::new(),
         accumulators: Default::default(),
     }
 }

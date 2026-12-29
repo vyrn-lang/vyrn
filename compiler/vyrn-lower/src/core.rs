@@ -3121,16 +3121,13 @@ impl<'a> Builder<'a> {
             ));
             parts.push(Val::Name(t));
         }
-        let spelled = match to {
-            Type::Named(s) => s.clone(),
-            t => t.to_string().into(),
+        let spelled = match vyrn_frontend::types::decl_name(to) {
+            Some(s) => s.to_string(),
+            None => to.to_string(),
         };
         let r = self.temp(to.clone(), line);
         let fields = tf.into_iter().map(|(f, _)| f).collect();
-        out.push(St::Let(
-            r,
-            Rhs::Make(Ctor::Record(spelled.to_string(), fields), parts),
-        ));
+        out.push(St::Let(r, Rhs::Make(Ctor::Record(spelled, fields), parts)));
         out.extend(rule.map(|to| rule_check(to, r, line)));
         if owns {
             let holes = taken.iter().map(|f| format!(".{f}")).collect();
@@ -5545,8 +5542,7 @@ impl<'a> Builder<'a> {
                     let Some(vty) = node_ty(self.own, value.id()) else {
                         return Ok(());
                     };
-                    let validated = matches!(fty, Type::Named(n)
-                        if decls.get(n.as_str()).is_some_and(|d| d.predicate.is_some()));
+                    let validated = vyrn_frontend::types::ruled(fty, decls);
                     let fits = match validated {
                         true => vyrn_frontend::types::assignable(&vty, fty, &self.reads()),
                         false => vyrn_frontend::types::coercible(&vty, fty, &self.reads()),
@@ -10597,8 +10593,7 @@ impl<'a> Builder<'a> {
         let recv = self.ty_of(args.first()?).ok()?;
         let mut ruled = false;
         walk_type(&recv, &mut |t| {
-            ruled |= matches!(t, Type::Named(n)
-                if decls.get(n.as_str()).is_some_and(|d| d.predicate.is_some()));
+            ruled |= vyrn_frontend::types::ruled(t, decls);
         });
         if !ruled {
             record_fields(&self.body.names[n.index()].ty, decls)?;
@@ -12375,8 +12370,8 @@ fn ruled_steps(own: &Owned, ty: &Type, path: &[&Place]) -> Vec<(usize, String)> 
     let mut out = Vec::new();
     let mut at = Cow::Borrowed(ty);
     for (k, step) in path.iter().enumerate() {
-        if let Type::Named(n) = &*at {
-            let pred = decls.get(n.as_str()).and_then(|d| d.predicate.as_ref());
+        if let Some(n) = vyrn_frontend::types::decl_name(&at) {
+            let pred = decls.get(n).and_then(|d| d.predicate.as_ref());
             if let (Some(pred), Some(fields)) =
                 (pred, vyrn_frontend::types::record_fields(&at, decls))
             {
@@ -12956,11 +12951,13 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         }
     }
     let mut copied: Vec<Type> = Vec::new();
+    let mut ruled: Vec<Type> = Vec::new();
     // Each `impl` projection's body, built before the judgment.
     for (p, top) in &places {
         match top {
             Ok(top) => {
                 copied.extend(copied_types(top));
+                ruled_types(top, own, &mut ruled);
                 crate::world::add_callees(top, &by_name, calls.entry(p.id).or_default());
                 typed(program, own, &mut r, top, &p.func.module, true, None);
             }
@@ -12972,6 +12969,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         match top {
             Ok(top) => {
                 copied.extend(copied_types(&top));
+                ruled_types(&top, own, &mut ruled);
                 crate::world::add_callees(&top, &by_name, calls.entry(at).or_default());
                 typed(program, own, &mut r, &top, file, true, None);
             }
@@ -12992,6 +12990,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         match build_from(program, own, &own.proto, &w.fns, &mut names, &source) {
             Ok(top) => {
                 copied.extend(copied_types(&top));
+                ruled_types(&top, own, &mut ruled);
                 let at = program.source_id(SourceBody::TypeDecl(i));
                 crate::world::add_callees(&top, &by_name, calls.entry(at).or_default());
                 typed(program, own, &mut r, &top, &d.module, true, None);
@@ -13027,7 +13026,8 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     drop(owing);
     let placed: Vec<Release> = added.iter().flat_map(|(_, rows)| rows).cloned().collect();
     copied.extend((built.iter().chain(&outside).flatten()).flat_map(copied_types));
-    own.copied = copied;
+    (built.iter().chain(&outside).flatten()).for_each(|b| ruled_types(b, own, &mut ruled));
+    (own.copied, own.ruled) = (copied, ruled);
     let mut dispatches = crate::dispatches_new(&placed, own, &by_name, &had);
     w.late = dispatches;
     for (f, rows) in added {
@@ -13130,6 +13130,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             if let Ok(mut top) = build_in(program, inst, own, &own.proto, &w.fns, &mut names) {
                 w.fns.number(&mut top);
                 own.copied.extend(copied_types(&top));
+                let mut ruled = std::mem::take(&mut own.ruled);
+                ruled_types(&top, own, &mut ruled);
+                own.ruled = ruled;
                 crate::world::add_callees(&top, &by_name, calls.entry(inst.func_id).or_default());
                 let mut rows = Added::new();
                 let frames = placements(&top, &own.state_callees);
@@ -13182,6 +13185,20 @@ fn copied_types(top: &Body) -> Vec<Type> {
     let mut out = Vec::new();
     frame(top, &mut out);
     out
+}
+
+/// Adds to `out` the type of each name of `top` that is a generic record with a
+/// `where` rule. A value enters such a type at a literal, a copy or a crossing, and
+/// each gives a name the type, here or as a parameter of the body it is passed to.
+fn ruled_types(top: &Body, own: &Ownership, out: &mut Vec<Type>) {
+    let decls = own.proto.types();
+    top.lambdas.iter().for_each(|l| ruled_types(l, own, out));
+    for i in &top.names {
+        let generic = matches!(i.ty, Type::App(..));
+        if generic && vyrn_frontend::types::ruled(&i.ty, decls) && !out.contains(&i.ty) {
+            out.push(i.ty.clone());
+        }
+    }
 }
 
 /// One body `augment` builds: an instance, or a `test` or `bench` body.

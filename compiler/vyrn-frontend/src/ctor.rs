@@ -79,20 +79,37 @@ pub fn constructors(types: &[TypeDecl]) -> Vec<Function> {
         if decl.predicate.is_none() {
             continue;
         }
-        // A generic validated type has no single base: its predicate is written over
-        // type parameters. The backends check it at the boundary instead.
-        if !decl.type_params.is_empty() {
+        // A generic record's functions are generic too. A value type (`Key<m>`)
+        // is erased, so nothing constructs one.
+        if !decl.type_params.is_empty() && !matches!(decl.base, Type::Record(_)) {
             continue;
         }
         // Each states its declaration's lines, so it belongs to the declaration's module.
-        for f in [predicate_fn(decl), constructor_fn(decl)] {
+        let read = read_params(decl);
+        for (f, params) in [
+            (predicate_fn(decl), read),
+            (constructor_fn(decl), decl.type_params.clone()),
+        ] {
             out.push(Function {
                 module: decl.module.clone(),
+                type_params: params,
+                type_bounds: decl.type_bounds.clone(),
                 ..f
             });
         }
     }
     out
+}
+
+/// The type parameters of `decl` that its fields name, which a call of the
+/// predicate solves from the fields.
+fn read_params(decl: &TypeDecl) -> Vec<TypeParam> {
+    let mut solved = HashMap::new();
+    crate::types::solve_param(&decl.base, &decl.base, &mut solved);
+    (decl.type_params.iter())
+        .filter(|p| solved.contains_key(&p.name))
+        .cloned()
+        .collect()
 }
 
 /// `fn where$p<Name>(binds..) -> Bool { return <the where clause> }`, whose
@@ -116,10 +133,17 @@ fn predicate_fn(decl: &TypeDecl) -> Function {
 fn constructor_fn(decl: &TypeDecl) -> Function {
     let value = Expr::var("value", 0);
     let holds = Expr::call(pred_name(&decl.name), pred_args(decl, value), 0);
+    // A generic one at its name, so that the argument of a call fixes each
+    // parameter, read by a field or not.
+    let args = decl.type_params.iter().filter_map(|p| p.bound().arg());
+    let over = match decl.type_params.is_empty() {
+        true => decl.base.clone(),
+        false => Type::App(Head::Decl(decl.name.as_str().into()), args.collect()),
+    };
     let fail = failure(decl, 0);
     Function::synth(
         ctor_name(&decl.name),
-        vec![Param::synth("value", decl.base.clone())],
+        vec![Param::synth("value", over)],
         Type::Unit,
         vec![Stmt::If {
             id: Id::NEW,

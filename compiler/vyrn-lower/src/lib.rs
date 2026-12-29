@@ -1661,8 +1661,9 @@ fn run_at<'f>(
     }
 }
 
-/// The generic `copy` instances the program's copies run
-/// ([`vyrn_frontend::own::Ownership::copied`]). A function value names none: the
+/// The generic instances the program's copies run
+/// ([`vyrn_frontend::own::Ownership::copied`]), and the ones that check a `where`
+/// rule ([`vyrn_frontend::own::Ownership::ruled`]). A function value names none: the
 /// row that made it copied its captures.
 fn copies<'f>(
     own: &vyrn_frontend::own::Ownership,
@@ -1673,6 +1674,10 @@ fn copies<'f>(
         (own.proto).parts(vyrn_frontend::declared::Walk::Copy, ty, &mut |f, at| {
             run_at(f, at, by_name, &mut out)
         });
+    }
+    for ty in &own.ruled {
+        let name = vyrn_frontend::types::decl_name(ty).expect("a declared type");
+        run_at(&vyrn_frontend::ctor::ctor_name(name), ty, by_name, &mut out);
     }
     out
 }

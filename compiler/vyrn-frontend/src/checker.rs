@@ -3316,12 +3316,9 @@ impl<'a> Checker<'a> {
     /// runtime check; a string literal into an island type is noted.
     fn prove_coercion(&self, expr: &Expr, to: &Type, line: usize) -> Result<(), Diagnostic> {
         self.note_island(expr, to);
-        let decl = match to {
-            Type::Named(n) => match self.decl(n) {
-                Some(d) if d.predicate.is_some() => d,
-                _ => return Ok(()),
-            },
-            _ => return Ok(()),
+        let decl = crate::types::decl_name(to).and_then(|n| self.decl(n));
+        let Some(decl) = decl.filter(|d| d.predicate.is_some()) else {
+            return Ok(());
         };
         let pred = decl.predicate.as_ref().unwrap();
         match crate::validate::constant_verdict(expr, decl) {
@@ -4541,8 +4538,7 @@ impl<'a> Checker<'a> {
                 impls.any(|i| dispatches_on(&i.ty, self.types) && self.is_default(bound, i))
             })
         };
-        let ruled =
-            || matches!(ty, Type::Named(n) if self.decl(n).is_some_and(|d| d.predicate.is_some()));
+        let ruled = || crate::types::ruled(ty, self);
         declares(ty) || (declares(base) && (!ruled() || self.only_reads_self(bound)))
     }
 
@@ -5460,7 +5456,7 @@ impl<'a> Checker<'a> {
                     Step::Field(field, at) => {
                         self.note_member(&bty, *line, *at);
                         self.field_visible(&bty, field, "write", *line)?;
-                        let ruled = matches!(&bty, Type::Named(n) if self.decl(n).is_some_and(|d| d.predicate.is_some()));
+                        let ruled = crate::types::ruled(&bty, self);
                         let Some(fty) = crate::types::record_fields(&bty, self).and_then(|fs| {
                             fs.iter().find(|f| &f.name == field).map(|f| f.ty.clone())
                         }) else {
@@ -5471,8 +5467,7 @@ impl<'a> Checker<'a> {
                             return Ok(());
                         }
                         // A predicated field takes only a value of its own type.
-                        let validated = matches!(&fty, Type::Named(n)
-                    if self.decl(n).is_some_and(|d| d.predicate.is_some()));
+                        let validated = crate::types::ruled(&fty, self);
                         if !(if validated {
                             self.assignable(&vty, &fty)
                         } else {
