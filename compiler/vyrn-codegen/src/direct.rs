@@ -4783,6 +4783,10 @@ impl<'p> Fn_<'_, 'p> {
         if let Some(DropKind::Release(f, _)) = self.cx.world.ownership.proto.release_kind(ty) {
             return Ok(Some(Rel::Call(f, ty.clone())));
         }
+        let proto = &self.cx.world.ownership.proto;
+        if (proto.released_whole(&self.cx.sub(ty), &|_| true)).is_some() {
+            return Ok(Some(Rel::Deep(ty.clone(), Vec::new())));
+        }
         let t = self.cx.resolve(ty);
         let bufs = |which: &[usize]| -> Result<Rel, String> {
             let l = self.cx.layout(&t, line)?;
@@ -4934,6 +4938,7 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<(), String> {
         // No region test here: `free` refuses an arena block by its class word, so the walk
         // frees every block and the arena keeps its own.
+        let named = ty;
         let ty = &self.cx.represented(ty);
         match self.cx.resolve(ty) {
             // The elements first, then their buffer, which the walk still reads.
@@ -5039,7 +5044,32 @@ impl<'p> Fn_<'_, 'p> {
                 self.each(m, b, ShapeWalk::Rel, a, count, stride, inner, line)
             }
             Type::Enum(_) => {
+                // A case with its own release ends by it, unless its module took a part of it.
+                let proto = &self.cx.world.ownership.proto;
+                let cases = self.cases_that(named, |c| {
+                    let k = ftypes::decl_name(c).unwrap_or_default();
+                    proto.declares_release(c).is_some()
+                        && !holes
+                            .iter()
+                            .any(|h| h.strip_prefix(k).is_some_and(|r| r.starts_with('.')))
+                });
+                for (tag, case) in &cases {
+                    tag_eq(b, a, *tag as i64);
+                    b.ins(&Instruction::If(BlockType::Empty));
+                    self.depth += 1;
+                    let (rec, _, boxes) = self.case_record(m, b, a, ty, *tag, case, line)?;
+                    for at in boxes {
+                        load_wrapped(b, a, at);
+                        b.ins(&Instruction::Call(self.cx.rt.free));
+                    }
+                    self.rel_at(m, b, rec, case, line)?;
+                    self.depth -= 1;
+                    b.ins(&Instruction::End);
+                }
                 for (tag, name, slots) in self.owning_payloads(true, ty, line)? {
+                    if cases.iter().any(|(t, _)| *t as i64 == tag) {
+                        continue;
+                    }
                     tag_eq(b, a, tag);
                     b.ins(&Instruction::If(BlockType::Empty));
                     self.depth += 1;
@@ -9894,7 +9924,7 @@ impl<'p> Fn_<'_, 'p> {
             // A copy that skipped a boxed payload would share the box, and both copies would
             // release it.
             Type::Enum(_) => {
-                let cases = self.copied_cases(named);
+                let cases = self.cases_that(named, |c| self.own_copy(c).is_some());
                 for (tag, case) in &cases {
                     tag_eq(b, a, *tag as i64);
                     b.ins(&Instruction::If(BlockType::Empty));
@@ -9940,16 +9970,15 @@ impl<'p> Fn_<'_, 'p> {
         }
     }
 
-    /// The cases of the union `ty` that a copy hands to the case's own `impl Copy`, each with
-    /// its tag.
-    fn copied_cases(&self, ty: &Type) -> Vec<(usize, Type)> {
+    /// The cases of the union `ty` that `own` holds of, each with its tag.
+    fn cases_that(&self, ty: &Type, own: impl Fn(&Type) -> bool) -> Vec<(usize, Type)> {
         let ty = self.cx.sub(ty);
         let (Some(cases), Some(vs)) = (ftypes::cases(&ty, &self.cx.types), self.cx.sum_vs(&ty))
         else {
             return Vec::new();
         };
         (cases.iter())
-            .filter(|c| self.own_copy(c).is_some())
+            .filter(|c| own(c))
             .filter_map(|c| {
                 let n = ftypes::decl_name(c)?;
                 Some((vs.iter().position(|v| v.name == n)?, c.clone()))
@@ -9974,6 +10003,39 @@ impl<'p> Fn_<'_, 'p> {
         let Some((f, home)) = self.own_copy(case) else {
             return internal("a case copied by no `impl Copy`", line);
         };
+        let (rec, kept, _) = self.case_record(m, b, a, ty, tag, case, line)?;
+        self.copy_call(m, b, rec, (&f, &home), line)?;
+        for (word, from, t) in kept {
+            b.ins(&Instruction::LocalGet(a));
+            let p = self.offset_local(b, rec, from as i32);
+            if self.word2(&t)? == Word::Inline2 {
+                b.ins(&Instruction::I32Const(word as i32))
+                    .ins(&Instruction::I32Add)
+                    .ins(&Instruction::LocalGet(p));
+                b.copy(self.cx.layout(&t, line)?.size);
+                continue;
+            }
+            self.push_at(b, p, &t, line)?;
+            self.encode_word2(b, &t, line)?;
+            b.ins(&Instruction::I64Store(at(word)));
+        }
+        Ok(())
+    }
+
+    /// The union at `a`, which holds the case `case` at `tag`, as a record of `case` in this
+    /// frame: its address, each stored field's word in the union, offset in the record and
+    /// type, and the words that hold a box, which the record no longer needs.
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn case_record(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        a: u32,
+        ty: &Type,
+        tag: usize,
+        case: &Type,
+        line: usize,
+    ) -> Result<(u32, Vec<(u32, u32, Type)>, Vec<u32>), String> {
         let sum = self.cx.layout(ty, line)?;
         let payload = (self.cx.sum_vs(ty).unwrap_or_default())
             .swap_remove(tag)
@@ -9985,7 +10047,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::LocalSet(rec));
         let stored = ftypes::case_fields(case, &self.cx.types);
         let fields = self.cx.fields(case).unwrap_or_default();
-        let mut kept = Vec::new();
+        let (mut kept, mut boxes) = (Vec::new(), Vec::new());
         for (k, field) in fields.iter().enumerate() {
             let to = l.fields[k];
             let Some(i) = stored.iter().position(|s| s.name == field.name) else {
@@ -10005,8 +10067,11 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&self.cx.store(&field.ty, to));
                 continue;
             };
-            if self.word2(&field.ty)? == Word::Void {
-                continue;
+            let word = sum.fields[self.cx.payload_slot(&payload, i)];
+            match self.word2(&field.ty)? {
+                Word::Void => continue,
+                Word::Boxed => boxes.push(word),
+                _ => {}
             }
             let held = self.bind_payload(b, a, &sum, &payload, i, &field.ty, line, false)?;
             b.ins(&Instruction::LocalGet(rec));
@@ -10022,25 +10087,9 @@ impl<'p> Fn_<'_, 'p> {
                     b.ins(&self.cx.store(&field.ty, to));
                 }
             }
-            kept.push((i, to, field.ty.clone()));
+            kept.push((word, to, field.ty.clone()));
         }
-        self.copy_call(m, b, rec, (&f, &home), line)?;
-        for (i, from, t) in kept {
-            let word = sum.fields[self.cx.payload_slot(&payload, i)];
-            b.ins(&Instruction::LocalGet(a));
-            let p = self.offset_local(b, rec, from as i32);
-            if self.word2(&t)? == Word::Inline2 {
-                b.ins(&Instruction::I32Const(word as i32))
-                    .ins(&Instruction::I32Add)
-                    .ins(&Instruction::LocalGet(p));
-                b.copy(self.cx.layout(&t, line)?.size);
-                continue;
-            }
-            self.push_at(b, p, &t, line)?;
-            self.encode_word2(b, &t, line)?;
-            b.ins(&Instruction::I64Store(at(word)));
-        }
-        Ok(())
+        Ok((rec, kept, boxes))
     }
 
     /// Gives the sum payload word at `a + off` its own heap: a `String` in the word, or a
@@ -17701,7 +17750,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             St::Break { .. } | St::Continue { .. } => true,
             // [`Fn_::core_switch`] needs a scrutinee this walk can take the address of, a tag
             // on every arm, and a place for every payload binder ([`Fn_::core_payload`]).
-            St::Switch { on, arms, site, .. } => {
+            St::Switch { on, arms, .. } => {
                 let Val::Name(n) = on else {
                     return false;
                 };
@@ -17715,11 +17764,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     || self.core_renames( *n).is_some();
                 placed
                     && self.sum_of(&body.names[n.index()].ty).is_some()
-                    // A construct the plan releases WHOLE is one the arm gives
-                    // a slot and a copy of its own, because an arm may build
-                    // over the scratch the scrutinee was left in. The row
-                    // states the release and not the copy.
-                    && !self.releases_whole(*site)
                     && arms.iter().all(|a| {
                         a.test
                             .reads()

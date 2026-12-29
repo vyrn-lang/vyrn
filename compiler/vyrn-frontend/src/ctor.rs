@@ -930,6 +930,10 @@ pub fn forwarded(
     (!derives && !written).then(|| forwarded_to(&cases, program, imp, decl, types))
 }
 
+/// How a given member names the fields of the case it takes apart, which it
+/// builds again before anything reads it.
+pub const REBUILT: &str = "@case";
+
 /// [`forwarded`] over the union's `cases`.
 fn forwarded_to(
     cases: &[Type],
@@ -950,11 +954,12 @@ fn forwarded_to(
     use crate::ast::{ArmBody, Binder, Capability, MatchArm, Pattern};
     let open = crate::any::of(&imp.ty).is_some();
     let protocol = &imp.protocol;
-    let implements = |m: &Type| {
+    let of_role = |m: &Type, protocol: &str| {
         (program.impls.iter()).any(|i| {
             i.protocol == *protocol && crate::types::type_key(&i.ty) == crate::types::type_key(m)
         })
     };
+    let implements = |m: &Type| of_role(m, protocol);
     if let Some(m) = cases.iter().find(|m| !open && !implements(m)) {
         return Err(of(m, format!(" has no impl of `{protocol}`")));
     }
@@ -1016,12 +1021,16 @@ fn forwarded_to(
                 let why = format!(" owns memory in `{f}`, which a call of `{name}` would copy");
                 return Err(of(m, why));
             }
+            if recv.cap != Capability::Consume && of_role(m, crate::prelude::Role::Owned.name()) {
+                let why = format!(" has a release, which a call of `{name}` would run");
+                return Err(of(m, why));
+            }
             let mut kept = 0..stored.len();
             let fields = (fields.iter())
                 .map(|f| {
                     let value = match crate::types::only_value(&f.ty, types) {
                         Some(l) => l.expr(),
-                        None => Expr::var(format!("@case{}", kept.next()?), line),
+                        None => Expr::var(format!("{REBUILT}{}", kept.next()?), line),
                     };
                     Some((f.name.clone(), value))
                 })
@@ -1072,7 +1081,7 @@ fn forwarded_to(
                 });
             }
             let binders = (0..stored.len())
-                .map(|k| Binder::synthetic(format!("@case{k}")))
+                .map(|k| Binder::synthetic(format!("{REBUILT}{k}")))
                 .collect();
             let case = crate::types::decl_name(m).unwrap_or_default();
             let pattern = Pattern::variant(case, binders);

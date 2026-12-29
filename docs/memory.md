@@ -237,6 +237,16 @@ by one, without the declared release. Elsewhere both are refused: take the
 part out through a function of the type's module, or move the release onto the
 part.
 
+A union releases the value of the case it holds, by that case's own release if
+it has one. With `type Conn = Idle | Socket` and an `impl Owned for Socket`, a
+`Conn` that holds a `Socket` closes it wherever the `Conn` ends.
+
+A pattern on a value with its own release, or on a union with such a case,
+reads the value unless `consume` is written: `match open() { Socket(fd) => .. }`
+closes the socket after the `match`. `match consume s` and `let Socket { fd } =
+consume s` take it apart, so its release does not run, and only the module of
+`Socket` may write them.
+
 A release takes `self` apart: `consume self.field` takes a part, and one
 `match consume self` takes a union. Every other move of `self` is refused, and
 so is a closure that outlives its call and captures `self`, because a new owner

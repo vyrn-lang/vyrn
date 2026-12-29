@@ -3307,6 +3307,133 @@ import { print } from "std/io"
     assert_eq!(audited_run("copyparts", src), (Some(0), want.to_string()));
 }
 
+// A union runs the release of the case it holds, once, wherever the union ends,
+// and a pattern takes the value apart only by a written `consume`.
+#[test]
+fn a_union_releases_the_case_it_holds() {
+    let src = r#"type Door = { id: Int64, s: String }
+
+impl Owned for Door {
+    fn release(consume self) { print("door \{self.id}") }
+}
+
+type Tick = {}
+
+impl Owned for Tick {
+    fn release(consume self) { print("tick") }
+}
+
+type Num = { kind: "num", id: Int64 }
+
+impl Owned for Num {
+    fn release(consume self) { print("\{self.kind} \{self.id}") }
+}
+
+type Wide = { at: (Int64, String, Int64), xs: Array<Int64> }
+
+impl Owned for Wide {
+    fn release(consume self) { print("wide \{self.at.1} \{self.xs.length}") }
+}
+
+type Wall = { w: String }
+type Side = Door | Wall | Tick | Num | Wide
+type Two = Door | Wall
+type Nil = {}
+type Cons<T> = { head: T, tail: List<T> }
+type List<T> = Nil | Cons<T>
+
+impl<T> Owned for Cons<T> {
+    fn release(consume self) { print("cons") }
+}
+
+type Room = { side: Side, n: Int64 }
+
+fn door(id: Int64) -> Door { return Door { id: id, s: "s\{id}" } }
+
+fn side(id: Int64) -> Side { return door(id) }
+
+fn keep(s: consume String) { print("keep \{s}") }
+
+fn held() {
+    let a: Side = Num { kind: "num", id: 1 }
+    let b: Side = Tick
+    let c: Side = Wide { at: (1, "t\{1}", 2), xs: [1, 2, 3] }
+    let two: Two = door(2)
+    let wider: Side = two
+    let list: List<String> = Cons { head: "a\{1}", tail: Cons { head: "b\{2}", tail: Nil } }
+    let room = Room { side: side(3), n: 1 }
+    let some = Some(side(4))
+    print("held")
+}
+
+fn stored() {
+    let mut xs: Array<Side> = [side(5), Wall { w: "w\{1}" }]
+    xs[0] = side(6)
+    let mut m: Map<String, Side> = [:]
+    m["k"] = side(7)
+    m["k"] = side(8)
+    let mut x = side(9)
+    x = Tick
+    print("stored")
+    xs.clear()
+    drop m
+}
+
+fn main() -> Int64 {
+    held()
+    stored()
+    patterns()
+    return 0
+}
+
+fn idOf(s: Side) -> Int64 {
+    return match s { Door { id } => id, Num { id } => id, Wall { w } => 0, Tick => 0, Wide { at } => 0 }
+}
+
+fn patterns() {
+    if let Door(id, _) = side(10) { print("read \{id}") }
+    if let Door(_, s) = side(11) { keep(s) }
+    match door(12) { Door(id, _) => print("read \{id}") }
+    let d = door(13)
+    let Door { s } = consume d
+    print("took \{s}")
+    let n = Num { kind: "num", id: 14 }
+    let Num { id } = consume n
+    print("took \{id}")
+    print("id \{idOf(side(15))}")
+}
+"#;
+    let want = [
+        "held",
+        "door 4",
+        "door 3",
+        "cons",
+        "cons",
+        "door 2",
+        "wide t1 3",
+        "tick",
+        "num 1",
+        "door 5",
+        "door 7",
+        "door 9",
+        "stored",
+        "door 6",
+        "door 8",
+        "tick",
+        "read 10",
+        "door 10",
+        "keep s11",
+        "read 12",
+        "door 12",
+        "took s13",
+        "took 14",
+        "door 15",
+        "id 15",
+    ];
+    let out = want.map(|l| format!("{l}\n")).concat();
+    assert_eq!(audited_run("unionrelease", src), (Some(0), out));
+}
+
 // The keys a map hands out, and the one a tally inserts, are copies too.
 #[test]
 fn a_maps_keys_are_copied_by_their_impl() {

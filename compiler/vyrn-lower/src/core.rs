@@ -576,6 +576,17 @@ impl Reads<'_> {
     }
 }
 
+/// Whether the `match` `e` is a given member's, which builds each case it takes
+/// apart again ([`vyrn_frontend::ctor::REBUILT`]).
+fn rebuilds(e: &Expr) -> bool {
+    let Expr::Match { arms, .. } = e else {
+        return false;
+    };
+    let ours = |b: &Binder| b.name.starts_with(vyrn_frontend::ctor::REBUILT);
+    arms.iter()
+        .any(|a| matches!(&a.pattern, Pattern::Variant(_, bs, _) if bs.iter().any(ours)))
+}
+
 /// How a construct takes a scrutinee that is a name.
 #[derive(Clone, Copy, PartialEq)]
 enum Takes {
@@ -2903,6 +2914,43 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Whether a construct on `e` only reads a value the frame made for it, whose type
+    /// says how it is released.
+    fn reads_made(&self, e: &'a Expr) -> bool {
+        !matches!(e, Expr::Consume { .. })
+            && self.made_scrutinee(e)
+            && self.ty_of(e).is_ok_and(|t| self.kept_whole(&t))
+    }
+
+    /// Ends the value `on` ([`Builder::reads_made`]) with the construct whose rows end
+    /// `out`, unless the result `res` reads out of it: the rows from the one that binds it
+    /// are a block of their own, closed at `site`.
+    fn ends_whole(
+        &mut self,
+        on: Option<Name>,
+        res: Name,
+        site: NodeId,
+        out: &mut Vec<St>,
+    ) -> Result<(), Gap> {
+        let made = |t: Name| {
+            out.iter()
+                .rposition(|s| matches!(s, St::Let(n, _) if *n == t))
+        };
+        let at = on
+            .filter(|_| !self.body.names[res.index()].borrow)
+            .and_then(made);
+        if let Some(at) = at {
+            let mut body = out.split_off(at);
+            self.drops_at(Exit::Block, site, &mut body)?;
+            out.push(St::Block {
+                site,
+                body,
+                region: false,
+            });
+        }
+        Ok(())
+    }
+
     /// Makes a refusal about the temporary `t` quote what the reader wrote for `n`.
     fn named_as(&mut self, t: Name, n: Option<Name>) {
         let Some(info) = n.map(|n| &self.body.names[n.index()]) else {
@@ -3155,6 +3203,7 @@ impl<'a> Builder<'a> {
         let decls = self.proto.types();
         let had = resolved(&from, decls);
         let owns = self.owns(&from);
+        let whole = self.kept_whole(&from);
         if owns && self.body.names[n.index()].borrow {
             let r = self.temp(to.clone(), line);
             out.push(St::Let(r, Rhs::Val(Val::Name(n))));
@@ -3227,6 +3276,9 @@ impl<'a> Builder<'a> {
                 }
                 let r = self.temp(to.clone(), line);
                 out.push(St::Let(r, case_value(name, vals, to)));
+                if whole {
+                    holes.push(format!(".{}", vyrn_frontend::declared::APART));
+                }
                 if owns {
                     out.push(St::Drop(n, Site::None, 0, Some(holes)));
                 }
@@ -3655,7 +3707,8 @@ impl<'a> Builder<'a> {
                     return Ok(true);
                 }
                 let mid = e.id();
-                let (sv, consuming) = self.scrutinee(scrutinee, mid, Takes::of(e), out)?;
+                let (sv, consuming) =
+                    self.scrutinee(scrutinee, mid, Takes::of(e), rebuilds(e), out)?;
                 let owns = self.owns_boxes(scrutinee, consuming);
                 let held = self.frame.held.len();
                 let mut core_arms = Vec::new();
@@ -4393,8 +4446,9 @@ impl<'a> Builder<'a> {
             Rhs::Call {
                 kind: Callee::Ctor,
                 args,
+                callee,
                 ..
-            } if args.is_empty() => true,
+            } if args.is_empty() => !self.ends_case(&ty, callee),
             Rhs::Val(Val::Name(m)) => {
                 matches!(self.body.names[m.index()].not_owned, Some(NotOwned::Static))
             }
@@ -6169,7 +6223,9 @@ impl<'a> Builder<'a> {
     /// ([`St::Switch`]'s `owns`): it took a named scrutinee, or it switches
     /// on a value the frame made.
     fn owns_boxes(&self, e: &'a Expr, consuming: bool) -> bool {
-        consuming || self.made_scrutinee(e)
+        // A value the frame releases whole after the construct frees its boxes then.
+        let whole = || self.ty_of(e).is_ok_and(|t| self.kept_whole(&t));
+        consuming || self.made_scrutinee(e) && !whole()
     }
 
     /// Whether the frame made the value a construct switches on: anything but
@@ -6188,26 +6244,38 @@ impl<'a> Builder<'a> {
         e: &'a Expr,
         construct: NodeId,
         takes: Takes,
+        rebuilds: bool,
         out: &mut Vec<St>,
     ) -> Result<(Val, bool), Gap> {
         let (v, consuming) = self.scrutinee_val(e, construct, takes, out)?;
-        let foreign = match consuming {
-            true => (self.proto).released_elsewhere(&*self.ty_of(e)?, self.body.file.as_deref()),
-            false => None,
-        };
-        match foreign {
-            Some(t) => {
-                let text = match e {
-                    Expr::Consume { place, .. } => {
-                        vyrn_frontend::ast::place_path(place).map(|(_, p)| format!("consume {p}"))
-                    }
-                    _ => vyrn_frontend::ast::place_path(e).map(|(_, p)| p),
-                };
-                let text = text.unwrap_or_else(|| "match".to_string());
-                self.taken_apart(&text, &t, (e.line(), start_col(e)))
-            }
-            None => Ok((v, consuming)),
+        if consuming && !rebuilds {
+            self.takes_apart(e)?;
         }
+        Ok((v, consuming))
+    }
+
+    /// Refuses the pattern on `e`, which it takes, where another module declares
+    /// the release of the value or of a case it may be.
+    fn takes_apart(&self, e: &'a Expr) -> Result<(), Gap> {
+        let module = self.body.file.as_deref();
+        let Some(t) = self.proto.released_elsewhere(&*self.ty_of(e)?, module) else {
+            return Ok(());
+        };
+        let text = match e {
+            Expr::Consume { place, .. } => {
+                vyrn_frontend::ast::place_path(place).map(|(_, p)| format!("consume {p}"))
+            }
+            _ => vyrn_frontend::ast::place_path(e).map(|(_, p)| p),
+        };
+        let text = text.unwrap_or_else(|| "match".to_string());
+        self.taken_apart(&text, &t, (e.line(), start_col(e)))
+    }
+
+    /// Whether a pattern on a value of `ty` takes it only by a written `consume`:
+    /// the value, or a case it may be, declares its release, which runs unless
+    /// the source says that the parts go elsewhere.
+    fn kept_whole(&self, ty: &Type) -> bool {
+        self.proto.released_whole(ty, &|_| true).is_some()
     }
 
     /// Refuses `text`, spelled from `at` (line, column), which takes apart a
@@ -6303,7 +6371,8 @@ impl<'a> Builder<'a> {
                 match v? {
                     Val::Name(t) => {
                         self.keyed(t, construct);
-                        Ok((Val::Name(t), self.taken_by(t, construct)))
+                        let whole = self.kept_whole(&self.body.names[t.index()].ty);
+                        Ok((Val::Name(t), !whole && self.taken_by(t, construct)))
                     }
                     Val::Lit(l) => Ok((Val::Lit(l), false)),
                 }
@@ -6327,7 +6396,7 @@ impl<'a> Builder<'a> {
             Takes::Last => info.releases && !info.borrow && !info.is_modify_param(),
             Takes::Part => self.owns(&info.ty),
         };
-        owned && info.heap && !self.frame.reading.contains(&n)
+        owned && info.heap && !self.frame.reading.contains(&n) && !self.kept_whole(&info.ty)
     }
 
     /// Whether the construct took the temporary `t` it owns: the payloads
@@ -6622,6 +6691,11 @@ impl<'a> Builder<'a> {
             Some(_) => None,
             None => Some(self.apart(scrutinee, mid, out)?),
         };
+        let made = self.reads_made(scrutinee);
+        let whole = match &from {
+            Some((Place::Name(t), _)) if made => Some(*t),
+            _ => None,
+        };
         let outer = self.body.names.len();
         let held = self.frame.held.len();
         let mark = self.frame.scope.len();
@@ -6640,8 +6714,9 @@ impl<'a> Builder<'a> {
                 (Some(_), None) if b.name == "_" => continue,
                 (Some((from, takes)), None) => {
                     let place = Place::Field(Box::new(from.clone()), f.name);
-                    match *takes && self.owns(&f.ty) {
-                        true => (Rhs::Take(place), true),
+                    let owns = self.owns(&f.ty);
+                    match *takes && (owns || self.kept_whole(&sty)) {
+                        true => (Rhs::Take(place), owns),
                         false => (Rhs::Read(place), false),
                     }
                 }
@@ -6687,6 +6762,7 @@ impl<'a> Builder<'a> {
         };
         self.join_borrows(res, yielded.as_slice());
         self.drops_at(Exit::Scrutinee, mid, out)?;
+        self.ends_whole(whole, res, scrutinee.id(), out)?;
         Ok(Rhs::Val(Val::Name(res)))
     }
 
@@ -6746,7 +6822,8 @@ impl<'a> Builder<'a> {
             let taken = part
                 && self
                     .lookup(name)
-                    .is_some_and(|n| self.body.names[n.index()].releases);
+                    .map(|n| &self.body.names[n.index()])
+                    .is_some_and(|i| i.releases && !self.kept_whole(&i.ty));
             return Ok((self.place(e, out)?, taken));
         }
         let outer = self.frame.scrutinee.replace(e.id());
@@ -6762,7 +6839,13 @@ impl<'a> Builder<'a> {
                     t = taken;
                 }
                 self.keyed(t, m);
-                Ok((Place::Name(t), self.body.names[t.index()].releases))
+                let info = &self.body.names[t.index()];
+                let written = matches!(e, Expr::Consume { .. });
+                let taken = info.releases && (written || !self.kept_whole(&info.ty));
+                if taken {
+                    self.takes_apart(e)?;
+                }
+                Ok((Place::Name(t), taken))
             }
             Val::Lit(_) => gap("a record that is a literal", e.line()),
         }
@@ -7022,7 +7105,7 @@ impl<'a> Builder<'a> {
         let r = vyrn_frontend::types::resolve(&ity, &decls);
         let tid = d.id();
         let res = self.temp(ret.clone(), line);
-        let (sv, consuming) = self.scrutinee(recv, tid, Takes::Never, out)?;
+        let (sv, consuming) = self.scrutinee(recv, tid, Takes::Never, false, out)?;
         let owns = self.owns_boxes(recv, consuming);
         let mut arms = Vec::new();
         for tag in [0u32, 1] {
@@ -8009,9 +8092,7 @@ impl<'a> Builder<'a> {
                     && self.case_in(&ty, name).is_some_and(|fs| fs.is_empty()) =>
             {
                 let ty = ty.into_owned();
-                let t = self.name("@nullary", ty.clone(), false, *line);
-                self.body.names[t.index()].borrow = false;
-                self.body.names[t.index()].not_owned = Some(NotOwned::Static);
+                let t = self.no_parts(name, &ty, *line);
                 out.push(St::Let(t, case_value(name, Vec::new(), &ty)));
                 Ok(Val::Name(t))
             }
@@ -8075,11 +8156,27 @@ impl<'a> Builder<'a> {
             true => case_value(name, Vec::new(), &ty),
             false => self.call(name, &[], line, Some(ty.clone()), None, out)?,
         };
-        let t = self.name("@nullary", ty, false, line);
-        self.body.names[t.index()].borrow = false;
-        self.body.names[t.index()].not_owned = Some(NotOwned::Static);
+        let t = self.no_parts(name, &ty, line);
         out.push(St::Let(t, rhs));
         Ok(Val::Name(t))
+    }
+
+    /// Whether the case `name` of `ty` declares its release.
+    fn ends_case(&self, ty: &Type, name: &str) -> bool {
+        let named = |t: &Type| vyrn_frontend::types::decl_name(t) == Some(name);
+        self.proto.released_whole(ty, &named).is_some()
+    }
+
+    /// The temporary for the case `name` of `ty`, which stores nothing. Like a
+    /// literal, it owns and borrows nothing, unless the case declares its release.
+    fn no_parts(&mut self, name: &str, ty: &Type, line: usize) -> Name {
+        if self.ends_case(ty, name) {
+            return self.temp(ty.clone(), line);
+        }
+        let t = self.name("@nullary", ty.clone(), false, line);
+        self.body.names[t.index()].borrow = false;
+        self.body.names[t.index()].not_owned = Some(NotOwned::Static);
+        t
     }
 
     /// A lambda literal as a closure value. Captures are reads of
@@ -9359,7 +9456,8 @@ impl<'a> Builder<'a> {
                 }
                 let mid = e.id();
                 let res = self.temp(ty.clone(), *line);
-                let (sv, consuming) = self.scrutinee(scrutinee, mid, Takes::of(e), out)?;
+                let (sv, consuming) =
+                    self.scrutinee(scrutinee, mid, Takes::of(e), rebuilds(e), out)?;
                 let owns = self.owns_boxes(scrutinee, consuming);
                 let outer = self.body.names.len();
                 let held = self.frame.held.len();
@@ -9416,6 +9514,7 @@ impl<'a> Builder<'a> {
                 let taken = consuming.then_some(&sv);
                 self.covers(&mut core_arms, taken, &rt, e, *line, out)?;
                 self.join_borrows(res, &yields);
+                let whole = borrow_root(&sv, false).filter(|_| self.reads_made(scrutinee));
                 out.push(St::Switch {
                     on: sv,
                     arms: core_arms,
@@ -9426,6 +9525,7 @@ impl<'a> Builder<'a> {
                     line: *line,
                 });
                 self.drops_at(Exit::Scrutinee, mid, out)?;
+                self.ends_whole(whole, res, mid, out)?;
                 Ok(Rhs::Val(Val::Name(res)))
             }
             Expr::Try { expr, line, id: _ } => {
@@ -9433,7 +9533,7 @@ impl<'a> Builder<'a> {
                 let ity = self.ty_of(expr)?.into_owned();
                 let tid = e.id();
                 let res = self.temp(ty, *line);
-                let (sv, consuming) = self.scrutinee(expr, tid, Takes::Never, out)?;
+                let (sv, consuming) = self.scrutinee(expr, tid, Takes::Never, false, out)?;
                 let owns = self.owns_boxes(expr, consuming);
                 let decls = self.proto.types();
                 // An intrinsic impl tests the tag; any other asks its own.

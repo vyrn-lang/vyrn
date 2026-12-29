@@ -2802,7 +2802,9 @@ impl<'b> Kernel<'b> {
             // A written `drop` releases by type, so the plan gives the row
             // this path's holes unless the type declares its release.
             St::Drop(n, site, line, row) => {
-                let holes = self.body.drop_holes(*n, row).to_vec();
+                let mut holes = self.body.drop_holes(*n, row).to_vec();
+                // Not a part that left: it says that the value was taken apart.
+                holes.retain(|h| h.strip_prefix('.') != Some(vyrn_frontend::declared::APART));
                 let at = match (site, row) {
                     (Site::Node(at), None) if *line > 0 => {
                         Some((Exit::Block, *at, MissingKind::Drop))
