@@ -742,6 +742,7 @@ examples/handlers.vyrn	reply	yes	no, its effect set is alloc, waits
 examples/handlers.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output, module-state, trap, waits
 examples/hashkey.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/hashkey.vyrn	Point.hash	yes	no, `self` is Point, not an integer, Float32, Bool or a read array of one
+examples/hashkey.vyrn	Point.eq	yes	no, `self` is Point, not an integer, Float32, Bool or a read array of one
 examples/hashkey.vyrn	tally	yes	no, its effect set is alloc
 examples/header_line_fail.vyrn	handle	no, it keeps a where rule check	no, its effect set is alloc
 examples/header_line_fail.vyrn	main	no, it calls `handle`, which is not trap-free	no, its effect set is alloc, write-output
@@ -788,6 +789,45 @@ examples/impl_of_renamed_privates.vyrn	main	yes	no, its effect set is alloc, wri
 examples/impl_protocols_spelled_alike.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/impl_protocols_spelled_alike.vyrn	A__B.tag	yes	no, `self` is A__B, not an integer, Float32, Bool or a read array of one
 examples/impl_protocols_spelled_alike.vyrn	B.tag	yes	no, `self` is B, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	report	yes	no, its effect set is alloc
+examples/implied.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/implied.vyrn	Int64.weight	yes	yes, emulated Int64
+examples/implied.vyrn	Celsius.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	Point.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	Point.eq	yes	no, `self` is Point, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	Shape.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	Shape.eq	yes	no, `self` is Shape, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	Tree.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	Tree.eq	yes	no, it is recursive
+examples/implied.vyrn	Report.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	Report.eq	yes	no, its effect set is alloc
+examples/implied.vyrn	Celsius.eq	yes	no, `self` is Celsius, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	Box.weight	yes	no, `self` is Box, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	Load.weight	yes	no, `self` is Load, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	Point.hash	yes	no, `self` is Point, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	Spot.eq	yes	no, `self` is Spot, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	Spot.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	where$p"ring"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	where$c"ring"	no, it calls `panic`	no, its effect set is trap
+examples/implied.vyrn	(2).eq	yes	no, `self` is (Int64, Int64), not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	Array.eq	yes	no, `self` is Array<Celsius>, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	ArrayN.eq	yes	no, `self` is Array<Int64, 2>, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	Map.eq	yes	no, its effect set is alloc
+examples/implied.vyrn	Option.eq	yes	no, `self` is Option<Celsius>, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	Pair.eq	yes	no, `self` is Pair<Int64, String>, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	Result.eq	yes	no, `self` is Result<Int64, String>, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	Option.hash	yes	no, `self` is Option<Int64>, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	Pair.hash	yes	no, `self` is Pair<Int64, String>, not an integer, Float32, Bool or a read array of one
+examples/implied.vyrn	(2).toString	yes	no, its effect set is alloc
+examples/implied.vyrn	(3).toString	yes	no, its effect set is alloc
+examples/implied.vyrn	Array.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	ArrayN.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	Map.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	Option.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	Pair.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	Result.toString	yes	no, its effect set is alloc
+examples/implied.vyrn	counts	yes	no, its effect set is alloc
+examples/implied.vyrn	same	yes	no, `a` is (Int64, Int64), not an integer, Float32, Bool or a read array of one
 examples/indexbuffer.vyrn	addVertex	yes	no, its effect set is alloc
 examples/indexbuffer.vyrn	addTriangle	yes	no, its effect set is alloc
 examples/indexbuffer.vyrn	weight	yes	no, `m` is Mesh, not an integer, Float32, Bool or a read array of one
@@ -1072,6 +1112,8 @@ examples/mapfor.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/mapkey.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/mapkey.vyrn	Point.hash	yes	no, `self` is Point, not an integer, Float32, Bool or a read array of one
 examples/mapkey.vyrn	Suit.hash	yes	no, `self` is Suit, not an integer, Float32, Bool or a read array of one
+examples/mapkey.vyrn	Point.eq	yes	no, `self` is Point, not an integer, Float32, Bool or a read array of one
+examples/mapkey.vyrn	Suit.eq	yes	no, `self` is Suit, not an integer, Float32, Bool or a read array of one
 examples/mapkeyborrowed.vyrn		does not check	does not check
 examples/mapkeycopies.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/mapkeycopies.vyrn	Cell.eq	yes	no, `self` is Cell, not an integer, Float32, Bool or a read array of one
@@ -1508,6 +1550,8 @@ examples/recordorder.vyrn	boxed	yes	no, `b` is Box1<A>, not an integer, Float32,
 examples/recordorder.vyrn	main	no, it calls `callMake`, which is not trap-free	no, its effect set is alloc, write-output
 examples/recordorder.vyrn	A.hash	yes	no, `self` is A, not an integer, Float32, Bool or a read array of one
 examples/recordorder.vyrn	B.hash	yes	no, `self` is B, not an integer, Float32, Bool or a read array of one
+examples/recordorder.vyrn	A.eq	yes	no, `self` is A, not an integer, Float32, Bool or a read array of one
+examples/recordorder.vyrn	B.eq	yes	no, `self` is B, not an integer, Float32, Bool or a read array of one
 examples/recordpatterns.vyrn	user	yes	no, its effect set is alloc
 examples/recordpatterns.vyrn	about	yes	no, its effect set is alloc
 examples/recordpatterns.vyrn	describe	yes	no, its effect set is alloc
@@ -2896,8 +2940,8 @@ site/guide/loops.vyrn	main	yes	no, its effect set is alloc, write-output
 site/guide/maps.vyrn	main	yes	no, its effect set is alloc, write-output
 site/guide/mapwork.vyrn	countWords	no, it calls `String.splitWhitespace`, which is not trap-free	no, its effect set is alloc, trap
 site/guide/mapwork.vyrn	main	no, it calls `countWords`, which is not trap-free	no, its effect set is alloc, write-output, trap
-site/guide/mapwork.vyrn	Seat.eq	yes	no, `self` is Seat, not an integer, Float32, Bool or a read array of one
 site/guide/mapwork.vyrn	Seat.hash	yes	no, `self` is Seat, not an integer, Float32, Bool or a read array of one
+site/guide/mapwork.vyrn	Seat.eq	yes	no, `self` is Seat, not an integer, Float32, Bool or a read array of one
 site/guide/matching.vyrn	main	yes	no, its effect set is alloc, write-output
 site/guide/methods.vyrn	Account.forOwner	yes	no, its effect set is alloc
 site/guide/methods.vyrn	Account.deposit	yes	no, `self` is Account, not an integer, Float32, Bool or a read array of one
@@ -4773,8 +4817,9 @@ std/serve.vyrn	where$pLimits.stop	yes	yes, emulated Int64
 std/serve.vyrn	where$cLimits.stop	no, it calls `panic`	no, its effect set is trap
 std/serve.vyrn	where$pListen.port	yes	yes, emulated Int64
 std/serve.vyrn	where$cListen.port	no, it calls `panic`	no, its effect set is trap
-std/set.vyrn	Cell.eq	yes	no, `self` is Cell, not an integer, Float32, Bool or a read array of one
 std/set.vyrn	Cell.hash	yes	no, `self` is Cell, not an integer, Float32, Bool or a read array of one
+std/set.vyrn	Cell.eq	yes	no, `self` is Cell, not an integer, Float32, Bool or a read array of one
+std/set.vyrn	Cell.toString	yes	no, its effect set is alloc
 std/slots.vyrn	takeIdentity	yes	no, its effect set is module-state
 std/static.vyrn	staticName	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 std/static.vyrn	staticHref	no, it calls `staticName`, which is not trap-free	no, its effect set is alloc, trap

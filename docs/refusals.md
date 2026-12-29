@@ -538,6 +538,16 @@ the value type's rule takes a value of {want} here, and this value is {got}
 
 [Example](../compiler/vyrn-cli/tests/refusals/r367_a_construction_of_a_protocol_kind_value_type.vyrn)
 
+## FieldGrows
+
+`{name}` has no end: field `{field}` holds `{held}`, so each `{name}` holds another one with a new argument in place of `{param}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_type_that_grows_is_refused.vyrn)
+
+## TypeGrows
+
+`{name}` has no end: it holds `{held}`, so each `{name}` holds another one with a new argument in place of `{param}`
+
 ## TransformerBaseNotRecord
 
 the transformer's base must be a record type
@@ -2219,7 +2229,7 @@ extern fn `{func}` parameter `{param}` may not be `consume`: the caller across t
 
 `{shown}` needs a number, Bool, or String, found {found}: say how it renders with `impl Show for {key}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_type_that_grows_has_no_implied_impl.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/an_implied_impl_needs_every_field_and_reads_it.vyrn)
 
 ## NeedsShowHidden
 
