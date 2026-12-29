@@ -718,6 +718,29 @@ impl Plan {
     fn hook(&self) -> bool {
         [BEFORE_ALL, BEFORE_EACH, AFTER_EACH, AFTER_ALL].contains(&&*self.phase)
     }
+
+    /// Whether the block is left out: how, and why.
+    fn left_out(&self) -> Option<(Status, String)> {
+        match (&self.skip, self.todo) {
+            (Some(why), _) => Some((Status::Skipped, why.clone())),
+            (None, true) => Some((Status::Todo, String::new())),
+            (None, false) => None,
+        }
+    }
+
+    /// The part of the plan a hook cannot follow: it has no result of its own to run
+    /// again for, and no test is chosen by it.
+    fn beyond_a_hook(&self) -> Option<&'static str> {
+        let asks = [
+            (self.only, "`only`"),
+            (self.fails, "`fails`"),
+            (self.attempts > 1, "`attempts`"),
+            (self.runs > 1, "`runs`"),
+        ];
+        asks.iter()
+            .find(|(set, _)| self.hook() && *set)
+            .map(|(_, name)| *name)
+    }
 }
 
 /// Runs `bodies` as compiled wasm and prints each as it ends.
@@ -791,7 +814,16 @@ fn run_bodies(
         for (k, b) in bodies.iter().enumerate().filter(|(_, b)| b.marked) {
             let said = res.ask_text(&plan_door(k), &[]);
             let plan = said.and_then(|t| Plan::read(&t).ok_or_else(|| format!("no plan: {t}")));
-            plans[k] = failed(plan.map_err(|e| format!("the marks of test {:?}: {e}", b.name)))?;
+            let plan = plan.and_then(|p| match p.beyond_a_hook() {
+                Some(part) => Err(format!(
+                    "a hook runs {}, so its plan may set `skip`, `todo` and `timeout`, not {part}",
+                    p.phase
+                )),
+                None => Ok(p),
+            });
+            plans[k] = failed(
+                plan.map_err(|e| format!("{path}:{}: the marks of {:?}: {e}", b.line, b.name)),
+            )?;
         }
     }
     let limit = |k: usize| match (plans[k].timeout, asked.timeout) {
@@ -806,7 +838,7 @@ fn run_bodies(
 
     let hooks = |phase: &str| {
         (0..bodies.len())
-            .filter(|&k| plans[k].phase == phase)
+            .filter(|&k| plans[k].phase == phase && plans[k].left_out().is_none())
             .collect()
     };
     let hooks: [Vec<usize>; 4] = [BEFORE_ALL, BEFORE_EACH, AFTER_EACH, AFTER_ALL].map(hooks);
@@ -831,7 +863,7 @@ fn run_bodies(
     if let Some(seed) = asked.seed {
         shuffle(&mut tests, seed);
     }
-    let runs = |k: &usize| plans[*k].skip.is_none() && !plans[*k].todo;
+    let runs = |k: &usize| plans[*k].left_out().is_none();
     let any = tests.iter().any(runs);
 
     let mocks = prog.functions.iter().any(|f| f.name == UNMOCK);
@@ -871,6 +903,13 @@ fn run_bodies(
     };
     let millis = |from: Instant| from.elapsed().as_secs_f64() * 1000.0;
 
+    // A hook left out says so once, where any would run.
+    for (k, plan) in plans.iter().enumerate().filter(|(_, p)| any && p.hook()) {
+        if let Some((status, why)) = plan.left_out() {
+            ends(&mut run, k, status, why, 0, 0.0);
+        }
+    }
+
     // A mock and the calls it saw end with the run they are of: each test's, with the
     // hooks around it, and each hook's around them all.
     let fresh = |res: &mut wasmrun::Resident| {
@@ -894,12 +933,8 @@ fn run_bodies(
             break;
         }
         let plan = &plans[k];
-        let left = match (&plan.skip, plan.todo, &stopped) {
-            (Some(why), ..) => Some((Status::Skipped, why.clone())),
-            (None, true, _) => Some((Status::Todo, String::new())),
-            (None, false, Some(why)) => Some((Status::Skipped, why.clone())),
-            (None, false, None) => None,
-        };
+        let stop = |why: &String| (Status::Skipped, why.clone());
+        let left = plan.left_out().or_else(|| stopped.as_ref().map(stop));
         if let Some((status, why)) = left {
             ends(&mut run, k, status, why, 0, 0.0);
             continue;

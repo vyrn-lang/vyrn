@@ -352,7 +352,8 @@ the file's own, or pass `--jobs 1`.
 A mark on a test, such as `@Skip`, `@Retry` or a hook, comes from
 [`std/test`](api/std/test.md). A marked block states its plan in an instance of its own
 before the tests run. A hook that fails fails the test it ran for, and its message names
-the hook; after a failed `@BeforeAll` no test runs. `@AfterEach` and `@AfterAll` run
+the hook; after a failed `@BeforeAll` no test runs. `@Skip`, `@SkipIf`, `@Todo` and
+`@Timeout` work on a hook as on a test, and any other mark on one is refused. `@AfterEach` and `@AfterAll` run
 whatever failed before them.
 
 [`mock(f, with)`](api/std/test.md#mock) puts `with` in place of the function `f` until the

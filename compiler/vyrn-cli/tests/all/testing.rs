@@ -357,6 +357,48 @@ fn a_failed_hook_fails_what_it_ran_for_and_is_named() {
     );
 }
 
+// A hook left out does not run and says so; a mark no hook can follow is refused.
+#[test]
+fn a_mark_on_a_hook_is_followed_or_refused() {
+    let hook = |mark: &str| {
+        HOOKS
+            .replace(
+                "import { AfterAll",
+                "import { Fails, Only, Repeat, Retry, Skip, Todo, AfterAll",
+            )
+            .replace("@BeforeEach\n", &format!("@BeforeEach {mark}\n"))
+    };
+    let (_, said) = tested(
+        "hook-skip",
+        &hook("@Skip { reason: \"no\" }"),
+        &["--name", "a"],
+    );
+    assert_eq!(
+        said,
+        "before each \"in\" ... skipped: no\nopen\na\nout\ntest \"a\" ... ok\nclose\n\n\
+         1 passed, 0 failed, 1 skipped\n"
+    );
+    let (_, said) = tested("hook-todo", &hook("@Todo"), &["--name", "a"]);
+    assert!(
+        said.contains("before each \"in\" ... todo\nopen\na\nout\n"),
+        "{said}"
+    );
+    for (mark, part) in [
+        ("@Only", "only"),
+        ("@Fails", "fails"),
+        ("@Retry { times: 2 }", "attempts"),
+        ("@Repeat { times: 2 }", "runs"),
+    ] {
+        let (code, said) = tested("hook-refused", &hook(mark), &[]);
+        assert_eq!(code, Some(1));
+        let why = format!(
+            ": the marks of \"in\": a hook runs before each, so its plan may set `skip`, \
+             `todo` and `timeout`, not `{part}`"
+        );
+        assert!(said.contains(&why), "{said}");
+    }
+}
+
 const MARKS: &str = r#"import { Fails, Repeat, Retry, Skip, SkipIf, TestMark, TestPlan, Todo } from "std/test"
 import { assert, assertEq } from "std/assert"
 
