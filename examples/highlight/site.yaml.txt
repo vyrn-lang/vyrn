@@ -1,0 +1,5 @@
+name: Site
+on:
+  push: { branches: [main] }  # c
+  - uses: actions/checkout@v4
+    run: echo ${{ github.ref }} "x"

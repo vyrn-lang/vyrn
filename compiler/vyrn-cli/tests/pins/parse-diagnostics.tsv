@@ -1935,6 +1935,7 @@ examples/header_line_fail.vyrn	0	cbf29ce484222325	20	18	d63c9454ea4fb33b
 examples/heapfieldkey.vyrn	0	cbf29ce484222325	20	16	4712a92cf55a58a9
 examples/heapkey.vyrn	0	cbf29ce484222325	20	16	e460eca8b6b4b6ba
 examples/herofield.vyrn	0	cbf29ce484222325	20	18	e9b4fdab7b756498
+examples/highlight.vyrn	0	cbf29ce484222325	20	17	ba30d0ae058442be
 examples/htmlrefuse.vyrn	0	cbf29ce484222325	20	19	a8cfc22c5e4c44ce
 examples/htmltree.vyrn	0	cbf29ce484222325	20	16	38ac787956e1d624
 examples/i18ndemo.vyrn	0	cbf29ce484222325	20	14	6bb1fb96e712056d
@@ -2018,6 +2019,7 @@ examples/mapkeyborrowed.vyrn	0	cbf29ce484222325	20	17	34c44f455557c221
 examples/mapkeycopies.vyrn	0	cbf29ce484222325	20	18	9dff2c974f8496c5
 examples/mapkeyowned.vyrn	0	cbf29ce484222325	20	16	7381f9860a0cb7d6
 examples/mapkeys.vyrn	0	cbf29ce484222325	20	18	047f28e553b3a11c
+examples/markdown.vyrn	0	cbf29ce484222325	20	16	4ad572fdace5e439
 examples/match_in_each_branch.vyrn	0	cbf29ce484222325	20	18	b7a89720c96c214f
 examples/matchown.vyrn	0	cbf29ce484222325	20	17	560f8ffe1760cb49
 examples/maxof.vyrn	0	cbf29ce484222325	20	19	0937c55b2c8b432b
@@ -2201,6 +2203,7 @@ examples/tasks.vyrn	0	cbf29ce484222325	20	18	b3b3e7296eecaba9
 examples/templates.vyrn	0	cbf29ce484222325	20	16	0deb1af50c7d4271
 examples/testing.vyrn	0	cbf29ce484222325	20	19	54ae9b54ed787893
 examples/textbytes.vyrn	0	cbf29ce484222325	20	15	32aef1cce15278b1
+examples/textdiff.vyrn	0	cbf29ce484222325	20	15	d358541919b90ed8
 examples/threeengines.vyrn	0	cbf29ce484222325	20	18	0895b435fcc94124
 examples/tree.vyrn	0	cbf29ce484222325	20	18	0c6fea4399cf94d2
 examples/tryplace.vyrn	0	cbf29ce484222325	20	19	bfd9a8b6cda22385
@@ -2399,6 +2402,7 @@ site/play/proof/main.vyrn	0	cbf29ce484222325	20	19	0cfef0ce2b626ed3
 site/play/tests/main.vyrn	0	cbf29ce484222325	20	16	e69ee3f532e1e4e3
 site/play/trap/main.vyrn	0	cbf29ce484222325	20	16	c1d97dc36198e8d4
 site/play/types/main.vyrn	0	cbf29ce484222325	20	13	2d09c698c4601041
+site/playparts.vyrn	0	cbf29ce484222325	20	20	a735d7b33048151b
 site/refused/gputext.vyrn	0	cbf29ce484222325	20	16	b23af58264294dd0
 site/refused/mismatch.vyrn	0	cbf29ce484222325	20	17	dacecf45c94667ff
 site/refused/missingarm.vyrn	0	cbf29ce484222325	20	16	f85da8e47e852e06
@@ -2421,6 +2425,7 @@ std/c.vyrn	0	cbf29ce484222325	20	16	bb16666a4ef82b10
 std/cli.vyrn	0	cbf29ce484222325	20	18	061094aef0d0619f
 std/code.vyrn	0	cbf29ce484222325	20	17	986b0b90fcea1b34
 std/codecs.vyrn	0	cbf29ce484222325	20	20	320d2103779048db
+std/codekit.vyrn	0	cbf29ce484222325	20	18	cffe4aedda311bae
 std/columns.vyrn	0	cbf29ce484222325	20	18	4dd6d17efa3046a6
 std/components.vyrn	0	cbf29ce484222325	20	17	3bb2902cd60bfef9
 std/compress.vyrn	0	cbf29ce484222325	20	15	5deadefcb43e0e6e
@@ -2448,6 +2453,7 @@ std/grammar.editor.vyrn	0	cbf29ce484222325	20	15	1fc7cdbde72cbae8
 std/grammar.vyrn	0	cbf29ce484222325	20	17	0b6f35d745873db9
 std/graphql.vyrn	0	cbf29ce484222325	20	14	edaa809dd1e1700f
 std/hash.vyrn	0	cbf29ce484222325	20	18	556db131990333a4
+std/highlight.vyrn	0	cbf29ce484222325	20	19	3c314e527944ab75
 std/hints.vyrn	0	cbf29ce484222325	20	15	fb44010bb0aedfd2
 std/html.vyrn	0	cbf29ce484222325	20	19	e1a1f21cb4bc2a0d
 std/htmldiff.vyrn	0	cbf29ce484222325	20	18	7b1fc7d354d670f6
@@ -2478,6 +2484,7 @@ std/log.vyrn	0	cbf29ce484222325	20	15	54b4c3e9787c0b19
 std/logic.vyrn	0	cbf29ce484222325	20	20	63621e013d6e504d
 std/map.vyrn	0	cbf29ce484222325	20	18	cd6d40a41ccab8ac
 std/mapmodel.vyrn	0	cbf29ce484222325	20	17	d9df6583bd0c8839
+std/markdown.vyrn	0	cbf29ce484222325	20	17	2bb00ea619bde657
 std/math.vyrn	0	cbf29ce484222325	20	17	2c5833a24fd1fa88
 std/mem.vyrn	0	cbf29ce484222325	20	19	9e974b5c3b19fea7
 std/message.vyrn	0	cbf29ce484222325	20	16	97704911d3e0e674
@@ -2514,7 +2521,8 @@ std/syntax.vyrn	0	cbf29ce484222325	20	13	d1490dfbc2f9feac
 std/syntaxreport.vyrn	0	cbf29ce484222325	20	17	a74daa1d99bb4cdb
 std/task.vyrn	0	cbf29ce484222325	20	19	1078ceb6417b61a9
 std/text.vyrn	0	cbf29ce484222325	20	16	03c03c107fc3253b
-std/theme.vyrn	0	cbf29ce484222325	20	18	4a55cb0d67a5d786
+std/textdiff.vyrn	0	cbf29ce484222325	20	18	7007be436cf96da1
+std/theme.vyrn	0	cbf29ce484222325	20	18	8fac8b9b005e76a2
 std/tile.vyrn	0	cbf29ce484222325	20	14	f4007d623b9b364d
 std/time.vyrn	0	cbf29ce484222325	20	16	aa9cc58bdd8cda43
 std/tls.vyrn	0	cbf29ce484222325	20	17	54781f892dc82896
