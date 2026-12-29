@@ -1,6 +1,7 @@
 /// The playground's templates: `site/play/templates.json` names them in order,
 /// and each one's folder holds its files, `main.vyrn` among them, and the lines
-/// of its standard input in `stdin.txt`.
+/// of its standard input in `stdin.txt`. `site/play/commands.json` lists its
+/// commands, which the page's palette, help and keys read.
 import { assert, assertEq } from "std/assert"
 import { listDir, readFile } from "std/fs"
 
@@ -9,6 +10,47 @@ type Row = { id: String, title: String }
 export type ExampleFile = { export name: String, export text: String }
 
 export type Example = { export id: String, export title: String, export files: Array<ExampleFile>, export stdin: String }
+
+/// A command of the playground: its id in `site/public/play-ide.js`, its group
+/// in the palette, the keys that run it, and `editor` in `at` when they do so
+/// only while the editor has the focus.
+export type Command = { export id: String, export group: String, export label: String, export keys: Array<String>, export at: String }
+
+export type CommandSet = { export name: String, export commands: Array<Command> }
+
+export fn playCommands() -> Array<Command> {
+    return match fromJson<Array<Command>>(textOf("site/play/commands.json")) {
+        Valid(found) => found.copy(),
+        Invalid(why) => [],
+    }
+}
+
+/// The commands by group, in the order the groups first appear.
+export fn commandSets() -> Array<CommandSet> {
+    let all = playCommands()
+    let mut names: Array<String> = []
+    for c in all {
+        if !names.includes(c.group) {
+            names.push(c.group.copy())
+        }
+    }
+    let mut out: Array<CommandSet> = []
+    for name in names {
+        let mut own: Array<Command> = []
+        for c in all {
+            if c.group == name {
+                own.push(c.copy())
+            }
+        }
+        out.push(CommandSet { name: name.copy(), commands: own })
+    }
+    return out
+}
+
+/// How a key is written for a reader: `Alt+ArrowUp` is `Alt+Up`.
+export fn keyLabel(keys: String) -> String {
+    return keys.replace("Arrow", "")
+}
 
 export fn playExamples() -> Array<Example> {
     let mut out: Array<Example> = []
@@ -49,8 +91,8 @@ fn textOf(path: String) -> String {
 test "every folder of site/play is a listed template with a main.vyrn" {
     let all = playExamples()
     assert(all.length > 0)
-    // The folders, and templates.json.
-    assertEq(namesIn("site/play").length, all.length + 1)
+    // The folders, templates.json and commands.json.
+    assertEq(namesIn("site/play").length, all.length + 2)
     for e in all {
         assert(e.title.byteLength > 0)
         let mut mains = 0
@@ -61,5 +103,20 @@ test "every folder of site/play is a listed template with a main.vyrn" {
             }
         }
         assertEq(mains, 1)
+    }
+}
+
+test "every command has an id and a key of its own" {
+    let all = playCommands()
+    assert(all.length > 0)
+    let mut ids: Array<String> = []
+    let mut keys: Array<String> = []
+    for c in all {
+        assert(!ids.includes(c.id))
+        ids.push(c.id.copy())
+        for k in c.keys {
+            assert(!keys.includes(k))
+            keys.push(k.copy())
+        }
     }
 }
