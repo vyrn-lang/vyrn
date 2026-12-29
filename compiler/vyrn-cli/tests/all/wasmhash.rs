@@ -175,7 +175,12 @@ fn erased(src: &str) -> (String, usize) {
 /// it the program is refused.
 #[test]
 fn theorems_and_proofs_emit_no_wasm() {
-    let rests = ["search.vyrn", "snocsorted.vyrn", "sumoddloop.vyrn"];
+    let rests = [
+        "search.vyrn",
+        "snocsorted.vyrn",
+        "sortinplace.vyrn",
+        "sumoddloop.vyrn",
+    ];
     let out = scratch("erasure");
     let build = |src: &str, name: &str| {
         let (root, module) = (out.join(name), out.join(format!("{name}.wasm")));
