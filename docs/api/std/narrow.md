@@ -126,12 +126,12 @@ The `Float8E5M2` nearest `x`: 57344 where `x` rounds past it.
 ## Block
 
 ```vyrn
-protocol Block { fn valueAt(self, Int64) -> Float32 }
+protocol Block { fn valueAt(self, i: Int64) -> Float32 }
 ```
 
 A block of elements that share one scale.
 
-### `fn valueAt(self, Int64) -> Float32`
+### `fn valueAt(self, i: Int64) -> Float32`
 
 The value of element `i`, or NaN in a block whose scale is NaN.
 
