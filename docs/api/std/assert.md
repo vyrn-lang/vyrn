@@ -9,7 +9,7 @@ prints no site of its own.
 ## panic
 
 ```vyrn
-fn panic(msg: String) -> Never
+fn panic(msg: String) -> Never effects trap
 ```
 
 Ends the program with `error: msg (file:line)` on standard error and exit
