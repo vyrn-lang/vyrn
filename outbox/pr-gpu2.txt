@@ -1,0 +1,24 @@
+kind: pr
+number: 597
+title: fix(codegen): a kernel's call modifies the variable it is given
+
+## What changed
+
+- A call with a `modify` argument inside a GPU kernel passed the value and never gave it back, so the GPU answered other than the CPU. The callee now takes a pointer to the lane's own variable.
+- A call that modifies a part of a value, such as a field, is refused for a GPU at build time.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| `dev.fill(4, i -> { let mut a = i  bump(a)  return a })`, where `bump` adds 5 | 0 to 3 | 5 to 8 |
+
+`tests/gpu/fills.vyrn` gains a kernel whose calls modify an `Int64` and a `UInt8`, one of them two calls down. No wasm or std changes; one row of the parse pin moves, that program's own.
+
+## Gates
+
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] the SPIR-V suite on lavapipe
+- [x] eight more kernels (a swap, an early return, a loop, a refined type that fails) print the same on lavapipe and with `VYRN_GPU=off`
+- [ ] the workspace suite: left to this PR's CI
+- [ ] a real GPU: not run
