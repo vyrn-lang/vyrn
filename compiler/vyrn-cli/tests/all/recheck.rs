@@ -370,8 +370,9 @@ fn a_moved_body_is_replayed_on_its_new_lines() {
         "the moved program: {:?}",
         rechecked[2]
     );
-    // The program holds an `any P`, so each analysis types it twice, the second
-    // time with the types that enter it. One that ends in a refusal types the
+    // The program holds an `any P` and asks for implied impls, so each analysis
+    // types it twice, the second time with the types that enter the one and the
+    // impls that answer the other. One that ends in a refusal types the
     // functions a third time, without the refused body.
     let bodies = always / 2;
     assert_eq!(

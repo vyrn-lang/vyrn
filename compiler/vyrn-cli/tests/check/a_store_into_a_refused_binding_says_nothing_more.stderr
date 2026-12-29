@@ -1,0 +1,2 @@
+a_store_into_a_refused_binding_says_nothing_more.vyrn:10:0: `Page` can be a `Map` key once every part of it can, and `Array<String>` inside it has no `Hashable`
+a_store_into_a_refused_binding_says_nothing_more.vyrn:12:20: call to unknown function `missing`

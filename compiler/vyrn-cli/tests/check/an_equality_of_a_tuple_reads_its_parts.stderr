@@ -1,0 +1,15 @@
+an_equality_of_a_tuple_reads_its_parts.vyrn:26:1: `impl Eq for (Int64, Int64, Bool, Bool)` is not supported: a tuple has the impls its parts give it; name it, `type Pair = (Int64, Int64, Bool, Bool)`, and implement `Eq` for that
+an_equality_of_a_tuple_reads_its_parts.vyrn:30:57: `==` compares two values of (Int64, Job) by what they hold, and fn(Int64) -> Int64 inside them has no `Eq`
+an_equality_of_a_tuple_reads_its_parts.vyrn:32:25: `print` needs a number, Bool, or String, found (Int64, Job): say how it renders with `impl Show for Job`
+an_equality_of_a_tuple_reads_its_parts.vyrn:34:68: `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found (Int64, Int64) and (Int64, Int64, Int64)
+an_equality_of_a_tuple_reads_its_parts.vyrn:36:52: `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found Pair and (Int64, String)
+an_equality_of_a_tuple_reads_its_parts.vyrn:38:44: `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found Shape and Circle
+an_equality_of_a_tuple_reads_its_parts.vyrn:40:41: `==` has no meaning for two values of any Area: each may hold a value of another type, and `Area` does not say how they compare
+  fix: compare what `Area` declares, `a.area() == b.area()`
+  fix: write `impl Eq for any Area`, whose member reads both values through `Area`
+  fix: declare a union of the types, `type U = A | B`, with an `impl Eq`, where you know them all
+an_equality_of_a_tuple_reads_its_parts.vyrn:42:67: `==` has no meaning for two values of any Area: each may hold a value of another type, and `Area` does not say how they compare
+  fix: compare what `Area` declares, `a.area() == b.area()`
+  fix: write `impl Eq for any Area`, whose member reads both values through `Area`
+  fix: declare a union of the types, `type U = A | B`, with an `impl Eq`, where you know them all
+an_equality_of_a_tuple_reads_its_parts.vyrn:44:0: `(Int64, Float64)` holds a float, and a `Map` key must hash and compare by equality: `NaN != NaN`, and `+0.0 == -0.0` would hash apart
