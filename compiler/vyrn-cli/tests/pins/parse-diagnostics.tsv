@@ -557,6 +557,7 @@ compiler/vyrn-cli/tests/check/a_type_may_follow_a_projection_in_an_impl.vyrn	0	c
 compiler/vyrn-cli/tests/check/a_type_over_a_nat_exists_only_in_proofs.vyrn	0	cbf29ce484222325	20	18	2648fe5d245fe3ce
 compiler/vyrn-cli/tests/check/a_type_parameter_calls_its_bounds_members.vyrn	0	cbf29ce484222325	20	14	8752e5a20bcdb28a
 compiler/vyrn-cli/tests/check/a_type_parameter_takes_no_type_arguments.vyrn	1	9388477c56da98fc	20	20	2f1c8731f9375f13
+compiler/vyrn-cli/tests/check/a_type_that_grows_has_no_implied_impl.vyrn	0	cbf29ce484222325	20	19	9dc9add6cc7c8afa
 compiler/vyrn-cli/tests/check/a_type_whose_impl_lacks_the_function_is_refused.vyrn	0	cbf29ce484222325	20	17	0d53c4de879fc6ca
 compiler/vyrn-cli/tests/check/a_type_without_parameters_takes_no_constant.vyrn	0	cbf29ce484222325	20	17	a937bb404d451773
 compiler/vyrn-cli/tests/check/a_type_without_the_laws_gets_no_theorem_under_the_bound.vyrn	0	cbf29ce484222325	20	18	ad52fe0cb64cf122

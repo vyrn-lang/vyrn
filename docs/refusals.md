@@ -2219,6 +2219,12 @@ extern fn `{func}` parameter `{param}` may not be `consume`: the caller across t
 
 `{shown}` needs a number, Bool, or String, found {found}: say how it renders with `impl Show for {key}`
 
+[Example](../compiler/vyrn-cli/tests/check/a_type_that_grows_has_no_implied_impl.vyrn)
+
+## NeedsShowHidden
+
+`{shown}` needs a number, Bool, or String, found {found}: `{key}` has a private field, so write an `impl Show for {key} {{}}` in its own module, or one with a `toString` here
+
 [Example](../compiler/vyrn-cli/tests/check/an_implied_impl_needs_every_field_and_reads_it.vyrn)
 
 ## LambdaAssignsCapture
