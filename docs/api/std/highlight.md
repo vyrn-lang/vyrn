@@ -81,14 +81,15 @@ A hash table over `words`: an index from 1, or 0 for an empty place.
 ## Reading
 
 ```vyrn
-type Reading = { frames: Array<InkFrame>, guards: Int64, value: Bool, fresh: Bool }
+type Reading = { frames: Array<InkFrame>, guards: Array<Int64>, value: Bool, fresh: Bool }
 ```
 
 Where the reading of a text stands between two lines.
 
-### `guards: Int64`
+### `guards: Array<Int64>`
 
-How many frames have a rule that ends what they hold.
+The frames with a rule that ends what they hold, by depth: of each context the outermost.
+One that opens again inside itself ends at the same place, so it is not listed.
 
 ### `value: Bool`
 
@@ -114,6 +115,22 @@ fn languageOf(l: Languages, path: String) -> String
 
 The language of the file at `path`, by its whole name or its ending, or "" for one `l`
 does not have.
+
+## ruleTexts
+
+```vyrn
+fn ruleTexts(l: Languages) -> Array<String>
+```
+
+The texts the rules of `l` look for, each once. A test of a new language joins them at random.
+
+## languageNames
+
+```vyrn
+fn languageNames(l: Languages) -> Array<String>
+```
+
+The first name of each language of `l`.
 
 ## reading
 
@@ -168,10 +185,11 @@ each line is balanced markup.
 ## inkHtmlBetween
 
 ```vyrn
-fn inkHtmlBetween(src: String, inks: Array<Ink>, from: Int64, stop: Int64) -> String
+fn inkHtmlBetween(src: String, inks: Array<Ink>, begin: Int64, end: Int64) -> String
 ```
 
-The part `from..stop` of `src` as HTML, as `inkHtml` writes it.
+The part `begin..end` of `src` as HTML, as `inkHtml` writes it. An edge of the part or of an
+ink that stands inside a character moves to the end of that character.
 
 ## languagesIn
 

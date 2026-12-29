@@ -14,6 +14,11 @@ code looks, and which heading is the first. `markdownBlocks` gives each block by
 page that receives a text in parts calls it for each part and replaces the blocks that
 differ. With `open`, it closes what the text has begun, so `**bo` is bold at once.
 
+Of the 588 examples of CommonMark 0.31.2 outside its two sections on HTML, 565 give the
+specified HTML. The other 23 hold an HTML tag, a bare address, an address with another scheme
+such as `irc:`, an entity in the language of a block of code, or a label with a capital sharp s,
+or differ by one newline.
+
 ## MarkdownLook
 
 ```vyrn
