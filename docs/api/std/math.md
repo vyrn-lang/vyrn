@@ -165,7 +165,7 @@ negative `x` or NaN gives NaN, and infinity gives infinity.
 fn pow(x: Float64, y: Float64) -> Float64
 ```
 
-`x` raised to `y`. Within 1 ulp, and exact where the result is a whole
+`x` raised to `y`. Within 1 ulp, and exact if the result is a whole
 number a `Float64` holds. `pow(x, 0.0)` and `pow(1.0, y)` are 1 even for
 NaN; a negative `x` to a fractional `y` is NaN; otherwise the C99 rules
 for zeros and infinities hold.

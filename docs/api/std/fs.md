@@ -90,7 +90,7 @@ fn removeFile(p: String) -> Result<Bool, String>
 ```
 
 Removes the file at `p`, or the symbolic link and not what it names.
-`Ok(false)` where nothing was there; a directory is an `Err`.
+`Ok(false)` if nothing was there; a directory is an `Err`.
 
 ## removeDir
 
@@ -98,7 +98,7 @@ Removes the file at `p`, or the symbolic link and not what it names.
 fn removeDir(p: String) -> Result<Bool, String>
 ```
 
-Removes the empty directory at `p`; `Ok(false)` where nothing was there.
+Removes the empty directory at `p`; `Ok(false)` if nothing was there.
 
 ## createDir
 
@@ -106,7 +106,7 @@ Removes the empty directory at `p`; `Ok(false)` where nothing was there.
 fn createDir(p: String) -> Result<Bool, String>
 ```
 
-Creates the directory `p` and every missing one above it; `Ok(false)` where
+Creates the directory `p` and every missing one above it; `Ok(false)` if
 it was there already.
 
 ## FileInfo

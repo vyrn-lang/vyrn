@@ -59,5 +59,5 @@ fn matchedMember(iface: ModuleInterface, c: ContractInfo, name: String) -> Int64
 ```
 
 The 0-based index of the alternative of member `name` the module supplies, in
-declaration order, or `0 - 1` when it supplies none. Compares in place, with
+declaration order, or `0 - 1` if it supplies no alternative. Compares in place, with
 no `Export` list built.

@@ -72,7 +72,7 @@ fn verifyPassword(password: String, stored: String) -> Bool
 ```
 
 Whether `password` is the one `stored` was made from, at the cost `stored`
-names. Text that is no Argon2id hash matches no password, and that answer
+names. If `stored` is not an Argon2id hash, no password matches it, and the answer
 comes at once. So a login that has no `stored` for a name tells by its time
 that the name is unknown: verify against a fixed hash there, one that
 `hashPassword` made when the server started, and refuse whatever it answers.
@@ -83,6 +83,6 @@ that the name is unknown: verify against a fixed hash there, one that
 fn needsRehash(stored: String, cost: HashCost) -> Bool
 ```
 
-Whether `stored` took less memory or fewer passes than `cost`, or is no
-Argon2id hash. A program that raises its cost asks this after a successful
+Whether `stored` took less memory or fewer passes than `cost`, or is not an Argon2id
+hash. A program that raises its cost asks this after a successful
 login, when it holds the password, and stores a new hash.

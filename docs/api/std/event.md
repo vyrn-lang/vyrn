@@ -175,4 +175,4 @@ Runs `h` with the parts of the report of its event.
 fn fieldOf(e: SubmitEvent, name: String) -> Option<String>
 ```
 
-The value the form control `name` sends, or `None` when the form sends none.
+The value the form control `name` sends, or `None` if the form does not send it.

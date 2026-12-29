@@ -69,7 +69,7 @@ fn WebSocket.receive(self: WebSocket) -> Option<SocketMessage>
 ```
 
 The next message, or `None` once the socket is closed and every message
-that came is read. Waits while there is none.
+that came is read. Waits until a message comes.
 
 ## WebSocket.send
 
@@ -207,7 +207,7 @@ fn socketSays(client: WebSocket) -> Option<Array<UInt8>>
 ```
 
 The bytes to write next, or `None` once the socket is closed and all of them
-were, its close frame last. Waits while there are none.
+were, its close frame last. Waits until there are bytes.
 
 ## socketHears
 
@@ -215,8 +215,8 @@ were, its close frame last. Waits while there are none.
 fn socketHears(client: WebSocket, b: consume Array<UInt8>) -> Bool
 ```
 
-Takes the bytes `b` the client sent, none where it left. Answers whether to
-read on. Waits while the program is a megabyte of messages behind.
+Takes the bytes `b` the client sent. An empty array means that it left. Answers
+whether to read on. Waits while the program is a megabyte of messages behind.
 
 ## socketsBeat
 

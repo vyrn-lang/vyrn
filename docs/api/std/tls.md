@@ -57,7 +57,7 @@ fn TlsConnection.over(c: consume Connection, host: String, roots: String) -> Res
 
 Speaks TLS on `c` from here. The certificate has to name `host` and lead
 to one of the PEM certificates `roots`, or to a public authority's root
-where `roots` is "". `NotTrusted` where it does not.
+if `roots` is "". `NotTrusted` if it does not.
 
 ## TlsConnection.read
 
@@ -65,8 +65,8 @@ where `roots` is "". `NotTrusted` where it does not.
 fn TlsConnection.read(self: TlsConnection, most: Int64 where value > 0) -> Result<Array<UInt8>, NetError>
 ```
 
-The next bytes that came, at most `most` of them: none once the other side
-said that it sends no more. One that is cut off is `ConnectionClosed`.
+The next bytes that came, at most `most` of them. The array is empty when the
+other side said that it sends no more. One that is cut off is `ConnectionClosed`.
 
 ## TlsConnection.readWithin
 
@@ -74,7 +74,7 @@ said that it sends no more. One that is cut off is `ConnectionClosed`.
 fn TlsConnection.readWithin(self: TlsConnection, ms: Int64, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError>
 ```
 
-`read`, or `None` where nothing came within `ms` milliseconds.
+`read`, or `None` if nothing came within `ms` milliseconds.
 
 ## TlsConnection.readExactly
 
@@ -82,7 +82,7 @@ fn TlsConnection.readWithin(self: TlsConnection, ms: Int64, most: Int64 where va
 fn TlsConnection.readExactly(self: TlsConnection, n: Int64) -> Result<Array<UInt8>, NetError>
 ```
 
-Exactly `n` bytes; `ConnectionClosed` where the other side ends before.
+Exactly `n` bytes; `ConnectionClosed` if the other side ends before.
 
 ## TlsConnection.write
 
@@ -148,7 +148,7 @@ fn TlsInput.read(self: TlsInput, most: Int64 where value > 0) -> Result<Array<UI
 fn TlsInput.readWithin(self: TlsInput, ms: Int64, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError>
 ```
 
-`read`, or `None` where nothing came within `ms` milliseconds.
+`read`, or `None` if nothing came within `ms` milliseconds.
 
 ## TlsInput.readExactly
 

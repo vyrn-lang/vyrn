@@ -71,7 +71,7 @@ impl Filterable for Stream<_>
 Keeps only the elements for which `keep` holds.
 
 A predicate that admits one in k asks its source about kn times to
-yield n; over an endless source where nothing passes, it asks forever.
+yield n; if the source is endless and nothing passes, it asks forever.
 
 ## take
 
@@ -79,7 +79,8 @@ yield n; over an endless source where nothing passes, it asks forever.
 fn take<T>(s: consume Stream<T>, n: Int64) -> Stream<T>
 ```
 
-The first `n` elements (fewer if the stream is shorter; none if `n <= 0`).
+The first `n` elements (fewer if the stream is shorter, and an empty stream if `n <=
+0`).
 Asks its source exactly n times: the count is checked before each pull.
 
 ## merge

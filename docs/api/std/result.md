@@ -28,7 +28,7 @@ The value of what succeeded.
 type Result<T, E> = Err<E> | Ok<T>
 ```
 
-A `T`, or an `E` that says why there is none.
+A `T`, or an `E` that says why there is no `T`.
 
 ## Mappable for Result<_, E>
 
@@ -52,7 +52,7 @@ impl<E> Zip for Result<_, E>
 
 ### `fn zipWith<E, A, B, C>(consume self: Result<A, E>, other: consume Result<B, E>, f: fn(A, B) -> C) -> Result<C, E>`
 
-`Ok(f(a, b))` where both are `Ok`, and otherwise the first `Err`.
+`Ok(f(a, b))` if both are `Ok`, and otherwise the first `Err`.
 
 ## Chain for Result<_, E>
 

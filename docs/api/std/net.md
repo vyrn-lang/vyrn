@@ -170,8 +170,8 @@ Connects to the Unix socket at `path`.
 fn Connection.read(self: Connection, most: Int64 where value > 0) -> Result<Array<UInt8>, NetError>
 ```
 
-The next bytes that came, at most `most` of them: none once the other
-side sends no more.
+The next bytes that came, at most `most` of them. The array is empty when the
+other side sends no more.
 
 ## Connection.readWithin
 
@@ -179,7 +179,7 @@ side sends no more.
 fn Connection.readWithin(self: Connection, ms: Int64, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError>
 ```
 
-`read`, or `None` where nothing came within `ms` milliseconds.
+`read`, or `None` if nothing came within `ms` milliseconds.
 
 ## Connection.readExactly
 
@@ -187,7 +187,7 @@ fn Connection.readWithin(self: Connection, ms: Int64, most: Int64 where value > 
 fn Connection.readExactly(self: Connection, n: Int64) -> Result<Array<UInt8>, NetError>
 ```
 
-Exactly `n` bytes; `ConnectionClosed` where the other side ends before.
+Exactly `n` bytes; `ConnectionClosed` if the other side ends before.
 
 ## Connection.write
 
@@ -253,7 +253,7 @@ fn Input.read(self: Input, most: Int64 where value > 0) -> Result<Array<UInt8>, 
 fn Input.readWithin(self: Input, ms: Int64, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError>
 ```
 
-`read`, or `None` where nothing came within `ms` milliseconds.
+`read`, or `None` if nothing came within `ms` milliseconds.
 
 ## Input.readExactly
 
@@ -296,7 +296,7 @@ fn Listener.openPath(path: String) -> Result<Listener, NetError>
 ```
 
 Listens on a new Unix socket at `path`, which goes when the listener
-closes. `AddressInUse` where a file is there, such as one that a program
+closes. `AddressInUse` if a file is there, such as one that a program
 that was killed left.
 
 ## Listener.accept
@@ -331,7 +331,7 @@ fn Datagrams.open(host: String, port: Int64 where value >= 0 && value <= 65535) 
 ```
 
 Takes `port` of this machine at the address `host`, or a free one for 0:
-what a program that only asks passes, with `0.0.0.0`, or `::` where it
+what a program that only asks passes, with `0.0.0.0`, or `::` if it
 sends to IPv6 addresses.
 
 ## Datagrams.send
@@ -357,4 +357,4 @@ The next datagram, waited for.
 fn Datagrams.receiveWithin(self: Datagrams, ms: Int64) -> Result<Option<Datagram>, NetError>
 ```
 
-`receive`, or `None` where nothing came within `ms` milliseconds.
+`receive`, or `None` if nothing came within `ms` milliseconds.

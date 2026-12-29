@@ -69,7 +69,7 @@ impl Traverse for Array<_>
 
 Applies `f` to every element and collects the results inside `G`:
 `G.zipWith` decides how two results combine, so a traverse into
-`Option` yields `None` where any result is `None`, and one into
+`Option` yields `None` if any result is `None`, and one into
 `Validation` gathers every `Issue`. A lambda reads its arguments, so
 each step copies the results so far: quadratic in the length.
 
@@ -125,7 +125,7 @@ impl Zip for Validation<_>
 
 ### `fn zipWith<A, B, C>(consume self: Validation<A>, other: consume Validation<B>, f: fn(A, B) -> C) -> Validation<C>`
 
-`Valid(f(a, b))` where both are `Valid`; otherwise every issue of
+`Valid(f(a, b))` if both are `Valid`; otherwise every issue of
 both, `self`'s first.
 
 ## Array.any

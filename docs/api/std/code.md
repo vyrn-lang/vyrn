@@ -40,7 +40,7 @@ fn ifChain(arms: Array<Code>) -> Code
 ```
 
 The `arms` in order, each after the first behind `else`: `if c0 { b0 }
-else if c1 { b1 }`. Each arm is one [`arm`](#arm); no arms is no chain.
+else if c1 { b1 }`. Each arm is one [`arm`](#arm); with no arms there is no chain.
 
 ## ifChainOr
 

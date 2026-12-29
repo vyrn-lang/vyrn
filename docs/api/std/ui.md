@@ -201,7 +201,7 @@ fn paramLazy<P, T>(q: consume ParamQuery<P, T>) -> ParamLazy<P, T>
 fn noQuery() -> Query<Unit>
 ```
 
-The default `data` for a page that declares none.
+The default for a page without `data`.
 
 ## noPaths
 
@@ -209,7 +209,7 @@ The default `data` for a page that declares none.
 fn noPaths() -> Array<Unit>
 ```
 
-The default `paths` for a page that declares none.
+The default for a page without `paths`.
 
 ## pagesStatic
 
@@ -243,7 +243,7 @@ Scans `dir` for `.vyrn` and `.vyx` pages and returns the router module.
 fn pagesWith(dir: String, own: String, kit: String) -> Code
 ```
 
-[`pages`](#pages), where a `.vyx` page, layout or error page may also call the components of
+[`pages`](#pages). A `.vyx` page, layout or error page may also call the components of
 the folder `own`, then those of the folder `kit`, which the ones in `own` may call
 too. `own` is `""` for none. A `theme.json` in the kit checks the classes of them all.
 

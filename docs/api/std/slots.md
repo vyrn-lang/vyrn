@@ -27,7 +27,7 @@ type Handle<T> = { slot: Int64, gen: Int64, owner: Int64 }
 ```
 
 A handle into a `Slots<T>`. `T` only brands it, so the compiler refuses a
-`Handle<Order>` where a `Handle<Person>` belongs.
+`Handle<Order>` in place of a `Handle<Person>`.
 
 ## Slots
 

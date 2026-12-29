@@ -99,8 +99,8 @@ Completes one field position: projects `sels` out of `v` at `path`, against
 the value whole.
 
 This is a projection over a value the procedure already computed: a leaf is
-omitted, not avoided. A lazy field (`.lazy`) would be the one case
-where omission must also skip the work.
+omitted, not avoided. A lazy field (`.lazy`) would be the one case where omission must
+also skip the work.
 
 A fault becomes a `null` at its position and climbs through non-null (`!`)
 positions. This is the one place a climb stops: at a nullable

@@ -7,7 +7,7 @@ types have no arithmetic of their own.
 
 Every conversion is integer code over the `Float32` bit view, so every
 engine gives the same bits. `toFloat32` is exact. A narrowing rounds half to
-even and gives infinity past the largest finite value where the format has
+even and gives infinity past the largest finite value if the format has
 one, else NaN; its `Sat` form gives the largest finite value. A NaN narrows
 to the format's NaN code with the sign cleared. `BFloat16` is `Float32`
 rounded to its upper 16 bits, subnormals kept.
@@ -35,7 +35,7 @@ bits. Its largest finite value is 65504 and its NaN code 0x7E00.
 fn toFloat16(x: Float32) -> Float16
 ```
 
-The `Float16` nearest `x`: infinity where `x` rounds past 65504.
+The `Float16` nearest `x`: infinity if `x` rounds past 65504.
 
 ## toFloat16Sat
 
@@ -43,7 +43,7 @@ The `Float16` nearest `x`: infinity where `x` rounds past 65504.
 fn toFloat16Sat(x: Float32) -> Float16
 ```
 
-The `Float16` nearest `x`: 65504 where `x` rounds past it.
+The `Float16` nearest `x`: 65504 if `x` rounds past it.
 
 ## BFloat16
 
@@ -60,7 +60,7 @@ The upper 16 bits of a `Float32`: a sign, 8 exponent bits with bias 127 and
 fn toBFloat16(x: Float32) -> BFloat16
 ```
 
-The `BFloat16` nearest `x`: infinity where `x` rounds past the largest
+The `BFloat16` nearest `x`: infinity if `x` rounds past the largest
 finite value.
 
 ## toBFloat16Sat
@@ -69,7 +69,7 @@ finite value.
 fn toBFloat16Sat(x: Float32) -> BFloat16
 ```
 
-The `BFloat16` nearest `x`: the largest finite value where `x` rounds past
+The `BFloat16` nearest `x`: the largest finite value if `x` rounds past
 it.
 
 ## Float8E4M3
@@ -87,7 +87,7 @@ has no infinity; its largest finite value is 448 and its NaN code 0x7F.
 fn toFloat8E4M3(x: Float32) -> Float8E4M3
 ```
 
-The `Float8E4M3` nearest `x`: NaN where `x` rounds past 448, an infinity
+The `Float8E4M3` nearest `x`: NaN if `x` rounds past 448, an infinity
 included.
 
 ## toFloat8E4M3Sat
@@ -96,7 +96,7 @@ included.
 fn toFloat8E4M3Sat(x: Float32) -> Float8E4M3
 ```
 
-The `Float8E4M3` nearest `x`: 448 where `x` rounds past it.
+The `Float8E4M3` nearest `x`: 448 if `x` rounds past it.
 
 ## Float8E5M2
 
@@ -113,7 +113,7 @@ largest finite value is 57344 and its NaN code 0x7E.
 fn toFloat8E5M2(x: Float32) -> Float8E5M2
 ```
 
-The `Float8E5M2` nearest `x`: infinity where `x` rounds past 57344.
+The `Float8E5M2` nearest `x`: infinity if `x` rounds past 57344.
 
 ## toFloat8E5M2Sat
 
@@ -121,7 +121,7 @@ The `Float8E5M2` nearest `x`: infinity where `x` rounds past 57344.
 fn toFloat8E5M2Sat(x: Float32) -> Float8E5M2
 ```
 
-The `Float8E5M2` nearest `x`: 57344 where `x` rounds past it.
+The `Float8E5M2` nearest `x`: 57344 if `x` rounds past it.
 
 ## Block
 

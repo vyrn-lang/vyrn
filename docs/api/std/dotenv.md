@@ -21,7 +21,7 @@ fn main() -> Int64 {
 
 A blank line and one that starts with `#` say nothing, and `export` before a
 name is skipped. A value ends at the line's end or at a `#` after a blank,
-without the blanks around it. In `'..'` it is taken as it stands, and in
+without the blanks around it. In `'..'` it is taken literally, and in
 `".."` `\n`, `\r`, `\t`, `\"` and `\\` are escapes; either may span lines. A
 `$` is a `$`: no value reads another variable. A name set twice has its last
 value.
@@ -32,8 +32,8 @@ value.
 fn parseEnvFile(text: String) -> Result<Map<String, String>, String>
 ```
 
-The variables `text` sets, or a sentence with the number of the first line
-that sets none.
+The variables `text` sets, or a message with the number of the first line that is
+wrong.
 
 ## readEnvFile
 

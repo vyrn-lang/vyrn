@@ -42,7 +42,7 @@ type Refused = { status: Int64, why: String, method: String, path: String }
 ```
 
 Why a request reaches no handler: the status and the text that answer it,
-and its method and path for the access line, `-` where it has none.
+and its method and path for the access line, `-` if it has none.
 
 ## malformed
 
@@ -50,7 +50,7 @@ and its method and path for the access line, `-` where it has none.
 fn malformed() -> Refused
 ```
 
-The refusal of bytes that are no request.
+The refusal of bytes that are not a request.
 
 ## headEnd
 
@@ -149,7 +149,7 @@ fn messageFrames(opcode: UInt8, whole: Array<UInt8>, limit: Int64) -> Array<UInt
 ```
 
 The message `whole` as one frame of `opcode`, 1 for text and 2 for bytes, or
-as frames of at most `limit` bytes where `limit` is above 0. A frame may
+as frames of at most `limit` bytes if `limit` is above 0. A frame may
 split a character: the whole message is what must be UTF-8.
 
 ## part
@@ -197,5 +197,5 @@ Why a server that only this machine reaches refuses `head`, or `None`.
 
 A page of any site can make its reader's browser send requests to
 `localhost`: a form, a `fetch`, a WebSocket. So `Host` must name the
-loopback address, and an `Origin` must name the same authority. A client
-that sends no `Origin` is no page.
+loopback address, and an `Origin` must name the same authority. A client that sends no
+`Origin` is not a page.
