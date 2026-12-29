@@ -4253,8 +4253,20 @@ fn since_slot(
         ps.iter().cloned().zip(ts.iter().cloned()).collect()
     };
     let k = g.and_then(|(_, g, ps)| slots.call(*g, &solved(ps)));
-    let k = k.filter(|k| slots.calls[*k].claims.same && slots.array(a));
+    if !slots.array(a) {
+        return Err(
+            "a call that relates an array to its `old(..)` where an element is not one \
+                    word: a String and a record are not",
+        );
+    }
     let k = k.ok_or("an atom of both `old(..)` and a parameter as it ends")?;
+    if !slots.calls[k].claims.same {
+        return Err(
+            "a call `p(xs, old(xs))` where no theorem of this file or of std shows \
+                    `p(xs, xs)` for every element type; a swap also needs one that a trade of two \
+                    elements keeps `p`",
+        );
+    }
     // The first build only learns the ghost; its slot comes later.
     Ok(ghosts.slot(k, a).unwrap_or(0))
 }

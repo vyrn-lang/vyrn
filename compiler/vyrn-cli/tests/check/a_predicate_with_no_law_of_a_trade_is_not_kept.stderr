@@ -1,1 +1,1 @@
-a_predicate_with_no_law_of_a_trade_is_not_kept.vyrn:5:4: the proof of `f` does not hold: `vcgen` reads no body with an atom of both `old(..)` and a parameter as it ends
+a_predicate_with_no_law_of_a_trade_is_not_kept.vyrn:5:4: the proof of `f` does not hold: `vcgen` reads no body with a call `p(xs, old(xs))` where no theorem of this file or of std shows `p(xs, xs)` for every element type; a swap also needs one that a trade of two elements keeps `p`
