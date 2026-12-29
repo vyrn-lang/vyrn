@@ -3973,19 +3973,129 @@ fn a_payload_of_two_words_is_released_and_copied() {
         let source = format!(
             "{PAYLOAD_HEAD}{top}\nfn main() -> Int64 {{\n    let t = \"captured\\{{1}}\"\n    {body}\n    return 0\n}}\n"
         );
-        std::fs::write(&file, source).unwrap();
-        let run = Command::new(env!("CARGO_BIN_EXE_vyrn"))
-            .env("VYRN_LEAK_CHECK", "1")
-            .arg("run")
-            .arg(&file)
-            .output()
-            .expect("vyrn run");
-        let out = String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n");
-        let err = String::from_utf8_lossy(&run.stderr);
-        assert_eq!(
-            (run.status.code(), out.as_str(), err.as_ref()),
-            (Some(0), *want, ""),
-            "{shape}"
+        prints(&file, &source, shape, want);
+    }
+}
+
+/// Runs `source` as `file` under the leak check: it prints `want` and nothing else.
+fn prints(file: &Path, source: &str, shape: &str, want: &str) {
+    std::fs::write(file, source).unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_vyrn"))
+        .env("VYRN_LEAK_CHECK", "1")
+        .arg("run")
+        .arg(file)
+        .output()
+        .expect("vyrn run");
+    let out = String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(
+        (run.status.code(), out.as_str(), err.as_ref()),
+        (Some(0), want, ""),
+        "{shape}"
+    );
+}
+
+/// A container whose `at` reads its index more than once, so a call written as
+/// the index is bound where the element is read.
+const INDEX_HEAD: &str = r#"import { print } from "std/io"
+
+type Kept = { xs: Array<Int64> }
+
+impl Index for Kept {
+    fn at(read self, i: Array<Int64>) -> read Int64 { return self.xs[i[0] * i.length] }
+}
+
+type Names = { xs: Array<String> }
+
+impl Index for Names {
+    fn at(read self, i: Array<Int64>) -> read String { return self.xs[i[0] * i.length] }
+}
+
+type Pair = { a: Int64, b: Int64 }
+
+fn arr(n: Int64) -> Array<Int64> { return [n] }
+
+fn some(n: Int64) -> Option<Int64> { return if n < 0 { None } else { Some(n) } }
+"#;
+
+/// Each place that runs an expression on one path only: its name, the
+/// statements of `main` and what they print.
+const PATHS: &[(&str, &str, &str)] = &[
+    (
+        "the right side of `&&` and `||`",
+        r#"for c in [true, false] {
+        let or = c || (k[arr(1)] == 6 && k[arr(2)] == 7)
+        print("\{c && k[arr(0)] == 5} \{or}")
+    }"#,
+        "true true\nfalse true\n",
+    ),
+    (
+        "the condition of a `while`",
+        r#"let mut i = 0
+    while i < 9 && k[arr(i)] != 7 { i += 1 }
+    while k[arr(i)] != 5 { i -= 1 }
+    print(i)"#,
+        "0\n",
+    ),
+    (
+        "an `if` value",
+        r#"for c in [true, false] {
+        let x = if c { k[arr(0)] } else { k[arr(1)] }
+        let s = if c { names[arr(0)] } else { "none" }
+        print("\{x} \{s}")
+    }"#,
+        "5 ab\n6 none\n",
+    ),
+    (
+        "an arm of a `match` on a union",
+        r#"for n in [1, -1] {
+        let x = match some(n) { Some(i) => k[arr(i)], None => k[arr(0)] }
+        print("\{x} \{some(n) ?? k[arr(2)]}")
+    }"#,
+        "6 1\n5 7\n",
+    ),
+    (
+        "an arm of a `match` on a number",
+        r#"for n in 0..4 {
+        let x = match n { 0 => k[arr(0)], 1 | 2 => k[arr(1)], _ => k[arr(2)] }
+        let y = match n { _ => k[arr(2)] }
+        print("\{x} \{y}")
+    }"#,
+        "5 7\n6 7\n6 7\n7 7\n",
+    ),
+    (
+        "the arm of a `match` on a record",
+        r#"let p = Pair { a: 0, b: 1 }
+    let x = match p { Pair { a, b } => k[arr(a)] + k[arr(b)] }
+    print(x)"#,
+        "11\n",
+    ),
+    (
+        "one path within another",
+        r#"for c in [true, false] {
+        let x = if c {
+            match some(1) { Some(i) => if i > 0 && k[arr(i)] == 6 { k[arr(0)] } else { 0 }, None => 1 }
+        } else { k[arr(1)] }
+        print(x)
+    }"#,
+        "5\n6\n",
+    ),
+    (
+        "the expression body of a lambda",
+        r#"let f: fn(Int64) -> Int64 = i -> k[arr(i)]
+    print(f(1))"#,
+        "6\n",
+    ),
+];
+
+/// What an expression makes on one path is freed at the end of that path.
+#[test]
+fn what_one_path_makes_ends_with_the_path() {
+    let dir = common::scratch("one-path");
+    for (shape, body, want) in PATHS {
+        let source = format!(
+            "{INDEX_HEAD}\nfn main() -> Int64 {{\n    let k = Kept {{ xs: [5, 6, 7] }}\n    let names = Names {{ xs: [\"a\" + \"b\"] }}\n    {body}\n    return names.xs.length - 1\n}}\n"
         );
+        prints(&dir.join("s.vyrn"), &source, shape, want);
     }
 }
