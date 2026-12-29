@@ -6219,7 +6219,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
             }
         }
         let once = body("rows[f()][i + 1].x += g()");
-        for (name, times) in [("f", 1), ("g", 1), ("@at1_0", 3), ("@at1_1", 3)] {
+        for (name, times) in [("f", 1), ("g", 1), ("@pat1_0", 3), ("@pat1_1", 3)] {
             let found = once.matches(&format!("{name:?}")).count();
             assert_eq!(found, times, "{name}: {once}");
         }
