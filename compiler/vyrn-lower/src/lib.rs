@@ -1432,6 +1432,22 @@ fn build<'a>(
         );
     }
 
+    let copies: Vec<(String, HashMap<String, Bound>)> = copies(ownership, &by_name)
+        .into_iter()
+        .map(|(f, solved)| (f.to_string(), solved))
+        .collect();
+    follow(
+        "<copies>",
+        &copies,
+        &by_name,
+        program,
+        recorded,
+        decls,
+        &mut seen,
+        &mut queue,
+        &mut unresolved,
+    );
+
     // The walks run ahead of the worklist in waves. When `ahead` is empty, the
     // body just taken and every body queued behind it are walked at once, on
     // every thread; then each body's calls are followed in queue order, as one
@@ -1662,18 +1678,45 @@ fn released<'f>(
     }
 }
 
-/// Whether `releases` dispatch to an instance of a generic declared release
-/// that `had` does not spell, by [`Instance::spelling`]. A type parameter
-/// [`dispatched`] leaves unsolved, or one solved to a type that still names a
-/// parameter, spells no instance, so it counts as new.
+/// The generic `copy` instances the program's copies run
+/// ([`vyrn_frontend::own::Ownership::copied`]). A function value names none: the
+/// row that made it copied its captures.
+fn copies<'f>(
+    own: &vyrn_frontend::own::Ownership,
+    by_name: &HashMap<&str, (FnId, &'f Function)>,
+) -> Vec<(&'f str, HashMap<String, Bound>)> {
+    let mut out: Vec<(&'f str, HashMap<String, Bound>)> = Vec::new();
+    for ty in &own.copied {
+        (own.proto).parts(vyrn_frontend::declared::Walk::Copy, ty, &mut |f, at| {
+            let Some((_, target)) = by_name.get(f) else {
+                return;
+            };
+            let mut solved = HashMap::new();
+            if let Some(p) = target.params.first() {
+                vyrn_frontend::types::solve_param(&p.ty, at, &mut solved);
+            }
+            let generic = !target.type_params.is_empty();
+            let whole = (target.type_params.iter()).all(|p| solved.contains_key(&p.name));
+            if generic && whole && !out.iter().any(|(g, s)| *g == target.name && *s == solved) {
+                out.push((target.name.as_str(), solved));
+            }
+        });
+    }
+    out
+}
+
+/// Whether `releases` or the copies of `own` dispatch to an instance of a generic
+/// declared function that `had` does not spell, by [`Instance::spelling`]. A type
+/// parameter [`dispatched`] leaves unsolved, or one solved to a type that still
+/// names a parameter, spells no instance, so it counts as new.
 pub(crate) fn dispatches_new(
     releases: &[Release],
-    proto: &vyrn_frontend::declared::Owned,
+    own: &vyrn_frontend::own::Ownership,
     by_name: &HashMap<&str, (FnId, &Function)>,
     had: &std::collections::HashSet<Cow<str>>,
 ) -> bool {
-    dispatched(releases, proto, by_name)
-        .iter()
+    (dispatched(releases, &own.proto, by_name).iter())
+        .chain(&copies(own, by_name))
         .any(|(name, solved)| {
             let params = &by_name[name].1.type_params;
             let args: Option<Vec<Bound>> = (params.iter())

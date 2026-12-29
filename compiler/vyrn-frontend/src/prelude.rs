@@ -1264,7 +1264,7 @@ fn table() -> Vec<Builtin> {
             .on(&[Shape::Str, Array, ArrayN, SmallArray, Map, Record, Enum])
             .spec(Spec::OwnType)
             .fresh()
-            .hover("x.copy() -> T \u{2014} a value of the receiver's type that shares no heap with it; deep and structural. A handle copies as the value it is, so the copy names the same thing"),
+            .hover("x.copy() -> T \u{2014} a value of the receiver's type that shares no heap with it. The copy is deep, and calls the `impl Copy` of each part that has one. A handle copies as the value it is, so the copy names the same thing"),
         // Insert-or-add in one probe. The key is read: a miss copies it in.
         b("@tally")
             .sig(row(
@@ -1451,6 +1451,20 @@ fn table() -> Vec<Builtin> {
             .hover("pullAt(address) -> Option<T> \u{2014} one element from the stream in that box, at the annotated type; only `std/stream` may call it"),
         b("@pull").spec(Spec::Pulls),
         b("@strAppend").spec(Spec::Rebuilds),
+        // The copy of a value that holds a type with an `impl Copy`, which the core
+        // writes for `@copy`. It states no clause, because that `impl` answers what it
+        // likes.
+        b("@copyParts").takes(&[1], takes_none).spec(Spec::OwnType).fresh(),
+        // `@copyFrom` as `@copyParts` is `@copy`.
+        b("@copyFromParts")
+            .spec(Spec::Rebuilds)
+            .sig(row(
+                "@copyFromParts",
+                &["T"],
+                &[("self", Read, arr(t())), ("xs", Read, arr(t()))],
+                arr(t()),
+                &[],
+            )),
         // String `a + b` keys its operands' releases at this row, and an
         // interpolation each of its pieces at `a`.
         b("@concat").fresh().spec(Spec::Joins).sig(row(
@@ -3177,10 +3191,12 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
 
     /// A pass that removes a bounds check reads the shape map; an array row
     /// that resizes and states none makes it forget every length. A copy
-    /// states that it keeps its receiver's positions.
+    /// states that it keeps its receiver's positions, but for one that runs an
+    /// `impl Copy`, which may answer anything.
     #[test]
     fn every_array_resizing_row_states_its_shape_map() {
-        for b in builtins() {
+        let answered = ["@copyParts", "@copyFromParts"];
+        for b in builtins().iter().filter(|b| !answered.contains(&b.name)) {
             let resizes = matches!(b.spec, Some(Spec::Rebuilds | Spec::Removes))
                 && b.sig
                     .as_ref()

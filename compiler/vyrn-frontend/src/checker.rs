@@ -3022,53 +3022,11 @@ impl<'a> Checker<'a> {
     /// run it twice. A type that refers to itself is copied by a walk per type,
     /// which ends because no type grows ([`crate::types::grows`]).
     fn structural_copy(&self, t: &Type, line: usize) -> Result<(), Diagnostic> {
-        let mut owned_seen = std::collections::HashSet::new();
-        if let Some(owned) = self.declared_owned_in(t, &mut owned_seen) {
+        let declares = |r: Role, k: &str| self.implements(r.name(), k);
+        if let Some(owned) = crate::declared::uncopied(t, self, &declares) {
             return Err(cerr!(line, CopyOwned, owned = &owned));
         }
         Ok(())
-    }
-
-    /// The first type in `ty`, itself or a part, that has a release and no
-    /// copy: it declares `impl Owned`, or its home does without `impl Copy`. A record holding one cannot be
-    /// copied field by field: the release would run over both copies. Do not
-    /// bound the depth; `copy`'s refusal has no bound. A declared type answers
-    /// its key as a named type, so a sentence spells it as its module wrote it.
-    fn declared_owned_in(
-        &self,
-        ty: &Type,
-        seen: &mut std::collections::HashSet<String>,
-    ) -> Option<Type> {
-        if let Some(k) = crate::types::type_key(ty) {
-            if self.implements(Role::Owned.name(), &k) {
-                return Some(ty.clone());
-            }
-        }
-        // Only a declaration head can close a cycle. Key it by its full shape:
-        // a bare constructor would let `Option<Int64>` mask `Option<Ring>`.
-        if matches!(ty, Type::Named(_) | Type::App(Head::Decl(_), _))
-            && !seen.insert(format!("{ty:?}"))
-        {
-            return None;
-        }
-        let base = self.base(ty);
-        let home = |r: Role| crate::prelude::built_in(r.name(), &base);
-        if home(Role::Owned) && !home(Role::Copy) {
-            return Some(ty.clone());
-        }
-        let mut deeper = |t: &Type| self.declared_owned_in(t, seen);
-        if let Some(t) = base.elem() {
-            return deeper(t);
-        }
-        match base {
-            Type::Lazy(t) => deeper(&t),
-            ref map_ty if let Some((k, v)) = map_ty.map_of() => deeper(&k).or_else(|| deeper(&v)),
-            Type::Record(fs) => fs.iter().find_map(|f| deeper(&f.ty)),
-            Type::Enum(vs) => vs
-                .iter()
-                .find_map(|v| v.payload.iter().find_map(|p| deeper(p))),
-            _ => None,
-        }
     }
 
     fn reaches(&self, ty: &Type, at: &dyn Fn(&Type) -> Reach) -> bool {
@@ -12363,7 +12321,7 @@ mod tests {
              fn main() -> Int64 {{ return 0 }}"
         );
         let e = check_src(&src).unwrap_err();
-        assert!(e.contains("`copy` cannot copy `Ring`"), "{e}");
+        assert!(e.contains("copies a value of `Ring`"), "{e}");
     }
 
     /// A top-level fn may share a protocol method's name: `frob(5)` is the

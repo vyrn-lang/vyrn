@@ -3008,7 +3008,9 @@ fn entered<'a>(
                     spelled.push(n);
                 }
             };
-            b.names.iter().flat_map(|i| &i.runs).for_each(|n| spell(n));
+            (b.names.iter())
+                .flat_map(|i| i.runs.iter().chain(&i.copies))
+                .for_each(|n| spell(n));
             for (s, _) in rows(&b.stmts) {
                 let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
                     continue;

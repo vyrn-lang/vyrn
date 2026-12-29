@@ -174,6 +174,10 @@ pub struct NameInfo {
     /// row the placer has yet to write may release it; the kernel reads them
     /// where a row releases the name (`vyrn_lower::core::runs`).
     pub runs: Vec<String>,
+    /// The functions a copy of this name's value runs
+    /// ([`crate::declared::Owned::declared_copies`]). The rows that copy one
+    /// are `vyrn_lower::core::copied`'s.
+    pub copies: Vec<String>,
 }
 
 impl NameInfo {
@@ -189,6 +193,7 @@ impl NameInfo {
             borrow: false,
             linear: None,
             runs: Vec::new(),
+            copies: Vec::new(),
             hides: 0,
             borrow_kind: None,
             most: None,
@@ -1178,7 +1183,9 @@ impl Rhs {
             return None;
         };
         // `types::impl_method_name` spells an impl function `Protocol$Key$method`.
-        if callee == "@copy" || (callee.starts_with("Copy$") && callee.ends_with("$copy")) {
+        if matches!(callee.as_str(), "@copy" | "@copyParts")
+            || (callee.starts_with("Copy$") && callee.ends_with("$copy"))
+        {
             return Some(Copied::Value);
         }
         match args.as_slice() {

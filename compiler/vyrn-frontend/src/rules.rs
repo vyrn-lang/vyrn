@@ -844,8 +844,8 @@ rules! {
     ArrayOpIndex { op, i } "`{op}` index must be an Int64, found {i}";
     ToArrayReceiver { other } "`toArray` needs a SmallArray, found {other}";
     CopyOwned { owned }
-        "`copy` cannot copy `{owned}`: it has a release and no `impl Copy`, so a \
-        field-by-field copy would release it twice"
+        "this copies a value of `{owned}`, which has a release and no `impl Copy`, so \
+        both copies would release it"
         fix "copy the parts you need; a type's own module may declare what a copy means \
         with `impl Copy`";
     MapOpReceiver { op, other } "`{op}` needs a Map as its receiver, found {other}";

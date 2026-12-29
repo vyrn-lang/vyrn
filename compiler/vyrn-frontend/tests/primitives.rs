@@ -41,6 +41,7 @@ const CENSUS: &[(&str, Why, &str)] = &[
     ("@clear", Memory, "Array: forget the elements, keep the buffer"),
     ("@append", Memory, "Array: bulk copy of a heapless source, one growth"),
     ("@copyFrom", Memory, "Array: overwrite in place, reusing the buffer"),
+    ("@copyFromParts", Memory, "`@copyFrom` of elements that hold an `impl Copy`"),
     ("@tally", Memory, "Map: insert-or-add in one probe"),
     ("@tallyBytes", Memory, "Map: tally keyed by raw bytes; the key exists only on a miss"),
     ("@at", Memory, "Array: indexed read; also traps out of bounds"),
@@ -53,6 +54,7 @@ const CENSUS: &[(&str, Why, &str)] = &[
     ("@keys", Memory, "Map: a fresh snapshot of the key column"),
     ("@remove", Memory, "Map: order-preserving removal in place"),
     ("@copy", Memory, "a value that shares no heap with its receiver"),
+    ("@copyParts", Memory, "`@copy` of a value that holds an `impl Copy`"),
     // Array access with a bounds trap, as `at`; one check covers the span.
     ("@f32x4Load", Memory, "Array<Float32>: four consecutive elements, one bounds check"),
     ("@f32x4Store", Memory, "Array<Float32>: the same four written back"),

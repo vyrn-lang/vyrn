@@ -908,6 +908,11 @@ fn walk<'a>(b: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Walk<'a> {
             w.call(r, None, info.line, (false, false), Mark::None, Vec::new());
         }
     }
+    crate::core::each_copied(b, &mut |i| {
+        for f in &i.copies {
+            w.call(f, None, i.line, (false, false), Mark::None, Vec::new());
+        }
+    });
     w
 }
 

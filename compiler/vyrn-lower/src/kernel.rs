@@ -329,14 +329,14 @@ fn writes_state_of(
     state_of(r.callees(), frame, state)
 }
 
-/// The globals the declared releases `runs` may store into, by the effect
+/// The globals the functions `runs` may store into, by the effect
 /// judgment of the frame `frame`.
-fn release_state(
-    runs: &[String],
+fn release_state<'c>(
+    runs: impl IntoIterator<Item = &'c str>,
     frame: Option<FnId>,
     state: &StateCallees,
 ) -> Vec<vyrn_frontend::ast::Name> {
-    state_of(runs.iter().map(String::as_str), frame, state)
+    state_of(runs, frame, state)
 }
 
 /// The globals calls of `callees` may store into, by the effect judgment of
@@ -1260,7 +1260,7 @@ impl<'b> Kernel<'b> {
     /// is written there ([`writes_of`] for a row already in the body).
     fn owe(&mut self, st: &mut State, m: Missing) {
         let runs = &self.body.names[m.name.index()].runs;
-        let gs = release_state(runs, self.body.id, self.state);
+        let gs = release_state(runs.iter().map(String::as_str), self.body.id, self.state);
         self.end(st, Write::State(gs));
         self.missing.push(m);
     }
