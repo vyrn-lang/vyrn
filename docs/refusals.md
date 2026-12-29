@@ -2057,6 +2057,14 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 
 [Example](../compiler/vyrn-cli/tests/check/a_job_whose_capture_prints_at_release_is_refused.vyrn)
 
+## EffectsOverClause
+
+`{name}` states effects of at most {most}, and its body also has {over}{why}
+
+- Fix: move that work out of `{name}`, or add the missing effects to its clause
+
+[Example](../compiler/vyrn-cli/tests/check/a_function_with_more_effects_than_it_states_is_refused.vyrn)
+
 ## EffectsOfNoFn
 
 the `effects` clause of parameter `{param}` of `{name}` bounds a function, and its type is no `fn` type

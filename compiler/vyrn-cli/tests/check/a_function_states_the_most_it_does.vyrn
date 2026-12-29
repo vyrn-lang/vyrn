@@ -1,0 +1,63 @@
+import { print } from "std/io"
+
+let mut calls: Int64 = 0
+
+protocol Area {
+    fn area(self) -> Int64
+}
+
+type Square = { side: Int64 }
+
+impl Square {
+    fn doubled(self) -> Square effects pure {
+        return Square { side: self.side * 2 }
+    }
+}
+
+impl Area for Square {
+    fn area(self) -> Int64 effects pure {
+        return self.side * self.side
+    }
+}
+
+// A failed check is no effect, and a loop that counts to a bound ends.
+fn dot(a: Array<Float64>, b: Array<Float64>) -> Float64 effects pure {
+    let mut sum = 0.0
+    for i in 0..a.length {
+        sum = sum + a[i] * b[i]
+    }
+    return sum
+}
+
+fn half(n: Int64) -> Int64 where value <= n || n < 0 effects pure {
+    return n / 2
+}
+
+fn mapped<T>(xs: Array<T>, f: fn(T) -> Int64 effects pure) -> Array<Int64> effects alloc {
+    let mut out: Array<Int64> = []
+    for x in xs {
+        out.push(f(x))
+    }
+    return out
+}
+
+export extern fn counted(n: Int64) -> Int64 effects moduleState {
+    calls = calls + n
+    return calls
+}
+
+mut fn told(n: Int64) -> Int64 effects writeOutput + moduleState + alloc {
+    print("\{counted(n)}")
+    return n
+}
+
+// A name, not a clause.
+fn plain(effects: Int64) -> Int64 {
+    return effects
+}
+
+fn main() -> Int64 {
+    let s = Square { side: 2 }
+    print("\{dot([1.0], [2.0])}")
+    return s.doubled().area() + half(4) + mapped([1, 2], x -> x)[0] + told(1) + plain(1)
+}

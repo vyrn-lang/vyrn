@@ -1820,8 +1820,9 @@ pub struct Function {
     /// supplies. The link moves it to [`Program::intrinsics`]; a call to it is
     /// typed by this signature and emitted from the emitter's one table.
     pub is_intrinsic: bool,
-    /// The words of an `intrinsic fn`'s `effects` clause, as written; empty without one.
-    /// [`crate::effects::declared`] reads them.
+    /// The words of the `effects` clause after the signature, as written; empty without
+    /// one. An `intrinsic fn` has these effects ([`crate::effects::declared`]), and the
+    /// body of any other function has at most these.
     pub effects: Vec<String>,
     /// The annotations written on the function and on its parameters, in
     /// source order. No judgment of the body reads them.

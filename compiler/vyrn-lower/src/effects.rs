@@ -398,10 +398,10 @@ impl Judged<'_> {
             };
             let over = has.minus(b.most);
             (!over.is_pure()).then(|| {
-                let why = (given.iter())
-                    .flat_map(|k| over.iter().filter_map(|e| self.why(*k, e, i, src)))
-                    .flat_map(|h| [Hole::Text("; ".into()), h]);
-                let why = Hole::Parts(why.collect());
+                let why = self.whys(over, i, src, |e| {
+                    let own = |k| self.own_bodies(k, e, src);
+                    given.iter().flat_map(|k| own(*k)).collect()
+                });
                 let rule = rule!(
                     EffectsBeyond,
                     callee = DeclName(&b.callee),
@@ -415,21 +415,53 @@ impl Judged<'_> {
         })
     }
 
-    /// Why a call to the callee `k` has the effect `e`: the shortest chain of
-    /// calls to a frame of the program's own that has it, each with its line, as
-    /// a reader of frame `from` finds it. `None` where no such frame does.
-    fn why(&self, k: usize, e: Effect, from: usize, src: &Sources) -> Option<Hole> {
-        let own = |k: usize| -> Vec<usize> {
-            let (Callee::Bodies(idx) | Callee::Dispatched(idx)) = &self.callees[k] else {
-                return Vec::new();
-            };
-            let of = |j: &&usize| !src.foreign[**j] && self.effects[**j].has(e);
-            idx.iter().filter(of).copied().collect()
+    /// What frame `i`, the body of `name`, does beyond `most`, the bound of the
+    /// function's own `effects` clause.
+    pub fn clause_rule(&self, i: usize, name: &str, most: Effects, src: &Sources) -> Option<Rule> {
+        let over = self.effects[i].minus(most);
+        (!over.is_pure()).then(|| {
+            rule!(
+                EffectsOverClause,
+                name = DeclName(name),
+                most = most.quoted(),
+                over = over.quoted(),
+                why = self.whys(over, i, src, |_| vec![i]),
+            )
+        })
+    }
+
+    /// The bodies of the program's own that a call to the callee `k` may run and
+    /// that have the effect `e`.
+    fn own_bodies(&self, k: usize, e: Effect, src: &Sources) -> Vec<usize> {
+        let (Callee::Bodies(idx) | Callee::Dispatched(idx)) = &self.callees[k] else {
+            return Vec::new();
         };
+        let of = |j: &&usize| !src.foreign[**j] && self.effects[**j].has(e);
+        idx.iter().filter(of).copied().collect()
+    }
+
+    /// [`Judged::why`] of each effect of `over`, from the frames `start` gives for
+    /// it, each after a `; `.
+    fn whys(
+        &self,
+        over: Effects,
+        from: usize,
+        src: &Sources,
+        start: impl Fn(Effect) -> Vec<usize>,
+    ) -> Hole {
+        let each = over.iter().filter_map(|e| self.why(start(e), e, from, src));
+        Hole::Parts(each.flat_map(|h| [Hole::Text("; ".into()), h]).collect())
+    }
+
+    /// Why the frames `start` have the effect `e`: the shortest chain of calls to
+    /// a frame of the program's own that has it, each with its line, as a reader
+    /// of frame `from` finds it. `None` where no such frame does.
+    fn why(&self, start: Vec<usize>, e: Effect, from: usize, src: &Sources) -> Option<Hole> {
+        let own = |k: usize| self.own_bodies(k, e, src);
         // Each frame reached, with the step that reached it: the place in `met` it
         // came from, the line there, and the call there or `None` for a lambda built.
         type Step<'c> = (usize, usize, Option<&'c Call>);
-        let mut met: Vec<(usize, Option<Step>)> = own(k).into_iter().map(|j| (j, None)).collect();
+        let mut met: Vec<(usize, Option<Step>)> = start.into_iter().map(|j| (j, None)).collect();
         let mut at = 0;
         let (does, line, via) = loop {
             let &(j, _) = met.get(at)?;

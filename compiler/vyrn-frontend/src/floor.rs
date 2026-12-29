@@ -190,13 +190,10 @@ pub struct Carried {
 pub fn declared_carriers(program: &Program) -> std::collections::HashMap<String, Capability> {
     (program.functions.iter().chain(program.intrinsics()))
         .filter_map(|f| {
-            let cap = match f.is_extern {
-                true => crate::effects::declared(f).and_then(|e| e.iter().find_map(Capability::of)),
-                false => (f.effects.iter())
-                    .filter_map(|w| crate::effects::Effect::of_word(w))
-                    .find_map(Capability::of),
-            };
-            Some((f.name.to_string(), cap?))
+            let cap = crate::effects::declared(f)?
+                .iter()
+                .find_map(Capability::of)?;
+            Some((f.name.to_string(), cap))
         })
         .collect()
 }

@@ -12525,34 +12525,34 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             // The waiting rules and the bounds of `effects` clauses over every frame, built,
             // served or alone. The memo keeps none of their refusals, because they read the
             // judgment.
+            let file =
+                |f: &Option<vyrn_frontend::ast::Name>, body: &str| (f.clone(), body.to_string());
+            let say = |out: &mut Vec<Refusal>, (file, body), line: usize, rule: Rule| {
+                let mut d = Diagnostic::refusal(line, 0, "check", rule).in_file(file);
+                // A callee of `std/task` is linked as `task$sleep`.
+                d.speak(&program.spellings);
+                // The instances of a generic function share their lines.
+                let same = |r: &Refusal| {
+                    let o = &r.diagnostic;
+                    (&o.file, o.line, &o.message) == (&d.file, d.line, &d.message)
+                };
+                if !out.iter().any(same) {
+                    out.push(Refusal {
+                        diagnostic: d,
+                        body,
+                    });
+                }
+            };
             let mut rules =
-                |i: usize, at: Waiting, file: &Option<vyrn_frontend::ast::Name>, body: &str| {
-                    let say = |out: &mut Vec<Refusal>, line: usize, rule: Rule| {
-                        let mut d =
-                            Diagnostic::refusal(line, 0, "check", rule).in_file(file.clone());
-                        // A callee of `std/task` is linked as `task$sleep`.
-                        d.speak(&program.spellings);
-                        // The instances of a generic function share their lines.
-                        let same = |r: &Refusal| {
-                            let o = &r.diagnostic;
-                            (&o.file, o.line, &o.message) == (&d.file, d.line, &d.message)
-                        };
-                        if !out.iter().any(same) {
-                            let body = body.to_string();
-                            out.push(Refusal {
-                                diagnostic: d,
-                                body,
-                            });
-                        }
-                    };
+                |i: usize, at: Waiting, f: &Option<vyrn_frontend::ast::Name>, body: &str| {
                     for (line, rule) in judged.wait_rules(i, at, &foreign) {
-                        say(&mut waiting, line, rule);
+                        say(&mut waiting, file(f, body), line, rule);
                     }
                     for (line, rule) in judged.lend_rules(i) {
-                        say(&mut waiting, line, rule);
+                        say(&mut waiting, file(f, body), line, rule);
                     }
                     for (line, rule) in judged.bound_rules(i, &sources) {
-                        say(&mut bounds, line, rule);
+                        say(&mut bounds, file(f, body), line, rule);
                     }
                 };
             for (i, b) in refs.iter().enumerate() {
@@ -12566,6 +12566,23 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             let first = judged.frames.len() - alone.len();
             for (k, e) in inits.iter().filter(|e| e.3.is_ok()).enumerate() {
                 rules(first + k, Waiting::Initializer, e.1, e.2);
+            }
+            // Each function that states its own effects, at its declaration: a generic
+            // one once, by its first instance that does more.
+            let mut told: HashSet<&str> = HashSet::new();
+            let built = (states.iter().filter(|s| s.built().is_some())).zip(top);
+            let served = (states.iter().filter(|s| s.answered().is_some())).zip(served_at);
+            for (s, at) in built.chain(served) {
+                let Job::Inst(inst) = &s.job else { continue };
+                let f = &inst.func;
+                if f.effects.is_empty() || told.contains(f.name.as_str()) {
+                    continue;
+                }
+                let most = vyrn_frontend::effects::clause(&f.effects);
+                if let Some(rule) = judged.clause_rule(*at, &f.name, most, &sources) {
+                    told.insert(&f.name);
+                    say(&mut bounds, file(&f.module, &f.name), f.line, rule);
+                }
             }
             waiting_values = judged.waiting_values(own.proto.types());
             (
