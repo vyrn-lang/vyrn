@@ -86,14 +86,32 @@ impl Owned {
     /// the declarations in place and allocates nothing. A name already on the
     /// walk adds nothing; past sixteen nested names it answers true.
     pub fn may_hold_generic_release(&self, ty: &Type) -> bool {
-        fn go<'t>(o: &'t Owned, ty: &'t Type, up: &mut [&'t str; 16], n_up: usize) -> bool {
+        let generic = |t: &Type| match t {
+            Type::Named(n) | Type::App(Head::Decl(n), _) => self.generic.contains(n.as_str()),
+            _ => false,
+        };
+        !self.generic.is_empty() && self.may_hold(ty, &generic)
+    }
+
+    /// Whether a value of `ty` may hold a function value, as
+    /// [`Owned::may_hold_generic_release`] reads the declarations.
+    pub fn may_hold_function(&self, ty: &Type) -> bool {
+        self.may_hold(ty, &|t| matches!(t, Type::Fn(..)))
+    }
+
+    /// Whether `is` answers true of `ty` or a part of it.
+    fn may_hold(&self, ty: &Type, is: &dyn Fn(&Type) -> bool) -> bool {
+        type Is<'i> = &'i dyn Fn(&Type) -> bool;
+        fn go<'t>(o: &'t Owned, ty: &'t Type, is: Is, up: &mut [&'t str; 16], n_up: usize) -> bool {
             match ty {
-                Type::Named(n) | Type::App(Head::Decl(n), _) if o.generic.contains(n.as_str()) => {
-                    true
-                }
+                _ if is(ty) => true,
                 Type::Named(n) | Type::App(Head::Decl(n), _) => {
                     if let Type::App(_, args) = ty {
-                        if args.iter().filter_map(Arg::ty).any(|a| go(o, a, up, n_up)) {
+                        if args
+                            .iter()
+                            .filter_map(Arg::ty)
+                            .any(|a| go(o, a, is, up, n_up))
+                        {
                             return true;
                         }
                     }
@@ -107,15 +125,17 @@ impl Owned {
                         return true;
                     }
                     up[n_up] = n;
-                    go(o, &d.base, up, n_up + 1)
+                    go(o, &d.base, is, up, n_up + 1)
                 }
-                Type::App(Head::Intrinsic(_), _) => ty.children().any(|t| go(o, t, up, n_up)),
-                Type::Record(fs) => fs.iter().any(|f| go(o, &f.ty, up, n_up)),
-                Type::Enum(vs) => (vs.iter().flat_map(|v| &v.payload)).any(|t| go(o, t, up, n_up)),
+                Type::App(Head::Intrinsic(_), _) => ty.children().any(|t| go(o, t, is, up, n_up)),
+                Type::Record(fs) => fs.iter().any(|f| go(o, &f.ty, is, up, n_up)),
+                Type::Enum(vs) => {
+                    (vs.iter().flat_map(|v| &v.payload)).any(|t| go(o, t, is, up, n_up))
+                }
                 _ => false,
             }
         }
-        !self.generic.is_empty() && go(self, ty, &mut [""; 16], 0)
+        go(self, ty, is, &mut [""; 16], 0)
     }
 
     /// Returns this table with every type parameter owning heap, for judging a

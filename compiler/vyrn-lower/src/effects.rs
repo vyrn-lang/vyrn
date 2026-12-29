@@ -917,8 +917,14 @@ fn walk<'a>(b: &'a Body, own: &'a Owned) -> Walk<'a> {
     // A closure owns its captures where it outlives the frame that built it, and then
     // releases them.
     let owned = |i: &&NameInfo| !i.borrow || i.borrow_kind == Some(BorrowKind::Capture);
-    for info in b.names.iter().filter(owned) {
-        if !info.runs.is_empty() {
+    // Two names of one type run the same releases, so the first says it for both.
+    let mut said: Vec<&NameInfo> = Vec::new();
+    for info in (b.names.iter()).filter(|i| owned(i) && !i.runs.is_empty()) {
+        let same = |o: &&NameInfo| {
+            (&o.ty, o.most, &o.borrow_kind) == (&info.ty, info.most, &info.borrow_kind)
+        };
+        if !said.iter().any(same) {
+            said.push(info);
             w.releases(info, own);
         }
     }
@@ -1106,6 +1112,9 @@ impl<'a> Walk<'a> {
                 release: Some(Release { captured, value }),
             })
         };
+        if info.most.is_some() || !own.may_hold_function(&info.ty) {
+            return info.runs.iter().for_each(|r| call(r, None));
+        }
         let (rows, values) = own.releases_apart(&info.ty);
         rows.iter().for_each(|r| call(r, None));
         for v in &values {
