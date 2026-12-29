@@ -25,8 +25,6 @@ where a.combine(b).combine(c).combine(d) == a.combine(b.combine(c.combine(d))) {
 /// The key of a map. Its `==` is derived, so its laws are given.
 type Seat = { row: Int64, number: Int64 }
 
-impl Eq for Seat {}
-
 impl LawfulEq for Seat {}
 
 theorem sameSeat(a: Seat, b: Seat) where a.eq(b) == true ==> a == b {

@@ -1,0 +1,47 @@
+{
+  "names": ["rust", "rs"],
+  "files": ["rs"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "numbers": true,
+      "called": "function",
+      "capital": "type",
+      "built": "type",
+      "member": "property",
+      "words": {
+        "keyword": "as async await break const continue crate dyn else enum extern fn for if impl in let loop match mod move mut pub ref return self static struct super trait type union unsafe use where while",
+        "type": "bool char f32 f64 i8 i16 i32 i64 i128 isize str u8 u16 u32 u64 u128 usize Self",
+        "number": "true false"
+      },
+      "rules": [
+        { "text": "//", "to": "text/line" },
+        { "text": "\"", "to": "string" },
+        { "text": "'", "paint": "string", "when": "char" },
+        { "text": "/*", "to": "text/nested" },
+        { "text": "r\"", "to": "raw" },
+        { "text": "r#\"", "to": "raw1" },
+        { "text": "'", "when": "letter", "paint": "parameter", "name": "parameter" },
+        { "text": "#[", "paint": "mark", "to": "mark" },
+        { "text": "#![", "paint": "mark", "to": "mark" },
+        { "text": "->", "paint": "keyword" },
+        { "text": "=>", "paint": "keyword" }
+      ],
+      "label": "property"
+    },
+    "string": { "paint": "string", "escape": "\\", "rules": [{"text": "\"", "back": true}] },
+    "raw": { "paint": "string", "rules": [{"text": "\"", "back": true}] },
+    "raw1": { "paint": "string", "rules": [{"text": "\"#", "back": true}] },
+    "mark": {
+      "named": "function",
+      "called": "function",
+      "numbers": true,
+      "rules": [
+        { "text": "]", "paint": "mark", "back": true },
+        { "text": "[", "to": "brackets" },
+        { "text": "\"", "to": "text/string" }
+      ]
+    },
+    "brackets": { "like": "mark", "rules": [{"text": "]", "back": true}] }
+  }
+}

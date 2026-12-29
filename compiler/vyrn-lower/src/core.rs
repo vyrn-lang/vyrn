@@ -1247,51 +1247,26 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
         .collect()
 }
 
-/// The calls in `facts` whose solved type argument fails a bound of the
-/// callee's seeded row or intrinsic: `@Decodable` (`fromJson`) and `Show`
-/// (`print`, `toString`). A type parameter of the body satisfies `Show` where `outer`,
-/// the body's bounds, gives it. A type argument that fails as written (`Array<T>`) is named as
-/// written, so every instance gives one sentence.
-fn unbound(
-    facts: &NodeTypes<'_>,
-    own: &Ownership,
-    program: &Program,
-    outer: &vyrn_frontend::ast::Bounds,
-    sp: &Speech,
-) -> Vec<Said> {
+/// The calls in `facts` whose solved type argument fails `@Decodable`, the
+/// bound of `fromJson`'s row. The checker holds a call to every bound a
+/// protocol declares. A type argument that fails as written (`Array<T>`) is
+/// named as written, so every instance gives one sentence.
+fn unbound(facts: &NodeTypes<'_>, own: &Ownership, program: &Program, sp: &Speech) -> Vec<Said> {
     use vyrn_frontend::prelude::{signature, DECODABLE};
-    use vyrn_frontend::types;
-    let impls = &program.impls;
-    let show = Role::Show.name();
     let decls = own.proto.types();
     let fails = |t: &Type, bound: &str| {
-        let base = types::resolved(t, decls);
-        match bound {
-            DECODABLE => vyrn_frontend::codec::decodable(t, decls).is_err(),
-            _ if bound == show => match &*base {
-                Type::Param(p) => !(outer.get(p)).is_some_and(|bs| {
-                    (bs.iter()).any(|b| {
-                        vyrn_frontend::prelude::grants(&program.protocols, &b.protocol, show)
-                    })
-                }),
-                _ => types::show_dispatch(impls, t, &base).is_none() && !types::renders(&base),
-            },
-            _ => false,
-        }
+        bound == DECODABLE && vyrn_frontend::codec::decodable(t, decls).is_err()
     };
-    let sentence = |shown: &str, t: &Type, bound: &str| match bound {
-        DECODABLE => {
-            if let Some(p) = vyrn_frontend::any::inside(t, decls) {
-                return rule!(AnyUncoded, shown, p, ty = t.clone());
-            }
-            // The codec names the offender by its declaration where it has one.
-            let off = match vyrn_frontend::codec::decodable(t, decls) {
-                Err(off) => sp.name(&off),
-                Ok(()) => sp.ty(t).to_string(),
-            };
-            rule!(NotCodable, shown, off)
+    let sentence = |shown: &str, t: &Type| {
+        if let Some(p) = vyrn_frontend::any::inside(t, decls) {
+            return rule!(AnyUncoded, shown, p, ty = t.clone());
         }
-        _ => types::needs_show(shown, t),
+        // The codec names the offender by its declaration where it has one.
+        let off = match vyrn_frontend::codec::decodable(t, decls) {
+            Err(off) => sp.name(&off),
+            Ok(()) => sp.ty(t).to_string(),
+        };
+        rule!(NotCodable, shown, off)
     };
     facts
         .exprs
@@ -1323,13 +1298,13 @@ fn unbound(
                     .unwrap_or(t);
                 if [t, w]
                     .iter()
-                    .any(|t| *types::resolved(t, decls) == Type::Err)
+                    .any(|t| *vyrn_frontend::types::resolved(t, decls) == Type::Err)
                 {
                     return None;
                 }
                 bounds.get(tp)?.iter().map(|b| &b.protocol).find_map(|b| {
                     let named = [w, t].into_iter().find(|t| fails(t, b))?;
-                    Some(Said::of(e.line(), subject, sentence(shown, named, b)))
+                    Some(Said::of(e.line(), subject, sentence(shown, named)))
                 })
             })
         })
@@ -1843,7 +1818,7 @@ fn seeded<'a>(
             b.body.stmts = out;
         }
         Source::Globals(_) => {
-            for g in &program.globals {
+            for g in program.globals.iter().filter(|g| g.held.is_none()) {
                 let v = b.val_at(&g.init, g.ty.as_ref(), g.line, &mut out)?;
                 out.push(St::Store {
                     place: Place::Global(g.name.clone()),
@@ -2160,9 +2135,8 @@ impl<'a> Builder<'a> {
             placed.entry((r.exit, r.site)).or_default().push(r);
         }
         let sp = program.spellings.speech(file.as_deref());
-        let none = vyrn_frontend::ast::Bounds::default();
         let (refused, mistyped) = (
-            unbound(facts, own, program, bounds.unwrap_or(&none), &sp),
+            unbound(facts, own, program, &sp),
             judged(facts, own, &sp, islanded(program)),
         );
         let consts = match source {
@@ -4618,12 +4592,13 @@ impl<'a> Builder<'a> {
                 let mentions = vyrn_frontend::ast::mentions_place(value, name);
                 let fresh_str = self.fresh_str(&ty, value);
                 let handed_back = mentions && !fresh_str && !self.store_is_fresh(value, name);
-                let releases = !handed_back && self.own.placed.stores.contains_key(&sid);
+                let fresh = n.is_none() && self.fresh_state(name);
+                let releases = !handed_back && !fresh && self.own.placed.stores.contains_key(&sid);
                 // Module state owns what it holds and nothing may `consume`
                 // it, so a store into one releases what it replaces whenever
                 // that owns heap.
                 let (place, owes) = match n {
-                    None => (Place::Global(name.clone()), self.owns(&ty)),
+                    None => (Place::Global(name.clone()), self.owns(&ty) && !fresh),
                     Some(n) => (Place::Name(n), self.slot_owns(n)),
                 };
                 // The hand-back comes before the place's obligation: a name
@@ -5131,7 +5106,16 @@ impl<'a> Builder<'a> {
             Stmt::Expr(e, _) => {
                 let ty = self.ty_of(e).map_or(Type::Unit, Cow::into_owned);
                 let rhs = self.rhs(e, out)?;
-                if self.owns(&ty) || self.frame.owed.is_some() {
+                // A made layout is built in the place of a name.
+                let made = matches!(
+                    rhs,
+                    Rhs::Make(..)
+                        | Rhs::Call {
+                            kind: Callee::Ctor,
+                            ..
+                        }
+                );
+                if self.owns(&ty) || self.frame.owed.is_some() || made {
                     let owns = self.owns(&ty);
                     let t = self.temp(ty, e.line());
                     self.quote(t, e);
@@ -7215,6 +7199,13 @@ impl<'a> Builder<'a> {
             }
         }
         Ok(v)
+    }
+
+    /// Whether `name` is module state this program stores once, over nothing.
+    fn fresh_state(&self, name: &str) -> bool {
+        let fresh = Some(vyrn_frontend::ast::Held::Fresh);
+        let globals = &self.program.globals;
+        globals.iter().any(|g| g.name == name && g.held == fresh)
     }
 
     /// Whether a store whose value mentions the place it writes into hands
@@ -10624,7 +10615,9 @@ impl<'a> Builder<'a> {
                     }
                     Some(_) => value,
                     None if self.concrete_fn(v) => Target::Fn(v.clone()),
-                    None => return Vec::new(),
+                    None if self.declared(v).is_some() => return Vec::new(),
+                    // Module state.
+                    None => value,
                 },
                 _ => value,
             };
@@ -12512,13 +12505,15 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 m.as_deref().is_some_and(|k| std.contains(k))
             };
             let served_jobs = (states.iter().filter(|s| s.answered().is_some())).map(|s| &s.job);
-            let mut foreign: Vec<bool> = refs.iter().map(|b| lazy(&b.file)).collect();
-            foreign.resize(judged.frames.len(), false);
+            let mut files: Vec<_> = refs.iter().map(|b| &b.file).collect();
+            files.resize(judged.frames.len(), &None);
             for ((job, at), (_, frames)) in served_jobs.clone().zip(served_at).zip(&late) {
-                foreign[*at..*at + frames.len()].fill(lazy(job.module()));
+                files[*at..*at + frames.len()].fill(job.module());
             }
+            let foreign: Vec<bool> = files.iter().map(|f| lazy(f)).collect();
             let sources = crate::effects::Sources {
                 bodies: refs,
+                files: &files,
                 foreign: &foreign,
                 decls: own.proto.types(),
             };

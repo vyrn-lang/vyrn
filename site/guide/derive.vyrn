@@ -8,8 +8,6 @@ impl Show for Point {
     }
 }
 
-impl Eq for Point {}
-
 fn main() -> Int64 {
     let here = Point(3, 4)
     print("I am at \{here}")

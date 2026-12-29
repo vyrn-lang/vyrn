@@ -1,0 +1,16 @@
+import { Asc, sorted } from "std/order"
+
+fn need(xs: Array<Int64> where sorted<Asc<Int64>>(value)) -> Int64 { return xs.length }
+
+fn clear(o: modify Option<Int64>) { o = None }
+
+/// `clear` empties `t`, which says nothing of `xs`.
+fn go(ys: Array<Int64>) -> Int64 {
+    let mut xs = ys.copy()
+    let mut t = xs.pop()
+    clear(t)
+    match t { None => { return need(xs) }, Some(_) => {} }
+    return 0
+}
+
+fn main() -> Int64 { return go([3, 2, 1]) }

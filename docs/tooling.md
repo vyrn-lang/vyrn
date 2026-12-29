@@ -222,6 +222,89 @@ $ perf record --call-graph dwarf ./app && perf report
 A function `f` is `w2c_prog_f` there. Without `VYRN_DEBUG_SYMBOLS`, clang's
 inlining hides most functions in `_start`.
 
+### `vyrn repl`
+
+Reads an entry, runs it and shows the value of its last expression, until
+`:quit` or Ctrl-D. An entry is any number of declarations and statements.
+
+```console
+$ vyrn repl
+1> let mut names = ["Ada", "Alan"]
+2> names.push("Grace")
+3> names.map(n -> n.byteLength)
+[3, 4, 5]
+4> it[2]
+5
+```
+
+A `let` stays for the entries after it, and `it` is the last value shown. A
+declaration replaces the one of its name, and the functions that call it call
+the new one; the entry is refused where one of them no longer fits. If a type
+or a protocol changes, the variables that hold one are forgotten, and the entry
+names them. An import is relative to the working directory.
+
+An entry continues on the next line while a bracket, a block or a `"""` string is
+open. An empty line ends it. A line that starts with `:` is a command, which its
+first letters also name:
+
+- `:type expression`: the type of an expression, which does not run.
+- `:list`: the declarations and the statements that ran, as a program.
+- `:variables`: each variable and its type.
+- `:load file.vyrn`: enters a file's declarations and statements, without its
+  `main`.
+- `:save file.vyrn`: writes what `:list` shows.
+- `:reset`: forgets everything.
+- `:help`: this list.
+- `:quit`: leaves.
+
+An entry runs with the access `vyrn run` gives a program. A refused entry runs
+nothing. An entry that fails, or that Ctrl-C stops, keeps what it wrote before
+that. Tab completes a name, and the arrow keys find earlier entries, which
+`~/.vyrn/repl-history` keeps.
+
+If standard input is not a terminal, there is no prompt, and the exit code is 1
+if an entry was refused or failed.
+
+A variable is module state, so what module state cannot hold is refused: a task
+or a stream lives inside one entry. A `let` with a pattern is refused. An array
+literal with no written type makes an array that grows.
+
+### `vyrn debug`
+
+Runs a program under a debugger that an editor drives, over the
+[Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/)
+on standard input and output. The VS Code extension starts it; another editor
+names `vyrn debug` as the adapter's command. The launch request takes:
+
+- `program`: the root file. If absent, the `main` of the project's `vyrn.json`.
+- `args`: the program's arguments. A file that declares `handle` serves, and
+  takes `--port` here.
+- `cwd`: the directory to run in.
+- `stopOnEntry`: whether to stop at the first line of `main`.
+
+It answers breakpoints, also with a condition or a log message, a step in, over
+and out, pause, the call stack, variables and watches. A breakpoint on a line
+with no code moves to the next line that has some. One in a function the
+program never calls stays unverified, because the module does not hold that
+function. A step enters the program's own files and passes over std. A step
+over `await` stops at the line after it, once the task runs on. The program
+also stops where it fails, such as at an index out of bounds; the editor can
+turn that off.
+
+A condition, a log message's `{..}` and a watch read names, fields, elements
+and operators. They call no function, so they change nothing.
+
+A value shows as the program would write it. A variable that was moved out or
+released is not listed. A field moved out of a record is still shown with the
+record, as `<unreadable>` or with what its storage holds now.
+
+The program is compiled as for `vyrn run`, except that `print` writes at once,
+each check calls its failure on its own line, and no two variables share a
+place. It writes the same output and exits with the same code, but runs slower,
+so measure with [`vyrn profile`](#vyrn-profile-file). The program's standard
+input is empty, because the editor's requests arrive there. The debugger does
+not run `test` blocks, native binaries or the browser client.
+
 ### `vyrn check [file] [--json]`
 
 Loads the program, runs every generator, type-checks, move-checks and judges
@@ -982,11 +1065,12 @@ The command "Vyrn: Show Goals" opens a panel beside the editor, as Lean's
 infoview, that shows what `vyrn/goals` answers at the cursor and follows the
 cursor as it moves.
 
-CodeLenses: Run, Profile and Memory over `fn main`; Run test over each `test`
+CodeLenses: Run, Debug, Profile and Memory over `fn main`; Run test over each `test`
 block and Run all tests, Profile tests and Test memory over the first; the same
 run pair for `bench` blocks; Run dev
-server over a root module that imports `rpcServer`. Each runs `vyrn` in a shared
-terminal named `vyrn`. Profile samples the run's time and Memory records its
+server over a root module that imports `rpcServer`. Debug starts [`vyrn debug`](#vyrn-debug)
+on the file, as F5 does; each of the others runs `vyrn` in a shared terminal
+named `vyrn`. Profile samples the run's time and Memory records its
 blocks; each then opens the run in VS Code's own profile viewer, as a table
 whose rows open the source, and as a flame graph with the extension
 `ms-vscode.vscode-js-profile-flame`. The server adds a lens above each function that the

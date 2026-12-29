@@ -22,10 +22,11 @@ use vyrn_codegen::toolchain::find_clang;
 mod nativec;
 mod profile;
 mod remote;
+mod repl;
 mod w2csplit;
 // In the library target because `vyrn-frontend`'s tests run their programs
 // through it too.
-use vyrn_cli::{ops, sockets, wasmrun};
+use vyrn_cli::{debugger, ops, sockets, wasmrun};
 
 /// Whether `--version` / `-V` names this program: only among the leading
 /// options. After the subcommand or file it belongs to the program being run.
@@ -457,6 +458,8 @@ const COMMANDS: &[Cmd] = &[
     cmd("check", Host::Check, Pos::File, check_cmd, "loads, checks and judges the program, runs every generator, and prints ok", &[
         Flag("--json", None, "every diagnostic as one JSON array on stdout, empty for a program with none"),
     ]),
+    cmd("repl", Host::Emit, Pos::None, repl::repl_cmd, "a prompt: runs each declaration, statement and expression as it is entered, and shows the value", &[]),
+    cmd("debug", Host::Emit, Pos::None, debug_cmd, "a debugger an editor drives, over the Debug Adapter Protocol on stdin and stdout: breakpoints, steps, the call stack and variables", &[]),
     cmd("fix", Host::Report, Pos::File, fix_cmd, "applies the `.copy()` a move diagnostic names, in the file given; every other fix on the menu is a decision and is refused", &[]),
     cmd("build", Host::Emit, Pos::File, build, "a native executable: the module through wasm2c and clang (needs wabt and simde under tools/, or $VYRN_WASM2C and $VYRN_SIMDE)", &[
         Flag("-o", Some("out"), ""),
@@ -5247,6 +5250,46 @@ fn run_cmd(call: &Call) -> Outcome {
         }
     };
     Ok(run_wasm(&path, &program, world, &call.pos, profile))
+}
+
+/// `vyrn debug`: a session of [`debugger`], whose editor says what to run.
+fn debug_cmd(call: &Call) -> Outcome {
+    let flags = call.flags;
+    let code = debugger::serve(|launch| debugged(launch, flags));
+    Ok(ExitCode::from(code as u8))
+}
+
+/// Compiles what `launch` names as `vyrn run` does, with what a debugger reads. The error is
+/// the text a run prints.
+fn debugged(launch: &debugger::Launch, flags: GlobalFlags) -> Result<debugger::Loaded, String> {
+    let read = |what: &str, e: std::io::Error| format!("error: cannot read {what}: {e}\n");
+    if let Some(dir) = &launch.cwd {
+        std::env::set_current_dir(dir).map_err(|e| read(dir, e))?;
+    }
+    let dir = (launch.program.as_deref()).and_then(|f| Path::new(f).parent());
+    let dir = dir.filter(|d| !d.as_os_str().is_empty());
+    let p = Project::read_at(dir.unwrap_or(Path::new(".")), flags).map_err(said)?;
+    let path = (launch.program.clone())
+        .or_else(|| p.main())
+        .ok_or_else(|| {
+            said("the launch names no `program`, and there is no vyrn.json with a `main`")
+        })?;
+    let source = std::fs::read_to_string(&path).map_err(|e| read(&path, e))?;
+    let (program, world) = p.checked_said(&path, &with_server_main(source), &[])?;
+    let types = world.ownership.proto.types().clone();
+    let (bytes, info) = vyrn_codegen::direct::compile_debug(&program, world).map_err(said)?;
+    let file = |f: &vyrn_frontend::ast::Function| f.module.as_ref().map(|m| m.to_string());
+    Ok(debugger::Loaded {
+        bytes,
+        info,
+        types,
+        declared: (program.functions.iter())
+            .map(|f| (file(f), f.line as u32))
+            .collect(),
+        spellings: (*program.spellings).clone(),
+        root: path,
+        std_root: p.opts.std_root.clone(),
+    })
 }
 
 /// Compiles the program and runs it in the embedded wasmtime; the exit code is

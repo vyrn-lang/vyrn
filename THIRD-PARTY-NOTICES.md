@@ -44,6 +44,36 @@ unchanged. `vyrn` and a native binary that runs a kernel are compiled against it
 
 The licence's text is [LICENSE-APACHE](LICENSE-APACHE).
 
+## Catppuccin Icons
+
+The strokes of all but four icons in `std/codekit/files.json` are those of
+[Catppuccin Icons](https://github.com/catppuccin/vscode-icons), with each colour
+replaced by the name of a role in a palette. The icons `config`, `lock`, `vyrn` and
+`vyrn-component` are this repository's.
+
+    MIT License
+
+    Copyright (c) 2023 Catppuccin
+    Copyright (c) 2023 thang-nm
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
 ## Not third party, though the algorithm has a name
 
 These are independent implementations written for this repository, from published
@@ -58,7 +88,7 @@ The Rust crates the compiler builds against are fetched by Cargo, not vendored,
 so their sources carry their own notices. Every one is permissive:
 `wasm-encoder` and `wasmtime` (Apache-2.0 WITH LLVM-exception, Bytecode
 Alliance), `lsp-server`, `serde` and `serde_json` (MIT OR Apache-2.0),
-`lsp-types` and `mimalloc` (MIT). The VS Code extension bundles `vscode-languageclient` and its
+`lsp-types`, `mimalloc` and `rustyline` (MIT). The VS Code extension bundles `vscode-languageclient` and its
 transitive dependencies (MIT, Microsoft).
 
 A native binary `vyrn build` produces also links the C library and compiler

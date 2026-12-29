@@ -1,0 +1,48 @@
+{
+  "names": ["vyrn"],
+  "files": ["vyrn"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "numbers": true,
+      "called": "function",
+      "capital": "type",
+      "built": "type",
+      "member": "property",
+      "words": {
+        "keyword": "fn let mut if else while for in drop protocol import export impl self return type where match region break continue from modify consume gen async await",
+        "number": "true false"
+      },
+      "rules": [
+        { "text": "//", "to": "text/line" },
+        { "text": "{", "to": "braces" },
+        { "text": "\"\"\"", "to": "text3" },
+        { "text": "'", "paint": "string", "when": "char" },
+        { "text": "->", "paint": "keyword" },
+        { "text": "=>", "paint": "keyword" },
+        { "text": "@", "when": "letter", "paint": "function", "name": "function" },
+        { "text": "\"", "to": "string" }
+      ],
+      "label": "property"
+    },
+    "braces": { "like": "code", "rules": [{"text": "}", "back": true}] },
+    "hole": { "like": "code", "rules": [{"text": "}", "paint": "mark", "back": true}] },
+    "string": {
+      "paint": "string",
+      "escape": "\\",
+      "line": true,
+      "rules": [
+        { "text": "\"", "back": true },
+        { "text": "\\{", "paint": "mark", "to": "hole" }
+      ]
+    },
+    "text3": {
+      "paint": "string",
+      "escape": "\\",
+      "rules": [
+        { "text": "\"\"\"", "back": true },
+        { "text": "\\{", "paint": "mark", "to": "hole" }
+      ]
+    }
+  }
+}

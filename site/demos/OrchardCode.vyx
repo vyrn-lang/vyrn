@@ -1,0 +1,8 @@
+<script>
+import { components } from "std/vyx"
+import * as code from components("std/codekit")
+</script>
+
+<template>
+<code.Code palette="orchard" lang="ts" code='const greeting: string = "hello";'/>
+</template>

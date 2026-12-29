@@ -52,9 +52,8 @@ export function mountPlay(root, opts = {}) {
   // The painter of a textarea and its layer. A text that does not lex has no spans, and keeps the ones it carries.
   const painterOf = (t, code) =>
     painter(t, code, async (src) => {
-      if (!play) return null;
-      const kind = await kindOf(t);
-      if (!kind) return null;
+      const kind = play && (await kindOf(t));
+      if (!kind) return ide?.inksOf(t, src) ?? null;
       return play.tokens(src, kind).then((answer) => answer.spans || null, () => null);
     });
   const paint = painterOf(input, layer);

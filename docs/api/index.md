@@ -13,6 +13,7 @@
 - [std/cli](std/cli.md) — The command line is a record type, and `@cli` writes its parser and help.
 - [std/code](std/code.md) — The `Code` helpers a generator writes in Vyrn: list forms over code quotes.
 - [std/codecs](std/codecs.md) — Hex, base64 and percent encoding over UTF-8 bytes. These are the
+- [std/codekit](std/codekit.md) — What the components in `std/codekit` share, and the folder itself: code, a diff, Markdown and
 - [std/columns](std/columns.md) — A record type laid out as one array per field.
 - [std/components](std/components.md) — The records that the components in `std/components` take, and the folder itself.
 - [std/compress](std/compress.md) — Compressed answers: `compressed` gives a response the coding its client
@@ -40,6 +41,7 @@
 - [std/grammar.editor](std/grammar.editor.md) — Editor support for the `.syntax` files `std/grammar` reads.
 - [std/graphql](std/graphql.md) — The contract as a GraphQL SDL document, built on
 - [std/hash](std/hash.md) — Non-cryptographic byte hashing, and SHA-1 for the
+- [std/highlight](std/highlight.md) — Colours source code by a data file for each language, in the program or while it compiles.
 - [std/hints](std/hints.md) — Policy for checking libraries: per-project rule levels and per-line waivers.
 - [std/html](std/html.md) — The view tree and its string renderer. A view is a pure function
 - [std/htmldiff](std/htmldiff.md) — The edits that turn one view tree into another: what `std/dom` sends the browser after
@@ -69,6 +71,7 @@
 - [std/logic](std/logic.md) — The logic's own types and the definitions theorems read: a value of a
 - [std/map](std/map.md) — The home of `Map<K, V>`, the hash map that keeps insertion order: its keys,
 - [std/mapmodel](std/mapmodel.md) — The logic's model of a `Map<K, V>`: its entries in insertion order, each
+- [std/markdown](std/markdown.md) — Markdown to HTML, whole or while it is still being written.
 - [std/math](std/math.md) — Numbers: `min`, `max` and `clamp` of any ordered type, whole-number helpers
 - [std/message](std/message.md) — An HTTP request and response: what `vyrn serve` hands `handle`, what
 - [std/metrics](std/metrics.md) — Numbers a running program keeps about itself, in the text form Prometheus
@@ -103,6 +106,7 @@
 - [std/syntaxreport](std/syntaxreport.md) — A refusal's sentence, for the modules `syntaxReport` (`std/syntax`) writes.
 - [std/task](std/task.md) — Waiting for the host: `sleep`, the host's timer, and the run queue.
 - [std/text](std/text.md) — UTF-8 decoding and byte-offset line and column, in Vyrn.
+- [std/textdiff](std/textdiff.md) — What changed between two texts: lines, words, and patches as git writes them.
 - [std/theme](std/theme.md) — A design system as data: tokens, and the values each variant may take.
 - [std/tile](std/tile.md) — Integer matrix tiles: `mmaInt8` and `mmaUInt8`, the CPU oracle a GPU tile
 - [std/time](std/time.md) — Wall-clock time at the host boundary, the calendar, and dates as text.

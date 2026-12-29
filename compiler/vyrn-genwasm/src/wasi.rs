@@ -15,6 +15,9 @@ use wasmtime::{Caller, Instance, InstancePre, Linker, Memory, Module, Store};
 
 use crate::GenState;
 
+/// Takes what the guest writes to standard output and error, by descriptor.
+pub type Console = std::sync::Arc<dyn Fn(i32, &[u8]) + Send + Sync>;
+
 /// What the guest sees of this process, and how its run is bounded.
 pub struct Policy {
     /// This process, as `wasmtime run --dir <root> --env ..` shows it: its
@@ -30,6 +33,9 @@ pub struct Policy {
     /// The store's fuel. `Some` needs a module compiled by an engine with fuel
     /// on.
     pub fuel: Option<u64>,
+    /// Takes both streams in place of this process's, whose own standard input and
+    /// output then carry something else: the guest reads an empty standard input.
+    pub console: Option<Console>,
 }
 
 impl Policy {
@@ -43,6 +49,7 @@ impl Policy {
             capture_stdout: true,
             capture_stderr: true,
             fuel: Some(fuel),
+            console: None,
         }
     }
 }
@@ -65,6 +72,7 @@ pub struct Wasi {
     pub stdout: Option<Vec<u8>>,
     /// Standard error if captured; `None` writes it through.
     pub stderr: Option<Vec<u8>>,
+    console: Option<Console>,
     files: HashMap<i32, std::fs::File>,
     /// A directory opened for `fd_readdir`: its entries as `(name, filetype)`,
     /// read once at the open, `.` and `..` first as the `wasmtime` CLI reports
@@ -98,6 +106,7 @@ impl Wasi {
             environ,
             stdout: policy.capture_stdout.then(Vec::new),
             stderr: policy.capture_stderr.then(Vec::new),
+            console: policy.console.clone(),
             files: HashMap::new(),
             dirs: HashMap::new(),
             next_fd: PREOPEN_FD + 1,
@@ -108,6 +117,9 @@ impl Wasi {
 
     /// Appends to standard error, or writes it through.
     pub fn write_err(&mut self, bytes: &[u8]) {
+        if let Some(console) = &self.console {
+            return console(2, bytes);
+        }
         match &mut self.stderr {
             Some(buf) => buf.extend_from_slice(bytes),
             None => {
@@ -190,24 +202,45 @@ pub fn start<X: 'static>(
     x: X,
     ready: impl FnOnce(&mut Store<Guest<X>>),
 ) -> Result<(Store<Guest<X>>, Instance), String> {
+    let mut store = store(pre.module().engine(), policy, argv, gen, x)?;
+    ready(&mut store);
+    let inst = join(pre, &mut store)?;
+    Ok((store, inst))
+}
+
+/// A store with no instance under `policy`, for [`join`].
+pub fn store<X: 'static>(
+    engine: &wasmtime::Engine,
+    policy: &Policy,
+    argv: &[String],
+    gen: GenState,
+    x: X,
+) -> Result<Store<Guest<X>>, String> {
     let guest = Guest {
         wasi: Wasi::new(policy, argv),
         gen,
         x,
     };
-    let mut store = Store::new(pre.module().engine(), guest);
+    let mut store = Store::new(engine, guest);
     if let Some(fuel) = policy.fuel {
         store.set_fuel(fuel).map_err(|e| e.to_string())?;
     }
-    ready(&mut store);
+    Ok(store)
+}
+
+/// An instance of `pre`'s module in `store`, whose memory the host's calls read from then on.
+pub fn join<X: 'static>(
+    pre: &InstancePre<Guest<X>>,
+    store: &mut Store<Guest<X>>,
+) -> Result<Instance, String> {
     let inst = pre
-        .instantiate(&mut store)
+        .instantiate(&mut *store)
         .map_err(|e| format!("instantiate: {e}"))?;
-    store.data_mut().wasi.mem = match inst.get_export(&mut store, "memory") {
+    store.data_mut().wasi.mem = match inst.get_export(&mut *store, "memory") {
         Some(wasmtime::Extern::Memory(m)) => Some(m),
         _ => return Err("the module exports no memory".into()),
     };
-    Ok((store, inst))
+    Ok(inst)
 }
 
 // WASI preview1 errno values, by name.
@@ -393,8 +426,12 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
                 };
                 bytes.extend_from_slice(c);
             }
-            let ok = match fd {
-                1 => match &mut host.stdout {
+            let ok = match (fd, &host.console) {
+                (1 | 2, Some(console)) => {
+                    console(fd, &bytes);
+                    true
+                }
+                (1, _) => match &mut host.stdout {
                     Some(buf) => {
                         buf.extend_from_slice(&bytes);
                         true
@@ -404,7 +441,7 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
                         o.write_all(&bytes).and_then(|()| o.flush()).is_ok()
                     }
                 },
-                2 => {
+                (2, _) => {
                     host.write_err(&bytes);
                     true
                 }
@@ -498,7 +535,9 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
             let Some(buf) = data.get_mut(at..at + len) else {
                 return BADF;
             };
-            let got = if fd == 0 {
+            let got = if fd == 0 && host.console.is_some() {
+                Ok(0)
+            } else if fd == 0 {
                 std::io::stdin().lock().read(buf)
             } else {
                 match host.files.get_mut(&fd) {
@@ -884,6 +923,7 @@ mod tests {
             capture_stdout: false,
             capture_stderr: false,
             fuel: None,
+            console: None,
         };
         assert_eq!(linked(&program), declared(None));
     }

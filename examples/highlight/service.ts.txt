@@ -1,0 +1,6 @@
+import { useId, type ReactNode } from "react";
+type Status = "open" | 'merged';
+/** A doc.
+ * more */
+export class A<T extends Foo> { private x: number = 0x1f; get(a?: string): void { return /a[/]b\/"/g.test(a) ? 1_000.5e-3 / 2 : this.x.y(`t ${a + `in ${b} "`} }`) } }
+@Injectable() const o = { a: 1, "b": 'c' } // end

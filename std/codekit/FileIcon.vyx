@@ -1,0 +1,28 @@
+<script>
+import { filesIn } from "std/codekit"
+import { iconOfFile, iconOfFolder } from filesIn("./files.json")
+
+props {
+    /// The path of the file, or of the folder. Its name says which icon it has.
+    path: String,
+    /// Whether the path is a folder's.
+    folder: Bool = false,
+    /// Whether the folder is shown open.
+    open: Bool = false,
+}
+</script>
+<template>
+<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path v-for="s in if folder { iconOfFolder(path, open) } else { iconOfFile(path) }" :key="s.line" :class="s.ink" :d="s.line"/></svg>
+</template>
+<style>
+.icon { flex: none; width: 1rem; height: 1rem; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.text { stroke: var(--code-text); }
+.muted { stroke: var(--code-muted); }
+.key { stroke: var(--code-key); }
+.string { stroke: var(--code-string); }
+.type { stroke: var(--code-type); }
+.number { stroke: var(--code-number); }
+.call { stroke: var(--code-call); }
+.param { stroke: var(--code-param); }
+.field { stroke: var(--code-field); }
+</style>
