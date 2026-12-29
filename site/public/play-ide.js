@@ -8,8 +8,7 @@ import { bindIntel, markText } from "./play-intel.js";
 import { edited, editorCommands, pick, reveal, setText } from "./play-edit.js";
 import { bindPalette, commandsIn, matches } from "./play-commands.js";
 import { bindFind } from "./play-find.js";
-import { bindTree } from "./play-tree.js";
-import { CHANGES, changeOf, lineDiff, newLines, showChanges } from "./play-changes.js";
+import { bindChanges, bindTree, changeOf, openParts } from "./play-parts.js";
 
 const KEY_FILES = "vyrn.play.files.v1";
 const KEY_BASES = "vyrn.play.bases.v1";
@@ -70,9 +69,10 @@ function bindProblems(root, diagPane) {
 }
 
 export function mountIde(root, core) {
+  let parts = null;
   const { input, layer, editor, runBtn, stdin, examples, diagPane, paint, painterOf, scheduleCheck, ready, startCompiler, api, test, say } = core;
   const showPane = bindProblems(root, diagPane);
-  root.addEventListener("click", (e) => e.target.closest('[data-play-ptab="changes"]') && listChanges());
+  root.addEventListener("click", (e) => e.target.closest('[data-play-ptab="changes"], [data-play-ptab="preview"]') && listChanges());
   const tabsBox = $("[data-play-tabs]", root);
   const filesBox = $("[data-play-files]", root);
   const wrapEl = $(".idewrap", root);
@@ -104,7 +104,7 @@ export function mountIde(root, core) {
   // The files of `std/` a jump opened, by name: read-only tabs, in no project.
   const library = new Map();
   const folders = new Set(read(KEY_FOLDERS, []));
-  const layout = Object.assign({ side: 224, panel: 200, split: 0.5 }, read(KEY_LAYOUT, {}));
+  const layout = Object.assign({ side: 224, panel: 200, split: 0.5, beside: false, palette: "" }, read(KEY_LAYOUT, {}));
   let saveTimer = 0;
   function persistFiles() {
     if (isShared()) return;
@@ -288,51 +288,97 @@ export function mountIde(root, core) {
   // The bars in the gutter beside the lines a file added or changed.
   function showEdits(g) {
     const base = bases.get(g.active);
-    const lines = changeOf(base, g.input.value) === "modified" ? newLines(lineDiff(base.split("\n"), g.input.value.split("\n"))) : new Set();
+    const lines = new Set(parts && changeOf(base, g.input.value) === "modified" ? parts.newLines(base, g.input.value).split(",").map(Number) : []);
     [...(g.gutter?.children ?? [])].forEach((el, i) => el.classList.toggle("edited", lines.has(i)));
   }
 
   const changedEl = $("[data-play-changed]", root);
   const changesPane = $('[data-play-pane="changes"]', root);
   const changed = () => [...userFiles].filter(([name, text]) => changeOf(bases.get(name), text));
+  const drawChanges = changesPane && bindChanges(changesPane, () => parts, {
+    go(name, line) {
+      activateIn(focusedG, name);
+      reveal(focusedG.input, line, 1, 1);
+      syncG(focusedG);
+    },
+    restore(name, text) {
+      replaceText(name, text);
+      say(`Restored ${name}`);
+      listChanges();
+    },
+  });
   // Counts what changed, marks it in the gutters and the tree, and lists it when its pane is open.
-  async function listChanges() {
-    const files = changed();
+  function listChanges() {
+    const files = changed().map(([name, text]) => [name, bases.get(name), text]);
     if (changedEl) {
       changedEl.textContent = files.length;
       changedEl.hidden = !files.length;
     }
     for (const g of groups()) showEdits(g);
-    const marks = files.map(([name, text]) => name + changeOf(bases.get(name), text)).join("\n");
+    const marks = files.map(([name, base, text]) => name + changeOf(base, text)).join("\n");
     if (marks !== marked) {
       marked = marks;
       renderFiles();
     }
-    if (!changesPane || changesPane.hidden) return;
-    const state = JSON.stringify(files.map(([name, text]) => [name, bases.get(name), text]));
+    showPreview();
+    if (!parts || !changesPane || changesPane.hidden) return;
+    const state = JSON.stringify([layout.beside, files]);
     if (state === listed) return;
-    const colours = async (name, text) => (api() && kindOf(name) ? ((await api().tokens(text, kindOf(name)).catch(() => ({}))).spans ?? []) : []);
-    const shown = await Promise.all(
-      files.map(async ([name, text]) => {
-        const base = bases.get(name);
-        return { name, base, text, baseSpans: await colours(name, base), spans: await colours(name, text) };
-      }),
-    );
     listed = state;
-    const go = (name, line) => {
-      activateIn(focusedG, name);
-      reveal(focusedG.input, line, 1, 1);
-      syncG(focusedG);
-    };
-    const restore = (name, text) => {
-      replaceText(name, text);
-      say(`Restored ${name}`);
-      listChanges();
-    };
-    showChanges(changesPane, shown, { go, restore });
+    drawChanges(files, layout.beside);
   }
   let marked = "";
   let listed = null;
+
+  // The page a Markdown file writes, or the files of a patch, for the file that is open.
+  const previewTab = $('[data-play-ptab="preview"]', root);
+  const previewPane = $('[data-play-pane="preview"]', root);
+  let previewed = null;
+  function showPreview() {
+    if (!parts || !previewTab) return;
+    const name = focusedG.active ?? "";
+    const has = name !== WELCOME && parts.previewHtml(name, "", false) !== "";
+    previewTab.hidden = !has;
+    if (!has && !previewPane.hidden) showPane("output");
+    if (!has || previewPane.hidden) return;
+    const html = parts.previewHtml(name, contentOf(name), layout.beside);
+    if (html === previewed) return;
+    previewed = html;
+    const next = document.createElement("template");
+    next.innerHTML = html;
+    settle(previewPane, next.content);
+  }
+
+  // Makes `box` hold what `next` does, and leaves each part that is equal as it stands.
+  function settle(box, next) {
+    const [old, fresh] = [[...box.children], [...next.children]];
+    if (old.length === 1 && fresh.length === 1 && old[0].cloneNode().isEqualNode(fresh[0].cloneNode()) && fresh[0].children.length) return settle(old[0], fresh[0]);
+    fresh.forEach((el, i) => {
+      if (!old[i]) box.append(el);
+      else if (!old[i].isEqualNode(el)) old[i].replaceWith(el);
+    });
+    for (const el of old.slice(fresh.length)) el.remove();
+  }
+
+  for (const b of $$("[data-play-beside]", root)) {
+    b.setAttribute("aria-pressed", String(layout.beside));
+    b.addEventListener("click", () => {
+      layout.beside = !layout.beside;
+      for (const each of $$("[data-play-beside]", root)) each.setAttribute("aria-pressed", String(layout.beside));
+      write(KEY_LAYOUT, layout);
+      listChanges();
+    });
+  }
+  const paletteBox = $("[data-play-palette-pick]", root);
+  function pickPalette(name) {
+    if (name) wrapEl.dataset.palette = name;
+    else delete wrapEl.dataset.palette;
+  }
+  paletteBox?.addEventListener("change", () => {
+    layout.palette = paletteBox.value;
+    pickPalette(layout.palette);
+    write(KEY_LAYOUT, layout);
+  });
 
   function closeIn(g, name) {
     const at = g.tabs.indexOf(name);
@@ -565,10 +611,10 @@ export function mountIde(root, core) {
       drag.ghost.style.left = ev.clientX + 8 + "px";
       drag.ghost.style.top = ev.clientY + 8 + "px";
       const over = document.elementFromPoint(ev.clientX, ev.clientY);
-      const dirRow = over && over.closest ? over.closest(".idefile.dir") : null;
+      const dirRow = over && over.closest ? over.closest("[data-play-files] summary") : null;
       const rootDrop = !dirRow && over && over.closest && over.closest(".ideside");
       dropDir = dirRow ? dirRow.dataset.path : rootDrop ? "" : null;
-      for (const r of $$(".idefile.dir", root)) r.classList.toggle("dropinto", r === dirRow);
+      for (const r of $$("[data-play-files] summary", root)) r.classList.toggle("dropinto", r === dirRow);
       if (dropDir !== null) {
         for (const grp of groups()) grp.main.classList.remove("dropzone");
         wrapEl.classList.remove("splitzone");
@@ -614,7 +660,7 @@ export function mountIde(root, core) {
       wrapEl.classList.remove("dragging", "splitzone");
       for (const grp of groups()) grp.main.classList.remove("dropzone");
       if (drag && drag.ghost) drag.ghost.remove();
-      for (const r of $$(".idefile.dir", root)) r.classList.remove("dropinto");
+      for (const r of $$("[data-play-files] summary", root)) r.classList.remove("dropinto");
       if (drag && drag.moved) {
         if (dropDir !== null && name !== WELCOME) moveInto(name, dropDir);
         else if (drag.split) sendTo(name, ensureSplit(), fromG);
@@ -659,9 +705,17 @@ export function mountIde(root, core) {
   }
   const sendRight = (name) => sendTo(name, ensureSplit(), groups().find((g) => g.tabs.includes(name)) || null);
 
+  // The icon of the file `name` at the start of `el`: the one its package gives it, or the one its name has.
   function paintIcon(el, name) {
     const svg = userFiles.get(rows[name]?.icon);
-    if (svg) el.style.setProperty("--ico", `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);
+    if (svg) {
+      el.dataset.ico = "file";
+      el.style.setProperty("--ico", `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);
+      el.querySelector("svg")?.remove();
+    } else if (parts && !el.querySelector("svg")) {
+      delete el.dataset.ico;
+      el.insertAdjacentHTML("afterbegin", parts.iconHtml(name));
+    }
   }
   function renderTabsG(g) {
     g.strip.textContent = "";
@@ -673,7 +727,7 @@ export function mountIde(root, core) {
       btn.type = "button";
       btn.className = "tname";
       btn.dataset.ico = name === WELCOME ? "home" : "file";
-      paintIcon(btn, name);
+      if (name !== WELCOME) paintIcon(btn, name);
       btn.append(document.createTextNode(labelOf(name)));
       btn.addEventListener("pointerdown", (e) => beginDrag(e, name, g));
       btn.addEventListener("click", () => {
@@ -708,47 +762,56 @@ export function mountIde(root, core) {
     if (g.crumbs) g.crumbs.textContent = g.active ? g.active.split("/").join(" \u203a ") : "";
   }
 
-  const tree = bindTree(filesBox, $("[data-play-filter]", root), {
+  const tree = bindTree(filesBox, () => parts, {
     files: () => [...userFiles.keys()],
     folders: () => [...folders],
     active: () => (userFiles.has(focusedG.active) ? focusedG.active : null),
-    icon: paintIcon,
+    changes: () => Object.fromEntries(changed().map(([name, text]) => [name, changeOf(bases.get(name), text)])),
+    icon: (row, name) => userFiles.has(rows[name]?.icon) && paintIcon(row, name),
     open: (name) => {
       if (!drag || !drag.moved) activateIn(focusedG, name);
     },
-    rename: (row, { path, dir }) => renameInline(row, path, dir),
-    // A folder shows that something in it changed, and a file how.
-    change({ path, dir, open }) {
-      if (!dir) return CHANGES[changeOf(bases.get(path), userFiles.get(path))];
-      return !open && changed().some(([name]) => name.startsWith(path + "/")) ? { mark: "\u2022", label: "Holds changes" } : null;
-    },
-    bindRow(row, { path, dir }) {
-      if (!dir) row.addEventListener("pointerdown", (e) => beginDrag(e, path, null));
-      row.addEventListener("contextmenu", (e) => {
-        e.preventDefault();
-        const items = dir
-          ? [
-              { label: "New file", act: () => newEntryInline("file", path + "/") },
-              { label: "New folder", act: () => newEntryInline("folder", path + "/") },
-              "-",
-            ]
-          : [
-              { label: "Open", act: () => activateIn(gA, path) },
-              { label: "Open to the side", act: () => sendRight(path) },
-              "-",
-            ];
-        items.push({ label: "Rename", keys: "F2", act: () => renameInline(row, path, dir) }, { label: "Delete", act: () => removeEntry(path, dir) });
-        if (!dir) items.push("-", { label: "Move to new window", act: () => openElsewhere(path) });
-        openMenu(e.clientX, e.clientY, items);
-      });
+    rename: renameInline,
+    drag: (e, path) => beginDrag(e, path, null),
+    menu(e, row, { path, dir }) {
+      e.preventDefault();
+      const items = dir
+        ? [
+            { label: "New file", act: () => newEntryInline("file", path + "/") },
+            { label: "New folder", act: () => newEntryInline("folder", path + "/") },
+            "-",
+          ]
+        : [
+            { label: "Open", act: () => activateIn(gA, path) },
+            { label: "Open to the side", act: () => sendRight(path) },
+            "-",
+          ];
+      items.push({ label: "Rename", keys: "F2", act: () => renameInline(row, path, dir) }, { label: "Delete", act: () => removeEntry(path, dir) });
+      if (!dir) items.push("-", { label: "Move to new window", act: () => openElsewhere(path) });
+      openMenu(e.clientX, e.clientY, items);
     },
   });
+  openParts().then(
+    (found) => {
+      parts = found;
+      const names = parts.paletteList().split("\n");
+      paletteBox?.append(...names.map((name) => new Option(name[0].toUpperCase() + name.slice(1), name)));
+      if (names.includes(layout.palette)) pickPalette((paletteBox.value = layout.palette));
+      for (const g of groups()) {
+        renderTabsG(g);
+        g.paint(true);
+      }
+      renderFiles();
+      listChanges();
+    },
+    () => say("The files cannot be shown: parts.wasm did not load."),
+  );
   function renderFiles() {
     askRows();
     tree.draw();
   }
   filesBox.addEventListener("contextmenu", (e) => {
-    if (e.target !== filesBox && !e.target.classList.contains("cap")) return;
+    if (e.target.closest("[data-path], input")) return;
     e.preventDefault();
     openMenu(e.clientX, e.clientY, [
       { label: "New file", keys: "Alt+Ins", act: () => newEntryInline("file", "") },
@@ -822,7 +885,11 @@ export function mountIde(root, core) {
       onDone(commit ? v : null);
     };
     field.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") done(true);
+      if (e.key === "Enter") {
+        // The editor has the focus next, and this key is not for it.
+        e.preventDefault();
+        done(true);
+      }
       if (e.key === "Escape") done(false);
     });
     field.addEventListener("blur", () => done(true));
@@ -848,7 +915,7 @@ export function mountIde(root, core) {
     else filesBox.append(field);
   }
   function newEntryInline(kind, prefix) {
-    const field = inlineField(kind === "file" ? withExt("untitled") : "folder", kind === "file" ? "untitled".length : "folder".length, (v) => {
+    const field = inlineField("", 0, (v) => {
       if (!v || v.includes("/")) {
         renderFiles();
         return;
@@ -863,8 +930,11 @@ export function mountIde(root, core) {
       userFiles.set(name, "");
       bases.set(name, "");
       persistFiles();
-      activateIn(focusedG === gB ? gB : gA, name);
+      const g = focusedG === gB ? gB : gA;
+      activateIn(g, name);
+      g.input.focus();
     });
+    field.placeholder = kind === "file" ? withExt("name") : "folder";
     if (prefix) tree.openFolder(prefix.slice(0, -1));
     filesBox.append(field);
   }
@@ -1030,8 +1100,8 @@ export function mountIde(root, core) {
       if (!e.dataTransfer || ![...e.dataTransfer.types].includes("Files")) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = "copy";
-      const row = e.target.closest ? e.target.closest(".idefile.dir") : null;
-      for (const r of $$(".idefile.dir", root)) r.classList.toggle("dropinto", r === row);
+      const row = e.target.closest ? e.target.closest("[data-play-files] summary") : null;
+      for (const r of $$("[data-play-files] summary", root)) r.classList.toggle("dropinto", r === row);
       sideEl.classList.add("dropping");
     });
     sideEl.addEventListener("dragleave", (e) => {
@@ -1041,8 +1111,8 @@ export function mountIde(root, core) {
       if (!e.dataTransfer || !e.dataTransfer.files.length) return;
       e.preventDefault();
       sideEl.classList.remove("dropping");
-      const row = e.target.closest ? e.target.closest(".idefile.dir") : null;
-      for (const r of $$(".idefile.dir", root)) r.classList.remove("dropinto");
+      const row = e.target.closest ? e.target.closest("[data-play-files] summary") : null;
+      for (const r of $$("[data-play-files] summary", root)) r.classList.remove("dropinto");
       takeFiles(e.dataTransfer.files, row ? row.dataset.path : "");
     });
   }
@@ -1116,5 +1186,11 @@ export function mountIde(root, core) {
     startCompiler();
   });
 
-  return { srcHost: () => focusedG.input, painterAt: (textarea) => groups().find((g) => g.input === textarea)?.paint, project: () => projectOf(focusedG.active), kindOf: async (textarea) => (await askRows())[groups().find((g) => g.input === textarea)?.active]?.kind ?? "", onPlayReady, shareHash, showPane, showChanges: listChanges };
+  // The colours of a file the compiler does not read, or null while they cannot be known.
+  const inksOf = (textarea, text) => {
+    const name = groups().find((g) => g.input === textarea)?.active;
+    return parts && name ? JSON.parse(parts.inksJson(name, text)) : null;
+  };
+
+  return { inksOf, srcHost: () => focusedG.input, painterAt: (textarea) => groups().find((g) => g.input === textarea)?.paint, project: () => projectOf(focusedG.active), kindOf: async (textarea) => (await askRows())[groups().find((g) => g.input === textarea)?.active]?.kind ?? "", onPlayReady, shareHash, showPane, showChanges: listChanges };
 }

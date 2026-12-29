@@ -33,7 +33,8 @@
 //   data-tree           a tree of folders (<details>) and files is one stop of the Tab key: the
 //                       arrow keys, Home and End move through the rows that show, and the ones
 //                       along the text open and close a folder. A search field in it leaves the
-//                       rows whose data-path holds every word typed, and Escape clears it
+//                       rows whose data-path holds every word typed, and Escape clears it. A
+//                       letter typed on a row goes on in the field
 //   command             the commands --show and --hide of a button show and hide the element
 //                       its commandfor names
 //   data-toasts         a box shows its messages over the page and has them read out; one with
@@ -569,7 +570,11 @@ function treeKey(e, row) {
     else if (folder) to = rows[at + 1];
   } else {
     const next = moveBy(e.key, at, rows.length, { vertical: true });
-    if (next < 0) return;
+    if (next < 0) {
+      // A letter goes on in the search field, which has the focus before the letter is typed.
+      if (/^\S$/u.test(e.key)) tree.querySelector(':scope > [type="search"]')?.focus();
+      return;
+    }
     // The ends are ends: a long tree does not start over.
     if (!(e.key === "ArrowUp" && next > at) && !(e.key === "ArrowDown" && next < at)) to = rows[next];
   }
