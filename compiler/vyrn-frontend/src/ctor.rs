@@ -2515,7 +2515,9 @@ fn fieldless<'d>(decls: &'d [TypeDecl], d: &'d TypeDecl) -> Option<Vec<&'d str>>
 /// never a constant.
 fn named_consts(program: &mut Program) {
     let mut env = HashMap::new();
-    for g in program.globals.iter().filter(|g| !g.mutable) {
+    // The value of held state is not its initializer's.
+    let fixed = |g: &&crate::ast::GlobalDecl| !g.mutable && g.held.is_none();
+    for g in program.globals.iter().filter(fixed) {
         let int = g.ty.as_ref().is_none_or(|t| Kind::of_type(t) != Kind::Type);
         if let (true, Some(v @ crate::consteval::ConstVal::Int(_))) =
             (int, crate::consteval::eval(&g.init, &env))

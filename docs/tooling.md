@@ -222,6 +222,53 @@ $ perf record --call-graph dwarf ./app && perf report
 A function `f` is `w2c_prog_f` there. Without `VYRN_DEBUG_SYMBOLS`, clang's
 inlining hides most functions in `_start`.
 
+### `vyrn repl`
+
+Reads an entry, runs it and shows the value of its last expression, until
+`:quit` or Ctrl-D. An entry is any number of declarations and statements.
+
+```console
+$ vyrn repl
+1> let mut names = ["Ada", "Alan"]
+2> names.push("Grace")
+3> names.map(n -> n.byteLength)
+[3, 4, 5]
+4> it[2]
+5
+```
+
+A `let` stays for the entries after it, and `it` is the last value shown. A
+declaration replaces the one of its name, and the functions that call it call
+the new one; the entry is refused where one of them no longer fits. If a type
+or a protocol changes, the variables that hold one are forgotten, and the entry
+names them. An import is relative to the working directory.
+
+An entry continues on the next line while a bracket, a block or a `"""` string is
+open. An empty line ends it. A line that starts with `:` is a command, which its
+first letters also name:
+
+- `:type expression`: the type of an expression, which does not run.
+- `:list`: the declarations and the statements that ran, as a program.
+- `:variables`: each variable and its type.
+- `:load file.vyrn`: enters a file's declarations and statements, without its
+  `main`.
+- `:save file.vyrn`: writes what `:list` shows.
+- `:reset`: forgets everything.
+- `:help`: this list.
+- `:quit`: leaves.
+
+An entry runs with the access `vyrn run` gives a program. A refused entry runs
+nothing. An entry that fails, or that Ctrl-C stops, keeps what it wrote before
+that. Tab completes a name, and the arrow keys find earlier entries, which
+`~/.vyrn/repl-history` keeps.
+
+If standard input is not a terminal, there is no prompt, and the exit code is 1
+if an entry was refused or failed.
+
+A variable is module state, so what module state cannot hold is refused: a task
+or a stream lives inside one entry. A `let` with a pattern is refused. An array
+literal with no written type makes an array that grows.
+
 ### `vyrn debug`
 
 Runs a program under a debugger that an editor drives, over the

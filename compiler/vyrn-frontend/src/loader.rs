@@ -695,6 +695,9 @@ pub struct LoadOptions {
     /// key ([`generated_modules`]), so each import is judged by its author as in the load
     /// that generated it. `None` for a hand-written root; a generator's load clears it.
     pub root_spans: Option<std::sync::Arc<[SpanRow]>>,
+    /// The module state whose value is not its initializer's, in a program that continues
+    /// another.
+    pub held: std::sync::Arc<crate::held::States>,
 }
 
 /// The generator runs that enclose a load or a check.
@@ -1961,6 +1964,7 @@ pub fn load_with_origins(
                 p.expansions = opts.expansions.clone();
                 p.session = crate::session::SessionRef(opts.session.clone());
                 p.seen = seen;
+                crate::held::mark(&mut p, &opts.held);
                 p
             });
             match linked {
@@ -2345,6 +2349,7 @@ fn load_modules(
                     given: Default::default(),
                     session: Default::default(),
                     lazy: None,
+                    entered: Box::default(),
                     seen: Default::default(),
                     unclosed: Default::default(),
                     islands: Default::default(),
@@ -7416,7 +7421,7 @@ pub fn type_heads(ty: &Type, f: &mut impl FnMut(&Name)) {
     });
 }
 
-fn type_heads_mut(ty: &mut Type, f: &mut impl FnMut(&mut Name)) {
+pub(crate) fn type_heads_mut(ty: &mut Type, f: &mut impl FnMut(&mut Name)) {
     crate::types::walk_type_mut(ty, &mut |t| {
         if let Type::Named(n) | Type::App(Head::Decl(n), _) = t {
             match crate::any::protocol(n) {
