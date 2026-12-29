@@ -684,6 +684,30 @@ fn area(width: Int64, height: Int64) -> Int64 {
 - A parameter may have a default, `fn connect(host: String, port: Int64 = 80)`, and a call may leave out its last arguments: `connect("a")`. The default is an expression of the function's own module. It runs at each call that leaves the argument out, after the arguments before it, and may read them: `path: String = "/\{port}"`. A `where` clause comes before it, `n: Int64 where value > 0 = 4`, and checks it. Every parameter after one with a default has a default, and a `modify` parameter has none. A type's own functions and std's take defaults too (`s.slice(3)`); an `extern fn`, an `intrinsic fn`, a protocol's member and an impl of one do not. A call that leaves an argument out has the clauses of the call that writes it, except that an implication or an `all(..)` in the result's clause is a fact of the caller only where each default left out is a number or a `Bool`. As a value the function takes every argument (`examples/defaults.vyrn`).
 - `mut fn` declares that a function changes state. Nothing checks it; `std/graphql` reads it to tell a mutation from a query.
 
+### Effects of a function
+
+A function may state the most its body does, after the result type and its `where` clause:
+
+```vyrn
+fn dot(a: Array<Float64>, b: Array<Float64>) -> Float64 effects pure {
+    let mut sum = 0.0
+    for i in 0..a.length {
+        sum = sum + a[i] * b[i]
+    }
+    return sum
+}
+```
+
+The words are the ones a `fn` parameter's bound uses ([Function types](#function-types)), and `effects pure` allows none. The clause counts everything the function runs: the functions it calls, the function values it calls and the values it releases. A function that lacks `alloc` therefore allocates no heap memory anywhere below it. If the body does more, the function is refused at its declaration: `` `hot` states effects of at most `trap`, and its body also has `alloc`; `hot` calls `grown` at line 29, which allocates at line 24 via `push` ``.
+
+- A function without the clause has the effects its body has, and nothing is checked.
+- A call of a `fn` parameter with no bound of its own counts what every function of that type in the program does. So `fn f(g: fn(Int64) -> Int64, n: Int64) -> Int64 effects trap { return g(n) }` is accepted in one program and refused in another. A bound on `g`, `g: fn(Int64) -> Int64 effects trap`, makes the clause hold in every program, and each call of `f` is then checked against it. A library should state the bound.
+- A generic function is checked at each type the program uses it with, and the first type that does more is reported.
+- A failed check, such as an index out of bounds, is no effect. `unbounded` is the effect of a loop with no bound and of recursion.
+- A method and an `export extern fn` take the clause too. A protocol's member and an `extern fn` do not.
+- A default argument runs at the call, so its effects are the caller's.
+- The clause is a limit on the body, not a promise a caller reads: a call, and a function value made from the function, have the effects the body has, also where the clause allows more.
+
 ### Capabilities
 
 A parameter states what the function does with its argument.
@@ -993,6 +1017,7 @@ impl Index for Window {
 ```
 
 - A projection may return `x.nth(i)`, the element of an array or the key of a `Map` in place, so a container that holds one is walked by `for` without a copy: `fn nth(self, i: Int64) -> read K { return self.items.nth(i) }`. An `nth` that computes its value is no place, and is refused there.
+- The inlined body reads as the module that wrote it: a projection may use private fields and functions of its module, and every module indexes and walks the container.
 - A projection may compute before its `return`; those statements run in the caller's frame, and the index expression runs once.
 - `at` answers `x[i]` for `Index`, `atSet` (`modify self` to `-> modify T`) answers `x[i] = v` for `IndexStore`, and `nth` serves `Iterate`. Any other name dispatches at a method call: `ledger.tag(i)`.
 - A result `-> read Option<T>` is optional. It is consumed only by `if let Some(v) = x.tryAt(h) { .. } else { .. }`, which reads the element in place on a hit and builds no `Option`.

@@ -1,0 +1,21 @@
+// `r[i]`, `r[i] = v`, `r[i].push(..)`, a `modify` argument and `for` inline a
+// projection here, and its body names private fields of another module's type.
+import { row } from "./a_projection_reads_private_fields_lib"
+
+fn grow(xs: modify Array<Int64>) {
+    xs.push(1)
+}
+
+fn main() -> Int64 {
+    let mut r = row(["a", "b"])
+    r[0] = "\{r[1]}c"
+    let lists: Array<Array<Int64>> = [[1], [2, 3]]
+    let mut rows = row(lists)
+    rows[0].push(4)
+    grow(rows[1])
+    let mut sum = 0
+    for xs in rows {
+        sum = sum + xs.length
+    }
+    return sum + r[0].byteLength
+}

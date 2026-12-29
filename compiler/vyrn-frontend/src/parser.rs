@@ -2201,6 +2201,7 @@ impl<'a> Build<'a> {
         } else {
             (Type::Unit, None, Default::default())
         };
+        let effects = self.effects().unwrap_or_default();
         let body = match intrinsic {
             true => {
                 self.eat_semi();
@@ -2235,7 +2236,7 @@ impl<'a> Build<'a> {
                 is_mut: false,
                 caller_line: false,
                 is_intrinsic: intrinsic,
-                effects: Vec::new(),
+                effects,
                 proof: Vec::new(),
                 annotations: Vec::new(),
                 rules: None,
@@ -2930,7 +2931,7 @@ impl<'a> Build<'a> {
         }
     }
 
-    /// `fn name<...>(params) -> Ret { body }`, of `impl owner { .. }` where
+    /// `fn name<...>(params) -> Ret effects a + b { body }`, of `impl owner { .. }` where
     /// `owner` is given with its home key, which names the function
     /// ([`owned_name`]). With `skipped`, the recognizer skimmed the body.
     fn function(
@@ -2958,6 +2959,7 @@ impl<'a> Build<'a> {
             false => Type::Unit,
         };
         let (clause_bounds, ret_clause) = self.where_clause();
+        let effects = self.effects().unwrap_or_default();
         let body = self.skimmable_block((line, col), start, skips, bodies);
         let proof = self.proof_block();
         self.consts.close(mark);
@@ -2984,7 +2986,7 @@ impl<'a> Build<'a> {
             is_mut: false,
             caller_line: false,
             is_intrinsic: false,
-            effects: Vec::new(),
+            effects,
             proof,
             annotations,
             rules: None,
@@ -3235,6 +3237,7 @@ impl<'a> Build<'a> {
             true => self.type_(),
             false => Type::Unit,
         };
+        let effects = self.effects().unwrap_or_default();
         let body = match exported {
             true => self.block(),
             false => {
@@ -3267,7 +3270,7 @@ impl<'a> Build<'a> {
             is_mut: false,
             caller_line: false,
             is_intrinsic: false,
-            effects: Vec::new(),
+            effects,
             proof: Vec::new(),
             annotations: Vec::new(),
             rules: None,

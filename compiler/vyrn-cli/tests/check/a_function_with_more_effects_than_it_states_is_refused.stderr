@@ -1,0 +1,10 @@
+a_function_with_more_effects_than_it_states_is_refused.vyrn:8:0: `Point.moved` states effects of at most `pure`, and its body also has `module-state`; `Point.moved` uses module state at line 9
+  fix: move that work out of `Point.moved`, or add the missing effects to its clause
+a_function_with_more_effects_than_it_states_is_refused.vyrn:28:0: `hot` states effects of at most `trap`, and its body also has `alloc`; `hot` calls `grown` at line 29, which allocates at line 24 via `push`
+  fix: move that work out of `hot`, or add the missing effects to its clause
+a_function_with_more_effects_than_it_states_is_refused.vyrn:37:0: `down` states effects of at most `pure`, and its body also has `unbounded`; `down` is recursive
+  fix: move that work out of `down`, or add the missing effects to its clause
+a_function_with_more_effects_than_it_states_is_refused.vyrn:44:0: `unused` states effects of at most `pure`, and its body also has `write-output`; `unused` calls `say` at line 45, which writes output at line 33 via `print`
+  fix: move that work out of `unused`, or add the missing effects to its clause
+a_function_with_more_effects_than_it_states_is_refused.vyrn:48:0: `first` states effects of at most `pure`, and its body also has `module-state`; `first<Int64>` uses module state at line 49 via `f`
+  fix: move that work out of `first`, or add the missing effects to its clause

@@ -193,6 +193,13 @@ impl Diagnostic {
         }
     }
 
+    /// The message as its sentence and the ways out [`menu`] put under it.
+    pub fn sentence_and_ways(&self) -> (&str, Vec<&str>) {
+        let line = format!("\n  {FIX}");
+        let mut parts = self.message.split(line.as_str());
+        (parts.next().unwrap_or_default(), parts.collect())
+    }
+
     /// Renders `"line {N}: {message}"`, independent of the columns so the CLI
     /// output and the tests stay stable.
     pub fn render(&self) -> String {
