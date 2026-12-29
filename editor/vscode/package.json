@@ -12,6 +12,7 @@
     "onLanguage:vyrn",
     "onLanguage:vyx",
     "onLanguage:syntax",
+    "onDebugResolve:vyrn",
     "workspaceContains:**/vyrn.json"
   ],
   "main": "./extension.js",
@@ -132,10 +133,64 @@
         "path": "./snippets/vyrn.code-snippets"
       }
     ],
+    "breakpoints": [{ "language": "vyrn" }],
+    "debuggers": [
+      {
+        "type": "vyrn",
+        "label": "Vyrn",
+        "languages": ["vyrn"],
+        "configurationAttributes": {
+          "launch": {
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "The .vyrn file to run. The open file if absent."
+              },
+              "args": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "The arguments the program's args() returns.",
+                "default": []
+              },
+              "cwd": {
+                "type": "string",
+                "description": "The directory the program runs in.",
+                "default": "${workspaceFolder}"
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "description": "Stop at the first line of main.",
+                "default": false
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          { "type": "vyrn", "request": "launch", "name": "Debug the open file", "program": "${file}" }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Vyrn: debug a file",
+            "description": "Run a Vyrn program under the debugger",
+            "body": {
+              "type": "vyrn",
+              "request": "launch",
+              "name": "Debug ${1:main}",
+              "program": "^\"\\${workspaceFolder}/${2:main.vyrn}\""
+            }
+          }
+        ]
+      }
+    ],
     "commands": [
       {
         "command": "vyrn.run",
         "title": "Vyrn: Run File",
+        "category": "Vyrn"
+      },
+      {
+        "command": "vyrn.debug",
+        "title": "Vyrn: Debug File",
         "category": "Vyrn"
       },
       {
