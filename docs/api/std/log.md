@@ -62,7 +62,7 @@ type FieldLogger = { to: Logger, fields: String }
 ```
 
 A logger and the fields its lines end with, as logfmt writes them: a value
-stands in quotes where it is empty or holds a space, a quote, `=` or a
+stands in quotes if it is empty or holds a space, a quote, `=` or a
 control character, so no value adds a line or a field of its own.
 
 ## FieldLogger.with

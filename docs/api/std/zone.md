@@ -14,8 +14,8 @@ type Offset = { seconds: Int64, abbreviation: String, daylight: Bool }
 ```
 
 What a zone's clocks keep for a while: the seconds they are ahead of UTC,
-negative west of it, the letters that name it (`CET`, or `+04` where a
-place has none), and whether it is daylight time.
+negative west of it, the letters that name it (`CET`, or `+04` if the
+place has no letters), and whether it is daylight time.
 
 ## Zone
 
@@ -84,7 +84,7 @@ The index in `kinds` of what holds at the second `at`.
 fn Zone.ruled(self: Zone, r: Rule, at: Int64, known: Int64, since: Int64) -> Int64
 ```
 
-The offset `r` gives at the second `at`, or `known` where it has not
+The offset `r` gives at the second `at`, or `known` if it has not
 turned since the second `since`.
 
 ## zone

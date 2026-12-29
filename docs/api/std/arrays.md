@@ -152,7 +152,7 @@ fn Array.sortWith<T>(self: Array<T>, cmp: fn(T, T) -> Int64) -> Array<T>
 
 A stable sorted copy, ordered by a comparator: negative puts `a` before `b`,
 positive after, zero keeps arrival order. A merge sort: about `n log2 n`
-calls of `cmp`, and `n - 1` where `self` is in order.
+calls of `cmp`, and `n - 1` if `self` is in order.
 
 ## Array.sortBy
 
@@ -178,7 +178,7 @@ Without `end`, the rest of `self`.
 fn Array.insertAt<T>(modify self: Array<T>, at: Int64 where value >= 0 && value <= self.length, v: consume T) -> Unit where self.length == old(..) + 1
 ```
 
-Inserts `v` before the element at `at`, or at the end where `at` is the
+Inserts `v` before the element at `at`, or at the end if `at` is the
 length. The elements after it move up one place and keep their order.
 
 ## Array.removeAt
