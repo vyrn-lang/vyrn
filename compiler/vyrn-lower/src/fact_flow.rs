@@ -797,9 +797,10 @@ impl<'a> Facts<'a> {
                 _ => (&[][..], &[][..]),
             };
             let mut j = Judge::new(self, b, body, own, said, &subst, &self.summaries);
-            // A body with a `proof` block has its implications proved by
+            // A body with a `proof` block has its result clause proved by
             // `vcgen`, which refuses the body where it cannot.
             let proved = decl.is_some_and(|d| !self.program.functions[d.index()].proof.is_empty());
+            j.proved = k == 0 && proved;
             j.implied = if k == 0 && !proved { &c.implied } else { &[] };
             j.frames = if k == 0 { &c.frames } else { &[] };
             j.carries = if k == 0 { &c.carries } else { &[] };
@@ -1590,6 +1591,8 @@ struct Judge<'a> {
     own: &'a [Guarantee],
     /// The opaque atoms of the body's own clauses ([`opaques`]).
     opaque: &'a [(Option<usize>, Stated)],
+    /// Whether a `proof` block shows the body's own result clause.
+    proved: bool,
     /// The implications of the body's own result clause.
     implied: &'a [Implied],
     /// The frames of the body's own result clause.
@@ -1689,6 +1692,7 @@ impl<'a> Judge<'a> {
             record: false,
             certify: false,
             loops: Vec::new(),
+            proved: false,
             refused: Vec::new(),
             unmet: Vec::new(),
             told,
@@ -3093,7 +3097,8 @@ impl<'a> Judge<'a> {
         if let (true, Some(rs)) = (self.record, &mut self.returned) {
             rs.push((st.clone(), r));
         }
-        for Guarantee(f) in self.own {
+        let proved = self.proved;
+        for Guarantee(f) in self.own.iter().filter(|_| !proved) {
             let Some(order) = self.order_of(&f.order, &[]) else {
                 continue;
             };
@@ -3199,7 +3204,7 @@ impl<'a> Judge<'a> {
     /// body that falls off it, where the state does not show an opaque atom
     /// of the body's result clause.
     fn ends(&mut self, st: &State, r: Option<Name>, line: usize) {
-        let (opaque, body) = (self.opaque, self.body);
+        let (opaque, body, proved) = (self.opaque, self.body, self.proved);
         let at = |j: usize| match j {
             0 => r.map(Val::Name),
             j => body.params.get(j - 1).map(|n| Val::Name(*n)),

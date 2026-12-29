@@ -1,0 +1,23 @@
+// The proof of a body that sorts its parameter shows the clause, which no
+// single write does: a caller then reads the array in order.
+import { Asc, sorted } from "std/order"
+
+fn clear(xs: modify Array<Int64>) -> Unit where xs.length == old(xs.length) && sorted<Asc<Int64>>(xs) {
+    let mut i = 0
+    while i < xs.length where 0 <= i && all(k in 0..i, xs[k] == 0) {
+        xs[i] = 0
+        i = i + 1
+    }
+} proof {
+    case result => omega
+}
+
+fn least(xs: Array<Int64> where sorted<Asc<Int64>>(value)) -> Int64 {
+    return if xs.length > 0 { xs[0] } else { 0 }
+}
+
+fn main() -> Int64 {
+    let mut xs = [3, 1, 2]
+    clear(xs)
+    return least(xs)
+}
