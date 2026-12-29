@@ -41,7 +41,7 @@ is `Missing`; `Corrupt` holds every issue `decode` reports.
 fn loadFileOr<T>(path: String, decode: fn(String) -> Validation<T>, other: consume T) -> T
 ```
 
-The value `loadFile` finds, or `other` where the file is missing or corrupt.
+The value `loadFile` finds, or `other` if the file is missing or corrupt.
 
 ## writeAtomic
 

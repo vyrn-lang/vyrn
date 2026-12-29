@@ -58,8 +58,8 @@ type CrossSite = {  }
 type SameSite = SameSiteOnly | LinksToo | CrossSite
 ```
 
-Which requests from another site send a cookie: none, a followed link
-alone, or all of them. A browser takes the last only where the cookie is
+Which requests from another site send a cookie: none, only a followed link, or all of
+them. A browser takes the last only if the cookie is
 `Secure`, so its line always says so.
 
 ## Cookie
@@ -68,8 +68,8 @@ alone, or all of them. A browser takes the last only where the cookie is
 type Cookie = { name: HeaderName, value: CookieValue, path: CookieScope, domain: CookieScope, maxAge: Option<Int64>, httpOnly: Bool, secure: Bool, sameSite: SameSite }
 ```
 
-A cookie a response sets. An empty `domain` is the host that sets it alone,
-and a `maxAge` of `None` ends it with the browser's session.
+A cookie a response sets. If `domain` is empty, only the host that set the cookie gets
+it, and a `maxAge` of `None` ends it with the browser's session.
 
 ## cookie
 
@@ -78,8 +78,8 @@ fn cookie(name: HeaderName, value: CookieValue) -> Cookie
 ```
 
 The cookie `name` for every path of this host, until the browser's session
-ends. No script reads it, only HTTPS and `localhost` carry it, and another
-site's request sends it where the user follows a link alone. Set a field
+ends. No script reads it, only HTTPS and `localhost` carry it, and a request from
+another site sends it only when the user follows a link. Set a field
 for anything else.
 
 ## Cookie.lasting
@@ -104,5 +104,5 @@ The value of the `Set-Cookie` header line that sets this cookie.
 fn cookies(req: Request) -> Map<String, String>
 ```
 
-The cookies `req` sends, each value as it was sent. Where a name repeats,
+The cookies `req` sends, each value as it was sent. If a name repeats,
 the first one stands: a browser sends the cookie of the longest path first.

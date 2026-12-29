@@ -1,0 +1,13 @@
+import { print } from "std/io"
+import { Decimal, HalfUp } from "std/decimal"
+
+fn main() -> Int64 {
+    let Some(price) = Decimal.parse("19.90") else { return 1 }
+    let Some(rate) = Decimal.parse("0.2") else { return 1 }
+    let total = price + price * rate
+    print(total.toFixed(2))
+
+    let share = total.divide(Decimal.of(7), 2, HalfUp)
+    print(share.toFixed(2))
+    return 0
+}

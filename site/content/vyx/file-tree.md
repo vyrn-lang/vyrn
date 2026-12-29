@@ -23,7 +23,7 @@ The tree is one stop of the Tab key. The up and down arrows move between rows, t
 
 `std/codekit/files.json` lists 183 icons, and the file names, endings and folder names of each. The icons take their colours from the palette. `<FileIcon>` shows one icon without a tree:
 
-```html
+```vyx
 <FileIcon path="src/main.rs"/>
 ```
 

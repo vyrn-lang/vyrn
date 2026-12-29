@@ -35,7 +35,7 @@ The fields of a packed reply.
 fn unpacked(data: consume Array<UInt8>) -> Option<Fields>
 ```
 
-The fields `data` packs, or `None` where it is no list of fields.
+The fields `data` packs, or `None` if it is not a list of fields.
 
 ## noFields
 
@@ -59,7 +59,7 @@ How many fields `f` has.
 fn fieldBytes(f: Fields, k: Int64) -> Array<UInt8>
 ```
 
-The bytes of field `k`, none where there is no such field.
+The bytes of field `k`, or an empty array if there is no such field.
 
 ## fieldText
 
@@ -67,4 +67,4 @@ The bytes of field `k`, none where there is no such field.
 fn fieldText(f: Fields, k: Int64) -> String
 ```
 
-Field `k` as text, "" where there is no such field or it is not UTF-8.
+Field `k` as text, or "" if there is no such field or it is not UTF-8.

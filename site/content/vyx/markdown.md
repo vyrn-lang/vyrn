@@ -19,7 +19,7 @@ HTML in the text is shown as text. A link keeps its address if the address is re
 
 Set `open` while a text comes in parts, such as the answer of a language model. Bold text, a link or a code block that has begun is then shown as if it were closed. Each block of the text is one element with a key, and a page that renders the component again replaces only the blocks that changed.
 
-```html
+```vyx
 <Markdown :text="answer" open/>
 ```
 

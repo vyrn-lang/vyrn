@@ -14,6 +14,6 @@ fn env(name: String) -> Option<String>
 ```
 
 The value of the environment variable `name`, matched byte for byte, or
-`None` where it is not set or is not UTF-8. A variable set to nothing is
+`None` if it is not set or is not UTF-8. A variable set to nothing is
 `Some("")`. The environment is read once: a change after the program started
 is not seen.

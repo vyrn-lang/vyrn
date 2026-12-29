@@ -126,7 +126,7 @@ button, .btn, .tabset [role="tab"], summary, .ostabs label { user-select: none; 
 .docpage .band { padding: var(--s4) 0; }
 .docs .hero { padding: var(--s4) 0 var(--s2); }
 .docs .band { padding: var(--s4) 0; }
-.docs .hero .display { font-size: var(--t-h1); }
+.docs .hero .display { font-size: var(--t-doc-h1); }
 .docs .hero .lede { font-size: var(--t-body); }
 
 .treebox > summary { display: none; }

@@ -1,6 +1,9 @@
 //! Runs each `$ vyrn ..` line of a code block under `site/content/` at the
 //! repository root and holds the block to what the command prints. A line that
 //! is `...` stands for any number of lines.
+//!
+//! A program of `site/guide/` with a `.stdout` beside it is held to that file, which
+//! the page shows as its output. `VYRN_PIN=write` records the files again.
 
 use crate::common;
 use common::*;
@@ -68,6 +71,37 @@ fn a_page_prints_what_its_command_prints() {
         }
     }
     assert!(ran > 0, "no page shows a command");
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
+#[test]
+fn a_guide_program_prints_its_recorded_output() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let write = std::env::var("VYRN_PIN").is_ok_and(|v| v == "write");
+    let (mut ran, mut wrong) = (0, String::new());
+    for e in std::fs::read_dir(root.join("site/guide")).expect("the guide reads") {
+        let recorded = e.expect("an entry reads").path();
+        if recorded.extension().is_none_or(|x| x != "stdout") {
+            continue;
+        }
+        ran += 1;
+        let program = recorded.with_extension("vyrn");
+        let run = vyrn().arg("run").arg(&program).output();
+        let run = run.expect("vyrn runs");
+        let got = norm(&run.stdout);
+        if write && run.status.success() {
+            std::fs::write(&recorded, got).expect("the output is recorded");
+        } else if norm(&std::fs::read(&recorded).expect("the output reads")) != got
+            || !run.status.success()
+        {
+            wrong += &format!(
+                "{}: prints\n{got}{}\n",
+                program.display(),
+                norm(&run.stderr)
+            );
+        }
+    }
+    assert!(ran > 0, "no program has a recorded output");
     assert!(wrong.is_empty(), "{wrong}");
 }
 

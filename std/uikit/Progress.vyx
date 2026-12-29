@@ -6,7 +6,7 @@ import { reached } from "std/uikit"
 props {
     /// What is in progress.
     label: String,
-    /// How much is done, up to `max`. `None` says that it is not known.
+    /// How much is done, up to `max`. `None` means that it is unknown.
     value: Option<Int64> = None,
     /// The value that means done.
     max: Int64 = 100,

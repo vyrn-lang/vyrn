@@ -18,7 +18,7 @@ fn handle(req: Request) -> Response {
 fn compressed(req: Request, r: consume Response) -> Response
 ```
 
-`r` with its body compressed where that helps: the client of `req` takes
+`r` with its body compressed if that helps: the client of `req` takes
 zstd or gzip, the body is text of at least 1 KiB, and no coding is stated yet.
 
 Leave a page alone that repeats what the request sent beside a secret, such

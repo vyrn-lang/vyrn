@@ -1,4 +1,3 @@
-// The page: the form, and every entry under it.
 import { Html, attr, cls, document, el, text, toHtmlString } from "std/html"
 import { Entry } from "./guestentries"
 

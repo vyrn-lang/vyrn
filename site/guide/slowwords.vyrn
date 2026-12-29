@@ -1,5 +1,3 @@
-// Counts the different words of a text, the slow way: it looks through every
-// word it has seen for each new one.
 import { print } from "std/io"
 
 fn wordAt(i: Int64) -> String {

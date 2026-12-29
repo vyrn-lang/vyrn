@@ -1,18 +1,18 @@
 ---
 title: "Separator"
-description: "A line between two parts of a page, with or without a word in the middle."
+description: "A line between two parts of a page, with an optional word in the middle."
 group: "Content"
 order: 8
 ---
 
 ## Example {#example}
 
-With a label it is text, so a screen reader reads the word.
+This line separates two ways to sign in, with a word in the middle:
 
 [SignInDivider](../../demos/SignInDivider.vyx)
 
 ## Props {#props}
 
-Without a label it is an `<hr>`.
+With `label`, a screen reader reads the word. Without it, the component is an `<hr>`.
 
 [Separator](../../../std/uikit/Separator.vyx)

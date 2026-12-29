@@ -22,9 +22,8 @@ fn main() -> Int64 {
 type Uuid = String where isUuid(..)
 ```
 
-A UUID as text: 32 lower-case hex digits in groups of 8, 4, 4, 4 and 12. Two
-are one id exactly where the texts are equal, and the text goes wherever a
-`String` does.
+A UUID as text: 32 lower-case hex digits in groups of 8, 4, 4, 4 and 12. Two ids are
+equal if their texts are equal, and a `Uuid` works as a `String`.
 
 ## Uuid.random
 
@@ -42,8 +41,8 @@ fn Uuid.ordered() -> Uuid
 
 A version 7 id: the time in milliseconds, then 74 random bits. Ids sort
 as text by that time, so a database index grows at its end; the ids of
-one millisecond are in no order. An id shows when it was made, so give
-`random` where that is a secret.
+one millisecond are in no order. An id shows when it was made, so use `random` if
+that is a secret.
 
 ## Uuid.parse
 
@@ -51,4 +50,4 @@ one millisecond are in no order. An id shows when it was made, so give
 fn Uuid.parse(text: String) -> Option<Uuid>
 ```
 
-The id `text` writes, in either case; `None` where it is none.
+The id `text` writes, in either case; `None` if `text` is not an id.

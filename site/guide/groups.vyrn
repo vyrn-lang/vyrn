@@ -1,4 +1,3 @@
-// One task per element, then a group that runs at most two at once.
 import { sleep, joinAll, group, room, add, joinGroup, Group } from "std/task"
 import { print } from "std/io"
 
@@ -23,7 +22,7 @@ fn main() -> Int64 {
     }
     let mut total = 0
     for bytes in await joinGroup(g) {
-        total = total + bytes
+        total += bytes
     }
     print("\{total} bytes in all")
     return 0

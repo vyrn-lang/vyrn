@@ -1,4 +1,5 @@
-// `Num` is every operator a number has, so one body serves them all.
+import { print } from "std/io"
+
 fn average<T: Num>(a: T, b: T, two: T) -> T {
     return (a + b) / two
 }
@@ -13,10 +14,9 @@ fn largest<T: Ord>(xs: Array<T>, first: T) -> T {
     return best
 }
 
-export fn demo() -> String {
-    return String.join([
-        "\{average(3, 8, 2)}",
-        "\{average(3.0, 8.0, 2.0)}",
-        largest(["pear", "zucchini", "apple"], ""),
-    ], "\n")
+fn main() -> Int64 {
+    print(average(3, 8, 2))
+    print(average(3.0, 8.0, 2.0))
+    print(largest(["pear", "zucchini", "apple"], ""))
+    return 0
 }

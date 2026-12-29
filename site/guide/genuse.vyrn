@@ -1,9 +1,9 @@
-// An import target can be a call to a generator. `squares()` runs at compile
-// time and `squareOf` arrives from the source it returned — an ordinary
-// function, in an ordinary module.
+import { print } from "std/io"
 import { squares } from "./gentiny"
 import { squareOf } from squares()
 
-export fn demo() -> String {
-    return String.join(["squareOf(3) is \{squareOf(3)}", "squareOf(9) is \{squareOf(9)}"], "\n")
+fn main() -> Int64 {
+    print(squareOf(3))
+    print(squareOf(9))
+    return 0
 }

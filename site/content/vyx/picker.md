@@ -1,36 +1,38 @@
 ---
 title: "Picker"
-description: "A field with a search, for one or several of a long list of choices, in groups or not."
+description: "A field with a search over a long list of choices, for one or several answers."
 group: "Forms"
 order: 9
 ---
 
 ## Example {#example}
 
-Type a part of a name. Case and accents do not count, so `reykjavik` finds Reykjavík.
-
 [CityPicker](../../demos/CityPicker.vyx)
+
+The search ignores case and accents: `reykjavik` finds "Reykjavík".
 
 ## Keyboard {#keyboard}
 
-Focus starts in the search. Enter picks the first match, and the arrow keys move through the matches without picking one. With `several`, the panel stays open until Escape. A screen reader hears how many choices match.
+When the panel opens, the focus is in the search field. Enter chooses the first match, and the arrow keys move through the matches. With `several`, the panel stays open until Escape is pressed. A screen reader reads the number of matches.
 
 ## Without a script {#script}
 
-The choices are radio buttons or checkboxes, so a form sends them as it sends those. The search and the text on the button need `vyrn-ui.js`. Where scripts are off, the choices stand on the page as a plain list.
+The choices are radio buttons or checkboxes, and the form sends them as such. The search and the text on the button need `vyrn-ui.js`. Without it, the choices are displayed as a list in the page.
 
 ## When to use it {#when}
 
-A [select](/vyx/select.html) is enough for a short list, and a [combobox](/vyx/combobox.html) takes text that is not on the list. A picker has no `required`, so your server checks that something was chosen.
+For a short list, use a [select](/vyx/select.html). If text that is not in the list is allowed, use a [combobox](/vyx/combobox.html).
+
+A picker has no `required`. The server has to check that a choice was made.
 
 ## Props {#props}
 
-The texts a reader meets are props, so a page in another language sets its own.
+All texts of the component are props and can be translated.
 
 [Picker](../../../std/uikit/Picker.vyx)
 
 ## Without styles {#base}
 
-The same picker for your own styles.
+For your own CSS, use `Picker` from `std/components`.
 
 [Picker](../../../std/components/Picker.vyx)

@@ -67,7 +67,7 @@ fn seriesOf(name: MetricName, kind: String, labels: Labels) -> String {
 }
 
 /// Adds the series `key` to metric `name`, or no series for "", and `help`
-/// where it says something.
+/// if it says something.
 fn describe(name: String, kind: String, help: String, key: String) {
     let none = Metric { kind: kind.copy(), help: "", keys: [] }
     let old = match metrics[name] {

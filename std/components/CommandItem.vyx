@@ -2,7 +2,7 @@
 import { given } from "std/components"
 
 props {
-    /// The address to go to. With one, the command is a link, and without one a button.
+    /// The address to go to. If set, the command is a link, otherwise a button.
     href: String = "",
     /// What the button tells the element `target` names, such as `show-modal`.
     command: String = "",

@@ -1,18 +1,18 @@
 ---
 title: "Checkbox"
-description: "A box to tick, or a switch, with its label beside it and a hint under it."
+description: "A checkbox or a switch, with a label and an optional hint."
 group: "Forms"
 order: 11
 ---
 
 ## Example {#example}
 
-A checkbox and a switch send the same thing. A switch is for a setting that acts at once.
-
 [Notices](../../demos/Notices.vyx)
+
+A checkbox and a switch send the same value in a form. Use a switch for a setting that takes effect immediately, and a checkbox for one that is saved with the form.
 
 ## Props {#props}
 
-With `switch`, the field has the role of a switch, so a screen reader says on and off.
+With `switch`, a screen reader says "on" and "off".
 
 [Checkbox](../../../std/uikit/Checkbox.vyx)

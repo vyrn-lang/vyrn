@@ -6,7 +6,7 @@ props {
     label: String,
     /// The accessible name of the button that goes back.
     previous: String = "Previous slide",
-    /// The accessible name of the button that goes on.
+    /// The accessible name of the button for the next slide.
     next: String = "Next slide",
     /// The text between the buttons, with `#` for the slide shown and a second `#` for how many there are.
     place: String = "# of #",

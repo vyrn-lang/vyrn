@@ -1,6 +1,6 @@
 ---
 title: "JSON and validation"
-description: "`toJson` writes a value, and `fromJson` reads one and checks every rule of its type. The type is the only schema you write."
+description: "Write a value as JSON, read it back with every rule of its type checked, and use JSON Schemas."
 group: "Programs"
 order: 2
 ---
@@ -9,17 +9,21 @@ order: 2
 
 [jsonwork](../../guide/jsonwork.vyrn)
 
-You write no encoder. The compiler makes one from the type:
+`toJson` and `fromJson` work on any record, union, array or map, and on types with a rule. `fromJson<Signup>` returns `Valid(value)`, or `Invalid(issues)` with all problems and the field each one belongs to.
 
-- A record is an object, a map is an object, and an array is an array.
-- An `Option` field that is `None` is left out.
-- A union is `{"Paid":{"seats":3}}`, and a case with no fields is just `"Free"`.
+| Vyrn | JSON |
+| --- | --- |
+| a record, a map with string keys | an object |
+| an array | an array |
+| an `Option` field that is `None` | the field is left out |
+| a union case with fields | `{"Paid":{"seats":3}}` |
+| a union case without fields | `"Free"` |
 
-`fromJson<Signup>` gives `Valid(value)` or `Invalid(issues)`. It reports every problem, each with the path of the field. It ignores fields the type does not have.
+Fields of the JSON that the type does not have are ignored.
 
 ## A tag inside the object {#tag}
 
-Many APIs write `{"kind":"circle","r":2}`. Give each record a field with one literal as its type, and the union reads and writes that form:
+Many APIs write a union as `{"kind":"circle","r":2}`. A field whose type is one literal produces this form:
 
 ```vyrn
 type Circle = { kind: "circle", r: Int64 }
@@ -29,31 +33,31 @@ type Square = { kind: "square", side: Int64 }
 type Shape = Circle | Square
 ```
 
-`Circle(2)` fills in `kind` by itself.
+The field is filled in when a value is built, so `Circle(2)` has the `kind` `"circle"`.
 
 ## A JSON Schema from a type {#schema}
 
-`jsonSchema<T>()` gives the JSON Schema of a type, for an API's documentation or another language.
-
 [schema](../../guide/schema.vyrn)
+
+`jsonSchema<T>()` is the schema as text, for the documentation of an API or for a program in another language. `schemaOf<T>()` has the same facts as a record. Both are computed at compile time.
 
 ## A type from a JSON Schema {#import}
 
-When the schema comes from somebody else, import the type from it:
+A schema file can be imported as a module of types:
 
 ```vyrn
 import type { User, Port } from "./user.schema.json"
 ```
 
-`minimum`, `maxLength` and `pattern` become rules, and a field that is not required becomes an `Option`. The compiler refuses a schema it cannot express, so no rule gets lost.
+`minimum`, `maxLength` and `pattern` become rules of the type, and a field that is not required becomes an `Option`. A schema with a keyword that has no Vyrn equivalent is a compile error.
 
 ## JSON with no fixed shape {#any}
 
-`std/json` has the type `Json` for a document you know nothing about. See [std/json](/docs/std/json.html). `std/json5` reads files with comments.
+For a document whose shape is unknown, [std/json](/docs/std/json.html) has the type `Json`. [std/json5](/docs/std/json5.html) reads JSON with comments and trailing commas.
 
 ## Config files {#von}
 
-VON is JSON's counterpart for files people write. It has comments, looks like Vyrn's own literals, and names its type, so the editor completes the fields and marks mistakes:
+VON is a data format with the syntax of Vyrn's literals. A file names its type, and it can contain comments:
 
 ```vyrn
 import type { AppConfig } from "./config"
@@ -64,4 +68,4 @@ AppConfig {
 }
 ```
 
-`import { document } from von("./app.von")` with `von` from [std/content](/docs/std/content.html) loads it while the program compiles. `vyrn fmt --from-json app.json` turns a JSON file into one.
+The editor completes the fields of `AppConfig` and marks errors in the file. `import { document } from von("./app.von")`, with `von` from [std/content](/docs/std/content.html), makes the value available as `document` at compile time. `vyrn fmt --from-json app.json` converts a JSON file.
