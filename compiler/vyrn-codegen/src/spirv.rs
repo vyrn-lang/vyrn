@@ -591,8 +591,9 @@ impl Sections {
     }
 }
 
-/// A function of the module: its row, the functions it takes and the buffers it reads.
-type Emitted = (FnId, Vec<Target>, Vec<usize>);
+/// A function of the module: its row, the functions it takes, the buffers it reads and which
+/// parameters it modifies.
+type Emitted = (FnId, Vec<Target>, Vec<usize>, Vec<bool>);
 
 /// The body `target` runs, specialized over the functions it captures.
 fn target_body<'w>(world: &'w World, target: &Target) -> Option<Cow<'w, Body>> {
@@ -822,7 +823,7 @@ impl<'p> Emitter<'p> {
                 slot,
             });
         }
-        let callee = self.function(body, targets, &bound)?;
+        let callee = self.function(body, targets, &bound, &[])?;
 
         let mut f = Frame::new(self, None, Vec::new());
         let int = f.m.out.held(Scalar::Int(INDEX));
@@ -894,15 +895,17 @@ impl<'p> Emitter<'p> {
         Ok(())
     }
 
-    /// The function of `body` whose array parameters read `buffers`, in order.
+    /// The function of `body` whose array parameters read `buffers`, in order. Each parameter
+    /// `modified` marks is the caller's variable.
     fn function(
         &mut self,
         body: &Body,
         targets: &[Target],
         buffers: &[usize],
+        modified: &[bool],
     ) -> Result<u32, String> {
         let of = body.id.ok_or("a frame with no row")?;
-        let key = (of, targets.to_vec(), buffers.to_vec());
+        let key = (of, targets.to_vec(), buffers.to_vec(), modified.to_vec());
         if let Some((_, id)) = self.out.emitted.iter().find(|(k, _)| *k == key) {
             return Ok(*id);
         }
@@ -920,7 +923,7 @@ impl<'p> Emitter<'p> {
         let mut f = Frame::new(self, Some((body, result)), vec![None; body.names.len()]);
         let mut arrays = buffers.iter();
         let (mut types, mut params) = (Vec::new(), Vec::new());
-        for p in &body.params {
+        for (i, p) in body.params.iter().enumerate() {
             if f.m.element(&body.names[p.index()].ty)?.is_some() {
                 let b = arrays.next().ok_or("an array parameter with no buffer")?;
                 f.held[p.index()] = Some(Held::Array(*b));
@@ -928,6 +931,14 @@ impl<'p> Emitter<'p> {
             }
             // Only a `panic` reads a text, and the CPU prints it.
             if f.m.text(&body.names[p.index()].ty) {
+                continue;
+            }
+            if modified.get(i) == Some(&true) {
+                let s = f.m.scalar(&body.names[p.index()].ty)?;
+                let (to, id) = (f.m.out.held(s), f.m.out.id());
+                types.push(f.m.out.pointer(spv::LOCAL, to));
+                params.push(id);
+                f.held[p.index()] = Some(Held::Var(id, s));
                 continue;
             }
             let (var, s) = f.var(*p)?;
@@ -1488,7 +1499,10 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
         args: &[(Arg, Capability)],
     ) -> Result<Option<(u32, Scalar)>, String> {
         let (mut buffers, mut values) = (Vec::new(), Vec::new());
-        for ((arg, _), p) in args.iter().zip(&body.params) {
+        let modified: Vec<bool> = (args.iter())
+            .map(|(_, c)| *c == Capability::Modify)
+            .collect();
+        for ((arg, c), p) in args.iter().zip(&body.params) {
             let ty = &body.names[p.index()].ty;
             if self.m.text(ty) {
                 continue;
@@ -1503,6 +1517,13 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
                 continue;
             }
             let want = self.m.scalar(ty)?;
+            if *c == Capability::Modify {
+                let (Arg::Val(Val::Name(n)) | Arg::Place(Place::Name(n))) = arg else {
+                    return Err("a call that modifies a part of a value".into());
+                };
+                values.push(self.var(*n)?.0);
+                continue;
+            }
             values.push(match arg {
                 Arg::Val(v) => self.val(v, want)?,
                 Arg::Place(p) => {
@@ -1511,7 +1532,7 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
                 }
             });
         }
-        let callee = self.m.function(body, targets, &buffers)?;
+        let callee = self.m.function(body, targets, &buffers, &modified)?;
         let result = self.m.result(body)?;
         let ty = self.returns(result);
         let v = self.value(spv::FUNCTION_CALL, ty, &[&[callee], &values[..]].concat());
