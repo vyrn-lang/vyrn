@@ -1,0 +1,35 @@
+// A type that holds a release with no `impl Copy` does not meet `T: Copy`, at
+// any depth, and a type parameter meets it by its own bound alone.
+type Door = { id: Int64 }
+
+impl Owned for Door {
+    fn release(consume self) {}
+}
+
+type Hall = { door: Option<Door> }
+
+protocol Snapshot: Copy {
+    fn snapshot(self) -> Int64
+}
+
+impl Snapshot for Hall {
+    fn snapshot(self) -> Int64 {
+        return 1
+    }
+}
+
+fn twice<T: Copy>(x: T) -> (T, T) {
+    return (x.copy(), x.copy())
+}
+
+fn open<T>(x: T) -> (T, T) {
+    return twice(x)
+}
+
+fn main() -> Int64 {
+    let a = twice(Door { id: 1 })
+    let b = twice(Hall { door: None })
+    let c = twice([Door { id: 1 }])
+    let d = open(1)
+    return 0
+}

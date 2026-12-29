@@ -1337,8 +1337,7 @@ fn check_accum_inner(
                 .any(|p| p.name == imp.protocol && !p.theorems.is_empty());
             for required in requires {
                 let mut asks = Vec::new();
-                let held = crate::prelude::built_in(required, &imp.ty)
-                    || program.impls.get(required, &key).is_some()
+                let held = program.impls.get(required, &key).is_some()
                     || implied.holds(required, &imp.ty, &imp.module, &mut asks);
                 if held {
                     // A proof reads the members of what its protocol requires.
@@ -4506,7 +4505,7 @@ impl<'a> Checker<'a> {
             _ => {
                 let compares = bound == Role::Hashable.name()
                     && crate::types::key_packs(base, self) != Some(true);
-                crate::prelude::built_in(bound, base)
+                (bound != Role::Copy.name() && crate::prelude::built_in(bound, base))
                     || (self.conforms(ty, base, bound)
                         && (!compares || self.conforms(ty, base, Role::Eq.name())))
             }

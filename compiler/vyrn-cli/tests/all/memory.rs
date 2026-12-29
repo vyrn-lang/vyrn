@@ -3307,6 +3307,37 @@ import { print } from "std/io"
     assert_eq!(audited_run("copyparts", src), (Some(0), want.to_string()));
 }
 
+// `T: Copy` is met by every type the language copies, with no `impl Copy`.
+#[test]
+fn a_copy_bound_copies_any_type() {
+    let src = r#"type Tree = { kids: Array<Tree>, n: Int64 }
+
+fn twice<T: Copy>(x: T) -> (T, T) { return (x.copy(), x.copy()) }
+
+fn again<T: Copy>(x: T) -> (T, T) { return twice(x) }
+
+fn fill<T: Copy>(x: T, n: Int64) -> Array<T> {
+    let mut out: Array<T> = []
+    for _ in 0..n { out.push(x.copy()) }
+    return out
+}
+
+fn main() -> Int64 {
+    let k = "k\{4}"
+    let t = again(Tree { kids: [Tree { kids: [], n: 2 }], n: 1 })
+    let f = twice(() -> k.byteLength)
+    let g = f.0
+    let o = twice(Some("x\{k}"))
+    let m = twice(["a": 1])
+    let xs = fill((1, "b\{k}"), 3)
+    print("\{t.1.kids[0].n} \{g()} \{o.0 ?? "-"} \{m.1["a"] ?? 0} \{xs[2].1} \{again(7).1}")
+    return 0
+}
+"#;
+    let want = "2 2 xk4 1 bk4 7\n";
+    assert_eq!(audited_run("copybound", src), (Some(0), want.to_string()));
+}
+
 // A union runs the release of the case it holds, once, wherever the union ends,
 // and a pattern takes the value apart only by a written `consume`.
 #[test]

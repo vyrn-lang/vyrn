@@ -920,7 +920,7 @@ An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares 
 | Protocol | Members | Effect |
 |---|---|---|
 | `Show` | `fn toString(self) -> String` | Renders the type in `print`, `toString()` and interpolation. A scalar renders as the language renders it. |
-| `Copy` | `fn copy(self) -> Self where value == self` | Says what `x.copy()` is, and what a copy of any value that holds one calls for it. The built-in copy holds the clause, so it holds every fact its receiver holds; an impl is checked against the signature only. |
+| `Copy` | `fn copy(self) -> Self where value == self` | Says what `x.copy()` is, and what a copy of any value that holds one calls for it. The built-in copy holds the clause, so it holds every fact its receiver holds; an impl is checked against the signature only. `T: Copy` holds for every type `x.copy()` takes, with no impl: a scalar, a record, a function value. A type that holds a release with no `impl Copy` does not meet it. |
 | `Owned` | `fn release(consume self)` | Runs when a value of the type is released. The end of its body releases the parts it did not take. |
 | `MustUse` | none | A value must be disposed of by name, as a `Stream` must. |
 | `Index` | `fn at(read self, k: Key) -> read Item` | `x[k]` on a user type. Any other projection may sit beside `at`. |
