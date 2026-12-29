@@ -4,7 +4,8 @@
   "start": "code",
   "contexts": {
     "code": {
-      "names": "-./+:~%",
+      "lead": "function",
+      "names": "-./+:~%@=,*<>^?&0123456789",
       "words": {
         "keyword": "if then else elif fi for while until do done case esac in function select return exit export local readonly declare unset source set shift break continue trap eval exec"
       },

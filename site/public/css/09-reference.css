@@ -36,18 +36,8 @@
   vertical-align: middle;
 }
 
-.prose ul.docprose { padding-left: var(--s3); }
-.prose ul.docprose li { margin-top: var(--s1); line-height: 1.65; }
-pre.doccode {
-  margin: var(--s2) 0 0;
-  padding: 12px var(--s2);
-  border-left: 1px solid var(--rule);
-  overflow-x: auto;
-  scrollbar-width: none;
-  font: var(--t-mono)/1.5 var(--mono);
-  tab-size: 4;
-}
-pre.doccode::-webkit-scrollbar { display: none; }
+.prose ul { padding-left: var(--s3); }
+.prose ul li { margin-top: var(--s1); line-height: 1.65; }
 
 .plate.block { margin-top: var(--s4); }
 .plate.block .plate-head { min-height: 32px; padding: 6px var(--s2); }

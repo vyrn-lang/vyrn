@@ -2,12 +2,12 @@
 /// `site/demos`, compiled with the rest of the site.
 import { componentParts, demoCode } from "./kitcode"
 import { partAt, partKeys } from componentParts("../../std")
-import { demoCss, demoIds, demoLines, demoSource, demoView } from demoCode("../demos", "std/uikit")
+import { demoCss, demoIds, demoSource, demoView } from demoCode("../demos", "std/uikit")
 import { Part } from "./part"
 import { apiEntries, apiHref } from "./docs"
-import { markdownInline } from "./markdown"
+import { lineHtml } from "./markdown"
 import { siteLink } from "./say"
-import { escapeText } from "./code"
+import { codeMarkup, escapeText } from "./code"
 import { blob } from "./repo"
 import { markupString, toMarkup } from "std/html"
 import { assert, assertEq } from "std/assert"
@@ -77,7 +77,7 @@ fn demoHtml(id: String) -> String {
     if let Some(view) = demoView(id) {
         out = out + "<div class=\"demo\">" + markupString(toMarkup(view)) + "</div>"
     }
-    return out + "<pre class=\"code\">" + String.join(demoLines(id), "\n") + "</pre></div>"
+    return out + "<pre class=\"code\">" + markupString(codeMarkup("vyx", demoSource(id).trimEnd())) + "</pre></div>"
 }
 
 fn partHtml(key: String, part: Part) -> String {
@@ -89,11 +89,11 @@ fn partHtml(key: String, part: Part) -> String {
                 Some(text) => "<code>" + escapeText(text) + "</code>",
                 None => "required",
             }
-            out = out + "<tr><th scope=\"row\"><code>" + p.name + "</code></th><td><code>" + typeHtml(p.ty) + "</code></td><td>" + dflt + "</td><td>" + markdownInline(p.doc, siteLink) + "</td></tr>"
+            out = out + "<tr><th scope=\"row\"><code>" + p.name + "</code></th><td><code>" + typeHtml(p.ty) + "</code></td><td>" + dflt + "</td><td>" + lineHtml(p.doc, siteLink) + "</td></tr>"
         }
         out = out + "</tbody></table></div>"
     }
-    return out + "<p>" + markdownInline(takes(part), siteLink) + "</p>"
+    return out + "<p>" + lineHtml(takes(part), siteLink) + "</p>"
 }
 
 fn partMarkdown(part: Part) -> String {

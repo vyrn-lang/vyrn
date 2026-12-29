@@ -1,12 +1,11 @@
 import { guideCode } from "./guidecode"
 import { guideBlocks, guideSrc, guideLines, guideUses, guidePlayable, guideOutput } from guideCode("../guide")
 import { content, ContentPage, Section, ContentBlock, Prose, Embed } from "std/content"
-import { colouredFence } from "./fences"
 import { pages } from content("../content", "./shape", "PageHeader")
 import { areas } from "./site"
 import { sharedMembers } from "./docs"
 import { PageHeader } from "./shape"
-import { markdownHtml } from "./markdown"
+import { pageHtml } from "./markdown"
 import { say, siteLink } from "./say"
 import { compared } from "./compared"
 import { comparison } from compared("../compare")
@@ -149,7 +148,7 @@ export fn sectionBody(s: Section) -> Markup {
     let mut out = ""
     for b in s.blocks {
         out = out + match b {
-            Prose(text) => markdownHtml(text, siteLink, colouredFence),
+            Prose(text) => pageHtml(text, siteLink),
             Embed(label, target) => "",
         }
         if let Some(id) = programOf(b) {
@@ -177,7 +176,7 @@ export fn sectionSpecs(s: Section) -> Array<Snippet> {
 export fn sectionLead(s: Section) -> String {
     for b in s.blocks {
         if let Prose(text) = b {
-            return markdownHtml(text, siteLink, colouredFence)
+            return pageHtml(text, siteLink)
         }
     }
     return ""

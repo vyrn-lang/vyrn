@@ -1,6 +1,5 @@
 import { staticName } from "std/static"
-import { escapeHtml, inlineCode } from "./code"
-import { shellHtml } from "./languages"
+import { escapeHtml, inlineCode, shellHtml } from "./code"
 import { vyrnHtml } from "./snippets"
 import { ContentPage } from "std/content"
 import { PageHeader } from "./shape"

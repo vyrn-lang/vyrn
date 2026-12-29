@@ -1,5 +1,4 @@
 import { componentApi, ComponentApi } from "std/vyx"
-import { colouredRows } from "./languages"
 import { quotedList, branch, lookup, entriesOf } from "./gensrc"
 import { reportHere, Error } from "std/diag"
 import { join } from "std/code"
@@ -57,11 +56,10 @@ gen fn partCode(name: String, api: ComponentApi) -> Code {
 }
 
 /// The components of `dir`, which call those of the folder `kit`: `demoView(id)` for one
-/// that takes no props, its source, its coloured lines, and `demoCss()`.
+/// that takes no props, its source, and `demoCss()`.
 export gen fn demoCode(dir: String, kit: String) -> Code {
     let mut views: Array<Code> = []
     let mut srcs: Array<Code> = []
-    let mut lines: Array<Code> = []
     let ids = vyxStems(dir)
     for id in ids {
         let src = readFile(dir + "/" + id + ".vyx") ?? ""
@@ -69,11 +67,9 @@ export gen fn demoCode(dir: String, kit: String) -> Code {
             views.push(branch("id", id, vyrn"Some(shown.\{name(id.toAsciiLowerFirst())}())"))
         }
         srcs.push(branch("id", id, vyrn"\{src}"))
-        lines.push(branch("id", id, quotedList(colouredRows("vyx", src))))
     }
     let viewFn = lookup("demoView", "id", vyrn"Option<Html>", views, vyrn"None")
     let srcFn = lookup("demoSource", "id", vyrn"String", srcs, vyrn"\"\"")
-    let linesFn = lookup("demoLines", "id", vyrn"Array<String>", lines, vyrn"[]")
     return vyrn"""
         import { Html } from "std/html"
         import { componentsWith } from "std/vyx"
@@ -85,8 +81,6 @@ export gen fn demoCode(dir: String, kit: String) -> Code {
         \{viewFn}
         /// An example's file.
         \{srcFn}
-        /// An example's file, coloured, one string per line.
-        \{linesFn}
         /// The rules of the examples and of the components they call.
         export fn demoCss() -> Array<String> { return shown.vyxCss() }
         """

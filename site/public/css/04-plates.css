@@ -98,7 +98,7 @@ code, kbd, .key, .skip, .kindpill, .findtabs [data-sect], .pagemenu > [role="men
 button, .btn, .tabset [role="tab"], .find, .theme, .cmd, .ostabs, .notice, .finder input, .regsearch, .pager a, .pagemenu > button, .pagemenu > [role="menu"], .ctxmenu, .tpl, .newname, .idehelp .tipbox, .intel {
   border-radius: var(--r-m);
 }
-.plate, pre.code, pre.doccode, .cards > li, .specplate, .reglist, .findpanel, .idewrap > .ideside, .idewrap > .idemain, .idewrap > .idepanel {
+.plate, pre.code, .cards > li, .specplate, .reglist, .findpanel, .idewrap > .ideside, .idewrap > .idemain, .idewrap > .idepanel {
   border-radius: var(--r-l);
 }
 .pill, .cta { border-radius: 999px; }

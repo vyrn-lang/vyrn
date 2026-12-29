@@ -45,7 +45,7 @@ fn programTabs() -> Array<Tab> {
 
     <section class="band" id="method">
         <h2>Method</h2>
-        <ul class="docprose">
+        <ul>
             <li>Plain C11, safe standard-library Rust, plain JavaScript under node and bun. No hand-written vector code and no threads.</li>
             <li>Vyrn wasm-opt is the WebAssembly build after <code>wasm-opt -O3</code>; plain Vyrn wasm is the module as the compiler writes it.</li>
             <li>All seven print the same bytes. {{ benchRuns() }} runs per engine at its own defaults; p50 and p99 by nearest rank.</li>
