@@ -57,8 +57,8 @@ An item is checked only with the pull request that did it and the file or comman
 - [x] `std/option`'s clause intrinsics gone: clauses state array windows and variants by shape, for any case of any union. #482, #483, #484.
 - [x] `Map.get` over `Key<m>`. #441 (`std/map.vyrn`, `examples/mapkeys.vyrn`).
 - [x] `factcert` kernel-checks each fact the walk derives. #476, #481, #482.
-- [ ] B3: insertion sort over an array, in place with a `modify` parameter, returns a sorted permutation. The array program is proved sorted (`examples/sortinplace.vyrn`). Open: that it is a permutation, which `examples/isort.vyrn` (#476) proves over `List<Nat>` in the logic.
-- [ ] `perm` as a definition. Open: no `perm` in `std/` (`git grep -nwi perm std`).
+- [x] B3: insertion sort over an array, in place with a `modify` parameter, returns a sorted permutation (`examples/sortinplace.vyrn`).
+- [x] `perm` as a definition, with the theorem that a trade of two elements keeps it (`std/perm.vyrn`).
 - [ ] The `Map` model in std/logic as a list of distinct keys, and the `sameKeys` clause on `Map`'s `Mappable` impl. Open: no `sameKeys` in `std/`; `std/logic.vyrn` declares no `Map`.
 - [ ] `postulates.tsv` shrinks as std/logic gives builtins definitions. Open: 7 rows (`compiler/vyrn-cli/tests/pins/postulates.tsv`); no target set.
 - [x] B7: a key proven present in a map, read without `Option`, through a literal, a loop over the map, `map` and generic calls (`examples/keptkeys.vyrn`).

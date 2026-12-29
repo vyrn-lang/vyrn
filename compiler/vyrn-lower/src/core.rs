@@ -1788,6 +1788,12 @@ fn seeded<'a>(
                         });
                     b.body.implied.extend(plain);
                 }
+                let atoms = b.body.implied.iter_mut();
+                let atoms = atoms.flat_map(|i| i.when.iter_mut().chain(&mut i.then));
+                solve_atoms(program, atoms, &|n| match n.index().checked_sub(1) {
+                    None => Some(f.ret.clone()),
+                    Some(k) => Some(f.params.get(k % f.params.len().max(1))?.ty.clone()),
+                });
             }
             if !f.proof.is_empty() || b.body.bounded {
                 let decls = b.proto.types();
@@ -1820,6 +1826,7 @@ fn seeded<'a>(
                 .cloned()
                 .collect();
             b.body.implied_fns = implied_fns(program, &implied, &needs);
+            b.body.claims = crate::claims::of(program, &b.body.implied_fns);
             b.body.called = called_posts(program, b.proto.types(), &b.body);
             if !f.proof.is_empty() || b.body.bounded || program.proved.contains(&b.body.file) {
                 b.body.ensured = ensured(program, b.proto.types(), &b.body);
@@ -2215,6 +2222,8 @@ impl<'a> Builder<'a> {
                 laws: Vec::new(),
                 heads: Vec::new(),
                 implied_fns: Vec::new(),
+                starts: Vec::new(),
+                claims: Vec::new(),
                 before: None,
                 promises: Vec::new(),
                 stmts: Vec::new(),
@@ -3424,7 +3433,25 @@ impl<'a> Builder<'a> {
     /// The invariant `e` of the `while` on `line` with body `body`, over the
     /// names in scope at the loop's head; `None` where the checker refused it.
     fn invariant(&mut self, e: &Expr, body: &Block, line: usize) -> Option<Box<Invariant>> {
-        let names = self.clause_names(e);
+        let mut names = self.clause_names(e);
+        for p in vyrn_frontend::core::check::olds_in(e) {
+            let of = |n: &Name| self.body.names[n.index()].source == p;
+            let Some(param) = self.body.params.iter().copied().find(of) else {
+                continue;
+            };
+            let said = vyrn_frontend::core::check::old_name(&p);
+            let known = self.body.starts.iter().find(|(q, _)| *q == param);
+            let start = match known {
+                Some((_, n)) => *n,
+                None => {
+                    let ty = self.body.names[param.index()].ty.clone();
+                    let n = self.name(&said, ty, false, line);
+                    self.body.starts.push((param, n));
+                    n
+                }
+            };
+            names.push((said, start));
+        }
         let typed: Vec<(String, Type)> = (names.iter())
             .map(|(s, n)| (s.clone(), self.body.names[n.index()].ty.clone()))
             .collect();
@@ -3449,6 +3476,7 @@ impl<'a> Builder<'a> {
         let ty = |n: Name| names.get(n.index()).map(|n| n.ty.clone());
         let callee = |n: &str| signature(self.program, n);
         (inv.bounded.iter_mut()).for_each(|q| q.solve(&callee, &ty));
+        solve_atoms(self.program, inv.opaque.iter_mut(), &ty);
         self.instance(&mut inv.bounded);
         self.body.bounded |= !inv.bounded.is_empty();
         Some(inv)
@@ -8202,6 +8230,8 @@ impl<'a> Builder<'a> {
                 laws: Vec::new(),
                 heads: Vec::new(),
                 implied_fns: Vec::new(),
+                starts: Vec::new(),
+                claims: Vec::new(),
                 before: None,
                 promises: Vec::new(),
                 stmts: Vec::new(),
@@ -11719,6 +11749,47 @@ fn signature(program: &Program, name: &str) -> Option<(Vec<String>, Vec<Type>)> 
     ))
 }
 
+/// Gives each call of a function to `Prop` in `atoms` that writes no type
+/// arguments the ones its arrays give: `ty` answers the type of a name.
+fn solve_atoms<'a>(
+    program: &Program,
+    atoms: impl Iterator<Item = &'a mut vyrn_frontend::core::check::Stated>,
+    ty: &dyn Fn(Name) -> Option<Type>,
+) {
+    use vyrn_frontend::core::check::{Head, Term};
+    for st in atoms {
+        let Head::Call(name, ts) = &mut st.atom.head else {
+            continue;
+        };
+        let f = program.functions.iter().find(|f| f.name == *name);
+        let Some(f) = f.filter(|f| ts.is_empty() && f.ret == Type::PROP) else {
+            continue;
+        };
+        let mut sub = HashMap::new();
+        for (p, a) in f.params.iter().zip(&st.atom.args) {
+            let Term::Side(s) = a else { continue };
+            let of = s
+                .alone()
+                .filter(|o| o.part.is_none())
+                .and_then(|o| match o.of {
+                    Val::Name(n) => ty(n),
+                    Val::Lit(_) => None,
+                });
+            // An array reads as the list of its elements.
+            let elem = of.as_ref().and_then(Type::array_of);
+            if let (Some(t), Type::App(_, xs)) = (elem, &p.ty) {
+                if let [vyrn_frontend::ast::Arg::Type(x)] = &xs[..] {
+                    vyrn_frontend::types::solve_param(x, t, &mut sub);
+                }
+            }
+        }
+        let solved = f.type_params.iter().map(|p| sub.get(&*p.name).cloned());
+        if let Some(solved) = solved.collect::<Option<Vec<_>>>() {
+            *ts = solved;
+        }
+    }
+}
+
 /// The bounded quantifiers of `f`'s result clause, each call at its type
 /// arguments.
 fn quantified(
@@ -11778,7 +11849,15 @@ fn called_posts(
         let Some(f) = program.functions.get(g.index()) else {
             continue;
         };
-        if out.iter().any(|(h, _)| h == g) || f.ret_clause.is_none() {
+        if out.iter().any(|(h, _)| h == g) {
+            continue;
+        }
+        // A function to `Prop` runs nowhere and states no clause: its value
+        // is what its theorems show.
+        if f.ret == Type::PROP {
+            out.push((*g, Vec::new()));
+        }
+        if f.ret_clause.is_none() {
             continue;
         }
         let post = quantified(program, decls, f);

@@ -9352,6 +9352,12 @@ fn binds(params: &[Param], b: &Block, v: &str) -> bool {
     bound
 }
 
+/// Whether `text` holds `name` as a word.
+fn spells(text: &str, name: &str) -> bool {
+    text.split(|c: char| !c.is_alphanumeric() && c != '_')
+        .any(|w| w == name)
+}
+
 /// Parses each theorem of a std module's interface that an import names or a
 /// proof cites: one the root or an imported module writes, an impl's or a
 /// protocol's, and in turn one a theorem read here holds. An imported theorem
@@ -9387,6 +9393,20 @@ fn cite(modules: &mut [Module]) -> Result<(), Vec<Diagnostic>> {
             let stated = |n: &str| b.laws.lines().any(|l| l.split(' ').nth(3) == Some(n));
             let names = imp.names.iter().map(|n| &n.original);
             cited.extend(names.filter(|n| stated(n)).cloned());
+            // A clause calls a function to `Prop` for what its module's
+            // theorems show of it.
+            let claims = |n: &str| {
+                let functions = at.map_or(&[][..], |t| &modules[t].program.functions);
+                (functions.iter()).any(|f| f.name == n && f.ret == Type::PROP)
+            };
+            for n in imp.names.iter().filter(|n| claims(&n.original)) {
+                let laws = b.laws.lines().filter_map(|l| Law::read(l, &b.source));
+                let of = laws.filter(|l| {
+                    let text = &b.source[l.span.clone()];
+                    text.starts_with("export ") && spells(text, &n.original)
+                });
+                cited.extend(of.map(|l| l.name.to_string()));
+            }
         }
     }
     let mut read: HashSet<(usize, String)> = HashSet::new();

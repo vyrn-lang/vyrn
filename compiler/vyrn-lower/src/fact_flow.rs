@@ -1591,7 +1591,8 @@ struct Judge<'a> {
     own: &'a [Guarantee],
     /// The opaque atoms of the body's own clauses ([`opaques`]).
     opaque: &'a [(Option<usize>, Stated)],
-    /// Whether a `proof` block shows the body's own result clause.
+    /// Whether a `proof` block shows the body's own result clause and the
+    /// rules of its loops.
     proved: bool,
     /// The implications of the body's own result clause.
     implied: &'a [Implied],
@@ -2363,6 +2364,11 @@ impl<'a> Judge<'a> {
         // turn, so an invariant holds where the head shows it.
         for s in inv.map_or(&[][..], |i| &i.opaque[..]) {
             let o = self.typed(&s.atom, &[]);
+            // A `proof` block shows each rule of a loop of its body.
+            if self.proved {
+                head.state(o);
+                continue;
+            }
             if !head.shows(&o) {
                 let at = inv.map_or(0, |i| i.line);
                 let need = format!("the invariant of the loop on line {at}");
