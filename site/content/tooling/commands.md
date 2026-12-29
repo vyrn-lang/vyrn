@@ -17,6 +17,19 @@ Inside a [project](/tooling/projects.html) you can leave the file name out.
 
 `vyrn help` lists everything, and `vyrn help build` explains one command.
 
+## Try a line {#repl}
+
+`vyrn repl` runs each line you enter and shows its value:
+
+```console
+$ vyrn repl
+1> let prices = [250, 1200]
+2> prices.map(p -> p * 2)
+[500, 2400]
+```
+
+Variables and functions stay until you leave with `:quit`. `:help` lists the other commands.
+
 ## Build {#output}
 
 `vyrn build app.vyrn -o app` writes a native program. It needs `clang`, and `vyrn update --locked` fetches the other tools a project pins.

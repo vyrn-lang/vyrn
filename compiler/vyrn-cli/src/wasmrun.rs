@@ -5,6 +5,8 @@
 //! [`open`]), the check oracle's import, and the resident instance `serve`
 //! answers on.
 
+pub mod entries;
+
 use crate::debugger::Session;
 use crate::ops::Net;
 use crate::sampler::{self, Sampler, Ticker};
@@ -150,6 +152,8 @@ pub struct Extra {
     crew: Option<Crew>,
     /// Whether a debugger may stop the module ([`enter`]).
     debugged: bool,
+    /// The instance of each entry of a session, the first at 0 ([`entries::Entries`]).
+    entries: Vec<wasmtime::Instance>,
 }
 
 pub type Host = wasi::Guest<Extra>;
@@ -532,6 +536,8 @@ pub enum Gauge {
     /// The instructions a [`Session`] stops at, and the epoch counter that makes it look
     /// at what the editor asked.
     Debug,
+    /// The epoch counter that ends an entry of a session ([`entries::stop`]).
+    Stop,
 }
 
 /// Makes a module under [`Gauge::Debug`] look at what its [`Session`] asks.
@@ -541,16 +547,14 @@ pub fn interrupt() {
 
 /// One engine per process and gauge.
 fn engine(gauge: Gauge) -> &'static Engine {
-    static ENGINES: [std::sync::OnceLock<Engine>; 4] = [const { std::sync::OnceLock::new() }; 4];
+    static ENGINES: [std::sync::OnceLock<Engine>; 5] = [const { std::sync::OnceLock::new() }; 5];
     ENGINES[gauge as usize].get_or_init(|| {
         let mut cfg = wasmtime::Config::new();
         cfg.consume_fuel(gauge == Gauge::Fuel);
+        cfg.epoch_interruption(matches!(gauge, Gauge::Debug | Gauge::Stop));
+        cfg.guest_debug(gauge == Gauge::Debug);
         if gauge == Gauge::Time {
             Sampler::engine(&mut cfg);
-        }
-        if gauge == Gauge::Debug {
-            cfg.epoch_interruption(true);
-            cfg.guest_debug(true);
         }
         cfg.max_wasm_stack(vyrn_frontend::trap::WASM_STACK_BYTES);
         // wasmtime refuses a wasm stack larger than the async one.
@@ -691,16 +695,7 @@ fn open(
     crew: Option<Crew>,
 ) -> Result<(Store<Host>, wasmtime::Instance), String> {
     let foreign = module.foreign(run)?;
-    let policy = wasi::Policy {
-        ambient: Some(std::env::current_dir().map_err(|e| format!("cwd: {e}"))?),
-        capture_stdout: run.capture_stdout,
-        capture_stderr: run.capture_stderr,
-        // A budget nothing exhausts: the counter is read, never a stop.
-        fuel: (module.gauge == Gauge::Fuel).then_some(u64::MAX),
-        console: run.debugger.clone().map(|session| -> wasi::Console {
-            Arc::new(move |stream, bytes| session.wrote(stream, bytes))
-        }),
-    };
+    let policy = policy(run, module.gauge)?;
     let extra = Extra {
         checks: module.checks.clone(),
         waits: Waits::new(run),
@@ -713,6 +708,7 @@ fn open(
         info: module.info.clone(),
         crew,
         debugged: run.debugger.is_some(),
+        entries: Vec::new(),
     };
     let gen = gen.unwrap_or_default();
     let mut ticker = None;
@@ -722,93 +718,7 @@ fn open(
         &run.argv,
         gen,
         extra,
-        |linker| {
-            // The host's waits ([`Waits`]).
-            linker.func_wrap(
-                vyrn_codegen::direct::WAIT_IMPORTS,
-                "sleep",
-                |mut c: Caller<'_, Host>, ms: i64| -> i64 { c.data_mut().x.waits.sleep(ms) },
-            )?;
-            // Each operation takes a packed request at an address.
-            for name in HOST_OPS {
-                type Start = fn(&mut Waits, Vec<u8>) -> i64;
-                let start: Start = match name {
-                    "hostFetch" => |w, request| w.start(Net::page, request),
-                    "hostSocket" => |w, request| w.start(Net::socket, request),
-                    "hostProcess" => |w, request| w.start(Net::process, request),
-                    "hostTls" => |w, request| w.start(Net::tls, request),
-                    _ => unreachable!("this host has no operation `{name}`"),
-                };
-                linker.func_wrap(
-                    vyrn_codegen::direct::WAIT_IMPORTS,
-                    &host_op_import(name),
-                    move |mut c: Caller<'_, Host>, at: i32, len: i64| -> wasmtime::Result<i64> {
-                        let mem =
-                            (c.data().wasi.mem).ok_or_else(|| wasmtime::Error::msg("no memory"))?;
-                        let request = (mem.data(&c).get(at as u32 as usize..))
-                            .and_then(|d| d.get(..usize::try_from(len).ok()?))
-                            .ok_or_else(|| wasmtime::Error::msg("a request outside memory"))?
-                            .to_vec();
-                        Ok(start(&mut c.data_mut().x.waits, request))
-                    },
-                )?;
-            }
-            linker.func_wrap(
-                vyrn_codegen::direct::WAIT_IMPORTS,
-                "cancel",
-                |mut c: Caller<'_, Host>, id: i64| c.data_mut().x.waits.cancel(id),
-            )?;
-            linker.func_wrap(
-                vyrn_codegen::direct::WAIT_IMPORTS,
-                "done",
-                |mut c: Caller<'_, Host>, task: i64, status: i32, result: i64| {
-                    let end = Ended {
-                        task,
-                        status,
-                        result,
-                    };
-                    c.data_mut().x.waits.ended.push(end);
-                },
-            )?;
-            link_workers(linker)?;
-            link_gpu(linker)?;
-            link_foreign(linker, module, foreign.as_ref())?;
-            // After `sweep`, a `vyrn` import is an `extern fn` the program reaches.
-            // Only a browser page supplies that namespace. A terminal answers each
-            // name with `trap::extern_unavailable`'s sentence on fd 2, then exit 1,
-            // as the interpreter and `vyrn_codegen::toolchain::wasi_host_c` do, so a
-            // reached `extern` fails the same way on every engine.
-            for imp in module.module.imports() {
-                if imp.module() != "vyrn" {
-                    continue;
-                }
-                let Some(ty) = imp.ty().func().cloned() else {
-                    continue;
-                };
-                let msg = trap::line(&trap::extern_unavailable(imp.name()));
-                linker.func_new("vyrn", imp.name(), ty, move |mut caller, _, _| {
-                    caller.data_mut().wasi.write_err(msg.as_bytes());
-                    Err(wasi::Exit(1).into())
-                })?;
-            }
-            // The check oracle's import ([`vyrn_lower::check::Mode::Count`]).
-            linker.func_wrap(
-                "vyrn_check",
-                "fail",
-                |mut c: Caller<'_, Host>, id: i32| -> wasmtime::Result<()> {
-                    let row = c
-                        .data()
-                        .x
-                        .checks
-                        .get(id as usize)
-                        .map_or(String::new(), |r| r.replace('\t', " "));
-                    let msg = trap::line(&format!("{}: {row}", trap::PROVED_CHECK_FAILED));
-                    c.data_mut().wasi.write_err(msg.as_bytes());
-                    Err(wasi::Exit(1).into())
-                },
-            )?;
-            Ok(())
-        },
+        |linker| link_host(linker, module, foreign.as_ref()),
         |store| {
             if module.gauge == Gauge::Time {
                 ticker = Some(sampler::arm(store, sampled));
@@ -828,6 +738,112 @@ fn open(
     }
     store.data_mut().x.sampler = ticker.map(|t| (Sampler::new(), t));
     Ok((store, inst))
+}
+
+/// What a program sees of this process: its environment and working directory.
+fn policy(run: &Run, gauge: Gauge) -> Result<wasi::Policy, String> {
+    Ok(wasi::Policy {
+        ambient: Some(std::env::current_dir().map_err(|e| format!("cwd: {e}"))?),
+        capture_stdout: run.capture_stdout,
+        capture_stderr: run.capture_stderr,
+        // A budget nothing exhausts: the counter is read, never a stop.
+        fuel: (gauge == Gauge::Fuel).then_some(u64::MAX),
+        console: run.debugger.clone().map(|session| -> wasi::Console {
+            Arc::new(move |stream, bytes| session.wrote(stream, bytes))
+        }),
+    })
+}
+
+/// Every import of a program but WASI's, over the C functions `foreign` loaded.
+fn link_host(
+    linker: &mut wasmtime::Linker<Host>,
+    module: &Compiled,
+    foreign: Option<&Arc<crate::clib::Loaded>>,
+) -> wasmtime::Result<()> {
+    // The host's waits ([`Waits`]).
+    linker.func_wrap(
+        vyrn_codegen::direct::WAIT_IMPORTS,
+        "sleep",
+        |mut c: Caller<'_, Host>, ms: i64| -> i64 { c.data_mut().x.waits.sleep(ms) },
+    )?;
+    // Each operation takes a packed request at an address.
+    for name in HOST_OPS {
+        type Start = fn(&mut Waits, Vec<u8>) -> i64;
+        let start: Start = match name {
+            "hostFetch" => |w, request| w.start(Net::page, request),
+            "hostSocket" => |w, request| w.start(Net::socket, request),
+            "hostProcess" => |w, request| w.start(Net::process, request),
+            "hostTls" => |w, request| w.start(Net::tls, request),
+            _ => unreachable!("this host has no operation `{name}`"),
+        };
+        linker.func_wrap(
+            vyrn_codegen::direct::WAIT_IMPORTS,
+            &host_op_import(name),
+            move |mut c: Caller<'_, Host>, at: i32, len: i64| -> wasmtime::Result<i64> {
+                let mem = (c.data().wasi.mem).ok_or_else(|| wasmtime::Error::msg("no memory"))?;
+                let request = (mem.data(&c).get(at as u32 as usize..))
+                    .and_then(|d| d.get(..usize::try_from(len).ok()?))
+                    .ok_or_else(|| wasmtime::Error::msg("a request outside memory"))?
+                    .to_vec();
+                Ok(start(&mut c.data_mut().x.waits, request))
+            },
+        )?;
+    }
+    linker.func_wrap(
+        vyrn_codegen::direct::WAIT_IMPORTS,
+        "cancel",
+        |mut c: Caller<'_, Host>, id: i64| c.data_mut().x.waits.cancel(id),
+    )?;
+    linker.func_wrap(
+        vyrn_codegen::direct::WAIT_IMPORTS,
+        "done",
+        |mut c: Caller<'_, Host>, task: i64, status: i32, result: i64| {
+            let end = Ended {
+                task,
+                status,
+                result,
+            };
+            c.data_mut().x.waits.ended.push(end);
+        },
+    )?;
+    link_workers(linker)?;
+    link_gpu(linker)?;
+    link_foreign(linker, module, foreign)?;
+    // After `sweep`, a `vyrn` import is an `extern fn` the program reaches.
+    // Only a browser page supplies that namespace. A terminal answers each
+    // name with `trap::extern_unavailable`'s sentence on fd 2, then exit 1,
+    // as the interpreter and `vyrn_codegen::toolchain::wasi_host_c` do, so a
+    // reached `extern` fails the same way on every engine.
+    for imp in module.module.imports() {
+        if imp.module() != "vyrn" {
+            continue;
+        }
+        let Some(ty) = imp.ty().func().cloned() else {
+            continue;
+        };
+        let msg = trap::line(&trap::extern_unavailable(imp.name()));
+        linker.func_new("vyrn", imp.name(), ty, move |mut caller, _, _| {
+            caller.data_mut().wasi.write_err(msg.as_bytes());
+            Err(wasi::Exit(1).into())
+        })?;
+    }
+    // The check oracle's import ([`vyrn_lower::check::Mode::Count`]).
+    linker.func_wrap(
+        "vyrn_check",
+        "fail",
+        |mut c: Caller<'_, Host>, id: i32| -> wasmtime::Result<()> {
+            let row = c
+                .data()
+                .x
+                .checks
+                .get(id as usize)
+                .map_or(String::new(), |r| r.replace('\t', " "));
+            let msg = trap::line(&format!("{}: {row}", trap::PROVED_CHECK_FAILED));
+            c.data_mut().wasi.write_err(msg.as_bytes());
+            Err(wasi::Exit(1).into())
+        },
+    )?;
+    Ok(())
 }
 
 /// The imports of the C functions `module` calls, over `loaded`.
