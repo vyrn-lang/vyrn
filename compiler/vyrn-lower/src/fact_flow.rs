@@ -1830,6 +1830,27 @@ impl<'a> Judge<'a> {
         }
     }
 
+    /// The name and the fact of it that `o` states, where `o` calls a word
+    /// with laws on a name alone.
+    fn worded(&mut self, o: &Opaque) -> Option<(Name, Held)> {
+        let (Head::Call(word, args), [Element::Side(s)]) = (&o.head, &o.args[..]) else {
+            return None;
+        };
+        let word = self.facts.laws.words.iter().position(|w| w == word)?;
+        let ([order], false) = (&args[..], o.neg) else {
+            return None;
+        };
+        let Operand {
+            of: Val::Name(n),
+            part: None,
+        } = s.alone()?
+        else {
+            return None;
+        };
+        let order = self.order_of(order.ty()?, &[])?;
+        Some((*n, Held { word, order }))
+    }
+
     /// Whether `n` holds `want`: by a law of small arrays where `n` has at
     /// most one element, or by the laws that one fact implies another
     /// ([`Laws::derives`]).
@@ -2907,6 +2928,10 @@ impl<'a> Judge<'a> {
                     st.copy(x, n);
                     self.give(Given::Copy { to: n, from: x });
                 }
+                if let Some((m, h)) = self.worded(&o) {
+                    st.held.entry(m).or_default().insert(h);
+                    self.give(Given::Fact { n: m, held: h });
+                }
                 st.state(o);
             }
         }
@@ -3241,8 +3266,16 @@ impl<'a> Judge<'a> {
                 self.refused.push((line, rule!(CarryUnshown, name, says)));
             }
         }
-        for (_, s) in opaque.iter().filter(|(k, _)| k.is_none() && !gated) {
+        for (_, s) in (opaque.iter()).filter(|(k, _)| k.is_none() && !gated && !proved) {
             let o = (s.atom.with(&at)).map(|o| self.typed(&o, &[]));
+            if let Some((n, want)) = o.as_ref().and_then(|o| self.worded(o)) {
+                if self.holds(st, n, want) {
+                    if self.record {
+                        self.need(st, n, want, line);
+                    }
+                    continue;
+                }
+            }
             if !o.as_ref().is_some_and(|o| st.shows(o)) {
                 let name = body.spelled(self.name);
                 let need = format!("the result clause of `{name}`");

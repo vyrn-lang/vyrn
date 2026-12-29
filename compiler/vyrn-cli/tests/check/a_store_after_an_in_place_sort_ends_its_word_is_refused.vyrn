@@ -1,0 +1,26 @@
+// A store after the call that sorts may put the array out of order, so what
+// the call left no longer holds.
+import { sort, Asc, sorted } from "std/order"
+
+fn order(xs: modify Array<Int64>) -> Unit where sorted<Asc<Int64>>(xs) {
+    xs = sort<Asc<Int64>>(xs.copy())
+}
+
+fn orderBoth(xs: modify Array<Int64>, ys: modify Array<Int64>) -> Unit where sorted<Asc<Int64>>(xs) && sorted<Asc<Int64>>(ys) {
+    order(xs)
+    order(ys)
+    if xs.length > 0 {
+        xs[0] = 9
+    }
+}
+
+fn least(xs: Array<Int64> where sorted<Asc<Int64>>(value)) -> Int64 {
+    return if xs.length > 0 { xs[0] } else { 0 }
+}
+
+fn main() -> Int64 {
+    let mut xs = [3, 1, 2]
+    let mut ys = [6, 5]
+    orderBoth(xs, ys)
+    return least(xs) + least(ys)
+}

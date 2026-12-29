@@ -1,0 +1,1 @@
+a_store_after_an_in_place_sort_ends_its_word_is_refused.vyrn:13:0: this store drops `sorted<Asc<Int64>>(xs)`, which the result clause of `orderBoth` on line 9 needs

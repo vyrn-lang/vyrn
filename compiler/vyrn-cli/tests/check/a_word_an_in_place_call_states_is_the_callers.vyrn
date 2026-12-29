@@ -1,0 +1,23 @@
+// A call that sorts its argument in place leaves it sorted, so a function
+// that ends with the call states the same clause, with no proof.
+import { sort, Asc, sorted } from "std/order"
+
+fn order(xs: modify Array<Int64>) -> Unit where sorted<Asc<Int64>>(xs) {
+    xs = sort<Asc<Int64>>(xs.copy())
+}
+
+fn orderBoth(xs: modify Array<Int64>, ys: modify Array<Int64>) -> Unit where sorted<Asc<Int64>>(xs) && sorted<Asc<Int64>>(ys) {
+    order(xs)
+    order(ys)
+}
+
+fn least(xs: Array<Int64> where sorted<Asc<Int64>>(value)) -> Int64 {
+    return if xs.length > 0 { xs[0] } else { 0 }
+}
+
+fn main() -> Int64 {
+    let mut xs = [3, 1, 2]
+    let mut ys = [6, 5]
+    orderBoth(xs, ys)
+    return least(xs) + least(ys)
+}
