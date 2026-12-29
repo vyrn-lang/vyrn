@@ -702,6 +702,7 @@ The words are the ones a `fn` parameter's bound uses ([Function types](#function
 - A failed check, such as an index out of bounds, is no effect. `unbounded` is the effect of a loop with no bound and of recursion.
 - A method and an `export extern fn` take the clause too. A protocol's member and an `extern fn` do not.
 - A default argument runs at the call, so its effects are the caller's.
+- The clause is a limit on the body, not a promise a caller reads: a call, and a function value made from the function, have the effects the body has, also where the clause allows more.
 
 ### Capabilities
 
