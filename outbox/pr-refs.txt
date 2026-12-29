@@ -1,0 +1,33 @@
+kind: pr
+head: find-references
+base: main
+title: feat(lsp): find all references across a project, and rename on the same search
+
+The language server finds every reference to a function, type, field, method or local across the files of a project, and rename edits that same list.
+
+## What changed
+
+- `textDocument/references` is new. It reads every file whose imports reach the declaration, and generator inputs. A file that holds the name and does not load is named: references warn, a rename refuses.
+- The checker notes the type each method is called on and the record each field is of. Go to definition, hover, references and rename read that note. Before, `impl Area for Square` beside a second impl sent go to definition of `area` to the other one, and `all[0].area()` went nowhere.
+- Rename's own textual search is deleted, about 500 lines.
+- A field's label is the field beside a local of the same name: `n` in `Line { n: n }`.
+- A rename of a type's own method (`impl Square { fn twice(self) .. }`) edits its uses in every file.
+- Fields, locals and protocol methods are found but not renamed yet. The refusal says so.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| lines (24 files) | | about +1,560 / -1,060, tests and docs included |
+| refusals lost / gained | 0 | 0 |
+| corpus roots moved, of 2,512 | | 0 |
+| allocations, 351 roots | | equal to main, measured before the merge of #583 |
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,314 passed. The two later edits touch only rename; the frontend's 803 tests and the census pins ran again after them
+- [x] language server: 194 passed
+- [ ] ignored suites with `VYRN_WASM_MANIFEST=check`: not run on the final head; the manifest was unchanged before the merge of #583
+- [x] corpus diff against main, empty
