@@ -2479,7 +2479,11 @@ pub fn cases<'a>(ty: &'a Type, types: &'a dyn Decls) -> Option<Cow<'a, [Type]>> 
         }
     }
     let mut out = written_cases(ty, types)?;
-    out.sort_by(|a, b| decl_name(a).cmp(&decl_name(b)));
+    // The cases of an `any P` stay in the order they were added, so one more case moves no
+    // case a held value has.
+    if !(out.iter().filter_map(decl_name)).any(crate::any::is_case) {
+        out.sort_by(|a, b| decl_name(a).cmp(&decl_name(b)));
+    }
     let distinct = (out.windows(2)).all(|w| decl_name(&w[0]) != decl_name(&w[1]));
     distinct.then_some(Cow::Owned(out))
 }

@@ -202,24 +202,45 @@ pub fn start<X: 'static>(
     x: X,
     ready: impl FnOnce(&mut Store<Guest<X>>),
 ) -> Result<(Store<Guest<X>>, Instance), String> {
+    let mut store = store(pre.module().engine(), policy, argv, gen, x)?;
+    ready(&mut store);
+    let inst = join(pre, &mut store)?;
+    Ok((store, inst))
+}
+
+/// A store with no instance under `policy`, for [`join`].
+pub fn store<X: 'static>(
+    engine: &wasmtime::Engine,
+    policy: &Policy,
+    argv: &[String],
+    gen: GenState,
+    x: X,
+) -> Result<Store<Guest<X>>, String> {
     let guest = Guest {
         wasi: Wasi::new(policy, argv),
         gen,
         x,
     };
-    let mut store = Store::new(pre.module().engine(), guest);
+    let mut store = Store::new(engine, guest);
     if let Some(fuel) = policy.fuel {
         store.set_fuel(fuel).map_err(|e| e.to_string())?;
     }
-    ready(&mut store);
+    Ok(store)
+}
+
+/// An instance of `pre`'s module in `store`, whose memory the host's calls read from then on.
+pub fn join<X: 'static>(
+    pre: &InstancePre<Guest<X>>,
+    store: &mut Store<Guest<X>>,
+) -> Result<Instance, String> {
     let inst = pre
-        .instantiate(&mut store)
+        .instantiate(&mut *store)
         .map_err(|e| format!("instantiate: {e}"))?;
-    store.data_mut().wasi.mem = match inst.get_export(&mut store, "memory") {
+    store.data_mut().wasi.mem = match inst.get_export(&mut *store, "memory") {
         Some(wasmtime::Extern::Memory(m)) => Some(m),
         _ => return Err("the module exports no memory".into()),
     };
-    Ok((store, inst))
+    Ok(inst)
 }
 
 // WASI preview1 errno values, by name.
