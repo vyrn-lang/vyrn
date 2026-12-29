@@ -1,33 +1,33 @@
 ---
 title: "Checkbox tree"
-description: "Checkboxes in groups that open and close, where the box of a group checks all that is in it."
+description: "Checkboxes in groups that open and close, with a box for each whole group."
 group: "Forms"
 order: 20
 ---
 
 ## Example {#example}
 
-The box of a group is half checked while some of its rows are.
-
 [ReportAreas](../../demos/ReportAreas.vyx)
+
+The box of a group checks or clears all boxes in it. If some of them are checked, it is in the half-checked state.
 
 ## What the form sends {#form}
 
-The form sends `name` once for each row that is checked, and nothing for a group. Where scripts are off, a group has no box of its own, and its rows work as they are.
+The form sends `name` once for each checked row. Groups are not sent. Without the script, the groups have no box, and the rows work as usual.
 
 ## Keyboard {#keyboard}
 
-Every box and every group is a stop of the Tab key. Space checks a box, and Enter opens a group.
+Tab moves through all boxes and groups. Space changes a box, and Enter opens or closes a group.
 
 ## Props {#props}
 
-A row is a `CheckNode` of `std/components`, to any depth.
+A row is a `CheckNode` from `std/components`, which can contain further rows.
 
 [CheckTree](../../../std/uikit/CheckTree.vyx)
 
 ## Without styles {#base}
 
-The same tree for your own styles. `<CheckRows>` writes the rows of one level.
+`<CheckRows>` renders the rows of one level.
 
 [CheckTree](../../../std/components/CheckTree.vyx)
 

@@ -22,7 +22,8 @@
 /// An element with `data-color="primary"` carries the properties of that value, so a
 /// component states its rules once in terms of `--ui-c`, and a new colour is one line of
 /// the file. These are refused, each naming its place: a value that leaves out a property
-/// another value of its axis sets, a default that is no value, a `var()` of a property
+/// another value of its axis sets, a default that is not one of the values, a `var()` of
+/// a property
 /// the file does not set, and text that would end its declaration.
 ///
 /// `"contrast": [{ "text": "--ui-on", "on": "--ui-c", "over": "--ui-page", "least": 4.5 }]`
@@ -42,7 +43,7 @@ import { floor, pow, round } from "std/math"
 
 type ThemeAxis = { default: String, values: Map<String, Map<String, String>> }
 
-/// The text colour `text` stays readable on `on`, or on `over` where `on` is
+/// The text colour `text` stays readable on `on`, or on `over` if `on` is
 /// `transparent`: a WCAG contrast of at least `least` to 1.
 type ThemePair = { text: String, on: String, over: String, least: Float64 }
 
@@ -247,7 +248,7 @@ fn themeUnder(prop: String, file: ThemeFile, pick: Map<String, String>) -> Optio
     return None
 }
 
-/// The arguments of `value` where it is a call of `name`.
+/// The arguments of `value` if it is a call of `name`.
 fn themeCall(name: String, value: String) -> Option<Array<String>> {
     if value.startsWith(name + "(") == false || value.endsWith(")") == false {
         return None

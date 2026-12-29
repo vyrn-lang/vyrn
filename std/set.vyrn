@@ -33,7 +33,7 @@ impl<K: Hashable> Iterate for Set<K> {
     }
 }
 
-/// Two sets are equal where each holds what the other does, in any order.
+/// Two sets are equal if each holds what the other does, in any order.
 impl<K: Hashable> Eq for Set<K> {
     fn eq(self, other: Set<K>) -> Bool {
         return self.length == other.length && self.isSubsetOf(other)

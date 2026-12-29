@@ -1,5 +1,5 @@
-// A key is any type that says how to hash itself. Here a record is one, and its
-// `impl`s have no body: the compiler derives them from the fields.
+import { print } from "std/io"
+
 type Seat = { row: Int64, letter: String }
 
 impl Eq for Seat {}
@@ -14,20 +14,14 @@ fn countWords(text: String) -> Map<String, Int64> {
     return counts
 }
 
-export fn demo() -> String {
-    let counts = countWords("the cat and the dog and the bird")
-    let mut lines: Array<String> = []
-    for word in counts {
-        let n = counts[word] ?? 0
-        if n > 1 {
-            lines.push("\{word} \{n}")
-        }
+fn main() -> Int64 {
+    let counts = countWords("the cat and the dog")
+    for e in counts.entries() {
+        print("\{e.key}: \{e.value}")
     }
 
     let mut taken: Map<Seat, String> = [:]
     taken[Seat(12, "A")] = "Ada"
-    let free = !taken.has(Seat(12, "B"))
-    let gone = taken.remove(Seat(12, "A"))
-    lines.push("12B free: \{free}, 12A removed: \{gone}, left: \{taken.length}")
-    return String.join(lines, "\n")
+    print("12B is taken: \{taken.has(Seat(12, "B"))}")
+    return 0
 }

@@ -23,7 +23,7 @@ props {
     options: Array<String>,
     /// The text the field starts with.
     value: String = "",
-    /// An example, shown while the field is empty. It is no label.
+    /// An example, shown while the field is empty. It does not replace the label.
     placeholder: String = "",
 }
 </script>

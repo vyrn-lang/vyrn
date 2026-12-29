@@ -5,6 +5,6 @@
 /// the argument's type.
 export intrinsic fn print<T: Show>(x: T) effects writeOutput
 
-/// Writes `line` and a newline to standard error, where a program that prints a
-/// result says everything else.
+/// Writes `line` and a newline to standard error. Use it for messages, so that standard
+/// output holds only the result.
 export intrinsic fn printError(line: String) effects writeOutput

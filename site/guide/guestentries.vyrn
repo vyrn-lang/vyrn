@@ -1,4 +1,3 @@
-// The entries, and the file that keeps them.
 import { loadFileOr, writeAtomic } from "std/storage"
 
 export type Author = String where value.byteLength > 0 && value.byteLength <= 40

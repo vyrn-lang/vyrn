@@ -70,7 +70,7 @@ An instant from epoch milliseconds; traps outside the range of `Instant`.
 fn civilOfDay(n: Int64) -> Civil
 ```
 
-The date `n` days after 1970-01-01, or before it where `n` is negative, by
+The date `n` days after 1970-01-01, or before it if `n` is negative, by
 Howard Hinnant's `civil_from_days`.
 
 ## dayNumber
@@ -110,7 +110,7 @@ The number of days in a month (1..12) of a year.
 fn addDays(c: Civil, n: Int64) -> Civil
 ```
 
-The date `n` days after `c`, or before it where `n` is negative.
+The date `n` days after `c`, or before it if `n` is negative.
 
 ## addMonths
 
@@ -118,7 +118,7 @@ The date `n` days after `c`, or before it where `n` is negative.
 fn addMonths(c: Civil, n: Int64) -> Civil
 ```
 
-The date `n` months after `c`, or before it where `n` is negative. A day the
+The date `n` months after `c`, or before it if `n` is negative. A day the
 month does not have is its last: a month after January 31 is February 28.
 
 ## dateTime
@@ -208,7 +208,7 @@ fn formatDate(c: Civil) -> String
 fn formatDateTime(t: DateTime) -> String
 ```
 
-`YYYY-MM-DDTHH:MM:SS`, with `.mmm` where the milliseconds are not zero.
+`YYYY-MM-DDTHH:MM:SS`, with `.mmm` if the milliseconds are not zero.
 
 ## format
 
@@ -225,7 +225,7 @@ fn formatIso(i: Instant) -> String
 ```
 
 The ISO-8601 UTC timestamp `parseIso` reads back: `YYYY-MM-DDTHH:MM:SSZ`,
-with `.mmm` before the `Z` where the milliseconds are not zero.
+with `.mmm` before the `Z` if the milliseconds are not zero.
 
 ## formatHttp
 
@@ -252,7 +252,7 @@ fn parseDateTime(s: String) -> Option<DateTime>
 ```
 
 The wall-clock time `YYYY-MM-DDTHH:MM` that `s` writes, with `:SS` and
-`.mmm` where it has them, and no zone: what `<input type="datetime-local">`
+`.mmm` if it has them, and no zone: what `<input type="datetime-local">`
 sends. A `Zone` of `std/zone` gives its instant.
 
 ## parseIso

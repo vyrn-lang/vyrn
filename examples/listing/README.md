@@ -2,7 +2,7 @@
 
 A browser artifact that lists a directory, refused at compile time because a page has no filesystem.
 
-```
+```sh
 cd examples/listing
 vyrn check client/boot.vyrn
 ```

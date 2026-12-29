@@ -1,5 +1,3 @@
-// `await` waits here. `fork` starts the call in a task of its own, and the
-// caller goes on. `join` waits for that task and returns its result.
 import { sleep, join, both, timeout } from "std/task"
 import { print } from "std/io"
 

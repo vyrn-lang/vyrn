@@ -1,4 +1,3 @@
-// Every file under a directory, with its size.
 import { listDirKinds, fileInfo, createDir, writeFile, removeFile, removeDir } from "std/fs"
 import { print } from "std/io"
 
@@ -7,11 +6,11 @@ fn walk(dir: String, out: modify Array<String>) -> Result<Int64, String> {
     for name in listDirKinds(dir)? {
         let path = "\{dir}/\{name}"
         if name.endsWith("/") {
-            total = total + walk(path.substring(0, path.byteLength - 1), out)?
+            total += walk(path.substring(0, path.byteLength - 1), out)?
         } else {
             let size = fileInfo(path)?.size
             out.push("\{path} \{size}")
-            total = total + size
+            total += size
         }
     }
     return Ok(total)

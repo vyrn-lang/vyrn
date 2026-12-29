@@ -1,21 +1,14 @@
-// A table of temperatures: a function, a loop over a range, and text built
-// from numbers.
+import { print } from "std/io"
+
 fn fahrenheit(celsius: Int64) -> Int64 {
     return celsius * 9 / 5 + 32
 }
 
-fn feel(celsius: Int64) -> String {
-    if celsius < 10 {
-        return "cold"
-    }
-    return if celsius < 25 { "mild" } else { "hot" }
-}
-
-export fn demo() -> String {
-    let mut lines: Array<String> = []
+fn main() -> Int64 {
     for step in 0..4 {
         let c = step * 10
-        lines.push("\{c} C is \{fahrenheit(c)} F, \{feel(c)}")
+        let note = if c < 15 { "cold" } else { "warm" }
+        print("\{c} C = \{fahrenheit(c)} F, \{note}")
     }
-    return String.join(lines, "\n")
+    return 0
 }

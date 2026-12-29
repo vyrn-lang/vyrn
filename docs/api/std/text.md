@@ -25,8 +25,8 @@ The Unicode scalar values of `b`, or `None` if `b` is not valid UTF-8 as Rust's
 fn utf8Width(b: Array<UInt8>, i: Int64 where value >= 0 && value < b.length) -> Int64
 ```
 
-The width of the UTF-8 sequence that starts at `i` in `b`, or 0 when the
-bytes there start none.
+The width of the UTF-8 sequence that starts at `i` in `b`, or 0 if no valid sequence
+starts there.
 
 `lo`/`hi` bound the first continuation byte, and they carry every overlong and
 out-of-range rule: 0xE0 needs 0xA0+, 0xED stops at 0x9F (surrogates), 0xF0

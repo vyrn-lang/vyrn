@@ -1,6 +1,6 @@
 ---
 title: "Time, random numbers and settings"
-description: "Read the clock, format a date, draw random numbers you can repeat, and read environment variables."
+description: "Dates, time zones, random numbers and environment variables."
 group: "Programs"
 order: 8
 ---
@@ -9,21 +9,37 @@ order: 8
 
 [clock](../../guide/clock.vyrn)
 
-`now()` is the current moment, as milliseconds since 1970. `civil` splits a moment into year, month and day, and `format` and `formatIso` write it. All of it is UTC. Time zones are not supported.
+A moment is stored as milliseconds since the start of 1970. `now()` returns the current one. `civil` returns its year, month and day, and `format` and `formatIso` write it as text. All of these use UTC.
 
-`monotonic()` is for measuring how long something took. It never goes back, even when the clock is set.
+To measure how long something took, subtract two results of `monotonic()`, which are in nanoseconds. `now()` can jump when the system clock is adjusted.
 
-A duration is a number of milliseconds, so a day later is `fromMillis(toMillis(t) + 86400000)`.
+## Calendar dates {#calendar}
+
+A date without a time, such as a birthday, is a `Civil`:
+
+[dates](../../guide/dates.vyrn)
+
+One month after 31 January is 28 February, because `addMonths` returns the last day of a month that is too short. `addDays` and `weekday` are in [std/time](/docs/std/time.html) as well.
+
+## Time zones {#zones}
+
+A meeting is at 10:00 in Kyiv. This program prints when that is in UTC and in Tokyo:
+
+[zones](../../guide/zones.vyrn)
+
+`parseDateTime` reads a date and time without a zone. `kyiv.instantOf` converts it to a moment, including summer time. `zone` takes the names of the IANA database and returns `None` for an unknown one. The table of zones adds about 120 KB to a program that imports [std/zone](/docs/std/zone.html).
 
 ## Random numbers {#random}
 
-A generator is a value. A draw gives the number and the next generator, so the same seed gives the same numbers on every machine. That makes a test repeatable. For different numbers in each run, start from `randomSeed()`.
+[dice](../../guide/dice.vyrn)
 
-Do not use it for passwords or tokens: a reader who sees a few numbers can work out the rest.
+`seededRng(42)` creates a generator, and each draw returns a number together with the next generator. A given seed produces the same numbers on every machine, which makes tests repeatable. Use `randomSeed()` as the seed for different numbers in each run.
+
+These numbers can be predicted from earlier ones. For tokens and keys, use `randomBytes` from [std/crypto](/docs/std/crypto.html).
 
 ## Environment variables {#env}
 
-`env(name)` from [std/env](/docs/std/env.html) is `None` where the variable is not set:
+`env(name)` from [std/env](/docs/std/env.html) returns `None` if the variable is not set:
 
 ```vyrn
 import { env } from "std/env"
@@ -33,4 +49,4 @@ fn port() -> Int64 {
 }
 ```
 
-A program for the browser that reads one is refused when it is built.
+Reading a variable in a program built for the browser is a compile error. [std/dotenv](/docs/std/dotenv.html) reads a `.env` file.

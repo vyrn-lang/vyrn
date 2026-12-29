@@ -1,23 +1,23 @@
 ---
 title: "Accordion"
-description: "A list of headings that each open a text. One stays open at a time when they share a group."
+description: "Headings that each open a text, on their own or in a group where one is open at a time."
 group: "Content"
 order: 2
 ---
 
 ## Example {#example}
 
-A collapsible works on its own too. The accordion only draws the frame around several.
-
 [ShippingQuestions](../../demos/ShippingQuestions.vyx)
+
+`<Collapsible>` is one heading with its text. `<Accordion>` draws the frame around several.
 
 ## What the browser does {#native}
 
-Each one is a `<details>`, so it opens with no script, and the search of the browser finds the text in a closed one where the browser supports it.
+Each item is a `<details>` element and opens without a script. The text search of some browsers also finds text in closed items and opens them.
 
 ## Props {#props}
 
-Leave out `group` to let several be open at once.
+Items with the same `group` close each other. Without `group`, several can be open.
 
 [Accordion](../../../std/uikit/Accordion.vyx)
 
@@ -25,6 +25,6 @@ Leave out `group` to let several be open at once.
 
 ## Without styles {#base}
 
-The slot `label` takes markup in place of the text.
+In the unstyled version, the slot `label` takes markup for the heading.
 
 [Collapsible](../../../std/components/Collapsible.vyx)

@@ -33,7 +33,7 @@ import { stringFromBytes } from "std/text"
 export type FormText = { export name: String, export value: String }
 
 /// A file a user chose. `fileName` and `contentType` are what the client says:
-/// a name may hold `../`, so it is no path to write to.
+/// a name may hold `../`, so do not use it as a path.
 export type FormFile = {
     export name: String,
     export fileName: String,
@@ -108,7 +108,7 @@ fn partHeadLimit() -> Int64 {
     return 8192
 }
 
-/// The form `b` spells as `a=1&b=2`, where a `+` is a space.
+/// The form `b` spells as `a=1&b=2`, with `+` for a space.
 fn urlForm(b: Array<UInt8>, most: Int64) -> Result<Form, NotForm> {
     let mut texts: Array<FormText> = []
     let Ok(text) = stringFromBytes(b) else {
@@ -265,7 +265,7 @@ fn find(b: Array<UInt8>, mark: Array<UInt8>, from: Int64) -> Option<Int64> {
     return None
 }
 
-/// The bytes `from` to before `to` of `b`, none where that is no range.
+/// The bytes `from` to before `to` of `b`, none if that is no range.
 fn slice(b: Array<UInt8>, from: Int64, to: Int64) -> Array<UInt8> {
     let mut out: Array<UInt8> = []
     let mut i = from

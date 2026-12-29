@@ -1,25 +1,27 @@
 ---
 title: "Navigation menu"
-description: "The links at the top of a website, some of them in panels that open under a button."
+description: "The main links of a website, with panels for groups of links."
 group: "Navigation"
 order: 7
 ---
 
 ## Example {#example}
 
-A `<small>` in a link is a second line under its text.
-
 [ShopNav](../../demos/ShopNav.vyx)
+
+A `<small>` inside a link is displayed as a second line.
 
 ## What it does {#behaviour}
 
-The navigation is a list of links and buttons, so Tab and Enter work it, and a screen reader says how many there are. The browser opens a panel over the page, closes it on Escape or a click outside, and shows one at a time, all with no script. With `vyrn-ui.js`, a link in a panel closes it, which matters when the link leads to a part of the same page.
+The navigation is a list of links and buttons, operated with Tab and Enter. A button opens a panel with more links. The browser closes it on Escape, on a click outside and when another panel opens. None of this needs a script.
 
-A panel opens on a click and never under the pointer alone, so it works the same on a phone.
+`vyrn-ui.js` closes a panel after a click on one of its links. This is needed for links to a section of the same page.
+
+Panels open on a click and not on hover, which is the same on a phone.
 
 ## Props {#props}
 
-`current` marks the page being read.
+`current` marks the link to the current page.
 
 [NavMenu](../../../std/uikit/NavMenu.vyx)
 
@@ -29,7 +31,7 @@ A panel opens on a click and never under the pointer alone, so it works the same
 
 ## Without styles {#base}
 
-The same navigation for your own styles.
+For your own CSS, use `NavMenu`, `NavMenuLink` and `NavMenuPanel` from `std/components`.
 
 [NavMenu](../../../std/components/NavMenu.vyx)
 

@@ -17,7 +17,7 @@ prefix, element names; an attribute name offers a component's props or an
 element's attributes and the directives; `@` offers the DOM events. `root`
 is the directory the generator was pointed at and `path` the file, both
 spelled from the importer. Returns a JSON array of `{label, kind, detail,
-from}`, empty where the editor's forward map answers instead.
+from}`, empty if the editor's forward map answers instead.
 
 ## vyrnSourceVyx
 

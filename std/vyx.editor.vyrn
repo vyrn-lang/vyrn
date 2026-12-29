@@ -15,7 +15,7 @@ import { readFile, listDir } from "std/fs"
 
 /// Where a completion cursor sits in a `.vyx` template. `kind` is `"tag"` (a
 /// tag name), `"attr"` (an attribute name on `tag`), `"event"` (after `@`), or
-/// `""` where the editor's forward map answers: the script, an interpolation, a
+/// `""` if the editor's forward map answers: the script, an interpolation, a
 /// value, text. `from` is the 1-based column where the typed word starts.
 type VyxCursor = { kind: String, tag: String, prefix: String, from: Int64 }
 
@@ -202,7 +202,7 @@ gen fn vyxCapitalized(s: String) -> Bool {
 /// element's attributes and the directives; `@` offers the DOM events. `root`
 /// is the directory the generator was pointed at and `path` the file, both
 /// spelled from the importer. Returns a JSON array of `{label, kind, detail,
-/// from}`, empty where the editor's forward map answers instead.
+/// from}`, empty if the editor's forward map answers instead.
 export gen fn vyrnCompleteVyx(root: String, path: String, line: Int64, col: Int64) -> String {
     let src = match readFile(path) {
         Ok(s) => s,

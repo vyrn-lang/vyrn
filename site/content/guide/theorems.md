@@ -1,48 +1,52 @@
 ---
 title: "A first theorem"
-description: "A theorem holds for every value at once, and a test tries a few. State one, prove it with tactics, and read the goal after each step."
+description: "State a claim about all values, prove it with tactics, and read the goals that are left."
 group: "Proofs"
 order: 3
 ---
 
 ## State and prove {#state}
 
-A test tries some values. A theorem speaks of all of them. The `where` is the claim, and the braces hold the proof, which is a list of tactics.
+This theorem says that the sum of the first `n` odd numbers is `n` squared:
 
 [firsttheorem](../../guide/firsttheorem.vyrn)
 
-The proof is by induction. The claim holds for zero, and if it holds for `k`, it holds for `k + 1`. `ih` is the name of that "if": the induction hypothesis.
+The `where` is the claim, for every `n`. The braces contain the proof, a list of tactics.
+
+`induction n` splits the proof into two parts. The first proves the claim for `Zero`. The second proves it for `Succ(k)`, the number after `k`, and may use the claim for `k`, which has the name `ih` here.
 
 ## Read the goals {#goals}
 
-A goal is what is left to prove. The known facts stand before `|-`, and the claim stands after it. `vyrn why --goals` prints the goal at each tactic:
+A goal is a claim that is still to be proved. `vyrn why --goals` prints the goal before each tactic, with the known facts to the left of `|-`:
 
-```
+```console
 $ vyrn why --goals site/guide/firsttheorem.vyrn
 site/guide/firsttheorem.vyrn
 theorem `oddSumSquare` is proved
-   13:5  oddSumSquare: split by `induction` into 2 cases: `n: Nat |- oddSum(n) == n * n`
-  14:17  oddSumSquare.Zero: closed by `simp`: `|- oddSum(Zero) == Zero * Zero`
-  15:24  oddSumSquare.Succ: reduced by `simp` to 1 goal: `k: Nat, ih: oddSum(k) == k * k |- oddSum(Succ(k)) == Succ(k) * Succ(k)`
-  15:41  oddSumSquare.Succ: closed by `ring`: `k: Nat, ih: oddSum(k) == k * k |- k * k + 2 * k + 1 == Succ(k) * Succ(k)`
+   11:5  oddSumSquare: split by `induction` into 2 cases: `n: Nat |- oddSum(n) == n * n`
+  12:17  oddSumSquare.Zero: closed by `simp`: `|- oddSum(Zero) == Zero * Zero`
+  13:24  oddSumSquare.Succ: reduced by `simp` to 1 goal: `k: Nat, ih: oddSum(k) == k * k |- oddSum(Succ(k)) == Succ(k) * Succ(k)`
+  13:41  oddSumSquare.Succ: closed by `ring`: `k: Nat, ih: oddSum(k) == k * k |- k * k + 2 * k + 1 == Succ(k) * Succ(k)`
 summary: 2 closed, 0 kept as checks, 0 refused, 0 open
 ```
 
-`simp(oddSum, ih)` unfolds `oddSum` and rewrites with `ih`. What is left is algebra, and `ring` closes it. In VS Code, the command "Vyrn: Show Goals" opens a panel that follows the cursor.
+`simp(oddSum, ih)` replaces `oddSum(Succ(k))` with its definition and then `oddSum(k)` with `k * k`. The remaining equation contains sums and products, and `ring` proves it.
+
+In VS Code, the command "Vyrn: Show Goals" shows the goal at the cursor.
 
 ## When a proof is not finished {#unfinished}
 
-Here is the same theorem without `ring`. The error is the goal that is still open:
+Without `ring`, the second part is open, and the error contains the goal:
 
-```
+```console
 $ vyrn check site/refused/unproved.vyrn
 site/refused/unproved.vyrn:10:9: theorem `oddSumSquare` is not proved: no tactic closes the goal, at the goal `k: Nat, ih: oddSum(k) == k * k |- k * k + 2 * k + 1 == Succ(k) * Succ(k)`
 ```
 
-Lean has `sorry`, which accepts a theorem without its proof. Vyrn has no such word. A theorem without a full proof is an error.
+There is no counterpart to Lean's `sorry`, which accepts a theorem without a proof.
 
 ## Two kinds of number {#nat}
 
-`Nat` comes from `std/logic`. It has no largest value, and it exists only in proofs: a function that takes one emits no code, and running code cannot hold one.
+`Nat` from `std/logic` is a natural number without an upper limit. It exists in proofs. A function that takes a `Nat`, such as `oddSum`, produces no code and cannot be called at run time.
 
-An `Int64` has a largest value, and its sum wraps. A theorem about `Int64` therefore knows less about `+` than a theorem about `Nat`.
+`Int64` has an upper limit, and its sums wrap around. Some equations that hold for `Nat` are false for `Int64`, for example `n < n + 1`.

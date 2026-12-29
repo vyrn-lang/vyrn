@@ -41,7 +41,7 @@ A value an attribute can hold. `None` leaves the attribute out.
 fn bindAttr<T>(out: modify Array<Attr>, name: consume String, value: T) -> Unit
 ```
 
-Adds `name` with the text of `value` to `out`, or nothing when it has none.
+Adds `name` with the text of `value` to `out`, or nothing if it has no text.
 
 ## bindFlag
 
@@ -59,4 +59,4 @@ fn adorn(node: consume Html, extra: consume Array<Attr>) -> Html
 
 `node` with the attributes a component's caller wrote on its tag. Classes join the
 node's own, an event is added, and any other attribute replaces the node's of that
-name. A node that is no element returns unchanged.
+name. A node that is not an element returns unchanged.
