@@ -1,0 +1,40 @@
+kind: pr
+head: code-components
+base: main
+title: feat(std): highlight code, show diffs, render Markdown and draw file trees
+
+std gains the parts of a code viewer, and the playground is drawn by them.
+
+## What changed
+
+- `std/highlight` colours 33 languages. Each language is a data file in `std/highlight/`, and no rule in the code names one. A project adds its own with `languagesIn`.
+- `std/textdiff` compares two texts by line and word, and reads a patch from `git diff` or `diff -u`.
+- `std/markdown` writes HTML from Markdown, whole or while it is being written. Raw HTML is shown as text, and a link leads only to `http`, `https`, `mailto`, `tel` or a relative address. Of the 588 CommonMark 0.31.2 examples outside the two sections on HTML, 565 give the specified HTML; the module's doc says what the other 23 hold.
+- `std/codekit` holds the components: code blocks, diffs side by side or in one column, a stream of Markdown, and file trees.
+- The playground uses them. Its own tree and diff scripts are deleted.
+- A theme lists the values of each axis, and its defaults hold with no attribute.
+- Compiler fix: a renumbered program forgets the expansions of its old numbers.
+
+A test joins the texts of every language's rules at random, and random Markdown and patches, and checks that the text comes back whole.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| lines, without pins, lock and API pages | | +7,931 / -511 |
+| refusals lost / gained | 0 | 0 |
+| corpus roots moved | | 0, with eight new roots |
+| allocations | | within 0.1% of main |
+| 768 kB of nested templates, highlighted | | 0.05 s |
+| 768 kB of Markdown tables | | 0.17 s |
+
+`std/proofs.lock` holds the new modules' claims.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,317 passed
+- [x] ignored suites with `VYRN_WASM_MANIFEST=check`: the lock, the pins and the manifest were written on this head
+- [x] language server 194, web 193, `site/export.vyrn` 26, site node tests 117, playground 30
+- [x] corpus diff and allocations against main, before #587 was merged in
