@@ -1,6 +1,6 @@
 ---
 title: "Arrays and maps"
-description: "Grow an array, sort and filter it, count with a map, and use your own type as a key."
+description: "Arrays that grow, sorting and filtering, small arrays, maps with your own types as keys, and sets."
 group: "The memory model"
 order: 2
 ---
@@ -9,34 +9,42 @@ order: 2
 
 [arrays](../../guide/arrays.vyrn)
 
-`xs[i]` is checked, and an index outside the array stops the program. `pop()` gives an `Option`, because an empty array has nothing to give.
+`xs[i]` stops the program if `i` is outside the array. `pop` returns an `Option`, which is `None` for an empty array.
 
-`[1, 2, 3]` on its own has a fixed length of three. Write the type, `let xs: Array<Int64> = [1, 2, 3]`, when the array should grow.
+The type `Array<Int64>` is written out because `[1, 2, 3]` without it is an array with a fixed length of three, and `push` does not compile on that.
 
 ## Work on a whole array {#work}
 
 [arraywork](../../guide/arraywork.vyrn)
 
-`map`, `filter` and `sortBy` return a new array. `sortWith` takes a function that compares two elements. `append` takes the array you give it, because it moves the elements.
+`sortBy`, `map` and `filter` return a new array, and `players` keeps its order. The key of `sortBy` can be a number, a string or another type with an order, and `-p.points` puts the largest first. To compare two elements yourself, pass a function to `sortWith`.
 
-`swapRemove(i)` is fast because it fills the hole with the last element, so the order changes. [std/arrays](/docs/std/arrays.html) has the full list.
+`a.append(b)` moves the elements of `b` to the end of `a`. `swapRemove(i)` puts the last element in the place of the removed one, which changes the order and does not shift the rest. [std/arrays](/docs/std/arrays.html) lists all functions.
 
 ## Small arrays {#small}
 
-`SmallArray<T, 8>` holds the first eight elements in place and asks for memory only when there are more. It has the same functions. Use it for lists that are nearly always short.
+`SmallArray<T, 8>` stores its first eight elements inside the value. Heap memory is allocated when a ninth is added. It has the functions of `Array`, and suits lists that are short in most cases.
 
 ## Maps {#maps}
 
-A `Map<K, V>` keeps its keys in the order they came. `m[k]` gives an `Option<V>`, and `m[k] = v` adds or replaces.
-
 [maps](../../guide/maps.vyrn)
+
+`m[k]` is an `Option`, because the key may be missing. The keys are kept in the order in which they were first added.
+
+In JSON, a map with string keys is an object. See [JSON and validation](/guide/json.html).
 
 ## Count, test and remove {#mapwork}
 
-`for k in m` visits the keys. `??` gives the value to use when a key is absent, which makes counting one line.
-
 [mapwork](../../guide/mapwork.vyrn)
 
-A key can be a `String`, an `Int64`, or a type of yours that has `Hashable`. The two `impl`s without a body are enough. A float cannot be a key, because `NaN` is not equal to itself.
+`counts[word] ?? 0` is 0 the first time a word appears. `entries()` returns the keys with their values, and `for word in counts` visits the keys alone. `m.remove(k)` removes one.
 
-In JSON a map is an object. See [JSON and validation](/guide/json.html).
+A key is a `String`, an `Int64`, or a type with `Eq` and `Hashable`, whose `impl`s need no body. `Float64` has no `Hashable`: `NaN` is not equal to itself, and an entry stored under it could not be found again.
+
+## Sets {#sets}
+
+A `Set` holds each value once:
+
+[sets](../../guide/sets.vyrn)
+
+`add` returns `false` if the value was already in the set. `union` and `difference` combine two sets as `intersection` does, and the values keep the order in which they were added. A set takes the same types as the keys of a map.

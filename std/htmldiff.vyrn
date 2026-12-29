@@ -35,8 +35,8 @@ export type OpMove = { export path: Array<Int64>, export source: Int64, export t
 /// mount root (`[]` the root, `[2, 0]` the first child of its third child).
 /// Each vnode maps to one DOM node, so a vnode index is a `childNodes` index.
 ///
-/// `OpSetAttrs(path, old, new)` carries both attribute lists. The host writes
-/// where they differ and nowhere else, so what the browser or the user put on
+/// `OpSetAttrs(path, old, new)` carries both attribute lists. The host writes only the
+/// attributes that differ, so what the browser or the user put on
 /// the element (typed text, a dialog's `open`) stays.
 ///
 /// Each op's path is valid against the DOM as patched by every earlier op:

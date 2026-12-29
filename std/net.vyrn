@@ -227,18 +227,18 @@ impl Connection {
         return Ok(Connection { socket: held(numberAt(f, 1)), peerHost: "", peerPort: 0 })
     }
 
-    /// The next bytes that came, at most `most` of them: none once the other
-    /// side sends no more.
+    /// The next bytes that came, at most `most` of them. The array is empty when the
+    /// other side sends no more.
     fn read(self, most: Int64 where value > 0) -> Result<Array<UInt8>, NetError> {
         return await readFrom(self.socket.id, most)
     }
 
-    /// `read`, or `None` where nothing came within `ms` milliseconds.
+    /// `read`, or `None` if nothing came within `ms` milliseconds.
     fn readWithin(self, ms: Int64, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError> {
         return within(await timeout(ms, fork readFrom(self.socket.id, most)))
     }
 
-    /// Exactly `n` bytes; `ConnectionClosed` where the other side ends before.
+    /// Exactly `n` bytes; `ConnectionClosed` if the other side ends before.
     fn readExactly(self, n: Int64) -> Result<Array<UInt8>, NetError> {
         return await readAll(self.socket.id, n)
     }
@@ -280,7 +280,7 @@ impl Input {
         return await readFrom(self.socket.id, most)
     }
 
-    /// `read`, or `None` where nothing came within `ms` milliseconds.
+    /// `read`, or `None` if nothing came within `ms` milliseconds.
     fn readWithin(self, ms: Int64, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError> {
         return within(await timeout(ms, fork readFrom(self.socket.id, most)))
     }
@@ -315,7 +315,7 @@ impl Listener {
     }
 
     /// Listens on a new Unix socket at `path`, which goes when the listener
-    /// closes. `AddressInUse` where a file is there, such as one that a program
+    /// closes. `AddressInUse` if a file is there, such as one that a program
     /// that was killed left.
     fn openPath(path: String) -> Result<Listener, NetError> {
         let f = netReply(await askSocket(field("listen") + field(path), []))?
@@ -338,7 +338,7 @@ export type Datagrams = { socket: Held, export port: Int64 }
 
 impl Datagrams {
     /// Takes `port` of this machine at the address `host`, or a free one for 0:
-    /// what a program that only asks passes, with `0.0.0.0`, or `::` where it
+    /// what a program that only asks passes, with `0.0.0.0`, or `::` if it
     /// sends to IPv6 addresses.
     fn open(host: String, port: Int64 where value >= 0 && value <= 65535) -> Result<Datagrams, NetError> {
         let f = netReply(await askSocket(field("bind") + field(host), bytes(port.toString())))?
@@ -358,7 +358,7 @@ impl Datagrams {
         return await receiveOn(self.socket.id)
     }
 
-    /// `receive`, or `None` where nothing came within `ms` milliseconds.
+    /// `receive`, or `None` if nothing came within `ms` milliseconds.
     fn receiveWithin(self, ms: Int64) -> Result<Option<Datagram>, NetError> {
         return within(await timeout(ms, fork receiveOn(self.socket.id)))
     }

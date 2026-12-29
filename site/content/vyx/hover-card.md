@@ -1,25 +1,25 @@
 ---
 title: "Hover card"
-description: "A link that shows a preview of where it leads while the pointer or the focus is on it."
+description: "A link with a preview that is shown while the pointer or the focus is on it."
 group: "Content"
 order: 10
 ---
 
 ## Example {#example}
 
-The link works as any link, and the card is an extra.
+Move the pointer to the link to see the card:
 
 [AuthorCard](../../demos/AuthorCard.vyx)
 
 ## What it does {#behaviour}
 
-The card waits a fifth of a second, so it does not flash as the pointer passes. The pointer and the Tab key can go into it, and it may hold links. It shows with no script, and with `vyrn-ui.js` Escape closes it.
+The card appears after a fifth of a second. The pointer and the focus can move into it, and links inside can be used. This works without a script. `vyrn-ui.js` adds Escape to close the card.
 
-A phone follows the link and never shows the card. Put nothing in it that the page behind the link does not say.
+On a phone, a tap follows the link, and the card is not shown. Do not put information into it that is missing elsewhere.
 
 ## What it may hold {#content}
 
-The link stands in a line of text, so the card holds text, links and pictures. The markup check of `std/vyx-hints` reports a `<p>` or a `<div>` in it, because HTML does not allow one there.
+The link is part of a line of text, and HTML allows text, links and images there. A `<p>` or a `<div>` in the card is reported by [std/vyx-hints](/docs/std/vyx-hints.html).
 
 ## Props {#props}
 
@@ -29,6 +29,6 @@ The slot is the content of the card.
 
 ## Without styles {#base}
 
-The same card for your own styles.
+For your own CSS, use `HoverCard` from `std/components`.
 
 [HoverCard](../../../std/components/HoverCard.vyx)

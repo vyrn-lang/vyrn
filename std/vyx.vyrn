@@ -695,7 +695,7 @@ type VyxOne = { node: VyxFlow, errs: Array<VyxErr> }
 /// `own` are the declarations of the component `comp` the module spells [`vyxOwnName`].
 type VyxSource = { path: String, bytes: Array<UInt8>, scope: String, names: Array<String>, state: String, again: Array<String>, own: Array<String>, comp: String }
 
-/// `src` where `more` can be read too.
+/// `src` with `more` readable too.
 fn vyxReading(src: VyxSource, more: Array<String>) -> VyxSource {
     let mut names = src.names.copy()
     names.append(more.copy())
@@ -2077,7 +2077,7 @@ gen fn vyxCopyEdited(src: VyxSource, s: VyxSpan, edits: Array<VyxEdit>, from: In
 /// The bytes `[at, stop)` of a text, written as `to`.
 type VyxEdit = { at: Int64, stop: Int64, to: String }
 
-/// The module's name for the declaration `n` of the component `comp`, where another
+/// The module's name for the declaration `n` of the component `comp`, if another
 /// component of the module has the name too.
 fn vyxOwnName(n: String, comp: String) -> String {
     return n + "_" + comp
@@ -2872,7 +2872,7 @@ gen fn vyxListPush(list: Name, building: Bool, parts: Array<Code>, pre: modify A
     }
 }
 
-/// Emits `@event="code"` as `On(event, handler)`, where `std/event` has the
+/// Emits `@event="code"` as `On(event, handler)`, for which `std/event` has the
 /// constructor of the event's kind. The handler is bound to `slot` in `pre`.
 gen fn vyxEmitEvent(a: vx.VyxAttr, src: VyxSource, slot: String, pre: modify Array<Code>, errs: modify Array<VyxErr>) -> Code {
     let n = a.name.text

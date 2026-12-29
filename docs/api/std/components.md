@@ -5,10 +5,10 @@ The records that the components in `std/components` take, and the folder itself.
 A component of the folder is headless: it writes the elements, the names and the
 states assistive technology reads, and only the styles its behaviour needs. A class
 on its tag styles its root. Each one works from the server's HTML alone;
-`web/vyrn-ui.js` adds arrow keys, copying and the current section where a page loads
+`web/vyrn-ui.js` adds arrow keys, copying and the current section if a page loads
 it.
 
-```text
+```vyrn
 import { componentsWith } from "std/vyx"
 import { home } from componentsWith("./components", "std/components")
 ```
@@ -53,7 +53,7 @@ One of a set of values a reader picks from.
 type ChoiceGroup = { label: String, choices: Array<Choice> }
 ```
 
-Choices under a heading, or under none when `label` is "".
+Choices under a heading. If `label` is "", there is no heading.
 
 ## oneGroup
 
@@ -86,7 +86,7 @@ fn chosenLabels(groups: Array<ChoiceGroup>, values: Array<String>, none: String)
 ```
 
 The labels of the choices whose value is in `values`, in the order they are listed, or
-`none` when there is no such choice.
+`none` if there is no such choice.
 
 ## choiceInput
 
@@ -94,7 +94,8 @@ The labels of the choices whose value is in `values`, in the order they are list
 fn choiceInput(several: Bool) -> String
 ```
 
-The type of the input of a choice, of which a reader picks one, or any number when `several`.
+The input type of a choice: a checkbox if the reader may pick `several`, otherwise a
+radio button.
 
 ## DateText
 
@@ -144,7 +145,7 @@ direction the panes stand in.
 type Tag = String where value =~ "[^,]+"
 ```
 
-One text of a `<TagsInput>`. A comma stands between two, so none holds one.
+One text of a `<TagsInput>`. A comma separates them, so a tag cannot contain one.
 
 ## tagText
 

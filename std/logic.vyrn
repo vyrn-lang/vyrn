@@ -262,7 +262,7 @@ theorem falseFrom(b: Bool) where (!b) == true ==> b == false {
     }
 }
 
-/// `!b` decides `!p` where `b` decides `p`.
+/// `!b` decides `!p` if `b` decides `p`.
 theorem notTo(b: Bool, p: Prop) where (b == true ==> p) ==> !p ==> (!b) == true {
     cases b {
         true => intro(f, n) apply refuses exact n apply f rfl,
@@ -277,7 +277,7 @@ theorem notFrom(b: Bool, p: Prop) where (p ==> b == true) ==> (!b) == true ==> !
     }
 }
 
-/// `b && c` decides `p && q` where `b` decides `p` and `c` decides `q`.
+/// `b && c` decides `p && q` if `b` decides `p` and `c` decides `q`.
 theorem andTo(b: Bool, c: Bool, p: Prop, q: Prop) where (p ==> b == true) ==> (q ==> c == true) ==> p && q ==> (b && c) == true {
     cases b {
         true => intro(f, g, h) cases h { intro(x, y) => simp apply g exact y },

@@ -51,7 +51,7 @@ export fn fromMillis(n: Int64) -> Instant {
     return n
 }
 
-/// The date `n` days after 1970-01-01, or before it where `n` is negative, by
+/// The date `n` days after 1970-01-01, or before it if `n` is negative, by
 /// Howard Hinnant's `civil_from_days`.
 export fn civilOfDay(n: Int64) -> Civil {
     let z = n + 719468
@@ -95,12 +95,12 @@ export fn daysInMonth(year: Int64, month: Int64) -> Int64 {
     return if month == 4 || month == 6 || month == 9 || month == 11 { 30 } else { 31 }
 }
 
-/// The date `n` days after `c`, or before it where `n` is negative.
+/// The date `n` days after `c`, or before it if `n` is negative.
 export fn addDays(c: Civil, n: Int64) -> Civil {
     return civilOfDay(dayNumber(c) + n)
 }
 
-/// The date `n` months after `c`, or before it where `n` is negative. A day the
+/// The date `n` months after `c`, or before it if `n` is negative. A day the
 /// month does not have is its last: a month after January 31 is February 28.
 export fn addMonths(c: Civil, n: Int64) -> Civil {
     let months = c.year * 12 + c.month - 1 + n
@@ -192,7 +192,7 @@ export fn formatDate(c: Civil) -> String {
     return "\{yearText(c.year)}-\{padded(c.month, 2)}-\{padded(c.day, 2)}"
 }
 
-/// `YYYY-MM-DDTHH:MM:SS`, with `.mmm` where the milliseconds are not zero.
+/// `YYYY-MM-DDTHH:MM:SS`, with `.mmm` if the milliseconds are not zero.
 export fn formatDateTime(t: DateTime) -> String {
     let fraction = if t.millis == 0 { "" } else { ".\{padded(t.millis, 3)}" }
     return "\{formatDate(t.date)}T\{clockText(t)}\{fraction}"
@@ -205,7 +205,7 @@ export fn format(i: Instant) -> String {
 }
 
 /// The ISO-8601 UTC timestamp `parseIso` reads back: `YYYY-MM-DDTHH:MM:SSZ`,
-/// with `.mmm` before the `Z` where the milliseconds are not zero.
+/// with `.mmm` before the `Z` if the milliseconds are not zero.
 export fn formatIso(i: Instant) -> String {
     return formatDateTime(dateTime(i)) + "Z"
 }
@@ -235,7 +235,7 @@ fn peek(c: Cursor) -> UInt8 {
     return if c.at < c.text.byteLength { c.text[c.at] } else { 0 }
 }
 
-/// Reads `b` where it is next and answers whether it was.
+/// Reads `b` if it is next and answers whether it was.
 fn accept(c: modify Cursor, b: UInt8) -> Bool {
     if peek(c) != b {
         return false
@@ -285,7 +285,7 @@ fn dateAt(c: modify Cursor) -> Civil {
     return Civil { year: year, month: month, day: digits(c, 2, 1, daysInMonth(year, month)) }
 }
 
-/// Reads `HH:MM`, then `:SS` and a fraction of a second where they are there.
+/// Reads `HH:MM`, then `:SS` and a fraction of a second if they are there.
 /// Digits past the millisecond are dropped.
 fn clockAt(c: modify Cursor, date: Civil) -> DateTime {
     let hour = digits(c, 2, 0, 23)
@@ -342,7 +342,7 @@ export fn parseDate(s: String) -> Option<Civil> {
 }
 
 /// The wall-clock time `YYYY-MM-DDTHH:MM` that `s` writes, with `:SS` and
-/// `.mmm` where it has them, and no zone: what `<input type="datetime-local">`
+/// `.mmm` if it has them, and no zone: what `<input type="datetime-local">`
 /// sends. A `Zone` of `std/zone` gives its instant.
 export fn parseDateTime(s: String) -> Option<DateTime> {
     let mut c = Cursor { text: s.copy(), at: 0, ok: true }

@@ -84,7 +84,7 @@ response. Header names arrive lower-case and sorted, one line per name with
 repeated values joined by `, `; `content-type` fills its own field. Each
 cookie is a `set-cookie` line of its own, for the program to send back: no
 cookie is kept here, and one that a redirect sets is seen by `fetchOnce`
-alone. In a page the browser keeps the cookies and shows none.
+alone. In a page the browser keeps the cookies and does not show them.
 
 A redirect is followed as the Fetch standard states: 303, and 301 or 302
 after a `POST`, go on as a `GET` with no body, and 307 and 308 send the

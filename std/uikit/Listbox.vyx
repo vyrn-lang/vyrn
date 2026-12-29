@@ -19,7 +19,7 @@ props {
     required: Bool = false,
     /// The field takes no input and is not sent.
     disabled: Bool = false,
-    /// The choices, in groups with a heading each, after those of the groups without one.
+    /// The choices in groups that have a heading. They follow the choices without one.
     groups: Array<ChoiceGroup>,
     /// The values that start chosen.
     values: Array<String> = [],

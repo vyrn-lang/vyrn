@@ -1,6 +1,4 @@
-// A view is a function that returns a tree. `toHtmlString` renders it on the
-// server; the same tree crosses to the browser for the client differ. Text is
-// escaped, and a tag name is checked rather than escaped.
+import { print } from "std/io"
 import { el, text, cls, toHtmlString, Html } from "std/html"
 
 fn row(label: consume String) -> Html {
@@ -11,6 +9,7 @@ fn view() -> Html {
     return el("ul", [cls("items")], [row("Widget"), row("Gadget & Co")])
 }
 
-export fn demo() -> String {
-    return toHtmlString(view())
+fn main() -> Int64 {
+    print(toHtmlString(view()))
+    return 0
 }

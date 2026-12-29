@@ -32,7 +32,7 @@ What a file holds: the text, the bytes, or the bytes of the file at a path.
 type StaticFile = { name: String, body: FileBody }
 ```
 
-A file of the site that is no page.
+A file of the site that is not a page.
 
 ## Moved
 
@@ -93,6 +93,7 @@ fn writeStatic(site: StaticSite, dir: String) -> Array<String>
 Writes every page of `site`, its data, its files, what else its route serves to
 them and a document at each address that moved under `dir`, with the directories
 they need, and returns what is wrong: a page that does not answer 200, a path no
-file can have, two outputs of one name, a link that leads nowhere, a page without a
-title or a description or with another page's, a move from a page or to none, a file
+file can have, two outputs of one name, a link that leads nowhere, a page without its
+own title or description, a move whose old address is a page or whose new address is
+not, a file
 that is empty or not written.

@@ -5,7 +5,7 @@
 /// functions below need one. `None` is tag 0 and `Some` tag 1, the
 /// order `?`, `??` and `if let` read.
 
-/// Nothing, where an `Option` holds no value.
+/// An `Option` without a value.
 export type None = {}
 
 /// The value an `Option` holds.
@@ -41,7 +41,7 @@ impl Mappable for Option<_> {
 }
 
 impl Filterable for Option<_> {
-    /// `self` where its value passes `keep`, and `None` otherwise.
+    /// `self` if its value passes `keep`, and `None` otherwise.
     fn filter<A>(consume self: Option<A>, keep: fn(A) -> Bool) -> Option<A> {
         return match self {
             Some(x) => if keep(x) { Some(x) } else { None },
@@ -66,7 +66,7 @@ impl Zip for Option<_> {
         return Some(x)
     }
 
-    /// `Some(f(a, b))` where both are `Some`, and `None` otherwise.
+    /// `Some(f(a, b))` if both are `Some`, and `None` otherwise.
     fn zipWith<A, B, C>(consume self: Option<A>, other: consume Option<B>, f: fn(A, B) -> C) -> Option<C> {
         return match self {
             Some(a) => match other {

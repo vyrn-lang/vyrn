@@ -56,7 +56,7 @@ export type FetchError = BadUrl | Unreachable | Untrusted | BadResponse | TooMan
 /// repeated values joined by `, `; `content-type` fills its own field. Each
 /// cookie is a `set-cookie` line of its own, for the program to send back: no
 /// cookie is kept here, and one that a redirect sets is seen by `fetchOnce`
-/// alone. In a page the browser keeps the cookies and shows none.
+/// alone. In a page the browser keeps the cookies and does not show them.
 ///
 /// A redirect is followed as the Fetch standard states: 303, and 301 or 302
 /// after a `POST`, go on as a `GET` with no body, and 307 and 308 send the
@@ -93,7 +93,7 @@ export to "./wsclient" fn errorOf(why: NoReply) -> FetchError {
     }
 }
 
-/// The request that follows the redirect `r` of `req`; `None` where `r` is none.
+/// The request that follows the redirect `r` of `req`; `None` if `r` is not one.
 fn redirected(req: FetchRequest, r: Response) -> Option<FetchRequest> {
     let s = r.status
     if s != 301 && s != 302 && s != 303 && s != 307 && s != 308 {
@@ -123,7 +123,7 @@ fn isSecret(name: String) -> Bool {
     return n == "authorization" || n == "cookie" || n == "proxy-authorization"
 }
 
-/// Whether a header is about a body that a `GET` has none of.
+/// Whether a header is about a body, which a `GET` does not have.
 fn describesBody(name: String) -> Bool {
     return name.toAsciiLower().startsWith("content-")
 }

@@ -53,7 +53,7 @@ type Line = {
     unread: Int64,
     // The opcode of the message whose last frame did not come, 0 for none.
     kind: UInt8,
-    // The code the socket closes with, `None` while it is open, 1006 where it
+    // The code the socket closes with, `None` while it is open, 1006 if it
     // broke off, and whether the client can still read it.
     code: Option<Int64>,
     gone: Bool,
@@ -112,7 +112,7 @@ fn tooMuch() -> Int64 {
 
 impl WebSocket {
     /// The next message, or `None` once the socket is closed and every message
-    /// that came is read. Waits while there is none.
+    /// that came is read. Waits until a message comes.
     fn receive(self) -> Option<SocketMessage> {
         let h = self.line
         while alive(lines, h) {
@@ -390,7 +390,7 @@ export fn socketGone(client: WebSocket) {
 }
 
 /// The bytes to write next, or `None` once the socket is closed and all of them
-/// were, its close frame last. Waits while there are none.
+/// were, its close frame last. Waits until there are bytes.
 export fn socketSays(client: WebSocket) -> Option<Array<UInt8>> {
     let h = client.line
     while alive(lines, h) && !lines[h].gone {
@@ -418,8 +418,8 @@ fn holds(xs: Array<String>, x: String) -> Bool {
     return false
 }
 
-/// Takes the bytes `b` the client sent, none where it left. Answers whether to
-/// read on. Waits while the program is a megabyte of messages behind.
+/// Takes the bytes `b` the client sent. An empty array means that it left. Answers
+/// whether to read on. Waits while the program is a megabyte of messages behind.
 export fn socketHears(client: WebSocket, b: consume Array<UInt8>) -> Bool {
     let h = client.line
     if b.length == 0 {
@@ -459,7 +459,7 @@ export fn socketHears(client: WebSocket, b: consume Array<UInt8>) -> Bool {
 }
 
 /// The code that answers a close frame of `payload`, a code and then a text
-/// that says why: the client's own, 1000 where it gave none, or what is wrong
+/// that says why: the client's own, 1000 if it gave none, or what is wrong
 /// with it (section 5.5.1).
 fn answerTo(payload: Array<UInt8>) -> CloseCode {
     if payload.length == 0 {
@@ -555,12 +555,12 @@ fn sent(first: UInt8, payload: String) -> Array<UInt8> {
     return out
 }
 
-/// The code `w` closed with, 0 where it is open.
+/// The code `w` closed with, 0 if it is open.
 fn codeOf(w: WebSocket) -> Int64 {
     return lines[w.line].code ?? 0
 }
 
-/// The text of the next message, or "-" where the socket is closed.
+/// The text of the next message, or "-" if the socket is closed.
 fn heardText(w: WebSocket) -> String {
     return match await w.receive() {
         Some(m) => match m { TextMessage(t) => t, BytesMessage(b) => "\{b.length} bytes" },

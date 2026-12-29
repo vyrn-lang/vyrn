@@ -1,24 +1,24 @@
 ---
 title: "Laws"
-description: "A protocol can demand proofs as well as functions. Each impl proves the law for its type, and generic proofs may rest on it."
+description: "Protocols that require a proof from each implementation, and proofs that use it for any type."
 group: "Proofs"
 order: 5
 ---
 
 ## A protocol with a theorem {#protocol}
 
-A comment can say that `combine` is associative. A `theorem` in the protocol makes each impl prove it, and an impl that does not is refused.
-
 [laws](../../guide/laws.vyrn)
 
-`regroup` speaks of any type with `Combine`. It cites the law as `T.assoc`.
+`Combine` requires a function and a proof that it is associative. `impl Combine for Nat` contains both. An impl without the proof is a compile error.
+
+`regroup` is a theorem about any type with `Combine`. `T.assoc` in its proof is the theorem that the type's impl has proved.
 
 ## Equality you can trust {#lawful}
 
-You write `==` for your own type, so nothing says yet that two equal values are the same value. `LawfulEq` from `std/lawful` states it. If `==` is derived, as for `Seat`, the proof is given and the impl is empty.
+An `impl Eq` can contain any code, and two values it calls equal can still differ. `LawfulEq` from `std/lawful` adds the proof that `a == b` means that `a` and `b` are the same value. For a type like `Seat`, whose `==` is generated from the fields, the proof is generated as well.
 
-Proofs about a map rest on this law of its key. `Float64` has no proof, because `NaN == NaN` is false.
+Proofs about a map require `LawfulEq` for its key. `Float64` has no impl, because `NaN == NaN` is false.
 
 ## Share a theorem {#export}
 
-A theorem is private to its module, as a function is. `export` lets another module import it and cite it by name. `vyrn doc` lists the exported theorems and the laws of each protocol, and so does [the reference](/docs.html).
+A theorem is private to its file unless `export` stands before it. An importing module can then use its name in `simp` or `apply`. The [reference](/docs.html) and `vyrn doc` list exported theorems and the laws of each protocol.

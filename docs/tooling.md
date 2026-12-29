@@ -858,10 +858,16 @@ each change, as `vyrn check` reads them.
 It serves diagnostics, hover, go-to-definition (across files), completion
 (the names in scope, with the locals the enclosing function binds above the
 cursor, and `.member` completion from protocol impls and record fields),
-document symbols, document highlight, rename (including across a generator
-boundary, through the symbol maps), formatting (the same `fmt`), code actions,
+document symbols, document highlight, find all references and rename (both
+across the project and across a generator boundary), formatting (the same `fmt`), code actions,
 inlay hints and semantic tokens. Colour and hover use one resolution order, so
-they agree. Hover reads an imported declaration from its declaring module's own source, so it does not depend on what the link keeps. The hover of a function that waits says so (language.md, Waiting). A generator input, such as a `.vyx` file, is analysed through the
+they agree. Find all references and rename read one list
+(`references::in_project`): every `.vyrn` file and generator input under the
+project's root whose text holds the name and whose imports reach the
+declaration. A method is its protocol's member and a field is its record's, by
+the types the checker gave each receiver, so a like-named function or field of
+another type is not listed. A file that holds the name and does not load may lack
+references: the search shows a warning that names it, and the rename refuses. Hover reads an imported declaration from its declaring module's own source, so it does not depend on what the link keeps. The hover of a function that waits says so (language.md, Waiting). A generator input, such as a `.vyx` file, is analysed through the
 module that claims it (`audience::Claim`): of the `MAX_OWNER_CANDIDATES`
 `.vyrn` files nearest it, up to the nearest `vyrn.json`, the first in path
 order whose generator import names the file or a directory above it, and whose
@@ -1148,8 +1154,12 @@ standard input in `stdin.txt`. A template of one file opens as a file, a larger
 one as a folder. Every one is a corpus root, and
 `site/test/playtemplates.test.mjs` compiles each with `play.wasm`.
 
-The editor's commands are rows of `COMMANDS` in `site/public/play-edit.js`,
-which the keys, the toolbar buttons and the help panel read:
+The editor's commands are data too: `site/play/commands.json` holds each one's
+name, group, label, keys and where it applies. The page, the help panel and the
+command palette are rendered from it, and the keys are read from the rendered
+rows. A command's action is the function of the same name in
+`site/public/play-ide.js`, and a test fails for a row without one. These ask the
+compiler:
 
 | Command | Keys | What answers |
 | --- | --- | --- |
@@ -1159,6 +1169,22 @@ which the keys, the toolbar buttons and the help panel read:
 | Go to definition | F12, Ctrl+click | `play_definition`. A declaration of `std/` opens in a read-only tab, which the project does not hold |
 | Rename | F2 | `play_rename`, the edits `vyrn-lsp` makes, in every `.vyrn` tab |
 | Complete | Ctrl+Space | `play_complete` |
+
+`play_names` colours a name by what it resolves to: a function, a type, a
+parameter, a field or a `let mut` variable. It runs after a check, over the
+colours of `play_tokens`, and reads the semantic tokens `vyrn-lsp` serves. A
+file that does not lex keeps the colours of `play_tokens`.
+
+The row `play_files` returns for a tab carries `editing`, the VS Code language
+configuration of its language. The comment command, the bracket pairs, the
+closing bracket the editor types and the pair marked at the cursor all come from
+it, so a tab with no such file has none of them. Tab indents and Shift+Tab
+takes the indentation back. After Escape, the next Tab leaves the editor.
+
+The Changes pane compares each file with its text when it was opened from a
+template, a link or the disk, and takes back one change or a whole file.
+The explorer is a tree with the arrow keys, Home, End and a filter. A chain of
+folders that hold only one folder is one row.
 
 The Proof and cost pane shows `play_why`: the rows of `vyrn why --cost` for each
 function, the proof of each check the compiler removed, and at the cursor the

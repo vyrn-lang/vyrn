@@ -1,4 +1,3 @@
-// Each message of site/locales is a function, with the arguments it names.
 import { print } from "std/io"
 import { i18n } from "std/i18n"
 import { t, tGreeting, tItems, setLocale, En, Uk } from i18n("../locales")

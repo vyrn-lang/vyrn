@@ -86,7 +86,7 @@ fn base64UrlDecode(s: String) -> Option<Array<UInt8>>
 ```
 
 The bytes `base64UrlEncode` wrote as `s`; `None` on any other digit, padding
-included, or a length no bytes have.
+included, or an impossible length.
 
 ## urlEncode
 

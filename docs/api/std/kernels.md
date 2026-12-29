@@ -5,21 +5,21 @@ A device that runs one function over many indexes, and the CPU's threads as one.
 ## Kernels
 
 ```vyrn
-protocol Kernels { fn fill(self, Int64, fn(Int64) -> T effects trap) -> Array<T>; fn map(self, Array<T>, fn(T) -> R effects trap) -> Array<R>; fn reduce(self, Array<T>, T, fn(T, T) -> T effects trap) -> T }
+protocol Kernels { fn fill(self, n: Int64, f: fn(Int64) -> T effects trap) -> Array<T>; fn map(self, xs: Array<T>, f: fn(T) -> R effects trap) -> Array<R>; fn reduce(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T }
 ```
 
 A device that computes arrays by one function of an index or an element. Each
 device gives the same results.
 
-### `fn fill(self, Int64, fn(Int64) -> T effects trap) -> Array<T>`
+### `fn fill(self, n: Int64, f: fn(Int64) -> T effects trap) -> Array<T>`
 
 `f` of each index from 0 up to `n`, in order.
 
-### `fn map(self, Array<T>, fn(T) -> R effects trap) -> Array<R>`
+### `fn map(self, xs: Array<T>, f: fn(T) -> R effects trap) -> Array<R>`
 
 `f` of each element of `xs`, in order.
 
-### `fn reduce(self, Array<T>, T, fn(T, T) -> T effects trap) -> T`
+### `fn reduce(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T`
 
 `xs` folded by `f` from `zero`: each run of 256 elements from its first,
 then `zero` and those answers in order. So a rounding `f` gives one answer
@@ -32,7 +32,7 @@ fn reduceSize() -> Int64
 ```
 
 How many elements a device folds in one run of `reduce`. The answer depends on
-it where `f` rounds.
+it if `f` rounds.
 
 ## reduceRuns
 
@@ -64,4 +64,5 @@ The CPU as a device.
 fn Cpu.threads() -> Cpu
 ```
 
-The CPU's threads: as many as the host runs jobs on, and one where it runs none.
+The CPU's threads: as many as the host runs jobs on, or one if the host runs no
+jobs.

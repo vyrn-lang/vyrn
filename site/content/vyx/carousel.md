@@ -1,32 +1,34 @@
 ---
 title: "Carousel"
-description: "A row of slides that the reader swipes or steps through. It never moves on its own."
+description: "A row of slides that the reader moves by swiping, scrolling or with buttons."
 group: "Content"
 order: 11
 ---
 
 ## Example {#example}
 
-Each element in the slot is a slide as wide as the row.
-
 [ProjectTour](../../demos/ProjectTour.vyx)
+
+Each element in the slot is a slide with the full width of the row.
 
 ## What it does {#behaviour}
 
-The row is an element that scrolls and stops at each slide, so a finger, a wheel and the arrow keys move it with no script. With `vyrn-ui.js` there are buttons too, and the text between them, which a screen reader hears when it changes. A reader who asks for less motion gets a jump and no slide.
+The row is a scrolling element that stops at each slide. Touch, mouse wheel and arrow keys work without a script. `vyrn-ui.js` adds the buttons and the text with the current position, which a screen reader reads after each change. The slides do not move by themselves.
+
+If the reader has turned on reduced motion, a slide change has no animation.
 
 ## When to use it {#when}
 
-Many readers see the first slide alone. Put nothing in the others that they need, and prefer a list when the slides are few.
+Many readers look at the first slide only. Do not put information that everyone needs on the other slides. For a few items, use a list.
 
 ## Props {#props}
 
-The texts a reader meets are props, so a page in another language sets its own.
+All texts of the component are props and can be translated.
 
 [Carousel](../../../std/uikit/Carousel.vyx)
 
 ## Without styles {#base}
 
-The same row for your own styles.
+For your own CSS, use `Carousel` from `std/components`.
 
 [Carousel](../../../std/components/Carousel.vyx)

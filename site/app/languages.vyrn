@@ -1,0 +1,398 @@
+/// Colours a block of code in each language a page shows. A language answers with the
+/// coloured parts of a text, and `paint` writes them. The compiler reads the Vyrn, and
+/// with it the script and the expressions of a `.vyx` file.
+import { escapeHtml, highlightWith, wordsOf } from "./code"
+import { Markup, markupString, TrustedMarkup } from "std/html"
+import { assertEq } from "std/assert"
+
+/// A coloured part of a text, in bytes. `class` is a class of `05-code.css`.
+type Ink = { start: Int64, stop: Int64, class: String }
+
+/// What a line of a terminal can show in another language, by the text it starts with.
+type Shown = { opens: String, lang: String }
+
+fn shownLanguages() -> Array<Shown> {
+    return [
+        Shown { opens: "{\"", lang: "json" },
+        Shown { opens: "<", lang: "vyx" },
+        Shown { opens: "fn ", lang: "vyrn" },
+        Shown { opens: "theorem ", lang: "vyrn" },
+    ]
+}
+
+/// `src` in the language `lang`, coloured, and None for a language no page shows.
+export gen fn colouredIn(lang: String, src: String) -> Option<String> {
+    return match lang {
+        "vyrn" => Some(paint(src, vyrnInks(src))),
+        "vyx" => Some(paint(src, vyxInks(src))),
+        "json" => Some(paint(src, jsonInks(src))),
+        "css" => Some(paint(src, cssInks(src))),
+        "js" => Some(markupString(highlightWith(src, wordsOf("ts")))),
+        "sh" => Some(markupString(shellHtml(src))),
+        "console" => Some(paint(src, consoleInks(src))),
+        "http" => Some(paint(src, headerInks(src))),
+        "text" => Some(escapeHtml(src)),
+        _ => None,
+    }
+}
+
+/// `src` with each of `inks`, which are in order and apart, in a `span`. A span ends with
+/// its line, so every line is balanced markup.
+fn paint(src: String, inks: Array<Ink>) -> String {
+    let mut out = ""
+    let mut at = 0
+    for ink in inks {
+        out = out + escapeHtml(src.substring(at, ink.start))
+        let mut first = true
+        for part in src.substring(ink.start, ink.stop).split("\n") {
+            out = out + if first { "" } else { "\n" }
+            out = out + if part.byteLength > 0 { "<span class=\"" + ink.class + "\">" + escapeHtml(part) + "</span>" } else { "" }
+            first = false
+        }
+        at = ink.stop
+    }
+    return out + escapeHtml(src.substring(at, src.byteLength))
+}
+
+/// Adds the inks of a part of the text to `out`. The part starts at `by`.
+fn put(out: modify Array<Ink>, inks: Array<Ink>, by: Int64) {
+    for ink in inks {
+        out.push(Ink { start: ink.start + by, stop: ink.stop + by, class: ink.class.copy() })
+    }
+}
+
+/// Where `mark` is in `src`, from `from`, or the end of `src`.
+fn upTo(src: String, from: Int64, mark: String) -> Int64 {
+    let rest = src.substring(from, src.byteLength)
+    return from + (rest.indexOf(mark) ?? rest.byteLength)
+}
+
+/// Where the string that opens at `from` ends, its closing quote included. A `\` keeps
+/// the byte after it.
+fn quoteEnd(src: String, from: Int64) -> Int64 {
+    let mut i = from + 1
+    while i < src.byteLength && src[i] != src[from] {
+        i = i + if src[i] == 92 { 2 } else { 1 }
+    }
+    return if i < src.byteLength { i + 1 } else { src.byteLength }
+}
+
+fn isSpace(b: UInt8) -> Bool {
+    return b == ' ' || b == '\n' || b == 9
+}
+
+fn isMark(b: UInt8) -> Bool {
+    return b == '{' || b == '}' || b == '[' || b == ']' || b == ',' || b == ':'
+}
+
+gen fn vyrnInks(src: String) -> Array<Ink> {
+    let mut out: Array<Ink> = []
+    for run in codeRuns(src) {
+        out.push(Ink { start: run.start, stop: run.stop, class: run.class.copy() })
+    }
+    return out
+}
+
+/// The names of fields, strings, and numbers with `true`, `false` and `null`.
+fn jsonInks(src: String) -> Array<Ink> {
+    let mut out: Array<Ink> = []
+    let mut i = 0
+    while i < src.byteLength {
+        let start = i
+        if src[i] == '"' {
+            i = quoteEnd(src, i)
+            let named = src.substring(i, src.byteLength).trimStart().startsWith(":")
+            out.push(Ink { start: start, stop: i, class: if named { "k" } else { "s" } })
+        } else if isSpace(src[i]) || isMark(src[i]) {
+            i = i + 1
+        } else {
+            while i < src.byteLength && !isSpace(src[i]) && !isMark(src[i]) {
+                i = i + 1
+            }
+            out.push(Ink { start: start, stop: i, class: "n" })
+        }
+    }
+    return out
+}
+
+/// Selectors, the names of properties, and comments.
+fn cssInks(src: String) -> Array<Ink> {
+    let mut out: Array<Ink> = []
+    let mut i = 0
+    while i < src.byteLength {
+        let start = i
+        if isSpace(src[i]) || src[i] == '}' || src[i] == ';' {
+            i = i + 1
+        } else if src.substring(i, src.byteLength).startsWith("/*") {
+            i = upTo(src, i, "*/")
+            i = if i < src.byteLength { i + 2 } else { i }
+            out.push(Ink { start: start, stop: i, class: "c" })
+        } else {
+            while i < src.byteLength && src[i] != '{' && src[i] != '}' && src[i] != ';' {
+                i = i + 1
+            }
+            if i < src.byteLength && src[i] == '{' {
+                out.push(Ink { start: start, stop: start + src.substring(start, i).trimEnd().byteLength, class: "t" })
+                i = i + 1
+            } else {
+                let colon = upTo(src, start, ":")
+                out.push(Ink { start: start, stop: if colon < i { colon } else { i }, class: "k" })
+            }
+        }
+    }
+    return out
+}
+
+/// A line's name, before its first `: `.
+fn headerInks(src: String) -> Array<Ink> {
+    let mut out: Array<Ink> = []
+    let mut at = 0
+    for line in src.split("\n") {
+        if let Some(stop) = line.indexOf(": ") {
+            out.push(Ink { start: at, stop: at + stop, class: "k" })
+        }
+        at = at + line.byteLength + 1
+    }
+    return out
+}
+
+/// A `.vyx` file or a part of one: its script, its style, and its markup.
+gen fn vyxInks(src: String) -> Array<Ink> {
+    let mut out: Array<Ink> = []
+    let mut at = 0
+    while at < src.byteLength {
+        let script = upTo(src, at, "<script>")
+        let style = upTo(src, at, "<style")
+        let open = if script < style { script } else { style }
+        let body = if open < src.byteLength { upTo(src, open, ">") + 1 } else { open }
+        put(out, markupInks(src.substring(at, body)), at)
+        let close = upTo(src, body, if script < style { "</script>" } else { "</style>" })
+        let inner = src.substring(body, close)
+        put(out, if script < style { vyrnInks(inner) } else { cssInks(inner) }, body)
+        at = close
+    }
+    return out
+}
+
+/// Tags and attributes. The tag of a component is a type. The value of an attribute that
+/// starts with `:`, `@` or `v-` is Vyrn, and so is the text between `{{` and `}}`.
+gen fn markupInks(src: String) -> Array<Ink> {
+    let mut out: Array<Ink> = []
+    let mut inTag = false
+    let mut live = false
+    let mut i = 0
+    while i < src.byteLength {
+        let rest = src.substring(i, src.byteLength)
+        if rest.startsWith("<!--") {
+            let stop = upTo(src, i, "-->")
+            out.push(Ink { start: i, stop: stop, class: "c" })
+            i = stop
+        } else if src[i] == '<' {
+            let start = i + if rest.startsWith("</") { 2 } else { 1 }
+            i = nameEnd(src, start)
+            let component = start < i && (src[start] >= 'A' && src[start] <= 'Z' || src.substring(start, i).contains("."))
+            out.push(Ink { start: start, stop: i, class: if component { "t" } else { "k" } })
+            inTag = true
+        } else if !inTag && rest.startsWith("{{") {
+            let stop = upTo(src, i, "}}")
+            out.push(Ink { start: i, stop: i + 2, class: "i" })
+            put(out, vyrnInks(src.substring(i + 2, stop)), i + 2)
+            if stop < src.byteLength {
+                out.push(Ink { start: stop, stop: stop + 2, class: "i" })
+            }
+            i = stop + 2
+        } else if inTag && src[i] == '"' {
+            let stop = quoteEnd(src, i)
+            if live {
+                put(out, vyrnInks(src.substring(i + 1, stop - 1)), i + 1)
+            } else {
+                out.push(Ink { start: i, stop: stop, class: "s" })
+            }
+            i = stop
+        } else if inTag && src[i] != '>' && src[i] != '/' && src[i] != '=' && !isSpace(src[i]) {
+            let stop = nameEnd(src, i)
+            live = src[i] == ':' || src[i] == '@' || rest.startsWith("v-")
+            out.push(Ink { start: i, stop: stop, class: if live { "k" } else { "n" } })
+            i = stop
+        } else {
+            inTag = inTag && src[i] != '>'
+            i = i + 1
+        }
+    }
+    return out
+}
+
+/// Where the name of a tag or of an attribute that starts at `from` ends.
+fn nameEnd(src: String, from: Int64) -> Int64 {
+    let mut i = from
+    while i < src.byteLength && !isSpace(src[i]) && src[i] != '>' && src[i] != '/' && src[i] != '=' && src[i] != '"' {
+        i = i + 1
+    }
+    return i
+}
+
+/// A session in a terminal: a line after `$ ` is a command, and any other is output.
+gen fn consoleInks(src: String) -> Array<Ink> {
+    let mut out: Array<Ink> = []
+    let mut at = 0
+    for line in src.split("\n") {
+        if line.startsWith("$ ") {
+            out.push(Ink { start: at, stop: at + 1, class: "c" })
+            put(out, commandInks(line.substring(2, line.byteLength)), at + 2)
+        } else {
+            put(out, outputInks(line), at)
+        }
+        at = at + line.byteLength + 1
+    }
+    return out
+}
+
+/// A line of output: the place in a file it starts with, the text in quotes, and the names
+/// of options. Text between backticks is Vyrn.
+gen fn outputInks(line: String) -> Array<Ink> {
+    for s in shownLanguages() {
+        if line.startsWith(s.opens) {
+            return match s.lang {
+                "json" => jsonInks(line),
+                "vyx" => markupInks(line),
+                _ => vyrnInks(line),
+            }
+        }
+    }
+    let mut out: Array<Ink> = []
+    let mut i = placeEnd(line)
+    if i > 0 {
+        out.push(Ink { start: 0, stop: i, class: "t" })
+    }
+    while i < line.byteLength {
+        let start = i
+        if line[i] == '`' {
+            i = upTo(line, i + 1, "`")
+            put(out, vyrnInks(line.substring(start + 1, i)), start + 1)
+            i = i + 1
+        } else if line[i] == '"' {
+            i = quoteEnd(line, i)
+            out.push(Ink { start: start, stop: i, class: "s" })
+        } else if line[i] == '-' && (i == 0 || isSpace(line[i - 1])) && i + 1 < line.byteLength && !isSpace(line[i + 1]) {
+            while i < line.byteLength && !isSpace(line[i]) && line[i] != ',' {
+                i = i + 1
+            }
+            out.push(Ink { start: start, stop: i, class: "n" })
+        } else {
+            i = i + 1
+        }
+    }
+    return out
+}
+
+/// Where the place `line` starts with ends: `a/b.vyrn`, or `a/b.vyrn:3:14`. 0 for a line
+/// that starts with no place.
+fn placeEnd(line: String) -> Int64 {
+    let word = line.substring(0, upTo(line, 0, " "))
+    let file = word.indexOf(".vyrn") ?? 0 - 1
+    if file < 0 {
+        return 0
+    }
+    return if word.endsWith(":") { word.byteLength - 1 } else { word.byteLength }
+}
+
+/// A line of a shell: its programs, their options, its strings and its comment.
+fn commandInks(line: String) -> Array<Ink> {
+    let mut out: Array<Ink> = []
+    let mut head = true
+    let mut i = 0
+    while i < line.byteLength {
+        let start = i
+        if line[i] == '#' {
+            out.push(Ink { start: i, stop: line.byteLength, class: "c" })
+            return out
+        }
+        if isSpace(line[i]) {
+            i = i + 1
+        } else if line[i] == '"' {
+            i = quoteEnd(line, i)
+            out.push(Ink { start: start, stop: i, class: "s" })
+        } else {
+            while i < line.byteLength && !isSpace(line[i]) {
+                i = i + 1
+            }
+            let word = line.substring(start, i)
+            if word == "&&" || word == "||" || word == "|" || word == ";" {
+                head = true
+            } else if head {
+                out.push(Ink { start: start, stop: i, class: "k" })
+                head = false
+            } else if line[start] == '-' {
+                out.push(Ink { start: start, stop: i, class: "n" })
+            }
+        }
+    }
+    return out
+}
+
+/// The commands `src`, one on each line.
+export fn shellHtml(src: String) -> Markup {
+    let mut out: Array<String> = []
+    for line in src.split("\n") {
+        out.push(paint(line, commandInks(line)))
+    }
+    return TrustedMarkup(String.join(out, "\n"))
+}
+
+/// `src` in the language `lang`, one string for each line, with no blank line at its end.
+export gen fn colouredRows(lang: String, src: String) -> Array<String> {
+    return (colouredIn(lang, src.trimEnd()) ?? "").split("\n")
+}
+
+/// `src` in `lang`, which a test can read.
+gen fn sample(lang: String, src: String) -> String {
+    return colouredIn(lang, src) ?? "none"
+}
+
+test "a shell block marks the program, its flags and its comments" {
+    assertEq(markupString(shellHtml("cargo build --release -p vyrn-cli")), "<span class=\"k\">cargo</span> build <span class=\"n\">--release</span> <span class=\"n\">-p</span> vyrn-cli")
+    assertEq(markupString(shellHtml("cd vyrn/compiler")), "<span class=\"k\">cd</span> vyrn/compiler")
+    assertEq(markupString(shellHtml("mkdir out # first")), "<span class=\"k\">mkdir</span> out <span class=\"c\"># first</span>")
+}
+
+test "every line of a shell block gets its own program word" {
+    assertEq(markupString(shellHtml("a\nb")), "<span class=\"k\">a</span>\n<span class=\"k\">b</span>")
+    assertEq(markupString(shellHtml("  a b")), "  <span class=\"k\">a</span> b")
+}
+
+test "a connector starts another command, not another argument" {
+    assertEq(markupString(shellHtml("a x && b")), "<span class=\"k\">a</span> x &amp;&amp; <span class=\"k\">b</span>")
+}
+
+test "a shell argument cannot carry markup out of the block" {
+    assertEq(markupString(shellHtml("run <x> &")), "<span class=\"k\">run</span> &lt;x&gt; &amp;")
+}
+
+test "a coloured part never crosses a newline, so every line is balanced markup" {
+    assertEq(paint("a\nb", [Ink { start: 0, stop: 3, class: "s" }]), "<span class=\"s\">a</span>\n<span class=\"s\">b</span>")
+    assertEq(paint("a<b", []), "a&lt;b")
+}
+
+test "a template's tags, values and expressions each have a colour" {
+    assertEq(sample("vyx", "<p a=\"x > y\">\"b\"</p>"), "&lt;<span class=\"k\">p</span> <span class=\"n\">a</span>=<span class=\"s\">&quot;x &gt; y&quot;</span>&gt;&quot;b&quot;&lt;/<span class=\"k\">p</span>&gt;")
+    assertEq(sample("vyx", "<base.Tabs/><Tabs :n=\"1\"/>"), "&lt;<span class=\"t\">base.Tabs</span>/&gt;&lt;<span class=\"t\">Tabs</span> <span class=\"k\">:n</span>=&quot;<span class=\"n\">1</span>&quot;/&gt;")
+    assertEq(sample("vyx", "{{ 1 }}"), "<span class=\"i\">{{</span> <span class=\"n\">1</span> <span class=\"i\">}}</span>")
+    assertEq(sample("vyx", "<script>let</script><style>a { b: c }</style>").contains("<span class=\"k\">let</span>"), true)
+}
+
+test "a name of a JSON field is not a string's colour" {
+    assertEq(sample("json", "{\"a\": [\"b\", 1]}"), "{<span class=\"k\">&quot;a&quot;</span>: [<span class=\"s\">&quot;b&quot;</span>, <span class=\"n\">1</span>]}")
+}
+
+test "a rule of a style sheet shows its selector and its properties" {
+    assertEq(sample("css", "a > b { c: d; }"), "<span class=\"t\">a &gt; b</span> { <span class=\"k\">c</span>: d; }")
+}
+
+test "a session tells its commands from their output" {
+    assertEq(sample("console", "$ vyrn check\na.vyrn:1:2: no `1`"), "<span class=\"c\">$</span> <span class=\"k\">vyrn</span> check\n<span class=\"t\">a.vyrn:1:2</span>: no `<span class=\"n\">1</span>`")
+}
+
+test "a language no page shows has no colours" {
+    assertEq(sample("cobol", "x"), "none")
+    assertEq(sample("", "x"), "none")
+}

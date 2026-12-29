@@ -31,7 +31,7 @@ export type RequestHead = {
 }
 
 /// Why a request reaches no handler: the status and the text that answer it,
-/// and its method and path for the access line, `-` where it has none.
+/// and its method and path for the access line, `-` if it has none.
 export type Refused = {
     export status: Int64,
     export why: String,
@@ -39,7 +39,7 @@ export type Refused = {
     export path: String,
 }
 
-/// The refusal of bytes that are no request.
+/// The refusal of bytes that are not a request.
 export fn malformed() -> Refused {
     return Refused { status: 400, why: "bad request", method: "-", path: "-" }
 }
@@ -265,7 +265,7 @@ export fn pingFrame() -> Array<UInt8> {
 }
 
 /// The message `whole` as one frame of `opcode`, 1 for text and 2 for bytes, or
-/// as frames of at most `limit` bytes where `limit` is above 0. A frame may
+/// as frames of at most `limit` bytes if `limit` is above 0. A frame may
 /// split a character: the whole message is what must be UTF-8.
 export fn messageFrames(opcode: UInt8, whole: Array<UInt8>, limit: Int64) -> Array<UInt8> {
     if limit <= 0 || whole.length <= limit {
@@ -361,8 +361,8 @@ export fn inbound(b: Array<UInt8>, from: Int64, masked: Bool) -> Result<Option<F
 ///
 /// A page of any site can make its reader's browser send requests to
 /// `localhost`: a form, a `fetch`, a WebSocket. So `Host` must name the
-/// loopback address, and an `Origin` must name the same authority. A client
-/// that sends no `Origin` is no page.
+/// loopback address, and an `Origin` must name the same authority. A client that sends no
+/// `Origin` is not a page.
 export fn foreign(headers: Map<String, String>) -> Option<String> {
     if let Some(host) = headers["host"] {
         if !isLoopback(host) {
@@ -424,7 +424,7 @@ test "a connection stays open unless the client closes it" {
     assert(!keeps("GET / HTTP/1.0\r\nhost: x"))
 }
 
-/// The status that refuses the head `text`, 0 where none does.
+/// The status that refuses the head `text`, 0 if none does.
 fn refusal(text: String) -> Int64 {
     return match parseHead(text) {
         Ok(_) => 0,
