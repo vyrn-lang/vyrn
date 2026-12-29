@@ -901,6 +901,7 @@ fn build(
         given: Default::default(),
         session: Default::default(),
         lazy: None,
+        entered: Box::default(),
         seen: Default::default(),
         unclosed: Default::default(),
         islands: Default::default(),
@@ -3556,6 +3557,7 @@ impl<'a> Build<'a> {
             doc: None,
             module: None,
             line,
+            held: None,
         }
     }
 

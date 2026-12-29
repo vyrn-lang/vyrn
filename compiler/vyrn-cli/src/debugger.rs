@@ -13,7 +13,7 @@
 
 mod expr;
 mod protocol;
-mod value;
+pub mod value;
 
 use crate::wasmrun::{self, Host};
 use protocol::{list, num, obj, text, Request, Wire};
@@ -539,6 +539,7 @@ impl Session {
         let loaded = &self.program().loaded;
         View {
             memory: (store.data().wasi.mem).map_or(&[], |m| m.data(store)),
+            most: value::LINE,
             types: &loaded.types,
             spellings: &loaded.spellings,
         }

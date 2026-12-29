@@ -161,6 +161,10 @@ pub struct Module {
     site: bool,
     /// Whether every body counts into the call tree ([`Module::count_paths`]).
     paths: bool,
+    /// Where the statics begin.
+    base: u32,
+    /// The import the memory is, when it is not the module's own ([`Module::in_memory`]).
+    memory: Option<(&'static str, &'static str)>,
 }
 
 impl Default for Module {
@@ -186,6 +190,19 @@ impl Module {
             nesting: None,
             site: false,
             paths: false,
+            base: DATA_BASE,
+            memory: None,
+        }
+    }
+
+    /// Returns an empty module that runs in the memory it imports as `from`, with its
+    /// statics from `base` up.
+    pub fn in_memory(from: (&'static str, &'static str), base: u32) -> Self {
+        Module {
+            base,
+            reserved: base,
+            memory: Some(from),
+            ..Module::new()
         }
     }
 
@@ -266,8 +283,8 @@ impl Module {
                 return at;
             }
         }
-        let at = DATA_BASE + round_up(self.pool.len() as u32, align);
-        self.pool.resize((at - DATA_BASE) as usize, 0);
+        let at = self.base + round_up(self.pool.len() as u32, align);
+        self.pool.resize((at - self.base) as usize, 0);
         self.pool.extend_from_slice(bytes);
         self.pool_at.insert(bytes.to_vec(), at);
         self.spans.push((at, bytes.len() as u32));
@@ -279,16 +296,16 @@ impl Module {
     /// module state lives here.
     pub fn reserve(&mut self, size: u32, align: u32) -> u32 {
         debug_assert!(align.is_power_of_two());
-        let at = DATA_BASE + round_up(self.pool.len() as u32, align);
-        self.pool.resize((at - DATA_BASE + size) as usize, 0);
+        let at = self.base + round_up(self.pool.len() as u32, align);
+        self.pool.resize((at - self.base + size) as usize, 0);
         self.reserved = at + size;
         at
     }
 
     /// Returns the first address past everything this module statically
     /// occupies.
-    fn data_end(&self) -> u32 {
-        DATA_BASE + self.pool.len() as u32
+    pub fn data_end(&self) -> u32 {
+        self.base + self.pool.len() as u32
     }
 
     /// Defines a function built by `build` and returns its index.
@@ -524,7 +541,7 @@ impl Module {
         }
         while let Some(i) = work.pop() {
             let (at, len) = self.spans[i];
-            let lo = (at - DATA_BASE) as usize;
+            let lo = (at - self.base) as usize;
             let bytes = &self.pool[lo..lo + len as usize];
             // Unaligned: an entry's alignment says nothing about where a table
             // inside it puts its words.
@@ -540,11 +557,11 @@ impl Module {
             if live[i] {
                 end = end.max(at + len);
             } else {
-                let lo = (at - DATA_BASE) as usize;
+                let lo = (at - self.base) as usize;
                 self.pool[lo..lo + len as usize].fill(0);
             }
         }
-        self.pool.truncate((end - DATA_BASE) as usize);
+        self.pool.truncate((end - self.base) as usize);
     }
 
     /// Returns the module's bytes, sections in the order the format fixes. No
@@ -578,15 +595,16 @@ impl Module {
             }
         }
         if self.data_end() > STATICS_LIMIT {
-            let room = STATICS_LIMIT - DATA_BASE;
+            let base = self.base;
+            let room = STATICS_LIMIT.saturating_sub(base);
             return Err(format!(
                 "this module's statics need {} bytes, {} of {room}\n  \
-                 note: the data segments begin at {DATA_BASE}, where the shadow stack ends, and \
+                 note: the data segments begin at {base}, where the shadow stack ends, and \
                  must end below {STATICS_LIMIT}, where the heap begins\n  \
                  note: the size is the sum of every string literal, regex table and \
                  module-state binding in the program AND in everything it imports; a large \
                  catalogue belongs in a file the program reads at run time, not in the module",
-                self.data_end() - DATA_BASE,
+                self.data_end() - self.base,
                 crate::STATICS_LIMIT_NEEDLE,
             ));
         }
@@ -665,7 +683,14 @@ impl Module {
             page_size_log2: None,
         };
         let mut memories = MemorySection::new();
-        memories.memory(mem);
+        match self.memory {
+            Some((module, field)) => {
+                imports.import(module, field, mem);
+            }
+            None => {
+                memories.memory(mem);
+            }
+        }
         if self.paths {
             memories.memory(MemoryType { minimum: 1, ..mem });
         }
@@ -733,7 +758,7 @@ impl Module {
                 }
                 j += 1;
             }
-            let at = DATA_BASE + start as u32;
+            let at = self.base + start as u32;
             data.active(
                 0,
                 &ConstExpr::i32_const(at as i32),
@@ -780,7 +805,9 @@ impl Module {
             m.section(&imports);
         }
         m.section(&funcs);
-        m.section(&memories);
+        if !memories.is_empty() {
+            m.section(&memories);
+        }
         m.section(&globals);
         m.section(&exports);
         m.section(&code);

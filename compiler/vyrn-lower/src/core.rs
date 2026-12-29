@@ -1818,7 +1818,7 @@ fn seeded<'a>(
             b.body.stmts = out;
         }
         Source::Globals(_) => {
-            for g in &program.globals {
+            for g in program.globals.iter().filter(|g| g.held.is_none()) {
                 let v = b.val_at(&g.init, g.ty.as_ref(), g.line, &mut out)?;
                 out.push(St::Store {
                     place: Place::Global(g.name.clone()),
@@ -4592,12 +4592,13 @@ impl<'a> Builder<'a> {
                 let mentions = vyrn_frontend::ast::mentions_place(value, name);
                 let fresh_str = self.fresh_str(&ty, value);
                 let handed_back = mentions && !fresh_str && !self.store_is_fresh(value, name);
-                let releases = !handed_back && self.own.placed.stores.contains_key(&sid);
+                let fresh = n.is_none() && self.fresh_state(name);
+                let releases = !handed_back && !fresh && self.own.placed.stores.contains_key(&sid);
                 // Module state owns what it holds and nothing may `consume`
                 // it, so a store into one releases what it replaces whenever
                 // that owns heap.
                 let (place, owes) = match n {
-                    None => (Place::Global(name.clone()), self.owns(&ty)),
+                    None => (Place::Global(name.clone()), self.owns(&ty) && !fresh),
                     Some(n) => (Place::Name(n), self.slot_owns(n)),
                 };
                 // The hand-back comes before the place's obligation: a name
@@ -5105,7 +5106,16 @@ impl<'a> Builder<'a> {
             Stmt::Expr(e, _) => {
                 let ty = self.ty_of(e).map_or(Type::Unit, Cow::into_owned);
                 let rhs = self.rhs(e, out)?;
-                if self.owns(&ty) || self.frame.owed.is_some() {
+                // A made layout is built in the place of a name.
+                let made = matches!(
+                    rhs,
+                    Rhs::Make(..)
+                        | Rhs::Call {
+                            kind: Callee::Ctor,
+                            ..
+                        }
+                );
+                if self.owns(&ty) || self.frame.owed.is_some() || made {
                     let owns = self.owns(&ty);
                     let t = self.temp(ty, e.line());
                     self.quote(t, e);
@@ -7189,6 +7199,13 @@ impl<'a> Builder<'a> {
             }
         }
         Ok(v)
+    }
+
+    /// Whether `name` is module state this program stores once, over nothing.
+    fn fresh_state(&self, name: &str) -> bool {
+        let fresh = Some(vyrn_frontend::ast::Held::Fresh);
+        let globals = &self.program.globals;
+        globals.iter().any(|g| g.name == name && g.held == fresh)
     }
 
     /// Whether a store whose value mentions the place it writes into hands
@@ -10598,7 +10615,9 @@ impl<'a> Builder<'a> {
                     }
                     Some(_) => value,
                     None if self.concrete_fn(v) => Target::Fn(v.clone()),
-                    None => return Vec::new(),
+                    None if self.declared(v).is_some() => return Vec::new(),
+                    // Module state.
+                    None => value,
                 },
                 _ => value,
             };
