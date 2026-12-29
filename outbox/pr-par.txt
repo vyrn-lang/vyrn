@@ -1,0 +1,34 @@
+kind: pr
+head: par-beside-await
+base: main
+title: fix: use std/par and std/gpu in a program that awaits, and judge a function's release by what it captures
+
+A program that awaits can now use `std/par` and `std/gpu`. Before, the compiler panicked, or refused `parMap(xs, n -> n + 1)` for effects the lambda does not have.
+
+## What changed
+
+- **A panic is gone.** A program with an `await` and an import of `std/par` failed with "import vyrn_par.hostWorkers declared after a defined function". A module now takes all its imports at once, so an import after a function does not compile.
+- **A function value's release is judged by what its functions capture.** Before, it counted as every release the program declares, so one type whose release prints made every lambda "print". A parameter with an `effects` clause does at most what the clause says.
+- Still refused, each with a witness: a lambda that captures a value whose release prints, one that captures such a lambda, and one that comes from a field, an array element or an import.
+- In the editor, the second check of a program now names the file of each step of an effect, as the first check does.
+- `recheck::a_moved_body_is_replayed_on_its_new_lines` compares a moved refusal with the same refusal at rest. It counted on an `any P` that the site no longer has.
+
+This branch holds the commits of #592 and lands after it.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| lines over #592 (21 files) | | +489 / -198 |
+| recorded wasm of the examples | | none moved |
+| allocations, 359 roots | | within 0.1%; ownedmoves -0.24% |
+| functions of std and the examples with an effect they never run | 5 | 0 |
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,337 passed
+- [x] ignored suites with `VYRN_WASM_MANIFEST=check`: 46 passed
+- [x] language server 175, playground 30
+- [x] corpus diff and allocations, on the same changes before the last join
