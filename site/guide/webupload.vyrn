@@ -1,0 +1,17 @@
+import { Form, formOf } from "std/forms"
+import { Request, Response } from "std/message"
+
+fn upload(form: Form) -> Response {
+    let Some(photo) = form.file("photo") else {
+        return Response.text(400, "text/plain", "choose a photo")
+    }
+    let title = form.field("title") ?? "untitled"
+    return Response.text(200, "text/plain", "\{title}: \{photo.content.length} bytes")
+}
+
+fn handle(req: Request) -> Response {
+    return match formOf(req) {
+        Ok(form) => upload(form),
+        Err(e) => Response.text(e.status, "text/plain", e.why),
+    }
+}

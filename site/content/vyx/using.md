@@ -1,45 +1,64 @@
 ---
 title: "Using the components"
-description: "Point a router or a components folder at `std/uikit`, write its tags, and link the one script that adds keyboard support."
+description: "Add the component kit to a router or a components folder, and load its styles and script."
 group: "The component kit"
 order: 1
 ---
 
 ## Give a folder a kit {#kit}
 
-A kit is a folder of `.vyx` files, and a generator takes it by its path. `componentsWith` compiles your components with it:
+A kit is a folder of `.vyx` files. `std/uikit` is the styled one in the standard library. `componentsWith` compiles the components of your folder together with it:
 
 ```vyrn
 import { componentsWith } from "std/vyx"
 import { signUp, vyxCss } from componentsWith("./components", "std/uikit")
 ```
 
-A router takes it the same way. The second argument is a folder of your own components, or `""` for none:
+For a router, use `pagesWith`. Its second argument is a folder with your own components, or `""`:
 
 ```vyrn
 import { pagesWith } from "std/ui"
 import { route } from pagesWith("./routes", "./parts", "std/uikit")
 ```
 
-A template then writes `<Button>Save</Button>`. A tag means the file of that name in your own folder first, then the kit's.
+Templates in these folders can then contain `<Button>Save</Button>`. If your folder has a `Button.vyx`, it is used in place of the one from the kit.
 
 ## Load the styles and the script {#assets}
 
-The router serves the rules of the components at `/vyx.css` and links them. Without a router, `vyxCss()` returns them for your page to write.
+The router serves the styles of all components at `/vyx.css` and adds the link to each page. Without a router, `vyxCss()` returns them as text.
 
-Copy `web/vyrn-ui.js` from the repository and link it as a module. It adds the arrow keys of tabs and menus, the context menu, the keys that press a button, Escape for a tip, the search of a picker and a command palette, the calendar, the tags of a tags input, the buttons of a carousel, the bar of a splitter, the groups of a checkbox tree, the time and the voice of a toast, the copy button, the theme button and the mark on the current section. The other parts of a component need no script, and with no script the copy and theme buttons are hidden.
+Copy `web/vyrn-ui.js` from the repository into your public files and load it as a module:
+
+```vyx
+<script type="module" src="/vyrn-ui.js"></script>
+```
+
+These parts depend on the script:
+
+- arrow keys in tabs and menus, and keyboard shortcuts of buttons
+- the context menu, and Escape in tips and hover cards
+- the search in a picker and in the command palette
+- the calendar, the tags input, the buttons of a carousel and the bar of a splitter
+- the group boxes of a checkbox tree
+- the timer and the screen reader announcement of a toast
+- the copy button, the theme button and the highlight of the current section
+
+The page of each component describes what works without it. The copy and theme buttons are hidden in that case.
 
 ## Use both kits on one page {#both}
 
-`std/components` holds the parts that have behaviour and no styles, and `std/uikit` puts styles on them. Both have a `Tabs`, so a script names the folder a tag comes from:
+`std/components` contains the behaviour of the components without any styles, and `std/uikit` adds the styles. To use an unstyled component next to the kit, import its folder under a name:
 
 ```vyrn
 import { components } from "std/vyx"
 import * as base from components("std/components")
 ```
 
-The template writes `<base.Tabs>` for the one without styles. Give it a class, and your own `<style>` block sets how it looks.
+`<base.Tabs>` in the template is the unstyled version. Add a class to it, and style it in the `<style>` block of your component.
 
 ## What the compiler refuses {#checks}
 
-A prop that has no default is required, so a field without a label does not compile. A colour or a size that the theme does not state is a compile error at the attribute. [std/vyx-hints](/docs/std/vyx-hints.html) reads each page with its components put in place. It reports an element that HTML does not allow where it stands, and an id used twice, in the file that joins the two.
+- a missing prop, if the component gives it no default, such as the label of a field
+- a value of `color`, `variant` or `size` that is not in the [theme](/vyx/theming.html)
+
+[std/vyx-hints](/docs/std/vyx-hints.html) also checks the HTML of each page with its components inserted. It reports elements in places where HTML does not allow them, and ids that occur twice.

@@ -112,7 +112,7 @@ fn agrees(lines: Array<Header>, key: String, protocols: String) -> Bool {
     return false
 }
 
-/// `url` with the scheme that names the same connection, `None` where it is no
+/// `url` with the scheme that names the same connection, `None` if it is no
 /// WebSocket's.
 fn httpUrl(url: String) -> Option<String> {
     let lower = url.substring(0, if url.byteLength < 6 { url.byteLength } else { 6 }).toAsciiLower()
@@ -166,7 +166,7 @@ fn hears(w: WebSocket, ear: consume Ear, early: consume Array<UInt8>) {
     }
 }
 
-/// The next bytes, none where the connection ended.
+/// The next bytes, none if the connection ended.
 fn heardOn(ear: Ear) -> Array<UInt8> {
     let got = match ear {
         PlainEar(i) => await i.read(65536),

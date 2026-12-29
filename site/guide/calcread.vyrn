@@ -1,4 +1,3 @@
-// Text to a tree. Each function reads one level of the grammar.
 import { Expr, Number, Op } from "./calctree"
 
 /// The text, and how far it is read.
@@ -10,7 +9,7 @@ fn peek(r: Reader) -> String {
 
 fn skip(r: modify Reader) {
     while peek(r) == " " {
-        r.at = r.at + 1
+        r.at += 1
     }
 }
 
@@ -19,7 +18,7 @@ fn sum(r: modify Reader) -> Result<Expr, String> {
     let mut left = product(r)?
     while peek(r) == "+" || peek(r) == "-" {
         let sign = peek(r)
-        r.at = r.at + 1
+        r.at += 1
         left = Op(sign, left, product(r)?)
     }
     return Ok(left)
@@ -30,7 +29,7 @@ fn product(r: modify Reader) -> Result<Expr, String> {
     let mut left = single(r)?
     while peek(r) == "*" || peek(r) == "/" {
         let sign = peek(r)
-        r.at = r.at + 1
+        r.at += 1
         left = Op(sign, left, single(r)?)
     }
     return Ok(left)
@@ -40,18 +39,18 @@ fn product(r: modify Reader) -> Result<Expr, String> {
 fn single(r: modify Reader) -> Result<Expr, String> {
     skip(r)
     if peek(r) == "(" {
-        r.at = r.at + 1
+        r.at += 1
         let inner = sum(r)?
         if peek(r) != ")" {
             return Err("expected `)` at \{r.at}")
         }
-        r.at = r.at + 1
+        r.at += 1
         skip(r)
         return Ok(inner)
     }
     let from = r.at
     while peek(r) >= "0" && peek(r) <= "9" {
-        r.at = r.at + 1
+        r.at += 1
     }
     let Some(n) = Int64.parse(r.text.substring(from, r.at)) else {
         return Err("expected a number at \{from}")

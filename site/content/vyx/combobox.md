@@ -1,22 +1,22 @@
 ---
 title: "Combobox"
-description: "A text field that offers texts to pick from while the reader types, and takes any other text too."
+description: "A text field with suggestions, which also accepts other text."
 group: "Forms"
 order: 8
 ---
 
 ## Example {#example}
 
-The browser draws the list and filters it by what is typed.
-
 [CityField](../../demos/CityField.vyx)
+
+The browser displays the list and filters it while the reader types.
 
 ## When to use it {#when}
 
-A [select](/vyx/select.html) fits when only the listed choices are allowed. For a long list of those, take a [picker](/vyx/picker.html). A combobox sends the text in the field, so your server checks it.
+Use a combobox if text that is not in the list is allowed. The form sends whatever is in the field, and the server has to check it. If one of the choices is required, use a [select](/vyx/select.html), or a [picker](/vyx/picker.html) for a long list.
 
 ## Props {#props}
 
-The options are plain texts, since the text itself is what the form sends.
+The options are strings. The form sends the string that is displayed.
 
 [Combobox](../../../std/uikit/Combobox.vyx)

@@ -709,7 +709,7 @@ theorem overshoot<T: Ordered>(l: T, r: T, s: Nat, p: Bool) where l == r + T.from
     apply tooFew
 }
 
-/// `low <= high` where `k` negated copies of it and the facts, `l <= h`,
+/// `low <= high` if `k` negated copies of it and the facts, `l <= h`,
 /// add up to a sum less than itself.
 theorem sumOf<T: Ordered>(l: T, h: T, k: Nat, low: T, high: T, s: Nat) where l + T.fromNat(k) * (high + T.fromNat(Succ(Zero))) == h + T.fromNat(k) * low + T.fromNat(Succ(s)) ==> l <= h ==> low <= high {
     cases high < low {
@@ -801,7 +801,7 @@ theorem sumNextBy<T: Ordered>(l: T, s: T, y: T) where l + (y + T.fromNat(Succ(Ze
     exact h
 }
 
-/// Where `h` is at least `l`, `h + x` equals `l + y` only for an `x` at most `y`.
+/// If `h` is at least `l`, `h + x` equals `l + y` only for an `x` at most `y`.
 theorem cancelledBy<T: Ordered>(m: T, n: T, p: Bool) where n == m ==> m + T.fromNat(Succ(Zero)) <= n ==> p == false {
     intro(e, a)
     apply tooFar
@@ -857,7 +857,7 @@ theorem cutFrom<T: Ordered>(ctx: List<T>, l: Term, h: Term, d: Nat, e: Nat, a: T
     exact p
 }
 
-/// `omega`'s certificate: where each of `fs` holds and `check` accepts `c`,
+/// `omega`'s certificate: if each of `fs` holds and `check` accepts `c`,
 /// `low` is at most `high`.
 theorem orderOf<T: Ordered>(ctx: List<T>, low: Term, high: Term, c: Cert) where forall fs: Facts, check(fs, low, high, c) == true ==> holds(ctx, fs) ==> denote(ctx, low) <= denote(ctx, high) {
     induction c {
@@ -1643,7 +1643,7 @@ theorem crossValues<T: Ring>(ctx: List<T>, a: Signed, b: Signed) where denote(ct
     apply parts
 }
 
-/// `ring`'s certificate where the sides have differences.
+/// `ring`'s certificate if the sides have differences.
 theorem differenceOf<T: Ring>(ctx: List<T>, a: Signed, b: Signed) where samePoly(norm(cross(a, b)), norm(cross(b, a))) == true ==> valueOf(ctx, a) == valueOf(ctx, b) {
     intro(h)
     apply crossValues

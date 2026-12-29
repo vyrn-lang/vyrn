@@ -1,53 +1,31 @@
-// Order, group and reduce a list of records.
+import { print } from "std/io"
 import { Asc, Desc, Then, sort } from "std/order"
 
 type Purchase = { city: String, item: String, amount: Int64 }
 
-fn purchases() -> Array<Purchase> {
-    return [
+/// The highest amount first. Equal amounts are in the order of their items.
+type Expensive = Then<Desc<Asc<Purchase, amount>>, Asc<Purchase, item>>
+
+fn totals(all: Array<Purchase>) -> Map<String, Int64> {
+    let mut sums: Map<String, Int64> = [:]
+    for p in all {
+        sums[p.city.copy()] = (sums[p.city] ?? 0) + p.amount
+    }
+    return sums
+}
+
+fn main() -> Int64 {
+    let all: Array<Purchase> = [
         Purchase("Kyiv", "tea", 30),
+        Purchase("Lviv", "tea", 55),
         Purchase("Lviv", "coffee", 55),
         Purchase("Kyiv", "coffee", 70),
-        Purchase("Lviv", "tea", 55),
     ]
-}
-
-type City = { name: String, sales: Int64, total: Int64 }
-
-/// What each city sold. The map holds each city's place in the list.
-fn byCity(all: Array<Purchase>) -> Array<City> {
-    let mut cities: Array<City> = []
-    let mut place: Map<String, Int64> = [:]
-    for s in all {
-        let at = place[s.city] ?? cities.length
-        if at == cities.length {
-            place[s.city.copy()] = at
-            cities.push(City { name: s.city.copy(), sales: 0, total: 0 })
-        }
-        cities[at].sales = cities[at].sales + 1
-        cities[at].total = cities[at].total + s.amount
+    for p in sort<Expensive>(all.copy()) {
+        print("\{p.item} in \{p.city}: \{p.amount}")
     }
-    return cities
-}
-
-export fn demo() -> String {
-    let all = purchases()
-    let mut lines: Array<String> = []
-
-    // Most first, and by name where the amounts are equal.
-    let ordered = sort<Then<Desc<Asc<Purchase, amount>>, Asc<Purchase, item>>>(all.copy())
-    lines.push(String.join(ordered.map(s -> "\{s.item} \{s.amount}"), ", "))
-
-    for city in byCity(all) {
-        lines.push("\{city.name}: \{city.sales} sales, \{city.total}")
+    for e in totals(all).entries() {
+        print("\{e.key}: \{e.value} in all")
     }
-
-    let mut items: Array<String> = []
-    for s in all {
-        if !items.includes(s.item) {
-            items.push(s.item.copy())
-        }
-    }
-    lines.push("items: \{String.join(items, ", ")}")
-    return String.join(lines, "\n")
+    return 0
 }

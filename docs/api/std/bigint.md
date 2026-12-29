@@ -46,7 +46,7 @@ for any other text.
 fn BigInt.toInt64(self: BigInt) -> Option<Int64>
 ```
 
-The number as an `Int64`, or `None` where it does not fit one.
+The number as an `Int64`, or `None` if it does not fit one.
 
 ## BigInt.divide
 
@@ -54,7 +54,7 @@ The number as an `Int64`, or `None` where it does not fit one.
 fn BigInt.divide(self: BigInt, other: BigInt) -> Division
 ```
 
-`/` and `%` in one division. Traps where `other` is zero.
+`/` and `%` in one division. Traps if `other` is zero.
 
 ## BigInt.pow
 

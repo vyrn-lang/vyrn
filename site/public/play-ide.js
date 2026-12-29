@@ -2,12 +2,17 @@ import { $, $$ } from "./dom.js";
 import { lineHtml, paintLines, scrollLayer } from "./play-paint.js";
 import { encodeSource, projectFromHash } from "./play-share.js";
 import { zipOf } from "./play-zip.js";
-import { editorKeys } from "./play-keys.js";
+import { applyEdit, bindTyping, EDITS, pairAt, selectionOf } from "./play-keys.js";
 import { openMenu } from "./play-menu.js";
-import { bindIntel } from "./play-intel.js";
-import { COMMANDS, edited, editorCommands, matches, reveal, setText } from "./play-edit.js";
+import { bindIntel, markText } from "./play-intel.js";
+import { edited, editorCommands, pick, reveal, setText } from "./play-edit.js";
+import { bindPalette, commandsIn, matches } from "./play-commands.js";
+import { bindFind } from "./play-find.js";
+import { bindTree } from "./play-tree.js";
+import { CHANGES, changeOf, lineDiff, newLines, showChanges } from "./play-changes.js";
 
 const KEY_FILES = "vyrn.play.files.v1";
+const KEY_BASES = "vyrn.play.bases.v1";
 const KEY_FOLDERS = "vyrn.play.folders.v1";
 const KEY_LAYOUT = "vyrn.play.layout.v1";
 const KEY_SESSION = "vyrn.play.session.v1";
@@ -67,6 +72,7 @@ function bindProblems(root, diagPane) {
 export function mountIde(root, core) {
   const { input, layer, editor, runBtn, stdin, examples, diagPane, paint, painterOf, scheduleCheck, ready, startCompiler, api, test, say } = core;
   const showPane = bindProblems(root, diagPane);
+  root.addEventListener("click", (e) => e.target.closest('[data-play-ptab="changes"]') && listChanges());
   const tabsBox = $("[data-play-tabs]", root);
   const filesBox = $("[data-play-files]", root);
   const wrapEl = $(".idewrap", root);
@@ -84,6 +90,9 @@ export function mountIde(root, core) {
 
   const myFiles = new Map(read(KEY_FILES, []).map((f) => [f.name, f.text]));
   let userFiles = myFiles;
+  // The text each file was opened with, from a template, a link or an upload, and "" for a new one.
+  const myBases = new Map(read(KEY_BASES, []));
+  let bases = myBases;
   const isShared = () => userFiles !== myFiles;
   const scopeEl = $("[data-play-scope]", root);
   function setFiles(map) {
@@ -96,7 +105,6 @@ export function mountIde(root, core) {
   const library = new Map();
   const folders = new Set(read(KEY_FOLDERS, []));
   const layout = Object.assign({ side: 224, panel: 200, split: 0.5 }, read(KEY_LAYOUT, {}));
-  const collapsed = new Set();
   let saveTimer = 0;
   function persistFiles() {
     if (isShared()) return;
@@ -104,6 +112,7 @@ export function mountIde(root, core) {
     saveTimer = setTimeout(() => {
       write(KEY_FILES, [...userFiles].map(([name, text]) => ({ name, text })));
       write(KEY_FOLDERS, [...folders]);
+      write(KEY_BASES, [...myBases]);
     }, 150);
   }
   function persistSession() {
@@ -174,6 +183,7 @@ export function mountIde(root, core) {
     syncChrome();
   }
   const kindOf = (name) => rows[name]?.kind ?? "";
+  const editingOf = (name) => rows[name]?.editing ?? null;
 
   function updateRunState() {
     const busy = runBtn.dataset.state === "busy";
@@ -218,6 +228,9 @@ export function mountIde(root, core) {
       g.curline.style.top = parseFloat(cs.paddingTop) + (line - 1) * lh - g.input.scrollTop + "px";
       g.curline.style.height = lh + "px";
     }
+    const brackets = editingOf(g.active)?.brackets ?? [];
+    const pair = g.input.selectionStart === g.input.selectionEnd ? pairAt(g.input.value, g.input.selectionStart, brackets, g.paint.runs()) : null;
+    markText(g.input, "pair", (pair ?? []).map((at) => [at, at + 1, "pair"]));
     if (g === focusedG && lncol) lncol.textContent = "Ln " + line + ", Col " + (before[before.length - 1].length + 1);
     if (g.mmtext) {
       if (g.mapped !== g.input.value) paintLines(g.mmtext, lineHtml((g.mapped = g.input.value), []));
@@ -266,9 +279,60 @@ export function mountIde(root, core) {
     if (g === gA) applyWelcome();
     for (const grp of groups()) renderTabsG(grp);
     syncG(g);
+    find.edited(g.input);
     syncChrome();
     updateRunState();
+    showEdits(g);
   }
+
+  // The bars in the gutter beside the lines a file added or changed.
+  function showEdits(g) {
+    const base = bases.get(g.active);
+    const lines = changeOf(base, g.input.value) === "modified" ? newLines(lineDiff(base.split("\n"), g.input.value.split("\n"))) : new Set();
+    [...(g.gutter?.children ?? [])].forEach((el, i) => el.classList.toggle("edited", lines.has(i)));
+  }
+
+  const changedEl = $("[data-play-changed]", root);
+  const changesPane = $('[data-play-pane="changes"]', root);
+  const changed = () => [...userFiles].filter(([name, text]) => changeOf(bases.get(name), text));
+  // Counts what changed, marks it in the gutters and the tree, and lists it when its pane is open.
+  async function listChanges() {
+    const files = changed();
+    if (changedEl) {
+      changedEl.textContent = files.length;
+      changedEl.hidden = !files.length;
+    }
+    for (const g of groups()) showEdits(g);
+    const marks = files.map(([name, text]) => name + changeOf(bases.get(name), text)).join("\n");
+    if (marks !== marked) {
+      marked = marks;
+      renderFiles();
+    }
+    if (!changesPane || changesPane.hidden) return;
+    const state = JSON.stringify(files.map(([name, text]) => [name, bases.get(name), text]));
+    if (state === listed) return;
+    const colours = async (name, text) => (api() && kindOf(name) ? ((await api().tokens(text, kindOf(name)).catch(() => ({}))).spans ?? []) : []);
+    const shown = await Promise.all(
+      files.map(async ([name, text]) => {
+        const base = bases.get(name);
+        return { name, base, text, baseSpans: await colours(name, base), spans: await colours(name, text) };
+      }),
+    );
+    listed = state;
+    const go = (name, line) => {
+      activateIn(focusedG, name);
+      reveal(focusedG.input, line, 1, 1);
+      syncG(focusedG);
+    };
+    const restore = (name, text) => {
+      replaceText(name, text);
+      say(`Restored ${name}`);
+      listChanges();
+    };
+    showChanges(changesPane, shown, { go, restore });
+  }
+  let marked = "";
+  let listed = null;
 
   function closeIn(g, name) {
     const at = g.tabs.indexOf(name);
@@ -361,6 +425,7 @@ export function mountIde(root, core) {
         scheduleCheck();
       }
       syncG(g);
+      find.edited(g.input);
     });
     ["keyup", "click"].forEach((ev) => g.input.addEventListener(ev, () => syncG(g)));
     g.input.addEventListener("scroll", () => {
@@ -368,9 +433,7 @@ export function mountIde(root, core) {
       scrollLayer(g.input, g.layer);
       syncG(g);
     });
-    g.input.addEventListener("keydown", (e) => {
-      if (!g.input.readOnly) editorKeys(g.input, e, g !== gA);
-    });
+    bindTyping(g.input, () => editingOf(g.active), g.paint.runs);
   }
 
   // Shows a declaration the compiler placed: a tab's, or one of `std/`, whose text comes with it.
@@ -381,66 +444,96 @@ export function mountIde(root, core) {
     syncG(focusedG);
   }
 
-  // Applies `{name: [[line, col, endCol, new]]}` to the project, and answers the names it edited.
-  function edit(edits) {
+  // Gives the file `name` the text `text`, in the editors that show it too.
+  function replaceText(name, text) {
     const home = focusedG;
-    for (const [name, spans] of Object.entries(edits)) {
-      const text = edited(contentOf(name), spans);
-      for (const g of groups()) if (g.active === name) setText(g.input, text);
-      userFiles.set(name, text);
-    }
+    for (const g of groups()) if (g.active === name) setText(g.input, text);
+    userFiles.set(name, text);
     home.input.focus();
     persistFiles();
     scheduleCheck();
+  }
+
+  // Applies `{name: [[line, col, endCol, new]]}` to the project, and answers the names it edited.
+  function edit(edits) {
+    for (const [name, spans] of Object.entries(edits)) replaceText(name, edited(contentOf(name), spans));
     return Object.keys(edits).join(", ");
   }
 
+  const find = bindFind(
+    $("[data-play-find]", root),
+    () => ({ input: focusedG.input, box: focusedG.editorEl }),
+    (from, to) => {
+      pick(focusedG.input, from, to);
+      syncG(focusedG);
+    },
+  );
+  const goTab = (by) => {
+    const { tabs, active } = focusedG;
+    if (tabs.length > 1) activateIn(focusedG, tabs[(tabs.indexOf(active) + by + tabs.length) % tabs.length]);
+  };
+  const press = (sel) => () => $(sel, root)?.click();
   const run = {
     run: () => runBtn.click(),
     test,
-    format: () => focusedG.commands.format(),
-    definition: () => focusedG.commands.definition(),
-    rename: () => focusedG.commands.rename(),
-    complete: () => focusedG.commands.complete(),
+    changes: () => {
+      showPane("changes");
+      listChanges();
+    },
+    files: () => tree.focus(),
+    palette: () => palette(),
+    ...find,
+    newFile: () => newEntryInline("file", ""),
+    newFolder: () => newEntryInline("folder", ""),
+    renameFile: () => userFiles.has(focusedG.active) && renameInline(null, focusedG.active),
+    upload: press("[data-play-uploadinput]"),
+    download: () => downloadZip(),
+    share: press("[data-play-share]"),
+    closeTab: () => focusedG.active && closeIn(focusedG, focusedG.active),
+    nextTab: () => goTab(1),
+    previousTab: () => goTab(-1),
   };
-  const spelled = ({ keys, label }) => `${label} (${keys})`;
-  for (const b of $$("[data-play-cmd]", root)) {
-    const command = COMMANDS.find((c) => c.id === b.dataset.playCmd);
-    b.title = spelled(command);
-    b.setAttribute("aria-label", b.title);
-    b.addEventListener("click", run[command.id]);
+  // What the compiler answers for the editor with the focus, then what edits its text.
+  for (const id of ["format", "definition", "rename", "complete", "line"]) run[id] = () => {
+    focusedG.input.focus();
+    focusedG.commands[id]();
+  };
+  for (const id of ["comment", "duplicate", "deleteLines", "moveUp", "moveDown"]) {
+    run[id] = () => {
+      const t = focusedG.input;
+      if (t.readOnly) return;
+      t.focus();
+      applyEdit(t, EDITS[id](selectionOf(t, editingOf(focusedG.active))));
+      syncG(focusedG);
+    };
   }
-  const keysEl = $("[data-play-keys]", root);
-  if (keysEl) {
-    for (const c of COMMANDS) {
-      const row = document.createElement("span");
-      row.append(Object.assign(document.createElement("kbd"), { textContent: c.keys }), c.label);
-      keysEl.append(row);
-    }
+  const commands = commandsIn(root);
+  const goTo = (name) => {
+    activateIn(focusedG, name);
+    focusedG.input.focus();
+  };
+  // A command of the editor has nothing to act on while the Welcome page is shown.
+  for (const { id, at } of commands) {
+    const act = run[id];
+    if (at === "editor") run[id] = () => (focusedG === gA && welcomeShown() ? undefined : act());
+  }
+  const palette = bindPalette(root, run, () => [...userFiles.keys()].map((name) => [name, () => goTo(name)]));
+  for (const b of $$("[data-play-cmd]", root)) {
+    const { id, label, keys } = commands.find((c) => c.id === b.dataset.playCmd);
+    b.title = `${label} (${keys[0].replace("Arrow", "")})`;
+    b.setAttribute("aria-label", b.title);
+    b.addEventListener("click", run[id]);
   }
 
   addEventListener("keydown", (e) => {
-    if (!root.isConnected) return;
-    const ctrl = e.ctrlKey || e.metaKey;
-    const command = COMMANDS.find((c) => matches(c.keys, e));
-    if (command) {
-      e.preventDefault();
-      if (command.id === "run" || !welcomeShown() || focusedG !== gA) run[command.id]();
-    } else if (e.key === "F4" && ctrl) {
-      e.preventDefault();
-      if (focusedG.active) closeIn(focusedG, focusedG.active);
-    } else if (e.altKey && (e.key === "ArrowRight" || e.key === "ArrowLeft") && focusedG.tabs.length > 1) {
-      e.preventDefault();
-      const i = focusedG.tabs.indexOf(focusedG.active);
-      const n = focusedG.tabs.length;
-      activateIn(focusedG, focusedG.tabs[(i + (e.key === "ArrowRight" ? 1 : n - 1)) % n]);
-    } else if (e.altKey && e.key === "Insert") {
-      e.preventDefault();
-      newEntryInline("file", "");
-    } else if (e.key === "F6" && e.shiftKey) {
-      e.preventDefault();
-      if (userFiles.has(focusedG.active)) renameInline(null, focusedG.active);
-    }
+    if (!root.isConnected || e.defaultPrevented) return;
+    const command = commands.find((c) => c.keys.some((keys) => matches(keys, e)));
+    if (!command) return;
+    // F3 and the rest go on from the find bar as from the text.
+    const inEditor = e.target === focusedG.input || e.target.closest?.("[data-play-find]");
+    if (command.at === "editor" && !inEditor) return;
+    e.preventDefault();
+    run[command.id]();
   });
   bindGroup(gA);
 
@@ -615,82 +708,44 @@ export function mountIde(root, core) {
     if (g.crumbs) g.crumbs.textContent = g.active ? g.active.split("/").join(" \u203a ") : "";
   }
 
-  function treeOf() {
-    const dirs = new Set(folders);
-    for (const name of userFiles.keys()) {
-      const parts = name.split("/");
-      for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join("/"));
-    }
-    const childrenOf = (dir) => {
-      const out = [];
-      const prefix = dir ? dir + "/" : "";
-      for (const d of dirs) if (d.startsWith(prefix) && !d.slice(prefix.length).includes("/") && d !== dir) out.push({ dir: true, name: d });
-      for (const f of userFiles.keys()) if (f.startsWith(prefix) && !f.slice(prefix.length).includes("/")) out.push({ dir: false, name: f });
-      out.sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1));
-      return out;
-    };
-    return childrenOf;
-  }
+  const tree = bindTree(filesBox, $("[data-play-filter]", root), {
+    files: () => [...userFiles.keys()],
+    folders: () => [...folders],
+    active: () => (userFiles.has(focusedG.active) ? focusedG.active : null),
+    icon: paintIcon,
+    open: (name) => {
+      if (!drag || !drag.moved) activateIn(focusedG, name);
+    },
+    rename: (row, { path, dir }) => renameInline(row, path, dir),
+    // A folder shows that something in it changed, and a file how.
+    change({ path, dir, open }) {
+      if (!dir) return CHANGES[changeOf(bases.get(path), userFiles.get(path))];
+      return !open && changed().some(([name]) => name.startsWith(path + "/")) ? { mark: "\u2022", label: "Holds changes" } : null;
+    },
+    bindRow(row, { path, dir }) {
+      if (!dir) row.addEventListener("pointerdown", (e) => beginDrag(e, path, null));
+      row.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        const items = dir
+          ? [
+              { label: "New file", act: () => newEntryInline("file", path + "/") },
+              { label: "New folder", act: () => newEntryInline("folder", path + "/") },
+              "-",
+            ]
+          : [
+              { label: "Open", act: () => activateIn(gA, path) },
+              { label: "Open to the side", act: () => sendRight(path) },
+              "-",
+            ];
+        items.push({ label: "Rename", keys: "F2", act: () => renameInline(row, path, dir) }, { label: "Delete", act: () => removeEntry(path, dir) });
+        if (!dir) items.push("-", { label: "Move to new window", act: () => openElsewhere(path) });
+        openMenu(e.clientX, e.clientY, items);
+      });
+    },
+  });
   function renderFiles() {
     askRows();
-    filesBox.textContent = "";
-    const childrenOf = treeOf();
-    const emit = (dir, depth) => {
-      for (const node of childrenOf(dir)) {
-        const row = document.createElement("button");
-        row.type = "button";
-        row.className = "idefile" + (node.dir ? " dir" : "");
-        row.dataset.path = node.name;
-        row.style.setProperty("--depth", depth);
-        row.dataset.ico = node.dir ? (collapsed.has(node.name) ? "folder" : "folder-open") : "file";
-        if (!node.dir) paintIcon(row, node.name);
-        row.append(document.createTextNode(labelOf(node.name)));
-        if (!node.dir && focusedG.active === node.name) row.setAttribute("aria-current", "true");
-        if (node.dir) {
-          row.addEventListener("click", () => {
-            if (collapsed.has(node.name)) collapsed.delete(node.name);
-            else collapsed.add(node.name);
-            renderFiles();
-          });
-          row.addEventListener("contextmenu", (e) => {
-            e.preventDefault();
-            openMenu(e.clientX, e.clientY, [
-              { label: "New file", act: () => newEntryInline("file", node.name + "/") },
-              { label: "New folder", act: () => newEntryInline("folder", node.name + "/") },
-              "-",
-              { label: "Rename", act: () => renameInline(row, node.name, true) },
-              { label: "Delete", act: () => removeEntry(node.name, true) },
-            ]);
-          });
-        } else {
-          row.addEventListener("pointerdown", (e) => beginDrag(e, node.name, null));
-          row.addEventListener("click", () => {
-            if (!drag || !drag.moved) activateIn(focusedG === gB ? gB : gA, node.name);
-          });
-          row.addEventListener("contextmenu", (e) => {
-            e.preventDefault();
-            openMenu(e.clientX, e.clientY, [
-              { label: "Open", act: () => activateIn(gA, node.name) },
-              { label: "Open to the side", act: () => sendRight(node.name) },
-              "-",
-              { label: "Rename", keys: "Shift+F6", act: () => renameInline(row, node.name, false) },
-              { label: "Delete", act: () => removeEntry(node.name, false) },
-              "-",
-              { label: "Move to new window", act: () => openElsewhere(node.name) },
-            ]);
-          });
-        }
-        filesBox.append(row);
-        if (node.dir && !collapsed.has(node.name)) emit(node.name, depth + 1);
-      }
-    };
-    emit("", 0);
-    if (!filesBox.childElementCount) {
-      const empty = document.createElement("p");
-      empty.className = "cap dim";
-      empty.textContent = "No files yet.";
-      filesBox.append(empty);
-    }
+    tree.draw();
   }
   filesBox.addEventListener("contextmenu", (e) => {
     if (e.target !== filesBox && !e.target.classList.contains("cap")) return;
@@ -710,12 +765,18 @@ export function mountIde(root, core) {
       for (const d of [...folders]) if (d === name || d.startsWith(name + "/")) folders.delete(d);
     } else {
       userFiles.delete(name);
+      bases.delete(name);
       for (const g of groups()) if (g.tabs.includes(name)) closeIn(g, name);
     }
     persistFiles();
     renderFiles();
   }
   function renamePath(from, to, isDir) {
+    for (const [name, base] of [...bases]) {
+      if (name !== from && !(isDir && name.startsWith(from + "/"))) continue;
+      bases.delete(name);
+      bases.set(to + name.slice(from.length), base);
+    }
     if (isDir) {
       const rebuilt = new Map();
       for (const [k, v] of userFiles) rebuilt.set(k === from || k.startsWith(from + "/") ? to + k.slice(from.length) : k, v);
@@ -800,10 +861,11 @@ export function mountIde(root, core) {
       }
       const name = freshName(withExt(prefix + v));
       userFiles.set(name, "");
+      bases.set(name, "");
       persistFiles();
       activateIn(focusedG === gB ? gB : gA, name);
     });
-    if (prefix) collapsed.delete(prefix.slice(0, -1));
+    if (prefix) tree.openFolder(prefix.slice(0, -1));
     filesBox.append(field);
   }
   for (const b of $$("[data-play-newfile]", root)) b.addEventListener("click", () => newEntryInline("file", ""));
@@ -815,7 +877,7 @@ export function mountIde(root, core) {
       let last = null;
       for (const f of uploadInput.files) {
         const name = freshName(f.name);
-        userFiles.set(name, await f.text());
+        addOpened(name, await f.text());
         last = name;
       }
       uploadInput.value = "";
@@ -823,6 +885,12 @@ export function mountIde(root, core) {
       if (last) activateIn(focusedG === gB ? gB : gA, last);
       else renderFiles();
     });
+  }
+
+  // Adds a file whose text comes from elsewhere, which its changes are counted from.
+  function addOpened(name, text) {
+    userFiles.set(name, text);
+    bases.set(name, text);
   }
 
   function downloadZip() {
@@ -847,7 +915,7 @@ export function mountIde(root, core) {
       const one = e.files.length === 1;
       const dir = one ? "" : freshFolder(id) + "/";
       const names = e.files.map(([file]) => (one ? freshName(withExt(id)) : dir + file));
-      e.files.forEach(([, text], i) => userFiles.set(names[i], text));
+      e.files.forEach(([, text], i) => addOpened(names[i], text));
       const name = names.find((n) => /(^|\/)main\.[^/]+$/.test(n)) || names[0];
       persistFiles();
       if (stdin && e.stdin) stdin.value = e.stdin;
@@ -892,6 +960,7 @@ export function mountIde(root, core) {
   function openShared(files, open) {
     sharedFiles = new Map(files);
     userFiles = sharedFiles;
+    bases = new Map(files);
     for (const g of groups()) {
       g.tabs = [];
       g.active = null;
@@ -910,8 +979,10 @@ export function mountIde(root, core) {
     const carried = keep ? [...sharedFiles] : [];
     let landed = null;
     const wasOpen = gA.active;
+    const from = bases;
     sharedFiles = null;
     userFiles = myFiles;
+    bases = myBases;
     for (const g of groups()) {
       g.tabs = [];
       g.active = null;
@@ -920,6 +991,7 @@ export function mountIde(root, core) {
     for (const [name, text] of carried) {
       const fresh = freshName(name, myFiles);
       myFiles.set(fresh, text);
+      myBases.set(fresh, from.get(name) ?? "");
       if (name === wasOpen) landed = fresh;
     }
     if (carried.length) persistFiles();
@@ -945,7 +1017,7 @@ export function mountIde(root, core) {
     for (const f of list) {
       if (!f.name) continue;
       const name = freshName((dir ? dir + "/" : "") + f.name);
-      userFiles.set(name, await f.text());
+      addOpened(name, await f.text());
       last = name;
     }
     persistFiles();
@@ -1044,5 +1116,5 @@ export function mountIde(root, core) {
     startCompiler();
   });
 
-  return { srcHost: () => focusedG.input, project: () => projectOf(focusedG.active), kindOf: async (textarea) => (await askRows())[groups().find((g) => g.input === textarea)?.active]?.kind ?? "", onPlayReady, shareHash, showPane };
+  return { srcHost: () => focusedG.input, painterAt: (textarea) => groups().find((g) => g.input === textarea)?.paint, project: () => projectOf(focusedG.active), kindOf: async (textarea) => (await askRows())[groups().find((g) => g.input === textarea)?.active]?.kind ?? "", onPlayReady, shareHash, showPane, showChanges: listChanges };
 }

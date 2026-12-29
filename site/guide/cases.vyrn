@@ -1,5 +1,3 @@
-// `cases` splits a proof where the function splits: by a constructor, or by
-// whether a claim holds.
 import { Nat } from "std/logic"
 
 type Red = {}
@@ -37,13 +35,5 @@ theorem smallerIsLow(a: Nat, b: Nat) where smaller(a, b) <= b {
     cases a <= b {
         true, h => simp(smaller, h),
         false, h => simp(smaller, h) omega,
-    }
-}
-
-export fn demo() -> String {
-    return match next(Red) {
-        Red => "red",
-        Green => "green",
-        Amber => "amber",
     }
 }

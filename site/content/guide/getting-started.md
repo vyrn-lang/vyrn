@@ -1,67 +1,60 @@
 ---
 title: "Getting started"
-description: "Install the compiler, write one file and run it. A single program needs no project file and no build step."
+description: "Install Vyrn, run a program, and read a compile error."
 group: "First steps"
 order: 1
 ---
 
 ## Install {#install}
 
-Run the script for your system from the [install page](/install.html). It checks the download against the release's checksums before it unpacks anything. Then ask for the version:
+Run the command for your system from the [install page](/install.html), then check the version:
 
+```console
+$ vyrn --version
+vyrn 0.1.0-indev
 ```
-vyrn --version
-```
 
-For colours, errors as you type and completion, add the [VS Code extension](/tooling/editors.html).
+For VS Code, install the [Vyrn extension](/tooling/editors.html) as well. It marks compile errors in the open file as you type.
 
-## Your first program {#first}
-
-A program is a file with a `main`. `print` writes one line, and the number `main` returns is the exit code.
+## Run a program {#first}
 
 [first](../../guide/first.vyrn)
 
-Save it as `first.vyrn` and run it:
+Save this as `first.vyrn` and run it with `vyrn run first.vyrn`.
 
-```
-$ vyrn run site/guide/first.vyrn
-hello, Ada
-```
+Execution starts at `main`, and the number that `main` returns becomes the exit code of the process, where 0 means success. Inside a string, `\{name}` is replaced by the value of `name`.
 
-`let` gives a value a name. `\{name}` inside a string puts a value into the text.
-
-`vyrn run` compiles the program to WebAssembly and runs it, and it needs nothing else on your machine. Two more commands matter on the first day:
-
-- `vyrn check first.vyrn` looks for mistakes and runs nothing.
-- `vyrn build first.vyrn` writes a native program. It needs `clang` and two tools that `vyrn update` fetches for a project.
-
-## Functions {#shape}
-
-A function states the type of each parameter, and the type of its result after `->`. Inside a function the compiler works types out, so `let w = 3` needs none.
+## Write a function {#shape}
 
 [firstfn](../../guide/firstfn.vyrn)
 
-Most programs in this guide have this shape: a `demo` function that returns text. The output under the block is what it returned. The run link opens the program in the playground.
+The types of parameters and results are written out. The type of `size` can be left out because `area` returns an `Int64`.
 
-## A little more {#more}
+Most programs in this guide can be edited on the page. Change `area(3, 4)` to `area(5, 6)` and press Run.
 
-This one has a loop, a condition and an array of lines. `0..4` counts 0, 1, 2, 3.
+## Loop and decide {#more}
 
 [temperature](../../guide/temperature.vyrn)
 
-## When it is wrong {#wrong}
+`0..4` contains 0, 1, 2 and 3, without the 4. An `if` with an `else` has a value, which is stored in `note` here. This form replaces the `? :` operator of other languages.
 
-The compiler gives the file, the line, the column and what it expected:
+## Make a mistake {#wrong}
 
-```
+Here `area` is called with a string as its second argument:
+
+```console
 $ vyrn check site/refused/mismatch.vyrn
 site/refused/mismatch.vyrn:8:11: `area` argument 2 expects Int64, found String
 ```
 
-Nothing runs until every mistake is gone. [Every refusal](https://github.com/vyrn-lang/vyrn/blob/main/docs/refusals.md) has a page that explains it.
+The message starts with the file, the line and the column of the mistake. `vyrn check` reports errors without running the program. `vyrn run` reports the same errors and starts the program if there are none.
+
+## Build a native program {#build}
+
+`vyrn build first.vyrn -o first` writes an executable that runs on machines without Vyrn. The build uses `clang` and two more tools, and [Commands](/tooling/commands.html#output) explains how to install them.
 
 ## Where to go next {#next}
 
-- You know Rust, TypeScript or Go: read [Coming from another language](/guide/coming-from.html).
-- You want the language in order: go on to [Values and types](/guide/values.html).
-- You want a web page or a server: read [Web](/web.html).
+- [Values and types](/guide/values.html) is the next chapter.
+- [Coming from another language](/guide/coming-from.html) compares Vyrn with Rust, TypeScript and Go.
+- [A web server](/web/server.html) builds a small HTTP server.

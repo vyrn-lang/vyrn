@@ -12,7 +12,7 @@ import { TlsConnection } from "std/tls"
 type Port = Int64 where value >= 0 && value <= 65535
 
 /// Where a request goes. `authority` is the `Host` header: the host as the URL
-/// spells it, and the port where it is not the scheme's own.
+/// spells it, and the port if it is not the scheme's own.
 export to "./httpclient", "./wsclient" type Address = { export tls: Bool, export host: String, export port: Port, export authority: String, export path: String }
 
 export to "./httpclient", "./wsclient" type Plain = { export socket: Connection }
@@ -30,7 +30,7 @@ export to "./httpclient" fn answerHeadLimit() -> Int64 {
 /// What a connection said: the bytes of `held` from `at` on are not read yet.
 export to "./httpclient", "./wsclient" type Reader = { export wire: Wire, export held: Array<UInt8>, export at: Int64, export heard: Bool }
 
-/// The address `url` names, or `None` where it is not `http://` or `https://`
+/// The address `url` names, or `None` if it is not `http://` or `https://`
 /// with a host. The fragment is dropped, and a byte that no URL holds, such as a
 /// space or one of a character past ASCII, is sent as `%` and its two digits.
 export to "./httpclient", "./wsclient" fn addressOf(url: String) -> Option<Address> {
@@ -107,7 +107,7 @@ export to "./httpclient", "./wsclient" fn requestBytes(method: String, to: Addre
             head = "\{head}\{h.name}: \{h.value}\r\n"
         }
     }
-    // A request that could have a body says where it has none (RFC 9110,
+    // A request that could have a body states that it has none (RFC 9110,
     // section 8.6).
     if body.length > 0 || method == "POST" || method == "PUT" || method == "PATCH" {
         head = "\{head}Content-Length: \{body.length}\r\n"
@@ -251,7 +251,7 @@ export to "./httpclient", "./wsclient" fn answerHead(r: modify Reader) -> Result
     return Err("badResponse")
 }
 
-/// The status in the first line of an answer, `None` where it is no HTTP/1.x
+/// The status in the first line of an answer, `None` if it is no HTTP/1.x
 /// status line (RFC 9112, section 4).
 fn statusOf(line: String) -> Option<Int64> {
     if !(line =~ "HTTP/1\\.[0-9] [1-9][0-9][0-9]( .*)?") {

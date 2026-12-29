@@ -1,33 +1,53 @@
 ---
 title: "Function values and closures"
-description: "Pass a function to a function, store one in a field, and see what a closure keeps."
+description: "Pass a function to another function, store one in a field, and what a closure copies."
 group: "Abstractions"
 order: 4
 ---
 
 ## Pass a function {#lambdas}
 
-`x -> x * 2` is a function without a name. Give it, or a function with a name, to a parameter of type `fn(Int64) -> Int64`.
-
 [lambdas](../../guide/lambdas.vyrn)
 
-- Two parameters need brackets: `(a, b) -> a + b`. So does none: `() -> 1`.
-- A longer body uses braces and `return`: `x -> { let y = x + 1 return y }`.
+`map` takes a parameter of type `fn(Int64) -> Int64`. The argument is the name of a function, or a lambda such as `x -> x * 2`.
 
-The parameter's types come from the place you pass it to.
+A lambda with two parameters, or with none, needs brackets: `(a, b) -> a + b` and `() -> 1`. A body with several statements goes in braces and uses `return`:
+
+```vyrn
+let scaled = nums.map(x -> {
+    let y = x * 10
+    return y + 1
+})
+```
+
+The types of a lambda's parameters come from the call it is passed to.
 
 ## Keep a function {#closures}
 
-A function type can stand in a binding, a field, an array or a map. A function that uses a name from outside keeps a copy of that value, taken where you wrote it.
+A function type can be the type of a variable, a field, an array element or a map value.
 
 [closures](../../guide/closures.vyrn)
 
-A later change to the outer name does not reach the copy. That is also why `makeAdder` may return its function: nothing it needs has gone. Copying a large value has a cost, so take only the field you use, such as `book.id`.
+The lambda in `makeAdder` uses `n`, a variable from outside. Its value is copied into the closure when the closure is created, and a later assignment to that variable has no effect on the closure. For a large record, copy the field you need into a variable first and use that in the lambda.
+
+## Default arguments {#defaults}
+
+A parameter can have a default value, and a call can leave out its last arguments:
+
+[defaults](../../guide/defaults.vyrn)
+
+The default is computed at each call that uses it.
 
 ## Limit what a function may do {#effects}
 
-A parameter can say what the function you give it may do: `f: fn(T) -> R effects alloc + trap`. A function that prints or reads a file is then refused at the call. `std/par` uses this to run your function on several threads safely.
+A function type can list the effects it accepts:
+
+```vyrn
+fn each<T, R>(xs: Array<T>, f: fn(T) -> R effects alloc + trap) -> Array<R>
+```
+
+A function that prints or reads a file has other effects, and passing it to `each` is a compile error. The functions of [std/par](/docs/std/par.html) use this for the jobs they run on several threads.
 
 ## What it costs {#cost}
 
-Every call is a direct call. The compiler knows each function that can reach a parameter, so the program holds no function pointers.
+Function values are compiled to direct calls. The compiler finds every function that can reach a parameter, and the program contains no function pointers.

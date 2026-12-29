@@ -1,49 +1,54 @@
 ---
 title: "Find what is slow"
-description: "Run a program with the profiler, read which function and line cost the most, and compare two runs."
+description: "Find the functions and lines where a program spends its work, and compare two runs."
 group: "Speed"
 order: 1
 ---
 
 ## Measure a run {#run}
 
-This program counts the different words of a text, and it is slower than it should be.
+This program counts the different words of a text with a list it searches again for each word:
 
 [slowwords](../../guide/slowwords.vyrn)
 
-Run it with `--profile`. The program runs as usual, and a report follows. This is the start of it:
+`--profile` prints a report after the output of the program:
 
-```
-vyrn run --profile site/guide/slowwords.vyrn
-
+```console
+$ vyrn run --profile site/guide/slowwords.vyrn
+...
  operations   self  with callees             calls  blocks    bytes  function
 208,081,856  76.7%   208,081,856  76.7%  2,250,000       0        0  runtime$strCmp
  58,542,000  21.6%   266,623,856  98.3%      3,000       0        0  Array.includes
+...
 ```
 
-`self` is the function's own work, and `with callees` adds what it called. Here 98% of the work is in `includes`, which compares each word with every word seen before it. A `Map` finds a word in one step: `seen[w] = true` in place of the search.
+`self` is the work inside the function, and `with callees` includes the functions it calls. `includes` and the string comparisons it makes are 98% of the work: 3,000 calls compare 2,250,000 pairs of words. With a `Map` in place of the array, each word is found in one lookup.
 
-These are counts, not times. They are the same in every run with the same input, so a small change shows. Below this table the report lists the lines that allocate, and the tree of calls.
+The numbers are counts of executed operations. They are the same in each run with the same input, and a difference of a few percent between two versions is real. The report continues with the lines that allocate and the tree of calls.
 
 ## Measure time {#time}
 
-`--profile=time` takes a sample each millisecond instead. Use it when the program waits for files or the network, because a count does not see that.
+`--profile=time` samples the running function once per millisecond. Operation counts do not include time spent waiting for a file or the network, and samples do.
 
 ## Ask about the last run {#ask}
 
-`vyrn profile` answers from the saved run, without running again:
+The last profile is saved. `vyrn profile` reads it without running the program again:
 
-- `vyrn profile app.vyrn --function different` shows one function: who calls it, what it calls, and its lines.
-- `--by bytes` sorts by memory. `--rows 30` shows more.
-- `--json` prints all of it, for a script or an AI agent. `--compare before.json` says what changed since.
-- `-o app.cpuprofile` writes a flame graph that VS Code and Chrome open.
+| Command | Output |
+| --- | --- |
+| `vyrn profile app.vyrn --function different` | the callers, callees and lines of one function |
+| `--by bytes` | the functions sorted by allocated memory |
+| `--rows 30` | more rows |
+| `--compare before.json` | the changes since a saved profile |
+| `--json` | all data, for a script or an AI agent |
+| `-o app.cpuprofile` | a flame graph for VS Code or Chrome |
 
 ## Profile a server {#server}
 
-`vyrn serve --profile=time app.vyrn` measures while it answers. Ask with `vyrn profile app.vyrn` in another terminal. `vyrn test --profile` measures each test.
+Start the server with `vyrn serve --profile=time app.vyrn`, send it requests, and run `vyrn profile app.vyrn` in a second terminal. For tests, use `vyrn test --profile`.
 
 ## Without running {#cost}
 
-`vyrn why --cost app.vyrn` reads the code and lists the lines that allocate, copy, grow an array or keep a run-time check, and says what would remove the check. After a profiled run each line also shows how much it allocated.
+`vyrn why --cost app.vyrn` lists the lines that allocate, copy, grow an array or contain a run-time check, and names the rule that would remove each check. After a profiled run, the list includes the bytes each line allocated.
 
-To time one function, write a [bench block](/tooling/testing.html#bench).
+To measure the time of one function, write a [benchmark](/tooling/testing.html#bench).

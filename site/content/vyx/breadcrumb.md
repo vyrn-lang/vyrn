@@ -1,18 +1,18 @@
 ---
 title: "Breadcrumb"
-description: "The pages above this one, as links, and the name of this one. It has no styles of its own."
+description: "Links to the pages above the current one. The component has no styles."
 group: "Navigation"
 order: 2
 ---
 
 ## Example {#example}
 
-The last entry is the page itself, marked as the current one. A class on the tag styles the trail.
-
 [DocsTrail](../../demos/DocsTrail.vyx)
+
+The last entry is the current page and is marked with `aria-current`. Add a `class` to the tag to style the list.
 
 ## Props {#props}
 
-The trail starts at the top of the site.
+The entries are in order from the start page to the current page.
 
 [Breadcrumb](../../../std/components/Breadcrumb.vyx)

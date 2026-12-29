@@ -1,9 +1,10 @@
-// An import names what it takes. `* as` takes the whole module under one name,
-// and `as` renames one export.
+import { print } from "std/io"
 import * as math from "std/math"
 import { hexEncode as hex } from "std/codecs"
 
-export fn demo() -> String {
-    let clamped = math.clamp(140, 0, 100)
-    return String.join(["clamped \{clamped}", "min     \{math.min(3, 9)}", "hex     \{hex("Hi")}"], "\n")
+fn main() -> Int64 {
+    print(math.clamp(140, 0, 100))
+    print(math.min(3, 9))
+    print(hex("Hi"))
+    return 0
 }

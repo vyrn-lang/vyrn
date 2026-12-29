@@ -46,8 +46,8 @@ import { monotonic } from "std/time"
 export type Listen = { export host: String, export port: Int64 where value >= 0 && value <= 65535 }
 
 /// What a server takes at most: the bytes of a request's body, and in
-/// milliseconds how long a client may take to send a request, how long a
-/// connection stays open with none on it, and how long a server that was asked
+/// milliseconds how long a client may take to send a request, how long a connection
+/// without a request stays open, and how long a server that was asked
 /// to stop waits for its handlers.
 ///
 /// A larger body is refused with 413 on its announced length, before a byte of
@@ -127,7 +127,7 @@ export fn serverStats() -> ServerStats {
 
 /// The bytes that came on connection `c`: none once the client sends no more.
 /// `begins` says that they are a request's first, which the host counts and
-/// answers itself where a rebuild ends this server before it does.
+/// answers itself if a rebuild ends this server before it does.
 fn receive(c: consume String, begins: Bool) -> Array<UInt8> {
     let f = await askSocket(field("read") + field(c) + field(""), bytes(if begins { "request" } else { "" }))
     return if fieldText(f, 0) == "ok" { fieldBytes(f, 1) } else { [] }
@@ -152,7 +152,7 @@ fn listening(at: Listen) -> Result<Fields, NetError> {
 }
 
 /// Listens at `at` and answers each request with `handler` until the program is
-/// asked to stop, then returns 0. Where it cannot listen, it says why on
+/// asked to stop, then returns 0. If it cannot listen, it says why on
 /// standard error and returns 1. Both are exit codes.
 export fn serve(handler: consume fn(Request) -> Response, at: Listen) -> Int64 {
     return await serveWithin(handler, at, usualLimits())
@@ -228,7 +228,7 @@ fn finish() {
     }
 }
 
-/// `serve` where the command line says: `--port N`, 8080 without it, `--host
+/// `serve` with the settings of the command line: `--port N`, 8080 without it, `--host
 /// ADDRESS`, `127.0.0.1` without it, and `--max-body BYTES`, 8 MiB without it. A program with a `handle` and no
 /// `main` starts here.
 export fn serveArgs(handler: consume fn(Request) -> Response) -> Int64 {
@@ -282,7 +282,7 @@ fn connection(c: consume String, client: consume ClientAddress) {
 }
 
 /// The running task reads and answers the requests of connection `c`, and waits
-/// for the next one where `idle`.
+/// for the next one if `idle`.
 fn talks(c: String, idle: Bool) {
     if let Some(h) = held[c] {
         held[c.copy()] = Held { client: h.client.copy(), talk: runningTask(), idle: idle, handler: 0 }
@@ -291,7 +291,7 @@ fn talks(c: String, idle: Bool) {
 
 /// Reads the next request of connection `c`, which starts with the bytes `sent`,
 /// and answers it. The client has `limit` milliseconds to start one. Answers
-/// the bytes that came after the request, or `None` where the connection ends.
+/// the bytes that came after the request, or `None` if the connection ends.
 fn converse(c: consume String, id: Int64, sent: consume Array<UInt8>, limit: Int64) -> Option<Array<UInt8>> {
     let mut first = sent
     talks(c, first.length == 0)
@@ -427,7 +427,7 @@ fn answers(line: String, status: Int64, note: String) {
 }
 
 /// Answers `req` on connection `c`, and says so in a line on standard error.
-/// Answers whether the connection stays open, which it does where `keeps` says
+/// Answers whether the connection stays open, which it does if `keeps` says
 /// so, the response's length is known and the client took it.
 fn respond(c: String, id: Int64, req: consume Request, keeps: Bool) -> Bool {
     let method = req.method.copy()
@@ -482,7 +482,7 @@ fn isHtml(kind: String) -> Bool {
     return kind.startsWith("text/html")
 }
 
-/// `r` with `tail` after its body where it is an HTML page. It loses its
+/// `r` with `tail` after its body if it is an HTML page. It loses its
 /// validators then: they name the page without the tail.
 fn tailed(r: consume Response, tail: String) -> Response {
     if tail == "" || !isHtml(r.contentType) {

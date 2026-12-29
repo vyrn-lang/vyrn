@@ -25,14 +25,14 @@ gen fn grammarItem(label: String, kind: String, detail: String, from: Int64) -> 
     ])
 }
 
-/// What the grammar at `path` refuses: the report `syntax` gives where it does not
+/// What the grammar at `path` refuses: the report `syntax` gives if it does not
 /// load or does not lower, at its line and column. `root` is the same path.
 export gen fn vyrnCheckGrammar(root: String, path: String) -> Code {
     return syntax(path)
 }
 
 /// The head of the rule a reference at 1-based `line` and `col` of the grammar at
-/// `path` names, as a `path:line:col` anchor, or "" where the name is no rule.
+/// `path` names, as a `path:line:col` anchor, or "" if the name is no rule.
 export gen fn vyrnDefinitionGrammar(root: String, path: String, line: Int64, col: Int64) -> String {
     let at = grammarTarget(grammarLines(path), line, col)
     if at == 0 {

@@ -27,7 +27,7 @@ Compresses `data` to one frame with its size and its checksum.
 fn unzstd(data: Array<UInt8>, most: Int64) -> Result<Array<UInt8>, InflateError>
 ```
 
-Decompresses `data` to at most `most` bytes, its frames joined where it
+Decompresses `data` to at most `most` bytes, its frames joined if it
 has several. A few compressed bytes can hold many thousand times as many,
 so choose `most` for data from outside. Data that needs a dictionary is
 `Damaged`.

@@ -180,7 +180,7 @@ fn hex2(b: UInt8) -> String {
 }
 
 /// `s` as a quoted JSON string literal. Escapes `"`, `\` and the C0 controls
-/// (short forms where JSON has one, `\u00XX` otherwise); passes other UTF-8
+/// (short forms if JSON has one, `\u00XX` otherwise); passes other UTF-8
 /// through raw.
 fn emitString(s: String) -> String {
     let ba = bytes(s)
@@ -518,7 +518,7 @@ gen fn jsonRecordOf(t: TypeArg, i: Int64) -> Int64 {
     return if n.kind == "where" { jsonRecordOf(t, n.args[0]) } else { i }
 }
 
-/// Pushes each field of the record `n` into a new `fs`: read off `v`, or where
+/// Pushes each field of the record `n` into a new `fs`: read off `v`, or if
 /// `n` is a union's member off the binders of its pattern, which binds no
 /// field with one value.
 gen fn jsonFields(t: TypeArg, n: TypeNode, bound: Bool) -> Code {
@@ -568,7 +568,7 @@ gen fn jsonLiteral(t: TypeArg, n: TypeNode) -> Code {
     return vyrn"VyrnRt_JNum(\{text})"
 }
 
-/// One match arm for a member of a union of records: its record where a field
+/// One match arm for a member of a union of records: its record if a field
 /// tells the members apart (`flat`), else `{"Tag":{..}}`, and `"Tag"` for a
 /// record with no field. `tag` is the record as generated code names it.
 gen fn jsonCase(t: TypeArg, m: TypeMember, tag: Code, flat: Bool) -> Code {
@@ -603,8 +603,8 @@ gen fn jsonVariant(t: TypeArg, m: TypeMember, tag: Code) -> Code {
 
 /// A cursor over one document, which `std/jsonread`'s functions read. It is
 /// declared here so that `fromJson`'s generated decoders can name it. `depth`
-/// counts the arrays and objects open at `pos`; `err` is the refusal, `""`
-/// while there is none.
+/// counts the arrays and objects open at `pos`; `err` is the refusal, or `""` if nothing
+/// was refused.
 export type JsonReader = { export src: String, export n: Int64, export pos: Int64, export depth: Int64, export err: String }
 
 test "emits compact JSON with correct escaping" {

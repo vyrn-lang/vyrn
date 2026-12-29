@@ -1,32 +1,34 @@
 ---
 title: "Splitter"
-description: "Two panes with a bar between them that the reader moves with the pointer or the arrow keys."
+description: "Two panes with a bar between them that can be moved."
 group: "Content"
 order: 12
 ---
 
 ## Example {#example}
 
-The slot `start` is the first pane, and the rest is the second.
-
 [MailPanes](../../demos/MailPanes.vyx)
+
+The slot `start` is the first pane, and the rest of the content is the second.
 
 ## Keyboard {#keyboard}
 
-The arrow keys move the bar by a twentieth of the whole, and Home and End go to its bounds. A screen reader says the share of the first pane in percent.
+The arrow keys move the bar by 5% of the width. Home and End move it to its limits. A screen reader reads the size of the first pane in percent.
 
 ## Sizes {#sizes}
 
-`share` takes `1/4`, `1/3`, `1/2`, `2/3` and `3/4`, and any other does not compile. The styles hold these shares, so the panes stand right before a script runs. With `stacked`, the panes stand one over the other, and the splitter needs a height from your styles. A splitter inside a pane makes three.
+`share` is the size of the first pane at the start: `1/4`, `1/3`, `1/2`, `2/3` or `3/4`. Another value is a compile error. These sizes are part of the stylesheet, and the panes have the right size before the script has loaded.
+
+With `stacked`, the panes are above each other, and the splitter needs a height from your styles. For three panes, put a splitter into a pane.
 
 ## Props {#props}
 
-`label` names the bar, so say what the first pane holds.
+`label` is the name of the bar for a screen reader. Describe the first pane.
 
 [Splitter](../../../std/uikit/Splitter.vyx)
 
 ## Without styles {#base}
 
-The same panes for your own styles.
+For your own CSS, use `Splitter` from `std/components`.
 
 [Splitter](../../../std/components/Splitter.vyx)

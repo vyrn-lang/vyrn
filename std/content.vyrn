@@ -40,8 +40,8 @@ export type Embed = { export label: String, export target: String }
 /// and its target as the page writes it.
 export type ContentBlock = Prose | Embed
 
-/// A `##` heading, the fragment that names it, and what stands under it. The
-/// blocks before the first heading are a section with neither.
+/// A `##` heading, the fragment that names it, and what stands under it. The blocks
+/// before the first heading are a section without a heading and without a fragment.
 export type Section = { export anchor: String, export heading: String, export blocks: Array<ContentBlock> }
 
 /// A page whose header is an `H`: its path, its header, and its sections in order.
