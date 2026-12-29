@@ -57,7 +57,7 @@ In JSON, a map with string keys is an object. See [JSON and validation](/guide/j
 
 [mapwork](../../guide/mapwork.vyrn)
 
-1. `impl Eq for Seat` A record can be a key after these two lines. Neither needs a body.
+1. `Map<Seat, String>` A record is a key if all its fields can be.
 2. `?? 0` The count of a word that appears for the first time.
 3. `counts.entries()` The keys with their values. `for word in counts` visits the keys alone.
 4. `taken.has(` Tests for a key. `taken.remove(k)` removes one.

@@ -40,7 +40,7 @@ Failures and missing values are ordinary results of a function:
 | `struct User { name: String }` | `type User = { name: String }` |
 | `enum Shape { .. }` | `type Shape = Circle \| Square`, a union of record types |
 | `trait` | `protocol` |
-| `#[derive(PartialEq)]` | `impl Eq for User {}` |
+| `#[derive(PartialEq, Debug, Hash)]` | nothing: a type has these when its fields do |
 | `&T`, `&mut T`, `T` as a parameter | no word, `modify`, `consume` |
 | `x.clone()` | `x.copy()` |
 | `Vec<T>`, `HashMap<K, V>` | `Array<T>`, `Map<K, V>`, which keeps insertion order |

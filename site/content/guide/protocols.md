@@ -16,20 +16,27 @@ order: 1
 
 A separate `label` is compiled for each type, with a direct call to the right `pretty`.
 
-## Show, Eq and an impl with no body {#derive}
+## Show, Eq and Hashable for free {#derive}
 
-Three protocols connect a type to the language:
+Three protocols connect a type to the language. A type has each of them if all its fields do, and no `impl` is needed:
 
-| Protocol | Used by | Without a body |
+| Protocol | Used by | Without an `impl` |
 | --- | --- | --- |
-| `Show` | `print` and `\{..}` in a string | no |
-| `Eq` | `==` and `!=` | yes |
-| `Hashable` | [map keys](/guide/collections.html#mapwork) | yes |
+| `Show` | `print` and `\{..}` in a string | `Point { x: 3, y: 4 }` |
+| `Eq` | `==` and `!=` | compares each field |
+| `Hashable` | [map keys](/guide/collections.html#mapwork) | uses each field |
+
+Write an `impl` to choose something else:
 
 [derive](../../guide/derive.vyrn)
 
-1. `fn toString` The text of a point.
-2. `impl Eq for Point {}` Has no body. The comparison is generated from the fields.
+1. `impl Show for Point` Replaces the usual text.
+2. `here == Point(3, 4)` No `impl Eq` is needed.
+
+Two rules apply:
+
+- If a type has its own `Eq`, it needs its own `Hashable` too. Equal keys have to have equal hashes.
+- A type with private fields is compared and printed only in its own file. Write the `impl` there to allow it elsewhere.
 
 ## Your type in a for loop {#iterate}
 

@@ -1,0 +1,30 @@
+// A declaration met again inside itself at another argument is no growth where
+// the types end. The last line shows that the file is checked.
+import { print } from "std/io"
+
+type Box<T> = { v: T }
+
+type Page = { b: Box<Array<Int64>> }
+
+type Triple<T> = { b: Box<(T, T, T)> }
+
+type Swap<A, B> = { a: A, b: B, next: Option<Swap<B, A>> }
+
+type Row<N: Int64> = { v: Int64, next: Option<Row<N>>, cell: Option<Cell<N + 1>> }
+
+type Cell<N: Int64> = { v: Int64 }
+
+type Tree<T> = { v: T, kids: Array<Tree<T>>, one: Option<Tree<Int64>> }
+
+fn d(x: Box<Page>, y: Swap<Int64, String>, z: Box<Triple<Int64>>, t: Tree<Array<String>>) {
+    print(x)
+    print(y)
+    print(z)
+    print(t)
+}
+
+fn e(x: Row<1>, y: Row<1>) -> Bool { return x == y }
+
+fn main() -> Int64 {
+    return "x"
+}

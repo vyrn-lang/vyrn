@@ -50,7 +50,15 @@ When a field of `User` changes its type, the derived types follow. Two more form
 
 ## Compare records {#equality}
 
-`==` on a record needs `impl Eq for User {}`. The impl has no body, and the generated comparison goes field by field. [Protocols](/guide/protocols.html#derive) has an example.
+Records work with these three without an `impl`, if all their fields do:
+
+| Code | Effect |
+| --- | --- |
+| `a == b` | compares field by field |
+| `print(ada)` | prints `User { name: Ada, age: 36 }` |
+| `Map<User, String>` | uses the record as a key |
+
+A record that contains a function has none of them. [Protocols](/guide/protocols.html#derive) shows how to choose your own.
 
 ## Values without a name {#tuples}
 
@@ -61,7 +69,9 @@ A tuple groups values by position. It suits a function that returns two results:
 1. `let (boxes, left)` Takes the tuple apart.
 2. `both.1` The second value.
 
-Tuples have no `==` and no JSON form. For more than two or three values, a record with named fields is easier to read.
+Tuples can be compared, printed and used as map keys. They have no JSON form.
+
+For more than two or three values, a record with named fields is easier to read.
 
 ## A field worked out on demand {#lazy}
 
