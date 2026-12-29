@@ -61,8 +61,8 @@ pub enum Scalar {
     Text(String),
 }
 
-/// The text of a value ends with `…` once it is this long; its parts still open.
-const TEXT: usize = 160;
+/// The [`View::most`] of a debugger, whose values open into their parts.
+pub const LINE: usize = 160;
 
 /// The most bytes of a string its text shows.
 const STRING: u64 = 1 << 16;
@@ -70,6 +70,8 @@ const STRING: u64 = 1 << 16;
 /// A stopped program's memory and its types.
 pub struct View<'a> {
     pub memory: &'a [u8],
+    /// The text of a value ends with `…` once it is this long.
+    pub most: usize,
     pub types: &'a HashMap<String, TypeDecl>,
     pub spellings: &'a Spellings,
 }
@@ -117,7 +119,7 @@ impl View<'_> {
         self.spellings.unlinked(ty.to_string())
     }
 
-    /// Writes `v`, cut at [`TEXT`].
+    /// Writes `v`, cut at [`View::most`].
     pub fn text(&self, v: &Value) -> String {
         let mut out = String::new();
         self.write(v, &mut out, 0);
@@ -125,7 +127,7 @@ impl View<'_> {
     }
 
     fn write(&self, v: &Value, out: &mut String, depth: usize) {
-        if out.len() > TEXT || depth > 8 {
+        if out.len() > self.most || depth > 8 {
             out.push('…');
         } else if self.write_whole(v, out, depth).is_err() {
             out.push_str("<unreadable>");
@@ -140,7 +142,7 @@ impl View<'_> {
                 Scalar::Bool(b) => _ = write!(out, "{b}"),
                 Scalar::Text(s) => {
                     out.push('"');
-                    match s.char_indices().nth(TEXT).filter(|_| depth > 0) {
+                    match s.char_indices().nth(self.most).filter(|_| depth > 0) {
                         Some((cut, _)) => {
                             vyrn_frontend::codec::escape_into(&s[..cut], out);
                             out.push('…');
@@ -232,7 +234,7 @@ impl View<'_> {
             if i > 0 {
                 out.push_str(", ");
             }
-            if out.len() > TEXT {
+            if out.len() > self.most {
                 out.push('…');
                 break;
             }

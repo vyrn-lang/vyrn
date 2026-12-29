@@ -83,6 +83,7 @@ mod recheck;
 mod refusaldoc;
 mod refusals;
 mod reload;
+mod repl;
 mod reproducible;
 mod reserved;
 mod roles;

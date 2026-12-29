@@ -23,6 +23,7 @@ pub mod fmt;
 pub mod foreign;
 pub mod gen;
 pub mod hash;
+pub mod held;
 pub mod laws;
 pub mod layout;
 pub mod lexer;

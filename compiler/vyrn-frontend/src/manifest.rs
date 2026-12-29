@@ -968,6 +968,11 @@ pub fn profile_dir() -> PathBuf {
     Path::new(&home()).join(".vyrn/cache/profile")
 }
 
+/// What was entered at the prompt of `vyrn repl`: `~/.vyrn/repl-history`.
+pub fn repl_history() -> PathBuf {
+    Path::new(&home()).join(".vyrn/repl-history")
+}
+
 /// This build's part of the generator cache: `<gen>/<build>/`, where
 /// `<build>` is 32 hex digits of the sha256 of
 /// [`crate::gen::compiler_identity`]. Every persisted entry, generator output

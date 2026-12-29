@@ -54,6 +54,11 @@ pub(crate) fn case_name(ty: &Type, protocol: &str) -> String {
     format!("{ty} as {WORD}{protocol}")
 }
 
+/// Whether `name` is a [`case_name`].
+pub(crate) fn is_case(name: &str) -> bool {
+    name.contains(" as any ")
+}
+
 /// The case of `to` that holds a value of `from`; `None` where `to` is no
 /// `any P`, or no value of `from` enters it.
 pub fn case(from: &Type, to: &Type, types: &dyn Decls) -> Option<String> {
@@ -65,7 +70,7 @@ pub fn case(from: &Type, to: &Type, types: &dyn Decls) -> Option<String> {
 /// no such case.
 pub fn held<'a>(m: &Type, types: &'a dyn Decls) -> Option<&'a Type> {
     let Type::Named(n) = m else { return None };
-    n.contains(" as any ").then_some(())?;
+    is_case(n).then_some(())?;
     match &types.decl(n)?.base {
         Type::Record(fs) => fs.first().map(|f| &f.ty),
         _ => None,

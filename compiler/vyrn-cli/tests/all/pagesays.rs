@@ -1,6 +1,7 @@
 //! Runs each `$ vyrn ..` line of a code block under `site/content/` at the
 //! repository root and holds the block to what the command prints. A line that
-//! is `...` stands for any number of lines.
+//! is `...` stands for any number of lines, and one that begins `1> ` is typed into the
+//! command at its prompt.
 //!
 //! A program of `site/guide/` with a `.stdout` beside it is held to that file, which
 //! the page shows as its output. `VYRN_PIN=write` records the files again.
@@ -38,6 +39,12 @@ fn shown(page: &str) -> Vec<(&str, Vec<&str>)> {
     out
 }
 
+/// What a reader types on `line`, after a prompt such as `12> `.
+fn typed(line: &str) -> Option<&str> {
+    let (n, text) = line.split_once("> ")?;
+    (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then_some(text)
+}
+
 /// Whether `want` reads as `got`, where a `...` of `want` skips any lines.
 fn reads(want: &[&str], got: &[&str]) -> bool {
     match want {
@@ -58,10 +65,16 @@ fn a_page_prints_what_its_command_prints() {
     let (mut ran, mut wrong) = (0, String::new());
     for page in &pages {
         let text = norm(&std::fs::read(page).expect("the page reads"));
-        for (cmd, want) in shown(&text) {
+        for (cmd, mut want) in shown(&text) {
             ran += 1;
-            let ran = vyrn().current_dir(&root).args(cmd.split(' ')).output();
-            let ran = ran.expect("vyrn runs");
+            let dir = scratch("pagesays");
+            let input = dir.join("typed");
+            let typed: Vec<&str> = want.iter().filter_map(|l| typed(l)).collect();
+            std::fs::write(&input, typed.join("\n")).expect("the input is written");
+            want.retain(|l| self::typed(l).is_none());
+            let mut run = vyrn();
+            run.args(cmd.split(' '));
+            let ran = run_io(run, &root, &input);
             let got = norm(&ran.stdout) + &norm(&ran.stderr);
             // A page shows no blank line at the end of a block.
             if !reads(&want, &got.trim_end().lines().collect::<Vec<_>>()) {
