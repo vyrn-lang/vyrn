@@ -5,10 +5,12 @@
 //! [`open`]), the check oracle's import, and the resident instance `serve`
 //! answers on.
 
+use crate::debugger::Session;
 use crate::ops::Net;
 use crate::sampler::{self, Sampler, Ticker};
 use crate::workers::{self, Crew, Hand, Image};
 use std::collections::BTreeSet;
+use std::future::Future;
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
@@ -90,6 +92,8 @@ pub struct Run {
     /// Leaves every job of `std/par` to the workers, where the program otherwise runs one that
     /// none has taken: a test counts [`Outcome::jobs`] on a machine that schedules them late.
     pub patient: bool,
+    /// The session of `vyrn debug` the module runs under.
+    pub debugger: Option<Session>,
 }
 
 /// Where a server's profile goes.
@@ -113,9 +117,10 @@ impl Record {
 
 impl Run {
     fn gauge(&self) -> Gauge {
-        match self.sampled {
-            true => Gauge::Time,
-            false => Gauge::None,
+        match (&self.debugger, self.sampled) {
+            (Some(_), _) => Gauge::Debug,
+            (None, true) => Gauge::Time,
+            (None, false) => Gauge::None,
         }
     }
 }
@@ -131,7 +136,7 @@ pub struct Meter {
 }
 
 /// This host's state beside WASI's.
-struct Extra {
+pub struct Extra {
     /// The check oracle's rows: line `k` of the module's `vyrn:sites` section is site `k`'s, and
     /// line 0 the table's address.
     checks: Arc<Vec<String>>,
@@ -143,9 +148,11 @@ struct Extra {
     /// The worker instances `std/par` starts jobs on; none in a worker, and none in a measured
     /// run ([`Compiled::crew`]).
     crew: Option<Crew>,
+    /// Whether a debugger may stop the module ([`enter`]).
+    debugged: bool,
 }
 
-type Host = wasi::Guest<Extra>;
+pub type Host = wasi::Guest<Extra>;
 
 /// The host operations a waiting module started and the host has not woken, and the clock
 /// their deadlines read. The host owns the event loop ([`settle_waits`]); the module's run queue
@@ -387,7 +394,7 @@ fn settle_waits(store: &mut Store<Host>, inst: &wasmtime::Instance) -> wasmtime:
         let mut out = [Val::I32(0)];
         if !store.data().x.waits.net.sockets.listening() {
             from_host(store, inst);
-            wake.call(&mut *store, &args, &mut out)?;
+            enter(store, wake, &args, &mut out)?;
         } else if let Err((e, task)) = guarded(store, inst, entry, wake, &args, &mut out) {
             if task < 0 {
                 return Err(e);
@@ -415,6 +422,21 @@ impl Entry {
     }
 }
 
+/// Calls `f`. A module a debugger may stop runs on a stack of its own, which it is stopped
+/// on, so its call is a future; nothing but the module is waited for.
+fn enter(store: &mut Store<Host>, f: Func, args: &[Val], out: &mut [Val]) -> wasmtime::Result<()> {
+    if !store.data().x.debugged {
+        return f.call(&mut *store, args, out);
+    }
+    let mut ran = std::pin::pin!(f.call_async(&mut *store, args, out));
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    loop {
+        if let std::task::Poll::Ready(r) = ran.as_mut().poll(&mut cx) {
+            return r;
+        }
+    }
+}
+
 /// One call of `f` into the instance. A trap abandons the frames and regions the call took, so
 /// after one this restores the stack pointer and the nesting word it read before, and in a
 /// module that waits hands the task that trapped to `__vyrn_trapped`, which forgets it and its
@@ -437,16 +459,18 @@ fn guarded(
     });
     let top = stack_top(store, inst);
     from_host(store, inst);
-    let ran = f.call(&mut *store, args, out);
+    let ran = enter(store, f, args, out);
     let ran = ran.map_err(|e| settle(e, store, inst, top));
     ran.map_err(|e| {
         if let Some((sp, top, at, mem, nesting)) = saved {
             let _ = sp.set(&mut *store, top);
             mem.data_mut(&mut *store)[at..at + 4].copy_from_slice(&nesting);
         }
-        let trapped = inst.get_typed_func::<(), i64>(&mut *store, TRAPPED);
-        let host = trapped.and_then(|t| t.call(&mut *store, ()));
-        (e, host.unwrap_or(0))
+        let mut host = [Val::I64(0)];
+        if let Some(trapped) = inst.get_func(&mut *store, TRAPPED) {
+            let _ = enter(store, trapped, &[], &mut host);
+        }
+        (e, host[0].i64().unwrap_or(0))
     })
 }
 
@@ -457,9 +481,13 @@ fn guest_string(
     inst: &wasmtime::Instance,
     bytes: &[u8],
 ) -> wasmtime::Result<i32> {
-    let malloc = inst.get_typed_func::<i64, i32>(&mut *store, "__vyrn_malloc")?;
+    let malloc = (inst.get_func(&mut *store, "__vyrn_malloc"))
+        .ok_or_else(|| wasmtime::Error::msg("the module exports no __vyrn_malloc"))?;
     from_host(store, inst);
-    let base = malloc.call(&mut *store, i64::from(STR_HDR) + bytes.len() as i64)?;
+    let size = i64::from(STR_HDR) + bytes.len() as i64;
+    let mut base = [Val::I32(0)];
+    enter(store, malloc, &[Val::I64(size)], &mut base)?;
+    let base = base[0].unwrap_i32();
     let mem = (store.data().wasi.mem).ok_or_else(|| wasmtime::Error::msg("no memory"))?;
     place_string(mem.data_mut(&mut *store), base, bytes)
         .ok_or_else(|| wasmtime::Error::msg("the guest's memory is too small for the String"))
@@ -501,16 +529,28 @@ pub enum Gauge {
     Fuel,
     /// The epoch counter a [`Sampler`] samples at.
     Time,
+    /// The instructions a [`Session`] stops at, and the epoch counter that makes it look
+    /// at what the editor asked.
+    Debug,
+}
+
+/// Makes a module under [`Gauge::Debug`] look at what its [`Session`] asks.
+pub fn interrupt() {
+    engine(Gauge::Debug).increment_epoch();
 }
 
 /// One engine per process and gauge.
 fn engine(gauge: Gauge) -> &'static Engine {
-    static ENGINES: [std::sync::OnceLock<Engine>; 3] = [const { std::sync::OnceLock::new() }; 3];
+    static ENGINES: [std::sync::OnceLock<Engine>; 4] = [const { std::sync::OnceLock::new() }; 4];
     ENGINES[gauge as usize].get_or_init(|| {
         let mut cfg = wasmtime::Config::new();
         cfg.consume_fuel(gauge == Gauge::Fuel);
         if gauge == Gauge::Time {
             Sampler::engine(&mut cfg);
+        }
+        if gauge == Gauge::Debug {
+            cfg.epoch_interruption(true);
+            cfg.guest_debug(true);
         }
         cfg.max_wasm_stack(vyrn_frontend::trap::WASM_STACK_BYTES);
         // wasmtime refuses a wasm stack larger than the async one.
@@ -528,7 +568,7 @@ pub fn engine_trap(e: &wasmtime::Error) -> Option<String> {
 /// The wording of a trap the program did not spell: a stack overflow as
 /// [`vyrn_frontend::trap::STACK_EXHAUSTED`], anything else as the engine's
 /// first line.
-fn host_trap(e: &wasmtime::Error) -> String {
+pub fn host_trap(e: &wasmtime::Error) -> String {
     match e.downcast_ref::<wasmtime::Trap>() {
         Some(wasmtime::Trap::StackOverflow) => vyrn_frontend::trap::STACK_EXHAUSTED.to_string(),
         _ => first_line(&format!("{e:?}")).to_string(),
@@ -564,10 +604,10 @@ fn settle(
     if !overflow {
         return e;
     }
-    let export = inst.get_typed_func::<(), ()>(&mut *store, vyrn_codegen::wasm::OVERFLOW_EXPORT);
+    let export = inst.get_func(&mut *store, vyrn_codegen::wasm::OVERFLOW_EXPORT);
     match (sp, top, export) {
-        (Some(sp), Some(top), Ok(f)) if sp.set(&mut *store, top.into()).is_ok() => {
-            f.call(&mut *store, ()).err().unwrap_or(e)
+        (Some(sp), Some(top), Some(f)) if sp.set(&mut *store, top.into()).is_ok() => {
+            enter(store, f, &[], &mut []).err().unwrap_or(e)
         }
         _ => wasmtime::Trap::StackOverflow.into(),
     }
@@ -597,12 +637,10 @@ pub fn run(bytes: &[u8], run: Run) -> Result<Outcome, String> {
     let instantiated = spent(&store);
     let translate = module.translate;
     let instantiate = clock.elapsed().saturating_sub(translate);
-    let start = inst
-        .get_typed_func::<(), ()>(&mut store, "_start")
-        .map_err(|e| format!("_start: {e}"))?;
+    let start = (inst.get_func(&mut store, "_start")).ok_or("the module exports no _start")?;
     let clock = std::time::Instant::now();
     let top = stack_top(&mut store, &inst);
-    let ran = (start.call(&mut store, ())).and_then(|()| settle_waits(&mut store, &inst));
+    let ran = enter(&mut store, start, &[], &mut []).and_then(|()| settle_waits(&mut store, &inst));
     let code = match wasi::exit_code(ran.map_err(|e| settle(e, &mut store, &inst, top))) {
         Ok(code) => code,
         // A trap the program did not spell (`unreachable`, an out-of-bounds
@@ -659,6 +697,9 @@ fn open(
         capture_stderr: run.capture_stderr,
         // A budget nothing exhausts: the counter is read, never a stop.
         fuel: (module.gauge == Gauge::Fuel).then_some(u64::MAX),
+        console: run.debugger.clone().map(|session| -> wasi::Console {
+            Arc::new(move |stream, bytes| session.wrote(stream, bytes))
+        }),
     };
     let extra = Extra {
         checks: module.checks.clone(),
@@ -671,6 +712,7 @@ fn open(
         }),
         info: module.info.clone(),
         crew,
+        debugged: run.debugger.is_some(),
     };
     let gen = gen.unwrap_or_default();
     let mut ticker = None;
@@ -771,8 +813,19 @@ fn open(
             if module.gauge == Gauge::Time {
                 ticker = Some(sampler::arm(store, sampled));
             }
+            if module.gauge == Gauge::Debug {
+                // Nothing stops the module before it runs.
+                store.set_epoch_deadline(u64::MAX / 2);
+            }
         },
     )?;
+    if let Some(session) = &run.debugger {
+        store.set_debug_handler(session.clone());
+        store.epoch_deadline_async_yield_and_update(1);
+        store.set_epoch_deadline(1);
+        // A request may have come before the deadline was set.
+        interrupt();
+    }
     store.data_mut().x.sampler = ticker.map(|t| (Sampler::new(), t));
     Ok((store, inst))
 }
@@ -1387,6 +1440,46 @@ fn leb(b: &[u8], at: &mut usize) -> usize {
     }
     v
 }
+
+/// How many functions `bytes` imports, and where the body of each of its own begins. It
+/// trusts the bytes as [`section`] does.
+pub fn bodies(bytes: &[u8]) -> (u32, Vec<u32>) {
+    let (mut imports, mut out) = (0, Vec::new());
+    let mut at = 8;
+    while at < bytes.len() {
+        let id = bytes[at];
+        at += 1;
+        let size = leb(bytes, &mut at);
+        let end = at + size;
+        match id {
+            IMPORTS => {
+                for _ in 0..leb(bytes, &mut at) {
+                    for _name in 0..2 {
+                        at += leb(bytes, &mut at);
+                    }
+                    debug_assert_eq!(bytes[at], 0, "every import is a function");
+                    at += 1;
+                    leb(bytes, &mut at);
+                    imports += 1;
+                }
+            }
+            CODE => {
+                for _ in 0..leb(bytes, &mut at) {
+                    let size = leb(bytes, &mut at);
+                    out.push(at as u32);
+                    at += size;
+                }
+            }
+            _ => {}
+        }
+        at = end;
+    }
+    (imports, out)
+}
+
+/// The sections [`bodies`] reads, by id.
+const IMPORTS: u8 = 2;
+const CODE: u8 = 10;
 
 /// The payload of the custom section `name`. The walk trusts the bytes: the caller passes a
 /// module the engine validated or the compiler wrote.

@@ -3083,6 +3083,13 @@ fn normalize_in(t: &Type, types: &HashMap<String, TypeDecl>, inside: Option<&Ins
     }
 }
 
+/// Whether a `Map` holds each key of type `ty` behind its hash, eight bytes before it: a
+/// record or a union that is not its own bytes ([`key_packs`]).
+pub fn key_hashed(ty: &Type, types: &dyn Decls) -> bool {
+    let t = resolved(ty, types);
+    matches!(*t, Type::Record(_) | Type::Enum(_)) && key_packs(&t, types) != Some(true)
+}
+
 /// Whether a `Map` key of the resolved type `ty` is its bytes: integers,
 /// `Bool`, records of such and fieldless enums, which a map packs and hashes
 /// inline. Any other key is hashed and compared through its `Hashable` and

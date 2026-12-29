@@ -3,6 +3,7 @@
 //! programs through one host.
 
 pub mod clib;
+pub mod debugger;
 pub mod gpu;
 pub mod ops;
 mod poll;
