@@ -95,6 +95,7 @@ pub fn repl_cmd(call: &Call) -> Outcome {
         };
         // Before the entry runs, which may end this process.
         let _ = editor.append_history(&history);
+        entries::ready();
         RUNNING.store(true, Ordering::Relaxed);
         let turn = answer(&p, &mut session, &entry);
         RUNNING.store(false, Ordering::Relaxed);
@@ -187,6 +188,7 @@ fn show(answers: &[Answer]) -> Turn {
                 eprintln!("{why}");
                 turn = Turn::Failed;
             }
+            Answer::Stopped => println!("stopped"),
             Answer::Failed => turn = Turn::Failed,
         }
     }
@@ -213,8 +215,8 @@ fn is_open(entry: &str) -> bool {
 /// Whether an entry runs, which Ctrl-C then ends.
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
-/// Ends the entry that runs. The second time, or with none, ends the process: an entry that
-/// waits, as for a reply, does not look.
+/// Ends the entry that runs. The second time, or with none, ends the process: an entry inside a
+/// call of the host's, such as a read of a file, does not look.
 extern "C" fn interrupted(_: i32) -> i32 {
     extern "C" {
         fn _exit(code: i32) -> !;

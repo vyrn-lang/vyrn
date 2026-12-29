@@ -2,6 +2,7 @@
 //! ([`vyrn_codegen::session`]).
 
 use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 use vyrn_codegen::session::{owner, IMPORTS, WORD};
 use wasmtime::{Memory, MemoryType};
 
@@ -23,8 +24,26 @@ pub enum Ended {
     Stopped,
 }
 
-/// Ends the entry that runs. It only adds to a counter, so a signal handler may call it.
+/// Whether [`stop`] was called since [`ready`].
+static STOPPED: AtomicBool = AtomicBool::new(false);
+
+/// How often a wait of the host's looks at [`stopped`]: a signal handler may not ring a bell
+/// ([`crate::ops::Bell`]), which allocates.
+pub(super) const LOOK: std::time::Duration = std::time::Duration::from_millis(50);
+
+pub(super) fn stopped() -> bool {
+    STOPPED.load(Ordering::Relaxed)
+}
+
+/// Lets entries run after a [`stop`].
+pub fn ready() {
+    STOPPED.store(false, Ordering::Relaxed);
+}
+
+/// Ends the entry that runs, or that waits, and each one until [`ready`]. It only stores two
+/// numbers, so a signal handler may call it.
 pub fn stop() {
+    STOPPED.store(true, Ordering::Relaxed);
     engine(Gauge::Stop).increment_epoch();
 }
 
@@ -39,6 +58,7 @@ impl Entries {
             info: Arc::default(),
             crew: None,
             debugged: false,
+            stops: true,
             entries: Vec::new(),
         };
         let gen = vyrn_genwasm::GenState::default();
@@ -75,6 +95,10 @@ impl Entries {
             .grow(&mut *store, short)
             .map_err(|e| format!("memory: {e}"))?;
         store.set_epoch_deadline(1);
+        // A stop before that moved no deadline of this entry.
+        if stopped() {
+            return Ok(Ended::Stopped);
+        }
         let pre = wasi::linked(&module.module, &policy, |linker| {
             link_host(linker, &module, foreign.as_ref())?;
             linker.define(&*store, IMPORTS, "memory", memory)?;

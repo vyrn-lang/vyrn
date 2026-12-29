@@ -111,6 +111,8 @@ pub enum Answer {
     Refused(String),
     /// It failed, and the program printed why.
     Failed,
+    /// Ctrl-C ended it.
+    Stopped,
 }
 
 /// One statement of an entry, as its text.
@@ -256,7 +258,10 @@ impl<'p> Session<'p> {
                     self.execute(whole, statements, line)?
                 }
             };
-            let stop = matches!(answer, Answer::Failed | Answer::Refused(_));
+            let stop = matches!(
+                answer,
+                Answer::Failed | Answer::Refused(_) | Answer::Stopped
+            );
             if answer != Answer::Nothing {
                 out.push(answer);
             }
@@ -576,7 +581,7 @@ impl<'p> Session<'p> {
                 !in_std(module, opts)
             });
             return Ok(match ended {
-                Ended::Stopped => Answer::Note("stopped".into()),
+                Ended::Stopped => Answer::Stopped,
                 Ended::Exit(code) if code != 1 => Answer::Note(format!("exit code {code}")),
                 _ => Answer::Failed,
             });

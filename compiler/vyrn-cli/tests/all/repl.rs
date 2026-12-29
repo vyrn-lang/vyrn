@@ -364,4 +364,32 @@ mod terminal {
         t.types("\x1b[A\x1b[A\r");
         t.sees("\r\n42\r\n");
     }
+
+    #[test]
+    fn ctrl_c_ends_an_entry_that_waits_and_keeps_the_session() {
+        let home = scratch("repl-stop");
+        let mut t = Terminal::new(&home);
+        t.sees("1> ");
+        t.types("import { sleep } from \"std/task\"\r");
+        t.sees("2> ");
+        t.types("let kept = 40\r");
+        t.sees("3> ");
+        for (line, entry) in [
+            (3, "await sleep(60000)"),
+            (4, "while true { }"),
+            (5, "await sleep(60000)"),
+        ] {
+            t.types(&format!("{entry}\r"));
+            t.sees("\r\n");
+            // Long enough for the entry to run; before that the stop ends it as well.
+            std::thread::sleep(Duration::from_millis(300));
+            t.types("\x03");
+            t.sees("stopped\r\n");
+            t.sees(&format!("{}> ", line + 1));
+        }
+        t.types("await sleep(1)\r");
+        t.sees("7> ");
+        t.types("kept + 2\r");
+        t.sees("\r\n42\r\n");
+    }
 }

@@ -152,6 +152,8 @@ pub struct Extra {
     crew: Option<Crew>,
     /// Whether a debugger may stop the module ([`enter`]).
     debugged: bool,
+    /// Whether [`entries::stop`] ends what runs or waits here.
+    stops: bool,
     /// The instance of each entry of a session, the first at 0 ([`entries::Entries`]).
     entries: Vec<wasmtime::Instance>,
 }
@@ -265,7 +267,7 @@ impl Waits {
     /// deadline. Past a replay's end the
     /// clock delivers, because `main`'s exit waits for every task that runs.
     ///
-    /// It waits at most `limit`, where one is given.
+    /// It waits at most `limit`, where one is given, in real time.
     fn fire(&mut self, limit: Option<std::time::Duration>) -> Result<Next, String> {
         if let Some(w) = self.replay.as_mut().and_then(|r| r.pop()) {
             if let Some(i) = self.due.iter().position(|d| d.1 == w.id) {
@@ -304,11 +306,17 @@ impl Waits {
         let Some(i) = timer else {
             return Ok(Next::Nothing);
         };
-        let (at, id) = self.due.remove(i);
-        let real = self.real();
-        if self.wall && at > real {
-            std::thread::sleep(std::time::Duration::from_millis(at - real));
+        let left = match self.wall {
+            true => self.due[i].0.saturating_sub(self.real()),
+            false => 0,
+        };
+        let left = std::time::Duration::from_millis(left);
+        if let Some(l) = limit.filter(|l| *l < left) {
+            std::thread::sleep(l);
+            return Ok(Next::Paused);
         }
+        std::thread::sleep(left);
+        let (at, id) = self.due.remove(i);
         self.now = at;
         Ok(Next::Wake(self.deliver(id, 0, None)))
     }
@@ -335,9 +343,16 @@ enum Next {
 }
 
 /// The next completion ([`Waits::fire`]). A server's profile is kept first where that is due.
-fn next_wake(store: &mut Store<Host>, inst: &wasmtime::Instance) -> Result<Next, String> {
-    let limit = record(store, inst);
-    store.data_mut().x.waits.fire(limit)
+/// The error is a stop ([`entries::stop`]) or a replay's.
+fn next_wake(store: &mut Store<Host>, inst: &wasmtime::Instance) -> wasmtime::Result<Next> {
+    let mut limit = record(store, inst);
+    if store.data().x.stops {
+        if entries::stopped() {
+            return Err(wasmtime::Trap::Interrupt.into());
+        }
+        limit = Some(limit.map_or(entries::LOOK, |l| l.min(entries::LOOK)));
+    }
+    (store.data_mut().x.waits.fire(limit)).map_err(wasmtime::Error::msg)
 }
 
 /// Keeps the profile of a module that listens, if it is due ([`Record`]). Returns how long until
@@ -383,7 +398,7 @@ fn settle_waits(store: &mut Store<Host>, inst: &wasmtime::Instance) -> wasmtime:
     loop {
         let w = match ready {
             true => Wake::default(),
-            false => match next_wake(store, inst).map_err(wasmtime::Error::msg)? {
+            false => match next_wake(store, inst)? {
                 Next::Wake(w) => w,
                 Next::Paused => continue,
                 Next::Nothing => return Ok(()),
@@ -708,6 +723,7 @@ fn open(
         info: module.info.clone(),
         crew,
         debugged: run.debugger.is_some(),
+        stops: false,
         entries: Vec::new(),
     };
     let gen = gen.unwrap_or_default();
@@ -1237,7 +1253,8 @@ impl Resident {
     /// it is not due; false when none is pending or a bell rang. A trap ends the
     /// task that trapped.
     pub fn wake_next(&mut self) -> Result<bool, String> {
-        let Next::Wake(w) = next_wake(&mut self.store, &self.inst)? else {
+        let Next::Wake(w) = next_wake(&mut self.store, &self.inst).map_err(|e| e.to_string())?
+        else {
             return Ok(false);
         };
         let wake = (self.inst)
