@@ -1,0 +1,167 @@
+/// `Heap<T>`, a priority queue: the smallest value is always the next one out.
+
+import { assert, assertEq } from "std/assert"
+import { isNone } from "std/option"
+
+/// Values of any type with `Ord`, the smallest first. A type that orders by
+/// one field, or largest first, says so in the `less` of its `impl Ord`.
+///
+/// `items` is a binary tree in one array: the children of position `i` are at
+/// `2 * i + 1` and `2 * i + 2`, and neither is less than its parent. Counted
+/// from 1, the parent of `m` is `m / 2`.
+export type Heap<T: Ord> = { items: Array<T> }
+
+/// `h.length` is the number of values.
+impl<T: Ord> Length for Heap<T> {
+    fn length(self) -> Int64 {
+        return self.items.length
+    }
+}
+
+impl<T: Ord> Heap<T> {
+    /// A heap of the values of `xs`.
+    fn of(xs: consume Array<T>) -> Heap<T> {
+        let mut out: Heap<T> = Heap { items: [] }
+        out.items.reserve(xs.length)
+        for x in consume xs {
+            out.push(x)
+        }
+        return out
+    }
+
+    /// Adds `v`, in at most `log2 n` steps.
+    fn push(modify self, v: consume T) {
+        let n = self.items.length
+        // `v` rises from place `n` to `at`, past `up` larger values.
+        let mut at = n
+        let mut up = 0
+        while at > 0 where at <= n && decreases(at) {
+            let parent = (at - 1) / 2
+            if !(v < self.items[parent]) {
+                break
+            }
+            at = parent
+            up = up + 1
+        }
+        // Each of them moves down one place. The checks on the place stay: the
+        // prover has no rule for a shift by a variable, and the body model none
+        // for `replace`.
+        let mut carried = v
+        for k in 0..up {
+            carried = self.items.replace(((n + 1) >> (up - k)) - 1, carried)
+        }
+        self.items.push(carried)
+    }
+
+    /// A copy of the smallest value, or `None` if the heap is empty.
+    fn peek(self) -> Option<T> {
+        if self.items.length == 0 {
+            return None
+        }
+        return Some(self.items[0].copy())
+    }
+
+    /// Removes the smallest value and returns it, in at most `2 * log2 n`
+    /// comparisons, or `None` if the heap is empty. Values that tie leave in
+    /// any order.
+    fn pop(modify self) -> Option<T> {
+        let Some(last) = self.items.pop() else {
+            return None
+        }
+        let at = sink(self.items, last)
+        if at >= self.items.length {
+            return Some(last)
+        }
+        return Some(lift(self.items, at, last))
+    }
+
+    /// Removes every value.
+    fn clear(modify self) {
+        self.items.clear()
+    }
+}
+
+/// The place where `v` belongs once the top of the heap `items` is gone: below
+/// every value less than it, along the smaller children.
+fn sink<T: Ord>(items: Array<T>, v: T) -> Int64 where value >= 0 && value <= items.length {
+    let mut at = 0
+    let mut child = 1
+    while child < items.length where at >= 0 && at <= items.length && at < child
+    && decreases(items.length - at) {
+        if child + 1 < items.length {
+            if items[child + 1] < items[child] {
+                child = child + 1
+            }
+        }
+        if !(items[child] < v) {
+            return at
+        }
+        at = child
+        child = at * 2 + 1
+    }
+    return at
+}
+
+/// Puts `v` at place `from` of `items`, moves each value above it up one place,
+/// and returns the top one. Its index checks stay: the body model has no rule
+/// for `replace`.
+fn lift<T>(items: modify Array<T>, from: Int64 where value >= 0 && value < items.length, v: consume T) -> T {
+    let mut at = from
+    let mut carried = v
+    while at > 0 where at < items.length && decreases(at) {
+        carried = items.replace(at, carried)
+        at = (at - 1) >> 1
+    }
+    return items.replace(0, carried)
+}
+
+test "values leave a heap in order" {
+    let mut h = Heap.of([5, 3, 8, 1, 9, 3])
+    assertEq(h.length, 6)
+    assertEq(h.peek() ?? 0, 1)
+    h.push(2)
+    let mut out = 0
+    while let Some(v) = h.pop() {
+        out = out * 10 + v
+    }
+    assertEq(out, 1233589)
+    assert(isNone(h.pop()))
+    assert(isNone(h.peek()))
+}
+
+test "a heap agrees with a sort" {
+    let mut seed = 7
+    for n in 0..60 {
+        let mut h: Heap<Int64> = Heap.of([])
+        let mut xs: Array<Int64> = []
+        for i in 0..n {
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            h.push(seed % 40)
+            xs.push(seed % 40)
+        }
+        for x in xs.sortBy(x -> x) {
+            assertEq(h.pop() ?? -1, x)
+        }
+        assertEq(h.length, 0)
+    }
+}
+
+type Job = { rank: Float64, name: String }
+
+impl Eq for Job {}
+
+impl Ord for Job {
+    fn less(self, other: Job) -> Bool {
+        return self.rank < other.rank
+    }
+}
+
+test "a type orders its own values" {
+    let mut h = Heap.of([Job { rank: 2.5, name: "b" }, Job { rank: 0.5, name: "a" }])
+    h.push(Job { rank: 9.0, name: "c" })
+    let mut names = ""
+    while let Some(j) = h.pop() {
+        names = names + j.name
+    }
+    assertEq(names, "abc")
+}

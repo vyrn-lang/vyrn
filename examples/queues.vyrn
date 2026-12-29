@@ -1,0 +1,99 @@
+// `Deque` from std/deque and `Heap` from std/heap: a breadth-first walk and a
+// shortest path over one graph, and the largest values of a list.
+import { Deque } from "std/deque"
+import { Heap } from "std/heap"
+import { print } from "std/io"
+
+type Edge = { to: Int64, cost: Float64 }
+
+type Reached = { cost: Float64, town: Int64 }
+
+impl Eq for Reached {}
+
+// The cheapest leaves the heap first.
+impl Ord for Reached {
+    fn less(self, other: Reached) -> Bool {
+        return self.cost < other.cost
+    }
+}
+
+type Largest = { size: Int64 }
+
+impl Eq for Largest {}
+
+// The other way round: the largest leaves first.
+impl Ord for Largest {
+    fn less(self, other: Largest) -> Bool {
+        return other.size < self.size
+    }
+}
+
+// How many roads the walk takes to each town, -1 for one it does not reach.
+fn steps(roads: Array<Array<Edge>>, from: Int64) -> Array<Int64> {
+    let mut far = roads.map(r -> -1)
+    far[from] = 0
+    let mut next = Deque.of([from])
+    while let Some(town) = next.popFront() {
+        for road in roads[town] {
+            if far[road.to] < 0 {
+                far[road.to] = far[town] + 1
+                next.pushBack(road.to)
+            }
+        }
+    }
+    return far
+}
+
+fn cheapest(roads: Array<Array<Edge>>, from: Int64, to: Int64) -> Option<Float64> {
+    let mut done = roads.map(r -> false)
+    let mut open = Heap.of([Reached { cost: 0.0, town: from }])
+    while let Some(at) = open.pop() {
+        if at.town == to {
+            return Some(at.cost)
+        }
+        if !done[at.town] {
+            done[at.town] = true
+            for road in roads[at.town] {
+                open.push(Reached { cost: at.cost + road.cost, town: road.to })
+            }
+        }
+    }
+    return None
+}
+
+fn main() -> Int64 {
+    let roads: Array<Array<Edge>> = [
+        [Edge { to: 1, cost: 7.0 }, Edge { to: 2, cost: 1.5 }],
+        [Edge { to: 3, cost: 1.0 }],
+        [Edge { to: 1, cost: 2.0 }, Edge { to: 3, cost: 9.0 }],
+        [],
+        [],
+    ]
+    for far in steps(roads, 0) {
+        print("\{far}")
+    }
+    print("\{cheapest(roads, 0, 3) ?? -1.0}")
+    print("\{cheapest(roads, 0, 4) ?? -1.0}")
+
+    let mut big = Heap.of([4, 9, 2, 7].map(n -> Largest { size: n }))
+    if let Some(top) = big.peek() {
+        print("largest \{top.size} of \{big.length}")
+    }
+
+    // Each value has storage of its own, in any order of use.
+    let mut line = Deque.of(["ann", "bo"])
+    line.pushFront("first")
+    line.pushBack("last")
+    line[1] = "\{line[1]}a"
+    print("\{line.popBack() ?? ""} \{line.popBack() ?? ""}")
+    for name in line {
+        print(name)
+    }
+    let mut words = Heap.of(["pear", "fig", "kiwi"])
+    words.push("apple")
+    while let Some(w) = words.pop() {
+        print(w)
+    }
+    line.clear()
+    return line.length + words.length
+}

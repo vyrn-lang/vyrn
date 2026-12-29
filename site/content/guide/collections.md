@@ -48,3 +48,11 @@ A `Set` holds each value once:
 [sets](../../guide/sets.vyrn)
 
 `add` returns `false` if the value was already in the set. `union` and `difference` combine two sets as `intersection` does, and the values keep the order in which they were added. A set takes the same types as the keys of a map.
+
+## Queues {#queues}
+
+A `Deque` takes values in and out at both ends. A `Heap` always gives back the smallest value that is left:
+
+[queues](../../guide/queues.vyrn)
+
+Use a `Deque` for a queue, because `removeAt(0)` on an array moves every other element. A heap takes any type with `Ord`. To take the largest value first, or to order records by one field, write that comparison in the `less` of the type's `impl Ord`.
