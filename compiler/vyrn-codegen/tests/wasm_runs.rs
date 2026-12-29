@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 use vyrn_codegen::toolchain::require_tools;
-use vyrn_codegen::wasm::{Instruction, MemArg, Module, ValType};
+use vyrn_codegen::wasm::{Imports, Instruction, MemArg, Module, ValType};
 use vyrn_frontend::layout::{Leaf, Shape};
 
 fn find_wasmtime() -> Option<PathBuf> {
@@ -44,7 +44,7 @@ fn run(name: &str, wasm: &[u8]) -> Option<(i32, Vec<u8>, String)> {
 
 /// `wasi_snapshot_preview1.fd_write`, the shape every import has: scalars and
 /// pointers, no aggregate.
-fn import_fd_write(m: &mut Module) -> u32 {
+fn import_fd_write(m: &mut Imports) -> u32 {
     m.import(
         "wasi_snapshot_preview1",
         "fd_write",
@@ -86,8 +86,9 @@ fn i64_load(off: u32) -> Instruction<'static> {
 #[test]
 #[ignore = "needs wasmtime: `cargo test -p vyrn-codegen -- --ignored` (CI's parity job)"]
 fn a_module_that_only_returns_a_constant() {
-    let mut m = Module::new();
-    let exit = m.import("wasi_snapshot_preview1", "proc_exit", &[ValType::I32], &[]);
+    let mut imports = Imports::default();
+    let exit = imports.import("wasi_snapshot_preview1", "proc_exit", &[ValType::I32], &[]);
+    let mut m = Module::new(imports);
     let start = m.func(&[], &[], &[], 0, |b| {
         b.ins(&Instruction::I32Const(7))
             .ins(&Instruction::Call(exit));
@@ -105,8 +106,9 @@ fn a_module_that_only_returns_a_constant() {
 #[test]
 #[ignore = "needs wasmtime: `cargo test -p vyrn-codegen -- --ignored` (CI's parity job)"]
 fn a_frame_and_a_data_segment_and_an_imported_call() {
-    let mut m = Module::new();
-    let fd_write = import_fd_write(&mut m);
+    let mut imports = Imports::default();
+    let fd_write = import_fd_write(&mut imports);
+    let mut m = Module::new(imports);
     let hello = m.data(b"hello from a directly emitted module\n", 1);
     let len = 37u32;
     // iovec { ptr, len } at 0, the returned byte count at 8.
@@ -151,8 +153,9 @@ fn a_struct_round_trips_through_the_shadow_stack_at_the_computed_offsets() {
         0x3333_3333_3333_3333u64,
     );
 
-    let mut m = Module::new();
-    let fd_write = import_fd_write(&mut m);
+    let mut imports = Imports::default();
+    let fd_write = import_fd_write(&mut imports);
+    let mut m = Module::new(imports);
     // Takes a slot address in its caller's frame: on the operand stack an
     // aggregate is always an i32 address.
     let fill = m.func(&[ValType::I32], &[], &[], 0, |b| {
@@ -218,10 +221,11 @@ fn a_struct_round_trips_through_the_shadow_stack_at_the_computed_offsets() {
 #[test]
 #[ignore = "needs wasmtime: `cargo test -p vyrn-codegen -- --ignored` (CI's parity job)"]
 fn a_swept_module_still_calls_what_it_meant_to() {
-    let mut m = Module::new();
+    let mut imports = Imports::default();
     // Unreachable, so the sweep takes it and every index above it moves.
-    let unused = import_fd_write(&mut m);
-    let exit = m.import("wasi_snapshot_preview1", "proc_exit", &[ValType::I32], &[]);
+    let unused = import_fd_write(&mut imports);
+    let exit = imports.import("wasi_snapshot_preview1", "proc_exit", &[ValType::I32], &[]);
+    let mut m = Module::new(imports);
     let n = |m: &mut Module, v: i64| {
         m.func(&[], &[ValType::I64], &[], 0, |b| {
             b.ins(&Instruction::I64Const(v));
@@ -263,7 +267,7 @@ fn a_swept_module_still_calls_what_it_meant_to() {
 #[ignore = "needs wasmtime: `cargo test -p vyrn-codegen -- --ignored` (CI's parity job)"]
 fn a_frame_that_takes_an_address_below_the_floor_traps_at_its_push() {
     use vyrn_codegen::wasm::{STACK_BYTES, ZERO_PAGE};
-    let mut m = Module::new();
+    let mut m = Module::new(Imports::default());
     let start = m.func(&[], &[], &[], STACK_BYTES + ZERO_PAGE, |b| {
         b.slot(ZERO_PAGE)
             .ins(&Instruction::I32Const(1))
@@ -288,7 +292,7 @@ fn a_frame_that_takes_an_address_below_the_floor_traps_at_its_push() {
 #[test]
 #[ignore = "needs wasmtime: `cargo test -p vyrn-codegen -- --ignored` (CI's parity job)"]
 fn a_frame_past_the_bottom_of_memory_traps_rather_than_wrapping_into_data() {
-    let mut m = Module::new();
+    let mut m = Module::new(Imports::default());
     m.data(b"do not overwrite me", 1);
     let start = m.func(&[], &[], &[], vyrn_codegen::wasm::STACK_BYTES + 16, |b| {
         b.slot(0).ins(&Instruction::I32Const(1)).ins(&i32_store(0));

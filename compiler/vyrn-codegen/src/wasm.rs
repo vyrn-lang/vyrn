@@ -126,6 +126,40 @@ struct Defined {
     body: Option<Frame>,
 }
 
+/// The functions a module imports, declared before the module is made.
+///
+/// Imports take the bottom of the function index space that definitions share,
+/// so only this declares one, and [`Module::new`] takes it whole: no import can
+/// follow a function.
+#[derive(Default)]
+pub struct Imports(Vec<Imported>);
+
+impl Imports {
+    /// Declares an imported function and returns its index.
+    pub fn import(
+        &mut self,
+        module: &str,
+        field: &str,
+        params: &[ValType],
+        results: &[ValType],
+    ) -> u32 {
+        self.0.push(Imported {
+            module: module.to_string(),
+            field: field.to_string(),
+            params: params.to_vec(),
+            results: results.to_vec(),
+            about: None,
+        });
+        self.0.len() as u32 - 1
+    }
+
+    /// Adds `payload` to the custom section `section` if the module keeps the
+    /// import at `index`. The section holds the payloads in the imports' order.
+    pub fn describe(&mut self, index: u32, section: &'static str, payload: Vec<u8>) {
+        self.0[index as usize].about = Some((section, payload));
+    }
+}
+
 /// A module under construction.
 ///
 /// Everything stays plain data until [`Module::finish`], because
@@ -161,17 +195,12 @@ pub struct Module {
     paths: bool,
 }
 
-impl Default for Module {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Module {
-    /// Returns an empty module that defines and exports its own memory.
-    pub fn new() -> Self {
+    /// Returns a module of `imports` with no function, which defines and
+    /// exports its own memory.
+    pub fn new(imports: Imports) -> Self {
         Module {
-            imports: Vec::new(),
+            imports: imports.0,
             bodies: Vec::new(),
             exports: Vec::new(),
             sweep: false,
@@ -219,40 +248,6 @@ impl Module {
     /// last [`Module::fill`].
     pub fn sweep(&mut self) {
         self.sweep = true;
-    }
-
-    /// Declares an imported function and returns its index.
-    ///
-    /// # Panics
-    ///
-    /// If a function is already defined: imports take the bottom of the shared
-    /// index space.
-    pub fn import(
-        &mut self,
-        module: &str,
-        field: &str,
-        params: &[ValType],
-        results: &[ValType],
-    ) -> u32 {
-        assert!(
-            self.bodies.is_empty(),
-            "import {module}.{field} declared after a defined function: \
-             imports and definitions share one index space, imports first"
-        );
-        self.imports.push(Imported {
-            module: module.to_string(),
-            field: field.to_string(),
-            params: params.to_vec(),
-            results: results.to_vec(),
-            about: None,
-        });
-        self.imports.len() as u32 - 1
-    }
-
-    /// Adds `payload` to the custom section `section` if the module keeps the
-    /// import at `index`. The section holds the payloads in the imports' order.
-    pub fn describe(&mut self, index: u32, section: &'static str, payload: Vec<u8>) {
-        self.imports[index as usize].about = Some((section, payload));
     }
 
     /// Places `bytes` in the data segment at an `align`-aligned address and
@@ -1509,8 +1504,9 @@ mod tests {
 
     #[test]
     fn sections_come_out_in_the_order_the_format_fixes() {
-        let mut m = Module::new();
-        m.import("wasi_snapshot_preview1", "proc_exit", &[ValType::I32], &[]);
+        let mut imports = Imports::default();
+        imports.import("wasi_snapshot_preview1", "proc_exit", &[ValType::I32], &[]);
+        let mut m = Module::new(imports);
         m.data(b"hi\0", 1);
         let f = m.func(&[], &[ValType::I32], &[], 16, |b| {
             b.ins(&Instruction::I32Const(0));
@@ -1526,7 +1522,7 @@ mod tests {
 
     #[test]
     fn the_data_pool_packs_and_shares() {
-        let mut m = Module::new();
+        let mut m = Module::new(Imports::default());
         assert_eq!(m.data(b"hello\0", 1), DATA_BASE);
         assert_eq!(
             m.data(b"hello\0", 1),
@@ -1540,7 +1536,7 @@ mod tests {
 
     #[test]
     fn a_reservation_is_never_shared_with_another() {
-        let mut m = Module::new();
+        let mut m = Module::new(Imports::default());
         let a = m.reserve(8, 8);
         let b = m.reserve(8, 8);
         assert_ne!(a, b);
@@ -1555,7 +1551,7 @@ mod tests {
 
     #[test]
     fn the_sweep_cuts_a_dead_tail_from_the_statics() {
-        let mut m = Module::new();
+        let mut m = Module::new(Imports::default());
         let live = m.data(b"live", 1);
         let cell = m.reserve(4, 4);
         m.data(b"dead", 1);
@@ -1571,7 +1567,7 @@ mod tests {
     /// An empty frame emits no prologue but still takes its base local.
     #[test]
     fn an_empty_frame_emits_no_prologue() {
-        let mut m = Module::new();
+        let mut m = Module::new(Imports::default());
         let empty = m.func(&[ValType::I32], &[], &[], 0, |b| {
             assert_eq!(b.base(), 1);
         });
@@ -1581,7 +1577,7 @@ mod tests {
 
     #[test]
     fn slots_and_locals_are_taken_as_the_body_needs_them() {
-        let mut m = Module::new();
+        let mut m = Module::new(Imports::default());
         m.func(&[ValType::I64], &[], &[ValType::I32], 0, |b| {
             // params 0, the frame base 1, the pre-declared local 2, then ours.
             assert_eq!(b.local(ValType::I64), 3);
@@ -1595,7 +1591,7 @@ mod tests {
 
     #[test]
     fn a_reserved_index_is_callable_before_its_body_exists() {
-        let mut m = Module::new();
+        let mut m = Module::new(Imports::default());
         let later = m.reserve_func(&[], &[ValType::I32]);
         let caller = m.func(&[], &[ValType::I32], &[], 0, |b| {
             b.ins(&Instruction::Call(later));
@@ -1612,7 +1608,7 @@ mod tests {
     /// (#444)
     #[test]
     fn a_body_for_another_signature_is_refused() {
-        let mut m = Module::new();
+        let mut m = Module::new(Imports::default());
         let later = m.reserve_func(&[ValType::I64, ValType::I64], &[ValType::I64]);
         let f = Frame::new(&[ValType::I32, ValType::I64], &[ValType::I64], &[], 0);
         let e = m.fill(later, f).expect_err("the signatures differ");
@@ -1626,14 +1622,15 @@ mod tests {
     /// checks that the surviving calls were renumbered.
     #[test]
     fn the_sweep_takes_the_imports_and_the_bodies_nothing_reaches() {
-        let mut m = Module::new();
-        let exit = m.import("wasi_snapshot_preview1", "proc_exit", &[ValType::I32], &[]);
-        m.import(
+        let mut imports = Imports::default();
+        let exit = imports.import("wasi_snapshot_preview1", "proc_exit", &[ValType::I32], &[]);
+        imports.import(
             "wasi_snapshot_preview1",
             "fd_write",
             &[ValType::I32; 4],
             &[ValType::I32],
         );
+        let mut m = Module::new(imports);
         m.reserve_func(&[], &[ValType::F64]);
         let start = m.func(&[], &[], &[], 0, |b| {
             b.ins(&Instruction::I32Const(0))
@@ -1656,8 +1653,9 @@ mod tests {
 
     #[test]
     fn the_sweep_takes_the_data_nothing_reaches() {
-        let mut m = Module::new();
-        let exit = m.import("wasi_snapshot_preview1", "proc_exit", &[ValType::I32], &[]);
+        let mut imports = Imports::default();
+        let exit = imports.import("wasi_snapshot_preview1", "proc_exit", &[ValType::I32], &[]);
+        let mut m = Module::new(imports);
         let named = m.data(b"kept-by-a-body\0", 4);
         let by_table = m.data(b"kept-by-a-table\0", 4);
         m.data(b"reached-by-nothing\0", 4);
@@ -1685,7 +1683,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "is reachable and was never filled")]
     fn a_reachable_body_that_was_never_filled_is_caught_by_the_sweep() {
-        let mut m = Module::new();
+        let mut m = Module::new(Imports::default());
         let later = m.reserve_func(&[], &[]);
         let start = m.func(&[], &[], &[], 0, |b| {
             b.ins(&Instruction::Call(later));
@@ -1698,17 +1696,9 @@ mod tests {
     #[test]
     #[should_panic(expected = "reserved and never filled")]
     fn a_reservation_nobody_filled_is_not_a_module() {
-        let mut m = Module::new();
+        let mut m = Module::new(Imports::default());
         m.reserve_func(&[], &[]);
         let _ = m.finish();
-    }
-
-    #[test]
-    #[should_panic(expected = "imports and definitions share one index space")]
-    fn an_import_after_a_definition_is_an_index_bug_waiting_to_happen() {
-        let mut m = Module::new();
-        m.func(&[], &[], &[], 0, |_| {});
-        m.import("env", "late", &[], &[]);
     }
 
     /// [`HEAP_HEADER_BYTES`] copies a Vyrn number; the map above `drain` in
@@ -1738,7 +1728,7 @@ mod tests {
 
     #[test]
     fn statics_past_the_heap_base_are_a_diagnostic() {
-        let mut m = Module::new();
+        let mut m = Module::new(Imports::default());
         m.data(&vec![0u8; STATICS_LIMIT as usize], 1);
         let e = m
             .finish()
@@ -1756,7 +1746,7 @@ mod tests {
     /// The control for the test above.
     #[test]
     fn statics_that_just_fit_still_finish() {
-        let mut m = Module::new();
+        let mut m = Module::new(Imports::default());
         m.data(&vec![0u8; (STATICS_LIMIT - DATA_BASE) as usize], 1);
         let f = m.func(&[], &[], &[], 0, |_| {});
         m.export("_start", f);
@@ -1765,7 +1755,7 @@ mod tests {
 
     #[test]
     fn a_user_export_named_memory_is_refused_not_emitted() {
-        let mut m = Module::new();
+        let mut m = Module::new(Imports::default());
         let f = m.func(&[], &[], &[], 0, |_| {});
         m.export("memory", f);
         let e = m
@@ -1776,7 +1766,7 @@ mod tests {
 
     #[test]
     fn two_exports_of_one_name_are_refused() {
-        let mut m = Module::new();
+        let mut m = Module::new(Imports::default());
         let a = m.func(&[], &[], &[], 0, |_| {});
         let b = m.func(&[], &[], &[], 0, |_| {});
         m.export("_start", a);

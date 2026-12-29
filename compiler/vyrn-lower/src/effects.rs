@@ -16,7 +16,7 @@ use vyrn_frontend::floor;
 use vyrn_frontend::own::StateCallees;
 
 use vyrn_frontend::core::{
-    rows, Arg, Body, BorrowKind, Made, Name, NameInfo, Place, Rhs, St, Target, Val,
+    rows, Arg, Body, BorrowKind, Made, NameInfo, Place, Rhs, St, Target, Val,
 };
 use vyrn_frontend::rules::{rule, DeclName, Hole, IntoHole, Rule};
 
@@ -750,17 +750,17 @@ pub fn judge<'a>(
         for c in &f.calls {
             // A call through a value reaches what the value's type may hold;
             // any other callee is resolved by name.
-            let k = match &c.through {
+            let k = match (&c.through, c.most) {
                 // The clause on the value's parameter answers for it.
-                Some(_) if c.most.is_some() => {
-                    callees.push(Callee::Atom(c.most.unwrap_or_default()));
+                (_, Some(most)) => {
+                    callees.push(Callee::Atom(most));
                     callees.len() - 1
                 }
-                None => *named.entry(c.callee.as_str()).or_insert_with(|| {
+                (None, None) => *named.entry(c.callee.as_str()).or_insert_with(|| {
                     callees.push(resolve(&c.callee));
                     callees.len() - 1
                 }),
-                Some(ty) => {
+                (Some(ty), None) => {
                     let k = *typed.entry(ty).or_insert_with(|| {
                         callees.push(through(ty));
                         callees.len() - 1
@@ -937,7 +937,15 @@ fn walk<'a>(b: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Walk<'a> {
     let owned = |i: &&NameInfo| !i.borrow || i.borrow_kind == Some(BorrowKind::Capture);
     for info in b.names.iter().filter(owned) {
         for r in &info.runs {
-            w.call(r, None, info.line, (false, false), Mark::None, Vec::new());
+            // A clause covers the releases of what a function given for it captures.
+            w.call(
+                r,
+                (None, info.most),
+                info.line,
+                (false, false),
+                Mark::None,
+                Vec::new(),
+            );
         }
     }
     w
@@ -1061,7 +1069,9 @@ impl<'a> Walk<'a> {
         };
         // Only a mark reads whether a call passes a value (Judged::wait_rules).
         let passes = mark != Mark::None && self.passes(args, targets);
-        self.call(callee, kind.value(), line, (born, passes), mark, lends);
+        let value = kind.value().map(|n| &self.body.names[n.index()]);
+        let (through, most) = (value.map(|i| i.ty.clone()), value.and_then(|i| i.most));
+        self.call(callee, (through, most), line, (born, passes), mark, lends);
     }
 
     /// Whether a call with `args` and `targets` passes a function value: a
@@ -1080,13 +1090,13 @@ impl<'a> Walk<'a> {
             })
     }
 
-    /// Records a call to `callee`, through `value` when it is a function value,
-    /// with whether it binds an owned result, whether it passes a value and the
-    /// globals it lends.
+    /// Records a call to `callee`, with the type of the function value it runs
+    /// through, the most an `effects` clause lets it do, whether it binds an owned
+    /// result, whether it passes a value and the globals it lends.
     fn call(
         &mut self,
         callee: &str,
-        value: Option<Name>,
+        (through, most): (Option<Type>, Option<Effects>),
         line: usize,
         (born, passes): (bool, bool),
         mark: Mark,
@@ -1094,8 +1104,8 @@ impl<'a> Walk<'a> {
     ) {
         self.out.calls.push(Call {
             callee: callee.into(),
-            through: value.map(|n| self.body.names[n.index()].ty.clone()),
-            most: value.and_then(|n| self.body.names[n.index()].most),
+            through,
+            most,
             line,
             born,
             passes,

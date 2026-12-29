@@ -1,0 +1,27 @@
+import { print } from "std/io"
+import { parMap } from "std/par"
+import { join, sleep } from "std/task"
+
+type Door = { name: String }
+
+impl Owned for Door {
+    fn release(consume self) { print("shut \{self.name}") }
+}
+
+fn waited(n: Int64) -> Int64 {
+    await sleep(1)
+    return n
+}
+
+// The program releases a task and a door, whose releases have effects. No job holds either.
+fn main() -> Int64 {
+    let door = Door { name: "front" }
+    let task = fork waited(3)
+    let by = await waited(2)
+    let mut xs: Array<Int64> = []
+    for i in 0..4000 { xs.push(i) }
+    let tripled = parMap(xs, x -> x * by + 1)
+    let texts = parMap(xs, x -> "\{x}")
+    print("\{tripled[1999]} \{texts[1999]} \{await join(task)} \{door.name}")
+    return 0
+}

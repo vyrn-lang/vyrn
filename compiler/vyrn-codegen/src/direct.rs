@@ -48,8 +48,8 @@ use vyrn_frontend::prelude::layouts::{array, map, small_array};
 use vyrn_frontend::prelude::{host_op_import, HOST_OPS};
 
 use crate::wasm::{
-    self, mem_arg, BlockType, Frame, Instruction, MemArg, Module, ValType, MEMORY_COPY, SITE,
-    STATICS_LIMIT,
+    self, mem_arg, BlockType, Frame, Imports, Instruction, MemArg, Module, ValType, MEMORY_COPY,
+    SITE, STATICS_LIMIT,
 };
 use vyrn_frontend::layout::{self, Layout, Shape};
 
@@ -105,7 +105,7 @@ fn too_big(what: &str, bytes: u64, line: usize) -> String {
 struct Wasi([u32; crate::WASI_IMPORTS.len()]);
 
 impl Wasi {
-    fn declare(m: &mut Module) -> Wasi {
+    fn declare(m: &mut Imports) -> Wasi {
         let mut w = Wasi::default();
         for (at, (name, params, results)) in w.0.iter_mut().zip(crate::WASI_IMPORTS) {
             *at = m.import("wasi_snapshot_preview1", name, params, results);
@@ -159,7 +159,7 @@ struct Gen {
     result: u32,
 }
 
-fn gen_imports(m: &mut Module) -> Gen {
+fn gen_imports(m: &mut Imports) -> Gen {
     let mut at: HashMap<&str, u32> = HashMap::new();
     for (name, params, results) in crate::CODE_IMPORTS {
         at.insert(name, m.import("vyrn_gen", name, params, results));
@@ -297,14 +297,14 @@ pub fn compile_gen_host(program: &Program) -> Result<Vec<u8>, GenError> {
 
 fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec<u8>, String> {
     let _cg = vyrn_frontend::prof::phase("codegen");
-    let mut m = Module::new();
-    // Imports first - they share the function index space with definitions, so
-    // `wasm::Module` panics if one arrives late.
-    let wasi = Wasi::declare(&mut m);
-    let gen = program.host.gen.then(|| gen_imports(&mut m));
+    // Imports share the function index space with definitions and take its bottom, so the
+    // module is made of them once the last is declared.
+    let mut imports = Imports::default();
+    let wasi = Wasi::declare(&mut imports);
+    let gen = program.host.gen.then(|| gen_imports(&mut imports));
     let check_fail = (matches!(vyrn_lower::check::mode(), vyrn_lower::check::Mode::Count(_))
         && gen.is_none())
-    .then(|| m.import("vyrn_check", "fail", &[ValType::I32], &[]));
+    .then(|| imports.import("vyrn_check", "fail", &[ValType::I32], &[]));
     // Every `extern fn` is one import from the `vyrn` namespace, which `web/wasi-min.js` fills
     // from the page's hooks. This is not a pre-scan: an `extern fn` is its import, one for one,
     // and `Module::sweep` drops the ones a program never calls.
@@ -315,9 +315,9 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
             Some(_) => crate::cglue::IMPORTS,
             None => "vyrn",
         };
-        let index = m.import(from, &f.name, &params, &results);
+        let index = imports.import(from, &f.name, &params, &results);
         if let Some(c) = &f.foreign {
-            m.describe(index, crate::cglue::SECTION, crate::cglue::row(f, c));
+            imports.describe(index, crate::cglue::SECTION, crate::cglue::row(f, c));
         }
         externs.insert(
             f.name.to_string(),
@@ -329,27 +329,23 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         );
     }
 
-    // A program that waits imports the host's wait and reserves the root dispatcher before any
-    // function; every other module is as it was.
-    let waits = world.waits(program).then(|| Waits {
-        sleep: m.import(WAIT_IMPORTS, "sleep", &[ValType::I64], &[ValType::I64]),
-        ops: HOST_OPS.map(|name| {
-            let params = [ValType::I32, ValType::I64];
-            m.import(
-                WAIT_IMPORTS,
-                &host_op_import(name),
-                &params,
-                &[ValType::I64],
-            )
-        }),
-        cancel: m.import(WAIT_IMPORTS, "cancel", &[ValType::I64], &[]),
-        done: m.import(
-            WAIT_IMPORTS,
-            "done",
-            &[ValType::I64, ValType::I32, ValType::I64],
-            &[],
-        ),
-        resume: m.reserve_func(&[ValType::I32, ValType::I32], &[ValType::I32]),
+    // A program that waits imports the host's wait; every other module is as it was.
+    let waits = world.waits(program).then(|| {
+        let mut wait = |name: &str, params: &[ValType], results: &[ValType]| {
+            imports.import(WAIT_IMPORTS, name, params, results)
+        };
+        let (op, id) = ([ValType::I32, ValType::I64], [ValType::I64]);
+        let sleep = wait("sleep", &id, &id);
+        let ops = HOST_OPS.map(|name| wait(&host_op_import(name), &op, &id));
+        let cancel = wait("cancel", &id, &[]);
+        let done = wait("done", &[ValType::I64, ValType::I32, ValType::I64], &[]);
+        move |resume| Waits {
+            sleep,
+            ops,
+            cancel,
+            done,
+            resume,
+        }
     });
 
     // The host functions a linked module declares, one import each; `Module::sweep` drops the
@@ -360,7 +356,10 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
                 .chain([(GPU_IMPORTS, GPU_HOST)])
                 .find(|(_, n)| *n == f.name.as_str())?;
             let params: Vec<ValType> = f.params.iter().map(|p| word_type(&p.ty)).collect();
-            Some((name, m.import(from, name, &params, &[word_type(&f.ret)])))
+            Some((
+                name,
+                imports.import(from, name, &params, &[word_type(&f.ret)]),
+            ))
         })
         .collect();
 
@@ -377,8 +376,12 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         || reaches(vyrn_frontend::effects::Effect::Net)
         || reaches(vyrn_frontend::effects::Effect::Process);
 
-    // The oracle's counter function is reserved with the other functions, after the last import;
-    // its body waits for the table's address.
+    let mut m = Module::new(imports);
+    // The root dispatcher of a program that waits; its body waits for every other.
+    let waits = waits.map(|w| w(m.reserve_func(&[ValType::I32, ValType::I32], &[ValType::I32])));
+
+    // The oracle's counter function is reserved with the other functions; its body waits for
+    // the table's address.
     let oracle = check_fail.map(|fail| Oracle {
         fail,
         hit: m.reserve_func(&[ValType::I32], &[]),
