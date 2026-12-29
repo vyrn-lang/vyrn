@@ -542,6 +542,7 @@ password	hashPassword
 password	hashPasswordAt
 password	verifyPassword
 password	needsRehash
+perm	perm
 process	hostProcess
 process	runCommand
 process	exit
