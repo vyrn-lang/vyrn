@@ -4099,3 +4099,138 @@ fn what_one_path_makes_ends_with_the_path() {
         prints(&dir.join("s.vyrn"), &source, shape, want);
     }
 }
+
+/// Containers a function makes, and a call that counts how often it runs.
+const RESULT_HEAD: &str = r#"import { print } from "std/io"
+
+type Words = { xs: Array<String>, n: Int64 }
+
+impl Index for Words {
+    fn at(read self, i: Int64) -> read String { return self.xs[i % self.xs.length] }
+}
+
+protocol Try { fn tryAt(read self, i: Int64) -> read Option<String> }
+
+impl Try for Words {
+    fn tryAt(read self, i: Int64) -> read Option<String> {
+        if i >= self.xs.length { return None }
+        return Some(self.xs[i])
+    }
+}
+
+type Slab<T> = { vals: Array<T> }
+
+impl<T> Index for Slab<T> {
+    fn at(read self, i: Int64) -> read T { return self.vals[i % self.vals.length] }
+}
+
+protocol Rows { fn row(read self, i: Int64) -> read Words }
+
+impl Rows for Slab<Words> {
+    fn row(read self, i: Int64) -> read Words { return self.vals[i] }
+}
+
+type Box = { w: Words }
+
+fn words(s: String) -> Words { return Words { xs: [s + "0", s + "1"], n: 2 } }
+
+fn boxed() -> Box { return Box { w: words("b") } }
+
+fn slab() -> Slab<Words> { return Slab { vals: [words("s"), words("t")] } }
+
+fn none() -> Option<String> { return None }
+
+fn returned() -> String { return words("r")[1] }
+
+fn keep(s: consume String) -> Int64 { return s.byteLength }
+
+let mut calls = 0
+
+fn next(n: Int64) -> Int64 {
+    calls += 1
+    return n
+}
+"#;
+
+/// Each way to index what no name holds: its name, the statements of `main`
+/// and what they print.
+const RESULTS: &[(&str, &str, &str)] = &[
+    (
+        "read in place",
+        r#"print("\{words("a")[1]} \{words("ab")[0].byteLength} \{words("a")[0] == "a0"}")"#,
+        "a1 3 true\n",
+    ),
+    (
+        "bound, assigned, stored, handed over and returned",
+        r#"let mut t = words("a")[1]
+    print(t)
+    t = words("c")[0]
+    let xs = [words("d")[1], t]
+    print("\{xs[0]} \{xs[1]} \{keep(words("ee")[0])} \{returned()}")"#,
+        "a1\nd1 c0 3 r1\n",
+    ),
+    (
+        "a field of a result, a record written there, and an `if`",
+        r#"print(boxed().w[1])
+    print(Box { w: words("f") }.w[0])
+    print((if s > 0 { words("g") } else { words("h") })[0])"#,
+        "b1\nf0\ng0\n",
+    ),
+    (
+        "an element of an element, of a generic container too",
+        r#"print("\{slab()[1][0]} \{slab()[0].xs[1]}")
+    let kept = slab()
+    print(kept[0][1])"#,
+        "t0 s1\ns1\n",
+    ),
+    (
+        "an element of what a projection with a name yields",
+        r#"let kept = slab()
+    print("\{kept.row(next(1))[0]} \{calls} \{slab().row(0)[1]}")"#,
+        "t0 1 s1\n",
+    ),
+    (
+        "on one path",
+        r#"for i in 0..2 {
+        let x = if i == 0 { words("i")[i] } else { "no" }
+        let y = match i { 0 => words("j")[1], _ => none() ?? words("k")[i] }
+        print("\{x} \{y} \{i == 1 && words("l")[i] == "l1"}")
+    }"#,
+        "i0 j1 false\nno k1 true\n",
+    ),
+    (
+        "in the condition of a loop and in a lambda",
+        r#"let mut i = 0
+    while words("m")[i] != "m1" { i += 1 }
+    let f: fn(Int64) -> String = n -> words("n")[n]
+    print("\{i} \{f(1)}")"#,
+        "1 n1\n",
+    ),
+    (
+        "an optional place",
+        r#"for i in 1..3 {
+        if let Some(x) = words("o").tryAt(i) { print(x) } else { print("none") }
+    }"#,
+        "o1\nnone\n",
+    ),
+    (
+        "an index with an effect runs once",
+        r#"let rows = [words("p"), words("q")]
+    print("\{rows[next(1)][0]} \{calls}")
+    print("\{slab()[next(1)][next(1)]} \{calls}")"#,
+        "q0 1\nt1 3\n",
+    ),
+];
+
+/// A place read out of a value that no name holds: the value lives to the end of
+/// its scope, and each index runs once.
+#[test]
+fn the_result_of_a_call_is_indexed() {
+    let dir = common::scratch("index-a-result");
+    for (shape, body, want) in RESULTS {
+        let source = format!(
+            "{RESULT_HEAD}\nfn main() -> Int64 {{\n    let s = 1\n    {body}\n    return s - 1\n}}\n"
+        );
+        prints(&dir.join("s.vyrn"), &source, shape, want);
+    }
+}

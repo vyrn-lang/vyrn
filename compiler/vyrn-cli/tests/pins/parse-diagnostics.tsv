@@ -185,7 +185,6 @@ compiler/vyrn-cli/tests/check/a_generator_annotation_writes_beside_its_declarati
 compiler/vyrn-cli/tests/check/a_generator_annotations_output_is_checked.vyrn	0	cbf29ce484222325	20	20	7f1e0e065288e476
 compiler/vyrn-cli/tests/check/a_generator_calling_a_local_fn_value_reaches_no_function.vyrn	0	cbf29ce484222325	20	20	e68545f24522cf30
 compiler/vyrn-cli/tests/check/a_generator_names_a_path_of_its_own.vyrn	0	cbf29ce484222325	20	18	e31fefe0d6ebb76d
-compiler/vyrn-cli/tests/check/a_generic_chain_is_still_refused.vyrn	0	cbf29ce484222325	20	18	4a533c9e4ea1a11f
 compiler/vyrn-cli/tests/check/a_generic_function_is_not_a_function_value.vyrn	0	cbf29ce484222325	20	15	e865e701c5e11ef6
 compiler/vyrn-cli/tests/check/a_generic_function_takes_a_map_key.vyrn	0	cbf29ce484222325	20	17	a0086ab9ccf14958
 compiler/vyrn-cli/tests/check/a_generic_higher_order_call_still_compiles.vyrn	0	cbf29ce484222325	20	19	afdf1224d367afde

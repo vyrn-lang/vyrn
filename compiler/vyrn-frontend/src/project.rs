@@ -538,9 +538,10 @@ fn member<'a>(
     Some((crate::types::type_key(recv?)?.into_owned(), f))
 }
 
-/// Inlines `f` at an access site. An argument used exactly once is substituted
-/// in place; any other binds a temporary first, so its side effects happen
-/// exactly once.
+/// Inlines `f` at an access site. Each argument and each index of the receiver
+/// runs once, before the place is read: one the body uses exactly once is
+/// substituted, and any other binds a temporary. So does the root of a receiver
+/// that is a value, as in `make(4)[0]`: a place needs one to lie in.
 pub fn inline(
     f: &Function,
     recv: &Expr,
@@ -596,15 +597,23 @@ fn substituted(
         rename_bindings(&mut body, &rename);
     }
 
+    // A use under a lambda or a loop runs once per call or turn, so only an
+    // eager use outside both counts as exactly once.
+    let once = |name: &str| {
+        count_uses(&body, name, true) == 1
+            && count_uses(&body, name, false) == 1
+            && !is_under_loop(&body, name)
+    };
     let mut prologue = Vec::new();
     let mut map: HashMap<String, Expr> = HashMap::new();
-    // The receiver is a place: a `let` would copy the container.
-    map.insert("self".to_string(), recv.clone());
+    // An argument that binds a temporary runs before the place is read, and the
+    // receiver's indices run before every argument.
+    let binds = !once("self") || f.params[1..].iter().any(|p| !once(&p.name));
+    let mut place = recv.clone();
+    settle(&mut place, binds, tag, line, &mut prologue);
+    map.insert("self".to_string(), place);
     for (p, a) in f.params[1..].iter().zip(args) {
-        let uses = count_uses(&body, &p.name, true);
-        // A use under a lambda or a loop runs once per call or turn, so only an
-        // eager use outside both counts as exactly once.
-        if uses == 1 && count_uses(&body, &p.name, false) == 1 && !is_under_loop(&body, &p.name) {
+        if once(&p.name) {
             map.insert(p.name.to_string(), a.clone());
         } else {
             let tmp = format!("@p{tag}.{}", p.name);
@@ -625,6 +634,29 @@ pub struct OptionalProjection {
     pub miss: Expr,
     pub hit: Vec<Stmt>,
     pub place: Expr,
+}
+
+/// Makes `e`, a receiver, a place that reads the same each time: a root that is
+/// a value binds a temporary in `out`, and with `binds` so does each index but a
+/// name or a literal, in the order they run. A place keeps its root, which a
+/// `let` would copy.
+fn settle(e: &mut Expr, binds: bool, tag: &str, line: usize, out: &mut Vec<Stmt>) {
+    let mut bind = |e: &mut Expr, out: &mut Vec<Stmt>| {
+        let tmp = format!("@p{tag}.@{}", out.len());
+        let value = std::mem::replace(e, Expr::var(tmp.clone(), line));
+        out.push(Stmt::let_(tmp, value, line));
+    };
+    match e {
+        Expr::Var { .. } => {}
+        Expr::Field { expr, .. } => settle(expr, binds, tag, line, out),
+        Expr::Call { name, args, .. } if (name == AT || name == ELEM) && args.len() == 2 => {
+            settle(&mut args[0], binds, tag, line, out);
+            if binds && !matches!(args[1], Expr::Int(..) | Expr::Var { .. }) {
+                bind(&mut args[1], out);
+            }
+        }
+        _ => bind(e, out),
+    }
 }
 
 /// Whether a projection member declares an `Option<T>` result, the optional
