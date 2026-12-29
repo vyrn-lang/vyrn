@@ -2,7 +2,7 @@ command	lines	sentences
 why	1061	15
 bench	496	11
 dev	456	16
-(dispatch)	411	4
+(dispatch)	413	4
 build	345	21
 doc	299	9
 serve, dev	286	6
@@ -19,9 +19,9 @@ test	75	0
 vendor	64	6
 add	62	3
 new	54	5
+check	48	0
 emit-wat, emit-lean, emit-lowered	48	3
 run, build	37	0
 emit-gen	33	3
 laws	33	2
-check	18	0
 serve	16	2
