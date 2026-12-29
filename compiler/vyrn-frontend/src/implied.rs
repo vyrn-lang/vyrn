@@ -279,6 +279,12 @@ pub fn add(program: &mut Program, asks: &[Ask]) -> bool {
         if let Some(home) = written_home(protocol, ty) {
             let mut imp = home.clone();
             imp.implied = true;
+            // Its lines are std's, so the editor reads none of them as the program's.
+            let module = Some(Name::from(crate::prelude::BUILT_IN_HOME));
+            imp.module = module.clone();
+            for m in &mut imp.methods {
+                m.module = module.clone();
+            }
             let own = imp.methods.iter().map(|m| Function {
                 name: imp.member(&m.name).expect("its target has a key").into(),
                 ..m.clone()

@@ -1748,6 +1748,9 @@ pub fn method_decl(internal: &str) -> Option<&'static Function> {
     }
 }
 
+/// The module that declares the built-in types' impls.
+pub const BUILT_IN_HOME: &str = "std/builtins";
+
 /// The copy of std/builtins the compiler embeds.
 const BUILT_IN_SRC: &str = include_str!("../../../std/builtins.vyrn");
 
