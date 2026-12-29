@@ -302,12 +302,6 @@ duplicate {noun} name {name:?} (already declared on line {prev})
 
 `{key}` owns heap or a payload, so a `Map` compares its keys through `impl Eq for {key}`, which it lacks
 
-## ChainedProjectionUnresolved
-
-the inner projection's result is not a concrete named type here, so no engine can resolve the chain: bind the inner access with a `let`, then read through the binding
-
-[Example](../compiler/vyrn-cli/tests/check/a_generic_chain_is_still_refused.vyrn)
-
 ## OptionalPlaceTested
 
 an optional place is tested for its hit: write `if let Some(x) = ..{name}(..)`; the miss is the `else` arm

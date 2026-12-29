@@ -183,8 +183,11 @@ pub type StateRow = Vec<(crate::ast::Name, Vec<crate::ast::Name>)>;
 /// One edge release.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EdgeRow {
-    /// The name as the source spells it, with a sub-place after it: `d.line`.
+    /// The name as the source spells it.
     pub name: String,
+    /// The fields down to the sub-place the edge owes, outermost first. Empty
+    /// for the whole value.
+    pub path: Vec<String>,
     /// Which binding of that name ([`crate::core::NameInfo::hides`]): an arm's
     /// binder may hide the one the edge owes.
     pub hides: u32,

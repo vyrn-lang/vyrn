@@ -2780,62 +2780,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Refuses a projection whose receiver is a projection call the engines
-    /// cannot resolve: one whose raw declared result is a type parameter, as
-    /// `Slots<T>`'s `at` answers `T`. The engines' probes carry no
-    /// substitution.
-    fn refuse_chained_projection(
-        &self,
-        recv: &Expr,
-        scope: &Scope,
-        line: usize,
-    ) -> Result<(), Diagnostic> {
-        let Expr::Call { name, args, .. } = recv else {
-            return Ok(());
-        };
-        if args.is_empty() {
-            return Ok(());
-        }
-        let projection_shaped = name == crate::project::AT
-            || (self.sig(name).is_none()
-                && self
-                    .impls
-                    .iter()
-                    .any(|i| i.places.iter().any(|p| p.name == *name)));
-        if projection_shaped && self.chain_ty(recv, scope).is_none() {
-            return Err(cerr!(line, ChainedProjectionUnresolved));
-        }
-        Ok(())
-    }
-
-    /// The receiver type a chained projection resolves to, by the rules the
-    /// engines' probes follow: a name's type, a projection's raw declared
-    /// result when it keys concretely, or a builtin container's element.
-    /// `None` when some engine cannot resolve it.
-    fn chain_ty(&self, e: &Expr, scope: &Scope) -> Option<Type> {
-        match e {
-            Expr::Var { name, .. } => self.lookup(scope, name).map(|b| b.ty),
-            Expr::Call { name, args, .. } if !args.is_empty() => {
-                let m = if name == crate::project::AT {
-                    "at"
-                } else {
-                    name.as_str()
-                };
-                let inner = self.chain_ty(&args[0], scope)?;
-                if m == "at" {
-                    if let Some(t) = self.base(&inner).elem() {
-                        return Some(t.clone());
-                    }
-                }
-                let (_, f) = (self.impls.place(&inner, m))
-                    .or_else(|| self.impls.place(&self.base(&inner), m))?;
-                crate::types::type_key(&f.ret)?;
-                Some(f.ret.clone())
-            }
-            _ => None,
-        }
-    }
-
     /// Types an `if let` scrutinee that is an optional projection call and
     /// records its expansion. Returns the declared `Option<T>` with the impl
     /// head solved from the receiver, or `None` for any other scrutinee. The
@@ -2869,7 +2813,6 @@ impl<'a> Checker<'a> {
         if !crate::project::is_optional(f) {
             return Ok(None);
         }
-        self.refuse_chained_projection(&args[0], scope, line)?;
         let some = crate::sums::option().success();
         if !matches!(pattern, crate::ast::Pattern::Variant(v, ..) if v == some) {
             return Err(cerr!(line, OptionalPlaceTested, name));
@@ -5769,12 +5712,14 @@ impl<'a> Checker<'a> {
     }
 
     /// Types the nodes a projection site lowers through: its body inlined
-    /// at the site ([`Checker::record_desugar`]).
+    /// at the site ([`Checker::record_desugar`]), then what `then` records in the
+    /// scope of its place.
     fn record_projection(
         &self,
         p: &crate::project::Projection,
         scope: &Scope,
         fn_ret: Option<&Type>,
+        then: impl FnOnce(&Self, &Scope),
     ) {
         let ret = fn_ret.cloned().unwrap_or(Type::Unit);
         self.record_desugar(scope, |c, sc| {
@@ -5785,6 +5730,7 @@ impl<'a> Checker<'a> {
                 }
             }
             let _ = c.expr(&p.place, sc, None, fn_ret);
+            then(c, sc);
         });
     }
 
@@ -5797,8 +5743,9 @@ impl<'a> Checker<'a> {
         }
         let ty = |e: &Expr| self.expr(e, scope, None, fn_ret).ok();
         if let Ok(Some((_, p))) = self.expansions.modify_site(self.impls, recv, ty, line) {
-            self.record_projection(p, scope, fn_ret);
-            self.record_modify_place(&p.place, scope, fn_ret, line);
+            self.record_projection(p, scope, fn_ret, |c, sc| {
+                c.record_modify_place(&p.place, sc, fn_ret, line)
+            });
         }
     }
 
@@ -8988,7 +8935,6 @@ impl<'a> Checker<'a> {
             // A user container: the projection's declared return type, with
             // the impl head's type variables solved from the receiver.
             if let Some(t) = self.place_result(&at, "at", args, scope, fn_ret, line)? {
-                self.refuse_chained_projection(&args[0], scope, line)?;
                 // Record the nodes the site lowers through: the
                 // projection's body inlined here ([`record_desugar`]).
                 if self.recording() {
@@ -9000,7 +8946,7 @@ impl<'a> Checker<'a> {
                         &args[1..],
                         line,
                     ) {
-                        self.record_projection(p, scope, fn_ret);
+                        self.record_projection(p, scope, fn_ret, |_, _| {});
                     }
                 }
                 return Ok(t);
@@ -9419,7 +9365,6 @@ impl<'a> Checker<'a> {
         {
             let recv = self.expr(&args[0], scope, None, fn_ret)?;
             if let Some(t) = self.place_result(&recv, name, args, scope, fn_ret, line)? {
-                self.refuse_chained_projection(&args[0], scope, line)?;
                 if self.recording() {
                     if let Ok(Some(p)) = self.expansions.site(
                         self.impls,
@@ -9429,7 +9374,7 @@ impl<'a> Checker<'a> {
                         &args[1..],
                         line,
                     ) {
-                        self.record_projection(p, scope, fn_ret);
+                        self.record_projection(p, scope, fn_ret, |_, _| {});
                     }
                 }
                 return Ok(t);
