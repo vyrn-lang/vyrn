@@ -8,6 +8,7 @@
 use crate::any::Entry;
 use crate::ast::{Held, Program, Type};
 use crate::loader::type_heads_mut;
+use crate::prelude::{built_in, Role};
 use std::collections::HashMap;
 
 /// One binding of the next program.
@@ -27,6 +28,21 @@ pub struct States {
     /// Each type a value of which entered an `any P`, with `P`, by key and in case order: a
     /// held value names its case by position.
     pub entered: Vec<Entry>,
+}
+
+impl States {
+    /// Whether a binding's type holds a `Map` the parser would count as
+    /// [`Program::keyed`]: the root spells no type of a binding it takes over.
+    pub(crate) fn keyed(&self) -> bool {
+        let mut keyed = false;
+        for ty in self.state.values().filter_map(|s| s.ty.as_ref()) {
+            crate::types::walk_type(ty, &mut |t| {
+                let key = t.map_of().map(|(k, _)| k);
+                keyed |= key.is_some_and(|k| !built_in(Role::Hashable.name(), k));
+            });
+        }
+        keyed
+    }
 }
 
 /// The declarations of one program, by linked name and by key.

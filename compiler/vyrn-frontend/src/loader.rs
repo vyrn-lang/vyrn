@@ -2624,6 +2624,10 @@ fn load_modules(
         return Err(failed(diags, w.origins));
     }
 
+    if let Some(root) = w.modules.iter_mut().find(|m| m.key == root_key) {
+        root.program.keyed |= opts.held.keyed();
+    }
+
     // The injected imports: a program that mentions a builtin in `RT_MODULES`
     // links that builtin's module although no import names it. Only on a
     // mention, so a program does not carry every runtime module.
