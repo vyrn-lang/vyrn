@@ -12,7 +12,56 @@ mod common;
 use common::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use vyrn_cli::gpu::{self, Floats};
+use vyrn_cli as _;
+
+/// What a device promises of `Float32` (`struct vyrn_gpu_floats`): that it keeps subnormals,
+/// rounds to nearest even, and keeps signed zeros, infinities and NaN.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Floats {
+    subnormals: u32,
+    round_to_even: u32,
+    signed_zero_inf_nan: u32,
+}
+
+/// The rest of `std/c/gpu.h`, which `vyrn` holds.
+mod gpu {
+    use super::Floats;
+    use std::ffi::{c_char, c_int, CStr};
+
+    extern "C" {
+        fn vyrn_gpu_device(device: u32, floats: *mut Floats) -> *const c_char;
+        fn vyrn_gpu_adapt(code: *mut u32, words: *mut usize, floats: *const Floats) -> c_int;
+    }
+
+    /// Each device that runs every kernel, by name, with what it promises. One test calls it,
+    /// because the C takes one thread at a time.
+    pub fn devices() -> Vec<(String, Floats)> {
+        let mut out = Vec::new();
+        loop {
+            let mut floats = Floats::default();
+            // SAFETY: the library writes `floats` and answers NULL or a string it never frees.
+            let name = unsafe {
+                let name = vyrn_gpu_device(out.len() as u32, &mut floats);
+                if name.is_null() {
+                    return out;
+                }
+                CStr::from_ptr(name)
+            };
+            out.push((name.to_string_lossy().into_owned(), floats));
+        }
+    }
+
+    /// `module` as a device that promises `floats` takes it, or `None` where it was built strict
+    /// and the device promises less than it asks.
+    pub fn adapt(module: &[u32], floats: Floats) -> Option<Vec<u32>> {
+        let (mut out, mut words) = (module.to_vec(), module.len());
+        // SAFETY: the library writes at most the `words` words `out` holds.
+        let runs = unsafe { vyrn_gpu_adapt(out.as_mut_ptr(), &mut words, &floats) };
+        out.truncate(words);
+        (runs != 0).then_some(out)
+    }
+}
 
 const ALL: Floats = Floats {
     subnormals: 1,
@@ -82,7 +131,7 @@ fn validate(dir: &Path, words: &[u32]) {
 #[ignore = "needs spirv-val (scripts/ci/gpu.sh)"]
 fn each_module_is_valid_and_has_groups_of_the_size_the_host_counts() {
     let dir = scratch("gpu-modules");
-    let host = include_str!("../../vyrn-codegen/src/gpu.h");
+    let host = include_str!("../../../std/c/gpu.h");
     let group = (host.lines())
         .find_map(|l| l.strip_prefix("#define VYRN_GROUP ")?.strip_suffix('u'))
         .and_then(|n| n.parse().ok())
@@ -163,6 +212,7 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         ),
         ("maps.vyrn", 17, 0, "error: division by zero"),
         ("checks.vyrn", 3, 0, "error: "),
+        ("jobs.vyrn", 5, 0, ""),
         ("rules.vyrn", 3, 0, "error: validation failed for `Small`"),
     ];
     for (name, ints, floats, says) in programs {
@@ -274,4 +324,76 @@ fn only_a_native_module_takes_a_device_that_lacks_a_float_control() {
             }
         }
     }
+}
+
+/// A module that may call no C has no device: `vyrn build --target wasm` and a page take a program
+/// that asks for a GPU, and it runs on the CPU there. A page that calls a C library itself is
+/// refused, a GPU beside it or not.
+#[test]
+fn a_page_has_no_gpu_and_builds() {
+    let dir = scratch("gpu-page");
+    let wasm = dir.join("fills.wasm");
+    let built = (vyrn().args(["build", "--target", "wasm", "-o"]))
+        .args([&wasm, &program("fills.vyrn")])
+        .output()
+        .expect("vyrn build");
+    assert!(built.status.success(), "{}", norm(&built.stderr));
+    let bytes = std::fs::read(&wasm).unwrap();
+    assert!(!bytes.windows(6).any(|w| w == b"vyrn_c"));
+
+    let page = |name: &str, import: &str, more: &str| {
+        let src = format!(
+            "import {{ Gpu }} from \"std/gpu\"\nimport {{ Kernels }} from \"std/kernels\"\n\
+             {import}\nexport extern fn go() -> Int64 {{\n    \
+             let Some(dev) = Gpu.open() else {{ return 7 }}\n{more}    \
+             return dev.fill(9, i -> i)[8]\n}}\n"
+        );
+        let file = dir.join(name);
+        std::fs::write(&file, src).unwrap();
+        let map =
+            format!("{{\"artifacts\":{{\"p\":{{\"entry\":\"{name}\",\"target\":\"browser\"}}}}}}");
+        std::fs::write(dir.join("vyrn.json"), map).unwrap();
+        let out = vyrn().arg("check").arg(&file).output().expect("vyrn check");
+        (out.status.success(), norm(&out.stderr))
+    };
+    let (ok, said) = page("gpu.vyrn", "", "");
+    assert!(ok, "{said}");
+    let (ok, said) = page(
+        "both.vyrn",
+        "import { Sqlite } from \"std/sqlite\"\n",
+        "    match Sqlite.open(\"x\") { Ok(_) => { return 1 }, Err(_) => {} }\n",
+    );
+    assert!(!ok);
+    assert!(said.contains("it calls a C library"), "{said}");
+    assert!(said.contains("std/sqlite.vyrn"), "{said}");
+}
+
+/// `vyrn run` holds the C of `std/gpu`, so a program that uses a GPU needs no C compiler.
+#[test]
+fn a_gpu_program_runs_with_no_c_compiler() {
+    let out = (vyrn().arg("run").arg(program("fills.vyrn")))
+        .env("CLANG", "/no/such/clang")
+        .env("PATH", "")
+        .env("VYRN_GPU", "off")
+        .output()
+        .expect("vyrn run");
+    assert!(out.status.success(), "{}", norm(&out.stderr));
+}
+
+/// Each function that hands work to a device says so.
+#[test]
+fn what_runs_on_a_device_has_its_effect() {
+    let dir = scratch("gpu-effect");
+    let file = dir.join("quiet.vyrn");
+    let src = "import { Gpu } from \"std/gpu\"\nimport { Kernels } from \"std/kernels\"\n\n\
+               fn squares(dev: Gpu) -> Array<Int64> effects alloc + trap + unbounded + moduleState {\n    \
+               return dev.fill(9, i -> i * i)\n}\n\nfn main() -> Int64 {\n    \
+               let Some(dev) = Gpu.open() else { return 0 }\n    return squares(dev).length\n}\n";
+    std::fs::write(&file, src).unwrap();
+    let check = || vyrn().arg("check").arg(&file).output().expect("vyrn check");
+    let said = norm(&check().stderr);
+    assert!(said.contains("`device`"), "{said}");
+    std::fs::write(&file, src.replace("moduleState", "moduleState + device")).unwrap();
+    let out = check();
+    assert!(out.status.success(), "{}", norm(&out.stderr));
 }

@@ -689,6 +689,9 @@ pub struct Host {
     pub test: bool,
     /// Whether the module counts how often each line runs (`vyrn test --coverage`).
     pub cover: bool,
+    /// Whether the module runs where no C library is: `vyrn build --target wasm`, and a page. No
+    /// device then runs a kernel, and the CPU computes each result.
+    pub no_c: bool,
 }
 
 /// A `test "name" { body }` or `bench "name" { body }` declaration.

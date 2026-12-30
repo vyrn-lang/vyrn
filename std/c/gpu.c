@@ -1,8 +1,9 @@
-/* Runs a SPIR-V kernel on a Vulkan device: the one GPU host, which `vyrn` links for
-   `vyrn run` and the driver compiles for a native program (`toolchain::GPU_C`). The
-   module's side of the contract is `std/spirv`. The machine's Vulkan loader is opened at
-   run time, so a machine without one builds and runs every program. Each failure is an
-   answer of 0, and the caller computes the result on the CPU. */
+/* Runs a SPIR-V kernel on a Vulkan device: the C of `std/gpu`. The module's side of the
+   contract is `std/spirv`. The machine's Vulkan loader is opened at run time, so a machine
+   without one builds and runs every program. Each failure is an answer of 0, and the caller
+   computes the result on the CPU. */
+#include "gpu.h"
+#include "gpu_vk.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -568,7 +569,10 @@ static enum role role(uint32_t how, uint32_t b) {
     return b == VYRN_RESULTS && how <= VYRN_KEEP ? RESULTS : READ;
 }
 
-/* `how` is `vyrn_gpu_run`'s. */
+/* Runs `lanes` lanes of the module `code` with `spans` bound in order, and writes the
+   results back, or with VYRN_KEEP in `how` holds them on the device under their key; 0 where
+   no device could, and then nothing is written. An array changed in place is written back
+   unless a lane failed. A span the device holds is not copied. */
 static int run(uint32_t device, const uint8_t* code, size_t len, const struct vyrn_gpu_span* spans, uint32_t count, uint32_t lanes, uint32_t how, struct copied* copied) {
     const int keep = how & VYRN_KEEP;
     find();
@@ -658,7 +662,7 @@ static const char* name_of(uint32_t device) {
     return device < g_gpu_count ? g_gpus[device].of.deviceName : "no device";
 }
 
-int vyrn_gpu_run(const uint8_t* code, size_t len, const struct vyrn_gpu_span* spans, uint32_t count, uint32_t lanes, uint32_t how) {
+static int run_kernel(const uint8_t* code, size_t len, const struct vyrn_gpu_span* spans, uint32_t count, uint32_t lanes, uint32_t how) {
     uint32_t device = chosen();
     struct copied copied = {0};
     int ran = run(device, code, len, spans, count, lanes, how, &copied);
@@ -667,7 +671,7 @@ int vyrn_gpu_run(const uint8_t* code, size_t len, const struct vyrn_gpu_span* sp
     return ran;
 }
 
-int vyrn_gpu_send(const struct vyrn_gpu_span* span) {
+static int send(const struct vyrn_gpu_span* span) {
     uint32_t device = chosen();
     struct gpu* g = &g_gpus[device];
     if (device >= g_gpu_count || !open_device(g)) return 0;
@@ -678,19 +682,47 @@ int vyrn_gpu_send(const struct vyrn_gpu_span* span) {
     return sent;
 }
 
-int vyrn_gpu_home(const struct vyrn_gpu_span* span) {
+static int bring_home(const struct vyrn_gpu_span* span) {
     struct held* h = held(span->key);
     int back = h && h->len == span->len && carry(h->on, &h->room, span->at, span->len, 1);
     if (logs()) fprintf(stderr, "gpu: %s %s %u bytes back\n", h ? h->on->of.deviceName : "no device", back ? "gave" : "did not give", span->len);
     return back;
 }
 
-void vyrn_gpu_drop(uint64_t from, uint64_t end) {
+static void drop(uint64_t from, uint64_t end) {
     for (uint32_t i = g_held_count; i-- > 0;)
         if (g_held[i].key >= from && g_held[i].key < end) forget(&g_held[i]);
 }
 
-void vyrn_gpu_leave(uint32_t memory) {
-    for (uint32_t i = g_held_count; i-- > 0;)
-        if (g_held[i].key >> 32 == memory) forget(&g_held[i]);
+/* The bytes of span `k` of `work`, in the memory that starts at `memory` and has the number
+   `number`. */
+static struct vyrn_gpu_span span_of(uint8_t* memory, uint32_t number, const int32_t* work, uint32_t k) {
+    const uint32_t at = (uint32_t)work[VYRN_WORK_SPANS + 2 * k];
+    return (struct vyrn_gpu_span){memory + at, (uint32_t)work[VYRN_WORK_SPANS + 2 * k + 1], (uint64_t)number << 32 | at};
+}
+
+int32_t vyrn_gpu_work(const int32_t* work, int32_t words) {
+    uint8_t* memory = (uint8_t*)(uintptr_t)work - (uint32_t)work[VYRN_WORK_AT];
+    /* An array is held by its address, so each memory needs a number of its own. */
+    static uint32_t numbers;
+    uint32_t number;
+    memcpy(&number, memory + (uint32_t)work[VYRN_WORK_NUMBER], sizeof number);
+    if (!number) {
+        number = ++numbers;
+        memcpy(memory + (uint32_t)work[VYRN_WORK_NUMBER], &number, sizeof number);
+    }
+    const uint32_t count = ((uint32_t)words - VYRN_WORK_SPANS) / 2;
+    if (!count || count > VYRN_MOST_SPANS) return 0;
+    struct vyrn_gpu_span spans[VYRN_MOST_SPANS];
+    for (uint32_t k = 0; k < count; k++) spans[k] = span_of(memory, number, work, k);
+    switch (work[VYRN_WORK_ASKED]) {
+    case VYRN_ASKED_RUN:
+        return run_kernel(memory + (uint32_t)work[VYRN_WORK_CODE], (uint32_t)work[VYRN_WORK_SIZE], spans, count,
+                          (uint32_t)work[VYRN_WORK_LANES], (uint32_t)work[VYRN_WORK_HOW]);
+    case VYRN_ASKED_SEND: return send(&spans[0]);
+    case VYRN_ASKED_HOME: return bring_home(&spans[0]);
+    /* The second word of this one is where the addresses to forget end. */
+    case VYRN_ASKED_DROP: drop(spans[0].key, (uint64_t)number << 32 | spans[0].len); return 1;
+    default: return 0;
+    }
 }

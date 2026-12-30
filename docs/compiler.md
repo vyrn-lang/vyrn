@@ -392,9 +392,9 @@ The kernel knows no surface syntax. It judges core bodies.
   rules.
 - Effect (`vyrn_lower::effects`). A body's effect set is the join of its own
   atoms and its callees' sets, taken to a fixpoint by `fixpoint::solve`,
-  callees first. The lattice is `vyrn_frontend::effects::Effect`, twenty-one
+  callees first. The lattice is `vyrn_frontend::effects::Effect`, twenty-two
   effects: `alloc`, the I/O effects, `extern`, `foreign`, `socket`, `process`, module state, `trap`,
-  generation-only, `waits`, `net` and `unbounded`, which no atom has: a loop
+  generation-only, `waits`, `net`, `device` and `unbounded`, which no atom has: a loop
   that may not end (`verdict::unbounded_loop`) or a cycle of calls gives it. An atom of `net`, `socket` or `process` also waits
   (`Effect::set`). The floor asks it what an artifact reaches
   (`effects::reaches`), and the kernel asks it which globals a call may
@@ -963,8 +963,8 @@ an integer.
 `spirv` takes integers and `Bool`, and `floatSpirv` also `Float32`. A module
 that computes with `Float32` asks for `DenormPreserve`, `RoundingModeRTE` and
 `SignedZeroInfNanPreserve`, and forbids contraction. A driver need not offer all
-three: NVIDIA's 610.88 lacks the first. So the host passes the module through
-`vyrn_gpu_adapt` (`gpu.c`), which refuses such a device, or removes what it
+three: NVIDIA's 610.88 lacks the first. So `std/gpu`'s C passes the module
+through `vyrn_gpu_adapt` (`std/c/gpu.c`), which refuses such a device, or removes what it
 lacks where `--set native-float` marked the module.
 
 ### A kernel called from a program
@@ -974,12 +974,16 @@ they take (`std/gpu`). `reduce` gives a lane to each full run and folds the last
 and the answers on the CPU.
 
 `fill(n, f)` on a `std/gpu` device calls the intrinsic
-`runLanes(n, keep, f, code)` with `code` from `translated`, and each `f` gives an
+`runLanes(n, keep, f, code, host)` with `code` from `translated`, and each `f` gives an
 instance of its own. `runLanes` passes `f`'s captures in the order its
-`CheckedCode` has them, before the lane. The program calls the import
-`vyrn_gpu.hostLanes(code, size, spans, count, lanes, how)` with the address and the
-length of each binding, bit 0 of `how` being `keep`. The host answers 1 where a
-device ran it. On 0 the intrinsic answers an empty array. `Gpu.open()` and
+`CheckedCode` has them, before the lane. `host` is a function of the library, `fn(Array<Int32>) -> Bool effects foreign`, and the
+one way from a kernel to a device: the emitter knows no GPU and no import of its own.
+It calls `host` with a table of words in its frame (`Fn_::work`), which says where the
+table is, what is asked, the lanes, how they run, where the code is and its size, where
+the memory's number is, and then the address and the length of each binding
+(`std/c/gpu.h`). Bit 0 of how they run is `keep`. `std/gpu`'s host passes the table to
+the C function `vyrn_gpu_work`. It answers true where a device ran the lanes. On false the
+intrinsic answers an empty array. `Gpu.open()` and
 `FloatGpu.open()` run a kernel of one lane and answer `None` on it, so a program
 knows before its first fill.
 
@@ -988,23 +992,27 @@ sets the last slot. The intrinsic then answers an empty array too, and `fill` ru
 the lanes in order on the CPU, so the first that fails prints its message there.
 Where none fails, the device was lost, and `fill` panics with that.
 
-One host runs them, `vyrn-codegen/src/gpu.c`: `vyrn` links it for `vyrn run`,
-and a native build compiles it into a program that calls a kernel
-(`nativec::Uses`). It opens the machine's Vulkan loader at run time, so neither
+`std/c/gpu.c` runs them, the C library `gpu` of std's `vyrn.json`. A native build
+compiles it as it does any library. `vyrn` holds it (`clib::BUILT_IN`, `build.rs`), so
+`vyrn run` needs no C compiler for it. It opens the machine's Vulkan loader at run time, so neither
 needs a Vulkan SDK or a GPU. A device it cannot use, a module it may not run
 there and a failure at any step are each an answer of 0. It keeps up to 64
-kernels ready, by their bytes. A worker of `std/par`, a generator and the
-browser shim answer 0.
+kernels ready, by their bytes. A module that may call no C has no device
+(`ast::Host::no_c`, and a generator): its emitter calls no host, so `Gpu.open()` is `None`
+there. A function that hands work to a device has the effect `device`, which every target
+allows, and the floor counts the host itself for no artifact (`sends::hosts_alone`).
 
 A `DeviceArray` is a record of one `Array`, whose block in the program's memory
-stays where it is. The host holds a buffer of the device under the block's
-address (`gpu.c`, `held`), and a run binds that buffer where a span has the
+stays where it is. `gpu.c` holds a buffer of the device under the block's address and
+the number of its memory (`held`), which it writes into the memory the first time
+(`MEMORY_NUMBER`), and a run binds that buffer where a span has the
 address of one, with no copy. `keep` runs the lanes with `keep` set, and the
 elements are then on the device alone. The array's header says so: a length of 0
 and a capacity of the count below zero. So `a[i]` fails its bound and nothing
-else asks where an array is; `at` then calls `hostHome`, which fills the block,
+else asks where an array is; `at` then asks the host to fill the block,
 and the header is an ordinary one from there on. The buffer stays, so the next
-kernel still copies nothing. A release calls `hostDrop`. An address names a
+kernel still copies nothing. A release asks the host to forget it, and a memory with no
+number asks nothing. An address names a
 buffer whoever chose it, so an allocator other than the runtime's can place these
 blocks. In a kernel every array is on the device, so the checks of `at` are
 constants there. A worker has none of the buffers: a job that reads such an
@@ -1017,7 +1025,7 @@ turns write is bound for writing, the host copies it in, and copies it back if n
 lane failed; bit `b` of `how` names binding `b`. The proof that no two turns
 write one element is the threads' (`Raises::Lane`), so the kernel needs no
 barrier. `lanes::Devices` finds the loops: those whose `lanes` call may reach the
-intrinsic `laneTurns(with)`, which `Turns.jobs` carries as -1 less the index of `with`
+intrinsic `laneTurns(with, host)`, which `Turns.jobs` carries as -1 less the index of `with`
 among the program's translators (`Fn_::on_device`). What a thread cannot have, a loop runs in order; what a GPU
 cannot have is refused, because nothing falls back in silence.
 
@@ -1140,7 +1148,7 @@ wasm` builds a root that is no artifact's entry, and in the playground.
 the standard streams, its arguments, its variables and its input, or `signal`.
 The reply is `ok`, the exit code and both outputs; `notFound`, `denied` or
 `failed` and why; or `interrupt` or `terminate`. One C source answers it on both
-hosts, `process.c`: `vyrn run` links it as `gpu.c` (`vyrn-cli/build.rs`). A job
+hosts, `process.c`, which `vyrn run` links too (`vyrn-cli/build.rs`). A job
 starts before the import returns and is waited for on a thread, and a
 cancellation runs what unblocks it (`vyrn_op_blocks`, `Abort::blocks`).
 

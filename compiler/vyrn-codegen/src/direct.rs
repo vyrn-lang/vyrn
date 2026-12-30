@@ -432,7 +432,6 @@ fn compile_linked(
     let host = (program.intrinsics().iter())
         .filter_map(|f| {
             let (from, name) = (PAR_HOST.iter().map(|n| (PAR_IMPORTS, *n)))
-                .chain(GPU_HOST.iter().map(|n| (GPU_IMPORTS, *n)))
                 .find(|(_, n)| *n == f.name.as_str())?;
             let params: Vec<ValType> = f.params.iter().map(|p| word_type(&p.ty)).collect();
             Some((
@@ -535,6 +534,7 @@ fn compile_linked(
         sigs: HashMap::new(),
         turns_run: None,
         devices: Default::default(),
+        device_code: !program.host.gen && !program.host.no_c,
         rt,
         gen,
         generics,
@@ -2273,6 +2273,9 @@ struct Base<'a> {
     /// Which loops a device's lanes may run.
     /// Found for the first `parallel` loop, because it reads the body of every function.
     devices: std::sync::OnceLock<vyrn_lower::lanes::Devices>,
+    /// Whether the module may call the C of a device's host. Where it may not, no device runs a
+    /// lane ([`vyrn_frontend::ast::Host`]).
+    device_code: bool,
     rt: Rt,
     /// The `vyrn_gen` host imports on the generator path. `None` in an ordinary build, where those
     /// builtins are refused by name.
@@ -2288,7 +2291,7 @@ struct Base<'a> {
     fnval_copy: u32,
     /// [`Cx::fnval_copy`] under [`Dup::Moved`].
     fnval_move: u32,
-    /// The index of each host import a linked module declares ([`PAR_HOST`], [`GPU_HOST`]), by the
+    /// The index of each host import a linked module declares ([`PAR_HOST`]), by the
     /// declaration's name.
     host: HashMap<&'static str, u32>,
     /// The module's one derived RELEASE over that registry: `(tag, block) -> ()`.
@@ -2377,15 +2380,20 @@ pub const PAR_HOST: [&str; 6] = [
 /// loop `block` holds, in the memory of the instance the block is in.
 pub const TURNS_EXPORT: &str = "__vyrn_turns";
 
-/// The import module of the GPU host (`gpu.c`).
-pub const GPU_IMPORTS: &str = "vyrn_gpu";
+/// What a device's host is asked to do: the second word of the table a library's
+/// `fn(Array<Int32>) -> Bool` gets (`std/kernels`, `Work`).
+#[derive(Clone, Copy)]
+enum Asked {
+    Run,
+    Send,
+    Home,
+    Drop,
+}
 
-/// Each function of the GPU host, which `std/gpu` declares. The first runs a kernel's module over
-/// spans of memory, `(address, length)` pairs in the order of its bindings, and answers 1, or 0
-/// where no device ran it; its last operand says whether the results stay on the device. The
-/// others copy a span to the device and hold it there, copy one back, and forget those between
-/// two addresses. A span the device holds is never copied for a run.
-pub const GPU_HOST: [&str; 4] = ["hostLanes", "hostSend", "hostHome", "hostDrop"];
+/// The words of the table before its spans: where its own first word is, what is asked, the
+/// lanes, how they run, where the kernel's code is and its size, and where the word at
+/// [`MEMORY_NUMBER`] is.
+const WORK_HEAD: u32 = 7;
 
 /// The wasm type of a host import's word: an `Int64`, or any type of 32 bits or fewer.
 fn word_type(ty: &Type) -> ValType {
@@ -12833,6 +12841,10 @@ const REGION_END: u32 = 60;
 /// has either, keeps the environment `envGet` read.
 const MOVED_BY: u32 = 8688;
 
+/// Offset from `heapBase()` of the number a device's host knows this memory by, 0 until it gives
+/// one, in a cell `std/runtime` leaves it.
+const MEMORY_NUMBER: u32 = 8736;
+
 /// Replace a `String` on the stack with its byte length, an `i64`.
 fn str_len(b: &mut Frame) {
     b.ins(&Instruction::I64Load(at(arr_len())));
@@ -15278,6 +15290,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         m: &mut Log,
         b: &mut Frame,
         op: Away,
+        targets: &[Target],
         args: &[(Val, Capability)],
         line: usize,
     ) -> Result<Type, String> {
@@ -15287,8 +15300,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
         };
         let xs = b.local(ValType::I32);
         b.ins(&Instruction::LocalSet(xs));
-        let host = GPU_HOST.map(|name| self.cx.host.get(name).copied());
-        let [_, Some(send), Some(home), Some(forget)] = host else {
+        let hosts = self.device_hosts()?;
+        if hosts.is_empty() {
             return Ok(match op {
                 Away::Count => {
                     arr_length(b, xs);
@@ -15304,37 +15317,35 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
                 Away::Forget => Type::Unit,
             });
-        };
+        }
         let size = self.stride(&of, line)?;
         // The bytes the host names the array by.
-        let span = |b: &mut Frame| {
-            arr_data(b, xs);
-            arr_count(b, xs);
-            b.ins(&Instruction::I32WrapI64)
-                .ins(&Instruction::I32Const(size as i32))
-                .ins(&Instruction::I32Mul);
-        };
+        let (from, bytes) = (b.local(ValType::I32), b.local(ValType::I32));
+        arr_data(b, xs);
+        b.ins(&Instruction::LocalSet(from));
+        arr_count(b, xs);
+        b.ins(&Instruction::I32WrapI64)
+            .ins(&Instruction::I32Const(size as i32))
+            .ins(&Instruction::I32Mul)
+            .ins(&Instruction::LocalSet(bytes));
         Ok(match op {
             Away::Count => {
                 arr_count(b, xs);
                 Type::Int
             }
             Away::Forget => {
-                let at = b.local(ValType::I32);
-                arr_data(b, xs);
-                b.ins(&Instruction::LocalTee(at))
-                    .ins(&Instruction::LocalGet(at))
+                b.ins(&Instruction::LocalGet(from))
                     .ins(&Instruction::I32Const(1))
                     .ins(&Instruction::I32Add)
-                    .ins(&Instruction::Call(forget))
-                    .ins(&Instruction::Drop);
+                    .ins(&Instruction::LocalSet(bytes));
+                self.ask(b, &hosts, Asked::Drop, (from, bytes));
+                b.ins(&Instruction::Drop);
                 Type::Unit
             }
             Away::Send => {
-                span(b);
-                b.ins(&Instruction::Call(send))
-                    .ins(&Instruction::Drop)
-                    .ins(&Instruction::LocalGet(xs));
+                let host = self.device_host(targets.first())?;
+                self.ask(b, &[host], Asked::Send, (from, bytes));
+                b.ins(&Instruction::Drop).ins(&Instruction::LocalGet(xs));
                 ty
             }
             Away::Home => {
@@ -15343,9 +15354,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 b.ins(&Instruction::I64Const(0))
                     .ins(&Instruction::I64LtS)
                     .ins(&Instruction::If(BlockType::Result(ValType::I32)));
-                span(b);
-                b.ins(&Instruction::Call(home))
-                    .ins(&Instruction::If(BlockType::Result(ValType::I32)));
+                self.ask(b, &hosts, Asked::Home, (from, bytes));
+                b.ins(&Instruction::If(BlockType::Result(ValType::I32)));
                 arr_count(b, xs);
                 b.ins(&Instruction::LocalSet(n))
                     .ins(&Instruction::LocalGet(xs))
@@ -15364,6 +15374,110 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Type::Bool
             }
         })
+    }
+
+    /// The index of the library's function `t` that hosts a device.
+    fn device_host(&self, t: Option<&Target>) -> Result<u32, String> {
+        match t {
+            Some(Target::Fn(host)) => self.host_index(host),
+            _ => Err("a device's host is a function by its name".into()),
+        }
+    }
+
+    fn host_index(&self, host: &str) -> Result<u32, String> {
+        match self.cx.sigs.get(host) {
+            Some(sig) => Ok(sig.index),
+            None => internal(&format!("a device's host and no `{host}`"), 0),
+        }
+    }
+
+    /// The hosts of every device the program may use; none where nothing here calls C.
+    fn device_hosts(&self) -> Result<Vec<u32>, String> {
+        if !self.cx.device_code {
+            return Ok(Vec::new());
+        }
+        (self.cx.devices().hosts())
+            .map(|h| self.host_index(h))
+            .collect()
+    }
+
+    /// A [`WORK_HEAD`] table with room for `spans` spans, as an `Array<Int32>` in the frame: its
+    /// address and that of its first word.
+    fn work(&mut self, b: &mut Frame, asked: Asked, spans: u32) -> (u32, u32) {
+        let block = b.alloc(arr_data_at() + 4 * (WORK_HEAD + 2 * spans), 8);
+        for off in [arr_len(), arr_cap()] {
+            b.slot(block + off)
+                .ins(&Instruction::I64Const((WORK_HEAD + 2 * spans).into()))
+                .ins(&Instruction::I64Store(at(0)));
+        }
+        let words = block + arr_data_at();
+        b.slot(words)
+            .slot(words)
+            .ins(&Instruction::I32Store(word_at(0)))
+            .slot(words + 4)
+            .ins(&Instruction::I32Const(asked as i32))
+            .ins(&Instruction::I32Store(word_at(0)))
+            .slot(words + 24)
+            .ins(&Instruction::I32Const(
+                (STATICS_LIMIT + MEMORY_NUMBER) as i32,
+            ))
+            .ins(&Instruction::I32Store(word_at(0)));
+        (block, words)
+    }
+
+    /// Asks each of `hosts` about the two words the locals `pair` hold, until one says yes, and
+    /// pushes whether one did. A [`Asked::Drop`] goes to all.
+    ///
+    /// A memory with no number has no array on a device, so only a [`Asked::Send`] asks for one.
+    /// It is the memory of a thread of `std/par` that ran no kernel.
+    fn ask(&mut self, b: &mut Frame, hosts: &[u32], asked: Asked, pair: (u32, u32)) {
+        let may_hold = !matches!(asked, Asked::Send);
+        if may_hold {
+            b.ins(&Instruction::I32Const(
+                (STATICS_LIMIT + MEMORY_NUMBER) as i32,
+            ))
+            .ins(&Instruction::I32Load(word_at(0)))
+            .ins(&Instruction::If(BlockType::Result(ValType::I32)));
+        }
+        let (block, words) = self.work(b, asked, 1);
+        for (k, l) in [
+            (2, None),
+            (3, None),
+            (4, None),
+            (5, None),
+            (WORK_HEAD, Some(pair.0)),
+            (WORK_HEAD + 1, Some(pair.1)),
+        ] {
+            b.slot(words + 4 * k)
+                .ins(&match l {
+                    Some(l) => Instruction::LocalGet(l),
+                    None => Instruction::I32Const(0),
+                })
+                .ins(&Instruction::I32Store(word_at(0)));
+        }
+        for (i, host) in hosts.iter().enumerate() {
+            let more = i > 0 && !matches!(asked, Asked::Drop);
+            match (i, more) {
+                (0, _) => {}
+                (_, true) => {
+                    b.ins(&Instruction::If(BlockType::Result(ValType::I32)))
+                        .ins(&Instruction::I32Const(1))
+                        .ins(&Instruction::Else);
+                }
+                (_, false) => {
+                    b.ins(&Instruction::Drop);
+                }
+            }
+            b.slot(block).ins(&Instruction::Call(*host));
+            if more {
+                b.ins(&Instruction::End);
+            }
+        }
+        if may_hold {
+            b.ins(&Instruction::Else)
+                .ins(&Instruction::I32Const(0))
+                .ins(&Instruction::End);
+        }
     }
 
     /// Leaves what a translator makes of a function's checked code, as an array of its own.
@@ -15414,14 +15528,16 @@ impl<'a, 'p> Fn_<'a, 'p> {
         Ok(bytes)
     }
 
-    /// `std/gpu`'s `runLanes(n, keep, f, code)`: an `Array` with room for `n` results, filled by a
+    /// `std/gpu`'s `runLanes(n, keep, f, code, host)`: an `Array` with room for `n` results, filled by a
     /// GPU's lanes 0 to `n` of the module `code`, or empty where none ran them or a lane failed a
     /// check. With `keep` the results stay on the GPU, and the array is away
-    /// ([`Fn_::away_op`]). `f`'s captures follow `code` in `args`.
+    /// ([`Fn_::away_op`]). `f`'s captures follow `code` in `args`, and
+    /// `host` is the library's function that runs the lanes.
     fn run_lanes(
         &mut self,
         m: &mut Log,
         b: &mut Frame,
+        targets: &[Target],
         args: &[(Val, Capability)],
         ret: Option<&Type>,
         line: usize,
@@ -15458,9 +15574,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
         }
         let types: Vec<Type> = captures.iter().map(|(_, _, t)| t.clone()).collect();
+        let host = self.device_host(targets.get(1))?;
         self.kernel(
             m,
             b,
+            host,
             &|_, b| {
                 arr_data(b, module);
                 arr_length(b, module);
@@ -15500,14 +15618,16 @@ impl<'a, 'p> Fn_<'a, 'p> {
         Ok(aty)
     }
 
-    /// Runs the kernel `code` over `n` lanes, and pushes whether it ran and no lane failed. `push`
-    /// pushes the capture of an index of `types`, and `how` what the host's `how` is. The
-    /// results of a kernel that answers any go to the array `results`, by their size.
+    /// Runs the kernel `code` over `n` lanes on the device of `host`, and pushes whether it ran
+    /// and no lane failed. `push` pushes the capture of an index of `types`, and `how` what the
+    /// host's `how` is. The results of a kernel that answers any go to the array `results`, by
+    /// their size.
     #[allow(clippy::too_many_arguments)]
     fn kernel(
         &mut self,
         m: &mut Log,
         b: &mut Frame,
+        host: u32,
         code: &dyn Fn(&mut Log, &mut Frame),
         types: &[Type],
         results: Option<(u32, u32)>,
@@ -15516,10 +15636,19 @@ impl<'a, 'p> Fn_<'a, 'p> {
         push: &mut dyn FnMut(&mut Self, &mut Log, &mut Frame, usize) -> Result<(), String>,
         how: &dyn Fn(&mut Frame),
     ) -> Result<(), String> {
-        // The host's contract (`gpu.h`): the slots, the results, then each array. The
-        // first lane is 0, and no lane has failed.
+        if !self.cx.device_code {
+            code(m, b);
+            b.ins(&Instruction::Drop)
+                .ins(&Instruction::Drop)
+                .ins(&Instruction::I32Const(0));
+            return Ok(());
+        }
+        // The spans: the slots, the results, then each array. The first lane is 0, and no lane
+        // has failed.
         let slots = b.alloc(8 * (types.len() as u32 + 3), 8);
-        let spans = b.alloc(8 * (types.len() as u32 + 2), 4);
+        let arrays = types.iter().filter(|t| self.cx.resolve(t).is_seq()).count() as u32;
+        let (work, words) = self.work(b, Asked::Run, 1 + u32::from(results.is_some()) + arrays);
+        let spans = words + 4 * WORK_HEAD;
         let word = |b: &mut Frame, off: u32, v: &dyn Fn(&mut Frame)| {
             b.slot(off);
             v(b);
@@ -15585,16 +15714,21 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     .ins(&Instruction::I32Mul);
             });
         }
-        let Some(&host) = self.cx.host.get(GPU_HOST[0]) else {
-            return internal("a kernel run with no host function declared", line);
-        };
+        let (code_at, size) = (b.local(ValType::I32), b.local(ValType::I32));
         code(m, b);
-        b.slot(spans)
-            .ins(&Instruction::I32Const(bound as i32))
-            .ins(&Instruction::LocalGet(n))
-            .ins(&Instruction::I32WrapI64);
-        how(b);
-        b.ins(&Instruction::Call(host))
+        b.ins(&Instruction::LocalSet(size))
+            .ins(&Instruction::LocalSet(code_at));
+        word(b, words + 8, &|b| {
+            b.ins(&Instruction::LocalGet(n))
+                .ins(&Instruction::I32WrapI64);
+        });
+        word(b, words + 12, how);
+        word(b, words + 16, &|b| {
+            _ = b.ins(&Instruction::LocalGet(code_at))
+        });
+        word(b, words + 20, &|b| _ = b.ins(&Instruction::LocalGet(size)));
+        b.slot(work)
+            .ins(&Instruction::Call(host))
             .slot(lane + 16)
             .ins(&Instruction::I32Load(word_at(0)))
             .ins(&Instruction::I32GtU);
@@ -15867,11 +16001,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Some(Spec::Tasks) => return self.task_op(m, b, callee, args, hint, line),
             Some(Spec::Blocks) => return self.block_op(m, b, callee, args, ret, hint, line),
             Some(Spec::Translated) => return self.translated(m, b, targets, solved),
-            Some(Spec::Kernels) => return self.run_lanes(m, b, args, ret, line),
+            Some(Spec::Kernels) => return self.run_lanes(m, b, targets, args, ret, line),
             Some(Spec::DeviceTurns) => {
                 let devices = self.cx.devices();
-                let [Target::Fn(with)] = targets else {
-                    return Err("`laneTurns` takes a translator by its name".into());
+                let [Target::Fn(with), Target::Fn(_)] = targets else {
+                    return Err("`laneTurns` takes a translator and a host by their names".into());
                 };
                 let Some(jobs) = devices.jobs(with) else {
                     return internal("a translator no row names", line);
@@ -15879,7 +16013,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 b.ins(&Instruction::I64Const(jobs));
                 return Ok(Type::Int);
             }
-            Some(Spec::Away(op)) => return self.away_op(m, b, *op, args, line),
+            Some(Spec::Away(op)) => return self.away_op(m, b, *op, targets, args, line),
             Some(Spec::Claims) => return Ok(Type::Unit),
             Some(Spec::Joins) => return self.str_join(m, b, args, line),
             // The step of a task the run queue resumes: a call of the root dispatcher.
@@ -16611,12 +16745,14 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .ins(&Instruction::LocalGet(mark))
             .ins(&Instruction::Call(exit));
         // The arrays of the region that a device holds.
-        if let Some(&forget) = self.cx.host.get(GPU_HOST[3]) {
+        let hosts = self.device_hosts()?;
+        if !hosts.is_empty() {
+            let end = b.local(ValType::I32);
             b.ins(&Instruction::LocalGet(full))
-                .ins(&Instruction::LocalGet(full))
                 .ins(&Instruction::I32Load(word_at(REGION_END)))
-                .ins(&Instruction::Call(forget))
-                .ins(&Instruction::Drop);
+                .ins(&Instruction::LocalSet(end));
+            self.ask(b, &hosts, Asked::Drop, (full, end));
+            b.ins(&Instruction::Drop);
         }
         b.ins(&Instruction::LocalGet(full))
             .ins(&Instruction::Call(abandon))
@@ -20007,6 +20143,7 @@ mod tests {
             sigs: HashMap::new(),
             turns_run: None,
             devices: Default::default(),
+            device_code: true,
             gen: None,
             generics: HashMap::new(),
             higher_order: HashMap::new(),

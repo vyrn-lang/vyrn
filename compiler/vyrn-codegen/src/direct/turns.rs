@@ -1000,6 +1000,22 @@ impl Fn_<'_, '_> {
         let kernels: Vec<(i64, Arc<_>)> = (t.devices.iter())
             .map(|(jobs, with)| (*jobs, Arc::new((with.clone(), code.clone()))))
             .collect();
+        let Some((first, _)) = kernels.first() else {
+            return internal("a device's turns of no translator", t.line);
+        };
+        let hosts: Vec<&str> = (kernels.iter())
+            .map(|(jobs, _)| cx.devices().host(*jobs))
+            .collect();
+        let host = self.host_index(cx.devices().host(*first))?;
+        // One table goes to one host.
+        if hosts.iter().any(|h| *h != hosts[0]) {
+            return Err(format!(
+                "a `parallel` loop on line {} may run on the devices of two hosts, `{}` and `{}`",
+                t.line,
+                hosts[0],
+                hosts.iter().find(|h| **h != hosts[0]).unwrap_or(&hosts[0])
+            ));
+        }
         let code = |m: &mut Log, b: &mut Frame| {
             let made: [fn(_) -> Const; 2] = [Const::Translated, Const::TranslatedSize];
             for part in made {
@@ -1039,6 +1055,7 @@ impl Fn_<'_, '_> {
             self.kernel(
                 m,
                 b,
+                host,
                 &code,
                 &types,
                 None,

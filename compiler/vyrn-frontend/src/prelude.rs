@@ -2262,10 +2262,11 @@ pub enum Spec {
     /// `std/fncode`'s `translated(f, with)`: the bytes the translator `with` makes of `f`'s
     /// checked code while the program compiles.
     Translated,
-    /// `std/kernels`'s `runLanes(n, keep, f, code)`: the results of a device's lanes of `f`,
-    /// which `code` computes, or an empty array with room for them where none ran it.
+    /// `std/gpu`'s `runLanes(n, keep, f, code, host)`: the results of a device's lanes of `f`,
+    /// which `code` computes, or an empty array with room for them where none ran it. `host` is
+    /// the library's function that passes the work to the device.
     Kernels,
-    /// `std/kernels`'s `laneTurns(with)`: the `jobs` of a loop whose turns are a device's lanes,
+    /// `std/gpu`'s `laneTurns(with, host)`: the `jobs` of a loop whose turns are a device's lanes,
     /// a number below 0 that says which translator writes them.
     DeviceTurns,
     /// An operation of `std/kernels` on an array a device holds.

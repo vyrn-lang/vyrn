@@ -235,6 +235,39 @@ pub struct Loaded {
     calls: Vec<Call>,
 }
 
+extern "C" {
+    fn vyrn_gpu_work(work: *const i32, words: i32) -> i32;
+}
+
+/// The C functions `vyrn` holds, by library and name, which `build.rs` compiled from the file a
+/// native build compiles. A program that calls no other runs with no C compiler.
+const BUILT_IN: &[(&str, &str, Call)] = &[("gpu", "vyrn_gpu_work", work)];
+
+/// `vyrn_gpu_work` in [`cglue`]'s shape.
+unsafe extern "C" fn work(memory: *mut u8, slots: *mut u64) -> *const std::ffi::c_char {
+    // SAFETY: the emitter passed the address and the length of an array of `memory`.
+    unsafe {
+        let at = memory.add(*slots as u32 as usize).cast_const().cast();
+        *slots = vyrn_gpu_work(at, *slots.add(1) as i32) as u32 as u64;
+    }
+    std::ptr::null()
+}
+
+/// The function of [`BUILT_IN`] that `r` calls, if any.
+fn built_in(r: &Row) -> Option<Call> {
+    let name = foreign::spoken(&r.import);
+    (BUILT_IN.iter())
+        .find(|(library, f, _)| r.library == *library && name == *f && of_std(r))
+        .map(|(.., call)| *call)
+}
+
+/// Whether a module of std declares `r`.
+fn of_std(r: &Row) -> bool {
+    manifest::std_root().is_some_and(|root| {
+        (r.module.strip_prefix(root.as_str())).is_some_and(|rest| rest.starts_with('/'))
+    })
+}
+
 /// The instances of a program run on several threads, and nothing says that its
 /// libraries may.
 static ONE: Mutex<()> = Mutex::new(());
@@ -246,11 +279,18 @@ fn one() -> MutexGuard<'static, ()> {
 impl Loaded {
     /// Compiles and loads the C of `rows`, as [`build`] reads them.
     pub fn open(rows: &[Row], root: &str) -> Result<Loaded, String> {
+        let held: Vec<Option<Call>> = rows.iter().map(built_in).collect();
+        if let Some(calls) = held.iter().copied().collect() {
+            return Ok(Loaded { calls });
+        }
         let path = Clang::find()?.shared(&build(rows, root)?)?;
         let _one = one();
         let lib = system::open(&path)?;
-        let calls = (0..rows.len())
-            .map(|k| {
+        let calls = (held.into_iter().enumerate())
+            .map(|(k, held)| {
+                if let Some(call) = held {
+                    return Ok(call);
+                }
                 let name = cglue::symbol(k);
                 let at = system::symbol(lib, &name)
                     .ok_or_else(|| format!("{} holds no {name}", path.display()))?;

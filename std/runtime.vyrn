@@ -1114,7 +1114,7 @@ export fn strOf(s: Int32, from: Int64, to: Int64) -> Option<Int64> {
 //   8693   one byte: whether `exitV` ends the program
 //   8696   32 bytes of scratch for the host imports' out-parameters
 //   8728   the fixed clock's monotonic counter, an `Int64`
-//   8736   32 bytes of digits, written backwards (`digitsAt`)
+//   8736   the emitter's `MEMORY_NUMBER`, then 28 bytes of digits, written backwards (`digitsAt`)
 //   8768   the allocator's first block
 //
 // One host call is in flight at a time, so the scratch is never shared. Both
