@@ -7,6 +7,7 @@
     "page": "{+repo}/blob/{commit}/{+path}",
     "list": { "url": "https://api.github.com/repos/{+repo}/git/trees/{ref}?recursive=1", "rows": "tree", "file": ["type", "blob"], "commit": "sha", "cut": "truncated" },
     "text": "https://raw.githubusercontent.com/{+repo}/{commit}/{+path}",
+    "raw": ["https://raw.githubusercontent.com", "https://gist.githubusercontent.com"],
     "reset": "x-ratelimit-reset"
   },
   {
@@ -23,7 +24,7 @@
     "name": "Codeberg",
     "site": "https://codeberg.org",
     "repo": "[^/]+/[^/]+",
-    "links": ["{repo}/src/branch/{rest}", "{repo}/src/tag/{rest}", "{repo}/src/commit/{rest}"],
+    "links": ["{repo}/src/branch/{rest}", "{repo}/src/tag/{rest}", "{repo}/src/commit/{rest}", "{repo}/raw/commit/{rest}"],
     "page": "{+repo}/src/commit/{commit}/{+path}",
     "commit": { "url": "https://codeberg.org/api/v1/repos/{+repo}/git/commits/{ref}?stat=false&verification=false&files=false", "at": "sha" },
     "list": { "url": "https://codeberg.org/api/v1/repos/{+repo}/git/trees/{ref}?recursive=true&per_page=1000&page={page}", "rows": "tree", "file": ["type", "blob"], "size": 1000, "most": 20 },
@@ -33,7 +34,7 @@
     "name": "Gitea",
     "site": "https://gitea.com",
     "repo": "[^/]+/[^/]+",
-    "links": ["{repo}/src/branch/{rest}", "{repo}/src/tag/{rest}", "{repo}/src/commit/{rest}"],
+    "links": ["{repo}/src/branch/{rest}", "{repo}/src/tag/{rest}", "{repo}/src/commit/{rest}", "{repo}/raw/commit/{rest}"],
     "page": "{+repo}/src/commit/{commit}/{+path}",
     "commit": { "url": "https://gitea.com/api/v1/repos/{+repo}/git/commits/{ref}?stat=false&verification=false&files=false", "at": "sha" },
     "list": { "url": "https://gitea.com/api/v1/repos/{+repo}/git/trees/{ref}?recursive=true&per_page=1000&page={page}", "rows": "tree", "file": ["type", "blob"], "size": 1000, "most": 20 },

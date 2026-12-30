@@ -238,7 +238,7 @@ The position of the first element that equals `x`, or `None`.
 fn Array.reserve<T>(self: Array<T>, n: Int64) -> Array<T> where value.length == self.length && all(k in 0..self.length, value[k] == self[k])
 ```
 
-Makes room for `n` more elements: the array the call hands back is `self`.
+Makes room for `n` more elements, so that adding them allocates nothing.
 
 ## Array.clear
 
@@ -246,8 +246,8 @@ Makes room for `n` more elements: the array the call hands back is `self`.
 fn Array.clear<T>(self: Array<T>) -> Array<T> where value.length == 0
 ```
 
-Releases every element and keeps the buffer: the array the call hands
-back is empty.
+Removes every element. The array keeps its memory for the elements that
+come next.
 
 ## Array.copyFrom
 
@@ -255,8 +255,8 @@ back is empty.
 fn Array.copyFrom<T>(self: Array<T>, ys: Array<T>) -> Array<T> where value.length == ys.length && all(k in 0..ys.length, value[k] == ys[k])
 ```
 
-Releases the elements and refills the buffer with copies of `ys`'s: the
-array the call hands back is `ys`.
+Replaces the elements with copies of the elements of `ys`, in the memory
+the array has.
 
 ## Array.append
 
@@ -264,8 +264,8 @@ array the call hands back is `ys`.
 fn Array.append<T>(self: Array<T>, ys: consume Array<T>) -> Array<T> where value.length == self.length + ys.length && all(k in 0..self.length, value[k] == self[k]) && all(k in 0..ys.length, value[self.length + k] == ys[k])
 ```
 
-Moves every element of `ys` on, in order: the array the call hands back
-is `self` followed by `ys`.
+Adds every element of `ys` at the end, in order. The elements move, so
+`ys` cannot be used after the call.
 
 ## SmallArray.toArray
 
@@ -273,7 +273,7 @@ is `self` followed by `ys`.
 fn SmallArray.toArray<T, N: UInt32>(self: SmallArray<T, N>) -> Array<T>
 ```
 
-Copies the elements out to a growable `Array`.
+The elements, copied into an `Array`.
 
 ## Array.pop
 
@@ -281,8 +281,8 @@ Copies the elements out to a growable `Array`.
 fn Array.pop<T>(modify self: Array<T>) -> Option<T> where self.length == old(..) - 1 || old(..) == 0 && self.length == old(..) && value == Some(..) ==> self.length == old(..) - 1 && all(k in 0..self.length, self[k] == old(..)[k]) && y == old(..)[self.length] && value == None ==> self.length == 0
 ```
 
-Removes the last element and returns it, or `None` on an empty array, which
-stays empty.
+Removes the last element and returns it. The result is `None` if the array
+is empty.
 
 ## Array.push
 
@@ -290,7 +290,7 @@ stays empty.
 fn Array.push<T>(self: Array<T>, v: consume T) -> Array<T> where value.length == self.length + 1 && all(k in 0..self.length, value[k] == self[k]) && value[self.length] == v
 ```
 
-Appends `v`: the array the call hands back is `self` followed by `v`.
+Adds `v` at the end.
 
 ## Array.replace
 
@@ -298,8 +298,8 @@ Appends `v`: the array the call hands back is `self` followed by `v`.
 fn Array.replace<T>(modify self: Array<T>, i: Int64, v: consume T) -> T where self.length == old(..) && self[i] == v && all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) && value == old(..)[i]
 ```
 
-Stores `v` at `i` and returns the element `i` held. An index out of range
-traps.
+Stores `v` at `i` and returns the element that was there. An index out of
+range stops the program.
 
 ## Array.swapRemove
 
@@ -307,8 +307,8 @@ traps.
 fn Array.swapRemove<T>(modify self: Array<T>, i: Int64) -> T where self.length == old(..) - 1 && all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) && i < self.length ==> self[i] == old(..)[self.length] && value == old(..)[i]
 ```
 
-Moves the last element into slot `i` and returns the element `i` held. An
-index out of range traps, so a call that returns removed one.
+Removes the element at `i` and returns it. The last element takes its place,
+so the order changes. An index out of range stops the program.
 
 ## ArrayN.replace
 
@@ -316,8 +316,8 @@ index out of range traps, so a call that returns removed one.
 fn ArrayN.replace<T, N: UInt32>(modify self: Array<T, N>, i: Int64, v: consume T) -> T where self.length == old(..) && self[i] == v && all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) && value == old(..)[i]
 ```
 
-Stores `v` at `i` and returns the element `i` held. An index out of range
-traps.
+Stores `v` at `i` and returns the element that was there. An index out of
+range stops the program.
 
 ## SmallArray.pop
 
@@ -325,8 +325,8 @@ traps.
 fn SmallArray.pop<T, N: UInt32>(modify self: SmallArray<T, N>) -> Option<T> where self.length == old(..) - 1 || old(..) == 0 && self.length == old(..) && value == Some(..) ==> self.length == old(..) - 1 && all(k in 0..self.length, self[k] == old(..)[k]) && y == old(..)[self.length] && value == None ==> self.length == 0
 ```
 
-Removes the last element and returns it, or `None` on an empty array, which
-stays empty.
+Removes the last element and returns it. The result is `None` if the array
+is empty.
 
 ## SmallArray.push
 
@@ -334,7 +334,7 @@ stays empty.
 fn SmallArray.push<T, N: UInt32>(self: SmallArray<T, N>, v: consume T) -> SmallArray<T, N> where value.length == self.length + 1 && all(k in 0..self.length, value[k] == self[k]) && value[self.length] == v
 ```
 
-Appends `v`: the array the call hands back is `self` followed by `v`.
+Adds `v` at the end.
 
 ## SmallArray.replace
 
@@ -342,8 +342,8 @@ Appends `v`: the array the call hands back is `self` followed by `v`.
 fn SmallArray.replace<T, N: UInt32>(modify self: SmallArray<T, N>, i: Int64, v: consume T) -> T where self.length == old(..) && self[i] == v && all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) && value == old(..)[i]
 ```
 
-Stores `v` at `i` and returns the element `i` held. An index out of range
-traps.
+Stores `v` at `i` and returns the element that was there. An index out of
+range stops the program.
 
 ## SmallArray.swapRemove
 
@@ -351,5 +351,5 @@ traps.
 fn SmallArray.swapRemove<T, N: UInt32>(modify self: SmallArray<T, N>, i: Int64) -> T where self.length == old(..) - 1 && all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) && i < self.length ==> self[i] == old(..)[self.length] && value == old(..)[i]
 ```
 
-Moves the last element into slot `i` and returns the element `i` held. An
-index out of range traps, so a call that returns removed one.
+Removes the element at `i` and returns it. The last element takes its place,
+so the order changes. An index out of range stops the program.

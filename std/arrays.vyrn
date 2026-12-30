@@ -458,7 +458,7 @@ test "sortWith orders across the Int64 limits" {
 // then `cap` elements, of which the first `len` are live. Address 0 is the
 // empty array: the lowest 16 bytes of memory are zero and no frame writes them.
 
-/// A growable sequence of `T`, whose operations are the compiler's.
+/// A list of `T` values in order, which can grow and shrink.
 export intrinsic type Array<T> { len: Int64, cap: Int64 }
 
 // `inline` is the first of `N` elements stored in place. `cap == N` means the
@@ -474,24 +474,24 @@ intrinsic type SmallArray<T, N: UInt32> { len: Int64, cap: Int64, data: Int32, i
 // `swapRemove` and `replace` are the members of std/arrayprotocols' `Resizable`
 // and `Store`, whose clauses state them once for every array that has them.
 impl<T> Array<T> {
-    /// Makes room for `n` more elements: the array the call hands back is `self`.
+    /// Makes room for `n` more elements, so that adding them allocates nothing.
     intrinsic fn reserve(self, n: Int64) -> Array<T> where value.length == self.length && all(k in 0..self.length, value[k] == self[k])
 
-    /// Releases every element and keeps the buffer: the array the call hands
-    /// back is empty.
+    /// Removes every element. The array keeps its memory for the elements that
+    /// come next.
     intrinsic fn clear(self) -> Array<T> where value.length == 0
 
-    /// Releases the elements and refills the buffer with copies of `ys`'s: the
-    /// array the call hands back is `ys`.
+    /// Replaces the elements with copies of the elements of `ys`, in the memory
+    /// the array has.
     intrinsic fn copyFrom(self, ys: Array<T>) -> Array<T> where value.length == ys.length && all(k in 0..ys.length, value[k] == ys[k])
 
-    /// Moves every element of `ys` on, in order: the array the call hands back
-    /// is `self` followed by `ys`.
+    /// Adds every element of `ys` at the end, in order. The elements move, so
+    /// `ys` cannot be used after the call.
     intrinsic fn append(self, ys: consume Array<T>) -> Array<T> where value.length == self.length + ys.length && all(k in 0..self.length, value[k] == self[k]) && all(k in 0..ys.length, value[self.length + k] == ys[k])
 }
 
 impl<T, N: UInt32> SmallArray<T, N> {
-    /// Copies the elements out to a growable `Array`.
+    /// The elements, copied into an `Array`.
     intrinsic fn toArray(self) -> Array<T>
 }
 

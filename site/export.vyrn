@@ -22,7 +22,7 @@ import { mdPaths, mdName, markdownOf } from "./app/pagemd"
 import { feedName, feedXml } from "./app/feed"
 import { print } from "std/io"
 import { assert, assertEq } from "std/assert"
-import { readFile, listDir } from "std/fs"
+import { readFile, listDir, exists } from "std/fs"
 
 fn documentRequest(path: String) -> Request {
     return Request { method: "GET", path: path.copy(), headers: ["accept": "text/html"], body: [] }
@@ -496,6 +496,38 @@ test "every playground link carries base64url and nothing else" {
         }
     }
     assert(links > 10)
+}
+
+/// The path in the repository that `href` names on GitHub or in the playground, or `""`.
+fn repositoryPath(href: String) -> String {
+    for kind in ["blob", "tree"] {
+        let at = "github.com/vyrn-lang/vyrn/\{kind}/main/"
+        for start in ["https://" + at, "/play.html#open=" + at] {
+            if href.startsWith(start) {
+                let path = href.substring(start.byteLength, href.byteLength)
+                return path.split("#")[0].copy()
+            }
+        }
+    }
+    return ""
+}
+
+test "every link to the repository, on GitHub or in the playground, names a file or a folder of it" {
+    let mut opened = 0
+    let mut dead: Array<String> = []
+    for path in pagePaths() {
+        for href in attrValues(renderedBody(path), "href") {
+            let file = repositoryPath(href)
+            if file.byteLength > 0 {
+                opened = if href.startsWith("/play.html") { opened + 1 } else { opened }
+                if !exists(file) {
+                    dead.push("\{path}: \{file}")
+                }
+            }
+        }
+    }
+    assertEq(dead, [])
+    assert(opened > 100)
 }
 
 test "every export the search offers has an anchor on the page it points at" {
