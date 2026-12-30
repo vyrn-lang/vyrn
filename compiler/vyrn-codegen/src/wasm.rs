@@ -1640,14 +1640,15 @@ impl Frame {
 
     /// The floor probe [`encode`] puts after the push: a folded load of the
     /// lowest slot, which traps on a wrapped base. Empty for a frame that takes
-    /// no slot's address.
+    /// no slot's address. No other code loads by `i64.load8_u`, so the native route
+    /// keeps these loads and frees the rest (`toolchain::free_reads`).
     fn probe(&self) -> Vec<Instruction<'static>> {
         if !self.addressed {
             return Vec::new();
         }
         vec![
             Instruction::LocalGet(self.base),
-            Instruction::I32Load8U(mem_arg(ZERO_PAGE, 0)),
+            Instruction::I64Load8U(mem_arg(ZERO_PAGE, 0)),
             Instruction::Drop,
         ]
     }

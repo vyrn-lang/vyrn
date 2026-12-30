@@ -504,6 +504,34 @@ pub fn sysv_multi_returns(w2c_c: &str) -> String {
     out
 }
 
+/// Returns `w2c_c`, the C wasm2c wrote, with every load free but the stack probes'.
+///
+/// wasm2c passes the result of each load to an empty `asm`, so that a load past the memory
+/// traps even where its result is unused. Clang then joins no two loads and moves none out
+/// of a loop: a read of `xs[i]` loaded the array's address again for each element. The
+/// module checks its indexes itself, and only the probe of a frame
+/// (`wasm::Frame::probe`, the one `i64.load8_u`) has to trap by its address.
+pub fn free_reads(w2c_c: &str) -> String {
+    const PROBE: &str = "DEFINE_LOAD(i64_load8_u, u8, u64, u64, FORCE_READ_INT)";
+    let mut out = String::with_capacity(w2c_c.len() + 64);
+    for line in w2c_c.split_inclusive('\n') {
+        if line.trim_end() == PROBE {
+            out.push_str("#define PROBE_READ(var) __asm__(\"\" ::\"r\"(var));\n");
+            out.push_str(&PROBE.replace("FORCE_READ_INT", "PROBE_READ"));
+            out.push('\n');
+        } else if let Some((head, _)) = line
+            .split_once(" __asm__(")
+            .filter(|(head, _)| head.starts_with("#define FORCE_READ_"))
+        {
+            out.push_str(head);
+            out.push('\n');
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
 /// Turns a wasm2c C symbol back into the imported name. wasm2c writes any byte
 /// outside `[A-Za-z0-9_]` as `0x` and two hex digits (`_start` is `0x5Fstart`),
 /// and a Vyrn identifier may hold any `is_alphabetic` char.
@@ -657,6 +685,22 @@ mod tests {
         assert!(some.contains("    exit(1);\n}"), "void does not");
         // A forward declaration is not a prototype and must not become a stub.
         assert!(!some.contains("struct w2c_vyrn; {"));
+    }
+
+    #[test]
+    fn only_the_probe_forces_its_load() {
+        let c = "#define FORCE_READ_INT(var) __asm__(\"\" ::\"r\"(var));\n\
+                 #define FORCE_READ_FLOAT(var) __asm__(\"\" ::\"r\"(var));\n\
+                 DEFINE_LOAD(i64_load, u64, u64, u64, FORCE_READ_INT)\n\
+                 DEFINE_LOAD(i64_load8_u, u8, u64, u64, FORCE_READ_INT)\n";
+        assert_eq!(
+            free_reads(c),
+            "#define FORCE_READ_INT(var)\n\
+             #define FORCE_READ_FLOAT(var)\n\
+             DEFINE_LOAD(i64_load, u64, u64, u64, FORCE_READ_INT)\n\
+             #define PROBE_READ(var) __asm__(\"\" ::\"r\"(var));\n\
+             DEFINE_LOAD(i64_load8_u, u8, u64, u64, PROBE_READ)\n"
+        );
     }
 
     /// The declaration and the definition change; the struct's own definition,

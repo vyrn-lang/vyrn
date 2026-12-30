@@ -11,8 +11,8 @@ routes	226	1
 deps	198	3
 update	194	5
 fmt	185	5
+build, bench	144	0
 fix	142	1
-build, bench	141	0
 (global)	114	2
 test, bench	112	2
 test	75	0
