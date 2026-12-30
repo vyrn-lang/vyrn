@@ -796,7 +796,7 @@ fn analyze_inner(
     // Namespace bindings and their exports; needs the linker to map
     // each namespace import to its module.
     let namespaces = index_namespaces(&graph, &program, linker, &origin_index);
-    let homes = index_homes(checked.as_ref(), &tok_info, linker);
+    let homes = index_homes(checked.as_ref(), source, &tok_info, linker);
 
     // Member tables for `.foo` completion. Impls and protocols come from the
     // linked program when there is one, since impls are global; bounds come from
@@ -1506,7 +1506,8 @@ pub fn resolve(analysis: &Analysis, line: usize, col: usize) -> Option<Resolutio
             };
             let hover = hover_of(&m.detail, &[doc_piece(&m.doc), Some(&via)]);
             Some(Resolution {
-                definition: m.file.is_some() || ns.generated.is_some(),
+                // With neither a file nor a generated module, it stands in this document.
+                definition: true,
                 // A member an origin map places in a file jumps there.
                 generated: ns.generated.clone().filter(|_| m.file.is_none()),
                 ..at(m, hover)
@@ -2858,9 +2859,11 @@ fn index_namespaces(
 /// The home of every [`crate::prelude::TYPE_HOMES`] type, read even where no
 /// mention linked it, and of each declared type the document's tokens spell,
 /// with the functions of the type's `impl T` blocks under their short names
-/// and the declaration of a type the compiler supplies.
+/// and the declaration of a type the compiler supplies. A document with no file
+/// is read from its `source`, and its members carry no file either.
 fn index_homes(
     linked: Option<&ast::Program>,
+    source: &str,
     tokens: &[TokenInfo],
     linker: Option<Linker<'_>>,
 ) -> Vec<NamespaceInfo> {
@@ -2890,9 +2893,10 @@ fn index_homes(
     let mut read: HashMap<String, Vec<Symbol>> = HashMap::new();
     let mut out = Vec::new();
     for (name, key, intrinsic) in primitive.chain(declared) {
-        let all = read
-            .entry(key.clone())
-            .or_insert_with(|| namespace_members(&key, (&root_key, opts), resolver, None));
+        let all = read.entry(key.clone()).or_insert_with(|| {
+            let own = (key == root_key && resolver.read(&key).is_err()).then_some(source);
+            namespace_members(&key, (&root_key, opts), resolver, own)
+        });
         let decl = (all.iter()).find(|s| intrinsic && s.kind == SymbolKind::Type && s.name == name);
         out.push(NamespaceInfo {
             members: (all.iter())

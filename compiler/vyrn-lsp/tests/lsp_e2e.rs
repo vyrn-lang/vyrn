@@ -875,7 +875,7 @@ import { print } from \"std/io\"\n";
 }
 
 /// A type's own function is offered and shown where it is called on the type
-/// with its arguments.
+/// with its arguments, in a file and in a document that has none yet.
 #[test]
 fn a_function_of_an_applied_type_completes_and_hovers() {
     let mut client = LspClient::spawn().expect("spawn vyrn-lsp");
@@ -886,7 +886,6 @@ fn a_function_of_an_applied_type_completes_and_hovers() {
     }));
     let _ = client.read_response(&init_id);
     client.send(&serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
-    let uri = "file:///hover/applied.vyrn";
     let src = "\
 type Row<T, N: UInt32> = { items: Array<T, N> }
 impl<T, N: UInt32> Row<T, N> { fn width() -> Int64 { return Int64(N) } }
@@ -894,18 +893,28 @@ fn main() -> Int64 {
     return Row<Int64, 4>.width()
 }
 ";
-    client.send(&serde_json::json!({
-        "jsonrpc": "2.0", "method": "textDocument/didOpen",
-        "params": { "textDocument": { "uri": uri, "languageId": "vyrn", "version": 1, "text": src } }
-    }));
-    let _ = client.read_notification("textDocument/publishDiagnostics");
-    let hover = hover_value(&mut client, uri, 3, 27);
-    let labels = completion_labels(&mut client, uri, 3, 25);
-    assert!(
-        hover.as_deref().is_some_and(|h| h.contains("width")),
-        "{hover:?} {labels:?}"
-    );
-    assert!(labels.iter().any(|l| l == "width"), "{labels:?}");
+    for uri in ["file:///hover/applied.vyrn", "untitled:applied.vyrn"] {
+        client.send(&serde_json::json!({
+            "jsonrpc": "2.0", "method": "textDocument/didOpen",
+            "params": { "textDocument": { "uri": uri, "languageId": "vyrn", "version": 1, "text": src } }
+        }));
+        let _ = client.read_notification("textDocument/publishDiagnostics");
+        let hover = hover_value(&mut client, uri, 3, 27);
+        let labels = completion_labels(&mut client, uri, 3, 25);
+        assert!(
+            hover.as_deref().is_some_and(|h| h.contains("width")),
+            "{uri}: {hover:?} {labels:?}"
+        );
+        assert!(labels.iter().any(|l| l == "width"), "{uri}: {labels:?}");
+        let id = serde_json::json!(format!("d{uri}"));
+        client.send(&serde_json::json!({
+            "jsonrpc": "2.0", "id": id, "method": "textDocument/definition",
+            "params": { "textDocument": { "uri": uri }, "position": { "line": 3, "character": 27 } }
+        }));
+        let at = client.read_response(&id);
+        assert_eq!(at["result"]["uri"], uri, "{at}");
+        assert_eq!(at["result"]["range"]["start"]["line"], 1, "{at}");
+    }
 }
 
 /// A memberless impl shows the members its protocol's derivation wrote.
