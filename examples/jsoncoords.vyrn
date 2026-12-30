@@ -1,0 +1,89 @@
+// Writes 10,000 coordinates as JSON, reads them back as a document of any
+// shape and averages them, from LangArena's Json::Generate and
+// Json::ParseDom. `order` is how many times.
+
+import { print } from "std/io"
+import { panic } from "std/assert"
+import { Json, JNum, JArr } from "std/json"
+import { parseJson } from "std/jsonread"
+import { parseFloat64, toFixed } from "std/num"
+
+let order = 1
+
+type Random = { last: Int64 }
+
+impl Random {
+    fn below(modify self, max: Int64) -> Int64 {
+        self.last = (self.last * 3877 + 29573) % 139968
+        return self.last * max / 139968
+    }
+
+    fn fraction(modify self) -> Float64 {
+        self.last = (self.last * 3877 + 29573) % 139968
+        return Float64(self.last) / 139968.0
+    }
+}
+
+type Coordinate = { x: Float64, y: Float64, z: Float64, name: String, opts: Map<String, Int64> }
+
+type Coordinates = { coordinates: Array<Coordinate>, info: String }
+
+fn round8(x: Float64) -> Float64 {
+    return Float64(Int64(x * 100000000.0 + 0.5)) / 100000000.0
+}
+
+fn sample(n: Int64) -> Coordinates {
+    let mut random = Random { last: 42 }
+    let mut out = Coordinates { coordinates: [], info: "some info" }
+    for i in 0..n {
+        let x = round8(random.fraction())
+        let y = round8(random.fraction())
+        let z = round8(random.fraction())
+        let name = "\{toFixed(random.fraction(), 7)} \{random.below(10000)}"
+        out.coordinates.push(Coordinate { x: x, y: y, z: z, name: name, opts: ["1": 1] })
+    }
+    return out
+}
+
+fn number(j: Json) -> Float64 {
+    let JNum(text) = j
+    return parseFloat64(text) ?? 0.0
+}
+
+type Center = { x: Float64, y: Float64, z: Float64 }
+
+fn average(text: String) -> Center {
+    let mut c = Center { x: 0.0, y: 0.0, z: 0.0 }
+    match parseJson(text) {
+        Ok(document) => {
+            let JArr(items) = document.field("coordinates")
+            for item in items {
+                c.x += number(item.field("x"))
+                c.y += number(item.field("y"))
+                c.z += number(item.field("z"))
+            }
+            let n = Float64(items.length)
+            return Center { x: c.x / n, y: c.y / n, z: c.z / n }
+        }
+        Err(why) => panic(why),
+    }
+    return c
+}
+
+bench "json, write 10000 coordinates" {
+    blackBox(toJson(sample(blackBox(10000))).byteLength)
+}
+
+bench "json, read 10000 coordinates" {
+    blackBox(average(toJson(sample(blackBox(10000)))).x)
+}
+
+fn main() -> Int64 {
+    let data = sample(10000)
+    let mut c = Center { x: 0.0, y: 0.0, z: 0.0 }
+    for r in 0..order {
+        c = average(toJson(data))
+    }
+    print("center \{toFixed(c.x, 7)} \{toFixed(c.y, 7)} \{toFixed(c.z, 7)}")
+    return 0
+}

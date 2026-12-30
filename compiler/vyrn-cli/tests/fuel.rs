@@ -1,5 +1,5 @@
-//! Ratchet on wasmtime fuel: the wasm instructions each Benchmarks Game program and the
-//! `fromJson` benchmark spend on their committed input.
+//! Ratchet on wasmtime fuel: the wasm instructions each benchmark program of
+//! `bench/harness/run.py` spends on its committed input.
 //!
 //! Fuel counts instructions at wasmtime's prices. It does not see native code, memory latency,
 //! inlining or the length of a `memory.copy`, so a fuel row never licenses a speed claim; it
@@ -15,7 +15,7 @@
 mod common;
 use common::*;
 
-/// The programs `benchgame.rs` checks and `jsondecode`, with the fixture each prints.
+/// The programs `benchgame.rs` checks, `jsondecode` and the nine from LangArena, with the fixture each prints.
 const PROGRAMS: &[(&str, &str)] = &[
     ("nbody", "nbody-1000.expected"),
     ("spectralnorm", "spectralnorm-100.expected"),
@@ -28,6 +28,15 @@ const PROGRAMS: &[(&str, &str)] = &[
     ("mandelbrot", "mandelbrot-200.expected"),
     ("regexredux", "regexredux-1000.expected"),
     ("jsondecode", "../examples/expected/jsondecode.stdout"),
+    ("brainfuck", "../examples/expected/brainfuck.stdout"),
+    ("matmul", "../examples/expected/matmul.stdout"),
+    ("sorting", "../examples/expected/sorting.stdout"),
+    ("wordcount", "../examples/expected/wordcount.stdout"),
+    ("lrucache", "../examples/expected/lrucache.stdout"),
+    ("calculator", "../examples/expected/calculator.stdout"),
+    ("huffman", "../examples/expected/huffman.stdout"),
+    ("graphsearch", "../examples/expected/graphsearch.stdout"),
+    ("jsoncoords", "../examples/expected/jsoncoords.stdout"),
 ];
 
 const HEADER: &str = "program\tfuel";

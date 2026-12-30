@@ -159,6 +159,13 @@ class Program:
         return None
 
 
+def arena(name: str, fixture_n: int, timing_n: int, note: str, without: tuple[str, ...] = ()) -> Program:
+    """A program of LangArena: its N is `order`, its fixture the example's recorded output."""
+    return Program(
+        name, f"../examples/expected/{name}.stdout", fixture_n, timing_n, n_let="order", without=without, note=note
+    )
+
+
 # Timing N per program. Chosen so the Vyrn NATIVE leg lands roughly 0.5-5 s on
 # the recording machine. The fixture
 # N is the committed corpus size and never moves.
@@ -241,6 +248,24 @@ PROGRAMS: list[Program] = [
             "document in 25 is refused, and its Issues are part of the output. "
             "Not a Benchmarks Game program, so there is no C, Rust or JavaScript leg"
         ),
+    ),
+    # From LangArena, https://github.com/kostya/LangArena. The work is the
+    # original's, and each checksum is what its Rust program answers for it.
+    arena("brainfuck", 3, 6, "N is the depth of the loops; 6 is LangArena's own program"),
+    arena("matmul", 100, 1000, "N is the side of both matrices"),
+    arena("sorting", 1, 20, "N is the number of times 400,000 integers are sorted"),
+    arena("wordcount", 1, 100, "N is the number of times 50,000 words are counted"),
+    arena("lrucache", 20, 200, "N is the thousands of keys looked up and stored"),
+    arena("calculator", 1, 50, "N is the number of times 11,000 assignments are parsed and run"),
+    arena("huffman", 1, 50, "N is the number of times 1,000,000 bytes are packed and unpacked"),
+    arena("graphsearch", 1, 100, "N is the number of times each search crosses 50,000 places"),
+    arena(
+        "jsoncoords",
+        1,
+        50,
+        "N is the number of times 10,000 coordinates are written and read. The standard libraries "
+        "of C and Rust read no JSON, so those legs are missing",
+        without=("c", "rust"),
     ),
 ]
 
