@@ -716,9 +716,9 @@ import { Request, Response } from "std/message"
     let err = workers_refusal(src);
     assert!(
         err.contains(
-            "error: `--workers` needs a module-state-free `handle`: `handle` -> `bump` \
-             reads or writes module state `hits` (shared by definition) — run without \
-             `--workers` for the sequential loop"
+            "error: `--workers` needs a `handle` that changes no module state: `handle` -> \
+             `bump` changes `hits`, and each worker has a copy of its own — run without \
+             `--workers` for one copy"
         ),
         "refusal names the call path:\n{err}"
     );
@@ -745,7 +745,7 @@ import { Request, Response } from "std/message"
 "#;
     let err = workers_refusal(src);
     assert!(
-        err.contains("`handle` -> `apply` -> `bump` reads or writes module state `hits`"),
+        err.contains("`handle` -> `apply` -> `bump` changes `hits`"),
         "refusal names the call path through the argument:\n{err}"
     );
 }
@@ -793,7 +793,7 @@ import { Request, Response } from "std/message"
     let err = String::from_utf8_lossy(&out.stderr).to_string();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
-        err.contains("`handle` reads or writes module state `hits` (shared"),
+        err.contains("`handle` changes `hits`, "),
         "the gate quoted a renamed name:
 {err}"
     );
@@ -2072,12 +2072,15 @@ fn waiting_workers_answer_overlapping_requests_together() {
     );
 }
 
-/// A waiting `handle` that reads module state is refused under `--workers`,
+/// A waiting `handle` that changes module state is refused under `--workers`,
 /// as any `handle` that does.
 #[test]
-fn workers_refuse_a_waiting_handle_that_reads_module_state() {
+fn workers_refuse_a_waiting_handle_that_changes_module_state() {
     let err = workers_refusal(WAITING_SRC);
-    assert!(err.contains("module-state-free `handle`"), "{err}");
+    assert!(
+        err.contains("`handle` that changes no module state"),
+        "{err}"
+    );
     assert!(err.contains("`count`"), "{err}");
 }
 

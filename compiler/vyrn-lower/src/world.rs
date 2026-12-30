@@ -1486,11 +1486,11 @@ impl World {
         self.waiting(program).next().is_some()
     }
 
-    /// The frames from `f` to one whose own statements read or store module
+    /// The frames from `f` to one whose own statements store into module
     /// state, on a shortest call path by the effect judgment, with the first
-    /// global that frame names. `None` when a call into `f` reaches no module
-    /// state but what each instance keeps for itself.
-    pub fn state_path(&self, f: FnId) -> Option<(Vec<FnId>, Option<&str>)> {
+    /// global that frame stores into. `None` when a call into `f` stores into no
+    /// module state but what each instance keeps for itself.
+    pub fn state_path(&self, f: FnId) -> Option<(Vec<FnId>, Option<String>)> {
         let mut path = vec![f];
         self.state_use(f)
             .filter(|u| u.effects.has(vyrn_frontend::effects::Effect::ModuleState))?;
@@ -1504,7 +1504,7 @@ impl World {
         }
         let own = &self.ownership.proto;
         let global = match self.body_at(path[path.len() - 1]) {
-            Some(b) => Some(crate::effects::first_global(b, own)?),
+            Some(b) => Some(crate::effects::first_stored(b, own)?),
             None => None,
         };
         Some((path, global))

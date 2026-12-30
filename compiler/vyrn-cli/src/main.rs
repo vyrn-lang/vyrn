@@ -4749,8 +4749,8 @@ fn serve_instance(
     }
 }
 
-/// The `--workers` gate: `handle` must reach no module state, transitively,
-/// by the effect judgment's `module-state` verdict. Returns the refusal with
+/// The `--workers` gate: `handle` must store into no module state, transitively,
+/// by the effect judgment. State it only reads is the same in every worker. Returns the refusal with
 /// the call path, or `None` when workers are sound. Other effects (`print`,
 /// file I/O) are allowed: each output line stays atomic.
 fn refuse_workers_if_stateful(
@@ -4767,11 +4767,12 @@ fn refuse_workers_if_stateful(
         .map(|f| format!("`{}`", written(&rows[f.index()].name)))
         .collect::<Vec<_>>()
         .join(" -> ");
-    let global = global.map_or(String::new(), |g| format!(" `{}`", written(g)));
+    let global = global.map_or(" module state".to_string(), |g| {
+        format!(" `{}`", written(&g))
+    });
     Some(format!(
-        "`--workers` needs a module-state-free `handle`: {path} reads or writes \
-         module state{global} (shared by definition) \u{2014} run without `--workers` for \
-         the sequential loop"
+        "`--workers` needs a `handle` that changes no module state: {path} changes{global}, \
+         and each worker has a copy of its own \u{2014} run without `--workers` for one copy"
     ))
 }
 
