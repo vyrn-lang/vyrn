@@ -1,0 +1,41 @@
+kind: pr
+head: bench-everyday-programs
+base: main
+title: feat(bench): nine everyday programs, and a runner that measures memory on Linux
+
+This branch holds #621.
+
+The runner had the ten Benchmarks Game programs and `jsondecode`. They say little about caches, sorting, text, parsing, compression and graph search. This adds nine programs that do the work of programs in [LangArena](https://github.com/kostya/LangArena) (MIT, its notice is in THIRD-PARTY-NOTICES.md), each in Vyrn, C, Rust and JavaScript. `jsoncoords` has no C or Rust leg, because their standard libraries read no JSON. LangArena's own Rust program answers the same numbers for the same work.
+
+## Runner fixes
+
+- The memory column was the largest process the runner had ever waited for, so on Linux every row said 132,692 KB. A small launcher, `peak.c`, now reads each program's own peak.
+- C programs link the maths library outside Windows, so `spectralnorm` builds on Linux.
+- The programs of one row take turns, one run each.
+- The empty program for the start-up times is built where `vyrn build` finds its tools.
+
+The Windows memory and CPU readings are unchanged. The runner has not been run on Windows since these changes.
+
+## Numbers
+
+p50 in ms of ten interleaved runs on a 4-core cloud machine, which is noisy. The slowest of ten was within 5% of p50 for C, Rust and Vyrn native, but for C's `lrucache` (10%). Compiler at 6ae7557c, clang 18.1.3 -O2, rustc 1.100.1 -O3.
+
+| Program | C | Rust | bun | Vyrn native | Vyrn wasm |
+|---|---|---|---|---|---|
+| brainfuck | 1,690 | 1,359 | 1,747 | 1,655 | 1,754 |
+| calculator | 423 | 354 | 1,018 | 431 | 594 |
+| graphsearch | 211 | 231 | 538 | 456 | 480 |
+| huffman | 254 | 221 | 1,305 | 432 | 546 |
+| jsoncoords | | | 313 | 1,002 | 1,637 |
+| lrucache | 45 | 28 | 61 | 2,700 | 4,834 |
+| matmul | 509 | 509 | 559 | 731 | 616 |
+| sorting | 773 | 153 | 1,582 | 2,005 | 2,255 |
+| wordcount | 326 | 209 | 532 | 622 | 1,146 |
+
+`lrucache` is 96 times Rust, because removing a key from a `Map` moves every later entry and hashes every key again. `sorting` is 13 times, because std/order merges by push and pop, and each push calls `free`. Work on both has started in other branches.
+
+Peak memory of Vyrn native is between 1.7 MB and 42 MB, close to C and Rust except for `sorting` and `matmul`, and its executables are 51 to 114 KB.
+
+## Checks
+
+On the tree joined with gpu-kernels-as-data 9399a523: the workspace suite (2,418 tests: 2,417 passed, and the one that lists the examples with a `bench` block passes now that it names the nine), 103 fixture, pin, residue, model and wasm tests, every test of site/app, and `vyrn bench --check` on the nine. The fuel ratchet counts the nine programs too. No compiler or std file changed. Pins only gain rows, and `canon.tsv` its totals.
