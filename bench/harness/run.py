@@ -23,6 +23,8 @@ methodology:
   Each cell keeps every run and states two of them, by nearest rank: p50 and
   p99 are the values at positions ceil(0.5 n) and ceil(0.99 n) of the n sorted
   runs. Under 100 runs p99 is the slowest run, so the default is 100.
+  The contestants of one program take turns, one run each, so a slow minute
+  of the machine falls on all of them.
 
 * **Startup is measured in every record.** The runner times an empty program
   per contestant, built and run the way that contestant runs: the native exe
@@ -1004,10 +1006,14 @@ def main() -> int:
     for p in progs:
         stdin_path = p.stdin(False)
         row = {}
-        for c in p.legs(want):
-            cmd = command(c, p, p.timing_n, "timing")
-            ts, cpus, peaks = measure(cmd, stdin_path, args.runs)
-            peaks = peaks or [peak_run(cmd, stdin_path)]
+        legs = {c: command(c, p, p.timing_n, "timing") for c in p.legs(want)}
+        cells = {c: ([], [], []) for c in legs}
+        for _ in range(args.runs):
+            for c, cmd in legs.items():
+                for kept, new in zip(cells[c], measure(cmd, stdin_path, 1)):
+                    kept.extend(new)
+        for c, (ts, cpus, peaks) in cells.items():
+            peaks = peaks or [peak_run(legs[c], stdin_path)]
             row[c] = summarize(ts, cpus, peaks, (p.name, c), gz_bytes(source_of(c, p)), artifact_of(c, p).stat().st_size)
             cell = row[c]
             print(f"  {p.name:<14} {c:<12} p50 {cell['p50_s'] * 1000:9.1f} ms"
@@ -1025,7 +1031,7 @@ def main() -> int:
         "date": date.today().isoformat(),
         "runs": args.runs,
         "method": (
-            "whole-process wall time, stdout read through a 1 MB pipe and discarded; p50 and p99 by nearest rank, "
+            "whole-process wall time, stdout read through a 1 MB pipe and discarded, the contestants of a program taking turns; p50 and p99 by nearest rank, "
             "the values at positions ceil(0.5 n) and ceil(0.99 n) of the n sorted runs"
         ),
         "columns": {
