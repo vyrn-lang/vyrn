@@ -501,7 +501,7 @@ pub fn check_accum_with_sites(program: &mut Program) -> (Appended, Binders, Reco
     }
     loop {
         let (mut out, binders, _, derived, mut refused, made) =
-            check_accum_inner(program, true, 0, &[]);
+            check_accum_inner(program, true, 0, None);
         let made = made.unwrap_or_default();
         // Both grow the program from one check, so it is typed once for them.
         match crate::any::close(program, &made.entered) {
@@ -534,7 +534,7 @@ pub fn check_accum_with_sites(program: &mut Program) -> (Appended, Binders, Reco
 pub fn check_appended(
     program: &Program,
     at: usize,
-    earlier: &[(String, String)],
+    earlier: Option<&Recorded>,
 ) -> (Appended, Recorded) {
     let (out, _, _, derived, typed, made) = check_accum_inner(program, true, at, earlier);
     ((out, derived, typed), made.unwrap_or_default())
@@ -670,6 +670,17 @@ fn dispatches_on(ty: &Type, types: &HashMap<&str, (DeclId, &TypeDecl)>) -> bool 
     }
 }
 
+/// Whether `e` is `recv.f(..)`.
+fn is_dot_call(e: &Expr) -> bool {
+    matches!(
+        e,
+        Expr::Call {
+            form: CallForm::Method,
+            ..
+        }
+    )
+}
+
 /// Whether `e` is the `Option` case that holds nothing, which names no type.
 fn is_none(e: &Expr) -> bool {
     matches!(e, Expr::Var { name, .. } if name == crate::sums::option().failure())
@@ -793,7 +804,7 @@ fn check_accum_inner(
     program: &Program,
     recording: bool,
     bodies_from: usize,
-    earlier: &[(String, String)],
+    earlier: Option<&Recorded>,
 ) -> (
     Vec<Diagnostic>,
     Binders,
@@ -1689,8 +1700,11 @@ fn check_accum_inner(
 
     // 7. Comptime purity of every `gen fn` and its callees, after
     //    the body checks so a generator's type errors come first.
-    let dispatched = earlier.iter().chain(&effects.dispatched);
-    check_comptime_purity(program, &effects.through, dispatched, &mut out);
+    let dispatched = (earlier.iter()).flat_map(|r| &r.stored.dispatched);
+    let dispatched = dispatched.chain(&effects.dispatched);
+    let owned = earlier.into_iter().chain(&acc.record).map(|r| &r.owned);
+    let owned = owned.collect();
+    check_comptime_purity(program, &effects.through, dispatched, owned, &mut out);
     for d in &mut out {
         d.name_union(&program.type_decls);
         d.speak(&program.spellings);
@@ -2224,7 +2238,7 @@ impl Recorded {
 
 /// One pass that returns the diagnostics, the root's bindings and the record.
 fn recording_check(program: &Program) -> (Vec<Diagnostic>, Binders, Recorded) {
-    let (diags, binders, _, _, _, made) = check_accum_inner(program, true, 0, &[]);
+    let (diags, binders, _, _, _, made) = check_accum_inner(program, true, 0, None);
     (diags, binders, made.unwrap_or_default())
 }
 
@@ -2341,25 +2355,24 @@ impl<'a> ProtocolMethods<'a> {
 
     /// Each protocol that declares the method `name` and its signature: the
     /// prelude's first, then the program's.
-    fn get(&self, name: &str) -> Vec<(&'a str, &'a MethodSig)> {
+    fn get<'n>(
+        &'n self,
+        name: &'n str,
+    ) -> impl Iterator<Item = (&'a str, &'a MethodSig)> + use<'a, 'n> {
+        let named = move |m: &str, cap: bool| m == name && !cap;
         let prelude = (0..crate::prelude::PROTOCOLS.len())
-            .filter(|&i| {
+            .filter(move |&i| {
                 let p = &crate::prelude::PROTOCOLS[i];
-                p.members
-                    .iter()
-                    .any(|m| m.name == name && m.result_cap.is_none())
+                (p.members.iter()).any(|m| named(m.name, m.result_cap.is_some()))
                     && crate::prelude::protocol_named(self.declared, p.name).is_some()
             })
-            .map(crate::prelude::protocol);
-        let mut out: Vec<(&'a str, &'a MethodSig)> = prelude
-            .flat_map(|p| {
+            .map(crate::prelude::protocol)
+            .flat_map(move |p| {
                 (p.methods.iter())
-                    .filter(|m| m.name == name && m.result_cap.is_none())
+                    .filter(move |m| named(&m.name, m.result_cap.is_some()))
                     .map(move |m| (p.name.as_str(), m))
-            })
-            .collect();
-        out.extend(self.own.get(name).into_iter().flatten().copied());
-        out
+            });
+        prelude.chain(self.own.get(name).into_iter().flatten().copied())
     }
 }
 
@@ -2428,6 +2441,10 @@ struct Checker<'a> {
     /// The declaration of the call [`Checker::check_declared_call`] just typed
     /// `Err`, for the same wrapper.
     pending_call: RefCell<Option<CallDecl>>,
+    /// The type of each dot call that is the receiver of the call being checked: it is
+    /// typed to pick the callee and stands in the arguments too, and typing it twice
+    /// at every link would double the work of a chain with its length.
+    received: RefCell<Vec<(NodeId, Type)>>,
     /// The serial [`Checker::rename_apart`] gives the next instantiation.
     fresh: std::cell::Cell<u32>,
     /// The bounds of each renamed-apart constructor parameter of a call:
@@ -2583,6 +2600,20 @@ struct DeclaredCall<'a> {
     /// The type arguments the caller wrote (`fromJson<Shape>(s)`), in
     /// declaration order; the arguments infer the rest.
     written: &'a [Arg],
+    /// Whether the call is `recv.f<..>(..)`: the receiver gives the parameters
+    /// its type names, and `written` are the others.
+    dot: bool,
+}
+
+impl DeclaredCall<'_> {
+    /// The parameters `written` gives, each with its place in the declaration.
+    fn writable(&self) -> impl Iterator<Item = (usize, &TypeParam)> {
+        let given = self.params.first().filter(|_| self.dot);
+        let written = self.type_params.map_or(0, |tps| TypeParam::written(tps));
+        let params = self.type_params.into_iter().flatten().enumerate();
+        (params.take(written))
+            .filter(move |(_, tp)| !given.is_some_and(|r| crate::types::names_param(r, &tp.name)))
+    }
 }
 
 #[derive(Clone)]
@@ -2766,6 +2797,7 @@ impl<'a> Checker<'a> {
             reader: Default::default(),
             pending_subst: Default::default(),
             pending_call: Default::default(),
+            received: Default::default(),
             fresh: Default::default(),
             ctor_bounds: Default::default(),
             recheck: None,
@@ -3056,14 +3088,7 @@ impl<'a> Checker<'a> {
     /// Whether `ty` contains a function-value type anywhere, for
     /// the positions a function value may not take.
     fn contains_fn(&self, ty: &Type) -> bool {
-        self.reaches(ty, &|t| match t {
-            // A `lazy T` field is a function value.
-            Type::Fn(..) | Type::Lazy(_) => Reach::Yes,
-            // A `Stream<T>`'s element is not looked at, unlike the other
-            // walks. Looking would refuse programs that check today.
-            Type::App(Head::Intrinsic(Intrinsic::Stream), _) => Reach::No,
-            _ => Reach::Parts,
-        })
+        crate::types::contains_fn(ty, self)
     }
 
     /// Types a claim, where a `Prop` is expected: a quantifier, an
@@ -3150,9 +3175,9 @@ impl<'a> Checker<'a> {
     /// `Array<T>` down with `T` unsolved.
     fn mentions_open_param(&self, b: &Bound) -> bool {
         match b {
-            Bound::Type(ty) => !self.open_params(ty).is_empty(),
+            Bound::Type(ty) => self.has_open(ty),
             Bound::Const(n) => self.open_const(n),
-            Bound::Ctor(c) => !self.open_params(&c.apply(Vec::new())).is_empty(),
+            Bound::Ctor(c) => self.has_open(&c.apply(Vec::new())),
             Bound::Bool(_) | Bound::Variant(..) => false,
         }
     }
@@ -3168,32 +3193,32 @@ impl<'a> Checker<'a> {
         open
     }
 
-    /// The open parameters in `ty`, type and const, by written name, in
-    /// order, without repeats.
-    fn open_params(&self, ty: &Type) -> Vec<String> {
+    /// Calls `f` with each open parameter in `ty`, type and const, in order.
+    fn each_open(&self, ty: &Type, f: &mut impl FnMut(&str)) {
         let cur = self.frame.borrow();
         let rigid = self.type_params(&cur.name);
+        crate::types::each_param(ty, &mut |n| {
+            if !rigid.is_some_and(|ps| ps.iter().any(|tp| tp.name == *n)) {
+                f(n);
+            }
+        });
+    }
+
+    /// Whether `ty` mentions an open parameter.
+    fn has_open(&self, ty: &Type) -> bool {
+        let mut open = false;
+        self.each_open(ty, &mut |_| open = true);
+        open
+    }
+
+    /// The open parameters in `ty` by written name, without repeats.
+    fn open_params(&self, ty: &Type) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        let mut note = |n: &str| {
+        self.each_open(ty, &mut |n| {
             let w = crate::ast::written_param(n);
-            let bound = rigid.is_some_and(|ps| ps.iter().any(|tp| tp.name == *n));
-            if !bound && !out.iter().any(|o| o == w) {
+            if !out.iter().any(|o| o == w) {
                 out.push(w.to_string());
             }
-        };
-        walk_type(ty, &mut |t| match t {
-            Type::Param(n) => note(n),
-            Type::App(head, args) => {
-                if let Head::Param(n) = head {
-                    note(n);
-                }
-                for a in args {
-                    if let Arg::Const(c) = a {
-                        c.each_param(&mut |n| note(n));
-                    }
-                }
-            }
-            _ => {}
         });
         out
     }
@@ -3203,8 +3228,7 @@ impl<'a> Checker<'a> {
     /// mentions one (`Array<T>`) is not: a backend builds a literal inside
     /// out, so a nested element's type must be known first.
     fn is_open_param(&self, ty: &Type) -> bool {
-        (matches!(ty, Type::Param(_)) || ty.open_int().is_some())
-            && !self.open_params(ty).is_empty()
+        (matches!(ty, Type::Param(_)) || ty.open_int().is_some()) && self.has_open(ty)
     }
 
     /// The integer type an integer literal takes where a `want` is expected; `None`
@@ -3616,17 +3640,14 @@ impl<'a> Checker<'a> {
                     self.ensure_type_exists(p, line)?;
                 }
             }
-            // A function type may not take or return a function value. The
-            // `extern` and `gen` signature refusals sit at their own sites.
+            // A function type may not take a function value. The `extern` and
+            // `gen` signature refusals sit at their own sites.
             Type::Fn(ptys, ret) => {
                 for p in ptys {
                     if self.contains_fn(p) {
                         return Err(cerr!(line, FnTypeTakesFn));
                     }
                     self.ensure_type_exists(p, line)?;
-                }
-                if self.contains_fn(ret) {
-                    return Err(cerr!(line, FnTypeReturnsFn));
                 }
                 self.ensure_type_exists(ret, line)?;
             }
@@ -5113,7 +5134,7 @@ impl<'a> Checker<'a> {
         let settled = |t: &Type| {
             let mut err = false;
             walk_type(t, &mut |t| err |= *t == Type::Err);
-            !err && self.open_params(t).is_empty()
+            !err && !self.has_open(t)
         };
         let elem = match (found.as_intrinsic(), found.array_of()) {
             (Some((Intrinsic::ArrayN, e, _)), _) if e == w || self.is_open_param(w) => e,
@@ -6044,6 +6065,9 @@ impl<'a> Checker<'a> {
         expected: Option<&Type>,
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
+        if let Some(ty) = is_dot_call(expr).then(|| self.received_as(expr)).flatten() {
+            return Ok(ty);
+        }
         if let Expr::Var { name, line, id }
         | Expr::Call {
             name,
@@ -6515,9 +6539,7 @@ impl<'a> Checker<'a> {
                 let want = case.as_ref().map(|(_, m)| m).or(expected);
                 let got = self.check_struct_lit(expr, name, fields, *line, scope, want, fn_ret)?;
                 Ok(match case {
-                    Some((u, _)) if self.open_params(u).is_empty() && self.assignable(&got, u) => {
-                        u.clone()
-                    }
+                    Some((u, _)) if !self.has_open(u) && self.assignable(&got, u) => u.clone(),
                     _ => got,
                 })
             }
@@ -6796,7 +6818,7 @@ impl<'a> Checker<'a> {
         for (i, (_, value)) in fields.iter().enumerate() {
             let want = wanted.as_ref().map(|fs| &fs[i].ty);
             let got = self.expr(value, scope, want, fn_ret)?;
-            let Some(want) = want.filter(|w| self.open_params(w).is_empty()) else {
+            let Some(want) = want.filter(|w| !self.has_open(w)) else {
                 parts.push(got);
                 continue;
             };
@@ -7576,6 +7598,14 @@ impl<'a> Checker<'a> {
     /// against its declared rule, and a union declares none.
     fn union(&self, a: &Type, b: &Type) -> Option<Type> {
         crate::types::canonical_union(&[a.clone(), b.clone()], self).ok()
+    }
+
+    /// Whether the module being checked declares `name`, which the link may
+    /// have renamed.
+    fn declares_here(&self, name: &str) -> bool {
+        let here = self.frame.borrow().here.clone();
+        let here = here.as_deref().unwrap_or(&self.spellings.root);
+        (self.spellings.decls.values()).any(|(written, module)| written == name && module == here)
     }
 
     /// The refusal of `name(..)` with `got` values, where no function has the
@@ -8409,9 +8439,7 @@ impl<'a> Checker<'a> {
                         false => cerr!(line, StaticUnbound, tp = f, name),
                     }
                 })?;
-                if let Some(r) = &mut self.acc.borrow_mut().record {
-                    r.owned.insert(node, callee.clone());
-                }
+                self.note_callee(node, &callee);
                 let call = (args, false);
                 return self.call_declared(&callee, call, written, line, scope, expected, fn_ret);
             }
@@ -8453,6 +8481,56 @@ impl<'a> Checker<'a> {
                 };
             }
         }
+        let held = self.received.borrow().len();
+        let call = (args, dot);
+        let ty = self.named_call(
+            name,
+            (node, form),
+            call,
+            written,
+            line,
+            scope,
+            expected,
+            fn_ret,
+        );
+        self.received.borrow_mut().truncate(held);
+        ty
+    }
+
+    /// The type of `recv`, asked before the call that takes it is typed.
+    fn receiver(
+        &self,
+        recv: &Expr,
+        scope: &Scope,
+        fn_ret: Option<&Type>,
+    ) -> Result<Type, Diagnostic> {
+        let ty = self.expr(recv, scope, None, fn_ret)?;
+        if is_dot_call(recv) && self.received_as(recv).is_none() {
+            self.received.borrow_mut().push((recv.id(), ty.clone()));
+        }
+        Ok(ty)
+    }
+
+    /// What [`Checker::receiver`] answered for `e` within the call being checked.
+    fn received_as(&self, e: &Expr) -> Option<Type> {
+        let (at, held) = (e.id(), self.received.borrow());
+        let mut last = held.iter().rev().filter(|_| at != NodeId::NONE);
+        last.find(|(id, _)| *id == at).map(|(_, t)| t.clone())
+    }
+
+    /// [`Checker::call`] of a name that no binding answers for.
+    #[allow(clippy::too_many_arguments)]
+    fn named_call(
+        &self,
+        name: &str,
+        (node, form): (NodeId, &CallForm),
+        (args, dot): (&[Expr], bool),
+        written: &[Arg],
+        line: usize,
+        scope: &Scope,
+        expected: Option<&Type>,
+        fn_ret: Option<&Type>,
+    ) -> Result<Type, Diagnostic> {
         let owned = match form {
             CallForm::Method
                 if self
@@ -8469,7 +8547,13 @@ impl<'a> Checker<'a> {
             true => self.shorter(called, args.len()),
             false => None,
         };
-        if let Some(callee) = short.as_deref().or(owned) {
+        let member = match form {
+            CallForm::Method if owned.is_none() => {
+                self.protocol_callee(name, &args[0], scope, fn_ret)?
+            }
+            _ => None,
+        };
+        if let Some(callee) = short.as_deref().or(owned).or(member) {
             self.note_callee(node, callee);
             return self.call_declared(callee, (args, dot), written, line, scope, expected, fn_ret);
         }
@@ -8480,7 +8564,9 @@ impl<'a> Checker<'a> {
     fn note_callee(&self, node: NodeId, callee: &str) {
         if let Some(r) = &mut self.acc.borrow_mut().record {
             r.owned.insert(node, callee.to_string());
+            return;
         }
+        self.dispatch([callee.to_string()]);
     }
 
     /// The short function that a call of `name` with `got` arguments calls,
@@ -8526,7 +8612,7 @@ impl<'a> Checker<'a> {
         line: usize,
     ) -> Result<Option<&'a str>, Diagnostic> {
         let name = crate::prelude::method_surface(name);
-        let ty = self.expr(recv, scope, None, fn_ret)?;
+        let ty = self.receiver(recv, scope, fn_ret)?;
         let Some((key, module)) = self.home_of(&ty) else {
             return Ok(None);
         };
@@ -8549,7 +8635,7 @@ impl<'a> Checker<'a> {
             },
         };
         self.owned_method(callee, &key, name, line)?;
-        let protocol = (self.protocol_methods.get(name).into_iter())
+        let protocol = (self.protocol_methods.get(name))
             .find(|(p, _)| self.implements(p, &key))
             .filter(|_| {
                 let here = self.frame.borrow();
@@ -8567,6 +8653,35 @@ impl<'a> Checker<'a> {
             ));
         }
         Ok(Some(callee))
+    }
+
+    /// The spelling of the method-form builtin `name` in `recv.name(..)`, where
+    /// the type of `recv` answers it by a protocol of the program: the call is
+    /// that protocol's member. `None` for any other name, and for the protocol
+    /// whose member the builtin answers ([`crate::prelude::row_role`]).
+    fn protocol_callee(
+        &self,
+        name: &str,
+        recv: &Expr,
+        scope: &Scope,
+        fn_ret: Option<&Type>,
+    ) -> Result<Option<&'static str>, Diagnostic> {
+        let Some(member) = crate::prelude::surface_of(name) else {
+            return Ok(None);
+        };
+        let role = crate::prelude::row_role(name).map(|r| r.name());
+        // Only an impl or a bound gives a type the member: with neither, the
+        // receiver is not typed again.
+        let bounded = !self.frame.borrow().bounds.is_empty();
+        let declares = |p: &str| Some(p) != role && (bounded || self.impls.any_of(p));
+        if !self.protocol_methods.get(member).any(|(p, _)| declares(p)) {
+            return Ok(None);
+        }
+        let ty = self.receiver(recv, scope, fn_ret)?;
+        let here = self.frame.borrow();
+        let answers = self.impls.answers_dot(&ty, member, self)
+            && (self.spellings).reaches_method(self.protocols, here.here.as_deref(), member);
+        Ok(answers.then_some(member))
     }
 
     /// Refuses a dot call of `callee`, `ty.name`, where it takes no `self`.
@@ -8644,7 +8759,7 @@ impl<'a> Checker<'a> {
         fn_ret: Option<&Type>,
         line: usize,
     ) -> Result<Type, Diagnostic> {
-        let mut found = (self.protocol_methods.get(name).into_iter())
+        let mut found = (self.protocol_methods.get(name))
             .filter(|(p, sig)| sig.recv.is_none() && self.param_has_bound(f, p));
         let Some((proto, sig)) = found.next() else {
             let bound = (self.frame.borrow().bounds.get(f))
@@ -8688,6 +8803,7 @@ impl<'a> Checker<'a> {
                 bounds: Some(&bounds),
                 recv: None,
                 written: &[],
+                dot: false,
             },
             args,
             scope,
@@ -8713,7 +8829,7 @@ impl<'a> Checker<'a> {
         fn_ret: Option<&Type>,
         line: usize,
     ) -> Result<Type, Diagnostic> {
-        let mut candidates = self.protocol_methods.get(name);
+        let mut candidates: Vec<_> = self.protocol_methods.get(name).collect();
         let written = receiver_text(args.first());
         if let Some(p) = via {
             candidates.retain(|(q, _)| *q == p);
@@ -8887,6 +9003,7 @@ impl<'a> Checker<'a> {
                         bounds: Some(&bounds),
                         recv: Some(&recv),
                         written: &[],
+                        dot: false,
                     },
                     args,
                     scope,
@@ -8964,6 +9081,7 @@ impl<'a> Checker<'a> {
                         bounds: self.all_bounds.get(mangled.as_str()).copied(),
                         recv: Some(&recv),
                         written: &[],
+                        dot: false,
                     },
                     args,
                     scope,
@@ -9022,6 +9140,7 @@ impl<'a> Checker<'a> {
                 bounds: Some(&sig.type_bounds.map_types(selfed)),
                 recv: Some(recv),
                 written: &[],
+                dot: false,
             },
             args,
             scope,
@@ -9060,6 +9179,7 @@ impl<'a> Checker<'a> {
                 bounds: None,
                 recv: Some(recv),
                 written: &[],
+                dot: false,
             },
             args,
             scope,
@@ -9083,6 +9203,12 @@ impl<'a> Checker<'a> {
         expected: Option<&Type>,
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
+        // A protocol's member and a built-in one take every type from their
+        // arguments, so one written would look honoured.
+        if dot && !written.is_empty() && crate::ast::owner_of(name).is_none() {
+            let shown = crate::prelude::method_surface(name);
+            return Err(cerr!(line, NoTypeParams, shown));
+        }
         // A dot call reaches a type's own function or a protocol member,
         // never a plain function ([`Checker::owned_callee`]).
         let plain = |d: DeclId| !self.functions[d.index()].is_intrinsic;
@@ -9678,6 +9804,8 @@ impl<'a> Checker<'a> {
             let want = res_pair
                 .as_ref()
                 .map(|(t, e)| if ok { t.clone() } else { e.clone() });
+            // An open half says nothing: an `if` would join its branches to it.
+            let want = want.filter(|w| !self.is_open_param(w));
             let aty = self.expr(&args[0], scope, want.as_ref(), fn_ret)?;
             let (mut t, mut e) = match res_pair {
                 Some(pair) => pair,
@@ -9797,6 +9925,10 @@ impl<'a> Checker<'a> {
         let (params, ret) = match (self.sig(name), &seeded_sig) {
             (Some(sig), _) => sig,
             (None, Some((params, ret))) => (params.as_slice(), *ret),
+            (None, None) if dot && self.declares_here(name) => {
+                let recv = receiver_text(args.first());
+                return Err(cerr!(line, DotCallsFunction, recv, name = DeclName(name)));
+            }
             (None, None) => return Err(self.built_from(name, args.len(), line)),
         };
         let seeded_generics = seeded.map(|f| &f.type_params).filter(|tps| !tps.is_empty());
@@ -9823,6 +9955,7 @@ impl<'a> Checker<'a> {
                     .or_else(|| seeded.map(|f| &f.type_bounds)),
                 recv: None,
                 written,
+                dot,
             },
             args,
             scope,
@@ -9865,7 +9998,7 @@ impl<'a> Checker<'a> {
                         let ps = &self.functions[f.index()].params;
                         ps.iter().filter(|p| p.default.is_some()).count()
                     }),
-                    type_params: d.type_params.map_or(0, |tps| TypeParam::written(tps)),
+                    type_params: d.writable().count(),
                     recv: recv.is_some(),
                 };
                 *self.pending_call.borrow_mut() = Some(decl);
@@ -9895,11 +10028,11 @@ impl<'a> Checker<'a> {
             // Written type arguments seed the solve in declaration order; the
             // arguments infer the rest. They are the only source for a
             // parameter only in the result, such as `fromJson<T>`'s.
-            if d.written.len() > TypeParam::written(type_params) {
+            if !d.written.is_empty() && d.written.len() > d.writable().count() {
                 return refused();
             }
-            for (i, ((tp, (_, f)), a)) in type_params.iter().zip(&pairs).zip(d.written).enumerate()
-            {
+            for (i, ((at, tp), a)) in d.writable().zip(d.written).enumerate() {
+                let f = &pairs[at].1;
                 self.check_kind(&DeclName(shown), i, tp, a, line)?;
                 if let Arg::Type(ty) = a {
                     self.ensure_type_exists(ty, line)?;
@@ -9998,9 +10131,22 @@ impl<'a> Checker<'a> {
                 if let Some(want) = expected {
                     let mut from_ctx: HashMap<String, Bound> = HashMap::new();
                     if self.unify(ret, want, &mut from_ctx, line).is_ok() {
+                        let mut late: Vec<&String> = Vec::new();
                         for (_, f) in &pairs {
                             if let (false, Some(t)) = (subst.contains_key(f), from_ctx.get(f)) {
                                 subst.insert(f.clone(), t.clone());
+                                late.push(f);
+                            }
+                        }
+                        // A lambda that left one open, as `n -> Err("no")` does,
+                        // is typed again with it solved.
+                        for (i, (arg, pty)) in args.iter().zip(params).enumerate() {
+                            let left = |n: &str| late.iter().any(|f| *f == n);
+                            if matches!(pty, Type::Fn(..)) && mentions_param(pty, left) {
+                                let want = crate::types::substitute(pty, &subst);
+                                self.check_fn_arg(
+                                    shown, i, arg, &want, scope, fn_ret, &mut subst, line,
+                                )?;
                             }
                         }
                     }
@@ -10098,7 +10244,12 @@ impl<'a> Checker<'a> {
                     // An argument already refused leaves its parameter open;
                     // answer `Err` rather than a second sentence. `B.SIZE` is
                     // open where `B`'s solution has no impl: the bound says so.
-                    if atys.iter().any(|t| matches!(t, Type::Err)) {
+                    // A function's type is not among `atys`: its refused body
+                    // solved the parameter to `Err`.
+                    let refused = |(t, p): (&Type, &Type)| {
+                        matches!(t, Type::Err) && !matches!(p, Type::Fn(..))
+                    };
+                    if atys.iter().zip(params).any(refused) {
                         return Ok(Type::Err);
                     }
                     if tp.name.contains('.') {
@@ -10356,10 +10507,10 @@ impl<'a> Checker<'a> {
                 let mut inner = self.lambda_scope(params, &ptys, scope)?;
                 let mut locals: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
                 self.check_lambda_body_captures(body, scope, &mut locals, *lline)?;
-                let ret_known = self.open_params(&ret).is_empty();
+                let ret_known = !self.has_open(&ret);
+                let bare = matches!(ret, Type::Param(_) | Type::App(Head::Param(_), _));
                 let body_ty = match body {
                     LambdaBody::Expr(e) => {
-                        let bare = matches!(ret, Type::Param(_) | Type::App(Head::Param(_), _));
                         let exp = (ret_known || !bare).then_some(&ret);
                         let t = self.expr(e, &inner, exp, fn_ret)?;
                         if ret == Type::Unit {
@@ -10371,12 +10522,16 @@ impl<'a> Checker<'a> {
                     LambdaBody::Block(b) => {
                         let ret = match ret_known {
                             true => ret.clone(),
-                            false => self.returned(b, &inner),
+                            false if bare => self.returned(b, &inner, &Type::Err),
+                            false => self.returned(b, &inner, &ret),
                         };
                         self.block(b, &ret, &mut inner);
                         ret
                     }
                 };
+                // `Ok(x)` of a refused `x` is a `Result<Err, E>`.
+                let mut refused = false;
+                walk_type(&body_ty, &mut |t| refused |= *t == Type::Err);
                 if ret_known && ret != Type::Unit {
                     if !self.coercible(&body_ty, &ret) {
                         return Ok(false);
@@ -10384,7 +10539,14 @@ impl<'a> Checker<'a> {
                     if let LambdaBody::Expr(e) = body {
                         self.prove_coercion(e, &ret, *lline)?;
                     }
-                } else if !ret_known {
+                } else if refused {
+                    walk_type(&ret, &mut |t| match t {
+                        Type::Param(n) if self.is_open_param(t) => {
+                            subst.insert(n.to_string(), Bound::Type(Type::Err));
+                        }
+                        _ => {}
+                    });
+                } else if !ret_known && !self.has_open(&body_ty) {
                     self.unify(&ret, &body_ty, subst, *lline)?;
                 }
                 let mut sig = crate::types::substitute(expected_fn, subst);
@@ -10474,18 +10636,22 @@ impl<'a> Checker<'a> {
         };
         let inner = self.lambda_scope(params, ptys, scope)?;
         match body {
-            LambdaBody::Block(b) => Ok(self.returned(b, &inner)),
+            LambdaBody::Block(b) => Ok(self.returned(b, &inner, &Type::Err)),
             LambdaBody::Expr(e) => self.unrecorded(|| self.expr(e, &inner, None, None)),
         }
     }
 
-    /// The type the `return`s of `b` join to, as the arms of a `match` do. The
-    /// caller types `b` again against it, so nothing of this pass is kept.
-    fn returned(&self, b: &Block, scope: &Scope) -> Type {
+    /// The type the `return`s of `b` join to, as the arms of a `match` do. `want`
+    /// is what the place says of it, `Type::Err` for nothing: against
+    /// `Result<T, E>` with `T` open, `Ok(x)` takes its `E`, and an `Err(e)` says
+    /// nothing of `T`. The caller types `b` again against the answer, so nothing
+    /// of this pass is kept.
+    fn returned(&self, b: &Block, scope: &Scope, want: &Type) -> Type {
         let grown = self.grown();
         let mut joined: Option<Type> = None;
+        let says = |t: &Type| *t != Type::Err && !self.has_open(t);
         self.unrecorded(|| {
-            self.block(b, &Type::Err, &mut scope.clone());
+            self.block(b, want, &mut scope.clone());
             // Joining two members reads declarations, which writes `acc`.
             let pass = self.acc.borrow_mut().record.take();
             let types = pass.expect("a recorded pass").node_types;
@@ -10495,15 +10661,16 @@ impl<'a> Checker<'a> {
                     None => &Type::Unit,
                 };
                 joined = Some(match joined.take() {
-                    None | Some(Type::Err) => t.clone(),
-                    Some(j) if *t == Type::Err => j,
+                    None => t.clone(),
+                    Some(j) if !says(&j) => t.clone(),
+                    Some(j) if !says(t) => j,
                     Some(j) => self.joined_part(j, t, line),
                 });
             });
         });
         // A use in `b` gave a literal its type after a line that read it.
         if self.grown() != grown {
-            return self.returned(b, scope);
+            return self.returned(b, scope, want);
         }
         joined.unwrap_or(Type::Unit)
     }
@@ -11612,13 +11779,10 @@ fn check_comptime_purity<'a>(
     program: &'a Program,
     through: &'a HashSet<NodeId>,
     dispatched: impl Iterator<Item = &'a (String, String)>,
+    owned: Vec<&'a HashMap<NodeId, String>>,
     out: &mut Vec<Diagnostic>,
 ) {
-    let fn_map: HashMap<&str, &Function> = program
-        .functions
-        .iter()
-        .map(|f| (f.name.as_str(), f))
-        .collect();
+    let fn_map = by_name(program);
     let written = |f: &&Function| matches!(f.body, Body::Written(_));
     // A given function's verdict is its module's own load's.
     let gen_fns = (program.functions.iter().filter(|f| f.is_gen))
@@ -11640,7 +11804,7 @@ fn check_comptime_purity<'a>(
     if roots.is_empty() {
         return;
     }
-    let cx = FenceCx::new(program, through, dispatched);
+    let cx = FenceCx::new(program, &fn_map, through, dispatched, owned);
     // A function's own violation and call edges depend on its body alone, so
     // they are computed once and shared by every root's search.
     let mut facts: HashMap<String, Fenced> = HashMap::new();
@@ -11707,14 +11871,23 @@ fn check_comptime_purity<'a>(
     }
 }
 
+/// The functions of `program`, by name.
+fn by_name(program: &Program) -> HashMap<&str, &Function> {
+    let fns = program.functions.iter();
+    fns.map(|f| (f.name.as_str(), f)).collect()
+}
+
 /// What the generation fence reads of each function of `program` with a
 /// body, by name, from `record`: the row a std module's own load stores for
 /// the functions its importers take as given.
 pub fn fenced(program: &Program, record: &Recorded) -> HashMap<String, Fenced> {
+    let fns = by_name(program);
     let cx = FenceCx::new(
         program,
+        &fns,
         &record.stored.through,
         record.stored.dispatched.iter(),
+        vec![&record.owned],
     );
     (program.functions.iter())
         .filter_map(|f| Some((f.name.to_string(), cx.row(f, f.body.written()?))))
@@ -11724,20 +11897,27 @@ pub fn fenced(program: &Program, record: &Recorded) -> HashMap<String, Fenced> {
 /// What the generation fence asks of every body: the program's externs and
 /// module state, the calls through a function value, and the impls each
 /// function's method calls dispatch to.
-struct FenceCx<'p> {
+struct FenceCx<'p, 'm> {
     /// A call to a declared extern is refused by its declaration, so a
     /// function spelled like a host-boundary extern is an ordinary one.
     extern_refusals: HashMap<&'p str, String>,
     globals: HashSet<String>,
     through: &'p HashSet<NodeId>,
     impls_called: HashMap<&'p str, Vec<Name>>,
+    /// The function each dot call of a type's own function reaches
+    /// ([`Recorded::owned`]). A check that keeps no record has them in
+    /// `impls_called`.
+    owned: Vec<&'p HashMap<NodeId, String>>,
+    fns: &'m HashMap<&'p str, &'p Function>,
 }
 
-impl<'p> FenceCx<'p> {
+impl<'p, 'm> FenceCx<'p, 'm> {
     fn new(
         program: &'p Program,
+        fns: &'m HashMap<&'p str, &'p Function>,
         through: &'p HashSet<NodeId>,
         dispatched: impl Iterator<Item = &'p (String, String)>,
+        owned: Vec<&'p HashMap<NodeId, String>>,
     ) -> Self {
         let mut impls_called: HashMap<&str, Vec<Name>> = HashMap::new();
         for (from, to) in dispatched {
@@ -11756,13 +11936,16 @@ impl<'p> FenceCx<'p> {
             globals: program.globals.iter().map(|g| g.name.clone()).collect(),
             through,
             impls_called,
+            owned,
+            fns,
         }
     }
 
     /// The fence's row of `f`, whose body is `body`. Its calls are sorted, so
     /// the reason and the chain a sentence prints do not hang on hash order.
     fn row(&self, f: &Function, body: &Block) -> Fenced {
-        let mut calls: Vec<Name> = fn_calls(body, self.through).into_iter().collect();
+        let (calls, owned) = calls(body, self.through, self.fns, &self.owned);
+        let mut calls: Vec<Name> = calls.into_iter().collect();
         calls.sort_unstable();
         let impure = match touches_globals(&f.params, body, &self.globals) {
             true => Some("reads or writes module state".to_string()),
@@ -11779,6 +11962,7 @@ impl<'p> FenceCx<'p> {
                 .flatten()
                 .cloned(),
         );
+        calls.extend(owned);
         Fenced { impure, calls }
     }
 }
@@ -12056,18 +12240,45 @@ fn init_restrictions(
 crate::body_scope_descent!(BodyVisit, body_block, body_stmt, body_expr);
 
 /// Collects the names a call or a `try`-construct reaches, except each call
-/// node in `.1`. A call inside a lambda counts for the enclosing function, its
-/// monomorphization site.
-struct Calls<'a>(&'a mut HashSet<Name>, &'a HashSet<NodeId>);
+/// node in `through`, and each dot call of a name `fns` gives a function of no
+/// type and no protocol, which it does not reach. A call inside a lambda counts
+/// for the enclosing function, its monomorphization site.
+struct Calls<'a> {
+    named: HashSet<Name>,
+    /// What `owners` says the dot calls reach, each once.
+    owned: Vec<Name>,
+    through: &'a HashSet<NodeId>,
+    fns: &'a HashMap<&'a str, &'a Function>,
+    owners: &'a [&'a HashMap<NodeId, String>],
+}
+
+impl Calls<'_> {
+    /// `n` as a name, its function's own where one has it.
+    fn name(&self, n: &str) -> Name {
+        (self.fns.get(n)).map_or_else(|| n.into(), |f| f.name.clone())
+    }
+}
 
 impl BodyVisit<'_> for Calls<'_> {
     const SCOPED: bool = false;
 
     fn expr(&mut self, e: &Expr, _: &HashSet<String>) -> bool {
         match e {
-            Expr::Call { .. } if self.1.contains(&e.id()) => {}
-            Expr::Call { name, .. } | Expr::TryConstruct { name, .. } => {
-                self.0.insert(name.into());
+            Expr::Call { .. } if self.through.contains(&e.id()) => {}
+            Expr::Call { form, name, .. } => {
+                let method = *form == CallForm::Method;
+                if method {
+                    let to = self.owners.iter().find_map(|o| o.get(&e.id()));
+                    let new = to.filter(|t| self.owned.iter().all(|o| o != t.as_str()));
+                    self.owned.extend(new.map(|t| self.name(t)));
+                }
+                let plain = |f: &&Function| !f.is_extern && crate::ast::owner_of(&f.name).is_none();
+                if !method || !self.fns.get(name.as_str()).is_some_and(plain) {
+                    self.named.insert(self.name(name));
+                }
+            }
+            Expr::TryConstruct { name, .. } => {
+                self.named.insert(name.into());
             }
             _ => {}
         }
@@ -12075,15 +12286,27 @@ impl BodyVisit<'_> for Calls<'_> {
     }
 }
 
-/// Returns every function name called anywhere in `b`. `through` is the
-/// check's [`StoredFnEffects::through`]: a call the checker resolved through
-/// a binding reaches no function. An empty `through` counts every call by its
-/// name.
-pub fn fn_calls(b: &Block, through: &HashSet<NodeId>) -> HashSet<Name> {
-    let mut out = HashSet::new();
-    let mut locals = HashSet::new();
-    body_block(b, &mut locals, &mut Calls(&mut out, through));
-    out
+/// The names `b` calls, and what `owners` says its dot calls reach ([`Calls`]).
+fn calls(
+    b: &Block,
+    through: &HashSet<NodeId>,
+    fns: &HashMap<&str, &Function>,
+    owners: &[&HashMap<NodeId, String>],
+) -> (HashSet<Name>, Vec<Name>) {
+    let mut out = Calls {
+        named: HashSet::new(),
+        owned: Vec::new(),
+        through,
+        fns,
+        owners,
+    };
+    body_block(b, &mut HashSet::new(), &mut out);
+    (out.named, out.owned)
+}
+
+/// Every function name called anywhere in `b`, by its name.
+pub fn fn_calls(b: &Block) -> HashSet<Name> {
+    calls(b, &HashSet::new(), &HashMap::new(), &[]).0
 }
 
 /// Collects what a body calls and every name it reads or assigns that is not a
@@ -12187,7 +12410,7 @@ mod tests {
 
     fn check_src(s: &str) -> Result<(), String> {
         let program = parse(lex(s).unwrap()).unwrap();
-        match check_accum_inner(&program, false, 0, &[]).0.first() {
+        match check_accum_inner(&program, false, 0, None).0.first() {
             Some(d) => Err(d.render()),
             None => Ok(()),
         }

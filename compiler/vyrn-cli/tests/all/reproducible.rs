@@ -196,7 +196,8 @@ fn a_program_compiled_after_another_in_one_process_is_the_same_bytes() {
             .0
             .expect("the example loads");
         vyrn_codegen::check_instantiations(&program, &world).expect("the example instantiates");
-        vyrn_codegen::direct::compile(&program, world).expect("the example compiles")
+        vyrn_codegen::direct::compile(&program, world, &vyrn_codegen::direct::no_translator)
+            .expect("the example compiles")
     };
     let first = build("fnvalarg.vyrn");
     let _other = build("closures2.vyrn");
@@ -269,7 +270,8 @@ fn a_helper_thread_carries_nothing_from_one_compile_to_the_next() {
             .0
             .expect("the root loads");
         vyrn_codegen::check_instantiations(&program, &world).expect("the root instantiates");
-        vyrn_codegen::direct::compile(&program, world).expect("the root compiles")
+        vyrn_codegen::direct::compile(&program, world, &vyrn_codegen::direct::no_translator)
+            .expect("the root compiles")
     };
     let fresh = |path: &PathBuf| -> Vec<u8> {
         let out = dir.join("fresh.wasm");

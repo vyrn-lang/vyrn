@@ -1,1 +1,1 @@
-error: a GPU cannot run the `parallel` loop of line 7: it has `xs`, an array of `String`, which no kernel holds
+error: a device cannot run the `parallel` loop of line 7: it has `xs`, an array of `String`, which no kernel holds

@@ -921,7 +921,22 @@ fn main_tab<'a>(src: &str, project: &'a Project) -> Option<&'a str> {
 
 fn compile_result(src: &str, project: &Project) -> Vec<u8> {
     module_or_diags(src, project, |program, world| {
-        vyrn_codegen::direct::compile(program, world)
+        compiled(program, world, project)
+    })
+}
+
+/// The module of `program`, whose translators run in the page as its generators do.
+fn compiled(
+    program: &Program,
+    world: std::sync::Arc<vyrn_lower::World>,
+    project: &Project,
+) -> Result<Vec<u8>, String> {
+    let files = std::sync::Arc::new(project.resolver());
+    let engine = engine(files.clone());
+    let opts = options(Default::default());
+    vyrn_codegen::direct::compile(program, world, &|with, fns| {
+        let linker = (project.root(), &opts, &*files as _);
+        vyrn_frontend::gen::translate(program, with, fns, &[], Some(&*engine), Some(linker))
     })
 }
 
@@ -969,6 +984,12 @@ pub extern "C" fn play_tests(src_len: usize) -> usize {
 pub extern "C" fn play_test(src_len: usize, project_len: usize) -> usize {
     with_project(src_len, project_len, |src, project| {
         module_or_diags(src, project, |program, _| {
+            if let Some(t) = program.tests.iter().find(|t| t.marked) {
+                return Err(format!(
+                    "the test {:?} carries a mark, which only `vyrn test` reads",
+                    t.name
+                ));
+            }
             let lifted = bodies::lift(program, &program.tests);
             let world = vyrn_lower::analyze(&lifted);
             let reach = vyrn_codegen::direct::gen_reach(&lifted, &world);
@@ -977,7 +998,7 @@ pub extern "C" fn play_test(src_len: usize, project_len: usize) -> usize {
                     "the test {:?} calls a generator, which runs only under `vyrn test`",
                     program.tests[k].name
                 )),
-                None => vyrn_codegen::direct::compile(&lifted, world),
+                None => compiled(&lifted, world, project),
             }
         })
     })
@@ -2276,7 +2297,11 @@ mod tests {
         let bytes = module_or_diags(src, &Project::default(), |p, _| {
             assert_eq!(p.tests.len(), 2);
             let lifted = bodies::lift(p, &p.tests);
-            vyrn_codegen::direct::compile(&lifted, vyrn_lower::analyze(&lifted))
+            vyrn_codegen::direct::compile(
+                &lifted,
+                vyrn_lower::analyze(&lifted),
+                &vyrn_codegen::direct::no_translator,
+            )
         });
         assert!(
             bytes.starts_with(b"\0asm"),

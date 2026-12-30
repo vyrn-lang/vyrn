@@ -50,7 +50,7 @@ This creates a native executable and needs `clang` on your machine.
 | Option | Effect |
 | --- | --- |
 | `--target wasm` | a WebAssembly module. No other tool is needed |
-| `--target spirv` | the [GPU functions](/guide/gpu.html) as SPIR-V |
+| `--set native-float` | `Float32` on a GPU that [rounds differently](/guide/gpu.html#floats) |
 | `--wasm-opt` | a smaller module, and a longer build |
 | `--native-target v3` | instructions of newer x86-64 processors |
 | `--native-target native` | all instructions of this machine's processor |

@@ -3,7 +3,8 @@
 /// The compiler writes the calls of this module around a C declaration whose
 /// signature says String, bytes or a C type, so no program imports it.
 
-import { assertEq, panic } from "std/assert"
+import { panic } from "std/assert"
+import { zeros } from "std/packed"
 import { stringFromBytes } from "std/text"
 
 /// How many bytes stand before the NUL of the text at `at`.
@@ -38,28 +39,6 @@ export fn bytesFromC(at: Int64) -> Option<Array<UInt8>> {
     return Some(b)
 }
 
-/// `n` bytes for C to fill: a few pushed, then the array doubled, a copy of a
-/// block at a time.
-fn zeros(n: Int64) -> Array<UInt8> {
-    let mut doublings = 0
-    while n >> doublings > 64 {
-        doublings = doublings + 1
-    }
-    let mut b: Array<UInt8> = []
-    b.reserve(n)
-    for i in 0..n >> doublings {
-        b.push(0)
-    }
-    while doublings > 0 {
-        doublings = doublings - 1
-        b.append(b.copy())
-        if (n >> doublings) & 1 == 1 {
-            b.push(0)
-        }
-    }
-    return b
-}
-
 /// `bytesFromC` as text. Bytes that are not UTF-8 end the program: a signature
 /// that says `Array<UInt8>` takes them as they are.
 export fn textFromC(at: Int64) -> Option<String> {
@@ -88,10 +67,4 @@ export fn needBytesFromC(at: Int64, name: String) -> Array<UInt8> {
 /// `textFromC`, for a C function `name` that promises text. NULL ends the program.
 export fn needTextFromC(at: Int64, name: String) -> String {
     return textFromC(needPointer(at, name)) ?? ""
-}
-
-test "zeros answers as many bytes as it is asked for" {
-    for n in [0, 1, 63, 64, 65, 127, 128, 129, 1000, 4097] {
-        assertEq(zeros(n).length, n)
-    }
 }
