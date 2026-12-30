@@ -1647,7 +1647,7 @@ impl<'a> Build<'a> {
                 let line = self.line();
                 self.at += 2;
                 let name = self.ident();
-                self.type_param_binder(true);
+                let type_params = self.type_param_binder(true).0;
                 // The fields are read from source by `prelude::layouts`'s test, so
                 // a load allocates nothing for them.
                 if self.eat(&Tok::LBrace) {
@@ -1659,6 +1659,7 @@ impl<'a> Build<'a> {
                 self.eat_semi();
                 program.intrinsic_types.push(IntrinsicType {
                     name,
+                    type_params,
                     exported,
                     doc,
                     line,

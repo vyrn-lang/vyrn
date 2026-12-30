@@ -1,9 +1,9 @@
 /// The home of `Float64`: its builtin methods, which the machine supplies.
 
-/// A 64-bit IEEE-754 float, whose operations are the compiler's.
+/// A number with a fraction, exact to about 15 decimal digits (64-bit IEEE 754).
 export intrinsic type Float64
 
 impl Float64 {
-    /// The correctly rounded square root; NaN below zero, and -0.0 at -0.0.
+    /// The square root, rounded to the nearest value. It is NaN below zero.
     intrinsic fn sqrt(self) -> Float64
 }

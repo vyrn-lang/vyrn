@@ -308,11 +308,12 @@ pub fn groups(
                 if items.is_empty() {
                     continue;
                 }
-                let count = items.iter().map(|(_, n)| n).sum();
+                let count: usize = items.iter().map(|(_, n)| n).sum();
                 label += &format!("{}{}", g.glyph, superscript(count));
                 // Beside a check that stays, `no check needed` would read as its opposite.
                 let title = match g.verb == PROOFS[0] && more == More::Reason {
-                    true => "The other check is always safe",
+                    true if count == 1 => "The other check is always safe",
+                    true => "The other checks are always safe",
                     false => g.title,
                 };
                 let mut text = say(g, title, &items, *depth);

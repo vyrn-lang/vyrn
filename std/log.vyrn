@@ -5,23 +5,23 @@
 
 import { stringFromBytes } from "std/text"
 
-/// A named source of log lines.
+/// Writes log lines under a name, each with a level.
 export intrinsic type Logger
 
 impl Logger {
-    /// Writes `m` at the trace level.
+    /// Writes `m` to the log at the level `trace`.
     intrinsic fn trace(self, m: String)
 
-    /// Writes `m` at the debug level.
+    /// Writes `m` to the log at the level `debug`.
     intrinsic fn debug(self, m: String)
 
-    /// Writes `m` at the info level.
+    /// Writes `m` to the log at the level `info`.
     intrinsic fn info(self, m: String)
 
-    /// Writes `m` at the warn level.
+    /// Writes `m` to the log at the level `warn`.
     intrinsic fn warn(self, m: String)
 
-    /// Writes `m` at the error level.
+    /// Writes `m` to the log at the level `error`.
     intrinsic fn error(self, m: String)
 }
 
