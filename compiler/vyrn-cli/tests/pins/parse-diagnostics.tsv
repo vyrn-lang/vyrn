@@ -2002,6 +2002,7 @@ examples/consume_handover.vyrn	0	cbf29ce484222325	20	18	10c98aa965719e38
 examples/consume_hole_break.vyrn	0	cbf29ce484222325	20	17	17e50f0b96e31b88
 examples/consume_hole_for_break.vyrn	0	cbf29ce484222325	20	19	9789b2d74059a6ef
 examples/consume_payload_kept.vyrn	0	cbf29ce484222325	20	16	be5f4187017747bf
+examples/consumeinline.vyrn	0	cbf29ce484222325	20	17	d586b2af4d2a193c
 examples/consumeloop.vyrn	0	cbf29ce484222325	20	17	c619b99b67f7e806
 examples/container.vyrn	0	cbf29ce484222325	20	19	be506535672ebac6
 examples/content_type_line_fail.vyrn	0	cbf29ce484222325	20	12	d63a7f47c4622b05

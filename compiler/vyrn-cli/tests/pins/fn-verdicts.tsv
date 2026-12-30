@@ -349,6 +349,10 @@ examples/consume_payload_kept.vyrn	line	yes	no, its effect set is alloc
 examples/consume_payload_kept.vyrn	take	yes	no, its effect set is write-output
 examples/consume_payload_kept.vyrn	go	yes	no, its effect set is alloc, write-output
 examples/consume_payload_kept.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/consumeinline.vyrn	upTo	yes	no, its effect set is alloc
+examples/consumeinline.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/consumeinline.vyrn	firstTwo	no, it keeps an index check	no, its effect set is alloc
+examples/consumeinline.vyrn	grown	yes	no, its effect set is alloc
 examples/consumeloop.vyrn	spliced	yes	no, its effect set is alloc
 examples/consumeloop.vyrn	make	yes	no, its effect set is alloc
 examples/consumeloop.vyrn	lengthsOf	yes	no, its effect set is alloc
