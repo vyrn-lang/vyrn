@@ -338,6 +338,8 @@ pub struct CostLine {
     pub line: usize,
     /// The verb's key in a profile's sites (`vyrn_lower::insight::Verb::word`).
     pub verb: &'static str,
+    /// Whether a run counts blocks for the row (`Verb::blocks`).
+    pub blocks: bool,
     /// The deepest loop nest among the line's facts of this verb.
     pub depth: u32,
     /// The row in a few plain words, for an inlay label.
