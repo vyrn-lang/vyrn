@@ -1,0 +1,6 @@
+a_case_with_a_release_is_taken_apart_in_its_module.vyrn:20:11: `consume c` takes apart a `Door`, and another module declares the release of `Door`
+  fix: take the part out through a function of the module that declares `Door`
+  fix: move the release onto the part, so `Door` declares none
+a_case_with_a_release_is_taken_apart_in_its_module.vyrn:28:22: `consume d` takes apart a `Door`, and another module declares the release of `Door`
+  fix: take the part out through a function of the module that declares `Door`
+  fix: move the release onto the part, so `Door` declares none

@@ -10,8 +10,6 @@
 .reglist { list-style: none; margin: 0; padding: 0; border: 1px solid var(--rule); }
 .reglist > li { display: block; padding: var(--s2); border-top: 1px solid var(--hair); }
 .reglist > li:first-child { border-top: 0; }
-/* display: block above outranks the [hidden] default; the search relies on it. */
-.reglist > li[hidden] { display: none; }
 .regrow { display: flex; align-items: baseline; gap: var(--s2); }
 .regrow .name { font: 600 var(--t-h5)/1.4 var(--sans); text-decoration: none; }
 .regrow .kind { font: var(--t-meta)/1 var(--mono); color: var(--muted); }

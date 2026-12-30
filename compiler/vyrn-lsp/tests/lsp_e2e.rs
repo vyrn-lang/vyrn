@@ -879,6 +879,40 @@ import { print } from \"std/io\"\n";
     assert!(hover.contains("fn print"), "{hover}");
 }
 
+/// A type's own function is offered and shown where it is called on the type
+/// with its arguments.
+#[test]
+fn a_function_of_an_applied_type_completes_and_hovers() {
+    let mut client = LspClient::spawn().expect("spawn vyrn-lsp");
+    let init_id = serde_json::json!(1);
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": init_id, "method": "initialize",
+        "params": { "capabilities": {}, "processId": null }
+    }));
+    let _ = client.read_response(&init_id);
+    client.send(&serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
+    let uri = "file:///hover/applied.vyrn";
+    let src = "\
+type Row<T, N: UInt32> = { items: Array<T, N> }
+impl<T, N: UInt32> Row<T, N> { fn width() -> Int64 { return Int64(N) } }
+fn main() -> Int64 {
+    return Row<Int64, 4>.width()
+}
+";
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "method": "textDocument/didOpen",
+        "params": { "textDocument": { "uri": uri, "languageId": "vyrn", "version": 1, "text": src } }
+    }));
+    let _ = client.read_notification("textDocument/publishDiagnostics");
+    let hover = hover_value(&mut client, uri, 3, 27);
+    let labels = completion_labels(&mut client, uri, 3, 25);
+    assert!(
+        hover.as_deref().is_some_and(|h| h.contains("width")),
+        "{hover:?} {labels:?}"
+    );
+    assert!(labels.iter().any(|l| l == "width"), "{labels:?}");
+}
+
 /// A memberless impl shows the members its protocol's derivation wrote.
 #[test]
 fn hover_on_a_derived_impl_shows_its_members() {
@@ -8371,6 +8405,45 @@ fn main() -> Int64 { return Square { side: 2 }.twice() }\n";
     assert!(err.is_none(), "{err:?}");
     assert_eq!(edits_for(&changes, "shapes.vyrn"), ["1:17=double"]);
     assert_eq!(edits_for(&changes, "main.vyrn"), ["1:47=double"]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = client.child.kill();
+}
+
+/// A clause's `old` and `decreases` are its words, so a rename of a function of that
+/// name leaves them, and a cursor on one finds nothing.
+#[test]
+fn renaming_a_function_leaves_a_clauses_word_of_its_name() {
+    let main = "fn old(n: Int64) -> Int64 { return n }
+fn decreases(n: Int64) -> Int64 { return old(n) }
+fn add(xs: modify Array<Int64>) -> Unit where xs.length == old(xs.length) + 1 { xs.push(old(1)) }
+fn down(n: Int64 where value >= 0) -> Int64 {
+    let mut k = n
+    while k > 0 where k >= 0 && decreases(k) { k = k / 2 }
+    return decreases(k)
+}
+fn main() -> Int64 { return down(4) }
+";
+    let dir = project_of(&[("main.vyrn", main)]);
+    let mut client = spawn_client();
+    let uri = file_uri(&dir.join("main.vyrn"));
+    did_open(&mut client, &uri, "vyrn", main);
+    let (changes, err) = rename_at(&mut client, &uri, 0, 4, "was");
+    assert!(err.is_none(), "{err:?}");
+    assert_eq!(
+        edits_for(&changes, "main.vyrn"),
+        ["0:3=was", "1:41=was", "2:88=was"]
+    );
+    let (changes, err) = rename_at(&mut client, &uri, 1, 4, "falls");
+    assert!(err.is_none(), "{err:?}");
+    assert_eq!(
+        edits_for(&changes, "main.vyrn"),
+        ["1:3=falls", "6:11=falls"]
+    );
+    for at in [(2, 60), (5, 33)] {
+        let found = references_at(&mut client, &uri, at, true).unwrap();
+        assert!(found.is_empty(), "{at:?}: {found:?}");
+    }
 
     let _ = std::fs::remove_dir_all(&dir);
     let _ = client.child.kill();

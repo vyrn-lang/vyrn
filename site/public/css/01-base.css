@@ -158,6 +158,8 @@
 :root[data-landing] { --t-display: clamp(2.6rem, 0.9rem + 4.6vw, 5.1rem); }
 
 * { box-sizing: border-box; }
+/* A rule that sets `display` would show a hidden element. */
+[hidden]:not([hidden="until-found"]) { display: none !important; }
 
 html { scroll-behavior: smooth; }
 

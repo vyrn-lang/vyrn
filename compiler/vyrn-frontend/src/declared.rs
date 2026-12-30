@@ -117,6 +117,7 @@ impl Owned {
         fn go<'t>(o: &'t Owned, ty: &'t Type, is: Is, up: &mut [&'t str; 16], n_up: usize) -> bool {
             match ty {
                 _ if is(ty) => true,
+                Type::Union(ms) => ms.iter().any(|t| go(o, t, is, up, n_up)),
                 Type::Named(n) | Type::App(Head::Decl(n), _) => {
                     if let Type::App(_, args) = ty {
                         if args
@@ -210,6 +211,22 @@ impl Owned {
             }
             _ => up,
         };
+        // A union holds a value of a case, so it answers the case's own row.
+        if !self.linear.is_empty() {
+            let own = |c: &Type| {
+                self.linear
+                    .contains_key(crate::types::decl_name(c)?)
+                    .then_some(())
+            };
+            let cases = crate::types::cases(ty, &*self.types);
+            if let Some(c) = cases
+                .iter()
+                .flat_map(|c| c.iter())
+                .find(|c| own(c).is_some())
+            {
+                return self.linear_within(c, up, fields);
+            }
+        }
         // A container answers what it holds, and its release releases that,
         // so `drop` discharges each part. A record answers only its own row: a
         // field never makes it must-use. A type parameter answers `None`, so a
@@ -354,9 +371,9 @@ impl Owned {
                 found = true;
                 part(f, t)
             };
-            // A union stores the fields of the case it holds, which a copy
+            // A union stores the fields of the case it holds, which each walk
             // reads as a value of that case.
-            match crate::types::cases(ty, &*self.types).filter(|_| walk == Walk::Copy) {
+            match crate::types::cases(ty, &*self.types) {
                 Some(cases) => {
                     for c in cases.iter() {
                         self.parts_in(walk, c, seen, &mut part_of);
@@ -433,11 +450,27 @@ impl Owned {
     }
 
     /// Returns `ty` when it declares its release in a module other than
-    /// `module`: a body of `module` cannot take a value of it apart.
+    /// `module`, or its first case that does: a body of `module` cannot take a
+    /// value of it apart.
     pub fn released_elsewhere(&self, ty: &Type, module: Option<&str>) -> Option<Type> {
-        let k = self.declares_release(ty)?;
-        let home = self.types.get(k).map(|d| d.module.as_deref());
-        (home != Some(module)).then(|| ty.clone())
+        self.released_whole(ty, &|t| {
+            let home = crate::types::decl_name(t).and_then(|k| self.types.get(k));
+            home.map(|d| d.module.as_deref()) != Some(module)
+        })
+    }
+
+    /// Returns `ty` when it declares its release, or the first case of the union
+    /// `ty` that does, among those `wanted`. A pattern on `ty` takes a value of
+    /// that type apart.
+    pub fn released_whole(&self, ty: &Type, wanted: &dyn Fn(&Type) -> bool) -> Option<Type> {
+        if self.impls.is_empty() {
+            return None;
+        }
+        let own = |t: &Type| {
+            let (_, at) = self.row(Walk::Release, t)?;
+            wanted(at).then(|| at.clone())
+        };
+        own(ty).or_else(|| crate::types::cases(ty, &*self.types)?.iter().find_map(own))
     }
 
     /// Returns the key of `ty` when it declares its release by `impl Owned`.
@@ -470,6 +503,11 @@ impl Owned {
     fn kind_within(&self, ty: &Type, up: Option<&Walked<'_>>) -> Option<DropKind> {
         if let Some(r) = self.declared_release(ty) {
             return Some(r);
+        }
+        // The walk calls the release of the case a union holds, and only the
+        // union's name tells the case.
+        if self.released_whole(ty, &|_| true).is_some() {
+            return Some(DropKind::Deep(ty.clone()));
         }
         let here;
         let up = match ty {
@@ -596,11 +634,7 @@ pub fn uncopied(
         }
         // A union's copy reads what it holds as a value of the case.
         if let Some(cases) = crate::types::cases(ty, types) {
-            let own =
-                |c: &Type| crate::types::type_key(c).is_some_and(|k| declares(Role::Copy, &k));
-            return (cases.iter().filter(|c| !own(c)))
-                .flat_map(|c| crate::types::case_fields(c, types))
-                .find_map(|f| go(&f.ty, types, declares, seen));
+            return cases.iter().find_map(|c| go(c, types, declares, seen));
         }
         let base = crate::types::resolved(ty, types);
         let home = |r: Role| crate::prelude::built_in(r.name(), &base);
@@ -644,7 +678,15 @@ fn owns_heap_as(ty: &Type, types: &dyn Decls, params_own: bool) -> bool {
             };
             // What its `release` ends counts as heap: a file, a socket or a C
             // handle in a number.
-            if d.released {
+            let released = |m: &Type| {
+                let d = crate::types::decl_name(m).and_then(|n| types.decl(n));
+                d.is_some_and(|d| d.released)
+            };
+            if d.released
+                || types
+                    .joined(d)
+                    .is_some_and(|c| c.members.iter().any(released))
+            {
                 return true;
             }
             seen.push(n.to_string());
@@ -715,6 +757,8 @@ pub fn hole_walk(
         if let Some(t) = proto.released_elsewhere(&cur, module) {
             return Err(Some(t));
         }
+        // The chain goes on under the case `seg` names, whose release
+        // [`Owned::released_elsewhere`] asked with the union's.
         let next = match &*crate::types::resolved(&cur, &*proto.types) {
             Type::Record(fields) => fields.iter().find(|f| f.name == seg).map(|f| f.ty.clone()),
             Type::Enum(vs) => segs.next().and_then(|i| {
@@ -727,6 +771,10 @@ pub fn hole_walk(
     }
     Ok(())
 }
+
+/// The hole of a value whose parts all live on in another, none of which has to
+/// own heap: its own release does not run.
+pub const APART: &str = "*";
 
 /// Returns the holes inside field `name`, with its hop removed: `head.err`
 /// becomes `err`, and a sibling's hole is dropped.

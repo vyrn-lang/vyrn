@@ -1,0 +1,10 @@
+// A record whose module declares its release.
+export type Door = { export id: Int64, export s: String }
+
+impl Owned for Door {
+    fn release(consume self) {}
+}
+
+export fn open(id: Int64) -> Door {
+    return Door { id: id, s: "s\{id}" }
+}
