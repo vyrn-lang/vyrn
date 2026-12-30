@@ -10,7 +10,7 @@ import { bindIntel, docHtml } from "./play-intel.js";
 import { indexOf, lineCol, reveal } from "./play-edit.js";
 import { openParts } from "./play-parts.js";
 import { notesIn, placeNotes } from "./marks.js";
-import { showGoals, showTests, showWhy } from "./play-why.js";
+import { showGoals, showRows, showTests, showWhy } from "./play-why.js";
 
 const CHECK_DELAY_MS = 350;
 
@@ -79,6 +79,8 @@ export function mountPlay(root, opts = {}) {
       project,
       prose,
       markdown,
+      reveal: caretToLine,
+      explain: whyPane && explain,
       others: async (api) => [...(await api.exports(project())).items, ...(await fromStd())],
     });
 
@@ -149,7 +151,7 @@ export function mountPlay(root, opts = {}) {
     }
     const said = host.value === src ? await whyOf(src) : null;
     if (!said) return;
-    const costs = said.marks.map(([line, col, label, tip]) => ({ at: indexOf(src, line, col), label, tip, cls: "cost" }));
+    const costs = said.marks.map(([line, col, label, tip, more]) => ({ at: indexOf(src, line, col), label, tip, more, cls: "cost" }));
     host.show(src, { hints: inOrder([...types, ...said.moves.map(hint("move")), ...costs]) });
   }
 
@@ -194,6 +196,12 @@ export function mountPlay(root, opts = {}) {
     explained = src;
     const { line, col } = lineCol(src, host.selectionStart);
     showGoals($("[data-play-goals]", whyPane), answer, line, col);
+  }
+  // Shows the rows of `line` in the pane.
+  async function explain(line) {
+    $('[data-play-ptab="why"]', root).click();
+    await refreshWhy();
+    showRows($("[data-play-why]", whyPane), line);
   }
   if (whyPane) for (const ev of ["click", "keyup"]) root.addEventListener(ev, refreshWhy);
 

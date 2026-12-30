@@ -185,7 +185,7 @@ pub struct Analysis {
     pub contracts: Vec<ContractNote>,
     /// The proof of each check removed in this document, by line, read from
     /// [`Judged::proofs`]: empty unless the [`Judge`] traces proofs.
-    pub proofs: Vec<(usize, String)>,
+    pub proofs: Vec<CheckProof>,
     /// The goals at each tactic and `case` arm of the root's theorems, read
     /// from [`Judged::goals`].
     pub goals: Vec<TacticGoals>,
@@ -318,8 +318,8 @@ pub struct FnCost {
     pub lines: Vec<CostLine>,
 }
 
-/// One inferred contract a whole-body proof reads, as `vyrn why --cost` states it: a
-/// function's entry or result facts, or a record type's invariant, with what shows it.
+/// One inferred contract a whole-body proof reads: a function's entry or result facts, or a
+/// record type's invariant. `vyrn why --cost` prints it with what shows it.
 #[derive(Debug, Clone)]
 pub struct ContractNote {
     /// The function or type it is a contract of.
@@ -327,6 +327,7 @@ pub struct ContractNote {
     /// 1-based line of a function's declaration; `None` for a type, whose
     /// symbol holds its line.
     pub line: Option<usize>,
+    /// The facts the signature does not state, and whether they are proved.
     pub text: String,
 }
 
@@ -356,6 +357,11 @@ pub struct CostLine {
 pub struct CostItem {
     pub noun: String,
     pub reason: String,
+    /// The item as a hover's line, whose title says what it does: the noun with a short
+    /// reason, or what a kept check needs. Empty where the title says it all.
+    pub brief: String,
+    /// What the reader can write to avoid the cost.
+    pub fix: Option<String>,
     pub spans: Vec<crate::core::Span>,
 }
 
@@ -367,6 +373,30 @@ impl CostItem {
             n => format!("{} x{n}{}", self.noun, self.reason),
         }
     }
+}
+
+/// The proof of one goal of a check the compiler removed.
+#[derive(Debug, Clone)]
+pub struct CheckProof {
+    /// The 1-based line of the check.
+    pub line: usize,
+    /// The expression the check guards, [`crate::core::Span::NONE`] where no source spells it.
+    pub span: crate::core::Span,
+    /// Whether a path reaches the check.
+    pub reached: bool,
+    /// The facts of the source the proof rests on.
+    pub grounds: Vec<Ground>,
+    /// The goal and every step, as `vyrn why --proofs` prints them.
+    pub text: String,
+}
+
+/// One fact a proof rests on, over names the source writes, and what makes it true: `words`,
+/// then the line where the source says it, if one does. `fact` is empty where the words say all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ground {
+    pub fact: String,
+    pub words: String,
+    pub line: Option<usize>,
 }
 
 /// One `import * as ns` binding and the exported declarations it exposes.
@@ -535,7 +565,7 @@ pub struct Judged {
     pub contracts: Vec<ContractNote>,
     /// The proof of each check removed in the root file, by line; empty unless the judge
     /// traces proofs.
-    pub proofs: Vec<(usize, String)>,
+    pub proofs: Vec<CheckProof>,
     /// The goals at each tactic and arm of the root's theorems; empty unless
     /// the judge traces goals.
     pub goals: Vec<TacticGoals>,

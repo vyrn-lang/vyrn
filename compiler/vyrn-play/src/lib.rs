@@ -1215,8 +1215,9 @@ fn lenses_of(src: &str, project: &Project) -> Vec<Lens> {
 /// - `"functions"`: `{"name","line","rows":[{"line","verb","text"}]}`, each row
 ///   a copy, an allocation, or a check with why it stays or goes.
 /// - `"moves"`: `[line, col, label]`, where a value goes at the use that moves it.
-/// - `"marks"`: `[line, col, label, hover]`, the glyphs an editor draws after the code they
-///   are about ([`glyphs::groups`]), and what each says in Markdown.
+/// - `"marks"`: `[line, col, label, hover, more]`, the glyphs an editor draws after the code
+///   they are about ([`glyphs::groups`]), what each says in Markdown, where a line number links
+///   to `#line=N`, and the words of its link to the rest ([`glyphs::More::title`]).
 /// - `"proofs"`: `[line, text]`, the proof of each check it removed.
 /// - `"goals"`: `{"case","from","to","before","after"}` per tactic and `case` arm
 ///   of a theorem, each goal `{"hyps","target"}`; `after` is null for an arm and
@@ -1259,15 +1260,13 @@ fn why_json(src: &str, project: &Project) -> String {
         )
     });
     let moves = (inlay_hints(&a).into_iter()).map(|h| hint_json(h.line, h.col, &h.label));
-    let marks = (glyphs::groups(&glyphs::rows(&a), src).into_iter()).map(|g| {
+    let link = |n: usize| format!("[line {n}](#line={n})");
+    let marks = (glyphs::groups(&glyphs::rows(&a), src, &a.proofs, &link).into_iter()).map(|g| {
         let (line, col) = g.at;
-        let hover = match g.proof {
-            true => glyphs::proved(&g.hover, line, &a.proofs),
-            false => g.hover,
-        };
-        format!("[{line},{col},{},{}]", json_str(&g.label), json_str(&hover))
+        let (label, hover) = (json_str(&g.label), json_str(&g.hover));
+        format!("[{line},{col},{label},{hover},\"{}\"]", g.more.title())
     });
-    let proofs = (a.proofs.iter()).map(|(line, text)| format!("[{line},{}]", json_str(text)));
+    let proofs = (a.proofs.iter()).map(|p| format!("[{},{}]", p.line, json_str(&p.text)));
     let shown = |goals: &[ShownGoal]| {
         list(
             (goals.iter())

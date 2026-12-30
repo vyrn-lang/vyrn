@@ -941,17 +941,25 @@ kept and backtracks, and the proof glyph for a check the compiler proved and
 a call the emitter erases, which only this style shows; `cost::LAST_RUN` precedes the
 blocks of the last run. The proof glyph's hover is resolved on demand
 (`inlayHint/resolve`): the server analyzes the document once more with the
-proofs traced (`vyrn_lower::JUDGE_PROOFS`) and adds the proofs of the line as
-`vyrn why --proofs` prints them. Measured on 2026-11-26, the CLI's `why
+proofs traced (`vyrn_lower::JUDGE_PROOFS`) and adds the facts the proofs of the
+hint's checks rest on. Measured on 2026-11-26, the CLI's `why
 --proofs` takes 297 ms on `site/export.vyrn` against 173 ms for `check`, so a
 hover costs about one analysis and an edit nothing. A hint stands after
 each expression a fact is about, shared by the facts whose expressions end
 there (`glyphs::groups`); facts no expression spells stand at the line's end. The hint's
-label holds each verb's glyph with its count there. Its hover holds per verb a
-bold title with the count and one line per noun and reason, with the count
-where it is more than one (`3x String: joining Strings`), then the loops around
-them and the fixes once (`reserve` before a loop that grows), and one link that
-runs `vyrn why --cost` on the file. A hover inside a costly expression adds,
+label holds each verb's glyph with its count there. Its hover holds, per verb, a
+bold title that says the result (`Always safe, no check needed`, `Checked when
+this runs`, `Allocates memory`) and the loops around it, one line per reason
+with the count where it is more than one, and the fix. A proof's lines are the
+facts it rests on, each once, grouped by the place that makes them true: a line,
+which is a link, or a phrase such as `always true in this loop`. A fact the
+prover derives from the others is left out, and so is an axiom. The words of
+each kind of fact are `insight::ground`'s, and the titles are the table's. The
+hover ends in a link: on a check, `vyrn._showWhy`, which opens beside the code
+what the request `vyrn/whyLine` answers, and on another cost `vyrn why --cost`
+on the file. `vyrn/whyLine` takes `{ uri, line }`, `line` 1-based, and answers
+the line's reasons in full and its proofs as `vyrn why --proofs` prints them, as
+one text. A hover inside a costly expression adds,
 after the name's own hover, the hover of the hint after the innermost costly
 expression that holds the position, and its range is that expression, so the
 client highlights it. In the `full` style a row is a few plain words, such as `copies String, allocates String x3`
@@ -966,7 +974,8 @@ glyph with the count), and the request
 as `last run: 171 blocks`. If the buffer differs, the hints show no counts and
 one lens reads `profile stale`. With no profile there is no such lens. Each
 inferred entry or result fact a function's whole-body proof may read also has
-a lens above it, worded as the line `why --cost` prints below the function.
+a lens above it with the facts its signature does not state, such as
+`always: result >= 0`. `why --cost` prints the whole contract and what shows it.
 The editor does not infer record invariants: it builds only the document's
 own bodies, and an invariant needs every body that writes the type. The facts
 come from the analysis that makes the diagnostics, and exist only while the
@@ -981,9 +990,9 @@ source order, the same rows the hints and the expression hover read: one
 `{ line, glyph, count, spans, hover }` per glyph of a line, `line` 0-based,
 `glyph` the label with its count in superscript, `spans` the LSP ranges of its
 facts (empty for the last run's blocks and for a fact no expression spells),
-and `hover` the glyph's Markdown, ending with the `vyrn why --cost` link. A
+and `hover` the glyph's Markdown, ending with its link. A
 proof
-glyph's hover lists the proved checks without their proofs, which only
+glyph's hover says the result without the facts it rests on, which only
 `inlayHint/resolve` traces. The answer is empty when `costHints` is off and
 while the document has an error. A client that sends the initialization option
 `costRendering` as `decorations` gets no cost inlay hints; the expression hover

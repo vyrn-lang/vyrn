@@ -244,6 +244,7 @@ body:has(.page.play.ide) { display: flex; flex-direction: column; height: 100dvh
 .whyrow { display: grid; grid-template-columns: 3rem 9rem minmax(0, 1fr); gap: 0 var(--s1); width: 100%; margin: 0; padding: 0 var(--s2); border: 0; border-radius: 0; background: none; text-align: left; font: var(--t-code-s)/var(--row) var(--mono); color: var(--ink); }
 button.whyrow { cursor: pointer; }
 button.whyrow:hover { background: color-mix(in oklab, var(--accent) 8%, transparent); }
+.whyrow.on { background: color-mix(in oklab, var(--accent) 14%, transparent); }
 .whyrow .at { text-align: right; color: var(--muted); }
 .whyrow .verb { color: var(--muted); }
 .whyrow.head { margin-top: var(--s1); }
