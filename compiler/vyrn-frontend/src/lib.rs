@@ -33,6 +33,7 @@ pub mod lexer;
 pub mod links;
 pub mod loader;
 pub mod manifest;
+pub mod mock;
 pub mod movecheck;
 pub mod norm;
 pub mod order;

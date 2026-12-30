@@ -1,0 +1,11 @@
+type Box<N: UInt32> = { v: Array<Int64, N> }
+
+type Pair<A, B> = { a: A, b: B }
+
+fn main() -> Int64 {
+    let one: Box<1> = Box([7])
+    let two = Box<1>([7])
+    let three = Pair<Int64, String>(1, "x")
+    let four = Pair<Int64, String>(1)
+    return one.v[0]
+}

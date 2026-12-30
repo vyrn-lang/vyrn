@@ -147,7 +147,7 @@ operations   self  with callees          calls  blocks  bytes  function
 operations          call tree
 16,268,104  100.0%  _start
 16,267,929  100.0%    main
-12,249,660   75.3%      countOf
+12,249,660   75.3%      countAll
 12,244,284   75.3%        countKmers
 ...
 ```
@@ -407,20 +407,76 @@ Tool discovery: clang through `$CLANG`, then `PATH`, then
 through `$VYRN_WASM2C`, `$VYRN_SIMDE` and `$VYRN_WASM_OPT`, then the
 `vyrn.lock` pin, then a `tools/` walk from the source and from the compiler.
 
-### `vyrn test [file] [--name <substring>]`
+### `vyrn test [file|dir ...] [--name <substring>] [...]`
 
-Runs the root file's `test "name" { ... }` blocks in declaration order and exits
-1 if any failed. Timers wake in the order every host gives them without waiting
-out their deadlines, so a test that sleeps an hour ends at once. `assert` and `assertEq` are legal only inside a test body.
-The root's test blocks are type-checked with the program and stripped from
-`run` and `build`; an imported module's are neither parsed nor checked. A file
-with no tests, or none that `--name` selects, prints `no tests` and exits 0.
+Runs `test "name" { ... }` blocks and exits 1 if any failed. One file runs in this
+process, its tests in declaration order in one instance, so a test sees the module
+state the one before it left. A file with no tests, or none that `--name` selects,
+prints `no tests` and exits 0. Timers wake in the order every host gives them without
+waiting out their deadlines, so a test that sleeps an hour ends at once. `assert` and
+`assertEq` are legal only inside a test body. The root's test blocks are type-checked
+with the program and stripped from `run` and `build`; an imported module's are neither
+parsed nor checked.
 
-With no file, inside a project, runs every module under the manifest's
-directory that declares a test, each as its own root under a line naming its
-path, then prints `N modules, F failed`. It skips a directory that holds its own
-`vyrn.json` or `Cargo.toml`, a hidden directory, and `target`, `vendor` and
+With no file, inside a project, it runs every module under the manifest's directory
+that declares a test; with a directory, every one under that. Each file runs in a
+process of its own, `--jobs` at a time, by default as many as the machine has cores. The
+largest start first, and each file's output prints whole, under a line naming it, in the
+order of the paths. The last line is `N modules, F failed`. It skips a directory that
+holds its own `vyrn.json` or `Cargo.toml`, a hidden directory, and `target`, `vendor` and
 `node_modules`. It exits 1 if any module fails to check or any test fails.
+
+Files share no module state, but they share the machine. Two files that open the same port
+or write the same path meet when they run at once: ask for port 0, write under a name of
+the file's own, or pass `--jobs 1`.
+
+- `--name <substring>`: runs the tests whose name holds it. Hooks always run.
+- `--bail <N>`: starts no test after N failures.
+- `--timeout <ms>`: fails a run that takes longer in real time, where the test's
+  `@Timeout` sets no other limit. Without either, a test has no limit. A run under
+  `--profile` has none, because measuring slows it.
+- `--shuffle`: runs each file's tests in another order every time and prints the seed;
+  `--seed <N>` repeats an order. A test that fails only then depends on another.
+- `--shard <i/n>`: runs the i-th of n equal parts of the files, one part for each CI job.
+- `--reporter <name[=file]>`: how the run is told. `list` (the default) prints a line for
+  each test, `failures` only the failed ones and `dots` a character for each. `json`,
+  `junit`, `github` (annotations on a pull request) and `lcov` write one document over every
+  file, to the file or to standard output. Give it again for a second document:
+  `--reporter dots --reporter junit=out.xml`.
+- `--coverage`: prints the percent of the functions and lines the tests ran, per file, and
+  the lines they did not. `--reporter lcov=lcov.info` writes the same for an editor or a
+  coverage service. A run over a directory adds the modules no test loads, at 0.
+- `--min-coverage <percent>`: prints the coverage and exits 1 where fewer lines ran.
+- `--update`: keeps the text of each snapshot that differs and removes the snapshots
+  no test reads.
+
+A mark on a test, such as `@Skip`, `@Retry` or a hook, comes from
+[`std/test`](api/std/test.md). A marked block states its plan in an instance of its own
+before the tests run. A hook that fails fails the test it ran for, and its message names
+the hook; after a failed `@BeforeAll` no test runs. `@Skip`, `@SkipIf`, `@Todo` and
+`@Timeout` work on a hook as on a test, and any other mark on one is refused. `@AfterEach` and `@AfterAll` run
+whatever failed before them.
+
+[`mock(f, with)`](api/std/test.md#mock) puts `with` in place of the function `f` until the
+test ends, for every caller, and `calls(f)` is the arguments of each call of `f` since the
+test began. `f` may be a function of any module, std's and the host's too, or a method.
+
+[`assertSnapshot`](api/std/snapshot.md) compares a text with the file
+`snapshots/<test file>/<name>` beside the test file. A run writes a file that is missing,
+fails on one that differs and shows the lines that changed. Where the variable `CI` is
+set, a missing file fails too. A snapshot no test read is named only after a run in which
+every test of the file ran and passed. The files must be under the working directory.
+
+[`std/screen`](api/std/screen.md) tests a view with no browser. `showView(view)` renders a
+function that returns `Html`, a `.vyx` component included; `clickOn`, `typeInto`, `pressKey`
+and `sendForm` send events to the element a selector finds, and `textOf`, `countAll` and
+`valueOf` read what the view shows then. It has no layout and runs no JavaScript, so what
+depends on those needs a browser.
+
+Coverage counts the lines the compiled program has code for, in the project's own files:
+not `std`, a dependency, generated code or the `test` blocks. A line that ran in part, such
+as one arm of a `match` on one line, counts as run. `main` counts as never run, because no
+test calls it.
 
 ### `vyrn bench [file] [--name <substring>] [...]`
 
@@ -760,6 +816,13 @@ are C files compiled into the program. `include` and `search` are directories
 for headers and libraries, `link` holds names as `-l` takes them, and `define`
 holds macros, `NAME` or `NAME=VALUE`. A relative path starts at the manifest.
 Only the root project's `c` counts.
+
+`on` holds what differs by host: an object of these arrays under `linux`,
+`macos` or `windows`. An array there replaces the library's own on that host.
+
+```json
+"sqlite3": { "headers": ["bind.h"], "link": ["sqlite3"], "on": { "windows": { "link": ["winsqlite3"] } } }
+```
 
 An unknown tool name under `toolchain` is refused and the error lists the known
 tools. With no `audience` key every module is universal. With no artifacts

@@ -1802,7 +1802,7 @@ pub fn built_in_member_of(
     member: &str,
 ) -> Option<(&'static crate::ast::ImplBlock, &'static Function)> {
     let imp = (built_in_impls_of(protocol).iter())
-        .find(|i| i.protocol == protocol && crate::types::built_in_key(&i.ty) == Some(key))?;
+        .find(|i| i.protocol == protocol && crate::types::serves(&i.ty, key))?;
     let f = (imp.methods.iter().chain(&imp.places)).find(|f| f.name == member)?;
     Some((imp, f))
 }
@@ -2110,11 +2110,17 @@ pub fn method_builtin(name: &str) -> Option<&'static str> {
 /// `push`, `@copy` to `copy`) for a diagnostic; any other name is returned
 /// unchanged.
 pub fn method_surface(internal: &str) -> &str {
+    surface_of(internal).unwrap_or(internal)
+}
+
+/// The surface spelling of the method-form builtin named `internal`, or `None`
+/// for any other name.
+pub fn surface_of(internal: &str) -> Option<&'static str> {
     let declared = METHODS
         .iter()
         .find(|m| m.internal() == internal)
         .map(|m| m.name);
-    (declared.or_else(|| row_role(internal).map(|role| role.member(0)))).unwrap_or(internal)
+    declared.or_else(|| row_role(internal).map(|role| role.member(0)))
 }
 
 /// The row the role member whose linked name is `f` answers: the impl
@@ -2516,6 +2522,10 @@ mod tests {
                 format!("Type::IntN {{ bits: {bits}, signed: {signed} }}")
             }
             Type::Param(p) => format!("Type::Param({p:?}.into())"),
+            t if let (Some(signed), Some((_, n))) = (t.open_int(), t.int_size()) => {
+                let p = n.as_param().expect("a size the table can spell");
+                format!("Type::sized({signed}, Norm::param({p:?}))")
+            }
             ref arr_ty if let Some(e) = arr_ty.array_of() => {
                 format!("Type::array({})", type_code(e))
             }
@@ -2596,7 +2606,7 @@ mod tests {
         pin_table("src/prelude/methods.rs", &fresh);
     }
 
-    const METHODS_HEADER: &str = "// Written by prelude::tests::the_method_table_is_fresh from the std homes.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse super::{Method, Spec};\nuse crate::ast::Type;\n\n#[rustfmt::skip]\npub static METHODS: &[Method] = &[\n";
+    const METHODS_HEADER: &str = "// Written by prelude::tests::the_method_table_is_fresh from the std homes.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse super::{Method, Spec};\nuse crate::ast::{Norm, Type};\n\n#[rustfmt::skip]\npub static METHODS: &[Method] = &[\n";
 
     /// Holds the table at `rel`, under the crate, to `fresh`; `VYRN_PIN=write`
     /// rewrites it.
@@ -2631,6 +2641,7 @@ mod tests {
     }
 
     /// `build.rs` read each `export intrinsic type` of std as the parser reads it.
+    /// A type that only the modules beside its own may import is no home.
     #[test]
     fn the_type_homes_are_fresh() {
         let mut fresh = Vec::new();
@@ -2646,7 +2657,8 @@ mod tests {
                     .any(|f| crate::ast::owner_of(&f.name).is_some_and(|(o, _)| o == t))
             };
             let declared = (program.type_decls.iter())
-                .filter(|t| t.exported && (ctor(&t.name) || inherent(&t.name)))
+                .filter(|t| t.exported && t.export_to.is_empty())
+                .filter(|t| ctor(&t.name) || inherent(&t.name))
                 .map(|t| (t.name.clone(), format!("std/{stem}")));
             let exported = (program.intrinsic_types.iter()).filter(|t| t.exported);
             fresh.extend(exported.map(|t| (t.name.clone(), format!("std/{stem}"))));
@@ -2671,13 +2683,15 @@ mod tests {
                     let key = crate::types::type_key(&imp.ty).expect("an impl head has a key");
                     let spec = format!("std/{stem}");
                     // `loader::home_mentions` links only the home of a
-                    // receiver's type, so a home implements only its own.
+                    // receiver's type, so a home implements only its own, or
+                    // a protocol it declares, which a program reaches through it.
+                    let declares = program.protocols.iter().any(|p| p.name == imp.protocol);
                     let home = TYPE_HOMES.iter().find(|(t, _)| *t == key);
                     assert!(
-                        home.is_none_or(|(_, s)| *s == spec),
+                        declares || home.is_none_or(|(_, s)| *s == spec),
                         "{spec} implements {key}, another home's type"
                     );
-                    if home.is_none() {
+                    if home.is_none_or(|(_, s)| *s != spec) {
                         continue;
                     }
                     // A member without `self` is reached as `Array.wrap` alone.
@@ -2748,7 +2762,10 @@ mod tests {
                     imp.protocol, imp.ty
                 );
                 let key = crate::types::home_key(&imp.ty).expect("a built-in type has a home key");
-                rows.push(format!("(\"{}\", \"{key}\")", imp.protocol));
+                let sizes = crate::types::served_keys(&imp.ty).skip(1);
+                for key in std::iter::once(key.clone()).chain(sizes) {
+                    rows.push(format!("(\"{}\", \"{key}\")", imp.protocol));
+                }
                 let Some(member) = [Role::Index, Role::IndexStore]
                     .into_iter()
                     .find(|r| r.name() == imp.protocol)

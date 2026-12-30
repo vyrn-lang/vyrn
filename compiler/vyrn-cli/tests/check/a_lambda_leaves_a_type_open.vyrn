@@ -1,0 +1,11 @@
+// A lambda that returns only `Err(..)` says nothing of `T`, and neither does
+// the place of the call.
+fn run<T>(f: fn(Int64) -> Result<T, String>) -> Result<T, String> {
+    return f(4)
+}
+
+fn main() -> Int64 {
+    let a = run(n -> { return Err("no") })
+    let b = run(n -> Err("no"))
+    return 0
+}
