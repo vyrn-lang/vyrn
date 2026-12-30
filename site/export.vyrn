@@ -65,6 +65,7 @@ fn siteFiles() -> Array<StaticFile> {
         written(indexName(), indexJsonOf(rows())),
         written(feedName(), feedXml()),
         written("play-examples.json", examplesJson()),
+        copied("play-hosts.json", "site/play/hosts.json"),
         // `scripts/site-cards.mjs` photographs this page and deletes it.
         written("cards.html", cardSheet(publishedCards(), readFile("site/card.css") ?? "", readFile("site/card.js") ?? "")),
     ]

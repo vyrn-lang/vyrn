@@ -9,9 +9,10 @@ import { openMenu } from "./play-menu.js";
 import { askName, edited, editorCommands, indexOf, lineCol, pick, reveal, setText } from "./play-edit.js";
 import { bindPalette, commandsIn, matches } from "./play-commands.js";
 import { bindFind } from "./play-find.js";
-import { bindChanges, bindTree, openParts } from "./play-parts.js";
+import { bindChanges, bindTree, openParts, parentsOf } from "./play-parts.js";
 import { bindGit, bindSearch, drawOutline } from "./play-views.js";
-import { begin, changesOf, commit, projectOf as newProjectOf, Store, treeOf, uncommit } from "./play-projects.js";
+import { arrive, begin, changesOf, commit, projectOf as newProjectOf, Store, treeOf, uncommit } from "./play-projects.js";
+import { linkOf, Repo, RepoError } from "./play-repo.js";
 
 const KEY_LAYOUT = "vyrn.play.layout.v1";
 // A tab that is no file: the start page, a file's changes, or a commit.
@@ -23,6 +24,9 @@ const isPage = (name) => name.startsWith(PAGE);
 // The width of the bar of views.
 const RAIL = 48;
 const SAVE_DELAY_MS = 300;
+// A folder of a repository with no more files than this is loaded whole. Of a larger one, only what is opened, and what
+// that imports.
+const WHOLE = 200;
 
 const makeGroup = (els) => Object.assign({ tabs: [], active: null, docs: new Map(), symbols: [] }, els);
 // A name typed without an extension gets this one.
@@ -95,6 +99,54 @@ export function mountIde(root, core) {
   const library = new Map();
   const layout = Object.assign({ side: 248, panel: 200, split: 0.5, beside: false, palette: "", view: "files", sideOff: false, panelOff: false, hints: true, lenses: true, glyphs: true }, readLayout());
 
+  // The repository of each project that is one.
+  const repos = new WeakMap();
+  const repo = () => repos.get(project);
+  // The files of the repository that are not loaded.
+  const unread = () => repo()?.files.filter((name) => !project.commits[0].files.has(name)) ?? [];
+  // Those in the folder that was opened.
+  const unreadHere = () => unread().filter((name) => name.startsWith(repo().folder));
+  const taken = (name) => project.files.has(name) || Boolean(repo()?.known.has(name) && !project.commits[0].files.has(name));
+
+  // Loads files of the repository. Answers why the last of those that did not come did not, or "".
+  async function bring(names, p = project) {
+    const from = repos.get(p);
+    let why = "";
+    const missing = names.filter((name) => from?.known.has(name) && !p.commits[0].files.has(name));
+    if (!missing.length) return why;
+    await Promise.all(
+      missing.map(async (name) => {
+        try {
+          const text = await from.text(name);
+          if (text === null) why = `${name} is not text.`;
+          else if (!p.commits[0].files.has(name)) arrive(p, name, text);
+        } catch (err) {
+          if (!(err instanceof RepoError)) throw err;
+          why = err.message;
+        }
+      }),
+    );
+    if (p !== project) return why;
+    head = treeOf(project);
+    syncChrome();
+    return why;
+  }
+  // Does `act` once the file `name`, or what the folder holds, is loaded.
+  async function withFile(name, act, isDir) {
+    const p = project;
+    const names = isDir ? unread().filter((f) => f.startsWith(name + "/")) : [name];
+    if (names.length > WHOLE) return say(`${name} holds ${names.length} files that are not loaded, too many to change here.`);
+    const why = await bring(names);
+    if (p !== project) return;
+    if (why) say(why);
+    if (isDir ? !why : project.files.has(name) || isPage(name)) act();
+  }
+  // What a search or a zip leaves out, or "".
+  const leftOut = () => {
+    const n = unreadHere().length;
+    return n ? ` ${n} more files are not loaded.` : "";
+  };
+
   // The reader changed the project.
   function touch() {
     if (!stored) {
@@ -130,14 +182,13 @@ export function mountIde(root, core) {
   }
 
   function freshName(base) {
-    const map = project.files;
-    if (!map.has(base)) return base;
+    if (!taken(base)) return base;
     const m = base.match(/^(.*?)(\.[^./]*)?$/);
     const stem = m[1];
     const ext = m[2] || "";
     for (let i = 2; ; i++) {
       const name = stem + "-" + i + ext;
-      if (!map.has(name)) return name;
+      if (!taken(name)) return name;
     }
   }
 
@@ -158,12 +209,12 @@ export function mountIde(root, core) {
   let asked = { key: null, answer: null };
   function askRows() {
     if (!api()) return Promise.resolve(rows);
-    const files = Object.fromEntries([...library, ...project.files].map(([name, text]) => [name, isManifest(name) ? text : ""]));
-    const key = JSON.stringify(files);
+    const request = () => ({ files: Object.fromEntries([...unreadHere().map((name) => [name, ""]), ...library, ...project.files].map(([name, text]) => [name, isManifest(name) ? text : ""])) });
+    const key = JSON.stringify(request());
     if (asked.key === key) return asked.answer;
     const mine = { key, answer: null };
     mine.answer = api()
-      .files({ files })
+      .files(asking(request))
       .then(
         (a) => {
           if (asked === mine) showRows(a.files);
@@ -196,7 +247,22 @@ export function mountIde(root, core) {
   }
   new MutationObserver(updateRunState).observe(runBtn, { attributes: true, attributeFilter: ["disabled", "data-state"] });
   // The tab `name` and every file, as play.wasm reads a project.
-  const projectOf = (name) => ({ path: !name || isPage(name) ? "" : name, files: Object.fromEntries(project.files) });
+  const projectOf = (name) => asking(() => ({ path: !name || isPage(name) ? "" : name, files: Object.fromEntries(project.files) }));
+  // What `request` makes, with the files that are not loaded and how to load those a call reads. `lost` did not come.
+  function asking(request, lost = new Set()) {
+    if (!repo()) return request();
+    const p = project;
+    return {
+      ...request(),
+      absent: unread().filter((name) => !lost.has(name)),
+      async bring(names) {
+        const why = await bring(names, p);
+        if (p !== project) throw new Error("Another project is open.");
+        if (why) say(why);
+        return asking(request, new Set([...lost, ...names.filter((name) => !p.files.has(name))]));
+      },
+    };
+  }
   const contentOf = (name) => project.files.get(name) ?? library.get(name) ?? "";
   const isLibrary = (name) => !project.files.has(name) && library.has(name);
   const groups = () => (gB ? [gA, gB] : [gA]);
@@ -237,12 +303,24 @@ export function mountIde(root, core) {
 
   function syncChrome() {
     projectBtn.querySelector("span").textContent = project.name;
+    showPageLink();
     projectBtn.title = stored ? "Stored in this browser" : "Stored in this browser once you change it";
     drawCrumbs(crumbs, focusedG.active);
     if (kindEl) named(kindEl, focusedG.active, languageOf(focusedG.active));
     drawSymbols();
     renderFiles();
     persist();
+  }
+
+  // The link to the file in sight on the repository's host, or to the repository.
+  const pageLink = $("[data-play-page]", root);
+  function showPageLink() {
+    const from = repo();
+    pageLink.hidden = !from;
+    if (!from) return;
+    pageLink.href = from.page(focusedG.active);
+    pageLink.lastElementChild.textContent = `Open on ${from.host.name}`;
+    pageLink.title = pageLink.href;
   }
 
   // Shows `name` in the group: a file's text in its editor, or a page in its place.
@@ -370,7 +448,7 @@ export function mountIde(root, core) {
     menu(e, c) {
       e.preventDefault();
       const items = [{ label: "Show its changes", act: () => activateIn(gA, COMMIT + c.id) }, { label: "Bring its files back", act: () => bringBack(c) }];
-      if (c === project.commits.at(-1)) items.push({ label: "Undo this commit, keep its changes", act: () => (uncommit(project), headMoved()) });
+      if (c === project.commits.at(-1) && !(project.repo && c === project.commits[0])) items.push({ label: "Undo this commit, keep its changes", act: () => (uncommit(project), headMoved()) });
       openMenu(e.clientX, e.clientY, items);
     },
   });
@@ -565,7 +643,7 @@ export function mountIde(root, core) {
   function edit(edits) {
     for (const [name, spans] of Object.entries(edits)) replaceText(name, edited(contentOf(name), spans));
     listChanges();
-    return Object.keys(edits).join(", ");
+    return Object.keys(edits).join(", ") + (leftOut() && "." + leftOut());
   }
 
   const find = bindFind($("[data-play-find]", root), () => ({ input: focusedG.input, box: focusedG.editorEl }), (from, to) => pick(focusedG.input, from, to));
@@ -578,7 +656,7 @@ export function mountIde(root, core) {
     focusedG.input.focus();
     drawer(false);
   };
-  const search = bindSearch($('[data-play-view="search"]', root), { files: () => project.files, go: goPlace, icon: fileIcon });
+  const search = bindSearch($('[data-play-view="search"]', root), { files: () => project.files, leftOut, go: goPlace, icon: fileIcon });
   // Lists `{file: [[line, col, endCol]]}` where a search lists what it found.
   function listPlaces(files) {
     showView("search");
@@ -666,6 +744,11 @@ export function mountIde(root, core) {
     newFolder: () => newEntryInline("folder", ""),
     renameFile: () => project.files.has(focusedG.active) && renameInline(null, focusedG.active),
     newProject: () => openNew(),
+    openRepository: () => {
+      drawer(false);
+      activateIn(gA, WELCOME);
+      addressField.focus();
+    },
     openProject: () => palette(store.rows().map((r) => [r.name, () => openStored(r.id)])),
     upload: press("[data-play-uploadinput]"),
     download: () => downloadZip(),
@@ -682,16 +765,17 @@ export function mountIde(root, core) {
   for (const id of ["comment", "copyUp", "copyDown", "deleteLines", "moveUp", "moveDown"]) run[id] = () => (focusedG.input.focus(), focusedG.input.each(EDITS[id]));
   for (const id of ["undo", "redo", "addNext", "addAll", "addAbove", "addBelow", "selectLine"]) run[id] = () => (focusedG.input.focus(), focusedG.input[id]());
   const commands = commandsIn(root);
-  const goTo = (name) => {
-    activateIn(focusedG, name);
-    focusedG.input.focus();
-  };
+  const goTo = (name) =>
+    withFile(name, () => {
+      activateIn(focusedG, name);
+      focusedG.input.focus();
+    });
   // A command of the editor has nothing to act on while a page is shown.
   for (const { id, at } of commands) {
     const act = run[id];
     if (at === "editor") run[id] = () => (focusedG === gA && pageShown() ? undefined : act());
   }
-  const palette = bindPalette(root, run, () => [...project.files.keys()].map((name) => [name, () => goTo(name)]), fileIcon);
+  const palette = bindPalette(root, run, () => [...project.files.keys(), ...unreadHere()].map((name) => [name, () => goTo(name)]), (el, name) => project.files.has(name) && fileIcon(el, name));
   for (const b of $$("[data-play-cmd]", root)) {
     const { id, label, keys } = commands.find((c) => c.id === b.dataset.playCmd);
     b.title = label + (keys.length ? ` (${keys[0].replace("Arrow", "")})` : "");
@@ -790,10 +874,13 @@ export function mountIde(root, core) {
       if (drag && drag.ghost) drag.ghost.remove();
       for (const r of $$("[data-play-files] summary", root)) r.classList.remove("dropinto");
       if (drag && drag.moved) {
-        if (dropDir !== null && !isPage(name)) moveInto(name, dropDir);
-        else if (drag.split) sendTo(name, ensureSplit(), fromG);
-        else if (drag.target) sendTo(name, drag.target, fromG, drag.index);
-        else if (fromG) activateIn(fromG, name);
+        const [dir, { split, target, index }] = [dropDir, drag];
+        withFile(name, () => {
+          if (dir !== null && !isPage(name)) moveInto(name, dir);
+          else if (split) sendTo(name, ensureSplit(), fromG);
+          else if (target) sendTo(name, target, fromG, index);
+          else if (fromG) activateIn(fromG, name);
+        });
       }
       dropDir = null;
       // Late, so the click that follows this pointerup still sees drag.moved.
@@ -907,18 +994,22 @@ export function mountIde(root, core) {
     drawCrumbs(g.crumbs, g.active);
   }
 
+  // Loading a file draws the tree again.
+  const rowOf = (path) => $$("[data-path]", filesBox).find((row) => row.dataset.path === path);
   const tree = bindTree(filesBox, () => parts, {
-    files: () => [...project.files.keys()],
+    files: () => [...project.files.keys(), ...unreadHere()],
     folders: () => [...project.folders],
     active: () => (project.files.has(focusedG.active) ? focusedG.active : null),
     changes: () => Object.fromEntries(marks),
-    icons: () => Object.fromEntries([...project.files.keys()].map((name) => [name, ownIcon(name)]).filter(([, svg]) => svg)),
+    icons: (names) => Object.fromEntries(names.map((name) => [name, ownIcon(name)]).filter(([, svg]) => svg)),
     open: (name) => {
       if (drag && drag.moved) return;
-      activateIn(focusedG, name);
-      drawer(false);
+      withFile(name, () => {
+        activateIn(focusedG, name);
+        drawer(false);
+      });
     },
-    rename: renameInline,
+    rename: (row, path, dir) => withFile(path, () => renameInline(rowOf(path) ?? row, path, dir), dir),
     drag: (e, path) => beginDrag(e, path, null),
     menu(e, row, { path, dir }) {
       e.preventDefault();
@@ -929,12 +1020,15 @@ export function mountIde(root, core) {
             "-",
           ]
         : [
-            { label: "Open", act: () => activateIn(gA, path) },
-            { label: "Open to the side", act: () => sendRight(path) },
+            { label: "Open", act: () => withFile(path, () => activateIn(gA, path)) },
+            { label: "Open to the side", act: () => withFile(path, () => sendRight(path)) },
             "-",
           ];
-      items.push({ label: "Rename", keys: "F2", act: () => renameInline(row, path, dir) }, { label: "Delete", act: () => removeEntry(path, dir) });
-      if (!dir) items.push("-", { label: "Move to new window", act: () => openElsewhere(path) });
+      items.push(
+        { label: "Rename", keys: "F2", act: () => withFile(path, () => renameInline(rowOf(path) ?? row, path, dir), dir) },
+        { label: "Delete", act: () => withFile(path, () => removeEntry(path, dir), dir) },
+      );
+      if (!dir) items.push("-", { label: "Move to new window", act: () => withFile(path, () => openElsewhere(path)) });
       openMenu(e.clientX, e.clientY, items);
     },
   });
@@ -1083,6 +1177,7 @@ export function mountIde(root, core) {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
+    if (leftOut()) say(`The zip holds ${entries.length} files.${leftOut()}`);
   }
 
   // ----- Projects.
@@ -1090,6 +1185,7 @@ export function mountIde(root, core) {
   // Opens `next` in the place of the project that is open. `name` is the file to show, for one with no session.
   function openProject(next, isStored, name) {
     save();
+    opening++;
     if (gB) unsplit();
     Object.assign(gA, { tabs: [], active: null, docs: new Map() });
     [project, stored] = [next, isStored];
@@ -1098,6 +1194,9 @@ export function mountIde(root, core) {
     marks = new Map();
     drawn = null;
     if (stdin) stdin.value = project.stdin ?? "";
+    const from = repo();
+    if (from) tree.shut(new Set(from.files.flatMap(parentsOf).filter((dir) => !(from.folder + "/").startsWith(dir + "/"))));
+    noticeEl.hidden = true;
     if (isStored) store.open(project.id);
     const keep = (t) => t === WELCOME || project.files.has(t);
     const session = project.session;
@@ -1113,10 +1212,90 @@ export function mountIde(root, core) {
     git.draw();
     drawer(false);
   }
-  function openStored(id) {
+  async function openStored(id) {
     const p = store.load(id);
     if (!p) return say("That project is not in this browser any more.");
+    const mine = ++opening;
+    let why = "";
+    if (p.repo) {
+      try {
+        const host = (await hosts()).find((h) => h.name === p.repo.host);
+        repos.set(p, await Repo.again(host, p.repo));
+        why = await bring([p.session?.a, p.session?.b].flatMap((g) => g?.tabs ?? []), p);
+      } catch (err) {
+        why = `Only the files you changed are here. ${err.message}`;
+      }
+      if (mine !== opening) return;
+    }
     openProject(p, true);
+    if (why) say(why);
+    bringFolder();
+  }
+
+  // ----- Repositories.
+
+  // Counts what was asked to be opened, so that a slow answer does not take the place of a later one.
+  let opening = 0;
+  let known = null;
+  const hosts = () => (known ??= fetch(new URL("play-hosts.json", import.meta.url)).then((r) => r.json()).catch((err) => ((known = null), Promise.reject(err))));
+  const noticeEl = $("[data-play-notice]", root);
+  // Says `text` on the start page, with a link to `url` if there is one.
+  function notice(text, url) {
+    activateIn(gA, WELCOME);
+    noticeEl.replaceChildren(text);
+    if (url) noticeEl.append(" ", Object.assign(document.createElement("a"), { href: url, target: "_blank", rel: "noopener noreferrer", textContent: "Open its web page" }));
+    noticeEl.hidden = false;
+    noticeEl.scrollIntoView({ block: "nearest" });
+  }
+  const addressField = $("[data-play-address]", root);
+  $("[data-play-openform]", root).addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (addressField.value.trim()) openRepository(addressField.value.trim());
+  });
+
+  // Opens the repository, the folder or the file at `address` as a project, or the copy of it the reader changed. `edits`
+  // are what a link to a changed copy holds: its `files`, and the names that are `gone`.
+  async function openRepository(address, { again = false, edits = null } = {}) {
+    const mine = ++opening;
+    let found;
+    let link = null;
+    try {
+      const all = await hosts();
+      link = linkOf(all, address);
+      if (!link) return notice(`${address} is not the address of a repository.`);
+      if (!link.host) return notice(`The playground reads public repositories of ${all.map((h) => h.name).join(", ")}, by the address of a repository, a folder or a file.`, link.url);
+      const own = !again && !edits && store.rows().find((r) => r.from === link.url);
+      if (own) {
+        await openStored(own.id);
+        return say(`Your copy of ${own.name}. Its first commit is the repository.`);
+      }
+      notice(`Opening ${link.repo} from ${link.host.name}\u2026`, link.url);
+      found = await Repo.open(link);
+    } catch (err) {
+      if (mine === opening) link ? notice(err.message, link.url) : say("The hosts did not load.");
+      return;
+    }
+    if (mine !== opening) return;
+    const p = newProjectOf(link.repo, [], { from: link.url, repo: found.at });
+    commit(p, `${link.repo} at ${found.at.commit.slice(0, 7)}`, []);
+    repos.set(p, found);
+    const names = edits ? [...edits.files.map(([name]) => name), ...edits.gone] : [];
+    const why = await bring([found.first, ...names].filter(Boolean), p);
+    if (mine !== opening) return;
+    for (const [name, text] of edits?.files ?? []) p.files.set(name, text);
+    for (const name of edits?.gone ?? []) p.files.delete(name);
+    openProject(p, false, edits?.open ?? found.first ?? undefined);
+    if (link.line && gA.active === found.at.path) reveal(gA.input, link.line, 1, 1);
+    if (gA.active === WELCOME) run.files();
+    if (!edits) history.replaceState(null, "", "#open=" + bare(link.url));
+    if (found.cut) say(`${found.host.name} did not list every file, so some may be missing here.`);
+    else if (why) say(why);
+    bringFolder();
+  }
+  // Loads the rest of a small folder, so that a search and the uses of a name cover all of it.
+  function bringFolder() {
+    const names = unreadHere();
+    if (names.length && names.length <= WHOLE) bring(names);
   }
 
   // The examples' files, which the page fetches with the first one that is opened.
@@ -1129,7 +1308,7 @@ export function mountIde(root, core) {
   async function openExample(id, again) {
     const own = !again && store.rows().find((r) => r.from === id);
     if (own) {
-      openStored(own.id);
+      await openStored(own.id);
       return say(`Your copy of ${own.name}. Its first commit is the example.`);
     }
     const e = await exampleOf(id).catch(() => null);
@@ -1188,6 +1367,7 @@ export function mountIde(root, core) {
     if (items.length) items.push("-");
     items.push(
       { label: "New project", act: openNew },
+      { label: "Open a repository", act: run.openRepository },
       { label: "Start page and examples", act: run.start },
       "-",
       {
@@ -1201,7 +1381,7 @@ export function mountIde(root, core) {
           }),
       },
     );
-    if (project.from && stored) items.push({ label: "Open the example again, unchanged", act: () => openExample(project.from, true) });
+    if (project.from && stored) items.push(project.repo ? { label: "Open the repository again, unchanged", act: () => openRepository(project.from, { again: true }) } : { label: "Open the example again, unchanged", act: () => openExample(project.from, true) });
     items.push({ label: "Copy a link to it", act: press("[data-play-share]") }, { label: "Download it (zip)", act: downloadZip });
     if (stored) items.push("-", { label: "Delete the project", act: () => openMenu(at.left, at.bottom, [{ label: `Delete ${project.name} and its ${project.commits.length} commits`, act: removeProject }, { label: "Keep it", act: () => {} }]) });
     openMenu(at.left, at.bottom + 2, items);
@@ -1256,8 +1436,17 @@ export function mountIde(root, core) {
     listChanges();
   });
 
+  const bare = (url) => url.replace("https://", "");
   const shareHash = () => {
-    const payload = { v: 1, name: project.name, files: [...project.files], open: isPage(focusedG.active) ? null : focusedG.active };
+    const from = repo();
+    const open = isPage(focusedG.active) ? null : focusedG.active;
+    if (from) {
+      const edits = changesOf(treeOf(project, project.commits[0]), project.files);
+      if (!edits.length) return "open=" + bare(from.place(open ?? from.at.path));
+      const [kept, gone] = [edits.filter((e) => e.now !== undefined), edits.filter((e) => e.now === undefined)];
+      return "p=" + encodeSource(JSON.stringify({ v: 1, repo: from.place(from.at.path), files: kept.map((e) => [e.name, e.now]), gone: gone.map((e) => e.name), open }));
+    }
+    const payload = { v: 1, name: project.name, files: [...project.files], open };
     return "p=" + encodeSource(JSON.stringify(payload));
   };
 
@@ -1333,18 +1522,30 @@ export function mountIde(root, core) {
 
   function firstLight() {
     const linked = projectFromHash();
+    const address = linked ? linked.repo : /^#open=(.+)$/.exec(location.hash)?.[1];
+    if (address) {
+      openProject(newProjectOf("No project"), false, WELCOME);
+      return openRepository(address, linked ? { edits: { files: linked.files, gone: linked.gone ?? [], open: linked.open } } : {});
+    }
     const example = /^#example=([\w-]+)$/.exec(location.hash)?.[1];
     const given = linked ? newProjectOf(linked.name || "Shared project", linked.files) : location.hash.startsWith("#c=") && input.value ? newProjectOf("Shared program", [[withExt("shared"), input.value]]) : null;
     if (given) {
       begin(given);
       return openProject(given, false, linked?.open);
     }
-    const last = store.list.current && store.load(store.list.current);
-    if (last) openProject(last, true);
-    else openProject(newProjectOf("No project"), false, WELCOME);
+    const last = store.has(store.list.current);
+    if (!last || store.load(store.list.current)?.repo) openProject(newProjectOf("No project"), false, WELCOME);
+    if (last) openStored(store.list.current);
     if (example) openExample(example);
   }
   queueMicrotask(firstLight);
+  // Another link of the playground, opened over this page.
+  addEventListener("hashchange", () => {
+    if (!root.isConnected) return;
+    const [, what, name] = /^#(open|example)=(.+)$/.exec(location.hash) ?? [];
+    if (what === "open") openRepository(name);
+    else if (what) openExample(name);
+  });
 
   addEventListener("pageshow", (e) => {
     // A mount that soft navigation detached keeps this listener; only the live one wakes.

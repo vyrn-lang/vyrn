@@ -1187,6 +1187,33 @@ standard input in `stdin.txt`. A template of one file opens as a file, a larger
 one as a folder. Every one is a corpus root, and
 `site/test/playtemplates.test.mjs` compiles each with `play.wasm`.
 
+A link opens the files of a public repository: `play.html#open=` and the address of the
+repository, a folder or a file on its host, with or without `https://`, and with the
+host's own mark of a line. `site/play/hosts.json` describes the hosts, and a host with the
+same kind of API is a row there:
+
+| Key | What it holds |
+| --- | --- |
+| `name`, `site` | The name the page shows, and the start of the host's addresses |
+| `repo` | The pattern of a repository's path |
+| `links` | The addresses the page reads. `{rest}` is a branch, a tag or a commit, and a path after it |
+| `page` | The address of a file at a commit, which "Open on ..." leads to |
+| `commit` | Where the host names the commit of `{ref}`, and the key that holds it. Without it, `list.commit` is that key |
+| `list` | Where the paths are, the key of the `rows`, and the key and value of a row that is a `file`. A list in pages has the `size` of one and the `most` pages to read. Otherwise `cut` is the key that says a list is not whole |
+| `text` | Where the text of a file is |
+| `reset` | The header with the time at which a host answers again after its limit |
+
+`{name}` stands for a value with every sign encoded, `{+name}` for one that keeps its
+slashes. The browser asks the host itself, so a host must allow requests from other sites.
+
+The page lists a repository once, at one commit, and loads a text when it is needed. It
+sends the paths it has no text for as `absent`, and a call that reads one answers
+`{"needs": [path]}`; `play-compiler.js` asks again when the page has loaded those. So the
+compiler finds the imports, the manifests and the files a generator reads. A folder of 200
+files or fewer is loaded whole. In a larger one, a search, a zip and a rename cover the
+files that are loaded, and say how many are not. A stored project holds the commit and
+what the reader changed, not the rest.
+
 The editor's commands are data too: `site/play/commands.json` holds each one's
 name, group, label, keys and where it applies. The page, the help panel and the
 command palette are rendered from it, and the keys are read from the rendered

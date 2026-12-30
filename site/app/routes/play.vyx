@@ -95,6 +95,7 @@ fn firstKey(c: Command) -> String {
             <div class="idebar">
                 <span class="idetabs" data-play-tabs></span>
                 <span class="spacer"></span>
+                <a class="btn hostpage" data-play-page data-ico="out" target="_blank" rel="noopener noreferrer" hidden="hidden"><span></span></a>
                 <button type="button" class="btn beside" data-play-beside aria-pressed="false" title="Show the old text beside the new one">Side by side</button>
                 <button type="button" class="btn ib" data-play-cmd="format" aria-label="Format" data-ico="format"></button>
                 <button type="button" class="btn ib" data-play-cmd="test" aria-label="Run the file's tests" data-ico="tests" hidden="hidden"></button>
@@ -116,6 +117,12 @@ fn firstKey(c: Command) -> String {
                         <div data-play-recent></div>
                     </div>
                 </div>
+                <form class="exhead" data-play-openform>
+                    <h3>Open a repository</h3>
+                    <div class="sidefield"><input type="text" inputmode="url" data-play-address autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Address of a repository, a folder or a file" placeholder="github.com/owner/repository"/><button type="submit" class="fb">Open</button></div>
+                </form>
+                <p class="wnote">The address of a public repository, a folder or a file. Your edits stay in this browser.</p>
+                <p class="wnote notice" data-play-notice role="status" hidden="hidden"></p>
                 <div class="exhead">
                     <h3>Examples</h3>
                     <div class="sidefield"><input type="search" data-play-examplefilter autocomplete="off" spellcheck="false" aria-label="Search the examples" placeholder="Search the examples"/></div>
