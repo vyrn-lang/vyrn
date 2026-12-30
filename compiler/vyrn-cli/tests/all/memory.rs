@@ -4115,7 +4115,10 @@ fn main() -> Int64 {
     return xs.length
 }
 ";
-    let refused = (Some(1), "error: push: the BoundedArray is full\n".to_string());
+    let refused = (
+        Some(1),
+        "error: push: the BoundedArray is full\n".to_string(),
+    );
     assert_eq!(audited_run("full", full), refused);
 }
 
