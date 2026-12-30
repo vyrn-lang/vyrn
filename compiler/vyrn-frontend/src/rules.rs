@@ -1133,6 +1133,19 @@ rules! {
         fix "fork a function that takes no function value, or `await` the call here";
     ForkInRegion {}
         "`fork` cannot start a task inside a `region`: the task may outlive the region's arena";
+    RegionAllocator {}
+        "`region in` takes a local variable declared with `let mut`, or a `modify` parameter"
+        fix "store the allocator in a `let mut` before the region";
+    RegionAllocatorScalar { name, ty }
+        "`{name}` is the allocator of a `region`, and its type `{ty}` is no record or union"
+        fix "keep the value in a field of a record that implements `Places`";
+    RegionUsesAllocator { name }
+        "`{name}` is the allocator of the enclosing `region`, so nothing in the region may \
+        use it";
+    AwaitInRegion {}
+        "`await` may not stand inside a `region in`: another task would allocate from this \
+        region's allocator"
+        fix "wait before the region, or after it";
     ForkScopedResult { ty }
         "`fork` cannot start a call that answers `{ty}`, which holds a `Scoped` value"
         fix "discharge the scoped value inside the call, and return what it gave";
@@ -1149,6 +1162,32 @@ rules! {
         given here also has {over}{why}"
         fix "do that work before or after the call, or give a parameter passed on here an \
         `effects` clause of its own";
+    LaneApart { window, why }
+        "two turns of this loop may meet at one element: a turn has {window} to itself, and \
+        this index may be outside it: {why}"
+        fix "index by the loop's variable, read from an array the loop does not write, or only \
+        add to its elements";
+    LaneStore { name }
+        "a turn of this loop writes `{name}`, which every other turn shares: a turn may \
+        write only its own elements of an array from outside the loop, or an integer that \
+        the turns only add to, or only join by one of `&`, `|` and `^`, and do not read";
+    LaneClaimed { name }
+        "a turn of this loop replaces an element of `{name}` that owns memory, and another turn \
+        may replace the same one"
+        fix "store numbers or records of numbers, and make the rest from them after the loop";
+    LaneWhole { name }
+        "a turn of this loop reads `{name}` whole, and other turns write its elements"
+        fix "read its elements by the loop's variable, or copy the array before the loop";
+    LaneElement { name, array }
+        "a turn of this loop reads `{name}`, a name from before the loop for `{array}` or a part of \
+        it, and other turns write elements of `{array}`"
+        fix "copy what the turns read before the loop, or read it in the turn by the loop's variable";
+    LaneLeaves { what }
+        "`{what}` may not leave a loop whose turns run at once: the other turns run to their end";
+    LaneEffects { most, over, why }
+        "the turns of this `parallel` loop run at once, so their effects are at most {most}, and a turn \
+        also has {over}{why}"
+        fix "do that work before or after the loop";
     EffectsOverClause { name, most, over, why }
         "`{name}` states effects of at most {most}, and its body also has {over}{why}"
         fix "move that work out of `{name}`, or add the missing effects to its clause";
@@ -1939,6 +1978,13 @@ rules! {
     BindUnit { name } "cannot bind `{name}` to a Unit value";
     AssignMismatch { name, to, vty } "`{name}` is {to} but assigned {vty}";
     ReturnMismatch { ret, vty } "return type mismatch: expected {ret}, found {vty}";
+    ForOverLanes { t }
+        "`for` runs its turns one after another, and {t} gives turns that may run at once"
+        fix "write `parallel i in ..`";
+    ParallelNeedsLanes { t }
+        "`parallel` needs a type that implements `Lanes`, such as what `lanes(n)` of a device \
+        gives, found {t}"
+        fix "write `for` if the turns run one after another";
     ForNeedsIterable { t }
         "`for` needs an Array, a String, a Map, or a type that declares `impl Iterate` (a `size` \
         method and an `nth` projection, `fn nth(read self, ..) -> read T`), found {t}";

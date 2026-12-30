@@ -1,0 +1,25 @@
+type Small = { most: Int64 }
+type Large = { most: Int64, b: Int64 }
+type Room = Small | Large
+
+protocol Seats {
+    fn seats(self) -> Int64 where value <= self.most
+}
+
+impl Seats for Small {
+    fn seats(self) -> Int64 where value <= self.most {
+        return self.most
+    }
+}
+
+impl Seats for Large {
+    fn seats(self) -> Int64 where value <= self.most {
+        return self.most
+    }
+}
+
+impl Seats for Room {}
+
+fn main() -> Int64 {
+    return 0
+}

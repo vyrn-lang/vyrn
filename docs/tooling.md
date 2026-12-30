@@ -68,19 +68,24 @@ thread with an instance of the module. The host copies the bytes from `at` to
 `end` to where the worker's `parRoom` says, and calls `parRun` with the
 distance they moved. The low half of `span` is where the result starts and the
 high half where it ends. `hostJoin` answers -1 for a job that trapped or that
-no worker took, and the program runs that job itself. `vyrn run`, `serve`,
+no worker took, and the program runs that job itself. A program with a
+`parallel` loop also imports `hostTurns(block, n, jobs, room, own) -> done` and `hostHalt() -> 0`,
+and exports `__vyrn_turns(block, from, to)`, which runs those turns of the loop in `block`.
+A host without threads answers 0 to `hostTurns`, and the loop runs in order. `vyrn run`, `serve`,
 `test` and a native binary start up to `VYRN_WORKERS` threads, by default as
 many as the machine runs at once. A run that counts (`--profile`, `VYRN_FUEL`)
 starts none, and neither do the shim and a generator, which answer 1 worker.
 `wasmtime run` lacks these imports and refuses such a module.
 
 A module that uses `std/gpu` imports `vyrn_gpu.hostLanes(code, size, spans,
-count, groups) -> ran` (compiler.md, "A kernel called from a program"). `vyrn
+count, groups, how) -> ran`, `hostSend(at, size) -> ran`, `hostHome(at, size) ->
+ran` and `hostDrop(at)` (compiler.md, "A kernel called from a program"). `vyrn
 run` and a native binary run the kernel through the machine's Vulkan driver, on
 a discrete GPU first. `VYRN_GPU=off` uses none, and `VYRN_GPU=<part of a name>`
 picks the device with that name, a software one included. `VYRN_GPU_LOG=1`
-prints a line per kernel on stderr: the device, and whether it ran. The first
-is the kernel `Gpu.open()` tries.
+prints a line per kernel on stderr: the device, whether it ran, and the bytes
+it copied to the device and back, and a line per array copied by itself. The
+first is the kernel `Gpu.open()` tries.
 
 The clock is logical. `sleep(ms)` is due `ms` after the deadline of the wake
 the program runs in: 0 at the start, and in `serve`, `dev` and a page's call
@@ -585,7 +590,9 @@ compile, except `--contract`.
   A `=~` over a pattern with a backreference, an atomic group or a possessive
   repeat reads `` `=~` backtracks ``, with why its time has no linear bound.
   A call into a function of
-  another file counts that function's allocations at the calling line. A
+  another file counts that function's allocations at the calling line. A call
+  that runs a kernel names each array the kernel reads and no device holds, ``each
+  run on a GPU copies `xs` there``. A
   function with nothing to report is left out. The LSP's hover keeps the
   per-binding memory rows. After a `vyrn run --profile` of the same source and
   imports, each allocating, copying, growing or entering row also reads
@@ -616,10 +623,11 @@ compile, except `--contract`.
   caller shows it: `main` ``, or the body that does not, as ``unproved:
   caller `main` does not show it``, and a line per record type states its
   invariant. `kernel:` says
-  whether a GPU could run it, by these rules in this order: its effect set
-  is empty; it is trap-free; it is in no cycle of the call graph; every
+  whether a GPU could run it, by these rules in this order: it has
+  no effect but `trap`; it traps only by a kept check or a `panic`, which ends
+  the lane; it is in no cycle of the call graph; every
   parameter, local and result is an integer, `Float32` or `Bool`, or a `read`
-  array of one, so `Float64` is a named reason; it runs no `Float32` division
+  array or record of them, so `Float64` is a named reason; it runs no `Float32` division
   and no conversion from `Float32`, which a GPU rounds in its own way; every loop is a counter
   loop or states a measure; and every callee is a kernel, a call the emitter erases aside. Its `yes` names the form the kernel
   needs on a GPU and the first type that needs it: `native` for 32-bit
@@ -628,7 +636,7 @@ compile, except `--contract`.
   `kernel: yes, emulated Int64`. A callee's form counts, so the type may be a
   callee's. A counter loop opens with `while k < c`, where `c` is a literal
   or a value the loop does not write, and each turn steps `k` by a positive
-  literal, its only write. `vyrn build --target spirv` writes the kernels, with
+  literal, its only write. `vyrn build --target spirv` writes the trap-free kernels, with
   the device's own `Float32` and 8-, 16- and 64-bit integers in place of the packed and
   emulated forms.
 - `vyrn why --postulates <file>`: each clause on a declaration with no body,

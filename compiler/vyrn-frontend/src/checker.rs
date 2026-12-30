@@ -5561,6 +5561,7 @@ impl<'a> Checker<'a> {
                         (None, t) if let Some((key, _)) = t.map_of() => key.clone(),
                         _ => Type::Int,
                     },
+                    _ if crate::types::lanes_impl(self.impls, &ity).is_some() => Type::Int,
                     _ => {
                         // A user container's element is what its `nth` yields,
                         // looked up by the declared type.
@@ -5611,12 +5612,103 @@ impl<'a> Checker<'a> {
                 Ok(())
             }
             Stmt::Expr(e, _) => self.discarded(e, ret, scope),
+            Stmt::Region {
+                open: Some(open),
+                body,
+                line,
+                ..
+            } => {
+                self.allocator(open, body, ret, scope, *line)?;
+                self.block(body, ret, scope);
+                Ok(())
+            }
             Stmt::Region { body, .. } => {
                 self.region_floor.borrow_mut().push(scope.len());
                 self.block(body, ret, scope);
                 self.region_floor.borrow_mut().pop();
                 Ok(())
             }
+        }
+    }
+
+    /// Types `open`, the start of `region in a { body }`. Refuses `a` where it is no local
+    /// place the region alone can hold, where `body` names it, and where `body` waits.
+    fn allocator(
+        &self,
+        open: &Stmt,
+        body: &Block,
+        ret: &Type,
+        scope: &mut Scope,
+        line: usize,
+    ) -> Result<(), Diagnostic> {
+        struct Uses<'a> {
+            name: &'a str,
+            found: Option<(usize, bool)>,
+        }
+
+        impl Uses<'_> {
+            fn see(&mut self, path: &str, line: usize, locals: &HashSet<String>) {
+                let named = root_of(path) == self.name && !locals.contains(self.name);
+                if named && self.found.is_none() {
+                    self.found = Some((line, false));
+                }
+            }
+        }
+
+        impl BodyVisit<'_> for Uses<'_> {
+            fn stmt(&mut self, s: &Stmt, locals: &HashSet<String>) {
+                match s {
+                    Stmt::Assign { name, line, .. }
+                    | Stmt::Store { name, line, .. }
+                    | Stmt::Drop { name, line, .. } => self.see(name, *line, locals),
+                    _ => {}
+                }
+            }
+
+            fn expr(&mut self, e: &Expr, locals: &HashSet<String>) -> bool {
+                match e {
+                    Expr::Var { name, .. } => self.see(name, e.line(), locals),
+                    Expr::Call {
+                        mark: Mark::Await, ..
+                    } if self.found.is_none() => self.found = Some((e.line(), true)),
+                    _ => {}
+                }
+                true
+            }
+        }
+
+        let no_local = |col| on_name(cerr!(line, RegionAllocator), col);
+        let (name, col) = match open {
+            Stmt::Expr(Expr::Call { args, .. }, _) => match args.as_slice() {
+                [Expr::Var { name, id, .. }] => (name, id.col()),
+                [e] => return Err(no_local(e.col())),
+                _ => return Err(no_local(0)),
+            },
+            _ => return Err(no_local(0)),
+        };
+        let local = scope.iter().any(|frame| frame.contains_key(name));
+        match self.lookup(scope, name) {
+            Some(_) if !local => return Err(no_local(col)),
+            Some(_) => {}
+            None => return self.stmt(open, ret, scope),
+        }
+        self.stmt(open, ret, scope)?;
+        // The region holds the allocator by its address, and a number has none.
+        if let Some(b) = self.lookup(scope, name) {
+            let ty = crate::types::resolved(&b.ty, self);
+            if !matches!(
+                *ty,
+                Type::Record(_) | Type::Enum(_) | Type::Param(_) | Type::Err
+            ) {
+                return Err(cerr!(line, RegionAllocatorScalar, name, ty = b.ty));
+            }
+        }
+        let mut v = Uses { name, found: None };
+        body_block(body, &mut HashSet::new(), &mut v);
+        match v.found {
+            Some((line, true)) => Err(cerr!(line, AwaitInRegion)),
+            Some((line, false)) => Err(cerr!(line, RegionUsesAllocator, name)),
+            None => Ok(()),
         }
     }
 

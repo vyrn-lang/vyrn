@@ -23,14 +23,17 @@ pub mod facts;
 mod fixpoint;
 pub mod insight;
 pub mod kernel;
+pub mod lanes;
 mod laws;
 pub mod model;
 mod pipeline;
 pub mod profile;
 pub mod provenance;
 pub mod rules;
+pub mod sends;
 pub mod stdrows;
 pub mod theorem;
+pub mod totals;
 pub mod typed;
 pub mod vcgen;
 pub mod verdict;
@@ -934,6 +937,12 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
                         vyrn_frontend::types::solve_param(&imp.ty, &ty, &mut solved);
                         self.calls.push((size, solved));
                     }
+                    if let Some((imp, members)) = vyrn_frontend::types::lanes_impl(impls, &ty) {
+                        let mut solved = HashMap::new();
+                        vyrn_frontend::types::solve_param(&imp.ty, &ty, &mut solved);
+                        let calls = members.map(|m| (m, solved.clone()));
+                        self.calls.extend(calls);
+                    }
                     if let Ok(Some(p)) = self.expansions.for_element(impls, &ty, iter, *line) {
                         self.projection(p);
                     }
@@ -1664,8 +1673,8 @@ fn run_at<'f>(
 
 /// The generic instances the program's copies run
 /// ([`vyrn_frontend::own::Ownership::copied`]), and the ones that check a `where`
-/// rule ([`vyrn_frontend::own::Ownership::ruled`]). A function value names none: the
-/// row that made it copied its captures.
+/// rule ([`vyrn_frontend::own::Ownership::ruled`]). A function value names none: what
+/// it captures is listed where the lambda is written.
 fn copies<'f>(
     own: &vyrn_frontend::own::Ownership,
     by_name: &HashMap<&str, (FnId, &'f Function)>,

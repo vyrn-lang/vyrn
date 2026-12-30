@@ -3873,7 +3873,10 @@ impl<'a> Build<'a> {
                 self.eat(&Tok::In);
                 // `for x in consume xs`: `consume` counts only when an identifier
                 // follows, so `for x in consume(y)` stays a call.
-                let consuming = self.eat_word("consume");
+                let turns = match self.eat_word("consume") {
+                    true => Turns::Consume,
+                    false => Turns::Borrow,
+                };
                 let mut iter = self.expr();
                 if self.eat(&Tok::DotDot) {
                     let at = iter.start();
@@ -3898,15 +3901,37 @@ impl<'a> Build<'a> {
                     iter,
                     body,
                     line,
-                    consuming,
+                    turns,
+                    col,
+                }
+            }
+            _ if self.at_word("parallel") => {
+                self.at += 1;
+                let col = self.col();
+                let var = self.ident();
+                self.eat(&Tok::In);
+                let iter = self.expr();
+                let body = self.counted(Self::block).0;
+                Stmt::ForIn {
+                    id: Id::NEW,
+                    var,
+                    iter,
+                    body,
+                    line,
+                    turns: Turns::AtOnce,
                     col,
                 }
             }
             Tok::Region => {
                 self.at += 1;
+                let open = self.eat(&Tok::In).then(|| {
+                    let call = Expr::call(crate::loader::PLACES_OPEN, vec![self.expr()], line);
+                    Box::new(Stmt::Expr(call, Id::NEW))
+                });
                 let body = self.block();
                 Stmt::Region {
                     id: Id::NEW,
+                    open,
                     body,
                     line,
                 }

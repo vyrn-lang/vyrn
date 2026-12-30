@@ -1,0 +1,10 @@
+import { print } from "std/io"
+import { Bump } from "std/places"
+
+fn main() -> Int64 {
+    let mut frame = Bump.of(1000)
+    region in frame {
+        frame = Bump.of(2000)
+    }
+    return 0
+}

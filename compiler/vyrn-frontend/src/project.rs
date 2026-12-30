@@ -892,6 +892,31 @@ fn subst_block(b: &mut Block, map: &HashMap<String, Expr>) {
         }
     };
     walk_block(b, &mut f);
+    subst_stores(b, map);
+}
+
+/// Points each store into a name of `map` at the place it stands for.
+fn subst_stores(b: &mut Block, map: &HashMap<String, Expr>) {
+    crate::body_scope_descent!(StoreVisit, store_block, store_stmt, store_expr, mut);
+
+    struct Stores<'a>(&'a HashMap<String, Expr>);
+
+    impl StoreVisit for Stores<'_> {
+        const SCOPED: bool = false;
+
+        fn stmt(&mut self, s: &mut Stmt, _: &std::collections::HashSet<String>) {
+            let Stmt::Store { name, base, .. } = s else {
+                return;
+            };
+            let place = self.0.get(name.as_str());
+            if let Some((_, root, path)) = place.and_then(crate::parser::place_steps) {
+                *name = root.to_string();
+                base.splice(0..0, path.into_iter().map(At::to_step));
+            }
+        }
+    }
+
+    store_block(b, &mut std::collections::HashSet::new(), &mut Stores(map));
 }
 
 /// Applies `f` to every expression in `b`, each after its children, so a

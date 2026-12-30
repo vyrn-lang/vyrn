@@ -17,6 +17,11 @@ test "read after a write" {
     assert(t.byteLength == 2)
 }
 
+test "taken by an arm" {
+    let o: Option<String> = Some("a" + "b")
+    let s = blackBox(o) ?? "c" + "d"
+}
+
 fn main() -> Int64 {
     return 0
 }

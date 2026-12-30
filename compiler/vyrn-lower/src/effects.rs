@@ -24,8 +24,8 @@ use vyrn_frontend::rules::{rule, DeclName, Hole, IntoHole, Rule};
 /// The lattice's table lives in `vyrn_frontend::effects` because the
 /// generation fence reads it mid-check and cannot see this crate.
 pub use vyrn_frontend::effects::{
-    atom, atoms, declared, gen_allows, gen_refusal, Call, Effect, Effects, Given, Mark, Part,
-    Walked,
+    atom, atoms, declared, gen_allows, gen_refusal, Call, Effect, Effects, Given, LaneLoop, Mark,
+    Part, Walked,
 };
 
 /// An instance that carries a capability of the floor's: its function, the
@@ -426,6 +426,29 @@ impl Judged<'_> {
                     why,
                 );
                 (b.line, rule)
+            })
+        })
+    }
+
+    /// Each loop of frame `i` whose turns may run at once and do more than allocate, trap
+    /// and loop, with the line of the loop.
+    pub fn lane_rules<'s>(
+        &'s self,
+        i: usize,
+        src: &'s Sources<'s>,
+    ) -> impl Iterator<Item = (usize, Rule)> + 's {
+        self.frames[i].lanes.iter().filter_map(move |l| {
+            let most = [Effect::Alloc, Effect::Trap, Effect::Unbounded];
+            let most = most.into_iter().fold(Effects::PURE, Effects::with);
+            let ks = || l.calls.iter().map(|c| self.resolved[i][*c]);
+            let has = ks().fold(l.own, |s, k| s.join(self.effects_of(k)));
+            let over = has.minus(most);
+            (!over.is_pure()).then(|| {
+                let why = self.whys(over, i, src, |e| {
+                    ks().flat_map(|k| self.own_bodies(k, e, src)).collect()
+                });
+                let rule = rule!(LaneEffects, most = most.quoted(), over = over.quoted(), why);
+                (l.line, rule)
             })
         })
     }
@@ -985,6 +1008,21 @@ fn walk<'a>(b: &'a Body, own: &'a Owned) -> Walk<'a> {
     for i in (b.names.iter()).filter(|i| captured(i) && !i.copies.is_empty()) {
         w.runs(i, Kind::Copy, true, own);
     }
+    // A turn's releases and copies again, for the loop that makes them.
+    for (at, turn) in std::mem::take(&mut w.turns).into_iter().enumerate() {
+        let from = w.out.calls.len();
+        for n in crate::lanes::bound(turn) {
+            let info = &b.names[n.index()];
+            if !info.borrow {
+                w.runs(info, Kind::Release, false, own);
+            }
+        }
+        for (s, _) in rows(turn) {
+            crate::core::copied(s, &b.names, &mut |i| w.runs(i, Kind::Copy, false, own));
+        }
+        let calls = from..w.out.calls.len();
+        w.out.lanes[at].calls.extend(calls);
+    }
     w
 }
 
@@ -995,6 +1033,8 @@ struct Walk<'a> {
     decls: &'a HashMap<String, TypeDecl>,
     /// The first global a place of the frame is rooted at.
     global: Option<&'a str>,
+    /// The rows of a turn of each loop of `out.lanes`.
+    turns: Vec<&'a [St]>,
     out: Walked,
 }
 
@@ -1004,6 +1044,7 @@ impl<'a> Walk<'a> {
             body,
             decls,
             global: None,
+            turns: Vec::new(),
             out: Walked {
                 name: body.name.as_str().into(),
                 own: Effects::PURE,
@@ -1011,6 +1052,7 @@ impl<'a> Walk<'a> {
                 calls: Vec::new(),
                 lambdas: Vec::new(),
                 bounds: Vec::new(),
+                lanes: Vec::new(),
             },
         }
     }
@@ -1031,6 +1073,23 @@ impl<'a> Walk<'a> {
                 }
             }
             St::Do { rhs, line, .. } => self.rhs(rhs, *line, false),
+            // The rows of a loop come right after it ([`rows`]), and so do its calls.
+            St::Loop {
+                body,
+                lanes: Some(l),
+                ..
+            } => {
+                let mut turn = Walk::new(self.body, self.decls);
+                rows(body).for_each(|(s, _)| turn.stmt(s));
+                let from = self.out.calls.len();
+                self.turns.push(body);
+                self.out.lanes.push(LaneLoop {
+                    line: self.body.names[l.turn.index()].line,
+                    own: turn.out.own,
+                    calls: (from..from + turn.out.calls.len()).collect(),
+                });
+            }
+            St::Loop { .. } => {}
             St::Trap | St::Check(_) => self.out.own = self.out.own.with(Effect::Trap),
             St::Store { place, .. } => {
                 if let Some(g) = global_root(place) {
@@ -1041,7 +1100,6 @@ impl<'a> Walk<'a> {
             St::Drop(..)
             | St::Row { .. }
             | St::If { .. }
-            | St::Loop { .. }
             | St::Block { .. }
             | St::Switch { .. }
             | St::Break { .. }

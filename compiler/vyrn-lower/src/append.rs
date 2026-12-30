@@ -109,7 +109,12 @@ fn scan_append_block(
                 ban_append_expr(iter, banned, strict);
                 scan_append_block(body, targets, banned, strict);
             }
-            Stmt::Region { body, .. } => scan_append_block(body, targets, banned, strict),
+            Stmt::Region { open, body, .. } => {
+                if let Some(Stmt::Expr(open, _)) = open.as_deref() {
+                    ban_append_expr(open, banned, strict);
+                }
+                scan_append_block(body, targets, banned, strict)
+            }
             Stmt::Return { value: None, .. } | Stmt::Break { .. } | Stmt::Continue { .. } => {}
         }
     }

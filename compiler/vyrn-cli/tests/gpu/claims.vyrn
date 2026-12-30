@@ -1,0 +1,59 @@
+//! Loops whose turns write places the compiler cannot prove different, by `Claimed`, and marks that many turns set.
+
+import { print } from "std/io"
+import { Device, Gpu } from "std/gpu"
+import { Claimed, Cpu, Kernels } from "std/kernels"
+
+fn order(n: Int64) -> Array<Int64> {
+    let mut to: Array<Int64> = []
+    for i in 0..n { to.push(i * 7919 % n) }
+    return to
+}
+
+fn hash(xs: Array<Int64>) -> Int64 {
+    let mut s = 0
+    for x in xs { s = s * 31 + x }
+    return s
+}
+
+/// Numbers, each at a place an array says. Half the places keep their first value.
+fn scatter(dev: Device, n: Int64) -> Int64 {
+    let to = order(2 * n)
+    let mut out = Claimed.of(2 * n, 5)
+    parallel i in dev.lanes(n) {
+        out[to[i]] = i * 3
+    }
+    return hash(out.take())
+}
+
+/// The primes below `n`: many turns mark one element, and all of them one name.
+fn sieve(dev: Device, n: Int64) -> Int64 {
+    let mut marks: Array<UInt8> = []
+    for i in 0..n { marks.push(0) }
+    let mut any = 0
+    parallel p in dev.lanes(60) {
+        if p > 1 {
+            for k in p..60 {
+                if p * k < n {
+                    marks[p * k] = marks[p * k] | 1
+                    any = any | 4
+                }
+            }
+        }
+    }
+    let mut s = any
+    for m in marks { s = s * 2 % 1000003 + Int64(m) }
+    return s
+}
+
+fn main() -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    for n in [0, 1, 7, 100, 3000] {
+        print("\{scatter(dev, n)} \{sieve(dev, n)}")
+    }
+    // Element 1 is written three times. Which write is last depends on the lanes, so none is kept.
+    let to = [1, 2, 1, 1]
+    let mut out = Claimed.of(3, 0)
+    parallel i in dev.lanes(4) { out[to[i]] = i }
+    return out.take()[1]
+}

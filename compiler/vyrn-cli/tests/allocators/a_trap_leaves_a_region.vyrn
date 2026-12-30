@@ -1,0 +1,25 @@
+import { assertEq, panic } from "std/assert"
+import { Bump, Places, units } from "std/places"
+fn text(n: Int64) -> String { return "text \{n}" }
+fn boom() {
+    let mut a = Bump.of(units(100000))
+    region in a {
+        let s = text(1)
+        if s.byteLength > 2 { panic("left inside") }
+    }
+}
+fn full() {
+    let mut a = Bump.of(units(100))
+    region in a { let s = text(12345678) + text(1) }
+}
+test "a trap leaves a region open" { boom() }
+test "no room" { full() }
+test "the next test allocates from the heap" {
+    let mut xs: Array<String> = []
+    for i in 0..50000 { xs.push(text(i)) }
+    assertEq(xs[49999], "text 49999")
+    let mut depth = 0
+    for i in 0..100 { let mut a = Bump.of(units(100000))
+        region in a { depth = depth + text(i).byteLength } }
+    assertEq(depth, 690)
+}

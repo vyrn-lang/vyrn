@@ -81,7 +81,7 @@ fn kernel_kind(kernel: &Result<Form, Unfit>) -> &'static str {
         Ok(Form::Packed(_)) => "packed",
         Ok(Form::Emulated(_)) => "emulated",
         Err(Unfit::Effects(_)) => "effects",
-        Err(Unfit::Traps) => "not trap-free",
+        Err(Unfit::Traps | Unfit::Trap(_)) => "a trap no lane holds",
         Err(Unfit::Recursive) => "recursive",
         Err(Unfit::Type(.., Scalar::Float64)) => "Float64",
         Err(Unfit::Type(.., Scalar::Other)) => "other type",

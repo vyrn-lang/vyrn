@@ -93,7 +93,12 @@ impl Ast {
                 self.expr(iter);
                 self.block(body);
             }
-            Stmt::Region { body, .. } => self.block(body),
+            Stmt::Region { open, body, .. } => {
+                if let Some(open) = open {
+                    self.stmt(open);
+                }
+                self.block(body)
+            }
             Stmt::Return { value: None, .. }
             | Stmt::Break { .. }
             | Stmt::Continue { .. }

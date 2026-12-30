@@ -1,0 +1,12 @@
+// The turns read a row through a name from before the loop, and one of them writes that row.
+
+import { Cpu, Kernels } from "std/kernels"
+
+fn main() -> Int64 {
+    let mut rows: Array<Array<Int64>> = [[1, 2], [3, 4], [5, 6]]
+    let row = if rows.length > 2 { rows[2] } else { rows[0] }
+    parallel i in Cpu.threads().lanes(rows.length) {
+        rows[i][1] = row[1] + i
+    }
+    return rows[2][1]
+}

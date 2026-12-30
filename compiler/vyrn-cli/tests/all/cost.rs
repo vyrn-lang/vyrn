@@ -237,6 +237,13 @@ fn a_function_that_is_no_kernel_names_its_first_rule() {
     holds("kernels", "compiler/vyrn-cli/tests/cost/kernels.vyrn");
 }
 
+/// A call that runs a kernel names each array a GPU gets a copy of: under a device that is a type
+/// parameter, of a record's fields, and of a value with no name. One the device holds has no row.
+#[test]
+fn a_kernel_names_the_arrays_it_copies() {
+    holds("sends", "compiler/vyrn-cli/tests/cost/sends.vyrn");
+}
+
 /// `vyrn run --profile` saves its counts, and `why --cost` prints them beside the rows whose
 /// source and imports it ran.
 #[test]

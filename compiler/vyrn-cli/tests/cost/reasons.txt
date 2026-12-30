@@ -30,9 +30,9 @@ summary: allocating rows 4 (0 in loops), growing rows 1 (0 in loops), copies 0 (
     ensures a never gets longer (inferred); each return shows it
   fromInput: trap-free: no, it keeps an index check at line 15; kernel: no, its effect set is alloc, read-input
   fromCall: trap-free: no, it keeps an index check at line 23; kernel: no, its effect set is alloc
-  fromCaller: trap-free: no, it keeps an index check at line 28; kernel: no, it is not trap-free
+  fromCaller: trap-free: no, it keeps an index check at line 28; kernel: yes, emulated Int64
   resized: trap-free: no, it keeps an index check at line 37; kernel: no, its effect set is alloc
-  fromField: trap-free: no, it keeps an index check at line 46; kernel: no, it is not trap-free
-  counted: trap-free: no, it keeps an index check at line 54; kernel: no, it is not trap-free
+  fromField: trap-free: no, it keeps an index check at line 46; kernel: yes, emulated Int64
+  counted: trap-free: no, it keeps an index check at line 54; kernel: yes, emulated Int64
   unproved: trap-free: no, it keeps an index check at line 66; kernel: no, its effect set is alloc
-  fromOutside: trap-free: no, it keeps an index check at line 71; kernel: no, it is not trap-free
+  fromOutside: trap-free: no, it keeps an index check at line 71; kernel: yes, emulated Int64

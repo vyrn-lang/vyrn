@@ -1,0 +1,13 @@
+// A turn that reads a total would see how far the other turns are.
+
+import { Cpu, Kernels } from "std/kernels"
+
+fn main() -> Int64 {
+    let mut seen = 0
+    let mut at = [0, 0, 0]
+    parallel i in Cpu.threads().lanes(3) {
+        seen += 1
+        at[i] = seen
+    }
+    return at[2]
+}
