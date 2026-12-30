@@ -123,7 +123,7 @@ export function textAt(hosts, url) {
 
 const hex = (bytes) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
 
-// The packages of the projects on the page, by the sha256 their lock pins, as play.wasm reads them: `{text}`, or `{error}`
+// The packages of the projects on the page, by the sha256 their lock pins, as play.wasm reads them: the text, or `{error}`
 // for one that did not come. A text is given only if its bytes have that hash.
 export class Packages {
   #asked = new Map();
@@ -152,7 +152,7 @@ export class Packages {
     if (bytes.byteLength > TEXT_LIMIT) return { error: `${url} is larger than the ${TEXT_LIMIT / 1e6} MB the playground loads` };
     if (!kept) await keep.put(at.url, new Response(bytes));
     try {
-      return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) };
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     } catch (err) {
       return { error: `${url} is not UTF-8 text` };
     }

@@ -101,7 +101,7 @@ pub extern "C" fn play_check(kind_len: usize, src_len: usize, project_len: usize
 /// `play.vyrn`. `absent` lists the files of a repository whose text the page has
 /// not loaded: a call that reads one answers `{"needs": [path]}`, and the page
 /// asks again with those texts ([`with_input`]). `packages` holds the remote
-/// modules the page fetched, by the sha256 their `vyrn.lock` pins: `{"text"}`,
+/// modules the page fetched, by the sha256 their `vyrn.lock` pins: the text,
 /// whose hash the page checked, or `{"error"}`. A call that reads another
 /// answers it under `"packages"`, beside `"needs"`; a page that sends no
 /// `packages` is not asked.
@@ -209,8 +209,8 @@ impl Project {
         let packages = match doc.get("packages") {
             Some(Json::Obj(ps)) => Some(
                 (ps.iter())
-                    .filter_map(|(sha, p)| match (p.get("text"), p.get("error")) {
-                        (Some(Json::Str(text)), _) => Some((sha.clone(), Ok(text.clone()))),
+                    .filter_map(|(sha, p)| match (p, p.get("error")) {
+                        (Json::Str(text), _) => Some((sha.clone(), Ok(text.clone()))),
                         (_, Some(Json::Str(why))) => Some((sha.clone(), Err(why.clone()))),
                         _ => None,
                     })
@@ -2535,7 +2535,7 @@ mod tests {
             );
             answered(check_vyrn, src, &project)
         };
-        let has = |sha: &str, text: &str| format!(r#""{sha}":{{"text":{}}}"#, json_str(text));
+        let has = |sha: &str, text: &str| format!(r#""{sha}":{}"#, json_str(text));
         let sent = |rows: &str| format!(r#","packages":{{{rows}}}"#);
         let wants = |name: &str, sha: &str| {
             format!(r#"{{"needs":[],"packages":[{{"url":"https://h/{name}","sha256":"{sha}"}}]}}"#)

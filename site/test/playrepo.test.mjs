@@ -125,7 +125,7 @@ test("a package comes only from a host of the list, and only with the pinned has
   const sha256 = "982d9e3eb996f559e633f4d194def3761d909f5a3b647d1a851fead67c32c9d1"; // of "text"
   const url = raw + "x.vyrn";
   const packages = new Packages();
-  assert.deepEqual((await served({ [url]: "text" }, () => packages.get({ url, sha256 }, hosts)))[0], { text: "text" });
+  assert.deepEqual((await served({ [url]: "text" }, () => packages.get({ url, sha256 }, hosts)))[0], "text");
   assert.match((await served({ [url]: "text" }, () => packages.get({ url, sha256: "00" }, hosts)))[0].error, /but vyrn\.lock pins 00/);
   const [other, asked] = await served({}, () => packages.get({ url: "https://evil.example/x", sha256 }, hosts));
   assert.match(other.error, /not from https:\/\/evil\.example\/x/);
