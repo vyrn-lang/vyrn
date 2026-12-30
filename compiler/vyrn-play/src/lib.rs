@@ -1967,6 +1967,31 @@ mod tests {
         assert!(file_row(&broken, "m.vyrn").contains("\"kind\":\"vyrn\""));
     }
 
+    /// An icon is a tab of the project or nothing: a path that leaves the
+    /// project, an absolute one and an address of the web name no tab.
+    #[test]
+    fn an_icon_outside_the_project_is_refused() {
+        for icon in [
+            "../../x.svg",
+            "/etc/x.svg",
+            "C:/x.svg",
+            "https://x.y/x.svg",
+            "data:,x",
+        ] {
+            let entry = format!(r#"{{"files":"*.calc","module":null,"icon":"{icon}"}}"#);
+            let manifest = format!(r#"{{"languages":[{entry}]}}"#);
+            let files = [("p/vyrn.json", &*manifest), ("p/a.calc", "")];
+            let row = file_row(&files, "p/a.calc");
+            assert!(row.contains("\"icon\":null"), "{icon}: {row}");
+            let project = project(&files, "p/a.calc");
+            let said = languages_of(&manifest, "p", &|f| {
+                let f = normalize(f);
+                project.files.iter().any(|(p, _)| *p == f)
+            });
+            assert!(said.is_err_and(|e| e.ends_with(&format!("no icon {icon}"))));
+        }
+    }
+
     fn project(tabs: &[(&str, &str)], open: &str) -> Project {
         Project {
             path: open.to_string(),

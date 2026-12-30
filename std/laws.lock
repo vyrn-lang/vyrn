@@ -72,6 +72,8 @@ codecs	urlEncode
 codecs	urlDecode
 codekit	filesIn
 codekit	iconName
+codekit	svgAddress
+codekit	inTextColour
 codekit	codeMarkup
 codekit	codeLook
 codekit	markdownParts
