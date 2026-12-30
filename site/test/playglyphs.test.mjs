@@ -47,11 +47,25 @@ else {
     const kept = await line("return b.cells[");
     await point(kept.x, kept.y);
     const keptSays = await said();
+    // The link at the end of a hover opens the pane at the rows of its line.
+    const opened = await run(`new Promise((done) => {
+      const end = Date.now() + 8000;
+      document.querySelector(".tip .more").click();
+      const wait = () => {
+        const rows = [...document.querySelectorAll(".whyrow.on")];
+        if (rows.length || Date.now() > end) done(rows.map((r) => r.textContent));
+        else setTimeout(wait, 50);
+      };
+      wait();
+    })`);
     const proved = await line("height: rows.length");
     test("a glyph stands after its expression and says what it is about", () => {
       assert.deepEqual(kept.glyphs, [["]", "?"]]);
-      assert.match(keptSays, /^\? check kept 1$/);
+      assert.match(keptSays, /^\? Checked when this runs/);
       assert.deepEqual(proved.glyphs.map(([, glyph]) => glyph), ["\u21d2", "\u229e"]);
+    });
+    test("a glyph's link shows the full reason in the pane", () => {
+      assert.ok(opened.some((row) => row.includes("check kept")), JSON.stringify(opened));
     });
   });
   server.close();

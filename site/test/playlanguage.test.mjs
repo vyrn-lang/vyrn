@@ -97,8 +97,8 @@ test("the proof template has a proved check, a kept one, and goals at the caret"
   const proved = why.functions.flatMap((f) => f.rows).find((r) => r.verb === "check proved");
   assert.ok(why.proofs.some(([line]) => line === proved.line));
   const glyphs = why.marks.filter(([line]) => line === proved.line).map(([, , label, hover]) => [label, hover]);
-  assert.ok(glyphs.some(([label, hover]) => label.startsWith("\u21d2") && /^```\n[^]+ proved, \d+ conjuncts?\*\*/.test(hover)), JSON.stringify(glyphs));
-  assert.ok(why.marks.some(([, , label, hover]) => label.startsWith("?") && hover.startsWith("**? check kept")), JSON.stringify(why.marks));
+  assert.ok(glyphs.some(([label, hover]) => label.startsWith("\u21d2") && hover.startsWith("**\u21d2 Always safe, no check needed**\n\n")), JSON.stringify(glyphs));
+  assert.ok(why.marks.some(([, , label, hover, more]) => label.startsWith("?") && hover.startsWith("**? Checked when this runs") && more === "Show full reason"), JSON.stringify(why.marks));
   const goal = goalAt(why.goals, ...cursor(src, "simp(append, ih)"));
   assert.match(goal.before[0].target, /append\(Cons\(h, t\), Nil\) == Cons\(h, t\)/);
   assert.deepEqual(goal.after, []);

@@ -100,7 +100,8 @@ export async function hoverHtml(play, text, project, line, col, diags, prose = d
 }
 
 // `ctx` answers for the tab `ed` shows: `api()`, `vyrn()` whether the compiler reads it, `project()`, `prose(doc)` as
-// markup, which is whole once `markdown()` is done, and `others(play)`, what it can import and the snippets.
+// markup, which is whole once `markdown()` is done, `others(play)`, what it can import and the snippets, `reveal(line)`, which goes to a
+// line, and `explain(line)`, which shows all the compiler says of one, if the page has a place for it.
 export function bindIntel(ed, ctx) {
   const vyrn = () => (ctx.vyrn() ? ctx.api() : null);
   let diags = [];
@@ -190,6 +191,21 @@ export function bindIntel(ed, ctx) {
     await ctx.markdown();
     if (mine !== hoverAsk) return;
     tip.innerHTML = `<div class="doc">${ctx.prose(hint.tip)}</div>`;
+    for (const a of tip.querySelectorAll('a[href^="#line="]')) {
+      a.addEventListener("click", (e) => {
+        e.preventDefault();
+        closeHover();
+        ctx.reveal(Number(a.hash.slice("#line=".length)));
+      });
+    }
+    if (ctx.explain) {
+      const more = Object.assign(document.createElement("button"), { type: "button", className: "more", textContent: hint.more });
+      more.addEventListener("click", () => {
+        closeHover();
+        ctx.explain(lineCol(ed.value, hint.at).line);
+      });
+      tip.append(more);
+    }
     over = hint;
     place(tip, ed.pointAt(hint.at), true);
   }
