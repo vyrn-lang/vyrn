@@ -1,0 +1,37 @@
+// An alias without `where` names any type, with arguments or without.
+
+import { print } from "std/io"
+
+type Vec4 = F32x4
+type Row = Array<Float32, 4>
+type Vec<N: UInt32> = Array<Float32, N>
+type Few<T> = SmallArray<T, 2>
+type Names<T> = Map<String, T>
+
+fn total<N: UInt32>(v: Array<Float32, N>) -> Float32 {
+    let mut s: Float32 = 0.0
+    for x in v { s += x }
+    return s
+}
+fn twice(v: Vec4) -> F32x4 { return v + v }
+fn count<T, N: UInt32>(v: SmallArray<T, N>) -> Int64 { return v.length }
+fn size<T>(m: Map<String, T>) -> Int64 { return m.length }
+
+fn main() -> Int64 {
+    let v: Vec4 = F32x4.splat(2.0)
+    print(twice(v).lane(0))
+    let n: Vec4 = v + F32x4.splat(1.0)
+    print((n + v).lane(1))
+    let r: Row = [1.0, 2.0, 3.0, 4.0]
+    print(total(r))
+    let w: Vec < 3 > = [1.0, 2.0, 3.0]
+    print(total(w))
+    print(w[2])
+    let mut f: Few<String> = ["a", "b"]
+    f.push("c")
+    print(count(f))
+    let mut m: Names<Int64> = [:]
+    m["x"] = 1
+    print(size(m))
+    return 0
+}

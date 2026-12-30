@@ -4086,17 +4086,15 @@ impl<'a> Checker<'a> {
             let name = DeclName(&t.name);
             return Err(cerr!(t.line, GenericRefinement, name, param = tp.name));
         }
-        // A transparent alias to `Option`, `Result`, `Map` or `Array`, so a
-        // codable one can be named for `fromJson`. No `where` clause: the
-        // elements carry their own.
-        let wrapper = match &t.base {
-            Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name),
-            Type::App(Head::Intrinsic(Intrinsic::Map), _) => Some("Map"),
-            Type::App(Head::Intrinsic(Intrinsic::Array), _)
-            | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => Some("Array"),
-            _ => None,
-        };
-        if wrapper.is_some() {
+        // An alias of a sum of the prelude or of a constructor the compiler
+        // supplies: `type Vec4 = Array<Float32, 4>`. No backend lowers the rule
+        // of a `where` over the rest.
+        let ruled = crate::types::is_sum_alias(&t.base)
+            || matches!(
+                t.base.intrinsic(),
+                Some(Intrinsic::Array | Intrinsic::ArrayN | Intrinsic::Map)
+            );
+        if ruled || t.predicate.is_none() && t.base.intrinsic().is_some() {
             self.ensure_type_exists(&t.base, t.line)?;
             if t.predicate.is_some() {
                 let value = std::iter::once(("value".to_string(), t.base.clone()));
@@ -10699,15 +10697,9 @@ impl<'a> Checker<'a> {
             Type::App(pn, pargs) if !pargs.is_empty() => {
                 let resolved;
                 let shape = match pn {
-                    Head::Intrinsic(
-                        Intrinsic::Array
-                        | Intrinsic::SmallArray
-                        | Intrinsic::Map
-                        | Intrinsic::Stream
-                        | Intrinsic::Task,
-                    ) => {
-                        resolved = crate::types::resolve(aty, self);
-                        &resolved
+                    Head::Intrinsic(_) => {
+                        resolved = crate::types::resolved(aty, self);
+                        &*resolved
                     }
                     _ => aty,
                 };

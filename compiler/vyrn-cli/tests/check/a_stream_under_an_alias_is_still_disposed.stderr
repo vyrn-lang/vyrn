@@ -1,0 +1,2 @@
+a_stream_under_an_alias_is_still_disposed.vyrn:3:10: `s` is a `S` and is never disposed
+  note: `Stream` declares `impl MustUse` and a `S` holds one, so the `S` must be handed on by name on every path: passed to a `consume` parameter, forwarded by returning it, or released with `drop s`, which releases what it holds
