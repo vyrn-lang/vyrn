@@ -1,0 +1,23 @@
+// A clause's call takes its type arguments from its arguments, as the body's
+// does, so a generic loop shows what it states at any type.
+fn same<T: Eq>(a: T, b: T) -> Bool {
+    return a == b
+}
+
+fn every<T: Eq>(xs: Array<T>, c: T) -> Bool where value ==> all(k in 0..xs.length, same(xs[k], c)) {
+    let mut i = 0
+    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, same(xs[k], c)) && decreases(xs.length - i) {
+        if !same(xs[i], c) {
+            return false
+        }
+        i += 1
+    }
+    return true
+}
+
+fn main() -> Int64 {
+    if every([1, 1], 1) && !every(["a", "b"], "a") {
+        return 0
+    }
+    return 1
+}

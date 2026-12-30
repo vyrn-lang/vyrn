@@ -700,6 +700,15 @@ const OPERANDS: &str = "@concat";
 /// The reserved callee of a structural copy.
 pub const COPY: &str = "@copy";
 
+/// [`COPY`] of a value that holds a type with an `impl Copy` of its own. Its row
+/// states no clause: that `copy` answers what it likes, so nothing shows that
+/// the copy is its receiver.
+pub const COPY_PARTS: &str = "@copyParts";
+
+/// `@copyFrom` of elements that hold a type with an `impl Copy` of its own,
+/// which states no clause either.
+pub const COPY_FROM_PARTS: &str = "@copyFromParts";
+
 /// The row [`builtin_rows`] holds for `name`. A routed name has a row per
 /// route; a generator host's build takes [`vyrn_frontend::loader::routed_builtin`]'s.
 pub fn builtin_row(name: &str, gen_host: bool) -> Option<&'static Spec> {
@@ -1248,51 +1257,26 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
         .collect()
 }
 
-/// The calls in `facts` whose solved type argument fails a bound of the
-/// callee's seeded row or intrinsic: `@Decodable` (`fromJson`) and `Show`
-/// (`print`, `toString`). A type parameter of the body satisfies `Show` where `outer`,
-/// the body's bounds, gives it. A type argument that fails as written (`Array<T>`) is named as
-/// written, so every instance gives one sentence.
-fn unbound(
-    facts: &NodeTypes<'_>,
-    own: &Ownership,
-    program: &Program,
-    outer: &vyrn_frontend::ast::Bounds,
-    sp: &Speech,
-) -> Vec<Said> {
+/// The calls in `facts` whose solved type argument fails `@Decodable`, the
+/// bound of `fromJson`'s row. The checker holds a call to every bound a
+/// protocol declares. A type argument that fails as written (`Array<T>`) is
+/// named as written, so every instance gives one sentence.
+fn unbound(facts: &NodeTypes<'_>, own: &Ownership, program: &Program, sp: &Speech) -> Vec<Said> {
     use vyrn_frontend::prelude::{signature, DECODABLE};
-    use vyrn_frontend::types;
-    let impls = &program.impls;
-    let show = Role::Show.name();
     let decls = own.proto.types();
     let fails = |t: &Type, bound: &str| {
-        let base = types::resolved(t, decls);
-        match bound {
-            DECODABLE => vyrn_frontend::codec::decodable(t, decls).is_err(),
-            _ if bound == show => match &*base {
-                Type::Param(p) => !(outer.get(p)).is_some_and(|bs| {
-                    (bs.iter()).any(|b| {
-                        vyrn_frontend::prelude::grants(&program.protocols, &b.protocol, show)
-                    })
-                }),
-                _ => types::show_dispatch(impls, t, &base).is_none() && !types::renders(&base),
-            },
-            _ => false,
-        }
+        bound == DECODABLE && vyrn_frontend::codec::decodable(t, decls).is_err()
     };
-    let sentence = |shown: &str, t: &Type, bound: &str| match bound {
-        DECODABLE => {
-            if let Some(p) = vyrn_frontend::any::inside(t, decls) {
-                return rule!(AnyUncoded, shown, p, ty = t.clone());
-            }
-            // The codec names the offender by its declaration where it has one.
-            let off = match vyrn_frontend::codec::decodable(t, decls) {
-                Err(off) => sp.name(&off),
-                Ok(()) => sp.ty(t).to_string(),
-            };
-            rule!(NotCodable, shown, off)
+    let sentence = |shown: &str, t: &Type| {
+        if let Some(p) = vyrn_frontend::any::inside(t, decls) {
+            return rule!(AnyUncoded, shown, p, ty = t.clone());
         }
-        _ => types::needs_show(shown, t),
+        // The codec names the offender by its declaration where it has one.
+        let off = match vyrn_frontend::codec::decodable(t, decls) {
+            Err(off) => sp.name(&off),
+            Ok(()) => sp.ty(t).to_string(),
+        };
+        rule!(NotCodable, shown, off)
     };
     facts
         .exprs
@@ -1324,13 +1308,13 @@ fn unbound(
                     .unwrap_or(t);
                 if [t, w]
                     .iter()
-                    .any(|t| *types::resolved(t, decls) == Type::Err)
+                    .any(|t| *vyrn_frontend::types::resolved(t, decls) == Type::Err)
                 {
                     return None;
                 }
                 bounds.get(tp)?.iter().map(|b| &b.protocol).find_map(|b| {
                     let named = [w, t].into_iter().find(|t| fails(t, b))?;
-                    Some(Said::of(e.line(), subject, sentence(shown, named, b)))
+                    Some(Said::of(e.line(), subject, sentence(shown, named)))
                 })
             })
         })
@@ -1750,11 +1734,9 @@ fn seeded<'a>(
                     &func,
                 )
                 .unwrap_or(None);
-                b.body.post = vyrn_frontend::core::check::Ensures::bounded(
-                    f,
-                    b.proto.types(),
-                    &program.orders,
-                );
+                let mut post = quantified(program, b.proto.types(), f);
+                b.instance(&mut post);
+                b.body.post = post;
                 b.body.bounded = !b.body.post.is_empty();
             }
             b.olds(&mut out);
@@ -1791,8 +1773,14 @@ fn seeded<'a>(
                         });
                     b.body.implied.extend(plain);
                 }
+                let atoms = b.body.implied.iter_mut();
+                let atoms = atoms.flat_map(|i| i.when.iter_mut().chain(&mut i.then));
+                solve_atoms(program, atoms, &|n| match n.index().checked_sub(1) {
+                    None => Some(f.ret.clone()),
+                    Some(k) => Some(f.params.get(k % f.params.len().max(1))?.ty.clone()),
+                });
             }
-            if !f.proof.is_empty() {
+            if !f.proof.is_empty() || b.body.bounded {
                 let decls = b.proto.types();
                 let opaque = vyrn_frontend::core::check::opaques(f, decls, &program.orders);
                 let facts = vyrn_frontend::core::check::requirements(f, decls, &program.orders);
@@ -1823,6 +1811,7 @@ fn seeded<'a>(
                 .cloned()
                 .collect();
             b.body.implied_fns = implied_fns(program, &implied, &needs);
+            b.body.claims = crate::claims::of(program, &b.body.implied_fns);
             b.body.called = called_posts(program, b.proto.types(), &b.body);
             if !f.proof.is_empty() || b.body.bounded || program.proved.contains(&b.body.file) {
                 b.body.ensured = ensured(program, b.proto.types(), &b.body);
@@ -1844,7 +1833,7 @@ fn seeded<'a>(
             b.body.stmts = out;
         }
         Source::Globals(_) => {
-            for g in &program.globals {
+            for g in program.globals.iter().filter(|g| g.held.is_none()) {
                 let v = b.val_at(&g.init, g.ty.as_ref(), g.line, &mut out)?;
                 out.push(St::Store {
                     place: Place::Global(g.name.clone()),
@@ -2041,7 +2030,8 @@ struct Frame {
     /// The owning temporaries evaluated for a consumer that has not run yet,
     /// which a `?` in a later operand releases on its failure exit
     /// ([`Builder::leave_try`]). An `rhs` and a join arm truncate it to its
-    /// length at entry; a statement and a lambda frame start it empty.
+    /// length at entry, and so does a statement: one of an inlined projection
+    /// runs inside an expression. A lambda frame starts it empty.
     held: Vec<Name>,
     /// The check `rhs` owes a record literal of a validated type, with its
     /// line: [`Builder::bind`] states it after the literal's row.
@@ -2164,9 +2154,8 @@ impl<'a> Builder<'a> {
             placed.entry((r.exit, r.site)).or_default().push(r);
         }
         let sp = program.spellings.speech(file.as_deref());
-        let none = vyrn_frontend::ast::Bounds::default();
         let (refused, mistyped) = (
-            unbound(facts, own, program, bounds.unwrap_or(&none), &sp),
+            unbound(facts, own, program, &sp),
             judged(facts, own, &sp, islanded(program)),
         );
         let consts = match source {
@@ -2221,6 +2210,8 @@ impl<'a> Builder<'a> {
                 laws: Vec::new(),
                 heads: Vec::new(),
                 implied_fns: Vec::new(),
+                starts: Vec::new(),
+                claims: Vec::new(),
                 before: None,
                 promises: Vec::new(),
                 stmts: Vec::new(),
@@ -2260,7 +2251,7 @@ impl<'a> Builder<'a> {
     }
 
     fn name(&mut self, source: impl Into<String>, ty: Type, releases: bool, line: usize) -> Name {
-        let (heap, linear, runs) = self.proto.name_facts(&ty, self.names);
+        let (heap, linear, runs, copies) = self.proto.name_facts(&ty, self.names);
         self.body.names.push(NameInfo {
             releases,
             heap,
@@ -2268,6 +2259,7 @@ impl<'a> Builder<'a> {
             stmt: self.frame.stmt,
             linear,
             runs,
+            copies,
             ..NameInfo::plain(source.into(), ty, line)
         });
         Name((self.body.names.len() - 1) as u32)
@@ -2870,10 +2862,10 @@ impl<'a> Builder<'a> {
             self.stmt(s, out)?;
         }
         let cond = self.read_val(&p.miss, out)?;
-        // The true edge is the miss: the source's `else`, the plan's edge 1.
+        // The true edge is the miss: the source's `else`, the branch's edge 0.
         let mut miss = Vec::new();
         self.block(else_block, &mut miss)?;
-        self.edge_drops(sid, 1, &mut miss)?;
+        self.edge_drops(sid, 0, &mut miss)?;
         let mut hit = Vec::new();
         let mark = self.frame.scope.len();
         for s in &p.hit {
@@ -2894,7 +2886,7 @@ impl<'a> Builder<'a> {
             }
         }
         self.block(then_block, &mut hit)?;
-        self.edge_drops(sid, 0, &mut hit)?;
+        self.edge_drops(sid, 1, &mut hit)?;
         self.frame.scope.truncate(mark);
         out.push(St::If {
             cond,
@@ -3417,10 +3409,38 @@ impl<'a> Builder<'a> {
         names
     }
 
+    /// Gives each call of the quantifiers `qs` the type arguments of the
+    /// instance the body is.
+    fn instance(&self, qs: &mut [vyrn_frontend::core::check::Bounded]) {
+        let Some(subst) = self.statics.filter(|s| !s.is_empty() && !qs.is_empty()) else {
+            return;
+        };
+        let subst = subst.iter().map(|(p, b)| (p.clone(), b.clone())).collect();
+        qs.iter_mut().for_each(|q| q.instance(&subst));
+    }
+
     /// The invariant `e` of the `while` on `line` with body `body`, over the
     /// names in scope at the loop's head; `None` where the checker refused it.
     fn invariant(&mut self, e: &Expr, body: &Block, line: usize) -> Option<Box<Invariant>> {
-        let names = self.clause_names(e);
+        let mut names = self.clause_names(e);
+        for p in vyrn_frontend::core::check::olds_in(e) {
+            let of = |n: &Name| self.body.names[n.index()].source == p;
+            let Some(param) = self.body.params.iter().copied().find(of) else {
+                continue;
+            };
+            let said = vyrn_frontend::core::check::old_name(&p);
+            let known = self.body.starts.iter().find(|(q, _)| *q == param);
+            let start = match known {
+                Some((_, n)) => *n,
+                None => {
+                    let ty = self.body.names[param.index()].ty.clone();
+                    let n = self.name(&said, ty, false, line);
+                    self.body.starts.push((param, n));
+                    n
+                }
+            };
+            names.push((said, start));
+        }
         let typed: Vec<(String, Type)> = (names.iter())
             .map(|(s, n)| (s.clone(), self.body.names[n.index()].ty.clone()))
             .collect();
@@ -3440,7 +3460,13 @@ impl<'a> Builder<'a> {
         )
         .ok()?;
         let at = |j: usize| names.get(j).map(|(_, n)| Val::Name(*n));
-        let inv = inv.with(&at).map(Box::new)?;
+        let mut inv = inv.with(&at).map(Box::new)?;
+        let names = &self.body.names;
+        let ty = |n: Name| names.get(n.index()).map(|n| n.ty.clone());
+        let callee = |n: &str| signature(self.program, n);
+        (inv.bounded.iter_mut()).for_each(|q| q.solve(&callee, &ty));
+        solve_atoms(self.program, inv.opaque.iter_mut(), &ty);
+        self.instance(&mut inv.bounded);
         self.body.bounded |= !inv.bounded.is_empty();
         Some(inv)
     }
@@ -4271,11 +4297,11 @@ impl<'a> Builder<'a> {
     }
 
     fn stmt(&mut self, s: &'a Stmt, out: &mut Vec<St>) -> Result<(), Gap> {
-        let held = std::mem::take(&mut self.frame.held);
+        let held = self.frame.held.len();
         let outer = std::mem::replace(&mut self.frame.stmt, s.id());
         let r = self.stmt_rows(s, out);
         self.frame.stmt = outer;
-        self.frame.held = held;
+        self.frame.held.truncate(held);
         r?;
         match self.frame.owed.take() {
             Some((to, line)) => gap_d("an unbound check of a record refinement type", &to, line),
@@ -4350,16 +4376,20 @@ impl<'a> Builder<'a> {
         };
         let global = self.in_module_state(read);
         let union = annotation.filter(|t| self.crosses(&ty, t));
+        let operand = name.starts_with(vyrn_frontend::project::OPERAND);
         if check.is_none()
             && union.is_none()
             && !copied
-            && (global || !matches!(read, Expr::Var { .. }))
+            && (global || operand && moved || !matches!(read, Expr::Var { .. }))
             && is_place_read(read)
             && !self.forces(read)
         {
             let mark = self.frame.after.len();
             let place = self.place(read, out)?;
             let n = self.name(name, ty.clone(), false, line);
+            if operand {
+                self.body.names[n.index()].path = self.reader_path(read);
+            }
             let rhs = Rhs::Read(place);
             self.body.names[n.index()].not_owned =
                 self.report_reason(&rhs, &ty, false, false, self.lends(read));
@@ -4622,12 +4652,13 @@ impl<'a> Builder<'a> {
                 let mentions = vyrn_frontend::ast::mentions_place(value, name);
                 let fresh_str = self.fresh_str(&ty, value);
                 let handed_back = mentions && !fresh_str && !self.store_is_fresh(value, name);
-                let releases = !handed_back && self.own.placed.stores.contains_key(&sid);
+                let fresh = n.is_none() && self.fresh_state(name);
+                let releases = !handed_back && !fresh && self.own.placed.stores.contains_key(&sid);
                 // Module state owns what it holds and nothing may `consume`
                 // it, so a store into one releases what it replaces whenever
                 // that owns heap.
                 let (place, owes) = match n {
-                    None => (Place::Global(name.clone()), self.owns(&ty)),
+                    None => (Place::Global(name.clone()), self.owns(&ty) && !fresh),
                     Some(n) => (Place::Name(n), self.slot_owns(n)),
                 };
                 // The hand-back comes before the place's obligation: a name
@@ -4763,7 +4794,23 @@ impl<'a> Builder<'a> {
             } => {
                 let invariant = (invariant.as_ref()).and_then(|e| self.invariant(e, body, *line));
                 let mut l = Vec::new();
-                let c = self.condition(cond, "while", *line, &mut l)?;
+                let scope = self.frame.scope.len();
+                let mut c = self.condition(cond, "while", *line, &mut l)?;
+                // What the condition binds ends before the branch on it.
+                let binds = |(_, n): &(String, Name)| self.body.names[n.index()].releases;
+                if self.frame.scope[scope..].iter().any(binds) {
+                    let res = self.temp(Type::Bool, *line);
+                    l.push(stored_in(res, c, *line));
+                    c = Val::Name(res);
+                    self.drops_at(Exit::Block, sid, &mut l)?;
+                    let body = std::mem::take(&mut l);
+                    l.push(St::Block {
+                        site: sid,
+                        body,
+                        memory: Memory::Around,
+                    });
+                }
+                self.frame.scope.truncate(scope);
                 // The condition's exit is a `break` keyed by the loop's node,
                 // so the join after the loop states its drops (Rule N).
                 let mut stop = Vec::new();
@@ -5153,7 +5200,16 @@ impl<'a> Builder<'a> {
             Stmt::Expr(e, _) => {
                 let ty = self.ty_of(e).map_or(Type::Unit, Cow::into_owned);
                 let rhs = self.rhs(e, out)?;
-                if self.owns(&ty) || self.frame.owed.is_some() {
+                // A made layout is built in the place of a name.
+                let made = matches!(
+                    rhs,
+                    Rhs::Make(..)
+                        | Rhs::Call {
+                            kind: Callee::Ctor,
+                            ..
+                        }
+                );
+                if self.owns(&ty) || self.frame.owed.is_some() || made {
                     let owns = self.owns(&ty);
                     let t = self.temp(ty, e.line());
                     self.quote(t, e);
@@ -5423,30 +5479,28 @@ impl<'a> Builder<'a> {
             return Ok(());
         };
         for row in ers.iter().filter(|r| r.edge == edge) {
-            let EdgeRow { name, holes, .. } = row;
+            let EdgeRow {
+                name, path, holes, ..
+            } = row;
             // `d.line`: a sub-place the other edge took, released on this one
             // as a take into a temporary dropped at once, so the kernel sees
             // the hole.
-            let mut parts = name.split('.');
-            let root = parts.next().unwrap_or_default();
             // The innermost of the spelling may be the arm's own binder.
             let owed = |n: &Name| self.body.names[n.index()].hides == row.hides;
-            let Some(n) = self.bound_as(root).find(owed) else {
+            let Some(n) = self.bound_as(name).find(owed) else {
                 return gap_d("an edge release of a name out of scope", name, 0);
             };
             let mut place = Place::Name(n);
             let mut ty = self.body.names[n.index()].ty.clone();
-            let mut sub = false;
-            for f in parts {
+            for f in path {
                 ty = self.field_ty(&ty, f, 0)?;
-                place = Place::Field(Box::new(place), f.to_string());
-                sub = true;
+                place = Place::Field(Box::new(place), f.clone());
             }
             let at = Site::Edge(join, edge);
-            if sub {
+            if !path.is_empty() {
                 let t = self.temp(ty, self.body.names[n.index()].line);
                 // Spelled as the sub-place, so a reader gets the row's name.
-                self.body.names[t.index()].source = name.clone();
+                self.body.names[t.index()].source = format!("{name}.{}", path.join("."));
                 out.push(St::Let(t, Rhs::Take(place)));
                 out.push(St::Drop(t, at, 0, None));
             } else {
@@ -6677,8 +6731,9 @@ impl<'a> Builder<'a> {
             };
             self.frame.held.truncate(held);
             let mut body = Vec::new();
-            let mark = self.frame.scope.len();
+            let alias = self.frame.scope.len();
             self.alias(&arm.alias);
+            let mark = self.frame.scope.len();
             match (&arm.body, res) {
                 (ArmBody::Expr(e), Some(res)) => {
                     let v = self.val(e, &mut body)?;
@@ -6700,16 +6755,22 @@ impl<'a> Builder<'a> {
             if let Some((_, site)) = cond {
                 self.edge_drops(site, 0, &mut body)?;
             }
-            self.frame.scope.truncate(mark);
-            chain.push((test, cond, body));
+            // What the arm's value binds ends at the edge that runs it, which
+            // for the last arm is stated below.
+            let binds = self.frame.scope.split_off(mark);
+            self.frame.scope.truncate(alias);
+            chain.push((test, cond, body, binds));
         }
+        let mark = self.frame.scope.len();
         let mut rest = Vec::new();
-        for (mut test, cond, body) in chain.into_iter().rev() {
+        for (mut test, cond, body, binds) in chain.into_iter().rev() {
             let Some((cond, site)) = cond else {
                 rest = body;
+                self.frame.scope.extend(binds);
                 continue;
             };
             self.edge_drops(site, 1, &mut rest)?;
+            self.frame.scope.truncate(mark);
             test.push(St::If {
                 cond,
                 then: body,
@@ -7355,6 +7416,13 @@ impl<'a> Builder<'a> {
             }
         }
         Ok(v)
+    }
+
+    /// Whether `name` is module state this program stores once, over nothing.
+    fn fresh_state(&self, name: &str) -> bool {
+        let fresh = Some(vyrn_frontend::ast::Held::Fresh);
+        let globals = &self.program.globals;
+        globals.iter().any(|g| g.name == name && g.held == fresh)
     }
 
     /// Whether a store whose value mentions the place it writes into hands
@@ -8260,7 +8328,7 @@ impl<'a> Builder<'a> {
     /// its key. Captures are borrowed inputs and parameters are `read`.
     /// The plan keys its bindings' rows by the lambda's nodes
     /// under the enclosing function's id. An expression body is a `return`
-    /// at no site, so a name still held there is refused, not placed.
+    /// at the expression.
     fn lambda_frame(&mut self, e: &'a Expr, caps: &[Val]) -> Result<String, Gap> {
         let Expr::Lambda {
             params,
@@ -8347,6 +8415,8 @@ impl<'a> Builder<'a> {
                 laws: Vec::new(),
                 heads: Vec::new(),
                 implied_fns: Vec::new(),
+                starts: Vec::new(),
+                claims: Vec::new(),
                 before: None,
                 promises: Vec::new(),
                 stmts: Vec::new(),
@@ -8403,13 +8473,7 @@ impl<'a> Builder<'a> {
             LambdaBody::Expr(x) => self.val(x, &mut stmts).and_then(|v| {
                 let ret = self.frame.ret.clone();
                 let v = self.fit(v, ret.as_ref(), *line, &mut stmts)?;
-                stmts.push(St::Return {
-                    value: Some(v),
-                    site: NodeId::NONE,
-                    is_try: false,
-                    line: *line,
-                });
-                Ok(())
+                self.return_exit(Some(v), x.id(), *line, &mut stmts)
             }),
         };
         cut(&mut stmts);
@@ -8735,7 +8799,13 @@ impl<'a> Builder<'a> {
         let copied = self.answered(Role::Copy, e);
         let (callee, kind, solved) = match copied {
             Some((id, f, solved)) => (f, Callee::Fn(id), solved),
-            None => (COPY.to_string(), Callee::Reserved, Vec::new()),
+            None => {
+                let row = match self.copies_by_impl(e)? {
+                    true => COPY_PARTS,
+                    false => COPY,
+                };
+                (row.to_string(), Callee::Reserved, Vec::new())
+            }
         };
         Ok(Rhs::Call {
             callee,
@@ -8747,6 +8817,11 @@ impl<'a> Builder<'a> {
             targets: Vec::new(),
             awaits: None,
         })
+    }
+
+    /// Whether a copy of the value of `e` runs an `impl Copy` of a part.
+    fn copies_by_impl(&self, e: &Expr) -> Result<bool, Gap> {
+        Ok(self.proto.runs_copy(&*self.ty_of(e)?))
     }
 
     /// Whether `e` is a heap element of a temporary (`pieces()[0]`) or a
@@ -8973,26 +9048,17 @@ impl<'a> Builder<'a> {
         out: &mut Vec<St>,
     ) -> Result<Rhs, Gap> {
         let res = self.temp(Type::Bool, line);
-        let store = |value| St::Store {
-            place: Place::Name(res),
-            value,
-            old: Old::Nothing,
-            line,
-            col: 0,
-            site: Site::None,
-            releases: false,
-            holes: Vec::new(),
-        };
+        let store = |value| stored_in(res, value, line);
         // The left operand runs where the expression does, and the emitter
         // drains its temporaries at the operator (`Fn_::binary`).
         self.frame.drain += 1;
         let cond = self.read_val(lhs, out)?;
-        let mark = self.frame.after.len();
+        let (mark, scope) = (self.frame.after.len(), self.frame.scope.len());
         let mut taken = Vec::new();
         let v = self.read_val(rhs, &mut taken)?;
         taken.push(store(v));
         // The right operand's temporaries are released on its edge, the only
-        // path that evaluates it.
+        // path that evaluates it, and what it binds ends there.
         self.drop_since(mark, &mut taken);
         self.frame.drain -= 1;
         let decided = vec![store(Val::Lit(Lit::Bool(op == BinOp::Or)))];
@@ -9003,6 +9069,7 @@ impl<'a> Builder<'a> {
         };
         self.edge_drops(site, 0, &mut then)?;
         self.edge_drops(site, 1, &mut els)?;
+        self.frame.scope.truncate(scope);
         out.push(St::If {
             cond,
             then,
@@ -9439,6 +9506,7 @@ impl<'a> Builder<'a> {
                 let mark = self.body.names.len();
                 let held = self.frame.held.len();
                 let mut t = Vec::new();
+                let scope = self.frame.scope.len();
                 let tv = self.val(then_branch, &mut t)?;
                 let tv = self.fit(tv, Some(&ty), *line, &mut t)?;
                 let mut aliased = self.alias_out(then_branch, &tv, mark);
@@ -9454,6 +9522,7 @@ impl<'a> Builder<'a> {
                     holes: Vec::new(),
                 });
                 self.edge_drops(site, 0, &mut t)?;
+                self.frame.scope.truncate(scope);
                 let mut f = Vec::new();
                 self.frame.held.truncate(held);
                 match else_branch {
@@ -9473,6 +9542,7 @@ impl<'a> Builder<'a> {
                             holes: Vec::new(),
                         });
                         self.edge_drops(site, 1, &mut f)?;
+                        self.frame.scope.truncate(scope);
                         self.join_borrows(res, &[then_v, else_v]);
                         if let Some(a) = aliased {
                             self.frame.loop_aliased.insert(res, a);
@@ -10599,6 +10669,12 @@ impl<'a> Builder<'a> {
                     .unwrap_or_default();
                 (name.to_string(), kind, solved)
             }
+            None if name == COPY && self.copies_by_impl(&args[0])? => {
+                (COPY_PARTS.to_string(), kind, Vec::new())
+            }
+            None if name == "@copyFrom" && self.copies_by_impl(&args[1])? => {
+                (COPY_FROM_PARTS.to_string(), kind, Vec::new())
+            }
             None => (name.to_string(), kind, Vec::new()),
         };
         Ok(Rhs::Call {
@@ -10782,7 +10858,9 @@ impl<'a> Builder<'a> {
                     }
                     Some(_) => value,
                     None if self.concrete_fn(v) => Target::Fn(v.clone()),
-                    None => return Vec::new(),
+                    None if self.declared(v).is_some() => return Vec::new(),
+                    // Module state.
+                    None => value,
                 },
                 _ => value,
             };
@@ -11390,7 +11468,7 @@ fn bind_call(
 /// The declared `release` bodies the row `s` runs where it stands: a drop or
 /// a release row runs its name's, and a store runs those of the value it
 /// displaces, which has the stored value's type.
-pub fn runs<'a>(s: &St, names: &'a [NameInfo]) -> &'a [String] {
+pub fn released<'a>(s: &St, names: &'a [NameInfo]) -> &'a [String] {
     let n = match s {
         St::Drop(n, ..) | St::Row { name: n, .. } => *n,
         St::Store {
@@ -11401,6 +11479,56 @@ pub fn runs<'a>(s: &St, names: &'a [NameInfo]) -> &'a [String] {
         _ => return &[],
     };
     &names[n.index()].runs
+}
+
+/// Hands `f` each name whose value the row `s` copies where it stands: the
+/// result of a copy, the keys a map hands out and the elements an inline array
+/// does, the key a tally may insert, and each capture of a closure that may
+/// outlive its frame, whose block holds copies.
+pub fn copied<'a>(s: &St, names: &'a [NameInfo], f: &mut dyn FnMut(&'a NameInfo)) {
+    let of = |v: &Val| match v {
+        Val::Name(n) => Some(&names[n.index()]),
+        Val::Lit(_) => None,
+    };
+    let St::Let(n, rhs) = s else { return };
+    match rhs {
+        Rhs::Call {
+            callee,
+            args,
+            kind: Callee::Builtin | Callee::Reserved,
+            ..
+        } => match (callee.as_str(), args.as_slice()) {
+            (COPY | COPY_PARTS | "@copyFrom" | COPY_FROM_PARTS | "@keys" | "@toArray", _) => {
+                f(&names[n.index()])
+            }
+            ("@tally", [_, (Arg::Val(k), _), ..]) => of(k).into_iter().for_each(f),
+            _ => {}
+        },
+        Rhs::Prim(Op::Closure(_), vs, _) | Rhs::Make(Ctor::Closure(_), vs)
+            if names[n.index()].closure_reads.is_some() =>
+        {
+            vs.iter().filter_map(of).for_each(f)
+        }
+        _ => {}
+    }
+}
+
+/// [`copied`] of each row of the frame `b`, where a name's copy runs a function.
+/// A frame with no such name is not walked, so it allocates nothing.
+pub fn each_copied<'a>(b: &'a Body, f: &mut dyn FnMut(&'a NameInfo)) {
+    if b.names.iter().any(|i| !i.copies.is_empty()) {
+        rows(&b.stmts).for_each(|(s, _)| copied(s, &b.names, f));
+    }
+}
+
+/// The functions the row `s` runs beside its callee: the declared releases of
+/// what it releases ([`released`]) and what a copy it makes runs ([`copied`]).
+pub fn runs<'a>(s: &St, names: &'a [NameInfo]) -> Vec<&'a str> {
+    let mut out: Vec<&str> = released(s, names).iter().map(String::as_str).collect();
+    copied(s, names, &mut |i| {
+        out.extend(i.copies.iter().map(String::as_str))
+    });
+    out
 }
 
 /// Each name a `let` of `ss` binds, at the row of `ss` its extent ends at.
@@ -11609,7 +11737,9 @@ fn plan_holes(holes: &[String]) -> Vec<String> {
 /// Adds `row` to the releases of a join where it has none of the same binding,
 /// sub-place and edge, and says whether it did.
 fn owe_edge(rows: &mut Vec<EdgeRow>, row: EdgeRow) -> bool {
-    let same = |r: &EdgeRow| (&r.name, r.hides, r.edge) == (&row.name, row.hides, row.edge);
+    let same = |r: &EdgeRow| {
+        (&r.name, &r.path, r.hides, r.edge) == (&row.name, &row.path, row.hides, row.edge)
+    };
     if rows.iter().any(same) {
         return false;
     }
@@ -11646,6 +11776,7 @@ fn fold_facts(body: &Body, proto: &Owned, out: &mut Facts) {
                     let info = &body.names[n.index()];
                     let row = EdgeRow {
                         name: info.source.clone(),
+                        path: Vec::new(),
                         hides: info.hides,
                         edge: *edge,
                         holes: plan_holes(body.drop_holes(*n, holes)),
@@ -11861,6 +11992,78 @@ fn requires(
     out
 }
 
+/// The type parameters and the parameters' types of the generic function
+/// linked as `name`.
+fn signature(program: &Program, name: &str) -> Option<(Vec<String>, Vec<Type>)> {
+    let f = program.functions.iter().find(|f| f.name == name)?;
+    if f.type_params.is_empty() {
+        return None;
+    }
+    let tys = f.params.iter().map(|p| p.ty.clone()).collect();
+    Some((
+        f.type_params.iter().map(|t| t.name.to_string()).collect(),
+        tys,
+    ))
+}
+
+/// Gives each call of a function to `Prop` in `atoms` that writes no type
+/// arguments the ones its arrays give: `ty` answers the type of a name.
+fn solve_atoms<'a>(
+    program: &Program,
+    atoms: impl Iterator<Item = &'a mut vyrn_frontend::core::check::Stated>,
+    ty: &dyn Fn(Name) -> Option<Type>,
+) {
+    use vyrn_frontend::core::check::{Head, Term};
+    for st in atoms {
+        let Head::Call(name, ts) = &mut st.atom.head else {
+            continue;
+        };
+        let f = program.functions.iter().find(|f| f.name == *name);
+        let Some(f) = f.filter(|f| ts.is_empty() && f.ret == Type::PROP) else {
+            continue;
+        };
+        let mut sub = HashMap::new();
+        for (p, a) in f.params.iter().zip(&st.atom.args) {
+            let Term::Side(s) = a else { continue };
+            let of = s
+                .alone()
+                .filter(|o| o.part.is_none())
+                .and_then(|o| match o.of {
+                    Val::Name(n) => ty(n),
+                    Val::Lit(_) => None,
+                });
+            // An array reads as the list of its elements.
+            let elem = of.as_ref().and_then(Type::array_of);
+            if let (Some(t), Type::App(_, xs)) = (elem, &p.ty) {
+                if let [vyrn_frontend::ast::Arg::Type(x)] = &xs[..] {
+                    vyrn_frontend::types::solve_param(x, t, &mut sub);
+                }
+            }
+        }
+        let solved = f.type_params.iter().map(|p| sub.get(&*p.name).cloned());
+        if let Some(solved) = solved.collect::<Option<Vec<_>>>() {
+            *ts = solved;
+        }
+    }
+}
+
+/// The bounded quantifiers of `f`'s result clause, each call at its type
+/// arguments.
+fn quantified(
+    program: &Program,
+    decls: &HashMap<String, TypeDecl>,
+    f: &vyrn_frontend::ast::Function,
+) -> Vec<vyrn_frontend::core::check::Bounded> {
+    let mut post = vyrn_frontend::core::check::Ensures::bounded(f, decls, &program.orders);
+    let ty = |n: Name| match n.index().checked_sub(1) {
+        None => Some(f.ret.clone()),
+        Some(k) => Some(f.params.get(k)?.ty.clone()),
+    };
+    let callee = |n: &str| signature(program, n);
+    post.iter_mut().for_each(|q| q.solve(&callee, &ty));
+    post
+}
+
 /// The bounded quantifiers of the result clause of each declared function
 /// `body` calls, or an implication of its result clause names, that states
 /// one ([`Body::called`]).
@@ -11892,7 +12095,7 @@ fn called_posts(
             continue;
         }
         let post = match f.ret_clause {
-            Some(_) => vyrn_frontend::core::check::Ensures::bounded(f, decls, &program.orders),
+            Some(_) => quantified(program, decls, f),
             None => Vec::new(),
         };
         if !post.is_empty() || required {
@@ -11903,10 +12106,18 @@ fn called_posts(
         let Some(f) = program.functions.get(g.index()) else {
             continue;
         };
-        if out.iter().any(|(h, _)| h == g) || f.ret_clause.is_none() {
+        if out.iter().any(|(h, _)| h == g) {
             continue;
         }
-        let post = vyrn_frontend::core::check::Ensures::bounded(f, decls, &program.orders);
+        // A function to `Prop` runs nowhere and states no clause: its value
+        // is what its theorems show.
+        if f.ret == Type::PROP {
+            out.push((*g, Vec::new()));
+        }
+        if f.ret_clause.is_none() {
+            continue;
+        }
+        let post = quantified(program, decls, f);
         if !post.is_empty() {
             out.push((*g, post));
         }
@@ -12134,7 +12345,7 @@ fn typed(
     top: &Body,
     file: &Option<vyrn_frontend::ast::Name>,
     as_written: bool,
-    decl: Option<FnId>,
+    decl: Option<&vyrn_frontend::ast::Function>,
 ) -> bool {
     let global_mutable = |g: &str| program.globals.iter().any(|d| d.name == g && d.mutable);
     let global_ty = |g: &str| global_ty(program, own, g);
@@ -12160,6 +12371,7 @@ fn typed(
     let mut found = crate::typed::stores(top, &rules, seen);
     found.extend(crate::typed::loops(top, seen));
     found.extend(crate::lanes::refused(top));
+    found.extend(crate::typed::copies(top, &own.proto));
     found.extend(crate::typed::logic_values(top, &|t| program.logic_type(t)));
     // One sentence per line: a declaration's predicate is also the body
     // of its constructor, and the instances of a generic function share
@@ -12178,14 +12390,17 @@ fn typed(
     let std = file
         .as_deref()
         .is_some_and(|k| std_keys(program).contains(k));
-    let clause = !std && proves(top, &ruled);
     let mut unshown: Vec<(Diagnostic, Raises)> = Vec::new();
     // A quantifier is no run-time check, so a body that states one is
     // proved by `vcgen` as a body with a `proof` block is.
-    // A generic function's body as written has no row of its own: its
-    // declaration names the function.
-    let written = (decl.or(top.id)).and_then(|g| program.functions.get(g.index()));
-    let cased = written.filter(|f| as_written && !std && (!f.proof.is_empty() || top.bounded));
+    let named = || program.functions.get(top.id?.index());
+    let written = decl.or_else(named);
+    let cased = written.filter(|f| !std && (!f.proof.is_empty() || top.bounded));
+    // The proof of a generic body as written knows nothing of its type
+    // arguments, so it is the proof of every instance.
+    let instance = cased.is_some() && !as_written;
+    let cased = cased.filter(|_| as_written);
+    let clause = !std && !instance && proves(top, &ruled);
     // A call that breaks the result clause, refused with the call, which the
     // logic kernel confirms.
     let falsified = |r: crate::vcgen::Refuted| {
@@ -12213,10 +12428,8 @@ fn typed(
         for f in body.frames() {
             for (s, _) in rows(&f.stmts) {
                 let St::Check(c) = s else { continue };
-                if c.verdict == Verdict::Proved
-                    || c.rule == Raises::Near
-                    || !(proved || c.rule.proof())
-                {
+                let asked = if c.rule.proof() { !instance } else { proved };
+                if c.verdict == Verdict::Proved || c.rule == Raises::Near || !asked {
                     continue;
                 }
                 let why = crate::insight::said(&c.why, f, &named);
@@ -12465,6 +12678,8 @@ fn refuse_gap(g: Gap, file: &Option<vyrn_frontend::ast::Name>, body: &str, r: &m
 #[derive(Default)]
 struct Refused {
     kernel: Vec<Refusal>,
+    /// What [`World::passed`] holds.
+    passed: HashMap<FnId, Vec<String>>,
     typed: Vec<Diagnostic>,
     /// The statements the typed judgment refused.
     seen: std::collections::HashSet<NodeId>,
@@ -12686,50 +12901,52 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 m.as_deref().is_some_and(|k| std.contains(k))
             };
             let served_jobs = (states.iter().filter(|s| s.answered().is_some())).map(|s| &s.job);
-            let mut foreign: Vec<bool> = refs.iter().map(|b| lazy(&b.file)).collect();
-            foreign.resize(judged.frames.len(), false);
+            let mut files: Vec<_> = refs.iter().map(|b| &b.file).collect();
+            files.resize(judged.frames.len(), &None);
             for ((job, at), (_, frames)) in served_jobs.clone().zip(served_at).zip(&late) {
-                foreign[*at..*at + frames.len()].fill(lazy(job.module()));
+                files[*at..*at + frames.len()].fill(job.module());
             }
+            let foreign: Vec<bool> = files.iter().map(|f| lazy(f)).collect();
             let sources = crate::effects::Sources {
                 bodies: refs,
+                files: &files,
                 foreign: &foreign,
                 decls: own.proto.types(),
             };
             // The waiting rules and the bounds of `effects` clauses over every frame, built,
             // served or alone. The memo keeps none of their refusals, because they read the
             // judgment.
+            let file =
+                |f: &Option<vyrn_frontend::ast::Name>, body: &str| (f.clone(), body.to_string());
+            let say = |out: &mut Vec<Refusal>, (file, body), line: usize, rule: Rule| {
+                let mut d = Diagnostic::refusal(line, 0, "check", rule).in_file(file);
+                // A callee of `std/task` is linked as `task$sleep`.
+                d.speak(&program.spellings);
+                // The instances of a generic function share their lines.
+                let same = |r: &Refusal| {
+                    let o = &r.diagnostic;
+                    (&o.file, o.line, &o.message) == (&d.file, d.line, &d.message)
+                };
+                if !out.iter().any(same) {
+                    out.push(Refusal {
+                        diagnostic: d,
+                        body,
+                    });
+                }
+            };
             let mut rules =
-                |i: usize, at: Waiting, file: &Option<vyrn_frontend::ast::Name>, body: &str| {
-                    let say = |out: &mut Vec<Refusal>, line: usize, rule: Rule| {
-                        let mut d =
-                            Diagnostic::refusal(line, 0, "check", rule).in_file(file.clone());
-                        // A callee of `std/task` is linked as `task$sleep`.
-                        d.speak(&program.spellings);
-                        // The instances of a generic function share their lines.
-                        let same = |r: &Refusal| {
-                            let o = &r.diagnostic;
-                            (&o.file, o.line, &o.message) == (&d.file, d.line, &d.message)
-                        };
-                        if !out.iter().any(same) {
-                            let body = body.to_string();
-                            out.push(Refusal {
-                                diagnostic: d,
-                                body,
-                            });
-                        }
-                    };
+                |i: usize, at: Waiting, f: &Option<vyrn_frontend::ast::Name>, body: &str| {
                     for (line, rule) in judged.wait_rules(i, at, &foreign) {
-                        say(&mut waiting, line, rule);
+                        say(&mut waiting, file(f, body), line, rule);
                     }
                     for (line, rule) in judged.lend_rules(i) {
-                        say(&mut waiting, line, rule);
+                        say(&mut waiting, file(f, body), line, rule);
                     }
                     for (line, rule) in judged.bound_rules(i, &sources) {
-                        say(&mut bounds, line, rule);
+                        say(&mut bounds, file(f, body), line, rule);
                     }
                     for (line, rule) in judged.lane_rules(i, &sources) {
-                        say(&mut bounds, line, rule);
+                        say(&mut bounds, file(f, body), line, rule);
                     }
                 };
             for (i, b) in refs.iter().enumerate() {
@@ -12743,6 +12960,23 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             let first = judged.frames.len() - alone.len();
             for (k, e) in inits.iter().filter(|e| e.3.is_ok()).enumerate() {
                 rules(first + k, Waiting::Initializer, e.1, e.2);
+            }
+            // Each function that states its own effects, at its declaration: a generic
+            // one once, by its first instance that does more.
+            let mut told: HashSet<&str> = HashSet::new();
+            let built = (states.iter().filter(|s| s.built().is_some())).zip(top);
+            let served = (states.iter().filter(|s| s.answered().is_some())).zip(served_at);
+            for (s, at) in built.chain(served) {
+                let Job::Inst(inst) = &s.job else { continue };
+                let f = &inst.func;
+                if f.effects.is_empty() || told.contains(f.name.as_str()) {
+                    continue;
+                }
+                let most = vyrn_frontend::effects::clause(&f.effects);
+                if let Some(rule) = judged.clause_rule(*at, &f.name, most, &sources) {
+                    told.insert(&f.name);
+                    say(&mut bounds, file(&f.module, &f.name), f.line, rule);
+                }
             }
             waiting_values = judged.waiting_values(own.proto.types());
             (
@@ -12842,8 +13076,11 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     let served = memo.as_ref().map(|_| {
         (states.iter())
             .filter_map(|s| match (&s.job, &s.made) {
-                (Job::Inst(inst), Made::Served(_, j)) if !j.summary.is_empty() => {
-                    Some((inst.func_id, inst.type_args.clone(), j.summary.clone()))
+                (Job::Inst(inst), Made::Served(_, j))
+                    if !(j.summary.is_empty() && j.carries.is_empty()) =>
+                {
+                    let told = (j.summary.clone(), j.carries.clone());
+                    Some((inst.func_id, inst.type_args.clone(), told))
                 }
                 _ => None,
             })
@@ -12892,7 +13129,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     key,
                     (kept, j.calls()),
                     &r.kernel[refused_before..],
-                    Vec::new,
+                    Default::default,
                 );
                 into.push(None);
                 continue;
@@ -12914,12 +13151,34 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             &mut r.kernel,
             trace,
         );
-        let refused = typed(program, own, &mut r, &top, j.module(), j.as_written(), None);
+        let refused = typed(
+            program,
+            own,
+            &mut r,
+            &top,
+            j.module(),
+            j.as_written(),
+            j.func(),
+        );
         let b = j.built(&top, &unsolved);
         if let Some(facts) = &facts {
             facts.judge(&b, &mut r.kernel);
         }
         let summary = || facts.as_ref().map(|f| f.summary(&b)).unwrap_or_default();
+        let carries = facts.as_ref().map(|f| f.carries(&b)).unwrap_or_default();
+        if !carries.is_empty() {
+            let name = |n: vyrn_frontend::core::Name| match n.index().checked_sub(1) {
+                None => "result".to_string(),
+                Some(k) => (top.params.get(k))
+                    .map_or("a parameter".into(), |p| top.spoken(*p).into_owned()),
+            };
+            let of = r.passed.entry(j.id()).or_default();
+            for said in carries.iter().map(|c| c.said(&name)) {
+                if !of.contains(&said) {
+                    of.push(said);
+                }
+            }
+        }
         let key = key.filter(|_| !refused);
         remember(
             memo.as_ref(),
@@ -12931,6 +13190,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         into.push(Some(top));
     }
     drop(facts);
+    w.passed = std::mem::take(&mut r.passed);
     // Every generic function is built once more with its parameters as
     // written, the way the checker typed it, for the judgment alone. It
     // places no row and is never emitted. A body whose rows owe a declared
@@ -12947,7 +13207,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     &top,
                     &inst.func.module,
                     true,
-                    Some(inst.func_id),
+                    Some(&inst.func),
                 );
                 for body in top.frames() {
                     if let Err(rs) = crate::kernel::placement(body, &own.state_callees) {
@@ -12961,10 +13221,12 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             Err(g) => refuse_gap(g, &inst.func.module, &inst.func.name, &mut r),
         }
     }
+    let mut copied: Vec<Type> = Vec::new();
     // Each `impl` projection's body, built before the judgment.
     for (p, top) in &places {
         match top {
             Ok(top) => {
+                copied.extend(copied_types(top));
                 crate::world::add_callees(top, &by_name, calls.entry(p.id).or_default());
                 typed(program, own, &mut r, top, &p.func.module, true, None);
             }
@@ -12975,6 +13237,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     for (at, file, name, top) in inits {
         match top {
             Ok(top) => {
+                copied.extend(copied_types(&top));
                 crate::world::add_callees(&top, &by_name, calls.entry(at).or_default());
                 typed(program, own, &mut r, &top, file, true, None);
             }
@@ -12994,6 +13257,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         };
         match build_from(program, own, &own.proto, &w.fns, &mut names, &source) {
             Ok(top) => {
+                copied.extend(copied_types(&top));
                 let at = program.source_id(SourceBody::TypeDecl(i));
                 crate::world::add_callees(&top, &by_name, calls.entry(at).or_default());
                 typed(program, own, &mut r, &top, &d.module, true, None);
@@ -13028,7 +13292,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     as_declared(program, own, &w.fns, &mut names, &mut added, &owing);
     drop(owing);
     let placed: Vec<Release> = added.iter().flat_map(|(_, rows)| rows).cloned().collect();
-    let mut dispatches = crate::dispatches_new(&placed, &own.proto, &by_name, &had);
+    copied.extend((built.iter().chain(&outside).flatten()).flat_map(copied_types));
+    own.copied = copied;
+    let mut dispatches = crate::dispatches_new(&placed, own, &by_name, &had);
     w.late = dispatches;
     for (f, rows) in added {
         touched.insert(f);
@@ -13083,23 +13349,19 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 }
             },
             NameMemo::default,
-            |names, j| {
-                if !touched.contains(&j.id()) {
-                    return None;
-                }
-                match j {
-                    Job::Inst(inst) => {
-                        build_in(program, inst, shared, &shared.proto, fns, names).ok()
-                    }
-                    Job::Outside(ob) => outside_in(program, shared, fns, names, ob).ok(),
-                }
-            },
+            |names, j| (touched.contains(&j.id())).then(|| j.build(program, shared, fns, names)),
         );
         drop((sealed, _p));
         // `test` and `bench` bodies follow the instances, whose nodes an emitter looks up too.
-        let mut fresh = fresh.into_iter();
-        for b in built.iter_mut().chain(outside.iter_mut()) {
-            tops.extend(fresh.next().flatten().or(b.take()));
+        let firsts = built.iter_mut().chain(outside.iter_mut());
+        for ((j, fresh), first) in jobs.iter().zip(fresh).zip(firsts) {
+            match (fresh, first.take()) {
+                (Some(Ok(top)), _) | (None, Some(top)) => tops.push(top),
+                // The body built before its rows were placed, so the gap is
+                // a row the builder cannot state: without it the value leaks.
+                (Some(Err(g)), Some(_)) => refuse_gap(g, j.module(), j.owner(), &mut r),
+                (Some(Err(_)) | None, None) => {}
+            }
         }
         fold_frames(
             program,
@@ -13129,6 +13391,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             w.fns.instance(inst);
             if let Ok(mut top) = build_in(program, inst, own, &own.proto, &w.fns, &mut names) {
                 w.fns.number(&mut top);
+                own.copied.extend(copied_types(&top));
                 crate::world::add_callees(&top, &by_name, calls.entry(inst.func_id).or_default());
                 let mut rows = Added::new();
                 let frames = placements(&top, &own.state_callees);
@@ -13157,7 +13420,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             let tops = std::slice::from_mut(&mut top);
             fold_frames(program, tops, own, &mut facts, &mut w.fns, &mut w.bodies);
         }
-        dispatches = crate::dispatches_new(&placed, &own.proto, &by_name, &had);
+        dispatches = crate::dispatches_new(&placed, own, &by_name, &had);
     }
     w.calls.replace(calls);
     if folds {
@@ -13165,6 +13428,22 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     }
     w.facts = folds.then_some(facts);
     (w.refusals, w.typed) = (r.kernel, r.typed);
+}
+
+/// The type of each value a row of `top` copies ([`copied`]) whose copy runs an
+/// `impl Copy`.
+fn copied_types(top: &Body) -> Vec<Type> {
+    fn frame(b: &Body, out: &mut Vec<Type>) {
+        each_copied(b, &mut |i| {
+            if !i.copies.is_empty() {
+                out.push(i.ty.clone());
+            }
+        });
+        b.lambdas.iter().for_each(|l| frame(l, out));
+    }
+    let mut out = Vec::new();
+    frame(top, &mut out);
+    out
 }
 
 /// One body `augment` builds: an instance, or a `test` or `bench` body.
@@ -13200,6 +13479,14 @@ impl Job<'_, '_> {
         match self {
             Job::Inst(inst) => inst.func_id,
             Job::Outside(ob) => ob.id,
+        }
+    }
+
+    /// The declared function the body is of.
+    fn func(&self) -> Option<&vyrn_frontend::ast::Function> {
+        match self {
+            Job::Inst(inst) => Some(&inst.func),
+            Job::Outside(_) => None,
         }
     }
 
@@ -13350,19 +13637,24 @@ fn remember(
     key: Option<JudgmentKey>,
     ((frames, state), calls): (Kept, impl FnOnce() -> Calls),
     refused: &[Refusal],
-    summary: impl FnOnce() -> Vec<vyrn_frontend::core::check::Fact>,
+    summary: impl FnOnce() -> (
+        Vec<vyrn_frontend::core::check::Fact>,
+        Vec<vyrn_frontend::core::check::Carry>,
+    ),
 ) {
     let (Some(memo), Some(key)) = (memo, key) else {
         return;
     };
     let verdict = refused.to_vec();
+    let (summary, carries) = summary();
     memo.put(
         key,
         Judgment {
             verdict,
             frames,
             state,
-            summary: summary(),
+            summary,
+            carries,
             calls: calls(),
         },
     );
@@ -13720,12 +14012,17 @@ fn place_frames(
                 }
                 continue;
             }
-            if m.site == NodeId::NONE {
-                continue;
-            }
             let Some(kind) = kind else {
                 continue;
             };
+            // Without a node to key the row by, the value would leak in silence.
+            assert!(
+                m.site != NodeId::NONE,
+                "placer: `{}` (line {}) in `{}` ends where no row can release it",
+                info.source,
+                info.line,
+                body.name
+            );
             // An element hole (`.[]`) cannot be skipped: no row, and the
             // judgment refuses the name.
             if m.holes.iter().any(|h| h.contains("[]")) {
@@ -13749,6 +14046,7 @@ fn place_frames(
                     let rows = own.placed.edges.entry(m.site).or_default();
                     let row = EdgeRow {
                         name: info.source.clone(),
+                        path: Vec::new(),
                         hides: info.hides,
                         edge,
                         holes,
@@ -13763,7 +14061,8 @@ fn place_frames(
                 MissingKind::EdgePlace { edge, path } => {
                     let rows = own.placed.edges.entry(m.site).or_default();
                     let row = EdgeRow {
-                        name: format!("{}{}", info.source, path),
+                        name: info.source.clone(),
+                        path: path.split('.').skip(1).map(str::to_string).collect(),
                         hides: info.hides,
                         edge,
                         holes: Vec::new(),

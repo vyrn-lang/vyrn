@@ -111,6 +111,8 @@ enum End {
     Exit(Exit, NodeId),
     /// The end of arm `u32` of the switch at the node, for the arm's binders.
     Arm(NodeId, u32),
+    /// The end of edge `u32` of the branch at the node, for what the edge bound.
+    Edge(NodeId, u32),
 }
 
 /// Where two states must agree on every owned name ([`Kernel::agree`]).
@@ -329,14 +331,14 @@ fn writes_state_of(
     state_of(r.callees(), frame, state)
 }
 
-/// The globals the declared releases `runs` may store into, by the effect
+/// The globals the functions `runs` may store into, by the effect
 /// judgment of the frame `frame`.
-fn release_state(
-    runs: &[String],
+fn release_state<'c>(
+    runs: impl IntoIterator<Item = &'c str>,
     frame: Option<FnId>,
     state: &StateCallees,
 ) -> Vec<vyrn_frontend::ast::Name> {
-    state_of(runs.iter().map(String::as_str), frame, state)
+    state_of(runs, frame, state)
 }
 
 /// The globals calls of `callees` may store into, by the effect judgment of
@@ -1260,7 +1262,7 @@ impl<'b> Kernel<'b> {
     /// is written there ([`writes_of`] for a row already in the body).
     fn owe(&mut self, st: &mut State, m: Missing) {
         let runs = &self.body.names[m.name.index()].runs;
-        let gs = release_state(runs, self.body.id, self.state);
+        let gs = release_state(runs.iter().map(String::as_str), self.body.id, self.state);
         self.end(st, Write::State(gs));
         self.missing.push(m);
     }
@@ -1768,7 +1770,7 @@ impl<'b> Kernel<'b> {
         // At a block's exit, newest binding first, the unwind order: inner
         // frames first and parameters last, as an owned `consume` parameter
         // requires.
-        if matches!(end, End::Exit(..)) {
+        if matches!(end, End::Exit(..) | End::Edge(..)) {
             self.missing[mark..].reverse();
         }
         self.ending.set(false);
@@ -1826,6 +1828,9 @@ impl<'b> Kernel<'b> {
             (Mode::Place, End::Arm(site, arm)) => {
                 Some((Exit::Block, site, MissingKind::ArmBinder { arm }))
             }
+            (Mode::Place, End::Edge(site, edge)) => {
+                Some((Exit::Block, site, MissingKind::Edge { edge }))
+            }
             // Each arm's return is an exit of its own (`Builder::return_through`),
             // so a row reaches no sibling arm. An arm's binder has the arm's row.
             (Mode::Place, End::Exit(exit, site)) => Some(match self.arms.last() {
@@ -1840,6 +1845,10 @@ impl<'b> Kernel<'b> {
             return Err(match end {
                 End::Exit(exit, _) => {
                     let exit = exit_words(exit);
+                    self.refuse(self.here, rule!(HeldAtExit, info, exit))
+                }
+                End::Edge(..) => {
+                    let exit = exit_words(Exit::Block);
                     self.refuse(self.here, rule!(HeldAtExit, info, exit))
                 }
                 End::Arm(..) => self.refuse(self.here, rule!(HeldAtArmEnd, info)),
@@ -2076,19 +2085,55 @@ impl<'b> Kernel<'b> {
         i.borrow_kind.as_ref().filter(|_| self.borrowed(n))
     }
 
-    /// Refuses, as a take, a write into a part of a second name for a
-    /// parameter, or a `modify` argument of one: it would replace or release
-    /// the caller's heap (#501). A name bound to a place this frame owns
-    /// writes that buffer, which is defined
-    /// (`an-alias-of-a-field-written-through`).
-    fn write(&self, n: Name) -> Result<(), Refusal> {
+    /// Refuses, as a take, a write into a part of a borrow, or a `modify`
+    /// argument of one. Through a second name for a parameter it would replace
+    /// or release the caller's heap (#501). Through a name read out of a place
+    /// it would change the owner, which may be immutable, and a callee that
+    /// grows the buffer frees it under the owner.
+    fn write(&self, st: &State, n: Name) -> Result<(), Refusal> {
+        if self.body.params.contains(&n) {
+            return Ok(());
+        }
         match self.kind_of_borrow(n) {
-            Some(b @ BorrowKind::Param { .. })
-                if guard!(TakenBorrowWrite, !self.body.params.contains(&n)) =>
-            {
+            Some(b @ BorrowKind::Param { .. }) if guard!(TakenBorrowWrite, true) => {
                 Err(self.param_take(n, b))
             }
+            _ if guard!(WrittenAlias, st.alias(n).is_some()) => Err(self.alias_write(st, n)),
             _ => Ok(()),
+        }
+    }
+
+    /// The refusal of a write into the alias `n`, at the `let` that binds it,
+    /// where the `.copy()` goes.
+    fn alias_write(&self, st: &State, n: Name) -> Refusal {
+        let (s, here) = (self.src(n), self.here);
+        // A name bound to all of another (`let mut u = x` in `for x in xs`) is
+        // copied by that name.
+        let whole = st.alias(n).and_then(|a| {
+            let of = st.alias(a.via?)?;
+            let same = of.root == a.root && of.path == a.path;
+            let via = self.src(a.via?);
+            (same && !via.starts_with('@')).then(|| via.to_string())
+        });
+        // Such a name takes no change itself, so only the copy is offered.
+        let place = whole.is_none();
+        let src = whole.unwrap_or_else(|| self.src_text(st, n));
+        let info = &self.body.names[n.index()];
+        let by = match &self.by {
+            By::Call(_) => self.by.to_string(),
+            _ => "a store".to_string(),
+        };
+        let copy = (info.copies()).then(|| rule!(CopyToChange, src = src, s));
+        let more = copy
+            .into_iter()
+            .chain(place.then(|| rule!(ChangePlace, src = src)));
+        let rule = rule!(WrittenAlias, s, src, here, by);
+        let r = self.refuse_with(info.line, rule, more.collect());
+        let r = self.on(info.stmt, n, r);
+        if info.copies() {
+            Self::fixed(r, self.copy_at_binding(n))
+        } else {
+            r
         }
     }
 
@@ -2321,7 +2366,7 @@ impl<'b> Kernel<'b> {
                         };
                         if let Some(n) = root {
                             let takes = self.takes.replace(Taker::Modifies);
-                            let r = self.write(n);
+                            let r = self.write(st, n);
                             self.takes.set(takes);
                             r?;
                         }
@@ -2384,7 +2429,7 @@ impl<'b> Kernel<'b> {
     }
 
     fn stmts(&mut self, stmts: &[St], st: &mut State) -> Result<(), Refusal> {
-        self.stmts_at(stmts, st, NodeId::NONE)
+        self.stmts_at(stmts, st, End::Exit(Exit::Block, NodeId::NONE))
     }
 
     fn also(&mut self, r: Result<(), Refusal>) {
@@ -2393,7 +2438,7 @@ impl<'b> Kernel<'b> {
         }
     }
 
-    fn stmts_at(&mut self, stmts: &[St], st: &mut State, site: NodeId) -> Result<(), Refusal> {
+    fn stmts_at(&mut self, stmts: &[St], st: &mut State, end: End) -> Result<(), Refusal> {
         let mut bound_here: Vec<Name> = Vec::new();
         for s in stmts {
             if st.ended {
@@ -2439,7 +2484,7 @@ impl<'b> Kernel<'b> {
             self.also(one);
         }
         if !st.ended {
-            self.scope_end(st, &bound_here, End::Exit(Exit::Block, site))?;
+            self.scope_end(st, &bound_here, end)?;
             // `scope_end` left each binding gone; `stmt` panics on a row that
             // names one before a `let` binds it again.
             for n in &bound_here {
@@ -2688,7 +2733,7 @@ impl<'b> Kernel<'b> {
                 if let Some((n, path)) = root_of(place) {
                     if !path.is_empty() {
                         let takes = self.takes.replace(Taker::Writes);
-                        let r = self.write(n);
+                        let r = self.write(st, n);
                         self.takes.set(takes);
                         r?;
                     }
@@ -2828,9 +2873,9 @@ impl<'b> Kernel<'b> {
                 self.read(st, cond)?;
                 self.branch(st, |k, entry| {
                     let mut a = entry.arm();
-                    k.stmts(then, &mut a)?;
+                    k.stmts_at(then, &mut a, End::Edge(*site, 0))?;
                     let mut b = entry.arm();
-                    k.stmts(els, &mut b)?;
+                    k.stmts_at(els, &mut b, End::Edge(*site, 1))?;
                     Ok((vec![a, b], *site))
                 })?;
             }
@@ -2853,9 +2898,10 @@ impl<'b> Kernel<'b> {
                 } else {
                     self.read(st, on)?;
                 }
+                let join = arms.first().map_or(NodeId::NONE, |a| a.site);
                 self.branch(st, |k, entry| {
                     let mut outs = Vec::new();
-                    for arm in arms {
+                    for (edge, arm) in (0..).zip(arms) {
                         for r in arm.reads(on) {
                             if let St::Let(b, _) = r {
                                 k.read_out[b.index()] = true;
@@ -2892,7 +2938,7 @@ impl<'b> Kernel<'b> {
                         if *carries {
                             k.arms.push((*site, *index, binds.clone()));
                         }
-                        let walked = k.stmts(body, &mut a);
+                        let walked = k.stmts_at(body, &mut a, End::Edge(join, edge));
                         if *carries {
                             k.arms.pop();
                         }
@@ -2903,12 +2949,11 @@ impl<'b> Kernel<'b> {
                         outs.push(a);
                     }
                     k.mirror_payloads(entry.entry(), on, arms, &mut outs);
-                    let site = arms.first().map(|a| a.site).unwrap_or(NodeId::NONE);
-                    Ok((outs, site))
+                    Ok((outs, join))
                 })?;
             }
             St::Block { site, body, .. } => {
-                self.stmts_at(body, st, *site)?;
+                self.stmts_at(body, st, End::Exit(Exit::Block, *site))?;
             }
             St::Loop { body, .. } => {
                 // The body is walked from the loop's entry, then again from

@@ -9,7 +9,7 @@ fn main() -> Int64 {
                 widest = row.byteLength
             }
         }
-    } // all 1000 strings are freed here
+    }
     print("the widest line has \{widest} bytes")
     return 0
 }

@@ -76,7 +76,8 @@ fn the_same_in_place(name: &str) -> (Outcome, usize) {
 }
 
 /// Strings, maps, enums, closures and recursive types cross both ways, a job may itself call
-/// `std/par`, and every reducing form equals its sequential loop.
+/// `std/par`, every reducing form equals its sequential loop, and a program that waits and
+/// releases what prints calls `std/par` with functions that hold neither.
 #[test]
 fn a_program_prints_the_same_at_any_number_of_workers() {
     for name in [
@@ -85,6 +86,7 @@ fn a_program_prints_the_same_at_any_number_of_workers() {
         "nested.vyrn",
         "forms.vyrn",
         "again.vyrn",
+        "waits.vyrn",
     ] {
         let (one, jobs) = the_same_at_any_count(name);
         assert_eq!((one.code, norm(&one.stderr)), (0, String::new()), "{name}");

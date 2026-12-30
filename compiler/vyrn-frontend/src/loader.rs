@@ -695,6 +695,9 @@ pub struct LoadOptions {
     /// key ([`generated_modules`]), so each import is judged by its author as in the load
     /// that generated it. `None` for a hand-written root; a generator's load clears it.
     pub root_spans: Option<std::sync::Arc<[SpanRow]>>,
+    /// The module state whose value is not its initializer's, in a program that continues
+    /// another.
+    pub held: std::sync::Arc<crate::held::States>,
 }
 
 /// The generator runs that enclose a load or a check.
@@ -1336,7 +1339,7 @@ pub const LOGIC_SPEC: &str = "std/logic";
 pub fn is_fenced(spec: &str) -> bool {
     matches!(
         spec,
-        MEM_SPEC | RUNTIME_SPEC | "std/builtins" | "std/arrayprotocols"
+        MEM_SPEC | RUNTIME_SPEC | crate::prelude::BUILT_IN_HOME | "std/arrayprotocols"
     ) || spec.ends_with(".page")
 }
 
@@ -2023,6 +2026,7 @@ pub fn load_with_origins(
                 p.expansions = opts.expansions.clone();
                 p.session = crate::session::SessionRef(opts.session.clone());
                 p.seen = seen;
+                crate::held::mark(&mut p, &opts.held);
                 p
             });
             match linked {
@@ -2392,6 +2396,7 @@ fn load_modules(
                     instance_state: std::sync::Arc::default(),
                     log_level: DEFAULT_LOG_LEVEL,
                     surface_shadows: std::collections::HashSet::new(),
+                    keyed: false,
                     log_sink: LogSink::Stderr,
                     units: 0,
                     host: Host::default(),
@@ -2406,6 +2411,7 @@ fn load_modules(
                     given: Default::default(),
                     session: Default::default(),
                     lazy: None,
+                    entered: Box::default(),
                     seen: Default::default(),
                     unclosed: Default::default(),
                     islands: Default::default(),
@@ -2678,6 +2684,10 @@ fn load_modules(
         &root_key,
     ) {
         return Err(failed(diags, w.origins));
+    }
+
+    if let Some(root) = w.modules.iter_mut().find(|m| m.key == root_key) {
+        root.program.keyed |= opts.held.keyed();
     }
 
     // The injected imports: a program that mentions a builtin in `RT_MODULES`
@@ -7477,7 +7487,7 @@ pub fn type_heads(ty: &Type, f: &mut impl FnMut(&Name)) {
     });
 }
 
-fn type_heads_mut(ty: &mut Type, f: &mut impl FnMut(&mut Name)) {
+pub(crate) fn type_heads_mut(ty: &mut Type, f: &mut impl FnMut(&mut Name)) {
     crate::types::walk_type_mut(ty, &mut |t| {
         if let Type::Named(n) | Type::App(Head::Decl(n), _) = t {
             match crate::any::protocol(n) {
@@ -8408,6 +8418,7 @@ fn link(
     // Per-module import and visibility checks. `surface_shadows` gathers the
     // shadowing fact for the checker (see `ast::Program::surface_shadows`).
     let mut surface_shadows: HashSet<(Option<Name>, String)> = HashSet::new();
+    let keyed = (modules.iter()).any(|m| m.program.keyed && m.cut.is_none());
     // The `export to` paths of `def_module`'s `name` when they leave out
     // `importer`. Every refusal of a qualified export asks this one function.
     let mut real_paths = HashMap::new();
@@ -8832,6 +8843,7 @@ fn link(
     // Which modules can see a declaration of a surface builtin. The
     // checker cannot compute it, because `imports` are consumed here.
     program.surface_shadows = surface_shadows;
+    program.keyed = keyed;
     // One declaration per shared-extern name: the copies are identical, and a
     // second wasm import is waste. One per impl method name too, as in one
     // module: the checker refuses the second impl. The root's copy, or the
@@ -9414,6 +9426,12 @@ fn binds(params: &[Param], b: &Block, v: &str) -> bool {
     bound
 }
 
+/// Whether `text` holds `name` as a word.
+fn spells(text: &str, name: &str) -> bool {
+    text.split(|c: char| !c.is_alphanumeric() && c != '_')
+        .any(|w| w == name)
+}
+
 /// Parses each theorem of a std module's interface that an import names or a
 /// proof cites: one the root or an imported module writes, an impl's or a
 /// protocol's, and in turn one a theorem read here holds. An imported theorem
@@ -9449,6 +9467,20 @@ fn cite(modules: &mut [Module]) -> Result<(), Vec<Diagnostic>> {
             let stated = |n: &str| b.laws.lines().any(|l| l.split(' ').nth(3) == Some(n));
             let names = imp.names.iter().map(|n| &n.original);
             cited.extend(names.filter(|n| stated(n)).cloned());
+            // A clause calls a function to `Prop` for what its module's
+            // theorems show of it.
+            let claims = |n: &str| {
+                let functions = at.map_or(&[][..], |t| &modules[t].program.functions);
+                (functions.iter()).any(|f| f.name == n && f.ret == Type::PROP)
+            };
+            for n in imp.names.iter().filter(|n| claims(&n.original)) {
+                let laws = b.laws.lines().filter_map(|l| Law::read(l, &b.source));
+                let of = laws.filter(|l| {
+                    let text = &b.source[l.span.clone()];
+                    text.starts_with("export ") && spells(text, &n.original)
+                });
+                cited.extend(of.map(|l| l.name.to_string()));
+            }
         }
     }
     let mut read: HashSet<(usize, String)> = HashSet::new();
@@ -9604,6 +9636,10 @@ fn parse_reached(
         }
         for d in m.program.derivations() {
             d.spelled(&mut names);
+        }
+        // A cut module is std's, whose maps take their caller's keys.
+        if m.program.keyed && m.cut.is_none() {
+            names.push(crate::prelude::Role::Hashable.member(0));
         }
         // A proof names an import's function by itself, which the imports
         // hold, or as `ns.f`.
@@ -10126,6 +10162,9 @@ fn reached<'a>(program: &'a Program, mut work: Vec<&'a str>) -> HashSet<&'a str>
     }
     for d in program.derivations() {
         d.spelled(&mut work);
+    }
+    if program.keyed {
+        work.push(crate::prelude::Role::Hashable.member(0));
     }
     for m in (program.impls.iter()).flat_map(|i| i.methods.iter().chain(&i.places)) {
         if let Some(b) = m.body.written() {

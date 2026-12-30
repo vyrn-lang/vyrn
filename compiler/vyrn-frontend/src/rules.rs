@@ -440,10 +440,6 @@ rules! {
         "`{key}` holds a float, and a `Map` key must hash and compare by equality: `NaN != NaN`, and `+0.0 == -0.0` would hash apart";
     MapKeyNeedsEq { key }
         "`{key}` owns heap or a payload, so a `Map` compares its keys through `impl Eq for {key}`, which it lacks";
-    ChainedProjectionUnresolved {}
-        "the inner projection's result is not a concrete named type \
-        here, so no engine can resolve the chain: bind the inner \
-        access with a `let`, then read through the binding";
     OptionalPlaceTested { name }
         "an optional place is tested for its hit: write \
         `if let Some(x) = ..{name}(..)`; the miss is the `else` arm";
@@ -515,6 +511,12 @@ rules! {
     ValueConstructKind { name }
         "`{name}` takes a value of a protocol kind, whose associated type no signature names, so \
         it has no constructor: a `let` of the type checks a value";
+    FieldGrows { name, field, held, param }
+        "`{name}` has no end: field `{field}` holds `{held}`, so each `{name}` holds another one \
+        with a new argument in place of `{param}`";
+    TypeGrows { name, held, param }
+        "`{name}` has no end: it holds `{held}`, so each `{name}` holds another one with a new \
+        argument in place of `{param}`";
     TransformerBaseNotRecord {} "the transformer's base must be a record type";
     TransformerFieldMissing { k } "field `{k}` is not in the transformer's base record";
     MergeTuple {}
@@ -523,6 +525,8 @@ rules! {
     PartialNeedsRecord {} "`Partial` requires a record type";
     MapKeyNeedsHashable { key }
         "`{key}` can be a `Map` key once it declares the obligation: `impl Hashable for {key}`; equal values must return equal hashes";
+    MapKeyPart { key, part }
+        "`{key}` can be a `Map` key once every part of it can, and `{part}` inside it has no `Hashable`";
     MapKeyType { key }
         "a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or union with `impl Hashable`, found `{key}`";
     FnTypeTakesFn {} "a function type may not take another function value";
@@ -735,6 +739,8 @@ rules! {
         found {l} and {r}";
     EqualityOperands { l, r }
         "`==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found {l} and {r}";
+    EqualityPart { op, ty, part }
+        "`{op}` compares two values of {ty} by what they hold, and {part} inside them has no `Eq`";
     NeverEqual { cv, name, pred, verdict }
         "a `{name}` is never {cv} (predicate `where {pred}` is false), so this comparison is \
         always `{verdict}`";
@@ -834,14 +840,10 @@ rules! {
     ArrayOpIndex { op, i } "`{op}` index must be an Int64, found {i}";
     ToArrayReceiver { other } "`toArray` needs a SmallArray, found {other}";
     CopyOwned { owned }
-        "`copy` cannot copy `{owned}`: it has a release and no `impl Copy`, so a \
-        field-by-field copy would release it twice"
+        "this copies a value of `{owned}`, which has a release and no `impl Copy`, so \
+        both copies would release it"
         fix "copy the parts you need; a type's own module may declare what a copy means \
         with `impl Copy`";
-    CopyRecursive { name }
-        "`copy` cannot copy `{name}`: it refers to itself, so a \
-        structural copy has no bottom to stop at. Write a recursive function that \
-        copies it one variant at a time, and declare it with `impl Copy for {name}`";
     MapOpReceiver { op, other } "`{op}` needs a Map as its receiver, found {other}";
     MapOpArity { op } "`{op}` takes 1 argument (a key)";
     MapRemoveReceiver {} "`remove` needs a plain map variable as its receiver";
@@ -1031,6 +1033,10 @@ rules! {
         "the result clause of `{name}` keeps every key of `{state}`, and a write \
         of `{state}` before this return may add or drop one: only a write \
         whose callee keeps every key, or one at a key `{state}` holds, keeps them";
+    CarryUnshown { name, says }
+        "the result clause of `{name}` states `{says}` for every `j`, and this \
+        return does not show it: a call whose clause states it, or a `for` over \
+        every key that ends each turn with it, does";
     FactUnproved { why }
         "the logic kernel accepts no proof of a fact the judgment derives here: {why}";
     ResultFactBroken { name, word, order, write, at }
@@ -1063,7 +1069,7 @@ rules! {
         over `Int64`, joined by `&&` and `||` and negated by `!`";
     OldOutside {}
         "`old(e)` is the value of `e` where a call starts, so only a result clause \
-        names it";
+        names it, and a loop's rule where a call takes `old(xs)` of a `modify` parameter";
     MeasureForm { line }
         "the loop on line {line} states at most one measure, `decreases(m)` with `m` an \
         `Int64` sum of its names and integer literals";
@@ -1170,6 +1176,9 @@ rules! {
         "the turns of this `parallel` loop run at once, so their effects are at most {most}, and a turn \
         also has {over}{why}"
         fix "do that work before or after the loop";
+    EffectsOverClause { name, most, over, why }
+        "`{name}` states effects of at most {most}, and its body also has {over}{why}"
+        fix "move that work out of `{name}`, or add the missing effects to its clause";
     EffectsOfNoFn { name, param }
         "the `effects` clause of parameter `{param}` of `{name}` bounds a function, and \
         its type is no `fn` type";
@@ -1232,6 +1241,9 @@ rules! {
     NeedsShowImpl { shown, found, key }
         "`{shown}` needs a number, Bool, or String, found {found}: say how it \
         renders with `impl Show for {key}`";
+    NeedsShowHidden { shown, found, key }
+        "`{shown}` needs a number, Bool, or String, found {found}: `{key}` has a private field, so \
+        write an `impl Show for {key} {{}}` in its own module, or one with a `toString` here";
     LambdaAssignsCapture { name, line }
         "a lambda captures by read; it cannot assign to the captured \
         binding `{name}` (line {line})";
@@ -1357,11 +1369,13 @@ rules! {
         "a `forall` stands only as a frame conjunct of a result clause: \
         `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or \
         `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a \
-        parameter and `s` a `modify` parameter";
+        parameter and `s` a `modify` parameter, or as what the result has at \
+        each key of an argument, `forall j: K, f(s, j) ==> g(value, j)`";
     BoundedForm {}
         "a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a \
         conjunct of a loop invariant or a result clause, guarded by `value ==>` or \
-        `!value ==>` where the result is a `Bool`, and `P` is a conjunction of \
+        `!value ==>` where the result is a `Bool`, or by `value == N ==>` where \
+        `N` is a variant of it, as `None` is of an `Option`, and `P` is a conjunction of \
         comparisons of `Int64` sums and of calls that answer `Bool`, negated or not, \
         whose arguments are names and elements `xs[k]`, `xs[k + 1]` or `xs[k - 1]`";
     FrameOfBody { name }
@@ -1738,6 +1752,8 @@ rules! {
         "`{s}` may not be moved out of its `release`: a new owner would release it again"
         fix "`match consume {s}` or `consume {s}.field` takes it apart";
     CopyToOwn { s } "`{s}.copy()` if the value should own it";
+    CopyToChange { src, s } "`{src}.copy()` if the change is for `{s}` alone";
+    ChangePlace { src } "change `{src}` itself if the change is meant for it";
     CopyForCaller { s } "`{s}.copy()` if the caller needs its own value";
     CopyForJs { s } "`{s}.copy()`: an `export extern fn` owns its result";
     CopyFromJs { s }
@@ -1770,6 +1786,10 @@ rules! {
         "`{s}` is read out of `{src}` here: a place that owns it\nline {here}: ... and {by} \
         takes `{s}`, so `{s}` must be a value of its own"
         fix "`{src}.copy()` if `{s}` should own what {by} rebuilds";
+    // A name read out of a place, which a store or a `modify` call changes.
+    WrittenAlias { s, src, here, by }
+        "`{s}` is read out of `{src}` here: a place that owns it\nline {here}: ... and {by} \
+        changes `{s}`, so `{s}` must be a value of its own";
     DroppedBorrow { s, kind } "`{s}` may not be dropped: it is {kind}"
         fix "`consume` the place where `{s}` is bound, so `{s}` takes the value rather than \
             naming it"

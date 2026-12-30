@@ -285,3 +285,49 @@ fn an_imported_main_is_not_the_programs() {
     assert!(!run.status.success());
     assert_eq!(norm(&run.stdout), "");
 }
+
+/// The test build drops `main` and numbers the program again, so each body after it takes
+/// the numbers of the one before. The literal of a `schemaOf` stays with its own call.
+#[test]
+fn a_schema_stays_with_its_call_where_main_is_dropped() {
+    let dir = scratch("renumbered");
+    let file = dir.join("t.vyrn");
+    std::fs::write(
+        &file,
+        r#"import { assertEq } from "std/assert"
+
+type Port = Int64 where value >= 1
+
+fn main() -> Int64 {
+    return 0
+}
+
+fn schemaName() -> String {
+    let s = schemaOf<Port>()
+    return s.name.copy()
+}
+
+fn plain() -> String {
+    let s = greeting()
+    return s
+}
+
+fn greeting() -> String {
+    return "hello"
+}
+
+test "a call keeps its meaning beside a schema" {
+    assertEq(schemaName(), "Port")
+    assertEq(plain(), "hello")
+}
+"#,
+    )
+    .unwrap();
+    let out = vyrn().arg("test").arg(&file).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}{}",
+        norm(&out.stdout),
+        norm(&out.stderr)
+    );
+}

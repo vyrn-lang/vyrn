@@ -13,6 +13,6 @@ A [DialogButton](/vyx/dialog.html) opens the drawer by its id.
 
 ## Props {#props}
 
-`side` is `start`, `end`, `top` or `bottom`. `start` is the left side in a left-to-right language and the right side otherwise. Focus and Escape work as in a [dialog](/vyx/dialog.html).
+The side `start` is on the left in a left-to-right language, and on the right otherwise. Focus and Escape work as in a [dialog](/vyx/dialog.html).
 
 [Drawer](../../../std/uikit/Drawer.vyx)

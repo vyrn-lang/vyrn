@@ -1,8 +1,8 @@
 kind	count
-prelude row	97
-intrinsic fn	150
+prelude row	99
+intrinsic fn	135
 extern fn	2
-empty std body	2
+empty std body	1
 noBody stub	0
-postulated clause	11
+postulated clause	10
 intrinsic theorem	1

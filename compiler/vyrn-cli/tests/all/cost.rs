@@ -91,6 +91,13 @@ fn a_name_rebound_to_a_borrow_copies() {
     );
 }
 
+/// A function that holds a lambda shows what it returns, and a lambda shows
+/// what its own rows owe.
+#[test]
+fn a_function_with_a_lambda_shows_its_contracts() {
+    holds("lambdas", "compiler/vyrn-cli/tests/cost/lambdas.vyrn");
+}
+
 /// A default's rows are rows of the function it is written in, which has one verdict.
 #[test]
 fn a_default_costs_in_its_function() {

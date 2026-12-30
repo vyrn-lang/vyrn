@@ -1,0 +1,48 @@
+{
+  "names": ["php"],
+  "files": ["php"],
+  "start": "markup",
+  "contexts": {
+    "markup": {
+      "like": "html/markup",
+      "rules": [
+        { "text": "<?php", "paint": "mark", "to": "code" },
+        { "text": "<?=", "paint": "mark", "to": "code" }
+      ]
+    },
+    "code": {
+      "numbers": true,
+      "called": "function",
+      "capital": "type",
+      "built": "type",
+      "member": "property",
+      "words": {
+        "keyword": "abstract and as break callable case catch class clone const continue declare default do echo else elseif empty enum extends final finally fn for foreach function global goto if implements include include_once instanceof insteadof interface isset list match namespace new or print private protected public readonly require require_once return static switch throw trait try unset use var while xor yield",
+        "type": "array bool float int iterable mixed object string void",
+        "number": "true false null TRUE FALSE NULL"
+      },
+      "rules": [
+        { "text": "//", "to": "text/line" },
+        { "text": "/*", "to": "text/block" },
+        { "text": "\"", "to": "string" },
+        { "text": "'", "to": "text/quoted" },
+        { "text": "#", "to": "text/line" },
+        { "text": "#[", "paint": "mark" },
+        { "text": "$", "when": "letter", "paint": "parameter", "name": "parameter" },
+        { "text": "->" },
+        { "text": "=>", "paint": "keyword" },
+        { "text": "?>", "paint": "mark", "back": true }
+      ]
+    },
+    "string": {
+      "paint": "string",
+      "escape": "\\",
+      "rules": [
+        { "text": "\"", "back": true },
+        { "text": "$", "when": "letter", "paint": "parameter", "name": "parameter" },
+        { "text": "{$", "paint": "mark", "to": "hole" }
+      ]
+    },
+    "hole": { "like": "code", "rules": [{"text": "}", "paint": "mark", "back": true}] }
+  }
+}

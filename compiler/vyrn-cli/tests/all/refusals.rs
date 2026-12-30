@@ -748,7 +748,8 @@ fn census() -> Vec<Row> {
         row(
             "r114_old_outside_a_result_clause.vyrn",
             "only a result clause names a value where the call starts",
-            "`old(e)` is the value of `e` where a call starts, so only a result clause names it",
+            "`old(e)` is the value of `e` where a call starts, so only a result clause \
+             names it, and a loop's rule where a call takes `old(xs)` of a `modify` parameter",
             Kernel::Elsewhere,
         ),
         row(
@@ -1029,7 +1030,8 @@ fn census() -> Vec<Row> {
             "a bounded quantifier stands only as a conjunct of a loop invariant or a result clause",
             "a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a conjunct of \
              a loop invariant or a result clause, guarded by `value ==>` or `!value ==>` where \
-             the result is a `Bool`, and `P` is a conjunction of comparisons of `Int64` sums \
+             the result is a `Bool`, or by `value == N ==>` where `N` is a variant of it, as \
+             `None` is of an `Option`, and `P` is a conjunction of comparisons of `Int64` sums \
              and of calls that answer `Bool`, negated or not, whose arguments are names and \
              elements `xs[k]`, `xs[k + 1]` or `xs[k - 1]`",
             Kernel::Elsewhere,
@@ -1091,13 +1093,13 @@ fn census() -> Vec<Row> {
         row(
             "r203_a_forall_outside_a_result_clause.vyrn",
             "a body holds no forall",
-            "a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a parameter and `s` a `modify` parameter",
+            "a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a parameter and `s` a `modify` parameter, or as what the result has at each key of an argument, `forall j: K, f(s, j) ==> g(value, j)`",
             Kernel::Elsewhere,
         ),
         row(
             "r204_a_forall_that_is_no_frame.vyrn",
             "a result clause's forall is a frame",
-            "a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a parameter and `s` a `modify` parameter",
+            "a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a parameter and `s` a `modify` parameter, or as what the result has at each key of an argument, `forall j: K, f(s, j) ==> g(value, j)`",
             Kernel::Elsewhere,
         ),
         row(

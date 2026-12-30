@@ -7,13 +7,20 @@ order: 4
 
 ## Induction on a list {#induction}
 
-A `List` is `Nil`, the empty list, or `Cons(h, t)`, a first element `h` followed by the list `t`. A proof by induction has one part for each. In the `Cons` part, `ih` is the claim for `t`.
+A `List` is empty, or it is a first element followed by a list. A proof by induction has one part for each:
 
 [induction](../../guide/induction.vyrn)
 
-The goal of the file is the last theorem: reversing a list twice returns the original. Its proof reaches a goal with the reverse of an `append`, and `reverseAppend` is the theorem about that. `reverseAppend` in turn uses the first two.
+1. `Nil => simp(append)` The claim for the empty list.
+2. `Cons(h, t), ih` The claim for `h` followed by `t`. `ih` is the claim for `t`.
+3. `theorem reverseReverse` The goal of the file: reversing a list twice returns the original.
+4. `simp(reverse, reverseAppend` Uses a theorem from above.
 
-Longer proofs are found in this order. When a proof stops, state its open goal as a theorem, prove that, and add its name to `simp`. A theorem can cite the ones above it in the file.
+Longer proofs are found from the end:
+
+1. State the goal and write its proof until it stops.
+2. State the open goal as a theorem of its own, above the first one, and prove it.
+3. Add its name to `simp`.
 
 ## Split by cases {#cases}
 
@@ -21,7 +28,10 @@ Longer proofs are found in this order. When a proof stops, state its open goal a
 
 [cases](../../guide/cases.vyrn)
 
-In `smallerIsLow`, `h` is `a <= b` in the first arm and its negation in the second. The name is passed to `simp`, which then selects the branch of the `if`.
+1. `cases l` One arm for each color.
+2. `cases a <= b` One arm for true and one for false.
+3. `true, h` `h` is the fact `a <= b`. With it, `simp` selects the branch of the `if`.
+4. `false, h` `h` is the opposite.
 
 ## Which tactic {#which}
 

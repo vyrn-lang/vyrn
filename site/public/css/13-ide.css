@@ -36,15 +36,6 @@
 .filetree .cap { padding: var(--s1) var(--s2); }
 .newname { display: block; width: calc(100% - var(--s2) * 2); margin: 2px var(--s2); border: 1px solid var(--accent); background: var(--paper); color: var(--ink); font: var(--t-code-s)/1.5 var(--mono); padding: 2px 6px; }
 .newname:focus-visible { outline: 0; }
-.idefile { position: relative; display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; border: 0; background: none; cursor: pointer; padding: 3px var(--s2) 3px calc(var(--s1) + var(--depth, 0) * 14px); font: var(--t-code-s)/1.5 var(--mono); color: var(--muted); }
-.idefile.dir { color: var(--ink); }
-.idefile .fl { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.idefile .chg { flex: 0 0 auto; color: var(--amber); font-size: var(--t-key); }
-.idefile:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.treefilter { margin: 0 var(--s2) 4px; border: 1px solid var(--rule); background: var(--paper); color: var(--ink); font: var(--t-code-s)/1.5 var(--mono); padding: 2px 6px; min-width: 0; }
-.treefilter[hidden] { display: none; }
-.idefile:hover { color: var(--ink); background: color-mix(in oklab, var(--accent) 8%, transparent); }
-.idefile[aria-selected="true"] { color: var(--ink); background: color-mix(in oklab, var(--accent) 16%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
 .idemain { grid-row: 1; grid-column: 3; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .idebar { display: flex; align-items: center; gap: 2px; padding: 0 var(--s1) 0 0; border-bottom: 1px solid var(--chromeline); background: var(--chrome); }
 .idebar .spacer, .idestatus .spacer { flex: 1 1 auto; }
@@ -136,7 +127,6 @@
 
 [data-ico]::before { content: ""; display: inline-block; flex: 0 0 auto; width: 14px; height: 14px; background: currentColor; mask: var(--ico) center / contain no-repeat; vertical-align: -2px; }
 .tname[data-ico]::before { width: 12px; height: 12px; margin-right: 6px; opacity: 0.8; }
-.idefile[data-ico]::before { width: 13px; height: 13px; opacity: 0.8; }
 [data-ico="play"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14"><path d="M4 2.2v9.6L11.5 7z" fill="black"/></svg>'); }
 [data-ico="link"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round"><path d="M6 8.5a3 3 0 0 0 4.2 0l1.6-1.6a3 3 0 0 0-4.2-4.2l-.9.9"/><path d="M8 5.5a3 3 0 0 0-4.2 0L2.2 7.1a3 3 0 0 0 4.2 4.2l.9-.9"/></svg>'); }
 [data-ico="file"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.4"><path d="M3 1.5h5l3 3v8H3z"/><path d="M8 1.5v3h3"/></svg>'); }
@@ -162,7 +152,6 @@
 .idewrap.shared .sharedonly { display: inline-flex; }
 .idewrap.shared .sidehead [data-play-scope] { color: var(--accent); }
 
-.idefile.dropinto { background: color-mix(in oklab, var(--accent) 18%, transparent); color: var(--ink); }
 .ideside.dropping { box-shadow: inset 0 0 0 1px var(--accent); }
 .ctxmenu .mk { margin-left: auto; color: var(--muted); font: var(--t-key)/1 var(--mono); }
 
@@ -234,26 +223,25 @@ button.whyrow:hover { background: color-mix(in oklab, var(--accent) 8%, transpar
 .squig i.hit { background: color-mix(in oklab, var(--amber) 28%, transparent); }
 .squig i.hit.on { background: color-mix(in oklab, var(--amber) 45%, transparent); outline: 1px solid var(--amber); }
 
-/* What changed since the files were opened (play-changes.js). */
+/* What the components of play-parts.js draw. Without a palette they have the colours of the site, and with one the
+   editor has theirs. */
+.idewrap { --code-page: var(--paper); --code-text: var(--ink); --code-muted: var(--muted); --code-line: var(--rule); --code-key: var(--syn-kw); --code-string: var(--syn-str); --code-note: var(--syn-com); --code-type: var(--syn-type); --code-number: var(--syn-num); --code-call: var(--syn-fn); --code-param: var(--syn-param); --code-field: var(--syn-field); --code-added: var(--syn-str); --code-removed: var(--danger); --code-plus: color-mix(in oklab, var(--syn-str) 11%, var(--paper)); --code-minus: color-mix(in oklab, var(--danger) 10%, var(--paper)); --code-plus-word: color-mix(in oklab, var(--syn-str) 24%, var(--paper)); --code-minus-word: color-mix(in oklab, var(--danger) 22%, var(--paper)); }
+.idewrap[data-palette] { --paper: var(--code-page); --ink: var(--code-text); --muted: var(--code-muted); --rule: var(--code-line); --hair: var(--code-line); --plate: var(--code-line); --accent: var(--code-key); --danger: var(--code-removed); --amber: var(--code-number); --syn-kw: var(--code-key); --syn-str: var(--code-string); --syn-com: var(--code-note); --syn-type: var(--code-type); --syn-num: var(--code-number); --syn-fn: var(--code-call); --syn-param: var(--code-param); --syn-field: var(--code-field); color: var(--ink); }
+.filetree .files > [type="search"] { box-sizing: border-box; margin: 0 var(--s2) 6px; width: calc(100% - 2 * var(--s2)); }
+.filetree .files:not(:has([data-path])) > [type="search"] { display: none; }
+.filetree summary.dropinto { background: color-mix(in oklab, var(--accent) 18%, transparent); }
+.tname svg { width: 13px; height: 13px; margin-right: 6px; vertical-align: -2px; }
+.changes { display: grid; gap: var(--s1); padding: var(--s1); }
+[data-play-pane="preview"] { padding: var(--s2); }
+.paneltabs .spacer { flex: 1 1 auto; }
+.ptab[hidden], .idewrap:not(:has([data-play-pane="changes"]:not([hidden]), [data-play-pane="preview"]:not([hidden]) .patch)) .beside { display: none; }
+.beside[aria-pressed="true"] { color: var(--ink); }
+.beside::before { content: "\25a1"; }
+.beside[aria-pressed="true"]::before { content: "\25a0"; }
 .ptab .badge.count { background: var(--muted); }
 .ide .editor .gutter span.edited { margin-right: -10px; padding-right: 10px; background: linear-gradient(var(--amber), var(--amber)) right / 3px 100% no-repeat; }
-.chghead { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: var(--s1); padding: 4px var(--s2); background: var(--chrome); border-block: 1px solid var(--chromeline); font: var(--t-code-s)/1.5 var(--mono); }
 .btn.mini { padding: 3px 8px; border-color: transparent; background: none; font: var(--t-code-s)/1.3 var(--mono); }
 .btn.mini:hover { background: color-mix(in oklab, var(--ink) 9%, transparent); }
-.chghead .btn:last-child:not(:first-child) { margin-left: auto; }
-.chghead .plus { color: var(--syn-str); }
-.chghead .minus { color: var(--danger); }
-.hunk { position: relative; padding-block: 4px; overflow-x: auto; }
-.hunk + .hunk { border-top: 1px dashed var(--rule); }
-.hunk .undo { position: absolute; top: 4px; right: var(--s2); background: var(--paper); border-color: var(--rule); opacity: 0; }
-.hunk:hover .undo, .hunk .undo:focus-visible { opacity: 1; }
-.dl { display: flex; min-width: max-content; font: var(--t-code-s)/1.55 var(--mono); font-variant-ligatures: none; white-space: pre; }
-.dl .ln { flex: 0 0 3rem; padding-right: 8px; text-align: right; color: var(--muted); user-select: none; }
-.dl .sg { flex: 0 0 1.5rem; text-align: center; user-select: none; }
-.dl .code { position: relative; }
-.dl.plus { background: color-mix(in oklab, var(--syn-str) 13%, transparent); }
-.dl.minus { background: color-mix(in oklab, var(--danger) 12%, transparent); }
-.dl .edit { position: absolute; inset-block: 0; left: calc(var(--from) * 1ch); width: calc(var(--len) * 1ch); border-radius: 2px; background: color-mix(in oklab, currentColor 18%, transparent); }
 
 .palbtn { border: 0; padding: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .palbtn:hover { color: var(--ink); }

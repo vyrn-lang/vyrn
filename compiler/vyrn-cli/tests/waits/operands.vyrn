@@ -1,0 +1,33 @@
+import { print } from "std/io"
+import { sleep, join, cancel } from "std/task"
+
+type Row = { xs: Array<String> }
+
+impl Index for Row {
+    fn at(read self, i: Int64) -> read String {
+        return self.xs[i % self.xs.length]
+    }
+}
+
+fn row(n: Int64) -> Row {
+    await sleep(20)
+    return Row { xs: ["a\{n}", "b\{n}"] }
+}
+
+fn two(a: String, b: String) -> String {
+    return a + b
+}
+
+// The second wait holds the sum of the first call and the row it was read from.
+fn job(n: Int64) -> String {
+    return two("s\{n}", (await row(n))[1]) + (await row(n + 1))[0]
+}
+
+fn main() -> Int64 {
+    print(await join(fork job(1)))
+    let cut = fork job(3)
+    await sleep(30)
+    cancel(cut)
+    print("main ends")
+    return 0
+}

@@ -145,7 +145,7 @@ it started runs on, and nobody reads what that one writes.
 ## exit
 
 ```vyrn
-fn exit(code: Int64) -> Never
+fn exit(code: Int64) -> Never effects trap
 ```
 
 Ends the program here with exit code `code`, taken modulo 256: the code after

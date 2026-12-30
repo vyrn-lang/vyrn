@@ -11,7 +11,7 @@ half included, is the caller's.
 ## readFile
 
 ```vyrn
-fn readFile(p: String) -> Result<String, String>
+fn readFile(p: String) -> Result<String, String> effects fsRead
 ```
 
 The text of the file at `p`, or why it cannot be read: it is missing or is
@@ -20,7 +20,7 @@ not UTF-8. A path that holds a NUL names no file.
 ## readFileBytes
 
 ```vyrn
-fn readFileBytes(p: String) -> Result<Array<UInt8>, String>
+fn readFileBytes(p: String) -> Result<Array<UInt8>, String> effects fsRead
 ```
 
 The bytes of the file at `p`, or why it cannot be read.
@@ -28,7 +28,7 @@ The bytes of the file at `p`, or why it cannot be read.
 ## writeFile
 
 ```vyrn
-fn writeFile(p: String, s: String) -> Result<Bool, String>
+fn writeFile(p: String, s: String) -> Result<Bool, String> effects fsWrite
 ```
 
 Creates or truncates the file at `p` and writes `s`; `Ok(true)` when every
@@ -37,7 +37,7 @@ byte was written.
 ## writeFileBytes
 
 ```vyrn
-fn writeFileBytes(p: String, b: Array<UInt8>) -> Result<Bool, String>
+fn writeFileBytes(p: String, b: Array<UInt8>) -> Result<Bool, String> effects fsWrite
 ```
 
 Creates or truncates the file at `p` and writes `b`.
@@ -45,7 +45,7 @@ Creates or truncates the file at `p` and writes `b`.
 ## appendFile
 
 ```vyrn
-fn appendFile(p: String, s: String) -> Result<Bool, String>
+fn appendFile(p: String, s: String) -> Result<Bool, String> effects fsWrite
 ```
 
 Writes `s` at the end of the file at `p`, which is created if it is missing.
@@ -53,7 +53,7 @@ Writes `s` at the end of the file at `p`, which is created if it is missing.
 ## appendFileBytes
 
 ```vyrn
-fn appendFileBytes(p: String, b: Array<UInt8>) -> Result<Bool, String>
+fn appendFileBytes(p: String, b: Array<UInt8>) -> Result<Bool, String> effects fsWrite
 ```
 
 Writes `b` at the end of the file at `p`, which is created if it is missing.
@@ -70,7 +70,7 @@ The whole file is held in memory between the two.
 ## renameFile
 
 ```vyrn
-fn renameFile(from: String, to: String) -> Result<Bool, String>
+fn renameFile(from: String, to: String) -> Result<Bool, String> effects fsWrite
 ```
 
 Renames the file `from` to `to`, replacing `to`.
@@ -78,7 +78,7 @@ Renames the file `from` to `to`, replacing `to`.
 ## fsyncFile
 
 ```vyrn
-fn fsyncFile(p: String) -> Result<Bool, String>
+fn fsyncFile(p: String) -> Result<Bool, String> effects fsWrite
 ```
 
 Flushes the file at `p` to the disk.
@@ -86,7 +86,7 @@ Flushes the file at `p` to the disk.
 ## removeFile
 
 ```vyrn
-fn removeFile(p: String) -> Result<Bool, String>
+fn removeFile(p: String) -> Result<Bool, String> effects fsWrite
 ```
 
 Removes the file at `p`, or the symbolic link and not what it names.
@@ -95,7 +95,7 @@ Removes the file at `p`, or the symbolic link and not what it names.
 ## removeDir
 
 ```vyrn
-fn removeDir(p: String) -> Result<Bool, String>
+fn removeDir(p: String) -> Result<Bool, String> effects fsWrite
 ```
 
 Removes the empty directory at `p`; `Ok(false)` if nothing was there.
@@ -140,7 +140,7 @@ it is used: to read a file that may be missing, match on `readFile`.
 ## listDir
 
 ```vyrn
-fn listDir(p: String) -> Result<Array<String>, String>
+fn listDir(p: String) -> Result<Array<String>, String> effects fsList
 ```
 
 The entry names directly under the directory `p`, sorted, without `.` and
@@ -149,7 +149,7 @@ The entry names directly under the directory `p`, sorted, without `.` and
 ## listDirKinds
 
 ```vyrn
-fn listDirKinds(p: String) -> Result<Array<String>, String>
+fn listDirKinds(p: String) -> Result<Array<String>, String> effects fsList
 ```
 
 `listDir` with a trailing `/` on each directory's name.

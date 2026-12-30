@@ -9,32 +9,58 @@ order: 1
 
 [protocols](../../guide/protocols.vyrn)
 
-`impl Pretty for Int64` adds `pretty` to a built-in type. `<T: Pretty>` limits `label` to types with an `impl Pretty`, and `x.pretty()` compiles because of that limit. `<T: Show + Eq>` asks for two protocols.
+1. `protocol Pretty` The methods a type has to have.
+2. `impl Pretty for Int64` Adds `pretty` to a built-in type.
+3. `<T: Pretty>` Limits `label` to types with an `impl Pretty`. For two protocols, write `<T: Show + Eq>`.
+4. `x.pretty()` Compiles because of that limit.
 
-A separate `label` is compiled for `Int64` and for `Bool`, with a direct call to the right `pretty` in each.
+A separate `label` is compiled for each type, with a direct call to the right `pretty`.
 
-## Show, Eq and an impl with no body {#derive}
+## Show, Eq and Hashable {#derive}
 
-`Show` turns a value into text, for `print` and for `\{..}` in a string. `Eq` is the protocol behind `==`.
+Three protocols connect a type to the language. A type has each of them if all its fields do, and no `impl` is needed:
+
+| Protocol | Used by | Without an `impl` |
+| --- | --- | --- |
+| `Show` | `print` and `\{..}` in a string | `Point { x: 3, y: 4 }` |
+| `Eq` | `==` and `!=` | compares each field |
+| `Hashable` | [map keys](/guide/collections.html#mapwork) | uses each field |
+
+Write an `impl` to choose something else:
 
 [derive](../../guide/derive.vyrn)
 
-`impl Eq for Point {}` has no body, and the comparison is generated from the fields. The same works for `Hashable`, which a [map key](/guide/collections.html#mapwork) needs. `Show` has no generated form.
+1. `impl Show for Point` Replaces the usual text.
+2. `here == Point(3, 4)` No `impl Eq` is needed.
+
+Two rules apply:
+
+- If a type has its own `Eq`, it needs its own `Hashable` too. Equal keys have to have equal hashes.
+- A type with private fields is compared and printed only in its own file. Write the `impl` there to allow it elsewhere.
 
 ## Your type in a for loop {#iterate}
 
-A type with an `impl Iterate` can be used in `for`. `size` is the number of elements, and `nth` returns the element at a position:
+A type with an `impl Iterate` can be used in `for`:
 
 [iterate](../../guide/iterate.vyrn)
 
-The result type `read Int64` refers to an element inside `self`, and the element is not copied. An `impl Index` adds `x[i]` in the same way, and an `impl Length` adds `x.length`.
+1. `fn size` The number of elements.
+2. `fn nth` The element at a position. `read Int64` refers to the element inside `self` without a copy.
+
+| To write | Implement |
+| --- | --- |
+| `for n in x` | `Iterate` |
+| `x[i]` | `Index` |
+| `x.length` | `Length` |
 
 ## Types a protocol leaves open {#assoc}
 
-A protocol can contain a `type` line without a type, which each `impl` fills in. In `Fallible`, `Output` is the type that `?` produces. [Errors](/guide/errors.html#fallible) has an example.
+A protocol can contain a `type` line without a type, which each implementation fills in. The protocol behind `?` uses it for the type of the result. [Errors](/guide/errors.html#fallible) has an example.
 
 ## Where an impl may stand {#where}
 
-An `impl` has to be in the package of the protocol or in the package of the type. Without this rule, two libraries could implement the same protocol for the same type in different ways. If both the protocol and the type come from other packages, wrap the value in a record of your own.
+An `impl` stands in the package of the protocol or in the package of the type. Without this rule, two libraries could implement the same protocol for the same type in different ways.
+
+If both come from other packages, wrap the value in a record of your own.
 
 A protocol can also contain a theorem that each `impl` has to prove. See [Laws](/guide/laws.html).

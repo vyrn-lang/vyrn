@@ -85,7 +85,8 @@ pub fn const_lane(idx: &Expr, lanes: i64) -> Option<u8> {
 
 /// The key a type has as a protocol-impl target, or `None` for a structural
 /// type. A generic type keys on its constructor alone, so one impl serves every
-/// instance and two impls for one constructor collide.
+/// instance and two impls for one constructor collide. A tuple keys on how many
+/// parts it has; only an implied impl ([`crate::implied`]) is for one.
 pub fn type_key(ty: &Type) -> Option<std::borrow::Cow<'_, str>> {
     use std::borrow::Cow::Borrowed;
     match ty {
@@ -93,7 +94,9 @@ pub fn type_key(ty: &Type) -> Option<std::borrow::Cow<'_, str>> {
         Type::Named(n) | Type::App(Head::Decl(n), _) => Some(Borrowed(n)),
         t if t.is_numeric() => built_in_key(t).map(Borrowed),
         Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name.into()),
-        Type::App(Head::Intrinsic(k), _) if k.keys_impls() => Some(Borrowed(k.name())),
+        Type::App(Head::Intrinsic(k), _) if k.keys_impls() => Some(Borrowed(k.key())),
+        // No declaration's name starts with a parenthesis.
+        Type::Record(fs) if crate::ast::positional(fs) => Some(format!("({})", fs.len()).into()),
         _ => None,
     }
 }
@@ -525,10 +528,12 @@ pub fn renders(t: &Type) -> bool {
 }
 
 /// The refusal of `shown` at `t`, a type that does not render.
-pub fn needs_show(shown: &str, t: &Type) -> crate::rules::Rule {
+/// `hidden` where the code read may not read each field of `lacks`.
+pub fn needs_show(shown: &str, t: &Type, lacks: &Type, hidden: bool) -> crate::rules::Rule {
     use crate::rules::{rule, DeclName};
     let (shown, found) = (DeclName(shown), t);
-    match show_key(t) {
+    match show_key(lacks) {
+        Some(key) if hidden => rule!(NeedsShowHidden, shown, found, key = DeclName(&key)),
         Some(key) => rule!(NeedsShowImpl, shown, found, key = DeclName(&key)),
         None => rule!(NeedsShow, shown, found),
     }
@@ -538,7 +543,7 @@ pub fn needs_show(shown: &str, t: &Type) -> crate::rules::Rule {
 /// type has no spelling at the call site, so it gets no hint.
 pub fn show_key(t: &Type) -> Option<String> {
     type_key(t)
-        .filter(|k| !k.contains('$'))
+        .filter(|k| !k.contains(['$', '(']))
         .map(std::borrow::Cow::into_owned)
 }
 
@@ -593,15 +598,20 @@ pub fn lanes_impl<'a>(impls: &'a Impls, ty: &Type) -> Option<(&'a ImplBlock, [St
 
 /// The first answer of `f` to a receiver and an operand as written, else with
 /// either read as its base: a value of a refinement type counts as one of its
-/// base, as it does at a parameter.
-fn first_reading<T>(
+/// base, as it does at a parameter. A type that names a tuple is its own type,
+/// as any record's is.
+pub(crate) fn first_reading<T>(
     recv: &Type,
     operand: &Type,
     decls: &dyn Decls,
     f: impl Fn(&Type, &Type) -> Option<T>,
 ) -> Option<T> {
     f(recv, operand).or_else(|| {
-        let (r, o) = (resolved(recv, decls), resolved(operand, decls));
+        let read = |t| match resolved(t, decls) {
+            b if matches!(*b, Type::Record(_)) => Cow::Borrowed(t),
+            b => b,
+        };
+        let (r, o) = (read(recv), read(operand));
         (f(recv, &o))
             .or_else(|| f(&r, operand))
             .or_else(|| f(&r, &o))
@@ -1497,6 +1507,84 @@ pub fn names_type(of: &TypeDecl, name: &str, types: &dyn Decls) -> bool {
         });
     }
     seen.iter().any(|s| s == name)
+}
+
+/// Where the declaration `d` holds itself, through any types, at an argument
+/// that grows, so that reading its fields never ends: the field, the type in it
+/// that grows and the parameter it grows from. `type N<T> = { v: T, next:
+/// Option<N<(T, T)>> }` does so, and `V<N + 1>` inside `V<N>`.
+///
+/// A parameter written in an argument leads to the parameter that the argument
+/// gives, and the step grows where the argument is more than the parameter
+/// alone. The walk ends unless a growing step lies on a cycle (Kennedy and
+/// Pierce, "On Decidability of Nominal Subtyping with Variance", 2007).
+pub fn grows<'a>(
+    d: &'a TypeDecl,
+    types: &'a dyn Decls,
+) -> Option<(Option<&'a str>, Type, &'a str)> {
+    let held = |field: Option<&'a str>, ty: &'a Type| {
+        let mut found = None;
+        steps(d, ty, &mut |i, app, j, grows| {
+            if grows && found.is_none() && leads(types, (decl_name(app), j), (&d.name, i)) {
+                found = Some((field, app.clone(), d.type_params[i].name.as_str()));
+            }
+        });
+        found
+    };
+    match &d.base {
+        Type::Record(fs) => fs.iter().find_map(|f| held(Some(&f.name), &f.ty)),
+        base => held(None, base),
+    }
+}
+
+/// Calls `f` for each parameter of `d` written in an argument of a declared
+/// type inside `ty`: the parameter's index, the type applied, the argument's
+/// index, and whether the argument is more than the parameter alone.
+fn steps(d: &TypeDecl, ty: &Type, f: &mut dyn FnMut(usize, &Type, usize, bool)) {
+    if d.type_params.is_empty() {
+        return;
+    }
+    let at = |p: &str| d.type_params.iter().position(|q| q.name == p);
+    walk_type(ty, &mut |app| {
+        let Type::App(Head::Decl(_), args) = app else {
+            return;
+        };
+        for (j, arg) in args.iter().enumerate() {
+            match arg {
+                Arg::Type(arg) => walk_type(arg, &mut |t| {
+                    let Type::Param(p) = t else { return };
+                    if let Some(i) = at(p) {
+                        f(i, app, j, !matches!(arg, Type::Param(_)));
+                    }
+                }),
+                Arg::Const(n) => n.each_param(&mut |p| {
+                    if let Some(i) = at(p) {
+                        f(i, app, j, n.as_param().is_none());
+                    }
+                }),
+                Arg::Bool(_) | Arg::Variant(..) => {}
+            }
+        }
+    });
+}
+
+/// Whether the parameter `from` of a declaration leads to `to`, by [`steps`].
+fn leads(types: &dyn Decls, from: (Option<&str>, usize), to: (&str, usize)) -> bool {
+    let Some(name) = from.0 else { return false };
+    let mut seen = vec![(name.to_string(), from.1)];
+    let mut at = 0;
+    while let Some((name, i)) = seen.get(at).cloned() {
+        if (name.as_str(), i) == to {
+            return true;
+        }
+        at += 1;
+        let Some(d) = types.decl(&name) else { continue };
+        steps(d, &d.base, &mut |k, app, j, _| {
+            let next = decl_name(app).map(|n| (n.to_string(), j));
+            seen.extend(next.filter(|n| k == i && !seen.contains(n)));
+        });
+    }
+    false
 }
 
 /// `ty` with each bare `Self` replaced by `by`: in a protocol member, `Self`
@@ -2402,7 +2490,11 @@ pub fn cases<'a>(ty: &'a Type, types: &'a dyn Decls) -> Option<Cow<'a, [Type]>> 
         }
     }
     let mut out = written_cases(ty, types)?;
-    out.sort_by(|a, b| decl_name(a).cmp(&decl_name(b)));
+    // The cases of an `any P` stay in the order they were added, so one more case moves no
+    // case a held value has.
+    if !(out.iter().filter_map(decl_name)).any(crate::any::is_case) {
+        out.sort_by(|a, b| decl_name(a).cmp(&decl_name(b)));
+    }
     let distinct = (out.windows(2)).all(|w| decl_name(&w[0]) != decl_name(&w[1]));
     distinct.then_some(Cow::Owned(out))
 }
@@ -3013,9 +3105,6 @@ pub fn key_hashed(ty: &Type, types: &dyn Decls) -> bool {
     matches!(*t, Type::Record(_) | Type::Enum(_)) && key_packs(&t, types) != Some(true)
 }
 
-/// Reduces `ty` to its structural form: a named type to its base, an
-/// application to its substituted base, a transformer to a `Record`, and
-/// `lazy T` to `fn() -> T`. An unknown name is `Unit`.
 /// Whether a `Map` key of the resolved type `ty` is its bytes: integers,
 /// `Bool`, records of such and fieldless enums, which a map packs and hashes
 /// inline. Any other key is hashed and compared through its `Hashable` and
@@ -3032,6 +3121,9 @@ pub fn key_packs(ty: &Type, types: &dyn Decls) -> Option<bool> {
     }
 }
 
+/// Reduces `ty` to its structural form: a named type to its base, an
+/// application to its substituted base, a transformer to a `Record`, and
+/// `lazy T` to `fn() -> T`. An unknown name is `Unit`.
 pub fn resolve(ty: &Type, types: &dyn Decls) -> Type {
     resolved(ty, types).into_owned()
 }

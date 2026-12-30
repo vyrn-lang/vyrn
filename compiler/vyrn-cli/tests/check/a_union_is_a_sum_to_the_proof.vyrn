@@ -1,0 +1,72 @@
+// A union of records is the sum of its members to the proof: a clause guards by
+// the member returned and reads its fields, and a union in a union is the
+// members of both.
+type At = { i: Int64, n: Int64 }
+
+type Missing = {}
+
+type Hit = At | Missing
+
+type Empty = {}
+
+type Answer = Empty | Hit
+
+fn find(xs: Array<Int64>, key: Int64) -> Hit where value == Missing ==> all(k in 0..xs.length, xs[k] < key) {
+    let mut i = 0
+    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, xs[k] < key) && decreases(xs.length - i) {
+        if xs[i] >= key {
+            return At(i, xs.length)
+        }
+        i = i + 1
+    }
+    return Missing
+}
+
+fn below(xs: Array<Int64>, key: Int64) -> Bool where value ==> all(k in 0..xs.length, xs[k] < key) {
+    return match find(xs, key) {
+        At(i, n) => false,
+        Missing => true,
+    }
+}
+
+fn place(xs: Array<Int64>, key: Int64) -> Hit where value == At(i, n) ==> i >= 0 && i < xs.length && n == xs.length {
+    let mut i = 0
+    while i < xs.length where 0 <= i && decreases(xs.length - i) {
+        if xs[i] >= key {
+            return At(i, xs.length)
+        }
+        i = i + 1
+    }
+    return Missing
+}
+
+// The clause drops the check of `xs[i]`.
+fn get(xs: Array<Int64>, key: Int64) -> Int64 {
+    return match place(xs, key) {
+        At(i, n) => xs[i],
+        Missing => 0,
+    }
+}
+
+fn answer(x: Int64) -> Answer where value == Empty ==> x == 1 {
+    if x == 1 {
+        return Empty
+    }
+    let a: Hit = At(x, x)
+    return a
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [1, 5, 9]
+    let one = match answer(1) {
+        Empty => 0,
+        At(i, n) => 1,
+        Missing => 1,
+    }
+    if below(xs, 10) && !below(xs, 9) && one == 0 {
+        return get(xs, 4) - 5
+    }
+    return 1
+}

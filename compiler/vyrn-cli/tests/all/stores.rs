@@ -265,9 +265,9 @@ fn a_struct_literal_store_with_scalar_mentions_releases_what_it_replaces() {
 // laundering shape, is refused outside a `bench` or `test` block. The lending
 // and retention shapes are refused by the kernel (`refusals.rs`).
 
-/// A store evaluates its place, a projection's prologue included, before its
-/// value, at the container's own element (`b[k()] = v()`) and below it
-/// (`b[k()].x = v()`).
+/// A store evaluates its place before its value, the index and then the body of the
+/// projection it goes through, at the container's own element (`b[k()] = v()`) and
+/// below it (`b[k()].x = v()`).
 #[test]
 fn a_store_runs_its_place_before_its_value_at_every_depth() {
     let dir = common::scratch("store-order");
@@ -298,5 +298,5 @@ fn a_store_runs_its_place_before_its_value_at_every_depth() {
         .arg(&file)
         .output()
         .expect("vyrn run");
-    assert_eq!(common::norm(&out.stdout), "atSet\nk\nv\natSet\nk\nv\n");
+    assert_eq!(common::norm(&out.stdout), "k\natSet\nv\nk\natSet\nv\n");
 }

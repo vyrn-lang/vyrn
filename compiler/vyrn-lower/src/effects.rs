@@ -12,11 +12,12 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use vyrn_frontend::ast::{Capability, FnId, Type, TypeDecl};
+use vyrn_frontend::declared::{Owned, Walk as Kind};
 use vyrn_frontend::floor;
 use vyrn_frontend::own::StateCallees;
 
 use vyrn_frontend::core::{
-    rows, Arg, Body, BorrowKind, Made, Name, NameInfo, Place, Rhs, St, Target, Val,
+    rows, Arg, Body, BorrowKind, Made, NameInfo, Place, Rhs, St, Target, Val,
 };
 use vyrn_frontend::rules::{rule, DeclName, Hole, IntoHole, Rule};
 
@@ -24,7 +25,7 @@ use vyrn_frontend::rules::{rule, DeclName, Hole, IntoHole, Rule};
 /// generation fence reads it mid-check and cannot see this crate.
 pub use vyrn_frontend::effects::{
     atom, atoms, declared, gen_allows, gen_refusal, Call, Effect, Effects, Given, LaneLoop, Mark,
-    Walked,
+    Part, Walked,
 };
 
 /// An instance that carries a capability of the floor's: its function, the
@@ -123,6 +124,8 @@ pub struct Judged<'a> {
 pub struct Sources<'a> {
     /// The bodies of the first frames, in their order.
     pub bodies: &'a [&'a Body],
+    /// Per frame, the module it is in, a served frame's included.
+    pub files: &'a [&'a Option<vyrn_frontend::ast::Name>],
     /// Per frame, whether it is outside the program's own modules.
     pub foreign: &'a [bool],
     pub decls: &'a HashMap<String, TypeDecl>,
@@ -399,10 +402,10 @@ impl Judged<'_> {
             };
             let over = has.minus(b.most);
             (!over.is_pure()).then(|| {
-                let why = (given.iter())
-                    .flat_map(|k| over.iter().filter_map(|e| self.why(*k, e, i, src)))
-                    .flat_map(|h| [Hole::Text("; ".into()), h]);
-                let why = Hole::Parts(why.collect());
+                let why = self.whys(over, i, src, |e| {
+                    let own = |k| self.own_bodies(k, e, src);
+                    given.iter().flat_map(|k| own(*k)).collect()
+                });
                 let rule = rule!(
                     EffectsBeyond,
                     callee = DeclName(&b.callee),
@@ -430,31 +433,62 @@ impl Judged<'_> {
             let has = ks().fold(l.own, |s, k| s.join(self.effects_of(k)));
             let over = has.minus(most);
             (!over.is_pure()).then(|| {
-                let why = (over.iter())
-                    .filter_map(|e| ks().find_map(|k| self.why(k, e, i, src)))
-                    .flat_map(|h| [Hole::Text("; ".into()), h]);
-                let why = Hole::Parts(why.collect());
+                let why = self.whys(over, i, src, |e| {
+                    ks().flat_map(|k| self.own_bodies(k, e, src)).collect()
+                });
                 let rule = rule!(LaneEffects, most = most.quoted(), over = over.quoted(), why);
                 (l.line, rule)
             })
         })
     }
 
-    /// Why a call to the callee `k` has the effect `e`: the shortest chain of
-    /// calls to a frame of the program's own that has it, each with its line, as
-    /// a reader of frame `from` finds it. `None` where no such frame does.
-    fn why(&self, k: usize, e: Effect, from: usize, src: &Sources) -> Option<Hole> {
-        let own = |k: usize| -> Vec<usize> {
-            let (Callee::Bodies(idx) | Callee::Dispatched(idx)) = &self.callees[k] else {
-                return Vec::new();
-            };
-            let of = |j: &&usize| !src.foreign[**j] && self.effects[**j].has(e);
-            idx.iter().filter(of).copied().collect()
+    /// What frame `i`, the body of `name`, does beyond `most`, the bound of the
+    /// function's own `effects` clause.
+    pub fn clause_rule(&self, i: usize, name: &str, most: Effects, src: &Sources) -> Option<Rule> {
+        let over = self.effects[i].minus(most);
+        (!over.is_pure()).then(|| {
+            rule!(
+                EffectsOverClause,
+                name = DeclName(name),
+                most = most.quoted(),
+                over = over.quoted(),
+                why = self.whys(over, i, src, |_| vec![i]),
+            )
+        })
+    }
+
+    /// The bodies of the program's own that a call to the callee `k` may run and
+    /// that have the effect `e`.
+    fn own_bodies(&self, k: usize, e: Effect, src: &Sources) -> Vec<usize> {
+        let (Callee::Bodies(idx) | Callee::Dispatched(idx)) = &self.callees[k] else {
+            return Vec::new();
         };
+        let of = |j: &&usize| !src.foreign[**j] && self.effects[**j].has(e);
+        idx.iter().filter(of).copied().collect()
+    }
+
+    /// [`Judged::why`] of each effect of `over`, from the frames `start` gives for
+    /// it, each after a `; `.
+    fn whys(
+        &self,
+        over: Effects,
+        from: usize,
+        src: &Sources,
+        start: impl Fn(Effect) -> Vec<usize>,
+    ) -> Hole {
+        let each = over.iter().filter_map(|e| self.why(start(e), e, from, src));
+        Hole::Parts(each.flat_map(|h| [Hole::Text("; ".into()), h]).collect())
+    }
+
+    /// Why the frames `start` have the effect `e`: the shortest chain of calls to
+    /// a frame of the program's own that has it, each with its line, as a reader
+    /// of frame `from` finds it. `None` where no such frame does.
+    fn why(&self, start: Vec<usize>, e: Effect, from: usize, src: &Sources) -> Option<Hole> {
+        let own = |k: usize| self.own_bodies(k, e, src);
         // Each frame reached, with the step that reached it: the place in `met` it
         // came from, the line there, and the call there or `None` for a lambda built.
         type Step<'c> = (usize, usize, Option<&'c Call>);
-        let mut met: Vec<(usize, Option<Step>)> = own(k).into_iter().map(|j| (j, None)).collect();
+        let mut met: Vec<(usize, Option<Step>)> = start.into_iter().map(|j| (j, None)).collect();
         let mut at = 0;
         let (does, line, via) = loop {
             let &(j, _) = met.get(at)?;
@@ -494,7 +528,7 @@ impl Judged<'_> {
         }
         let text = |s: &str| Hole::Text(s.to_string());
         let place = |frame: usize, line: usize| {
-            let file = |j: usize| src.bodies.get(j).and_then(|b| b.file.as_deref());
+            let file = |j: usize| src.files[j].as_deref();
             match file(frame) {
                 Some(f) if file(from) != Some(f) => {
                     let shown = vyrn_frontend::loader::shown_key(f, None);
@@ -647,13 +681,13 @@ pub fn writes_state(
 /// Walks every frame of `bodies`, on every thread. A body's lambdas are
 /// joined only when their frames are in `bodies`, and each comes after the
 /// frame that builds it, as [`Body::frames`] lists them.
-pub fn walk_frames(bodies: &[&Body], decls: &HashMap<String, TypeDecl>) -> Vec<Walked> {
+pub fn walk_frames(bodies: &[&Body], own: &Owned) -> Vec<Walked> {
     let mut out = vyrn_frontend::par::in_parallel(
         bodies,
         // A frame's walk takes about 3 us on `site/export.vyrn`; each weighs one.
         |_| 1,
         || (),
-        |_, b| walk(b, decls).out,
+        |_, b| walk(b, own).out,
     );
     let index: HashMap<*const Body, usize> = bodies
         .iter()
@@ -714,6 +748,7 @@ pub fn judge<'a>(
     let mut callees: Vec<Callee<'a>> = Vec::new();
     let mut named: HashMap<&str, usize> = HashMap::new();
     let mut typed: HashMap<&Type, usize> = HashMap::new();
+    let mut holds: HashMap<(Kind, &Type), Option<Held<'a>>> = HashMap::new();
     // The frame (plus one) whose edges last took a callee's bodies: many calls
     // to one callee add them once.
     let mut taken: Vec<usize> = Vec::new();
@@ -739,21 +774,37 @@ pub fn judge<'a>(
         let mut e = f.own;
         let mut to: Vec<usize> = Vec::new();
         let mut ids = Vec::with_capacity(f.calls.len());
-        let mut opens = false;
+        let (mut opens, mut anywhere) = (false, false);
         for c in &f.calls {
             // A call through a value reaches what the value's type may hold;
             // any other callee is resolved by name.
-            let k = match &c.through {
+            let part = c.part.as_ref();
+            let most = c.most.or_else(|| {
+                let p = part?;
+                let held = holds
+                    .entry((p.walk, p.value.as_ref()?))
+                    .or_insert_with_key(|(k, ty)| held(*k, ty, frames, through));
+                let (rows, most) = held.as_ref()?;
+                (!rows.contains(c.callee.as_str())).then_some(*most)
+            });
+            // A lambda's frame copies no capture: the copy of its value does.
+            if part.is_some_and(|p| p.captured && p.walk == Kind::Copy) {
+                callees.push(Callee::Pure);
+                ids.push(callees.len() - 1);
+                continue;
+            }
+            anywhere |= stores_any(most);
+            let k = match (&c.through, most) {
                 // The clause on the value's parameter answers for it.
-                Some(_) if c.most.is_some() => {
-                    callees.push(Callee::Atom(c.most.unwrap_or_default()));
+                (_, Some(most)) => {
+                    callees.push(Callee::Atom(most));
                     callees.len() - 1
                 }
-                None => *named.entry(c.callee.as_str()).or_insert_with(|| {
+                (None, None) => *named.entry(c.callee.as_str()).or_insert_with(|| {
                     callees.push(resolve(&c.callee));
                     callees.len() - 1
                 }),
-                Some(ty) => {
+                (Some(ty), None) => {
                     let k = *typed.entry(ty).or_insert_with(|| {
                         callees.push(through(ty));
                         callees.len() - 1
@@ -798,7 +849,7 @@ pub fn judge<'a>(
             .filter(|(_, stored)| *stored)
             .map(|(g, _)| g.clone())
             .collect();
-        if f.calls.iter().any(|c| stores_any(c.most)) {
+        if anywhere {
             writes.extend(globals.iter().map(|g| vyrn_frontend::ast::Name::from(*g)));
         }
         own.push(Fact(e, writes, opens, BTreeSet::new()));
@@ -910,13 +961,13 @@ fn global_root(p: &Place) -> Option<&String> {
 
 /// Returns the first global `b`'s own statements read or store, as the effect
 /// judgment reads them; `None` when they touch no module state.
-pub fn first_global<'a>(b: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Option<&'a str> {
-    walk(b, decls).global
+pub fn first_global<'a>(b: &'a Body, own: &'a Owned) -> Option<&'a str> {
+    walk(b, own).global
 }
 
 /// Walks the frame `b`: its own statements and its names' releases.
-fn walk<'a>(b: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Walk<'a> {
-    let mut w = Walk::new(b, decls);
+fn walk<'a>(b: &'a Body, own: &'a Owned) -> Walk<'a> {
+    let mut w = Walk::new(b, own.types());
     w.out.bounds = b.bounds.clone();
     for (s, _) in rows(&b.stmts) {
         w.stmt(s);
@@ -927,17 +978,39 @@ fn walk<'a>(b: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Walk<'a> {
     }
     // A closure owns its captures where it outlives the frame that built it, and then
     // releases them.
-    let owned = |i: &NameInfo| !i.borrow || i.borrow_kind == Some(BorrowKind::Capture);
-    for (n, info) in b.names.iter().enumerate().filter(|(_, i)| owned(i)) {
-        for r in &info.runs {
-            let at = w.out.calls.len();
-            w.call(r, None, info.line, (false, false), Mark::None, Vec::new());
-            for (l, bound) in w.out.lanes.iter_mut().zip(&w.turns) {
-                if bound.iter().any(|b| b.index() == n) {
-                    l.calls.extend(at..w.out.calls.len());
-                }
+    let captured = |i: &NameInfo| i.borrow_kind == Some(BorrowKind::Capture);
+    let owned = |i: &&NameInfo| !i.borrow || captured(i);
+    // Two names of one type run the same releases, so the first says it for both.
+    let mut said: Vec<&NameInfo> = Vec::new();
+    for info in (b.names.iter()).filter(|i| owned(i) && !i.runs.is_empty()) {
+        let same = |o: &&NameInfo| {
+            (&o.ty, o.most, &o.borrow_kind) == (&info.ty, info.most, &info.borrow_kind)
+        };
+        if !said.iter().any(same) {
+            said.push(info);
+            w.runs(info, Kind::Release, captured(info), own);
+        }
+    }
+    crate::core::each_copied(b, &mut |i| {
+        w.runs(i, Kind::Copy, false, own);
+    });
+    for i in (b.names.iter()).filter(|i| captured(i) && !i.copies.is_empty()) {
+        w.runs(i, Kind::Copy, true, own);
+    }
+    // A turn's releases and copies again, for the loop that makes them.
+    for (at, turn) in std::mem::take(&mut w.turns).into_iter().enumerate() {
+        let from = w.out.calls.len();
+        for n in crate::lanes::bound(turn) {
+            let info = &b.names[n.index()];
+            if !info.borrow {
+                w.runs(info, Kind::Release, false, own);
             }
         }
+        for (s, _) in rows(turn) {
+            crate::core::copied(s, &b.names, &mut |i| w.runs(i, Kind::Copy, false, own));
+        }
+        let calls = from..w.out.calls.len();
+        w.out.lanes[at].calls.extend(calls);
     }
     w
 }
@@ -949,8 +1022,8 @@ struct Walk<'a> {
     decls: &'a HashMap<String, TypeDecl>,
     /// The first global a place of the frame is rooted at.
     global: Option<&'a str>,
-    /// The names each loop of `out.lanes` binds in a turn.
-    turns: Vec<BTreeSet<vyrn_frontend::core::Name>>,
+    /// The rows of a turn of each loop of `out.lanes`.
+    turns: Vec<&'a [St]>,
     out: Walked,
 }
 
@@ -998,7 +1071,7 @@ impl<'a> Walk<'a> {
                 let mut turn = Walk::new(self.body, self.decls);
                 rows(body).for_each(|(s, _)| turn.stmt(s));
                 let from = self.out.calls.len();
-                self.turns.push(crate::lanes::bound(body));
+                self.turns.push(body);
                 self.out.lanes.push(LaneLoop {
                     line: self.body.names[l.turn.index()].line,
                     own: turn.out.own,
@@ -1080,7 +1153,9 @@ impl<'a> Walk<'a> {
         };
         // Only a mark reads whether a call passes a value (Judged::wait_rules).
         let passes = mark != Mark::None && self.passes(args, targets);
-        self.call(callee, kind.value(), line, (born, passes), mark, lends);
+        let value = kind.value().map(|n| &self.body.names[n.index()]);
+        let (through, most) = (value.map(|i| i.ty.clone()), value.and_then(|i| i.most));
+        self.call(callee, (through, most), line, (born, passes), mark, lends);
     }
 
     /// Whether a call with `args` and `targets` passes a function value: a
@@ -1099,13 +1174,13 @@ impl<'a> Walk<'a> {
             })
     }
 
-    /// Records a call to `callee`, through `value` when it is a function value,
-    /// with whether it binds an owned result, whether it passes a value and the
-    /// globals it lends.
+    /// Records a call to `callee`, with the type of the function value it runs
+    /// through, the most an `effects` clause lets it do, whether it binds an owned
+    /// result, whether it passes a value and the globals it lends.
     fn call(
         &mut self,
         callee: &str,
-        value: Option<Name>,
+        (through, most): (Option<Type>, Option<Effects>),
         line: usize,
         (born, passes): (bool, bool),
         mark: Mark,
@@ -1113,15 +1188,93 @@ impl<'a> Walk<'a> {
     ) {
         self.out.calls.push(Call {
             callee: callee.into(),
-            through: value.map(|n| self.body.names[n.index()].ty.clone()),
-            most: value.and_then(|n| self.body.names[n.index()].most),
+            through,
+            most,
             line,
             born,
             passes,
             mark,
             lends,
+            part: None,
         });
     }
+
+    /// Records the declared functions the release or the copy of `info` may call.
+    fn runs(&mut self, info: &NameInfo, walk: Kind, captured: bool, own: &Owned) {
+        let all = match walk {
+            Kind::Release => &info.runs,
+            Kind::Copy => &info.copies,
+        };
+        let mut call = |callee: &str, value: Option<Type>| {
+            self.out.calls.push(Call {
+                callee: callee.into(),
+                through: None,
+                // A clause covers what a function given for it captures.
+                most: info.most,
+                line: info.line,
+                born: false,
+                passes: false,
+                mark: Mark::None,
+                lends: Vec::new(),
+                part: Some(Part {
+                    walk,
+                    captured,
+                    value,
+                }),
+            })
+        };
+        if info.most.is_some() || !own.may_hold_function(&info.ty) {
+            return all.iter().for_each(|r| call(r, None));
+        }
+        let (rows, values) = own.apart(walk, &info.ty);
+        rows.iter().for_each(|r| call(r, None));
+        for v in &values {
+            let held = all.iter().filter(|r| !rows.contains(r));
+            held.for_each(|r| call(r, Some(v.clone())));
+        }
+    }
+}
+
+/// What the release or the copy of a function value calls: the declared ones of
+/// what the functions of its type capture, by name, and the most a clause lets
+/// those of the captured parameters do.
+type Held<'a> = (HashSet<&'a str>, Effects);
+
+/// Returns what `walk` calls on a value of the function type `ty`, by the
+/// captures of every function `through` says the type may hold, and of those
+/// that they capture. `None` where `through` cannot say.
+fn held<'a>(
+    walk: Kind,
+    ty: &'a Type,
+    frames: &'a [&'a Walked],
+    through: &mut dyn FnMut(&Type) -> Callee<'a>,
+) -> Option<Held<'a>> {
+    let mut out = Held::default();
+    let mut types = vec![ty];
+    let mut at = 0;
+    // Each type of the program's captures is taken once.
+    while let Some(ty) = types.get(at) {
+        at += 1;
+        let idx = match through(ty) {
+            Callee::Bodies(idx) => idx,
+            Callee::Empty => continue,
+            _ => return None,
+        };
+        for c in idx.iter().flat_map(|i| &frames[*i].calls) {
+            match &c.part {
+                Some(r) if r.captured && r.walk == walk => match (c.most, &r.value) {
+                    (Some(most), _) => out.1 = out.1.join(most),
+                    (None, None) => {
+                        out.0.insert(&c.callee);
+                    }
+                    (None, Some(t)) if !types.contains(&t) => types.push(t),
+                    (None, Some(_)) => {}
+                },
+                _ => {}
+            }
+        }
+    }
+    Some(out)
 }
 
 /// Returns the floor's judged capabilities each module of a checked `program`
@@ -1422,7 +1575,7 @@ pub(crate) fn judge_built<R>(
     let mut named: Vec<(&str, usize)> = (tops.iter().zip(&top))
         .map(|((name, _), at)| (*name, *at))
         .collect();
-    let mut built = walk_frames(&refs, own.proto.types());
+    let mut built = walk_frames(&refs, &own.proto);
     // A global that is no `mut` binding is never lent, so no answer reads its uses.
     let constant: HashSet<&str> = (program.globals.iter())
         .filter(|g| !g.mutable)
@@ -1444,7 +1597,7 @@ pub(crate) fn judge_built<R>(
         }
         frames.extend(walked.iter());
     }
-    let alone = walk_frames(outside, own.proto.types());
+    let alone = walk_frames(outside, &own.proto);
     frames.extend(alone.iter());
     named.sort_by_key(|n| n.0);
     let at: Vec<usize> = named.iter().map(|n| n.1).collect();

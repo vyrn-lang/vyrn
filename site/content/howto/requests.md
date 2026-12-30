@@ -7,9 +7,17 @@ order: 2
 
 ## Read, send, give up {#fetch}
 
+The program sends a note to a server and reads the list back:
+
 [howfetch](../../guide/howfetch.vyrn)
 
-The program sends a note to [webnotes](/web/server.html#json) and reads the list back. Start that server first, and run the program in a second terminal:
+1. `await fetchText(` Sends a GET request and returns the body as text.
+2. `let req = FetchRequest` A request with a method, headers and a body.
+3. `Ok(res) => res.status` Any response is an `Ok`, also one with status 404 or 500.
+4. `Err(_) => 0` No response arrived. The cases of [std/fetch](/docs/std/fetch.html) name the cause.
+5. `await timeout(2000` Cancels the request after two seconds and returns `None`.
+
+Start [webnotes](/web/server.html#json), and run the program in a second terminal:
 
 ```sh
 vyrn serve site/guide/webnotes.vyrn
@@ -21,8 +29,4 @@ added: 201
 1 buy milk
 ```
 
-`fetchText` sends a GET request and returns the body as text. `fetch` takes a request with a method, headers and a body. Its `Err` means that no usable response arrived, and its cases in [std/fetch](/docs/std/fetch.html) name the cause, such as `Unreachable` for a refused connection. A response with status 404 or 500 is an `Ok`, and `res.status` has the number. Up to twenty redirects are followed, and `fetchOnce` returns the first response instead.
-
-`timeout(2000, ..)` cancels the request after two seconds and returns `None`.
-
-To send many requests at once, see [Many tasks](/guide/tasks.html#many).
+Up to twenty redirects are followed. `fetchOnce` returns the first response instead. To send many requests at once, see [Many tasks](/guide/tasks.html#many).

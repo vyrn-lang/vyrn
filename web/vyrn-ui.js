@@ -30,6 +30,11 @@
 //                       pointer, and its parent's --at is the share of the pane before it
 //   data-all            a checkbox stands for all those in its list item: it checks them all,
 //                       and is half checked when some of them are
+//   data-tree           a tree of folders (<details>) and files is one stop of the Tab key: the
+//                       arrow keys, Home and End move through the rows that show, and the ones
+//                       along the text open and close a folder. A search field in it leaves the
+//                       rows whose data-path holds every word typed, and Escape clears it. A
+//                       letter typed on a row goes on in the field
 //   command             the commands --show and --hide of a button show and hide the element
 //                       its commandfor names
 //   data-toasts         a box shows its messages over the page and has them read out; one with
@@ -535,6 +540,82 @@ function dragBar(e, bar) {
   else moveBar(bar, (100 * (isRtl(bar) ? box.right - e.clientX : e.clientX - box.left)) / box.width);
 }
 
+// --- a tree of files ---------------------------------------------------------
+
+const TREE_ROW = "[data-tree] :is(summary, a, button)[data-path]";
+const treeRowsOf = (tree) => [...tree.querySelectorAll("[data-path]")].filter((row) => row.checkVisibility());
+const folderOf = (row) => row.closest("details");
+
+// The rows of each tree but one leave the order of the Tab key.
+function syncTrees(root = document) {
+  for (const tree of root.querySelectorAll("[data-tree]")) {
+    const rows = treeRowsOf(tree);
+    const stop = rows.find((row) => row === document.activeElement) ?? rows.find((row) => row.ariaCurrent) ?? rows[0];
+    for (const row of tree.querySelectorAll("[data-path]")) row.tabIndex = row === stop ? 0 : -1;
+  }
+}
+
+function treeKey(e, row) {
+  if (modified(e)) return;
+  const tree = row.closest("[data-tree]");
+  const rows = treeRowsOf(tree);
+  const at = rows.indexOf(row);
+  const rtl = getComputedStyle(tree).direction === "rtl";
+  const [into, out] = rtl ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
+  const folder = row.matches("summary") ? folderOf(row) : null;
+  let to = null;
+  if (e.key === into || e.key === out) {
+    if (folder && folder.open !== (e.key === into)) folder.open = !folder.open;
+    else if (e.key === out) to = (folder ? folder.parentElement : row).closest("details")?.querySelector("summary");
+    else if (folder) to = rows[at + 1];
+  } else {
+    const next = moveBy(e.key, at, rows.length, { vertical: true });
+    if (next < 0) {
+      // A letter goes on in the search field, which has the focus before the letter is typed.
+      if (/^\S$/u.test(e.key)) tree.querySelector(':scope > [type="search"]')?.focus();
+      return;
+    }
+    // The ends are ends: a long tree does not start over.
+    if (!(e.key === "ArrowUp" && next > at) && !(e.key === "ArrowDown" && next < at)) to = rows[next];
+  }
+  e.preventDefault();
+  to?.focus();
+}
+
+// Shows the rows of `tree` that hold the words `asked`, in folders opened for it, and all of them for no words.
+export function filterTree(tree, asked) {
+  const on = asked.trim() !== "";
+  for (const item of tree.querySelectorAll("li")) {
+    const row = item.querySelector(":scope > [data-path]");
+    if (row) item.hidden = on && !holds(row.dataset.path, asked);
+  }
+  // From the inside out, so that a folder knows which of its folders stay.
+  for (const folder of [...tree.querySelectorAll("details")].reverse()) {
+    folder.parentElement.hidden = on && !folder.querySelector(":scope > ul > li:not([hidden])");
+    if (on) {
+      folder.dataset.was ??= folder.open;
+      folder.open = true;
+    } else if (folder.dataset.was) {
+      folder.open = folder.dataset.was === "true";
+      delete folder.dataset.was;
+    }
+  }
+  syncTrees(tree.parentElement);
+}
+
+function treeFieldKey(e, field) {
+  const tree = field.closest("[data-tree]");
+  const files = treeRowsOf(tree).filter((row) => !row.matches("summary"));
+  if (e.isComposing) return;
+  if (e.key === "Escape" && field.value) {
+    field.value = "";
+    filterTree(tree, "");
+  } else if (e.key === "ArrowDown") treeRowsOf(tree)[0]?.focus();
+  else if (e.key === "Enter" && field.value) files[0]?.click();
+  else return;
+  e.preventDefault();
+}
+
 // --- a tree of checkboxes ----------------------------------------------------
 
 const partsOf = (all) => [...all.closest("li").querySelectorAll('[type="checkbox"]:not([data-all], :disabled)')];
@@ -961,6 +1042,7 @@ function refresh() {
   syncTags();
   syncSlides();
   syncAlls();
+  syncTrees();
   spy();
 }
 
@@ -974,6 +1056,7 @@ if (typeof document !== "undefined") {
       drawDates(box);
     }
     if (e.target.matches("[data-tags]") && e.target.value.includes(",")) addTags(e.target);
+    if (e.target.matches('[data-tree] > [type="search"]')) filterTree(e.target.parentElement, e.target.value);
     if (!e.target.matches("[data-filter]")) return;
     const shown = filter(e.target);
     if (e.target.dataset.count) announce(e.target.dataset.count.replace("#", shown));
@@ -1020,6 +1103,7 @@ if (typeof document !== "undefined") {
   document.addEventListener(
     "toggle",
     (e) => {
+      if (e.target.matches("[data-tree] details")) syncTrees(e.target.closest("[data-tree]").parentElement);
       if (e.newState === "open" && e.target.matches('[role="menu"]')) itemsOf(e.target)[0]?.focus();
       if (e.newState === "open") e.target.querySelector('[data-dates] [data-day][tabindex="0"]')?.focus();
     },
@@ -1048,6 +1132,9 @@ if (typeof document !== "undefined") {
     if (e.target.matches?.(BAR)) return barKey(e, e.target);
     if (e.target.matches?.("[data-tag], [data-tags]")) return tagKey(e, e.target);
     if (e.target.matches?.("[data-filter]")) return filterKey(e, e.target);
+    const row = e.target.closest?.(TREE_ROW);
+    if (row) return treeKey(e, row);
+    if (e.target.matches?.('[data-tree] > [type="search"]')) return treeFieldKey(e, e.target);
     const field = e.target.matches?.(CONTROL) && filteredBy(e.target);
     if (field) return rowKey(e, e.target, field);
     const tab = e.target.closest?.('[role="tab"][aria-controls]');
@@ -1073,6 +1160,8 @@ if (typeof document !== "undefined") {
     if (isBar(bar)) stopAt(bar, e.target);
   });
   document.addEventListener("focusin", (e) => {
+    const row = e.target.closest(TREE_ROW);
+    if (row) syncTrees(row.closest("[data-tree]").parentElement);
     if (e.target.closest("[data-toasts]") && !e.relatedTarget?.closest("[data-toasts]")) before = e.relatedTarget;
   });
   // What is typed and not yet a tag would be lost with the form.

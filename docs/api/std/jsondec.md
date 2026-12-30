@@ -90,7 +90,7 @@ fn pushType(iss: modify Array<Issue>, path: String, expected: String, found: Str
 fn pushMissing(iss: modify Array<Issue>, path: String, field: String) -> Unit
 ```
 
-``json.missing``: ``missing required field `name` ``.
+``json.missing``: `` missing required field `name` ``.
 
 ## pushValidate
 

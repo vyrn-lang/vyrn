@@ -7,7 +7,17 @@ order: 7
 
 ## await and fork {#await}
 
+`await` stands before a call that waits. `fork` starts such a call as a task, and the caller continues in the meantime.
+
 [tasks](../../guide/tasks.vyrn)
+
+1. `await sleep` Another task can run during the wait.
+2. `fork fetchPart("user"` Starts a task. It runs until its first wait, and then `main` continues.
+3. `await join(user)` Waits for the task and returns its result.
+4. `both(` Waits for two tasks.
+5. `timeout(5` Cancels the task after 5 ms and returns `None`.
+
+[The two calls take 20 ms together, not 25](../../pictures.von#two-tasks)
 
 ```console
 $ vyrn run site/guide/tasks.vyrn
@@ -26,21 +36,29 @@ start report
 gave up on the report
 ```
 
-`sleep` and `fetch` wait, and so does every function that calls them. `await` is required at a call to such a function, and is an error at any other call. The function's own signature has no `async` marker.
-
-`fork fetchPart("user", 20)` starts the call as a task and returns a `Task<String>`. The task runs until it first waits, and then the caller continues. `join` waits for the result. In the output, "settings" ends first, because both tasks wait at the same time.
-
-`timeout` cancels a task that is still waiting after the given number of milliseconds and returns `None`. `end report` was therefore not printed.
-
-All tasks run on one thread. Another task can run at an `await` or a `fork`, and the code between them is not interrupted. For work on several cores, see [Work on every CPU](/guide/threads.html).
+- A function that waits has no `async` marker in its signature. `await` at a call that cannot wait is an error.
+- All tasks run on one thread, and the code between two waits is not interrupted. For work on several cores, see [Work on every CPU](/guide/threads.html).
 
 ## Who owns a task {#ownership}
 
-The arguments of `fork` are moved into the task. When a `Task` value is dropped, its result is discarded, and the task runs to its end. `cancel(t)` stops it at its current wait. `main` exits after all tasks have ended.
+The arguments of `fork` move into the task, and the caller owns the `Task` value:
+
+| Action | The task |
+| --- | --- |
+| `await join(t)` | ends, and its result is returned |
+| `cancel(t)` | stops at its current wait |
+| dropping `t` | runs to its end, and the result is discarded |
+| `main` returns | the program waits for it |
 
 ## Many tasks {#many}
 
+An array holds tasks that all run at once, and a `Group` limits how many do:
+
 [groups](../../guide/groups.vyrn)
+
+1. `joinAll(all)` Waits for all of them. The results have the order of the array.
+2. `group(2)` At most two tasks at a time.
+3. `room(g)` Waits until fewer than two are running.
 
 ```console
 $ vyrn run site/guide/groups.vyrn
@@ -50,6 +68,10 @@ $ vyrn run site/guide/groups.vyrn
 1300 bytes in all
 ```
 
-`joinAll` waits for all tasks of an array. The results are in the order of the array. A `Group` limits how many tasks run at a time: `room(g)` waits until fewer than two are running.
+[std/task](/docs/std/task.html) has more ways to wait:
 
-[std/task](/docs/std/task.html) also has `race`, `cancelGroup`, and `joinOr` for a task that has to clean up after it is cancelled.
+| Function | Use |
+| --- | --- |
+| `race` | wait for the first of two tasks, and cancel the other |
+| `cancelGroup` | stop all tasks of a group |
+| `joinOr` | clean up when the function that waits is cancelled itself |

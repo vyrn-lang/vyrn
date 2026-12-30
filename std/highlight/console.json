@@ -1,0 +1,16 @@
+{
+  "names": ["console", "terminal"],
+  "files": [],
+  "start": "output",
+  "contexts": {
+    "output": {
+      "plain": true,
+      "rules": [
+        { "text": "$ ", "when": "first", "paint": "comment", "to": "typed" },
+        { "text": "`", "to": "ticked" }
+      ]
+    },
+    "typed": { "like": "shell/code", "line": true },
+    "ticked": { "like": "vyrn/code", "line": true, "rules": [{"text": "`", "back": true}] }
+  }
+}

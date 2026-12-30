@@ -11,6 +11,10 @@ An API is a module of exported functions, each with one record as its parameter 
 
 [booksapi](../../guide/booksapi.vyrn)
 
+1. `type BookId = Int64 where` A request with the number 0 is refused before `byId` runs.
+2. `export fn list()` Reads. It takes no request.
+3. `export mut fn add(` `mut` marks a function that changes something.
+
 The sections below generate four kinds of API from this file. In all of them, a request is checked against the parameter's type before the function is called.
 
 ## Typed calls {#rpc}
@@ -19,21 +23,36 @@ The sections below generate four kinds of API from this file. In all of them, a 
 
 [booksrpc](../../guide/booksrpc.vyrn)
 
+1. `from rpcInProcess(` Generates `byId` for the caller.
+2. `Done(found)` The function ran, and this is its result.
+3. `Rejected(issues)` The request broke a rule of its type.
+4. `Failed(why)` No response arrived.
+
 ```console
 $ vyrn run site/guide/booksrpc.vyrn
 book 1: Dune
 no such book
 ```
 
-A reply has three cases. `Done` contains the result, `Rejected` the problems of the request, and `Failed` means that no response arrived.
+The example runs in one process, for tests. In a project, each side has its own import, and the functions are those of a directory:
 
-`rpcInProcess` calls the functions directly, for examples and tests. In a project, the server imports `rpcHandle` from `rpc("./server/api")`, which serves all modules of that directory. The browser program imports the functions from `client("../server/api")`, which contains the types and the calls and no code of the server.
+```vyrn
+// The server.
+import { rpcHandle } from rpc("./server/api")
+
+// The browser program. It contains no code of the server.
+import { byId } from client("../server/api")
+```
 
 ## REST {#rest}
 
 For clients that expect ordinary HTTP addresses, `std/http` assigns a method and a path to each function:
 
 [booksrest](../../guide/booksrest.vyrn)
+
+1. `GET(list("/")).cacheFor(10)` Paths start with the name of the module, here `/booksapi`. `cacheFor` sets a header.
+2. `GET(byId("/{id}"))` `{id}` fills the field `id` of the request. A name that is not a field is a compile error.
+3. `.createdAt(` Sets the status 201 and the address of the new book.
 
 ```console
 $ vyrn run site/guide/booksrest.vyrn
@@ -45,11 +64,14 @@ POST /booksapi -> 201 /booksapi/3{"id":3,"title":"Ulysses"}
 POST /booksapi -> 422 {"issues":[{"key":"validate","path":"title","message":"validation failed for `Title`"}]}
 ```
 
-Paths start with the name of the file. `{id}` is filled into the field `id` of the request, and a name that is not a field is a compile error. `cacheFor`, `notFoundWhen` and `createdAt` set headers and status codes. [std/http](/docs/std/http.html) lists the others.
+[std/http](/docs/std/http.html) lists the other settings of a route.
 
 ## GraphQL {#graphql}
 
 [booksgraphql](../../guide/booksgraphql.vyrn)
+
+1. `from graphqlServer(` Answers queries.
+2. `from sdl(` Returns the schema, which is generated from the same types.
 
 ```console
 $ vyrn run site/guide/booksgraphql.vyrn
@@ -65,7 +87,7 @@ type Mutation {
 ...
 ```
 
-A function declared with `mut` becomes a mutation, and the others become queries. The schema is generated from the same types as the server.
+A function declared with `mut` becomes a mutation, and the others become queries.
 
 ## OpenAPI {#openapi}
 

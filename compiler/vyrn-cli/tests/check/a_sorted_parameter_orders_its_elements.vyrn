@@ -1,0 +1,31 @@
+// A parameter's `sorted` clause states what `sorted` answers for, and `before`
+// of an order of integers is their comparison.
+import { Asc, Desc, before, sorted } from "std/order"
+
+fn rises(xs: Array<Int64> where sorted<Asc<Int64>>(value)) -> Bool where value ==> all(k in 0..xs.length, !before<Asc<Int64>>(xs[k], xs[0])) {
+    return true
+}
+
+fn falls(xs: Array<Int64> where sorted<Desc<Asc<Int64>>>(value)) -> Bool where value ==> all(k in 0..xs.length, xs[0] >= xs[k]) {
+    return true
+}
+
+fn narrow(xs: Array<UInt8> where sorted<Asc<UInt8>>(value)) -> Bool where value ==> all(k in 0..xs.length, !before<Asc<UInt8>>(xs[k], xs[0])) {
+    return true
+}
+
+fn below(a: Int64, b: Int64) -> Bool where value ==> all(k in 0..1, a < b) {
+    return before<Asc<Int64>>(a, b)
+}
+
+fn atMost(a: Int64, b: Int64) -> Bool where value ==> all(k in 0..1, a <= b) {
+    return !before<Asc<Int64>>(b, a)
+}
+
+fn above(a: Int64, b: Int64) -> Bool where value ==> all(k in 0..1, a > b) {
+    return before<Desc<Asc<Int64>>>(a, b)
+}
+
+fn main() -> Int64 {
+    return 0
+}

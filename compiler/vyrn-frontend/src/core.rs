@@ -174,6 +174,10 @@ pub struct NameInfo {
     /// row the placer has yet to write may release it; the kernel reads them
     /// where a row releases the name (`vyrn_lower::core::runs`).
     pub runs: Vec<String>,
+    /// The functions a copy of this name's value runs
+    /// ([`crate::declared::Owned::declared_copies`]). The rows that copy one
+    /// are `vyrn_lower::core::copied`'s.
+    pub copies: Vec<String>,
 }
 
 impl NameInfo {
@@ -189,6 +193,7 @@ impl NameInfo {
             borrow: false,
             linear: None,
             runs: Vec::new(),
+            copies: Vec::new(),
             hides: 0,
             borrow_kind: None,
             most: None,
@@ -1202,7 +1207,9 @@ impl Rhs {
             return None;
         };
         // `types::impl_method_name` spells an impl function `Protocol$Key$method`.
-        if callee == "@copy" || (callee.starts_with("Copy$") && callee.ends_with("$copy")) {
+        if matches!(callee.as_str(), "@copy" | "@copyParts")
+            || (callee.starts_with("Copy$") && callee.ends_with("$copy"))
+        {
             return Some(Copied::Value);
         }
         match args.as_slice() {
@@ -1433,6 +1440,16 @@ pub struct Law {
     pub params: Vec<String>,
 }
 
+/// What theorems show of a function `p(xs, ys)` of two lists to `Prop`, read
+/// off their statements.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Claims {
+    /// `p(xs, xs)`.
+    pub same: bool,
+    /// `p(xs, ys)` gives `p` of `xs` with two of its elements traded and `ys`.
+    pub trade: bool,
+}
+
 /// The one step of a [`Law`]'s body, by parameter index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -1528,6 +1545,13 @@ pub struct Body {
     /// `vyrn_lower::vcgen` tries them as invariants.
     pub heads: Vec<(NodeId, Vec<HeadTerm>)>,
     pub implied_fns: Vec<(String, crate::ast::FnId, Vec<String>)>,
+    /// Each `modify` parameter a loop's rule reads as `old(xs)`, with the
+    /// name that stands for its value where the body starts. No row reads or
+    /// writes that name.
+    pub starts: Vec<(Name, Name)>,
+    /// Each function to `Prop` of two lists that an atom of the body calls,
+    /// with what its module's theorems show of it.
+    pub claims: Vec<(crate::ast::FnId, Claims)>,
     /// The name `std/order`'s `before` links under, where the program links
     /// it: `vyrn_lower::model` gives each relation of it an order's laws.
     pub before: Option<String>,

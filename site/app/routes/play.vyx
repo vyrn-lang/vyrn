@@ -52,8 +52,7 @@ fn firstKey(c: Command) -> String {
                     <button type="button" class="sideact" data-play-share aria-label="Copy a link to this project" title="Copy a link to this project" data-ico="link"></button>
                 </span>
             </p>
-            <input type="search" class="treefilter" data-play-filter hidden="hidden" autocomplete="off" aria-label="Filter the files" placeholder="Filter"/>
-            <div class="filetree" role="tree" aria-label="Files" data-play-files></div>
+            <div class="filetree" data-play-files></div>
             <input type="file" multiple hidden="hidden" data-play-uploadinput aria-label="Upload files"/>
         </aside>
         <div class="sash v" data-play-sash="side" aria-hidden="true"></div>
@@ -99,6 +98,9 @@ fn firstKey(c: Command) -> String {
                 <button type="button" class="ptab" data-play-ptab="tests">Tests</button>
                 <button type="button" class="ptab" data-play-ptab="why">Proof and cost</button>
                 <button type="button" class="ptab" data-play-ptab="changes">Changes<span class="badge count" data-play-changed hidden="hidden"></span></button>
+                <button type="button" class="ptab" data-play-ptab="preview" hidden="hidden">Preview</button>
+                <span class="spacer"></span>
+                <button type="button" class="ptab beside" data-play-beside aria-pressed="false" title="Show the old text beside the new one">Side by side</button>
             </div>
 
             <div class="pane" data-play-pane="problems" hidden="hidden">
@@ -114,6 +116,7 @@ fn firstKey(c: Command) -> String {
                 <div data-play-why></div>
             </div>
             <div class="pane" data-play-pane="changes" hidden="hidden"></div>
+            <div class="pane" data-play-pane="preview" hidden="hidden"></div>
             <div class="pane" data-play-pane="input" hidden="hidden">
                 <textarea data-play-stdin spellcheck="false" aria-label="Standard input"></textarea>
                 <p class="cap">These lines reach <code>readLine()</code>, one per call. After the last one it answers <code>None</code>.</p>
@@ -130,6 +133,7 @@ fn firstKey(c: Command) -> String {
             <span>Spaces: 4</span>
             <span>UTF-8</span>
             <span data-play-kind>Vyrn</span>
+            <select class="palbtn" data-play-palette-pick aria-label="Colours"><option value="">Site colours</option></select>
             <button type="button" class="palbtn" data-play-cmd="palette">Commands</button>
         </div>
     </div>

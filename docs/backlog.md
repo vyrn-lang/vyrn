@@ -6,7 +6,7 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 
 ## Language
 
-- `==` on records and unions. Open: `p == q` over `type P = { a: Int64, b: String }`, and `x == y` over `type E = A | B`, are refused without an `impl Eq`. Blocked by a decision: derive `Eq` by structure, or keep it written.
+- The type of a map literal's keys. Open: with no type written, `[1: "a"]` and `[(1, 2): "a"]` are refused, because a literal's keys are `String` where nothing says otherwise.
 - A map entry changed in place. Open: `m[k].push(v)` is refused, because `m[k]` is an `Option`, so grouping rows in a `Map<K, Array<V>>` copies the entry each time: `let mut row = m[k].copy() ?? []`, a push, then `m[k] = row`. Blocked by a design of a store through a key the map may not hold.
 - A default in a protocol's member, `fn draw(self, depth: Int64 = 0)`. Open: it is refused (`ParamDefault`).
 - The `x` flag of a regular expression, whitespace and comments in a pattern. Open: `std/regex.syntax` and `std/regex.vyrn` have no such mode. Blocked by a grammar design.

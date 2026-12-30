@@ -24,7 +24,7 @@ too fast.
 ## randomBytes
 
 ```vyrn
-fn randomBytes(n: Int64) -> Array<UInt8>
+fn randomBytes(n: Int64) -> Array<UInt8> effects random
 ```
 
 `n` unpredictable bytes from the host's CSPRNG: a key, a salt or a session

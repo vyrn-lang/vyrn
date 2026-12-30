@@ -227,6 +227,53 @@ $ perf record --call-graph dwarf ./app && perf report
 A function `f` is `w2c_prog_f` there. Without `VYRN_DEBUG_SYMBOLS`, clang's
 inlining hides most functions in `_start`.
 
+### `vyrn repl`
+
+Reads an entry, runs it and shows the value of its last expression, until
+`:quit` or Ctrl-D. An entry is any number of declarations and statements.
+
+```console
+$ vyrn repl
+1> let mut names = ["Ada", "Alan"]
+2> names.push("Grace")
+3> names.map(n -> n.byteLength)
+[3, 4, 5]
+4> it[2]
+5
+```
+
+A `let` stays for the entries after it, and `it` is the last value shown. A
+declaration replaces the one of its name, and the functions that call it call
+the new one; the entry is refused where one of them no longer fits. If a type
+or a protocol changes, the variables that hold one are forgotten, and the entry
+names them. An import is relative to the working directory.
+
+An entry continues on the next line while a bracket, a block or a `"""` string is
+open. An empty line ends it. A line that starts with `:` is a command, which its
+first letters also name:
+
+- `:type expression`: the type of an expression, which does not run.
+- `:list`: the declarations and the statements that ran, as a program.
+- `:variables`: each variable and its type.
+- `:load file.vyrn`: enters a file's declarations and statements, without its
+  `main`.
+- `:save file.vyrn`: writes what `:list` shows.
+- `:reset`: forgets everything.
+- `:help`: this list.
+- `:quit`: leaves.
+
+An entry runs with the access `vyrn run` gives a program. A refused entry runs
+nothing. An entry that fails, or that Ctrl-C stops, keeps what it wrote before
+that. Tab completes a name, and the arrow keys find earlier entries, which
+`~/.vyrn/repl-history` keeps.
+
+If standard input is not a terminal, there is no prompt, and the exit code is 1
+if an entry was refused or failed.
+
+A variable is module state, so what module state cannot hold is refused: a task
+or a stream lives inside one entry. A `let` with a pattern is refused. An array
+literal with no written type makes an array that grows.
+
 ### `vyrn debug`
 
 Runs a program under a debugger that an editor drives, over the
@@ -263,7 +310,7 @@ so measure with [`vyrn profile`](#vyrn-profile-file). The program's standard
 input is empty, because the editor's requests arrive there. The debugger does
 not run `test` blocks, native binaries or the browser client.
 
-### `vyrn check [file]`
+### `vyrn check [file] [--json]`
 
 Loads the program, runs every generator, type-checks, move-checks and judges
 it, and prints `ok`. It also runs the instantiation bound, so a `check` that
@@ -276,6 +323,23 @@ functions is reported. The parser recovers per declaration and per statement,
 and while any parse error exists the later passes are skipped.
 [refusals.md](refusals.md) lists every rule a diagnostic can state.
 In the editor a diagnostic's code is the name of its rule there.
+
+`--json` prints every diagnostic as one JSON array on stdout instead, for a
+script or an agent. The array is `[]` for a program with none, and the exit
+code is the same as without the flag. An object has these fields:
+
+| Field | Value |
+|---|---|
+| `file`, `line`, `col`, `endCol` | where, counted from 1; `col` is 0 when a stage knows only the line, and `endCol` is 0 for a single character |
+| `severity` | `"error"` or `"warning"` |
+| `rule` | the name of its rule in refusals.md, or `null` |
+| `message` | the printed text, without its `fix:` lines |
+| `fixes` | the text of each `fix:` line, because an error may have several ways out; `[]` for none |
+| `note` | the printed note, or `null` |
+| `edits` | the edits `vyrn fix` would apply, each `{"line", "col", "delete", "insert"}`: at that place, delete that many characters and insert the text |
+
+A mistake before the check, such as a file that does not exist, prints to
+stderr and no array.
 
 `vyrn check --profile` reports the generation phases alone. It needs a cold
 generator cache to mean anything.
@@ -1202,9 +1266,8 @@ repository root and compares what it prints with the lines under it, where a lin
 refused. `site/site.von` holds the areas and their groups
 in order, the icons, the menu, the titles and descriptions of the pages written
 as components, the group of each `std` module, the address of the site, the
-install commands, and the addresses that moved. `site/editors.von`,
-`site/why.von` and `site/bench.von` hold the rows and the texts of those three
-pages. The sidebar, the pager, the search index, the page heads, the sitemap and the
+install commands, and the addresses that moved. `site/why.von`
+and `site/bench.von` hold the rows and the texts of those two pages. The sidebar, the pager, the search index, the page heads, the sitemap and the
 Markdown copies are read from these files. `site/app/shape.vyrn` declares their
 types, so a missing field fails the build at its line.
 

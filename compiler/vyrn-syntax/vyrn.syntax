@@ -207,7 +207,7 @@ PRule = doc* Ident Params? 'where' +nostruct(Expr)
 
 Global = 'let' 'mut'? n:DeclName (':' Type)? ('=' / ^GlobalNeedsInit(name=n)) Expr ';'?
 
-FnDecl = 'fn' name:DeclName TypeBinder? +annotated(+defaults(Params)) Ret? ('where' Guard? +nostruct(Expr))? SkimBody Proof?
+FnDecl = 'fn' name:DeclName TypeBinder? +annotated(+defaults(Params)) Ret? ('where' Guard? +nostruct(Expr))? Effects? SkimBody Proof?
 // The tactics that close the body's obligations, each named as `vcgen` names it:
 // `loop.keeps`, `loop2.entry`, `result`, `fits`, `pre(f)`, `promise(x)`.
 Proof = &('proof' '{') 'proof' '{' (&'}' ^ProofEmpty / many PCase until '}') '}'
@@ -250,7 +250,7 @@ Ret = '->' ( &('consume' (ident / '(' / 'fn')) ^ConsumeResult
            / Type )
 
 Extern = &('extern' 'fn') 'extern' 'fn' DeclName Params ('->' Type)?
-         ( ?exported (&'{' Block / ^ExportedExternBody) / &'{' ^ExternBody / ';'? )
+         ( ?exported (Effects? &'{' Block / ^ExportedExternBody) / &'{' ^ExternBody / ';'? )
 // A function or an opaque type of the C library `vyrn.json` names so.
 Foreign = &('extern' plainStr ('fn' / 'type')) 'extern' plainStr
           ( 'type' DeclName ';'? / 'fn' DeclName Params ('->' Type)? ( &'{' ^ExternBody / ';'? ) )
@@ -350,7 +350,7 @@ IItem = doc* ( &'}' / &'@' ^AnnotationTarget / ?methods t:'type' n:Ident ^ImplAs
 // The proof of a theorem the protocol states, by its name.
 ITheorem = &('theorem' ident) 'theorem' Ident Tactics
 ILet = 'let' Ident ':' Type '=' Expr ';'?
-IMethod = &('intrinsic' 'fn') 'intrinsic' ISig ';'? / ISig SkimBody
+IMethod = &('intrinsic' 'fn') 'intrinsic' ISig ';'? / ISig Effects? SkimBody
 ISig = 'fn' MName TypeBinder? '(' MParams ')' ('->' RCap? Type ('where' Guard? +nostruct(Expr))?)?
 // A type's own function: a method takes `self` first, a static takes none.
 OItem = doc* (&'}' / &'@' ^AnnotationTarget / OIntrinsic / OFn)
@@ -359,7 +359,7 @@ OItem = doc* (&'}' / &'@' ^AnnotationTarget / OIntrinsic / OFn)
 OIntrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' Param)* / list Param sep ',' until ')') ')'
              Ret? ('where' Guard? Expr)? ';'?
 OFn = 'fn' name:Ident TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' +defaults(Param))* / list +defaults(Param) sep ',' until ')') ')'
-      Ret? ('where' Guard? +nostruct(Expr))? SkimBody
+      Ret? ('where' Guard? +nostruct(Expr))? Effects? SkimBody
 
 // ------------------------------------------------------------------ types
 

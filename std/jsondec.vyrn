@@ -16,7 +16,7 @@
 /// The tree accessors (`fieldsOf`, `fieldAt` and the rest) serve programs that
 /// read a `Json` from `parseJson`.
 
-import { Json, JsonField, JsonReader, copyJson, copyJsonArray, copyJsonFields, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
+import { Json, JsonField, JsonReader, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { JsonKeySet } from "std/jsonread"
 import * as jr from "std/jsonread"
 import { parseInt64, parseFloat32Range, parseFloat64Range, parseInt64Range, parseUInt64Range } from "std/num"
@@ -26,7 +26,7 @@ import { assertEq } from "std/assert"
 /// An object's fields in document order, or `[]` for anything else.
 export fn fieldsOf(v: Json) -> Array<JsonField> {
     return match v {
-        JObj(fs) => copyJsonFields(fs),
+        JObj(fs) => fs.copy(),
         JNull => [],
         JBool(b) => [],
         JNum(t) => [],
@@ -38,7 +38,7 @@ export fn fieldsOf(v: Json) -> Array<JsonField> {
 /// An array's items, or `[]` for anything else.
 export fn itemsOf(v: Json) -> Array<Json> {
     return match v {
-        JArr(items) => copyJsonArray(items),
+        JArr(items) => items.copy(),
         JNull => [],
         JBool(b) => [],
         JNum(t) => [],
@@ -73,7 +73,7 @@ export fn hasField(fs: Array<JsonField>, key: String) -> Bool {
 export fn fieldAt(fs: Array<JsonField>, key: String) -> Json {
     for f in fs {
         if f.key == key {
-            return copyJson(f.value)
+            return f.value.copy()
         }
     }
     return JNull
@@ -84,7 +84,7 @@ export fn elemAt(items: Array<Json>, i: Int64) -> Json {
     if i < 0 || i >= items.length {
         return JNull
     }
-    return copyJson(items[i])
+    return items[i].copy()
 }
 
 /// A bare string's content (the wire form of a union's record with no field),
@@ -110,7 +110,7 @@ export fn pushType(iss: modify Array<Issue>, path: String, expected: String, fou
     })
 }
 
-/// ``json.missing``: ``missing required field `name` ``.
+/// ``json.missing``: `` missing required field `name` ``.
 export fn pushMissing(iss: modify Array<Issue>, path: String, field: String) -> Unit {
     iss.push(Issue {
         key: "json.missing",
