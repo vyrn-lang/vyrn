@@ -145,11 +145,15 @@ function isKeptAsset(el) {
   return false;
 }
 
+// What an asset is and where it was loaded from. An address in a document is relative to
+// it, and a soft navigation changes the address of this one, so the first answer stays.
+const assetKeys = new WeakMap();
 function assetKey(el) {
-  const tag = el.tagName;
-  if (tag === "STYLE") return "style:" + el.textContent;
-  if (tag === "LINK") return "css:" + new URL(el.getAttribute("href"), location.href).href;
-  return "js:" + new URL(el.getAttribute("src"), location.href).href;
+  if (!assetKeys.has(el)) {
+    const at = () => new URL(el.getAttribute(el.tagName === "LINK" ? "href" : "src"), location.href).href;
+    assetKeys.set(el, el.tagName === "STYLE" ? "style:" + el.textContent : (el.tagName === "LINK" ? "css:" : "js:") + at());
+  }
+  return assetKeys.get(el);
 }
 
 // A page-owned head tag: neither a kept asset, nor the <title> (handled via
@@ -177,6 +181,16 @@ function executableImport(el) {
   return s;
 }
 
+// Whether `newDoc` loads a style or a script of this document from another address, as
+// it does once the site has a new version. Its content belongs to its own assets, so
+// the caller falls back to a hard navigation.
+function isOtherVersion(newDoc) {
+  const named = (doc) => Array.from(doc.head.children).filter((el) => isKeptAsset(el) && el.tagName !== "STYLE").map((el) => assetKey(el));
+  const last = (key) => key.slice(0, key.indexOf(":") + 1) + key.slice(key.lastIndexOf("/") + 1);
+  const have = new Map(named(document).map((key) => [last(key), key]));
+  return named(newDoc).some((key) => (have.get(last(key)) ?? key) !== key);
+}
+
 function swapHead(newDoc) {
   const newTitle = newDoc.querySelector("title");
   if (newTitle) document.title = newTitle.textContent;
@@ -186,7 +200,8 @@ function swapHead(newDoc) {
   for (const el of document.head.children) if (isKeptAsset(el)) have.add(assetKey(el));
   for (const el of newDoc.head.children) {
     if (isKeptAsset(el) && !have.has(assetKey(el))) {
-      document.head.appendChild(executableImport(el));
+      const added = document.head.appendChild(executableImport(el));
+      assetKeys.set(added, assetKey(el));
       have.add(assetKey(el));
     }
   }
@@ -290,6 +305,7 @@ function syncNavMark(newDoc) {
 // the class lands, which needs no transition API and works on a hard
 // navigation too.
 function applyDocument(newDoc) {
+  if (isOtherVersion(newDoc)) throw new Error("the site has another version now");
   swapHead(newDoc);
   syncNavMark(newDoc);
   replaceContent(newDoc);
@@ -883,6 +899,7 @@ export function start() {
   window.addEventListener("popstate", onPopState);
   document.addEventListener("vyrn:nav-end", onNavEnd);
   pinLinks(document, shownUrl);
+  Array.from(document.head.children).filter(isKeptAsset).forEach(assetKey);
   window.addEventListener("scroll", saveScroll, { passive: true });
 
   if (CONFIG.progress) installProgressBar();
