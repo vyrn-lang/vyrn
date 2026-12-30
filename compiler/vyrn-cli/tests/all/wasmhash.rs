@@ -3,8 +3,8 @@
 //! every platform, so output that depends on the host (a `HashMap` walk, a
 //! platform `usize`, a baked-in path) fails on the leg where it differs.
 //!
-//! `VYRN_WASM_MANIFEST`: unset writes the manifest to scratch only; `check` also
-//! compares with the committed one; `write` also replaces it.
+//! `VYRN_WASM_MANIFEST`: `check`, the default, compares with the committed manifest;
+//! `write` replaces it.
 //!
 //! Examples are built by bare file name from `examples/`: a generated module's
 //! symbol map keys on the path the loader was given.
@@ -36,10 +36,10 @@ fn rows(text: &str) -> BTreeMap<String, String> {
 #[test]
 #[ignore = "builds every example to wasm; run explicitly: cargo test -p vyrn-cli --test all -- --ignored wasmhash::"]
 fn every_example_emits_the_recorded_wasm() {
-    let mode = std::env::var("VYRN_WASM_MANIFEST").unwrap_or_default();
+    let mode = std::env::var("VYRN_WASM_MANIFEST").unwrap_or("check".to_string());
     assert!(
-        matches!(mode.as_str(), "" | "check" | "write"),
-        "VYRN_WASM_MANIFEST must be unset, `check` or `write`, not {mode:?}"
+        matches!(mode.as_str(), "check" | "write"),
+        "VYRN_WASM_MANIFEST must be `check`, its default, or `write`, not {mode:?}"
     );
     let dir = examples_dir();
     let out = scratch("wasmhash");
@@ -87,7 +87,7 @@ fn every_example_emits_the_recorded_wasm() {
 
     match mode.as_str() {
         "write" => std::fs::write(committed_manifest(), &text).unwrap(),
-        "check" => {
+        _ => {
             let want =
                 rows(&std::fs::read_to_string(committed_manifest()).expect("committed manifest"));
             let mut diff = Vec::new();
@@ -114,7 +114,6 @@ fn every_example_emits_the_recorded_wasm() {
                 diff.join("\n  ")
             );
         }
-        _ => {}
     }
     eprintln!("wasmhash: {} examples hashed", got.len());
 }

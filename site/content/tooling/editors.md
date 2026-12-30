@@ -36,7 +36,8 @@ The cursor on a name marks its uses in the file, with reads and writes in differ
 - **Format** (Shift+Alt+F) works like `vyrn fmt`, and on each save if you turn that on in VS Code.
 - **Inlay hints** show types that are not written, and the places where a value is moved.
 - **Glyphs** after an expression show what it costs: `⧉` a copy, `⊞` an allocation, `↗` an array that may grow,
-  `?` a check that stays, `⇒` a check that is proved. Point at a glyph to read why.
+  `?` a check that stays, `⇒` a check that is proved. Point at a glyph to read why. The link in its
+  box shows the full proof.
 
 In a `.vyx` file, completion also has components, their props and the classes of the theme.
 

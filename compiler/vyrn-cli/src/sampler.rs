@@ -183,7 +183,7 @@ pub struct Ticker {
 }
 
 impl Ticker {
-    fn start(engine: Engine) -> Ticker {
+    pub fn start(engine: Engine) -> Ticker {
         let ticks = Arc::new(AtomicU64::new(0));
         let stop = Arc::new(AtomicBool::new(false));
         let (count, stopped) = (ticks.clone(), stop.clone());

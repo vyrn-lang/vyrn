@@ -596,10 +596,6 @@ a function type may not take another function value
 
 [Example](../compiler/vyrn-cli/tests/check/fn_types_still_rejected_where_illegal_1.vyrn)
 
-## FnTypeReturnsFn
-
-a function type may not return another function value
-
 ## DefaultMismatch
 
 {where_} defaults to {vty}, but is declared `{ty}`
@@ -2941,12 +2937,6 @@ this `push` has no place to write back to, so it would silently do nothing. Its 
 
 [Example](../compiler/vyrn-cli/tests/check/push_on_a_temporary_is_rejected_not_silently_dropped.vyrn)
 
-## TemplateNoHole
-
-a tagged template `{name}".."` needs at least one `\{{ }}` interpolation; use a plain string otherwise
-
-[Example](../compiler/vyrn-cli/tests/check/row_template_no_hole.vyrn)
-
 ## UnexpectedToken
 
 unexpected token in expression: {found}
@@ -3221,7 +3211,7 @@ no C library `{library}`: name it under `c` in vyrn.json, with the headers that 
 
 ## AnnotationTarget
 
-an annotation sits on a `type` declaration, a field, a variant, a function or a parameter of one
+an annotation sits on a `type` declaration, a field, a variant, a function, a parameter of one or a `test`
 
 [Example](../compiler/vyrn-cli/tests/check/row_annotation_target.vyrn)
 
@@ -3420,6 +3410,40 @@ namespace `{name}` is not a value
 {what} `{name}` is defined in `{list}` but not imported here: add it to an `import {{ .. }} from` list
 
 [Example](../compiler/vyrn-cli/tests/check/a_dot_call_reaches_no_protocol_the_module_does_not_see.vyrn)
+
+## MockOutsideTest
+
+`{verb}` is only available inside a `test` block, and `{name}` calls it
+
+[Example](../compiler/vyrn-cli/tests/refusals/r382_a_mock_outside_a_test.vyrn)
+
+## MockNoFunction
+
+`{verb}` takes the name of a declared function first
+
+[Example](../compiler/vyrn-cli/tests/refusals/r383_a_mock_of_a_value.vyrn)
+
+## MockGen
+
+`{verb}` cannot stand for `{name}`, a `gen fn`: it runs in the compiler, before any test
+
+[Example](../compiler/vyrn-cli/tests/refusals/r385_a_mock_of_a_generator.vyrn)
+
+## MockManyBodies
+
+`{verb}` cannot stand for `{name}`: it is generic or takes a function, so the program holds a body of it for each use
+
+- Fix: `{verb}` a function that calls `{name}`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r384_a_mock_of_a_generic_function.vyrn)
+
+## MockTakesFn
+
+`{verb}` cannot stand for `{name}`: its `{param}` holds a function, and a function type may not take one
+
+- Fix: `{verb}` a function that calls `{name}`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r386_a_mock_of_a_function_that_takes_a_handler.vyrn)
 
 ## Consumed
 
@@ -4145,7 +4169,7 @@ a record built from its values takes no type arguments, and `{name}` has some
 
 `{shown}` declares no type parameters, so it takes no type arguments
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_method_call_writes_too_many_type_arguments.vyrn)
 
 ## ReceiverType
 

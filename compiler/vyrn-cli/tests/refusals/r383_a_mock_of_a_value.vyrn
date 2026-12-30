@@ -1,0 +1,5 @@
+import { calls, mock } from "std/test"
+
+test "t" {
+    mock(x -> x + 1, x -> x)
+}

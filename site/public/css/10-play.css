@@ -116,7 +116,8 @@ code-editor[data-plain] .ed-lines { animation: ed-plain 90ms steps(1); }
 .intel .doc > :first-child { margin-top: 0; }
 .intel .doc > :last-child { margin-bottom: 0; }
 .intel .fixes { display: grid; margin: 6px -12px -8px; border-top: 1px solid var(--hair); }
-.intel .fixes button { padding: 7px 12px; border: 0; background: none; color: var(--accent); text-align: left; font: var(--t-meta)/1.4 var(--sans); cursor: pointer; }
+.intel :is(.fixes button, .more) { padding: 7px 12px; border: 0; background: none; color: var(--accent); text-align: left; font: var(--t-meta)/1.4 var(--sans); cursor: pointer; }
+.intel.tip .more { padding: 4px 0 0; }
 .intel .fixes button:hover { background: color-mix(in oklab, var(--accent) 10%, transparent); }
 .intel.tip { max-height: 50vh; overflow-y: auto; }
 .intel.picks { width: min(30rem, 92vw); max-height: calc(12 * 1.6rem); overflow-y: auto; padding: 3px; font: var(--t-code-s)/1.6rem var(--mono); }

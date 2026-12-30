@@ -62,7 +62,7 @@ body:has(.page.play.ide) { display: flex; flex-direction: column; height: 100dvh
 .sideact { border: 0; background: none; cursor: pointer; color: var(--muted); width: var(--row); height: var(--row); display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; }
 .sideact:hover { color: var(--ink); background: color-mix(in oklab, var(--ink) 9%, transparent); }
 .sidehead .count { margin-left: auto; }
-.filetree { flex: 1 1 auto; }
+.filetree { flex: 1 1 0; min-height: 6rem; overflow-y: auto; scroll-padding-top: 3rem; }
 .outline { flex: none; max-height: 45%; overflow-y: auto; border-top: 1px solid var(--chromeline); }
 .outline > summary { position: sticky; top: 0; background: var(--paper); cursor: pointer; list-style-position: inside; display: list-item; }
 .sym, .place, .change .cname, .commit, .recent { border: 0; border-radius: 0; background: none; color: var(--ink); text-align: left; cursor: pointer; }
@@ -100,7 +100,6 @@ body:has(.page.play.ide) { display: flex; flex-direction: column; height: 100dvh
 .commit:first-child::after { background: var(--accent); }
 .commit .msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .commit .when { color: var(--muted); font-size: var(--t-key); }
-.filetree .cap { padding: var(--s1) var(--s2); }
 .newname { display: block; width: calc(100% - var(--s2) * 2); margin: 2px var(--s2); border: 1px solid var(--accent); background: var(--paper); color: var(--ink); font: var(--t-code-s)/1.5 var(--mono); padding: 2px 6px; }
 .newname:focus-visible { outline: 0; }
 .idemain { grid-row: 1; grid-column: 4; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
@@ -177,7 +176,7 @@ body:has(.page.play.ide) { display: flex; flex-direction: column; height: 100dvh
 .ptab .badge { font: var(--t-key)/1 var(--mono); color: var(--paper); background: var(--danger, var(--accent)); border-radius: 8px; padding: 2px 5px; }
 .paneltabs .sideact { align-self: center; }
 .idepanel .pane { flex: 1 1 0; min-height: 0; overflow: auto; }
-:is(.idepanel .pane, .view, .outline, .diffpage, .welcome, .ide code-editor) { overscroll-behavior: contain; }
+:is(.idepanel .pane, .view, .filetree, .outline, .diffpage, .welcome, .ide code-editor) { overscroll-behavior: contain; }
 .ide .diags { margin: 4px 0 0; }
 .ide :is(.diag, .ed-lenses button) { text-box: normal; }
 .ide .diag { padding: 0 var(--s2); border-radius: 0; font: var(--t-meta)/var(--row) var(--sans); }
@@ -248,6 +247,7 @@ body:has(.page.play.ide) { display: flex; flex-direction: column; height: 100dvh
 .whyrow { display: grid; grid-template-columns: 3rem 9rem minmax(0, 1fr); gap: 0 var(--s1); width: 100%; margin: 0; padding: 0 var(--s2); border: 0; border-radius: 0; background: none; text-align: left; font: var(--t-code-s)/var(--row) var(--mono); color: var(--ink); }
 button.whyrow { cursor: pointer; }
 button.whyrow:hover { background: color-mix(in oklab, var(--accent) 8%, transparent); }
+.whyrow.on { background: color-mix(in oklab, var(--accent) 14%, transparent); }
 .whyrow .at { text-align: right; color: var(--muted); }
 .whyrow .verb { color: var(--muted); }
 .whyrow.head { margin-top: var(--s1); }
@@ -283,7 +283,7 @@ button.whyrow:hover { background: color-mix(in oklab, var(--accent) 8%, transpar
    editor has theirs. */
 .idewrap, .playpal { --code-page: var(--paper); --code-text: var(--ink); --code-muted: var(--muted); --code-line: var(--rule); --code-key: var(--syn-kw); --code-string: var(--syn-str); --code-note: var(--syn-com); --code-type: var(--syn-type); --code-number: var(--syn-num); --code-call: var(--syn-fn); --code-param: var(--syn-param); --code-field: var(--syn-field); --code-added: var(--syn-str); --code-removed: var(--danger); --code-plus: color-mix(in oklab, var(--syn-str) 11%, var(--paper)); --code-minus: color-mix(in oklab, var(--danger) 10%, var(--paper)); --code-plus-word: color-mix(in oklab, var(--syn-str) 24%, var(--paper)); --code-minus-word: color-mix(in oklab, var(--danger) 22%, var(--paper)); }
 .idewrap[data-palette] { --paper: var(--code-page); --ink: var(--code-text); --muted: var(--code-muted); --rule: var(--code-line); --hair: var(--code-line); --plate: var(--code-line); --accent: var(--code-key); --danger: var(--code-removed); --amber: var(--code-number); --syn-kw: var(--code-key); --syn-str: var(--code-string); --syn-com: var(--code-note); --syn-type: var(--code-type); --syn-num: var(--code-number); --syn-fn: var(--code-call); --syn-param: var(--code-param); --syn-field: var(--code-field); color: var(--ink); }
-.filetree .files > [type="search"] { box-sizing: border-box; min-height: calc(var(--row) + 2px); margin: 4px var(--s2) 6px; width: calc(100% - 2 * var(--s2)); }
+.filetree [type="search"] { box-sizing: border-box; min-height: calc(var(--row) + 2px); position: sticky; top: 4px; z-index: 1; box-shadow: 4px 0 0 7px var(--paper); margin: 4px var(--s2) 6px; width: calc(100% - 2 * var(--s2)); }
 .filetree .files:not(:has([data-path])) > [type="search"] { display: none; }
 .filetree :is(summary, [data-path]) { min-height: var(--row) !important; border-radius: 0; padding-inline: var(--s2) 8px; }
 .filetree summary.dropinto { background: color-mix(in oklab, var(--accent) 18%, transparent); }

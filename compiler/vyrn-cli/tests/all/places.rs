@@ -880,6 +880,130 @@ fn main() -> Int64 {
     );
 }
 
+/// A type that has its own `has` or `remove`, by an impl of its own or by a user
+/// protocol, leaves those of the language to maps and strings: the type of `x`
+/// decides whose `x.m()` is, in a generic too.
+#[test]
+fn a_member_takes_a_name_from_its_own_type_alone() {
+    let dir = scratch("own-names");
+    let file = dir.join("s.vyrn");
+    let source = r##"import { print } from "std/io"
+type Cache = { names: Map<String, Int64>, n: Int64 }
+impl Cache {
+    fn has(self, k: String) -> Bool { return self.names.has(k) || k == "any" }
+    fn remove(modify self, k: String) -> Bool {
+        self.n = self.n + 1
+        return self.names.remove(k)
+    }
+}
+protocol Lines { fn contains(self, w: String) -> Bool
+    fn split(self, by: Int64) -> Int64 }
+impl Lines for Cache { fn contains(self, w: String) -> Bool { return self.names.has(w) }
+    fn split(self, by: Int64) -> Int64 { return by + self.n } }
+impl Lines for Int64 { fn contains(self, w: String) -> Bool { return w.byteLength == self }
+    fn split(self, by: Int64) -> Int64 { return self / by } }
+fn go<T: Lines>(x: T, y: String) -> String { return "\{x.contains(y)} \{y.contains("a")} \{x.split(2)} \{y.split(",").length}" }
+fn main() -> Int64 {
+    let mut c = Cache { names: ["a": 1, "b": 2], n: 0 }
+    c.remove("b")
+    let mut m = ["q": 1]
+    m.remove("q")
+    print("\{c.has("any")} \{c.has("b")} \{m.has("q")} \{m.length} \{c.n}")
+    print("\{"abc".contains("b")} \{c.contains("a")} \{3.contains("abc")} \{go(c, "a,b")} \{go(8, "xyz")} \{"a b".split(" ").length} \{c.split(4)}")
+    return 0
+}
+"##;
+    std::fs::write(&file, source).unwrap();
+    let out = vyrn().arg("run").arg(&file).output().expect("vyrn run");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "true false false 0 1\n\
+         true true true false true 3 2 false false 4 1 2 5\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Two modules that each keep a private `read` and a private `title` still reach
+/// those members of a type: a dot call keeps its name where the link renames the
+/// functions apart. A dot call that only a function could answer says so.
+#[test]
+fn a_private_function_takes_no_member_from_its_module() {
+    let dir = scratch("private-names");
+    let write = |name: &str, source: &str| std::fs::write(dir.join(name), source).unwrap();
+    write(
+        "w.vyrn",
+        "export protocol Named { fn title(self) -> Int64 }
+export type W = { export n: Int64 }
+impl W { fn read(self, k: Int64) -> Int64 { return self.n + k } }
+impl Named for W { fn title(self) -> Int64 { return self.n } }
+",
+    );
+    let user = |go: &str, body: &str| {
+        format!(
+            "import {{ Named, W }} from \"./w\"
+fn read(s: String) -> Int64 {{ return s.byteLength }}
+fn title(s: String) -> Int64 {{ return s.byteLength + 100 }}
+export fn {go}(w: W) -> Int64 {{ return {body} }}
+"
+        )
+    };
+    let both = "w.read(read(\"ab\")) + w.title() + title(\"ab\")";
+    write("a.vyrn", &user("a", both));
+    write("b.vyrn", &user("b", both));
+    write(
+        "main.vyrn",
+        "import { print } from \"std/io\"
+import { a } from \"./a\"
+import { b } from \"./b\"
+import { W } from \"./w\"
+fn main() -> Int64 {
+    print(\"\\{a(W { n: 1 })} \\{b(W { n: 2 })}\")
+    return 0
+}
+",
+    );
+    let run = || {
+        let out = vyrn().arg("run").arg(dir.join("main.vyrn")).output();
+        let out = out.expect("vyrn run");
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (text(&out.stdout), text(&out.stderr))
+    };
+    assert_eq!(run(), ("106 108\n".to_string(), String::new()));
+    write("b.vyrn", &user("b", "\"ab\".read()"));
+    let (_, refused) = run();
+    assert!(refused.contains("`read` is a plain function"), "{refused}");
+}
+
+/// Each link of a chain is typed once: to pick its callee and again as an argument
+/// would double the check's time with every link.
+#[test]
+fn a_chain_of_sixty_dot_calls_is_checked() {
+    let links = |f: &str| f.repeat(60);
+    let own = "type W = { x: Int64 }
+impl W { fn trim(self) -> W { return W { x: self.x + 1 } }
+    fn map(self) -> W { return W { x: self.x } } }";
+    let other = "protocol Cut { fn trim(self) -> W }
+type W = { x: Int64 }
+impl Cut for W { fn trim(self) -> W { return W { x: self.x + 1 } } }";
+    let w = format!("W {{ x: 1 }}{}.x", links(".trim()"));
+    let text = format!("\"a\"{}", links(".trim()"));
+    let array = format!("[1]{}[0]", links(".map(n -> n + 1)"));
+    for (decls, value, says) in [
+        (own, &w, "61"),
+        (own, &text, "a"),
+        (own, &array, "61"),
+        (other, &w, "61"),
+        (other, &text, "a"),
+    ] {
+        let src = format!(
+            "import {{ print }} from \"std/io\"\n{decls}\nfn main() -> Int64 {{\n    \
+             print({value})\n    return 0\n}}\n"
+        );
+        assert_eq!(runs("chain", &src), format!("{says}\n"), "{value}");
+    }
+}
+
 fn runs(name: &str, src: &str) -> String {
     let dir = scratch(name);
     let file = dir.join("p.vyrn");

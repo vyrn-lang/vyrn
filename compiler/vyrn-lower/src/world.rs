@@ -406,8 +406,15 @@ fn unreached_from(
             || f.is_extern
             || f.is_export_extern
     };
+    // Where a load emits, only what no run reaches is given
+    // (`vyrn_frontend::loader::parse_reached`), so what calls or stores such a
+    // function never runs: a union's member over a case's.
+    let given = (0..fns)
+        .filter(|&i| program.functions[i].body.written().is_none())
+        .filter(|_| vyrn_frontend::movecheck::emitting());
+    let given = w.callers_closure(given.map(FnId::nth));
     let mut work: Vec<FnId> = (0..fns)
-        .filter(|&i| entry(&program.functions[i]))
+        .filter(|&i| entry(&program.functions[i]) && !given[i])
         .map(FnId::nth)
         .collect();
     work.extend((fns..w.fns.rows.len()).map(FnId::nth));
@@ -415,7 +422,8 @@ fn unreached_from(
     work.extend(
         stored
             .every_source()
-            .filter_map(|s| w.fn_id(s.named.as_deref()?)),
+            .filter_map(|s| w.fn_id(s.named.as_deref()?))
+            .filter(|f| !given[f.index()]),
     );
     // Each row's callees are pushed once, so the walk ends.
     let mut seen = vec![false; w.fns.rows.len()];
@@ -972,11 +980,11 @@ impl World {
     /// function `id`: each inferred entry and result fact, with the bodies
     /// that show it, or the body that does not. Empty where whole-body
     /// proofs read no contract.
-    pub fn contract_notes(&self, id: FnId) -> Vec<String> {
+    pub fn contract_notes(&self, id: FnId) -> Vec<Note> {
         use crate::facts::{Lin, Term};
         let kept = self.contracts();
         let passed = (self.passed.get(&id).into_iter().flatten())
-            .map(|said| format!("ensures {said} (inferred); each return shows it"));
+            .map(|said| Note::ensures(said.to_string(), true));
         let Some(Some(s)) = self.bodies.get(&id) else {
             return passed.collect();
         };
@@ -985,6 +993,21 @@ impl World {
         }
         let first = self.summaries().contracts();
         let body = &s.body;
+        // What the signature states already, over the names of the facts: 0 for the result,
+        // `k + 1` for parameter `k`. A clause with cases states none on its own.
+        let of_param = |n: vyrn_frontend::core::Name| {
+            let k = body.params.iter().position(|p| *p == n)?;
+            Some(vyrn_frontend::core::Name(k as u32 + 1))
+        };
+        let entry: Vec<Lin> = (body.promises.iter())
+            .filter(|(n, _)| body.params.contains(n))
+            .flat_map(|(_, p)| &p.atoms)
+            .flat_map(|a| stated(a, &of_param))
+            .collect();
+        let ends = body.ensures.as_ref().filter(|e| e.cases() == 1);
+        let ends: Vec<Lin> = (ends.map(|e| e.case(0)).into_iter().flatten())
+            .flat_map(|a| stated(a, &|n| (n.index() <= body.params.len()).then_some(n)))
+            .collect();
         // The result's type is the type of a name a return hands back.
         let mut result_ty = None;
         crate::elide::each_row(&body.stmts, &mut |st| {
@@ -1061,6 +1084,14 @@ impl World {
                 .collect::<Vec<_>>()
                 .join(" and ")
         };
+        // The facts of `fs` that `said` does not imply, for a lens.
+        let news = |fs: &[Lin], said: &[Lin]| {
+            let fs: Vec<Lin> = (fs.iter())
+                .filter(|l| !said.iter().any(|m| m.terms == l.terms && m.c <= l.c))
+                .cloned()
+                .collect();
+            (!fs.is_empty()).then(|| text(&fs))
+        };
         let name = |f| self.spoken(f);
         let mut out = Vec::new();
         if let Some(pre) = first.pre.get(&id) {
@@ -1073,20 +1104,24 @@ impl World {
             let callers: Vec<String> = callers.into_iter().map(name).collect();
             let (shown, unshown) = split(pre, kept.pre.get(&id));
             if !shown.is_empty() {
-                out.push(format!(
-                    "requires {} (inferred); every caller shows it: {}",
-                    text(&shown),
-                    callers.join(", ")
-                ));
+                out.push(Note {
+                    clause: "requires",
+                    fact: text(&shown),
+                    news: news(&shown, &entry),
+                    proved: true,
+                    by: format!("; every caller shows it: {}", callers.join(", ")),
+                });
             }
             if !unshown.is_empty() {
-                out.push(match kept.broken_pre.get(&id) {
-                    Some(c) => format!(
-                        "requires {} (inferred), unproved: caller {} does not show it",
-                        text(&unshown),
-                        name(*c)
-                    ),
-                    None => format!("requires {} (inferred), unproved", text(&unshown)),
+                out.push(Note {
+                    clause: "requires",
+                    fact: text(&unshown),
+                    news: news(&unshown, &entry),
+                    proved: false,
+                    by: match kept.broken_pre.get(&id) {
+                        Some(c) => format!(", unproved: caller {} does not show it", name(*c)),
+                        None => ", unproved".into(),
+                    },
                 });
             }
         }
@@ -1099,16 +1134,16 @@ impl World {
             ] {
                 let (shown, unshown) = split(fs, held);
                 if !shown.is_empty() {
-                    out.push(format!(
-                        "ensures {}{at} (inferred); each return shows it",
-                        text(&shown)
-                    ));
+                    out.push(Note {
+                        news: news(&shown, &ends).map(|f| format!("{f}{at}")),
+                        ..Note::ensures(format!("{}{at}", text(&shown)), true)
+                    });
                 }
                 if !unshown.is_empty() {
-                    out.push(format!(
-                        "ensures {}{at} (inferred), unproved: a return does not show it",
-                        text(&unshown)
-                    ));
+                    out.push(Note {
+                        news: news(&unshown, &ends).map(|f| format!("{f}{at}")),
+                        ..Note::ensures(format!("{}{at}", text(&unshown)), false)
+                    });
                 }
             }
         }
@@ -1143,12 +1178,7 @@ impl World {
                     Keep::Shrinks(_) => format!("{p} never gets longer"),
                     Keep::Result(_) => format!("each element of result lies between two of {p}"),
                 };
-                out.push(match held.contains(&k) {
-                    true => format!("ensures {what} (inferred); each return shows it"),
-                    false => {
-                        format!("ensures {what} (inferred), unproved: a return does not show it")
-                    }
-                });
+                out.push(Note::ensures(what, held.contains(&k)));
             }
         }
         out.extend(passed);
@@ -1158,7 +1188,7 @@ impl World {
     /// What `vyrn why` and the editor state of the record invariants of
     /// declaration `decl`: each inferred invariant, with the body that
     /// does not show it where one does not.
-    pub fn invariant_notes(&self, decl: &str) -> Vec<String> {
+    pub fn invariant_notes(&self, decl: &str) -> Vec<Note> {
         use crate::model::Part;
         let kept = self.contracts();
         if *kept == Contracts::default() {
@@ -1208,19 +1238,24 @@ impl World {
         };
         let mut out = Vec::new();
         if !shown.is_empty() {
-            out.push(format!(
-                "invariant {} (inferred); every body that writes one shows it",
-                join(&shown)
-            ));
+            out.push(Note {
+                clause: "invariant",
+                fact: join(&shown),
+                news: None,
+                proved: true,
+                by: "; every body that writes one shows it".into(),
+            });
         }
         if !unshown.is_empty() {
-            out.push(match kept.broken.get(decl) {
-                Some(f) => format!(
-                    "invariant {} (inferred), unproved: {} does not show it",
-                    join(&unshown),
-                    self.spoken(*f)
-                ),
-                None => format!("invariant {} (inferred), unproved", join(&unshown)),
+            out.push(Note {
+                clause: "invariant",
+                fact: join(&unshown),
+                news: None,
+                proved: false,
+                by: match kept.broken.get(decl) {
+                    Some(f) => format!(", unproved: {} does not show it", self.spoken(*f)),
+                    None => ", unproved".into(),
+                },
             });
         }
         out
@@ -1727,6 +1762,84 @@ fn callees(body: &Body) -> Vec<FnId> {
     out.sort_by_key(|f| f.index());
     out.dedup();
     out
+}
+
+/// One inferred contract of a function or a record type.
+pub struct Note {
+    /// The clause that would state it: `requires`, `ensures` or `invariant`.
+    clause: &'static str,
+    fact: String,
+    /// The part of `fact` the signature does not state, for a lens.
+    news: Option<String>,
+    proved: bool,
+    /// What shows the fact or fails to, as [`Note::text`] ends.
+    by: String,
+}
+
+impl Note {
+    fn ensures(fact: String, proved: bool) -> Note {
+        Note {
+            clause: "ensures",
+            news: Some(fact.clone()),
+            fact,
+            proved,
+            by: match proved {
+                true => "; each return shows it".into(),
+                false => ", unproved: a return does not show it".into(),
+            },
+        }
+    }
+
+    /// The note as `vyrn why --cost` prints it.
+    pub fn text(&self) -> String {
+        format!("{} {} (inferred){}", self.clause, self.fact, self.by)
+    }
+
+    /// The note above its function or type in an editor.
+    /// `None` where the signature states all of it.
+    pub fn lens(&self) -> Option<String> {
+        let state = match self.proved {
+            true => "always",
+            false => "not proved",
+        };
+        self.news.as_ref().map(|f| format!("{state}: {f}"))
+    }
+}
+
+/// The facts the comparison `a` states over values and lengths, each name as
+/// `named` numbers it: none for another operand, for `!=` and for a `UInt64`.
+fn stated(
+    a: &vyrn_frontend::core::check::Atom,
+    named: &dyn Fn(vyrn_frontend::core::Name) -> Option<vyrn_frontend::core::Name>,
+) -> Vec<crate::facts::Lin> {
+    use crate::facts::{Lin, Term};
+    use vyrn_frontend::core::{check::Side, Lit, Val};
+    use vyrn_frontend::prim::Cmp;
+    let operand = |o: &vyrn_frontend::core::check::Operand| match (&o.of, o.part.as_deref()) {
+        (Val::Lit(Lit::Int(k)), None) => i64::try_from(*k).ok().map(Lin::k),
+        (Val::Name(n), None) => named(*n).map(|n| Lin::of(Term::Val(n))),
+        (Val::Name(n), Some(p)) if vyrn_frontend::prelude::is_length(p) => {
+            named(*n).map(|n| Lin::of(Term::Len(n)))
+        }
+        _ => None,
+    };
+    let side =
+        |s: &Side| (s.terms()).try_fold(Lin::k(0), |sum, (k, o)| sum.add(&operand(o)?.scale(*k)?));
+    let facts = || {
+        let d = side(&a.l)?.sub(&side(&a.r)?)?;
+        Some(match a.op.compare()? {
+            Cmp::Order { strict, flipped } => {
+                let d = if flipped { d.scale(-1)? } else { d };
+                vec![if strict { d.plus(-1)? } else { d }]
+            }
+            Cmp::Equal { negated: false } => vec![d.scale(-1)?, d],
+            Cmp::Equal { negated: true } => Vec::new(),
+        })
+    };
+    match vyrn_frontend::validate::width(&a.ty) {
+        None | Some((64, false)) => Vec::new(),
+        Some(_) => facts().unwrap_or_default(),
+    }
 }
 
 /// Of the facts `fs`, each no other of the same terms implies: `x >= 1`

@@ -1,0 +1,12 @@
+/// A translator that fails a check of its own: the build names it and the function it was given.
+import { translated, CheckedCode, Translation, translation } from "std/fncode"
+import { print } from "std/io"
+export gen fn boom(code: CheckedCode) -> Translation {
+    let few: Array<Int64> = [7]
+    return translation([UInt8(few[code.fns.length])])
+}
+fn square(i: Int64) -> Int64 { return i * i }
+fn main() -> Int64 {
+    print("\{translated(square, boom).length}")
+    return 0
+}
