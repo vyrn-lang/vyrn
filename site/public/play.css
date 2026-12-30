@@ -17,7 +17,6 @@
 .idecompact .masthead .wordmark { min-height: 30px; }
 .idewrap { --chrome: color-mix(in oklab, var(--ink) 6%, var(--paper)); --chromeline: color-mix(in oklab, var(--ink) 12%, var(--paper)); --side-w: 248px; --panel-h: 200px; --split-a: 1fr; --split-b: 1fr; display: grid; gap: 0; align-items: stretch; grid-template-columns: 44px var(--side-w) 1px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 1px var(--panel-h) auto; background: var(--chrome); height: 100%; min-height: 20rem; box-sizing: border-box; }
 .idewrap.splitview { grid-template-columns: 44px var(--side-w) 1px minmax(0, var(--split-a)) 1px minmax(0, var(--split-b)); }
-.idewrap.noside { --side-w: 0px; }
 .idewrap.noside > .ideside { display: none; }
 .idewrap.noside > .sash[data-play-sash="side"] { visibility: hidden; }
 .idewrap.nopanel { grid-template-rows: minmax(0, 1fr) 1px var(--bar) auto; }
