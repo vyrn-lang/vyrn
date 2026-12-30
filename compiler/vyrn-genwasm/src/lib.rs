@@ -86,8 +86,7 @@ enum EngineError {
 /// The first call anywhere in the program that `unserved` names.
 fn reaches_unserved(program: &Program, unserved: &[&str]) -> Option<String> {
     program.functions.iter().find_map(|f| {
-        let calls =
-            vyrn_frontend::checker::fn_calls(f.block());
+        let calls = vyrn_frontend::checker::fn_calls(f.block());
         (calls.iter())
             .filter(|c| unserved.contains(&c.as_str()))
             .min()
@@ -620,10 +619,9 @@ fn at_type(e: Expr, ty: &Type, parse: Option<&str>) -> Option<Expr> {
 /// `None` declines the whole run.
 fn reflect_entries(p: &mut Program) -> Option<()> {
     let reaches = |what: &str| {
-        p.functions.iter().any(|f| {
-            vyrn_frontend::checker::fn_calls(f.block())
-                .contains(what)
-        })
+        p.functions
+            .iter()
+            .any(|f| vyrn_frontend::checker::fn_calls(f.block()).contains(what))
     };
     let named = |n: &str| Type::Named(n.into());
     let mut dec = Decoders::new(p);
