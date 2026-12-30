@@ -284,13 +284,15 @@ pub struct Cell {
 }
 
 /// Puts each total of the loop over `body` that is no element into an array of one element, so
-/// that a thread and a device share every total by one rule. `make` makes a name from a spelling
+/// that a thread and a device share every total by one rule. It leaves the totals of the names
+/// before the one numbered `since`. `make` makes a name from a spelling
 /// and a type.
 pub fn cells(
     names: &mut Vec<NameInfo>,
     reads: &Reads,
     params: &[Name],
     body: &mut Vec<St>,
+    since: usize,
     make: &mut dyn FnMut(&mut Vec<NameInfo>, String, Type) -> Name,
 ) -> Vec<Cell> {
     let (found, updates) = find(names, reads, body);
@@ -310,7 +312,7 @@ pub fn cells(
     }
     let held: Vec<Option<Cell>> = (found.iter().enumerate())
         .map(|(i, t)| {
-            if t.elements || (far && !t.at.1.is_empty()) {
+            if t.elements || t.at.0.index() < since || (far && !t.at.1.is_empty()) {
                 return None;
             }
             let stored = updates.iter().find(|u| u.of == i)?.stored;
