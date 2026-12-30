@@ -1,0 +1,41 @@
+// Loops long enough to wake threads, which write the program's own memory.
+
+import { print } from "std/io"
+import { Cpu, Kernels } from "std/kernels"
+
+type Body = { at: Int64, step: Int64 }
+
+/// A turn with an array of its own on the stack.
+fn mixed(seed: Int64) -> Int64 {
+    let mut s = seed
+    for k in 0..20 { s = (s * 31 + k) % 1000003 }
+    return s
+}
+
+fn main() -> Int64 {
+    let n = 400000
+    let mut x: Array<Int64> = []
+    let mut bytes: Array<UInt8> = []
+    let mut bodies: Array<Body> = []
+    for i in 0..n {
+        x.push(i)
+        bytes.push(UInt8(i % 256))
+        bodies.push(Body { at: i, step: i % 7 })
+    }
+    let mut want = x.copy()
+    let cpu = Cpu.threads()
+    for round in 0..5 {
+        for i in 0..want.length { want[i] = mixed(want[i] + round) }
+        parallel i in cpu.lanes(x.length) { x[i] = mixed(x[i] + round) }
+        parallel i in cpu.lanes(bytes.length) { bytes[i] = bytes[i] ^ 85 }
+        parallel i in cpu.lanes(bodies.length) { bodies[i].at += bodies[i].step }
+    }
+    let mut off = 0
+    for i in 0..n {
+        if x[i] != want[i] { off += 1 }
+        if Int64(bytes[i]) != Int64(UInt8(i % 256) ^ 85) { off += 1 }
+        if bodies[i].at != i + 5 * (i % 7) { off += 1 }
+    }
+    print("\{off} differ")
+    return 0
+}

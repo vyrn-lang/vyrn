@@ -1,0 +1,23 @@
+import { print } from "std/io"
+import { Places } from "std/places"
+
+type Mark = Int64 where value >= 0
+
+impl Places for Mark {
+    fn room(self) -> Int64 {
+        return 1000
+    }
+    fn place(modify self, units: Int64) -> Option<Int64> {
+        return None
+    }
+    fn free(modify self, at: Int64, units: Int64) {}
+    fn reset(modify self) {}
+}
+
+fn main() -> Int64 {
+    let mut mark: Mark = 0
+    region in mark {
+        print("a")
+    }
+    return 0
+}

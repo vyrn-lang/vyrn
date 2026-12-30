@@ -3260,6 +3260,11 @@ fn keep(h: consume Hall) -> fn() -> Int64 { return () -> width(h) }
 
 fn twice<T>(x: T) -> T { return x.copy() }
 
+fn again(f: fn() -> Int64) -> Int64 {
+    let g = f.copy()
+    return g()
+}
+
 fn parts() {
     let h = Hall { r: made(1, "a"), t: "t" }
     let g = h.copy()
@@ -3293,6 +3298,8 @@ fn parts() {
     let gs = fs.copy()
     let k = gs[0]
     print(k())
+    let words = Held { v: Id { n: 40 } }
+    print(again(() -> words.v.n))
 }
 
 fn main() -> Int64 {
@@ -3303,7 +3310,7 @@ fn main() -> Int64 {
 import { print } from "std/io"
 "#;
     let want = "101 a+ t 1\n102 c+\n2 103\n104\n105\n101\nheld\nheld\n7 s 2\n\
-                hall 106 u\nid 2\nwall w 107 true\n30 32\n208\n0\n";
+                hall 106 u\nid 2\nwall w 107 true\n30 32\n208\nheld\nheld\n42\n0\n";
     assert_eq!(audited_run("copyparts", src), (Some(0), want.to_string()));
 }
 
@@ -4826,6 +4833,18 @@ test "an arm" {
     match row { Some(s) => blackBox(s), None => {} }
     match row { Some(s) => s, None => "" }
 }
+
+test "a match" {
+    let row: Option<String> = Some(text(1))
+    match blackBox(row) { Some(s) => assert(size(s) == 2), None => assert(false) }
+    match blackBox(Some(text(1))) { Some(s) => assert(size(s) == 2), None => {} }
+    if let Some(s) = blackBox(row) { blackBox(s) }
+    let part = [Some(text(2)), None]
+    let same = blackBox(part[0])
+    assert((same ?? "").byteLength == 2 && (blackBox(row) ?? "").byteLength == 2)
+    let count: Option<Int64> = Some(3)
+    assert(match blackBox(count) { Some(n) => n, None => 0 } == 3)
+}
 "#;
 
 /// Neither an unnamed result that is its argument nor a borrowed arm is freed.
@@ -4842,7 +4861,47 @@ fn a_call_that_hands_its_argument_back_frees_nothing() {
         .expect("vyrn test");
     let out = String::from_utf8_lossy(&run.stdout);
     let err = String::from_utf8_lossy(&run.stderr);
-    assert!(out.contains("4 passed, 0 failed"), "{out}{err}");
+    assert!(out.contains("5 passed, 0 failed"), "{out}{err}");
+}
+
+const UNUSED: &str = r#"import { print } from "std/io"
+
+fn text(i: Int64) -> String { return "s\{i}" }
+
+fn whole(o: Option<String>, n: Int64) -> Option<Int64> {
+    let c = text(4)
+    match o { Some(s) => text(2), None => {} }
+    match o { Some(s) => {} None => text(3) }
+    match o { Some(s) => c, None => text(5) }
+    match o { Some(s) => s, None => c }
+    match n { 1 => c, 2 => text(6), _ => text(7) }
+    match (n, 1) { (a, b) => text(a + b) }
+    match o {
+        Some(s) => match n { 1 => c, _ => if n > 1 { c } else { text(8) } },
+        None => text(9),
+    }
+    if n > 1 { c } else { text(3) }
+    match o { Some(s) => part(n)?, None => c }
+    print(c)
+    return Some(n)
+}
+
+fn part(n: Int64) -> Option<String> { return if n > 1 { Some(text(n)) } else { None } }
+
+fn main() -> Int64 {
+    let made: Option<String> = Some(text(1))
+    print("\{whole(made, 1) ?? 0} \{whole(made, 2) ?? 0} \{whole(None, 1) ?? 0} \{whole(None, 3) ?? 0}")
+    return 0
+}
+"#;
+
+/// Nothing takes the value of a `match` or an `if` written as a statement: a
+/// value an arm makes ends with the arm, and a name it yields stays.
+#[test]
+fn a_match_as_a_statement_takes_nothing() {
+    let dir = common::scratch("unused-match");
+    let want = "s4\ns4\ns4\n0 2 1 3\n";
+    prints(&dir.join("s.vyrn"), UNUSED, "unused", want);
 }
 
 const CHANGE_HEAD: &str = r#"import { print } from "std/io"

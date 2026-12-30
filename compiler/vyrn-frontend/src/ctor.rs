@@ -1173,12 +1173,19 @@ fn forwarded_to(
         for (p, bs) in &sig.type_bounds {
             type_bounds.extend(p, bs.iter().cloned());
         }
-        Ok(Function {
+        let mut f = Function {
             type_params: [&imp.type_params[..], &sig.type_params].concat(),
             type_bounds,
             line,
             ..Function::synth(name.clone(), params, own(&sig.ret), vec![body])
-        })
+        };
+        // What each case's own member promises holds of the one that calls it.
+        let promised = sig
+            .clause
+            .clone()
+            .filter(|_| crate::prelude::protocol_named(&program.protocols, protocol).is_none());
+        f.ret_clause = promised.map(|c| crate::loader::member_clause(sig, c, &f));
+        Ok(f)
     };
     decl.methods.iter().map(member).collect()
 }
@@ -1326,8 +1333,15 @@ pub(crate) fn forwards(decl: &crate::ast::ProtocolDecl) -> Result<(), Hole> {
         if sig.result_cap.is_some() {
             return why(format!("`{name}` is a projection"));
         }
-        if sig.clause.is_some() {
-            return why(format!("`{name}` states a `where` clause"));
+        let mut of_self = false;
+        if let Some(c) = &sig.clause {
+            crate::ast::each_expr_in(c, &mut |e| {
+                of_self |= matches!(e, Expr::Var { name, .. } if name == "self");
+                true
+            });
+        }
+        if of_self {
+            return why(format!("`{name}` states a `where` clause about `self`"));
         }
         let whole = matches!(&sig.ret, Type::Named(n) if n == crate::ast::SELF);
         let names_self = |t: &Type| crate::types::with_self(t.clone(), &Type::Unit) != *t;

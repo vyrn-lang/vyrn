@@ -87,6 +87,7 @@
 - [std/par](std/par.md) — Runs pure functions on several CPU threads, with the results a sequential run gives.
 - [std/password](std/password.md) — Password storage: a slow, salted hash that a stolen database does not give
 - [std/perm](std/perm.md) — Permutations: `perm(xs, ys)` states in a clause that two arrays hold the
+- [std/places](std/places.md) — Memory allocators written in Vyrn, and the regions that use them.
 - [std/process](std/process.md) — Other programs, and the end of this one: `runCommand` starts a program and
 - [std/random](std/random.md) — Deterministic pseudo-randomness with a host-seeded escape.
 - [std/regex](std/regex.md) — A regular expression that searches, counts and replaces.
@@ -114,6 +115,7 @@
 - [std/tile](std/tile.md) — Integer matrix tiles: `mmaInt8` and `mmaUInt8`, the CPU oracle a GPU tile
 - [std/time](std/time.md) — Wall-clock time at the host boundary, the calendar, and dates as text.
 - [std/tls](std/tls.md) — TLS on a connection of `std/net`: what a client says and hears is encrypted,
+- [std/turns](std/turns.md) — Runs of a loop's turns on several CPU threads.
 - [std/tw](std/tw.md) — Theme-derived utility classes as a checked type. `tw(theme)` reads
 - [std/tw.editor](std/tw.editor.md) — Editor support for the theme modules `std/tw` writes.
 - [std/ui](std/ui.md) — File-based routing as a generator: `pages(dir)` scans a

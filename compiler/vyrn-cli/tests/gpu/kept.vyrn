@@ -1,0 +1,65 @@
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Cpu, DeviceArray, Kernels } from "std/kernels"
+
+/// A chain in which each kernel reads the array the one before it left on the device.
+fn chained<D: Kernels>(dev: D, n: Int64) {
+    let a = dev.keep(n, i -> i * 3 % 1000)
+    let b = dev.keep(n, i -> a[i] + a[(i + 1) % n])
+    let c = dev.keep(n, i -> b[i] - a[i])
+    print("\{c.length} \{dev.reduceKept(c, 5, (x, y) -> x * 31 + y)}")
+    print("\{c[0]} \{c[n - 1]}")
+    // A copy and an array of the program's hold what the device did.
+    let copied = b.copy()
+    print("\{copied.length} \{copied[n / 2]}")
+    let xs = c.toArray()
+    print("\{xs.length} \{xs[n / 2]}")
+    let sent = dev.send(xs)
+    print("\{sent[n - 1]} \{dev.fill(4, i -> sent[i % n] * 2)[3]}")
+}
+
+/// The threads read an array another device holds, and one dies in each round.
+fn handed<D: Kernels>(dev: D, n: Int64) -> Int64 {
+    let mut total = 0
+    for round in 0..4 {
+        let a = dev.keep(n, i -> i * round)
+        let b = Cpu.threads().fill(n, i -> a[i] + 1)
+        let pair = [dev.keep(n, i -> i), dev.keep(n, i -> i + round)]
+        total = total + b[n - 1] + pair[1][n - 1]
+    }
+    return total
+}
+
+type Pair = { a: DeviceArray<Int64>, n: Int64 }
+
+/// A copy of what holds a device's array holds an array of the program's.
+fn held<D: Kernels>(dev: D, n: Int64) {
+    let pair = Pair { a: dev.keep(n, i -> i * 5), n: n }
+    let list = [dev.keep(n, i -> i + 1), dev.keep(n, i -> i + 2)]
+    let some = Some(dev.keep(n, i -> i + 3))
+    let mut map: Map<Int64, DeviceArray<Int64>> = [:]
+    map[7] = dev.keep(n, i -> i + 4)
+    let (p, l, s, m) = (pair.copy(), list.copy(), some.copy(), map.copy())
+    let last = n - 1
+    print("\{p.a[last]} \{l[1][last]} \{match s { Some(x) => x[last], None => 0 }} \{match m[7] { Some(x) => x[last], None => 0 }}")
+    print("\{Cpu.threads().fill(n, i -> pair.a[i] + list[0][i])[last]}")
+}
+
+fn main() -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    // Both sides of a run of 256, whose folds and tail are kernels of their own.
+    for n in [1, 2, 255, 256, 257, 258, 1000] {
+        chained(dev, n)
+    }
+    let none: DeviceArray<Int64> = dev.keep(0, i -> i)
+    print("\{none.length} \{dev.reduceKept(none, 7, (x, y) -> x + y)} \{none.copy().length}")
+    let empty: Array<Int64> = []
+    print("\{dev.send(empty).toArray().length}")
+    print("\{handed(dev, 5000)}")
+    held(dev, 300)
+    // The last lane divides by zero.
+    let xs = [5, 2, 0]
+    let last = dev.keep(3, i -> 10 / xs[i])
+    print("\{last[0]}")
+    return 0
+}

@@ -22,7 +22,7 @@ fn main() -> Int64 {
 - A statement ends at the end of its line. `;` is an optional separator, so `let x = 1; let y = 2` is two statements.
 - `//` starts a comment. `///` is a documentation comment on the declaration that follows, or on a field of its outermost record; `vyrn doc`, editor hover, `jsonSchema` and `@cli` help read it. There are no block comments.
 - Names are lowerCamelCase for values and functions, UpperCamelCase for types and variants.
-- Keywords: `fn let mut if else while for in drop protocol import export impl self return true false type where match region break continue`. The words `gen`, `extern`, `test`, `bench`, `contract`, `logging`, `read`, `modify`, `consume`, `await`, `fork`, `lazy` and `as` are keywords only where the grammar expects them.
+- Keywords: `fn let mut if else while for in drop protocol import export impl self return true false type where match region break continue`. The words `gen`, `extern`, `test`, `bench`, `contract`, `logging`, `read`, `modify`, `consume`, `await`, `fork`, `lazy`, `parallel` and `as` are keywords only where the grammar expects them.
 
 Literals:
 
@@ -310,7 +310,7 @@ fn area(s: Shape) -> Int64 {
 - A record without its own method answers with the one union that lists it: `Circle(2).area()` calls the `area` of `impl Shape`. Two unions that both have the member leave the call refused, and so does a method that takes `modify self`, because it could write another member into the record's place.
 - A member is never read as another by its fields: with `let mut l = Debug`, a later `l = Info` is refused, and `let mut l: Level = Debug` takes both. Outside a union two records fit by shape. The union that counts is one declared in the module of either record or in the module that uses them.
 - `type Locale = En`, with `En` a record, is the union of that one member, so a list of cases may start with one.
-- `impl Run for Device {}` with no members gives the union `Device = Gpu | Cpu` each member type's own: a call matches on the value and calls the `run` of the record it holds (`examples/unionimpls.vyrn`). It is refused where a member type has no impl of the protocol, and where the protocol fixes an associated type or constant, states a `where` clause, declares a projection or a member without `self`, or names `Self` other than as the receiver or the whole result. The records' private fields stay private: no module that calls a given member needs them. A member that only reads or modifies `self` is given for records whose fields own no memory and that have no `impl Owned`, because the call would copy them and release the copy. A protocol that derives its members, such as `Eq`, derives them for the union as before.
+- `impl Run for Device {}` with no members gives the union `Device = Gpu | Cpu` each member type's own: a call matches on the value and calls the `run` of the record it holds (`examples/unionimpls.vyrn`). It is refused where a member type has no impl of the protocol, and where the protocol fixes an associated type or constant, states a `where` clause about `self`, declares a projection or a member without `self`, or names `Self` other than as the receiver or the whole result. The records' private fields stay private: no module that calls a given member needs them. A member that only reads or modifies `self` is given for records whose fields own no memory and that have no `impl Owned`, because the call would copy them and release the copy. A protocol that derives its members, such as `Eq`, derives them for the union as before.
 - A record in a union keeps its own release: a union that holds a `Socket` closes it ([Memory](memory.md)).
 - A union takes impls, derived ones too, and may be recursive and generic. `Array<Circle>` is no `Array<Shape>`, because the elements are stored differently.
 - Crossing into a union moves the record's fields beside a tag, so a value that is only read is refused where it would be kept, as in any other move: write `.copy()`. A `read` parameter takes it as it is.
@@ -628,6 +628,163 @@ fn squares(xs: Array<Int64>) -> Array<Int64> {
 - A trap is the one a sequential run reports: the first in the order of the elements.
 - `workers()` is the number of threads the host offers. `VYRN_WORKERS` sets it; the default is what the machine has. A browser page, a generator and a job itself have one, and then every call runs where it stands.
 
+#### Parallel loops
+
+`parallel i in dev.lanes(n) { .. }` runs its body once for each `i` from 0 up to
+`n`, several turns at once. `dev` is a device of `std/kernels`:
+
+```vyrn
+import { Cpu, Kernels } from "std/kernels"
+
+fn move(cpu: Cpu, x: modify Array<Int64>, v: Array<Int64>) {
+    parallel i in cpu.lanes(x.length) {
+        x[i] += v[i]
+    }
+}
+```
+
+The result is what the same loop gives with `for`, whatever the number of
+threads. For that, each turn may write only its own elements of an array from
+outside the loop, and the compiler must be able to prove it. The first write of
+an array says which elements are a turn's:
+
+| First write | Elements of turn `i` |
+|---|---|
+| `x[i + c]` | that one |
+| `x[4 * i]` | the 4 from `4 * i` |
+| `x[i * w + k]` | the row of `w` from `i * w` |
+
+A turn may read any array the loop does not write, and its own elements of one
+the loop writes. These are refused:
+
+- an access that may reach another turn's elements
+- a write of any other name from outside the loop, except to a total (below)
+- a read of a whole array the loop writes
+- `break`, `return` or `?` out of the loop
+- a turn that prints, reads module state or has another effect than to
+  allocate, trap or loop
+
+If a turn traps, the program stops with the trap of the first such turn in
+order.
+
+The turns may also share totals. A total is an integer, by itself or in an
+array or record, that the turns only add to:
+
+```vyrn
+import { Cpu, Kernels } from "std/kernels"
+
+fn count(cpu: Cpu, bytes: Array<UInt8>, counts: modify Array<Int64>) {
+    parallel i in cpu.lanes(bytes.length) {
+        counts[Int64(bytes[i])] += 1
+    }
+}
+```
+
+Any turn may update any element, because integers wrap and so their sum is the
+same in every order. `-=` works too. Instead of adding, all turns may join
+values by one of `&`, `|` and `^`, as in `bits[k] = bits[k] | x`. A total may
+not be a `Float32` or `Float64`, whose sum depends on the order, and no turn may
+read it. Read it after the loop.
+
+If the compiler cannot prove that two turns write different elements, `Claimed`
+checks it at run time:
+
+```vyrn
+import { Claimed, Cpu, Kernels } from "std/kernels"
+
+fn placed(cpu: Cpu, xs: Array<Int64>, to: Array<Int64>) -> Array<Int64> {
+    let mut out = Claimed.of(xs.length, 0)
+    parallel i in cpu.lanes(xs.length) {
+        out[to[i]] = xs[i]
+    }
+    return out.take()
+}
+```
+
+`Claimed.of(n, v)` makes `n` elements that each hold `v`. A turn may write any of
+them and read none. `take` gives the array. If an element was written twice, also
+by one turn, `take` stops the program:
+
+```
+error: 2 of 4 writes went to an element that was written before
+```
+
+An element may not own memory, as a `String` does. The check costs time: a
+`parallel` loop that only moves 4,000,000 numbers this way on 4 threads takes
+about as long as a plain `for` with no check. It gains when a turn computes more.
+
+A `parallel` loop may be inside another. Every turn of an inner loop ends before
+the next statement starts, so turns that work in groups can share what they
+wrote. Here `half` holds the results of the first inner loop:
+
+```vyrn
+import { Cpu, Kernels } from "std/kernels"
+
+fn mirrored(cpu: Cpu, xs: Array<Int64>, half: modify Array<Int64>, out: modify Array<Int64>) {
+    parallel g in cpu.lanes(xs.length / 16) {
+        parallel i in cpu.lanes(16) {
+            half[g * 16 + i] = xs[g * 16 + i] / 2
+        }
+        parallel i in cpu.lanes(16) {
+            out[g * 16 + i] = half[g * 16 + i] + half[g * 16 + 15 - i]
+        }
+    }
+}
+```
+
+A turn may not read a written array through a name from before the loop, as `row`
+after `let row = rows[0]`, because another turn may write what it reads. Copy the
+element first: `let row = rows[0].copy()`.
+
+A loop inside another runs on a CPU only: a `parallel` loop that a GPU may run
+and that holds another is refused.
+
+The threads read and write the arrays where they are. The loop runs its first
+turns on the thread that reached it, to see how long they take, and wakes other
+threads only if the rest is worth it. So a short loop costs about what it costs
+with `for`, and `x[i] += v[i]` over 4,000,000 numbers takes a third of the time
+on 4 threads. Each thread adds to totals of its own, which are joined after the
+loop.
+
+If a turn allocates memory or calls a function that calls itself, each run of
+turns is copied to a thread instead, and its elements are copied back. Of an
+array the loop only reads, a thread gets the part near its turns if every index
+is proved to be there, otherwise the whole array. Such a loop gains when a turn
+computes much more than it reads, as 1,000 turns that count the words of a page
+do.
+
+On a GPU each turn is a lane of a kernel:
+
+```vyrn
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+
+fn main() -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    let mut x = [1, 2, 3]
+    parallel i in dev.lanes(x.length) {
+        x[i] = x[i] * 10
+    }
+    return x[2]
+}
+```
+
+The arrays the loop reads and writes are copied to the GPU, and those it writes
+are copied back. A `DeviceArray` the loop reads is there already. A turn may do
+what a function passed to `dev.fill` may, so it allocates nothing, and the
+elements it reads and writes are integers, `Bool` or, on a `FloatGpu`,
+`Float32`. Any other loop that a GPU may run is refused, also if the machine has
+no GPU:
+
+```
+error: a GPU cannot run the `parallel` loop of line 7: it has `xs`, an array of `String`, which no kernel holds
+```
+
+If a turn traps, the GPU's results are dropped and the loop runs again in order
+on the CPU, up to that trap.
+
+`for` always runs its turns one after another, and takes no `dev.lanes(n)`.
+
 ### Lazy fields
 
 A record field typed `lazy T` holds a computation. The construction site passes a thunk; every read of the field runs it and yields a `T`. Nothing is cached, so two reads run it twice. `toJson` reads every lazy field.
@@ -734,7 +891,7 @@ fn redeem(t: consume Ticket) -> Int64 {
 - An index in a `modify` argument runs once, before the call, and is checked as in `xs[i] = v`. An element of a user type is the place its `atSet` gives. An entry of a map is no place, because the key may be missing: change a copy and store it with `m[k] = v`, or write `(m[k] ?? []).push(v)`. Neither is a byte of a `String`.
 - The words are erased before the program runs.
 
-`consume place` in an expression moves a value out of a binding or a field chain; the place is dead afterwards. `drop x` releases a value and ends the binding. `region { .. }` frees every allocation made inside it at its closing brace; storing a heap value made inside into a binding that outlives the region is refused. [memory.md](memory.md) states when the compiler releases each value.
+`consume place` in an expression moves a value out of a binding or a field chain; the place is dead afterwards. `drop x` releases a value and ends the binding. `region { .. }` frees every allocation made inside it at its closing brace; storing a heap value made inside into a binding that outlives the region is refused. `region in a { .. }` takes every allocation made inside it from the allocator `a`, a value of a type that implements `std/places`' `Places`. [memory.md](memory.md) states when the compiler releases each value.
 
 ### Lambdas and closures
 

@@ -321,6 +321,95 @@ brace, a `break`, a `continue` and a cancellation free its arena; a `return`
 hands its chunks to the arena outside, as a `return` out of any region carries
 its blocks out.
 
+## A region can use your own allocator
+
+`region in a { .. }` takes its memory from `a`. Everything allocated until the
+closing brace comes from there: strings, arrays, maps, and what called
+functions allocate.
+
+```vyrn
+import { print } from "std/io"
+import { Bump, Places, units } from "std/places"
+
+fn page(rows: Int64) -> String {
+    let mut out = ""
+    for i in 0..rows {
+        out = out + "<li>\{i}</li>"
+    }
+    return out
+}
+
+fn main() -> Int64 {
+    let mut memory = Bump.of(units(1000000))
+    for request in 1..4 {
+        region in memory {
+            print("\{page(request * 100).byteLength}")
+        }
+    }
+    return 0
+}
+```
+
+Each request has one million bytes at most. A request that needs more ends the
+program with `a region's allocator has no room for a block`.
+
+`std/places` has two allocators. `Bump` never reuses memory before the region
+ends. `FreeLists` uses freed blocks again. To write your own, implement
+`Places`:
+
+```vyrn
+import { print } from "std/io"
+import { Places } from "std/places"
+
+/// Places each block before the one before it.
+type Down = { size: Int64, low: Int64 }
+
+impl Places for Down {
+    fn room(self) -> Int64 {
+        return self.size
+    }
+
+    fn place(modify self, units: Int64) -> Option<Int64> {
+        if units > self.low {
+            return None
+        }
+        self.low = self.low - units
+        return Some(self.low)
+    }
+
+    fn free(modify self, at: Int64, units: Int64) {}
+
+    fn reset(modify self) {
+        self.low = self.size
+    }
+}
+
+fn main() -> Int64 {
+    let mut a = Down { size: 1000, low: 0 }
+    region in a {
+        let names = ["Ada", "Grace"]
+        print("\{names[0]} and \{names[1]}")
+    }
+    return 0
+}
+```
+
+An allocator chooses numbers, not addresses. The runtime owns the memory and
+checks each choice before it uses it. If a block would lie over one in use or
+outside the room, the program ends with a message, so a wrong allocator cannot
+damage another value.
+
+A value may leave its region. The region's memory is freed after the region has
+ended and the last value from it is freed. One small value you keep therefore
+holds all of that memory.
+
+- The allocator is a local variable or a `modify` parameter, and nothing inside
+  the region may use it.
+- The region may not hold an `await`.
+- The allocator's functions may not print, read files or have any other effect.
+- A block costs more than one from the heap, because each asks your code. Use a
+  region to limit memory or to keep one job's memory apart, not for speed.
+
 ## The compiler places every release
 
 A program never frees memory by hand. `drop x` releases any value that owns

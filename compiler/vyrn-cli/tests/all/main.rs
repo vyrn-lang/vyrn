@@ -10,6 +10,7 @@ mod common;
 mod serving;
 
 mod action_pins;
+mod allocators;
 mod audience;
 mod benchgame;
 mod boundaries;

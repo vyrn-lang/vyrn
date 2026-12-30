@@ -1,0 +1,1 @@
+error: a GPU cannot run the `parallel` loop of line 7: it has `xs`, an array of `Float32`, which only a GPU that promises the CPU's results computes

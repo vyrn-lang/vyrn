@@ -3548,6 +3548,19 @@ impl At<'_> {
     }
 }
 
+/// How a [`Stmt::ForIn`] goes over what it is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Turns {
+    /// `for x in xs`: one turn after another, each over a borrowed element.
+    Borrow,
+    /// `for x in consume xs`: each `x` is an owned element, and the container is dead after
+    /// the loop. A loop over a temporary, such as `for o in diff(..)`, consumes without the
+    /// word.
+    Consume,
+    /// `parallel i in run`: turns that may run at once, of a value that implements `Lanes`.
+    AtOnce,
+}
+
 /// A statement. `if` also has an expression form, [`Expr::IfExpr`]; `match` is
 /// an [`Expr::Match`] whose position the checker reads.
 #[derive(Debug, Clone, PartialEq)]
@@ -3613,8 +3626,8 @@ pub enum Stmt {
         line: usize,
         id: Id,
     },
-    /// `for var in iter { .. }` over a container or a [`BinOp::Range`]; `var` is
-    /// immutable and scoped to the body.
+    /// `for var in iter { .. }` over a container or a [`BinOp::Range`], or
+    /// `parallel var in iter { .. }`; `var` is immutable and scoped to the body.
     ForIn {
         var: String,
         /// See [`Binder::col`].
@@ -3622,10 +3635,7 @@ pub enum Stmt {
         iter: Expr,
         body: Block,
         line: usize,
-        /// `for x in consume xs`: each `x` is an owned element, and the container
-        /// is dead after the loop. A loop over a temporary,
-        /// such as `for o in diff(..)`, consumes without the word.
-        consuming: bool,
+        turns: Turns,
         id: Id,
     },
     /// `drop name`: frees a heap value the compiler cannot prove dead and
@@ -3635,7 +3645,15 @@ pub enum Stmt {
     Expr(Expr, Id),
     /// `region { .. }`: an arena scope. Its allocations are freed when the block
     /// exits, and the checker refuses a value that escapes it.
-    Region { body: Block, line: usize, id: Id },
+    ///
+    /// `region in a { .. }` takes its memory from the allocator `a`: `open` is the call
+    /// `open(a)` of `std/places`, and every allocation until the block ends comes from `a`.
+    Region {
+        open: Option<Box<Stmt>>,
+        body: Block,
+        line: usize,
+        id: Id,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4696,7 +4714,12 @@ impl Numbering {
                 self.block(body);
             }
             Stmt::Expr(e, _) => self.expr(e),
-            Stmt::Region { body, .. } => self.block(body),
+            Stmt::Region { open, body, .. } => {
+                if let Some(open) = open {
+                    self.stmt(open);
+                }
+                self.block(body)
+            }
         }
     }
 
@@ -5068,7 +5091,10 @@ macro_rules! body_scope_descent {
                 }
                 Stmt::Drop { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => {}
                 Stmt::Expr(e, _) => $ex(e, locals, v),
-                Stmt::Region { body, .. } => {
+                Stmt::Region { open, body, .. } => {
+                    if let Some(open) = open {
+                        $st(open, locals, v);
+                    }
                     let mut inner = locals.clone();
                     $blk(body, &mut inner, v);
                 }

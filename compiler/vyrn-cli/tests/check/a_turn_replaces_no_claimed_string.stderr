@@ -1,0 +1,2 @@
+a_turn_replaces_no_claimed_string.vyrn:9:0: a turn of this loop replaces an element of `out` that owns memory, and another turn may replace the same one
+  fix: store numbers or records of numbers, and make the rest from them after the loop

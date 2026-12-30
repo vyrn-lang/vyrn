@@ -5420,7 +5420,26 @@ impl<'a> Walk<'a> {
         };
         let r = r?;
         let halves = || parts.len() == 2 && parts.iter().all(|p| within(p, EXACT / 2));
-        (within(&r, EXACT) || halves()).then_some(r)
+        let terms = || {
+            let most = i128::from(EXACT);
+            Self::ends_of(st, &r).is_some_and(|(lo, hi)| -most <= lo && hi <= most)
+        };
+        (within(&r, EXACT) || halves() || terms()).then_some(r)
+    }
+
+    /// The least and the most the state proves of `l`, from those of each of
+    /// its terms.
+    fn ends_of(st: &State, l: &Lin) -> Option<(i128, i128)> {
+        let l = st.norm(l)?;
+        let p = st.prover();
+        let mut out = (i128::from(l.c), i128::from(l.c));
+        for (t, k) in &l.terms {
+            let t = Lin::of(*t);
+            let least = i128::from(p.least(&t)?) * i128::from(*k);
+            let most = -i128::from(p.least(&t.scale(-1)?)?) * i128::from(*k);
+            out = (out.0 + least.min(most), out.1 + least.max(most));
+        }
+        Some(out)
     }
 
     fn block(&mut self, mut st: State, ss: &mut [St]) -> State {
@@ -5643,6 +5662,7 @@ impl<'a> Walk<'a> {
                 body,
                 invariant,
                 site,
+                ..
             } => self.looped(st, body, invariant.as_deref(), *site),
             St::Switch { on, arms, .. } => {
                 let mut outs = vec![st];
@@ -5753,7 +5773,7 @@ impl<'a> Walk<'a> {
                     }
                 }
                 // No build runs a proof row, so a kept one states nothing.
-                if let (Guard::Clause { atoms, .. }, false) = (&c.guard, c.rule.proof()) {
+                if let (Guard::Clause { atoms, .. }, true) = (&c.guard, c.rule.runs()) {
                     let src = self.src(Premise::Passed);
                     atoms.iter().for_each(|a| self.holds(&mut st, a, src));
                 }
@@ -6743,10 +6763,11 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// The range of `n = a op b` where `b` is a literal that bounds it, a
-    /// divisor of a non-negative `a % b` the state proves at least one, an
-    /// operand of `&` the state proves non-negative, or the shift amount of a
-    /// non-negative `a`. A quotient by a literal also takes
+    /// The range of `n = a op b` where `op` is `*` and both have a range, or
+    /// `b` is a literal that bounds it, a divisor of a non-negative `a % b` the
+    /// state proves at least one, an operand of `&` the state proves
+    /// non-negative, or the shift amount of a non-negative `a`. A quotient by a
+    /// literal also takes
     /// [`crate::facts::divided`].
     fn bound(&self, pre: &State, n: Name, o: BinOp, la: &Lin, lb: &Lin) -> Out {
         let p = pre.prover();
@@ -6771,6 +6792,19 @@ impl<'a> Walk<'a> {
             },
             (BinOp::Rem, _) if nonneg && lb.plus(-1).is_some_and(|d| holds(&d)) => {
                 [Some(v.clone()), lb.plus(-1).and_then(|d| d.sub(&v)), None]
+            }
+            (BinOp::Mul, _) => {
+                let ends = |l: &Lin| Self::ends_of(pre, l);
+                let (Some((a, b)), Some((c, d))) = (ends(la), ends(lb)) else {
+                    return Out::Nothing;
+                };
+                // A product of two ranges has its ends at products of theirs.
+                let at = [a * c, a * d, b * c, b * d];
+                let (lo, hi) = (at.into_iter().min().unwrap(), at.into_iter().max().unwrap());
+                if lo < -i128::from(EXACT) || hi > i128::from(EXACT) {
+                    return Out::Nothing;
+                }
+                [v.plus(-(lo as i64)), Lin::k(hi as i64).sub(&v), None]
             }
             (BinOp::Div, Some(k)) if k >= 1 && nonneg => {
                 let positive = la.plus(-1).is_some_and(|a| holds(&a));

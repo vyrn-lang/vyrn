@@ -384,6 +384,11 @@ protocol Contains {
     fn has(self, k: Key) -> Bool
 }
 
+protocol Lanes {
+    fn turns(self) -> Int64 where value <= 2147483648
+    fn jobs(self) -> Int64
+}
+
 protocol Div {
     type Other = Self
     type Output = Self

@@ -124,7 +124,7 @@ fn sections() -> Vec<Section> {
         sec("fn emit_rel", Mapping, Core),
         sec("fn rel_for", Mapping, Neither),
         sec("fn addr_local", Mapping, Neither),
-        sec("fn region_enter", Mapping, Neither),
+        sec("fn region_enter", Mapping, Core),
         sec("fn lookup", Shared, Neither),
         sec("fn place_for", Mapping, Neither),
         sec("fn coerce", Mapping, Neither),

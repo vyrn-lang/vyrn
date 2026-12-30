@@ -1041,6 +1041,11 @@ impl<'a> Enc<'a> {
                     }
                 }
             });
+            e.list(f.lanes.iter(), |e, l| {
+                e.u(l.line);
+                e.u(mask_of(l.own));
+                e.list(l.calls.iter(), |e, c| e.u(*c));
+            });
             e.list(state.iter(), |e, (c, gs)| {
                 e.s(c);
                 e.list(gs.iter(), |e, g| e.s(g));
@@ -1274,6 +1279,13 @@ impl<'t> Dec<'t> {
             lambdas: self.list(Dec::u)?,
             calls: self.list(Dec::call)?,
             bounds: self.list(Dec::bound_fn)?,
+            lanes: self.list(|d| {
+                Some(effects::LaneLoop {
+                    line: d.u()?,
+                    own: set_of(d.u()?),
+                    calls: d.list(Dec::u)?,
+                })
+            })?,
         };
         let answer = self.list(|d| Some((d.name()?, d.list(Dec::name)?)))?;
         Some((walked, answer))

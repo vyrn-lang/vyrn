@@ -116,6 +116,120 @@ fn sums<D: Kernels>(dev: D, n: Int64) {
     print("sum \{n}: gpu \{row(gpu)}, threads \{row(threads)}, one thread \{row(one)}, same results: \{same}")
 }
 
+fn mixed(l: Int64, m: Int64, r: Int64) -> Int64 {
+    return (l + 2 * m + r) / 4
+}
+
+/// Ten kernels between a first and a sum, each reading the array of the one before: by `fill`,
+/// which copies every array between them, and by `keep`, which copies none.
+fn chain<D: Kernels>(dev: D, n: Int64) {
+    let mut copied: Array<Int64> = []
+    let mut kept: Array<Int64> = []
+    let mut same = true
+    for turn in 0..11 {
+        let t0 = monotonic()
+        let mut a = dev.fill(n, i -> i * 7919 % 100003)
+        for step in 0..10 {
+            a = dev.fill(n, i -> mixed(a[(i + n - 1) % n], a[i], a[(i + 1) % n]))
+        }
+        let x = dev.reduce(a, turn, (a, b) -> a + b)
+        let t1 = monotonic()
+        let mut b = dev.keep(n, i -> i * 7919 % 100003)
+        for step in 0..10 {
+            b = dev.keep(n, i -> mixed(b[(i + n - 1) % n], b[i], b[(i + 1) % n]))
+        }
+        let y = dev.reduceKept(b, turn, (a, b) -> a + b)
+        let t2 = monotonic()
+        copied.push(t1 - t0)
+        kept.push(t2 - t1)
+        if x != y { same = false }
+    }
+    print("chain \{n}: fill \{row(copied)}, keep \{row(kept)}, same results: \{same}")
+}
+
+/// How many steps `at` takes to 1: `most` at the most.
+fn steps(at: Int64, most: Int64) -> Int64 {
+    let mut k = at
+    let mut n = 0
+    while k > 1 && n < most {
+        if k % 2 == 0 { k = k / 2 } else { k = k * 3 + 1 }
+        n += 1
+    }
+    return n
+}
+
+/// The `parallel` loops of `loops` on one device: a move of `n` numbers, 256 counters and a sum
+/// of them, and a long turn per number.
+fn turns<D: Kernels>(dev: D, xs: modify Array<Int64>, vs: Array<Int64>, counts: modify Array<Int64>) -> Array<Int64> {
+    let mut total = 0
+    let a = monotonic()
+    parallel i in dev.lanes(xs.length) { xs[i] += vs[i] }
+    let b = monotonic()
+    parallel i in dev.lanes(vs.length) {
+        counts[vs[i] & 255] += 1
+        total += vs[i]
+    }
+    let c = monotonic()
+    parallel i in dev.lanes(xs.length) { xs[i] += steps(vs[i], 200) }
+    let d = monotonic()
+    counts[0] += total
+    let mut out = [b - a, c - b]
+    out.push(d - c)
+    return out
+}
+
+/// [`turns`] in order.
+fn inOrder(xs: modify Array<Int64>, vs: Array<Int64>, counts: modify Array<Int64>) -> Array<Int64> {
+    let mut total = 0
+    let a = monotonic()
+    for i in 0..xs.length { xs[i] += vs[i] }
+    let b = monotonic()
+    for i in 0..vs.length {
+        counts[vs[i] & 255] += 1
+        total += vs[i]
+    }
+    let c = monotonic()
+    for i in 0..xs.length { xs[i] += steps(vs[i], 200) }
+    let d = monotonic()
+    counts[0] += total
+    let mut out = [b - a, c - b]
+    out.push(d - c)
+    return out
+}
+
+fn loops<D: Kernels>(dev: D, n: Int64) {
+    let vs = oneFill(n, i -> i * 7919 % 100003)
+    let mut held = [oneFill(n, i -> i), oneFill(n, i -> i)]
+    held.push(oneFill(n, i -> i))
+    let mut counts = [oneFill(256, i -> 0), oneFill(256, i -> 0)]
+    counts.push(oneFill(256, i -> 0))
+    let mut times: Array<Array<Int64>> = []
+    for k in 0..9 { times.push([]) }
+    for turn in 0..11 {
+        for who in 0..3 {
+            let mut xs = held[who].copy()
+            let mut cs = counts[who].copy()
+            let took = if who == 0 {
+                turns(dev, xs, vs, cs)
+            } else if who == 1 {
+                turns(Cpu.threads(), xs, vs, cs)
+            } else {
+                inOrder(xs, vs, cs)
+            }
+            for k in 0..3 { times[k * 3 + who].push(took[k]) }
+            held[who] = xs
+            counts[who] = cs
+        }
+    }
+    let mut same = true
+    for i in 0..n { if held[0][i] != held[2][i] || held[1][i] != held[2][i] { same = false } }
+    for i in 0..256 { if counts[0][i] != counts[2][i] || counts[1][i] != counts[2][i] { same = false } }
+    let names = ["move", "count", "steps"]
+    for k in 0..3 {
+        print("parallel \{names[k]} \{n}: gpu \{row(times[k * 3])}, threads \{row(times[k * 3 + 1])}, one thread \{row(times[k * 3 + 2])}, same results: \{same}")
+    }
+}
+
 fn main() -> Int64 {
     let k = 3
     print("\{workers()} workers; microseconds, fastest (middle) of 11")
@@ -125,6 +239,8 @@ fn main() -> Int64 {
             compare(dev, "cheap", n, i -> i * k + 1)
             compare(dev, "collatz", n, collatz)
             sums(dev, n)
+            chain(dev, n)
+            loops(dev, n)
         }
     } else {
         print("no GPU")
