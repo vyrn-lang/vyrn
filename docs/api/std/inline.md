@@ -21,6 +21,14 @@ fn bounded<T, M: UInt32, N: UInt32>(items: consume Array<T, M>) -> BoundedArray<
 Moves the elements of `items` into an array with room for `N`. More than `N` of them
 stop the program, as a push into a full one does.
 
+## heaped
+
+```vyrn
+fn heaped<T, N: UInt32>(items: consume BoundedArray<T, N>, more: UInt32) -> Array<T>
+```
+
+Moves the elements of `items` into an array on the heap, with room for `more` after them.
+
 ## append
 
 ```vyrn

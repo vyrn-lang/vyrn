@@ -12223,6 +12223,71 @@ impl<'p> Fn_<'_, 'p> {
         Ok(ty)
     }
 
+    /// `heaped(v, more)`: the elements of the `BoundedArray` `v`, moved into a block with room
+    /// for `more` after them. No element and no room leave the empty array.
+    fn heaped(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        v: &Val,
+        more: &Val,
+        line: usize,
+    ) -> Result<Type, String> {
+        let from = self.core_ty(v, &Type::Int);
+        let of = self.cx.resolve(&from);
+        let Some((Intrinsic::BoundedArray, inner, _)) = of.as_inline() else {
+            return unsupported(&format!("`heaped` of `{from}`"), line);
+        };
+        let l = self.cx.layout(&of, line)?;
+        let stride = self.stride(inner, line)?;
+        let (src, len, to) = (
+            b.local(ValType::I32),
+            b.local(ValType::I64),
+            b.local(ValType::I32),
+        );
+        self.core_val(m, b, v, &from, line)?;
+        b.ins(&Instruction::LocalSet(src));
+        b.ins(&Instruction::I32Const(0));
+        b.ins(&Instruction::I32Const(stride as i32));
+        b.ins(&Instruction::LocalGet(src));
+        b.ins(&Instruction::I64Load(at(l.fields[bounded_array::LEN])));
+        b.ins(&Instruction::LocalTee(len));
+        let count = Type::IntN {
+            bits: 32,
+            signed: false,
+        };
+        self.core_val(m, b, more, &count, line)?;
+        b.ins(&Instruction::I64ExtendI32U);
+        b.ins(&Instruction::I64Add);
+        b.ins(&Instruction::Call(self.cx.rt.arr_reserve));
+        b.ins(&Instruction::LocalSet(to));
+        // The empty array's header is nobody's to write.
+        b.ins(&Instruction::LocalGet(len));
+        b.ins(&Instruction::I64Const(0));
+        b.ins(&Instruction::I64Ne);
+        b.ins(&Instruction::If(BlockType::Empty));
+        b.ins(&Instruction::LocalGet(to));
+        b.ins(&Instruction::LocalGet(len));
+        b.ins(&Instruction::I64Store(at(arr_len())));
+        arr_data(b, to);
+        b.ins(&Instruction::LocalGet(src));
+        b.ins(&Instruction::I32Const(
+            l.fields[bounded_array::INLINE] as i32,
+        ));
+        b.ins(&Instruction::I32Add);
+        b.ins(&Instruction::LocalGet(len));
+        b.ins(&Instruction::I32WrapI64);
+        b.ins(&Instruction::I32Const(stride as i32));
+        b.ins(&Instruction::I32Mul);
+        b.ins(&Instruction::MemoryCopy {
+            src_mem: 0,
+            dst_mem: 0,
+        });
+        b.ins(&Instruction::End);
+        b.ins(&Instruction::LocalGet(to));
+        Ok(Type::array(inner.clone()))
+    }
+
     /// A `BoundedArray` literal from a core row, at `dest`.
     #[allow(clippy::too_many_arguments)]
     fn bounded_into(
@@ -15662,6 +15727,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     ("text$stringFromBytes", _) => self.string_from_bytes(m, b, args, line),
                     ("concat", [(x, _), (y, _)]) => self.concat(m, b, x, y, line),
                     ("bounded", [(v, _)]) => self.bounded(m, b, v, ret, hint, line),
+                    ("heaped", [(v, _), (more, _)]) => self.heaped(m, b, v, more, line),
                     ("stringOf", _) => self.string_of(m, b, range, args, line),
                     ("fromArray", [(v, _)]) => {
                         let aty = self.core_ty(v, &Type::Int);

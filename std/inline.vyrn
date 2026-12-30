@@ -9,6 +9,9 @@ export intrinsic fn concat<T, N: UInt32, M: UInt32>(a: consume Array<T, N>, b: c
 /// stop the program, as a push into a full one does.
 export intrinsic fn bounded<T, M: UInt32, N: UInt32>(items: consume Array<T, M>) -> BoundedArray<T, N>
 
+/// Moves the elements of `items` into an array on the heap, with room for `more` after them.
+export intrinsic fn heaped<T, N: UInt32>(items: consume BoundedArray<T, N>, more: UInt32) -> Array<T>
+
 /// Moves the elements of `a`, then `x`, into one inline array.
 export fn append<T, N: UInt32>(a: consume Array<T, N>, x: consume T) -> Array<T, N + 1> {
     return concat(a, [x])

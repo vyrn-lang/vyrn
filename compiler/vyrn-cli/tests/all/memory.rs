@@ -4132,6 +4132,46 @@ fn main() -> Int64 {
     assert_eq!(audited_run("many", many), refused);
 }
 
+/// A push into a full array reads its element out of the block the growth leaves, and a
+/// container that moves to the heap moves each element once, with no room in the value too.
+#[test]
+fn a_push_that_grows_keeps_every_element() {
+    let src = r#"import { print } from "std/io"
+import { SmallArray } from "std/smallarray"
+type P = { s: String, n: Int64, m: Int64 }
+type Q = { a: Int64, b: Int64, c: Int64 }
+type Held = { qs: Array<Q>, names: Array<String> }
+fn grow<N: UInt32>(count: Int64) -> SmallArray<P, N> {
+    let mut xs: SmallArray<P, N> = []
+    for i in 0..count { xs.push(P { s: "s\{i}", n: i, m: -i }) }
+    return xs
+}
+fn total<N: UInt32>(count: Int64) -> String {
+    let xs = grow<N>(count)
+    let mut out = ""
+    for x in xs { out += "\{x.s}\{x.n + x.m}" }
+    return out + " \{grow<N>(count).intoArray().length}"
+}
+fn main() -> Int64 {
+    let mut h = Held { qs: [Q { a: 1, b: 2, c: 3 }], names: ["n\{0}"] }
+    for i in 0..20 {
+        h.qs.push(h.qs[i])
+        h.names.push(h.names[i].copy())
+        h.names.push("n\{i}")
+    }
+    let last = h.qs[h.qs.length - 1]
+    print("\{h.qs.length} \{last.a}\{last.b}\{last.c} \{h.names.length} \{h.names[39]}")
+    print(total<0>(0))
+    print(total<0>(3))
+    print(total<2>(2))
+    print(total<2>(7))
+    return 0
+}
+"#;
+    let out = "21 123 41 n1\n 0\ns00s10s20 3\ns00s10 2\ns00s10s20s30s40s50s60 7\n";
+    assert_eq!(audited_run("grows", src), (Some(0), out.to_string()));
+}
+
 /// A result built in the caller's storage from its `let` on never meets the storage of
 /// what it is built from: the name it replaces, module state, an element, a `modify`
 /// argument, and itself by recursion.

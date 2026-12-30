@@ -310,6 +310,7 @@ imports	procImports
 imports	importBlock
 inline	concat
 inline	bounded
+inline	heaped
 inline	append
 int64	IntN.clz
 int64	IntN.ctz
@@ -650,7 +651,7 @@ runtime	mapReindex
 runtime	mapReserve
 runtime	mapRemoveAt
 runtime	mapKeysCopy
-runtime	arrPush
+runtime	arrGrow
 runtime	boundedPush
 runtime	arrReserve
 runtime	arrAppend

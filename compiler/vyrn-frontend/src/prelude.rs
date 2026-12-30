@@ -1952,6 +1952,8 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("concat", Spec::Builds),
             // Its `bounded`: the elements of an inline array, moved the same way.
             op("bounded", Spec::Builds),
+            // Its `heaped`: the elements of a `BoundedArray`, moved into a block.
+            op("heaped", Spec::Builds),
             op("panic", Spec::Traps(None)),
             op("exit", Spec::Traps(Some("runtime$exitV"))),
             op("task$hostSleep", Spec::HostWait(Unit)),

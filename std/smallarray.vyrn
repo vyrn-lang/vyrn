@@ -3,7 +3,7 @@
 /// that mostly holds a few elements allocates nothing for them.
 
 import { assert, assertEq } from "std/assert"
-import { bounded } from "std/inline"
+import { bounded, heaped } from "std/inline"
 
 /// `N` is how many elements the value holds before it uses the heap. The
 /// elements are all in `near` or all in `far`, and `far` is empty while they
@@ -114,11 +114,8 @@ impl<T, N: UInt32> SmallArray<T, N> {
 
     /// Moves every element to `far` and appends `v` there.
     fn spill(modify self, v: consume T) {
-        let mut all: Array<T> = []
-        all.reserve(self.near.length * 2 + 1)
-        for x in consume self.near {
-            all.push(x)
-        }
+        let more = UInt32(N)
+        let mut all = heaped(consume self.near, more)
         self.near = []
         all.push(v)
         self.far = all
@@ -142,11 +139,7 @@ impl<T, N: UInt32> SmallArray<T, N> {
     /// Hands the elements on as an `Array`. `for x in xs.intoArray()` takes
     /// each of them.
     fn intoArray(consume self) -> Array<T> {
-        let mut all = consume self.far
-        for x in consume self.near {
-            all.push(x)
-        }
-        return all
+        return if self.far.length > 0 { consume self.far } else { heaped(consume self.near, 0) }
     }
 
     /// Copies the elements out to an `Array`.
