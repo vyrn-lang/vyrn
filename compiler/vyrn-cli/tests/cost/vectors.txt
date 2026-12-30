@@ -1,0 +1,16 @@
+compiler/vyrn-cli/tests/cost/vectors.vyrn
+fn scale(a: Simd<UInt8, 16>, b: Simd<UInt8, 16>) -> Simd<UInt8, 16>
+    5           `*` takes several instructions: wasm multiplies no 8-bit lanes
+fn less(a: Simd<UInt64, 2>, b: Simd<UInt64, 2>) -> Bool
+    8           `<` takes several instructions: wasm compares 64-bit lanes as signed only
+fn most(a: Simd<Int64, 4>, b: Simd<Int64, 4>) -> Int64
+   11           `max` takes several instructions: wasm has no `min` or `max` of 64-bit integers
+   13           `total` takes several instructions: it adds the lanes one after another
+fn sum(v: Simd<Float32, 4>) -> Float32
+   17  loop 1   `lane` takes several instructions: the program computes the index, so the lane is reached through memory
+summary: allocating rows 0 (0 in loops), growing rows 0 (0 in loops), copies 0 (0 in loops), checks kept 0 (0 in loops), checks proved 1 (1 in loops)
+  scale: trap-free: yes; kernel: no, `a` is Simd<UInt8, 16>, not an integer, Float32, Bool or a read array of one
+  less: trap-free: yes; kernel: no, `a` is Simd<UInt64, 2>, not an integer, Float32, Bool or a read array of one
+  most: trap-free: yes; kernel: no, `a` is Simd<Int64, 4>, not an integer, Float32, Bool or a read array of one
+  sum: trap-free: yes, the logic kernel proves its removed check; kernel: no, `v` is Simd<Float32, 4>, not an integer, Float32, Bool or a read array of one
+  main: trap-free: yes; kernel: no, its effect set is write-output

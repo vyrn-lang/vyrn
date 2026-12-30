@@ -74,6 +74,9 @@ pub enum Kind {
     /// A `=~` over a pattern no DFA matches, which runs `std/regex`'s
     /// backtracking search ([`crate::verdict::backtracks`]).
     Backtracks,
+    /// An operation of a vector that wasm has no one instruction for
+    /// ([`vyrn_frontend::vector::several`]): the operation, and what it costs.
+    Several(String, &'static str),
     /// A call or a store whose callee's result clause holds only under a
     /// bound (`where K: LawfulHash => ..`) the call's types do not meet: the
     /// callee as spelled, and the bound and the type no impl gives it.
@@ -99,6 +102,8 @@ pub enum Verb {
     Erases,
     /// A `=~` that backtracks.
     Backtracks,
+    /// An operation of a vector that takes several instructions.
+    Several,
     /// A call whose result clause holds only under a bound its types do not
     /// meet, so it states nothing here.
     Unstated,
@@ -118,6 +123,7 @@ impl Verb {
             Verb::Proves => "check proved",
             Verb::Erases => "call erased",
             Verb::Backtracks => "backtracks",
+            Verb::Several => "several instructions",
             Verb::Unstated => "clause unstated",
         }
     }
@@ -139,6 +145,7 @@ impl Verb {
                 | Verb::Proves
                 | Verb::Erases
                 | Verb::Backtracks
+                | Verb::Several
                 | Verb::Unstated
         )
     }
@@ -155,6 +162,7 @@ impl Kind {
             Kind::Grows(_) => Some(Verb::Grows),
             Kind::Stays(..) => Some(Verb::Stays),
             Kind::Backtracks => Some(Verb::Backtracks),
+            Kind::Several(..) => Some(Verb::Several),
             Kind::Unstated(..) => Some(Verb::Unstated),
             Kind::Check { kept, refused, .. } => match (kept, refused) {
                 (_, true) => Some(Verb::Refuses),
@@ -621,6 +629,7 @@ impl CostRow {
             Verb::Proves => format!("{nouns} proved"),
             Verb::Erases => format!("{nouns} erased"),
             Verb::Backtracks => format!("{nouns} backtracks"),
+            Verb::Several => format!("{nouns} takes several instructions"),
             Verb::Unstated => format!("{nouns} clause not stated"),
         }
     }
@@ -647,6 +656,7 @@ impl CostRow {
             Verb::Proves => (|n| format!("{n} check proved"), ""),
             Verb::Erases => (|n| format!("`{n}(..)` erased"), ""),
             Verb::Backtracks => (|n| format!("`{n}` backtracks"), ": "),
+            Verb::Several => (|n| format!("`{n}` takes several instructions"), ": "),
             Verb::Unstated => (|n| format!("`{n}(..)` states no clause"), ": "),
         };
         (self.whats.iter())
@@ -681,7 +691,7 @@ impl CostRow {
             Verb::Keeps | Verb::Refuses => items.join("; "),
             Verb::Stays => format!("call kept: {}", items.join("; ")),
             Verb::Proves | Verb::Erases => items.join("; "),
-            Verb::Backtracks | Verb::Unstated => items.join("; "),
+            Verb::Backtracks | Verb::Several | Verb::Unstated => items.join("; "),
         }
     }
 }
@@ -726,6 +736,7 @@ pub fn table(
                 Kind::Stays(c, why) => (None, (c.clone(), why.clone())),
                 Kind::Erased(c) => (None, (c.clone(), String::new())),
                 Kind::Backtracks => (None, ("=~".to_string(), BACKTRACKS.to_string())),
+                Kind::Several(op, why) => (None, (op.clone(), why.to_string())),
                 Kind::Unstated(c, why) => (None, (c.clone(), why.clone())),
             };
             if let Some(slot) = slot {
@@ -822,6 +833,9 @@ fn row_kind(
     if crate::verdict::backtracks(rhs) {
         return Some(Kind::Backtracks);
     }
+    if let Some((op, why)) = several(rhs, names) {
+        return Some(Kind::Several(op, why));
+    }
     let sp = frame.speech();
     let ty = |made: Made<'_>| match bound {
         Some(n)
@@ -867,6 +881,35 @@ fn row_kind(
     }
     rhs.allocates(names, bound)
         .map(|m| Kind::Alloc(ty(m), made_why(m)))
+}
+
+/// The vector operation `rhs` is, where it takes several instructions, and why.
+fn several(rhs: &Rhs, names: &[NameInfo]) -> Option<(String, &'static str)> {
+    use vyrn_frontend::vector;
+    let on = |v: Option<&Val>| match v {
+        Some(Val::Name(n)) => Some(vector::of(&names[n.index()].ty)?.0.clone()),
+        _ => None,
+    };
+    match rhs {
+        Rhs::Prim(Op::Bin(op), vs, _) => {
+            let text = vyrn_frontend::parser::binop_text(*op);
+            Some((
+                text.to_string(),
+                vector::several(text, &on(vs.first())?, true)?,
+            ))
+        }
+        Rhs::Call { callee, args, .. } => {
+            let val = |i: usize| match args.get(i) {
+                Some((vyrn_frontend::core::Arg::Val(v), _)) => Some(v),
+                _ => None,
+            };
+            let lane = on(val(0))?;
+            let op = vector::op(callee).unwrap_or(callee.trim_start_matches('@'));
+            let why = vector::several(op, &lane, matches!(val(1), Some(Val::Lit(_))))?;
+            Some((op.to_string(), why))
+        }
+        _ => None,
+    }
 }
 
 /// Why `made` allocates, in a few words, where its noun does not say it.
