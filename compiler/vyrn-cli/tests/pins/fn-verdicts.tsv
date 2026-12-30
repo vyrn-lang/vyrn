@@ -1507,6 +1507,13 @@ examples/protorec.vyrn	describe	yes	no, its effect set is alloc
 examples/pushorder.vyrn	key	yes	no, its effect set is alloc
 examples/pushorder.vyrn	latest	no, it keeps an index check	no, its effect set is alloc, module-state
 examples/pushorder.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
+examples/queues.vyrn	steps	no, it keeps an index check	no, its effect set is alloc
+examples/queues.vyrn	cheapest	no, it keeps an index check	no, its effect set is alloc
+examples/queues.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/queues.vyrn	Reached.less	yes	no, `self` is Reached, not an integer, Float32, Bool or a read array of one
+examples/queues.vyrn	Largest.less	yes	no, `self` is Largest, not an integer, Float32, Bool or a read array of one
+examples/queues.vyrn	Reached.eq	yes	no, `self` is Reached, not an integer, Float32, Bool or a read array of one
+examples/queues.vyrn	Largest.eq	yes	no, `self` is Largest, not an integer, Float32, Bool or a read array of one
 examples/quotient.vyrn	seventh	yes	yes, emulated Int64
 examples/quotient.vyrn	rest	yes	yes, emulated Int64
 examples/quotient.vyrn	half	no, it keeps a where clause check	no, it is not trap-free
@@ -2961,6 +2968,9 @@ site/guide/guestentries.vyrn	where$cWords	no, it calls `panic`	no, its effect se
 site/guide/guestpage.vyrn	field	yes	no, its effect set is alloc
 site/guide/guestpage.vyrn	shown	yes	no, its effect set is alloc
 site/guide/guestpage.vyrn	page	no, it calls `document`, which is not trap-free	no, its effect set is alloc, trap
+site/guide/heaps.vyrn	main	no, it calls `Heap.push`, which is not trap-free	no, its effect set is alloc, write-output
+site/guide/heaps.vyrn	Job.less	yes	no, `self` is Job, not an integer, Float32, Bool or a read array of one
+site/guide/heaps.vyrn	Job__from0.eq	yes	no, `self` is Job, not an integer, Float32, Bool or a read array of one
 site/guide/howconvert.vyrn	main	yes	no, its effect set is alloc, write-output
 site/guide/howfetch.vyrn	notes	no, it calls `derive$jsondec$jsonDecoders$t5864f86110246a2b`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
 site/guide/howfetch.vyrn	add	no, it calls `derive$json$jsonEncoders$t7103e11dbaa859de`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
@@ -3062,6 +3072,7 @@ site/guide/protocols.vyrn	main	yes	no, its effect set is alloc, write-output
 site/guide/protocols.vyrn	Int64.pretty	yes	no, its effect set is alloc
 site/guide/protocols.vyrn	Bool.pretty	yes	no, the result is String, not an integer, Float32, Bool or a read array of one
 site/guide/protocols.vyrn	label	yes	no, its effect set is alloc
+site/guide/queues.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 site/guide/records.vyrn	greet	yes	no, its effect set is alloc
 site/guide/records.vyrn	main	yes	no, its effect set is alloc, write-output
 site/guide/regions.vyrn	main	yes	no, its effect set is alloc, write-output
@@ -3757,6 +3768,8 @@ std/hash.vyrn	sha1Hex	yes	no, its effect set is alloc
 std/hash.vyrn	sha1Rotl1	yes	yes, native
 std/hash.vyrn	sha1Rotl5	yes	yes, native
 std/hash.vyrn	sha1Rotl30	yes	yes, native
+std/heap.vyrn	Job.less	yes	no, `self` is Job, not an integer, Float32, Bool or a read array of one
+std/heap.vyrn	Job.eq	yes	no, `self` is Job, not an integer, Float32, Bool or a read array of one
 std/highlight.vyrn	inkRoles	yes	no, its effect set is alloc
 std/highlight.vyrn	inkClasses	yes	no, its effect set is alloc
 std/highlight.vyrn	inSet	no, it keeps a shift check	no, it is not trap-free

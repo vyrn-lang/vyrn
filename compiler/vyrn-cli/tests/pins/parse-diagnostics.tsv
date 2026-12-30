@@ -2173,6 +2173,7 @@ examples/protocolcall.vyrn	0	cbf29ce484222325	20	17	c0ada2553d07c2fc
 examples/protoplace.vyrn	0	cbf29ce484222325	20	16	c1724f8d7888ead4
 examples/protorec.vyrn	0	cbf29ce484222325	20	18	51d0f4e65ecba148
 examples/pushorder.vyrn	0	cbf29ce484222325	20	17	57b51b86ac8445e1
+examples/queues.vyrn	0	cbf29ce484222325	20	18	a25dd66a83f59e21
 examples/quotient.vyrn	0	cbf29ce484222325	20	15	2ee08ee762f1e180
 examples/range_refined_fail.vyrn	0	cbf29ce484222325	20	16	985ae0850889c2d5
 examples/ranges.vyrn	0	cbf29ce484222325	20	15	71c210c5889f751c
@@ -2405,6 +2406,7 @@ site/guide/groups.vyrn	0	cbf29ce484222325	20	19	edd01654fa108619
 site/guide/guestbook.vyrn	0	cbf29ce484222325	20	18	3499b51ee7c2d135
 site/guide/guestentries.vyrn	0	cbf29ce484222325	20	17	a628c9997afa4e81
 site/guide/guestpage.vyrn	0	cbf29ce484222325	20	15	8a043d31abf00f7c
+site/guide/heaps.vyrn	0	cbf29ce484222325	20	18	4c0277e46dfb2073
 site/guide/howconvert.vyrn	0	cbf29ce484222325	20	16	26ff64aef540b6dc
 site/guide/howfetch.vyrn	0	cbf29ce484222325	20	20	9e9f10555f69f5ce
 site/guide/howgraph.vyrn	0	cbf29ce484222325	20	17	116f081f723f9f98
@@ -2441,6 +2443,7 @@ site/guide/passwords.vyrn	0	cbf29ce484222325	20	17	b6b8288ce1146315
 site/guide/patternforms.vyrn	0	cbf29ce484222325	20	18	419d87d655be80d4
 site/guide/patterns.vyrn	0	cbf29ce484222325	20	13	d0516e75b66ea3eb
 site/guide/protocols.vyrn	0	cbf29ce484222325	20	19	52c62429fc82e0a6
+site/guide/queues.vyrn	0	cbf29ce484222325	20	19	092cebbbdacee7b0
 site/guide/records.vyrn	0	cbf29ce484222325	20	16	2cc3a40e0bfbf765
 site/guide/regions.vyrn	0	cbf29ce484222325	20	14	aa780d786e861f0f
 site/guide/rules.vyrn	0	cbf29ce484222325	20	19	c9e77de202e54ad9
@@ -2522,6 +2525,7 @@ std/crypto.vyrn	0	cbf29ce484222325	20	15	383d71cb449f1cc3
 std/csrf.vyrn	0	cbf29ce484222325	20	16	dfc6eae67ccde1a7
 std/decimal.vyrn	0	cbf29ce484222325	20	16	b7b92873ac96b755
 std/deflate.vyrn	0	cbf29ce484222325	20	17	5717c38de259e741
+std/deque.vyrn	0	cbf29ce484222325	20	16	4e3a52cbb4b8870f
 std/diag.vyrn	0	cbf29ce484222325	20	18	6a06d782771c98b0
 std/dom.vyrn	0	cbf29ce484222325	20	18	596599a6168cf74f
 std/dotenv.vyrn	0	cbf29ce484222325	20	16	ee240253291e438a
@@ -2538,6 +2542,7 @@ std/grammar.editor.vyrn	0	cbf29ce484222325	20	15	1fc7cdbde72cbae8
 std/grammar.vyrn	0	cbf29ce484222325	20	17	0b6f35d745873db9
 std/graphql.vyrn	0	cbf29ce484222325	20	14	edaa809dd1e1700f
 std/hash.vyrn	0	cbf29ce484222325	20	18	556db131990333a4
+std/heap.vyrn	0	cbf29ce484222325	20	19	32078dc979ec8433
 std/highlight.vyrn	0	cbf29ce484222325	20	18	728bf1404916c29c
 std/hints.vyrn	0	cbf29ce484222325	20	15	fb44010bb0aedfd2
 std/html.vyrn	0	cbf29ce484222325	20	19	e1a1f21cb4bc2a0d
