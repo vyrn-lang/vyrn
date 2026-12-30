@@ -287,7 +287,8 @@ fn borrow_root(sv: &Val, owns: bool) -> Option<Name> {
 /// A read of a borrow reads the names it was bound out of. A borrow of the
 /// switch's own payload does not count against that switch, whose take gives
 /// the payload away, nor against a switch in another branch, which no path
-/// joins to it.
+/// joins to it. A borrow of a part of the payload read after the switch does
+/// count: the take releases the payload where its arm ends.
 ///
 /// A release row is not a read. The rows are derived from the take; letting
 /// a row decide the take made the answer depend on rows the placer had just
@@ -300,6 +301,7 @@ fn last_owner(top: &Body) -> std::collections::HashSet<NodeId> {
         }
         let mut w = Reads {
             names: &f.names,
+            cands: &f.cands,
             deep: vec![0; f.names.len()],
             bound: vec![usize::MAX; f.names.len()],
             handed: vec![false; f.names.len()],
@@ -431,6 +433,7 @@ fn root_name(p: &Place) -> Option<Val> {
 /// it was bound at, and every switch over a bare name. See [`last_owner`].
 struct Reads<'a> {
     names: &'a [NameInfo],
+    cands: &'a [(NodeId, Name, Cand)],
     deep: Vec<usize>,
     bound: Vec<usize>,
     /// Whether the name was handed on rather than only read ([`Cand::Elem`]).
@@ -446,8 +449,20 @@ struct Reads<'a> {
 }
 
 /// A name a borrow was bound out of, and the switch whose payload it is, by its
-/// place in [`Reads::switches`].
-type Lender = (Name, Option<usize>);
+/// place in [`Reads::switches`], with how much of that payload it reads.
+type Lender = (Name, Option<usize>, Lent);
+
+/// How much of a switch's payload a borrow reads.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Lent {
+    /// The binder itself.
+    Binder,
+    /// A name the payload was handed to whole, which owns it where the switch
+    /// takes, so a part read through that name is the name's.
+    Handed,
+    /// A part of it, which the arm's end releases where the switch takes.
+    Part,
+}
 
 /// A switch over the bare name `on`, under `depth` loops.
 struct Switched {
@@ -459,6 +474,8 @@ struct Switched {
     earlier: Vec<usize>,
     /// Whether a path from the switch reads `on` again.
     read_after: bool,
+    /// Whether the row being read follows the arms.
+    closed: bool,
 }
 
 impl Reads<'_> {
@@ -477,9 +494,13 @@ impl Reads<'_> {
                 }
                 for &i in &self.open {
                     let s = &mut self.switches[i];
-                    s.read_after |= s.on == n
-                        || (self.lenders[n.index()].iter())
-                            .any(|(m, by)| s.on == *m && by.is_none_or(|j| s.earlier.contains(&j)));
+                    let again = |(m, by, lent): &Lender| {
+                        s.on == *m
+                            && by.is_none_or(|j| {
+                                s.earlier.contains(&j) || *lent == Lent::Part && s.closed && j == i
+                            })
+                    };
+                    s.read_after |= s.on == n || self.lenders[n.index()].iter().any(again);
                 }
                 let n = n.index();
                 self.deep[n] = depth;
@@ -529,6 +550,7 @@ impl Reads<'_> {
                     depth,
                     earlier,
                     read_after: false,
+                    closed: false,
                 });
             }
             let (before, left) = (self.open.len(), self.left.len());
@@ -540,10 +562,22 @@ impl Reads<'_> {
                 // are the binder's, not a read of the scrutinee.
                 let (reads, rest) = a.body.split_at(a.reads(on).len());
                 reads.iter().for_each(|r| self.lend(r, Some(at)));
+                // A temporary's binders have no such row.
+                if let Val::Name(on) = on {
+                    for b in &a.binds {
+                        let from = &mut self.lenders[b.index()];
+                        if from.is_empty() && self.names[b.index()].borrow {
+                            from.push((*on, Some(at), Lent::Binder));
+                        }
+                    }
+                }
                 self.stmts(rest, depth);
                 self.left.extend(self.open.drain(before..));
             }
             self.open.extend(self.left.drain(left..));
+            if let Some(s) = self.switches.get_mut(at) {
+                s.closed = true;
+            }
         }
     }
 
@@ -562,15 +596,31 @@ impl Reads<'_> {
         if by.is_none() && !self.names[n.index()].borrow {
             return;
         }
+        let whole = |r: &Rhs| matches!(r, Rhs::Val(_) | Rhs::Read(Place::Name(_)));
+        // A binder of a switch on a payload reads a part of that payload, unless
+        // that switch takes the payload in its turn ([`Takes::Part`]).
+        let takes = |s: &Switched| {
+            (self.cands.iter()).any(|c| (c.0, c.1, c.2) == (s.site, s.on, Cand::Switch))
+        };
+        let part = match by {
+            Some(at) => self.switches.get(at).is_none_or(|s| !takes(s)),
+            None => matches!(st, St::Let(_, r) if !whole(r)),
+        };
+        let on = |l: Lent| match (l, part) {
+            (Lent::Binder, true) => Lent::Part,
+            (Lent::Binder, false) => Lent::Handed,
+            (l, _) => l,
+        };
         let mut from = std::mem::take(&mut self.lenders[n.index()]);
         st.operands(&mut |v, u| match v {
             Val::Name(m) if u != Use::Bind && *m != n => {
-                from.push((*m, by));
-                from.extend(&self.lenders[m.index()]);
+                from.push((*m, by, Lent::Binder));
+                let more = self.lenders[m.index()].iter();
+                from.extend(more.map(|(m, by, l)| (*m, *by, on(*l))));
             }
             _ => {}
         });
-        from.sort_unstable_by_key(|(m, by)| (m.index(), *by));
+        from.sort_unstable_by_key(|(m, by, l)| (m.index(), *by, *l));
         from.dedup();
         self.lenders[n.index()] = from;
     }
@@ -3757,7 +3807,7 @@ impl<'a> Builder<'a> {
                 let mid = e.id();
                 let (sv, consuming) =
                     self.scrutinee(scrutinee, mid, Takes::of(e), rebuilds(e), out)?;
-                let owns = self.owns_boxes(scrutinee, consuming);
+                let owns = self.owns_boxes(scrutinee, &sv, consuming);
                 let held = self.frame.held.len();
                 let mut core_arms = Vec::new();
                 for (i, arm) in arms.iter().enumerate() {
@@ -6288,9 +6338,9 @@ impl<'a> Builder<'a> {
     /// Whether a construct owns the boxes its binders come out of
     /// ([`St::Switch`]'s `owns`): it took a named scrutinee, or it switches
     /// on a value the frame made.
-    fn owns_boxes(&self, e: &'a Expr, consuming: bool) -> bool {
-        // A value the frame releases whole after the construct frees its boxes then.
-        let whole = || self.ty_of(e).is_ok_and(|t| self.kept_whole(&t));
+    fn owns_boxes(&self, e: &'a Expr, on: &Val, consuming: bool) -> bool {
+        // A value the frame releases after the construct frees its boxes then.
+        let whole = || matches!(on, Val::Name(n) if self.body.names[n.index()].releases);
         consuming || self.made_scrutinee(e) && !whole()
     }
 
@@ -7179,7 +7229,7 @@ impl<'a> Builder<'a> {
         let tid = d.id();
         let res = self.temp(ret.clone(), line);
         let (sv, consuming) = self.scrutinee(recv, tid, Takes::Never, false, out)?;
-        let owns = self.owns_boxes(recv, consuming);
+        let owns = self.owns_boxes(recv, &sv, consuming);
         let mut arms = Vec::new();
         for tag in [0u32, 1] {
             let mut body = Vec::new();
@@ -9540,7 +9590,7 @@ impl<'a> Builder<'a> {
                 let res = self.temp(ty.clone(), *line);
                 let (sv, consuming) =
                     self.scrutinee(scrutinee, mid, Takes::of(e), rebuilds(e), out)?;
-                let owns = self.owns_boxes(scrutinee, consuming);
+                let owns = self.owns_boxes(scrutinee, &sv, consuming);
                 let outer = self.body.names.len();
                 let held = self.frame.held.len();
                 let mut core_arms = Vec::new();
@@ -9616,7 +9666,8 @@ impl<'a> Builder<'a> {
                 let tid = e.id();
                 let res = self.temp(ty, *line);
                 let (sv, consuming) = self.scrutinee(expr, tid, Takes::Never, false, out)?;
-                let owns = self.owns_boxes(expr, consuming);
+                let made = self.made_scrutinee(expr) && !self.kept_whole(&ity);
+                let owns = consuming || made;
                 let decls = self.proto.types();
                 // An intrinsic impl tests the tag; any other asks its own.
                 let r = vyrn_frontend::types::resolve(&ity, &decls);

@@ -160,3 +160,83 @@ fn the_desugar_is_the_match_it_desugars_to() {
         "`??` must be the `match` a user would write, and nothing else"
     );
 }
+
+/// Runs `src` under the leak check and returns what it prints, line by line.
+fn leak_free(name: &str, src: &str) -> Vec<String> {
+    let (_dir, path) = write(name, src);
+    let out = (vyrn().arg("run").arg(&path))
+        .env("VYRN_LEAK_CHECK", "1")
+        .output()
+        .expect("vyrn run");
+    let err = norm(&out.stderr);
+    assert_eq!((out.status.code(), err.as_str()), (Some(0), ""), "{name}");
+    norm(&out.stdout).lines().map(str::to_string).collect()
+}
+
+/// The part read out of a payload is the part, not what a later value put in the
+/// memory of a freed one.
+#[test]
+fn a_part_of_a_payload_outlives_its_match() {
+    let src = r#"import { print } from "std/io"
+type P = { a: String, t: Array<String> }
+type W = Box | Nope
+type Box = { p: P, s: String }
+type Nope = {}
+fn mk(i: Int64) -> W { return if i > 0 { Box { p: P { a: "aaaaaaaaaaaaaaaaaa\{i}", t: [] }, s: "s\{i}" } } else { Nope } }
+fn f(i: Int64) -> Int64 {
+    let w = mk(i)
+    let r = match w { Box(p, s) => p.a, Nope => "lit" }
+    let z = "zzzzzzzzzzzzzzzzzz\{i}"
+    print(r + z)
+    return 0
+}
+fn g(i: Int64) -> Int64 {
+    let r = match mk(i) { Box(p, s) => match p { P(a, t) => a }, Nope => "lit" }
+    let z = "zzzzzzzzzzzzzzzzzz\{i}"
+    print(r + z)
+    return 0
+}
+fn main() -> Int64 { print(f(1) + g(1) + f(0) + g(0))
+ return 0 }
+"#;
+    let want = "aaaaaaaaaaaaaaaaaa1zzzzzzzzzzzzzzzzzz1 | aaaaaaaaaaaaaaaaaa1zzzzzzzzzzzzzzzzzz1 | litzzzzzzzzzzzzzzzzzz0 | litzzzzzzzzzzzzzzzzzz0 | 0";
+    assert_eq!(leak_free("k1", src).join(" | "), want);
+}
+
+/// The same where the payload is a nested `match`'s.
+#[test]
+fn a_payload_of_a_nested_match_is_not_freed_by_the_outer_one() {
+    let src = r#"import { print } from "std/io"
+type Nil = {}
+type Cons = { head: String, tail: List }
+type List = Cons | Nil
+fn build(n: Int64) -> List { let mut l: List = Nil
+    for i in 0..n { l = Cons("h".repeat(i + 12), l) }
+    return l }
+fn noise() -> Int64 { let x = ["z".repeat(12), "z".repeat(13), "z".repeat(14), "z".repeat(15)]
+    return x.length }
+fn a(n: Int64) -> Int64 { let l = build(n)
+    let r = match l { Cons(h, tail) => match tail { Cons(h2, t2) => h2, Nil => "lit" }, Nil => "li" }
+    let k = noise()
+    if r.endsWith("z") { return 0 - 1 }
+    return r.byteLength }
+fn b(n: Int64) -> Int64 {
+    let r = match build(n) { Cons(h, tail) => match tail { Cons(h2, t2) => h2, Nil => h }, Nil => "li" }
+    let k = noise()
+    if r.endsWith("z") { return 0 - 1 }
+    return r.byteLength }
+fn c(n: Int64) -> Int64 {
+    let r = match build(n) { Cons(h, tail) => match tail { Cons(h2, t2) => t2, Nil => build(2) }, Nil => Nil }
+    let k = noise()
+    let q = match r { Cons(h, t) => h, Nil => "l" }
+    let k2 = noise()
+    if q.endsWith("z") { return 0 - 1 }
+    return q.byteLength }
+fn main() -> Int64 {
+    for i in 0..5 { print("\{a(i)} \{b(i)} \{c(i)}") }
+    return 0
+}
+"#;
+    let want = "2 2 1 | 3 12 13 | 12 12 1 | 13 13 12 | 14 14 13";
+    assert_eq!(leak_free("k7", src).join(" | "), want);
+}

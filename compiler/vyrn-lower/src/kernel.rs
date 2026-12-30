@@ -1264,6 +1264,10 @@ impl<'b> Kernel<'b> {
         let runs = &self.body.names[m.name.index()].runs;
         let gs = release_state(runs.iter().map(String::as_str), self.body.id, self.state);
         self.end(st, Write::State(gs));
+        // The value is gone after the row, as after a `St::Drop`.
+        if !matches!(m.kind, MissingKind::EdgePlace { .. }) {
+            self.end(st, Write::Release(m.name));
+        }
         self.missing.push(m);
     }
 
