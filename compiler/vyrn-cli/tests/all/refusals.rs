@@ -1363,7 +1363,7 @@ fn census() -> Vec<Row> {
             "r407_an_outside_value_taken_in_a_region_with_an_else.vyrn",
             "a region with an `else` takes no value from outside it",
             "a region with an `else` may not take `names` from outside it, because the `else` finds it as it was before the region",
-            Kernel::Elsewhere,
+            Kernel::Its,
         ),
         row(
             "r408_a_way_out_of_a_region_with_an_else.vyrn",
@@ -1394,6 +1394,18 @@ fn census() -> Vec<Row> {
             "an impl states no effect that its protocol's member rules out",
             "`impl Score for Player` states effects of `score` that `Score.score` rules out for its callers: `trap`",
             Kernel::Elsewhere,
+        ),
+        row(
+            "r413_an_outside_value_renamed_in_a_region_with_an_else.vyrn",
+            "a region with an `else` gives no value from outside it another owner",
+            "a region with an `else` may not take `names` from outside it, because the `else` finds it as it was before the region",
+            Kernel::Its,
+        ),
+        row(
+            "r414_an_outside_payload_taken_in_a_region_with_an_else.vyrn",
+            "a region with an `else` takes no payload of a value from outside it",
+            "a region with an `else` may not take `text` from outside it, because the `else` finds it as it was before the region",
+            Kernel::Its,
         ),
     ]
 }

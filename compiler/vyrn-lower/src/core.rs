@@ -2103,6 +2103,9 @@ struct Frame {
     /// projection declares `read self`, so no construct of its body is its
     /// receiver's last owner ([`Builder::takes_scrutinee`]).
     reading: Vec<Name>,
+    /// How many names there were where the innermost open region with an `else` began. The
+    /// `else` reads each of them, so no `match` in the region is its last owner.
+    outside: usize,
     /// How many `region`s enclose the statement. An arena buffer cannot
     /// grow, so an append inside one is the `concat` call.
     region: u32,
@@ -5252,9 +5255,18 @@ impl<'a> Builder<'a> {
                     self.stmt(open, out)?;
                 }
                 let arena = u32::from(open.is_none());
+                let undone = out
+                    .last()
+                    .is_some_and(|s| crate::attempts::opens(s).is_some());
+                let outside = match undone {
+                    true => self.body.names.len(),
+                    false => self.frame.outside,
+                };
+                let around = std::mem::replace(&mut self.frame.outside, outside);
                 self.frame.region += arena;
                 let r = self.block(body, out);
                 self.frame.region -= arena;
+                self.frame.outside = around;
                 r?;
                 if let Some(St::Block { memory, .. }) = out.last_mut() {
                     *memory = match open {
@@ -6616,7 +6628,8 @@ impl<'a> Builder<'a> {
             Takes::Last => info.releases && !info.borrow && !info.is_modify_param(),
             Takes::Part => self.owns(&info.ty),
         };
-        owned && info.heap && !self.frame.reading.contains(&n) && !self.kept_whole(&info.ty)
+        let read = self.frame.reading.contains(&n) || n.index() < self.frame.outside;
+        owned && info.heap && !read && !self.kept_whole(&info.ty)
     }
 
     /// Whether the construct took the temporary `t` it owns: the payloads

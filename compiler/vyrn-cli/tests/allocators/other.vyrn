@@ -97,6 +97,24 @@ fn plain(n: Int64) -> Int64 {
     return size
 }
 
+/// Every way to read a value from outside the region, which the `else` reads again.
+fn read(name: consume Option<String>, list: consume Option<Array<String>>, n: Int64) -> String {
+    let mut a = Bump.of(units(4000))
+    let mut size = 0
+    region in a {
+        match name {
+            Some(text) => { size = text.byteLength },
+            None => {}
+        }
+        if let Some(texts) = list { size += texts.length }
+        let text = name ?? "none"
+        size += text.byteLength + page(n).byteLength
+    } else {
+        size = match list { Some(texts) => 0 - texts.length, None => 0 }
+    }
+    return "\{size} \{name ?? "none"}"
+}
+
 fn main() -> Int64 {
     changed(10)
     changed(1000)
@@ -109,5 +127,8 @@ fn main() -> Int64 {
     nested(1000, 2000, 10, 10)
     print("\{sides(1000, 1)}, \{sides(200, 9)}")
     print("\{plain(5)} \{plain(300)} \{plain(6)}")
+    print(read(Some(page(1)), Some([page(1), page(2)]), 10))
+    print(read(Some(page(1)), Some([page(1), page(2)]), 3000))
+    print(read(None, None, 3000))
     return 0
 }

@@ -2,7 +2,7 @@ root	said	hash	mutants	refused	hash
 compiler/vyrn-cli/tests/allocators/a_trap_leaves_a_region.vyrn	0	cbf29ce484222325	20	16	03ca728b334789f5
 compiler/vyrn-cli/tests/allocators/down.vyrn	0	cbf29ce484222325	20	16	fab9c6b240bd3b7f
 compiler/vyrn-cli/tests/allocators/kernels.vyrn	0	cbf29ce484222325	20	19	3d3e67b1051408a5
-compiler/vyrn-cli/tests/allocators/other.vyrn	0	cbf29ce484222325	20	19	c2fee5010131b731
+compiler/vyrn-cli/tests/allocators/other.vyrn	0	cbf29ce484222325	20	19	670d1ace39f4b4e4
 compiler/vyrn-cli/tests/allocators/other_tasks.vyrn	0	cbf29ce484222325	20	17	be9114a407726060
 compiler/vyrn-cli/tests/allocators/other_threads.vyrn	0	cbf29ce484222325	20	19	08fef904eb32414c
 compiler/vyrn-cli/tests/allocators/ways_out.vyrn	0	cbf29ce484222325	20	13	0377463070f465ce
@@ -1654,6 +1654,8 @@ compiler/vyrn-cli/tests/refusals/r40_join_of_an_owned_then_a_borrowed_match_arm.
 compiler/vyrn-cli/tests/refusals/r410_a_hidden_copy_in_a_region_with_an_else.vyrn	0	cbf29ce484222325	20	18	3b6da1d13bc4cd2c
 compiler/vyrn-cli/tests/refusals/r411_an_allocator_that_prints.vyrn	0	cbf29ce484222325	20	19	36c7e0c0e9943a11
 compiler/vyrn-cli/tests/refusals/r412_an_impl_that_states_more_effects.vyrn	0	cbf29ce484222325	20	20	cc538d3253e56fa6
+compiler/vyrn-cli/tests/refusals/r413_an_outside_value_renamed_in_a_region_with_an_else.vyrn	0	cbf29ce484222325	20	19	ec1e8fbe00af78fd
+compiler/vyrn-cli/tests/refusals/r414_an_outside_payload_taken_in_a_region_with_an_else.vyrn	0	cbf29ce484222325	20	15	4c8f733188050f82
 compiler/vyrn-cli/tests/refusals/r41_read_parameter_of_a_type_parameter_into_consume_self.vyrn	0	cbf29ce484222325	20	19	9e4b26b12773ebce
 compiler/vyrn-cli/tests/refusals/r42_fn_value_used_after_a_move_into_a_literal.vyrn	0	cbf29ce484222325	20	19	76ebb4ef257ae405
 compiler/vyrn-cli/tests/refusals/r43_function_value_of_a_consume_parameter.vyrn	0	cbf29ce484222325	20	18	33744cd5caad91e3

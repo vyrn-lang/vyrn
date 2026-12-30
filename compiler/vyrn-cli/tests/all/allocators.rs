@@ -46,7 +46,10 @@ fn a_full_region_runs_its_else() {
                 outer full.\n\
                 outer full.\n\
                 text small, text big and full\n\
-                208 -1 248\n";
+                208 -1 248\n\
+                122 <li>0</li>\n\
+                -2 <li>0</li>\n\
+                0 none\n";
     let got = run(&program("other.vyrn"));
     assert_eq!(got, (Some(0), want.to_string(), String::new()));
     let hosts = on_every_host(&program(""), "other.vyrn");

@@ -1,0 +1,21 @@
+// An arm keeps the payload of a value from outside the region.
+
+import { Bump, units } from "std/places"
+
+fn main() -> Int64 {
+    let mut memory = Bump.of(units(1000))
+    let name: Option<String> = Some("Ada".repeat(9))
+    let mut n = 0
+    region in memory {
+        match name {
+            Some(text) => {
+                let own = text
+                n = own.byteLength
+            },
+            None => {}
+        }
+    } else {
+        n = 1
+    }
+    return n + (name ?? "").byteLength
+}

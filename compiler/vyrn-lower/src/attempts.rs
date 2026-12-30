@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use crate::lanes::{any_row, bound, joins, path, reads, written};
-use vyrn_frontend::core::{rows, Body, Memory, Name, Rhs, Said, St, Use, Val};
+use vyrn_frontend::core::{rows, Body, Memory, Name, Rhs, Said, St};
 use vyrn_frontend::loader::PLACES_OPEN_ELSE;
 use vyrn_frontend::rule;
 
@@ -22,8 +22,8 @@ pub(crate) fn opens(s: &St) -> Option<usize> {
 }
 
 /// What a region of `b` with an `else` does that the `else` could not undo, apart from the
-/// effects of its calls (`Judged::row_rules` in [`crate::effects`]): a change of a name from
-/// outside it, a move out of one, and a jump out of it.
+/// effects of its calls (`Judged::row_rules` in [`crate::effects`]) and a move out of a name from
+/// outside it (`Kernel::undoable` in [`crate::kernel`]): a change of such a name, and a jump out.
 pub fn refused(b: &Body) -> Vec<Said> {
     let mut out = Vec::new();
     // Every body is asked, and few have such a region.
@@ -93,20 +93,15 @@ fn region(b: &Body, body: &[St], out: &mut Vec<Said>) {
             St::Store { line, .. } => *line,
             _ => crate::verdict::line_of(s, b).unwrap_or(last),
         };
+        // A move out of a place is a take, and the kernel judges those.
+        if matches!(s, St::Let(_, Rhs::Take(_))) {
+            continue;
+        }
         written(s, &mut |p| match path(&reads, p) {
             Some((at, _)) if own(at.0) => {}
             Some((at, _)) => say(last, rule!(ElseChanges, name = source(at.0))),
             // The effects of the region name module state.
             None => {}
-        });
-        s.operands(&mut |v, u| {
-            let (Val::Name(n), Use::Hand | Use::Key | Use::Release) = (v, u) else {
-                return;
-            };
-            let info = &b.names[n.index()];
-            if info.releases && !own(*n) {
-                say(last, rule!(ElseTakes, name = source(*n)));
-            }
         });
     }
 }

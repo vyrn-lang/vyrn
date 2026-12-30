@@ -2223,7 +2223,7 @@ a region with an `else` may not take `{name}` from outside it, because the `else
 
 - Fix: take `{name}.copy()`, or move `{name}` after the region
 
-[Example](../compiler/vyrn-cli/tests/refusals/r407_an_outside_value_taken_in_a_region_with_an_else.vyrn)
+[Example](../compiler/vyrn-cli/tests/refusals/r413_an_outside_value_renamed_in_a_region_with_an_else.vyrn)
 
 ## ElseEffects
 
