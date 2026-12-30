@@ -1,0 +1,36 @@
+kind: pr
+number: 607
+title: feat(site): a playground with projects, a real editor and examples on its start page
+
+The playground edited one set of files in a text box, and an example opened among your own files. It has an editor of its own now, and each example and each program of yours is a project.
+
+## What changed
+
+- **Projects.** The browser stores each project with its own files and its own history of changes.
+- **Editor.** `<code-editor>` replaces the text box: types shown inside the line, several cursors, suggestions with their docs and the import they need, and quick fixes. It draws only the lines near those in sight. The language server and the playground share the code that finds an import (`vyrn-frontend/src/imports.rs`).
+- **Start page.** Every example opens as a project of its own, with a search. The tabs of the bottom panel have an icon and the look of a file's tab.
+- **Runs.** A run starts in the open file, or in the file of the project that declares `main`. A run that fails lists the reasons in Output, and a press opens the place.
+- **Icons.** Each file shows the icon of its language. `std/codekit` has one for `.von` and one for `.syntax`.
+- **Compiler.** A generator's program keeps its checks. It runs once while its caller compiles, and proving which checks never fail took longer than running them. What it writes is the same.
+- **Docs.** Programs you can edit in the docs use the same editor, and files stored by the old page become the project "My files".
+- Styles of the editor no longer reach other pages. A test reads the export for any such rule.
+
+This is on #605 and lands after it.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| `site/export.vyrn`, cold cache | 34 s | 16 s |
+| `examples/regex.vyrn`, cold cache | 2.4 s | 0.3 s |
+| `examples/regex.vyrn` in the playground | 54 s | 3.1 s |
+| the JSON example in the playground | 14.5 s | 3.1 s |
+
+The output of the three programs is the same bytes. No existing corpus root moves; 7 are new.
+
+## Gates
+
+- On 7e6043fdd, two commits before the last join: the workspace with the ignored suites (2,424), std's proofs, the editor server, vyrn-play, and 139 node tests of the site.
+- On this head: the editor server (197) and the census (31). Tried in Chromium at 1400 and 390 px: no page error, nothing wider than the screen, and four examples run.
+
+Not run: a build with debug assertions, Firefox, Safari, Windows, macOS.
