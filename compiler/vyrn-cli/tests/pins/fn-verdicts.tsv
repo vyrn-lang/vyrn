@@ -3261,6 +3261,7 @@ site/playparts.vyrn	paletteList	yes	no, its effect set is alloc
 site/playparts.vyrn	treeHtml	no, it calls `fileTree`, which is not trap-free	no, its effect set is alloc, trap
 site/playparts.vyrn	languageName	no, it calls `languageOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/playparts.vyrn	iconHtml	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, trap
+site/playparts.vyrn	iconsOf	yes	no, its effect set is alloc
 site/playparts.vyrn	action	yes	no, its effect set is alloc
 site/playparts.vyrn	changesHtml	no, it calls `fileDiff`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/playparts.vyrn	restored	no, it calls `fileDiff`, which is not trap-free	no, its effect set is alloc, trap
@@ -3429,6 +3430,8 @@ std/codekit.vyrn	missingIcon	yes	no, its effect set is alloc
 std/codekit.vyrn	iconModule	no, it calls `reportHere`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/codekit.vyrn	namesOf	yes	no, its effect set is alloc, gen-only
 std/codekit.vyrn	iconName	no, it calls a function value	no, its effect set is alloc, trap
+std/codekit.vyrn	svgAddress	yes	no, its effect set is alloc
+std/codekit.vyrn	inTextColour	yes	no, its effect set is alloc
 std/codekit.vyrn	codeMarkup	no, it calls `codeLines`, which is not trap-free	no, its effect set is alloc, module-state
 std/codekit.vyrn	codeLines	no, it calls `inkHtmlBetween`, which is not trap-free	no, its effect set is alloc, module-state
 std/codekit.vyrn	put	yes	no, its effect set is alloc
