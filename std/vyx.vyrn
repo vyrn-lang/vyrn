@@ -3782,7 +3782,7 @@ gen fn vyxComponentsIn(dir: String, kit: VyxKit) -> Code {
 /// arrays), its loader, the loader's return-type spelling,
 /// and whether it opts out of the layout with `layout="none"`. `err` is the
 /// message of a params or loader fault at the generator call, `""` for none.
-type VyxPageShape = { export paramNames: Array<String>, export paramTypes: Array<String>, export hasLoad: Bool, export loadHasParams: Bool, export loadLazy: Bool, export loadRet: String, export layoutNone: Bool, export err: String }
+type VyxPageShape = { export paramNames: Array<String>, export paramTypes: Array<String>, export paramSpecs: Array<String>, export hasLoad: Bool, export loadHasParams: Bool, export loadLazy: Bool, export loadRet: String, export layoutNone: Bool, export err: String }
 
 // `head` and `data` are members of the `std/ui:Page` contract. A `.vyx` page
 // is compiled into a module, so the accessors are read from source text, but
@@ -3952,10 +3952,11 @@ export to "./ui" gen fn vyxPageInterface(source: String) -> ModuleInterface {
 }
 
 fn vyxShapeErr(err: String) -> VyxPageShape {
-    return VyxPageShape { paramNames: [], paramTypes: [], hasLoad: false, loadHasParams: false, loadLazy: false, loadRet: "", layoutNone: false, err: err.copy() }
+    return VyxPageShape { paramNames: [], paramTypes: [], paramSpecs: [], hasLoad: false, loadHasParams: false, loadLazy: false, loadRet: "", layoutNone: false, err: err.copy() }
 }
 
-/// Reflects a `.vyx` page's `<script>`: its `params` fields and loader. `err` is
+/// Reflects a `.vyx` page's `<script>`: its `params` fields, the
+/// module each field's type is imported from, and its loader. `err` is
 /// set on a malformed `params` block.
 export to "./ui", "./ui.editor" gen fn vyxPageShape(source: String) -> VyxPageShape {
     let outline = vyxOutlineOf(source)
@@ -3973,12 +3974,21 @@ export to "./ui", "./ui.editor" gen fn vyxPageShape(source: String) -> VyxPageSh
     let ds = vyxDataShapeOf(sc)
     let mut names: Array<String> = []
     let mut types: Array<String> = []
+    let mut specs: Array<String> = []
     for p in sc.props {
         names.push(p.name.text.copy())
         types.push(p.ty.text.copy())
+        // The path of the import that names the type, `""` for a builtin one.
+        let mut from = ""
+        for imp in sc.imports {
+            if !imp.ns && imp.spec.startsWith("\"") && imp.names.includes(p.ty.text) {
+                from = imp.spec.substring(1, imp.spec.byteLength - 1)
+            }
+        }
+        specs.push(from)
     }
     let layoutNone = vyxScriptLayoutNone(vyxSlice(ba, vyxScriptFrom(outline), vyxScriptTo(outline)))
-    return VyxPageShape { paramNames: names, paramTypes: types, hasLoad: ds.hasData, loadHasParams: ds.hasParams, loadLazy: ds.lazy, loadRet: consume ds.ret, layoutNone: layoutNone, err: consume ds.err }
+    return VyxPageShape { paramNames: names, paramTypes: types, paramSpecs: specs, hasLoad: ds.hasData, loadHasParams: ds.hasParams, loadLazy: ds.lazy, loadRet: consume ds.ret, layoutNone: layoutNone, err: consume ds.err }
 }
 
 /// The private name a page's contract accessor is compiled under. The router's

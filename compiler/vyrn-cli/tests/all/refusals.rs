@@ -4026,7 +4026,8 @@ fn a_try_construction_takes_every_scalar_base() {
     let out = vyrn().arg("run").arg(&root).output().expect("vyrn");
     let said = String::from_utf8_lossy(&out.stdout);
     assert_eq!(
-        said, "no port 80\nport 8080\nshare 0.25\nno share\nlow -128\nnot low\nhalf 0.75\n",
+        said,
+        "no port 80\nport 8080\nshare 0.25\nno share\nlow -128\nnot low\nhalf 0.75\n",
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
