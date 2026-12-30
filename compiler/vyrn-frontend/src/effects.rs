@@ -430,19 +430,21 @@ pub struct Call {
     pub mark: Mark,
     /// The globals the call is given as `modify`, whole or a part.
     pub lends: Vec<crate::ast::Name>,
-    /// Set where the call is the declared release of a name, which runs where
-    /// the name is released.
-    pub release: Option<Release>,
+    /// Set where the call is the declared release or copy of a name, which runs
+    /// where the name is released or copied.
+    pub part: Option<Part>,
 }
 
-/// What a [`Call`] of a declared release releases.
+/// What a [`Call`] of a declared release or copy runs on.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Release {
-    /// Whether the name is a capture of the frame, a lambda's: the release of
-    /// the function value the lambda makes calls it too.
+pub struct Part {
+    /// Which of the two it is.
+    pub walk: crate::declared::Walk,
+    /// Whether the name is a capture of the frame, a lambda's: the release or
+    /// the copy of the function value the lambda makes calls it too.
     pub captured: bool,
-    /// The type of the function value the release is part of. The call is made
-    /// only where a function of that type captures what it releases.
+    /// The type of the function value the part lies in. The call is made only
+    /// where a function of that type captures what it runs on.
     pub value: Option<crate::ast::Type>,
 }
 

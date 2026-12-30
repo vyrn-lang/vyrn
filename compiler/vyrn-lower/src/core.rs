@@ -699,6 +699,15 @@ const OPERANDS: &str = "@concat";
 /// The reserved callee of a structural copy.
 pub const COPY: &str = "@copy";
 
+/// [`COPY`] of a value that holds a type with an `impl Copy` of its own. Its row
+/// states no clause: that `copy` answers what it likes, so nothing shows that
+/// the copy is its receiver.
+pub const COPY_PARTS: &str = "@copyParts";
+
+/// `@copyFrom` of elements that hold a type with an `impl Copy` of its own,
+/// which states no clause either.
+pub const COPY_FROM_PARTS: &str = "@copyFromParts";
+
 /// The row [`builtin_rows`] holds for `name`. A routed name has a row per
 /// route; a generator host's build takes [`vyrn_frontend::loader::routed_builtin`]'s.
 pub fn builtin_row(name: &str, gen_host: bool) -> Option<&'static Spec> {
@@ -2238,7 +2247,7 @@ impl<'a> Builder<'a> {
     }
 
     fn name(&mut self, source: impl Into<String>, ty: Type, releases: bool, line: usize) -> Name {
-        let (heap, linear, runs) = self.proto.name_facts(&ty, self.names);
+        let (heap, linear, runs, copies) = self.proto.name_facts(&ty, self.names);
         self.body.names.push(NameInfo {
             releases,
             heap,
@@ -2246,6 +2255,7 @@ impl<'a> Builder<'a> {
             stmt: self.frame.stmt,
             linear,
             runs,
+            copies,
             ..NameInfo::plain(source.into(), ty, line)
         });
         Name((self.body.names.len() - 1) as u32)
@@ -8649,7 +8659,13 @@ impl<'a> Builder<'a> {
         let copied = self.answered(Role::Copy, e);
         let (callee, kind, solved) = match copied {
             Some((id, f, solved)) => (f, Callee::Fn(id), solved),
-            None => (COPY.to_string(), Callee::Reserved, Vec::new()),
+            None => {
+                let row = match self.copies_by_impl(e)? {
+                    true => COPY_PARTS,
+                    false => COPY,
+                };
+                (row.to_string(), Callee::Reserved, Vec::new())
+            }
         };
         Ok(Rhs::Call {
             callee,
@@ -8661,6 +8677,11 @@ impl<'a> Builder<'a> {
             targets: Vec::new(),
             awaits: None,
         })
+    }
+
+    /// Whether a copy of the value of `e` runs an `impl Copy` of a part.
+    fn copies_by_impl(&self, e: &Expr) -> Result<bool, Gap> {
+        Ok(self.proto.runs_copy(&*self.ty_of(e)?))
     }
 
     /// Whether `e` is a heap element of a temporary (`pieces()[0]`) or a
@@ -10508,6 +10529,12 @@ impl<'a> Builder<'a> {
                     .unwrap_or_default();
                 (name.to_string(), kind, solved)
             }
+            None if name == COPY && self.copies_by_impl(&args[0])? => {
+                (COPY_PARTS.to_string(), kind, Vec::new())
+            }
+            None if name == "@copyFrom" && self.copies_by_impl(&args[1])? => {
+                (COPY_FROM_PARTS.to_string(), kind, Vec::new())
+            }
             None => (name.to_string(), kind, Vec::new()),
         };
         Ok(Rhs::Call {
@@ -11301,7 +11328,7 @@ fn bind_call(
 /// The declared `release` bodies the row `s` runs where it stands: a drop or
 /// a release row runs its name's, and a store runs those of the value it
 /// displaces, which has the stored value's type.
-pub fn runs<'a>(s: &St, names: &'a [NameInfo]) -> &'a [String] {
+pub fn released<'a>(s: &St, names: &'a [NameInfo]) -> &'a [String] {
     let n = match s {
         St::Drop(n, ..) | St::Row { name: n, .. } => *n,
         St::Store {
@@ -11312,6 +11339,56 @@ pub fn runs<'a>(s: &St, names: &'a [NameInfo]) -> &'a [String] {
         _ => return &[],
     };
     &names[n.index()].runs
+}
+
+/// Hands `f` each name whose value the row `s` copies where it stands: the
+/// result of a copy, the keys a map hands out and the elements an inline array
+/// does, the key a tally may insert, and each capture of a closure that may
+/// outlive its frame, whose block holds copies.
+pub fn copied<'a>(s: &St, names: &'a [NameInfo], f: &mut dyn FnMut(&'a NameInfo)) {
+    let of = |v: &Val| match v {
+        Val::Name(n) => Some(&names[n.index()]),
+        Val::Lit(_) => None,
+    };
+    let St::Let(n, rhs) = s else { return };
+    match rhs {
+        Rhs::Call {
+            callee,
+            args,
+            kind: Callee::Builtin | Callee::Reserved,
+            ..
+        } => match (callee.as_str(), args.as_slice()) {
+            (COPY | COPY_PARTS | "@copyFrom" | COPY_FROM_PARTS | "@keys" | "@toArray", _) => {
+                f(&names[n.index()])
+            }
+            ("@tally", [_, (Arg::Val(k), _), ..]) => of(k).into_iter().for_each(f),
+            _ => {}
+        },
+        Rhs::Prim(Op::Closure(_), vs, _) | Rhs::Make(Ctor::Closure(_), vs)
+            if names[n.index()].closure_reads.is_some() =>
+        {
+            vs.iter().filter_map(of).for_each(f)
+        }
+        _ => {}
+    }
+}
+
+/// [`copied`] of each row of the frame `b`, where a name's copy runs a function.
+/// A frame with no such name is not walked, so it allocates nothing.
+pub fn each_copied<'a>(b: &'a Body, f: &mut dyn FnMut(&'a NameInfo)) {
+    if b.names.iter().any(|i| !i.copies.is_empty()) {
+        rows(&b.stmts).for_each(|(s, _)| copied(s, &b.names, f));
+    }
+}
+
+/// The functions the row `s` runs beside its callee: the declared releases of
+/// what it releases ([`released`]) and what a copy it makes runs ([`copied`]).
+pub fn runs<'a>(s: &St, names: &'a [NameInfo]) -> Vec<&'a str> {
+    let mut out: Vec<&str> = released(s, names).iter().map(String::as_str).collect();
+    copied(s, names, &mut |i| {
+        out.extend(i.copies.iter().map(String::as_str))
+    });
+    out
 }
 
 /// Each name a `let` of `ss` binds, at the row of `ss` its extent ends at.
@@ -12142,6 +12219,7 @@ fn typed(
     let (out, seen) = (&mut r.typed, &mut r.seen);
     let mut found = crate::typed::stores(top, &rules, seen);
     found.extend(crate::typed::loops(top, seen));
+    found.extend(crate::typed::copies(top, &own.proto));
     found.extend(crate::typed::logic_values(top, &|t| program.logic_type(t)));
     // One sentence per line: a declaration's predicate is also the body
     // of its constructor, and the instances of a generic function share
@@ -12987,10 +13065,12 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             Err(g) => refuse_gap(g, &inst.func.module, &inst.func.name, &mut r),
         }
     }
+    let mut copied: Vec<Type> = Vec::new();
     // Each `impl` projection's body, built before the judgment.
     for (p, top) in &places {
         match top {
             Ok(top) => {
+                copied.extend(copied_types(top));
                 crate::world::add_callees(top, &by_name, calls.entry(p.id).or_default());
                 typed(program, own, &mut r, top, &p.func.module, true, None);
             }
@@ -13001,6 +13081,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     for (at, file, name, top) in inits {
         match top {
             Ok(top) => {
+                copied.extend(copied_types(&top));
                 crate::world::add_callees(&top, &by_name, calls.entry(at).or_default());
                 typed(program, own, &mut r, &top, file, true, None);
             }
@@ -13020,6 +13101,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         };
         match build_from(program, own, &own.proto, &w.fns, &mut names, &source) {
             Ok(top) => {
+                copied.extend(copied_types(&top));
                 let at = program.source_id(SourceBody::TypeDecl(i));
                 crate::world::add_callees(&top, &by_name, calls.entry(at).or_default());
                 typed(program, own, &mut r, &top, &d.module, true, None);
@@ -13054,7 +13136,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     as_declared(program, own, &w.fns, &mut names, &mut added, &owing);
     drop(owing);
     let placed: Vec<Release> = added.iter().flat_map(|(_, rows)| rows).cloned().collect();
-    let mut dispatches = crate::dispatches_new(&placed, &own.proto, &by_name, &had);
+    copied.extend((built.iter().chain(&outside).flatten()).flat_map(copied_types));
+    own.copied = copied;
+    let mut dispatches = crate::dispatches_new(&placed, own, &by_name, &had);
     w.late = dispatches;
     for (f, rows) in added {
         touched.insert(f);
@@ -13151,6 +13235,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             w.fns.instance(inst);
             if let Ok(mut top) = build_in(program, inst, own, &own.proto, &w.fns, &mut names) {
                 w.fns.number(&mut top);
+                own.copied.extend(copied_types(&top));
                 crate::world::add_callees(&top, &by_name, calls.entry(inst.func_id).or_default());
                 let mut rows = Added::new();
                 let frames = placements(&top, &own.state_callees);
@@ -13179,7 +13264,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             let tops = std::slice::from_mut(&mut top);
             fold_frames(program, tops, own, &mut facts, &mut w.fns, &mut w.bodies);
         }
-        dispatches = crate::dispatches_new(&placed, &own.proto, &by_name, &had);
+        dispatches = crate::dispatches_new(&placed, own, &by_name, &had);
     }
     w.calls.replace(calls);
     if folds {
@@ -13187,6 +13272,22 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     }
     w.facts = folds.then_some(facts);
     (w.refusals, w.typed) = (r.kernel, r.typed);
+}
+
+/// The type of each value a row of `top` copies ([`copied`]) whose copy runs an
+/// `impl Copy`.
+fn copied_types(top: &Body) -> Vec<Type> {
+    fn frame(b: &Body, out: &mut Vec<Type>) {
+        each_copied(b, &mut |i| {
+            if !i.copies.is_empty() {
+                out.push(i.ty.clone());
+            }
+        });
+        b.lambdas.iter().for_each(|l| frame(l, out));
+    }
+    let mut out = Vec::new();
+    frame(top, &mut out);
+    out
 }
 
 /// One body `augment` builds: an instance, or a `test` or `bench` body.

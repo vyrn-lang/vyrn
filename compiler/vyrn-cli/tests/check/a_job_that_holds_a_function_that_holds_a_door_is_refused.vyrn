@@ -10,6 +10,10 @@ impl Owned for Door {
     fn release(consume self) { print("shut \{self.at[0]}") }
 }
 
+impl Copy for Door {
+    fn copy(self) -> Door { return Door { at: self.at.copy() } }
+}
+
 type Case = { run: fn(Int64) -> String }
 
 fn main() -> Int64 {

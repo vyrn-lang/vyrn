@@ -1,0 +1,25 @@
+// The copy of a value runs the `impl Copy` of what it holds, and the state that
+// writes may not be read across it.
+let mut names: Array<String> = []
+
+type Tag = { n: Int64 }
+
+impl Copy for Tag {
+    fn copy(self) -> Tag {
+        names.push("copied")
+        return Tag { n: self.n }
+    }
+}
+
+type Box = { tag: Tag }
+
+fn main() -> Int64 {
+    let b = Box { tag: Tag { n: 1 } }
+    names.push("first")
+    let mut n = 0
+    for s in names {
+        let c = b.copy()
+        n = n + s.byteLength + c.tag.n
+    }
+    return n
+}

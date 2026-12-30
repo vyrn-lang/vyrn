@@ -28,27 +28,6 @@ export type JObj = { export value: Array<JsonField> }
 /// so emit -> parse -> emit is byte-stable.
 export type Json = JNull | JBool | JNum | JStr | JArr | JObj
 
-/// A hand-written copy: `Json` reaches itself through `JArr` and `JObj`, so the
-/// structural copy has no bottom and is refused. The declaration covers a
-/// `Json` value, not an array of them, so the list walks stay hand-written.
-impl Copy for Json {
-    fn copy(self) -> Json {
-        return match self {
-            JNull => JNull,
-            JBool(b) => JBool(b),
-            JNum(s) => JNum(s.copy()),
-            JStr(s) => JStr(s.copy()),
-            JArr(xs) => JArr(copyJsonArray(xs)),
-            JObj(fs) => JObj(copyJsonFields(fs)),
-        }
-    }
-}
-
-/// A `Json` that shares nothing with `j`; same as `j.copy()`.
-export fn copyJson(j: Json) -> Json {
-    return j.copy()
-}
-
 /// The reading projections: `j[i]` is an element of a `JArr` and
 /// `j.field(key)` a member of a `JObj`, read in place with no copy. Both trap on
 /// a kind mismatch or a miss, as `a[i]` traps out of range. For a result that
@@ -96,24 +75,6 @@ impl Index for Json {
         let JObj(fields) = self
         return Some(fields[hit].value)
     }
-}
-
-/// `copy` over a list of values; `xs.copy()` is refused for this element type.
-export fn copyJsonArray(xs: Array<Json>) -> Array<Json> {
-    let mut out: Array<Json> = []
-    for x in xs {
-        out.push(x.copy())
-    }
-    return out
-}
-
-/// `copy` over a list of object fields, for the same reason.
-export fn copyJsonFields(fs: Array<JsonField>) -> Array<JsonField> {
-    let mut out: Array<JsonField> = []
-    for f in fs {
-        out.push(JsonField { key: f.key.copy(), value: f.value.copy() })
-    }
-    return out
 }
 
 /// A copy of the tree with every object's fields in byte order, recursively.
@@ -312,7 +273,7 @@ fn emitObj(fields: Array<JsonField>) -> String {
 
 /// Emit `j` as compact JSON, field order as stored.
 ///
-/// The writers, `copyJson` and `jsonEq` recurse at about two frames a level,
+/// The writers and `jsonEq` recurse at about two frames a level,
 /// so a tree nested past about 450 levels traps at the engine's call cap.
 /// `parseJson` refuses input past 128 levels, so only a tree a program builds
 /// that deep can reach the cap; bounding it is the program's job.

@@ -356,7 +356,7 @@ pub(crate) fn add_callees(top: &Body, fns: &HashMap<&str, (FnId, &Function)>, ou
                 }
             }
         }
-        let runs = (b.names.iter()).flat_map(|i| &i.runs);
+        let runs = (b.names.iter()).flat_map(|i| i.runs.iter().chain(&i.copies));
         runs.filter_map(|r| fns.get(r.as_str()))
             .for_each(|(g, _)| add(*g));
     }
