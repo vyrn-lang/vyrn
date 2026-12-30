@@ -506,6 +506,10 @@ examples/empty_path.vyrn	show	yes	no, its effect set is alloc, write-output
 examples/encoding.vyrn	charCount	yes	no, its effect set is alloc
 examples/encoding.vyrn	show	yes	no, its effect set is alloc
 examples/encoding.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/entry_or_default.vyrn	byTag	yes	no, its effect set is alloc
+examples/entry_or_default.vyrn	tagged	no, it traps	no, its effect set is alloc, trap
+examples/entry_or_default.vyrn	longer	no, it traps	no, its effect set is alloc, trap
+examples/entry_or_default.vyrn	main	no, it calls `tagged`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/enum.vyrn	area	yes	no, `s` is Shape, not an integer, Float32, Bool or a read array of one
 examples/enum.vyrn	main	yes	no, its effect set is write-output
 examples/enumarray.vyrn	total	yes	yes, emulated Int64

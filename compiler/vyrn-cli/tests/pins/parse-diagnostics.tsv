@@ -122,7 +122,7 @@ compiler/vyrn-cli/tests/check/a_declared_show_renders_in_all_three_renderers_4.v
 compiler/vyrn-cli/tests/check/a_default_must_have_the_members_declared_type.vyrn	0	cbf29ce484222325	20	19	1685a97b0ad899c7
 compiler/vyrn-cli/tests/check/a_default_needs_a_function_with_a_body.vyrn	2	25ef9dd40dff3ace	20	20	dc9a8d668cbdc46b
 compiler/vyrn-cli/tests/check/a_default_stands_for_the_last_arguments.vyrn	0	cbf29ce484222325	20	15	8483f60d280ea41e
-compiler/vyrn-cli/tests/check/a_default_value_is_named_as_the_reader_wrote_it.vyrn	0	cbf29ce484222325	20	18	94ecc7bafd72cbb5
+compiler/vyrn-cli/tests/check/a_default_value_is_named_as_the_reader_wrote_it.vyrn	0	cbf29ce484222325	20	19	b21fb8818bfb2372
 compiler/vyrn-cli/tests/check/a_denied_flag_a_call_modifies_gives_nothing_it_said.vyrn	0	cbf29ce484222325	20	19	e59cfb6f44d20e65
 compiler/vyrn-cli/tests/check/a_derived_key_is_given_its_laws.vyrn	0	cbf29ce484222325	20	18	77843ec553e7eac7
 compiler/vyrn-cli/tests/check/a_derived_map_key_meets_the_clauses_bound.vyrn	0	cbf29ce484222325	20	19	0d4fc2be6cde7750
@@ -1603,12 +1603,12 @@ compiler/vyrn-cli/tests/refusals/r376_a_float_field_makes_no_eq_lawful.vyrn	0	cb
 compiler/vyrn-cli/tests/refusals/r377_the_logic_reads_nothing_into_a_hash.vyrn	0	cbf29ce484222325	20	18	faab090138391755
 compiler/vyrn-cli/tests/refusals/r378_a_clause_bound_names_a_type_parameter.vyrn	0	cbf29ce484222325	20	19	4fc8680e21a437fd
 compiler/vyrn-cli/tests/refusals/r379_a_clause_bound_names_a_protocol.vyrn	0	cbf29ce484222325	20	19	71747d796fddbb5e
-compiler/vyrn-cli/tests/refusals/r37_join_of_a_borrow_then_an_owned_if_arm.vyrn	0	cbf29ce484222325	20	18	29750da184032cf2
+compiler/vyrn-cli/tests/refusals/r37_join_of_a_borrow_then_an_owned_if_arm.vyrn	0	cbf29ce484222325	20	18	70d2d1ab3aa57ed9
 compiler/vyrn-cli/tests/refusals/r380_a_private_field_read_from_another_module.vyrn	0	cbf29ce484222325	20	15	de80917a8bb40277
 compiler/vyrn-cli/tests/refusals/r381_a_rule_concludes_its_proposition.vyrn	0	cbf29ce484222325	20	19	9d54ed336e03f737
-compiler/vyrn-cli/tests/refusals/r38_join_of_an_owned_then_a_borrowed_if_arm.vyrn	0	cbf29ce484222325	20	17	fa90c279fe920d54
-compiler/vyrn-cli/tests/refusals/r39_join_of_a_borrowed_then_an_owned_match_arm.vyrn	0	cbf29ce484222325	20	18	7077ab084d0b5dea
-compiler/vyrn-cli/tests/refusals/r40_join_of_an_owned_then_a_borrowed_match_arm.vyrn	0	cbf29ce484222325	20	17	b6239f75c2624b3e
+compiler/vyrn-cli/tests/refusals/r38_join_of_an_owned_then_a_borrowed_if_arm.vyrn	0	cbf29ce484222325	20	19	4b35f27e52645989
+compiler/vyrn-cli/tests/refusals/r39_join_of_a_borrowed_then_an_owned_match_arm.vyrn	0	cbf29ce484222325	20	17	be7ef748b6f8ce69
+compiler/vyrn-cli/tests/refusals/r40_join_of_an_owned_then_a_borrowed_match_arm.vyrn	0	cbf29ce484222325	20	18	a99d7220a0676e47
 compiler/vyrn-cli/tests/refusals/r41_read_parameter_of_a_type_parameter_into_consume_self.vyrn	0	cbf29ce484222325	20	19	9e4b26b12773ebce
 compiler/vyrn-cli/tests/refusals/r42_fn_value_used_after_a_move_into_a_literal.vyrn	0	cbf29ce484222325	20	19	76ebb4ef257ae405
 compiler/vyrn-cli/tests/refusals/r43_function_value_of_a_consume_parameter.vyrn	0	cbf29ce484222325	20	18	33744cd5caad91e3
@@ -1984,6 +1984,7 @@ examples/dsl/main.vyrn	0	cbf29ce484222325	20	15	54f10b953d7386e8
 examples/ecs.vyrn	0	cbf29ce484222325	20	16	030c5d61a3f44309
 examples/empty_path.vyrn	0	cbf29ce484222325	20	18	6989268568440077
 examples/encoding.vyrn	0	cbf29ce484222325	20	18	07480d39b95d8921
+examples/entry_or_default.vyrn	0	cbf29ce484222325	20	18	29f04518ca87555f
 examples/enum.vyrn	0	cbf29ce484222325	20	18	d628782d047329c0
 examples/enumarray.vyrn	0	cbf29ce484222325	20	20	39f5dc20c1a5a646
 examples/enumcodec.vyrn	0	cbf29ce484222325	20	16	48eaa791da1daa95
