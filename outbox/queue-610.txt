@@ -1,3 +1,0 @@
-kind: queue
-number: 610
-sha: 42ce430dd7c96a056a76d9d60e113c46a1f53a9f
