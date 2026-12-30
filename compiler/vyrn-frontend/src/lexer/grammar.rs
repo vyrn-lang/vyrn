@@ -431,6 +431,7 @@ pub const CONTEXTUAL: &[&str] = &[
     "Array",
     "BoundedArray",
     "Simd",
+    "SimdMask",
     "Map",
     "Option",
     "Result",

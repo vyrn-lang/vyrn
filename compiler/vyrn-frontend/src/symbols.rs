@@ -1764,7 +1764,12 @@ fn row_declaration(b: &crate::prelude::Builtin, sp: &Spellings) -> String {
 
 /// The declaration of an ambient sum ([`crate::sums`]) or of one of its cases
 /// named `name`: its detail and its doc.
+///
+/// A type of the machine that states its parameters answers with its declaration.
 fn sum_symbol(name: &str, sp: &Spellings) -> Option<(String, Option<String>)> {
+    if let Some(d) = crate::prelude::stated_text(name) {
+        return Some((format!("intrinsic type {d}"), None));
+    }
     let all = crate::sums::homing(name)?.declared();
     let decl = all.iter().find(|d| d.name == name)?;
     Some((type_decl_detail(decl, all, sp), decl.doc.clone()))
@@ -2709,7 +2714,10 @@ fn decl_symbols(
     }
     for t in &program.intrinsic_types {
         if keep(Of::Type, &t.name, t.exported) {
-            let detail = format!("intrinsic type {}", t.name);
+            let detail = match crate::prelude::stated_text(&t.name) {
+                Some(d) => format!("intrinsic type {d}"),
+                None => format!("intrinsic type {}", t.name),
+            };
             let s = sym(&t.name, SymbolKind::Type, t.line, detail, t.doc.clone());
             out.push(one(Of::Type, s));
         }
@@ -3687,6 +3695,10 @@ pub(crate) fn type_decl_detail(t: &TypeDecl, all: &[TypeDecl], sp: &Spellings) -
         let ps: Vec<String> = t.type_params.iter().map(|p| p.to_string()).collect();
         name += &format!("<{}>", ps.join(", "));
     }
+    // The part of the `where` that limits the parameters shows for every type.
+    let limit = (t.limit.as_ref())
+        .map(|l| format!(" where {}", crate::checker::pred_summary(l)))
+        .unwrap_or_default();
     match &t.base {
         Type::Record(fields) => {
             let fs = fields
@@ -3698,7 +3710,7 @@ pub(crate) fn type_decl_detail(t: &TypeDecl, all: &[TypeDecl], sp: &Spellings) -
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            format!("type {name} = {{ {fs} }}")
+            format!("type {name} = {{ {fs} }}{limit}")
         }
         _ => {
             let s = say.ty(&t.base).to_string();
@@ -3954,6 +3966,19 @@ pub fn module_doc(source: &str) -> ModuleDoc {
             doc: t.doc.clone(),
             members: member_doc_lines(t, &program.type_decls),
         });
+    }
+    // A type of the machine, where its declaration says more than its name.
+    for t in program.intrinsic_types.iter().filter(|t| t.exported) {
+        if let Some(d) = crate::prelude::stated_text(&t.name) {
+            exports.push(DocExport {
+                name: t.name.clone(),
+                kind: SymbolKind::Type,
+                line: t.line,
+                signature: format!("intrinsic type {d}"),
+                doc: t.doc.clone(),
+                members: Vec::new(),
+            });
+        }
     }
     // Declaration order; a tie (synthetic only) falls back to the name.
     exports.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
@@ -5415,6 +5440,25 @@ fn main() -> Int64 {
         );
         let r = resolve(&a, 4, 9).expect("y resolves");
         assert!(r.hover.contains("y: Port | Age"), "{}", r.hover);
+    }
+
+    #[test]
+    fn a_type_hovers_with_the_limit_of_its_declaration() {
+        let a = analyze(
+            "type Ring<T, N: UInt32> = { v: Array<T, N> } where sizeOf<T>() * N <= 64
+fn f(r: Ring<Int8, 4>, v: Simd<Float32, 4>, n: Int<8>) -> Int64 {
+    return 0
+}
+",
+        );
+        for (col, limit) in [
+            (9, "where sizeOf<T>() * N <= 64"),
+            (27, "where sizeOf<T>() * N == 16 || "),
+            (48, "where N == 8 || N == 16 || "),
+        ] {
+            let r = resolve(&a, 2, col).expect("a type resolves");
+            assert!(r.hover.contains(limit), "{col}: {}", r.hover);
+        }
     }
 
     #[test]

@@ -774,11 +774,20 @@ rules! {
     MatchOperands { l, r } "`=~` needs a String and a pattern, found {l} and {r}";
     LaneType { what, lane, t } "{what} takes {lane} lanes, found {t}";
     LaneCount { what, lanes, got } "`{what}(..)` takes {lanes} lanes, got {got}";
-    IntSize { ty } "`{ty}` is no integer type: an integer has 8, 16, 32 or 64 bits";
-    VectorShape { ty }
-        "`{ty}` is no vector: the lanes of a vector are numbers that fill 16, 32 or 64 bytes \
-        together, such as `Simd<Float32, 4>`, and a mask `Simd<Bool, N>` has 2, 4, 8, 16, 32 or \
-        64 lanes";
+    LimitChoice { ty, name, part, is, want }
+        "`{ty}` breaks the `where` of `{name}`: `{part}` is {is}, and it must be {want}";
+    LimitBroken { ty, name, clause, read }
+        "`{ty}` breaks the `where` of `{name}`, `{clause}`: {read}";
+    LimitUndecided { ty, name, clause }
+        "the compiler cannot decide the `where` of `{name}` for `{ty}`: `{clause}`";
+    LimitNotBool { part }
+        "`{part}` is no condition on the type's parameters: it compares numbers, the \
+        parameters that are numbers and `sizeOf<T>()`";
+    LimitAlias { name }
+        "`{name}` is another name for a type, so it has no `where` on its parameters: declare a \
+        record, or state it on the type that `{name}` names";
+    VectorLane { ty, lane }
+        "`{ty}` is no vector: `{lane}` is no number, and the lanes of a vector are numbers";
     LaneRule { ty, lane }
         "`{ty}` is no vector: `{lane}` has a `where`, and a lane has none, so use the number type \
         that `{lane}` is based on";

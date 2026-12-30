@@ -13,6 +13,14 @@ fn Int64.parse(s: String) -> Option<Int64>
 anything else is `None`. `acc * 10 + d` wraps, so `"9223372036854775808"`
 is `Int64.min` (`examples/numbytes.vyrn`). It reads no `+`.
 
+## Int
+
+```vyrn
+intrinsic type Int<N: UInt32> where N == 8 || N == 16 || N == 32 || N == 64
+```
+
+A signed integer of `N` bits: `Int<64>` is `Int64`.
+
 ## IntN.clz
 
 ```vyrn

@@ -844,7 +844,7 @@ fn total(s: consume Stream<Int64>) -> Int64 {
 
 ### SIMD
 
-`Simd<T, N>` holds `N` numbers of type `T` that are computed with together, and owns no heap. `T` is any integer or float type, and the `N` numbers fill 16, 32 or 64 bytes: `Simd<Float32, 4>`, `Simd<UInt8, 32>`, `Simd<Float64, 8>`. Any other size is refused where the type is written, or at the call that gives a generic function that size.
+`Simd<T, N>` holds `N` numbers of type `T` that are computed with together, and owns no heap. `T` is any integer or float type, and the `N` numbers fill 16, 32 or 64 bytes: `Simd<Float32, 4>`, `Simd<UInt8, 32>`, `Simd<Float64, 8>`. The `where` of its declaration in `std/simd` states those sizes (see [Generics](#generics-and-protocols)). Any other size is refused where the type is written, or at the call that gives a generic function that size.
 
 An instruction computes with 16 bytes on every target. An operation on 32 bytes is two instructions and one on 64 bytes is four, and the vector stays in registers inside a function. A longer vector can still be faster, because the processor runs several of those instructions at once.
 
@@ -853,7 +853,7 @@ type Vec4 = Simd<Float32, 4>
 
 let v = Vec4.of([1.0, 2.0, 3.0, 4.0])
 let twice = v + v                 // each number with its partner
-let small = v < Simd.splat(2.5)   // Simd<Bool, 4>, one answer for each number
+let small = v < Simd.splat(2.5)   // SimdMask<4>, one answer for each number
 print(small.anyTrue())
 let most = small.select(v, twice) // from v where small holds, from twice elsewhere
 print(most.total())               // the numbers added in order
@@ -877,7 +877,7 @@ fn sum<T: Num, N: UInt32>(xs: Array<T>) -> T {
 - `v.lane(i)` reads one number and `v.replaceLane(i, x)` gives a vector with one changed. A constant `i` is one instruction. A variable `i` is checked as an array index is, and goes through memory.
 - `min` and `max` take every number type. `sqrt`, `ceil`, `floor`, `trunc` and `nearest` take floats.
 - Integers have `&`, `|` and `^`, and no `/`, because no target has an instruction for it.
-- A comparison gives a mask, `Simd<Bool, N>`, read with `anyTrue()`, `allTrue()` and `lane(i)`. `m.select(a, b)` takes each number from `a` if the mask holds there, otherwise from `b`.
+- A comparison gives a mask, `SimdMask<N>`, read with `anyTrue()`, `allTrue()` and `lane(i)`. `m.select(a, b)` takes each number from `a` if the mask holds there, otherwise from `b`.
 - `v.total()` adds the numbers in order from the first, so a float total has the bits a loop gives.
 
 These have no instruction of their own and take a few: `*` on 8-bit integers, `<` and its siblings on `UInt64`, and `min` and `max` on 64-bit integers. `vyrn why --cost` names each one it finds, and each `lane(i)` with a variable `i`.
@@ -1085,6 +1085,18 @@ fn pick<T>(cond: Bool, a: T, b: T) -> T {
 A parameter bounded by an integer type is a constant: `fn size<T, N: UInt32>(xs: SmallArray<T, N>) -> Int64`, `type Ring<T, N: UInt32> = { items: SmallArray<T, N>, head: Int64 }`. A call infers it from an argument's type where it stands alone in a slot, then from the expected type, then from its default, or takes it written, `make<8>()`. A default trails: `type Pool<T, N: UInt32 = 64>`, so `Pool<String>` is `Pool<String, 64>`, and a parameter without one after one with one is refused.
 
 A constant argument is arithmetic over literals, const parameters and module `let`s that fold to an integer (`let SIZE: UInt32 = 8`, never a `let mut`), a parameter of the same name shadowing the `let`: `+`, `-`, `*`, `/` and `%` as on integers, `min(..)` and `max(..)`, with parentheses: `fn grow<T, N: UInt32>(xs: SmallArray<T, N>) -> SmallArray<T, N + 1>`. Its parameters share one integer type, and a type never reads a fact: two constants are equal when their polynomials are (`2 * (N + 1)` is `2 * N + 2`), and `(2 * N) / 2` is not `N`. Arithmetic solves no parameter, so a parameter that appears only under it is written at the call. A result outside the parameter's range, or a division by zero, refuses the instance at the call that builds it.
+
+A type may limit its parameters with a `where` after its fields:
+
+```vyrn
+type Packet<T, N: UInt32> = { items: Array<T, N>, count: Int64 }
+    where sizeOf<T>() * N <= 1024 && count >= 0
+```
+
+- `Packet<Float64, 200>` is refused where it is written: `sizeOf<T>() * N` is 1600. In a generic function the call that gives the size is refused.
+- `sizeOf<T>()` is the number of bytes one `T` takes in an array or a record: 4 for `Float32`, 1 for `Bool`, and 4 for a `String`, whose text is elsewhere. It stands only in such a `where`.
+- A part of the `where` that names only parameters limits them, and is decided when the program is compiled. A part that names a field, as `count >= 0`, is a rule of the value. `&&` joins the parts.
+- `Simd`, `Int` and `UInt` state their sizes this way in std. An alias takes no such `where`; the type it names does.
 
 A literal outside the bound's range is refused, a type where a constant belongs is refused and so is a constant where a type belongs, and each instance a constant builds is checked as if written: `make<1100>()` of a `SmallArray<Int64, N>` is refused as a local `SmallArray<Int64, 1100>` is, because no frame holds it. A body reads `N` as an `Int64` value, `while i < N`. Where no type of the function names `N`, one body serves every constant and the call passes `N` as a hidden argument; otherwise each instance reads its constant.
 

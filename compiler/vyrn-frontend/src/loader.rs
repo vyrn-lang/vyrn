@@ -7868,7 +7868,7 @@ impl NsResolver<'_> {
             for b in t.type_bounds.values_mut().flatten() {
                 self.resolve_bound(&mut b.protocol, t.line);
             }
-            if let Some(pred) = &mut t.predicate {
+            for pred in t.predicate.iter_mut().chain(&mut t.limit) {
                 let locals: HashSet<String> = std::iter::once("value".to_string()).collect();
                 body_expr_mut(pred, &locals, self);
             }
@@ -11140,7 +11140,7 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
         }
         // A refinement predicate and an annotation have no locals of their own.
         let anns = t.annotations.iter_mut().map(|a| &mut a.expr);
-        for e in t.predicate.iter_mut().chain(anns) {
+        for e in t.predicate.iter_mut().chain(&mut t.limit).chain(anns) {
             body_expr_mut(e, &HashSet::new(), rn);
         }
     }

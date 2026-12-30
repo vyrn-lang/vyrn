@@ -4,6 +4,10 @@
 /// An unsigned 64-bit integer, whose operations are the compiler's.
 export intrinsic type UInt64
 
+/// An unsigned integer of `N` bits: `UInt<64>` is `UInt64`.
+export intrinsic type UInt<N: UInt32>
+where N == 8 || N == 16 || N == 32 || N == 64
+
 /// The methods of every unsigned integer, each at the operand's size.
 impl<N: UInt32> UInt<N> {
     /// The count of zero bits above the highest set bit; the width when `self`

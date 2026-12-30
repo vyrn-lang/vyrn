@@ -1100,6 +1100,9 @@ pub struct TypeDecl {
     pub base: Type,
     /// A predicate over the variable `value`.
     pub predicate: Option<Expr>,
+    /// The part of the `where` clause that names only type parameters: what
+    /// each use of the type holds its arguments to ([`crate::limits`]).
+    pub limit: Option<Expr>,
     /// The members of the union this declaration names, each a validated
     /// scalar type, in source order; empty for any other declaration. Only
     /// `ctor::name_unions` fills it, before the checker, with `base` the
@@ -2414,9 +2417,11 @@ pub enum Intrinsic {
     Task,
     /// `Simd<T, N>`: `N` lanes of `T` as one value, with nothing to drop. Each
     /// lane-wise operation is an independent operation of `T`, so no
-    /// reassociation happens. A comparison gives a `Simd<Bool, N>`, whose lanes
-    /// are all-ones or all-zeros and as wide as the operands'.
+    /// reassociation happens.
     Simd,
+    /// `SimdMask<N>`: what comparing two vectors of `N` lanes gives. Its lanes are
+    /// all-ones or all-zeros and as wide as the operands'.
+    SimdMask,
     /// `Int<N>`, a signed integer of `N` bits, where `N` is a parameter. At a
     /// size the machine has it is [`Type::Int`] or a [`Type::IntN`]
     /// ([`Type::sized`]).
@@ -2846,7 +2851,9 @@ impl Intrinsic {
             Intrinsic::Array | Intrinsic::Stream | Intrinsic::Task => {
                 return &Self::array_params()[..1]
             }
-            Intrinsic::Int | Intrinsic::UInt => return &Self::array_params()[1..],
+            Intrinsic::Int | Intrinsic::UInt | Intrinsic::SimdMask => {
+                return &Self::array_params()[1..]
+            }
             Intrinsic::Map => {
                 static KV: std::sync::LazyLock<[TypeParam; 2]> =
                     std::sync::LazyLock::new(|| [TypeParam::ty("K"), TypeParam::ty("V")]);
@@ -2902,6 +2909,7 @@ impl Intrinsic {
             Intrinsic::Stream => "Stream",
             Intrinsic::Task => "Task",
             Intrinsic::Simd => "Simd",
+            Intrinsic::SimdMask => "SimdMask",
             Intrinsic::Int => "Int",
             Intrinsic::UInt => "UInt",
             Intrinsic::Prop => "Prop",
@@ -3025,9 +3033,9 @@ impl Type {
         )
     }
 
-    /// Returns `Simd<lane, n>`.
+    /// Returns `Simd<lane, n>`, and `SimdMask<n>` where the lanes are `Bool`s.
     pub fn simd(lane: Type, n: usize) -> Type {
-        Type::inline(Intrinsic::Simd, lane, n)
+        crate::vector::with(lane, Norm::lit(n as i128))
     }
 
     /// Returns `Array<T, N>`, `BoundedArray<T, N>` or `Simd<T, N>`.
@@ -3122,10 +3130,8 @@ impl Type {
 
     /// Returns a SIMD type's lane count and lane type; a mask's lane is a `Bool`.
     pub fn lanes(&self) -> Option<(u8, Type)> {
-        match self.as_inline()? {
-            (Intrinsic::Simd, lane, n) => Some((u8::try_from(n).ok()?, lane.clone())),
-            _ => None,
-        }
+        let (lane, n) = crate::vector::of(self)?;
+        Some((u8::try_from(n.size()?).ok()?, lane.clone()))
     }
 
     /// Returns `String`, the refinement type `std/strings` declares over
@@ -4665,7 +4671,7 @@ impl Program {
         for t in &mut self.type_decls {
             let mut n = unit();
             let anns = t.annotations.iter_mut().map(|a| &mut a.expr);
-            for e in t.predicate.iter_mut().chain(anns) {
+            for e in t.predicate.iter_mut().chain(&mut t.limit).chain(anns) {
                 n.expr(e);
             }
         }

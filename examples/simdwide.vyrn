@@ -1,7 +1,7 @@
 // `F64x2`.
 
 type F64x2 = Simd<Float64, 2>
-type Mask64x2 = Simd<Bool, 2>
+type Mask64x2 = SimdMask<2>
 
 import { print } from "std/io"
 

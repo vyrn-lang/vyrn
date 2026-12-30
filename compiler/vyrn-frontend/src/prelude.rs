@@ -23,9 +23,35 @@ use std::sync::OnceLock;
 mod built_in;
 #[rustfmt::skip]
 pub mod layouts;
+mod limits;
 mod methods;
 mod protocols;
 mod resizes;
+
+/// The declaration std states a `where` on its parameters with for the built-in
+/// type `k`, or `None` where it states none.
+pub fn stated(k: crate::ast::Intrinsic) -> Option<&'static TypeDecl> {
+    static READ: OnceLock<Vec<TypeDecl>> = OnceLock::new();
+    let read = || {
+        let src: String = limits::LIMITS
+            .iter()
+            .map(|(_, d)| format!("{d}\n"))
+            .collect();
+        let tokens = crate::lexer::lex(&src).expect("std's declarations lex");
+        let program = crate::parser::parse(tokens).expect("std's declarations parse");
+        program.type_decls
+    };
+    let at = limits::LIMITS.iter().position(|(n, _)| *n == k.name())?;
+    READ.get_or_init(read).get(at)
+}
+
+/// The declaration of the built-in type `name` with its `where`, as std writes it:
+/// `UInt<N: UInt32> where N == 8 || ..`. `None` where it states none.
+pub fn stated_text(name: &str) -> Option<String> {
+    let (_, d) = limits::LIMITS.iter().find(|(n, _)| *n == name)?;
+    let (head, clause) = d.strip_prefix("type ")?.split_once(" = Int64")?;
+    Some([head, clause].concat())
+}
 
 /// The language's prelude, as Vyrn source. Embedded so a bare file with no
 /// std root still gets these declarations.
@@ -2818,6 +2844,44 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
         );
         pin_table("src/prelude/built_in.rs", &fresh);
     }
+
+    /// [`limits`] is the `where` of each `intrinsic type` of std that states one,
+    /// read from source because the parser keeps none.
+    #[test]
+    fn the_limits_are_fresh() {
+        let std_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+        let mut rows = Vec::new();
+        for entry in std::fs::read_dir(&std_dir).expect("the std tree") {
+            let src =
+                std::fs::read_to_string(entry.expect("a std entry").path()).unwrap_or_default();
+            // A declaration ends at the first line that is not indented.
+            for at in src.match_indices("intrinsic type ").map(|(i, _)| i) {
+                let from = &src[at + "intrinsic type ".len()..];
+                let mut lines = from.lines();
+                let first = lines.next().unwrap_or_default();
+                let rest = lines.take_while(|l| l.starts_with(' ')).map(str::trim);
+                let text = std::iter::once(first)
+                    .chain(rest)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let Some((head, clause)) = text.split_once(" where ") else {
+                    continue;
+                };
+                let head = head.split(" {").next().unwrap_or(head);
+                let name = head.split('<').next().unwrap_or(head).to_string();
+                rows.push((name, format!("type {head} = Int64 where {clause}")));
+            }
+        }
+        rows.sort();
+        let mut out = String::from(LIMITS_HEADER);
+        for (name, text) in rows {
+            out.push_str(&format!("    ({name:?}, {text:?}),\n"));
+        }
+        out.push_str("];\n");
+        pin_table("src/prelude/limits.rs", &out);
+    }
+
+    const LIMITS_HEADER: &str = "// Written by prelude::tests::the_limits_are_fresh from the std homes.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\n/// Each `intrinsic type` whose declaration states a `where` on its parameters, by\n/// name, as the declaration a program would write.\n#[rustfmt::skip]\npub const LIMITS: &[(&str, &str)] = &[\n";
 
     /// [`layouts`] is the fields of each `intrinsic type` of std that states
     /// them, in declared order, with one index constant per field. They are

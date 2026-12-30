@@ -149,10 +149,29 @@ fn fits(bytes: u128, what: &str) -> Result<u32, String> {
     })
 }
 
+/// The bytes a value of `ty` takes in memory, or `None` past what one shape may occupy
+/// and for a type that holds itself.
+pub fn bytes_of(ty: &Type, types: &dyn Decls) -> Option<u32> {
+    ends(ty, types, 0).then_some(())?;
+    Some(shape_of(ty, types).layout().ok()?.size)
+}
+
+/// Whether the walk [`shape_of`] makes ends: no value holds another of its own type in
+/// place. The first path past 64 types answers, so a type that does costs one path.
+fn ends(ty: &Type, types: &dyn Decls, depth: u32) -> bool {
+    let inner = |t: &Type| ends(t, types, depth + 1);
+    depth < 64
+        && match &*crate::types::represented(ty, types) {
+            Type::Record(fields) => fields.iter().all(|f| inner(&f.ty)),
+            Type::Enum(vs) => vs.iter().flat_map(|v| &v.payload).all(inner),
+            t => t.as_inline().is_none_or(|(_, elem, _)| inner(elem)),
+        }
+}
+
 /// The shape of a Vyrn type: the one match from a type to a memory layout.
 /// `ty` is resolved here but not substituted; a caller inside a monomorphized
 /// body substitutes first.
-pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
+pub fn shape_of(ty: &Type, types: &dyn Decls) -> Shape {
     let leaf = Shape::Leaf;
     let words = |n: usize| vec![leaf(Leaf::I64); n];
     let st = Shape::Struct;
@@ -270,7 +289,7 @@ const WIDE: u64 = 64;
 /// and builds the layout only past its limit. A record adds 16 bytes of
 /// padding per field and at its end; a sum is its tag and at most two words
 /// per payload, because [`payload_boxed`] boxes a wider one.
-pub fn frame_bound(ty: &Type, types: &HashMap<String, TypeDecl>) -> Option<u64> {
+pub fn frame_bound(ty: &Type, types: &dyn Decls) -> Option<u64> {
     bound(ty, types, &Env::Root, 0)
 }
 
@@ -290,7 +309,7 @@ fn laid_out(d: &TypeDecl) -> &Type {
     d.sum.as_ref().map_or(&d.base, |c| &c.sum)
 }
 
-fn bound(ty: &Type, types: &HashMap<String, TypeDecl>, env: &Env<'_>, depth: u32) -> Option<u64> {
+fn bound(ty: &Type, types: &dyn Decls, env: &Env<'_>, depth: u32) -> Option<u64> {
     if depth > 64 {
         return None;
     }
@@ -310,11 +329,11 @@ fn bound(ty: &Type, types: &HashMap<String, TypeDecl>, env: &Env<'_>, depth: u32
             return bound(&decl.base, types, &Env::Root, d);
         }
         Type::Named(n) => {
-            let decl = types.get(n.as_str()).filter(|t| t.type_params.is_empty())?;
+            let decl = types.decl(n).filter(|t| t.type_params.is_empty())?;
             return bound(laid_out(decl), types, &Env::Root, d);
         }
         Type::App(Head::Decl(n), args) => {
-            let decl = types.get(n.as_str())?;
+            let decl = types.decl(n)?;
             let env = Env::Decl {
                 params: &decl.type_params,
                 args,
@@ -381,22 +400,19 @@ pub fn array_block() -> &'static Layout {
 /// The order is a function of the field set, so two record types with the same fields share
 /// one layout whatever order each declares, and a value crosses between them with no
 /// instruction (`language.md`: they are interchangeable). No member pads before another.
-pub fn in_layout_order<'a>(
-    fields: &'a [Field],
-    types: &HashMap<String, TypeDecl>,
-) -> Vec<(&'a Field, Shape)> {
+pub fn in_layout_order<'a>(fields: &'a [Field], types: &dyn Decls) -> Vec<(&'a Field, Shape)> {
     let mut members: Vec<_> = fields.iter().map(|f| (f, shape_of(&f.ty, types))).collect();
     members.sort_by(|(f, s), (g, t)| t.align().cmp(&s.align()).then_with(|| f.name.cmp(&g.name)));
     members
 }
 
 /// The slots one variant's payloads occupy, laid out consecutively.
-fn variant_slots_of(payload: &[Type], types: &HashMap<String, TypeDecl>) -> usize {
+fn variant_slots_of(payload: &[Type], types: &dyn Decls) -> usize {
     payload.iter().map(|p| payload_words(p, types)).sum()
 }
 
 /// A sum's slot count: the widest variant's.
-fn enum_slots_of(vs: &[EnumVariant], types: &HashMap<String, TypeDecl>) -> usize {
+fn enum_slots_of(vs: &[EnumVariant], types: &dyn Decls) -> usize {
     vs.iter()
         .map(|v| variant_slots_of(&v.payload, types))
         .max()

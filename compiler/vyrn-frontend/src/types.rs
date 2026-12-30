@@ -99,13 +99,6 @@ pub fn converts_open(name: &str) -> bool {
     SIZED.contains(&name)
 }
 
-/// Why `ty` is no integer: `Int<12>`. A size that names a parameter decides later.
-pub fn size_fault(ty: &Type) -> Option<crate::rules::Rule> {
-    ty.open_int()?;
-    let (_, n) = ty.int_size()?;
-    (!n.mentions_param()).then(|| crate::rules::rule!(IntSize, ty))
-}
-
 /// `Int32`.
 pub const INT32: Type = Type::IntN {
     bits: 32,
@@ -176,7 +169,7 @@ pub fn built_in_key(ty: &Type) -> Option<&'static str> {
         Type::Int => "Int64",
         Type::Float => "Float64",
         Type::Float32 => "Float32",
-        Type::App(Head::Intrinsic(Intrinsic::Simd), _) => "Simd",
+        Type::App(Head::Intrinsic(k @ (Intrinsic::Simd | Intrinsic::SimdMask)), _) => k.key(),
         Type::App(Head::Intrinsic(k @ (Intrinsic::Int | Intrinsic::UInt)), _) => k.key(),
         Type::Logger => "Logger",
         Type::App(Head::Intrinsic(Intrinsic::Stream), _) => "Stream",
@@ -2150,8 +2143,8 @@ pub fn type_const_fault(ty: &Type, types: &dyn Decls) -> Option<crate::rules::Ru
             }
         }
         fault = (fault.take())
-            .or_else(|| size_fault(t))
-            .or_else(|| crate::vector::fault(t, types));
+            .or_else(|| crate::vector::fault(t, types))
+            .or_else(|| crate::limits::fault(t, types));
     });
     fault
 }
@@ -2559,6 +2552,7 @@ pub fn instance<'a>(ty: &Type, types: &'a dyn Decls) -> Option<Cow<'a, TypeDecl>
             type_bounds: Default::default(),
             base: based(ty, types, |_| true)?,
             sum: None,
+            limit: None,
             released: false,
             ..d.clone()
         }),

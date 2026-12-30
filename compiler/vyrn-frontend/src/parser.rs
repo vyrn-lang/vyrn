@@ -1169,6 +1169,7 @@ struct TypeParts {
     type_bounds: crate::ast::Bounds,
     base: Type,
     predicate: Option<Expr>,
+    limit: Option<Expr>,
     preds: Vec<(String, Expr)>,
 }
 
@@ -1647,7 +1648,8 @@ impl<'a> Build<'a> {
                 let line = self.line();
                 self.at += 2;
                 let name = self.ident();
-                self.type_param_binder(true);
+                let (type_params, _) = self.type_param_binder(true);
+                let mark = self.scope(&type_params);
                 // The fields are read from source by `prelude::layouts`'s test, so
                 // a load allocates nothing for them.
                 if self.eat(&Tok::LBrace) {
@@ -1656,6 +1658,11 @@ impl<'a> Build<'a> {
                     }
                     self.eat(&Tok::RBrace);
                 }
+                // Read from source by `prelude::limits`'s test, as the fields are.
+                if self.eat(&Tok::Where) {
+                    self.expr();
+                }
+                self.consts.close(mark);
                 self.eat_semi();
                 program.intrinsic_types.push(IntrinsicType {
                     name,
@@ -2657,6 +2664,7 @@ impl<'a> Build<'a> {
                     proved: false,
                     written: None,
                     sum: None,
+                    limit: None,
                     released: false,
                     exported: false,
                     export_to: Vec::new(),
@@ -2682,6 +2690,7 @@ impl<'a> Build<'a> {
                 proved: false,
                 written: None,
                 sum: None,
+                limit: t.limit,
                 released: false,
                 name,
                 exported: false,
@@ -2715,6 +2724,7 @@ impl<'a> Build<'a> {
         let base = self.type_();
         let preds = self.field_preds.take().unwrap_or_default();
         let predicate = self.eat(&Tok::Where).then(|| self.expr());
+        let (limit, predicate) = crate::limits::split(predicate, &type_params);
         self.eat_semi();
         self.consts.close(mark);
         TypeParts {
@@ -2724,6 +2734,7 @@ impl<'a> Build<'a> {
             type_bounds,
             base,
             predicate,
+            limit,
             preds,
         }
     }
@@ -3625,6 +3636,12 @@ impl<'a> Build<'a> {
                     _ => Intrinsic::BoundedArray,
                 };
                 Type::App(Head::Intrinsic(k), [Arg::Type(inner), n].into())
+            }
+            "SimdMask" => {
+                self.eat(&Tok::Lt);
+                let n = self.type_arg();
+                self.eat_close();
+                Type::App(Head::Intrinsic(Intrinsic::SimdMask), [n].into())
             }
             // `Map<K, V>`: insertion-ordered. The checker enforces the key
             // rule, because a validated string type resolves to `String` only there.

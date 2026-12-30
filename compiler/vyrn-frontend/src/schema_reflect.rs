@@ -1063,20 +1063,17 @@ fn render_type_decl(t: &TypeDecl, types: &HashMap<String, TypeDecl>) -> String {
                 out.push_str(&field_text(fld, |n| types.get(n), &|t| t.to_string()));
             }
             out.push_str(" }");
-            // A cross-field `where` stays on the record declaration; dropping it would
-            // lose the validation on re-emission.
-            if let Some(pred) = &t.predicate {
-                out.push_str(" where ");
-                out.push_str(&crate::checker::pred_summary(pred));
-            }
         }
-        base => {
-            out.push_str(&base.to_string());
-            if let Some(pred) = &t.predicate {
-                out.push_str(" where ");
-                out.push_str(&crate::checker::pred_summary(pred));
-            }
-        }
+        base => out.push_str(&base.to_string()),
+    }
+    // A cross-field `where` stays on the declaration, and so does a limit of its
+    // parameters: dropping one would lose it on re-emission.
+    let clause: Vec<String> = (t.limit.iter().chain(&t.predicate))
+        .map(crate::checker::pred_summary)
+        .collect();
+    if !clause.is_empty() {
+        out.push_str(" where ");
+        out.push_str(&clause.join(" && "));
     }
     out
 }
@@ -1105,6 +1102,7 @@ pub(crate) fn field_text<'a>(
             proved: false,
             written: None,
             sum: None,
+            limit: None,
             released: false,
             base,
             predicate: Some(p),

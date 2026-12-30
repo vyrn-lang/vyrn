@@ -3532,6 +3532,9 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
+                if let Some(rule) = crate::limits::fault(ty, self) {
+                    return Err(cerr!(line; rule));
+                }
             }
             // A key implements `Hashable`: a built-in type where std/builtins
             // says so, a parameter by its bound, or a user type by its impl.
@@ -3578,7 +3581,7 @@ impl<'a> Checker<'a> {
                 for c in ty.children() {
                     self.ensure_type_exists(c, line)?;
                 }
-                let fault = crate::types::size_fault(ty).or_else(|| vector::fault(ty, self));
+                let fault = vector::fault(ty, self).or_else(|| crate::limits::fault(ty, self));
                 if let Some(rule) = fault {
                     return Err(cerr!(line; rule));
                 }
@@ -4096,6 +4099,12 @@ impl<'a> Checker<'a> {
     }
 
     fn check_type_decl_body(&self, t: &TypeDecl) -> Result<(), Diagnostic> {
+        if let Some(rule) = crate::limits::unread(t) {
+            return Err(cerr!(t.line; rule));
+        }
+        if t.limit.is_some() && !matches!(t.base, Type::Record(_) | Type::Enum(_)) {
+            return Err(cerr!(t.line, LimitAlias, name = DeclName(&t.name)));
+        }
         if t.predicate.is_some() && self.contains_fn(&t.base) {
             return Err(cerr!(t.line, FnTypeWhere));
         }
