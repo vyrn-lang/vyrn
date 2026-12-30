@@ -1479,18 +1479,6 @@ indexing needs an Array or String, found {other}
 
 `at` index must be an Int64, found {i}
 
-## StreamAddress
-
-`{name}` needs a boxed stream's address, found {at}
-
-## StreamElementContext
-
-`{name}` needs the element type from context: write `let x: {want} = {name}(a)`
-
-## StreamElementMismatch
-
-`{name}` answers a `{want}`, not {exp}
-
 ## TakesNone
 
 `{name}` takes no arguments
@@ -2994,12 +2982,6 @@ a `toJson` or `fromJson` generator wrote a `toJson` or `fromJson` call
 `{shown}` cannot import `{fenced}`, whose audience is the runtime
 
 [Example](../compiler/vyrn-cli/tests/check/foreign_c_helpers_are_fenced.vyrn)
-
-## AwayFromHome
-
-only `{home}` may call `{name}`
-
-[Example](../compiler/vyrn-cli/tests/check/a_stream_box_in_module_state_is_refused.vyrn)
 
 ## ImplAwayFromType
 

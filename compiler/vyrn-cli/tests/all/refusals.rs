@@ -1983,7 +1983,7 @@ fn the_shapes_rule_twos_unit_tests_pinned_are_still_refused() {
             "a stream producer",
             vec!["`xs` may not be stored into `fromArray(..)`: it is a `read` parameter"],
             vec![],
-            format!("fn mk(xs: Array<Int64>) -> Stream<Int64> {{ return fromArray(xs) }}{END}"),
+            format!("import {{ fromArray }} from \"std/stream\"\nfn mk(xs: Array<Int64>) -> Stream<Int64> {{ return fromArray(xs) }}{END}"),
         ),
         (
             "a projection whose root this frame owns",
@@ -3091,7 +3091,7 @@ fn a_generator_programs_must_use_refusal_names_its_module() {
     let dir = common::scratch("gen-must-use");
     std::fs::write(
         dir.join("lib.vyrn"),
-        "export gen fn g() -> Code {\n\
+        "import { fromArray } from \"std/stream\"\nexport gen fn g() -> Code {\n\
          \x20   let xs: Array<Int64> = [1, 2]\n\
          \x20   let s = fromArray(xs)\n\
          \x20   return vyrn\"export fn f() -> Int64 { return 1 }\"\n\
@@ -3107,7 +3107,7 @@ fn a_generator_programs_must_use_refusal_names_its_module() {
     )
     .expect("write host.vyrn");
     let cold = refused_cold_and_warm(&dir, &["check", "host.vyrn"]);
-    assert!(cold.starts_with("lib.vyrn:3:"), "{cold}");
+    assert!(cold.starts_with("lib.vyrn:4:"), "{cold}");
 }
 
 /// A generator program the typed judgment refuses is refused even when its
@@ -4113,7 +4113,7 @@ fn a_std_result_clause_may_not_weaken() {
     assert!(!ok, "accepted");
     assert_eq!(
         err,
-        "std/order.vyrn:217:0: `lowerBound` no longer promises `value <= xs.length`, which \
+        "std/order.vyrn:220:0: `lowerBound` no longer promises `value <= xs.length`, which \
          `laws.lock` records and a caller outside the build may rest on\n  \
          fix: `vyrn laws accept` records the weaker law\n"
     );
@@ -4199,7 +4199,7 @@ fn a_std_module_named_from_inside_std_keeps_its_laws() {
     let err = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
     assert!(!out.status.success(), "accepted");
     assert!(
-        err.starts_with("order.vyrn:217:0: `lowerBound` no longer promises"),
+        err.starts_with("order.vyrn:220:0: `lowerBound` no longer promises"),
         "{err}"
     );
 }

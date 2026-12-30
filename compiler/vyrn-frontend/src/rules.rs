@@ -858,11 +858,6 @@ rules! {
     MapKeyMismatch { key, k } "the map is keyed by {key}, but the key here is {k}";
     IndexReceiver { other } "indexing needs an Array or String, found {other}";
     IndexType { i } "`at` index must be an Int64, found {i}";
-    StreamAddress { name, at } "`{name}` needs a boxed stream's address, found {at}";
-    StreamElementContext { name, want }
-        "`{name}` needs the element type from context: \
-        write `let x: {want} = {name}(a)`";
-    StreamElementMismatch { name, want, exp } "`{name}` answers a `{want}`, not {exp}";
     TakesNone { name } "`{name}` takes no arguments";
     SwapRemoveArity { got } "`swapRemove` takes 1 argument (an index), got {got}";
     ArrayOpIndex { op, i } "`{op}` index must be an Int64, found {i}";
@@ -1521,7 +1516,6 @@ rules! {
         "`{importer}` is {from} and cannot import `{imported}`, which is {to}";
     AudienceRuntime { shown, fenced }
         "`{shown}` cannot import `{fenced}`, whose audience is the runtime";
-    AwayFromHome { name, home } "only `{home}` may call `{name}`";
     ImplAwayFromType { protocol, ty, home, key }
         "`impl {protocol} for {ty}` must be declared in `{home}`, the module that declares `{key}`";
     ImplAwayFromPackages { protocol, ty }

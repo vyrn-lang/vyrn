@@ -7,7 +7,7 @@
 //! inert (a union or a type name no signature spells), and so is a lending
 //! row's result; [`returns`] skips a lending row. A bound
 //! ([`DECODABLE`], `Show`) states a rule about a type argument.
-//! `value`, `@list` and `pullAt` allocate but have no contract, because their
+//! `value` and `@list` allocate but have no contract, because their
 //! result type is one no signature spells.
 
 use crate::ast::{
@@ -715,13 +715,6 @@ pub fn home_links_on_mention(t: &str) -> bool {
 /// key, name)`, sorted: a dot call that spells the name links the home.
 pub static TYPE_HOME_FNS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/type_home_fns.rs"));
 
-/// Each member of a protocol impl a [`TYPE_HOMES`] module with module state
-/// writes for its own type, as `(type key, name)`, sorted: a dot call that
-/// spells the name links the home where a builtin builds the type. A
-/// stateless home's member is a row of [`TYPE_HOME_FNS`].
-pub static TYPE_HOME_BUILT_FNS: &[(&str, &str)] =
-    include!(concat!(env!("OUT_DIR"), "/type_home_built_fns.rs"));
-
 fn bounded(mut f: Function, tp: &str, bound: &str) -> Function {
     f.type_bounds
         .insert(tp.to_string(), vec![Bounded::plain(bound)]);
@@ -853,10 +846,6 @@ pub struct Builtin {
     /// The index check a call makes of its operands, which a pass that proves
     /// bounds in range may remove.
     pub indexes: Option<Indexes>,
-    /// The one module that may call it, as an import specifier. The loader
-    /// refuses a call from any other module: a call that could read a value
-    /// at a type no argument fixes is trusted to that module alone.
-    pub home: Option<&'static str>,
 }
 
 /// The operands a builtin indexes with, and the check it makes of them.
@@ -918,11 +907,6 @@ fn takes_none(n: &str, _: usize, _: usize) -> Rule {
 
 fn panic_type(_: &str, _: usize, _: &Type, t: &Type) -> Rule {
     rule!(PanicType, t)
-}
-
-/// `Elem<O>`, the element type of the order parameter `O`.
-fn elem_of_o() -> Type {
-    Type::Elem(Box::new(Type::Param("O".into())))
 }
 
 fn b(name: &'static str) -> Builtin {
@@ -1036,12 +1020,6 @@ impl Builtin {
             ..self
         }
     }
-    fn home(self, spec: &'static str) -> Self {
-        Builtin {
-            home: Some(spec),
-            ..self
-        }
-    }
 }
 
 /// The rows. Completion offers a shape's methods in this order.
@@ -1060,7 +1038,6 @@ fn table() -> Vec<Builtin> {
         bits: 8,
         signed: false,
     };
-    let step = || Type::Fn(vec![Int, Int, Bool], Box::new(opt(t())));
     let lists = &[Array, ArrayN, SmallArray];
     // A method on a number that is one instruction at each type its homes
     // declare it on. Narrower integers have none: they live in an `i32` that
@@ -1300,22 +1277,6 @@ fn table() -> Vec<Builtin> {
             )
             .stops(1)
             .indexes(Indexes::Bytes),
-        // A String cut from a String at two character boundaries is valid UTF-8
-        // with no NUL, so the copy runs no check. The range is the `bytes`
-        // row's check; a cut on a continuation byte is `None`. `String.slice` in
-        // `std/strings` is the one caller, after its own checks.
-        b("stringOf")
-            .sig(row(
-                "stringOf",
-                &[],
-                &[("s", Read, str_()), ("start", Read, Int), ("end", Read, Int)],
-                opt(str_()),
-                &[],
-            ))
-            .spec(Spec::Builds)
-            .indexes(Indexes::Bytes)
-            .home("std/strings")
-            .hover("stringOf(s, start, end) -> Option<String> \u{2014} the bytes of `s` from `start` to `end` as a String, `None` where either falls on a continuation byte; only `std/strings` may call it, and `s.slice(start, end)` is the one to call"),
         // The stamped form: the site is a literal the loader wrote, which no
         // user can spell because `@panicAt` does not lex. A desugar writes it
         // with the message alone, for the loader to stamp.
@@ -1327,70 +1288,6 @@ fn table() -> Vec<Builtin> {
         b("blackBox").takes(&[1], takes_one)
             .sig(row("blackBox", &["T"], &[("x", Read, t())], t(), &[]))
             .spec(Spec::Barrier),
-        // A stream's close frees what its producer was handed (the array's
-        // buffer, or the step's capture block), so the argument is consumed.
-        // A producer builds the stream's six-word header.
-        b("fromArray")
-            .sig(row(
-                "fromArray",
-                &["T"],
-                &[("xs", Consume, arr(t()))],
-                stm(t()),
-                &[],
-            ))
-            .spec(Spec::Builds)
-            .hover("fromArray(array) -> Stream<T> \u{2014} move an array's elements into a linear stream"),
-        // The pull producer: the stream carries a cursor (`slot`, `gen`) into a
-        // slab in `std/stream`, and every `next` hands it to `step`. The runtime
-        // dispatches by the step's signature, so it must depend on the element
-        // type alone. The step's third argument, `closing`, is true exactly once,
-        // when `close` asks it to give its slot back.
-        b("fromStep")
-            .sig(row(
-                "fromStep",
-                &["T"],
-                &[
-                    ("slot", Read, Int),
-                    ("gen", Read, Int),
-                    ("step", Consume, step()),
-                ],
-                stm(t()),
-                &[],
-            ))
-            .spec(Spec::Builds)
-            .hover("fromStep(slot, generation, step) -> Stream<T> \u{2014} a stream that pulls from `step: fn(Int64, Int64, Bool) -> Option<T>` over a cursor its caller minted; `std/stream`'s `unfold` is the one to call"),
-        // The box's address is an `Int64` and says nothing of `T`, so a call
-        // anywhere but `std/stream` could read the stream at any type.
-        b("boxStream")
-            .sig(row("boxStream", &["T"], &[("s", Consume, stm(t()))], Int, &[]))
-            .spec(Spec::Effect(Int))
-            .home("std/stream")
-            .hover("boxStream(s) -> Int64 \u{2014} move a stream into one heap box and answer its address; only `std/stream` may call it, to keep a wrapper's source"),
-        // `std/order`'s `before` is the one caller: the core lowers each call
-        // into the order's key reads and compares (`vyrn_lower::core`), so no
-        // engine sees it.
-        b(crate::order::BEFORE_BUILTIN)
-            .sig(row(
-                crate::order::BEFORE_BUILTIN,
-                &["O"],
-                &[("a", Read, elem_of_o()), ("b", Read, elem_of_o())],
-                Bool,
-                &[],
-            ))
-            .home(crate::order::SPEC)
-            .hover("orderBefore(a, b) -> Bool \u{2014} whether `a` is strictly before `b` under the order `O`; `std/order`'s `before` is the one to call"),
-        // The argument is an address, so nothing is consumed; the result's
-        // stream type carries the disposal obligation.
-        b("unboxStream").takes(&[1], takes_one)
-            .sig(row("unboxStream", &["T"], &[("a", Read, Int)], stm(t()), &[]))
-            .spec(Spec::Builds)
-            .home("std/stream")
-            .hover("unboxStream(address) -> Stream<T> \u{2014} take a boxed stream back out at the annotated type; only `std/stream` may call it"),
-        b("pullAt")
-            .takes(&[1], takes_one)
-            .spec(Spec::Builds)
-            .home("std/stream")
-            .hover("pullAt(address) -> Option<T> \u{2014} one element from the stream in that box, at the annotated type; only `std/stream` may call it"),
         b("@pull").spec(Spec::Pulls),
         b("@strAppend").spec(Spec::Rebuilds),
         // The copy of a value that holds a type with an `impl Copy`, which the core
@@ -1590,6 +1487,9 @@ pub fn intrinsics() -> &'static [Function] {
         let sources = [
             include_str!("../../../std/io.vyrn"),
             include_str!("../../../std/assert.vyrn"),
+            include_str!("../../../std/stream.vyrn"),
+            include_str!("../../../std/strings.vyrn"),
+            include_str!("../../../std/order.vyrn"),
         ];
         (sources.iter())
             .flat_map(|src| {
@@ -1899,6 +1799,16 @@ pub struct IntrinsicOp {
     /// The function a generator host calls instead, which reads through the
     /// loader's resolver; `None` where the run's route serves both.
     pub gen_route: Option<&'static str>,
+    /// The check a call owes on its operands ([`indexes`]).
+    pub indexes: Option<Indexes>,
+}
+
+/// The check a call of the builtin or intrinsic `name` owes on its operands.
+pub fn indexes(name: &str) -> Option<Indexes> {
+    match builtin(name) {
+        Some(b) => b.indexes,
+        None => intrinsic_op(name)?.indexes,
+    }
 }
 
 impl IntrinsicOp {
@@ -1929,11 +1839,13 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             name,
             spec,
             gen_route: None,
+            indexes: None,
         };
         let routed = |name, run, gen_route| IntrinsicOp {
             name,
             spec: Spec::Routes(run),
             gen_route,
+            indexes: None,
         };
         let bytes = Type::array(uint(8));
         let waits = HOST_OPS.map(|name| op(name, Spec::HostWait(bytes.clone())));
@@ -1944,6 +1856,19 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("num$float64Bits", Spec::Typed(vec![Float], uint(64))),
             op("num$float64FromBits", Spec::Typed(vec![uint(64)], Float)),
             op("text$stringFromBytes", Spec::Builds),
+            // A copy with no UTF-8 check: a cut at two character boundaries is valid.
+            IntrinsicOp {
+                indexes: Some(Indexes::Bytes),
+                ..op("stringOf", Spec::Builds)
+            },
+            // A producer builds the stream's six-word header. `close` frees what the
+            // producer was handed, the array's buffer or the step's capture block. The
+            // runtime dispatches a pull by the step's signature.
+            op("fromArray", Spec::Builds),
+            op("fromStep", Spec::Builds),
+            op("boxStream", Spec::Effect(Type::Int)),
+            op("unboxStream", Spec::Builds),
+            op("pullAt", Spec::Builds),
             // `std/inline`'s `concat`: the elements of both operands, moved
             // bitwise into the result's slot. Neither operand is released.
             op("concat", Spec::Builds),
@@ -2668,7 +2593,7 @@ mod tests {
             .map(|(t, spec)| (t.to_string(), spec.to_string()))
             .collect();
         assert_eq!(built, fresh, "touch vyrn-frontend/build.rs to rerun it");
-        let (mut fresh, mut built) = (Vec::new(), Vec::new());
+        let mut fresh = Vec::new();
         for (stem, program) in std_modules() {
             if TYPE_HOMES
                 .iter()
@@ -2697,30 +2622,17 @@ mod tests {
                     let rows = (imp.methods.iter().chain(&imp.places))
                         .filter(|m| m.params.first().is_some_and(|p| p.name == "self"))
                         .map(|m| (key.to_string(), m.name.to_string()));
-                    match program.globals.is_empty() {
-                        true => fresh.extend(rows),
-                        false => built.extend(rows),
+                    if program.globals.is_empty() {
+                        fresh.extend(rows);
                     }
                 }
             }
         }
         fresh.sort();
-        built.sort();
-        let rows = |t: &[(&str, &str)]| -> Vec<(String, String)> {
-            t.iter()
-                .map(|(t, f)| (t.to_string(), f.to_string()))
-                .collect()
-        };
-        assert_eq!(
-            rows(TYPE_HOME_FNS),
-            fresh,
-            "touch vyrn-frontend/build.rs to rerun it"
-        );
-        assert_eq!(
-            rows(TYPE_HOME_BUILT_FNS),
-            built,
-            "touch vyrn-frontend/build.rs to rerun it"
-        );
+        let built: Vec<(String, String)> = (TYPE_HOME_FNS.iter())
+            .map(|(t, f)| (t.to_string(), f.to_string()))
+            .collect();
+        assert_eq!(built, fresh, "touch vyrn-frontend/build.rs to rerun it");
     }
 
     /// [`BUILT_IN`] is each impl of std whose members are intrinsic: a
@@ -3271,7 +3183,6 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
             ("args", "Array<String>"),
             ("readLine", "Option<String>"),
             ("writeStdout", "Unit"),
-            ("stringOf", "Option<String>"),
             ("moduleInterface", "ModuleInterface"),
             ("moduleCode", "ModuleCode"),
             ("contractOf", "ContractInfo"),
@@ -3280,7 +3191,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         }
         assert_eq!(of("fromJson"), "Validation<T>");
         // Held back by the module doc; giving one a row is a decision.
-        for held in ["value", "@list", "pullAt"] {
+        for held in ["value", "@list"] {
             assert!(
                 !rets.iter().any(|(k, _)| *k == held),
                 "`{held}` is held back by the audit and may not answer for a call"
@@ -3290,13 +3201,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
 
     #[test]
     fn the_census_facts_are_on_the_signatures() {
-        for (name, i) in [
-            ("@push", 1),
-            ("fromArray", 0),
-            ("fromStep", 2),
-            ("close", 0),
-            ("boxStream", 0),
-        ] {
+        for (name, i) in [("@push", 1), ("close", 0)] {
             assert_eq!(
                 capability(name, i),
                 Some(Capability::Consume),

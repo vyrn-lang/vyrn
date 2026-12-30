@@ -7,7 +7,10 @@ use crate::common;
 use common::vyrn;
 
 /// A producer, and a consumer that discharges a stream in expression position.
-const FEED: &str = "fn feed() -> Stream<Int64> { let xs: Array<Int64> = [1, 2] return fromArray(xs) } fn drain(s: consume Stream<Int64>) -> Int64 { let mut t = 0 for v in s { t = t + v } return t } ";
+/// The import of [`FEED`].
+const IMPORT: &str = "import { fromArray } from \"std/stream\"\n";
+
+const FEED: &str = "import { fromArray } from \"std/stream\"\nfn feed() -> Stream<Int64> { let xs: Array<Int64> = [1, 2] return fromArray(xs) } fn drain(s: consume Stream<Int64>) -> Int64 { let mut t = 0 for v in s { t = t + v } return t } ";
 
 /// A combinator spelled locally: nothing in the compiler knows about std/stream, and
 /// nothing has to.
@@ -23,8 +26,8 @@ fn run(src: &str) -> Result<(), String> {
     verdict(vyrn().arg("check").arg(&path))
 }
 
-/// [`run`] over `src` as `std/stream` itself, the one module that may call the box
-/// builtins: a copy of `std/` whose `stream.vyrn` is `src`.
+/// [`run`] over `src` inside `std/stream`, the one module that sees the box intrinsics: a
+/// copy of `std/` whose `stream.vyrn` ends with `src`.
 fn run_as_stream(src: &str) -> Result<(), String> {
     let std_dir = common::scratch("mustuse-std").join("std");
     std::fs::create_dir_all(&std_dir).expect("create the std copy");
@@ -37,7 +40,9 @@ fn run_as_stream(src: &str) -> Result<(), String> {
         }
     }
     let path = std_dir.join("stream.vyrn");
-    std::fs::write(&path, src).expect("write the program");
+    let module = std::fs::read_to_string(&path).expect("read std/stream");
+    let src = src.replace(IMPORT, "");
+    std::fs::write(&path, format!("{module}\n{src}\n")).expect("write the program");
     verdict(vyrn().arg("check").arg(&path).env("VYRN_STD", &std_dir))
 }
 
@@ -89,7 +94,7 @@ fn a_stepped_producer_carries_the_same_obligation() {
     // program is type-checked.
     const STEP: &str = "fn tick(slot: Int64, gen: Int64, closing: Bool) -> Option<Int64> { \
                         if closing { return None } return Some(slot + gen) } ";
-    let e = run(&format!(
+    let e = run_as_stream(&format!(
         "{STEP} fn main() -> Int64 {{ let s = fromStep(0, 1, tick) return 0 }}"
     ))
     .unwrap_err();
@@ -97,7 +102,7 @@ fn a_stepped_producer_carries_the_same_obligation() {
         e.contains("`s` is a `Stream<Int64>` and is never disposed"),
         "{e}"
     );
-    assert!(run(&format!(
+    assert!(run_as_stream(&format!(
         "{STEP} fn main() -> Int64 {{ let s = fromStep(0, 1, tick) close(s) return 0 }}"
     ))
     .is_ok());
@@ -407,7 +412,7 @@ fn a_must_use_obligation_follows_ownership() {
         ),
         (
             "s2",
-            "fn drain(s: Stream<Int64>) -> Int64 { let mut t = 0 for v in s { t = t + v } \
+            "import { fromArray } from \"std/stream\"\nfn drain(s: Stream<Int64>) -> Int64 { let mut t = 0 for v in s { t = t + v } \
              return t } fn main() -> Int64 { let xs: Array<Int64> = [1, 2] \
              let s = fromArray(xs) let n = drain(s) close(s) return n }"
                 .to_string(),
@@ -423,7 +428,7 @@ fn a_must_use_obligation_follows_ownership() {
         ),
         (
             "s7",
-            "fn drain(s: Stream<Int64>) -> Int64 { let mut t = 0 for v in s { t = t + v } \
+            "import { fromArray } from \"std/stream\"\nfn drain(s: Stream<Int64>) -> Int64 { let mut t = 0 for v in s { t = t + v } \
              return t } fn main() -> Int64 { let xs: Array<Int64> = [1, 2] \
              return drain(fromArray(xs)) }"
                 .to_string(),

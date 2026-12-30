@@ -600,7 +600,7 @@ pub fn name(program: &mut Program) -> Vec<(usize, Rule)> {
     // A function's own `Order` parameters are orders in its signature,
     // clauses and body.
     let mut param_orders = HashMap::new();
-    for f in &mut program.functions {
+    for f in (program.functions.iter_mut()).chain(program.intrinsics.iter_mut().flatten()) {
         let b = f.type_bounds.clone();
         let mut written: Vec<Order> = Vec::new();
         crate::ctor::each_type_of(f, &mut |t, line| {

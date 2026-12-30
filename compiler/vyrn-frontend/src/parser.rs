@@ -129,17 +129,13 @@ impl Skimmed {
     }
 
     /// Every identifier a skimmed body spells, and `.f` for each function `f`
-    /// of a language type's `impl` ([`crate::prelude::TYPE_HOME_FNS`],
-    /// [`crate::prelude::TYPE_HOME_BUILT_FNS`]) it calls after a `.`, as a
+    /// of a language type's `impl` ([`crate::prelude::TYPE_HOME_FNS`]) it calls after a `.`, as a
     /// dot call or a `T.f` call does. A field of its name (`bd.fold`) is no
     /// call, so it is no `.f`. Where the receiver's spelling fixes its type `T`
     /// and `T`'s own `impl` declares `f`, it is `T.f`: `T` itself, and `self`
     /// in an `impl` of `T`.
     pub fn idents(&self) -> HashSet<String> {
-        let homes = crate::prelude::TYPE_HOME_FNS
-            .iter()
-            .chain(crate::prelude::TYPE_HOME_BUILT_FNS);
-        let home_fn = |s: &str| homes.clone().any(|(_, f)| *f == s);
+        let home_fn = |s: &str| (crate::prelude::TYPE_HOME_FNS.iter()).any(|(_, f)| *f == s);
         let mut out = HashSet::new();
         let mut buf = String::new();
         for (_, _, range, head) in &self.bodies {

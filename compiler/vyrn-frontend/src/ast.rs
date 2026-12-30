@@ -3176,8 +3176,8 @@ impl Type {
     /// and [`crate::codec`] that every variant has one wire verdict.
     pub const VARIANTS: &'static [&'static str] = &[
         "Int", "IntN", "Float", "Float32", "Bool", "Unit", "Named", "Literal", "Union", "Record",
-        "Omit", "Pick", "Merge", "Partial", "Enum", "Param", "App", "Order", "Elem", "Fn",
-        "Lazy", "Never", "Err",
+        "Omit", "Pick", "Merge", "Partial", "Enum", "Param", "App", "Order", "Elem", "Fn", "Lazy",
+        "Never", "Err",
     ];
 
     /// Returns the variant's name. The `match` fails to compile when a variant

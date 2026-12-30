@@ -542,6 +542,7 @@ num	float32FromBits
 openapi	openapi
 option	isSome
 option	isNone
+order	orderBefore
 order	before
 order	sorted	-> value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1]))	-> !value ==> any(k in 1..xs.length, before<O>(xs[k], xs[k - 1]))
 order	strict	-> value ==> all(k in 1..xs.length, before<O>(xs[k - 1], xs[k]))	-> !value ==> any(k in 1..xs.length, !before<O>(xs[k - 1], xs[k]))
@@ -796,6 +797,11 @@ static	writeStatic
 storage	loadFile
 storage	loadFileOr
 storage	writeAtomic
+stream	fromArray
+stream	fromStep
+stream	boxStream
+stream	unboxStream
+stream	pullAt
 stream	cursorGet
 stream	cursorSet
 stream	unfold
@@ -805,6 +811,7 @@ stream	keep
 stream	keptNext
 stream	keptEnd
 stream	Stream.close
+strings	stringOf
 strings	validUtf8
 sum	sum
 symbolmap	symbol

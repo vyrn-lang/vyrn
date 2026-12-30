@@ -1,5 +1,6 @@
 // `Stream<T>`.
 
+import { fromArray } from "std/stream"
 import { print } from "std/io"
 
 fn feed(n: Int64) -> Stream<Int64> {

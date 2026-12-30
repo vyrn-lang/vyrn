@@ -1,5 +1,6 @@
-// `fromArray` and `fromStep` take their argument.
+// `fromArray` and `unfold` take their argument.
 
+import { Cursor, fromArray, unfold } from "std/stream"
 import { print } from "std/io"
 
 fn named() -> Int64 {
@@ -27,13 +28,8 @@ fn mk() -> Array<Int64> {
 fn stepped() -> Int64 {
     let each = 7
     let mut left = 3
-    let run: fn(Int64, Int64, Bool) -> Option<Int64> = (slot, gen, closing) -> {
-        if closing {
-            return None
-        }
-        return Some(each)
-    }
-    let s = fromStep(0, 0, run)
+    let run: fn(Cursor) -> Option<Int64> = c -> Some(each)
+    let s = unfold(0, run)
     let mut sum = 0
     for v in s {
         sum = sum + v

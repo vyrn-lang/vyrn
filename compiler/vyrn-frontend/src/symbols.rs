@@ -1838,11 +1838,8 @@ pub fn completions(analysis: &Analysis) -> Vec<Completion> {
         }));
     }
     // A builtin a call names bare (`toJson`, `args`), by the contract hover
-    // shows. One with a home is left out, as an `export to` is.
-    for b in crate::prelude::builtins()
-        .iter()
-        .filter(|b| b.home.is_none())
-    {
+    // shows.
+    for b in crate::prelude::builtins() {
         if let (Some(f), false) = (&b.sig, b.name.starts_with('@')) {
             out.push(Completion {
                 label: b.name.to_string(),

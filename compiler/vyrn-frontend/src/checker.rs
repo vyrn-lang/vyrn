@@ -9378,36 +9378,6 @@ impl<'a> Checker<'a> {
             }
             return Ok(item.clone());
         }
-        // `boxStream(s)` moves a stream into a heap box and answers its address,
-        // `unboxStream(a)` takes it back out, `pullAt(a)` pulls one element;
-        // `std/stream` builds its lazy combinators on them. The address is an
-        // `Int64` (no pointers), and `unboxStream` of anything else traps.
-        // `movecheck` reads box as a disposal and unbox as an acquisition, so
-        // a chain that fails to close its source does not compile.
-        if name == "unboxStream" || name == "pullAt" {
-            let at = self.expr(&args[0], scope, Some(&Type::Int), fn_ret)?;
-            let at = self.base(&at);
-            if !matches!(at, Type::Err) && at != Type::Int {
-                return Err(cerr!(line, StreamAddress, name, at));
-            }
-            // The address says nothing of its element type, so the context must.
-            let want = if name == "unboxStream" {
-                "Stream<T>"
-            } else {
-                "Option<T>"
-            };
-            let Some(exp) = expected else {
-                return Err(cerr!(line, StreamElementContext, name, want));
-            };
-            let ok = match name {
-                "unboxStream" => self.base(exp).stream_of().is_some(),
-                _ => crate::types::option_payload(&self.base(exp)).is_some(),
-            };
-            if !ok {
-                return Err(cerr!(line, StreamElementMismatch, name, want, exp));
-            }
-            return Ok(exp.clone());
-        }
         if name == "@pop" {
             let elem = self.mut_array_receiver(&args[0], scope, line, "pop", fn_ret)?;
             self.record_modify_place(&args[0], scope, fn_ret, line);

@@ -10689,8 +10689,8 @@ impl<'a> Builder<'a> {
         let named = stat.and_then(|f| self.static_member(f, name));
         // A bound's member is asked before any function: `T.read(..)` never means
         // a `fn read` the program declares.
-        let bounded = (stat.filter(|_| named.is_none()))
-            .and_then(|f| self.bounded_member(name, f, None));
+        let bounded =
+            (stat.filter(|_| named.is_none())).and_then(|f| self.bounded_member(name, f, None));
         let name = named.as_ref().map_or(name, |(f, _)| f.as_str());
         let decls = self.proto.types();
         let via = match dest {
@@ -11405,6 +11405,8 @@ impl<'a> Builder<'a> {
                         AtRead::of(p.capability).map_or(value, |r| Target::Param(n, r))
                     }
                     Some(_) => value,
+                    // An intrinsic keeps the function it consumes, so it takes a value.
+                    None if f.is_intrinsic && p.capability == Capability::Consume => value,
                     None if self.concrete_fn(v) => Target::Fn(v.clone()),
                     None if self.declared(v).is_some() => return Vec::new(),
                     // Module state.

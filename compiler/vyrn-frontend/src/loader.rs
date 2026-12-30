@@ -1065,87 +1065,6 @@ fn runtime_fence(
     )))
 }
 
-/// Refuses each call of a builtin with a [`crate::prelude::Builtin::home`] in
-/// a module other than that home. Identity is by resolved path, as at the
-/// [`runtime_fence`]. Runs after [`parse_reached`], so it sees every body the
-/// link keeps.
-fn away_from_home(
-    modules: &[Module],
-    root_key: &str,
-    opts: &LoadOptions,
-    real_paths: &mut HashMap<String, Option<String>>,
-) -> Vec<Diagnostic> {
-    let homed: Vec<_> = (crate::prelude::builtins().iter())
-        .filter_map(|b| Some((b.name, b.home?)))
-        .collect();
-    let mut out = Vec::new();
-    for m in modules {
-        // A name the module declares or imports is not the builtin's.
-        let imports = &m.program.imports;
-        let own = |n: &str| {
-            (imports.iter().flat_map(|i| &i.names)).any(|i| i.local() == n)
-                || decls(&m.program).any(|d| d.name == n)
-        };
-        let mut calls = Vec::new();
-        let mut visit = |e: &Expr| {
-            if let Expr::Call {
-                name, line, args, ..
-            } = e
-            {
-                // `ns.f(x)` calls what the module bound to `ns` exports.
-                let of = |v: &Expr| match v {
-                    Expr::Var { name, .. } => {
-                        (imports.iter()).any(|i| i.namespace.as_deref() == Some(name.as_str()))
-                    }
-                    _ => false,
-                };
-                let mut homed = homed.iter().filter(|_| !args.first().is_some_and(of));
-                if let Some(&h) = homed.find(|(n, _)| *n == name.as_str()) {
-                    calls.push((h, *line, e.col()));
-                }
-            }
-            true
-        };
-        let p = &m.program;
-        let methods = p
-            .impls
-            .iter()
-            .flat_map(|im| im.methods.iter().chain(&im.places));
-        for f in p.functions.iter().chain(methods) {
-            if let Some(b) = f.body.written() {
-                crate::ast::each_expr(b, &mut visit);
-            }
-        }
-        for t in p.tests.iter().chain(&p.benches) {
-            crate::ast::each_expr(&t.body, &mut visit);
-        }
-        let predicates = p.type_decls.iter().filter_map(|t| t.predicate.as_ref());
-        let defaults = p
-            .contracts
-            .iter()
-            .flat_map(|c| &c.members)
-            .filter_map(|m| m.default());
-        for e in (p.globals.iter().map(|g| &g.init))
-            .chain(predicates)
-            .chain(defaults)
-        {
-            crate::ast::each_expr_in(e, &mut visit);
-        }
-        for ((name, home), line, col) in calls {
-            if own(name) {
-                continue;
-            }
-            let at_home = resolve_spec(home, &m.key, opts)
-                .is_ok_and(|k| same_file(&m.key, &k, opts, real_paths));
-            if !at_home {
-                let d = load_error(&m.key, root_key, line, rule!(AwayFromHome, name, home));
-                out.push(Diagnostic { col, ..d });
-            }
-        }
-    }
-    out
-}
-
 /// Refuses an impl of `MustUse`, `Owned` or `Copy` outside the module that
 /// declares its type. The kernel reads these three in every body that holds
 /// the type, the declaring module's included, so a foreign impl would change
@@ -2882,10 +2801,6 @@ fn load_modules(
     let read = parse_reached(&mut w.modules, opts, resolver, &mut w.inputs);
     if let Err(diags) = read.and_then(|()| cite(&mut w.modules)) {
         return Err(failed(diags, w.origins));
-    }
-    let away = away_from_home(&w.modules, &root_key, opts, &mut w.real_paths);
-    if !away.is_empty() {
-        return Err(failed(away, w.origins));
     }
 
     // The floor. Last, so it walks everything the artifact links,
@@ -9007,39 +8922,11 @@ fn link(
 /// `T.f(..)` call or whose `impl T { .. }` answers a name a dot call spells
 /// or a cut body holds ([`crate::prelude::TYPE_HOME_FNS`]). A dot call whose
 /// receiver's syntax fixes another home's type ([`Keys::receiver`]) links
-/// only that home, because a home implements only its own types. A home's
-/// protocol member ([`crate::prelude::TYPE_HOME_BUILT_FNS`]) links it only
-/// where some module also calls a builtin that builds its type.
+/// only that home, because a home implements only its own types.
 fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
     let mut heads = Vec::new();
     let keys = Keys::declared(modules);
     let homed = |k: &str| crate::prelude::TYPE_HOMES.iter().any(|(t, _)| *t == k);
-    // The homes some builtin call builds a value of, and those whose
-    // protocol member a dot call spells.
-    let (mut built, mut dotted_impl) = (Vec::new(), Vec::new());
-    let mut note = |name: &str, dot: bool| {
-        let add = |set: &mut Vec<&'static str>, t| {
-            if !set.contains(&t) {
-                set.push(t);
-            }
-        };
-        if dot {
-            for (t, _) in (crate::prelude::TYPE_HOME_BUILT_FNS.iter()).filter(|(_, f)| *f == name) {
-                add(&mut dotted_impl, *t);
-            }
-            return;
-        }
-        // Only a container a builtin builds has a home of this kind.
-        let Some(Type::App(Head::Intrinsic(k), _)) =
-            crate::prelude::signature(name).map(|f| &f.ret)
-        else {
-            return;
-        };
-        let k = k.name();
-        if let Some((t, _)) = crate::prelude::TYPE_HOMES.iter().find(|(t, _)| *t == k) {
-            add(&mut built, *t);
-        }
-    };
     for m in modules {
         let p = &m.program;
         let fns = (p.functions.iter())
@@ -9051,14 +8938,6 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
             .filter_map(|f| Some((Some(f), f.body.written()?)));
         let tests = (p.tests.iter().chain(&p.benches)).map(|t| (None, &t.body));
         let mut visit = |f: Option<(&Function, &Block)>, e: &Expr| {
-            if let Expr::Call {
-                form: CallForm::Plain,
-                name,
-                ..
-            } = e
-            {
-                note(name, false);
-            }
             let Expr::Call {
                 form: CallForm::Method | CallForm::Protocol(_),
                 name,
@@ -9069,7 +8948,6 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
                 return true;
             };
             let name = crate::prelude::method_surface(name);
-            note(name, true);
             let head = match args.first() {
                 Some(Expr::Var { name, .. }) => Some(name.as_str()),
                 _ => None,
@@ -9116,12 +8994,6 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
         }
         // A cut body is not parsed yet: a home's function it spells after a
         // `.` may be a dot call of it.
-        for n in m.cut.iter().flat_map(|c| c.mentions.iter()) {
-            match n.split_once('.') {
-                Some((_, f)) => note(f, true),
-                None => note(n, false),
-            }
-        }
         let dotted =
             (m.cut.iter()).flat_map(|c| c.mentions.iter().filter_map(|n| n.split_once('.')));
         for (of, f) in dotted {
@@ -9131,11 +9003,6 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
                     heads.push(*t);
                 }
             }
-        }
-    }
-    for t in dotted_impl.into_iter().filter(|t| built.contains(t)) {
-        if !heads.contains(&t) {
-            heads.push(t);
         }
     }
     heads.retain(|t| crate::prelude::home_links_on_mention(t));

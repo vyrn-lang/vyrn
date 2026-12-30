@@ -209,6 +209,7 @@ fn main() -> Int64 {
     print(given)
     return n + second.id + f(1) + doubled
 }
+import { fromArray } from "std/stream"
 import { print } from "std/io"
 "#;
 
@@ -2715,7 +2716,7 @@ import { print } from "std/io"
 // and a stream closed unread.
 #[test]
 fn a_stream_releases_each_element_once() {
-    let src = r#"import { merge } from "std/stream"
+    let src = r#"import { fromArray, merge } from "std/stream"
 
 type R = { name: String, n: Int64 }
 
