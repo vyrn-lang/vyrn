@@ -25,6 +25,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use crate::lanes::{Nest, Reads, Windows};
 use vyrn_frontend::ast::{BinOp, Capability, Function, Type, TypeDecl};
 use vyrn_frontend::prelude::{self, Indexes, Role};
 use vyrn_frontend::trap::Rule;
@@ -72,12 +73,18 @@ pub struct Types<'a> {
 
 /// Inserts the check rows of `body` and of every lambda body it holds.
 pub fn state(body: &mut Body, tys: &Types<'_>) {
+    // Only a `Lanes` loop asks what a name reads.
+    let lanes = vyrn_frontend::core::rows(&body.stmts)
+        .any(|(s, _)| matches!(s, St::Loop { lanes: Some(_), .. }));
+    let reads = lanes.then(|| crate::lanes::reads(body)).unwrap_or_default();
     let mut stmts = std::mem::take(&mut body.stmts);
     let mut lines = BTreeMap::new();
     let none = BTreeSet::new();
     let exits = Exits {
         broken: &none,
         continued: &none,
+        lanes: None,
+        reads: &reads,
     };
     let mut moves = Moves::new();
     let mut fresh = Vec::new();
@@ -164,8 +171,17 @@ fn list(
             }
             _ => 0,
         };
+        let lanes: Vec<_> = (exits.lanes.iter())
+            .flat_map(|n| n.each())
+            .flat_map(|w| guards.iter().map(move |(_, g)| (w, g)))
+            .filter_map(|(w, g)| match g {
+                Guard::Index(base, i) => w.guard(body, base, i),
+                _ => None,
+            })
+            .collect();
         let guards = (guards.into_iter())
             .map(|(r, g)| (Raises::Row(r), g))
+            .chain(lanes)
             .chain(ruled.map(|g| (ruling(body, tys, &g), g)))
             .chain(returned.into_iter().flatten());
         let span = s.span(&body.names);
@@ -183,9 +199,22 @@ fn list(
             St::Loop { body: b, .. } if depends => looped(b, &after),
             _ => Names::new(),
         };
+        let windows = match &s {
+            St::Loop {
+                body: b,
+                lanes: Some(l),
+                ..
+            } => Some(Nest {
+                windows: Windows::of(body, exits.reads, *l, b),
+                outer: exits.lanes,
+            }),
+            _ => None,
+        };
         let inner = Exits {
             broken: &after,
             continued: &head,
+            lanes: windows.as_ref().or(exits.lanes),
+            reads: exits.reads,
         };
         match &mut s {
             St::If { then, els, .. } => {
@@ -299,6 +328,10 @@ fn moved(body: &Body, s: &St, moves: &mut Moves) {
 struct Exits<'a> {
     broken: &'a Names,
     continued: &'a Names,
+    /// The arrays the turns of an enclosing `Lanes` loop write.
+    lanes: Option<&'a Nest<'a>>,
+    /// The place each name reads, where the frame has a `Lanes` loop.
+    reads: &'a Reads,
 }
 
 /// The names live before `s`, where `after` is live after it: read on some
@@ -343,10 +376,13 @@ fn live_list(ss: &[St], after: &Names, exits: &Exits<'_>) -> Names {
 /// within as many turns as the body has names.
 fn looped(b: &[St], after: &Names) -> Names {
     let mut head = Names::new();
+    let reads = Reads::new();
     loop {
         let exits = Exits {
             broken: after,
             continued: &head,
+            lanes: None,
+            reads: &reads,
         };
         let mut next = live_list(b, &head, &exits);
         next.extend(head.iter().copied());

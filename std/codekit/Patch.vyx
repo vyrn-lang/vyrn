@@ -9,10 +9,12 @@ props {
     split: Bool = false,
     /// The palette, one of `code.json`'s, or "" for the page's.
     palette: String = "",
+    /// The svg of each file that has an icon of its own, by path.
+    icons: Map<String, String> = [:],
 }
 </script>
 <template>
-<Inks :palette="palette"><div class="patch"><div class="side"><p>{{ counted(files.length, "file") }} <span class="more">+{{ countIn(files, '+') }}</span> <span class="less">−{{ countIn(files, '-') }}</span></p><FileTree label="Files changed" :nodes="patchTree(files)" to="#" filter="Filter files"/></div><div class="list"><div v-for="f in files" :key="f.name" class="one" :id="diffId(f.name)"><Diff :diff="f" :split="split"/></div></div></div></Inks>
+<Inks :palette="palette"><div class="patch"><div class="side"><p>{{ counted(files.length, "file") }} <span class="more">+{{ countIn(files, '+') }}</span> <span class="less">−{{ countIn(files, '-') }}</span></p><FileTree label="Files changed" :nodes="patchTree(files)" to="#" filter="Filter files" :icons="icons"/></div><div class="list"><div v-for="f in files" :key="f.name" class="one" :id="diffId(f.name)"><Diff :diff="f" :split="split" :icons="icons"/></div></div></div></Inks>
 </template>
 <style>
 .patch { display: grid; grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr); gap: 1rem; align-items: start; }

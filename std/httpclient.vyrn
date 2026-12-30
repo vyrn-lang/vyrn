@@ -20,9 +20,9 @@ type Idle = { origin: String, wire: Wire, since: Int64 }
 
 let mut idle: Array<Idle> = []
 
-/// How long a connection may wait for a request, in milliseconds.
+/// How long a connection may wait for a request, in nanoseconds: a minute.
 fn idleLimit() -> Int64 {
-    return 60000
+    return 60000000000
 }
 
 /// How many connections may wait.

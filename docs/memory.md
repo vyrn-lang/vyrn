@@ -64,6 +64,16 @@ A value that holds a type with a release and no `impl Copy`, such as a
 holds where a copy is made for you: a closure that outlives its call, `m.keys()`
 and `for k in m`.
 
+Write an `impl Copy` that answers a value equal to its receiver. `parMap` and
+the other functions of `std/par` hand each job a copy where they run on workers
+and the value itself where they do not, so a copy that answers another value
+gives the two runs different results.
+
+The end of a value calls `release`, and the copy of a value calls the `copy` of
+its parts, with no call written. So neither may wait there: do what waits in a
+function that takes the value with `consume`, and write `await part.copy()` for
+a part whose copy waits.
+
 Every move diagnostic ends with a menu of `fix:` lines. `vyrn fix <file>`
 applies the one entry that is an edit, `.copy()`. It refuses the others,
 because each is a decision about ownership.
@@ -191,11 +201,24 @@ consume s { .. }` takes `s`, and each binder is owned. A refutable `let`
 (`let Node(l, r) = t`) binds in the enclosing scope and traps when the
 variant does not match; its binders borrow as a `match` arm's do.
 
+An `if`, a `match` or a `??` may read a place on one side and make a value on
+the other: `(m[k] ?? []).length`, `for x in m[k] ?? []`, `if c { p } else {
+make() }`. The result is a borrow, as if both sides read a place. The function
+owns the made value: it releases the value where the block ends, or as soon as
+the expression is done if its result owns no memory, such as a number. Write
+`m[k].copy() ?? []` for a value to keep or change.
+
 A value read out of a place is an alias of that place. `let a = b.xs[0]`
 followed by a store of `a`, or by `consume a.name`, is refused, because `b.xs`
 still owns the element. `let a = consume b.f` takes the field instead.
 So is `xs[0] = xs[1]`, even where the two indices are equal; the fix is
 `xs[1].copy()`.
+A change through such a name is refused too: after `let mut u = users[0]`, a
+store `u.age = 1`, or a call `birthday(u)` with a `modify` parameter, would
+change `users`. Write `let mut u = users[0].copy()` if the change is for `u`
+alone, and `users[0].age = 1` if it is for the array. A value that owns no
+memory, such as an `Int64` or a record of numbers, is copied by the `let`, so
+`u` may change.
 A `let mut` name that owns its value stays an owner: `s = xs[1]` stores a copy
 and releases the value `s` held.
 A store into a `modify` parameter name releases the value the slot held and
@@ -236,6 +259,16 @@ that takes `x` are allowed, and the block's exit releases the parts left one
 by one, without the declared release. Elsewhere both are refused: take the
 part out through a function of the type's module, or move the release onto the
 part.
+
+A union releases the value of the case it holds, by that case's own release if
+it has one. With `type Conn = Idle | Socket` and an `impl Owned for Socket`, a
+`Conn` that holds a `Socket` closes it wherever the `Conn` ends.
+
+A pattern on a value with its own release, or on a union with such a case,
+reads the value unless `consume` is written: `match open() { Socket(fd) => .. }`
+closes the socket after the `match`. `match consume s` and `let Socket { fd } =
+consume s` take it apart, so its release does not run, and only the module of
+`Socket` may write them.
 
 A release takes `self` apart: `consume self.field` takes a part, and one
 `match consume self` takes a union. Every other move of `self` is refused, and
@@ -283,6 +316,95 @@ outside current again, and the resume swaps the region's back. Its closing
 brace, a `break`, a `continue` and a cancellation free its arena; a `return`
 hands its chunks to the arena outside, as a `return` out of any region carries
 its blocks out.
+
+## A region can use your own allocator
+
+`region in a { .. }` takes its memory from `a`. Everything allocated until the
+closing brace comes from there: strings, arrays, maps, and what called
+functions allocate.
+
+```vyrn
+import { print } from "std/io"
+import { Bump, Places, units } from "std/places"
+
+fn page(rows: Int64) -> String {
+    let mut out = ""
+    for i in 0..rows {
+        out = out + "<li>\{i}</li>"
+    }
+    return out
+}
+
+fn main() -> Int64 {
+    let mut memory = Bump.of(units(1000000))
+    for request in 1..4 {
+        region in memory {
+            print("\{page(request * 100).byteLength}")
+        }
+    }
+    return 0
+}
+```
+
+Each request has one million bytes at most. A request that needs more ends the
+program with `a region's allocator has no room for a block`.
+
+`std/places` has two allocators. `Bump` never reuses memory before the region
+ends. `FreeLists` uses freed blocks again. To write your own, implement
+`Places`:
+
+```vyrn
+import { print } from "std/io"
+import { Places } from "std/places"
+
+/// Places each block before the one before it.
+type Down = { size: Int64, low: Int64 }
+
+impl Places for Down {
+    fn room(self) -> Int64 {
+        return self.size
+    }
+
+    fn place(modify self, units: Int64) -> Option<Int64> {
+        if units > self.low {
+            return None
+        }
+        self.low = self.low - units
+        return Some(self.low)
+    }
+
+    fn free(modify self, at: Int64, units: Int64) {}
+
+    fn reset(modify self) {
+        self.low = self.size
+    }
+}
+
+fn main() -> Int64 {
+    let mut a = Down { size: 1000, low: 0 }
+    region in a {
+        let names = ["Ada", "Grace"]
+        print("\{names[0]} and \{names[1]}")
+    }
+    return 0
+}
+```
+
+An allocator chooses numbers, not addresses. The runtime owns the memory and
+checks each choice before it uses it. If a block would lie over one in use or
+outside the room, the program ends with a message, so a wrong allocator cannot
+damage another value.
+
+A value may leave its region. The region's memory is freed after the region has
+ended and the last value from it is freed. One small value you keep therefore
+holds all of that memory.
+
+- The allocator is a local variable or a `modify` parameter, and nothing inside
+  the region may use it.
+- The region may not hold an `await`.
+- The allocator's functions may not print, read files or have any other effect.
+- A block costs more than one from the heap, because each asks your code. Use a
+  region to limit memory or to keep one job's memory apart, not for speed.
 
 ## The compiler places every release
 

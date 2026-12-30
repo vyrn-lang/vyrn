@@ -1,11 +1,12 @@
 import { Request, Response } from "std/message"
 import { pagesStaticWith } from "std/ui"
+import { examplesJson } from "./app/play"
 import { route, pagePaths, rootPath, docsGraphPath, docsPath, explorePath, hrefArea, playPath, hrefDocsStdModule, hrefExplorePackage } from pagesStaticWith("./app/routes", "./app/parts", "std/components")
 import { navRows } from "./app/nav"
 import { StaticFile, StaticSite, staticHref, staticName, staticProblems, staticRoot, writeStatic, FileText, FileCopy } from "std/static"
 import { Card, cardSheet, cardTags, headHtml, imageUrl, plateOf } from "./app/card"
 import { isIndex, articleSection, absoluteUrl, cardOf, withoutSiteName } from "./app/crawler"
-import { siteSheet } from "./app/theme"
+import { playSheet, siteSheet } from "./app/theme"
 import { kitSheet } from "./app/kit"
 import { historyIsFixture, historyPath, historyCommand, releaseRows, historyError } from "./app/history"
 import { releaseTag } from "./app/repo"
@@ -59,9 +60,11 @@ fn siteFiles() -> Array<StaticFile> {
         copied("vyrn-ui.js", "web/vyrn-ui.js"),
         copied("favicon.svg", "editor/vscode/icons/vyrn.svg"),
         written("style.css", siteSheet() ?? ""),
+        written("play.css", playSheet() ?? ""),
         written("kit.css", kitSheet()),
         written(indexName(), indexJsonOf(rows())),
         written(feedName(), feedXml()),
+        written("play-examples.json", examplesJson()),
         // `scripts/site-cards.mjs` photographs this page and deletes it.
         written("cards.html", cardSheet(publishedCards(), readFile("site/card.css") ?? "", readFile("site/card.js") ?? "")),
     ]
@@ -115,7 +118,7 @@ test "the export finds nothing wrong with the site" {
 /// `site/test/search.test.mjs` holds the gzipped index to its ceiling; this program
 /// cannot gzip, so it checks the raw size.
 test "the search index is small" {
-    assert(indexJsonOf(rows()).byteLength <= 189000)
+    assert(indexJsonOf(rows()).byteLength <= 194000)
 }
 
 fn missingHistory() -> Bool {

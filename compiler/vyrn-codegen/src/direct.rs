@@ -20,6 +20,8 @@
 //! - An aggregate `if`-expression has no value to leave on the stack, so its slot is allocated
 //!   before the branch and each arm copies into it.
 
+mod turns;
+
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -31,11 +33,14 @@ use vyrn_frontend::ast::*;
 use vyrn_frontend::core::check::{integer_rule, Check, Guard, Raises, Verdict};
 /// The core's statements and values.
 use vyrn_frontend::core::{
-    Arg, Arm, Await, BorrowKind, Callee, Ctor, Lit, Name, NameInfo, NotOwned, Op, Rhs, St, Target,
-    Test, Use, Val,
+    Arg, Arm, Await, BorrowKind, Callee, Ctor, Lit, Memory, Name, NameInfo, NotOwned, Op, Rhs, St,
+    Target, Test, Use, Val,
 };
 use vyrn_frontend::gen::GenError;
-use vyrn_frontend::loader::{RtWord, RuntimeCalls, RUNTIME_CALLS, TASK_PREFIX};
+use vyrn_frontend::loader::{
+    RtWord, RuntimeCalls, HEAP_FREE, HEAP_KEEPERS, HEAP_MALLOC, PLACES_ALLOCATE, PLACES_CLOSE,
+    PLACES_PREFIX, PLACES_RELEASE, RUNTIME_CALLS, TASK_PREFIX,
+};
 use vyrn_frontend::own::DropKind;
 /// Shared with `vyrn-lower` and the other engines, so exits compare without a translation.
 use vyrn_frontend::own::Exit as ExitKind;
@@ -45,7 +50,7 @@ use vyrn_lower::core::Spec;
 
 use vyrn_frontend::prelude;
 use vyrn_frontend::prelude::layouts::{array, map, small_array};
-use vyrn_frontend::prelude::{host_op_import, HOST_OPS};
+use vyrn_frontend::prelude::{host_op_import, Away, HOST_OPS};
 
 use crate::debug;
 use crate::session::{self, Left, Link};
@@ -415,7 +420,7 @@ fn compile_linked(
     let host = (program.intrinsics().iter())
         .filter_map(|f| {
             let (from, name) = (PAR_HOST.iter().map(|n| (PAR_IMPORTS, *n)))
-                .chain([(GPU_IMPORTS, GPU_HOST)])
+                .chain(GPU_HOST.iter().map(|n| (GPU_IMPORTS, *n)))
                 .find(|(_, n)| *n == f.name.as_str())?;
             let params: Vec<ValType> = f.params.iter().map(|p| word_type(&p.ty)).collect();
             Some((
@@ -511,6 +516,8 @@ fn compile_linked(
         types: analysis.ownership.proto.types(),
         oracle,
         sigs: HashMap::new(),
+        turns_run: None,
+        devices: Default::default(),
         rt,
         gen,
         generics,
@@ -614,6 +621,11 @@ fn compile_linked(
     }
     base.seed = cx.caches.into_inner();
     (base.sigs, base.globals, base.aliasing, base.gappend) = (sigs, globals, aliasing, gappend);
+    // Every allocation and release a lowering writes goes where `std/places` sends it
+    // ([`Fn_::placed_sig`]).
+    if let [Some(new), Some(free)] = [PLACES_ALLOCATE, PLACES_RELEASE].map(|f| base.sigs.get(f)) {
+        (base.rt.fns.malloc, base.rt.fns.free) = (new.index, free.index);
+    }
 
     // The initializer's index, reserved like every other so nothing depends on
     // where in the sequence it lands.
@@ -630,6 +642,10 @@ fn compile_linked(
     base.fnval_copy = m.reserve_func(&[ValType::I64, ValType::I32], &[ValType::I32]);
     base.fnval_move = m.reserve_func(&[ValType::I64, ValType::I32], &[ValType::I32]);
     base.fnval_free = m.reserve_func(&[ValType::I64, ValType::I32], &[]);
+    base.turns_run = (base
+        .sigs
+        .contains_key(vyrn_frontend::loader::TURNS_CALLS[0]))
+    .then(|| m.reserve_func([ValType::I32; 2], [ValType::I64]));
     let base = &base;
 
     // Each body is emitted against the registries as they are here, on any thread, then applied
@@ -711,11 +727,16 @@ fn compile_linked(
             // list of type arguments, which `vyrn-lower`'s worklist keys on.
             match &p.key {
                 Key::Generic(n, args) | Key::Ho(n, args, _) => crate::observe::note_inst(n, args),
-                Key::Lambda(..) => {}
+                Key::Lambda(..) | Key::Turns(_) => {}
             }
             cx.subst = p.subst.clone();
             let body = emit_here(&mut m, &cx, |log| {
-                lower_body(log, &p.f, &p.core_key, &p.sig, &cx, p.binds.clone())
+                let body = match &p.key {
+                    Key::Turns(k) => Some(turns::loop_body(&cx, *k)),
+                    _ => None,
+                };
+                let body = body.as_ref().map(|o| &o.body);
+                lower_body(log, &p.f, (&p.core_key, body), &p.sig, &cx, p.binds.clone())
             });
             cx.subst = HashMap::new();
             cx.reg.borrow_mut().mono.done += 1;
@@ -734,6 +755,27 @@ fn compile_linked(
             let body = emit_here(&mut m, &cx, |log| lower_fork_root(log, &cx, &r, k))?;
             fill_named(&mut m, r.index, body, "fork")?;
             cx.reg.borrow_mut().forks.done += 1;
+            continue;
+        }
+        // The two functions beside each loop whose turns may go to workers.
+        let t = {
+            let reg = cx.reg.borrow();
+            let k = reg.turns.jobs.len();
+            reg.turns.loops.get(k).cloned().map(|t| (k, t))
+        };
+        if let Some((k, t)) = t {
+            cx.subst = HashMap::new();
+            let body = emit_here(&mut m, &cx, |log| turns::lower_turns(log, &cx, &t, k))?;
+            fill_named(&mut m, t.index, body, "share turns")?;
+            let job = m.reserve_func([ValType::I32; 2], [ValType::I64]);
+            let body = emit_here(&mut m, &cx, |log| turns::lower_job(log, &cx, &t, k))?;
+            fill_named(&mut m, job, body, "run turns")?;
+            let here = m.reserve_func(turns::HERE, []);
+            let body = emit_here(&mut m, &cx, |log| turns::lower_here(log, &cx, &t, k))?;
+            fill_named(&mut m, here, body, "run turns here")?;
+            let mut reg = cx.reg.borrow_mut();
+            reg.turns.jobs.push(job);
+            reg.turns.here.push(here);
             continue;
         }
         // One release or copy body per type. Drained after the instances and before the
@@ -827,6 +869,34 @@ fn compile_linked(
             fnfree,
             name,
         )?;
+    }
+    if let Some(index) = cx.turns_run {
+        let body = turns::lower_jobs(&cx.reg.borrow().turns.jobs);
+        fill_named(&mut m, index, body, "turns")?;
+        let here = cx.reg.borrow().turns.here.clone();
+        if let Some(halt) = cx.turns_host(1).filter(|_| !here.is_empty()) {
+            let at = m.reserve_func(turns::HERE, []);
+            fill_named(&mut m, at, turns::lower_all(&here), "turns here")?;
+            m.export(TURNS_EXPORT, at);
+            // A thread's trap says so before it touches the runtime's own bytes.
+            let mut halts = Vec::new();
+            let traps: [(u32, &[ValType]); 2] = [
+                (cx.rt.trap, &[ValType::I32]),
+                (cx.rt.trap_at, &[ValType::I32, ValType::I64, ValType::I32]),
+            ];
+            for (trap, takes) in traps {
+                let stand_in = m.reserve_func(takes, []);
+                let mut b = Frame::new(takes, &[], &[], 0);
+                b.ins(&Instruction::Call(halt)).ins(&Instruction::Drop);
+                for i in 0..takes.len() as u32 {
+                    b.ins(&Instruction::LocalGet(i));
+                }
+                b.ins(&Instruction::Call(trap));
+                fill_named(&mut m, stand_in, b, "halt")?;
+                halts.push((trap, stand_in));
+            }
+            m.share(halts, vec![cx.rt.region_sp]);
+        }
     }
     drop(dr);
     let _fin = vyrn_frontend::prof::phase("codegen: finish");
@@ -1593,6 +1663,8 @@ enum Key {
         Vec<(String, Bound)>,
         Vec<(String, Target)>,
     ),
+    /// The loop of that number in [`TurnLoops`], on its own.
+    Turns(usize),
 }
 
 /// One body discovered while another was being emitted, with its promised function index.
@@ -1779,6 +1851,16 @@ struct Reg {
     /// Written by [`merge`] alone: a body logs the site it asks for ([`Log::site`]).
     sites: Sites,
     forks: Forks,
+    turns: TurnLoops,
+}
+
+/// The loops whose turns may go to workers, by the job number their images start with. The
+/// functions of the first `jobs.len()` are written.
+#[derive(Clone, Default)]
+struct TurnLoops {
+    loops: Vec<turns::Turns>,
+    jobs: Vec<u32>,
+    here: Vec<u32>,
 }
 
 /// The calls `fork` starts, one root body each ([`lower_fork_root`]). The `done` first are
@@ -1815,6 +1897,7 @@ struct Lens {
     dispatch: usize,
     shapes: usize,
     forks: usize,
+    turns: usize,
 }
 
 /// The entries one emission added to a [`Reg`], each list in the order they were added.
@@ -1824,6 +1907,7 @@ struct Added {
     dispatch: Vec<(Type, Sig)>,
     shapes: Vec<(u32, ShapeKey, usize)>,
     forks: Vec<ForkRoot>,
+    turns: Vec<turns::Turns>,
 }
 
 impl Reg {
@@ -1834,6 +1918,7 @@ impl Reg {
             dispatch: self.dispatch.sigs.len(),
             shapes: self.shapes.todo.len(),
             forks: self.forks.roots.len(),
+            turns: self.turns.loops.len(),
         }
     }
 
@@ -1845,6 +1930,7 @@ impl Reg {
             dispatch: self.dispatch.sigs.split_off(at.dispatch),
             shapes: self.shapes.todo.split_off(at.shapes),
             forks: self.forks.roots.split_off(at.forks),
+            turns: self.turns.loops.split_off(at.turns),
         }
     }
 
@@ -1883,6 +1969,8 @@ enum Owner {
     Shape,
     /// A fork root, whose signature is `(i32) -> i32`.
     Fork,
+    /// The function that shares out a loop's turns, which returns nothing.
+    Turns(Vec<ValType>),
 }
 
 /// A constant in a body's code that the module decides. A [`Hole`] indexes [`Log::consts`].
@@ -1999,7 +2087,9 @@ fn merge(m: &mut Module, cx: &Cx<'_>, e: Emitted) -> Option<Result<Frame, String
         dispatch,
         shapes,
         forks,
+        turns,
     } = e.added;
+    let mut turns = turns.into_iter();
     let (mut insts, mut dispatch, mut shapes, mut forks) = (
         insts.into_iter(),
         dispatch.into_iter(),
@@ -2051,6 +2141,13 @@ fn merge(m: &mut Module, cx: &Cx<'_>, e: Emitted) -> Option<Result<Frame, String
                     }
                 }
             }
+            Owner::Turns(params) => {
+                let mut t = turns.next().expect("an added loop per reservation");
+                t.index = m.reserve_func(params, []);
+                let index = t.index;
+                reg.turns.loops.push(t);
+                index
+            }
             Owner::Fork => {
                 let mut r = forks.next().expect("an added fork root per reservation");
                 r.sig.index = real(&funcs, r.sig.index);
@@ -2071,7 +2168,8 @@ fn merge(m: &mut Module, cx: &Cx<'_>, e: Emitted) -> Option<Result<Frame, String
         insts.next().is_none()
             && dispatch.next().is_none()
             && shapes.next().is_none()
-            && forks.next().is_none(),
+            && forks.next().is_none()
+            && turns.next().is_none(),
         "a registry entry added with no reservation"
     );
     let tags: Vec<u32> = (fnvals.into_iter())
@@ -2132,6 +2230,12 @@ struct Base<'a> {
     /// [`vyrn_lower::check::Mode::Count`]; `None` in every other build.
     oracle: Option<Oracle>,
     sigs: HashMap<String, Sig>,
+    /// The function `std/par`'s `runTurns` calls ([`turns::lower_jobs`]), in a program that links
+    /// `std/turns`.
+    turns_run: Option<u32>,
+    /// Which loops a device's lanes may run.
+    /// Found for the first `parallel` loop, because it reads the body of every function.
+    devices: std::sync::OnceLock<vyrn_lower::lanes::Devices>,
     rt: Rt,
     /// The `vyrn_gen` host imports on the generator path. `None` in an ordinary build, where those
     /// builtins are refused by name.
@@ -2223,15 +2327,28 @@ pub const PAR_EXPORTS: [&str; 2] = ["parRoom", "parRun"];
 
 /// Each host function `std/par` declares, which is its field in [`PAR_IMPORTS`]: how many
 /// workers there are, start a job, join it and take its result.
-pub const PAR_HOST: [&str; 4] = ["hostWorkers", "hostStart", "hostJoin", "hostTake"];
+pub const PAR_HOST: [&str; 6] = [
+    "hostWorkers",
+    "hostStart",
+    "hostJoin",
+    "hostTake",
+    "hostTurns",
+    "hostHalt",
+];
+
+/// The export a host's threads run turns by: `(block, lo, hi)`, the turns `lo` up to `hi` of the
+/// loop `block` holds, in the memory of the instance the block is in.
+pub const TURNS_EXPORT: &str = "__vyrn_turns";
 
 /// The import module of the GPU host (`gpu.c`).
 pub const GPU_IMPORTS: &str = "vyrn_gpu";
 
-/// The GPU host's one function, which `std/gpu` declares: runs a kernel's module over spans of
-/// memory, `(address, length)` pairs in the order of its bindings, and answers 1, or 0 where no
-/// device ran it.
-pub const GPU_HOST: &str = "hostLanes";
+/// Each function of the GPU host, which `std/gpu` declares. The first runs a kernel's module over
+/// spans of memory, `(address, length)` pairs in the order of its bindings, and answers 1, or 0
+/// where no device ran it; its last operand says whether the results stay on the device. The
+/// others copy a span to the device and hold it there, copy one back, and forget the one at an
+/// address. A span the device holds is never copied for a run.
+pub const GPU_HOST: [&str; 4] = ["hostLanes", "hostSend", "hostHome", "hostDrop"];
 
 /// The wasm type of a host import's word: an `Int64`, or any type of 32 bits or fewer.
 fn word_type(ty: &Type) -> ValType {
@@ -2290,6 +2407,8 @@ enum Region {
     /// A region that holds an `await` and has an arena of its own: the arena outside it, which
     /// `std/task`'s `regionSwap` exchanges for the region's at each suspension and resume.
     Own(u32),
+    /// A `region in a { .. }`: the region word while it is open, and `a`.
+    Placed(u32, Name),
 }
 
 /// How many awaited call rows `s` holds, itself included: the points of its subtree.
@@ -2572,6 +2691,14 @@ impl<'a> Cx<'a> {
         }
     }
 
+    /// The index of `std/places`' function `name`.
+    fn places(&self, name: &str) -> Result<u32, String> {
+        match self.sigs.get(name) {
+            Some(sig) => Ok(sig.index),
+            None => internal(&format!("a region with an allocator and no `{name}`"), 0),
+        }
+    }
+
     /// Whether the function at `index` is a signature's dispatcher.
     fn is_dispatcher(&self, index: u32) -> bool {
         (self.reg.borrow().dispatch.sigs.iter()).any(|(_, s)| s.index == index)
@@ -2711,8 +2838,7 @@ impl<'a> Cx<'a> {
             return None;
         };
         let proto = &self.world.ownership.proto;
-        let ruled = matches!(ty, Type::Named(n)
-            if self.types.get(n.as_str()).is_some_and(|d| d.predicate.is_some()));
+        let ruled = ftypes::ruled(ty, &self.types);
         if ruled || vyrn_frontend::declared::owns_heap(ty, &self.types) {
             return None;
         }
@@ -3060,6 +3186,7 @@ fn mem_ins(
         "memorySize" => I::MemorySize(0),
         "grow" => I::MemoryGrow(0),
         "heapBase" => I::I32Const(STATICS_LIMIT as i32),
+        "regionWord" => I::I32Const(rt.region_sp as i32),
         "site" if cx.profile => return Some(crate::paths::made(SITE)),
         "site" => return Some((vec![], vec![I::Drop, I::I32Const(0)])),
         "ioTable" => I::I32Const(rt.io as i32),
@@ -3470,7 +3597,7 @@ fn lower_globals_teardown(
 /// Lowers the declared function `f`, which [`Cx::sigs`] holds.
 fn lower_fn(m: &mut Log, f: &Function, cx: &Cx<'_>) -> Result<Frame, String> {
     let sig = &cx.sigs[f.name.as_str()];
-    lower_body(m, f, &f.name, sig, cx, HashMap::new())
+    lower_body(m, f, (&f.name, None), sig, cx, HashMap::new())
 }
 
 /// Fills function `index` with `body` and, in a named build
@@ -3613,10 +3740,11 @@ fn word_ops(t: ValType) -> (Instruction<'static>, Instruction<'static>) {
 /// reads. `sig` is passed because a specialization has no entry in `Cx::sigs`: several instances
 /// share one `Function`. `binds` is non-empty only for a specialization; its keys are the
 /// callee's `fn`-typed parameter names, which the synthesized signature replaces with captures.
+/// `body` stands in for the body under `key` ([`turns`]).
 fn lower_body(
     m: &mut Log,
     f: &Function,
-    key: &str,
+    (key, body): (&str, Option<&vyrn_frontend::core::Body>),
     sig: &Sig,
     cx: &Cx<'_>,
     binds: HashMap<String, FnBinding>,
@@ -3643,7 +3771,10 @@ fn lower_body(
         Ret::Words(fl) => Some(fl.locals(&mut b)),
         _ => None,
     };
-    let core = core_body(key, f, &binds, cx);
+    let core = match body {
+        Some(b) => Some(Cow::Borrowed(b)),
+        None => core_body(key, f, &binds, cx),
+    };
     // A waiting frame is a heap block with its points in two locals; its last parameter is the
     // frame's address, 0 on the first call.
     let resume = sig.waits.then(|| Resume {
@@ -4803,6 +4934,10 @@ impl<'p> Fn_<'_, 'p> {
         if let Some(DropKind::Release(f, _)) = self.cx.world.ownership.proto.release_kind(ty) {
             return Ok(Some(Rel::Call(f, ty.clone())));
         }
+        let proto = &self.cx.world.ownership.proto;
+        if (proto.released_whole(&self.cx.sub(ty), &|_| true)).is_some() {
+            return Ok(Some(Rel::Deep(ty.clone(), Vec::new())));
+        }
         let t = self.cx.resolve(ty);
         let bufs = |which: &[usize]| -> Result<Rel, String> {
             let l = self.cx.layout(&t, line)?;
@@ -4954,6 +5089,7 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<(), String> {
         // No region test here: `free` refuses an arena block by its class word, so the walk
         // frees every block and the arena keeps its own.
+        let named = ty;
         let ty = &self.cx.represented(ty);
         match self.cx.resolve(ty) {
             // The elements first, then their buffer, which the walk still reads.
@@ -5059,7 +5195,32 @@ impl<'p> Fn_<'_, 'p> {
                 self.each(m, b, ShapeWalk::Rel, a, count, stride, inner, line)
             }
             Type::Enum(_) => {
+                // A case with its own release ends by it, unless its module took a part of it.
+                let proto = &self.cx.world.ownership.proto;
+                let cases = self.cases_that(named, |c| {
+                    let k = ftypes::decl_name(c).unwrap_or_default();
+                    proto.declares_release(c).is_some()
+                        && !holes
+                            .iter()
+                            .any(|h| h.strip_prefix(k).is_some_and(|r| r.starts_with('.')))
+                });
+                for (tag, case) in &cases {
+                    tag_eq(b, a, *tag as i64);
+                    b.ins(&Instruction::If(BlockType::Empty));
+                    self.depth += 1;
+                    let (rec, _, boxes) = self.case_record(m, b, a, ty, *tag, case, line)?;
+                    for at in boxes {
+                        load_wrapped(b, a, at);
+                        b.ins(&Instruction::Call(self.cx.rt.free));
+                    }
+                    self.rel_at(m, b, rec, case, line)?;
+                    self.depth -= 1;
+                    b.ins(&Instruction::End);
+                }
                 for (tag, name, slots) in self.owning_payloads(true, ty, line)? {
+                    if cases.iter().any(|(t, _)| *t as i64 == tag) {
+                        continue;
+                    }
                     tag_eq(b, a, tag);
                     b.ins(&Instruction::If(BlockType::Empty));
                     self.depth += 1;
@@ -5253,8 +5414,12 @@ impl<'p> Fn_<'_, 'p> {
     fn region_enter(&mut self, b: &mut Frame, waits: bool) -> Result<(), String> {
         let sp = self.cx.rt.region_sp;
         b.ins(&Instruction::I32Const(sp as i32))
-            .ins(&Instruction::I32Load(word()))
-            .ins(&Instruction::I32Const(REGION_MAX as i32))
+            .ins(&Instruction::I32Load(word()));
+        // The bytes above the count name the open allocator's buffer.
+        if self.cx.sigs.contains_key(PLACES_ALLOCATE) {
+            b.ins(&Instruction::I32Const(255)).ins(&Instruction::I32And);
+        }
+        b.ins(&Instruction::I32Const(REGION_MAX as i32))
             .ins(&Instruction::I32GeU)
             .ins(&Instruction::If(BlockType::Empty));
         self.depth += 1;
@@ -5284,6 +5449,26 @@ impl<'p> Fn_<'_, 'p> {
         Ok(())
     }
 
+    /// Notes the region the row before a [`Memory::Placed`] block opened.
+    fn region_placed(&mut self, b: &mut Frame, before: &[St]) -> Result<(), String> {
+        let Some(St::Do {
+            rhs: Rhs::Call { args, .. },
+            ..
+        }) = before.last()
+        else {
+            return internal("a region with an allocator and no `open` before it", 0);
+        };
+        let Some((Arg::Val(Val::Name(a)), _)) = args.first() else {
+            return internal("a region's allocator that is no name", 0);
+        };
+        let word = b.local(ValType::I32);
+        b.ins(&Instruction::I32Const(self.cx.rt.region_sp as i32))
+            .ins(&Instruction::I32Load(self::word()))
+            .ins(&Instruction::LocalSet(word));
+        self.regions.push(Region::Placed(word, *a));
+        Ok(())
+    }
+
     /// Pop a region scope: free its arena back to the mark [`Fn_::region_enter`] took, or free
     /// its own arena and make the one outside it current. Stack-neutral, so a return value may
     /// sit on the operand stack.
@@ -5298,6 +5483,11 @@ impl<'p> Fn_<'_, 'p> {
             Region::Own(outer) => b
                 .ins(&Instruction::LocalGet(outer))
                 .ins(&Instruction::Call(self.cx.task("regionClose", 0)?)),
+            Region::Placed(word, _) => {
+                b.ins(&Instruction::LocalGet(word))
+                    .ins(&Instruction::Call(self.cx.places(PLACES_CLOSE)?));
+                return Ok(());
+            }
         };
         self.region_bump(b, -1);
         Ok(())
@@ -5525,7 +5715,7 @@ impl<'p> Fn_<'_, 'p> {
     /// The call sites are `rt.concat`, [`Fn_::str_join`], [`Fn_::str_dup`] and `rt.int_str`. They must stay equal
     /// to `Gen::str_alloc`'s, or the two backends own a block differently.
     fn arena_route(&mut self, b: &mut Frame, on: bool) {
-        if !self.regions.is_empty() {
+        if matches!(self.regions.last(), Some(Region::Mark(_) | Region::Own(_))) {
             b.ins(&Instruction::I32Const(STATICS_LIMIT as i32))
                 .ins(&Instruction::I32Const(i32::from(on)))
                 .ins(&Instruction::I32Store(word_at(ARENA_ON)));
@@ -5536,6 +5726,10 @@ impl<'p> Fn_<'_, 'p> {
     /// A region without an `await` moves only the nesting counter, so the frame's other blocks
     /// leak; one with an arena of its own hands its chunks to the arena outside it.
     fn region_pop(&self, b: &mut Frame, region: Region) -> Result<(), String> {
+        // A block of an allocator's region outlives it, so every edge closes it alike.
+        if let Region::Placed(..) = region {
+            return self.region_exit(b, region);
+        }
         if let Region::Own(outer) = region {
             b.ins(&Instruction::LocalGet(outer))
                 .ins(&Instruction::Call(self.cx.task("regionCarry", 0)?));
@@ -5737,8 +5931,8 @@ impl<'p> Fn_<'_, 'p> {
                 };
                 // The predicate reads the base's representation. The recursion ends because a
                 // base is one step nearer a builtin than the name it backs.
-                self.coerce(m, b, from, &decl.base, line)?;
-                self.emit_validation(b, &decl, line)
+                self.coerce(m, b, from, &self.cx.resolve(to), line)?;
+                self.emit_validation(m, b, &decl, to, line)
             }
             // Widening reads the source's signedness; narrowing renormalizes into the target's.
             layout::Rung::Resize => {
@@ -6039,12 +6233,14 @@ impl<'p> Fn_<'_, 'p> {
     /// on the stack.
     fn emit_validation(
         &mut self,
+        m: &mut Log,
         b: &mut Frame,
         decl: &TypeDecl,
+        ty: &Type,
         line: usize,
     ) -> Result<(), String> {
         let name = vyrn_frontend::ctor::ctor_name(&decl.name);
-        if let Some(held) = self.call_generated(b, decl, &name, "constructor", line)? {
+        if let Some(held) = self.call_generated(m, b, decl, ty, &name, "constructor", line)? {
             b.ins(&Instruction::LocalGet(held));
         }
         Ok(())
@@ -6055,12 +6251,14 @@ impl<'p> Fn_<'_, 'p> {
     /// type with no refinement. Scalar bases only: the one caller needs a single-word payload.
     fn predicate_holds(
         &mut self,
+        m: &mut Log,
         b: &mut Frame,
         decl: &TypeDecl,
         line: usize,
     ) -> Result<Option<u32>, String> {
         let name = vyrn_frontend::ctor::pred_name(&decl.name);
-        self.call_generated(b, decl, &name, "predicate", line)
+        let ty = Type::Named(decl.name.as_str().into());
+        self.call_generated(m, b, decl, &ty, &name, "predicate", line)
     }
 
     /// Parks the value on the stack and passes it to the generated function `name`, returning
@@ -6068,8 +6266,10 @@ impl<'p> Fn_<'_, 'p> {
     /// names the function in the refusal.
     fn call_generated(
         &mut self,
+        m: &mut Log,
         b: &mut Frame,
         decl: &TypeDecl,
+        ty: &Type,
         name: &str,
         what: &str,
         line: usize,
@@ -6077,8 +6277,8 @@ impl<'p> Fn_<'_, 'p> {
         if decl.predicate.is_none() {
             return Ok(None);
         }
-        let held = self.park_for_predicate(b, decl, line)?;
-        let Some(sig) = self.cx.sigs.get(name) else {
+        let held = self.park_for_predicate(b, decl, ty, line)?;
+        let Some(sig) = self.rule_sig(m, decl, ty, name) else {
             return internal(
                 &format!(
                     "a `where` clause on `{}` with no {what} in the link",
@@ -6093,15 +6293,34 @@ impl<'p> Fn_<'_, 'p> {
         Ok(Some(held))
     }
 
+    /// The signature of `decl`'s generated function `name` at the instance `ty` is.
+    fn rule_sig(&self, m: &mut Log, decl: &TypeDecl, ty: &Type, name: &str) -> Option<Sig> {
+        let mut solved = HashMap::new();
+        if !decl.type_params.is_empty() {
+            let args = decl.type_params.iter().filter_map(|p| p.bound().arg());
+            let own = Type::App(Head::Decl(decl.name.as_str().into()), args.collect());
+            ftypes::solve_param(&own, &self.cx.sub(ty), &mut solved);
+        }
+        let solved: Vec<(String, Bound)> = solved.into_iter().collect();
+        match self.cx.generics.get(name).copied() {
+            Some(f) => {
+                let (targs, subst) = solved_instance(f, &solved)?;
+                self.cx.instantiate(m, f, targs, subst).ok()
+            }
+            None => self.cx.sigs.get(name).cloned(),
+        }
+    }
+
     /// Moves the value on the stack into a local. An aggregate base is its address, which is
     /// how a `read` parameter is passed, so one `i32` local holds it.
     fn park_for_predicate(
         &mut self,
         b: &mut Frame,
         decl: &TypeDecl,
+        ty: &Type,
         line: usize,
     ) -> Result<u32, String> {
-        let Some(v) = self.cx.repr(&decl.base, line)?.val() else {
+        let Some(v) = self.cx.repr(ty, line)?.val() else {
             return unsupported(
                 &format!("a `where` clause over the Unit base `{}`", decl.base),
                 line,
@@ -8142,14 +8361,15 @@ impl<'p> Fn_<'_, 'p> {
             return Ok(());
         };
         if row.verdict == Verdict::Kept {
-            let ty = Type::Named(decl.name.clone().into());
+            let ty = self.body().names[n.index()].ty.clone();
             self.core_val(m, b, &Val::Name(n), &ty, line)?;
-            self.emit_validation(b, decl, line)?;
+            self.emit_validation(m, b, decl, &ty, line)?;
             b.ins(&Instruction::Drop);
             return Ok(());
         }
         let pred = vyrn_frontend::ctor::pred_name(&decl.name);
-        let Some(index) = self.cx.sigs.get(&pred).map(|s| s.index) else {
+        let ty = self.body().names[n.index()].ty.clone();
+        let Some(index) = self.rule_sig(m, decl, &ty, &pred).map(|s| s.index) else {
             return internal(&format!("the predicate `{pred}` outside the link"), line);
         };
         // Each field as a `read` argument: a layout crosses as its address.
@@ -8199,9 +8419,10 @@ impl<'p> Fn_<'_, 'p> {
             return Ok(());
         };
         if row.verdict == Verdict::Kept {
-            return self.emit_validation(b, decl, line);
+            let ty = Type::Named(decl.name.as_str().into());
+            return self.emit_validation(m, b, decl, &ty, line);
         }
-        let held = (self.predicate_holds(b, decl, line)?)
+        let held = (self.predicate_holds(m, b, decl, line)?)
             .ok_or_else(|| defect("a rule check of a type with no rule", line))?;
         self.unless_true(m, b, &row);
         b.ins(&Instruction::LocalGet(held));
@@ -8223,7 +8444,7 @@ impl<'p> Fn_<'_, 'p> {
         let line = c.site.line;
         // A proof row runs nowhere: a program keeps one only where the logic
         // kernel proved its body (`vyrn_lower::vcgen`), and is refused otherwise.
-        if c.rule.proof() {
+        if !c.rule.runs() {
             return Ok(());
         }
         let Some(row) = self.row(m, b, c.clone()) else {
@@ -8413,7 +8634,9 @@ impl<'p> Fn_<'_, 'p> {
                 | Raises::Measure { .. }
                 | Raises::Depends { .. }
                 | Raises::Fields { .. }
-                | Raises::Payload => {
+                | Raises::Payload
+                | Raises::Lane
+                | Raises::Near => {
                     b.ins(&Instruction::Unreachable);
                 }
             },
@@ -9626,17 +9849,14 @@ impl<'p> Fn_<'_, 'p> {
         }
         self.copy_parts(m, b, a, ty, line)?;
         // The part an `impl Copy` answered may break the rule of the type around it.
-        let decl = match ty {
-            Type::Named(n) => self.cx.types.get(n.as_str()),
-            _ => None,
-        };
+        let decl = ftypes::decl_name(ty).and_then(|n| self.cx.types.get(n));
         if let Some(d) = decl.filter(|d| {
             let proto = &self.cx.world.ownership.proto;
             d.predicate.is_some() && self.dup == Dup::Fresh && proto.runs_copy(ty)
         }) {
             let d = d.clone();
             self.push_at(b, a, ty, line)?;
-            self.emit_validation(b, &d, line)?;
+            self.emit_validation(m, b, &d, ty, line)?;
             b.ins(&Instruction::Drop);
         }
         Ok(())
@@ -9839,7 +10059,7 @@ impl<'p> Fn_<'_, 'p> {
             // A copy that skipped a boxed payload would share the box, and both copies would
             // release it.
             Type::Enum(_) => {
-                let cases = self.copied_cases(named);
+                let cases = self.cases_that(named, |c| self.own_copy(c).is_some());
                 for (tag, case) in &cases {
                     tag_eq(b, a, *tag as i64);
                     b.ins(&Instruction::If(BlockType::Empty));
@@ -9885,16 +10105,15 @@ impl<'p> Fn_<'_, 'p> {
         }
     }
 
-    /// The cases of the union `ty` that a copy hands to the case's own `impl Copy`, each with
-    /// its tag.
-    fn copied_cases(&self, ty: &Type) -> Vec<(usize, Type)> {
+    /// The cases of the union `ty` that `own` holds of, each with its tag.
+    fn cases_that(&self, ty: &Type, own: impl Fn(&Type) -> bool) -> Vec<(usize, Type)> {
         let ty = self.cx.sub(ty);
         let (Some(cases), Some(vs)) = (ftypes::cases(&ty, &self.cx.types), self.cx.sum_vs(&ty))
         else {
             return Vec::new();
         };
         (cases.iter())
-            .filter(|c| self.own_copy(c).is_some())
+            .filter(|c| own(c))
             .filter_map(|c| {
                 let n = ftypes::decl_name(c)?;
                 Some((vs.iter().position(|v| v.name == n)?, c.clone()))
@@ -9919,6 +10138,39 @@ impl<'p> Fn_<'_, 'p> {
         let Some((f, home)) = self.own_copy(case) else {
             return internal("a case copied by no `impl Copy`", line);
         };
+        let (rec, kept, _) = self.case_record(m, b, a, ty, tag, case, line)?;
+        self.copy_call(m, b, rec, (&f, &home), line)?;
+        for (word, from, t) in kept {
+            b.ins(&Instruction::LocalGet(a));
+            let p = self.offset_local(b, rec, from as i32);
+            if self.word2(&t)? == Word::Inline2 {
+                b.ins(&Instruction::I32Const(word as i32))
+                    .ins(&Instruction::I32Add)
+                    .ins(&Instruction::LocalGet(p));
+                b.copy(self.cx.layout(&t, line)?.size);
+                continue;
+            }
+            self.push_at(b, p, &t, line)?;
+            self.encode_word2(b, &t, line)?;
+            b.ins(&Instruction::I64Store(at(word)));
+        }
+        Ok(())
+    }
+
+    /// The union at `a`, which holds the case `case` at `tag`, as a record of `case` in this
+    /// frame: its address, each stored field's word in the union, offset in the record and
+    /// type, and the words that hold a box, which the record no longer needs.
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn case_record(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        a: u32,
+        ty: &Type,
+        tag: usize,
+        case: &Type,
+        line: usize,
+    ) -> Result<(u32, Vec<(u32, u32, Type)>, Vec<u32>), String> {
         let sum = self.cx.layout(ty, line)?;
         let payload = (self.cx.sum_vs(ty).unwrap_or_default())
             .swap_remove(tag)
@@ -9930,7 +10182,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::LocalSet(rec));
         let stored = ftypes::case_fields(case, &self.cx.types);
         let fields = self.cx.fields(case).unwrap_or_default();
-        let mut kept = Vec::new();
+        let (mut kept, mut boxes) = (Vec::new(), Vec::new());
         for (k, field) in fields.iter().enumerate() {
             let to = l.fields[k];
             let Some(i) = stored.iter().position(|s| s.name == field.name) else {
@@ -9950,8 +10202,11 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&self.cx.store(&field.ty, to));
                 continue;
             };
-            if self.word2(&field.ty)? == Word::Void {
-                continue;
+            let word = sum.fields[self.cx.payload_slot(&payload, i)];
+            match self.word2(&field.ty)? {
+                Word::Void => continue,
+                Word::Boxed => boxes.push(word),
+                _ => {}
             }
             let held = self.bind_payload(b, a, &sum, &payload, i, &field.ty, line, false)?;
             b.ins(&Instruction::LocalGet(rec));
@@ -9967,25 +10222,9 @@ impl<'p> Fn_<'_, 'p> {
                     b.ins(&self.cx.store(&field.ty, to));
                 }
             }
-            kept.push((i, to, field.ty.clone()));
+            kept.push((word, to, field.ty.clone()));
         }
-        self.copy_call(m, b, rec, (&f, &home), line)?;
-        for (i, from, t) in kept {
-            let word = sum.fields[self.cx.payload_slot(&payload, i)];
-            b.ins(&Instruction::LocalGet(a));
-            let p = self.offset_local(b, rec, from as i32);
-            if self.word2(&t)? == Word::Inline2 {
-                b.ins(&Instruction::I32Const(word as i32))
-                    .ins(&Instruction::I32Add)
-                    .ins(&Instruction::LocalGet(p));
-                b.copy(self.cx.layout(&t, line)?.size);
-                continue;
-            }
-            self.push_at(b, p, &t, line)?;
-            self.encode_word2(b, &t, line)?;
-            b.ins(&Instruction::I64Store(at(word)));
-        }
-        Ok(())
+        Ok((rec, kept, boxes))
     }
 
     /// Gives the sum payload word at `a + off` its own heap: a `String` in the word, or a
@@ -10186,7 +10425,7 @@ impl<'p> Fn_<'_, 'p> {
         // `predicate_holds` parks the value where the `where` clause binds it, so
         // both halves of the answer are in locals before either store.
         let (held, base_v) = match self.cx.repr(&base, line)? {
-            Repr::Scalar(v) => (self.predicate_holds(b, &decl, line)?, v),
+            Repr::Scalar(v) => (self.predicate_holds(m, b, &decl, line)?, v),
             // Only the record arm of `emit_validation` binds an aggregate base, by field,
             // so no single local can become the payload word. Refuse rather than guess.
             _ => {
@@ -12117,6 +12356,25 @@ fn arr_length(b: &mut Frame, h: u32) {
         .ins(&Instruction::I64Load(at(arr_len())));
 }
 
+/// Pushes the `i64` capacity of the `Array` in local `h`, below zero where a device alone holds
+/// its elements ([`Fn_::away_op`]).
+fn arr_capacity(b: &mut Frame, h: u32) {
+    b.ins(&Instruction::LocalGet(h))
+        .ins(&Instruction::I64Load(at(arr_cap())));
+}
+
+/// Pushes the `i64` count of the elements of the `Array` in local `h`, wherever they are.
+fn arr_count(b: &mut Frame, h: u32) {
+    b.ins(&Instruction::I64Const(0));
+    arr_capacity(b, h);
+    b.ins(&Instruction::I64Sub);
+    arr_length(b, h);
+    arr_capacity(b, h);
+    b.ins(&Instruction::I64Const(0))
+        .ins(&Instruction::I64LtS)
+        .ins(&Instruction::Select);
+}
+
 /// A Vyrn integer type: a width, a signedness, and the wasm carrier both imply.
 ///
 /// wasm has only `i32` and `i64` arithmetic, so an `Int8` rides an `i32`. The invariant: a value
@@ -12792,6 +13050,16 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let Some((place, ty)) = self.core_place(n) else {
             return internal("a release of a name with no place", line);
         };
+        // Nothing in a region may name its allocator, so its release there leaves the region:
+        // the region ends first, and the edge's own close finds it ended.
+        let left = (self.regions.iter()).position(|r| matches!(r, Region::Placed(_, a) if *a == n));
+        if let Some(at) = left {
+            for &region in self.regions[at..].iter().rev() {
+                if let Region::Placed(..) = region {
+                    self.region_exit(b, region)?;
+                }
+            }
+        }
         let info = &body.names[n.index()];
         let rel = match info.binding {
             Some(key) => self.rel_owed(key, &ty, line)?,
@@ -13747,22 +14015,14 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     if self.core_unit(&info.ty) {
                         continue;
                     }
-                    // `blackBox` of a layout returns the operand's own address, so the name
-                    // takes over the operand's slot, as a rename does.
-                    let barrier = match rhs {
-                        Rhs::Call {
-                            callee, kind, args, ..
-                        } if matches!(
-                            core_builtin(self.cx, callee, *kind),
-                            Some(Spec::Barrier)
-                        ) =>
-                        {
-                            Some(args.as_slice())
+                    // `blackBox` of a layout returns the operand's own address. The slot
+                    // goes to the name that ends last: a name read again keeps its own.
+                    let barrier = self.core_barrier(rhs);
+                    if let Some(x) = barrier {
+                        let end = |m: Name| ends.iter().position(|e| e.contains(&m));
+                        if end(x) <= end(*n) {
+                            self.core_hand_slot(&ends, x, *n);
                         }
-                        _ => None,
-                    };
-                    if let Some([(Arg::Val(Val::Name(x)), _)]) = barrier {
-                        self.core_hand_slot(&ends, *x, *n);
                     }
                     // A temporary the next statement reads once, first, and nothing else reads
                     // stays on the operand stack. Every other name takes a local, in row order,
@@ -13931,7 +14191,13 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
                 // `block { loop { .. br 0 } }`: `St::Break` targets the block and `St::Continue`
                 // the loop. `St::Loop` is infinite, so the back edge is unconditional.
-                St::Loop { body: inner, .. } => {
+                St::Loop {
+                    body: inner, lanes, ..
+                } => {
+                    let out = match lanes {
+                        Some(l) => self.turns_out(m, b, *l, body.names[l.turn.index()].line)?,
+                        None => false,
+                    };
                     let over = self.core_w.over.len();
                     for p in ss[..i].iter().rev() {
                         match p {
@@ -13963,6 +14229,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     b.ins(&Instruction::End);
                     self.depth -= 1;
                     b.ins(&Instruction::End);
+                    if out {
+                        self.depth -= 1;
+                        b.ins(&Instruction::End);
+                    }
                 }
                 St::Break { .. } | St::Continue { .. } => {
                     let Some(&(brk, cont, regions)) = self.loops.last() else {
@@ -13986,12 +14256,15 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 // here because it is a fact about the code being written.
                 St::Block {
                     body: inner,
-                    region,
+                    memory,
                     ..
                 } => {
                     let scope = self.scope.len();
-                    if *region {
-                        self.region_enter(b, pt(i) > 0)?;
+                    if *memory != Memory::Around {
+                        match memory {
+                            Memory::Placed => self.region_placed(b, &ss[..i])?,
+                            _ => self.region_enter(b, pt(i) > 0)?,
+                        }
                         let r = self.core_stmts(m, b, inner, first);
                         let region = self.regions.pop().expect("one scope per open region");
                         r?;
@@ -14462,8 +14735,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(Spec::Traps(_)) => Ok(Type::Never),
                 Some(Spec::HostWait(ret)) => Ok(ret.clone()),
                 Some(Spec::Resumes) => Ok(INT32),
+                Some(Spec::DeviceTurns(_)) => Ok(Type::Int),
+                Some(Spec::Claims) => Ok(Type::Unit),
                 Some(Spec::Joins) => Ok(Type::string()),
-                Some(Spec::Tasks | Spec::Blocks | Spec::Kernels(_)) => at
+                Some(Spec::Tasks | Spec::Blocks | Spec::Kernels(_) | Spec::Away(_)) => at
                     .clone()
                     .ok_or_else(|| defect("a block the checker did not type", line)),
                 Some(Spec::Logs) if callee == "logger" => Ok(Type::Logger),
@@ -14757,7 +15032,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     }
 
     /// `std/par`'s blocks: `blockFor(like)` is a fresh block with room for the
-    /// value `like` may hold, `blockPut(at, x)`
+    /// value `like` may hold, `blockPut(at, x)`, which is `std/places`' `moveInto` too,
     /// moves `x` into one, and `blockMoved(at, by)` is the value of the block at `at`, which
     /// another instance filled at `at - by` and whose every block lies `by` bytes past the
     /// address it names. The value owns its blocks; the one at `at` is freed.
@@ -14772,6 +15047,17 @@ impl<'a, 'p> Fn_<'a, 'p> {
         hint: Option<(Dest, Type)>,
         line: usize,
     ) -> Result<Type, String> {
+        if callee == "runTurns" {
+            for i in 0..2 {
+                self.core_arg(m, b, callee, args, i, Some(&INT32), line)?;
+            }
+            // No image starts turns in a program that does not link `std/turns`.
+            b.ins(&match self.cx.turns_run {
+                Some(run) => Instruction::Call(run),
+                None => Instruction::Unreachable,
+            });
+            return Ok(Type::Int);
+        }
         if callee == "blockFor" {
             let t = self.core_arg(m, b, callee, args, 0, None, line)?;
             let size = self.cx.layout(&t, line)?.size;
@@ -14781,7 +15067,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             return Ok(INT32);
         }
         let blk = b.local(ValType::I32);
-        if callee == "blockPut" {
+        if matches!(callee, "blockPut" | "places$moveInto") {
             self.core_arg(m, b, callee, args, 0, Some(&INT32), line)?;
             b.ins(&Instruction::LocalSet(blk));
             let t = self.core_arg(m, b, callee, args, 1, None, line)?;
@@ -14821,9 +15107,126 @@ impl<'a, 'p> Fn_<'a, 'p> {
         Ok(t)
     }
 
-    /// `std/gpu`'s `runLanes(n, f)`: an `Array` with room for `n` results, filled by a GPU's
-    /// lanes 0 to `n` of `f`, or empty where none ran them or a lane failed a check. `f`'s
-    /// captures follow `n` in `args`, and it computes `Float32` only where `floats` lets it.
+    /// Pushes the part of `v` the fields of `path` lead to, of type `t`: a scalar, the word of an
+    /// `Array`, or the address of another layout.
+    fn leaf(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        v: &Val,
+        path: &[String],
+        t: &Type,
+        line: usize,
+    ) -> Result<(), String> {
+        use vyrn_frontend::core::Place as At;
+        let (Val::Name(n), [_, ..]) = (v, path) else {
+            return self.core_val(m, b, v, t, line);
+        };
+        let place = (path.iter()).fold(At::Name(*n), |p, f| At::Field(Box::new(p), f.clone()));
+        if let Repr::Agg(_) = self.cx.repr(t, line)? {
+            let (_, off) = self.core_addr(m, b, &place, line)?;
+            self.core_step(b, off);
+            return Ok(());
+        }
+        self.core_read(m, b, &place, line).map(drop)
+    }
+
+    /// `std/kernels`' operations on an array `xs` a device holds. One whose elements are on the
+    /// device alone is away: its length is 0 and its capacity the count below zero ([`arr_count`]).
+    /// So an index of it fails its check, and nothing else asks where an array is.
+    ///
+    /// A program with no device host has no array away.
+    fn away_op(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        op: Away,
+        args: &[(Val, Capability)],
+        line: usize,
+    ) -> Result<Type, String> {
+        let ty = self.core_arg(m, b, "a device's hold", args, 0, None, line)?;
+        let Some(of) = self.cx.resolve(&ty).into_array() else {
+            return internal("a device's hold of no array", line);
+        };
+        let xs = b.local(ValType::I32);
+        b.ins(&Instruction::LocalSet(xs));
+        let host = GPU_HOST.map(|name| self.cx.host.get(name).copied());
+        let [_, Some(send), Some(home), Some(forget)] = host else {
+            return Ok(match op {
+                Away::Count => {
+                    arr_length(b, xs);
+                    Type::Int
+                }
+                Away::Home => {
+                    b.ins(&Instruction::I32Const(1));
+                    Type::Bool
+                }
+                Away::Send => {
+                    b.ins(&Instruction::LocalGet(xs));
+                    ty
+                }
+                Away::Forget => Type::Unit,
+            });
+        };
+        let size = self.stride(&of, line)?;
+        // The bytes the host names the array by.
+        let span = |b: &mut Frame| {
+            arr_data(b, xs);
+            arr_count(b, xs);
+            b.ins(&Instruction::I32WrapI64)
+                .ins(&Instruction::I32Const(size as i32))
+                .ins(&Instruction::I32Mul);
+        };
+        Ok(match op {
+            Away::Count => {
+                arr_count(b, xs);
+                Type::Int
+            }
+            Away::Forget => {
+                arr_data(b, xs);
+                b.ins(&Instruction::Call(forget)).ins(&Instruction::Drop);
+                Type::Unit
+            }
+            Away::Send => {
+                span(b);
+                b.ins(&Instruction::Call(send))
+                    .ins(&Instruction::Drop)
+                    .ins(&Instruction::LocalGet(xs));
+                ty
+            }
+            Away::Home => {
+                let n = b.local(ValType::I64);
+                arr_capacity(b, xs);
+                b.ins(&Instruction::I64Const(0))
+                    .ins(&Instruction::I64LtS)
+                    .ins(&Instruction::If(BlockType::Result(ValType::I32)));
+                span(b);
+                b.ins(&Instruction::Call(home))
+                    .ins(&Instruction::If(BlockType::Result(ValType::I32)));
+                arr_count(b, xs);
+                b.ins(&Instruction::LocalSet(n))
+                    .ins(&Instruction::LocalGet(xs))
+                    .ins(&Instruction::LocalGet(n))
+                    .ins(&Instruction::I64Store(at(arr_len())))
+                    .ins(&Instruction::LocalGet(xs))
+                    .ins(&Instruction::LocalGet(n))
+                    .ins(&Instruction::I64Store(at(arr_cap())))
+                    .ins(&Instruction::I32Const(1))
+                    .ins(&Instruction::Else)
+                    .ins(&Instruction::I32Const(0))
+                    .ins(&Instruction::End)
+                    .ins(&Instruction::Else)
+                    .ins(&Instruction::I32Const(1))
+                    .ins(&Instruction::End);
+                Type::Bool
+            }
+        })
+    }
+
+    /// `std/gpu`'s `runLanes(n, keep, f)`: an `Array` with room for `n` results, filled by a GPU's
+    /// lanes 0 to `n` of `f`, or empty where none ran them or a lane failed a check. With `keep`
+    /// the results stay on the GPU, and the array is away ([`Fn_::away_op`]). `f`'s captures
+    /// follow `keep` in `args`, and it computes `Float32` only where `floats` lets it.
     fn run_lanes(
         &mut self,
         m: &mut Log,
@@ -14841,25 +15244,87 @@ impl<'a, 'p> Fn_<'a, 'p> {
             return internal("a kernel run of no array", line);
         };
         let (size, head) = (self.stride(&of, line)?, arr_data_at());
-        self.core_arg(m, b, "runLanes", args, 0, Some(&Type::Int), line)?;
+        self.core_arg(m, b, "a kernel run", args, 0, Some(&Type::Int), line)?;
         let (n, out) = (b.local(ValType::I64), b.local(ValType::I32));
-        b.ins(&Instruction::LocalTee(n))
+        let (keep, ran) = (b.local(ValType::I32), b.local(ValType::I32));
+        b.ins(&Instruction::LocalSet(n));
+        self.core_arg(m, b, "a kernel run", args, 1, Some(&Type::Bool), line)?;
+        b.ins(&Instruction::LocalSet(keep))
+            .ins(&Instruction::LocalGet(n))
             .ins(&Instruction::I64Const(size.into()))
             .ins(&Instruction::I64Mul)
             .ins(&Instruction::I64Const(head.into()))
             .ins(&Instruction::I64Add)
             .ins(&Instruction::Call(self.cx.rt.malloc))
-            .ins(&Instruction::LocalTee(out))
-            .ins(&Instruction::LocalGet(n))
-            .ins(&Instruction::I64Store(at(arr_cap())));
+            .ins(&Instruction::LocalSet(out));
         let cx = self.cx;
         let code = crate::spirv::called(cx.program, &cx.world, &cx.erased, targets, &of, floats)?;
-        b.ins(&Instruction::LocalGet(out));
+        let mut captures = Vec::new();
+        for (v, _) in args.get(2..).unwrap_or_default() {
+            let ty = cx.sub(&self.core_ty(v, &Type::Int)).into_owned();
+            for (path, leaf) in vyrn_lower::verdict::leaves(&ty, cx.types) {
+                captures.push((v, path, leaf));
+            }
+        }
+        let types: Vec<Type> = captures.iter().map(|(_, _, t)| t.clone()).collect();
+        self.kernel(
+            m,
+            b,
+            code,
+            &types,
+            Some((out, size)),
+            n,
+            line,
+            &mut |f, m, b, i| {
+                let (v, path, t) = &captures[i];
+                f.leaf(m, b, v, path, t, line)
+            },
+            &|b| _ = b.ins(&Instruction::LocalGet(keep)),
+        )?;
+        b.ins(&Instruction::LocalSet(ran));
+        // The length is `n` where the results are here, and the capacity `-n` where they are away.
+        b.ins(&Instruction::LocalGet(out))
+            .ins(&Instruction::LocalGet(n))
+            .ins(&Instruction::I64Const(0))
+            .ins(&Instruction::LocalGet(ran))
+            .ins(&Instruction::LocalGet(keep))
+            .ins(&Instruction::I32GtU)
+            .ins(&Instruction::Select)
+            .ins(&Instruction::I64Store(at(arr_len())))
+            .ins(&Instruction::LocalGet(out))
+            .ins(&Instruction::I64Const(0))
+            .ins(&Instruction::LocalGet(n))
+            .ins(&Instruction::I64Sub)
+            .ins(&Instruction::LocalGet(n))
+            .ins(&Instruction::LocalGet(ran))
+            .ins(&Instruction::LocalGet(keep))
+            .ins(&Instruction::I32And)
+            .ins(&Instruction::Select)
+            .ins(&Instruction::I64Store(at(arr_cap())))
+            .ins(&Instruction::LocalGet(out));
+        Ok(aty)
+    }
+
+    /// Runs the kernel `code` over `n` lanes, and pushes whether it ran and no lane failed. `push`
+    /// pushes the capture of an index of `types`, and `how` what the host's `how` is. The
+    /// results of a kernel that answers any go to the array `results`, by their size.
+    #[allow(clippy::too_many_arguments)]
+    fn kernel(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        code: Vec<u8>,
+        types: &[Type],
+        results: Option<(u32, u32)>,
+        n: u32,
+        line: usize,
+        push: &mut dyn FnMut(&mut Self, &mut Log, &mut Frame, usize) -> Result<(), String>,
+        how: &dyn Fn(&mut Frame),
+    ) -> Result<(), String> {
         // The host's contract ([`crate::spirv`]): the slots, the results, then each array. The
         // first lane is 0, and no lane has failed.
-        let captures = &args[1..];
-        let slots = b.alloc(8 * (captures.len() as u32 + 3), 8);
-        let spans = b.alloc(8 * (captures.len() as u32 + 2), 4);
+        let slots = b.alloc(8 * (types.len() as u32 + 3), 8);
+        let spans = b.alloc(8 * (types.len() as u32 + 2), 4);
         let word = |b: &mut Frame, off: u32, v: &dyn Fn(&mut Frame)| {
             b.slot(off);
             v(b);
@@ -14870,18 +15335,20 @@ impl<'a, 'p> Fn_<'a, 'p> {
             v(b);
             b.ins(&Instruction::I64Store(at(0)));
         };
-        let mut bound = 2;
-        for (i, (v, _)) in (0..).zip(captures) {
-            let t = self.core_ty(v, &Type::Int);
-            let r = self.cx.resolve(&t);
+        let mut bound = 1 + u32::from(results.is_some());
+        for (i, t) in types.iter().enumerate() {
+            let slot = slots + 8 * i as u32;
             // The kernel takes every sequence ([`crate::spirv`]), and each keeps its elements
             // elsewhere.
-            if r.is_seq() {
-                self.core_val(m, b, v, &t, line)?;
-                let w = self.walk(b, &t, line)?;
-                long(b, slots + 8 * i, &|b| {
-                    _ = b.ins(&Instruction::LocalGet(w.len))
-                });
+            if self.cx.resolve(t).is_seq() {
+                push(self, m, b, i)?;
+                let w = self.walk(b, t, line)?;
+                // One a device holds has a length only here.
+                if self.cx.resolve(t).array_of().is_some() {
+                    arr_count(b, w.data);
+                    b.ins(&Instruction::LocalSet(w.len));
+                }
+                long(b, slot, &|b| _ = b.ins(&Instruction::LocalGet(w.len)));
                 word(b, spans + 8 * bound, &|b| {
                     b.ins(&Instruction::LocalGet(w.data))
                         .ins(&Instruction::I32Const(w.skip as i32))
@@ -14896,32 +15363,34 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 bound += 1;
                 continue;
             }
-            b.slot(slots + 8 * i);
-            self.core_val(m, b, v, &t, line)?;
+            b.slot(slot);
+            push(self, m, b, i)?;
             // A `Bool` or a narrow integer rides an `i32`, which the slot holds.
-            b.ins(&match self.cx.repr(&t, line)?.val() {
+            b.ins(&match self.cx.repr(t, line)?.val() {
                 Some(ValType::I32) => Instruction::I32Store(word_at(0)),
                 Some(ValType::I64) => Instruction::I64Store(at(0)),
                 Some(ValType::F32) => Instruction::F32Store(word_at(0)),
                 _ => return internal("a kernel's capture of no scalar", line),
             });
         }
-        let lane = slots + 8 * captures.len() as u32;
+        let lane = slots + 8 * types.len() as u32;
         long(b, lane, &|b| _ = b.ins(&Instruction::I64Const(0)));
         long(b, lane + 8, &|b| _ = b.ins(&Instruction::LocalGet(n)));
         long(b, lane + 16, &|b| _ = b.ins(&Instruction::I64Const(0)));
         word(b, spans, &|b| _ = b.slot(slots));
         word(b, spans + 4, &|b| {
-            b.ins(&Instruction::I32Const(8 * (captures.len() as i32 + 3)));
+            b.ins(&Instruction::I32Const(8 * (types.len() as i32 + 3)));
         });
-        word(b, spans + 8, &|b| arr_data(b, out));
-        word(b, spans + 12, &|b| {
-            b.ins(&Instruction::LocalGet(n))
-                .ins(&Instruction::I32WrapI64)
-                .ins(&Instruction::I32Const(size as i32))
-                .ins(&Instruction::I32Mul);
-        });
-        let Some(&host) = self.cx.host.get(GPU_HOST) else {
+        if let Some((out, size)) = results {
+            word(b, spans + 8, &|b| arr_data(b, out));
+            word(b, spans + 12, &|b| {
+                b.ins(&Instruction::LocalGet(n))
+                    .ins(&Instruction::I32WrapI64)
+                    .ins(&Instruction::I32Const(size as i32))
+                    .ins(&Instruction::I32Mul);
+            });
+        }
+        let Some(&host) = self.cx.host.get(GPU_HOST[0]) else {
             return internal("a kernel run with no host function declared", line);
         };
         let len = code.len() as i32;
@@ -14934,17 +15403,13 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .ins(&Instruction::I64Add)
             .ins(&Instruction::I64Const(crate::spirv::GROUP.into()))
             .ins(&Instruction::I64DivU)
-            .ins(&Instruction::I32WrapI64)
-            .ins(&Instruction::Call(host))
+            .ins(&Instruction::I32WrapI64);
+        how(b);
+        b.ins(&Instruction::Call(host))
             .slot(lane + 16)
             .ins(&Instruction::I32Load(word_at(0)))
-            .ins(&Instruction::I32GtU)
-            .ins(&Instruction::I64ExtendI32U)
-            .ins(&Instruction::LocalGet(n))
-            .ins(&Instruction::I64Mul)
-            .ins(&Instruction::I64Store(at(arr_len())))
-            .ins(&Instruction::LocalGet(out));
-        Ok(aty)
+            .ins(&Instruction::I32GtU);
+        Ok(())
     }
 
     /// [`Fn_::core_call`] with every argument a value.
@@ -15215,6 +15680,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Some(Spec::Kernels(floats)) => {
                 return self.run_lanes(m, b, *floats, targets, args, ret, line)
             }
+            Some(Spec::DeviceTurns(floats)) => {
+                b.ins(&Instruction::I64Const(-1 - i64::from(*floats)));
+                return Ok(Type::Int);
+            }
+            Some(Spec::Away(op)) => return self.away_op(m, b, *op, args, line),
+            Some(Spec::Claims) => return Ok(Type::Unit),
             Some(Spec::Joins) => return self.str_join(m, b, args, line),
             // The step of a task the run queue resumes: a call of the root dispatcher.
             Some(Spec::Resumes) => {
@@ -15240,7 +15711,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 (Callee::Named, Val::Name(n)) if integer_rule(&decl) => {
                     self.core_scalar_check(m, b, &decl, *n, line)?
                 }
-                (Callee::Named, _) => self.emit_validation(b, &decl, line)?,
+                (Callee::Named, _) => {
+                    let ty = Type::Named(decl.name.as_str().into());
+                    self.emit_validation(m, b, &decl, &ty, line)?
+                }
                 _ => {}
             }
             return Ok(Type::Named(decl.name.into()));
@@ -15305,7 +15779,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     }
                     (None, Some((f, targs, subst))) => self.cx.instantiate(m, f, targs, subst)?,
                     (None, None) => match self.core_sig(callee, kind, solved, targets) {
-                        Some(sig) => sig,
+                        Some(sig) => self.placed_sig(callee, sig),
                         None if self.cx.skipped.contains(callee) => {
                             return unsupported(&format!("the call `{callee}`"), line);
                         }
@@ -15322,6 +15796,27 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 )
             }
         })
+    }
+
+    /// `sig`, the signature of `callee`, or that of `std/places`' function in its stead: in a
+    /// program that links the module, the runtime's `malloc` and `free` are the heap under its
+    /// `allocate` and `release`, which alone call them. So does a runtime function whose block
+    /// outlives every region ([`HEAP_KEEPERS`]).
+    fn placed_sig(&self, callee: &str, sig: Sig) -> Sig {
+        let stead = match callee {
+            HEAP_MALLOC => PLACES_ALLOCATE,
+            HEAP_FREE => PLACES_RELEASE,
+            _ => return sig,
+        };
+        match self.cx.sigs.get(stead) {
+            Some(placed)
+                if !self.owner.starts_with(PLACES_PREFIX)
+                    && !HEAP_KEEPERS.contains(&self.owner.as_str()) =>
+            {
+                placed.clone()
+            }
+            _ => sig,
+        }
     }
 
     /// Calls a declared function. A place argument ([`Arg`]) crosses as its address, as a
@@ -16750,7 +17245,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let agg = |t: &Type| matches!(self.cx.repr(t, 0), Ok(Repr::Agg(_)));
         // A record of a validated type is its own: the constructor row after it checks its
         // cross-field `where`, or the checker proved it.
-        let own = matches!(ctor, Ctor::Record(name, _) if *self.cx.sub(ty) == Type::Named(name.clone().into()));
+        let own = matches!(ctor, Ctor::Record(name, _) if ftypes::decl_name(&self.cx.sub(ty)) == Some(name));
         // An `Array` literal is its block's address, a scalar this walk builds the same way.
         let block = self.cx.resolved(ty).array_of().is_some();
         if !((agg(ty) || block) && (own || !self.checks(ty))) {
@@ -17373,7 +17868,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .types
             .get(callee)
             .filter(|d| d.predicate.is_some())?;
-        matches!(self.cx.repr(&decl.base, 0), Ok(Repr::Agg(_))).then(|| (decl.clone(), n))
+        matches!(self.cx.repr(&body.names[n.index()].ty, 0), Ok(Repr::Agg(_)))
+            .then(|| (decl.clone(), n))
     }
 
     /// The signature this walk calls a [`Callee::Fn`] through; `None` for a callee whose
@@ -17826,23 +18322,21 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         && matches!(self.cx.repr(&info.ty, 0), Ok(Repr::Agg(_)))))
                 && !(!self.annotated_apart(info)
                     && self.lets_of(Name(n as u32)).iter().any(|(b, rhs)| {
-                        self.core_makes( &self.core_made_ty( *b), rhs)
-                                || self.core_agg_call( rhs)
-                                || self.core_take_part( rhs)
-                                || self.core_rebuild( rhs)
-                                || matches!(rhs, Rhs::Call { callee, kind, args, .. }
-                                    if matches!(core_builtin(self.cx, callee, *kind), Some(Spec::Barrier))
-                                        && matches!(args.as_slice(), [(Arg::Val(Val::Name(_)), _)]))
-                                || matches!(rhs, Rhs::Read(vyrn_frontend::core::Place::Elem(s, _))
+                        self.core_makes(&self.core_made_ty(*b), rhs)
+                            || self.core_agg_call(rhs)
+                            || self.core_take_part(rhs)
+                            || self.core_rebuild(rhs)
+                            || self.core_barrier(rhs).is_some()
+                            || matches!(rhs, Rhs::Read(vyrn_frontend::core::Place::Elem(s, _))
                                     if self.core_pulls( s))
                     }))
                 && self.core_alias(Name(n as u32)).is_none()
-                && self.core_copies( Name(n as u32)).is_none()
-                && self.core_renames( Name(n as u32)).is_none()
+                && self.core_copies(Name(n as u32)).is_none()
+                && self.core_renames(Name(n as u32)).is_none()
                 && !self.core_lists().iter().any(|(_, a)| a.index() == n)
                 && !binder[n]
-                && !self.core_walked( Name(n as u32))
-                && !self.core_joins( Name(n as u32))
+                && !self.core_walked(Name(n as u32))
+                && !self.core_joins(Name(n as u32))
             {
                 return false;
             }
@@ -17880,8 +18374,23 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// Whether `t`, under this instance's type arguments, names a declaration with a `where`
     /// clause, so a value of it is checked where it is made or stored.
     fn checks(&self, t: &Type) -> bool {
-        matches!(&*self.cx.sub(t), Type::Named(n)
-            if self.cx.types.get(n.as_str()).is_some_and(|d| d.predicate.is_some()))
+        ftypes::ruled(&self.cx.sub(t), &self.cx.types)
+    }
+
+    /// The name `blackBox` is given, where `rhs` is a call of it: a layout's
+    /// result is that name's own address.
+    fn core_barrier(&self, rhs: &Rhs) -> Option<Name> {
+        match rhs {
+            Rhs::Call {
+                callee, kind, args, ..
+            } if matches!(core_builtin(self.cx, callee, *kind), Some(Spec::Barrier)) => {
+                match args.as_slice() {
+                    [(Arg::Val(Val::Name(x)), _)] => Some(*x),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     /// Whether every statement of `ss` is one [`Fn_::core_stmts`] reads.
@@ -17900,7 +18409,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         St::Let(l, rhs)
                             if matches!(rhs, Rhs::Make(..))
                                 || self.core_ctor(rhs)
-                                || self.core_agg_call(rhs) =>
+                                || self.core_agg_call(rhs)
+                                || self.core_barrier(rhs).is_some() =>
                         {
                             Some((j, *l))
                         }
@@ -18019,7 +18529,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             St::Break { .. } | St::Continue { .. } => true,
             // [`Fn_::core_switch`] needs a scrutinee this walk can take the address of, a tag
             // on every arm, and a place for every payload binder ([`Fn_::core_payload`]).
-            St::Switch { on, arms, site, .. } => {
+            St::Switch { on, arms, .. } => {
                 let Val::Name(n) = on else {
                     return false;
                 };
@@ -18033,11 +18543,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     || self.core_renames( *n).is_some();
                 placed
                     && self.sum_of(&body.names[n.index()].ty).is_some()
-                    // A construct the plan releases WHOLE is one the arm gives
-                    // a slot and a copy of its own, because an arm may build
-                    // over the scratch the scrutinee was left in. The row
-                    // states the release and not the copy.
-                    && !self.releases_whole(*site)
                     && arms.iter().all(|a| {
                         a.test
                             .reads()
@@ -18150,9 +18655,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                 .is_some_and(|t| matches!(self.cx.repr(t, 0), Ok(Repr::Agg(_)))),
                             // `taskTake` and `blockMoved` of a layout copy it into the
                             // destination.
-                            Some(Spec::Tasks | Spec::Blocks | Spec::Kernels(_)) => ret
-                                .as_ref()
-                                .is_some_and(|t| matches!(self.cx.repr(t, 0), Ok(Repr::Agg(_)))),
+                            Some(Spec::Tasks | Spec::Blocks | Spec::Kernels(_) | Spec::Away(_)) => {
+                                ret.as_ref()
+                                    .is_some_and(|t| matches!(self.cx.repr(t, 0), Ok(Repr::Agg(_))))
+                            }
                             // `x.copy()` of a layout: [`Fn_::copy_stack`] builds
                             // the copy in a slot of its own, as `Builds` does.
                             Some(Spec::OwnType) => {
@@ -18459,6 +18965,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 | Spec::Tasks
                 | Spec::Blocks
                 | Spec::Kernels(_)
+                | Spec::DeviceTurns(_)
+                | Spec::Away(_)
+                | Spec::Claims
                 | Spec::Logs
                 | Spec::Traps(_),
             ) => true,
@@ -19178,6 +19687,8 @@ mod tests {
             debug: false,
             entry: 0,
             sigs: HashMap::new(),
+            turns_run: None,
+            devices: Default::default(),
             gen: None,
             generics: HashMap::new(),
             higher_order: HashMap::new(),

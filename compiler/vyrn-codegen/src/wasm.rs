@@ -438,6 +438,87 @@ impl Module {
         keep
     }
 
+    /// Lets threads run functions in the program's own memory ([`Frame::room_of`]): each trap
+    /// goes through a function of `halts`, `(trap, its stand-in)`, and a function that names an
+    /// address of `apart` keeps to one thread.
+    pub fn share(&mut self, halts: Vec<(u32, u32)>, apart: Vec<u32>) {
+        let first = self.n_imports();
+        for (i, d) in self.bodies.iter_mut().enumerate() {
+            let i = first + i as u32;
+            if let Some(f) = (d.body.as_mut()).filter(|_| !halts.iter().any(|h| h.1 == i)) {
+                f.remap_calls(|c| halts.iter().find(|h| h.0 == c).map_or(c, |h| h.1));
+            }
+        }
+        let halts: Vec<u32> = halts.into_iter().map(|h| h.1).collect();
+        let mut known = HashMap::new();
+        for i in 0..self.bodies.len() {
+            let Some(f) = &self.bodies[i].body else {
+                continue;
+            };
+            let rooms: Vec<(usize, i32)> = (f.rooms.iter())
+                .map(|&(at, func)| (at, self.room(func, &halts, &apart, &mut known)))
+                .map(|(at, room)| {
+                    (
+                        at,
+                        room.map_or(0, |(bytes, traps)| {
+                            round_up(bytes.max(1), 16) as i32 | i32::from(traps)
+                        }),
+                    )
+                })
+                .collect();
+            let f = self.bodies[i].body.as_mut().expect("the body just read");
+            for (at, room) in rooms {
+                f.body[at] = Instruction::I32Const(room);
+            }
+        }
+    }
+
+    /// The most shadow stack `func` takes and whether it may trap. `None` where it may reach the
+    /// host, the heap, an address of `apart` or itself: threads would meet there, or its stack
+    /// has no bound.
+    fn room(
+        &self,
+        func: u32,
+        halts: &[u32],
+        apart: &[u32],
+        known: &mut HashMap<u32, Option<(u32, bool)>>,
+    ) -> Option<(u32, bool)> {
+        /// More than a trap's own functions take.
+        const HALT: u32 = 1024;
+        if halts.contains(&func) {
+            return Some((HALT, true));
+        }
+        if let Some(room) = known.get(&func) {
+            return *room;
+        }
+        // Met again before it is known, it calls itself.
+        known.insert(func, None);
+        let f = (func.checked_sub(self.n_imports()))
+            .and_then(|i| self.bodies[i as usize].body.as_ref())
+            .filter(|f| !f.heap)?;
+        let (mut below, mut traps) = (0, false);
+        for ins in &f.body {
+            match ins {
+                Instruction::Call(c) => {
+                    let (bytes, may) = self.room(*c, halts, apart, known)?;
+                    below = bytes.max(below);
+                    traps |= may;
+                }
+                Instruction::I32Const(at)
+                    if apart.contains(&(*at as u32))
+                        || (STATICS_LIMIT..STATICS_LIMIT + (1 << 16)).contains(&(*at as u32)) =>
+                {
+                    return None
+                }
+                Instruction::MemoryGrow(_) => return None,
+                _ => {}
+            }
+        }
+        let room = Some((f.bytes().checked_add(below)?, traps));
+        known.insert(func, room);
+        room
+    }
+
     /// Records the name of the function at `index` for the `name` section.
     pub fn name(&mut self, index: u32, name: &str) {
         self.names.push((index, name.to_string()));
@@ -1139,6 +1220,8 @@ pub struct Frame {
     copy_tmp: Option<(u32, u32)>,
     /// Each [`Frame::hole`] not yet filled: its position in `body` and its id.
     holes: Vec<(usize, u32)>,
+    /// Each [`Frame::room_of`]: its position in `body` and its function.
+    rooms: Vec<(usize, u32)>,
     /// The frame is a heap block ([`Frame::heap_prologue`]), not shadow stack.
     heap: bool,
     /// The body adds a slot's offset to the base ([`Frame::slot`]), so its push
@@ -1170,6 +1253,7 @@ impl Frame {
             instrument_all: false,
             copy_tmp: None,
             holes: Vec::new(),
+            rooms: Vec::new(),
             heap: false,
             addressed: false,
             lines: Vec::new(),
@@ -1243,6 +1327,7 @@ impl Frame {
         debug_assert!(at <= self.body.len());
         self.body.truncate(at);
         self.holes.retain(|&(pos, _)| pos < at);
+        self.rooms.retain(|&(pos, _)| pos < at);
         self.lines.retain(|&(pos, _)| pos < at);
         while let Some(r) = self.instrument.last_mut() {
             if r.0 < at {
@@ -1269,6 +1354,15 @@ impl Frame {
         self
     }
 
+    /// Pushes what a thread needs to run `func` in the program's own memory: 0 where it cannot
+    /// ([`Module::share`]), or else the bytes of its shadow stack, a multiple of 16, plus 1
+    /// where it may trap. [`Module::finish`] fills it in.
+    pub fn room_of(&mut self, func: u32) -> &mut Self {
+        self.rooms.push((self.body.len(), func));
+        self.body.push(Instruction::I32Const(0));
+        self
+    }
+
     /// Replaces each hole with its id's value: `values` yields them in id order, from 0. It
     /// takes every value, whether a hole holds it or not.
     pub fn fill_holes(&mut self, values: impl Iterator<Item = Instruction<'static>>) {
@@ -1285,6 +1379,9 @@ impl Frame {
     /// Replaces the callee of every `call` with `to` of it. A `call` is the only instruction
     /// that names a function ([`Module::reachable`]).
     pub fn remap_calls(&mut self, to: impl Fn(u32) -> u32) {
+        for (_, c) in &mut self.rooms {
+            *c = to(*c);
+        }
         for ins in &mut self.body {
             if let Instruction::Call(c) = ins {
                 *c = to(*c);
@@ -1524,7 +1621,7 @@ impl Frame {
     }
 }
 
-fn round_up(n: u32, align: u32) -> u32 {
+pub(crate) fn round_up(n: u32, align: u32) -> u32 {
     n.saturating_add(align - 1) & !(align - 1)
 }
 

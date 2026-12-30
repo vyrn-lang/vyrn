@@ -385,6 +385,18 @@ pub struct Walked {
     pub lambdas: Vec<usize>,
     /// The functions it gives parameters with an `effects` clause.
     pub bounds: Vec<Bound>,
+    /// Its loops over a value that implements `Lanes`.
+    pub lanes: Vec<LaneLoop>,
+}
+
+/// What one turn of a loop does whose turns may run at once.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LaneLoop {
+    pub line: usize,
+    /// The atoms of the turn's own statements, calls left out.
+    pub own: Effects,
+    /// The calls the turn makes, as places in [`Walked::calls`].
+    pub calls: Vec<usize>,
 }
 
 /// One function given to a parameter whose `effects` clause bounds it.

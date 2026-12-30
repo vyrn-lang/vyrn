@@ -14,10 +14,12 @@ props {
     undo: String = "",
     /// The palette, one of `code.json`'s, or "" for the page's.
     palette: String = "",
+    /// The svg of each file that has an icon of its own, by path.
+    icons: Map<String, String> = [:],
 }
 </script>
 <template>
-<Inks :palette="palette"><div class="file"><details :open="open"><summary><FileIcon :path="diff.name"/><span class="name"><span v-if="diff.was != diff.name">{{ diff.was }} → </span>{{ diff.name }}</span><span v-if="!diff.binary" class="counts"><span class="more">+{{ countOf(diff, '+') }}</span> <span class="less">−{{ countOf(diff, '-') }}</span></span></summary><p v-if="diff.binary" class="none">A binary file.</p><p v-else-if="diff.hunks.length == 0" class="none">No line is different.</p><div v-else class="lines" tabindex="0" role="group" :aria-label='"Changes in " + diff.name' v-html="diffMarkup(diff, split, undo)"></div></details><div class="actions"><slot name="actions"/></div></div></Inks>
+<Inks :palette="palette"><div class="file"><details :open="open"><summary><FileIcon :path="diff.name" :icons="icons"/><span class="name"><span v-if="diff.was != diff.name">{{ diff.was }} → </span>{{ diff.name }}</span><span v-if="!diff.binary" class="counts"><span class="more">+{{ countOf(diff, '+') }}</span> <span class="less">−{{ countOf(diff, '-') }}</span></span></summary><p v-if="diff.binary" class="none">A binary file.</p><p v-else-if="diff.hunks.length == 0" class="none">No line is different.</p><div v-else class="lines" tabindex="0" role="group" :aria-label='"Changes in " + diff.name' v-html="diffMarkup(diff, split, undo)"></div></details><div class="actions"><slot name="actions"/></div></div></Inks>
 </template>
 <style>
 .file { position: relative; border: 1px solid var(--code-line); border-radius: 0.5rem; background: var(--code-page); font-size: var(--code-size); line-height: var(--code-high); overflow: clip; }

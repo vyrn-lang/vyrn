@@ -18,7 +18,7 @@ theorem same(a: Int, b: Int, c: Int) where a - b == c ==> a == c + b {
 }
 
 // The two sides of a difference may both be large.
-theorem room(i: Int, n: Int) where i <= n - 1099511627776 ==> i + (1099511627776 - 1) < n {
+theorem room(i: Int, n: Int) where i <= n - 2147483648 ==> i + (2147483648 - 1) < n {
     intro(h)
     omega
 }

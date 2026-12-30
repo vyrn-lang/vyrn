@@ -1927,7 +1927,7 @@ this {write} drops `{clause}`, which {need} on line {line} needs
 
 `{callee}` needs `{word}<{order}>` of {arg}, and the {write} on line {at} may break it
 
-[Example](../compiler/vyrn-cli/tests/check/a_push_that_breaks_a_needed_order_is_named.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/main_page_ages.vyrn)
 
 ## ResultFactMissing
 
@@ -2073,6 +2073,22 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 
 [Example](../compiler/vyrn-cli/tests/check/a_waiting_call_without_await_is_refused.vyrn)
 
+## ReleaseWaits
+
+`{callee}` waits, and the end of the value calls it, where no `await` can stand
+
+- Fix: do what waits in a function that takes the value with `consume`, `await` that call where the value ends, and keep in `release` only what does not wait
+
+[Example](../compiler/vyrn-cli/tests/check/a_release_that_waits_is_refused.vyrn)
+
+## CopyWaits
+
+`{callee}` waits, and the copy of a value that holds one calls it, where no `await` can stand
+
+- Fix: write `await part.copy()` for that part and build the value from the copies
+
+[Example](../compiler/vyrn-cli/tests/check/a_copied_part_that_waits_is_refused.vyrn)
+
 ## AwaitMissingValue
 
 `{callee}` waits, and its call has no `await`
@@ -2108,6 +2124,36 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 `fork` cannot start a task inside a `region`: the task may outlive the region's arena
 
 [Example](../compiler/vyrn-cli/tests/refusals/r106_a_fork_inside_a_region.vyrn)
+
+## RegionAllocator
+
+`region in` takes a local variable declared with `let mut`, or a `modify` parameter
+
+- Fix: store the allocator in a `let mut` before the region
+
+[Example](../compiler/vyrn-cli/tests/refusals/r391_a_region_in_an_allocator_that_is_no_local.vyrn)
+
+## RegionAllocatorScalar
+
+`{name}` is the allocator of a `region`, and its type `{ty}` is no record or union
+
+- Fix: keep the value in a field of a record that implements `Places`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r394_an_allocator_that_is_a_number.vyrn)
+
+## RegionUsesAllocator
+
+`{name}` is the allocator of the enclosing `region`, so nothing in the region may use it
+
+[Example](../compiler/vyrn-cli/tests/refusals/r392_a_region_that_uses_its_allocator.vyrn)
+
+## AwaitInRegion
+
+`await` may not stand inside a `region in`: another task would allocate from this region's allocator
+
+- Fix: wait before the region, or after it
+
+[Example](../compiler/vyrn-cli/tests/refusals/r393_an_await_in_a_region_with_an_allocator.vyrn)
 
 ## ForkScopedResult
 
@@ -2146,6 +2192,58 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 - Fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
 
 [Example](../compiler/vyrn-cli/tests/check/a_job_whose_capture_prints_at_release_is_refused.vyrn)
+
+## LaneApart
+
+two turns of this loop may meet at one element: a turn has {window} to itself, and this index may be outside it: {why}
+
+- Fix: index by the loop's variable, read from an array the loop does not write, or only add to its elements
+
+[Example](../compiler/vyrn-cli/tests/refusals/r395_two_turns_may_meet_at_one_element.vyrn)
+
+## LaneStore
+
+a turn of this loop writes `{name}`, which every other turn shares: a turn may write only its own elements of an array from outside the loop, or an integer that the turns only add to, or only join by one of `&`, `|` and `^`, and do not read
+
+[Example](../compiler/vyrn-cli/tests/refusals/r396_a_turn_writes_a_shared_name.vyrn)
+
+## LaneClaimed
+
+a turn of this loop replaces an element of `{name}` that owns memory, and another turn may replace the same one
+
+- Fix: store numbers or records of numbers, and make the rest from them after the loop
+
+[Example](../compiler/vyrn-cli/tests/check/a_turn_replaces_no_claimed_string.vyrn)
+
+## LaneWhole
+
+a turn of this loop reads `{name}` whole, and other turns write its elements
+
+- Fix: read its elements by the loop's variable, or copy the array before the loop
+
+[Example](../compiler/vyrn-cli/tests/refusals/r397_a_turn_reads_a_written_array_whole.vyrn)
+
+## LaneElement
+
+a turn of this loop reads `{name}`, a name from before the loop for `{array}` or a part of it, and other turns write elements of `{array}`
+
+- Fix: copy what the turns read before the loop, or read it in the turn by the loop's variable
+
+[Example](../compiler/vyrn-cli/tests/refusals/r405_an_element_named_before_turns_that_write_it.vyrn)
+
+## LaneLeaves
+
+`{what}` may not leave a loop whose turns run at once: the other turns run to their end
+
+[Example](../compiler/vyrn-cli/tests/refusals/r398_a_break_out_of_turns_at_once.vyrn)
+
+## LaneEffects
+
+the turns of this `parallel` loop run at once, so their effects are at most {most}, and a turn also has {over}{why}
+
+- Fix: do that work before or after the loop
+
+[Example](../compiler/vyrn-cli/tests/refusals/r399_a_turn_that_prints.vyrn)
 
 ## EffectsOverClause
 
@@ -2692,6 +2790,8 @@ an `extern fn` has no body
 ## SimdNeedsCount
 
 `Simd` needs its number of lanes: `Simd<Float32, 4>`
+
+[Example](../compiler/vyrn-cli/tests/check/a_vector_states_its_number_of_lanes.vyrn)
 
 ## SmallArrayNeedsCapacity
 
@@ -3442,7 +3542,7 @@ a `{ty}` a call returns must fill a position that takes it: a `let`, a `consume`
 
 `{s}` may not be returned: it is {what}, and a return is owned
 
-[Example](../compiler/vyrn-cli/tests/refusals/r18_return_a_read_parameter.vyrn)
+[Example](../compiler/vyrn-cli/tests/refusals/r39_join_of_a_borrowed_then_an_owned_match_arm.vyrn)
 
 ## TakenBorrow
 
@@ -3463,6 +3563,18 @@ a `{ty}` a call returns must fill a position that takes it: a `let`, a `consume`
 `{s}.copy()` if the value should own it
 
 [Example](../compiler/vyrn-cli/tests/check/borrow_put_into_a_constructor.vyrn)
+
+## CopyToChange
+
+`{src}.copy()` if the change is for `{s}` alone
+
+[Example](../compiler/vyrn-cli/tests/check/a_change_through_a_second_name_is_refused.vyrn)
+
+## ChangePlace
+
+change `{src}` itself if the change is meant for it
+
+[Example](../compiler/vyrn-cli/tests/check/a_change_through_a_second_name_is_refused.vyrn)
 
 ## CopyForCaller
 
@@ -3552,6 +3664,13 @@ line {here}: ... and {by} takes `{s}`, so `{s}` must be a value of its own
 - Fix: `{src}.copy()` if `{s}` should own what {by} rebuilds
 
 [Example](../compiler/vyrn-cli/tests/refusals/r26_rebuild_a_borrowed_receiver.vyrn)
+
+## WrittenAlias
+
+`{s}` is read out of `{src}` here: a place that owns it
+line {here}: ... and {by} changes `{s}`, so `{s}` must be a value of its own
+
+[Example](../compiler/vyrn-cli/tests/check/a_change_through_a_second_name_is_refused.vyrn)
 
 ## DroppedBorrow
 
@@ -4058,6 +4177,22 @@ cannot bind `{name}` to a Unit value
 return type mismatch: expected {ret}, found {vty}
 
 [Example](../compiler/vyrn-cli/tests/check/a_larger_union_is_no_smaller_one.vyrn)
+
+## ForOverLanes
+
+`for` runs its turns one after another, and {t} gives turns that may run at once
+
+- Fix: write `parallel i in ..`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r400_a_for_over_turns_at_once.vyrn)
+
+## ParallelNeedsLanes
+
+`parallel` needs a type that implements `Lanes`, such as what `lanes(n)` of a device gives, found {t}
+
+- Fix: write `for` if the turns run one after another
+
+[Example](../compiler/vyrn-cli/tests/refusals/r401_a_parallel_loop_over_an_array.vyrn)
 
 ## ForNeedsIterable
 

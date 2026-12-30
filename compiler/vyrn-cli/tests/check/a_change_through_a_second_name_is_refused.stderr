@@ -1,0 +1,33 @@
+a_change_through_a_second_name_is_refused.vyrn:15:17: `u` is read out of `users[..]` here: a place that owns it
+line 16: ... and a store changes `u`, so `u` must be a value of its own
+  fix: `users[..].copy()` if the change is for `u` alone
+  fix: change `users[..]` itself if the change is meant for it
+a_change_through_a_second_name_is_refused.vyrn:21:17: `u` is read out of `t.lead` here: a place that owns it
+line 22: ... and a store changes `u`, so `u` must be a value of its own
+  fix: `t.lead.copy()` if the change is for `u` alone
+  fix: change `t.lead` itself if the change is meant for it
+a_change_through_a_second_name_is_refused.vyrn:27:17: `u` is read out of `t.rows[..]` here: a place that owns it
+line 28: ... and `birthday(..)` changes `u`, so `u` must be a value of its own
+  fix: `t.rows[..].copy()` if the change is for `u` alone
+  fix: change `t.rows[..]` itself if the change is meant for it
+a_change_through_a_second_name_is_refused.vyrn:33:20: `days` is read out of `t.days` here: a place that owns it
+line 34: ... and a store changes `days`, so `days` must be a value of its own
+  fix: `t.days.copy()` if the change is for `days` alone
+  fix: change `t.days` itself if the change is meant for it
+a_change_through_a_second_name_is_refused.vyrn:39:20: `days` is read out of `t.days` here: a place that owns it
+line 40: ... and `grow(..)` changes `days`, so `days` must be a value of its own
+  fix: `t.days.copy()` if the change is for `days` alone
+  fix: change `t.days` itself if the change is meant for it
+a_change_through_a_second_name_is_refused.vyrn:46:0: `u` is read out of `v` here: a place that owns it
+line 47: ... and a store changes `u`, so `u` must be a value of its own
+  fix: `v.copy()` if the change is for `u` alone
+a_change_through_a_second_name_is_refused.vyrn:55:0: `u` is read out of `v` here: a place that owns it
+line 56: ... and a store changes `u`, so `u` must be a value of its own
+  fix: `v.copy()` if the change is for `u` alone
+a_change_through_a_second_name_is_refused.vyrn:64:0: `u` is read out of `v` here: a place that owns it
+line 65: ... and a store changes `u`, so `u` must be a value of its own
+  fix: `v.copy()` if the change is for `u` alone
+a_change_through_a_second_name_is_refused.vyrn:72:17: `u` is read out of `team.rows[..]` here: a place that owns it
+line 73: ... and a store changes `u`, so `u` must be a value of its own
+  fix: `team.rows[..].copy()` if the change is for `u` alone
+  fix: change `team.rows[..]` itself if the change is meant for it

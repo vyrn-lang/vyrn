@@ -1,0 +1,37 @@
+// A pattern on a value whose case another module releases reads it. A written
+// `consume` takes the case apart, so it is refused, on the record as in a union.
+import { Door, open } from "./a_case_with_a_release_is_taken_apart_in_its_module_lib"
+
+type Idle = {}
+
+type Conn = Idle | Door
+
+fn conn() -> Conn { return open(1) }
+
+fn read() -> Int64 {
+    let c = conn()
+    let n = match c { Door(id, _) => id, Idle => 0 }
+    let m = match conn() { Door(id, _) => id, Idle => 0 }
+    return match open(2) { Door(id, _) => id + n + m }
+}
+
+fn union() {
+    let c = conn()
+    match consume c {
+        Door(_, s) => print(s),
+        Idle => {}
+    }
+}
+
+fn record() {
+    let d = open(3)
+    let Door { s } = consume d
+    print(s)
+}
+
+fn main() -> Int64 {
+    union()
+    record()
+    return read()
+}
+import { print } from "std/io"

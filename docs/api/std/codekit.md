@@ -42,6 +42,24 @@ fn iconName(path: String, named: fn(String) -> String, ended: fn(String) -> Stri
 The name of the icon of the file at `path`: the one `named` has for its name, the one `ended`
 has for its longest ending, or `file`. For generated code.
 
+## svgAddress
+
+```vyrn
+fn svgAddress(text: String) -> String
+```
+
+The address of the svg `text` as an image. A page that shows it runs no script of it and
+loads nothing it names, so the svg may be anyone's.
+
+## inTextColour
+
+```vyrn
+fn inTextColour(text: String) -> Bool
+```
+
+Whether the svg `text` asks for the colour of the text around it, by `currentColor`. An image
+has no text around it, so such an icon is drawn as a mask.
+
 ## codeMarkup
 
 ```vyrn

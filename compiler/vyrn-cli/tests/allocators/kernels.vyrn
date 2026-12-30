@@ -1,0 +1,22 @@
+// Arrays that stay on a device, placed by an allocator of the program.
+import { print } from "std/io"
+import { Cpu, Kernels } from "std/kernels"
+import { Bump, FreeLists, Places, units } from "std/places"
+fn chain<D: Kernels>(dev: D) -> Int64 {
+    let mut a = FreeLists.of(units(8000000))
+    let mut total = 0
+    for turn in 0..4 {
+        region in a {
+            let mut b = dev.keep(20000, i -> i * 7 % 101)
+            for step in 0..5 { b = dev.keep(20000, i -> b[(i + 1) % 20000] + 1) }
+            total = total + dev.reduceKept(b, 0, (x, y) -> x + y)
+            let ys = dev.map([1, 2, 3], x -> x * turn)
+            total = total + ys[2] + b[5]
+        }
+    }
+    return total
+}
+fn main() -> Int64 {
+    print("\{chain(Cpu.threads())}")
+    return 0
+}

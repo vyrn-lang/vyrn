@@ -1,2 +1,2 @@
-a_copied_part_that_waits_is_refused.vyrn:17:0: `Tag.copy` waits, and its call has no `await` or `fork`
-  fix: write `await` to wait for it here, or `fork` to run it in a task of its own
+a_copied_part_that_waits_is_refused.vyrn:17:0: `Tag.copy` waits, and the copy of a value that holds one calls it, where no `await` can stand
+  fix: write `await part.copy()` for that part and build the value from the copies

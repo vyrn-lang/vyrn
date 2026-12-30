@@ -8,6 +8,7 @@
 pub mod entries;
 
 use crate::debugger::Session;
+use crate::lanes::{self, Aimed, Halts, Lanes, Loop, Which};
 use crate::ops::Net;
 use crate::sampler::{self, Sampler, Ticker};
 use crate::workers::{self, Crew, Hand, Image};
@@ -39,6 +40,8 @@ pub struct Outcome {
     pub wakes: Vec<Wake>,
     /// How many jobs of `std/par` a worker ran to its end.
     pub jobs: usize,
+    /// How many `parallel` loops ran on threads in the program's memory.
+    pub lanes: usize,
 }
 
 /// One completion the host delivered through `__vyrn_wake`: the operation's id and its status,
@@ -94,6 +97,8 @@ pub struct Run {
     /// Leaves every job of `std/par` to the workers, where the program otherwise runs one that
     /// none has taken: a test counts [`Outcome::jobs`] on a machine that schedules them late.
     pub patient: bool,
+    /// Which `parallel` loops run on threads in the program's memory.
+    pub lanes: Which,
     /// The session of `vyrn debug` the module runs under.
     pub debugger: Option<Session>,
 }
@@ -143,6 +148,8 @@ pub struct Extra {
     /// line 0 the table's address.
     checks: Arc<Vec<String>>,
     waits: Waits,
+    /// The arrays a GPU holds of this memory.
+    gpu: crate::gpu::Held,
     /// The samples of a guest under [`Gauge::Time`], and what makes them come.
     sampler: Option<(Sampler, Ticker)>,
     record: Option<Record>,
@@ -150,6 +157,12 @@ pub struct Extra {
     /// The worker instances `std/par` starts jobs on; none in a worker, and none in a measured
     /// run ([`Compiled::crew`]).
     crew: Option<Crew>,
+    /// The threads that run a loop's turns in this memory, where there is a crew.
+    lanes: Option<Lanes>,
+    /// In an instance of such a thread, its turn to trap, and whether it took it.
+    halts: Option<(Arc<Halts>, bool)>,
+    /// Whether the instance outlives a trap ([`Resident`], [`entries::Entries`]).
+    resident: bool,
     /// Whether a debugger may stop the module ([`enter`]).
     debugged: bool,
     /// Whether [`entries::stop`] ends what runs or waits here.
@@ -564,18 +577,22 @@ pub fn interrupt() {
 fn engine(gauge: Gauge) -> &'static Engine {
     static ENGINES: [std::sync::OnceLock<Engine>; 5] = [const { std::sync::OnceLock::new() }; 5];
     ENGINES[gauge as usize].get_or_init(|| {
-        let mut cfg = wasmtime::Config::new();
-        cfg.consume_fuel(gauge == Gauge::Fuel);
-        cfg.epoch_interruption(matches!(gauge, Gauge::Debug | Gauge::Stop));
-        cfg.guest_debug(gauge == Gauge::Debug);
-        if gauge == Gauge::Time {
-            Sampler::engine(&mut cfg);
-        }
-        cfg.max_wasm_stack(vyrn_frontend::trap::WASM_STACK_BYTES);
-        // wasmtime refuses a wasm stack larger than the async one.
-        cfg.async_stack_size(vyrn_frontend::trap::RUN_STACK_BYTES);
-        Engine::new(&cfg).expect("the engine's configuration is fixed and valid")
+        Engine::new(&config(gauge)).expect("the engine's configuration is fixed and valid")
     })
+}
+
+fn config(gauge: Gauge) -> wasmtime::Config {
+    let mut cfg = wasmtime::Config::new();
+    cfg.consume_fuel(gauge == Gauge::Fuel);
+    cfg.epoch_interruption(matches!(gauge, Gauge::Debug | Gauge::Stop));
+    cfg.guest_debug(gauge == Gauge::Debug);
+    if gauge == Gauge::Time {
+        Sampler::engine(&mut cfg);
+    }
+    cfg.max_wasm_stack(vyrn_frontend::trap::WASM_STACK_BYTES);
+    // wasmtime refuses a wasm stack larger than the async one.
+    cfg.async_stack_size(vyrn_frontend::trap::RUN_STACK_BYTES);
+    cfg
 }
 
 /// What to say of `e` where the module printed nothing: the engine ended the
@@ -697,6 +714,7 @@ pub fn run(bytes: &[u8], run: Run) -> Result<Outcome, String> {
         profile,
         wakes: host.x.waits.delivered,
         jobs: host.x.crew.map_or(0, |crew| crew.done()),
+        lanes: host.x.lanes.map_or(0, |lanes| lanes.ran),
     })
 }
 
@@ -714,6 +732,7 @@ fn open(
     let extra = Extra {
         checks: module.checks.clone(),
         waits: Waits::new(run),
+        gpu: Default::default(),
         sampler: None,
         record: run.record.clone().map(|keep| Record {
             keep,
@@ -721,7 +740,10 @@ fn open(
             due: std::time::Instant::now(),
         }),
         info: module.info.clone(),
+        lanes: crew.is_some().then(|| module.lanes(run)),
         crew,
+        halts: None,
+        resident: false,
         debugged: run.debugger.is_some(),
         stops: false,
         entries: Vec::new(),
@@ -921,8 +943,16 @@ fn sampled(host: &mut Host) -> Option<&mut Sampler> {
 /// The host functions of `std/par` over [`Extra::crew`].
 fn link_workers(linker: &mut wasmtime::Linker<Host>) -> wasmtime::Result<()> {
     let module = vyrn_codegen::direct::PAR_IMPORTS;
-    let [workers, start, join, take] = vyrn_codegen::direct::PAR_HOST;
+    let [workers, start, join, take, turns, halt] = vyrn_codegen::direct::PAR_HOST;
     let no_job = || wasmtime::Error::msg("no such job");
+    linker.func_wrap(module, turns, run_turns)?;
+    linker.func_wrap(module, halt, |mut c: Caller<'_, Host>| -> i32 {
+        if let Some((halts, held)) = &mut c.data_mut().x.halts {
+            halts.take();
+            *held = true;
+        }
+        0
+    })?;
     linker.func_wrap(module, workers, |c: Caller<'_, Host>| -> i32 {
         let size = c.data().x.crew.as_ref().map_or(1, Crew::size);
         i32::try_from(size).unwrap_or(i32::MAX)
@@ -958,28 +988,186 @@ fn link_workers(linker: &mut wasmtime::Linker<Host>) -> wasmtime::Result<()> {
     Ok(())
 }
 
-/// The host function of `std/gpu` over [`crate::gpu`].
+/// The host functions of `std/gpu` over [`crate::gpu`].
 fn link_gpu(linker: &mut wasmtime::Linker<Host>) -> wasmtime::Result<()> {
+    let module = vyrn_codegen::direct::GPU_IMPORTS;
+    let [lanes, send, home, drop] = vyrn_codegen::direct::GPU_HOST;
     linker.func_wrap(
-        vyrn_codegen::direct::GPU_IMPORTS,
-        vyrn_codegen::direct::GPU_HOST,
+        module,
+        lanes,
         |mut c: Caller<'_, Host>,
          code: i32,
          size: i32,
          spans: i32,
          count: i32,
-         groups: i32|
+         groups: i32,
+         how: i32|
          -> i32 {
             let Some(mem) = c.data().wasi.mem else {
                 return 0;
             };
             let at = |v: i32| v as u32 as usize;
             let (code, spans) = ((at(code), at(size)), (at(spans), at(count)));
-            let ran = crate::gpu::run(mem.data_mut(&mut c), code, spans, groups as u32);
-            i32::from(ran)
+            let (bytes, host) = mem.data_and_store_mut(&mut c);
+            let gpu = &host.x.gpu;
+            i32::from(crate::gpu::run(
+                gpu,
+                bytes,
+                code,
+                spans,
+                groups as u32,
+                how as u32,
+            ))
         },
     )?;
+    type Copies = fn(&crate::gpu::Held, &mut [u8], u32, u32) -> bool;
+    let copies: [(&str, Copies); 2] = [
+        (send, crate::gpu::Held::send),
+        (home, crate::gpu::Held::home),
+    ];
+    for (name, copy) in copies {
+        linker.func_wrap(
+            module,
+            name,
+            move |mut c: Caller<'_, Host>, at: i32, len: i32| -> i32 {
+                let Some(mem) = c.data().wasi.mem else {
+                    return 0;
+                };
+                let (bytes, host) = mem.data_and_store_mut(&mut c);
+                i32::from(copy(&host.x.gpu, bytes, at as u32, len as u32))
+            },
+        )?;
+    }
+    linker.func_wrap(module, drop, |c: Caller<'_, Host>, at: i32| -> i32 {
+        c.data().x.gpu.drop_at(at as u32);
+        0
+    })?;
     Ok(())
+}
+
+/// `vyrn_par.hostTurns`: the first turns run here, and say whether the rest is worth threads.
+fn run_turns(
+    mut c: Caller<'_, Host>,
+    block: i32,
+    n: i64,
+    jobs: i64,
+    room: i32,
+    own: i32,
+) -> wasmtime::Result<i32> {
+    /// Nanoseconds of work that are worth waking a thread, and making its instance.
+    const WAKE: f64 = 50_000.0;
+    const HIRE: f64 = 1_000_000.0;
+    /// The least time of some turns that says what others take.
+    const PROBE: u128 = 2_000;
+    const COPIES: i32 = 2;
+    let x = &c.data().x;
+    let (Some(crew), Some(lanes)) = (&x.crew, &x.lanes) else {
+        return Ok(0);
+    };
+    let (which, hired) = (lanes.which, lanes.hired());
+    let most = (crew.size() as i64).min(jobs);
+    if n < 2 || most < 2 {
+        return Ok(0);
+    }
+    // What the later turns wrote before a trap would stay in an instance that goes on.
+    if which == Which::None || (x.resident && room & 1 != 0) {
+        return Ok(COPIES);
+    }
+    let sp = (c.get_export(vyrn_codegen::wasm::SP_EXPORT))
+        .and_then(|e| e.into_global())
+        .and_then(|g| g.get(&mut c).i32());
+    let turns = (c.get_export(vyrn_codegen::direct::TURNS_EXPORT))
+        .and_then(|e| e.into_func())
+        .and_then(|f| f.typed::<(i32, i64, i64), ()>(&c).ok());
+    let (Some(sp), Some(turns), Some(mem)) = (sp, turns, c.data().wasi.mem) else {
+        return Ok(COPIES);
+    };
+    let room = room & !1;
+    // Half of what is left of the stack may go to the threads.
+    let mut most = most.min(i64::from(sp / 2 / room));
+    if most < 1 {
+        return Ok(COPIES);
+    }
+    let mut some = 0;
+    if which == Which::Worth {
+        let (mut rest, mut more) = (0.0, n / 1024 + 1);
+        while some < n {
+            more = more.min(n - some);
+            let clock = std::time::Instant::now();
+            turns.call(&mut c, (block, some, some + more))?;
+            let took = clock.elapsed().as_nanos();
+            some += more;
+            rest = took as f64 * (n - some) as f64 / more as f64;
+            if took >= PROBE {
+                break;
+            }
+            more *= 4;
+        }
+        // A thread also fills `own` bytes, and the program adds them up.
+        let threads = (rest / (WAKE + f64::from(own) / 4.0)) as i64;
+        if threads < 2 || (hired == 0 && rest < HIRE) {
+            turns.call(&mut c, (block, some, n))?;
+            return Ok(1);
+        }
+        most = most.min(threads);
+    }
+    let task = Loop {
+        base: mem.data_ptr(&c).into(),
+        size: mem.data_size(&c),
+        block,
+        sp,
+        room,
+        next: some.into(),
+        end: n,
+        step: (n - some) / (most * 4) + 1,
+        halts: Arc::default(),
+    };
+    let lanes = c.data_mut().x.lanes.as_mut().expect("the lanes just read");
+    match lanes.run(task, most as usize) {
+        Ok(true) => Ok(1),
+        Ok(false) => {
+            turns.call(&mut c, (block, some, n))?;
+            Ok(1)
+        }
+        Err(failure) => {
+            c.data_mut().wasi.write_err(&failure.text);
+            Err(failure.error)
+        }
+    }
+}
+
+/// One thread's instance of `module`, which [`Lanes`] points at the program's memory.
+fn lane_hand(module: &Compiled) -> Option<lanes::Hand> {
+    let quiet = Run {
+        capture_stdout: true,
+        capture_stderr: true,
+        ..Run::default()
+    };
+    let (mut store, inst) = open(&module.aimed()?, &quiet, None, None).ok()?;
+    let aim = lanes::made()?;
+    let mem = store.data().wasi.mem?;
+    let sp = inst.get_global(&mut store, vyrn_codegen::wasm::SP_EXPORT)?;
+    let turns = (inst
+        .get_typed_func::<(i32, i64, i64), ()>(&mut store, vyrn_codegen::direct::TURNS_EXPORT))
+    .ok()?;
+    Some(Box::new(move |task, k, lo, hi| {
+        aim.at(
+            task.base.load(std::sync::atomic::Ordering::Relaxed),
+            task.size,
+        );
+        store.data_mut().x.halts = Some((task.halts.clone(), false));
+        let ran = (mem.grow(&mut store, 1))
+            .and_then(|_| sp.set(&mut store, (task.sp - k * task.room).into()))
+            .and_then(|()| turns.call(&mut store, (task.block, lo, hi)));
+        let host = store.data_mut();
+        if let Some((halts, true)) = host.x.halts.take() {
+            halts.give();
+        }
+        ran.map_err(|error| lanes::Failure {
+            text: (host.wasi.stderr.as_mut()).map_or_else(Vec::new, std::mem::take),
+            error,
+        })
+    }))
 }
 
 /// One worker's instance of `module`, made when its first job comes and again after a trap.
@@ -1036,9 +1224,36 @@ pub struct Compiled {
     )>,
     /// Each export that waits, by name, with its declared result kind ([`waiting_exports`]).
     waiting: Arc<std::collections::HashMap<String, String>>,
+    /// Its code on the engine whose memories [`Aimed`] makes, once a thread asked for it.
+    aimed: Arc<std::sync::OnceLock<Option<Module>>>,
 }
 
 impl Compiled {
+    /// This module on the engine whose memories [`Aimed`] makes.
+    fn aimed(&self) -> Option<Compiled> {
+        static ENGINE: std::sync::OnceLock<Engine> = std::sync::OnceLock::new();
+        let module = self.aimed.get_or_init(|| {
+            let engine = ENGINE.get_or_init(|| {
+                let mut cfg = config(Gauge::None);
+                cfg.with_host_memory(Arc::new(Aimed));
+                Engine::new(&cfg).expect("the engine's configuration is fixed and valid")
+            });
+            let code = self.module.serialize().ok()?;
+            // SAFETY: the bytes are what the engine of the same configuration just wrote.
+            unsafe { Module::deserialize(engine, code) }.ok()
+        });
+        Some(Compiled {
+            module: module.clone()?,
+            ..self.clone()
+        })
+    }
+
+    /// The threads for the loops of one instance.
+    fn lanes(&self, run: &Run) -> Lanes {
+        let module = self.clone();
+        Lanes::new(run.lanes, Arc::new(move || lane_hand(&module)))
+    }
+
     /// The C libraries it calls, compiled and loaded by the first instance.
     fn foreign(&self, run: &Run) -> Result<Option<Arc<crate::clib::Loaded>>, String> {
         let (rows, loaded) = &*self.foreign;
@@ -1103,6 +1318,7 @@ pub fn compile(bytes: &[u8], gauge: Gauge) -> Result<Compiled, String> {
         info,
         foreign,
         waiting: Arc::new(waiting_exports(bytes)),
+        aimed: Arc::default(),
     })
 }
 
@@ -1167,6 +1383,7 @@ pub fn instantiate(
     gen: Option<vyrn_genwasm::GenState>,
 ) -> Result<Resident, String> {
     let (mut store, inst) = open(module, run, gen, module.crew(run))?;
+    store.data_mut().x.resident = true;
     let entry = Entry::of(&mut store, &inst);
     Ok(Resident {
         store,

@@ -81,6 +81,9 @@ pub enum Kind {
     /// bound (`where K: LawfulHash => ..`) the call's types do not meet: the
     /// callee as spelled, and the bound and the type no impl gives it.
     Unstated(String, String),
+    /// A call whose kernel reads an array no device holds ([`crate::sends`]), so each run copies
+    /// it there: the array's name.
+    Sends(String),
 }
 
 /// What a fact does, in the order a reader asks: what is copied, what is
@@ -107,6 +110,8 @@ pub enum Verb {
     /// A call whose result clause holds only under a bound its types do not
     /// meet, so it states nothing here.
     Unstated,
+    /// A call whose kernel gets a copy of an array.
+    Sends,
 }
 
 impl Verb {
@@ -125,6 +130,7 @@ impl Verb {
             Verb::Backtracks => "backtracks",
             Verb::Several => "several instructions",
             Verb::Unstated => "clause unstated",
+            Verb::Sends => "sent to a device",
         }
     }
 
@@ -147,6 +153,7 @@ impl Verb {
                 | Verb::Backtracks
                 | Verb::Several
                 | Verb::Unstated
+                | Verb::Sends
         )
     }
 }
@@ -164,6 +171,7 @@ impl Kind {
             Kind::Backtracks => Some(Verb::Backtracks),
             Kind::Several(..) => Some(Verb::Several),
             Kind::Unstated(..) => Some(Verb::Unstated),
+            Kind::Sends(_) => Some(Verb::Sends),
             Kind::Check { kept, refused, .. } => match (kept, refused) {
                 (_, true) => Some(Verb::Refuses),
                 (true, false) => Some(Verb::Keeps),
@@ -449,22 +457,15 @@ fn number(facts: &mut [Fact]) {
 /// function of `program`.
 pub fn root_frames<'w>(program: &Program, world: &'w World) -> Vec<(FnId, &'w Body)> {
     let rows = world.fn_rows();
-    let source = |id: FnId| rows[id.index()].generic.as_ref().map_or(id, |g| g.0);
     let mut holders: Vec<(FnId, FnId)> = Vec::new();
     let mut out = Vec::new();
     for i in 0..rows.len() {
         let Some(body) = world.body_at(FnId::nth(i)).filter(|b| b.file.is_none()) else {
             continue;
         };
-        // `f@lambda:L:C` is the lambda lifted out of `f`.
-        let Some(holder) = world.fn_id(body.name.split("@lambda").next().unwrap_or_default())
-        else {
+        let Some((s, holder)) = held_by(program, world, body) else {
             continue;
         };
-        let s = source(holder);
-        if s.index() >= program.functions.len() {
-            continue;
-        }
         match holders.iter().find(|h| h.0 == s) {
             Some(h) if h.1 != holder => continue,
             Some(_) => {}
@@ -475,6 +476,15 @@ pub fn root_frames<'w>(program: &Program, world: &'w World) -> Vec<(FnId, &'w Bo
     out
 }
 
+/// The source function whose code `body` is, and the instance of it that `body` is or was lifted
+/// out of: `f@lambda:L:C` is a lambda of `f`.
+fn held_by(program: &Program, world: &World, body: &Body) -> Option<(FnId, FnId)> {
+    let holder = world.fn_id(body.name.split("@lambda").next().unwrap_or_default())?;
+    let generic = world.fn_rows()[holder.index()].generic.as_ref();
+    let source = generic.map_or(holder, |g| g.0);
+    (source.index() < program.functions.len()).then_some((source, holder))
+}
+
 /// The function whose declaration holds the code of `id`: a default is written
 /// in the function it belongs to ([`vyrn_frontend::ast::short_name`]).
 pub fn declared(program: &Program, id: FnId) -> FnId {
@@ -482,6 +492,43 @@ pub fn declared(program: &Program, id: FnId) -> FnId {
     vyrn_frontend::ast::full_name(&program.functions[id.index()].name)
         .and_then(named)
         .map_or(id, FnId::nth)
+}
+
+/// The arrays each call of the root file copies to a device ([`Kind::Sends`]), with the source
+/// function: of every instance, because the device may be a type parameter.
+fn sends(program: &Program, world: &World) -> Vec<(FnId, Fact)> {
+    let rows = world.fn_rows();
+    let sends = crate::sends::Sends::of(world);
+    let mut out = Vec::new();
+    if sends.is_empty() {
+        return out;
+    }
+    for i in 0..rows.len() {
+        let Some(body) = world.body_at(FnId::nth(i)).filter(|b| b.file.is_none()) else {
+            continue;
+        };
+        let Some((source, _)) = held_by(program, world, body) else {
+            continue;
+        };
+        for (s, depth) in vyrn_frontend::core::rows(&body.stmts) {
+            let line = match s {
+                St::Let(n, _) => body.names[n.index()].line,
+                St::Do { line, .. } => *line,
+                _ => continue,
+            };
+            for n in sends.copied(world, body, s) {
+                let fact = Fact {
+                    line: line as u32,
+                    ordinal: 0,
+                    depth,
+                    span: s.span(&body.names),
+                    kind: Kind::Sends(body.spoken(n).to_string()),
+                };
+                out.push((source, fact));
+            }
+        }
+    }
+    out
 }
 
 /// The facts of each function the root file declares ([`root_frames`]), as
@@ -497,6 +544,15 @@ pub fn root(program: &Program, world: &World) -> Vec<(FnId, Vec<Fact>)> {
         match out.iter_mut().find(|r| r.0 == s) {
             Some(r) => r.1.extend(facts),
             None => out.push((s, facts)),
+        }
+    }
+    for (s, fact) in sends(program, world) {
+        let s = declared(program, s);
+        match out.iter_mut().find(|r| r.0 == s) {
+            // Each instance of a generic function runs on a device of its own.
+            Some(r) if r.1.contains(&fact) => {}
+            Some(r) => r.1.push(fact),
+            None => out.push((s, vec![fact])),
         }
     }
     out.into_iter()
@@ -631,6 +687,7 @@ impl CostRow {
             Verb::Backtracks => format!("{nouns} backtracks"),
             Verb::Several => format!("{nouns} takes several instructions"),
             Verb::Unstated => format!("{nouns} clause not stated"),
+            Verb::Sends => format!("copies {nouns} to the device"),
         }
     }
 
@@ -658,6 +715,14 @@ impl CostRow {
             Verb::Backtracks => (|n| format!("`{n}` backtracks"), ": "),
             Verb::Several => (|n| format!("`{n}` takes several instructions"), ": "),
             Verb::Unstated => (|n| format!("`{n}(..)` states no clause"), ": "),
+            // A value with no name is words: `the value of line 3`.
+            Verb::Sends => (
+                |n| match n.contains(' ') {
+                    true => n.to_string(),
+                    false => format!("`{n}`"),
+                },
+                "",
+            ),
         };
         (self.whats.iter())
             .map(|(noun, why, at)| CostItem {
@@ -692,6 +757,10 @@ impl CostRow {
             Verb::Stays => format!("call kept: {}", items.join("; ")),
             Verb::Proves | Verb::Erases => items.join("; "),
             Verb::Backtracks | Verb::Several | Verb::Unstated => items.join("; "),
+            Verb::Sends => format!(
+                "each run on a GPU copies {} there, because no device holds it",
+                items.join(", ")
+            ),
         }
     }
 }
@@ -738,6 +807,7 @@ pub fn table(
                 Kind::Backtracks => (None, ("=~".to_string(), BACKTRACKS.to_string())),
                 Kind::Several(op, why) => (None, (op.clone(), why.to_string())),
                 Kind::Unstated(c, why) => (None, (c.clone(), why.clone())),
+                Kind::Sends(name) => (None, (name.clone(), String::new())),
             };
             if let Some(slot) = slot {
                 tally[slot].0 += 1;

@@ -17,7 +17,7 @@ export function matches(keys, e) {
 }
 
 // Binds the palette. `run` answers a command by its id, and `files()` lists what else it offers: [name, open].
-export function bindPalette(root, run, files) {
+export function bindPalette(root, run, files, icon) {
   const dialog = $("[data-play-palette]", root);
   const group = $("[data-play-palfiles]", dialog);
   let chosen = null;
@@ -28,13 +28,16 @@ export function bindPalette(root, run, files) {
     chosen = null;
     if (act) act();
   });
-  return () => {
+  // Opens the palette, or with `only`, a list of just those rows.
+  return (only) => {
     if (dialog.open) return;
+    dialog.toggleAttribute("data-only", Boolean(only));
     for (const old of $$("button", group)) old.remove();
-    const rows = files();
+    const rows = only ?? files();
     for (const [name, open] of rows) {
       const b = Object.assign(document.createElement("button"), { type: "button", textContent: name });
       b.addEventListener("click", () => (chosen = open));
+      if (!only) icon(b, name);
       group.append(b);
     }
     const field = $("[data-filter]", dialog);

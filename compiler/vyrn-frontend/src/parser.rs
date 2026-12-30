@@ -895,6 +895,7 @@ fn build(
         // The loader fills this once every module is linked.
         surface_shadows: std::collections::HashSet::new(),
         keyed: false,
+        words: Vec::new(),
         host: Host::default(),
         module_hashes: std::collections::BTreeMap::new(),
         units: 0,
@@ -924,6 +925,7 @@ fn build(
     }
     std::mem::take(&mut b.consts).release();
     program.keyed = b.keyed;
+    program.words = b.words;
     (program, bodies)
 }
 
@@ -967,6 +969,8 @@ struct Build<'a> {
     /// record, drained into synthetic validated types named `Decl.field`. `None`
     /// outside a type declaration.
     field_preds: Option<Vec<(String, Expr)>>,
+    /// Whether the expression being read is a clause ([`Build::condition`]).
+    in_clause: bool,
     /// The annotations on a `type` declaration's fields and variants, in source
     /// order, drained into its [`TypeDecl::annotations`].
     member_anns: Vec<Annotation>,
@@ -991,6 +995,8 @@ struct Build<'a> {
     consts: Params,
     /// [`Program::keyed`].
     keyed: bool,
+    /// [`Program::words`].
+    words: Vec<(usize, usize)>,
 }
 
 /// The parameters [`Build::consts`] holds: each name's span in one buffer, so
@@ -1116,6 +1122,7 @@ impl<'a> Build<'a> {
             answers,
             aliases: Default::default(),
             field_preds: None,
+            in_clause: false,
             member_anns: Vec::new(),
             defaults: Vec::new(),
             member_docs: Vec::new(),
@@ -1124,6 +1131,7 @@ impl<'a> Build<'a> {
             cases: 0,
             consts: Params::lease(),
             keyed: false,
+            words: Vec::new(),
         }
     }
 
@@ -1136,6 +1144,7 @@ impl<'a> Build<'a> {
             answers,
             aliases: Default::default(),
             field_preds: None,
+            in_clause: false,
             member_anns: Vec::new(),
             defaults: Vec::new(),
             member_docs: Vec::new(),
@@ -1144,6 +1153,7 @@ impl<'a> Build<'a> {
             cases: 0,
             consts: Params::default(),
             keyed: false,
+            words: Vec::new(),
         }
     }
 
@@ -1217,7 +1227,17 @@ impl<'a> Build<'a> {
             }
             self.eat(&Tok::FatArrow);
         }
-        (bounds, Some(self.expr()))
+        (bounds, Some(self.condition()))
+    }
+
+    /// The expression of a function's, a parameter's, a `let`'s or a loop's `where`.
+    /// Its words are calls no program can spell ([`crate::core::check::word`]), so no
+    /// pass takes one for a call of a declared function of that name.
+    fn condition(&mut self) -> Expr {
+        self.in_clause = true;
+        let e = self.expr();
+        self.in_clause = false;
+        e
     }
 
     /// The token the event after the next consumed, as [`Self::peek`].
@@ -1751,7 +1771,7 @@ impl<'a> Build<'a> {
             } else {
                 Type::Unit
             };
-            let clause = self.eat(&Tok::Where).then(|| self.expr());
+            let clause = self.eat(&Tok::Where).then(|| self.condition());
             self.eat_semi();
             self.consts.close(mark);
             let mut sig = MethodSig {
@@ -2900,7 +2920,7 @@ impl<'a> Build<'a> {
             let capability = b.capability();
             let ty = b.type_();
             let effects = b.effects();
-            let clause = b.eat(&Tok::Where).then(|| b.expr());
+            let clause = b.eat(&Tok::Where).then(|| b.condition());
             let value = b.eat(&Tok::Eq).then(|| b.expr());
             let default = value.as_ref().map(crate::checker::pred_summary);
             b.defaults.extend(value);
@@ -3792,7 +3812,7 @@ impl<'a> Build<'a> {
                 let col = self.binder_pos().1;
                 let name = self.ident();
                 let ty = self.eat(&Tok::Colon).then(|| self.type_());
-                let clause = (ty.is_some() && self.eat(&Tok::Where)).then(|| self.expr());
+                let clause = (ty.is_some() && self.eat(&Tok::Where)).then(|| self.condition());
                 self.eat(&Tok::Eq);
                 let value = self.expr();
                 self.eat_semi();
@@ -3855,7 +3875,7 @@ impl<'a> Build<'a> {
                     };
                 }
                 let cond = self.expr();
-                let invariant = self.eat(&Tok::Where).then(|| self.expr());
+                let invariant = self.eat(&Tok::Where).then(|| self.condition());
                 let body = self.block();
                 Stmt::While {
                     id: Id::NEW,
@@ -3872,7 +3892,10 @@ impl<'a> Build<'a> {
                 self.eat(&Tok::In);
                 // `for x in consume xs`: `consume` counts only when an identifier
                 // follows, so `for x in consume(y)` stays a call.
-                let consuming = self.eat_word("consume");
+                let turns = match self.eat_word("consume") {
+                    true => Turns::Consume,
+                    false => Turns::Borrow,
+                };
                 let mut iter = self.expr();
                 if self.eat(&Tok::DotDot) {
                     let at = iter.start();
@@ -3897,15 +3920,37 @@ impl<'a> Build<'a> {
                     iter,
                     body,
                     line,
-                    consuming,
+                    turns,
+                    col,
+                }
+            }
+            _ if self.at_word("parallel") => {
+                self.at += 1;
+                let col = self.col();
+                let var = self.ident();
+                self.eat(&Tok::In);
+                let iter = self.expr();
+                let body = self.counted(Self::block).0;
+                Stmt::ForIn {
+                    id: Id::NEW,
+                    var,
+                    iter,
+                    body,
+                    line,
+                    turns: Turns::AtOnce,
                     col,
                 }
             }
             Tok::Region => {
                 self.at += 1;
+                let open = self.eat(&Tok::In).then(|| {
+                    let call = Expr::call(crate::loader::PLACES_OPEN, vec![self.expr()], line);
+                    Box::new(Stmt::Expr(call, Id::NEW))
+                });
                 let body = self.block();
                 Stmt::Region {
                     id: Id::NEW,
+                    open,
                     body,
                     line,
                 }
@@ -4548,7 +4593,7 @@ impl<'a> Build<'a> {
             };
             let sized = (form == CallForm::Plain && !fallible && self.sizes(&name))
                 .then(|| crate::types::sized_name(&name, &type_args));
-            let (name, type_args) = sized.flatten().unwrap_or((name, type_args));
+            let (mut name, type_args) = sized.flatten().unwrap_or((name, type_args));
             return if fallible {
                 Expr::TryConstruct {
                     id: Id::NEW,
@@ -4558,6 +4603,10 @@ impl<'a> Build<'a> {
                     line,
                 }
             } else {
+                if let (true, Some(w)) = (self.in_clause, crate::core::check::word(&name)) {
+                    name = w.to_string();
+                    self.words.push((line, spelled.col()));
+                }
                 Expr::Call {
                     id,
                     form,
@@ -4609,6 +4658,7 @@ impl<'a> Build<'a> {
             answers: self.answers,
             aliases: std::mem::take(&mut self.aliases),
             field_preds: None,
+            in_clause: false,
             member_anns: Vec::new(),
             defaults: Vec::new(),
             member_docs: Vec::new(),
@@ -4617,6 +4667,7 @@ impl<'a> Build<'a> {
             cases: 0,
             consts: std::mem::take(&mut self.consts),
             keyed: self.keyed,
+            words: Vec::new(),
         };
         let e = sub.expr();
         self.keyed = sub.keyed;
