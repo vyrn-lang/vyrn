@@ -2,12 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { asset } from "./out.mjs";
 import { instantiatePlay } from "../public/play-wasm.js";
 import { highlight, overlay } from "../public/play-paint.js";
 
 const root = new URL("../../", import.meta.url);
 const read = (p) => readFile(fileURLToPath(new URL(p, root)));
-const play = await instantiatePlay(await read("out/play.wasm"));
+const play = await instantiatePlay(await readFile(asset("play.wasm")));
 const index = (await read("out/index.html")).toString("utf8");
 
 const unescape = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");

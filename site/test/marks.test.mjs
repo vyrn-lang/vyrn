@@ -3,14 +3,11 @@
 // under an edit. The colour of an added line is as wide as the code.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { mayLackChrome, withPage } from "../../scripts/chrome.mjs";
+import { OUT, serveOut } from "./out.mjs";
 
-const OUT = fileURLToPath(new URL("../../out/", import.meta.url));
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json" };
 
 // Runs in the page. Answers what is wrong with the marks of its programs, at both ends of a scroll.
 const LOOK = `(() => {
@@ -70,13 +67,7 @@ else {
   for (const name of await readdir(OUT, { recursive: true })) {
     if (name.endsWith(".html") && (await readFile(path.join(OUT, name), "utf8")).includes('class="marks"')) pages.push(name.replaceAll("\\", "/"));
   }
-  const server = createServer(async (req, res) => {
-    const name = new URL(req.url, "http://x").pathname;
-    const body = await readFile(path.join(OUT, name)).catch(() => null);
-    res.writeHead(body ? 200 : 404, { "content-type": TYPES[path.extname(name)] ?? "application/octet-stream" }).end(body);
-  });
-  await new Promise((done) => server.listen(0, "127.0.0.1", done));
-  const root = `http://127.0.0.1:${server.address().port}/`;
+  const { server, root } = await serveOut();
   await withPage(async ({ send, goto, run }) => {
     await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await send("Emulation.setTouchEmulationEnabled", { enabled: true });

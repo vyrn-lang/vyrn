@@ -211,11 +211,11 @@ export fn keptEnd(k: consume Kept) {
     close(s)
 }
 
-/// A linear sequence of `T` a source yields one at a time, whose operations
-/// are the compiler's.
+/// Values of type `T` that arrive one at a time. A program reads a stream to
+/// its end or closes it.
 export intrinsic type Stream<T>
 
 impl<T> Stream<T> {
-    /// Discharges the stream's disposal obligation without pulling it.
+    /// Closes the stream without reading the rest of it.
     intrinsic fn close(consume self)
 }

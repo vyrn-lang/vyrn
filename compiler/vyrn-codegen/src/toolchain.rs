@@ -268,7 +268,7 @@ const HEADER_MARKER: &str = "/* @VYRN_W2C_HEADER@ */";
 pub const WASI_TLS_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_tls.c"));
 
 /// The GPU host, which a module that imports `vyrn_gpu` links beside the host, and which
-/// `vyrn` links for `vyrn run`: a Vulkan dispatch over the contract of [`crate::spirv`].
+/// `vyrn` links for `vyrn run`: a Vulkan dispatch over the contract of `gpu.h`.
 pub const GPU_C: &str = concat!(
     include_str!("gpu.h"),
     include_str!("gpu_vk.h"),

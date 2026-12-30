@@ -214,7 +214,7 @@ fn unhang(id: Int64, op: Int64) {
     }
 }
 
-/// A handle the scheduler gives for a forked call, whose result `join` takes.
+/// A call started with `fork`, which runs beside the caller. `join` waits for its result.
 export intrinsic type Task<T>
 
 /// The release of a handle gives up the right to the task's result. A task

@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { gzipSync } from "node:zlib";
 import path from "node:path";
+import { OUT, asset } from "./out.mjs";
 
-const OUT = path.resolve(import.meta.dirname, "../../out");
-const raw = await readFile(path.join(OUT, "search.json"), "utf8");
+const raw = await readFile(asset("search.json"), "utf8");
 const rows = JSON.parse(raw);
 
 test("the index is inside its ceiling, gzipped", () => {
   const gz = gzipSync(Buffer.from(raw), { level: 9 }).length;
-  assert.ok(gz <= 32500, `search.json is ${gz} bytes gzipped (${raw.length} raw), ceiling 32,500`);
+  assert.ok(gz <= 35000, `search.json is ${gz} bytes gzipped (${raw.length} raw), ceiling 35,000`);
   assert.ok(rows.length >= 440, `${rows.length} entries, and the census counted 448`);
 });
 

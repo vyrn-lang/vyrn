@@ -1,10 +1,11 @@
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
 import { Cpu, Kernels } from "std/kernels"
+import { SmallArray } from "std/smallarray"
 
 /// A kernel reads each kind of array its elements lie in: in the frame, in the
 /// value itself or on the heap.
-fn sum(fixed: read Array<Int64, 4>, few: read BoundedArray<Int32, 3>, many: read Array<UInt8>, i: Int64) -> Int64 {
+fn sum(fixed: read Array<Int64, 4>, few: read SmallArray<Int32, 3>, many: read Array<UInt8>, i: Int64) -> Int64 {
     let mut out = fixed[i] * 1000000 + fixed.length
     if i < few.length {
         out = out + Int64(few[i]) * 1000
@@ -15,7 +16,7 @@ fn sum(fixed: read Array<Int64, 4>, few: read BoundedArray<Int32, 3>, many: read
 fn main() -> Int64 {
     let dev = Gpu.open() ?? Cpu.threads()
     let fixed = [3, 5, 0, 7]
-    let mut few: BoundedArray<Int32, 3> = [11, 12]
+    let mut few: SmallArray<Int32, 3> = [11, 12]
     let many: Array<UInt8> = [21, 22, 23, 24]
     for x in dev.fill(4, i -> sum(fixed, few, many, i)) {
         print("\{x}")

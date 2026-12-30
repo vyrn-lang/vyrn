@@ -1,0 +1,43 @@
+[
+  {
+    "name": "GitHub",
+    "site": "https://github.com",
+    "repo": "[^/]+/[^/]+",
+    "links": ["{repo}/blob/{rest}", "{repo}/tree/{rest}", "{repo}/raw/{rest}"],
+    "page": "{+repo}/blob/{commit}/{+path}",
+    "list": { "url": "https://api.github.com/repos/{+repo}/git/trees/{ref}?recursive=1", "rows": "tree", "file": ["type", "blob"], "commit": "sha", "cut": "truncated" },
+    "text": "https://raw.githubusercontent.com/{+repo}/{commit}/{+path}",
+    "raw": ["https://raw.githubusercontent.com", "https://gist.githubusercontent.com"],
+    "reset": "x-ratelimit-reset"
+  },
+  {
+    "name": "GitLab",
+    "site": "https://gitlab.com",
+    "repo": "[^/]+(?:/[^/]+)+?",
+    "links": ["{repo}/-/blob/{rest}", "{repo}/-/tree/{rest}", "{repo}/-/raw/{rest}"],
+    "page": "{+repo}/-/blob/{commit}/{+path}",
+    "commit": { "url": "https://gitlab.com/api/v4/projects/{repo}/repository/commits/{ref}", "at": "id" },
+    "list": { "url": "https://gitlab.com/api/v4/projects/{repo}/repository/tree?ref={ref}&recursive=true&per_page=100&page={page}", "file": ["type", "blob"], "size": 100, "most": 60 },
+    "text": "https://gitlab.com/api/v4/projects/{repo}/repository/files/{path}/raw?ref={commit}"
+  },
+  {
+    "name": "Codeberg",
+    "site": "https://codeberg.org",
+    "repo": "[^/]+/[^/]+",
+    "links": ["{repo}/src/branch/{rest}", "{repo}/src/tag/{rest}", "{repo}/src/commit/{rest}", "{repo}/raw/commit/{rest}"],
+    "page": "{+repo}/src/commit/{commit}/{+path}",
+    "commit": { "url": "https://codeberg.org/api/v1/repos/{+repo}/git/commits/{ref}?stat=false&verification=false&files=false", "at": "sha" },
+    "list": { "url": "https://codeberg.org/api/v1/repos/{+repo}/git/trees/{ref}?recursive=true&per_page=1000&page={page}", "rows": "tree", "file": ["type", "blob"], "size": 1000, "most": 20 },
+    "text": "https://codeberg.org/api/v1/repos/{+repo}/raw/{+path}?ref={commit}"
+  },
+  {
+    "name": "Gitea",
+    "site": "https://gitea.com",
+    "repo": "[^/]+/[^/]+",
+    "links": ["{repo}/src/branch/{rest}", "{repo}/src/tag/{rest}", "{repo}/src/commit/{rest}", "{repo}/raw/commit/{rest}"],
+    "page": "{+repo}/src/commit/{commit}/{+path}",
+    "commit": { "url": "https://gitea.com/api/v1/repos/{+repo}/git/commits/{ref}?stat=false&verification=false&files=false", "at": "sha" },
+    "list": { "url": "https://gitea.com/api/v1/repos/{+repo}/git/trees/{ref}?recursive=true&per_page=1000&page={page}", "rows": "tree", "file": ["type", "blob"], "size": 1000, "most": 20 },
+    "text": "https://gitea.com/api/v1/repos/{+repo}/raw/{+path}?ref={commit}"
+  }
+]

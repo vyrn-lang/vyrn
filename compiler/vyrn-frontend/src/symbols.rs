@@ -185,7 +185,7 @@ pub struct Analysis {
     pub contracts: Vec<ContractNote>,
     /// The proof of each check removed in this document, by line, read from
     /// [`Judged::proofs`]: empty unless the [`Judge`] traces proofs.
-    pub proofs: Vec<(usize, String)>,
+    pub proofs: Vec<CheckProof>,
     /// The goals at each tactic and `case` arm of the root's theorems, read
     /// from [`Judged::goals`].
     pub goals: Vec<TacticGoals>,
@@ -318,8 +318,8 @@ pub struct FnCost {
     pub lines: Vec<CostLine>,
 }
 
-/// One inferred contract a whole-body proof reads, as `vyrn why --cost` states it: a
-/// function's entry or result facts, or a record type's invariant, with what shows it.
+/// One inferred contract a whole-body proof reads: a function's entry or result facts, or a
+/// record type's invariant. `vyrn why --cost` prints it with what shows it.
 #[derive(Debug, Clone)]
 pub struct ContractNote {
     /// The function or type it is a contract of.
@@ -327,6 +327,7 @@ pub struct ContractNote {
     /// 1-based line of a function's declaration; `None` for a type, whose
     /// symbol holds its line.
     pub line: Option<usize>,
+    /// The facts the signature does not state, and whether they are proved.
     pub text: String,
 }
 
@@ -356,6 +357,11 @@ pub struct CostLine {
 pub struct CostItem {
     pub noun: String,
     pub reason: String,
+    /// The item as a hover's line, whose title says what it does: the noun with a short
+    /// reason, or what a kept check needs. Empty where the title says it all.
+    pub brief: String,
+    /// What the reader can write to avoid the cost.
+    pub fix: Option<String>,
     pub spans: Vec<crate::core::Span>,
 }
 
@@ -367,6 +373,30 @@ impl CostItem {
             n => format!("{} x{n}{}", self.noun, self.reason),
         }
     }
+}
+
+/// The proof of one goal of a check the compiler removed.
+#[derive(Debug, Clone)]
+pub struct CheckProof {
+    /// The 1-based line of the check.
+    pub line: usize,
+    /// The expression the check guards, [`crate::core::Span::NONE`] where no source spells it.
+    pub span: crate::core::Span,
+    /// Whether a path reaches the check.
+    pub reached: bool,
+    /// The facts of the source the proof rests on.
+    pub grounds: Vec<Ground>,
+    /// The goal and every step, as `vyrn why --proofs` prints them.
+    pub text: String,
+}
+
+/// One fact a proof rests on, over names the source writes, and what makes it true: `words`,
+/// then the line where the source says it, if one does. `fact` is empty where the words say all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ground {
+    pub fact: String,
+    pub words: String,
+    pub line: Option<usize>,
 }
 
 /// One `import * as ns` binding and the exported declarations it exposes.
@@ -535,7 +565,7 @@ pub struct Judged {
     pub contracts: Vec<ContractNote>,
     /// The proof of each check removed in the root file, by line; empty unless the judge
     /// traces proofs.
-    pub proofs: Vec<(usize, String)>,
+    pub proofs: Vec<CheckProof>,
     /// The goals at each tactic and arm of the root's theorems; empty unless
     /// the judge traces goals.
     pub goals: Vec<TacticGoals>,
@@ -1533,11 +1563,10 @@ pub fn resolve(analysis: &Analysis, line: usize, col: usize) -> Option<Resolutio
     match resolve_token(analysis, tok, member) {
         Some(Named::Local(b)) => Some(local_resolution(analysis, b)),
         Some(Named::NsMember(ns, m)) => {
-            let via = match analysis.homes.iter().any(|h| std::ptr::eq(h, ns)) {
-                true => format!("\u{2014} in the home of `{}`", ns.name),
-                false => format!("\u{2014} via namespace `{}`", ns.name),
-            };
-            let hover = hover_of(&m.detail, &[doc_piece(&m.doc), Some(&via)]);
+            // A home's function names its type already: `fn Int64.parse(..)`.
+            let home = analysis.homes.iter().any(|h| std::ptr::eq(h, ns));
+            let via = (!home).then(|| format!("\u{2014} via namespace `{}`", ns.name));
+            let hover = hover_of(&m.detail, &[doc_piece(&m.doc), via.as_deref()]);
             Some(Resolution {
                 // With neither a file nor a generated module, it stands in this document.
                 definition: true,
@@ -1549,7 +1578,7 @@ pub fn resolve(analysis: &Analysis, line: usize, col: usize) -> Option<Resolutio
         Some(Named::Field(f)) => Some(placed(&f.site, &f.completion)),
         Some(Named::Method(m)) => Some(placed(&m.site, &m.completion)),
         Some(Named::Member(c)) => {
-            let at = builtin_methods().find(|(m, _)| m.detail == c.detail);
+            let at = builtin_methods().find(|(m, _)| m.name == c.label && m.detail == c.detail);
             let hover = member_hover(&c);
             let r = nowhere(&c.label, c.kind, hover);
             Some(row(at.map(|(m, _)| m.row), r))
@@ -1587,7 +1616,12 @@ pub fn resolve(analysis: &Analysis, line: usize, col: usize) -> Option<Resolutio
         None if tok.text == "any" && any_at(analysis, tok).is_some() => {
             let p = any_at(analysis, tok)?;
             let name = crate::any::name(analysis.spellings.written(&p));
-            let hover = hover_of(&about_any(analysis, &p), &[]);
+            let about = doc_links(&about_any(analysis, &p), |_| None);
+            let hover = Hover {
+                text: about.clone(),
+                signature: None,
+                doc: about,
+            };
             Some(nowhere(&name, SymbolKind::Type, hover))
         }
         // A built-in method or function name (`push`, `info`, `len`), then a
@@ -1596,7 +1630,11 @@ pub fn resolve(analysis: &Analysis, line: usize, col: usize) -> Option<Resolutio
         None => match builtin_method(&tok.text) {
             Some(b) => Some(row(
                 Some(b.row),
-                nowhere(b.name, SymbolKind::Method, hover_of(&b.detail, &[])),
+                nowhere(
+                    b.name,
+                    SymbolKind::Method,
+                    hover_of(&b.detail, &[Some(&b.doc)]),
+                ),
             )),
             None => match crate::prelude::row_of(&tok.text) {
                 Some(at) => {
@@ -1616,31 +1654,21 @@ pub fn resolve(analysis: &Analysis, line: usize, col: usize) -> Option<Resolutio
                         let hover = hover_of(&detail, &[doc_piece(&f.doc)]);
                         Some(nowhere(&tok.text, SymbolKind::Function, hover))
                     }
-                    None => sum_symbol(&tok.text, &analysis.spellings).map(|(detail, doc)| {
-                        let hover = hover_of(&detail, &[doc_piece(&doc)]);
-                        nowhere(&tok.text, SymbolKind::Type, hover)
-                    }),
+                    None => sum_symbol(&tok.text, &analysis.spellings)
+                        .or_else(|| word_type(&tok.text))
+                        .map(|(detail, doc)| {
+                            let hover = hover_of(&detail, &[doc_piece(&doc)]);
+                            nowhere(&tok.text, SymbolKind::Type, hover)
+                        }),
                 },
             },
         },
     }
 }
 
-/// The hover of a member. A field's detail is code (`text: String`), as a
-/// binding's is; sent as prose, the editor shows it uncoloured.
+/// The hover of a member.
 fn member_hover(c: &Completion) -> Hover {
-    let mut hover = hover_of(&c.detail, &[doc_piece(&c.doc)]);
-    if c.kind == SymbolKind::Field && hover.signature.is_none() {
-        let (head, more) = c.detail.split_once("\n\n").unwrap_or((&c.detail, ""));
-        hover.signature = Some(head.to_string());
-        hover.doc = [Some(more), doc_piece(&c.doc)]
-            .into_iter()
-            .flatten()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n");
-    }
-    hover
+    hover_of(&c.detail, &[doc_piece(&c.doc)])
 }
 
 /// The declaration a receiver of type `ty` takes its fields from, an instance's
@@ -1675,7 +1703,7 @@ pub fn prelude_document(
     let mut rows = Vec::new();
     for b in crate::prelude::builtins() {
         lines.push(String::new());
-        lines.extend((b.hover.iter()).flat_map(|h| h.lines().map(|l| format!("/// {l}"))));
+        lines.extend(row_says(b).map(|(_, doc)| format!("/// {doc}")));
         for (route, verb) in [(b.route, "Runs"), (b.gen_route, "A generator runs")] {
             let Some(route) = route else { continue };
             let at = route_site(route, std_root, resolver).and_then(|(f, l)| link(&f, l));
@@ -1732,12 +1760,50 @@ fn row_declaration(b: &crate::prelude::Builtin, sp: &Spellings) -> String {
     }
 }
 
+/// What the editor says of the row `b`: its signature and its doc.
+fn row_says(b: &crate::prelude::Builtin) -> Option<(String, &'static str)> {
+    let sp = Spellings::default();
+    Some(match b.says? {
+        crate::prelude::Says::Words(doc) => (row_declaration(b, &sp), doc),
+        crate::prelude::Says::Member(role, i) => {
+            let m = role.declares(i);
+            (method_sig_detail(m, &sp), m.doc.as_deref().unwrap_or(""))
+        }
+    })
+}
+
 /// The declaration of an ambient sum ([`crate::sums`]) or of one of its cases
 /// named `name`: its detail and its doc.
 fn sum_symbol(name: &str, sp: &Spellings) -> Option<(String, Option<String>)> {
     let all = crate::sums::homing(name)?.declared();
     let decl = all.iter().find(|d| d.name == name)?;
     Some((type_decl_detail(decl, all, sp), decl.doc.clone()))
+}
+
+/// A type the grammar spells and no module declares, its detail and its doc:
+/// `Bool`, `Unit` and the integers of 8 and 16 bits, each with its range.
+fn word_type(name: &str) -> Option<(String, Option<String>)> {
+    let range = |bits: u8, signed: bool| {
+        let (low, high) = match signed {
+            true => (-(1i64 << (bits - 1)), (1i64 << (bits - 1)) - 1),
+            false => (0, (1i64 << bits) - 1),
+        };
+        let doc = format!("A whole number from {low} to {high}.");
+        (Type::IntN { bits, signed }, doc)
+    };
+    let words = [
+        (Type::Bool, "`true` or `false`.".to_string()),
+        (
+            Type::Unit,
+            "The result of a function that returns no value.".to_string(),
+        ),
+        range(8, true),
+        range(8, false),
+        range(16, true),
+        range(16, false),
+    ];
+    let (_, doc) = words.into_iter().find(|(t, _)| t.to_string() == name)?;
+    Some((format!("type {name}"), Some(doc)))
 }
 
 /// The function whose line range contains `cursor_line`, if any. The range is
@@ -1971,35 +2037,28 @@ pub fn member_completions(analysis: &Analysis, line: usize, col: usize) -> Vec<C
             label: b.name.to_string(),
             kind: SymbolKind::Method,
             detail: b.detail.to_string(),
-            doc: None,
+            doc: Some(b.doc.to_string()),
         })
         .collect();
-    // `arr.length`: the read-only element-count field.
-    if ty.is_seq() {
+    // The lengths, which a field reads.
+    use crate::prelude::Role;
+    let map = matches!(ty, Type::App(Head::Intrinsic(Intrinsic::Map), _));
+    let lengths = [
+        (ty.is_seq() || map, Role::Length, 0),
+        // `String` has no `.length`; `.charCount()` counts scalars.
+        (ty.is_string(), Role::Bytes, 1),
+    ];
+    for (_, role, i) in lengths.into_iter().filter(|l| l.0) {
+        let m = role.declares(i);
         out.push(Completion {
-            label: "length".to_string(),
+            label: m.name.clone(),
             kind: SymbolKind::Field,
-            detail: "length: Int64 \u{2014} element count (read-only)".to_string(),
-            doc: None,
-        });
-    }
-    // `map.length`: the entry-count field.
-    if matches!(ty, Type::App(Head::Intrinsic(Intrinsic::Map), _)) {
-        out.push(Completion {
-            label: "length".to_string(),
-            kind: SymbolKind::Field,
-            detail: "length: Int64 \u{2014} entry count (read-only)".to_string(),
-            doc: None,
-        });
-    }
-    // `str.byteLength`: the UTF-8 byte count. `String` has no
-    // `.length`; `.charCount()` counts scalars.
-    if ty.is_string() {
-        out.push(Completion {
-            label: crate::prelude::BYTE_LENGTH.to_string(),
-            kind: SymbolKind::Field,
-            detail: "byteLength: Int64 \u{2014} UTF-8 byte count (O(1), read-only)".to_string(),
-            doc: None,
+            detail: format!(
+                "{}: {}",
+                m.name,
+                type_to_string(&m.ret, &analysis.spellings)
+            ),
+            doc: m.doc.clone(),
         });
     }
     // A named record receiver offers its declaration's fields; an inline
@@ -2679,7 +2738,8 @@ fn decl_symbols(
     }
     for t in &program.intrinsic_types {
         if keep(Of::Type, &t.name, t.exported) {
-            let detail = format!("intrinsic type {}", t.name);
+            // That the compiler supplies it changes nothing for one who uses it.
+            let detail = format!("type {}{}", t.name, binder(&t.type_params));
             let s = sym(&t.name, SymbolKind::Type, t.line, detail, t.doc.clone());
             out.push(one(Of::Type, s));
         }
@@ -3215,52 +3275,23 @@ fn doc_piece(doc: &Option<String>) -> Option<&str> {
         .map(str::trim_end)
 }
 
-/// The hover text: `detail`, then each `tail` paragraph, blank-line separated.
-/// The signature is the first paragraph of `detail` when it opens with a
-/// declaration keyword, or, for a builtin's one-line detail, the part before
-/// the em dash. Anything else has no signature.
+/// The hover of a declaration: `detail`, then each `tail` paragraph, blank-line
+/// separated. The first paragraph of `detail` is its signature.
 fn hover_of(detail: &str, tail: &[Option<&str>]) -> Hover {
-    const DECL: &[&str] = &[
-        "fn ",
-        "gen fn ",
-        "mut fn ",
-        "type ",
-        "let ",
-        "protocol ",
-        "impl ",
-        "contract ",
-    ];
-    // A hover has nowhere to link to, so a doc link reads as its code span.
-    let tail: Vec<String> = tail
-        .iter()
-        .flatten()
-        .map(|t| doc_links(t, |_| None))
-        .collect();
-    let tail = || tail.iter().map(String::as_str);
-    let text = std::iter::once(detail)
-        .chain(tail())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    let (head, more) = match detail.split_once("\n\n") {
+    let (signature, more) = match detail.split_once("\n\n") {
         Some((head, more)) => (head, Some(more)),
         None => (detail, None),
     };
-    let (signature, lead) = match head.split_once(" \u{2014} ") {
-        _ if DECL.iter().any(|d| head.starts_with(d)) => (Some(head), None),
-        Some((sig, doc)) if !sig.contains('\n') && sig.contains('(') && sig.contains("->") => {
-            (Some(sig), Some(doc))
-        }
-        _ => (None, None),
-    };
-    let doc = match signature {
-        Some(_) => (lead.into_iter().chain(more).chain(tail()))
-            .collect::<Vec<_>>()
-            .join("\n\n"),
-        None => text.clone(),
-    };
+    // A hover has nowhere to link to, so a doc link reads as its code span.
+    let tail = tail.iter().flatten().map(|t| doc_links(t, |_| None));
+    let doc: Vec<String> = more.map(str::to_string).into_iter().chain(tail).collect();
+    let doc = doc.join("\n\n");
     Hover {
-        text,
-        signature: signature.map(str::to_string),
+        text: match doc.is_empty() {
+            true => signature.to_string(),
+            false => format!("{signature}\n\n{doc}"),
+        },
+        signature: Some(signature.to_string()),
         doc,
     }
 }
@@ -3349,20 +3380,6 @@ fn local_resolution(analysis: &Analysis, b: &LocalBinding) -> Resolution {
         .map(|m| format!("memory: {}", m.text));
     let detail = local_detail(b, &analysis.spellings);
     let h = hover_of(&detail, &[structure.as_deref(), memory.as_deref()]);
-    // A binding's detail is code even where it opens with no keyword
-    // (`items: Array<Item>`); sent as prose, the editor reads `<Item>` as HTML.
-    let doc = match h.signature {
-        Some(_) => h.doc,
-        None => [structure, memory]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(
-                "
-
-",
-            ),
-    };
     Resolution {
         name: b.name.clone(),
         kind: match b.kind {
@@ -3374,8 +3391,8 @@ fn local_resolution(analysis: &Analysis, b: &LocalBinding) -> Resolution {
         target_end_col: b.end_col,
         target_file: None,
         hover: h.text,
-        signature: Some(h.signature.unwrap_or(detail)),
-        doc,
+        signature: h.signature,
+        doc: h.doc,
         definition: true,
         generated: None,
         builtin: None,
@@ -3650,13 +3667,18 @@ pub(crate) fn protocol_detail(p: &ProtocolDecl, sp: &Spellings) -> String {
     }
 }
 
+/// `<K, V>`, or nothing for a type without parameters.
+fn binder(params: &[ast::TypeParam]) -> String {
+    if params.is_empty() {
+        return String::new();
+    }
+    let ps: Vec<String> = params.iter().map(|p| p.to_string()).collect();
+    format!("<{}>", ps.join(", "))
+}
+
 pub(crate) fn type_decl_detail(t: &TypeDecl, all: &[TypeDecl], sp: &Spellings) -> String {
     let say = signature_speech(sp, &[&t.base], &[&t.name]);
-    let mut name = say.name(&t.name).to_string();
-    if !t.type_params.is_empty() {
-        let ps: Vec<String> = t.type_params.iter().map(|p| p.to_string()).collect();
-        name += &format!("<{}>", ps.join(", "));
-    }
+    let name = format!("{}{}", say.name(&t.name), binder(&t.type_params));
     match &t.base {
         Type::Record(fields) => {
             let fs = fields
@@ -3823,8 +3845,13 @@ pub fn module_doc(source: &str) -> ModuleDoc {
     let (program, _errs) = parser::parse_accum(tokens);
     let mut exports: Vec<DocExport> = Vec::new();
     // A type's own function (`String.join`) is public with its type.
+    let public = |f: &Function| match ast::owner_of(&f.name) {
+        Some((owner, _)) => (program.type_decls.iter())
+            .all(|t| t.name != owner || (t.exported && t.export_to.is_empty())),
+        None => f.exported && f.export_to.is_empty(),
+    };
     for f in program.functions.iter().filter(|f| !f.is_short()) {
-        if (f.exported || ast::owner_of(&f.name).is_some()) && f.export_to.is_empty() {
+        if public(f) {
             exports.push(DocExport {
                 name: f.name.to_string(),
                 kind: SymbolKind::Function,
@@ -4451,6 +4478,7 @@ fn mods_default_lib() -> SemMods {
 struct BuiltinMethod {
     name: &'static str,
     detail: Cow<'static, str>,
+    doc: &'static str,
     /// Its index in [`crate::prelude::builtins`].
     row: usize,
 }
@@ -4470,14 +4498,17 @@ fn builtin_methods() -> impl Iterator<Item = (BuiltinMethod, On)> {
         let b = BuiltinMethod {
             name: m.name,
             detail: m.detail.into(),
+            doc: m.doc,
             row: m.row,
         };
         (b, On::Owner(m.owner))
     });
     let rows = (crate::prelude::builtins().iter().enumerate()).filter_map(|(row, b)| {
+        let (detail, doc) = row_says(b)?;
         let m = BuiltinMethod {
             name: crate::prelude::method_surface(b.name),
-            detail: b.hover.as_deref()?.into(),
+            detail: detail.into(),
+            doc,
             row,
         };
         Some((m, On::Shapes(b.on)))
@@ -4520,10 +4551,10 @@ mod tests {
     fn every_builtin_method_entry_describes_itself() {
         for (b, _) in builtin_methods() {
             assert!(
-                b.detail.contains("\u{2014}") && b.detail.len() > 20,
-                "`{}` has no readable detail: {:?}",
+                b.doc.len() > 10 && b.doc.ends_with('.'),
+                "`{}` has no readable doc: {:?}",
                 b.name,
-                b.detail
+                b.doc
             );
         }
     }
@@ -4935,8 +4966,11 @@ mod tests {
             .map(|c| c.label)
             .collect();
         assert!(labels.iter().any(|l| l == "copy"), "{labels:?}");
-        let hover = builtin_method("copy").expect("`copy` hovers").detail;
-        assert!(hover.contains("shares no heap"), "{hover}");
+        let hover = builtin_method("copy").expect("`copy` hovers").doc;
+        assert!(
+            hover.contains("A second value equal to this one"),
+            "{hover}"
+        );
         // A scalar receiver does not offer it: there it is the identity.
         let scalar = "fn main() -> Int64 {\n\
                       let n = 5\n\
@@ -4952,6 +4986,29 @@ mod tests {
         assert!(!labels2.iter().any(|l| l == "copy"), "{labels2:?}");
     }
 
+    /// The hover of what the compiler supplies, a length, a member and a type, is its
+    /// signature as code and its doc as prose under it.
+    #[test]
+    fn a_builtin_hovers_as_a_signature_and_a_sentence() {
+        let src = "fn f(s: String, xs: Array<Int64>, m: Map<String, Int64>) -> Bool {\n\
+                   return s.byteLength == xs.length && m.has(s)\n\
+                   }\n";
+        let a = analyze(src);
+        let line = src.lines().nth(1).unwrap();
+        for (word, code, doc) in [
+            ("byteLength", "byteLength: Int64", "How many bytes"),
+            ("length", "length: Int64", "How many elements"),
+            ("has", "fn has(self, Key) -> Bool", "Whether the map has"),
+        ] {
+            let col = line.find(&format!(".{word}")).unwrap() + 2;
+            let r = resolve(&a, 2, col).expect(word);
+            assert_eq!(r.signature.as_deref(), Some(code));
+            assert!(r.doc.starts_with(doc) && !r.doc.contains('\n'), "{}", r.doc);
+        }
+        let byte = resolve(&analyze("fn f(b: UInt8) -> Int16 { return 0 }\n"), 1, 9);
+        assert_eq!(byte.expect("UInt8").doc, "A whole number from 0 to 255.");
+    }
+
     /// `UInt<N>` declares `clz` once; each size is offered it under its own name.
     #[test]
     fn an_integer_is_offered_its_methods_by_its_own_name() {
@@ -4959,8 +5016,8 @@ mod tests {
             let src = format!("fn f{at}(n: {ty}) -> {ty} {{\n    return n.clz()\n}}\n");
             let found = member_completions(&analyze(&src), 2, 14);
             let clz = found.iter().find(|c| c.label == "clz").expect("offered");
-            let want = format!("fn {ty}.clz{at}(self: {ty}) -> {ty} ");
-            assert!(clz.detail.starts_with(&want), "{}", clz.detail);
+            let want = format!("fn {ty}.clz{at}(self: {ty}) -> {ty}");
+            assert_eq!(clz.detail, want);
         }
     }
 
@@ -5035,6 +5092,16 @@ mod tests {
         assert_eq!(names, ["b", "A"]);
         assert_eq!(d.exports[0].signature, "fn b() -> Int64");
         assert_eq!(d.exports[1].signature, "type A = { x: Int64 }");
+    }
+
+    #[test]
+    fn module_doc_leaves_out_what_only_named_modules_import() {
+        let src = "export to \"./a\" type W = { x: Int64 }\n\
+                   impl W { fn open(self) -> Int64 { return self.x } }\n";
+        let d = module_doc(src);
+        assert!(d.exports.is_empty());
+        let d = module_doc(&src.replace("export to \"./a\"", "export"));
+        assert_eq!(d.exports.len(), 2);
     }
 
     #[test]

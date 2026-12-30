@@ -1,4 +1,5 @@
 /// The Markdown text of the site's data files, as HTML and as Markdown.
+import { openHref } from "./github"
 import { lineHtml } from "./markdown"
 import { installTargets, siteOrigin } from "./site"
 import { Markup, markupString, TrustedMarkup } from "std/html"
@@ -23,9 +24,9 @@ export fn filled(text: String) -> String {
     return out
 }
 
-/// A page's own links are addresses of the site already.
+/// A page's own links are addresses of the site already, but an example's is the repository's.
 export fn siteLink(target: String, image: Bool) -> String {
-    return target.copy()
+    return if image { target.copy() } else { openHref(target) }
 }
 
 test "a data file's text is Markdown, and names an install command by its target" {

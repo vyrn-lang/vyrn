@@ -3,7 +3,8 @@
 //
 // A project is `{id, name, from, files, folders, commits, blobs, session}`: `files` and a commit's `files` are Maps by
 // path, the first to a text and the second to the key of one in `blobs`. The last commit is the newest. `from` names the
-// example it began as.
+// example it began as, or is the address of its repository. One of a repository has its place in `repo`, and its first
+// commit gets each file when the file is loaded.
 
 const LIST = "vyrn.play.projects.v2";
 const ONE = "vyrn.play.project.v2.";
@@ -45,6 +46,9 @@ export function changesOf(before, after) {
   });
 }
 
+// The first commit of a project: its files as they came, or those of `names`.
+export const begin = (p, names = [...p.files.keys()]) => commit(p, "Initial commit", names);
+
 // Commits the texts that the files `names` have, over the tree of the commit before. Answers the commit.
 export function commit(project, message, names, time = Date.now()) {
   const files = new Map(project.commits.at(-1)?.files);
@@ -60,6 +64,24 @@ export function commit(project, message, names, time = Date.now()) {
   const made = { id: keyOf(message + time + [...files].join()).slice(0, 7), message, time, files };
   project.commits.push(made);
   return made;
+}
+
+// Gives the project the file `name` of its repository, which every commit has.
+export function arrive(project, name, text) {
+  const key = keyOf(text);
+  project.blobs.set(key, text);
+  for (const c of project.commits) c.files.set(name, key);
+  project.files.set(name, text);
+}
+
+// The project of a repository without the files that no commit and no edit changed: the host has them.
+export function withoutOwn(project) {
+  const same = [...project.commits[0].files].filter(([name, key]) => project.files.get(name) === project.blobs.get(key) && project.commits.every((c) => c.files.get(name) === key));
+  const own = new Set(same.map(([name]) => name));
+  const kept = (files) => new Map([...files].filter(([name]) => !own.has(name)));
+  const commits = project.commits.map((c) => ({ ...c, files: kept(c.files) }));
+  const used = new Set(commits.flatMap((c) => [...c.files.values()]));
+  return { ...project, files: kept(project.files), commits, blobs: new Map([...project.blobs].filter(([key]) => used.has(key))) };
 }
 
 // Takes the newest commit back. Its files stay as they are, so they count as changed again.
@@ -103,7 +125,7 @@ export class Store {
     if (files.length) {
       const bases = new Map(this.#read(OLD.bases) ?? []);
       const p = projectOf("My files", files.map((f) => [f.name, bases.get(f.name) || f.text]), { folders: new Set(this.#read(OLD.folders) ?? []), session: this.#read(OLD.session) });
-      commit(p, "The files as they were opened", files.filter((f) => bases.get(f.name) !== "").map((f) => f.name));
+      begin(p, files.filter((f) => bases.get(f.name) !== "").map((f) => f.name));
       p.files = new Map(files.map((f) => [f.name, f.text]));
       if (!this.save(p)) return;
       this.open(p.id);
@@ -123,7 +145,7 @@ export class Store {
     return p && opened(p);
   }
   save(p) {
-    if (!this.#write(ONE + p.id, packed(p))) return false;
+    if (!this.#write(ONE + p.id, packed(p.repo ? withoutOwn(p) : p))) return false;
     const row = { id: p.id, name: p.name, from: p.from, time: Date.now() };
     this.list.rows = [...this.list.rows.filter((r) => r.id !== p.id), row];
     return this.#write(LIST, this.list);

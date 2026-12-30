@@ -912,73 +912,84 @@ stay emitted in `direct.rs`: under wasmtime one extra call level costs 14%
 on k-nucleotide, and their per-type value steps have no Vyrn home. They move
 when the wasm route inlines runtime leaf calls.
 
-## Kernels as SPIR-V
+## A function as data
 
-`vyrn build --target spirv` writes the root file's kernels
-(`vyrn_lower::verdict`) from the same core bodies the wasm emitter reads
-(`vyrn_codegen::spirv`), so both compute the same integers. The module has one
-compute entry point per kernel whose last parameter is an integer, named as
-the function. That parameter is the lane: one dispatch runs the function once
-per lane and stores each result at the lane's index. The host binds
-descriptor set 0:
+`translated(f, with)` of `std/fncode` is constant bytes: what the library
+function `with` makes of `f`'s checked code while the program compiles. The
+compiler holds no GPU knowledge. `std/spirv` is one such library, and
+`std/gpu` calls `translated(f, spirv)`.
+
+`vyrn_codegen::fncode` writes `f` from the same core bodies the wasm emitter
+reads, as the value `CheckedCode` of `std/fncode`: one `Func` per function it
+calls, with structured rows of about 25 steps. Generics, lambdas and captured
+functions are resolved (`core::Target`), so a function that takes one is written
+once per target. A record is each scalar and array it holds, in field order
+(`verdict::leaves`). Each check no pass proved is an `If` around a `Fail`. The
+compiler's core stays private: a change to it moves `fncode.rs`, not a library.
+
+`with` is an exported `gen fn(CheckedCode) -> Translation`. The build runs it as it runs
+a generator (`gen::translate`), with the same cache, so a kernel seen before costs
+no run. The bodies are emitted on many threads, and a translation waits for the
+merge: the emitter leaves a hole for the bytes and their size
+(`Const::Translated`), and `Made::translation` fills it once per translator and
+code. `--set name,..` gives a build names a translator reads in
+`CheckedCode.settings`. Its answer states each it reads (`Translation.reading`), and the
+build refuses any other name.
+
+Two sides refuse. The compiler refuses what no `CheckedCode` holds: a value that is no
+integer, `Bool`, `Float32` or `read` array or record of them, a call it cannot
+resolve, and allocation. The translator refuses what its target cannot do, as
+`refused(at, line, has)`, and the compiler prints that at the user's line with the
+calls that lead there. A translator that fails itself is named with the function it was
+given. Only the emitter knows which function a call hands on, so
+`vyrn check` emits a program with a `main` that calls `translated`. A library with
+none and the editor show no such refusal.
+
+### SPIR-V
+
+`std/spirv` writes a module with one entry point, `main`. A dispatch runs the function
+once per lane and stores each result at the lane's index. The host binds descriptor
+set 0:
 
 | Binding | Holds |
 |---|---|
-| 0 | 8 bytes per parameter, then 8 for the number of lanes: a scalar's value, a `read` array's length, or for the last parameter the first lane |
-| 1 | the results, laid out as an `Array` of the result type |
-| 2 and up | each `read` array's elements, in parameter order |
-
-A record parameter is each scalar and array it holds, in field order, as a
-parameter of its own (`verdict::leaves`), so a kernel reads a record of arrays
-by its fields and its projections.
-
-A host proves nothing of what it passes, so a kernel that assumes a fact of its
-arguments has no entry point and runs only as a callee: one with a `where`
-clause on a parameter or on a parameter's type, and a private one whose
-callers all prove a fact its body rests on. The build names each and the
-reason. A `where` clause's own predicate is no entry point either.
+| 0 | 8 bytes per parameter: a scalar's value, or an array's length. Then the first lane, the number of lanes, and whether a lane failed |
+| 1 | the results, laid out as an `Array` of the result type; a `parallel` loop has none |
+| next | each array's elements, in parameter order |
 
 A group is 64 lanes, and a lane past the number of lanes stores nothing. A
 callee is one SPIR-V function per set of arrays it reads, because a buffer is
 no value a function takes. The device needs `shaderInt64`,
-`storageBuffer8BitAccess` and `storageBuffer16BitAccess` where a kernel of the
-module uses such an integer.
+`storageBuffer8BitAccess` and `storageBuffer16BitAccess` where a kernel uses such
+an integer.
 
-A module that computes with `Float32` asks for `DenormPreserve`,
-`RoundingModeRTE` and `SignedZeroInfNanPreserve`, and forbids contraction. A
-driver need not offer all three: NVIDIA's 610.88 lacks the first. So a host
-passes the module through `vyrn_gpu_adapt` (`gpu.c`), which refuses such a
-device, or removes what it lacks where `--native-float` marked the module. A
-program that computes no `Float32` asks for nothing.
+`spirv` takes integers and `Bool`, and `floatSpirv` also `Float32`. A module
+that computes with `Float32` asks for `DenormPreserve`, `RoundingModeRTE` and
+`SignedZeroInfNanPreserve`, and forbids contraction. A driver need not offer all
+three: NVIDIA's 610.88 lacks the first. So the host passes the module through
+`vyrn_gpu_adapt` (`gpu.c`), which refuses such a device, or removes what it
+lacks where `--set native-float` marked the module.
 
 ### A kernel called from a program
 
 `Kernels.map` and `Kernels.reduce` are `fill` of a lambda that calls the function
-they take (`std/gpu`). So a kernel calls a function that takes one, a function
-passed on and a function a lambda captured, each known at the call
-(`core::Target`): `spirv::function` writes one function per target. `reduce`
-gives a lane to each full run and folds the last run and the answers on the CPU.
+they take (`std/gpu`). `reduce` gives a lane to each full run and folds the last run
+and the answers on the CPU.
 
-`fill(n, f)` on a `std/gpu` device calls the intrinsic `runLanes(n, keep, f)`, or
-`runFloatLanes` where the device may compute `Float32`, and each `f` gives an
-instance of its own. The emitter writes that function as a module of
-one kernel into the data segment (`spirv::called`). The captures come before the
-lane, as a lambda's lifted function takes them. The program calls the import
-`vyrn_gpu.hostLanes(code, size, spans, count, groups, how)` with the address and the
-length of each binding, bit 0 of `how` being `keep`. The host answers 1 where a device ran it. On 0 the
-intrinsic answers an empty array. `Gpu.open()` and `FloatGpu.open()` run a kernel
-of one lane and answer `None` on it, so a program knows before its first fill.
+`fill(n, f)` on a `std/gpu` device calls the intrinsic
+`runLanes(n, keep, f, code)` with `code` from `translated`, and each `f` gives an
+instance of its own. `runLanes` passes `f`'s captures in the order its
+`CheckedCode` has them, before the lane. The program calls the import
+`vyrn_gpu.hostLanes(code, size, spans, count, lanes, how)` with the address and the
+length of each binding, bit 0 of `how` being `keep`. The host answers 1 where a
+device ran it. On 0 the intrinsic answers an empty array. `Gpu.open()` and
+`FloatGpu.open()` run a kernel of one lane and answer `None` on it, so a program
+knows before its first fill.
 
-A kernel holds the checks no pass proved: an index, a divisor, a shift, a
-`where` clause, a type's rule and a `panic`. A lane that fails one leaves every function it is
-in, writes no result and sets the last slot. The intrinsic then answers an empty
-array too, and `fill` runs the lanes in order on the CPU, so the first that fails
-prints its message there. Where none fails, the device was lost, and `fill`
-panics with that. What is left is refused by `spirv::called`: a value that is no
-integer, `Bool`, `Float32` or `read` array or record of them, a `Float32` in `runLanes`, and
-an operation a GPU rounds in its own way. Only the emitter knows which function a call hands on, so
-`vyrn check` emits a program with a `main` that uses `std/gpu`. A library with
-none and the editor show no such refusal.
+A lane that fails a check leaves every function it is in, writes no result and
+sets the last slot. The intrinsic then answers an empty array too, and `fill` runs
+the lanes in order on the CPU, so the first that fails prints its message there.
+Where none fails, the device was lost, and `fill` panics with that.
 
 One host runs them, `vyrn-codegen/src/gpu.c`: `vyrn` links it for `vyrn run`,
 and a native build compiles it into a program that calls a kernel
@@ -1003,25 +1014,26 @@ constants there. A worker has none of the buffers: a job that reads such an
 array fails, and the program runs it itself, as any job that fails.
 
 A `parallel` loop whose device may be a `std/gpu` one is a kernel too
-(`spirv::turns`): its body as the threads' function has it (`lanes::outline`),
+(`fncode::turns`): its body as the threads' function has it (`lanes::outline`),
 with each capture a leaf of a parameter. It has no result binding. An array the
 turns write is bound for writing, the host copies it in, and copies it back if no
 lane failed; bit `b` of `how` names binding `b`. The proof that no two turns
 write one element is the threads' (`Raises::Lane`), so the kernel needs no
 barrier. `lanes::Devices` finds the loops: those whose `lanes` call may reach the
-intrinsic `laneTurns` or `floatLaneTurns`, which `Turns.jobs` carries as -1 or -2
-(`Fn_::on_device`). What a thread cannot have, a loop runs in order; what a GPU
+intrinsic `laneTurns(with)`, which `Turns.jobs` carries as -1 less the index of `with`
+among the program's translators (`Fn_::on_device`). What a thread cannot have, a loop runs in order; what a GPU
 cannot have is refused, because nothing falls back in silence.
 
 `vyrn why --cost` follows each lambda to the intrinsic (`vyrn-lower/src/sends.rs`)
 and names the arrays a run copies: those of a call's lambdas, and those a callee
 hands on. An array is held where its type's release calls `arrayForget`.
 
-`vyrn-cli/tests/spirv.rs` runs each kernel of
-`tests/spirv/kernels.vyrn` on every Vulkan device of the machine and compares
-each result with `vyrn run`, and runs the programs of `tests/gpu` with a GPU and
-without, under `vyrn run` and as native programs; CI runs it on Mesa's `lavapipe`
-(`scripts/ci/spirv.sh`).
+`std/kerneltests` holds kernels that use each step of a `CheckedCode`, and compares
+a device's results with the CPU's, so a library that translates for another target
+runs them on it. `vyrn-cli/tests/gpu.rs` runs them and the other programs of
+`tests/gpu` on every Vulkan device of the machine, under `vyrn run` and as native
+programs, and gives each module to `spirv-val`; CI runs it on Mesa's `lavapipe`
+(`scripts/ci/gpu.sh`).
 
 ## Where the module runs
 

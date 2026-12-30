@@ -1,0 +1,19 @@
+import { Cache, slow } from "./defaulted"
+import { print } from "std/io"
+import { join, sleep } from "std/task"
+
+fn same<T>(x: consume T, ms: Int64 = 1) -> T {
+    await sleep(ms)
+    return x
+}
+
+fn given(work: fn(Int64) -> Int64, n: Int64 = 4) -> Int64 {
+    return await work(n) + 5
+}
+
+fn main() -> Int64 {
+    let c = Cache { base: 20 }
+    let t = fork slow(3, 7)
+    print("\{await slow(1)} \{await c.set(1)} \{await same(4)} \{await given(n -> n)} \{await given(n -> await same(n))} \{await join(t)}")
+    return 0
+}

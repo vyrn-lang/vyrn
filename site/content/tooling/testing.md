@@ -29,8 +29,57 @@ Tests are not part of a program that is run or built.
 | `vyrn test file.vyrn` | the tests of one file |
 | `vyrn test file.vyrn --name bounds` | the tests with `bounds` in their name |
 | `vyrn test` | the tests of all files, in a project |
+| `vyrn test --bail 1` | the tests up to the first failure |
+| `vyrn test --shuffle` | the tests of each file in a random order |
+
+Files run in parallel, one on each core. `--reporter junit=out.xml` writes a report for CI.
 
 The exit code is 1 if a test fails.
+
+## Skip, retry and set up {#marks}
+
+A mark goes in front of a test. Import it from [`std/test`](/docs/std/test.html).
+
+```vyrn
+@BeforeEach
+test "an empty cart" {
+    cart = []
+}
+
+@Skip { reason: "waits for the new API" }
+test "a refund" { .. }
+
+@Retry { times: 2 }
+test "it reaches the server" { .. }
+```
+
+- Other hooks: `@BeforeAll`, `@AfterEach` and `@AfterAll`.
+- Other marks: `@Only`, `@Todo`, `@Timeout`, `@Fails` and `@Repeat`.
+
+## Replace a function {#mocks}
+
+`mock(sendMail, (to, text) -> Ok(1))` replaces `sendMail` for every caller until the test ends.
+
+The function can be yours or one of std, or a method. `calls(sendMail)` lists the arguments of each call.
+
+## Compare with a saved text {#snapshots}
+
+`assertSnapshot("cart.html", page)` saves the text in a file beside the test on the first run, and compares with it later. `vyrn test --update` accepts the changes.
+
+## Test a page {#screen}
+
+[`std/screen`](/docs/std/screen.html) shows a view with no browser:
+
+```vyrn
+showView(() -> taskList())
+typeInto("input[name=title]", "Milk")
+clickOn("button.add")
+assertEq(textOf("li"), "Milk")
+```
+
+## See what the tests miss {#coverage}
+
+`vyrn test --coverage` prints the percent of lines the tests ran in each file, and the lines they missed. `--min-coverage 80` fails a run below 80%.
 
 ## Code that waits {#time}
 

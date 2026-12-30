@@ -1268,6 +1268,36 @@ fn census() -> Vec<Row> {
             Kernel::Elsewhere,
         ),
         row(
+            "r382_a_mock_outside_a_test.vyrn",
+            "a mock is set inside a `test` block",
+            "`mock` is only available inside a `test` block, and `setUp` calls it",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r383_a_mock_of_a_value.vyrn",
+            "a mock names the function it stands for",
+            "`mock` takes the name of a declared function first",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r384_a_mock_of_a_generic_function.vyrn",
+            "a mock stands for a function with one body",
+            "`mock` cannot stand for `same`: it is generic or takes a function, so the program holds a body of it for each use",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r385_a_mock_of_a_generator.vyrn",
+            "a mock stands for a function the tests can call",
+            "`calls` cannot stand for `made`, a `gen fn`: it runs in the compiler, before any test",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r386_a_mock_of_a_function_that_takes_a_handler.vyrn",
+            "a mock stands for a function whose type a function type can take",
+            "`mock` cannot stand for `run`: its `h` holds a function, and a function type may not take one",
+            Kernel::Elsewhere,
+        ),
+        row(
             "r391_a_region_in_an_allocator_that_is_no_local.vyrn",
             "a region holds its allocator alone, so the allocator is a local variable",
             "`region in` takes a local variable declared with `let mut`, or a `modify` parameter",
