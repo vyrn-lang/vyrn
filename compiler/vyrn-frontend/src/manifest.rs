@@ -138,6 +138,12 @@ pub struct Manifest {
     pub libraries: Vec<Library>,
 }
 
+/// The C libraries std calls, which `std/c/vyrn.json` names beside their C.
+pub fn std_libraries() -> Result<Vec<Library>, String> {
+    let root = std_root().ok_or_else(std_root_missing)?;
+    Ok(find(&Path::new(&root).join("c"))?.map_or_else(Vec::new, |m| m.libraries))
+}
+
 /// One entry of the `c` key. Every path is absolute or under the manifest's
 /// directory.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -158,6 +164,44 @@ pub struct Library {
 }
 
 impl Library {
+    /// Gives the key `k` of `at` the strings of `v`; a relative path starts at `base`.
+    fn set(&mut self, at: &str, k: &str, v: &Json, base: &str) -> Result<(), String> {
+        let (to, path) = match k {
+            "headers" => (&mut self.headers, false),
+            "sources" => (&mut self.sources, true),
+            "include" => (&mut self.include, true),
+            "search" => (&mut self.search, true),
+            "link" => (&mut self.link, false),
+            "define" => (&mut self.define, false),
+            _ => {
+                return Err(format!(
+                    "`{at}.{k}` is no key of a C library (headers, sources, include, search, \
+                     link, define)"
+                ))
+            }
+        };
+        let wrong = |found: String| {
+            Err(format!(
+                "`{at}.{k}` must be an array of strings, found {found}"
+            ))
+        };
+        let Json::Arr(items) = v else {
+            return wrong(json_kind(v).to_string());
+        };
+        to.clear();
+        for item in items {
+            let Json::Str(s) = item else {
+                return wrong(format!("{} in it", json_kind(item)));
+            };
+            // `/lib` has a root and no drive, so Windows does not call it absolute.
+            to.push(match path && !Path::new(s).has_root() {
+                true => format!("{}/{s}", base.trim_end_matches('/')),
+                false => s.clone(),
+            });
+        }
+        Ok(())
+    }
+
     /// What clang takes to compile a file that includes the headers.
     pub fn flags(&self) -> Vec<String> {
         let include = self.include.iter().map(|d| format!("-I{d}"));
@@ -538,64 +582,41 @@ fn languages(
         .collect()
 }
 
+/// The hosts an `on` of the `c` key may name, as `std::env::consts::OS` does.
+const HOSTS: [&str; 3] = ["linux", "macos", "windows"];
+
 /// Reads the `c` key of a manifest whose directory is `base`: an object of
-/// libraries by name, each an object of string arrays.
-fn libraries(key: Option<&Json>, base: &str) -> Result<Vec<Library>, String> {
-    let entries = match key {
-        None => return Ok(Vec::new()),
-        Some(Json::Obj(entries)) => entries,
-        Some(other) => {
-            return Err(format!(
-                "`c` must be an object of C libraries by name, found {}",
-                json_kind(other)
-            ))
-        }
+/// libraries by name, each an object of string arrays. An array under
+/// `on.<host>` replaces the library's own on that host.
+fn libraries(key: Option<&Json>, base: &str, host: &str) -> Result<Vec<Library>, String> {
+    let Some(key) = key else {
+        return Ok(Vec::new());
     };
     let mut out = Vec::new();
-    for (name, v) in entries {
-        let Json::Obj(keys) = v else {
-            return Err(format!(
-                "`c.{name}` must be an object, found {}",
-                json_kind(v)
-            ));
-        };
+    for (name, v) in object(key, "c", " of C libraries by name")? {
+        let at = format!("c.{name}");
+        let (on, keys): (Vec<_>, Vec<_>) =
+            (object(v, &at, "")?.iter()).partition(|(k, _)| k == "on");
         let mut lib = Library {
             name: name.clone(),
             ..Library::default()
         };
         for (k, v) in keys {
-            let (to, path) = match k.as_str() {
-                "headers" => (&mut lib.headers, false),
-                "sources" => (&mut lib.sources, true),
-                "include" => (&mut lib.include, true),
-                "search" => (&mut lib.search, true),
-                "link" => (&mut lib.link, false),
-                "define" => (&mut lib.define, false),
-                _ => {
-                    return Err(format!(
-                        "`c.{name}.{k}` is no key of a C library (headers, sources, include, \
-                         search, link, define)"
-                    ))
+            lib.set(&at, k, v, base)?;
+        }
+        for (_, v) in on {
+            let at = format!("{at}.on");
+            for (of, v) in object(v, &at, " of hosts by name")? {
+                if !HOSTS.contains(&of.as_str()) {
+                    return Err(format!("`{at}.{of}` is no host ({})", HOSTS.join(", ")));
                 }
-            };
-            let Json::Arr(items) = v else {
-                return Err(format!(
-                    "`c.{name}.{k}` must be an array of strings, found {}",
-                    json_kind(v)
-                ));
-            };
-            for item in items {
-                let Json::Str(s) = item else {
-                    return Err(format!(
-                        "`c.{name}.{k}` must be an array of strings, found {} in it",
-                        json_kind(item)
-                    ));
-                };
-                // `/lib` has a root and no drive, so Windows does not call it absolute.
-                to.push(match path && !Path::new(s).has_root() {
-                    true => format!("{}/{s}", base.trim_end_matches('/')),
-                    false => s.clone(),
-                });
+                let at = format!("{at}.{of}");
+                // Another host's keys are read too, so each host refuses the same manifests.
+                let mut other = Library::default();
+                let to = if of == host { &mut lib } else { &mut other };
+                for (k, v) in object(v, &at, "")? {
+                    to.set(&at, k, v, base)?;
+                }
             }
         }
         out.push(lib);
@@ -607,21 +628,28 @@ fn libraries(key: Option<&Json>, base: &str) -> Result<Vec<Library>, String> {
 /// A present key of another shape is refused, not read as empty; empty would
 /// surface later as an unrelated "cannot resolve import".
 fn str_map(doc: &Json, k: &str, what: &str) -> Result<Vec<(String, String)>, String> {
-    match doc.get(k) {
-        None => Ok(Vec::new()),
-        Some(Json::Obj(entries)) => (entries.iter())
-            .map(|(name, v)| match v {
-                Json::Str(s) => Ok((name.clone(), s.clone())),
-                other => Err(format!(
-                    "`{k}.{name}` must be a string, found {} \u{2014} vyrn.json's \
-                     `{k}` maps {what}",
-                    json_kind(other)
-                )),
-            })
-            .collect(),
-        Some(other) => Err(format!(
-            "`{k}` must be an object of strings, found {}",
-            json_kind(other)
+    let Some(v) = doc.get(k) else {
+        return Ok(Vec::new());
+    };
+    (object(v, k, " of strings")?.iter())
+        .map(|(name, v)| match v {
+            Json::Str(s) => Ok((name.clone(), s.clone())),
+            other => Err(format!(
+                "`{k}.{name}` must be a string, found {} \u{2014} vyrn.json's \
+                 `{k}` maps {what}",
+                json_kind(other)
+            )),
+        })
+        .collect()
+}
+
+/// The entries of `v`, the value of the key `at`.
+fn object<'a>(v: &'a Json, at: &str, of: &str) -> Result<&'a [(String, Json)], String> {
+    match v {
+        Json::Obj(entries) => Ok(entries),
+        _ => Err(format!(
+            "`{at}` must be an object{of}, found {}",
+            json_kind(v)
         )),
     }
 }
@@ -687,7 +715,7 @@ fn from_doc(doc: Json, slash_dir: String) -> Result<Manifest, String> {
     // rules.
     let artifacts =
         crate::artifacts::from_manifest(&doc, &audience_base)?.map(|m| m.with_realpath(real_path));
-    let libraries = libraries(doc.get("c"), &audience_base)?;
+    let libraries = libraries(doc.get("c"), &audience_base, std::env::consts::OS)?;
     let proved = Proved {
         base: audience_base,
         globs: proved,
@@ -1779,6 +1807,36 @@ mod tests {
             ),
         ] {
             let e = read(c).err().expect(c);
+            assert!(e.starts_with(says), "{c}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_c_library_differs_by_host() {
+        let read = |c: &str, host: &str| {
+            libraries(Some(&crate::schema::parse_json(c).unwrap()), "/p", host)
+        };
+        let c = r#"{"z":{"on":{"windows":{"link":["winz"],"include":["w"]}},
+            "headers":["z.h"],"include":["c"],"link":["z","m"]}}"#;
+        let on = |host: &str| read(c, host).unwrap().remove(0);
+        assert_eq!(on("windows").link, ["winz"]);
+        assert_eq!(on("windows").include, ["/p/w"]);
+        assert_eq!(on("windows").headers, ["z.h"]);
+        assert_eq!(on("linux").link, ["z", "m"]);
+        assert_eq!(on("linux").include, ["/p/c"]);
+        for (c, says) in [
+            (r#"{"z":{"on":[]}}"#, "`c.z.on` must be an object of hosts"),
+            (r#"{"z":{"on":{"win":{}}}}"#, "`c.z.on.win` is no host"),
+            (
+                r#"{"z":{"on":{"macos":{"libs":[]}}}}"#,
+                "`c.z.on.macos.libs` is no key of a C library",
+            ),
+            (
+                r#"{"z":{"on":{"macos":{"link":"z"}}}}"#,
+                "`c.z.on.macos.link` must be an array of strings",
+            ),
+        ] {
+            let e = read(c, "linux").err().expect(c);
             assert!(e.starts_with(says), "{c}: {e}");
         }
     }

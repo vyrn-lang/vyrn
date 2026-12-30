@@ -6130,7 +6130,7 @@ impl<'a> Builder<'a> {
         // read after the value; no copy of it exists to read before. Refused
         // where the value changes it, as a scalar index is read first.
         if let (Place::Key(_, Val::Name(k)), Expr::Var { name: key, .. }) = (&place, index) {
-            if crate::kernel::modifies(&out[mark..], Root::N(*k), &self.body.names) {
+            if crate::kernel::modifies(&out[mark..], Root::N(*k), "", &self.body.names) {
                 let refusal = rule!(MapKeyChanged, name, key);
                 self.body.refused.push(Said::of(line, index, refusal));
             }
@@ -9156,7 +9156,7 @@ impl<'a> Builder<'a> {
         self.pin(b, at, line, out);
         let Place::Elem(_, i) = place else { return };
         if let Val::Name(n) = *i {
-            if crate::kernel::modifies(&out[at..], Root::N(n), &self.body.names) {
+            if crate::kernel::modifies(&out[at..], Root::N(n), "", &self.body.names) {
                 let t = self.temp(self.body.names[n.index()].ty.clone(), line);
                 out.insert(at, St::Let(t, Rhs::Val(Val::Name(n))));
                 *i = Val::Name(t);
@@ -9809,8 +9809,15 @@ impl<'a> Builder<'a> {
                 );
                 self.body.mistyped.extend(at);
                 let mut r = self.call(name, args, *line, self.produced(e), Some(e), out)?;
+                // A builtin that takes a function reads its instance, as a
+                // declared function's specialization does.
+                let instance = |k: &Callee, t: &[Target]| match k {
+                    Callee::Fn(_) => true,
+                    Callee::Builtin => !t.is_empty(),
+                    _ => false,
+                };
                 if let Rhs::Call {
-                    kind: Callee::Fn(_),
+                    kind,
                     callee,
                     args: passed,
                     solved,
@@ -9818,6 +9825,9 @@ impl<'a> Builder<'a> {
                     ..
                 } = &mut r
                 {
+                    if !instance(kind, targets) {
+                        return Ok(r);
+                    }
                     // A dispatched call solved its impl member's own parameters;
                     // the checker's are the protocol member's.
                     if let Some(s) = self.solved.get(&e.id()).filter(|_| callee == name) {

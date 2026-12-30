@@ -19,10 +19,12 @@ use vyrn_lower::provenance;
 
 use vyrn_codegen::toolchain::find_clang;
 
+mod coverage;
 mod nativec;
 mod profile;
 mod remote;
 mod repl;
+mod testrun;
 mod w2csplit;
 // In the library target because `vyrn-frontend`'s tests run their programs
 // through it too.
@@ -463,10 +465,22 @@ const COMMANDS: &[Cmd] = &[
     cmd("fix", Host::Report, Pos::File, fix_cmd, "applies the `.copy()` a move diagnostic names, in the file given; every other fix on the menu is a decision and is refused", &[]),
     cmd("build", Host::Emit, Pos::File, build, "a native executable: the module through wasm2c and clang (needs wabt and simde under tools/, or $VYRN_WASM2C and $VYRN_SIMDE)", &[
         Flag("-o", Some("out"), ""),
-        Flag("--target", Some("wasm|spirv"), "wasm writes the module itself, with no LLVM, clang or sysroot; spirv writes the root file's kernels for a GPU"),
-        Flag("--native-float", None, "a kernel of Float32 runs on a GPU whose driver does not promise the CPU's results too"),
+        Flag("--target", Some("wasm"), "writes the module itself, with no LLVM, clang or sysroot"),
+        Flag("--set", Some("name,.."), "settings the program's translators read, such as native-float for std/spirv"),
     ]),
-    cmd("test", Host::Emit, Pos::File, test_cmd, "runs the root file's `test` blocks", &[Flag("--name", Some("substring"), "")]).profiled(),
+    cmd("test", Host::Emit, Pos::Many("file|dir"), testrun::test_cmd, "runs the `test` blocks of a file, or of every file of a directory or the project, several files at a time", &[
+        Flag("--name", Some("substring"), "runs the tests whose name holds it"),
+        Flag("--update", None, "keeps the snapshots that differ (std/snapshot), and removes those no test reads"),
+        Flag("--coverage", None, "prints which lines the tests ran, per file; `--reporter lcov=file` writes them for an editor or a coverage service"),
+        Flag("--min-coverage", Some("percent"), "prints the coverage, and fails where fewer of the lines ran"),
+        Flag("--bail", Some("N"), "stops after N failures"),
+        Flag("--timeout", Some("ms"), "fails a test that runs longer, where its `@Timeout` sets no other limit"),
+        Flag("--shuffle", None, "runs each file's tests in another order every time, and prints the seed"),
+        Flag("--seed", Some("N"), "the order --shuffle printed, again"),
+        Flag("--jobs", Some("N"), "how many files run at a time (default: the machine's cores)"),
+        Flag("--shard", Some("i/n"), "runs the i-th of n equal parts of the files, for CI jobs side by side"),
+        Flag("--reporter", Some("name[=file]"), "list, dots or failures print as the tests run; json, junit and github write a document, to the file or standard output. May be given again"),
+    ]).profiled(),
     cmd("bench", Host::Emit, Pos::File, bench_cmd, "times the root file's `bench` blocks natively", &[
         Flag("--name", Some("substring"), ""),
         Flag("--check", None, "runs each once, compiled, with no timing; excludes --json and --compare"),
@@ -760,10 +774,10 @@ fn checks(p: &Project, path: &str, source: &str) -> Result<(), ExitCode> {
     };
     let (program, world) = p.checked(path, source)?;
     passed(vyrn_codegen::check_instantiations(&program, &world))?;
-    if vyrn_codegen::spirv::calls(&program) {
+    if vyrn_codegen::fncode::calls(&program) {
         vyrn_frontend::movecheck::hosted(Host::Emit, || {
             let (program, world) = p.checked(path, source)?;
-            passed(vyrn_codegen::direct::compile(&program, world).map(drop))
+            passed(p.compile(path, &program, world).map(drop))
         })?;
     }
     Ok(())
@@ -794,7 +808,12 @@ fn said(e: impl std::fmt::Display) -> String {
 fn emit_wat(call: &Call) -> Outcome {
     let (p, path) = call.root()?;
     let (program, world) = p.checked(&path, &read_source(&path)?)?;
-    print!("{}", failed(vyrn_codegen::direct::wat(&program, world))?);
+    print!(
+        "{}",
+        failed(p.translating(&path, &program, |t| {
+            vyrn_codegen::direct::wat(&program, world, t)
+        }))?
+    );
     Ok(ExitCode::SUCCESS)
 }
 
@@ -893,9 +912,61 @@ struct Project {
     /// The diagnostics of each load as JSON objects, for `check --json`; `None`
     /// prints them to stderr instead.
     json: Option<std::cell::RefCell<Vec<String>>>,
+    /// The names `--set` gives this build, which a translator reads.
+    settings: Vec<String>,
+    /// The settings the translators this project ran say they read.
+    read: std::cell::RefCell<std::collections::BTreeSet<String>>,
 }
 
 impl Project {
+    /// Hands `compile` what runs the translators of `program`, which this project loaded from
+    /// `root`.
+    fn translating<T>(
+        &self,
+        root: &str,
+        program: &vyrn_frontend::ast::Program,
+        compile: impl FnOnce(vyrn_codegen::direct::Translate<'_>) -> T,
+    ) -> T {
+        let (engine, root) = (engine(), dos_to_slash(root));
+        compile(&|with, fns| {
+            let linker = (root.as_str(), &self.opts, &self.resolver as _);
+            let made = vyrn_frontend::gen::translate(
+                program,
+                with,
+                fns,
+                &self.settings,
+                Some(&*engine),
+                Some(linker),
+            )?;
+            (self.read.borrow_mut()).extend(made.reads.iter().cloned());
+            Ok(made)
+        })
+    }
+
+    /// The module of `program`, which this project loaded from `root`.
+    fn compile(
+        &self,
+        root: &str,
+        program: &vyrn_frontend::ast::Program,
+        world: std::sync::Arc<vyrn_lower::World>,
+    ) -> Result<Vec<u8>, String> {
+        let made = self.translating(root, program, |t| {
+            vyrn_codegen::direct::compile(program, world, t)
+        })?;
+        let read = self.read.borrow();
+        let Some(unread) = self.settings.iter().find(|s| !read.contains(*s)) else {
+            return Ok(made);
+        };
+        let known: Vec<String> = read.iter().map(|s| format!("`{s}`")).collect();
+        let known = match known.is_empty() {
+            true => String::new(),
+            false => format!(", only {}", known.join(", ")),
+        };
+        Err(format!(
+            "the program's translators read no setting `{unread}`{known}"
+        ))
+    }
+
     /// The project that governs `file`'s directory, or the working directory's
     /// for `None` or a bare file name.
     ///
@@ -948,6 +1019,8 @@ impl Project {
             resolver,
             flags,
             json: None,
+            settings: Vec::new(),
+            read: Default::default(),
         })
     }
 
@@ -1489,7 +1562,7 @@ fn contract_verdict(
         });
     }
     prog.number();
-    let bytes = vyrn_codegen::direct::compile(&prog, vyrn_lower::analyze(&prog))?;
+    let bytes = p.compile("why-contract.vyrn", &prog, vyrn_lower::analyze(&prog))?;
     let out = wasmrun::run(
         &bytes,
         wasmrun::Run {
@@ -1570,7 +1643,7 @@ fn routes_cmd(call: &Call) -> Outcome {
     };
     match vyrn_lower::load(&source, &root_key, &opts, &p.resolver, Some(&*engine()))
         .map_err(|d| d.first().map(|d| d.message.clone()).unwrap_or_default())
-        .and_then(|p| mounted_routes_wasm(&root_key, &p))
+        .and_then(|program| mounted_routes_wasm(&p, &root_key, &program))
     {
         Ok(mounted) => {
             for (method, path, procedure) in mounted {
@@ -1640,6 +1713,7 @@ struct RouteRow {
 /// into the new `main`, so the compile fails. A `mount` other than
 /// `std/http`'s four-argument one is not found.
 fn mounted_routes_wasm(
+    p: &Project,
     path: &str,
     program: &vyrn_frontend::ast::Program,
 ) -> Result<Vec<(String, String, String)>, String> {
@@ -1683,7 +1757,7 @@ fn mounted_routes_wasm(
         false,
     ));
     prog.number();
-    let bytes = vyrn_codegen::direct::compile(&prog, vyrn_lower::analyze(&prog))?;
+    let bytes = p.compile(path, &prog, vyrn_lower::analyze(&prog))?;
     let out = wasmrun::run(
         &bytes,
         wasmrun::Run {
@@ -1865,12 +1939,12 @@ fn why_cost(flags: GlobalFlags, file: &str) -> Outcome {
             .unwrap_or_else(|| program.spellings.speech(None).name(&f.name));
         println!("  {name}: trap-free: {trap}; kernel: {kernel}");
         for note in world.contract_notes(v.id) {
-            println!("    {note}");
+            println!("    {}", note.text());
         }
     }
     for d in program.type_decls.iter().filter(|d| d.module.is_none()) {
         for note in world.invariant_notes(&d.name) {
-            println!("  type {}: {note}", d.name);
+            println!("  type {}: {}", d.name, note.text());
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -2415,6 +2489,9 @@ fn rel_to(path: &str, base: &str) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
+/// The directories that hold no source of the project's: build output and vendored trees.
+const SKIPPED: &[&str] = &["target", "vendor", "node_modules"];
+
 /// Every file under `dir` with one of the extensions `exts`, or any file when
 /// `exts` is empty, as sorted slash paths. Hidden directories, build output
 /// and vendored trees are skipped: they are not the project.
@@ -2427,9 +2504,7 @@ fn files_under(dir: &Path, exts: &[&str]) -> Vec<String> {
             let (p, name) = (e.path(), e.file_name());
             let name = name.to_string_lossy();
             if p.is_dir() {
-                if !(name.starts_with('.')
-                    || ["target", "vendor", "node_modules"].contains(&&*name))
-                {
+                if !(name.starts_with('.') || SKIPPED.contains(&&*name)) {
                     walk(&p, exts, out);
                 }
             } else if exts.is_empty() || p.extension().is_some_and(|x| exts.iter().any(|e| x == *e))
@@ -2942,9 +3017,10 @@ fn from_json_cmd(flags: GlobalFlags, path: &str, type_name: &str, module: &str) 
         Some(i) => format!("{}/from-json.vyrn", &norm[..i]),
         None => "from-json.vyrn".to_string(),
     };
-    let (program, world) = Project::of(Some(&key), flags)?.checked(&key, FROM_JSON_SRC)?;
+    let p = Project::of(Some(&key), flags)?;
+    let (program, world) = p.checked(&key, FROM_JSON_SRC)?;
     // Stderr is captured because the wording below rewrites it.
-    let bytes = failed(vyrn_codegen::direct::compile(&program, world))?;
+    let bytes = failed(p.compile(&key, &program, world))?;
     let run = wasmrun::Run {
         argv: vec![key.clone(), json, type_name.to_string(), module.to_string()],
         capture_stderr: true,
@@ -3864,81 +3940,6 @@ fn json_pretty(j: &vyrn_frontend::schema::Json, depth: usize) -> String {
     }
 }
 
-/// `vyrn test [file] [--name <substring>]`: runs the root file's `test` blocks
-/// in declaration order and exits 1 if any failed. A file with no tests prints
-/// `no tests` and exits 0. With no file, inside a project, runs the project's
-/// modules ([`test_project`]).
-fn test_cmd(call: &Call) -> Outcome {
-    if call.file.is_none() {
-        let p = Project::of(None, call.flags)?;
-        if let Some(dir) = p.manifest.as_ref().map(|m| m.dir.clone()) {
-            return test_project(call, &p, &dir);
-        }
-    }
-    let (p, path) = call.root()?;
-    test_root(call, &p, &path)
-}
-
-/// Runs each module under `dir` that declares a `test`, as its own root, under
-/// a line naming its path. A directory holding its own `vyrn.json` or
-/// `Cargo.toml` is another project, whose `.vyrn` files are its own, and is
-/// skipped. A module that does not lex counts, so its error is reported. Exits
-/// 1 if any module fails to check or any test fails.
-fn test_project(call: &Call, p: &Project, dir: &str) -> Outcome {
-    let base = Path::new(dir);
-    let nested = |f: &Path| {
-        (f.ancestors().skip(1)).take_while(|a| *a != base).any(|a| {
-            ["vyrn.json", "Cargo.toml"]
-                .iter()
-                .any(|m| a.join(m).is_file())
-        })
-    };
-    let declares_test = |f: &str| {
-        let src = std::fs::read_to_string(f).unwrap_or_default();
-        vyrn_frontend::lexer::lex(&src).map_or(true, |t| {
-            !vyrn_frontend::parser::parse_accum(t).0.tests.is_empty()
-        })
-    };
-    let (mut modules, mut failed) = (0, 0);
-    for f in files_under(base, &["vyrn"]) {
-        if nested(Path::new(&f)) || !declares_test(&f) {
-            continue;
-        }
-        let rel = f.strip_prefix(&format!("{dir}/")).unwrap_or(&f);
-        println!("{}{rel}", if modules == 0 { "" } else { "\n" });
-        modules += 1;
-        if test_root(call, p, &f) != Ok(ExitCode::SUCCESS) {
-            failed += 1;
-        }
-    }
-    println!("\n{modules} modules, {failed} failed");
-    Ok(if failed == 0 {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
-}
-
-/// Runs the `test` blocks of the root `path` ([`test_cmd`]).
-fn test_root(call: &Call, p: &Project, path: &str) -> Outcome {
-    let filter = call.value("--name");
-    let source = read_source(path)?;
-    let (program, _) = p.checked(path, &source)?;
-    let bodies: Vec<_> = program
-        .tests
-        .iter()
-        .filter(|t| filter.is_none_or(|s| t.name.contains(s)))
-        .cloned()
-        .collect();
-    if bodies.is_empty() {
-        println!("no tests");
-        return Ok(ExitCode::SUCCESS);
-    }
-    let stamp = || measured::stamp(&source, &program.module_hashes);
-    let profile = call.flags.profile.map(|how| (how, stamp()));
-    Ok(bodies_wasm(path, &program, "test", &bodies, profile))
-}
-
 /// `vyrn bench`: runs the root file's `bench` blocks in declaration order.
 ///
 /// - default: times each body in a native harness ([`bench_native`]) and
@@ -3981,7 +3982,7 @@ fn bench_cmd(call: &Call) -> Outcome {
             .filter(|b| matches(&b.name))
             .cloned()
             .collect();
-        return Ok(bodies_wasm(&path, &program, "bench", &bodies, None));
+        return testrun::check_benches(&p, &path, &program, &bodies);
     }
     if let Some(baseline) = compare {
         let ungate = call.value("--ungate");
@@ -4133,12 +4134,12 @@ import {{ benchOne }} from \"std/bench\"
     let out_path = dir.join(&exe_name);
     let world = vyrn_lower::analyze(&program);
     let built = build_wasm2c(
+        p,
         path,
         &program,
         world,
         &out_path.to_string_lossy(),
         target,
-        p.flags.wasm_opt,
     );
     if built.is_err() {
         let _ = std::fs::remove_dir_all(&dir);
@@ -4570,7 +4571,7 @@ fn serve_build(
             stamp,
         ));
     }
-    let bytes = vyrn_codegen::direct::compile(&program, world).map_err(said)?;
+    let bytes = p.compile(root, &program, world).map_err(said)?;
     let (res, code) = wasmrun::start(&bytes, &run, None).map_err(said)?;
     if code != 0 {
         return Err(said(format!("main returned {code}, aborting {what}")));
@@ -4591,7 +4592,7 @@ fn serve_build(
     }
     quiet.number();
     let quiet_world = vyrn_lower::analyze(&quiet);
-    let bytes = vyrn_codegen::direct::compile(&quiet, quiet_world).map_err(said)?;
+    let bytes = p.compile(root, &quiet, quiet_world).map_err(said)?;
     let module = wasmrun::compile(&bytes, wasmrun::Gauge::None).map_err(said)?;
     Ok(Served::Pool(std::sync::Arc::new((module, serve_run(root)))))
 }
@@ -4930,7 +4931,7 @@ impl Watch {
                 // The client runs in the browser, which reads no counter.
                 let bytes = loader::unmeasured(|| {
                     let (program, world) = p.checked_said(&self.client, &client, &[])?;
-                    vyrn_codegen::direct::compile(&program, world).map_err(said)
+                    p.compile(&self.client, &program, world).map_err(said)
                 })?;
                 place_wasm(&p, &self.client, bytes, &self.out)
                     .map_err(|()| SEE_TERMINAL.to_string())?;
@@ -5249,7 +5250,7 @@ fn run_cmd(call: &Call) -> Outcome {
             Some((load, how, stamp))
         }
     };
-    Ok(run_wasm(&path, &program, world, &call.pos, profile))
+    Ok(run_wasm(&p, &path, &program, world, &call.pos, profile))
 }
 
 /// `vyrn debug`: a session of [`debugger`], whose editor says what to run.
@@ -5277,7 +5278,10 @@ fn debugged(launch: &debugger::Launch, flags: GlobalFlags) -> Result<debugger::L
     let source = std::fs::read_to_string(&path).map_err(|e| read(&path, e))?;
     let (program, world) = p.checked_said(&path, &with_server_main(source), &[])?;
     let types = world.ownership.proto.types().clone();
-    let (bytes, info) = vyrn_codegen::direct::compile_debug(&program, world).map_err(said)?;
+    let (bytes, info) = (p.translating(&path, &program, |t| {
+        vyrn_codegen::direct::compile_debug(&program, world, t)
+    }))
+    .map_err(said)?;
     let file = |f: &vyrn_frontend::ast::Function| f.module.as_ref().map(|m| m.to_string());
     Ok(debugger::Loaded {
         bytes,
@@ -5296,6 +5300,7 @@ fn debugged(launch: &debugger::Launch, flags: GlobalFlags) -> Result<debugger::L
 /// the guest's. `profile` is the load's time, the instrument and the stamp of the source under
 /// `vyrn run --profile` (see [`keep_profile`]).
 fn run_wasm(
+    p: &Project,
     path: &str,
     program: &vyrn_frontend::ast::Program,
     world: std::sync::Arc<vyrn_lower::World>,
@@ -5310,7 +5315,7 @@ fn run_wasm(
         .as_ref()
         .zip(table.as_ref())
         .map(|((.., stamp), t)| keep_live(program, t.clone(), path, prog_args, stamp.clone()));
-    let bytes = match vyrn_codegen::direct::compile(program, world) {
+    let bytes = match p.compile(path, program, world) {
         Ok(b) => b,
         Err(e) => {
             eprintln!("error: {e}");
@@ -5508,130 +5513,12 @@ fn profile_cmd(call: &Call) -> Outcome {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `vyrn test` and `vyrn bench --check`: runs each body once as compiled wasm.
-///
-/// One module and one instance, with each body an exported
-/// `__vyrn_body_<k>`, so body `k+1` sees the module state body `k` wrote.
-/// A trap ends the call, not the store: its message becomes the
-/// `FAILED:` line and the next body runs. Each caller says `no tests` or
-/// `no benches` instead of passing no body. `profile` is the instrument and the source's stamp
-/// ([`keep_profile`]).
-fn bodies_wasm(
-    path: &str,
-    program: &vyrn_frontend::ast::Program,
-    kind: &str,
-    bodies: &[vyrn_frontend::ast::NamedBlock],
-    profile: Option<(Instrument, String)>,
-) -> ExitCode {
-    use vyrn_frontend::bodies::{door, lift};
-    let mut prog = lift(program, bodies);
-    // A body that reaches a `gen fn` compiles the module as a generator host;
-    // otherwise it pays for no `vyrn_gen` import.
-    let world = vyrn_lower::analyze(&prog);
-    let reach = vyrn_codegen::direct::gen_reach(&prog, &world);
-    let generation = (0..bodies.len()).any(|k| reach.contains(&door(k)));
-    let table = match &profile {
-        Some(_) => cost_table(&prog, &world, path, false).0,
-        None => Vec::new(),
-    };
-    let compiled = if generation {
-        vyrn_genwasm::prepare(&mut prog)
-            .ok_or_else(|| "a `test` block calls a generator this route cannot compile".to_string())
-            .and_then(|()| {
-                vyrn_codegen::direct::compile_gen_host(&prog).map_err(|e| match e {
-                    vyrn_frontend::gen::GenError::Failed(e) => e,
-                    vyrn_frontend::gen::GenError::Refused(ds) => {
-                        ds.iter().map(|d| d.render()).collect()
-                    }
-                    vyrn_frontend::gen::GenError::Unchecked => {
-                        "the engine asked to check a checked program".to_string()
-                    }
-                })
-            })
-    } else {
-        vyrn_codegen::direct::compile(&prog, world)
-    };
-    let bytes = match compiled {
-        Ok(b) => b,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-
-    let run = wasmrun::Run {
-        argv: vec![path.to_string()],
-        // Read per body: a trap's wording is the `FAILED:` message.
-        capture_stderr: true,
-        // A body's timers fire at once, in deadline order.
-        virtual_clock: true,
-        sampled: matches!(profile, Some((Instrument::Time, _))),
-        ..Default::default()
-    };
-    let gen = generation.then(|| vyrn_genwasm::GenState::new(&prog));
-    let mut res = match wasmrun::start(&bytes, &run, gen) {
-        Ok((res, _)) => res,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    use std::io::Write;
-    let (mut ok, mut failed) = (0usize, 0usize);
-    {
-        // What the module's initializers wrote.
-        let mut stderr = std::io::stderr().lock();
-        let _ = stderr.write_all(res.drain_err().as_bytes());
-        let _ = stderr.flush();
-    }
-    for (k, b) in bodies.iter().enumerate() {
-        let (rest, message) = res.call_body(&door(k));
-        let mut stderr = std::io::stderr().lock();
-        let _ = stderr.write_all(rest.as_bytes());
-        let _ = stderr.flush();
-        let mut stdout = std::io::stdout().lock();
-        match message {
-            None => {
-                ok += 1;
-                let _ = writeln!(stdout, "{kind} {:?} ... ok", b.name);
-            }
-            Some(msg) => {
-                failed += 1;
-                let _ = writeln!(stdout, "{kind} {:?} ... FAILED: {msg}", b.name);
-            }
-        }
-        let _ = stdout.flush();
-    }
-    if let Some(((_, stamp), measured)) = profile.zip(res.profile()) {
-        let spelled = |name: &str| {
-            let body = &bodies[(0..bodies.len()).find(|k| door(*k) == name)?];
-            Some(format!("{kind} {:?}", body.name))
-        };
-        // No program takes this argument, so a run of `main` never merges with one of tests.
-        let args = [format!("vyrn {kind}")];
-        keep_profile(measured, &prog, &table, &spelled, path, &args, stamp);
-    }
-    let verdict = if kind == "test" { "passed" } else { "ok" };
-    println!("\n{ok} {verdict}, {failed} failed");
-    if failed > 0 {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
-    }
-}
-
 fn build(call: &Call) -> Outcome {
     let wasm = match call.value("--target") {
         None => false,
         Some("wasm" | "wasm32-wasi") => true,
-        Some("spirv") => {
-            let (p, path) = call.root()?;
-            return build_spirv(&p, &path, call.value("-o"), call.has("--native-float"));
-        }
         Some(other) => {
-            return Err(call.refuse(&format!(
-                "unknown target `{other}` (expected `wasm` or `spirv`)"
-            )))
+            return Err(call.refuse(&format!("unknown target `{other}` (expected `wasm`)")))
         }
     };
     let (mut p, path) = call.root()?;
@@ -5639,13 +5526,9 @@ fn build(call: &Call) -> Outcome {
     let artifact = (p.opts.artifacts.as_ref()).and_then(|m| m.artifact_for(&dos_to_slash(&path)));
     p.opts.page =
         wasm && artifact.is_none_or(|a| a.target == vyrn_frontend::artifacts::Target::Browser);
-    build_to(
-        &p,
-        &path,
-        call.value("-o"),
-        wasm,
-        call.has("--native-float"),
-    )
+    let settings = call.value("--set").into_iter().flat_map(|s| s.split(','));
+    p.settings = settings.map(str::to_string).collect();
+    build_to(&p, &path, call.value("-o"), wasm)
 }
 
 /// The file name of `path` without its extension, which names a build.
@@ -5654,36 +5537,14 @@ fn stem(path: &str) -> &str {
     stem.unwrap_or("a")
 }
 
-/// Writes the kernels of `path` as one SPIR-V module, and says which have no
-/// entry point.
-fn build_spirv(p: &Project, path: &str, out: Option<&str>, native: bool) -> Outcome {
-    let (program, world) = p.checked(path, &read_source(path)?)?;
-    let module = failed(vyrn_codegen::spirv::compile(&program, &world, native))?;
-    for (name, why) in &module.refused {
-        eprintln!("note: kernel `{name}` has no entry point: {why}");
-    }
-    if module.entries.is_empty() {
-        eprintln!("error: {path} has no kernel to write (`vyrn why --cost` says why)");
-        return Err(ExitCode::FAILURE);
-    }
-    let out = out.map_or_else(|| format!("{}.spv", stem(path)), str::to_string);
-    let stage = vyrn_frontend::manifest::stage_beside(Path::new(&out));
-    let written = std::fs::write(&stage, module.bytes)
-        .map_err(|e| eprintln!("error: cannot write {out}: {e}"));
-    place_built(&stage, Path::new(&out), written).map_err(|()| ExitCode::FAILURE)?;
-    println!("wrote {out}: {}", module.entries.join(", "));
-    Ok(ExitCode::SUCCESS)
-}
-
 /// Builds `path` to `out`, by default its stem in the working directory: the
 /// module itself under `wasm`, else a native executable.
-fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool, native: bool) -> Outcome {
+fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
     // Before the compile, so a misspelled `nativeTarget` fails first. A wasm
     // build ignores it.
     let native_target = if wasm { None } else { Some(p.native_target()?) };
     let source = with_server_main(read_source(path)?);
-    let (mut program, world) = p.checked(path, &source)?;
-    program.host.native_float = native;
+    let (program, world) = p.checked(path, &source)?;
     let stem = stem(path);
     let out_path = out.map(str::to_string).unwrap_or_else(|| {
         if wasm {
@@ -5698,7 +5559,7 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool, native: bool
     // The emitter's module, written as is. The native route starts from the
     // same bytes.
     if wasm {
-        let bytes = failed(vyrn_codegen::direct::compile(&program, world))?;
+        let bytes = failed(p.compile(path, &program, world))?;
         let c = failed(vyrn_cli::clib::rows(&bytes))?;
         if let Some(r) = (c.iter()).find(|r| r.library != vyrn_frontend::foreign::HOST) {
             return failed(Err(format!(
@@ -5711,7 +5572,7 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool, native: bool
         place_wasm(p, path, bytes, Path::new(&out_path)).map_err(|()| ExitCode::FAILURE)?;
     } else {
         let target = native_target.unwrap_or(DEFAULT_NATIVE_TARGET);
-        build_wasm2c(path, &program, world, &out_path, target, p.flags.wasm_opt)
+        build_wasm2c(p, path, &program, world, &out_path, target)
             .map_err(|()| ExitCode::FAILURE)?;
     }
     println!("wrote {out_path}");
@@ -5801,13 +5662,14 @@ fn wasm_opt(start: &Path, wasm: &Path) -> Result<(), ()> {
 ///
 /// The module stays beside the output as `<out>.wasm`.
 fn build_wasm2c(
+    p: &Project,
     path: &str,
     program: &vyrn_frontend::ast::Program,
     world: std::sync::Arc<vyrn_lower::World>,
     out_path: &str,
     native_target: NativeTarget,
-    optimize: bool,
 ) -> Result<(), ()> {
+    let optimize = p.flags.wasm_opt;
     let start = source_dir(path);
     let w2c = match vyrn_codegen::toolchain::wasm2c_from(&start) {
         Ok(Some(t)) => t,
@@ -5842,7 +5704,7 @@ fn build_wasm2c(
         }
     };
 
-    let mut bytes = match vyrn_codegen::direct::compile(program, world) {
+    let mut bytes = match p.compile(path, program, world) {
         Ok(b) => b,
         Err(e) => {
             eprintln!("error: {e}");

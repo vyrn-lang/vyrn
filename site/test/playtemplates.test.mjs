@@ -3,16 +3,16 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { OUT, asset } from "./out.mjs";
 import { instantiatePlay } from "../public/play-wasm.js";
 
-const out = (name) => fileURLToPath(new URL(`../../out/${name}`, import.meta.url));
 const ENTITIES = { "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&amp;": "&" };
 const unescape = (s) => s.replace(/&(?:lt|gt|quot|#39|amp);/g, (e) => ENTITIES[e]);
 
 test("the playground compiles every example it offers, and its start page lists them in order", async () => {
-  const page = await readFile(out("play.html"), "utf8");
-  const play = await instantiatePlay(await readFile(out("play.wasm")));
-  const examples = JSON.parse(await readFile(out("play-examples.json"), "utf8"));
+  const page = await readFile(join(OUT, "play.html"), "utf8");
+  const play = await instantiatePlay(await readFile(asset("play.wasm")));
+  const examples = JSON.parse(await readFile(asset("play-examples.json"), "utf8"));
   const rows = JSON.parse(await readFile(fileURLToPath(new URL("../play/templates.json", import.meta.url)), "utf8"));
   assert.ok(examples.length > 0);
   for (const { id, files } of examples) {
@@ -25,13 +25,13 @@ test("the playground compiles every example it offers, and its start page lists 
 });
 
 test("the playground compiles every program a page can run", async () => {
-  const play = await instantiatePlay(await readFile(out("play.wasm")));
+  const play = await instantiatePlay(await readFile(asset("play.wasm")));
   const refused = [];
   let programs = 0;
-  for (const name of await readdir(out(""), { recursive: true })) {
+  for (const name of await readdir(OUT, { recursive: true })) {
     // The playground's own box holds a template, which the test above compiles whole.
     if (!name.endsWith(".html") || name === "play.html") continue;
-    const page = await readFile(join(out(""), name), "utf8");
+    const page = await readFile(join(OUT, name), "utf8");
     for (const [, text] of page.matchAll(/<textarea data-play-src[^>]*>([\s\S]*?)<\/textarea>/g)) {
       programs += 1;
       const source = unescape(text);

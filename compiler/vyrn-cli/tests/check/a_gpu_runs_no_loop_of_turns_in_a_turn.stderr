@@ -1,1 +1,1 @@
-error: a GPU cannot run the `parallel` loop of line 7: it has another `parallel` loop, which only a CPU runs inside a turn
+error: a device cannot run the `parallel` loop of line 7: it has another `parallel` loop, which only a CPU runs inside a turn

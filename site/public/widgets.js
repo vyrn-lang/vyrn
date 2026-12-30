@@ -1,4 +1,4 @@
-import { $$ } from "./dom.js";
+import { $$, missing } from "./dom.js";
 import { announce, copyPageButtons } from "./copy.js";
 import { closeLanes, lanesWidget } from "./lanes.js";
 import { moduleSearch } from "./search.js";
@@ -61,7 +61,10 @@ function boot() {
   moduleSearch();
   const playgrounds = $$('[data-widget="play"]');
   if (playgrounds.length) {
-    import("./play.js").then((m) => playgrounds.forEach((el) => m.mountPlay(el)), (err) => console.error("the playground did not load", err));
+    import("./play.js").then((m) => playgrounds.forEach((el) => m.mountPlay(el)), (err) => {
+      console.error("the playground did not load", err);
+      missing();
+    });
   }
   for (const el of $$('[data-widget="playhero"]')) armHeroEditor(el);
   for (const el of $$("svg.graph")) graphWidget(el);

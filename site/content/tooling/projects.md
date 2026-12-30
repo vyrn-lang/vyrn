@@ -71,7 +71,11 @@ The packages in `vyrn.json` load too, if the repository holds its `vyrn.lock` an
 
 ## C libraries {#c}
 
-The `c` key describes the C libraries that a program can call, with their headers, C files and linker options. A module then declares a function with `extern "sqlite3" fn`, and clang compares the declaration with the header.
+The `c` key describes the C libraries that a program can call, with their headers, C files and linker options.
+
+A module declares a function with `extern "sqlite3" fn`, and clang compares the declaration with the header.
+
+A library's `on` key replaces these options on one system, such as `windows`.
 
 Only the project itself can allow C code. The `c` key of a dependency is ignored.
 

@@ -1040,7 +1040,22 @@ fn main_tab<'a>(src: &str, project: &'a Project) -> Option<&'a str> {
 
 fn compile_result(src: &str, project: &Project) -> Vec<u8> {
     module_or_diags(src, project, |program, world| {
-        vyrn_codegen::direct::compile(program, world)
+        compiled(program, world, project)
+    })
+}
+
+/// The module of `program`, whose translators run in the page as its generators do.
+fn compiled(
+    program: &Program,
+    world: std::sync::Arc<vyrn_lower::World>,
+    project: &Project,
+) -> Result<Vec<u8>, String> {
+    let files = std::sync::Arc::new(project.resolver());
+    let engine = engine(files.clone());
+    let opts = options(Default::default());
+    vyrn_codegen::direct::compile(program, world, &|with, fns| {
+        let linker = (project.root(), &opts, &*files as _);
+        vyrn_frontend::gen::translate(program, with, fns, &[], Some(&*engine), Some(linker))
     })
 }
 
@@ -1088,6 +1103,12 @@ pub extern "C" fn play_tests(src_len: usize) -> usize {
 pub extern "C" fn play_test(src_len: usize, project_len: usize) -> usize {
     with_project(src_len, project_len, |src, project| {
         module_or_diags(src, project, |program, _| {
+            if let Some(t) = program.tests.iter().find(|t| t.marked) {
+                return Err(format!(
+                    "the test {:?} carries a mark, which only `vyrn test` reads",
+                    t.name
+                ));
+            }
             let lifted = bodies::lift(program, &program.tests);
             let world = vyrn_lower::analyze(&lifted);
             let reach = vyrn_codegen::direct::gen_reach(&lifted, &world);
@@ -1096,7 +1117,7 @@ pub extern "C" fn play_test(src_len: usize, project_len: usize) -> usize {
                     "the test {:?} calls a generator, which runs only under `vyrn test`",
                     program.tests[k].name
                 )),
-                None => vyrn_codegen::direct::compile(&lifted, world),
+                None => compiled(&lifted, world, project),
             }
         })
     })
@@ -1410,8 +1431,9 @@ fn lenses_of(src: &str, project: &Project) -> Vec<Lens> {
 /// - `"functions"`: `{"name","line","rows":[{"line","verb","text"}]}`, each row
 ///   a copy, an allocation, or a check with why it stays or goes.
 /// - `"moves"`: `[line, col, label]`, where a value goes at the use that moves it.
-/// - `"marks"`: `[line, col, label, hover]`, the glyphs an editor draws after the code they
-///   are about ([`glyphs::groups`]), and what each says in Markdown.
+/// - `"marks"`: `[line, col, label, hover, more]`, the glyphs an editor draws after the code
+///   they are about ([`glyphs::groups`]), what each says in Markdown, where a line number links
+///   to `#line=N`, and the words of its link to the rest ([`glyphs::More::title`]).
 /// - `"proofs"`: `[line, text]`, the proof of each check it removed.
 /// - `"goals"`: `{"case","from","to","before","after"}` per tactic and `case` arm
 ///   of a theorem, each goal `{"hyps","target"}`; `after` is null for an arm and
@@ -1454,15 +1476,13 @@ fn why_json(src: &str, project: &Project) -> String {
         )
     });
     let moves = (inlay_hints(&a).into_iter()).map(|h| hint_json(h.line, h.col, &h.label));
-    let marks = (glyphs::groups(&glyphs::rows(&a), src).into_iter()).map(|g| {
+    let link = |n: usize| format!("[line {n}](#line={n})");
+    let marks = (glyphs::groups(&glyphs::rows(&a), src, &a.proofs, &link).into_iter()).map(|g| {
         let (line, col) = g.at;
-        let hover = match g.proof {
-            true => glyphs::proved(&g.hover, line, &a.proofs),
-            false => g.hover,
-        };
-        format!("[{line},{col},{},{}]", json_str(&g.label), json_str(&hover))
+        let (label, hover) = (json_str(&g.label), json_str(&g.hover));
+        format!("[{line},{col},{label},{hover},\"{}\"]", g.more.title())
     });
-    let proofs = (a.proofs.iter()).map(|(line, text)| format!("[{line},{}]", json_str(text)));
+    let proofs = (a.proofs.iter()).map(|p| format!("[{},{}]", p.line, json_str(&p.text)));
     let shown = |goals: &[ShownGoal]| {
         list(
             (goals.iter())
@@ -2396,7 +2416,11 @@ mod tests {
         let bytes = module_or_diags(src, &Project::default(), |p, _| {
             assert_eq!(p.tests.len(), 2);
             let lifted = bodies::lift(p, &p.tests);
-            vyrn_codegen::direct::compile(&lifted, vyrn_lower::analyze(&lifted))
+            vyrn_codegen::direct::compile(
+                &lifted,
+                vyrn_lower::analyze(&lifted),
+                &vyrn_codegen::direct::no_translator,
+            )
         });
         assert!(
             bytes.starts_with(b"\0asm"),

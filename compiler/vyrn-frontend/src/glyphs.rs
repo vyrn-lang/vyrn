@@ -5,35 +5,103 @@
 //! Every position is a 1-based line and column in characters, as in [`Span`].
 
 use crate::core::Span;
-use crate::{Analysis, CostItem, CostLine};
+use crate::{Analysis, CheckProof, CostItem, CostLine};
 
 /// The verb of a check row `why --cost` keeps. A run counts no blocks for it.
 pub const KEPT: &str = "check kept";
 
 /// The verbs of the proof glyph: a check the compiler proved and a call the emitter erases.
-/// Its hover's proof is resolved on demand ([`resolve`]).
 pub const PROOFS: [&str; 2] = ["check proved", "call erased"];
 
-/// The hover title of a proved check, which [`heading`] words with its count.
-const PROOFS_TITLE: &str = "check proved";
+/// What the link that ends a hover opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum More {
+    /// Every step of the proofs on the line.
+    Proof,
+    /// The whole reason of what the line keeps.
+    Reason,
+    /// Every cost of the file, as `vyrn why --cost` prints it.
+    Costs,
+}
 
-/// The glyph of [`PROOFS`].
-const PROVED: &str = "\u{21d2}";
+impl More {
+    /// The words of the link.
+    pub fn title(self) -> &'static str {
+        match self {
+            More::Proof => "Show full proof",
+            More::Reason => "Show full reason",
+            More::Costs => "Show all costs",
+        }
+    }
+}
 
-/// Each verb's compact glyph and hover title, keyed by [`CostLine::verb`]: the one table of
-/// the editor's cost glyphs.
-pub const GLYPHS: [(&str, &str, &str); 11] = [
-    ("copies", "\u{29c9}", "copies"),
-    ("allocates", "\u{229e}", "allocates"),
-    ("enters", "\u{2198}", "enters an allocating function"),
-    ("grows", "\u{2197}", "may grow"),
-    (KEPT, "?", "check kept"),
-    ("check refused", "\u{2717}", "check refused"),
-    ("call kept", "\u{21ba}", "call kept"),
-    (PROOFS[0], PROVED, PROOFS_TITLE),
-    (PROOFS[1], PROVED, "call erased"),
-    ("backtracks", "\u{21bb}", "backtracks"),
-    ("clause unstated", "\u{2205}", "clause not stated"),
+/// How a client shows one verb.
+pub struct Glyph {
+    /// [`CostLine::verb`].
+    verb: &'static str,
+    glyph: &'static str,
+    /// The hover's first line: what this means for the reader.
+    title: &'static str,
+    more: More,
+}
+
+const fn glyph(verb: &'static str, glyph: &'static str, title: &'static str, more: More) -> Glyph {
+    Glyph {
+        verb,
+        glyph,
+        title,
+        more,
+    }
+}
+
+/// The one table of the editor's cost glyphs.
+pub const GLYPHS: [Glyph; 11] = [
+    glyph("copies", "\u{29c9}", "Makes a copy", More::Costs),
+    glyph("allocates", "\u{229e}", "Allocates memory", More::Costs),
+    glyph(
+        "enters",
+        "\u{2198}",
+        "Calls a function that allocates",
+        More::Costs,
+    ),
+    glyph(
+        "grows",
+        "\u{2197}",
+        "Allocates when it runs out of room",
+        More::Costs,
+    ),
+    glyph(KEPT, "?", "Checked when this runs", More::Reason),
+    glyph(
+        "check refused",
+        "\u{2717}",
+        "Refused, this module must be proved",
+        More::Reason,
+    ),
+    glyph(
+        "call kept",
+        "\u{21ba}",
+        "Runs, though nothing reads its result",
+        More::Reason,
+    ),
+    glyph(
+        PROOFS[0],
+        "\u{21d2}",
+        "Always safe, no check needed",
+        More::Proof,
+    ),
+    glyph(
+        PROOFS[1],
+        "\u{21d2}",
+        "Left out, it changes nothing",
+        More::Costs,
+    ),
+    glyph("backtracks", "\u{21bb}", "Can be slow", More::Costs),
+    glyph(
+        "clause unstated",
+        "\u{2205}",
+        "Promises nothing for these types",
+        More::Reason,
+    ),
 ];
 
 /// `n` in superscript digits; empty for 1, as a noun of one fact has no `x1`.
@@ -51,7 +119,7 @@ fn superscript(n: usize) -> String {
 }
 
 /// One cost row of the document in the compact style: a verb's glyph on a line, or the blocks
-/// the last run made there. [`groups`], the expression hover and `vyrn/costRows` read it.
+/// the last run made there. [`groups`] and `vyrn/costRows` read it.
 pub struct Row {
     /// 1-based line.
     pub line: usize,
@@ -60,20 +128,12 @@ pub struct Row {
     pub count: usize,
     /// Where each fact of the row stands; empty for the last run's blocks.
     pub spans: Vec<Span>,
-    /// A bold title with the glyph and count, a line per noun with its count and reason, the
-    /// loops around it and a fix where one is plain. A client adds its own link to the report.
+    /// What the glyph says of all its facts, without the proofs ([`groups`]) and the link.
     pub hover: String,
-    /// Whether the row is a proof glyph, whose proofs [`resolve`] adds.
-    pub proof: bool,
-    /// The bare glyph and the title words; for a verb [`GLYPHS`] lacks and for the last run's
-    /// blocks, the row's label and no title.
-    mark: String,
-    title: &'static str,
-    /// Each noun with the range of each of its sites, `None` where no expression spells one;
-    /// empty for a row [`GLYPHS`] lacks.
-    items: Vec<(CostItem, Vec<Option<Span>>)>,
-    depth: u32,
-    fix: Option<&'static str>,
+    pub more: More,
+    /// The entry of [`GLYPHS`] with the row's facts and its loops; `None` for a verb that has no
+    /// entry and for the last run's blocks.
+    of: Option<(&'static Glyph, Vec<CostItem>, u32)>,
 }
 
 impl Row {
@@ -81,16 +141,12 @@ impl Row {
     pub fn plain(line: usize, mark: String, count: usize, hover: String) -> Row {
         Row {
             line,
-            glyph: mark.clone(),
+            glyph: mark,
             count,
             spans: Vec::new(),
             hover,
-            proof: false,
-            mark,
-            title: "",
-            items: Vec::new(),
-            depth: 0,
-            fix: None,
+            more: More::Costs,
+            of: None,
         }
     }
 }
@@ -98,6 +154,11 @@ impl Row {
 /// Whether a source expression spells `span`.
 fn spelled(span: &Span) -> bool {
     span.start.1 > 0 && span.end.1 > 0
+}
+
+/// Where the glyph of a fact at `span` stands: past its expression, or `None`, the line's end.
+fn place(span: &Span) -> Option<(usize, usize)> {
+    spelled(span).then_some(span.end)
 }
 
 /// The place just past the last character of 1-based `line` of `src`.
@@ -113,100 +174,92 @@ pub fn rows(analysis: &Analysis) -> Vec<Row> {
         .collect()
 }
 
-/// `hover` of a proof glyph on `line` with the line's proofs before it: each removed check's
-/// goal and premises, as `vyrn why --proofs` prints them, and their count, the conjuncts, in
-/// its title. `proofs` is the traced analysis's ([`Analysis::proofs`]).
-pub fn proved(hover: &str, line: usize, proofs: &[(usize, String)]) -> String {
-    let text: Vec<&str> = (proofs.iter())
-        .filter(|(l, _)| *l == line)
-        .map(|(_, t)| t.as_str())
-        .collect();
-    let proof = match text.is_empty() {
-        true => "No check on this line rests on a proof the traced walk found.".to_string(),
-        false => format!("```\n{}\n```", text.join("\n")),
-    };
-    let conjuncts = match text.len() {
-        0 => " proved**".to_string(),
-        1 => " proved, 1 conjunct**".to_string(),
-        n => format!(" proved, {n} conjuncts**"),
-    };
-    format!("{proof}\n\n{}", hover.replacen(" proved**", &conjuncts, 1))
-}
-
-/// One line of a hover: the count of the item's sites it covers, when more than one, then the
-/// item in words.
-fn item_line(item: &CostItem, n: usize) -> String {
-    match n {
-        1 => format!("\n- {}", item.text(1)),
-        n => format!("\n- {n}\u{d7} {}", item.text(1)),
+/// `parts` as a sentence lists them: `a, b and c`.
+fn list(parts: &[String]) -> String {
+    match parts {
+        [] => String::new(),
+        [one] => one.clone(),
+        [most @ .., last] => format!("{} and {last}", most.join(", ")),
     }
 }
 
-/// A hover's bold title: the glyph, its words and the count of its facts. A proved check
-/// counts its checks before the words, and [`resolve`] adds the conjuncts they prove: one
-/// index check proves two.
-fn heading(mark: &str, title: &str, count: usize) -> String {
-    match (title, count) {
-        (PROOFS_TITLE, 1) => format!("**{mark} 1 check proved**"),
-        (PROOFS_TITLE, n) => format!("**{mark} {n} checks proved**"),
-        _ => format!("**{mark} {title} {count}**"),
+/// The facts `proofs` rest on, each once, one line per place that makes them true: the facts,
+/// then the place, whose line number `link` turns into Markdown.
+fn grounds(proofs: &[&CheckProof], link: &dyn Fn(usize) -> String) -> String {
+    let mut by: Vec<(&str, Option<usize>, Vec<String>)> = Vec::new();
+    for g in proofs.iter().flat_map(|p| &p.grounds) {
+        let fact = format!("`{}`", g.fact);
+        match (by.iter_mut()).find(|b| (b.0, b.1) == (&g.words, g.line)) {
+            Some(b) if b.2.contains(&fact) => {}
+            Some(b) => b.2.push(fact),
+            None => by.push((&g.words, g.line, vec![fact])),
+        }
     }
+    let mut out = String::new();
+    if proofs.iter().any(|p| !p.reached) {
+        out += "\n\nNo run reaches this code";
+    }
+    for (words, line, facts) in by {
+        let place: Vec<String> = (!words.is_empty())
+            .then(|| words.to_string())
+            .into_iter()
+            .chain(line.map(link))
+            .collect();
+        out += "\n\n";
+        match facts[0] == "``" {
+            true => out += &place.join(" "),
+            false => out += &format!("{}: {}", list(&facts), place.join(" ")),
+        }
+    }
+    out
 }
 
-/// The note on the loops around a fact and the fixes that close a hover.
-fn tail(depth: u32, fixes: &[&str]) -> String {
-    let mut out = match depth {
+/// What a glyph says of `items`, each with the count of its sites, `depth` loops deep:
+/// `title` in bold, then a paragraph per item and per fix.
+fn say(g: &Glyph, title: &str, items: &[(&CostItem, usize)], depth: u32) -> String {
+    // A proved check costs nothing, so a loop changes nothing.
+    let loops = match depth {
+        _ if PROOFS.contains(&g.verb) => String::new(),
         0 => String::new(),
-        1 => "\n\nIn a loop.".to_string(),
-        d => format!("\n\nIn {d} nested loops."),
+        1 => ", in a loop".to_string(),
+        d => format!(", in {d} nested loops"),
     };
+    let mut out = format!("**{} {title}{loops}**", g.glyph);
+    for (item, n) in items.iter().filter(|(i, _)| !i.brief.is_empty()) {
+        out += "\n\n";
+        if *n > 1 {
+            out += &format!("{n}\u{d7} ");
+        }
+        out += &item.brief;
+    }
+    let mut fixes: Vec<&str> = (items.iter())
+        .filter_map(|(i, _)| i.fix.as_deref())
+        .collect();
+    fixes.dedup();
     for fix in fixes {
         out += &format!("\n\nFix: {fix}");
     }
     out
 }
 
-/// One row as a compact glyph: its glyph and count, and a hover with a bold title, a line per
-/// noun with its count and reason, the loops around it and a fix where one is plain. A verb
-/// [`GLYPHS`] lacks shows its words.
+/// One row as a compact glyph. A verb [`GLYPHS`] lacks shows its words.
 pub fn compact(row: &CostLine) -> Row {
-    let items: Vec<(CostItem, Vec<Option<Span>>)> = (row.items.iter())
-        .map(|i| {
-            (
-                i.clone(),
-                i.spans.iter().map(|s| spelled(s).then_some(*s)).collect(),
-            )
-        })
-        .collect();
-    let spans: Vec<Span> = (items.iter())
-        .flat_map(|(_, r)| r.iter().flatten().copied())
-        .collect();
-    let proof = PROOFS.contains(&row.verb);
-    let Some(&(_, glyph, title)) = GLYPHS.iter().find(|g| g.0 == row.verb) else {
+    let spans = (row.items.iter()).flat_map(|i| i.spans.iter().copied().filter(spelled));
+    let spans: Vec<Span> = spans.collect();
+    let Some(g) = GLYPHS.iter().find(|g| g.verb == row.verb) else {
         let mut plain = Row::plain(row.line, row.label.clone(), row.count, row.text.clone());
-        (plain.spans, plain.proof) = (spans, proof);
+        plain.spans = spans;
         return plain;
     };
-    let fix =
-        (row.verb == "grows" && row.depth > 0).then_some("`reserve` the capacity before the loop.");
-    let lines: String = (items.iter()).map(|(i, r)| item_line(i, r.len())).collect();
-    let hover = format!(
-        "{}\n{lines}{}",
-        heading(glyph, title, row.count),
-        tail(row.depth, fix.as_slice())
-    );
+    let items: Vec<(&CostItem, usize)> = (row.items.iter()).map(|i| (i, i.spans.len())).collect();
     Row {
         line: row.line,
-        glyph: format!("{glyph}{}", superscript(row.count)),
+        glyph: format!("{}{}", g.glyph, superscript(row.count)),
         count: row.count,
         spans,
-        hover,
-        proof,
-        mark: glyph.to_string(),
-        title,
-        items,
-        depth: row.depth,
-        fix,
+        hover: say(g, g.title, &items, row.depth),
+        more: g.more,
+        of: Some((g, row.items.clone(), row.depth)),
     }
 }
 
@@ -216,66 +269,82 @@ pub struct Group {
     pub at: (usize, usize),
     /// Each verb's glyph with the count of its facts here in superscript.
     pub label: String,
-    /// Per verb a bold title with its count and a line per noun, then the loops around them
-    /// and the fixes once. A client adds its own link to the report.
+    /// Per verb its title and a paragraph per fact and fix. A client adds the link `more` names.
     pub hover: String,
-    pub proof: bool,
+    pub more: More,
 }
 
 /// The groups of `rows`, line by line: one after each expression a fact is about, where the
 /// facts whose expressions end there share it, and one at the line's end for facts no
-/// expression spells and rows with no facts.
-pub fn groups(rows: &[Row], src: &str) -> Vec<Group> {
+/// expression spells and rows with no facts. `proofs` is the traced analysis's
+/// ([`Analysis::proofs`]), empty where none ran, and `link` a line number as Markdown.
+pub fn groups(
+    rows: &[Row],
+    src: &str,
+    proofs: &[CheckProof],
+    link: &dyn Fn(usize) -> String,
+) -> Vec<Group> {
     let mut out = Vec::new();
     for line in rows.chunk_by(|a, b| a.line == b.line) {
-        let mut ends: Vec<(usize, usize)> = line
-            .iter()
+        let mut ends: Vec<(usize, usize)> = (line.iter())
             .flat_map(|r| r.spans.iter().map(|s| s.end))
             .collect();
         ends.sort_unstable();
         ends.dedup();
-        let places = ends.into_iter().map(Some).chain([None]);
-        for place in places {
-            let here = |r: &Option<Span>| r.map(|r| r.end) == place;
-            let (mut label, mut parts, mut proof) = (String::new(), Vec::new(), false);
-            let (mut depth, mut fixes) = (0, Vec::new());
+        for at in ends.into_iter().map(Some).chain([None]) {
+            let (mut label, mut parts, mut more) = (String::new(), Vec::new(), More::Costs);
             for row in line {
-                if row.items.is_empty() {
-                    if place.is_none() {
-                        label += &row.mark;
+                let Some((g, items, depth)) = &row.of else {
+                    if at.is_none() {
+                        label += &row.glyph;
                         parts.push(row.hover.clone());
-                        proof |= row.proof;
                     }
                     continue;
-                }
-                let mut count = 0;
-                let mut lines = String::new();
-                for (item, ranges) in &row.items {
-                    let n = ranges.iter().filter(|r| here(r)).count();
-                    if n > 0 {
-                        count += n;
-                        lines += &item_line(item, n);
-                    }
-                }
-                if count == 0 {
+                };
+                let items: Vec<(&CostItem, usize)> = (items.iter())
+                    .map(|i| (i, i.spans.iter().filter(|s| place(s) == at).count()))
+                    .filter(|(_, n)| *n > 0)
+                    .collect();
+                if items.is_empty() {
                     continue;
                 }
-                label += &format!("{}{}", row.mark, superscript(count));
-                parts.push(format!("{}\n{lines}", heading(&row.mark, row.title, count)));
-                proof |= row.proof;
-                depth = depth.max(row.depth);
-                fixes.extend(row.fix.filter(|f| !fixes.contains(f)));
+                let count = items.iter().map(|(_, n)| n).sum();
+                label += &format!("{}{}", g.glyph, superscript(count));
+                // Beside a check that stays, `no check needed` would read as its opposite.
+                let title = match g.verb == PROOFS[0] && more == More::Reason {
+                    true => "The other check is always safe",
+                    false => g.title,
+                };
+                let mut text = say(g, title, &items, *depth);
+                if g.verb == PROOFS[0] {
+                    let here: Vec<&CheckProof> = (proofs.iter())
+                        .filter(|p| p.line == row.line && place(&p.span) == at)
+                        .collect();
+                    text += &grounds(&here, link);
+                }
+                parts.push(text);
+                more = more.min(row.more);
             }
-            if parts.is_empty() {
-                continue;
+            if !parts.is_empty() {
+                out.push(Group {
+                    at: at.unwrap_or_else(|| line_end(src, line[0].line)),
+                    label,
+                    hover: parts.join("\n\n"),
+                    more,
+                });
             }
-            out.push(Group {
-                at: place.unwrap_or_else(|| line_end(src, line[0].line)),
-                label,
-                hover: format!("{}{}", parts.join("\n\n"), tail(depth, &fixes)),
-                proof,
-            });
         }
     }
     out
+}
+
+/// All `vyrn why` says of 1-based `line`: each cost and each reason in full, then every step of
+/// each proof. `None` where the line has neither.
+pub fn in_full(analysis: &Analysis, line: usize) -> Option<String> {
+    let costs = (analysis.cost.iter().flat_map(|f| &f.lines))
+        .filter(|r| r.line == line && !PROOFS.contains(&r.verb))
+        .map(|r| r.text.clone());
+    let proofs = (analysis.proofs.iter()).filter(|p| p.line == line);
+    let parts: Vec<String> = costs.chain(proofs.map(|p| p.text.clone())).collect();
+    (!parts.is_empty()).then(|| parts.join("\n"))
 }
