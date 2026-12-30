@@ -88,3 +88,18 @@ If all the types are known, use a union. `any Widget` has limits that a union do
 | an `Array<Button>` as an `Array<any Widget>` | refused; put the values into a new array one at a time |
 
 Each member of the protocol has to take `self`. The [reference](https://github.com/vyrn-lang/vyrn/blob/main/docs/language.md#values-of-any-type-behind-a-protocol) has the full list.
+
+## The cost of any Widget {#any-storage}
+
+This is the array of the previous example, beside an array of the union `type Item = Button | Bar`:
+
+[A record behind `any` has a heap block of its own](../../pictures.von#any-storage)
+
+Both arrays own their widgets. A value moves in when it is stored, and is freed with the array. Filling an array of 1,000 buttons and bars allocated this many blocks:
+
+| Array | Heap blocks |
+| --- | --- |
+| `Array<Item>` | 1 |
+| `Array<any Widget>` | 1,001 |
+
+A number, a `String` and a record of two `Int64` fields are stored in the element itself, without a block of their own.

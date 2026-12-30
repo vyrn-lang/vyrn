@@ -41,7 +41,7 @@
 .play .editor textarea::selection { background: color-mix(in oklab, var(--accent) 28%, transparent); }
 
 /* The editor of play-editor.js. Its lines are elements, and what is drawn under them is `.ed-marks`. */
-code-editor { display: flex; align-items: flex-start; box-sizing: border-box; overflow: auto; font: var(--t-code)/var(--ed-lh) var(--mono); color: var(--ink); cursor: text; overscroll-behavior-x: contain; }
+code-editor { display: flex; align-items: flex-start; box-sizing: border-box; overflow: auto; font: var(--t-code)/var(--ed-lh) var(--mono); font-variant-ligatures: none; color: var(--ink); cursor: text; overscroll-behavior-x: contain; }
 .ed-body { position: relative; flex: 1 0 auto; min-width: 0; }
 .ed-lines { position: relative; outline: 0; white-space: pre; tab-size: 4; caret-color: var(--ink); min-width: calc(var(--ed-long) * 1ch); }
 /* Only the lines near those in sight are there, below the room of the ones before. */
@@ -68,11 +68,10 @@ code-editor[data-plain] .ed-lines { animation: ed-plain 90ms steps(1); }
 .ed-marks .squig.warning { --wave: var(--amber); }
 .ed-marks .squig::after { content: ""; position: absolute; inset: auto 0 1px; height: 4px; background: var(--wave); mask: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 6 4"><path d="M0 3Q1.5 0 3 2T6 3" fill="none" stroke="black" stroke-width="1.2"/></svg>') 0 0 / 6px 4px repeat-x; }
 /* A hint is drawn, so that it is no text to select or copy. */
-.hint::before { content: attr(data-h); padding: 0 4px; border-radius: 3px; background: color-mix(in oklab, var(--ink) 7%, transparent); color: var(--muted); font-size: var(--t-key); }
-.hint.move::before { margin-left: 4px; }
-.hint.cost::before { margin-left: 2ch; background: none; color: color-mix(in oklab, var(--muted) 75%, transparent); font-style: italic; }
-.plate.block.play code-editor { padding: 12px var(--s2); border: 1px solid transparent; font-size: var(--t-code-s); --ed-lh: 1.5; scrollbar-width: none; }
-.plate.block.play code-editor:focus-within { border-color: color-mix(in oklab, var(--accent) 45%, transparent); }
+.ed-lines .hint::before { content: attr(data-h); padding: 0 4px; border-radius: 3px; background: color-mix(in oklab, var(--ink) 7%, transparent); color: var(--muted); font-size: var(--t-key); }
+.ed-lines .hint.move::before { margin-left: 4px; }
+.ed-lines .hint.cost::before { margin-left: 2ch; background: none; color: color-mix(in oklab, var(--muted) 75%, transparent); font-style: italic; }
+.plate.block.play code-editor { padding: 12px var(--code-end) 12px var(--s2); border: 1px solid transparent; font-size: var(--t-code-s); --ed-lh: 1.5; scrollbar-width: none; }
 
 .play .btn.primary { border-color: color-mix(in oklab, var(--accent) 55%, transparent); color: var(--accent); }
 .play .btn[disabled] { opacity: 0.45; cursor: default; }
@@ -100,13 +99,6 @@ code-editor[data-plain] .ed-lines { animation: ed-plain 90ms steps(1); }
 .play .out .exit.bad { color: var(--danger); }
 .play .out .dim { color: var(--n2); }
 
-kbd {
-  font: var(--t-key)/1 var(--mono);
-  border: 1px solid var(--rule);
-  border-bottom-width: 2px;
-  padding: 3px 5px;
-  color: var(--ink);
-}
 
 /* The boxes of play-suggest.js and play-intel.js over the page: the hover, the parameters and the suggestions. */
 .intel { position: fixed; z-index: 60; background: var(--paper); border: 1px solid var(--rule); box-shadow: 0 8px 28px color-mix(in oklab, var(--ink) 18%, transparent); }

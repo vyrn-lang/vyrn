@@ -13,12 +13,6 @@ fn groups() -> Array<ExampleGroup> {
     return exampleGroups()
 }
 
-/// The groups the start page shows: the first.
-fn picked() -> Array<ExampleGroup> {
-    let all = exampleGroups()
-    return if all.length > 0 { [all[0].copy()] } else { [] }
-}
-
 fn sets() -> Array<CommandSet> {
     return commandSets()
 }
@@ -49,20 +43,20 @@ fn firstKey(c: Command) -> String {
     <!-- One box: `main.page` is `display: contents`, and the shell grid owns its children. -->
     <div class="idewrap">
         <nav class="iderail" aria-label="Views">
+            <button type="button" class="railbtn" data-play-cmd="start" aria-label="Start page and examples" data-ico="home"></button>
             <button type="button" class="railbtn" data-play-rail="files" aria-pressed="false" aria-label="Files (Ctrl+Shift+E)" title="Files (Ctrl+Shift+E)" data-ico="files"></button>
             <button type="button" class="railbtn" data-play-rail="search" aria-pressed="false" aria-label="Search in every file (Ctrl+Shift+F)" title="Search in every file (Ctrl+Shift+F)" data-ico="search"></button>
             <button type="button" class="railbtn" data-play-rail="git" aria-pressed="false" aria-label="Source control (Ctrl+Shift+G)" title="Source control (Ctrl+Shift+G)" data-ico="git"><span class="badge" data-play-changed hidden="hidden"></span></button>
-            <button type="button" class="railbtn" data-play-rail="examples" aria-pressed="false" aria-label="Examples (Ctrl+Shift+X)" title="Examples (Ctrl+Shift+X)" data-ico="examples"></button>
         </nav>
         <aside class="ideside" aria-label="Side bar">
             <section class="view" data-play-view="files" aria-label="Files">
                 <button type="button" class="projectbtn" data-play-project aria-haspopup="menu"><span>Project</span></button>
                 <p class="sidehead">Files
                     <span class="sideacts">
-                        <button type="button" class="sideact" data-play-cmd="newFile" data-ico="file-plus"></button>
-                        <button type="button" class="sideact" data-play-cmd="newFolder" data-ico="folder-plus"></button>
-                        <button type="button" class="sideact" data-play-cmd="upload" data-ico="upload"></button>
-                        <button type="button" class="sideact" data-play-cmd="download" data-ico="download"></button>
+                        <button type="button" class="sideact" data-play-cmd="newFile" aria-label="New file" data-ico="file-plus"></button>
+                        <button type="button" class="sideact" data-play-cmd="newFolder" aria-label="New folder" data-ico="folder-plus"></button>
+                        <button type="button" class="sideact" data-play-cmd="upload" aria-label="Upload files" data-ico="upload"></button>
+                        <button type="button" class="sideact" data-play-cmd="download" aria-label="Download the project as a zip" data-ico="download"></button>
                         <button type="button" class="sideact" data-play-share aria-label="Copy a link to this project" title="Copy a link to this project" data-ico="link"></button>
                     </span>
                 </p>
@@ -94,15 +88,6 @@ fn firstKey(c: Command) -> String {
                 <p class="sidehead sub">History</p>
                 <div class="past" data-git-history></div>
             </section>
-            <section class="view" data-play-view="examples" aria-label="Examples" hidden="hidden">
-                <p class="sidehead">Examples</p>
-                <div class="sidefield"><input type="text" data-play-examplefilter autocomplete="off" spellcheck="false" aria-label="Filter the examples" placeholder="Filter the examples"/></div>
-                <p class="cap">Each opens as a project of its own.</p>
-                <div v-for="g in groups()" :key="g.name" data-play-examplegroup>
-                    <p class="sidehead sub">{{ g.name }}</p>
-                    <button type="button" class="example" v-for="e in g.examples" :key="e.id" :data-play-tpl="e.id"><span class="tn">{{ e.title }}</span><span class="d">{{ e.about }}</span></button>
-                </div>
-            </section>
         </aside>
         <div class="sash v" data-play-sash="side" aria-hidden="true"></div>
 
@@ -124,7 +109,6 @@ fn firstKey(c: Command) -> String {
                     <div>
                         <p class="eyebrow">Start</p>
                         <button type="button" class="recent" data-play-cmd="newProject" data-ico="file-plus">New project</button>
-                        <button type="button" class="recent" data-play-cmd="examples" data-ico="examples">Browse every example</button>
                         <button type="button" class="recent" data-play-cmd="palette" data-ico="search">Find a command</button>
                     </div>
                     <div hidden="hidden">
@@ -132,10 +116,18 @@ fn firstKey(c: Command) -> String {
                         <div data-play-recent></div>
                     </div>
                 </div>
-                <p class="eyebrow">Examples to open first</p>
-                <div class="tplgrid" v-for="g in picked()" :key="g.name">
-                    <button type="button" class="tpl" v-for="e in g.examples" :key="e.id" :data-play-tpl="e.id"><span class="tn">{{ e.title }}</span><span class="d">{{ e.about }}</span></button>
+                <div class="exhead">
+                    <h3>Examples</h3>
+                    <div class="sidefield"><input type="search" data-play-examplefilter autocomplete="off" spellcheck="false" aria-label="Search the examples" placeholder="Search the examples"/></div>
                 </div>
+                <p class="wnote">Each opens as a project of its own.</p>
+                <section v-for="g in groups()" :key="g.name" :aria-label="g.name" data-play-examplegroup>
+                    <p class="eyebrow">{{ g.name }}</p>
+                    <div class="tplgrid">
+                        <button type="button" class="tpl" v-for="e in g.examples" :key="e.id" :data-play-tpl="e.id"><span class="tn">{{ e.title }}</span><span class="d">{{ e.about }}</span></button>
+                    </div>
+                </section>
+                <p class="wnote" data-play-noexample hidden="hidden">No example matches.</p>
             </div>
             <div class="diffpage" data-play-diff hidden="hidden"></div>
 
@@ -152,14 +144,14 @@ fn firstKey(c: Command) -> String {
         <div class="sash h" data-play-sash="panel" aria-hidden="true"></div>
         <div class="idepanel">
             <div class="paneltabs" role="tablist" aria-label="Panel">
-                <button type="button" class="ptab" data-play-ptab="problems">Problems<span class="badge" data-play-badge hidden="hidden"></span></button>
-                <button type="button" class="ptab on" data-play-ptab="output">Output</button>
-                <button type="button" class="ptab" data-play-ptab="input">Input</button>
-                <button type="button" class="ptab" data-play-ptab="tests">Tests</button>
-                <button type="button" class="ptab" data-play-ptab="why">Proof and cost</button>
-                <button type="button" class="ptab" data-play-ptab="preview" hidden="hidden">Preview</button>
+                <button type="button" class="ptab" role="tab" aria-selected="false" data-play-ptab="problems" data-ico="warn">Problems<span class="badge" data-play-badge hidden="hidden"></span></button>
+                <button type="button" class="ptab" role="tab" aria-selected="true" data-play-ptab="output" data-ico="terminal">Output</button>
+                <button type="button" class="ptab" role="tab" aria-selected="false" data-play-ptab="input" data-ico="input">Input</button>
+                <button type="button" class="ptab" role="tab" aria-selected="false" data-play-ptab="tests" data-ico="tests">Tests</button>
+                <button type="button" class="ptab" role="tab" aria-selected="false" data-play-ptab="why" data-ico="proof">Proof and cost</button>
+                <button type="button" class="ptab" role="tab" aria-selected="false" data-play-ptab="preview" data-ico="file" hidden="hidden">Preview</button>
                 <span class="spacer"></span>
-                <button type="button" class="sideact" data-play-cmd="panel" data-ico="close"></button>
+                <button type="button" class="sideact" data-play-cmd="panel" aria-label="Show or hide the panel" data-ico="close"></button>
             </div>
 
             <div class="pane" data-play-pane="problems" hidden="hidden">

@@ -1,0 +1,4 @@
+type S = Stream<Int64>
+fn eat(s: consume S) -> Int64 { let mut n = 0 for x in s { n += x } return n }
+fn drop1(s: consume S) -> Int64 { return 0 }
+fn main() -> Int64 { return 0 }

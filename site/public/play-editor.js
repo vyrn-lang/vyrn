@@ -735,8 +735,6 @@ export function editorIn(t, layer) {
   t.replaceWith(ed);
   ed.value = t.value;
   ed.removeAttribute("data-plain");
-  // What is drawn over the text stays over it.
-  for (const marks of pre.querySelectorAll(".marks")) ed.append(marks);
   pre.remove();
   if (had) {
     ed.setSelectionRange(from, to);

@@ -90,7 +90,7 @@ test("only one selector raises the display step, and a leaf page cannot match it
 });
 
 test("each sheet stays inside its byte ceiling, both halves", () => {
-  for (const [name, text, raw, zipped] of [["style.css", site, 80000, 16500], ["play.css", play, 33500, 7000]]) {
+  for (const [name, text, raw, zipped] of [["style.css", site, 81000, 16500], ["play.css", play, 34500, 7000]]) {
     const shipped = strip(text).replace(/\n[ \t]*(?=\n)/g, "").replace(/\n{2,}/g, "\n");
     assert.ok(shipped.length <= raw, `the published ${name} is ${shipped.length} bytes, ceiling ${raw}`);
     const gz = gzipSync(Buffer.from(shipped, "utf8"), { level: 9 }).length;

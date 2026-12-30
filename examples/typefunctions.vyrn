@@ -1,0 +1,30 @@
+// A function of an applied type: `Row<Int64, 4>.of(..)`.
+
+import { print } from "std/io"
+
+type Row<T, N: UInt32> = { cells: Array<T, N> }
+
+impl<T, N: UInt32> Row<T, N> {
+    fn width() -> Int64 {
+        return N
+    }
+
+    fn of(cells: consume Array<T, N>) -> Row<T, N> {
+        return Row { cells: cells }
+    }
+}
+
+fn twice<K: UInt32>() -> Int64 {
+    return Row<Int64, K>.width() * 2
+}
+
+fn main() -> Int64 {
+    print(Row<Int64, 4>.width())
+    print(twice<8>())
+    let r = Row<Float32, 2>.of([1.0, 2.5])
+    print(r.cells[1])
+    print(Row.of(["a", "b", "c"]).cells[2])
+    let (a, b, c) = (1, 2, 3)
+    print(a < b && c > b)
+    return 0
+}

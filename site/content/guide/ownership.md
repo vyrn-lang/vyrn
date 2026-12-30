@@ -17,7 +17,7 @@ Each string, array and map belongs to one variable, its **owner**. The memory is
 
 [Each array has one owner at a time](../../pictures.von#one-owner)
 
-Numbers and `Bool` values are copied on assignment. Both variables stay usable.
+Numbers are copied on assignment, and so are records that contain only numbers. [Copies, moves and storage](/guide/copies.html) has the rule for each type.
 
 ## Pass a value to a function {#capabilities}
 

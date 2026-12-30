@@ -1,8 +1,8 @@
 ---
 title: "Arrays and maps"
-description: "Arrays that grow, sorting and filtering, small arrays, maps with your own types as keys, and sets."
+description: "Arrays that grow, sorting and filtering, small arrays, maps with your own types as keys, sets and queues."
 group: "The memory model"
-order: 2
+order: 3
 ---
 
 ## Arrays {#arrays}
@@ -74,3 +74,26 @@ A `Set` holds each value once:
 2. `seen.intersection(green)` The values of both sets. `union` and `difference` work the same way.
 
 The values keep the order in which they were added. A set takes the same types as the keys of a map.
+
+## Queues {#queues}
+
+A `Deque` adds and removes values at both ends:
+
+[queues](../../guide/queues.vyrn)
+
+1. `line.pushFront("Dan")` Adds a value before the first one.
+2. `line.popFront() ?? "nobody"` An `Option`, which is `None` for an empty deque.
+3. `line[0]` An index counts from the front.
+
+An array can be a queue too, but `removeAt(0)` moves every other element. A deque removes its first value in a constant number of steps on average.
+
+## Priority queues {#heaps}
+
+A `Heap` returns its smallest value first, in whatever order the values were added:
+
+[heaps](../../guide/heaps.vyrn)
+
+1. `impl Ord for Job` The order of the heap. Here the job with the earliest day is the smallest.
+2. `jobs.pop()` Removes the smallest value. `jobs.peek()` returns a copy of it.
+
+Numbers and strings need no `impl Ord`. To take the largest value first, swap the two sides of the comparison in `less`.

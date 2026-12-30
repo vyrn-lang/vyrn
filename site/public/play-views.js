@@ -33,13 +33,15 @@ export function agoOf(time, now = Date.now()) {
 }
 
 // `places` are `{name, text, spans}`: spans [from, to) in the text of a file. Each line that holds one is a row.
-function drawPlaces(box, places, go) {
+function drawPlaces(box, places, { go, icon }) {
   box.textContent = "";
   for (const { name, text, spans } of places) {
     const group = el("details", "found");
     group.open = true;
-    const head = el("summary", "", nameOf(name));
-    head.append(el("span", "dir", dirOf(name)), el("span", "count", spans.length));
+    const head = el("summary");
+    const named = el("span", "", nameOf(name));
+    icon(named, name);
+    head.append(named, el("span", "dir", dirOf(name)), el("span", "count", spans.length));
     group.append(head);
     for (const [from, to] of spans) {
       const start = text.lastIndexOf("\n", from - 1) + 1;
@@ -56,7 +58,8 @@ function drawPlaces(box, places, go) {
   }
 }
 
-// The search in every file. `ide.files()` is the project's Map, and `ide.go(name, from, to)` shows a place.
+// The search in every file. `ide.files()` is the project's Map, and `ide.go(name, from, to)` shows a place, and
+// `ide.icon(el, name)` puts a file's icon in.
 export function bindSearch(view, ide) {
   const field = $("[data-search-query]", view);
   const said = $("[data-search-said]", view);
@@ -67,7 +70,7 @@ export function bindSearch(view, ide) {
   function show(places, none) {
     const n = places.reduce((sum, p) => sum + p.spans.length, 0);
     said.textContent = n ? `${n} ${n === 1 ? "result" : "results"} in ${places.length} ${places.length === 1 ? "file" : "files"}` : none;
-    drawPlaces(box, places, ide.go);
+    drawPlaces(box, places, ide);
   }
   function search() {
     let pattern;
@@ -152,6 +155,7 @@ export function bindGit(view, ide) {
       const row = el("div", "change " + change + (active === name ? " on" : ""));
       const open = el("button", "cname", nameOf(name));
       open.title = `${name}, ${change}`;
+      ide.icon(open, name);
       open.append(el("span", "dir", dirOf(name)));
       open.addEventListener("click", () => ide.diff(name));
       row.append(open);

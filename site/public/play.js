@@ -9,6 +9,7 @@ import { mountIde } from "./play-ide.js";
 import { bindIntel, docHtml } from "./play-intel.js";
 import { indexOf, lineCol, reveal } from "./play-edit.js";
 import { openParts } from "./play-parts.js";
+import { notesIn, placeNotes } from "./marks.js";
 import { showGoals, showTests, showWhy } from "./play-why.js";
 
 const CHECK_DELAY_MS = 350;
@@ -27,6 +28,9 @@ export function mountPlay(root, opts = {}) {
   const editor = $("[data-play-editor]", root);
   const source = $("[data-play-src]", root);
   const layer = $("[data-play-hl]", root);
+  // The notes over the program, and where they are in the text as it is.
+  const notes = $(".marks", root) && notesIn($(".marks", root));
+  let numbers = [];
   const stdin = $("[data-play-stdin]", root);
   const outPane = $("[data-play-out]", root);
   const diagPane = $("[data-play-diags]", root);
@@ -76,15 +80,20 @@ export function mountPlay(root, opts = {}) {
       others: async (api) => [...(await api.exports(project())).items, ...(await fromStd())],
     });
 
-  function showDiags(diags) {
-    // A diagnostic in another tab is listed with its place, unanchored here.
-    const here = project().path || "play.vyrn";
-    diags = diags && diags.map((d) => (d.file && d.file !== here ? { ...d, line: 0, col: 0, message: `${d.file}:${d.line}:${d.col}: ${d.message}` } : d));
-    showDiagnostics(diagPane, diags, caretToLine);
-    (ide ? ide.intelAt(srcHost()) : intel).problems(diags ?? []);
+  // The diagnostics of the tab `path`, those of the tab in sight without a file: only they are marked in its text.
+  const here = () => project().path || "play.vyrn";
+  const from = (diags, path) => diags?.map((d) => ({ ...d, file: (d.file ?? path) === here() ? null : (d.file ?? path) }));
+  function showDiags(diags, path = here()) {
+    diags = from(diags, path);
+    showDiagnostics(diagPane, diags, goTo);
+    (ide ? ide.intelAt(srcHost()) : intel).problems((diags ?? []).filter((d) => !d.file));
   }
 
   const caretToLine = (line) => reveal(srcHost(), line, 1, 1);
+  function goTo(d) {
+    if (ide && d.file) ide.open(d);
+    else if (d.line > 0) caretToLine(d.line);
+  }
 
   let checking = false;
   let checkAgain = false;
@@ -131,12 +140,12 @@ export function mountPlay(root, opts = {}) {
     const hint = (cls) => ([line, col, label]) => ({ at: indexOf(src, line, col), label, cls });
     const types = hints.map(hint("type"));
     if (ide) ide.outline(host, symbols);
-    host.show(src, { names: spans, hints: [...types, ...host.hints.filter((h) => h.cls !== "type")].sort((a, b) => a.at - b.at) });
+    host.show(src, { names: spans, hints: inOrder([...types, ...host.hints.filter((h) => h.cls !== "type" && h.cls !== "note")]) });
     const said = host.value === src ? await whyOf(src) : null;
     if (!said) return;
     const lines = src.split("\n");
     const costs = said.functions.flatMap((f) => f.rows).map((r) => ({ at: indexOf(src, r.line, [...lines[r.line - 1]].length + 1), label: r.label, cls: "cost " + r.verb.replace(/ /g, "-") }));
-    host.show(src, { hints: [...types, ...said.moves.map(hint("move")), ...costs].sort((a, b) => a.at - b.at) });
+    host.show(src, { hints: inOrder([...types, ...said.moves.map(hint("move")), ...costs]) });
   }
 
   const testPane = $('[data-play-pane="tests"]', root);
@@ -188,8 +197,17 @@ export function mountPlay(root, opts = {}) {
     checkTimer = setTimeout(recheck, CHECK_DELAY_MS);
   }
 
+  const inOrder = (hints) => [...hints, ...numbers].sort((a, b) => a.at - b.at);
+  function showNotes() {
+    if (!notes) return;
+    const placed = placeNotes(notes, source.defaultValue, input.value);
+    numbers = placed.numbers.map(({ at, n }) => ({ at, label: n, cls: "note" }));
+    input.show(input.value, { hints: inOrder(input.hints.filter((h) => h.cls !== "note")) });
+    for (const layer of ["said", "added"]) input.mark(layer, placed[layer].map(([from, to]) => [from, to, layer]));
+  }
+
   function edited() {
-    editor.classList.toggle("edited", input.value !== original);
+    showNotes();
     paint();
     scheduleCheck();
   }
@@ -242,21 +260,33 @@ export function mountPlay(root, opts = {}) {
 
   async function run() {
     if (!(await starts())) return;
+    if (ide) ide.showPane("output");
     say(outPane, "…", "dim");
     const src = srcHost().value;
-    runInWorker(src, stdin ? stdin.value : "", project(), play, {
+    const own = here();
+    const { path } = await play.main(src, project()).catch(() => ({ path: own }));
+    if (!path) {
+      say(outPane, "No file of this project declares a main function, so there is nothing to run.", "dim");
+      finish("Nothing to run");
+      return;
+    }
+    const text = path === own ? src : ide.contentOf(path);
+    runInWorker(text, stdin ? stdin.value : "", { ...project(), path }, play, {
       done: (r) => {
         if (r.exitCode === undefined) {
-          say(outPane, "This program did not compile.", "dim");
+          say(outPane, (path === own ? "This program" : path) + " did not compile.", "dim");
+          const list = document.createElement("div");
+          outPane.append(list);
+          showDiagnostics(list, from(r.diagnostics, path), goTo);
           // The diagnostics describe the text that ran; a newer edit gets a check of its own.
-          if (srcHost().value === src) showDiags(r.diagnostics);
+          if (srcHost().value === src) showDiags(r.diagnostics, path);
           else recheck();
           finish("Did not compile");
           return;
         }
         showRun(outPane, r);
         recheck();
-        finish("Ran");
+        finish(path === own ? "Ran" : `Ran ${path}`);
       },
       fail: (error, label) => {
         say(outPane, error, "stderr");
@@ -317,6 +347,7 @@ export function mountPlay(root, opts = {}) {
     input.value = fromLink;
     original = fromLink;
   }
+  showNotes();
   paint();
 
   let starting = false;

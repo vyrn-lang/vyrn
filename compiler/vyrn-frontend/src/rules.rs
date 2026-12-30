@@ -582,6 +582,10 @@ rules! {
         "`@{name}` writes `{other}`, which line {line} declares already";
     ValidatedBaseNotScalar { name }
         "`{name}` must have a scalar base (Int64, sized int, Float64, Bool, or String)";
+    AliasLoop { name } "`{name}` names itself, so it is no type: write the type it stands for";
+    AliasOfRule { name, base }
+        "`{name}` names `{base}`, which has a `where` of its own: use `{base}`, or write the \
+        base of `{base}` and a `where`";
     PredicateCalls { kind, name }
         "{kind} predicate for `{name}` may call only a `-> Bool` function of \
         its own module, passing its binds";
@@ -1107,6 +1111,14 @@ rules! {
     AwaitMissing { callee }
         "`{callee}` waits, and its call has no `await` or `fork`"
         fix "write `await` to wait for it here, or `fork` to run it in a task of its own";
+    ReleaseWaits { callee }
+        "`{callee}` waits, and the end of the value calls it, where no `await` can stand"
+        fix "do what waits in a function that takes the value with `consume`, `await` that \
+        call where the value ends, and keep in `release` only what does not wait";
+    CopyWaits { callee }
+        "`{callee}` waits, and the copy of a value that holds one calls it, where no \
+        `await` can stand"
+        fix "write `await part.copy()` for that part and build the value from the copies";
     AwaitMissingValue { callee }
         "`{callee}` waits, and its call has no `await`"
         fix "write `await` before the call";
@@ -1713,6 +1725,8 @@ rules! {
         "`{s}` may not be moved out of its `release`: a new owner would release it again"
         fix "`match consume {s}` or `consume {s}.field` takes it apart";
     CopyToOwn { s } "`{s}.copy()` if the value should own it";
+    CopyToChange { src, s } "`{src}.copy()` if the change is for `{s}` alone";
+    ChangePlace { src } "change `{src}` itself if the change is meant for it";
     CopyForCaller { s } "`{s}.copy()` if the caller needs its own value";
     CopyForJs { s } "`{s}.copy()`: an `export extern fn` owns its result";
     CopyFromJs { s }
@@ -1745,6 +1759,10 @@ rules! {
         "`{s}` is read out of `{src}` here: a place that owns it\nline {here}: ... and {by} \
         takes `{s}`, so `{s}` must be a value of its own"
         fix "`{src}.copy()` if `{s}` should own what {by} rebuilds";
+    // A name read out of a place, which a store or a `modify` call changes.
+    WrittenAlias { s, src, here, by }
+        "`{s}` is read out of `{src}` here: a place that owns it\nline {here}: ... and {by} \
+        changes `{s}`, so `{s}` must be a value of its own";
     DroppedBorrow { s, kind } "`{s}` may not be dropped: it is {kind}"
         fix "`consume` the place where `{s}` is bound, so `{s}` takes the value rather than \
             naming it"

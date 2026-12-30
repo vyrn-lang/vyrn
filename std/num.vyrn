@@ -483,7 +483,7 @@ fn toFloat(
     }
     // Doubling a pure fraction: the carry out of the leading digit is the next
     // mantissa bit, and the digits left are the residual.
-    let mut f = x.d
+    let mut f = consume x.d
     let mut m = 0
     let mut i = 0
     while i < nbits {

@@ -46,7 +46,7 @@ function bindProblems(root, diagPane) {
   const errsEl = $("[data-play-errs]", root);
   const noprob = $("[data-play-noprob]", root);
   const showPane = (k) => {
-    for (const t of ptabs) t.classList.toggle("on", t.dataset.playPtab === k);
+    for (const t of ptabs) t.setAttribute("aria-selected", String(t.dataset.playPtab === k));
     for (const p of panes) p.hidden = p.dataset.playPane !== k;
   };
   for (const t of ptabs) t.addEventListener("click", () => showPane(t.dataset.playPtab));
@@ -59,7 +59,7 @@ function bindProblems(root, diagPane) {
     }
     if (errsEl) errsEl.textContent = n;
     if (noprob) noprob.hidden = n > 0;
-    const onProblems = ptabs.some((t) => t.dataset.playPtab === "problems" && t.classList.contains("on"));
+    const onProblems = ptabs.some((t) => t.dataset.playPtab === "problems" && t.getAttribute("aria-selected") === "true");
     if (!n && onProblems) showPane("output");
   };
   new MutationObserver(syncProblems).observe(diagPane, { childList: true, attributes: true, attributeFilter: ["hidden"] });
@@ -79,6 +79,7 @@ export function mountIde(root, core) {
   const crumbs = $("[data-play-crumbs]", root);
   const kindEl = $("[data-play-kind]", root);
   const welcomeEl = $("[data-play-welcome]", root);
+  const homeBtn = $('.railbtn[data-play-cmd="start"]', root);
   const diffEl = $("[data-play-diff]", root);
   const uploadInput = $("[data-play-uploadinput]", root);
   const projectBtn = $("[data-play-project]", root);
@@ -180,6 +181,8 @@ export function mountIde(root, core) {
     syncChrome();
   }
   const kindOf = (name) => rows[name]?.kind ?? "";
+  // The compiler names its own languages and those of a project, and the components the rest.
+  const languageOf = (name) => (!rows[name] ? "" : (rows[name].name ?? parts?.languageName(name) ?? ""));
   const editingOf = (name) => rows[name]?.editing ?? null;
 
   function updateRunState() {
@@ -233,8 +236,8 @@ export function mountIde(root, core) {
   function syncChrome() {
     projectBtn.querySelector("span").textContent = project.name;
     projectBtn.title = stored ? "Stored in this browser" : "Stored in this browser once you change it";
-    if (crumbs) crumbs.textContent = crumbsOf(focusedG.active);
-    if (kindEl) kindEl.textContent = rows[focusedG.active]?.name ?? "";
+    drawCrumbs(crumbs, focusedG.active);
+    if (kindEl) named(kindEl, focusedG.active, languageOf(focusedG.active));
     drawSymbols();
     renderFiles();
     persist();
@@ -245,6 +248,7 @@ export function mountIde(root, core) {
     const page = isPage(name);
     if (g === gA) {
       welcomeEl.hidden = name !== WELCOME;
+      homeBtn.toggleAttribute("aria-current", name === WELCOME);
       diffEl.hidden = !page || name === WELCOME;
       g.editorEl.hidden = page;
       if (name === WELCOME) drawRecent();
@@ -342,6 +346,7 @@ export function mountIde(root, core) {
 
   const git = bindGit($('[data-play-view="git"]', root), {
     changes,
+    icon: fileIcon,
     commits: () => project.commits,
     shown: () => (gA.active?.startsWith(DIFF) ? gA.active.slice(DIFF.length) : commitOf(gA.active ?? "")?.id),
     diff: (name) => (activateIn(gA, DIFF + name), drawer(false)),
@@ -553,7 +558,7 @@ export function mountIde(root, core) {
     focusedG.input.focus();
     drawer(false);
   };
-  const search = bindSearch($('[data-play-view="search"]', root), { files: () => project.files, go: goPlace });
+  const search = bindSearch($('[data-play-view="search"]', root), { files: () => project.files, go: goPlace, icon: fileIcon });
   // Lists `{file: [[line, col, endCol]]}` where a search lists what it found.
   function listPlaces(files) {
     showView("search");
@@ -619,7 +624,12 @@ export function mountIde(root, core) {
       search.focus(focusedG.input.focused && a < b && !value.slice(a, b).includes("\n") ? value.slice(a, b) : "");
     },
     files: () => (showView("files"), tree.focus()),
-    examples: () => (showView("examples"), $("[data-play-examplefilter]", root).focus()),
+    start: () => {
+      drawer(false);
+      activateIn(gA, WELCOME);
+      // A touch keyboard would cover the examples.
+      if (!narrow.matches) exampleField.focus();
+    },
     sidebar: () => toggleSide(layout.view),
     panel: () => {
       layout.panelOff = !layout.panelOff;
@@ -660,7 +670,7 @@ export function mountIde(root, core) {
     const act = run[id];
     if (at === "editor") run[id] = () => (focusedG === gA && pageShown() ? undefined : act());
   }
-  const palette = bindPalette(root, run, () => [...project.files.keys()].map((name) => [name, () => goTo(name)]));
+  const palette = bindPalette(root, run, () => [...project.files.keys()].map((name) => [name, () => goTo(name)]), fileIcon);
   for (const b of $$("[data-play-cmd]", root)) {
     const { id, label, keys } = commands.find((c) => c.id === b.dataset.playCmd);
     b.title = label + (keys.length ? ` (${keys[0].replace("Arrow", "")})` : "");
@@ -795,6 +805,7 @@ export function mountIde(root, core) {
   }
   const sendRight = (name) => sendTo(name, ensureSplit(), groups().find((g) => g.tabs.includes(name)) || null);
 
+  const icons = new Map();
   // The icon of the file `name` at the start of `el`: the one its package gives it, or the one its name has.
   function paintIcon(el, name) {
     const svg = project.files.get(rows[name]?.icon);
@@ -804,8 +815,27 @@ export function mountIde(root, core) {
       el.querySelector("svg")?.remove();
     } else if (parts && !el.querySelector("svg")) {
       delete el.dataset.ico;
-      el.insertAdjacentHTML("afterbegin", parts.iconHtml(name));
+      if (!icons.has(name)) icons.set(name, parts.iconHtml(name));
+      el.insertAdjacentHTML("afterbegin", icons.get(name));
     }
+  }
+  // Puts the icon of the file `name` before what `el` says.
+  function fileIcon(el, name) {
+    el.classList.add("fileico");
+    paintIcon(el, name);
+  }
+  function named(el, name, text) {
+    el.textContent = text;
+    delete el.dataset.ico;
+    if (text && name && !isPage(name)) fileIcon(el, name);
+  }
+  // The icon stands before the file's own name, which is last.
+  function drawCrumbs(el, name) {
+    if (!el) return;
+    const path = crumbsOf(name).split(" \u203a ");
+    const last = document.createElement("span");
+    named(last, name, path.pop());
+    el.replaceChildren(path.map((dir) => dir + " \u203a ").join(""), last);
   }
   function renderTabsG(g) {
     g.strip.textContent = "";
@@ -818,8 +848,9 @@ export function mountIde(root, core) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "tname";
-      btn.dataset.ico = name === WELCOME ? "home" : isPage(name) ? "git" : "file";
-      if (!isPage(name)) paintIcon(btn, name);
+      const file = name.startsWith(DIFF) ? name.slice(DIFF.length) : name;
+      btn.dataset.ico = name === WELCOME ? "home" : isPage(file) ? "git" : "file";
+      if (!isPage(file)) fileIcon(btn, file);
       btn.append(document.createTextNode(labelOf(name)));
       btn.addEventListener("pointerdown", (e) => beginDrag(e, name, g));
       btn.addEventListener("click", () => {
@@ -851,7 +882,7 @@ export function mountIde(root, core) {
       box.append(btn, close);
       g.strip.append(box);
     }
-    if (g.crumbs) g.crumbs.textContent = crumbsOf(g.active);
+    drawCrumbs(g.crumbs, g.active);
   }
 
   const tree = bindTree(filesBox, () => parts, {
@@ -896,6 +927,7 @@ export function mountIde(root, core) {
         g.paint();
       }
       renderFiles();
+      syncChrome();
       listChanges();
     },
     () => say("The files cannot be shown: parts.wasm did not load."),
@@ -1095,7 +1127,6 @@ export function mountIde(root, core) {
     syncChrome();
     if (!pageShown()) gA.input.focus();
   }
-  // One listener for the examples of the side bar and of the start page.
   root.addEventListener("click", (e) => {
     const b = e.target.closest("[data-play-tpl]");
     if (b) openExample(b.dataset.playTpl);
@@ -1103,6 +1134,7 @@ export function mountIde(root, core) {
   const exampleField = $("[data-play-examplefilter]", root);
   exampleField.addEventListener("input", () => {
     const words = exampleField.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let found = false;
     for (const group of $$("[data-play-examplegroup]", root)) {
       let any = false;
       for (const b of $$("[data-play-tpl]", group)) {
@@ -1110,7 +1142,9 @@ export function mountIde(root, core) {
         any ||= !b.hidden;
       }
       group.hidden = !any;
+      found ||= any;
     }
+    $("[data-play-noexample]", root).hidden = found;
   });
 
   function drawRecent() {
@@ -1132,7 +1166,7 @@ export function mountIde(root, core) {
     if (items.length) items.push("-");
     items.push(
       { label: "New project", act: openNew },
-      { label: "Browse the examples", act: run.examples },
+      { label: "Start page and examples", act: run.start },
       "-",
       {
         label: "Rename the project",
@@ -1304,6 +1338,8 @@ export function mountIde(root, core) {
       return parts && name ? JSON.parse(parts.inksJson(name, text)) : null;
     },
     srcHost: () => focusedG.input,
+    open,
+    contentOf,
     intelAt: (ed) => groupIn(ed).intel,
     outline(ed, symbols) {
       groupIn(ed).symbols = symbols;

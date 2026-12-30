@@ -7,7 +7,7 @@ import { sharedMembers } from "./docs"
 import { PageHeader } from "./shape"
 import { pageHtml } from "./markdown"
 import { say, siteLink } from "./say"
-import { addedLines, marksHtml, Note, notesHtml, notesOn } from "./marks"
+import { addedLines, longest, marksHtml, Note, notesHtml, notesOn } from "./marks"
 import { pictureHtml, pictureId, pictureIds } from "./pictures"
 import { compared } from "./compared"
 import { comparison } from compared("../compare")
@@ -43,15 +43,10 @@ export fn blockOf(id: String) -> Program {
     }
 }
 
-fn lineCount(s: String) -> Int64 {
-    let body = s.trimEnd()
-    let mut n = 1
-    for b in bytes(body) {
-        if b == '\n' {
-            n = n + 1
-        }
-    }
-    return n
+/// The size of the program `src` in lines and in characters, for the styles of its box.
+fn sizeOf(src: String) -> String {
+    let lines = src.trimEnd().split("\n")
+    return "--rows:\{lines.length};--cols:\{longest(lines)}"
 }
 
 /// `marks` is the layer of [`marksHtml`].
@@ -71,9 +66,9 @@ fn blockHtml(b: Program, marks: String) -> String {
     out = out + "<span class=\"spacer\"></span><span class=\"eyebrow\" data-play-status>Built</span>"
     out = out + "<button type=\"button\" class=\"btn jsonly\" data-play-reset>Reset</button>"
     out = out + "<button type=\"button\" class=\"btn primary jsonly\" data-play-run title=\"Ctrl+Enter\">Run</button></div>"
-    out = out + "<div class=\"editor\" data-play-editor>"
+    out = out + "<div class=\"editor\" data-play-editor style=\"" + sizeOf(src) + "\">"
     out = out + "<pre class=\"code hl\" aria-hidden=\"true\"><code data-play-hl>" + String.join(b.lines, "\n") + "</code>" + marks + "</pre>"
-    out = out + "<textarea data-play-src readonly=\"readonly\" rows=\"" + lineCount(src).toString() + "\" style=\"--rows:" + lineCount(src).toString() + "\" spellcheck=\"false\" autocapitalize=\"off\" autocorrect=\"off\" autocomplete=\"off\" wrap=\"off\" aria-label=\"Vyrn source, editable after the first press\">" + escapeText(src.trimEnd()) + "</textarea></div>"
+    out = out + "<textarea data-play-src readonly=\"readonly\" spellcheck=\"false\" autocapitalize=\"off\" autocorrect=\"off\" autocomplete=\"off\" wrap=\"off\" aria-label=\"Vyrn source, editable after the first press\">" + escapeText(src.trimEnd()) + "</textarea></div>"
     out = out + "<div class=\"diags\" data-play-diags hidden=\"hidden\" aria-live=\"polite\"></div>"
     if b.output.byteLength > 0 {
         out = out + "<div class=\"out\" data-play-out aria-live=\"polite\">" + terminalHtml(b.output) + "</div>"

@@ -64,6 +64,16 @@ A value that holds a type with a release and no `impl Copy`, such as a
 holds where a copy is made for you: a closure that outlives its call, `m.keys()`
 and `for k in m`.
 
+Write an `impl Copy` that answers a value equal to its receiver. `parMap` and
+the other functions of `std/par` hand each job a copy where they run on workers
+and the value itself where they do not, so a copy that answers another value
+gives the two runs different results.
+
+The end of a value calls `release`, and the copy of a value calls the `copy` of
+its parts, with no call written. So neither may wait there: do what waits in a
+function that takes the value with `consume`, and write `await part.copy()` for
+a part whose copy waits.
+
 Every move diagnostic ends with a menu of `fix:` lines. `vyrn fix <file>`
 applies the one entry that is an edit, `.copy()`. It refuses the others,
 because each is a decision about ownership.
@@ -196,6 +206,12 @@ followed by a store of `a`, or by `consume a.name`, is refused, because `b.xs`
 still owns the element. `let a = consume b.f` takes the field instead.
 So is `xs[0] = xs[1]`, even where the two indices are equal; the fix is
 `xs[1].copy()`.
+A change through such a name is refused too: after `let mut u = users[0]`, a
+store `u.age = 1`, or a call `birthday(u)` with a `modify` parameter, would
+change `users`. Write `let mut u = users[0].copy()` if the change is for `u`
+alone, and `users[0].age = 1` if it is for the array. A value that owns no
+memory, such as an `Int64` or a record of numbers, is copied by the `let`, so
+`u` may change.
 A `let mut` name that owns its value stays an owner: `s = xs[1]` stores a copy
 and releases the value `s` held.
 A store into a `modify` parameter name releases the value the slot held and
@@ -236,6 +252,16 @@ that takes `x` are allowed, and the block's exit releases the parts left one
 by one, without the declared release. Elsewhere both are refused: take the
 part out through a function of the type's module, or move the release onto the
 part.
+
+A union releases the value of the case it holds, by that case's own release if
+it has one. With `type Conn = Idle | Socket` and an `impl Owned for Socket`, a
+`Conn` that holds a `Socket` closes it wherever the `Conn` ends.
+
+A pattern on a value with its own release, or on a union with such a case,
+reads the value unless `consume` is written: `match open() { Socket(fd) => .. }`
+closes the socket after the `match`. `match consume s` and `let Socket { fd } =
+consume s` take it apart, so its release does not run, and only the module of
+`Socket` may write them.
 
 A release takes `self` apart: `consume self.field` takes a part, and one
 `match consume self` takes a union. Every other move of `self` is refused, and
