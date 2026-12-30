@@ -100,6 +100,8 @@ pub fn is_builtin_container(ty: &Type) -> bool {
 pub struct Expansions {
     shared: bool,
     tables: std::sync::RwLock<Tables>,
+    /// Whether some projection picks its place by an `if`.
+    picks: std::sync::atomic::AtomicBool,
 }
 
 impl Expansions {
@@ -107,13 +109,19 @@ impl Expansions {
     pub fn shared() -> std::sync::Arc<Expansions> {
         std::sync::Arc::new(Expansions {
             shared: true,
-            tables: Default::default(),
+            ..Default::default()
         })
     }
 
     /// Whether this table keeps its trees ([`Expansions::shared`]).
     pub fn is_shared(&self) -> bool {
         self.shared
+    }
+
+    /// Whether any place a call writes may be one of two, so a program with none asks
+    /// no call which of its arguments picks.
+    pub fn picks(&self) -> bool {
+        self.picks.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Forbids making a tree until the guard drops, for a section that builds
@@ -302,7 +310,13 @@ impl Expansions {
             |t| &mut t.sites,
             (anchor, key, method.to_string()),
             line,
-            |tag| inline(&m, recv_expr, args, line, tag),
+            |tag| {
+                let p = inline(&m, recv_expr, args, line, tag)?;
+                if choice(&p.place).is_some() {
+                    (self.picks).store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                Ok(p)
+            },
             |built, n| {
                 built.prologue.iter_mut().for_each(|s| n.stmt(s));
                 n.expr(&mut built.place);

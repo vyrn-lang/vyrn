@@ -6516,6 +6516,9 @@ impl<'a> Builder<'a> {
     fn hoist_headers(&mut self, l: &mut Vec<St>, line: usize, out: &mut Vec<St>) {
         let mut places = Vec::new();
         header_reads(l, None, &mut places);
+        if places.is_empty() {
+            return;
+        }
         // A header an inner loop hoisted is hoisted again here, and the inner
         // borrow reads the outer one's parts.
         l.iter().flat_map(St::rows).for_each(|(s, _)| match s {
@@ -6542,15 +6545,13 @@ impl<'a> Builder<'a> {
             by_root.then_with(|| pa.cmp(pb))
         });
         read.dedup_by(|a, b| a.2 == b.2);
-        let mut bound = Vec::new();
-        l.iter().for_each(|s| names_bound(s, &mut bound));
         let decls = self.proto.types();
         'read: for (r, fields, from) in read {
             let (mut ty, mut path, mut heap) = match &r {
                 Root::N(n) => {
                     let info = &self.body.names[n.index()];
                     // A `for` reads the header of what it walks once already.
-                    if bound.contains(n) || fields.is_empty() && info.walked == Some(Walk::For) {
+                    if binds(l, *n) || fields.is_empty() && info.walked == Some(Walk::For) {
                         continue;
                     }
                     let path = info.path.clone().unwrap_or_else(|| info.source.clone());
@@ -6602,30 +6603,19 @@ impl<'a> Builder<'a> {
             header_reads(l, Some((&from, h)), &mut Vec::new());
             out.push(St::Let(h, Rhs::Read(from)));
         }
-        self.hoist_tests(l, &bound, out);
+        self.hoist_tests(l, out);
     }
 
     /// Moves out of the loop `l` each test of a length it holds in a header, such as
     /// `far.length == 0`, and each `if` on one whose sides pick between such values.
     /// Neither traps and nothing in the loop moves what they read, so a container that
     /// keeps its elements in one of two arrays decides which one once.
-    /// `bound` are the names `l` binds.
-    fn hoist_tests(&self, l: &mut Vec<St>, bound: &[Name], out: &mut Vec<St>) {
+    fn hoist_tests(&self, l: &mut Vec<St>, out: &mut Vec<St>) {
         let names = &self.body.names;
         let mut t = Tests::default();
+        let header = |h: Name| names[h.index()].walked == Some(Walk::While) && !binds(l, h);
         for (s, _) in l.iter().flat_map(St::rows) {
-            if let St::Store {
-                place: Place::Name(n),
-                ..
-            } = s
-            {
-                *t.stores.entry(*n).or_default() += 1;
-            }
-        }
-        for (s, _) in l.iter().flat_map(St::rows) {
-            t.row(s, &|h| {
-                names[h.index()].walked == Some(Walk::While) && !bound.contains(&h)
-            });
+            t.row(s, l, &header);
         }
         if t.moved.is_empty() {
             return;
@@ -8680,27 +8670,20 @@ impl<'a> Builder<'a> {
         if p.capability != Capability::Read || g.ret != Type::Int || g.ret_clause.is_some() {
             return None;
         }
-        let solved = self.impl_args(f, [Some(Cow::Borrowed(ty))], None, &[])?;
         let mut left = Plain::MOST;
-        let (e, t) = self.plain_expr(e, f, ty, &solved, &mut left)?;
+        let (e, t) = self.plain_expr(e, f, ty, &mut left)?;
         (t == Type::Int).then_some(e)
     }
 
     /// `e`, in the body of the member `f` of `ty`, with its type; `left` counts down
     /// the parts it may still have.
-    fn plain_expr(
-        &self,
-        e: &Expr,
-        f: &str,
-        ty: &Type,
-        solved: &[(String, Bound)],
-        left: &mut usize,
-    ) -> Option<(Plain, Type)> {
+    fn plain_expr(&self, e: &Expr, f: &str, ty: &Type, left: &mut usize) -> Option<(Plain, Type)> {
         *left = left.checked_sub(1)?;
-        let mut part = |e: &Expr| self.plain_expr(e, f, ty, solved, left);
+        let mut part = |e: &Expr| self.plain_expr(e, f, ty, left);
         Some(match e {
             Expr::Int(n, _) => (Plain::Int(*n), Type::Int),
             Expr::Var { name, .. } => {
+                let solved = self.impl_args(f, [Some(Cow::Borrowed(ty))], None, &[])?;
                 let (_, b) = solved.iter().find(|(p, _)| p == name)?;
                 let Bound::Const(n) = b else { return None };
                 let n = i64::try_from(n.constant()?).ok()?;
@@ -9799,7 +9782,7 @@ impl<'a> Builder<'a> {
         let Expr::Call { args, line, .. } = e else {
             return Ok(None);
         };
-        if self.program.impls.is_empty() {
+        if !self.program.expansions.picks() {
             return Ok(None);
         }
         let Some((k, prologue, pick)) =
@@ -9869,11 +9852,12 @@ impl<'a> Builder<'a> {
 
     /// The first `if` on the way to the place a `modify` argument `recv`
     /// names whose arm is not picked, and the statements that run before it.
+    /// An `if` the program wrote as the argument is a value and picks no place.
     fn unpicked(&self, recv: &'a Expr) -> Option<(Vec<&'a Stmt>, &'a Expr)> {
         let mut before = Vec::new();
         let mut at = recv;
         loop {
-            if vyrn_frontend::project::choice(at).is_some() {
+            if !std::ptr::eq(at, recv) && vyrn_frontend::project::choice(at).is_some() {
                 at = match self.frame.picked.get(&at.id()) {
                     Some(arm) => arm,
                     None => return Some((before, at)),
@@ -9890,6 +9874,9 @@ impl<'a> Builder<'a> {
 
     /// Whether the way to the place `at` passes an `if` whose arm is picked.
     fn picks(&self, mut at: &'a Expr) -> bool {
+        if self.frame.picked.is_empty() {
+            return false;
+        }
         let ty = |e: &Expr| self.ty_of(e).ok().map(Cow::into_owned);
         loop {
             if self.frame.picked.contains_key(&at.id()) {
@@ -12750,6 +12737,7 @@ fn header_reads(ss: &mut [St], rebase: Option<(&Place, Name)>, out: &mut Vec<Pla
             match rebase {
                 Some((from, to)) if **b == *from => **b = Place::Name(to),
                 Some(_) => {}
+                None if out.contains(b) => {}
                 None => out.push((**b).clone()),
             }
             return;
@@ -12775,31 +12763,31 @@ fn header_reads(ss: &mut [St], rebase: Option<(&Place, Name)>, out: &mut Vec<Pla
 struct Tests {
     /// A header the loop rebinds, by the one it is a borrow of.
     headers: HashMap<Name, Name>,
-    /// Each length read of a held header, not moved until a test needs it.
-    lengths: HashMap<Name, Rhs>,
+    /// The held header each length is read of, not moved until a test needs it.
+    lengths: HashMap<Name, Name>,
     /// The names whose rows move, and the joins of the `if`s that do.
     held: HashSet<Name>,
     /// A test that an earlier one answers, by that one's name.
     same: HashMap<Name, Name>,
-    /// How many rows of the loop store into each name.
-    stores: HashMap<Name, usize>,
+    /// How many rows of the loop store into each name, counted at the first pick.
+    stores: Option<HashMap<Name, usize>>,
     /// The rows to put before the loop, in order.
     moved: Vec<St>,
 }
 
 impl Tests {
-    fn row(&mut self, s: &St, header: &dyn Fn(Name) -> bool) {
+    /// Reads the row `s` of the loop `of`.
+    fn row(&mut self, s: &St, of: &[St], header: &dyn Fn(Name) -> bool) {
         match s {
-            St::Let(h, Rhs::Read(Place::Name(of))) => {
-                if let Some(of) = self.header(*of, header) {
-                    self.headers.insert(*h, of);
+            St::Let(h, Rhs::Read(Place::Name(held))) => {
+                if let Some(held) = self.header(*held, header) {
+                    self.headers.insert(*h, held);
                 }
             }
-            St::Let(n, Rhs::Read(Place::Field(b, f))) if prelude::is_length(f) => {
+            St::Let(n, Rhs::Read(Place::Field(b, f))) if f == prelude::LENGTH => {
                 if let (Place::Name(h), false) = (&**b, self.held.contains(n)) {
                     if let Some(h) = self.header(*h, header) {
-                        let from = Place::Field(Box::new(Place::Name(h)), f.clone());
-                        self.lengths.insert(*n, Rhs::Read(from));
+                        self.lengths.insert(*n, h);
                     }
                 }
             }
@@ -12833,11 +12821,24 @@ impl Tests {
                 site,
             } if self.held.contains(c) => {
                 let (Some((j, a)), Some((k, z))) =
-                    (self.picks(then, header), self.picks(els, header))
+                    (self.picks(then, of, header), self.picks(els, of, header))
                 else {
                     return;
                 };
-                if j != k || self.stores.get(&j) != Some(&2) {
+                let stores = self.stores.get_or_insert_with(|| {
+                    let mut n = HashMap::new();
+                    for (s, _) in of.iter().flat_map(St::rows) {
+                        if let St::Store {
+                            place: Place::Name(j),
+                            ..
+                        } = s
+                        {
+                            *n.entry(*j).or_default() += 1;
+                        }
+                    }
+                    n
+                });
+                if j != k || stores.get(&j) != Some(&2) {
                     return;
                 }
                 let cond = self.hold(cond);
@@ -12863,10 +12864,10 @@ impl Tests {
 
     /// The join `l` fills and the value it stores there, where the value is a length or
     /// a test and `l` does nothing else.
-    fn picks(&mut self, l: &[St], header: &dyn Fn(Name) -> bool) -> Option<(Name, Val)> {
+    fn picks(&mut self, l: &[St], of: &[St], header: &dyn Fn(Name) -> bool) -> Option<(Name, Val)> {
         let (last, reads) = l.split_last()?;
         for s in reads {
-            self.row(s, header);
+            self.row(s, of, header);
             match s {
                 St::Let(n, _) if self.knows(&Val::Name(*n)) => {}
                 _ => return None,
@@ -12900,7 +12901,9 @@ impl Tests {
         if let Some(t) = self.same.get(n) {
             return Val::Name(*t);
         }
-        if let Some(rhs) = self.lengths.remove(n) {
+        if let Some(h) = self.lengths.remove(n) {
+            let of = Place::Field(Box::new(Place::Name(h)), prelude::LENGTH.to_string());
+            let rhs = Rhs::Read(of);
             let twin = self.moved.iter().find_map(|m| match (m, &rhs) {
                 (St::Let(t, Rhs::Read(p)), Rhs::Read(q)) if p == q => Some(*t),
                 _ => None,
@@ -12949,6 +12952,38 @@ fn fixed(p: &Place) -> bool {
         Place::Field(b, _) => fixed(b),
         Place::Elem(..) | Place::Key(..) => false,
     }
+}
+
+/// Whether `b` hoisted the header of a container of module state, read off the state or
+/// off a borrow of it.
+fn walks_state(b: &Body) -> bool {
+    if !(b.names.iter()).any(|i| i.walked == Some(Walk::While)) {
+        return false;
+    }
+    let mut lent: Vec<Name> = Vec::new();
+    rows(&b.stmts).any(|(s, _)| {
+        let St::Let(n, Rhs::Read(p)) = s else {
+            return false;
+        };
+        let state = match root_name(p) {
+            None => true,
+            Some(Val::Name(r)) => lent.contains(&r),
+            Some(Val::Lit(_)) => false,
+        };
+        if state {
+            lent.push(*n);
+        }
+        state && b.names[n.index()].walked == Some(Walk::While)
+    })
+}
+
+/// Whether a row of `l`, at any depth, binds `n`.
+fn binds(l: &[St], n: Name) -> bool {
+    (l.iter().flat_map(St::rows)).any(|(r, _)| match r {
+        St::Let(m, _) => *m == n,
+        St::Switch { arms, .. } => arms.iter().any(|a| a.binds.contains(&n)),
+        _ => false,
+    })
 }
 
 /// Every name `s` binds, at any depth: a `let` and a switch arm's binders.
@@ -14326,17 +14361,16 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     own.state_callees = state;
     drop(ej);
     // A hoist asked `kernel::writes` before the effect judgment was held. A
-    // frame that hoisted a header and calls a function that stores module
-    // state may get a different answer, so it is built again.
+    // frame that hoisted a header of module state and calls a function that
+    // stores some may get a different answer, so it is built again.
     for s in &mut states {
         let Made::Built(_, top) = &mut s.made else {
             continue;
         };
         let unjudged = top.as_ref().is_ok_and(|b| {
-            b.frames().iter().any(|f| {
-                f.names.iter().any(|i| i.walked == Some(Walk::While))
-                    && f.id.is_some_and(|f| own.state_callees.contains_key(&f))
-            })
+            b.frames()
+                .iter()
+                .any(|f| f.id.is_some_and(|f| own.state_callees.contains_key(&f)) && walks_state(f))
         });
         if unjudged {
             *top = s.job.build(program, own, &w.fns, &mut names);
