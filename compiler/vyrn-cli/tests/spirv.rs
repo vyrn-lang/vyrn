@@ -448,6 +448,7 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
             false,
             "error: array index 5 out of bounds",
         ),
+        ("shrinks.vyrn", 231, false, ""),
         ("kept.vyrn", 56, false, "error: division by zero"),
         ("lanes.vyrn", 43, false, "error: division by zero"),
         (
