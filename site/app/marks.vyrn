@@ -4,10 +4,11 @@
 import { lineHtml } from "./markdown"
 import { siteLink } from "./say"
 import { diffRows } from "std/textdiff"
-import { assertEq, panic } from "std/assert"
+import { max } from "std/math"
+import { assert, assertEq, panic } from "std/assert"
 
-/// `at` is the line, from 0. `text` is Markdown.
-export type Note = { export at: Int64, export text: String }
+/// `at` is the line, from 0. `said` is the piece of it that the note quotes. `text` is Markdown.
+export type Note = { export at: Int64, export said: String, export text: String }
 
 /// The notes `list` makes on the program `src`, and none if `list` is other text. Quoting
 /// what the program does not have is an error of the page.
@@ -24,7 +25,7 @@ export fn notesOn(src: String, list: String) -> Array<Note> {
             return []
         }
         let quoted = rest.substring(0, end)
-        out.push(Note { at: lineWith(src, quoted), text: rest.substring(end + 2, rest.byteLength) })
+        out.push(Note { at: lineWith(src, quoted), said: quoted.copy(), text: rest.substring(end + 2, rest.byteLength) })
     }
     return out
 }
@@ -53,26 +54,40 @@ export fn addedLines(before: String, src: String) -> Array<Int64> {
     return out
 }
 
-/// The layer over a program that marks its `added` lines and numbers those with a note. It
-/// stands beside the code, which keeps the text that runs.
+/// The characters of the longest line.
+export fn longest(lines: Array<String>) -> Int64 {
+    let mut most = 0
+    for line in lines {
+        most = max(most, line.charCount())
+    }
+    return most
+}
+
+/// The layer over a program: a colour under its `added` lines, a line under each piece a
+/// note quotes, and the number of the note after the last character of the line. It stands
+/// beside the code, which keeps the text that runs. `site/public/marks.js` places it again
+/// when the text is edited.
 export fn marksHtml(src: String, notes: Array<Note>, added: Array<Int64>) -> String {
     if notes.length == 0 && added.length == 0 {
         return ""
     }
-    let mut out = "<span class=\"marks\" aria-hidden=\"true\">"
+    let lines = src.trimEnd().split("\n")
+    let mut out = "<span class=\"marks\" aria-hidden=\"true\" style=\"--cols:\{longest(lines)}\">"
     for at in added {
         out = out + "<i class=\"add\" style=\"--at:\{at}\"></i>"
     }
-    let lines = src.split("\n")
     let mut n = 1
     for note in notes {
+        let line = lines[note.at]
+        let from = line.substring(0, line.indexOf(note.said) ?? 0).charCount()
         let mut before = 0
         for other in notes.slice(0, n - 1) {
             if other.at == note.at {
                 before = before + 1
             }
         }
-        out = out + "<i class=\"mark\" data-n=\"\{n}\" style=\"--at:\{note.at};--ch:\{lines[note.at].charCount() + 2 + 3 * before}\"></i>"
+        out = out + "<i class=\"said\" style=\"--at:\{note.at};--ch:\{from};--len:\{note.said.charCount()}\"></i>"
+        out = out + "<i class=\"mark\" data-n=\"\{n}\" style=\"--at:\{note.at};--ch:\{line.charCount() + 1 + 3 * before}\"></i>"
         n = n + 1
     }
     return out + "</span>"
@@ -103,4 +118,13 @@ test "the added lines are those of the example before" {
     assertEq(added.length, 2)
     assertEq(added[0], 1)
     assertEq(added[1], 4)
+}
+
+test "a number stands after its line, and two on one line stand in order" {
+    let src = "a b\nlong line\n"
+    let html = marksHtml(src, notesOn(src, "1. `a` One.\n2. `line` Two.\n3. `b` Three."), [])
+    assert(html.contains("data-n=\"1\" style=\"--at:0;--ch:4\""))
+    assert(html.contains("data-n=\"3\" style=\"--at:0;--ch:7\""))
+    assert(html.contains("class=\"said\" style=\"--at:1;--ch:5;--len:4\""))
+    assert(html.contains("--cols:9"))
 }
