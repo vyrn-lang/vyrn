@@ -1,0 +1,68 @@
+// A function that holds a lambda shows what it returns, and the lambda shows
+// what its own rows owe.
+
+type R = { a: Array<Int64>, n: Int64 }
+
+fn make(k: Int64) -> R {
+    return R { a: [k, k], n: 1 }
+}
+
+fn read(r: R) -> Int64 {
+    return r.a[r.n]
+}
+
+/// Keeps the length: `main` reads the result unchecked.
+fn stamped(xs: Array<Int64>, by: Int64) -> Array<Int64> {
+    return xs.map((x) -> x + by)
+}
+
+/// Keeps no length.
+fn some(xs: Array<Int64>) -> Array<Int64> {
+    return xs.filter((x) -> x > 0)
+}
+
+/// The array between the two calls is freed before the second is read.
+fn twice(xs: Array<Int64>) -> Int64 {
+    let ys = xs.map((x) -> x + 1).map((x) -> x * 2)
+    let mut sum = 0
+    for i in 0..xs.length {
+        sum += ys[i] % 7
+    }
+    return sum
+}
+
+/// The lambda calls the function that holds it: what `turns` returns may not
+/// be assumed there.
+fn turns(xs: Array<Int64>, n: Int64) -> Array<Int64> {
+    if n <= 0 {
+        return []
+    }
+    return xs.map((x) -> x + turns(xs, n - 1)[0])
+}
+
+fn at(xs: Array<Int64>, i: Int64) -> Int64 {
+    return xs[i]
+}
+
+/// The lambda's call is one more caller of `at`, which shows nothing of `x`.
+fn picked(xs: Array<Int64>) -> Array<Int64> {
+    return xs.map((x) -> at(xs, x))
+}
+
+/// The record is out of step where the lambda takes it.
+fn early(k: Int64) -> Int64 {
+    let mut r = make(k)
+    r.n = 5
+    let f: fn(Int64) -> Int64 = (x) -> x + read(r)
+    r.n = 0
+    return f(k)
+}
+
+fn main() -> Int64 {
+    let xs = [1, 2]
+    let a = stamped(xs, 7)
+    let b = some(xs)
+    let c = turns(xs, 1)
+    let d = picked([0, 1])
+    return a[1] + b[1] + c[1] + d[1] + at(xs, 1) + twice(xs) + early(3)
+}

@@ -1,0 +1,56 @@
+import { print } from "std/io"
+
+let mut calls: Int64 = 0
+
+type Point = { x: Int64 }
+
+impl Point {
+    fn moved(self) -> Int64 effects pure {
+        calls = calls + 1
+        return self.x
+    }
+}
+
+fn dot(a: Array<Float64>, b: Array<Float64>) -> Float64 effects pure {
+    let mut sum = 0.0
+    for i in 0..a.length {
+        sum = sum + a[i] * b[i]
+    }
+    return sum
+}
+
+fn grown(xs: consume Array<Int64>) -> Array<Int64> {
+    let mut out = xs
+    out.push(1)
+    return out
+}
+
+fn hot(xs: consume Array<Int64>) -> Int64 effects trap {
+    return grown(xs)[0]
+}
+
+fn say(x: Int64) -> Int64 effects writeOutput {
+    print("x")
+    return x
+}
+
+fn down(n: Int64) -> Int64 effects pure {
+    if n < 1 {
+        return 0
+    }
+    return down(n - 1)
+}
+
+fn unused(n: Int64) -> Int64 effects pure {
+    return say(n)
+}
+
+fn first<T>(xs: Array<T>, f: fn(T) -> Int64 effects moduleState) -> Int64 effects pure {
+    return f(xs[0])
+}
+
+fn main() -> Int64 {
+    print("\{dot([1.0], [2.0])}")
+    let p = Point { x: 1 }
+    return hot([1]) + down(3) + first([1], x -> x) + first(["a"], x -> 1) + p.moved()
+}

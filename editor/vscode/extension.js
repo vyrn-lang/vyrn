@@ -54,6 +54,7 @@ function activate(context) {
   // `lspState.client` and simply stays hidden until the server is up.
   registerRun(context, vsc, lspState);
   registerGoals(context, vsc, lspState);
+  registerDebug(context, vsc);
   context.subscriptions.push(
     vsc.commands.registerCommand("vyrn.associateLanguages", () => associateLanguages(vsc))
   );
@@ -226,6 +227,11 @@ function registerRun(context, vsc, lspState) {
           new vsc.CodeLens(range, {
             title: "▶ Run",
             command: "vyrn.run",
+            arguments: [document.uri],
+          }),
+          new vsc.CodeLens(range, {
+            title: "◆ Debug",
+            command: "vyrn.debug",
             arguments: [document.uri],
           })
         );
@@ -413,6 +419,62 @@ function registerRun(context, vsc, lspState) {
     // directory, in a dedicated restartable terminal.
     vsc.commands.registerCommand("vyrn.dev", (uri) => runDev(vsc, uri))
   );
+}
+
+/**
+ * The debugger. `vyrn debug` is the adapter: it speaks the Debug Adapter Protocol on
+ * stdin and stdout, so the extension only says which program to start.
+ */
+function registerDebug(context, vsc) {
+  context.subscriptions.push(
+    vsc.debug.registerDebugAdapterDescriptorFactory("vyrn", {
+      createDebugAdapterDescriptor(session) {
+        const { command, args } = resolveVyrn(vsc, session.configuration.program);
+        return new vsc.DebugAdapterExecutable(command, [...args, "debug"]);
+      },
+    }),
+    vsc.debug.registerDebugConfigurationProvider("vyrn", {
+      resolveDebugConfiguration(folder, config) {
+        const editor = vsc.window.activeTextEditor;
+        const file =
+          editor && editor.document.languageId === "vyrn" ? editor.document.uri.fsPath : undefined;
+        const launch = debugLaunch(config, file, folder && folder.uri.fsPath);
+        if (!launch) vsc.window.showWarningMessage("Vyrn: no file to debug.");
+        return launch;
+      },
+    }),
+    vsc.commands.registerCommand("vyrn.debug", (uri) => {
+      const target = uri || (vsc.window.activeTextEditor && vsc.window.activeTextEditor.document.uri);
+      if (!target || target.scheme !== "file") {
+        vsc.window.showWarningMessage("Vyrn: no file to debug.");
+        return;
+      }
+      const folder = vsc.workspace.getWorkspaceFolder(target);
+      return vsc.debug.startDebugging(
+        folder,
+        debugLaunch({}, target.fsPath, folder && folder.uri.fsPath)
+      );
+    })
+  );
+}
+
+/**
+ * The launch VS Code starts for `config`, a `launch.json` entry, or `{}` for F5 in a folder
+ * with none. An entry that names no program debugs `file`, the open one. Undefined if
+ * neither names one. The program runs in `folder`, as a terminal does, unless the entry says
+ * otherwise; with no folder open it runs beside its file.
+ */
+function debugLaunch(config, file, folder) {
+  const program = config.program || file;
+  if (!program) return undefined;
+  return {
+    type: "vyrn",
+    request: "launch",
+    name: `Debug ${path.basename(program)}`,
+    cwd: folder || path.dirname(program),
+    ...config,
+    program,
+  };
 }
 
 /**
@@ -643,44 +705,55 @@ async function runTask(vsc, name, command) {
 }
 
 /**
- * Resolve the terminal command that runs `vyrn <args>` for a file. Compiler
- * resolution (first hit wins):
- *   1. the `vyrn.path` setting, if set;
- *   2. `<repo>/compiler/target/release/vyrn(.exe)`, if it exists;
- *   3. `<repo>/compiler/target/debug/vyrn(.exe)`, if it exists;
- *   4. `cargo run -q --manifest-path <repo>/compiler/Cargo.toml -p vyrn-cli -- <args>`;
- *   5. no repo found at all: bare `vyrn <args>` (PATH install).
- * `<repo>` is found by walking up from the file (see [findRepoRoot]).
+ * The terminal command line that runs `vyrn <args>` for a file.
  *
  * @param {typeof import("vscode")} vsc
  * @param {string} file  the .vyrn file (used only to locate the repo)
  * @param {string[]} args  the vyrn argument vector (e.g. `["run", file]`, `["dev"]`)
- * @returns {string} the shell command line
+ * @returns {string}
  */
 function resolveVyrnCommand(vsc, file, args) {
+  const { command, args: first } = resolveVyrn(vsc, file);
+  return invoke(command, [...first, ...args]);
+}
+
+/**
+ * The program that is `vyrn` for a file, and the arguments that come before its own
+ * (first hit wins):
+ *   1. the `vyrn.path` setting, if set;
+ *   2. `<repo>/compiler/target/release/vyrn(.exe)`, if it exists;
+ *   3. `<repo>/compiler/target/debug/vyrn(.exe)`, if it exists;
+ *   4. `cargo run -q --manifest-path <repo>/compiler/Cargo.toml -p vyrn-cli --`;
+ *   5. no repo found at all: `vyrn` on PATH.
+ * `<repo>` is found by walking up from the file (see [findRepoRoot]).
+ *
+ * @param {typeof import("vscode")} vsc
+ * @param {string} file
+ * @returns {{ command: string, args: string[] }}
+ */
+function resolveVyrn(vsc, file) {
   const exe = process.platform === "win32" ? "vyrn.exe" : "vyrn";
   const cfg = vsc.workspace.getConfiguration("vyrn");
   const vyrnPath = cfg.get("path", "");
   const repo = findRepoRoot(path.dirname(file));
 
   if (vyrnPath) {
-    return invoke(vyrnPath, args);
+    return { command: vyrnPath, args: [] };
   }
   if (repo) {
     const release = path.join(repo, "compiler", "target", "release", exe);
     const debug = path.join(repo, "compiler", "target", "debug", exe);
     if (fs.existsSync(release)) {
-      return invoke(release, args);
+      return { command: release, args: [] };
     }
     if (fs.existsSync(debug)) {
-      return invoke(debug, args);
+      return { command: debug, args: [] };
     }
     const manifest = path.join(repo, "compiler", "Cargo.toml");
-    // `cargo` is a bare program name on PATH, so it runs in any shell without a
-    // call operator; only its arguments need quoting.
-    return `cargo run -q --manifest-path ${quote(manifest)} -p vyrn-cli -- ${args
-      .map(quote)
-      .join(" ")}`;
+    return {
+      command: "cargo",
+      args: ["run", "-q", "--manifest-path", manifest, "-p", "vyrn-cli", "--"],
+    };
   }
   // Not inside a Vyrn repo: assume an installed `vyrn` on PATH (and point at the
   // setting if that guess is wrong).
@@ -689,7 +762,7 @@ function resolveVyrnCommand(vsc, file, args) {
       '(set "vyrn.path" if that is not what you want)',
     8000
   );
-  return `vyrn ${args.map(quote).join(" ")}`;
+  return { command: "vyrn", args: [] };
 }
 
 /**
@@ -869,7 +942,7 @@ async function associateLanguages(vsc) {
 
 function deactivate() {}
 
-// `onPath`, `beside`, `languageAssociations` and `goalsHtml` are exported for the tests under
+// `onPath`, `beside`, `languageAssociations`, `goalsHtml` and `debugLaunch` are exported for the tests under
 // `test/`. VS Code reads `activate`/`deactivate` and ignores the rest.
 module.exports = {
   activate,
@@ -878,6 +951,7 @@ module.exports = {
   beside,
   languageAssociations,
   goalsHtml,
+  debugLaunch,
   PROFILES,
   profileSteps,
 };

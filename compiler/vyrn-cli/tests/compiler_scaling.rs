@@ -72,6 +72,19 @@ fn shapes(n: usize) -> Vec<(&'static str, String)> {
     s.push_str("fn main() -> Int64 { return f0(1) }\n");
     out.push(("many functions", s));
 
+    // A chain of calls as deep as the program is long.
+    let mut s = String::from("fn f0(xs: Array<Int64>) -> Int64 { return xs.length }\n");
+    for i in 1..n {
+        writeln!(
+            s,
+            "fn f{i}(xs: Array<Int64>) -> Int64 {{ return f{}(xs) + 1 }}",
+            i - 1
+        )
+        .unwrap();
+    }
+    writeln!(s, "fn main() -> Int64 {{ return f{}([1, 2]) }}", n - 1).unwrap();
+    out.push(("deep calls", s));
+
     // One long body: `n` statements in `main`.
     let mut s = String::from("fn main() -> Int64 {\n    let mut s: Int64 = 0\n");
     for i in 0..n {
@@ -337,7 +350,7 @@ fn main() -> Int64 {{
 }
 
 #[test]
-#[ignore = "builds twenty-four generated programs on one thread; named in the gate list"]
+#[ignore = "builds twenty-six generated programs on one thread; named in the gate list"]
 fn no_phase_allocates_faster_than_its_input() {
     let dir = scratch("scaling");
     let cache = scratch("scaling-gen");

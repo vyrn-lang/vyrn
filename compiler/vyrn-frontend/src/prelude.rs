@@ -143,6 +143,9 @@ pub struct Protocol {
     /// [`ProtocolDecl::is_ctor`] of the parsed protocol.
     pub ctor: bool,
     pub members: &'static [Member],
+    /// What each field owes an implied impl ([`crate::implied`]); `None`
+    /// where none is implied.
+    implied: Option<&'static [&'static str]>,
     line: usize,
 }
 
@@ -232,6 +235,12 @@ pub fn derives(name: &str) -> &'static [crate::ast::Derive] {
         crate::parser::parse_bare(tokens).0.protocols
     });
     parsed.first().map_or(&[], |p| &p.derives[..])
+}
+
+/// The protocols each field of a type implements where the prelude protocol
+/// `name` is implied for it; `None` where it never is.
+pub fn implied(name: &str) -> Option<&'static [&'static str]> {
+    PROTOCOLS.iter().find(|p| p.name == name)?.implied
 }
 
 /// Returns `PROTOCOLS[i]`'s declaration, built from the table on its first
@@ -1255,7 +1264,7 @@ fn table() -> Vec<Builtin> {
             .on(&[Shape::Str, Array, ArrayN, SmallArray, Map, Record, Enum])
             .spec(Spec::OwnType)
             .fresh()
-            .hover("x.copy() -> T \u{2014} a value of the receiver's type that shares no heap with it; deep and structural. A handle copies as the value it is, so the copy names the same thing"),
+            .hover("x.copy() -> T \u{2014} a value of the receiver's type that shares no heap with it. The copy is deep, and calls the `impl Copy` of each part that has one. A handle copies as the value it is, so the copy names the same thing"),
         // Insert-or-add in one probe. The key is read: a miss copies it in.
         b("@tally")
             .sig(row(
@@ -1442,6 +1451,20 @@ fn table() -> Vec<Builtin> {
             .hover("pullAt(address) -> Option<T> \u{2014} one element from the stream in that box, at the annotated type; only `std/stream` may call it"),
         b("@pull").spec(Spec::Pulls),
         b("@strAppend").spec(Spec::Rebuilds),
+        // The copy of a value that holds a type with an `impl Copy`, which the core
+        // writes for `@copy`. It states no clause, because that `impl` answers what it
+        // likes.
+        b("@copyParts").takes(&[1], takes_none).spec(Spec::OwnType).fresh(),
+        // `@copyFrom` as `@copyParts` is `@copy`.
+        b("@copyFromParts")
+            .spec(Spec::Rebuilds)
+            .sig(row(
+                "@copyFromParts",
+                &["T"],
+                &[("self", Read, arr(t())), ("xs", Read, arr(t()))],
+                arr(t()),
+                &[],
+            )),
         // String `a + b` keys its operands' releases at this row, and an
         // interpolation each of its pieces at `a`.
         b("@concat").fresh().spec(Spec::Joins).sig(row(
@@ -1652,19 +1675,29 @@ static METHOD_SOURCES: &[&str] = include!(concat!(env!("OUT_DIR"), "/method_sour
 /// the first call: `vyrn why --postulates`, the tests, and a checker or
 /// judgment that reads a clause calling a method ([`method_decl`]) ask.
 pub fn methods() -> impl Iterator<Item = &'static Function> {
-    home_methods().iter().chain(given_methods())
+    home_methods().chain(given_methods())
 }
 
-/// The methods the homes declare, each parsed once.
-fn home_methods() -> &'static [Function] {
-    static METHODS: OnceLock<Vec<Function>> = OnceLock::new();
-    METHODS.get_or_init(|| {
-        let parsed = METHOD_SOURCES.iter().flat_map(|src| {
-            let tokens = crate::lexer::lex(src).expect("a std home lexes");
-            crate::parser::parse_accum(tokens).0.functions
-        });
-        parsed.filter(declares_method).collect()
-    })
+/// The methods the homes declare.
+fn home_methods() -> impl Iterator<Item = &'static Function> {
+    homes_with("")
+}
+
+/// The methods of the homes whose text holds `text`, each home parsed once,
+/// on the first ask for it.
+fn homes_with(text: &str) -> impl Iterator<Item = &'static Function> + '_ {
+    static HOMES: OnceLock<Vec<OnceLock<Vec<Function>>>> = OnceLock::new();
+    let homes = HOMES.get_or_init(|| METHOD_SOURCES.iter().map(|_| OnceLock::new()).collect());
+    let homes = METHOD_SOURCES.iter().zip(homes);
+    homes
+        .filter(move |(src, _)| src.contains(text))
+        .flat_map(|(src, home)| {
+            home.get_or_init(|| {
+                let tokens = crate::lexer::lex(src).expect("a std home lexes");
+                let parsed = crate::parser::parse_accum(tokens).0.functions;
+                parsed.into_iter().filter(declares_method).collect()
+            })
+        })
 }
 
 /// [`built_in_methods`], built once, apart from [`home_methods`] so a
@@ -1724,7 +1757,8 @@ pub fn method_decl(internal: &str) -> Option<&'static Function> {
     match (rows.next(), rows.next()) {
         (Some(m), None) => {
             let name = crate::ast::owned_name(m.owner, m.name);
-            let home = home_methods().iter().find(|f| f.name == name);
+            let text = format!("intrinsic fn {}", m.name);
+            let home = homes_with(&text).find(|f| f.name == name);
             home.or_else(|| given_methods().iter().find(|f| f.name == name))
         }
         (None, _) => {
@@ -1738,6 +1772,9 @@ pub fn method_decl(internal: &str) -> Option<&'static Function> {
         _ => None,
     }
 }
+
+/// The module that declares the built-in types' impls.
+pub const BUILT_IN_HOME: &str = "std/builtins";
 
 /// The copy of std/builtins the compiler embeds.
 const BUILT_IN_SRC: &str = include_str!("../../../std/builtins.vyrn");
@@ -2370,15 +2407,18 @@ mod tests {
 
     #[test]
     fn the_method_resizes_are_fresh() {
-        // A frame is the fact judgment's (`Map.remove`), and states no length.
-        let framed = |f: &Function| {
+        // What holds at every key is the fact judgment's (`Map.remove`,
+        // `Map.keys`), and states no length.
+        let keyed = |f: &Function| {
+            use crate::core::check::{carries, frames};
             let (decls, orders) = (
                 std::collections::HashMap::new(),
                 crate::order::Names::default(),
             );
-            crate::core::check::frames(f, &decls, &orders).is_ok_and(|fs| !fs.is_empty())
+            frames(f, &decls, &orders).is_ok_and(|fs| !fs.is_empty())
+                || !carries(f, &decls, &orders).is_empty()
         };
-        let clauses = || methods().filter(|f| f.ret_clause.is_some() && !framed(f));
+        let clauses = || methods().filter(|f| f.ret_clause.is_some() && !keyed(f));
         let names: Vec<&str> = clauses().map(|f| f.name.as_str()).collect();
         assert_eq!(
             names,
@@ -3029,13 +3069,16 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                     None => format!("({a:?}, None)"),
                 })
                 .collect();
+            let shown = (crate::implied::of(&parsed, p))
+                .map_or("None".into(), |ns| format!("Some(&{ns:?})"));
             let requires: Vec<String> = p.requires.iter().map(|r| format!("{r:?}")).collect();
             rows += &format!(
-                "    Protocol {{ name: {:?}, requires: &[{}], assoc: &[{}], ctor: {}, line: {}, members: &[\n",
+                "    Protocol {{ name: {:?}, requires: &[{}], assoc: &[{}], ctor: {}, implied: {}, line: {}, members: &[\n",
                 p.name,
                 requires.join(", "),
                 assoc.join(", "),
                 p.is_ctor(),
+                shown,
                 p.line
             );
             for m in &p.methods {
@@ -3162,10 +3205,12 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
 
     /// A pass that removes a bounds check reads the shape map; an array row
     /// that resizes and states none makes it forget every length. A copy
-    /// states that it keeps its receiver's positions.
+    /// states that it keeps its receiver's positions, but for one that runs an
+    /// `impl Copy`, which may answer anything.
     #[test]
     fn every_array_resizing_row_states_its_shape_map() {
-        for b in builtins() {
+        let answered = ["@copyParts", "@copyFromParts"];
+        for b in builtins().iter().filter(|b| !answered.contains(&b.name)) {
             let resizes = matches!(b.spec, Some(Spec::Rebuilds | Spec::Removes))
                 && b.sig
                     .as_ref()

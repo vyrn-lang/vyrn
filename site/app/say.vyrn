@@ -1,5 +1,5 @@
 /// The Markdown text of the site's data files, as HTML and as Markdown.
-import { markdownInline } from "./markdown"
+import { lineHtml } from "./markdown"
 import { installTargets, siteOrigin } from "./site"
 import { Markup, markupString, TrustedMarkup } from "std/html"
 import { assertEq } from "std/assert"
@@ -7,7 +7,7 @@ import { assertEq } from "std/assert"
 /// One paragraph's Markdown as HTML. A link's target is an address of the site.
 /// `{<id>}` is the install command of the target `id`.
 export fn say(text: String) -> Markup {
-    return TrustedMarkup(markdownInline(filled(text), siteLink))
+    return TrustedMarkup(lineHtml(filled(text), siteLink))
 }
 
 /// `text` for a Markdown twin, where a link names the whole address.

@@ -10,7 +10,7 @@ names the module that reads it.
 ## env
 
 ```vyrn
-fn env(name: String) -> Option<String>
+fn env(name: String) -> Option<String> effects env
 ```
 
 The value of the environment variable `name`, matched byte for byte, or

@@ -1,0 +1,15 @@
+import { Gpu } from "std/gpu"
+import { print } from "std/io"
+import { parMap } from "std/par"
+import { sleep } from "std/task"
+
+// A program that waits links the workers and the GPU, and calls neither.
+fn waited(n: Int64) -> Int64 {
+    await sleep(1)
+    return n
+}
+
+fn main() -> Int64 {
+    print(await waited(7))
+    return 0
+}

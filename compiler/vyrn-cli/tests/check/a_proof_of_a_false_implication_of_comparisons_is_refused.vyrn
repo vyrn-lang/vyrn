@@ -1,0 +1,11 @@
+// The proof of `value.length > 0 ==> xs.length > 90` fails: `f` returns two
+// elements whatever `xs` holds.
+fn f(xs: Array<Int64>) -> Array<Int64> where value.length > 0 ==> xs.length > 90 {
+    return [1, 2]
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    return f([1]).length
+}

@@ -4,8 +4,10 @@
 //! a gate reads. Layout is [`vyrn_frontend::layout`]'s.
 
 pub mod cglue;
+pub mod debug;
 pub mod direct;
 pub mod paths;
+pub mod session;
 pub mod spirv;
 pub mod toolchain;
 pub mod wasm;

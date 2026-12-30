@@ -5,10 +5,14 @@
 //! [`open`]), the check oracle's import, and the resident instance `serve`
 //! answers on.
 
+pub mod entries;
+
+use crate::debugger::Session;
 use crate::ops::Net;
 use crate::sampler::{self, Sampler, Ticker};
 use crate::workers::{self, Crew, Hand, Image};
 use std::collections::BTreeSet;
+use std::future::Future;
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
@@ -90,6 +94,8 @@ pub struct Run {
     /// Leaves every job of `std/par` to the workers, where the program otherwise runs one that
     /// none has taken: a test counts [`Outcome::jobs`] on a machine that schedules them late.
     pub patient: bool,
+    /// The session of `vyrn debug` the module runs under.
+    pub debugger: Option<Session>,
 }
 
 /// Where a server's profile goes.
@@ -113,9 +119,10 @@ impl Record {
 
 impl Run {
     fn gauge(&self) -> Gauge {
-        match self.sampled {
-            true => Gauge::Time,
-            false => Gauge::None,
+        match (&self.debugger, self.sampled) {
+            (Some(_), _) => Gauge::Debug,
+            (None, true) => Gauge::Time,
+            (None, false) => Gauge::None,
         }
     }
 }
@@ -131,7 +138,7 @@ pub struct Meter {
 }
 
 /// This host's state beside WASI's.
-struct Extra {
+pub struct Extra {
     /// The check oracle's rows: line `k` of the module's `vyrn:sites` section is site `k`'s, and
     /// line 0 the table's address.
     checks: Arc<Vec<String>>,
@@ -143,9 +150,15 @@ struct Extra {
     /// The worker instances `std/par` starts jobs on; none in a worker, and none in a measured
     /// run ([`Compiled::crew`]).
     crew: Option<Crew>,
+    /// Whether a debugger may stop the module ([`enter`]).
+    debugged: bool,
+    /// Whether [`entries::stop`] ends what runs or waits here.
+    stops: bool,
+    /// The instance of each entry of a session, the first at 0 ([`entries::Entries`]).
+    entries: Vec<wasmtime::Instance>,
 }
 
-type Host = wasi::Guest<Extra>;
+pub type Host = wasi::Guest<Extra>;
 
 /// The host operations a waiting module started and the host has not woken, and the clock
 /// their deadlines read. The host owns the event loop ([`settle_waits`]); the module's run queue
@@ -254,7 +267,7 @@ impl Waits {
     /// deadline. Past a replay's end the
     /// clock delivers, because `main`'s exit waits for every task that runs.
     ///
-    /// It waits at most `limit`, where one is given.
+    /// It waits at most `limit`, where one is given, in real time.
     fn fire(&mut self, limit: Option<std::time::Duration>) -> Result<Next, String> {
         if let Some(w) = self.replay.as_mut().and_then(|r| r.pop()) {
             if let Some(i) = self.due.iter().position(|d| d.1 == w.id) {
@@ -293,11 +306,17 @@ impl Waits {
         let Some(i) = timer else {
             return Ok(Next::Nothing);
         };
-        let (at, id) = self.due.remove(i);
-        let real = self.real();
-        if self.wall && at > real {
-            std::thread::sleep(std::time::Duration::from_millis(at - real));
+        let left = match self.wall {
+            true => self.due[i].0.saturating_sub(self.real()),
+            false => 0,
+        };
+        let left = std::time::Duration::from_millis(left);
+        if let Some(l) = limit.filter(|l| *l < left) {
+            std::thread::sleep(l);
+            return Ok(Next::Paused);
         }
+        std::thread::sleep(left);
+        let (at, id) = self.due.remove(i);
         self.now = at;
         Ok(Next::Wake(self.deliver(id, 0, None)))
     }
@@ -324,9 +343,16 @@ enum Next {
 }
 
 /// The next completion ([`Waits::fire`]). A server's profile is kept first where that is due.
-fn next_wake(store: &mut Store<Host>, inst: &wasmtime::Instance) -> Result<Next, String> {
-    let limit = record(store, inst);
-    store.data_mut().x.waits.fire(limit)
+/// The error is a stop ([`entries::stop`]) or a replay's.
+fn next_wake(store: &mut Store<Host>, inst: &wasmtime::Instance) -> wasmtime::Result<Next> {
+    let mut limit = record(store, inst);
+    if store.data().x.stops {
+        if entries::stopped() {
+            return Err(wasmtime::Trap::Interrupt.into());
+        }
+        limit = Some(limit.map_or(entries::LOOK, |l| l.min(entries::LOOK)));
+    }
+    (store.data_mut().x.waits.fire(limit)).map_err(wasmtime::Error::msg)
 }
 
 /// Keeps the profile of a module that listens, if it is due ([`Record`]). Returns how long until
@@ -372,7 +398,7 @@ fn settle_waits(store: &mut Store<Host>, inst: &wasmtime::Instance) -> wasmtime:
     loop {
         let w = match ready {
             true => Wake::default(),
-            false => match next_wake(store, inst).map_err(wasmtime::Error::msg)? {
+            false => match next_wake(store, inst)? {
                 Next::Wake(w) => w,
                 Next::Paused => continue,
                 Next::Nothing => return Ok(()),
@@ -387,7 +413,7 @@ fn settle_waits(store: &mut Store<Host>, inst: &wasmtime::Instance) -> wasmtime:
         let mut out = [Val::I32(0)];
         if !store.data().x.waits.net.sockets.listening() {
             from_host(store, inst);
-            wake.call(&mut *store, &args, &mut out)?;
+            enter(store, wake, &args, &mut out)?;
         } else if let Err((e, task)) = guarded(store, inst, entry, wake, &args, &mut out) {
             if task < 0 {
                 return Err(e);
@@ -415,6 +441,21 @@ impl Entry {
     }
 }
 
+/// Calls `f`. A module a debugger may stop runs on a stack of its own, which it is stopped
+/// on, so its call is a future; nothing but the module is waited for.
+fn enter(store: &mut Store<Host>, f: Func, args: &[Val], out: &mut [Val]) -> wasmtime::Result<()> {
+    if !store.data().x.debugged {
+        return f.call(&mut *store, args, out);
+    }
+    let mut ran = std::pin::pin!(f.call_async(&mut *store, args, out));
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    loop {
+        if let std::task::Poll::Ready(r) = ran.as_mut().poll(&mut cx) {
+            return r;
+        }
+    }
+}
+
 /// One call of `f` into the instance. A trap abandons the frames and regions the call took, so
 /// after one this restores the stack pointer and the nesting word it read before, and in a
 /// module that waits hands the task that trapped to `__vyrn_trapped`, which forgets it and its
@@ -437,16 +478,18 @@ fn guarded(
     });
     let top = stack_top(store, inst);
     from_host(store, inst);
-    let ran = f.call(&mut *store, args, out);
+    let ran = enter(store, f, args, out);
     let ran = ran.map_err(|e| settle(e, store, inst, top));
     ran.map_err(|e| {
         if let Some((sp, top, at, mem, nesting)) = saved {
             let _ = sp.set(&mut *store, top);
             mem.data_mut(&mut *store)[at..at + 4].copy_from_slice(&nesting);
         }
-        let trapped = inst.get_typed_func::<(), i64>(&mut *store, TRAPPED);
-        let host = trapped.and_then(|t| t.call(&mut *store, ()));
-        (e, host.unwrap_or(0))
+        let mut host = [Val::I64(0)];
+        if let Some(trapped) = inst.get_func(&mut *store, TRAPPED) {
+            let _ = enter(store, trapped, &[], &mut host);
+        }
+        (e, host[0].i64().unwrap_or(0))
     })
 }
 
@@ -457,9 +500,13 @@ fn guest_string(
     inst: &wasmtime::Instance,
     bytes: &[u8],
 ) -> wasmtime::Result<i32> {
-    let malloc = inst.get_typed_func::<i64, i32>(&mut *store, "__vyrn_malloc")?;
+    let malloc = (inst.get_func(&mut *store, "__vyrn_malloc"))
+        .ok_or_else(|| wasmtime::Error::msg("the module exports no __vyrn_malloc"))?;
     from_host(store, inst);
-    let base = malloc.call(&mut *store, i64::from(STR_HDR) + bytes.len() as i64)?;
+    let size = i64::from(STR_HDR) + bytes.len() as i64;
+    let mut base = [Val::I32(0)];
+    enter(store, malloc, &[Val::I64(size)], &mut base)?;
+    let base = base[0].unwrap_i32();
     let mem = (store.data().wasi.mem).ok_or_else(|| wasmtime::Error::msg("no memory"))?;
     place_string(mem.data_mut(&mut *store), base, bytes)
         .ok_or_else(|| wasmtime::Error::msg("the guest's memory is too small for the String"))
@@ -501,14 +548,26 @@ pub enum Gauge {
     Fuel,
     /// The epoch counter a [`Sampler`] samples at.
     Time,
+    /// The instructions a [`Session`] stops at, and the epoch counter that makes it look
+    /// at what the editor asked.
+    Debug,
+    /// The epoch counter that ends an entry of a session ([`entries::stop`]).
+    Stop,
+}
+
+/// Makes a module under [`Gauge::Debug`] look at what its [`Session`] asks.
+pub fn interrupt() {
+    engine(Gauge::Debug).increment_epoch();
 }
 
 /// One engine per process and gauge.
 fn engine(gauge: Gauge) -> &'static Engine {
-    static ENGINES: [std::sync::OnceLock<Engine>; 3] = [const { std::sync::OnceLock::new() }; 3];
+    static ENGINES: [std::sync::OnceLock<Engine>; 5] = [const { std::sync::OnceLock::new() }; 5];
     ENGINES[gauge as usize].get_or_init(|| {
         let mut cfg = wasmtime::Config::new();
         cfg.consume_fuel(gauge == Gauge::Fuel);
+        cfg.epoch_interruption(matches!(gauge, Gauge::Debug | Gauge::Stop));
+        cfg.guest_debug(gauge == Gauge::Debug);
         if gauge == Gauge::Time {
             Sampler::engine(&mut cfg);
         }
@@ -528,7 +587,7 @@ pub fn engine_trap(e: &wasmtime::Error) -> Option<String> {
 /// The wording of a trap the program did not spell: a stack overflow as
 /// [`vyrn_frontend::trap::STACK_EXHAUSTED`], anything else as the engine's
 /// first line.
-fn host_trap(e: &wasmtime::Error) -> String {
+pub fn host_trap(e: &wasmtime::Error) -> String {
     match e.downcast_ref::<wasmtime::Trap>() {
         Some(wasmtime::Trap::StackOverflow) => vyrn_frontend::trap::STACK_EXHAUSTED.to_string(),
         _ => first_line(&format!("{e:?}")).to_string(),
@@ -564,10 +623,10 @@ fn settle(
     if !overflow {
         return e;
     }
-    let export = inst.get_typed_func::<(), ()>(&mut *store, vyrn_codegen::wasm::OVERFLOW_EXPORT);
+    let export = inst.get_func(&mut *store, vyrn_codegen::wasm::OVERFLOW_EXPORT);
     match (sp, top, export) {
-        (Some(sp), Some(top), Ok(f)) if sp.set(&mut *store, top.into()).is_ok() => {
-            f.call(&mut *store, ()).err().unwrap_or(e)
+        (Some(sp), Some(top), Some(f)) if sp.set(&mut *store, top.into()).is_ok() => {
+            enter(store, f, &[], &mut []).err().unwrap_or(e)
         }
         _ => wasmtime::Trap::StackOverflow.into(),
     }
@@ -597,12 +656,10 @@ pub fn run(bytes: &[u8], run: Run) -> Result<Outcome, String> {
     let instantiated = spent(&store);
     let translate = module.translate;
     let instantiate = clock.elapsed().saturating_sub(translate);
-    let start = inst
-        .get_typed_func::<(), ()>(&mut store, "_start")
-        .map_err(|e| format!("_start: {e}"))?;
+    let start = (inst.get_func(&mut store, "_start")).ok_or("the module exports no _start")?;
     let clock = std::time::Instant::now();
     let top = stack_top(&mut store, &inst);
-    let ran = (start.call(&mut store, ())).and_then(|()| settle_waits(&mut store, &inst));
+    let ran = enter(&mut store, start, &[], &mut []).and_then(|()| settle_waits(&mut store, &inst));
     let code = match wasi::exit_code(ran.map_err(|e| settle(e, &mut store, &inst, top))) {
         Ok(code) => code,
         // A trap the program did not spell (`unreachable`, an out-of-bounds
@@ -653,13 +710,7 @@ fn open(
     crew: Option<Crew>,
 ) -> Result<(Store<Host>, wasmtime::Instance), String> {
     let foreign = module.foreign(run)?;
-    let policy = wasi::Policy {
-        ambient: Some(std::env::current_dir().map_err(|e| format!("cwd: {e}"))?),
-        capture_stdout: run.capture_stdout,
-        capture_stderr: run.capture_stderr,
-        // A budget nothing exhausts: the counter is read, never a stop.
-        fuel: (module.gauge == Gauge::Fuel).then_some(u64::MAX),
-    };
+    let policy = policy(run, module.gauge)?;
     let extra = Extra {
         checks: module.checks.clone(),
         waits: Waits::new(run),
@@ -671,6 +722,9 @@ fn open(
         }),
         info: module.info.clone(),
         crew,
+        debugged: run.debugger.is_some(),
+        stops: false,
+        entries: Vec::new(),
     };
     let gen = gen.unwrap_or_default();
     let mut ticker = None;
@@ -680,101 +734,132 @@ fn open(
         &run.argv,
         gen,
         extra,
-        |linker| {
-            // The host's waits ([`Waits`]).
-            linker.func_wrap(
-                vyrn_codegen::direct::WAIT_IMPORTS,
-                "sleep",
-                |mut c: Caller<'_, Host>, ms: i64| -> i64 { c.data_mut().x.waits.sleep(ms) },
-            )?;
-            // Each operation takes a packed request at an address.
-            for name in HOST_OPS {
-                type Start = fn(&mut Waits, Vec<u8>) -> i64;
-                let start: Start = match name {
-                    "hostFetch" => |w, request| w.start(Net::page, request),
-                    "hostSocket" => |w, request| w.start(Net::socket, request),
-                    "hostProcess" => |w, request| w.start(Net::process, request),
-                    "hostTls" => |w, request| w.start(Net::tls, request),
-                    _ => unreachable!("this host has no operation `{name}`"),
-                };
-                linker.func_wrap(
-                    vyrn_codegen::direct::WAIT_IMPORTS,
-                    &host_op_import(name),
-                    move |mut c: Caller<'_, Host>, at: i32, len: i64| -> wasmtime::Result<i64> {
-                        let mem =
-                            (c.data().wasi.mem).ok_or_else(|| wasmtime::Error::msg("no memory"))?;
-                        let request = (mem.data(&c).get(at as u32 as usize..))
-                            .and_then(|d| d.get(..usize::try_from(len).ok()?))
-                            .ok_or_else(|| wasmtime::Error::msg("a request outside memory"))?
-                            .to_vec();
-                        Ok(start(&mut c.data_mut().x.waits, request))
-                    },
-                )?;
-            }
-            linker.func_wrap(
-                vyrn_codegen::direct::WAIT_IMPORTS,
-                "cancel",
-                |mut c: Caller<'_, Host>, id: i64| c.data_mut().x.waits.cancel(id),
-            )?;
-            linker.func_wrap(
-                vyrn_codegen::direct::WAIT_IMPORTS,
-                "done",
-                |mut c: Caller<'_, Host>, task: i64, status: i32, result: i64| {
-                    let end = Ended {
-                        task,
-                        status,
-                        result,
-                    };
-                    c.data_mut().x.waits.ended.push(end);
-                },
-            )?;
-            link_workers(linker)?;
-            link_gpu(linker)?;
-            link_foreign(linker, module, foreign.as_ref())?;
-            // After `sweep`, a `vyrn` import is an `extern fn` the program reaches.
-            // Only a browser page supplies that namespace. A terminal answers each
-            // name with `trap::extern_unavailable`'s sentence on fd 2, then exit 1,
-            // as the interpreter and `vyrn_codegen::toolchain::wasi_host_c` do, so a
-            // reached `extern` fails the same way on every engine.
-            for imp in module.module.imports() {
-                if imp.module() != "vyrn" {
-                    continue;
-                }
-                let Some(ty) = imp.ty().func().cloned() else {
-                    continue;
-                };
-                let msg = trap::line(&trap::extern_unavailable(imp.name()));
-                linker.func_new("vyrn", imp.name(), ty, move |mut caller, _, _| {
-                    caller.data_mut().wasi.write_err(msg.as_bytes());
-                    Err(wasi::Exit(1).into())
-                })?;
-            }
-            // The check oracle's import ([`vyrn_lower::check::Mode::Count`]).
-            linker.func_wrap(
-                "vyrn_check",
-                "fail",
-                |mut c: Caller<'_, Host>, id: i32| -> wasmtime::Result<()> {
-                    let row = c
-                        .data()
-                        .x
-                        .checks
-                        .get(id as usize)
-                        .map_or(String::new(), |r| r.replace('\t', " "));
-                    let msg = trap::line(&format!("{}: {row}", trap::PROVED_CHECK_FAILED));
-                    c.data_mut().wasi.write_err(msg.as_bytes());
-                    Err(wasi::Exit(1).into())
-                },
-            )?;
-            Ok(())
-        },
+        |linker| link_host(linker, module, foreign.as_ref()),
         |store| {
             if module.gauge == Gauge::Time {
                 ticker = Some(sampler::arm(store, sampled));
             }
+            if module.gauge == Gauge::Debug {
+                // Nothing stops the module before it runs.
+                store.set_epoch_deadline(u64::MAX / 2);
+            }
         },
     )?;
+    if let Some(session) = &run.debugger {
+        store.set_debug_handler(session.clone());
+        store.epoch_deadline_async_yield_and_update(1);
+        store.set_epoch_deadline(1);
+        // A request may have come before the deadline was set.
+        interrupt();
+    }
     store.data_mut().x.sampler = ticker.map(|t| (Sampler::new(), t));
     Ok((store, inst))
+}
+
+/// What a program sees of this process: its environment and working directory.
+fn policy(run: &Run, gauge: Gauge) -> Result<wasi::Policy, String> {
+    Ok(wasi::Policy {
+        ambient: Some(std::env::current_dir().map_err(|e| format!("cwd: {e}"))?),
+        capture_stdout: run.capture_stdout,
+        capture_stderr: run.capture_stderr,
+        // A budget nothing exhausts: the counter is read, never a stop.
+        fuel: (gauge == Gauge::Fuel).then_some(u64::MAX),
+        console: run.debugger.clone().map(|session| -> wasi::Console {
+            Arc::new(move |stream, bytes| session.wrote(stream, bytes))
+        }),
+    })
+}
+
+/// Every import of a program but WASI's, over the C functions `foreign` loaded.
+fn link_host(
+    linker: &mut wasmtime::Linker<Host>,
+    module: &Compiled,
+    foreign: Option<&Arc<crate::clib::Loaded>>,
+) -> wasmtime::Result<()> {
+    // The host's waits ([`Waits`]).
+    linker.func_wrap(
+        vyrn_codegen::direct::WAIT_IMPORTS,
+        "sleep",
+        |mut c: Caller<'_, Host>, ms: i64| -> i64 { c.data_mut().x.waits.sleep(ms) },
+    )?;
+    // Each operation takes a packed request at an address.
+    for name in HOST_OPS {
+        type Start = fn(&mut Waits, Vec<u8>) -> i64;
+        let start: Start = match name {
+            "hostFetch" => |w, request| w.start(Net::page, request),
+            "hostSocket" => |w, request| w.start(Net::socket, request),
+            "hostProcess" => |w, request| w.start(Net::process, request),
+            "hostTls" => |w, request| w.start(Net::tls, request),
+            _ => unreachable!("this host has no operation `{name}`"),
+        };
+        linker.func_wrap(
+            vyrn_codegen::direct::WAIT_IMPORTS,
+            &host_op_import(name),
+            move |mut c: Caller<'_, Host>, at: i32, len: i64| -> wasmtime::Result<i64> {
+                let mem = (c.data().wasi.mem).ok_or_else(|| wasmtime::Error::msg("no memory"))?;
+                let request = (mem.data(&c).get(at as u32 as usize..))
+                    .and_then(|d| d.get(..usize::try_from(len).ok()?))
+                    .ok_or_else(|| wasmtime::Error::msg("a request outside memory"))?
+                    .to_vec();
+                Ok(start(&mut c.data_mut().x.waits, request))
+            },
+        )?;
+    }
+    linker.func_wrap(
+        vyrn_codegen::direct::WAIT_IMPORTS,
+        "cancel",
+        |mut c: Caller<'_, Host>, id: i64| c.data_mut().x.waits.cancel(id),
+    )?;
+    linker.func_wrap(
+        vyrn_codegen::direct::WAIT_IMPORTS,
+        "done",
+        |mut c: Caller<'_, Host>, task: i64, status: i32, result: i64| {
+            let end = Ended {
+                task,
+                status,
+                result,
+            };
+            c.data_mut().x.waits.ended.push(end);
+        },
+    )?;
+    link_workers(linker)?;
+    link_gpu(linker)?;
+    link_foreign(linker, module, foreign)?;
+    // After `sweep`, a `vyrn` import is an `extern fn` the program reaches.
+    // Only a browser page supplies that namespace. A terminal answers each
+    // name with `trap::extern_unavailable`'s sentence on fd 2, then exit 1,
+    // as the interpreter and `vyrn_codegen::toolchain::wasi_host_c` do, so a
+    // reached `extern` fails the same way on every engine.
+    for imp in module.module.imports() {
+        if imp.module() != "vyrn" {
+            continue;
+        }
+        let Some(ty) = imp.ty().func().cloned() else {
+            continue;
+        };
+        let msg = trap::line(&trap::extern_unavailable(imp.name()));
+        linker.func_new("vyrn", imp.name(), ty, move |mut caller, _, _| {
+            caller.data_mut().wasi.write_err(msg.as_bytes());
+            Err(wasi::Exit(1).into())
+        })?;
+    }
+    // The check oracle's import ([`vyrn_lower::check::Mode::Count`]).
+    linker.func_wrap(
+        "vyrn_check",
+        "fail",
+        |mut c: Caller<'_, Host>, id: i32| -> wasmtime::Result<()> {
+            let row = c
+                .data()
+                .x
+                .checks
+                .get(id as usize)
+                .map_or(String::new(), |r| r.replace('\t', " "));
+            let msg = trap::line(&format!("{}: {row}", trap::PROVED_CHECK_FAILED));
+            c.data_mut().wasi.write_err(msg.as_bytes());
+            Err(wasi::Exit(1).into())
+        },
+    )?;
+    Ok(())
 }
 
 /// The imports of the C functions `module` calls, over `loaded`.
@@ -1168,7 +1253,8 @@ impl Resident {
     /// it is not due; false when none is pending or a bell rang. A trap ends the
     /// task that trapped.
     pub fn wake_next(&mut self) -> Result<bool, String> {
-        let Next::Wake(w) = next_wake(&mut self.store, &self.inst)? else {
+        let Next::Wake(w) = next_wake(&mut self.store, &self.inst).map_err(|e| e.to_string())?
+        else {
             return Ok(false);
         };
         let wake = (self.inst)
@@ -1387,6 +1473,46 @@ fn leb(b: &[u8], at: &mut usize) -> usize {
     }
     v
 }
+
+/// How many functions `bytes` imports, and where the body of each of its own begins. It
+/// trusts the bytes as [`section`] does.
+pub fn bodies(bytes: &[u8]) -> (u32, Vec<u32>) {
+    let (mut imports, mut out) = (0, Vec::new());
+    let mut at = 8;
+    while at < bytes.len() {
+        let id = bytes[at];
+        at += 1;
+        let size = leb(bytes, &mut at);
+        let end = at + size;
+        match id {
+            IMPORTS => {
+                for _ in 0..leb(bytes, &mut at) {
+                    for _name in 0..2 {
+                        at += leb(bytes, &mut at);
+                    }
+                    debug_assert_eq!(bytes[at], 0, "every import is a function");
+                    at += 1;
+                    leb(bytes, &mut at);
+                    imports += 1;
+                }
+            }
+            CODE => {
+                for _ in 0..leb(bytes, &mut at) {
+                    let size = leb(bytes, &mut at);
+                    out.push(at as u32);
+                    at += size;
+                }
+            }
+            _ => {}
+        }
+        at = end;
+    }
+    (imports, out)
+}
+
+/// The sections [`bodies`] reads, by id.
+const IMPORTS: u8 = 2;
+const CODE: u8 = 10;
 
 /// The payload of the custom section `name`. The walk trusts the bytes: the caller passes a
 /// module the engine validated or the compiler wrote.

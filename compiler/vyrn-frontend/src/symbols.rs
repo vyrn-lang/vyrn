@@ -3398,7 +3398,7 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
             let rule = (p.clause.as_ref())
                 .map(|e| format!(" where {}", crate::checker::pred_summary(e)))
                 .unwrap_or_default();
-            let most = effects_clause(&p.effects);
+            let most = effects_clause(p.effects.as_deref().unwrap_or_default());
             if i == 0 && p.name == "self" {
                 format!("{word}self: {ty}")
             } else {
@@ -3436,12 +3436,13 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
         .or_else(|| Some(rules_detail(f, f.rules.as_deref()?, sp)))
         .unwrap_or_default();
     format!(
-        "{} {}{}({}) -> {}{ensures}",
+        "{} {}{}({}) -> {}{ensures}{}",
         kw,
         say.name(&f.name),
         tp,
         params,
-        say.ty(&f.ret).to_string()
+        say.ty(&f.ret).to_string(),
+        effects_clause(&f.effects)
     )
 }
 
@@ -3515,7 +3516,7 @@ fn method_sig(m: &MethodSig, say: &Speech) -> String {
         })
         .collect();
     ps.extend(m.params.iter().enumerate().map(|(i, t)| {
-        let most = effects_clause(&m.param_effects[i]);
+        let most = effects_clause(m.param_effects[i].as_deref().unwrap_or_default());
         let name = (m.names.get(i)).map_or_else(String::new, |n| format!("{n}: "));
         let held = m.param_caps.get(i).copied().unwrap_or(Capability::Read);
         format!("{name}{}", cap(held, format!("{}{most}", say.ty(t))))
@@ -3528,9 +3529,12 @@ fn method_sig(m: &MethodSig, say: &Speech) -> String {
     )
 }
 
-/// An `effects` clause after the type it bounds; empty for none.
-fn effects_clause(words: &Option<Vec<String>>) -> String {
-    (words.as_ref()).map_or_else(String::new, |w| format!(" effects {}", w.join(" + ")))
+/// An `effects` clause after the signature or type it bounds; empty for none.
+fn effects_clause(words: &[String]) -> String {
+    match words.is_empty() {
+        true => String::new(),
+        false => format!(" effects {}", words.join(" + ")),
+    }
 }
 
 fn method_types(m: &MethodSig) -> impl Iterator<Item = &Type> {

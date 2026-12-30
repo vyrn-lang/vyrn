@@ -1,0 +1,24 @@
+// `answer` gives `Empty` where `x` is 1, not 3.
+type At = { i: Int64 }
+
+type Missing = {}
+
+type Hit = At | Missing
+
+type Empty = {}
+
+type Answer = Empty | Hit
+
+fn answer(x: Int64) -> Answer where value == Empty ==> x == 3 {
+    if x == 1 {
+        return Empty
+    }
+    let a: Hit = At(x)
+    return a
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

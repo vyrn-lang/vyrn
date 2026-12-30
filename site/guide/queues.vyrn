@@ -1,6 +1,5 @@
 import { print } from "std/io"
 import { Deque } from "std/deque"
-import { Heap } from "std/heap"
 
 fn main() -> Int64 {
     let mut line = Deque.of(["Ana", "Ben"])
@@ -8,11 +7,5 @@ fn main() -> Int64 {
     line.pushFront("Dan")
     print(line.popFront() ?? "nobody")
     print("\{line.length} wait, \{line[0]} is next")
-
-    let mut sizes = Heap.of([30, 10, 20])
-    sizes.push(5)
-    while let Some(size) = sizes.pop() {
-        print(size)
-    }
     return 0
 }

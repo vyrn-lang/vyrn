@@ -36,6 +36,8 @@ wasmtime = { version = "51", default-features = false, features = [
     "parallel-compilation",
     # The sampler's view of a host call (`src/sampler.rs`).
     "call-hook",
+    # Breakpoints and the locals of a stopped program (`src/debugger.rs`).
+    "debug",
 ] }
 
 # `https://` for `std/fetch` on the embedded engine: TLS through rustls, its
@@ -56,6 +58,10 @@ socket2 = "0.6.7"
 # feature resolver. No code uses the crate, so nothing of it links into `vyrn`.
 # The same rustls and provider as above, so both hosts verify alike.
 rustls-ffi = { version = "=0.15.7", default-features = false, features = ["ring"] }
+
+# The prompt of `vyrn repl`: line editing, history and completion on a terminal of
+# each system.
+rustyline = { version = "19", default-features = false, features = ["with-file-history"] }
 
 [build-dependencies]
 webpki-root-certs = "1"

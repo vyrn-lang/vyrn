@@ -1,0 +1,23 @@
+fn small(x: Int64) -> Bool { return x < 9 }
+
+fn low(n: Int64 where small(value)) -> Int64 { return n }
+
+fn set(b: modify Bool) { b = true }
+
+fn grow(n: modify Int64) { n = 99 }
+
+fn find(n: Int64) -> Option<Int64> where value == None ==> small(n) {
+    return Some(n)
+}
+
+fn none(o: modify Option<Int64>) { o = None }
+
+/// `none` makes another `None` than the one `find` states something of.
+fn go(n: Int64) -> Int64 {
+    let mut o = find(n)
+    none(o)
+    match o { None => { return low(n) }, Some(_) => {} }
+    return 0
+}
+
+fn main() -> Int64 { return go(20) }

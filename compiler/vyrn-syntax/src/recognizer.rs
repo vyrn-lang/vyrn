@@ -98,7 +98,7 @@ const SKIPPED: &[&str] = &["SkimBody", "TestBody", "OwnBody"];
 const ROOT: &str = "Module";
 
 /// The other rules the host starts a run with.
-const ENTRIES: &[&str] = &["Type", "Block", "Quote"];
+const ENTRIES: &[&str] = &["Type", "Block", "Quote", "Item", "Stmt", "DeclStart"];
 
 /// Returns the Rust source of `g`'s syntactic rules, or why they do not lower.
 pub fn recognizer(g: &Grammar) -> Result<String, String> {

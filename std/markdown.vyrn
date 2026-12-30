@@ -1,0 +1,1601 @@
+/// Markdown to HTML, whole or while it is still being written.
+///
+///   let page = markdownHtml("# Shop\n\nOpen **today**.", plainLook())
+///
+/// It reads CommonMark, and GitHub's tables, task lists, `~~struck~~` text and bare
+/// addresses. The answer is safe to put on a page: HTML in the text is shown as text, and a
+/// link keeps its address only if the address is relative or its scheme is `http`, `https`,
+/// `mailto` or `tel`.
+///
+/// A `MarkdownLook` says how a page shows what Markdown leaves open: where a link leads, how
+/// code looks, and which heading is the first. `markdownBlocks` gives each block by itself. A
+/// page that receives a text in parts calls it for each part and replaces the blocks that
+/// differ. With `open`, it closes what the text has begun, so `**bo` is bold at once.
+///
+/// Of the 588 examples of CommonMark 0.31.2 outside its two sections on HTML, 565 give the
+/// specified HTML. The other 23 hold an HTML tag, a bare address, an address with another scheme
+/// such as `irc:`, an entity in the language of a block of code, or a label with a capital sharp s,
+/// or differ by one newline.
+
+import { assert, assertEq } from "std/assert"
+
+/// How a page shows what Markdown leaves open.
+export type MarkdownLook = {
+    /// The address of a link's target, or of an image's if the second argument is true.
+    export address: fn(String, Bool) -> String,
+    /// The HTML of a block of code, by its language, which may be "", and its text.
+    export code: fn(String, String) -> String,
+    /// How many levels a heading goes down: 1 makes `#` an `h2`, for a page that has an `h1`.
+    export under: Int64 where value >= 0 && value <= 5,
+}
+
+/// The look that changes nothing: each address as written, and code with no colours.
+export fn plainLook() -> MarkdownLook {
+    return MarkdownLook { address: (target, image) -> target.copy(), code: (lang, text) -> plainCode(lang, text), under: 0 }
+}
+
+/// A block of code with no colours.
+export fn plainCode(lang: String, text: String) -> String {
+    let mut out: Array<UInt8> = []
+    put(out, "<pre><code")
+    if lang != "" {
+        put(out, " class=\"language-")
+        putEscaped(out, lang, false)
+        put(out, "\"")
+    }
+    put(out, ">")
+    putEscaped(out, text, false)
+    put(out, "</code></pre>")
+    return String.fromBytesOr(out, "")
+}
+
+/// The text `md` as HTML.
+export fn markdownHtml(md: String, look: MarkdownLook) -> String {
+    return String.join(markdownBlocks(md, look), "")
+}
+
+/// One paragraph's `text` as HTML, without its `<p>`.
+export fn markdownLine(text: String, look: MarkdownLook) -> String {
+    let refs: Map<String, Target> = [:]
+    let mut out: Array<UInt8> = []
+    inlines(text, refs, look, false, out)
+    return String.fromBytesOr(out, "")
+}
+
+/// The HTML of each block of `md` that stands in no other. With `open`, the text is not at its
+/// end: its last block is shown as if what it has begun were closed, and a last line of marks
+/// alone waits for what follows it.
+export fn markdownBlocks(md: String, look: MarkdownLook, open: Bool = false) -> Array<String> {
+    let mut r = Reader { nodes: [noNode('D', 0 - 1)], tip: 0, refs: [:], at: 0, end: 0, col: 0, next: 0, nextCol: 0, blank: false, partial: false, depth: 0 }
+    let stop = if open { settled(md) } else { md.byteLength }
+    let mut at = 0
+    while at < stop {
+        let mut end = at
+        while end < stop && md[end] != '\n' {
+            end = end + 1
+        }
+        r.at = at
+        r.end = if end > at && md[end - 1] == '\r' { end - 1 } else { end }
+        r.col = 0
+        r.partial = false
+        takeLine(r, md)
+        at = end + 1
+    }
+    while r.tip >= 0 {
+        finish(r)
+    }
+    let mut out: Array<String> = []
+    let mut n = r.nodes[0].first
+    while n >= 0 {
+        let mut html: Array<UInt8> = []
+        nodeHtml(r, n, look, false, open && r.nodes[n].next < 0, html)
+        if html.length > 0 {
+            out.push(String.fromBytesOr(html, ""))
+        }
+        n = r.nodes[n].next
+    }
+    return out
+}
+
+/// How much of an unfinished text can be shown: all but a last line of marks alone.
+fn settled(md: String) -> Int64 {
+    let mut i = md.byteLength
+    while i > 0 && md[i - 1] != '\n' {
+        let b = md[i - 1]
+        if !(b == '-' || b == '=' || b == '*' || b == '_' || b == '#' || b == '`' || b == '~' || b == '|' || b == ':' || b == '>' || b == '+' || b == ' ') {
+            return md.byteLength
+        }
+        i = i - 1
+    }
+    return i
+}
+
+// ---- blocks ----
+
+/// A block. `kind` is one of D the document, Q a quotation, L a list, I an item of one,
+/// H a heading, R a rule, F fenced code, C indented code, P a paragraph, T a table, and X a
+/// paragraph that held only link definitions.
+type Node = {
+    kind: UInt8,
+    parent: Int64,
+    first: Int64,
+    last: Int64,
+    next: Int64,
+    text: Array<UInt8>,
+    // A fence's language, or a table's columns, a letter each.
+    info: String,
+    // A heading's level, a fence's length, or the number of a list's first item.
+    level: Int64,
+    // The byte a fence or a list's marker is made of.
+    mark: UInt8,
+    // The columns before a fence or a marker, and from there to an item's text.
+    offset: Int64,
+    padding: Int64,
+    // Whether the last line the block read was blank.
+    blank: Bool,
+    loose: Bool,
+}
+
+fn noNode(kind: UInt8, parent: Int64) -> Node {
+    return Node { kind: kind, parent: parent, first: 0 - 1, last: 0 - 1, next: 0 - 1, text: [], info: "", level: 0, mark: 0, offset: 0, padding: 0, blank: false, loose: false }
+}
+
+/// Where a link leads, and its title.
+type Target = { url: String, title: String }
+
+/// The blocks read so far, of which `tip` is the innermost open one, and a place in a line.
+type Reader = {
+    nodes: Array<Node>,
+    tip: Int64,
+    refs: Map<String, Target>,
+    at: Int64,
+    end: Int64,
+    // The column of `at`: a tab goes to the next multiple of 4.
+    col: Int64,
+    // The first byte from `at` that is no blank, and its column.
+    next: Int64,
+    nextCol: Int64,
+    blank: Bool,
+    // Whether `at` is inside a tab of which some columns are read.
+    partial: Bool,
+    // How many quotations and lists are open.
+    depth: Int64,
+}
+
+/// Quotations and lists nest this deep. Past it their marks are text, so no text makes the
+/// writer below call itself without end.
+fn deepest() -> Int64 {
+    return 64
+}
+
+fn isBlank(b: UInt8) -> Bool {
+    return b == ' ' || b == '\t'
+}
+
+fn look(r: modify Reader, src: String) {
+    let mut i = r.at
+    let mut c = r.col
+    while i < r.end && isBlank(src[i]) {
+        c = if src[i] == '\t' { c + 4 - c % 4 } else { c + 1 }
+        i = i + 1
+    }
+    r.next = i
+    r.nextCol = c
+    r.blank = i == r.end
+}
+
+/// Moves `count` columns on.
+fn skip(r: modify Reader, src: String, count: Int64) {
+    let mut left = count
+    while left > 0 && r.at < r.end {
+        if src[r.at] == '\t' {
+            let wide = 4 - r.col % 4
+            r.partial = wide > left
+            let step = if r.partial { left } else { wide }
+            r.col = r.col + step
+            r.at = if r.partial { r.at } else { r.at + 1 }
+            left = left - step
+        } else {
+            r.partial = false
+            r.at = r.at + 1
+            r.col = r.col + 1
+            left = left - 1
+        }
+    }
+}
+
+fn toNext(r: modify Reader) {
+    r.at = r.next
+    r.col = r.nextCol
+    r.partial = false
+}
+
+/// Adds the rest of the line to the innermost block.
+fn addRest(r: modify Reader, src: String) {
+    let mut from = r.at
+    if r.partial {
+        from = from + 1
+        let mut n = 4 - r.col % 4
+        while n > 0 {
+            r.nodes[r.tip].text.push(' ')
+            n = n - 1
+        }
+    }
+    while from < r.end {
+        r.nodes[r.tip].text.push(src[from])
+        from = from + 1
+    }
+    r.nodes[r.tip].text.push('\n')
+}
+
+fn holds(parent: UInt8, kid: UInt8) -> Bool {
+    return if parent == 'L' { kid == 'I' } else { (parent == 'D' || parent == 'Q' || parent == 'I') && kid != 'I' }
+}
+
+fn addNode(r: modify Reader, kind: UInt8) {
+    while !holds(r.nodes[r.tip].kind, kind) {
+        finish(r)
+    }
+    let n = r.nodes.length
+    let last = r.nodes[r.tip].last
+    r.nodes.push(noNode(kind, r.tip))
+    if last >= 0 {
+        r.nodes[last].next = n
+    } else {
+        r.nodes[r.tip].first = n
+    }
+    r.nodes[r.tip].last = n
+    r.tip = n
+    r.depth = r.depth + if kind == 'Q' || kind == 'L' { 1 } else { 0 }
+}
+
+/// Closes the innermost open block.
+fn finish(r: modify Reader) {
+    let n = r.tip
+    let kind = r.nodes[n].kind
+    if kind == 'P' {
+        takeDefinitions(r, n)
+    } else if kind == 'C' {
+        // Blank lines at the end are no code.
+        let mut end = r.nodes[n].text.length
+        let mut i = end
+        while i > 0 && (isBlank(r.nodes[n].text[i - 1]) || r.nodes[n].text[i - 1] == '\n') {
+            i = i - 1
+            end = if r.nodes[n].text[i] == '\n' { i + 1 } else { end }
+        }
+        while r.nodes[n].text.length > end {
+            r.nodes[n].text.pop()
+        }
+    } else if kind == 'L' {
+        let mut item = r.nodes[n].first
+        while item >= 0 {
+            let more = r.nodes[item].next >= 0
+            let mut kid = r.nodes[item].first
+            let mut loose = more && endsBlank(r, item)
+            while kid >= 0 {
+                loose = loose || (more || r.nodes[kid].next >= 0) && endsBlank(r, kid)
+                kid = r.nodes[kid].next
+            }
+            r.nodes[n].loose = r.nodes[n].loose || loose
+            item = r.nodes[item].next
+        }
+    }
+    r.depth = r.depth - if kind == 'Q' || kind == 'L' { 1 } else { 0 }
+    r.tip = r.nodes[n].parent
+}
+
+fn endsBlank(r: Reader, from: Int64) -> Bool {
+    let mut n = from
+    while n >= 0 {
+        if r.nodes[n].blank {
+            return true
+        }
+        n = if r.nodes[n].kind == 'L' || r.nodes[n].kind == 'I' { r.nodes[n].last } else { 0 - 1 }
+    }
+    return false
+}
+
+fn closeTo(r: modify Reader, n: Int64) {
+    while r.tip != n {
+        finish(r)
+    }
+}
+
+/// How many of the byte `b` stand from `at` to the end of the line.
+fn runOf(r: Reader, src: String, at: Int64, b: UInt8) -> Int64 {
+    let mut n = 0
+    while at + n < r.end && src[at + n] == b {
+        n = n + 1
+    }
+    return n
+}
+
+fn onlyBlanks(r: Reader, src: String, from: Int64) -> Bool {
+    let mut i = from
+    while i < r.end && isBlank(src[i]) {
+        i = i + 1
+    }
+    return i == r.end
+}
+
+/// Whether the line goes on in the block `n`: 1 if it does, 0 if not, and 2 if it closes it.
+fn goesOn(r: modify Reader, src: String, n: Int64) -> Int64 {
+    let kind = r.nodes[n].kind
+    let indent = r.nextCol - r.col
+    if kind == 'L' {
+        return 1
+    }
+    if kind == 'Q' {
+        if indent > 3 || r.blank || src[r.next] != '>' {
+            return 0
+        }
+        toNext(r)
+        skip(r, src, 1)
+        if r.at < r.end && isBlank(src[r.at]) {
+            skip(r, src, 1)
+        }
+        return 1
+    }
+    if kind == 'I' {
+        if r.blank {
+            toNext(r)
+            return if r.nodes[n].first < 0 { 0 } else { 1 }
+        }
+        let inner = r.nodes[n].offset + r.nodes[n].padding
+        if indent < inner {
+            return 0
+        }
+        skip(r, src, inner)
+        return 1
+    }
+    if kind == 'F' {
+        let ticks = runOf(r, src, r.next, r.nodes[n].mark)
+        if indent <= 3 && ticks >= r.nodes[n].level && onlyBlanks(r, src, r.next + ticks) {
+            return 2
+        }
+        let mut i = r.nodes[n].offset
+        while i > 0 && r.at < r.end && isBlank(src[r.at]) {
+            skip(r, src, 1)
+            i = i - 1
+        }
+        return 1
+    }
+    if kind == 'C' {
+        if indent >= 4 {
+            skip(r, src, 4)
+        } else if r.blank {
+            toNext(r)
+        } else {
+            return 0
+        }
+        return 1
+    }
+    return if (kind == 'P' || kind == 'T') && !r.blank { 1 } else { 0 }
+}
+
+fn takeLine(r: modify Reader, src: String) {
+    let mut at = 0
+    let mut going = true
+    while going && r.nodes[at].last >= 0 && isOpen(r, r.nodes[at].last) {
+        let kid = r.nodes[at].last
+        look(r, src)
+        let on = goesOn(r, src, kid)
+        if on == 2 {
+            closeTo(r, kid)
+            finish(r)
+            return
+        }
+        going = on == 1
+        at = if going { kid } else { at }
+    }
+    // Each block that begins on this line, from the outside in.
+    let whole = r.tip == at
+    let mut begins = !(r.nodes[at].kind == 'F' || r.nodes[at].kind == 'C')
+    let mut started = false
+    while begins {
+        look(r, src)
+        let kind = begin(r, src, at)
+        if kind == 0 {
+            toNext(r)
+            begins = false
+        } else {
+            at = r.tip
+            started = true
+            begins = kind == 'Q' || kind == 'I'
+        }
+    }
+    if !whole && !started && !r.blank && r.nodes[r.tip].kind == 'P' {
+        // The line goes on a paragraph whose marks it leaves out.
+        addRest(r, src)
+        return
+    }
+    if !started {
+        closeTo(r, at)
+    }
+    let kind = r.nodes[at].kind
+    if r.blank && r.nodes[at].last >= 0 {
+        r.nodes[r.nodes[at].last].blank = true
+    }
+    let blank = r.blank && kind != 'Q' && kind != 'F' && !(kind == 'I' && r.nodes[at].first < 0 && started)
+    let mut up = at
+    while up >= 0 {
+        r.nodes[up].blank = blank
+        up = r.nodes[up].parent
+    }
+    if kind == 'P' || kind == 'C' || (kind == 'T' || kind == 'F') && !started {
+        addRest(r, src)
+    } else if !r.blank && (kind == 'D' || kind == 'Q' || kind == 'I' || kind == 'L') {
+        addNode(r, 'P')
+        toNext(r)
+        addRest(r, src)
+    }
+}
+
+fn isOpen(r: Reader, n: Int64) -> Bool {
+    let mut up = r.tip
+    while up > n {
+        up = r.nodes[up].parent
+    }
+    return up == n
+}
+
+/// Begins the block the rest of the line starts with, in the block `at`, and returns its kind,
+/// or 0 if the rest starts none.
+fn begin(r: modify Reader, src: String, at: Int64) -> UInt8 {
+    if r.blank {
+        return 0
+    }
+    let b = src[r.next]
+    let kind = r.nodes[at].kind
+    let indent = r.nextCol - r.col
+    if indent > 3 {
+        if r.nodes[r.tip].kind == 'P' || kind == 'T' {
+            return 0
+        }
+        skip(r, src, 4)
+        closeTo(r, at)
+        addNode(r, 'C')
+        return 'C'
+    }
+    if b == '>' && r.depth < deepest() {
+        closeTo(r, at)
+        toNext(r)
+        skip(r, src, 1)
+        if r.at < r.end && isBlank(src[r.at]) {
+            skip(r, src, 1)
+        }
+        addNode(r, 'Q')
+        return 'Q'
+    }
+    let same = runOf(r, src, r.next, b)
+    if b == '#' && same <= 6 && (r.next + same == r.end || isBlank(src[r.next + same])) {
+        closeTo(r, at)
+        addNode(r, 'H')
+        let mut end = r.end
+        while end > r.next + same && isBlank(src[end - 1]) {
+            end = end - 1
+        }
+        let mut close = end
+        while close > r.next + same && src[close - 1] == '#' {
+            close = close - 1
+        }
+        end = if close == r.next + same || isBlank(src[close - 1]) { close } else { end }
+        r.nodes[r.tip].level = same
+        r.nodes[r.tip].text = bytes(src.substring(r.next + same, if end < r.next + same { r.next + same } else { end }).trim())
+        return 'H'
+    }
+    if (b == '`' || b == '~') && same >= 3 {
+        let info = src.substring(r.next + same, r.end).trim()
+        if b == '~' || !info.contains("`") {
+            closeTo(r, at)
+            addNode(r, 'F')
+            r.nodes[r.tip].mark = b
+            r.nodes[r.tip].level = same
+            r.nodes[r.tip].offset = indent
+            r.nodes[r.tip].info = plain(info.substring(0, info.indexOf(" ") ?? info.byteLength))
+            return 'F'
+        }
+    }
+    if kind == 'P' && r.tip == at {
+        if (b == '=' || b == '-') && onlyBlanks(r, src, r.next + same) {
+            takeDefinitions(r, at)
+            if r.nodes[at].kind == 'P' {
+                r.nodes[at].kind = 'H'
+                r.nodes[at].level = if b == '=' { 1 } else { 2 }
+                return 'H'
+            }
+            r.nodes[at].kind = 'P'
+        }
+        let columns = columnsOf(src.substring(r.next, r.end))
+        if columns != "" {
+            // The last line alone is read here: a long paragraph has a row of dashes after each line.
+            let head = lastLine(r.nodes[at].text)
+            if cellsOf(textFrom(r.nodes[at].text, head)).length == columns.byteLength {
+                if head == 0 {
+                    r.nodes[at].kind = 'T'
+                } else {
+                    let text = String.fromBytesOr(r.nodes[at].text, "")
+                    r.nodes[at].text = bytes(text.substring(0, head))
+                    addNode(r, 'T')
+                    r.nodes[r.tip].text = bytes(text.substring(head, text.byteLength).trim() + "\n")
+                }
+                r.nodes[r.tip].info = columns
+                // The row of dashes is read, and is no row.
+                r.at = r.end
+                return 'H'
+            }
+        }
+    }
+    if (b == '*' || b == '-' || b == '_') && isRule(r, src, b) {
+        closeTo(r, at)
+        addNode(r, 'R')
+        return 'R'
+    }
+    return if beginItem(r, src, at) { 'I' } else { 0 }
+}
+
+/// Where the last line of `text` starts. A newline at the end of `text` starts none.
+fn lastLine(text: Array<UInt8>) -> Int64 {
+    let mut i = text.length
+    while i > 0 && isBlank(text[i - 1]) || i > 0 && text[i - 1] == '\n' {
+        i = i - 1
+    }
+    while i > 0 && text[i - 1] != '\n' {
+        i = i - 1
+    }
+    return i
+}
+
+fn textFrom(text: Array<UInt8>, from: Int64) -> String {
+    let mut out: Array<UInt8> = []
+    let mut i = from
+    while i < text.length {
+        out.push(text[i])
+        i = i + 1
+    }
+    return String.fromBytesOr(out, "").trim()
+}
+
+fn isRule(r: Reader, src: String, b: UInt8) -> Bool {
+    let mut n = 0
+    let mut i = r.next
+    while i < r.end {
+        if src[i] == b {
+            n = n + 1
+        } else if !isBlank(src[i]) {
+            return false
+        }
+        i = i + 1
+    }
+    return n >= 3
+}
+
+fn beginItem(r: modify Reader, src: String, at: Int64) -> Bool {
+    let b = src[r.next]
+    let indent = r.nextCol - r.col
+    let inText = r.nodes[at].kind == 'P'
+    let mut wide = 0
+    let mut start = 0
+    let mut mark = b
+    if b == '*' || b == '-' || b == '+' {
+        wide = 1
+    } else {
+        while r.next + wide < r.end && wide < 9 && src[r.next + wide] >= '0' && src[r.next + wide] <= '9' {
+            start = start * 10 + Int64(src[r.next + wide] - '0')
+            wide = wide + 1
+        }
+        if wide == 0 || r.next + wide == r.end || (inText && start != 1) {
+            return false
+        }
+        mark = src[r.next + wide]
+        if mark != '.' && mark != ')' {
+            return false
+        }
+        wide = wide + 1
+    }
+    let after = r.next + wide
+    if after < r.end && !isBlank(src[after]) || (inText && onlyBlanks(r, src, after)) || r.depth >= deepest() {
+        return false
+    }
+    toNext(r)
+    skip(r, src, wide)
+    let from = r.at
+    let col = r.col
+    look(r, src)
+    let gap = r.nextCol - col
+    let mut padding = wide + gap
+    if gap > 4 || r.blank {
+        // Code in the item, or an item that starts empty: one blank belongs to the marker.
+        padding = wide + 1
+        if from < r.end {
+            skip(r, src, 1)
+        }
+    } else {
+        skip(r, src, gap)
+    }
+    closeTo(r, at)
+    if !(r.nodes[r.tip].kind == 'L' && r.nodes[r.tip].mark == mark) {
+        addNode(r, 'L')
+        r.nodes[r.tip].mark = mark
+        r.nodes[r.tip].level = start
+    }
+    addNode(r, 'I')
+    r.nodes[r.tip].offset = indent
+    r.nodes[r.tip].padding = padding
+    return true
+}
+
+// ---- tables ----
+
+/// The cells of a table's row. A `|` after a backslash is text.
+fn cellsOf(row: String) -> Array<String> {
+    let line = row.trim()
+    let mut out: Array<String> = []
+    let mut cell: Array<UInt8> = []
+    let mut i = if line.startsWith("|") { 1 } else { 0 }
+    while i < line.byteLength {
+        if line[i] == '\\' && i + 1 < line.byteLength && line[i + 1] == '|' {
+            cell.push('|')
+            i = i + 2
+            continue
+        }
+        if line[i] == '|' {
+            out.push(String.fromBytesOr(cell, "").trim())
+            cell = []
+        } else {
+            if line[i] == '\\' && i + 1 < line.byteLength {
+                cell.push('\\')
+                i = i + 1
+            }
+            cell.push(line[i])
+        }
+        i = i + 1
+    }
+    if !(line.endsWith("|") && cell.length == 0) {
+        out.push(String.fromBytesOr(cell, "").trim())
+    }
+    return out
+}
+
+/// The columns the row of dashes under a table's head names, a letter each: n, or l, c and r
+/// for one with a side. "" if `line` is no such row.
+fn columnsOf(line: String) -> String {
+    if !line.contains("|") && !line.contains(":") {
+        return ""
+    }
+    let mut out = ""
+    for cell in cellsOf(line) {
+        let left = cell.startsWith(":")
+        let right = cell.byteLength > 1 && cell.endsWith(":")
+        let from = if left { 1 } else { 0 }
+        let to = cell.byteLength - if right { 1 } else { 0 }
+        if to <= from {
+            return ""
+        }
+        let mut i = from
+        while i < to {
+            if cell[i] != '-' {
+                return ""
+            }
+            i = i + 1
+        }
+        out = out + if left && right { "c" } else if left { "l" } else if right { "r" } else { "n" }
+    }
+    return out
+}
+
+fn tableHtml(r: Reader, n: Int64, look: MarkdownLook, open: Bool, out: modify Array<UInt8>) {
+    let columns = r.nodes[n].info.copy()
+    let rows = String.fromBytesOr(r.nodes[n].text, "").trim().split("\n")
+    let mut line = 0
+    for row in rows {
+        let tag = if line == 0 { "th" } else { "td" }
+        put(out, if line == 0 { "<table><thead><tr>" } else if line == 1 { "<tbody><tr>" } else { "<tr>" })
+        let cells = cellsOf(row)
+        let mut c = 0
+        while c < columns.byteLength {
+            let side = columns[c]
+            put(out, "<" + tag + if side == 'l' { " class=\"left\">" } else if side == 'c' { " class=\"center\">" } else if side == 'r' { " class=\"right\">" } else { ">" })
+            if c < cells.length {
+                inlines(cells[c], r.refs, look, open && line == rows.length - 1 && c == cells.length - 1, out)
+            }
+            put(out, "</" + tag + ">")
+            c = c + 1
+        }
+        put(out, if line == 0 { "</tr></thead>" } else { "</tr>" })
+        line = line + 1
+    }
+    put(out, if line > 1 { "</tbody></table>" } else { "</table>" })
+}
+
+// ---- writing blocks ----
+
+fn put(out: modify Array<UInt8>, s: String) {
+    out.append(bytes(s))
+}
+
+/// Adds `s` with the marks of HTML written as entities. With `entities`, one that `s` holds
+/// stays, since Markdown reads them too.
+fn putEscaped(out: modify Array<UInt8>, s: String, entities: Bool) {
+    let mut i = 0
+    while i < s.byteLength {
+        let b = s[i]
+        if b == '&' && !(entities && entityEnd(s, i) > 0) {
+            put(out, "&amp;")
+        } else if b == '<' {
+            put(out, "&lt;")
+        } else if b == '>' {
+            put(out, "&gt;")
+        } else if b == '"' {
+            put(out, "&quot;")
+        } else {
+            out.push(b)
+        }
+        i = i + 1
+    }
+}
+
+fn nodeHtml(r: Reader, n: Int64, look: MarkdownLook, tight: Bool, open: Bool, out: modify Array<UInt8>) {
+    let kind = r.nodes[n].kind
+    if kind == 'P' || kind == 'H' {
+        let text = String.fromBytesOr(r.nodes[n].text, "").trim()
+        let level = r.nodes[n].level + look.under
+        let tag = if kind == 'P' { "p" } else { "h" + (if level > 6 { 6 } else { level }).toString() }
+        let bare = kind == 'P' && tight
+        if !bare {
+            put(out, "<" + tag + ">")
+        }
+        let task = kind == 'P' && r.nodes[r.nodes[n].parent].kind == 'I' && r.nodes[r.nodes[n].parent].first == n && text.byteLength > 3 && text[0] == '[' && text[2] == ']' && isBlank(text[3]) && (text[1] == ' ' || text[1] == 'x' || text[1] == 'X')
+        if task {
+            put(out, if text[1] == ' ' { "<input type=\"checkbox\" disabled aria-label=\"To do\"> " } else { "<input type=\"checkbox\" checked disabled aria-label=\"Done\"> " })
+        }
+        inlines(if task { text.substring(4, text.byteLength) } else { text }, r.refs, look, open, out)
+        if !bare {
+            put(out, "</" + tag + ">")
+        }
+    } else if kind == 'R' {
+        put(out, "<hr>")
+    } else if kind == 'F' || kind == 'C' {
+        let write = look.code
+        put(out, write(r.nodes[n].info, String.fromBytesOr(r.nodes[n].text, "")))
+    } else if kind == 'T' {
+        tableHtml(r, n, look, open, out)
+    } else if kind != 'X' {
+        let ordered = r.nodes[n].mark == '.' || r.nodes[n].mark == ')'
+        let tag = if kind == 'Q' { "blockquote" } else if kind == 'I' { "li" } else if ordered { "ol" } else { "ul" }
+        put(out, "<" + tag)
+        if kind == 'L' && ordered && r.nodes[n].level != 1 {
+            put(out, " start=\"" + r.nodes[n].level.toString() + "\"")
+        }
+        put(out, ">")
+        let close = kind == 'I' && !r.nodes[r.nodes[n].parent].loose
+        let mut kid = r.nodes[n].first
+        while kid >= 0 {
+            nodeHtml(r, kid, look, close, open && r.nodes[kid].next < 0, out)
+            kid = r.nodes[kid].next
+        }
+        put(out, "</" + tag + ">")
+    }
+}
+
+// ---- link definitions ----
+
+/// Takes the link definitions off the start of the paragraph `n`.
+fn takeDefinitions(r: modify Reader, n: Int64) {
+    if r.nodes[n].text.length == 0 || r.nodes[n].text[0] != '[' {
+        return
+    }
+    let text = String.fromBytesOr(r.nodes[n].text, "")
+    let mut at = 0
+    let mut more = true
+    while more {
+        let next = definition(text, at, r.refs)
+        more = next > at
+        at = if more { next } else { at }
+    }
+    if at > 0 {
+        let rest = text.substring(at, text.byteLength)
+        r.nodes[n].kind = if rest.trim() == "" { 'X' } else { 'P' }
+        r.nodes[n].text = bytes(rest)
+    }
+}
+
+/// Reads one definition at `at` into `refs` and returns where it ends, or -1.
+fn definition(s: String, at: Int64, refs: modify Map<String, Target>) -> Int64 {
+    let shut = labelEnd(s, at)
+    if shut < 0 || shut + 1 >= s.byteLength || s[shut + 1] != ':' {
+        return 0 - 1
+    }
+    let name = labelKey(s.substring(at + 1, shut))
+    let from = gapEnd(s, shut + 2)
+    let to = urlEnd(s, from)
+    if to < 0 || name == "" {
+        return 0 - 1
+    }
+    let mut end = lineEnd(s, to)
+    let mut title = ""
+    let quote = gapEnd(s, to)
+    let close = if quote > to { titleEnd(s, quote) } else { 0 - 1 }
+    if close > 0 && lineEnd(s, close) > 0 {
+        title = plain(s.substring(quote + 1, close - 1))
+        end = lineEnd(s, close)
+    }
+    if end < 0 {
+        return 0 - 1
+    }
+    if !refs.has(name) {
+        refs[name] = Target { url: urlText(s, from, to), title: title }
+    }
+    return end
+}
+
+/// The byte after the line `at` is in if only blanks are left of it, or -1.
+fn lineEnd(s: String, at: Int64) -> Int64 {
+    let mut i = at
+    while i < s.byteLength && isBlank(s[i]) {
+        i = i + 1
+    }
+    return if i == s.byteLength { i } else if s[i] == '\n' { i + 1 } else { 0 - 1 }
+}
+
+/// The `]` that closes the label at `at`, or -1.
+fn labelEnd(s: String, at: Int64) -> Int64 {
+    if at >= s.byteLength || s[at] != '[' {
+        return 0 - 1
+    }
+    let mut i = at + 1
+    while i < s.byteLength && i < at + 1001 {
+        if s[i] == ']' {
+            return i
+        }
+        if s[i] == '[' {
+            return 0 - 1
+        }
+        i = i + if s[i] == '\\' { 2 } else { 1 }
+    }
+    return 0 - 1
+}
+
+/// The name of a label: case and the width of its gaps do not matter.
+fn labelKey(s: String) -> String {
+    let mut out: Array<UInt8> = []
+    let mut gap = false
+    let mut i = 0
+    while i < s.byteLength {
+        if isBlank(s[i]) || s[i] == '\n' {
+            gap = out.length > 0
+        } else {
+            if gap {
+                out.push(' ')
+            }
+            gap = false
+            out.push(s[i])
+        }
+        i = i + 1
+    }
+    return String.fromBytesOr(out, "").toLower()
+}
+
+/// The first byte from `at` that is no blank, over one end of a line at most.
+fn gapEnd(s: String, at: Int64) -> Int64 {
+    let mut i = at
+    let mut lines = 0
+    while i < s.byteLength && (isBlank(s[i]) || s[i] == '\n' && lines == 0) {
+        lines = lines + if s[i] == '\n' { 1 } else { 0 }
+        i = i + 1
+    }
+    return i
+}
+
+/// Where the address at `at` ends, or -1 if there is none.
+fn urlEnd(s: String, at: Int64) -> Int64 {
+    let mut i = at
+    if i < s.byteLength && s[i] == '<' {
+        i = i + 1
+        while i < s.byteLength && s[i] != '\n' && s[i] != '<' {
+            if s[i] == '>' {
+                return i + 1
+            }
+            i = i + if s[i] == '\\' { 2 } else { 1 }
+        }
+        return 0 - 1
+    }
+    let mut deep = 0
+    while i < s.byteLength && s[i] > ' ' {
+        if s[i] == '\\' && i + 1 < s.byteLength && isMark(s[i + 1]) {
+            i = i + 1
+        } else if s[i] == '(' {
+            deep = deep + 1
+            if deep > 32 {
+                return 0 - 1
+            }
+        } else if s[i] == ')' {
+            if deep == 0 {
+                break
+            }
+            deep = deep - 1
+        }
+        i = i + 1
+    }
+    return if i == at || deep > 0 { 0 - 1 } else { i }
+}
+
+fn urlText(s: String, from: Int64, to: Int64) -> String {
+    return plain(if s[from] == '<' { s.substring(from + 1, to - 1) } else { s.substring(from, to) })
+}
+
+/// Where the title at `at` ends, or -1 if there is none.
+fn titleEnd(s: String, at: Int64) -> Int64 {
+    if at >= s.byteLength || !(s[at] == '"' || s[at] == '\'' || s[at] == '(') {
+        return 0 - 1
+    }
+    let close: UInt8 = if s[at] == '(' { ')' } else { s[at] }
+    let mut i = at + 1
+    while i < s.byteLength {
+        if s[i] == close {
+            return i + 1
+        }
+        if s[i] == '(' && close == ')' {
+            return 0 - 1
+        }
+        i = i + if s[i] == '\\' { 2 } else { 1 }
+    }
+    return 0 - 1
+}
+
+// ---- text ----
+
+/// Whether `b` is one of ASCII's marks, which a backslash turns into text.
+fn isMark(b: UInt8) -> Bool {
+    return (b > ' ' && b < '0') || (b > '9' && b < 'A') || (b > 'Z' && b < 'a') || (b > 'z' && b < 127)
+}
+
+/// `s` without the backslashes before its marks.
+fn plain(s: String) -> String {
+    let mut out: Array<UInt8> = []
+    let mut i = 0
+    while i < s.byteLength {
+        if s[i] == '\\' && i + 1 < s.byteLength && isMark(s[i + 1]) {
+            i = i + 1
+        }
+        out.push(s[i])
+        i = i + 1
+    }
+    return String.fromBytesOr(out, "")
+}
+
+/// Where the entity at `at` ends, such as `&amp;` or `&#8212;`, or 0.
+fn entityEnd(s: String, at: Int64) -> Int64 {
+    let mut i = at + 1
+    let number = i < s.byteLength && s[i] == '#'
+    let hex = number && i + 1 < s.byteLength && (s[i + 1] == 'x' || s[i + 1] == 'X')
+    i = i + if hex { 2 } else if number { 1 } else { 0 }
+    let from = i
+    while i < s.byteLength && i - from < 32 && s[i] != ';' {
+        let b = s[i]
+        let digit = b >= '0' && b <= '9'
+        let letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+        if !(digit && (number || i > from) || letter && !number || hex && ((b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F'))) {
+            return 0
+        }
+        i = i + 1
+    }
+    let most = if hex { 6 } else if number { 7 } else { 32 }
+    return if i < s.byteLength && s[i] == ';' && i > from && i - from <= most { i + 1 } else { 0 }
+}
+
+/// Whether `word` stands in `s` at `at`.
+fn hasAt(s: String, at: Int64, word: String) -> Bool {
+    let mut i = 0
+    while i < word.byteLength {
+        if at + i >= s.byteLength || s[at + i] != word[i] {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+/// Whether a page may lead to `url`: it is relative, or its scheme is one that runs nothing.
+/// `&#58;` and `&colon;` are a `:` too.
+fn isSafe(url: String) -> Bool {
+    let mut i = 0
+    while i < url.byteLength {
+        let b = url[i]
+        if b == '/' || b == '?' || b == '#' {
+            return true
+        }
+        if b == ':' || hasAt(url, i, "&colon") || b == '&' && i + 1 < url.byteLength && url[i + 1] == '#' {
+            let low = url.toLower()
+            for scheme in ["http:", "https:", "mailto:", "tel:"] {
+                if low.startsWith(scheme) {
+                    return true
+                }
+            }
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+/// A part of a line: markup, text that is escaped when written, and markup again. `alt` is what
+/// an image in it is called.
+type Piece = { close: String, text: String, open: String, alt: String }
+
+/// A run of `*`, `_` or `~`: the piece it is, and how many of its marks are left.
+type Run = { piece: Int64, mark: UInt8, count: Int64, all: Int64, opens: Bool, closes: Bool, prev: Int64, next: Int64 }
+
+/// A `[` or `![` that may begin a link: its piece, where its text starts, and the runs before.
+type Bracket = { piece: Int64, from: Int64, image: Bool, active: Bool, runs: Int64, followed: Bool }
+
+/// What one line has so far. `last` is the last open run, or -1. `lastShut` is where the last `)`
+/// of the line is, or -1.
+type Line = { pieces: Array<Piece>, runs: Array<Run>, last: Int64, brackets: Array<Bracket>, lastShut: Int64 }
+
+fn textPiece(s: consume String) -> Piece {
+    return Piece { close: "", text: s, open: "", alt: "" }
+}
+
+fn markup(s: consume String) -> Piece {
+    return Piece { close: s, text: "", open: "", alt: "" }
+}
+
+/// Whether the character that ends before `at` is a blank (1), a mark (2) or neither (0).
+fn sortBefore(s: String, at: Int64) -> Int64 {
+    let mut i = at - 1
+    while i > 0 && s[i] >= 128 && s[i] < 192 {
+        i = i - 1
+    }
+    return if at == 0 { 1 } else { sortAt(s, i) }
+}
+
+fn sortAt(s: String, at: Int64) -> Int64 {
+    if at >= s.byteLength || s[at] <= ' ' {
+        return 1
+    }
+    let b = s[at]
+    if b < 128 {
+        return if isMark(b) { 2 } else { 0 }
+    }
+    let c: UInt8 = if at + 1 < s.byteLength { s[at + 1] } else { 0 }
+    let d: UInt8 = if at + 2 < s.byteLength { s[at + 2] } else { 0 }
+    if b == 0xC2 {
+        return if c == 0xA0 { 1 } else if c == 0xAA || c == 0xB5 || c == 0xBA { 0 } else { 2 }
+    }
+    if b == 0xE2 && c == 0x80 {
+        return if d < 0x8B || d == 0xA8 || d == 0xA9 || d == 0xAF { 1 } else { 2 }
+    }
+    // Currency signs, arrows, shapes, and the marks of Chinese and Japanese.
+    let sign = b == 0xE2 && c >= 0x82 && c <= 0xAF || b == 0xE3 && c == 0x80 && d > 0x80 && d < 0x92 || b == 0xEF && c == 0xBC && d < 0x90
+    return if sign { 2 } else { 0 }
+}
+
+fn inlines(s: String, refs: Map<String, Target>, look: MarkdownLook, open: Bool, out: modify Array<UInt8>) {
+    let mut l = Line { pieces: [], runs: [], last: 0 - 1, brackets: [], lastShut: s.lastIndexOf(")") ?? 0 - 1 }
+    // The last run of backticks of each length, so a search for one that is missing ends.
+    let mut ticksAt: Map<Int64, Int64> = [:]
+    let mut ticksKnown = false
+    let mut from = 0
+    let mut i = 0
+    while i < s.byteLength {
+        let b = s[i]
+        if b > '~' || (b >= 'a' && b <= 'z' && b != 'h' && b != 'w') || (b >= 'A' && b < '[') || b == ' ' || (b >= '0' && b < '<') {
+            i = i + 1
+            continue
+        }
+        let mut next = i + 1
+        if b == '\\' && next < s.byteLength && (isMark(s[next]) || s[next] == '\n') {
+            flush(l, s, from, i)
+            if s[next] == '\n' {
+                l.pieces.push(markup("<br>"))
+                from = next
+                i = next
+                continue
+            }
+            // The mark is a piece of its own, so `\&amp;` is no entity.
+            let mut mark: Array<UInt8> = []
+            putEscaped(mark, s.substring(next, next + 1), false)
+            l.pieces.push(Piece { close: String.fromBytesOr(mark, ""), text: "", open: "", alt: s.substring(next, next + 1) })
+            next = next + 1
+        } else if b == '\n' {
+            let mut end = i
+            while end > from && s[end - 1] == ' ' {
+                end = end - 1
+            }
+            flush(l, s, from, end)
+            l.pieces.push(if i - end >= 2 { markup("<br>") } else { markup("") })
+            l.pieces.push(textPiece("\n"))
+            while next < s.byteLength && isBlank(s[next]) {
+                next = next + 1
+            }
+        } else if b == '`' {
+            while next < s.byteLength && s[next] == '`' {
+                next = next + 1
+            }
+            let wide = next - i
+            if !ticksKnown {
+                noteTicks(s, i, ticksAt)
+                ticksKnown = true
+            }
+            let mut end = if (ticksAt[wide] ?? 0) >= next { closeOf(s, next, wide) } else { 0 - 1 }
+            let cut = end < 0 && open
+            end = if cut { s.byteLength } else { end }
+            if end < 0 {
+                i = next
+                continue
+            }
+            flush(l, s, from, i)
+            if end > next {
+                l.pieces.push(Piece { close: "<code>", text: spanText(s.substring(next, end)), open: "</code>", alt: "" })
+            }
+            next = if cut { end } else { end + wide }
+        } else if b == '*' || b == '_' || b == '~' {
+            while next < s.byteLength && s[next] == b {
+                next = next + 1
+            }
+            if b == '~' && next - i > 2 {
+                i = next
+                continue
+            }
+            flush(l, s, from, i)
+            addRun(l, s, i, next)
+        } else if b == '[' || (b == '!' && next < s.byteLength && s[next] == '[') {
+            flush(l, s, from, i)
+            next = if b == '!' { i + 2 } else { next }
+            if l.brackets.length > 0 {
+                l.brackets[l.brackets.length - 1].followed = true
+            }
+            l.brackets.push(Bracket { piece: l.pieces.length, from: next, image: b == '!', active: true, runs: l.last, followed: false })
+            l.pieces.push(textPiece(s.substring(i, next)))
+        } else if b == ']' {
+            flush(l, s, from, i)
+            next = closeBracket(l, s, i, refs, look, open)
+        } else if b == '<' || ((b == 'h' || b == 'w') && (i == 0 || s[i - 1] == '\n' || sortBefore(s, i) > 0 && s[i - 1] != '/' && s[i - 1] != '-' && s[i - 1] != '.')) {
+            let end = if b == '<' { angleEnd(s, i) } else { bareEnd(s, i) }
+            if end < 0 {
+                i = next
+                continue
+            }
+            flush(l, s, from, i)
+            let shown = if b == '<' { s.substring(i + 1, end - 1) } else { s.substring(i, end) }
+            let mail = b == '<' && !shown.contains(":")
+            let url = if mail { "mailto:" + shown } else if b == 'w' { "http://" + shown } else { shown.copy() }
+            l.pieces.push(Piece { close: linkTag(Target { url: url, title: "" }, look), text: shown, open: "</a>", alt: "" })
+            next = end
+        } else {
+            i = next
+            continue
+        }
+        from = next
+        i = next
+    }
+    flush(l, s, from, s.byteLength)
+    if open {
+        for bracket in l.brackets {
+            if bracket.active {
+                l.pieces[bracket.piece].text = ""
+            }
+        }
+    }
+    pairRuns(l, 0 - 1, open)
+    for p in l.pieces {
+        put(out, p.close)
+        // Code shows an entity as it is written.
+        putEscaped(out, p.text, p.close != "<code>")
+        put(out, p.open)
+    }
+}
+
+fn flush(l: modify Line, s: String, from: Int64, to: Int64) {
+    if to > from {
+        l.pieces.push(textPiece(s.substring(from, to)))
+    }
+}
+
+fn noteTicks(s: String, from: Int64, out: modify Map<Int64, Int64>) {
+    let mut i = from
+    while i < s.byteLength {
+        let start = i
+        while i < s.byteLength && s[i] == '`' {
+            i = i + 1
+        }
+        if i > start {
+            out[i - start] = start
+        } else {
+            i = i + 1
+        }
+    }
+}
+
+/// Where the next run of exactly `wide` backticks starts. There is one.
+fn closeOf(s: String, from: Int64, wide: Int64) -> Int64 {
+    let mut i = from
+    while i < s.byteLength {
+        let start = i
+        while i < s.byteLength && s[i] == '`' {
+            i = i + 1
+        }
+        if i - start == wide {
+            return start
+        }
+        i = if i == start { i + 1 } else { i }
+    }
+    return 0 - 1
+}
+
+/// The text of a code span: one blank inside each end goes, so a span can hold a backtick.
+fn spanText(s: String) -> String {
+    let one = s.replace("\n", " ")
+    let padded = one.byteLength > 2 && one.startsWith(" ") && one.endsWith(" ") && one.trim() != ""
+    return if padded { one.substring(1, one.byteLength - 1) } else { one }
+}
+
+fn addRun(l: modify Line, s: String, from: Int64, to: Int64) {
+    let mark = s[from]
+    let before = sortBefore(s, from)
+    let after = sortAt(s, to)
+    let left = after != 1 && (after != 2 || before > 0)
+    let right = before != 1 && (before != 2 || after > 0)
+    let word = mark == '_'
+    let n = l.runs.length
+    l.runs.push(Run { piece: l.pieces.length, mark: mark, count: to - from, all: to - from, opens: left && (!word || !right || before == 2), closes: right && (!word || !left || after == 2), prev: l.last, next: 0 - 1 })
+    if l.last >= 0 {
+        l.runs[l.last].next = n
+    }
+    l.last = n
+    l.pieces.push(textPiece(s.substring(from, to)))
+}
+
+fn dropRun(l: modify Line, n: Int64) {
+    let prev = l.runs[n].prev
+    let next = l.runs[n].next
+    if prev >= 0 {
+        l.runs[prev].next = next
+    }
+    if next >= 0 {
+        l.runs[next].prev = prev
+    } else {
+        l.last = prev
+    }
+}
+
+/// The tag `wide` marks stand for, without its `<`.
+fn tagOf(mark: UInt8, wide: Int64) -> String {
+    return if mark == '~' { "del>" } else if wide == 2 { "strong>" } else { "em>" }
+}
+
+fn wrap(l: modify Line, from: Int64, to: Int64, tag: String) {
+    l.pieces[from].open = "<" + tag + l.pieces[from].open
+    l.pieces[to].close = l.pieces[to].close + "</" + tag
+}
+
+fn useMarks(l: modify Line, n: Int64, wide: Int64) {
+    let left = l.runs[n].count - wide
+    let p = l.runs[n].piece
+    l.runs[n].count = left
+    l.pieces[p].text = l.pieces[p].text.substring(0, left)
+}
+
+/// Pairs the runs after the run `bottom`, and forgets them.
+fn pairRuns(l: modify Line, bottom: Int64, open: Bool) {
+    // For each sort of closing run, the run below which none opens it.
+    let mut floors: Array<Int64> = []
+    while floors.length < 18 {
+        floors.push(bottom)
+    }
+    let mut c = if bottom >= 0 { l.runs[bottom].next } else { l.last }
+    while bottom < 0 && c >= 0 && l.runs[c].prev >= 0 {
+        c = l.runs[c].prev
+    }
+    while c >= 0 {
+        let close = l.runs[c]
+        if !close.closes {
+            c = close.next
+            continue
+        }
+        let sort = (if close.mark == '*' { 0 } else if close.mark == '_' { 1 } else { 2 }) * 6 + close.all % 3 * 2 + if close.opens { 1 } else { 0 }
+        let mut o = close.prev
+        while o >= 0 && o != bottom && o != floors[sort] {
+            let begin = l.runs[o]
+            let odd = (close.opens || begin.closes) && close.all % 3 != 0 && (begin.all + close.all) % 3 == 0
+            if begin.mark == close.mark && begin.opens && !odd && (close.mark != '~' || begin.count == close.count) {
+                break
+            }
+            o = begin.prev
+        }
+        if o < 0 || o == bottom || o == floors[sort] {
+            floors[sort] = close.prev
+            if !close.opens {
+                dropRun(l, c)
+            }
+            c = close.next
+            continue
+        }
+        let wide = if close.mark == '~' { close.count } else if close.count >= 2 && l.runs[o].count >= 2 { 2 } else { 1 }
+        wrap(l, l.runs[o].piece, close.piece, tagOf(close.mark, wide))
+        useMarks(l, o, wide)
+        useMarks(l, c, wide)
+        l.runs[o].next = c
+        l.runs[c].prev = o
+        if l.runs[o].count == 0 {
+            dropRun(l, o)
+        }
+        if l.runs[c].count == 0 {
+            dropRun(l, c)
+            c = close.next
+        }
+    }
+    if open {
+        closeRuns(l)
+    }
+    l.last = bottom
+    if bottom >= 0 {
+        l.runs[bottom].next = 0 - 1
+    }
+}
+
+/// Closes the runs the text has begun, for a text that is not at its end.
+fn closeRuns(l: modify Line) {
+    let mut n = l.last
+    let ends = l.pieces.length - 1
+    while n >= 0 {
+        let run = l.runs[n]
+        if run.piece == ends {
+            // Nothing follows it: whether it opens or closes is not known.
+            l.pieces[run.piece].text = ""
+        } else if run.opens {
+            l.pieces.push(markup(""))
+            let mut left = run.count
+            while left > 0 {
+                let wide = if run.mark == '~' { left } else if left >= 2 { 2 } else { 1 }
+                wrap(l, run.piece, l.pieces.length - 1, tagOf(run.mark, wide))
+                useMarks(l, n, wide)
+                left = left - wide
+            }
+        }
+        n = run.prev
+    }
+}
+
+/// Reads the `]` at `at`, and returns where the text goes on.
+fn closeBracket(l: modify Line, s: String, at: Int64, refs: Map<String, Target>, look: MarkdownLook, open: Bool) -> Int64 {
+    let mut found: Option<Target> = None
+    let mut next = at + 1
+    if let Some(b) = l.brackets.pop() {
+        if b.active {
+            if next < s.byteLength && s[next] == '(' {
+                let from = gapEnd(s, next + 1)
+                let to = if from < s.byteLength && s[from] == ')' { from } else { urlEnd(s, from) }
+                if to >= 0 {
+                    let quote = gapEnd(s, to)
+                    let close = if quote > to { titleEnd(s, quote) } else { 0 - 1 }
+                    let end = if close > 0 { gapEnd(s, close) } else { quote }
+                    if end < s.byteLength && s[end] == ')' {
+                        found = Some(Target { url: if to > from { urlText(s, from, to) } else { "" }, title: if close > 0 { plain(s.substring(quote + 1, close - 1)) } else { "" } })
+                        next = end + 1
+                    }
+                }
+                if open && next == at + 1 && l.lastShut < next {
+                    // The address is still being written: the link shows its text alone.
+                    l.pieces[b.piece].text = ""
+                    return s.byteLength
+                }
+            }
+            if next == at + 1 {
+                let shut = labelEnd(s, next)
+                let named = shut > next + 1
+                if named || !b.followed {
+                    if let Some(t) = refs[labelKey(if named { s.substring(next + 1, shut) } else { s.substring(b.from, at) })] {
+                        found = Some(t.copy())
+                        next = if shut > 0 { shut + 1 } else { next }
+                    }
+                }
+            }
+            if let Some(t) = found {
+                pairRuns(l, b.runs, false)
+                if b.image {
+                    let mut said: Array<String> = []
+                    let mut each = b.piece + 1
+                    while each < l.pieces.length {
+                        said.push(l.pieces[each].alt + l.pieces[each].text)
+                        each = each + 1
+                    }
+                    while l.pieces.length > b.piece + 1 {
+                        l.pieces.pop()
+                    }
+                    let alt = String.join(said, "")
+                    l.pieces[b.piece] = Piece { close: imageTag(t, alt, look), text: "", open: "", alt: alt }
+                } else {
+                    l.pieces[b.piece] = markup(linkTag(t, look))
+                    l.pieces.push(markup("</a>"))
+                    // A link holds no other link.
+                    let mut i = l.brackets.length - 1
+                    while i >= 0 && l.brackets[i].active {
+                        if !l.brackets[i].image {
+                            l.brackets[i].active = false
+                        }
+                        i = i - 1
+                    }
+                }
+                return next
+            }
+        }
+    }
+    l.pieces.push(textPiece("]"))
+    return next
+}
+
+fn putAttribute(out: modify Array<UInt8>, name: String, value: String) {
+    put(out, " " + name + "=\"")
+    putEscaped(out, value, true)
+    put(out, "\"")
+}
+
+fn linkTag(t: Target, look: MarkdownLook) -> String {
+    let mut out = bytes("<a")
+    let address = look.address
+    if isSafe(t.url) {
+        putAttribute(out, "href", address(t.url, false))
+    }
+    if t.title != "" {
+        putAttribute(out, "title", t.title)
+    }
+    out.push('>')
+    return String.fromBytesOr(out, "")
+}
+
+fn imageTag(t: Target, alt: String, look: MarkdownLook) -> String {
+    let mut out = bytes("<img")
+    let address = look.address
+    if isSafe(t.url) {
+        putAttribute(out, "src", address(t.url, true))
+    }
+    putAttribute(out, "alt", alt)
+    if t.title != "" {
+        putAttribute(out, "title", t.title)
+    }
+    out.push('>')
+    return String.fromBytesOr(out, "")
+}
+
+/// Where the address in angle brackets at `at` ends, `<https://a.dev>` or `<a@b.dev>`, or -1.
+fn angleEnd(s: String, at: Int64) -> Int64 {
+    let mut i = at + 1
+    let mut colon = 0
+    let mut sign = 0
+    while i < s.byteLength && s[i] > ' ' && s[i] != '<' && s[i] != '>' {
+        colon = if s[i] == ':' && colon == 0 { i - at } else { colon }
+        sign = if s[i] == '@' && sign == 0 { i } else { sign }
+        i = i + 1
+    }
+    if i >= s.byteLength || s[i] != '>' {
+        return 0 - 1
+    }
+    let mut j = at + 1
+    let stop = if colon > 0 { at + colon } else { i }
+    while j < stop {
+        let b = s[j]
+        let letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+        let digit = b >= '0' && b <= '9'
+        if !(letter || digit || b == '+' || b == '.' || b == '-' || b == '@' && colon == 0 || b == '_' && colon == 0) || (colon > 0 && j == at + 1 && !letter) {
+            return 0 - 1
+        }
+        j = j + 1
+    }
+    return if colon > 2 && colon < 34 || colon == 0 && sign > at + 1 && sign < i - 1 { i + 1 } else { 0 - 1 }
+}
+
+/// Where the bare address at `at` ends, `https://a.dev/x` or `www.a.dev`, or -1. The marks that
+/// end a sentence are not part of it, and a `)` only if it closes a `(` of the address.
+fn bareEnd(s: String, at: Int64) -> Int64 {
+    let from = if hasAt(s, at, "https://") { at + 8 } else if hasAt(s, at, "http://") { at + 7 } else if hasAt(s, at, "www.") { at + 4 } else { 0 - 1 }
+    if from < 0 {
+        return 0 - 1
+    }
+    let mut end = from
+    let mut deep = 0
+    while end < s.byteLength && s[end] > ' ' && s[end] != '<' && s[end] != '`' && s[end] != '*' && s[end] != ']' {
+        deep = deep + if s[end] == '(' { 1 } else if s[end] == ')' { 0 - 1 } else { 0 }
+        end = end + 1
+    }
+    let mut trims = true
+    while trims && end > from {
+        let b = s[end - 1]
+        trims = b == '.' || b == ',' || b == ':' || b == ';' || b == '!' || b == '?' || b == '"' || b == '\'' || b == '_' || b == '~' || b == ')' && deep < 0
+        deep = deep + if trims && b == ')' { 1 } else { 0 }
+        end = if trims { end - 1 } else { end }
+    }
+    return if end > from { end } else { 0 - 1 }
+}
+
+// ---- tests ----
+
+fn html(md: String) -> String {
+    return markdownHtml(md, plainLook())
+}
+
+/// `md` as it stands while more of it is still to come.
+fn begun(md: String) -> String {
+    return String.join(markdownBlocks(md, plainLook(), true), "")
+}
+
+test "blocks nest, and a list is loose if a blank line parts its items" {
+    assertEq(html("# A\n\nb\nc\n\n- one\n  - two\n- three\n"), "<h1>A</h1><p>b\nc</p><ul><li>one<ul><li>two</li></ul></li><li>three</li></ul>")
+    assertEq(html("3. a\n\n4. b\n"), "<ol start=\"3\"><li><p>a</p></li><li><p>b</p></li></ol>")
+    assertEq(html("> a\nb\n>\n> - c\n"), "<blockquote><p>a\nb</p><ul><li>c</li></ul></blockquote>")
+    assertEq(html(""), "")
+    assertEq(html("```js\na < b\n\n"), "<pre><code class=\"language-js\">a &lt; b\n\n</code></pre>")
+}
+
+test "text is marked, and marks in code are text" {
+    assertEq(html("**a *b* `*c*`** ~~d~~ snake_case_name"), "<p><strong>a <em>b</em> <code>*c*</code></strong> <del>d</del> snake_case_name</p>")
+    assertEq(html("2 * 3 * 4 and `` a`b `` \\*no\\*"), "<p>2 * 3 * 4 and <code>a`b</code> *no*</p>")
+}
+
+test "GitHub's tables and task lists" {
+    assertEq(html("| a | b |\n|---|--:|\n| `x \\| y` | 2 |\n| z |\n"), "<table><thead><tr><th>a</th><th class=\"right\">b</th></tr></thead><tbody><tr><td><code>x | y</code></td><td class=\"right\">2</td></tr><tr><td>z</td><td class=\"right\"></td></tr></tbody></table>")
+    assertEq(html("text\na | b\n- | -\n"), "<p>text</p><table><thead><tr><th>a</th><th>b</th></tr></thead></table>")
+    assertEq(html("- [x] a\n- [ ] b\n"), "<ul><li><input type=\"checkbox\" checked disabled aria-label=\"Done\"> a</li><li><input type=\"checkbox\" disabled aria-label=\"To do\"> b</li></ul>")
+}
+
+test "a link leads where the page says, and its text says where" {
+    let look = MarkdownLook { address: (target, image) -> if image { "raw/" + target } else { "see/" + target }, code: (lang, text) -> "[" + lang + "]", under: 1 }
+    assertEq(markdownHtml("# T\n\n[a](b.md \"t\") ![c *d*](e.png) [r]\n\n```sh\nx\n```\n\n[r]: f\n", look), "<h2>T</h2><p><a href=\"see/b.md\" title=\"t\">a</a> <img src=\"raw/e.png\" alt=\"c d\"> <a href=\"see/f\">r</a></p>[sh]")
+    assertEq(html("See https://a.dev/x_(y). Or (www.b.dev)."), "<p>See <a href=\"https://a.dev/x_(y)\">https://a.dev/x_(y)</a>. Or (<a href=\"http://www.b.dev\">www.b.dev</a>).</p>")
+}
+
+test "no text runs a script" {
+    assertEq(html("<script>alert(1)</script>"), "<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>")
+    for url in ["javascript:alert(1)", "JaVaScRiPt:x", "javascript&colon;x", "java&#115;cript:x", "&#106;avascript&#58;x", "data:text/html,x", "javascript\\:x", "<java script:x>", "vbscript:x"] {
+        assertEq(html("[a](" + url + ")"), "<p><a>a</a></p>")
+        assertEq(html("[a]\n\n[a]: " + url), "<p><a>a</a></p>")
+    }
+    assertEq(html("[a](/x?b=c:d&e=\"f\")"), "<p><a href=\"/x?b=c:d&amp;e=&quot;f&quot;\">a</a></p>")
+    assertEq(html("```\"onload=x\ny\n```"), "<pre><code class=\"language-&quot;onload=x\">y\n</code></pre>")
+}
+
+test "what an unfinished text has begun is closed" {
+    assertEq(begun("say **bo"), "<p>say <strong>bo</strong></p>")
+    assertEq(begun("say ***a* b"), "<p>say <strong><em>a</em> b</strong></p>")
+    assertEq(begun("say **"), "<p>say </p>")
+    assertEq(begun("run `ls -"), "<p>run <code>ls -</code></p>")
+    assertEq(begun("see [the gui"), "<p>see the gui</p>")
+    assertEq(begun("see [the guide](https://a.de"), "<p>see the guide</p>")
+    assertEq(begun("- a\n- **b"), "<ul><li>a</li><li><strong>b</strong></li></ul>")
+    // A line of dashes could still become a rule, a heading's or a table's.
+    assertEq(begun("Title\n--"), "<p>Title</p>")
+    // Only the last block is unfinished.
+    assertEq(begun("a **b\n\nc *d"), "<p>a **b</p><p>c <em>d</em></p>")
+}
+
+test "each part of a text leaves the blocks before the last as they are" {
+    let md = "# Shop\n\nA **bold** [link](x.md) and `code`.\n\n1. one\n2. two\n\n   more\n\n| a | b |\n|--|--|\n| 1 | 2 |\n\n```js\nlet a = 1\n```\n\n> end *here*\n"
+    let whole = markdownBlocks(md, plainLook())
+    let mut n = 0
+    while n <= md.byteLength {
+        let part = markdownBlocks(md.substring(0, n), plainLook(), true)
+        let mut i = 0
+        while i < part.length - 1 {
+            assertEq(part[i], whole[i])
+            i = i + 1
+        }
+        n = n + 1
+    }
+}
+
+test "deep nesting is text past a limit" {
+    let mut deep = ""
+    let mut n = 0
+    while n < 5000 {
+        deep = deep + "> - "
+        n = n + 1
+    }
+    assert(html(deep + "x").contains("&gt; - x"))
+}
+
+test "an address with a letter of two bytes, and tables after long text, are read" {
+    assertEq(html("www.a.b\u{e9}"), "<p><a href=\"http://www.a.b\u{e9}\">www.a.b\u{e9}</a></p>")
+    assertEq(html("[a](abcde\u{e9})"), "<p><a href=\"abcde\u{e9}\">a</a></p>")
+    assertEq(html("one\na|b\n-|-\n1|2\n"), "<p>one</p><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>")
+}

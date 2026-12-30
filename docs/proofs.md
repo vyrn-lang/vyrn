@@ -46,9 +46,9 @@ An item is checked only with the pull request that did it and the file or comman
 - [x] Value-type constructors `T(x)` and `T?(x)`. #475 (`docs/language.md`, `Index<xs>?(i)`).
 - [x] `countbad.vyrn` refused. #448 (`compiler/vyrn-cli/tests/proved/core/countbad.vyrn`).
 - [x] B1, loop form. #458 (`examples/sumoddloop.vyrn`).
-- [ ] B4: binary search returns an index holding the target, or none exists. Open: `examples/search.vyrn` (#460) proves that the index it returns holds the target, not that none exists where it returns `None`.
+- [x] B4: binary search returns an index holding the target, or none exists (`examples/search.vyrn`).
 - [x] B5: `maxOf` over an array, with its loop invariant. #460 (`examples/maxof.vyrn`).
-- [ ] B6: a generic call's result carries its instance's clause (`stamp(redact(users), 7)`). Open: no root in `examples/` or the CLI tests holds the program (`git grep -n 'stamp(redact'`).
+- [x] B6: a generic call's result carries its instance's clause, `stamp(redact(users), 7)` (`examples/directory.vyrn`).
 - [ ] Houdini's facts become checked candidates. Open: `vcgen.rs` uses Houdini for its own candidates; the walk's facts in `elide.rs` are not candidates the kernel checks.
 
 ## Stage 5: facts as theorems
@@ -57,11 +57,11 @@ An item is checked only with the pull request that did it and the file or comman
 - [x] `std/option`'s clause intrinsics gone: clauses state array windows and variants by shape, for any case of any union. #482, #483, #484.
 - [x] `Map.get` over `Key<m>`. #441 (`std/map.vyrn`, `examples/mapkeys.vyrn`).
 - [x] `factcert` kernel-checks each fact the walk derives. #476, #481, #482.
-- [ ] B3: insertion sort over an array, in place with a `modify` parameter, returns a sorted permutation. Open: `examples/isort.vyrn` (#476) proves it over `List<Nat>` in the logic, not over the array program.
-- [ ] `perm` as a definition. Open: no `perm` in `std/` (`git grep -nwi perm std`).
+- [x] B3: insertion sort over an array, in place with a `modify` parameter, returns a sorted permutation (`examples/sortinplace.vyrn`).
+- [x] `perm` as a definition, with the theorem that a trade of two elements keeps it (`std/perm.vyrn`).
 - [ ] The `Map` model in std/logic as a list of distinct keys, and the `sameKeys` clause on `Map`'s `Mappable` impl. Open: no `sameKeys` in `std/`; `std/logic.vyrn` declares no `Map`.
 - [ ] `postulates.tsv` shrinks as std/logic gives builtins definitions. Open: 7 rows (`compiler/vyrn-cli/tests/pins/postulates.tsv`); no target set.
-- [ ] B7: a key proven present in a map, read without `Option`. Open: needs a check against `examples/mapkeys.vyrn`.
+- [x] B7: a key proven present in a map, read without `Option`, through a literal, a loop over the map, `map` and generic calls (`examples/keptkeys.vyrn`).
 
 ## Stage 6: editor
 
@@ -83,7 +83,7 @@ An item is checked only with the pull request that did it and the file or comman
 ## Erasure
 
 - [x] Theorems, `proof` blocks and logic-only values emit no wasm. #438 (`VYRN_WASM_MANIFEST=check`, the logic function rule in `docs/decisions.md`).
-- [x] Each example with a theorem or a `proof` block emits the module it emits with them blank (`compiler/vyrn-cli/tests/all/wasmhash.rs`, `theorems_and_proofs_emit_no_wasm`). 13 of the 16 do. A clause of the other 3, `search.vyrn`, `snocsorted.vyrn` and `sumoddloop.vyrn`, rests on the proof, so they are refused without it.
+- [x] Each example with a theorem or a `proof` block emits the module it emits with them blank (`compiler/vyrn-cli/tests/all/wasmhash.rs`, `theorems_and_proofs_emit_no_wasm`). 13 of the 17 do. A clause of the other 4, `search.vyrn`, `snocsorted.vyrn`, `sortinplace.vyrn` and `sumoddloop.vyrn`, rests on the proof, so they are refused without it.
 
 ## End state
 

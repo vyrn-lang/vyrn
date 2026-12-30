@@ -7,16 +7,24 @@ order: 1
 
 ## Example {#example}
 
-With `href`, the component renders an `<a>`, which can be opened in a new tab. Without it, it renders a `<button>`.
-
 [SaveButton](../../demos/SaveButton.vyx)
+
+1. `variant="outline" href=` With `href`, the component renders an `<a>`, which can be opened in a new tab. Without it, it renders a `<button>`.
+2. `color="error" variant="soft"` The values come from the [theme](/vyx/theming.html).
 
 ## Props {#props}
 
-The values of `color`, `variant` and `size` come from the [theme](/vyx/theming.html).
+An unknown colour, variant or size is a compile error.
 
 [Button](../../../std/uikit/Button.vyx)
 
 ## Open something {#open}
 
-`popover="id"` opens and closes the popover with that id. `command` and `target` send a command to another element, for example `command="close" target="terms"` to close the dialog `terms`. Both are features of the browser and need no script.
+A button can open another element of the page by its id. No script is needed.
+
+```vyx
+<Button popover="sizes">Sizes</Button>
+<Button command="close" target="terms">Close</Button>
+```
+
+The first button opens and closes the popover with the id `sizes`. The second closes the dialog with the id `terms`.

@@ -13,6 +13,6 @@ The content of the tag is the middle part. The elements for the header and the f
 
 ## Props {#props}
 
-`Card` has no props, only the slots `head` and `foot` and the content of the tag.
+The header and the footer are slots, because they can contain other components.
 
 [Card](../../../std/uikit/Card.vyx)

@@ -1,0 +1,19 @@
+// The copy of a value that holds a type with an `impl Copy` of its own need not
+// equal its receiver, so it shows no clause that says so.
+type Tag = { n: Int64, s: String }
+
+impl Copy for Tag {
+    fn copy(self) -> Tag {
+        return Tag { n: self.n + 1, s: "" }
+    }
+}
+
+type Box = { tag: Tag }
+
+fn again(b: Box) -> Box where value == b {
+    return b.copy()
+}
+
+fn main() -> Int64 {
+    return again(Box { tag: Tag { n: 1, s: "a" } }).tag.n
+}

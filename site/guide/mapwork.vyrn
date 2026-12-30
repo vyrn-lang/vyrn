@@ -2,10 +2,6 @@ import { print } from "std/io"
 
 type Seat = { row: Int64, letter: String }
 
-impl Eq for Seat {}
-
-impl Hashable for Seat {}
-
 fn countWords(text: String) -> Map<String, Int64> {
     let mut counts: Map<String, Int64> = [:]
     for word in text.splitWhitespace() {

@@ -1,0 +1,26 @@
+// A return before the loop leaves the array as it came, in no order, so the
+// proof of the clause fails.
+import { Asc, sorted } from "std/order"
+
+fn clear(xs: modify Array<Int64>, skip: Bool) -> Unit where xs.length == old(xs.length) && sorted<Asc<Int64>>(xs) {
+    if skip {
+        return
+    }
+    let mut i = 0
+    while i < xs.length where 0 <= i && all(k in 0..i, xs[k] == 0) {
+        xs[i] = 0
+        i = i + 1
+    }
+} proof {
+    case result => omega
+}
+
+fn least(xs: Array<Int64> where sorted<Asc<Int64>>(value)) -> Int64 {
+    return if xs.length > 0 { xs[0] } else { 0 }
+}
+
+fn main() -> Int64 {
+    let mut xs = [3, 1, 2]
+    clear(xs, true)
+    return least(xs)
+}

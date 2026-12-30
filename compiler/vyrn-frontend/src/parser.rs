@@ -740,24 +740,29 @@ fn applied(op: BinOp, place: Expr, value: Expr, line: usize) -> Expr {
 
 /// Binds each operand of an index in the place `e` that a second reading would
 /// evaluate again, root first, so `xs[next()] += 1` calls `next` once: `e`
-/// reads the name, which `once` binds. A name, a field of one and a constant
-/// stay as written.
-fn hoist_operands(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) {
+/// reads the name, which `once` binds. A constant stays as written, and so do a
+/// name and a field of one, unless an index after it is bound (`later`): in
+/// `g[k][next()] += 1`, `next` may change `k`.
+fn hoist_operands(e: &mut Expr, later: bool, line: usize, once: &mut Vec<Stmt>) {
+    fn constant(e: &Expr) -> bool {
+        matches!(e, Expr::Int(..) | Expr::Str(..) | Expr::Byte(..))
+    }
     fn still(e: &Expr) -> bool {
         match e {
-            Expr::Var { .. } | Expr::Int(..) | Expr::Str(..) | Expr::Byte(..) => true,
+            Expr::Var { .. } => true,
             Expr::Field { expr, .. } => still(expr),
-            _ => false,
+            _ => constant(e),
         }
     }
     match e {
-        Expr::Field { expr, .. } => hoist_operands(expr, line, once),
+        Expr::Field { expr, .. } => hoist_operands(expr, later, line, once),
         Expr::Call { args, .. } => {
             let [root, index] = &mut args[..] else { return };
-            hoist_operands(root, line, once);
-            if !still(index) {
+            let later_or_here = later || !still(index);
+            hoist_operands(root, later_or_here, line, once);
+            if later_or_here && !constant(index) {
                 // No name a source spells, and one per place, line and operand.
-                let name = format!("@at{line}_{}", once.len());
+                let name = format!("{}at{line}_{}", crate::project::OPERAND, once.len());
                 let read = Expr::var(&name, line);
                 once.push(Stmt::let_(name, std::mem::replace(index, read), line));
             }
@@ -771,7 +776,7 @@ fn hoist_operands(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) {
 /// untouched, where `e` is no such call.
 fn stored(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) -> Option<Stmt> {
     let place = write_back(e)?;
-    hoist_operands(place, line, once);
+    hoist_operands(place, false, line, once);
     let step = store_target(place);
     let root = match place {
         Expr::Var { name, id, .. } => Some((name.clone(), Id::at(id.col()))),
@@ -887,6 +892,7 @@ fn build(
         log_sink: LogSink::Stderr,
         // The loader fills this once every module is linked.
         surface_shadows: std::collections::HashSet::new(),
+        keyed: false,
         host: Host::default(),
         module_hashes: std::collections::BTreeMap::new(),
         units: 0,
@@ -900,6 +906,7 @@ fn build(
         given: Default::default(),
         session: Default::default(),
         lazy: None,
+        entered: Box::default(),
         seen: Default::default(),
         unclosed: Default::default(),
         islands: Default::default(),
@@ -914,6 +921,7 @@ fn build(
         b.at += 1;
     }
     std::mem::take(&mut b.consts).release();
+    program.keyed = b.keyed;
     (program, bodies)
 }
 
@@ -970,6 +978,8 @@ struct Build<'a> {
     /// member of a type one's bound. A declaration pushes its binder's and
     /// truncates them as it closes.
     consts: Params,
+    /// [`Program::keyed`].
+    keyed: bool,
 }
 
 /// The parameters [`Build::consts`] holds: each name's span in one buffer, so
@@ -1102,6 +1112,7 @@ impl<'a> Build<'a> {
             extra_stmts: Vec::new(),
             cases: 0,
             consts: Params::lease(),
+            keyed: false,
         }
     }
 
@@ -1121,6 +1132,7 @@ impl<'a> Build<'a> {
             extra_stmts: Vec::new(),
             cases: 0,
             consts: Params::default(),
+            keyed: false,
         }
     }
 
@@ -2086,6 +2098,7 @@ impl<'a> Build<'a> {
             places,
             proofs,
             derived: false,
+            implied: false,
             module: None,
             line,
             col,
@@ -2193,6 +2206,7 @@ impl<'a> Build<'a> {
         } else {
             (Type::Unit, None, Default::default())
         };
+        let effects = self.effects().unwrap_or_default();
         let body = match intrinsic {
             true => {
                 self.eat_semi();
@@ -2227,7 +2241,7 @@ impl<'a> Build<'a> {
                 is_mut: false,
                 caller_line: false,
                 is_intrinsic: intrinsic,
-                effects: Vec::new(),
+                effects,
                 proof: Vec::new(),
                 annotations: Vec::new(),
                 rules: None,
@@ -2922,7 +2936,7 @@ impl<'a> Build<'a> {
         }
     }
 
-    /// `fn name<...>(params) -> Ret { body }`, of `impl owner { .. }` where
+    /// `fn name<...>(params) -> Ret effects a + b { body }`, of `impl owner { .. }` where
     /// `owner` is given with its home key, which names the function
     /// ([`owned_name`]). With `skipped`, the recognizer skimmed the body.
     fn function(
@@ -2950,6 +2964,7 @@ impl<'a> Build<'a> {
             false => Type::Unit,
         };
         let (clause_bounds, ret_clause) = self.where_clause();
+        let effects = self.effects().unwrap_or_default();
         let body = self.skimmable_block((line, col), start, skips, bodies);
         let proof = self.proof_block();
         self.consts.close(mark);
@@ -2976,7 +2991,7 @@ impl<'a> Build<'a> {
             is_mut: false,
             caller_line: false,
             is_intrinsic: false,
-            effects: Vec::new(),
+            effects,
             proof,
             annotations,
             rules: None,
@@ -3227,6 +3242,7 @@ impl<'a> Build<'a> {
             true => self.type_(),
             false => Type::Unit,
         };
+        let effects = self.effects().unwrap_or_default();
         let body = match exported {
             true => self.block(),
             false => {
@@ -3259,7 +3275,7 @@ impl<'a> Build<'a> {
             is_mut: false,
             caller_line: false,
             is_intrinsic: false,
-            effects: Vec::new(),
+            effects,
             proof: Vec::new(),
             annotations: Vec::new(),
             rules: None,
@@ -3460,6 +3476,8 @@ impl<'a> Build<'a> {
             // rule, because a validated string type resolves to `String` only there.
             "Map" => {
                 let (key, val) = two(self);
+                self.keyed |=
+                    !crate::prelude::built_in(crate::prelude::Role::Hashable.name(), &key);
                 Type::map(key, val)
             }
             // Compile-time transformers.
@@ -3547,6 +3565,7 @@ impl<'a> Build<'a> {
             doc: None,
             module: None,
             line,
+            held: None,
         }
     }
 
@@ -3921,7 +3940,7 @@ impl<'a> Build<'a> {
             let op = self.store_op();
             let mut once = Vec::new();
             if op.is_some() {
-                hoist_operands(&mut e, line, &mut once);
+                hoist_operands(&mut e, false, line, &mut once);
             }
             let Some((id, name, base, leaf)) = store_target(&e) else {
                 unreachable!("the recognizer lets a store through after a place")
@@ -4449,6 +4468,7 @@ impl<'a> Build<'a> {
             let first = self.expr();
             if self.eat(&Tok::Colon) {
                 let first_val = self.expr();
+                self.keyed |= !matches!(first, Expr::Int(..) | Expr::Str(..));
                 let mut entries = vec![(first, first_val)];
                 while !self.eat(&Tok::RBracket) {
                     self.eat(&Tok::Comma);
@@ -4577,8 +4597,10 @@ impl<'a> Build<'a> {
             extra_stmts: Vec::new(),
             cases: 0,
             consts: std::mem::take(&mut self.consts),
+            keyed: self.keyed,
         };
         let e = sub.expr();
+        self.keyed = sub.keyed;
         self.aliases = sub.aliases;
         self.consts = sub.consts;
         e
@@ -6197,7 +6219,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
             }
         }
         let once = body("rows[f()][i + 1].x += g()");
-        for (name, times) in [("f", 1), ("g", 1), ("@at1_0", 3), ("@at1_1", 3)] {
+        for (name, times) in [("f", 1), ("g", 1), ("@pat1_0", 3), ("@pat1_1", 3)] {
             let found = once.matches(&format!("{name:?}")).count();
             assert_eq!(found, times, "{name}: {once}");
         }

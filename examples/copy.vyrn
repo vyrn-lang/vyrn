@@ -16,6 +16,12 @@ type Counted = { name: String, count: Int64 }
 
 type Note = Blank | Text | Counted
 
+type Chapter = { title: String, parts: Array<Outline>, index: Map<String, Outline> }
+
+type Outline = Text | Chapter
+
+type Held<T> = { v: T }
+
 fn built(s: String) -> String {
     return s + "!"
 }
@@ -137,13 +143,23 @@ fn handles() {
     print(numbers[h])
 }
 
-fn declaredCopies() {
+fn recursive() {
     let mut fs: Array<JsonField> = []
     fs.push(JsonField { key: built("k"), value: JStr(built("v")) })
     let doc: Json = JObj(fs)
     let clone = doc.copy()
     print(emit(doc))
     print(emit(clone))
+    let mut book = Chapter { title: built("book"), parts: [Text { value: built("intro") }], index: [:] }
+    book.index[built("a")] = Chapter { title: built("inner"), parts: [], index: [:] }
+    let mut other = book.copy()
+    print(other == book)
+    other.parts[0] = Text { value: built("changed") }
+    other.index[built("b")] = Text { value: built("more") }
+    print(book)
+    print(other)
+    let held = Held { v: Held { v: built("deep") } }
+    print(held.copy())
 }
 
 fn twice<T>(x: T) -> Array<T> {
@@ -161,7 +177,7 @@ fn main() -> Int64 {
     records()
     sums()
     handles()
-    declaredCopies()
+    recursive()
     let numbers = twice(9)
     print(numbers[0] + numbers[1])
     let words = twice(built("word"))

@@ -599,12 +599,8 @@ const ROWS: &[Row] = &[
         today: Shape::Steady,
         why: "the type is in an INJECTED module. `std/json` is linked by \
               the `toJson` desugar rather than by an import, and the linker renames its every \
-              declaration by prefix — so the type key this row's bindings carry is \
-              `json$Json`, and its declared `Copy` has to be keyed by the renamed spelling too. \
-              It is: the impl \
-              method follows its TYPE's rename, and `rewrite_module_refs` rewrites the impl \
-              HEAD, so one link has one key. The row also runs the composition of the \
-              structural release and a declared copy: a copy \
+              declaration by prefix. `Json` refers to itself, so its release and its copy are \
+              each a walk that calls itself: a copy \
               shares nothing, so the tree and its copy are released once each. It builds one \
               object of two ~900-byte Strings a turn, copies it, and emits both — a leak \
               grows it, and a double free traps rather than reading steady, which is why \
@@ -3192,6 +3188,180 @@ import { print } from "std/io"
     );
 }
 
+// A copy calls the `impl Copy` of each part of the value that has one (here it
+// adds 100 to `id`), at any depth, and each value it makes is released once.
+#[test]
+fn a_copy_calls_the_impl_of_each_part() {
+    let src = r#"type R = { id: Int64, s: String }
+
+impl Owned for R {
+    fn release(consume self) {
+        live = live - 1
+    }
+}
+
+impl Copy for R {
+    fn copy(self) -> R {
+        return made(self.id + 100, "\{self.s}+")
+    }
+}
+
+let mut live = 0
+
+fn made(id: Int64, s: String) -> R {
+    live = live + 1
+    return R { id: id, s: s.copy() }
+}
+
+type Id = { n: Int64 }
+
+impl Copy for Id {
+    fn copy(self) -> Id { return Id { n: self.n + 1 } }
+}
+
+type Held<T> = { v: T }
+
+impl<T> Copy for Held<T> {
+    fn copy(self) -> Held<T> {
+        print("held")
+        return Held { v: self.v.copy() }
+    }
+}
+
+type Deep = { h: Held<Int64>, t: Held<String>, id: Id }
+type Hall = { r: R, t: String }
+type Wall = { kind: "wall", w: String, r: R, o: Option<Id> }
+type Side = Hall | Id | Wall
+type Tree<A> = Nil | Node<A>
+type Nil = {}
+type Node<A> = { v: A, l: Tree<A>, r: Tree<A> }
+
+impl Copy for Wall {
+    fn copy(self) -> Wall {
+        return Wall { kind: "wall", w: "\{self.kind} \{self.w}", r: self.r.copy(), o: None }
+    }
+}
+
+fn sum(t: Tree<Id>) -> Int64 {
+    return match t { Nil => 0, Node { v, l, r } => v.n + sum(l) + sum(r) }
+}
+
+fn say(s: Side) {
+    match s {
+        Hall { r, t } => print("hall \{r.id} \{t}"),
+        Id { n } => print("id \{n}"),
+        Wall { w, r, o } => print("\{w} \{r.id} \{o == None}"),
+    }
+}
+
+fn width(h: Hall) -> Int64 { return h.r.id }
+
+fn keep(h: consume Hall) -> fn() -> Int64 { return () -> width(h) }
+
+fn twice<T>(x: T) -> T { return x.copy() }
+
+fn parts() {
+    let h = Hall { r: made(1, "a"), t: "t" }
+    let g = h.copy()
+    print("\{g.r.id} \{g.r.s} \{g.t} \{h.r.id}")
+    let xs = [made(2, "b"), made(3, "c")]
+    let ys = xs.copy()
+    print("\{ys[0].id} \{ys[1].s}")
+    let mut zs: Array<R> = [made(9, "z")]
+    zs.copyFrom(xs)
+    print("\{zs.length} \{zs[1].id}")
+    let some = Some(made(4, "d")).copy()
+    print(match some { Some(r) => r.id, None => 0 })
+    let mut m: Map<String, R> = [:]
+    m["k"] = made(5, "e")
+    let n = m.copy()
+    print(match n["k"] { Some(r) => r.id, None => 0 })
+    print(twice(h).r.id)
+    let deep = Deep { h: Held { v: 7 }, t: Held { v: "s" }, id: Id { n: 1 } }.copy()
+    print("\{deep.h.v} \{deep.t.v} \{deep.id.n}")
+    let sides: Array<Side> = [
+        Hall { r: made(6, "f"), t: "u" },
+        Id { n: 1 },
+        Wall { kind: "wall", w: "w", r: made(7, "g"), o: Some(Id { n: 1 }) },
+    ]
+    for s in sides.copy() { say(s) }
+    let nil: Tree<Id> = Nil {}
+    let t: Tree<Id> = Node { v: Id { n: 10 }, l: Node { v: Id { n: 20 }, l: Nil {}, r: Nil {} }, r: nil }
+    print("\{sum(t)} \{sum(t.copy())}")
+    let f = keep(Hall { r: made(8, "h"), t: "" })
+    let fs = [f]
+    let gs = fs.copy()
+    let k = gs[0]
+    print(k())
+}
+
+fn main() -> Int64 {
+    parts()
+    print(live)
+    return 0
+}
+import { print } from "std/io"
+"#;
+    let want = "101 a+ t 1\n102 c+\n2 103\n104\n105\n101\nheld\nheld\n7 s 2\n\
+                hall 106 u\nid 2\nwall w 107 true\n30 32\n208\n0\n";
+    assert_eq!(audited_run("copyparts", src), (Some(0), want.to_string()));
+}
+
+// The keys a map hands out, and the one a tally inserts, are copies too.
+#[test]
+fn a_maps_keys_are_copied_by_their_impl() {
+    let src = r#"type Tag = { n: Int64, s: String }
+
+impl Copy for Tag {
+    fn copy(self) -> Tag { return Tag { n: self.n + 1, s: "\{self.s}+" } }
+}
+
+type Key = { tag: Tag }
+
+fn main() -> Int64 {
+    let mut m: Map<Key, Int64> = [:]
+    m[Key { tag: Tag { n: 1, s: "a" } }] = 5
+    for k in m { print("\{k.tag.n} \{k.tag.s} \{m.has(k)}") }
+    let mut t: Map<Key, Int64> = [:]
+    let key = Key { tag: Tag { n: 1, s: "b" } }
+    t.tally(key, 1)
+    print(t.has(key))
+    return 0
+}
+import { print } from "std/io"
+"#;
+    assert_eq!(
+        audited_run("copykeys", src),
+        (Some(0), "2 a+ false\nfalse\n".to_string())
+    );
+}
+
+// The check a fact would have removed runs where an `impl Copy` answers another
+// value: a copy, and what a closure keeps.
+#[test]
+fn a_copied_part_keeps_the_checks_of_its_receiver() {
+    let head = r#"import { print } from "std/io"
+type S = { xs: Array<Int64> }
+impl Copy for S { fn copy(self) -> S { return S { xs: [] } } }
+type H = { s: S, k: String }
+fn size(h: H) -> Int64 { return h.s.xs.length }
+fn keep(h: consume H, i: Int64) -> fn() -> Int64 {
+    if 0 <= i && i < h.s.xs.length { return () -> size(h) + h.s.xs[i] }
+    return () -> 0
+}
+fn main() -> Int64 {
+    let h = H { s: S { xs: [1, 2, 3] }, k: "k" }
+"#;
+    for tail in [
+        "    let i = 2\n    if i < h.s.xs.length { print(h.copy().s.xs[i]) }\n    return 0\n}\n",
+        "    let f = keep(h, 2)\n    print(f())\n    return 0\n}\n",
+    ] {
+        let (code, out) = audited_run("copychecks", &format!("{head}{tail}"));
+        assert_eq!(code, Some(1), "{tail}");
+        assert_eq!(out, "error: array index 2 out of bounds\n", "{tail}");
+    }
+}
+
 // A `?` in a later operand leaves before the consumer of the earlier ones runs,
 // so its failure exit releases what they hold: a receiver taken for a
 // write-back, a key, an argument, a part of a literal, an operand in a join arm.
@@ -3796,4 +3966,648 @@ fn main() -> Int64 {
 "#;
     let want = "new\n50\nnew\n8 4100\nin place\n9\nnew\nin place\n5\n";
     assert_eq!(audited_run("opview", src), (Some(0), want.to_string()));
+}
+
+/// What each program of [`PAYLOADS`] starts with: unions of its own that hold a function
+/// value, and the functions the shapes share.
+const PAYLOAD_HEAD: &str = r#"import { print } from "std/io"
+type Run = { f: fn(Int64) -> Int64 }
+type Both = { n: Int64, f: fn(Int64) -> Int64, g: fn(Int64) -> Int64, s: String }
+type Quiet = { why: String }
+type Act = Run | Both | Quiet
+type Slot = { w: Option<fn(Int64) -> Int64>, k: Int64 }
+type Late = { v: lazy String, n: Int64 }
+type Idle = {}
+type Page = Late | Idle
+
+let mut held: Option<fn(Int64) -> Int64> = None
+
+fn adds(s: String) -> fn(Int64) -> Int64 { return x -> x + s.byteLength }
+fn ran(w: Option<fn(Int64) -> Int64>) -> Int64 { return match w { Some(f) => f(1), None => 0 } }
+fn act(a: Act) -> Int64 {
+    return match a { Run(f) => f(1), Both(n, f, g, s) => f(n) + g(n), Quiet(q) => q.byteLength }
+}
+fn made(s: String, ok: Bool) -> Result<fn(Int64) -> Int64, String> {
+    if ok { return Ok(adds(s)) }
+    return Err("no \{s}")
+}
+fn tried(s: String) -> Result<Int64, String> {
+    let f = made(s, true)?
+    return Ok(f(2))
+}
+"#;
+
+/// A shape that holds a two-word payload, what its program adds to [`PAYLOAD_HEAD`], the body of
+/// its `main` and what it prints.
+const PAYLOADS: &[(&str, &str, &str, &str)] = &[
+    (
+        "a local",
+        "",
+        r#"let w: Option<fn(Int64) -> Int64> = Some(x -> x + t.byteLength)"#,
+        "",
+    ),
+    (
+        "a store in a loop",
+        "",
+        r#"let mut w: Option<fn(Int64) -> Int64> = None
+    for i in 0..1000 { let s = "\{i}"  w = Some(x -> x + s.byteLength) }
+    print(ran(w))"#,
+        "4\n",
+    ),
+    (
+        "module state",
+        "",
+        r#"for i in 0..12 { let s = "\{i}"  held = Some(x -> x + s.byteLength) }
+    print(ran(held))
+    held = None"#,
+        "3\n",
+    ),
+    (
+        "a field",
+        "",
+        r#"let mut r = Slot { w: Some(adds(t)), k: 1 }
+    r.w = Some(adds("\{123}"))
+    let c = r.copy()
+    print(ran(r.w) + ran(c.w))"#,
+        "8\n",
+    ),
+    (
+        "an array",
+        "",
+        r#"let mut xs: Array<Option<fn(Int64) -> Int64>> = [None]
+    xs.push(Some(adds(t)))
+    xs[0] = Some(adds("\{12}"))
+    xs[0] = Some(adds("\{123}"))
+    print(ran(xs[0]) + ran(xs[1]))
+    let last = xs.pop()"#,
+        "14\n",
+    ),
+    (
+        "a map",
+        "",
+        r#"let mut m: Map<String, Option<fn(Int64) -> Int64>> = [:]
+    m["k"] = Some(adds(t))
+    m["k"] = Some(adds("\{123}"))
+    print(m.length)"#,
+        "1\n",
+    ),
+    (
+        "a copy",
+        "",
+        r#"let w = Some(adds(t))
+    let c = w.copy()
+    print(ran(w) + ran(c))"#,
+        "20\n",
+    ),
+    (
+        "an `Option` in an `Option`",
+        "",
+        r#"let w = Some(Some(adds(t)))
+    let c = w.copy()
+    print(match c { Some(i) => ran(i), None => 0 })"#,
+        "10\n",
+    ),
+    (
+        "a `Result`",
+        "",
+        r#"let a = made(t, true)
+    let b = made(t, false)
+    print(match b { Ok(f) => 0, Err(m) => m.byteLength })
+    print(match tried(t) { Ok(n) => n, Err(m) => 0 })"#,
+        "12\n11\n",
+    ),
+    (
+        "a union of the program's own",
+        "",
+        r#"let a: Act = Run { f: adds(t) }
+    let mut b: Act = Both { n: 1, f: adds(t), g: adds(t), s: "\{5}" }
+    let c = b.copy()
+    b = Quiet { why: "\{1234}" }
+    print(act(a) + act(b) + act(c))"#,
+        "34\n",
+    ),
+    (
+        "a `lazy` field",
+        "",
+        r#"let p: Page = Late { v: () -> "\{t}x", n: 1 }"#,
+        "",
+    ),
+    (
+        "a body that waits",
+        r#"import { sleep } from "std/task"
+fn waited(f: consume fn(Int64) -> Int64) -> Int64 {
+    let h: Option<fn(Int64) -> Int64> = Some(f)
+    await sleep(1)
+    let c = h.copy()
+    await sleep(1)
+    return ran(h) + ran(c)
+}
+"#,
+        r#"print(await waited(adds(t)))"#,
+        "20\n",
+    ),
+    (
+        "a result of another thread",
+        r#"import { parMap } from "std/par"
+"#,
+        r#"let mut ns: Array<Int64> = []
+    for i in 0..5000 { ns.push(i) }
+    let mut sum = 0
+    for w in parMap(ns, n -> Some(adds("\{n}"))) { sum += ran(w) }
+    print(sum)"#,
+        "23890\n",
+    ),
+    (
+        "a record of two numbers with a `release`",
+        r#"type Door = { a: Int64, b: Int64 }
+
+impl Owned for Door {
+    fn release(consume self) { print("shut \{self.a}") }
+}
+"#,
+        r#"let mut d: Option<Door> = Some(Door { a: 1, b: 0 })
+    d = None
+    let e: Option<Door> = Some(Door { a: 2, b: 0 })
+    print("end")"#,
+        "shut 1\nend\nshut 2\n",
+    ),
+];
+
+/// A payload that rides in a union as two words is released and copied by its own type, whatever
+/// the union and wherever it lies.
+#[test]
+fn a_payload_of_two_words_is_released_and_copied() {
+    let dir = common::scratch("two-words");
+    for (shape, top, body, want) in PAYLOADS {
+        let file = dir.join("s.vyrn");
+        let source = format!(
+            "{PAYLOAD_HEAD}{top}\nfn main() -> Int64 {{\n    let t = \"captured\\{{1}}\"\n    {body}\n    return 0\n}}\n"
+        );
+        prints(&file, &source, shape, want);
+    }
+}
+
+/// Runs `source` as `file` under the leak check: it prints `want` and nothing else.
+fn prints(file: &Path, source: &str, shape: &str, want: &str) {
+    std::fs::write(file, source).unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_vyrn"))
+        .env("VYRN_LEAK_CHECK", "1")
+        .arg("run")
+        .arg(file)
+        .output()
+        .expect("vyrn run");
+    let out = String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(
+        (run.status.code(), out.as_str(), err.as_ref()),
+        (Some(0), want, ""),
+        "{shape}"
+    );
+}
+
+/// A container whose `at` reads its index more than once, so a call written as
+/// the index is bound where the element is read.
+const INDEX_HEAD: &str = r#"import { print } from "std/io"
+
+type Kept = { xs: Array<Int64> }
+
+impl Index for Kept {
+    fn at(read self, i: Array<Int64>) -> read Int64 { return self.xs[i[0] * i.length] }
+}
+
+type Names = { xs: Array<String> }
+
+impl Index for Names {
+    fn at(read self, i: Array<Int64>) -> read String { return self.xs[i[0] * i.length] }
+}
+
+type Pair = { a: Int64, b: Int64 }
+
+fn arr(n: Int64) -> Array<Int64> { return [n] }
+
+fn some(n: Int64) -> Option<Int64> { return if n < 0 { None } else { Some(n) } }
+"#;
+
+/// Each place that runs an expression on one path only: its name, the
+/// statements of `main` and what they print.
+const PATHS: &[(&str, &str, &str)] = &[
+    (
+        "the right side of `&&` and `||`",
+        r#"for c in [true, false] {
+        let or = c || (k[arr(1)] == 6 && k[arr(2)] == 7)
+        print("\{c && k[arr(0)] == 5} \{or}")
+    }"#,
+        "true true\nfalse true\n",
+    ),
+    (
+        "the condition of a `while`",
+        r#"let mut i = 0
+    while i < 9 && k[arr(i)] != 7 { i += 1 }
+    while k[arr(i)] != 5 { i -= 1 }
+    print(i)"#,
+        "0\n",
+    ),
+    (
+        "an `if` value",
+        r#"for c in [true, false] {
+        let x = if c { k[arr(0)] } else { k[arr(1)] }
+        let s = if c { names[arr(0)] } else { "none" }
+        print("\{x} \{s}")
+    }"#,
+        "5 ab\n6 none\n",
+    ),
+    (
+        "an arm of a `match` on a union",
+        r#"for n in [1, -1] {
+        let x = match some(n) { Some(i) => k[arr(i)], None => k[arr(0)] }
+        print("\{x} \{some(n) ?? k[arr(2)]}")
+    }"#,
+        "6 1\n5 7\n",
+    ),
+    (
+        "an arm of a `match` on a number",
+        r#"for n in 0..4 {
+        let x = match n { 0 => k[arr(0)], 1 | 2 => k[arr(1)], _ => k[arr(2)] }
+        let y = match n { _ => k[arr(2)] }
+        print("\{x} \{y}")
+    }"#,
+        "5 7\n6 7\n6 7\n7 7\n",
+    ),
+    (
+        "the arm of a `match` on a record",
+        r#"let p = Pair { a: 0, b: 1 }
+    let x = match p { Pair { a, b } => k[arr(a)] + k[arr(b)] }
+    print(x)"#,
+        "11\n",
+    ),
+    (
+        "one path within another",
+        r#"for c in [true, false] {
+        let x = if c {
+            match some(1) { Some(i) => if i > 0 && k[arr(i)] == 6 { k[arr(0)] } else { 0 }, None => 1 }
+        } else { k[arr(1)] }
+        print(x)
+    }"#,
+        "5\n6\n",
+    ),
+    (
+        "the expression body of a lambda",
+        r#"let f: fn(Int64) -> Int64 = i -> k[arr(i)]
+    print(f(1))"#,
+        "6\n",
+    ),
+];
+
+/// What an expression makes on one path is freed at the end of that path.
+#[test]
+fn what_one_path_makes_ends_with_the_path() {
+    let dir = common::scratch("one-path");
+    for (shape, body, want) in PATHS {
+        let source = format!(
+            "{INDEX_HEAD}\nfn main() -> Int64 {{\n    let k = Kept {{ xs: [5, 6, 7] }}\n    let names = Names {{ xs: [\"a\" + \"b\"] }}\n    {body}\n    return names.xs.length - 1\n}}\n"
+        );
+        prints(&dir.join("s.vyrn"), &source, shape, want);
+    }
+}
+
+/// Containers a function makes, and a call that counts how often it runs.
+const RESULT_HEAD: &str = r#"import { print } from "std/io"
+
+type Words = { xs: Array<String>, n: Int64 }
+
+impl Index for Words {
+    fn at(read self, i: Int64) -> read String { return self.xs[i % self.xs.length] }
+}
+
+protocol Try { fn tryAt(read self, i: Int64) -> read Option<String> }
+
+impl Try for Words {
+    fn tryAt(read self, i: Int64) -> read Option<String> {
+        if i >= self.xs.length { return None }
+        return Some(self.xs[i])
+    }
+}
+
+type Slab<T> = { vals: Array<T> }
+
+impl<T> Index for Slab<T> {
+    fn at(read self, i: Int64) -> read T { return self.vals[i % self.vals.length] }
+}
+
+protocol Rows { fn row(read self, i: Int64) -> read Words }
+
+impl Rows for Slab<Words> {
+    fn row(read self, i: Int64) -> read Words { return self.vals[i] }
+}
+
+type Box = { w: Words }
+
+fn words(s: String) -> Words { return Words { xs: [s + "0", s + "1"], n: 2 } }
+
+fn boxed() -> Box { return Box { w: words("b") } }
+
+fn slab() -> Slab<Words> { return Slab { vals: [words("s"), words("t")] } }
+
+fn none() -> Option<String> { return None }
+
+fn opt(n: Int64) -> Option<Words> { return if n < 3 { Some(words("u\{n}")) } else { None } }
+
+fn sum(n: Int64) -> Option<String> { return Some("v\{n}" + opt(n)?[1] + opt(n + 1)?[0]) }
+
+fn parts(n: Int64) -> Option<Array<String>> { return Some(["v\{n}", opt(n)?[1], opt(n + 1)?[0]]) }
+
+fn hole(n: Int64) -> Option<String> { return Some("\{"v" + "\{n}"} \{opt(n)?[1]} \{opt(n + 1)?[0]}") }
+
+fn returned() -> String { return words("r")[1] }
+
+fn keep(s: consume String) -> Int64 { return s.byteLength }
+
+let mut calls = 0
+
+fn next(n: Int64) -> Int64 {
+    calls += 1
+    return n
+}
+"#;
+
+/// Each way to index what no name holds: its name, the statements of `main`
+/// and what they print.
+const RESULTS: &[(&str, &str, &str)] = &[
+    (
+        "read in place",
+        r#"print("\{words("a")[1]} \{words("ab")[0].byteLength} \{words("a")[0] == "a0"}")"#,
+        "a1 3 true\n",
+    ),
+    (
+        "bound, assigned, stored, handed over and returned",
+        r#"let mut t = words("a")[1]
+    print(t)
+    t = words("c")[0]
+    let xs = [words("d")[1], t]
+    print("\{xs[0]} \{xs[1]} \{keep(words("ee")[0])} \{returned()}")"#,
+        "a1\nd1 c0 3 r1\n",
+    ),
+    (
+        "a field of a result, a record written there, and an `if`",
+        r#"print(boxed().w[1])
+    print(Box { w: words("f") }.w[0])
+    print((if s > 0 { words("g") } else { words("h") })[0])"#,
+        "b1\nf0\ng0\n",
+    ),
+    (
+        "an element of an element, of a generic container too",
+        r#"print("\{slab()[1][0]} \{slab()[0].xs[1]}")
+    let kept = slab()
+    print(kept[0][1])"#,
+        "t0 s1\ns1\n",
+    ),
+    (
+        "an element of what a projection with a name yields",
+        r#"let kept = slab()
+    print("\{kept.row(next(1))[0]} \{calls} \{slab().row(0)[1]}")"#,
+        "t0 1 s1\n",
+    ),
+    (
+        "on one path",
+        r#"for i in 0..2 {
+        let x = if i == 0 { words("i")[i] } else { "no" }
+        let y = match i { 0 => words("j")[1], _ => none() ?? words("k")[i] }
+        print("\{x} \{y} \{i == 1 && words("l")[i] == "l1"}")
+    }"#,
+        "i0 j1 false\nno k1 true\n",
+    ),
+    (
+        "in the condition of a loop and in a lambda",
+        r#"let mut i = 0
+    while words("m")[i] != "m1" { i += 1 }
+    let f: fn(Int64) -> String = n -> words("n")[n]
+    print("\{i} \{f(1)}")"#,
+        "1 n1\n",
+    ),
+    (
+        "an optional place",
+        r#"for i in 1..3 {
+        if let Some(x) = words("o").tryAt(i) { print(x) } else { print("none") }
+    }"#,
+        "o1\nnone\n",
+    ),
+    (
+        "after a `?`, while an earlier operand is held",
+        r#"for n in 1..4 {
+        let last = match parts(n) { Some(p) => p[0] + p[1] + p[2], None => "none" }
+        print("\{sum(n) ?? "none"} \{hole(n) ?? "none"} \{last}")
+    }"#,
+        "v1u11u20 v1 u11 u20 v1u11u20\nnone none none\nnone none none\n",
+    ),
+    (
+        "an index with an effect runs once",
+        r#"let rows = [words("p"), words("q")]
+    print("\{rows[next(1)][0]} \{calls}")
+    print("\{slab()[next(1)][next(1)]} \{calls}")"#,
+        "q0 1\nt1 3\n",
+    ),
+];
+
+/// A place read out of a value that no name holds: the value lives to the end of
+/// its scope, and each index runs once.
+#[test]
+fn the_result_of_a_call_is_indexed() {
+    let dir = common::scratch("index-a-result");
+    for (shape, body, want) in RESULTS {
+        let source = format!(
+            "{RESULT_HEAD}\nfn main() -> Int64 {{\n    let s = 1\n    {body}\n    return s - 1\n}}\n"
+        );
+        prints(&dir.join("s.vyrn"), &source, shape, want);
+    }
+}
+
+/// A user's container in a user's container, and calls that change a name an
+/// index before them reads.
+const ORDER_HEAD: &str = r#"import { print } from "std/io"
+
+type Row = { xs: Array<Int64> }
+
+impl Index for Row {
+    fn at(read self, i: Int64) -> read Int64 { return self.xs[i % self.xs.length] }
+}
+
+impl IndexStore for Row {
+    fn atSet(modify self, i: Int64) -> modify Int64 { return self.xs[i % self.xs.length] }
+}
+
+type Grid = { list: Array<Row> }
+
+impl Index for Grid {
+    fn at(read self, i: Int64) -> read Row { return self.list[i] }
+}
+
+impl IndexStore for Grid {
+    fn atSet(modify self, i: Int64) -> modify Row { return self.list[i] }
+}
+
+protocol Cell { fn cell(read self, i: Int64, j: Int64) -> read Int64 }
+
+impl Cell for Grid {
+    fn cell(read self, i: Int64, j: Int64) -> read Int64 { return self.list[j].xs[i] }
+}
+
+type Book = { keys: Array<String>, rows: Array<Row> }
+
+impl Index for Book {
+    fn at(read self, k: String) -> read Row {
+        let first = self.keys[0] == k
+        let second = self.keys[1] == k
+        return self.rows[if first { 0 } else if second { 1 } else { 2 }]
+    }
+}
+
+let mut k = 0
+
+fn next() -> Int64 {
+    k += 1
+    return k
+}
+
+fn bump(n: modify Int64) -> Int64 {
+    n += 1
+    return n
+}
+
+fn up(n: modify Int64) { n += 9 }
+
+fn grid() -> Grid {
+    k = 0
+    return Grid { list: [Row { xs: [1, 2] }, Row { xs: [3, 4] }] }
+}
+
+fn show(g: Grid) { print("\{g.list[0].xs[0]} \{g.list[0].xs[1]} \{g.list[1].xs[0]} \{g.list[1].xs[1]}") }
+"#;
+
+/// Each way to write an index and then a call that changes it: its name, the
+/// statements of `main` and what they print.
+const ORDERS: &[(&str, &str, &str)] = &[
+    (
+        "read",
+        r#"let g = grid()
+    print("\{g[k][next()]}")
+    k = 0
+    print("\{g.list[k].xs[next()]} \{grid()[k][next()]}")
+    k = 0
+    print("\{g.list[k][next()]} \{g.cell(k, next() - 1)}")
+    let mut n = 0
+    print("\{g[n][bump(n)]}")"#,
+        "2\n2 2\n2 4\n2\n",
+    ),
+    (
+        "stored",
+        r#"let mut g = grid()
+    g[k][next()] = 7
+    show(g)
+    g = grid()
+    g.list[k].xs[next()] = 7
+    show(g)"#,
+        "1 7 3 4\n1 7 3 4\n",
+    ),
+    (
+        "stored with an operator, and pushed",
+        r#"let mut g = grid()
+    g[k].xs[next()] += 5
+    show(g)
+    g = grid()
+    g.list[k].xs[next()] += 5
+    show(g)
+    k = 0
+    let mut deep: Array<Array<Array<Int64>>> = [[[1], [2]], [[3], [4]]]
+    deep[k][next()].push(9)
+    print("\{deep[0][1].length} \{deep[1][1].length}")"#,
+        "1 7 3 4\n1 7 3 4\n2 1\n",
+    ),
+    (
+        "passed as `modify`",
+        r#"let mut g = grid()
+    up(g[k].xs[next()])
+    show(g)
+    g = grid()
+    up(g.list[k][next()])
+    show(g)"#,
+        "1 11 3 4\n1 11 3 4\n",
+    ),
+    (
+        "a name that owns its text, which the index only reads",
+        r#"let b = Book { keys: ["x" + "1", "y" + "1"], rows: grid().list }
+    let key = "y" + "1"
+    print("\{b[key][0]} \{b[key][next()]} \{key}")"#,
+        "3 4 y1\n",
+    ),
+];
+
+/// The indices of a place run in the order they are written, a name among them
+/// too: a call after it that changes the name changes no index before it.
+#[test]
+fn the_indices_of_a_place_run_in_order() {
+    let dir = common::scratch("index-order");
+    for (shape, body, want) in ORDERS {
+        let source = format!("{ORDER_HEAD}\nfn main() -> Int64 {{\n    {body}\n    return 0\n}}\n");
+        prints(&dir.join("s.vyrn"), &source, shape, want);
+    }
+}
+
+/// Each value is built by a call whose closure reads the value it replaces.
+const REPLACED: &str = r#"import { print } from "std/io"
+
+type Row = { name: String, xs: Array<String> }
+fn made(n: Int64, f: fn(Int64) -> Int64) -> Array<Int64> { return [f(0), f(1), n] }
+fn names(n: Int64, f: fn(Int64) -> String) -> Array<String> { return [f(0), f(1), "\{n}"] }
+fn both(xs: Array<String>, f: fn(Int64) -> String) -> Array<String> { return [xs[1] + "b", f(0)] }
+fn maybe(f: fn(Int64) -> Int64) -> Option<Array<Int64>> { return Some([f(0), f(1)]) }
+fn chained(n: Int64) -> Option<Int64> {
+    let mut a = [n, 2]
+    for step in 0..3 { a = maybe(i -> a[i] * 2)? }
+    return Some(a[0])
+}
+fn main() -> Int64 {
+    let mut a = made(3, i -> i)
+    for step in 0..10 {
+        a = made(3, i -> a[i] + 1)
+        a = made(3, i -> {
+            let x = a[i]
+            return x + 1
+        })
+    }
+    let mut s = names(2, i -> "s\{i}")
+    for step in 0..4 {
+        s = names(2, i -> s[i] + "x")
+        s = names(2, i -> s[i].copy())
+        s = both(s, i -> s[i] + "c")
+        s = if step > 1 { names(1, i -> s[i] + "t") } else { names(1, i -> "e\{i}") }
+    }
+    let mut r = Row { name: "r\{1}", xs: names(2, i -> "q\{i}") }
+    for step in 0..3 {
+        r.xs = names(2, i -> r.xs[i] + r.name)
+        r = Row { name: r.name + "z", xs: names(2, i -> r.xs[i] + "k") }
+    }
+    print("\{a[0]} \{s[0]} \{s[1]} \{r.xs[0]} \{r.name} \{chained(1) ?? 0}")
+    return 0
+}
+"#;
+
+/// A closure hands back nothing it captured, so a store whose value a call builds from one frees
+/// what it replaces.
+#[test]
+fn a_value_its_own_closure_reads_is_freed_when_it_is_replaced() {
+    let dir = common::scratch("closure-replaces");
+    let file = dir.join("s.vyrn");
+    std::fs::write(&file, REPLACED).unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_vyrn"))
+        .env("VYRN_LEAK_CHECK", "1")
+        .arg("run")
+        .arg(&file)
+        .output()
+        .expect("vyrn run");
+    let out = String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(
+        (run.status.code(), out.as_str(), err.as_ref()),
+        (Some(0), "20 e0xctxbt e1xbtxct q0r1kr1zkr1zzk r1zzz 8\n", "")
+    );
 }

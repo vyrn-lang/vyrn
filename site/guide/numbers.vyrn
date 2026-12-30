@@ -3,6 +3,6 @@ import { print } from "std/io"
 fn main() -> Int64 {
     let apples = 3
     let price = 0.5
-    print(Float64(apples) * price) // `apples * price` does not compile
+    print(Float64(apples) * price)
     return 0
 }

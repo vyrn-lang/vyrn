@@ -2333,7 +2333,7 @@ gen fn uiClientRuntime() -> Code {
     return vyrn"""fn uiClientFieldIn(fs: Array<JsonField>, key: String) -> Json {
     for f in fs {
         if f.key == key {
-            return copyJson(f.value)
+            return f.value.copy()
         }
     }
     return JNull
@@ -2501,7 +2501,7 @@ gen fn uiBuildClientModule(pages: Array<UiPageInfo>, errors: Array<UiChrome>, ki
     let with = uiWith(kit)
     let errGen = name("vyxError" + with)
     let mut out = vyrn"""
-        import { emit, Json, JsonField, copyJson, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
+        import { emit, Json, JsonField, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
         import { parseJson } from "std/jsonread"
         import { stringFromBytes } from "std/text"
         import { \{name("vyxPageClient" + with)} } from "std/vyx"

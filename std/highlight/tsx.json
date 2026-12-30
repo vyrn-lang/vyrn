@@ -1,0 +1,19 @@
+{
+  "names": ["tsx"],
+  "files": ["tsx"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "like": "typescript/code",
+      "rules": [
+        { "text": "<", "when": "operand letter", "name": "tag", "to": "open" },
+        { "text": "<>", "when": "operand", "to": "children" }
+      ]
+    },
+    "braces": { "like": "code", "rules": [{"text": "}", "back": true}] },
+    "hole": { "like": "code", "rules": [{"text": "}", "paint": "mark", "back": true}] },
+    "template": { "like": "javascript/template" },
+    "open": { "like": "javascript/open" },
+    "children": { "like": "javascript/children" }
+  }
+}

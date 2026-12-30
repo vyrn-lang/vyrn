@@ -1,0 +1,24 @@
+import { Asc, sorted } from "std/order"
+
+fn small(x: Int64) -> Bool {
+    return x < 9
+}
+
+fn first(xs: Array<Int64> where sorted<Asc<Int64>>(value), n: Int64 where small(value)) -> Int64 {
+    return xs.length + n
+}
+
+/// The push comes after the test, so `ok` says nothing of the new `xs`.
+fn go(ys: Array<Int64>, n: Int64) -> Int64 {
+    let mut xs = ys.copy()
+    let ok = small(n) && sorted<Asc<Int64>>(xs)
+    xs.push(0)
+    if ok {
+        return first(xs, n)
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    return go([1, 2], 3)
+}

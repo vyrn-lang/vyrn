@@ -1,5 +1,4 @@
-// A self-referring type has no structural bottom; an `impl Copy` lifts the
-// refusal.
+// An `impl Copy` answers for a type that refers to itself as for any type.
 type Node = { next: Option<Node>, n: Int64 }
 impl Copy for Node { fn copy(self) -> Node { return Node { next: None, n: self.n } } }
 fn main() -> Int64 { let a = Node { next: None, n: 1 }

@@ -2,8 +2,8 @@ import { print } from "std/io"
 
 fn main() -> Int64 {
     let list: Array<String> = ["milk"]
-    let mut shopping = list // `shopping` owns the array now, and `list` is gone
-    let backup = shopping.copy() // a second array
+    let mut shopping = list
+    let backup = shopping.copy()
     shopping.push("eggs")
     print("\{shopping.length} to buy, \{backup.length} in the backup")
     return 0

@@ -1,0 +1,16 @@
+import { perm } from "std/perm"
+
+/// Writes the second value over the first and keeps it where it was, so one
+/// value is there twice and one is gone.
+fn overwrite(xs: modify Array<Int64>) -> Unit where perm(xs, old(xs)) {
+    if xs.length > 1 {
+        xs[0] = xs[1]
+        xs[1] = xs[0]
+    }
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

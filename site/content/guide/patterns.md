@@ -9,11 +9,23 @@ order: 5
 
 `text =~ "[a-z]+"` is true if the whole string matches. The pattern has to be a literal. It is compiled together with the program, and a mistake in it is a compile error at its position in the string.
 
-As the rule of a type, a pattern is checked at compile time for literals. `Slug("first-post")` in the program below contains no check at run time.
+A pattern can be the rule of a type:
+
+```vyrn
+type Slug = String where value =~ "[a-z]+(-[a-z]+)*"
+```
+
+`Slug("first-post")` is checked at compile time.
 
 ## Search and replace {#search}
 
 [patterns](../../guide/patterns.vyrn)
+
+1. `compile("(?<year>` Takes a pattern at run time. The result can be used for many searches.
+2. `captures(date, text, 0)` The first match with its groups.
+3. `named(date, found, "year")` One group, by its name.
+4. `year.at, year.end` Byte positions in the text.
+5. `replaceAll(gaps` Replaces each match.
 
 ```console
 $ vyrn run site/guide/patterns.vyrn
@@ -22,10 +34,16 @@ first-post
 2 gaps: too many spaces
 ```
 
-`compile` from `std/regex` takes a pattern at run time and returns a `Result`. The compiled pattern can be used for many searches. `captures` returns the first match with its groups. `year.at` and `year.end` are byte positions, as `substring` expects.
-
 ## Time {#time}
 
-The time of a search grows linearly with the length of the text. Three constructs are exceptions: a backreference such as `\1`, an atomic group `(?>..)`, and a possessive repeat such as `a++`. A pattern with one of them is matched by backtracking, and the program stops if the search exceeds a limit of steps. Avoid them in patterns that run on input from users.
+The time of a search grows linearly with the length of the text. Patterns with one of these constructs are exceptions:
+
+| Construct | Example |
+| --- | --- |
+| backreference | `(a+)\1` |
+| atomic group | `(?>a+)` |
+| possessive repeat | `a++` |
+
+They are matched by backtracking, and the program stops if the search exceeds a limit of steps. Avoid them in patterns that run on input from users.
 
 [std/regex](/docs/std/regex.html) lists the syntax.

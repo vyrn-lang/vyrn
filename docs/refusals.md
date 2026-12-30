@@ -210,6 +210,8 @@ protocol `{protocol}` states no theorem `{theorem}`: an impl proves only the the
 
 `impl {protocol} for {ty}` is not supported: {why}
 
+[Example](../compiler/vyrn-cli/tests/check/an_equality_of_a_tuple_reads_its_parts.vyrn)
+
 ## NoMain
 
 no `main` function found
@@ -294,15 +296,11 @@ duplicate {noun} name {name:?} (already declared on line {prev})
 
 `{key}` holds a float, and a `Map` key must hash and compare by equality: `NaN != NaN`, and `+0.0 == -0.0` would hash apart
 
+[Example](../compiler/vyrn-cli/tests/check/an_implied_impl_needs_every_field_and_reads_it.vyrn)
+
 ## MapKeyNeedsEq
 
 `{key}` owns heap or a payload, so a `Map` compares its keys through `impl Eq for {key}`, which it lacks
-
-## ChainedProjectionUnresolved
-
-the inner projection's result is not a concrete named type here, so no engine can resolve the chain: bind the inner access with a `let`, then read through the binding
-
-[Example](../compiler/vyrn-cli/tests/check/a_generic_chain_is_still_refused.vyrn)
 
 ## OptionalPlaceTested
 
@@ -534,6 +532,16 @@ the value type's rule takes a value of {want} here, and this value is {got}
 
 [Example](../compiler/vyrn-cli/tests/refusals/r367_a_construction_of_a_protocol_kind_value_type.vyrn)
 
+## FieldGrows
+
+`{name}` has no end: field `{field}` holds `{held}`, so each `{name}` holds another one with a new argument in place of `{param}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_type_that_grows_is_refused.vyrn)
+
+## TypeGrows
+
+`{name}` has no end: it holds `{held}`, so each `{name}` holds another one with a new argument in place of `{param}`
+
 ## TransformerBaseNotRecord
 
 the transformer's base must be a record type
@@ -561,6 +569,14 @@ field `{k}` is not in the transformer's base record
 ## MapKeyNeedsHashable
 
 `{key}` can be a `Map` key once it declares the obligation: `impl Hashable for {key}`; equal values must return equal hashes
+
+[Example](../compiler/vyrn-cli/tests/check/a_key_with_its_own_eq_writes_its_hash.vyrn)
+
+## MapKeyPart
+
+`{key}` can be a `Map` key once every part of it can, and `{part}` inside it has no `Hashable`
+
+[Example](../compiler/vyrn-cli/tests/check/a_store_into_a_refused_binding_says_nothing_more.vyrn)
 
 ## MapKeyType
 
@@ -1129,6 +1145,12 @@ comparison needs matching numeric or String operands, or a type with `impl Ord`,
 
 [Example](../compiler/vyrn-cli/tests/check/fn_types_still_rejected_where_illegal_3.vyrn)
 
+## EqualityPart
+
+`{op}` compares two values of {ty} by what they hold, and {part} inside them has no `Eq`
+
+[Example](../compiler/vyrn-cli/tests/check/an_implied_impl_needs_every_field_and_reads_it.vyrn)
+
 ## NeverEqual
 
 a `{name}` is never {cv} (predicate `where {pred}` is false), so this comparison is always `{verdict}`
@@ -1405,15 +1427,11 @@ indexing needs an Array or String, found {other}
 
 ## CopyOwned
 
-`copy` cannot copy `{owned}`: it has a release and no `impl Copy`, so a field-by-field copy would release it twice
+this copies a value of `{owned}`, which has a release and no `impl Copy`, so both copies would release it
 
 - Fix: copy the parts you need; a type's own module may declare what a copy means with `impl Copy`
 
 [Example](../compiler/vyrn-cli/tests/check/copy_refuses_a_stream.vyrn)
-
-## CopyRecursive
-
-`copy` cannot copy `{name}`: it refers to itself, so a structural copy has no bottom to stop at. Write a recursive function that copies it one variant at a time, and declare it with `impl Copy for {name}`
 
 ## MapOpReceiver
 
@@ -1857,6 +1875,12 @@ the result clause of `{name}` keeps every key of `{state}`, and a write of `{sta
 
 [Example](../compiler/vyrn-cli/tests/refusals/r336_a_body_that_may_add_a_key_keeps_no_frame.vyrn)
 
+## CarryUnshown
+
+the result clause of `{name}` states `{says}` for every `j`, and this return does not show it: a call whose clause states it, or a `for` over every key that ends each turn with it, does
+
+[Example](../compiler/vyrn-cli/tests/check/a_result_without_a_key_of_its_argument_is_refused.vyrn)
+
 ## FactUnproved
 
 the logic kernel accepts no proof of a fact the judgment derives here: {why}
@@ -1905,7 +1929,7 @@ the `where` clause on the result of `{name}` may compare only `value`, a `read` 
 
 ## OldOutside
 
-`old(e)` is the value of `e` where a call starts, so only a result clause names it
+`old(e)` is the value of `e` where a call starts, so only a result clause names it, and a loop's rule where a call takes `old(xs)` of a `modify` parameter
 
 [Example](../compiler/vyrn-cli/tests/refusals/r114_old_outside_a_result_clause.vyrn)
 
@@ -2057,6 +2081,14 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 
 [Example](../compiler/vyrn-cli/tests/check/a_job_whose_capture_prints_at_release_is_refused.vyrn)
 
+## EffectsOverClause
+
+`{name}` states effects of at most {most}, and its body also has {over}{why}
+
+- Fix: move that work out of `{name}`, or add the missing effects to its clause
+
+[Example](../compiler/vyrn-cli/tests/check/a_function_with_more_effects_than_it_states_is_refused.vyrn)
+
 ## EffectsOfNoFn
 
 the `effects` clause of parameter `{param}` of `{name}` bounds a function, and its type is no `fn` type
@@ -2201,7 +2233,13 @@ extern fn `{func}` parameter `{param}` may not be `consume`: the caller across t
 
 `{shown}` needs a number, Bool, or String, found {found}: say how it renders with `impl Show for {key}`
 
-[Example](../compiler/vyrn-cli/tests/check/foreign_pointer_is_no_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/an_implied_impl_needs_every_field_and_reads_it.vyrn)
+
+## NeedsShowHidden
+
+`{shown}` needs a number, Bool, or String, found {found}: `{key}` has a private field, so write an `impl Show for {key} {{}}` in its own module, or one with a `toString` here
+
+[Example](../compiler/vyrn-cli/tests/check/an_implied_impl_needs_every_field_and_reads_it.vyrn)
 
 ## LambdaAssignsCapture
 
@@ -2345,7 +2383,7 @@ theorem `{name}` is not proved: {why}
 
 the proof of `{name}` does not hold: {why}
 
-[Example](../compiler/vyrn-cli/tests/check/a_proof_of_a_clause_over_a_returned_word_is_refused.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_proof_that_does_not_show_a_word_clause_is_refused.vyrn)
 
 ## ProofEmpty
 
@@ -2517,13 +2555,13 @@ an inline field `where` needs a named record type (`type T = {{ field: .. where 
 
 ## ForallForm
 
-a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a parameter and `s` a `modify` parameter
+a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a parameter and `s` a `modify` parameter, or as what the result has at each key of an argument, `forall j: K, f(s, j) ==> g(value, j)`
 
 [Example](../compiler/vyrn-cli/tests/refusals/r203_a_forall_outside_a_result_clause.vyrn)
 
 ## BoundedForm
 
-a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a conjunct of a loop invariant or a result clause, guarded by `value ==>` or `!value ==>` where the result is a `Bool`, and `P` is a conjunction of comparisons of `Int64` sums and of calls that answer `Bool`, negated or not, whose arguments are names and elements `xs[k]`, `xs[k + 1]` or `xs[k - 1]`
+a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a conjunct of a loop invariant or a result clause, guarded by `value ==>` or `!value ==>` where the result is a `Bool`, or by `value == N ==>` where `N` is a variant of it, as `None` is of an `Option`, and `P` is a conjunction of comparisons of `Int64` sums and of calls that answer `Bool`, negated or not, whose arguments are names and elements `xs[k]`, `xs[k + 1]` or `xs[k - 1]`
 
 [Example](../compiler/vyrn-cli/tests/refusals/r316_a_quantifier_is_only_a_clause_conjunct.vyrn)
 

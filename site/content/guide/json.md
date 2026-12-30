@@ -7,9 +7,14 @@ order: 2
 
 ## Read and write {#json}
 
+Records, unions, arrays and maps can be written as JSON and read from it:
+
 [jsonwork](../../guide/jsonwork.vyrn)
 
-`toJson` and `fromJson` work on any record, union, array or map, and on types with a rule. `fromJson<Signup>` returns `Valid(value)`, or `Invalid(issues)` with all problems and the field each one belongs to.
+1. `type Email` A rule, written as a pattern.
+2. `fromJson<Signup>(text)` Reads the text and checks each field.
+3. `Invalid(issues)` All problems, with the field each one belongs to.
+4. `toJson(` The value as text.
 
 | Vyrn | JSON |
 | --- | --- |
@@ -33,13 +38,18 @@ type Square = { kind: "square", side: Int64 }
 type Shape = Circle | Square
 ```
 
-The field is filled in when a value is built, so `Circle(2)` has the `kind` `"circle"`.
+The field is filled in when a value is built. `Circle(2)` has the kind `"circle"`.
 
 ## A JSON Schema from a type {#schema}
 
+A [JSON Schema](https://json-schema.org) describes a type to a program in another language or to the readers of an API:
+
 [schema](../../guide/schema.vyrn)
 
-`jsonSchema<T>()` is the schema as text, for the documentation of an API or for a program in another language. `schemaOf<T>()` has the same facts as a record. Both are computed at compile time.
+1. `jsonSchema<Port>()` The schema as text.
+2. `schemaOf<Port>()` The same facts as a record.
+
+Both are computed at compile time.
 
 ## A type from a JSON Schema {#import}
 
@@ -49,7 +59,11 @@ A schema file can be imported as a module of types:
 import type { User, Port } from "./user.schema.json"
 ```
 
-`minimum`, `maxLength` and `pattern` become rules of the type, and a field that is not required becomes an `Option`. A schema with a keyword that has no Vyrn equivalent is a compile error.
+| In the schema | In the type |
+| --- | --- |
+| `minimum`, `maxLength`, `pattern` | a rule |
+| a field that is not required | an `Option` |
+| a keyword with no Vyrn equivalent | a compile error |
 
 ## JSON with no fixed shape {#any}
 
@@ -68,4 +82,15 @@ AppConfig {
 }
 ```
 
-The editor completes the fields of `AppConfig` and marks errors in the file. `import { document } from von("./app.von")`, with `von` from [std/content](/docs/std/content.html), makes the value available as `document` at compile time. `vyrn fmt --from-json app.json` converts a JSON file.
+The editor completes the fields and marks errors in the file. A program reads it at compile time:
+
+```vyrn
+import { von } from "std/content"
+import { document } from von("./app.von")
+```
+
+`document()` returns the value. A JSON file can be converted:
+
+```sh
+vyrn fmt --from-json app.json
+```

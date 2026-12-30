@@ -1,0 +1,33 @@
+fn small(x: Int64) -> Bool {
+    return x < 9
+}
+
+fn low(n: Int64 where small(value)) -> Int64 {
+    return n
+}
+
+fn set(b: modify Bool) {
+    b = true
+}
+
+/// `set` gives `c` another value, so neither part of the test holds of it.
+fn go(n: Int64) -> Int64 {
+    let mut c = small(n) && n > 0
+    let mut found = false
+    if small(n) {
+        found = true
+    }
+    set(c)
+    set(found)
+    if c {
+        return low(n)
+    }
+    if found {
+        return low(n)
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    return go(20)
+}

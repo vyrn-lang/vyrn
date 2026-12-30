@@ -217,7 +217,7 @@ impl Recognizer<'_> {
         Ok(hit)
     }
 
-    fn _item(&mut self) -> R {
+    pub(super) fn _item(&mut self) -> R {
         let me = self;
         let open = me.mark();
         let start = me.cur;
@@ -682,6 +682,7 @@ impl Recognizer<'_> {
                     && (({ let old = std::mem::replace(&mut me.flags.nostruct, true); let hit = me._expr()?; me.flags.nostruct = old; hit }) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
                 || { me.back(p0); false }
             }); true })
+                && ({ let _ = me._effects()?; true })
                 && (me._skim_body()? || (me.committed(p0) && me.expected("LBrace")?))
                 && ({ let _ = me._proof()?; true }) }) }))
             || { me.back(p0); false }
@@ -1155,7 +1156,8 @@ impl Recognizer<'_> {
                         && ((
                         ({
                             let p0 = me.save();
-                            (matches!(me.peek(), Tok::LBrace)
+                            (({ let _ = me._effects()?; true })
+                                && (matches!(me.peek(), Tok::LBrace) || (me.committed(p0) && me.expected("LBrace")?))
                                 && (me._block()? || (me.committed(p0) && me.expected("LBrace")?)))
                             || { me.back(p0); false }
                         })
@@ -2263,6 +2265,7 @@ impl Recognizer<'_> {
             || ({
                 let p0 = me.save();
                 (me._i_sig()?
+                    && ({ let _ = me._effects()?; true })
                     && (me._skim_body()? || (me.committed(p0) && me.expected("LBrace")?)))
                 || { me.back(p0); false }
             });
@@ -2408,6 +2411,7 @@ impl Recognizer<'_> {
                     && (({ let old = std::mem::replace(&mut me.flags.nostruct, true); let hit = me._expr()?; me.flags.nostruct = old; hit }) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
                 || { me.back(p0); false }
             }); true })
+                && ({ let _ = me._effects()?; true })
                 && (me._skim_body()? || (me.committed(p0) && me.expected("LBrace")?)) }) }))
             || { me.back(p0); false }
         });
@@ -3052,7 +3056,7 @@ impl Recognizer<'_> {
         Ok(hit)
     }
 
-    fn _stmt(&mut self) -> R {
+    pub(super) fn _stmt(&mut self) -> R {
         let me = self;
         let hit = me._let()?
             || me._return()?
@@ -4466,7 +4470,7 @@ impl Recognizer<'_> {
         Ok(hit)
     }
 
-    fn _decl_start(&mut self) -> R {
+    pub(super) fn _decl_start(&mut self) -> R {
         let me = self;
         let hit = ({
             let p0 = me.save();

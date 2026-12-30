@@ -70,6 +70,18 @@ codecs	base64UrlEncode
 codecs	base64UrlDecode
 codecs	urlEncode
 codecs	urlDecode
+codekit	filesIn
+codekit	iconName
+codekit	codeMarkup
+codekit	codeLook
+codekit	markdownParts
+codekit	diffMarkup
+codekit	diffId
+codekit	countIn
+codekit	counted
+codekit	fileTree
+codekit	patchTree
+codekit	fileHref
 columns	columns
 components	oneGroup
 components	looseChoices
@@ -188,6 +200,19 @@ hash	shaPadding
 hash	bigEndian
 hash	sha1
 hash	sha1Hex
+highlight	inkClasses
+highlight	hasLanguage
+highlight	languageOf
+highlight	ruleTexts
+highlight	languageNames
+highlight	reading
+highlight	sameReading
+highlight	inksOf
+highlight	readOn
+highlight	languagesFrom
+highlight	inkHtml
+highlight	inkHtmlBetween
+highlight	languagesIn
 hints	noPolicy
 hints	policyOf
 hints	levelOf
@@ -196,7 +221,6 @@ hints	reports
 hints	findingsText
 hints	waived
 hints	unusedWaivers
-html	copyHtmlArray
 html	el
 html	text
 html	empty
@@ -288,9 +312,6 @@ int64	Int64.ctz
 int64	Int64.popcount
 io	print
 io	printError
-json	copyJson
-json	copyJsonArray
-json	copyJsonFields
 json	sortKeys
 json	emit
 json	emitPretty
@@ -374,13 +395,20 @@ log	Logger.error
 logic	append
 logic	reverse
 map	Map.remove	-> !self.has(k)	-> forall j: K, j != k ==> (self.has(j) == old(self).has(j))
-map	Map.keys
+map	Map.keys	-> all(i in 0..value.length, self.has(value[i]))	-> forall j: K, self.has(j) ==> any(i in 0..value.length, value[i] == j)
 map	Map.tally
 map	Map.tallyBytes
 mapmodel	get
 mapmodel	has
 mapmodel	set
 mapmodel	remove
+mapmodel	keyList
+mapmodel	inList
+markdown	plainLook
+markdown	plainCode
+markdown	markdownHtml
+markdown	markdownLine
+markdown	markdownBlocks
 math	min
 math	max
 math	clamp
@@ -540,6 +568,7 @@ password	hashPassword
 password	hashPasswordAt
 password	verifyPassword
 password	needsRehash
+perm	perm
 process	hostProcess
 process	runCommand
 process	exit
@@ -765,6 +794,16 @@ text	lineAt
 text	colAt
 text	showCps
 text	stringFromBytes
+textdiff	partners
+textdiff	diffRows
+textdiff	fileDiff	around: value >= 0
+textdiff	hunksOf	around: value >= 0
+textdiff	countOf
+textdiff	splitRows
+textdiff	withoutHunk
+textdiff	wordMarks
+textdiff	patchText
+textdiff	patchFiles
 theme	theme
 tile	mmaInt8
 tile	mmaUInt8
@@ -867,9 +906,6 @@ viewstate	shownState
 viewstate	keepState
 viewstate	rowPlace
 viewstate	dropUnshown
-von	copyVonArray
-von	copyVonFields
-von	copyVonEntries
 von	parseVon
 von	emitVon
 von	toVon
