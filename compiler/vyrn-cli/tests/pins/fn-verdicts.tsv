@@ -2786,7 +2786,9 @@ site/app/pictures.vyrn	storesText	no, it calls `Array.map`, which is not trap-fr
 site/app/play.vyrn	playCommands	no, it calls `derive$jsondec$jsonDecoders$te67a10cab9953627`, which is not trap-free	no, its effect set is alloc, fs-read
 site/app/play.vyrn	commandSets	no, it calls `playCommands`, which is not trap-free	no, its effect set is alloc, fs-read
 site/app/play.vyrn	keyLabel	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
-site/app/play.vyrn	playExamples	no, it calls `rows`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list
+site/app/play.vyrn	exampleGroups	no, it calls `rows`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list
+site/app/play.vyrn	examplesJson	no, it calls `derive$json$jsonEncoders$ta61eced3246f7caa`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap
+site/app/play.vyrn	exampleOf	yes	no, its effect set is alloc, fs-read, fs-list
 site/app/play.vyrn	rows	no, it calls `derive$jsondec$jsonDecoders$t235f7421ef232ecb`, which is not trap-free	no, its effect set is alloc, fs-read
 site/app/play.vyrn	namesIn	yes	no, its effect set is alloc, fs-list
 site/app/play.vyrn	textOf	yes	no, its effect set is alloc, fs-read
@@ -2886,6 +2888,7 @@ site/app/theme.vyrn	paperMeta	yes	no, its effect set is alloc
 site/app/theme.vyrn	bootScript	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/theme.vyrn	paperColours	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
 site/app/theme.vyrn	siteSheet	no, it calls `stripCssComments`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap
+site/app/theme.vyrn	playSheet	no, it calls `stripCssComments`, which is not trap-free	no, its effect set is alloc, fs-read, trap
 site/app/theme.vyrn	stripCssComments	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/theme.vyrn	withoutBlankLines	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, trap
 site/export.vyrn		does not check	does not check
@@ -3210,10 +3213,34 @@ site/guide/webupload.vyrn	upload	no, it keeps a where rule check	no, its effect 
 site/guide/webupload.vyrn	handle	no, it keeps a where rule check	no, its effect set is alloc, trap
 site/guide/zones.vyrn	main	no, it calls `Zone.instantOf`, which is not trap-free	no, its effect set is alloc, write-output, trap
 site/markup.vyrn	main	yes	no, its effect set is write-output
+site/play/calc/main.vyrn	main	no, it calls `evaluate`, which is not trap-free	no, its effect set is alloc, read-input, write-output
+site/play/calc/parser.vyrn	evaluate	no, it calls `sum`, which is not trap-free	no, its effect set is alloc
+site/play/calc/parser.vyrn	take	yes	no, `p` is Place, not an integer, Float32, Bool or a read array of one
+site/play/calc/parser.vyrn	sum	no, it calls `product`, which is not trap-free	no, its effect set is alloc
+site/play/calc/parser.vyrn	product	no, it keeps a division check	no, its effect set is alloc
+site/play/calc/parser.vyrn	factor	no, it calls `sum`, which is not trap-free	no, its effect set is alloc
+site/play/calc/tokens.vyrn	tokensOf	yes	no, its effect set is alloc
 site/play/fib/main.vyrn	fib	yes	no, it is recursive
 site/play/fib/main.vyrn	main	yes	no, its effect set is write-output
 site/play/hello/main.vyrn	main	yes	no, its effect set is write-output
 site/play/input/main.vyrn	main	yes	no, its effect set is alloc, read-input, write-output
+site/play/json/main.vyrn	total	yes	no, `order` is Order, not an integer, Float32, Bool or a read array of one
+site/play/json/main.vyrn	receive	no, it calls `derive$jsondec$jsonDecoders$tc2eed040ec81503a`, which is not trap-free	no, its effect set is alloc, write-output, trap
+site/play/json/main.vyrn	main	no, it calls `receive`, which is not trap-free	no, its effect set is alloc, read-input, write-output, trap
+site/play/json/main.vyrn	where$pEmail	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+site/play/json/main.vyrn	where$cEmail	no, it calls `panic`	no, its effect set is trap
+site/play/json/main.vyrn	where$pLine.cents	yes	yes, emulated Int64
+site/play/json/main.vyrn	where$cLine.cents	no, it calls `panic`	no, its effect set is trap
+site/play/json/main.vyrn	where$pQuantity	yes	yes, emulated Int64
+site/play/json/main.vyrn	where$cQuantity	no, it calls `panic`	no, its effect set is trap
+site/play/life/main.vyrn	boardOf	yes	no, its effect set is alloc
+site/play/life/main.vyrn	alive	no, it keeps a division check	no, it is not trap-free
+site/play/life/main.vyrn	neighbours	no, it calls `alive`, which is not trap-free	no, it is not trap-free
+site/play/life/main.vyrn	step	no, it calls `alive`, which is not trap-free	no, its effect set is alloc
+site/play/life/main.vyrn	show	no, it calls `alive`, which is not trap-free	no, its effect set is alloc, write-output
+site/play/life/main.vyrn	main	no, it calls `show`, which is not trap-free	no, its effect set is alloc, write-output
+site/play/mandelbrot/main.vyrn	escape	yes	no, its effect set is module-state
+site/play/mandelbrot/main.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
 site/play/modules/main.vyrn	main	yes	no, its effect set is write-output
 site/play/modules/shape.vyrn	area	yes	no, `s` is Shape, not an integer, Float32, Bool or a read array of one
 site/play/ownership/main.vyrn	seatCount	yes	no, `t` is Ticket, not an integer, Float32, Bool or a read array of one
@@ -3223,6 +3250,9 @@ site/play/ownership/main.vyrn	main	yes	no, its effect set is write-output
 site/play/proof/main.vyrn	total	yes	yes, emulated Int64
 site/play/proof/main.vyrn	pick	no, it keeps an index check	no, it is not trap-free
 site/play/proof/main.vyrn	main	yes	no, its effect set is alloc
+site/play/tasks/main.vyrn	fetch	yes	no, its effect set is alloc, write-output, waits
+site/play/tasks/main.vyrn	slow	yes	no, its effect set is waits
+site/play/tasks/main.vyrn	main	no, it calls `fetch`, which has no body to judge	no, its effect set is alloc, write-output, module-state, trap, waits
 site/play/tests/main.vyrn	clamp	yes	yes, emulated Int64
 site/play/tests/main.vyrn	main	yes	no, its effect set is alloc, write-output
 site/play/trap/main.vyrn	main	no, it calls `panic`	no, its effect set is write-output, trap
@@ -3233,7 +3263,9 @@ site/play/types/main.vyrn	where$cAge	no, it calls `panic`	no, its effect set is 
 site/playparts.vyrn	sheet	yes	no, its effect set is alloc
 site/playparts.vyrn	paletteList	yes	no, its effect set is alloc
 site/playparts.vyrn	treeHtml	no, it calls `fileTree`, which is not trap-free	no, its effect set is alloc, trap
+site/playparts.vyrn	languageName	no, it calls `languageOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/playparts.vyrn	iconHtml	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, trap
+site/playparts.vyrn	iconsOf	yes	no, its effect set is alloc
 site/playparts.vyrn	action	yes	no, its effect set is alloc
 site/playparts.vyrn	changesHtml	no, it calls `fileDiff`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/playparts.vyrn	restored	no, it calls `fileDiff`, which is not trap-free	no, its effect set is alloc, trap
@@ -3402,6 +3434,8 @@ std/codekit.vyrn	missingIcon	yes	no, its effect set is alloc
 std/codekit.vyrn	iconModule	no, it calls `reportHere`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/codekit.vyrn	namesOf	yes	no, its effect set is alloc, gen-only
 std/codekit.vyrn	iconName	no, it calls a function value	no, its effect set is alloc, trap
+std/codekit.vyrn	svgAddress	yes	no, its effect set is alloc
+std/codekit.vyrn	inTextColour	yes	no, its effect set is alloc
 std/codekit.vyrn	codeMarkup	no, it calls `codeLines`, which is not trap-free	no, its effect set is alloc, module-state
 std/codekit.vyrn	codeLines	no, it calls `inkHtmlBetween`, which is not trap-free	no, its effect set is alloc, module-state
 std/codekit.vyrn	put	yes	no, its effect set is alloc
