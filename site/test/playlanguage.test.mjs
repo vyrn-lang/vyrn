@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { runVyrn } from "../../web/wasi-min.js";
+import { asset } from "./out.mjs";
 import { instantiatePlay } from "../public/play-wasm.js";
 import { difference, edited, indexOf } from "../public/play-edit.js";
 import { matches } from "../public/play-commands.js";
@@ -10,7 +11,7 @@ import { goalAt } from "../public/play-why.js";
 
 const root = new URL("../../", import.meta.url);
 const read = (path) => readFile(fileURLToPath(new URL(path, root)), "utf8");
-const play = await instantiatePlay(await readFile(fileURLToPath(new URL("out/play.wasm", root))));
+const play = await instantiatePlay(await readFile(asset("play.wasm")));
 
 const commands = JSON.parse(await read("site/play/commands.json"));
 

@@ -1249,6 +1249,10 @@ description.
 ```
 python3 scripts/site-history.py > site/data/history.json
 python3 scripts/site-demo.py --vyrn compiler/target/release/vyrn > site/data/demo.json
+mkdir -p site/built
+(cd compiler/vyrn-play && cargo build --release --target wasm32-unknown-unknown)
+cp compiler/vyrn-play/target/wasm32-unknown-unknown/release/vyrn_play.wasm site/built/play.wasm
+compiler/target/release/vyrn build site/playparts.vyrn --target wasm -o site/built/parts.wasm
 compiler/target/release/vyrn run site/export.vyrn out
 node scripts/site-cards.mjs out
 node --test "site/test/*.test.mjs"
@@ -1256,8 +1260,15 @@ node --test "site/test/*.test.mjs"
 
 The export cannot spawn processes, so the scripts record `history.json` and
 `demo.json`; the export refuses to publish without them. `site/release.txt` holds the newest
-published tag. The node tests serve `out/` under a path prefix and fetch every
+published tag. The node tests need an empty `out/` before the export, and they serve `out/` under a path prefix and fetch every
 page and link.
+
+Everything a page loads is in `out/assets/<version>/`, and the version is a hash
+of those files. A page that a browser kept therefore never meets a style or a
+script of another version. `site.yml` keeps the last five versions, and
+`site/boot.js` loads a page again whose assets are gone. Files that another
+program builds, such as `play.wasm`, go to `site/built/`, and the export takes
+all of them.
 
 To add a page, write `site/content/<area>/<page>.md`: its header states the
 title, the description, the group and the place in the group, and its text is

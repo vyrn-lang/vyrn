@@ -6,19 +6,24 @@
 /// from the root, `/style.css` or a route's path, is written relative to its
 /// document, so the site works under any path and from a disk.
 ///
+/// The `assets` are what the pages load: styles, scripts and what a script loads.
+/// They go to `assets/<version>/`, and the version is a hash of all of them, so a page
+/// and its assets are always of one version, also when a browser keeps some of them.
+///
 ///     import { pagesStatic } from "std/ui"
 ///     import { pagePaths, route } from pagesStatic("./routes")
 ///
 ///     fn main() -> Int64 {
-///         let site = StaticSite { route: route, paths: pagePaths(), origin: None, files: [], moved: [], stateful: [] }
+///         let site = StaticSite { route: route, paths: pagePaths(), origin: None, files: [], assets: [], moved: [], stateful: [] }
 ///         let problems = writeStatic(site, "out")
 ///         for p in problems {
 ///             print(p)
 ///         }
 ///         return if problems.length > 0 { 1 } else { 0 }
 ///     }
-import { createDir, readFileBytes, writeFile, writeFileBytes } from "std/fs"
-import { urlDecode } from "std/codecs"
+import { createDir, readFileBytes, writeFileBytes } from "std/fs"
+import { hexEncodeBytes, urlDecode } from "std/codecs"
+import { sha256 } from "std/crypto"
 import { Request, Response } from "std/message"
 import { assert, assertEq } from "std/assert"
 
@@ -46,8 +51,11 @@ export type StaticSite = {
     // The address the site is served at, with its last `/`. With one, the
     // site has a `sitemap.xml`.
     export origin: Option<String>,
-    // The files that are no page.
+    // The files that are no page and keep their address, such as a feed.
     export files: Array<StaticFile>,
+    // The files the pages load, which a page names from the root as it names the
+    // others. What `route` serves to the pages itself joins them.
+    export assets: Array<StaticFile>,
     // The addresses that moved.
     export moved: Array<Moved>,
     // The paths of the pages whose fragment is their state, not an element's id.
@@ -202,10 +210,10 @@ fn isRooted(url: String) -> Bool {
 }
 
 /// `text`, a page's document or data, with every address from the site's root
-/// written from the page at `path`. An address that is one of `paths` becomes
-/// its file, and the root itself stays a directory, because an empty `href` is
+/// written from the page at `path`. An address in `places` becomes the file it
+/// has there, and the root itself stays a directory, because an empty `href` is
 /// the page it is on.
-fn relativeTo(text: String, path: String, paths: Array<String>, quote: String) -> String {
+fn relativeTo(text: String, path: String, places: Map<String, String>, quote: String) -> String {
     let up = staticRoot(path)
     let mut out: Array<String> = []
     let mut done = 0
@@ -218,10 +226,8 @@ fn relativeTo(text: String, path: String, paths: Array<String>, quote: String) -
         let rest = url.substring(target.byteLength, url.byteLength)
         let file = if target == "/" {
             if up == "" { "./" } else { up.copy() }
-        } else if paths.includes(target) {
-            up + staticName(target)
         } else {
-            up + target.substring(1, target.byteLength)
+            up + (places[target] ?? target.substring(1, target.byteLength))
         }
         out.push(text.substring(done, a.from))
         out.push(file + rest)
@@ -381,11 +387,54 @@ fn textOf(answer: Response, out: modify StaticOutput, path: String) -> String {
     }
 }
 
+/// A page as its route answers it. `data` is `""` for a page without data.
+type PageText = { path: String, stem: String, html: String, data: String }
+
+/// The bytes of `f`, or why there are none.
+fn bytesOf(f: StaticFile) -> Result<Array<UInt8>, String> {
+    let read: Result<Array<UInt8>, String> = match f.body {
+        FileText(text) => Ok(text.bytes()),
+        FileBytes(bytes) => Ok(bytes.copy()),
+        FileCopy(from) => match readFileBytes(from) {
+            Ok(bytes) => Ok(bytes),
+            Err(why) => Err("`\{from}`: \{why}"),
+        },
+    }
+    return match read {
+        Ok(body) => if body.length == 0 { Err("the file is empty") } else { Ok(body) },
+        Err(why) => Err(why),
+    }
+}
+
+/// `assets` with their bytes, each under the directory of their version. The version
+/// changes with a name, a byte or the number of the files. A file that cannot be
+/// read is a problem and left out.
+fn versioned(assets: Array<StaticFile>, out: modify StaticOutput) -> Array<StaticFile> {
+    let mut read: Array<StaticFile> = []
+    let mut sums = ""
+    for f in assets {
+        match bytesOf(f) {
+            Ok(body) => {
+                sums = sums + "\{hexEncodeBytes(sha256(body))} \{f.name}\n"
+                read.push(StaticFile { name: f.name.copy(), body: FileBytes(body) })
+            }
+            Err(why) => out.problems.push("\{f.name}: \{why}"),
+        }
+    }
+    let version = hexEncodeBytes(sha256(sums.bytes())).substring(0, 16)
+    let mut placed: Array<StaticFile> = []
+    for f in read {
+        placed.push(StaticFile { name: "assets/\{version}/\{f.name}", body: f.body.copy() })
+    }
+    return placed
+}
+
 fn outputOf(site: StaticSite) -> StaticOutput {
     let route = site.route
     let mut out = StaticOutput { files: [], problems: [] }
     let mut made: Map<String, String> = [:]
-    let mut pages: Array<PageFacts> = []
+    let mut texts: Array<PageText> = []
+    let mut read: Array<PageFacts> = []
     for path in site.paths {
         let stem = stemOf(path) ?? ""
         if stem == "" {
@@ -398,20 +447,49 @@ fn outputOf(site: StaticSite) -> StaticOutput {
             continue
         }
         let html = textOf(doc, out, path)
-        if !put(out, made, StaticFile { name: stem + ".html", body: FileText(relativeTo(html, path, site.paths, "\"")) }, path) {
+        let data = route(Request { method: "GET", path: path.copy(), headers: ["accept": "application/json"], body: [] })
+        let has = data.status == 200 && data.contentType == "application/json"
+        read.push(factsOf(path, html))
+        texts.push(PageText { path: path.copy(), stem: stem, html: html, data: if has { textOf(data, out, path) } else { "" } })
+    }
+    let mut assets = site.assets.copy()
+    for f in servedFiles(site, read) {
+        assets.push(f.copy())
+    }
+    let placed = versioned(assets, out)
+    let mut places: Map<String, String> = [:]
+    for path in site.paths {
+        places[path.copy()] = staticName(path)
+    }
+    for f in placed {
+        // `assets/<version>/` and the name the pages use.
+        let own = f.name.substring("assets/".byteLength + 17, f.name.byteLength)
+        places["/" + own] = f.name.copy()
+    }
+    let mut pages: Array<PageFacts> = []
+    let mut i = 0
+    for t in texts {
+        let facts = read[i].copy()
+        i = i + 1
+        if !put(out, made, StaticFile { name: t.stem + ".html", body: FileText(relativeTo(t.html, t.path, places, "\"")) }, t.path) {
             continue
         }
-        pages.push(factsOf(path, html))
-        let data = route(Request { method: "GET", path: path.copy(), headers: ["accept": "application/json"], body: [] })
-        if data.status == 200 && data.contentType == "application/json" {
-            put(out, made, StaticFile { name: stem + ".data.json", body: FileText(relativeTo(textOf(data, out, path), path, site.paths, "\\\"")) }, path)
+        pages.push(facts)
+        if t.data != "" {
+            put(out, made, StaticFile { name: t.stem + ".data.json", body: FileText(relativeTo(t.data, t.path, places, "\\\"")) }, t.path)
         }
     }
     for f in site.files {
-        put(out, made, f.copy(), "files")
+        // A document among the files loads the assets too.
+        let body = match f.body {
+            FileText(text) => FileText(if f.name.endsWith(".html") { relativeTo(text, "/" + f.name, places, "\"") } else { text.copy() }),
+            FileBytes(bytes) => FileBytes(bytes.copy()),
+            FileCopy(from) => FileCopy(from.copy()),
+        }
+        put(out, made, StaticFile { name: f.name.copy(), body: body }, "files")
     }
-    for f in servedFiles(site, pages, out.files) {
-        put(out, made, f.copy(), "the router")
+    for f in placed {
+        put(out, made, f.copy(), "assets")
     }
     for m in site.moved {
         if site.paths.includes(m.from) {
@@ -430,6 +508,9 @@ fn outputOf(site: StaticSite) -> StaticOutput {
     }
     let mut names: Array<String> = []
     for f in out.files {
+        names.push(f.name.copy())
+    }
+    for f in assets {
         names.push(f.name.copy())
     }
     for p in linkProblems(pages, names, site.stateful) {
@@ -470,15 +551,18 @@ fn metaTags(html: String) -> Array<String> {
 }
 
 /// The files that `pages` link to and `route` answers itself, such as the style
-/// sheet of its components: each that is no page, once, unless `made` has it.
-fn servedFiles(site: StaticSite, pages: Array<PageFacts>, made: Array<StaticFile>) -> Array<StaticFile> {
+/// sheet of its components: each that is no page, once, unless `site` has it.
+fn servedFiles(site: StaticSite, pages: Array<PageFacts>) -> Array<StaticFile> {
     let route = site.route
     let mut asked: Map<String, Bool> = [:]
     for path in site.paths {
         asked[path.copy()] = true
         asked[staticHref(path)] = true
     }
-    for f in made {
+    for f in site.files {
+        asked["/" + f.name] = true
+    }
+    for f in site.assets {
         asked["/" + f.name] = true
     }
     let mut out: Array<StaticFile> = []
@@ -533,13 +617,9 @@ export fn writeStatic(site: StaticSite, dir: String) -> Array<String> {
 
 /// Why `f` is not at `to`; `""` when it is.
 fn writeFileOf(f: StaticFile, to: String) -> String {
-    return match f.body {
-        FileText(body) => if body == "" { "the file is empty" } else { failure(writeFile(to, body)) },
-        FileBytes(body) => if body.length == 0 { "the file is empty" } else { failure(writeFileBytes(to, body)) },
-        FileCopy(from) => match readFileBytes(from) {
-            Ok(body) => if body.length == 0 { "`\{from}` is empty" } else { failure(writeFileBytes(to, body)) },
-            Err(why) => "`\{from}`: \{why}",
-        },
+    return match bytesOf(f) {
+        Ok(body) => failure(writeFileBytes(to, body)),
+        Err(why) => why.copy(),
     }
 }
 
@@ -578,14 +658,14 @@ test "a path that would leave the directory is a problem and writes nothing" {
         let mut site = demoSite([path.copy()])
         site.moved = []
         let made = outputOf(site)
-        assertEq(made.files.length, 2)
+        assertEq(made.files.length, 3)
         assertEq(String.join(made.problems, "\n"), "\{path}: no file under the site's directory can have that path")
     }
     let mut site = demoSite(["/a"])
     site.moved = [Moved { from: "/old/..", to: "/a" }]
     site.files = [StaticFile { name: "../out.css", body: FileText("p {}") }]
     let made = outputOf(site)
-    assertEq(made.files.length, 3)
+    assertEq(made.files.length, 4)
     assertEq(String.join(made.problems, "\n"), "files: `../out.css` is no file under the site's directory\n/old/..: no file under the site's directory can have that path")
 }
 
@@ -603,10 +683,10 @@ test "two outputs of one name are a problem, and the first is kept" {
 }
 
 test "an address from the root is written from its page" {
-    let paths: Array<String> = ["/", "/docs", "/guide/values"]
+    let paths: Map<String, String> = ["/docs": "docs.html", "/guide/values": "guide/values.html", "/b.js": "assets/1/b.js"]
     assertEq(relativeTo("<a href=\"/docs\">", "/", paths, "\""), "<a href=\"docs.html\">")
     assertEq(relativeTo("<a href=\"/docs?q=1#a\">", "/guide/values", paths, "\""), "<a href=\"../docs.html?q=1#a\">")
-    assertEq(relativeTo("<link href=\"/a.css\"><script src=\"/b.js\">", "/guide/values", paths, "\""), "<link href=\"../a.css\"><script src=\"../b.js\">")
+    assertEq(relativeTo("<link href=\"/a.css\"><script src=\"/b.js\">", "/guide/values", paths, "\""), "<link href=\"../a.css\"><script src=\"../assets/1/b.js\">")
     assertEq(relativeTo("<a href=\"/\">", "/docs", paths, "\""), "<a href=\"./\">")
     assertEq(relativeTo("<a href=\"/\">", "/guide/values", paths, "\""), "<a href=\"../\">")
     for kept in ["<a href=\"#x\">", "<a href=\"https://x/y\">", "<a href=\"//x/y\">", "<a data-key=\"/docs\">", "<p>set href=\"/docs\" there</p>", "<script>a = \"<a href=\"/docs\">\"</script>"] {
@@ -655,7 +735,8 @@ fn demoSite(paths: Array<String>) -> StaticSite {
         route: demoRoute,
         paths: paths.copy(),
         origin: Some("https://x.test/s/"),
-        files: [StaticFile { name: "a.css", body: FileText("p {}") }],
+        files: [StaticFile { name: "a.txt", body: FileText("p") }],
+        assets: [StaticFile { name: "a.css", body: FileText("p {}") }],
         moved: [Moved { from: "/old/a", to: "/a" }],
         stateful: ["/play"],
     }
@@ -668,17 +749,34 @@ test "a sound site has its pages, its data, its files and a sitemap" {
     for f in made.files {
         names.push(f.name.copy())
     }
-    assertEq(String.join(names, " "), "index.html index.data.json a.html a.data.json play.html play.data.json a.css own.css old/a.html sitemap.xml")
-    assert(match made.files[9].body {
+    let version = names[7].substring(0, 24)
+    assert(version.startsWith("assets/"))
+    assertEq(String.join(names, " "), "index.html index.data.json a.html a.data.json play.html play.data.json a.txt \{version}a.css \{version}own.css old/a.html sitemap.xml")
+    assert(match made.files[10].body {
         FileText(xml) => xml.contains("<loc>https://x.test/s/</loc>") && xml.contains("<loc>https://x.test/s/a.html</loc>"),
         FileBytes(_) => false,
         FileCopy(_) => false,
     })
 }
 
+test "the pages and their assets are of one version, and a byte changes it" {
+    let made = outputOf(demoSite(["/", "/a", "/play"]))
+    let version = made.files[7].name.substring(0, 24)
+    let home = match made.files[0].body {
+        FileText(html) => html.copy(),
+        FileBytes(_) => "",
+        FileCopy(_) => "",
+    }
+    assert(home.contains("href=\"\{version}a.css\"") && home.contains("href=\"\{version}own.css\""))
+    let mut site = demoSite(["/", "/a", "/play"])
+    assertEq(outputOf(site).files[7].name, made.files[7].name)
+    site.assets = [StaticFile { name: "a.css", body: FileText("q {}") }]
+    assert(outputOf(site).files[7].name.substring(0, 24) != version)
+}
+
 test "an address that moved sends its reader on, and shows its target's tags" {
     let made = outputOf(demoSite(["/", "/a", "/play"]))
-    let doc = match made.files[8].body {
+    let doc = match made.files[9].body {
         FileText(html) => html.copy(),
         FileBytes(_) => "",
         FileCopy(_) => "",

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { asset } from "./out.mjs";
 import { instantiatePlay } from "../public/play-wasm.js";
 import { lineCol } from "../public/play-edit.js";
 import { hoverHtml, markOf, splitParams } from "../public/play-intel.js";
@@ -10,7 +11,7 @@ import { sheet } from "./sheet.mjs";
 
 const root = new URL("../../", import.meta.url);
 const intelJs = (await Promise.all(["intel", "suggest"].map((n) => readFile(fileURLToPath(new URL(`site/public/play-${n}.js`, root)), "utf8")))).join("");
-const play = await instantiatePlay(await readFile(fileURLToPath(new URL("out/play.wasm", root))));
+const play = await instantiatePlay(await readFile(asset("play.wasm")));
 const labels = (answer) => answer.items.map((i) => i.label);
 
 const FIELD_PATH = 'import { fieldPath } from "std/jsondec"\n\nfn main() -> Int64 {\n    let parts = fieldPath("a,b", ",")\n    return 0\n}\n';

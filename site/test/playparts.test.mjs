@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { asset } from "./out.mjs";
 import { runVyrn } from "../../web/wasi-min.js";
 
-const { exports: parts } = await runVyrn(await readFile(new URL("../../out/parts.wasm", import.meta.url)));
+const { exports: parts } = await runVyrn(await readFile(asset("parts.wasm")));
 const tree = (more) => parts.treeHtml(JSON.stringify({ files: [], folders: [], shut: [], changes: {}, icons: {}, current: "", ...more }));
 const paths = (html) => [...html.matchAll(/data-path="([^"]*)"/g)].map((m) => m[1]);
 
