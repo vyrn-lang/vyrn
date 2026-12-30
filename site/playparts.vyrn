@@ -40,6 +40,12 @@ export extern fn treeHtml(asked: String) -> String {
     }
 }
 
+/// The language `std/highlight` colours the file `path` as, "text" when it knows none.
+export extern fn languageName(path: String) -> String {
+    let name = languageOf(LANGUAGES, path)
+    return if name == "" { "text" } else { name }
+}
+
 export extern fn iconHtml(path: String) -> String {
     return toHtmlString(kit.fileIcon(path.copy(), false, false))
 }

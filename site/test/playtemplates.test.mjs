@@ -9,7 +9,7 @@ const out = (name) => fileURLToPath(new URL(`../../out/${name}`, import.meta.url
 const ENTITIES = { "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&amp;": "&" };
 const unescape = (s) => s.replace(/&(?:lt|gt|quot|#39|amp);/g, (e) => ENTITIES[e]);
 
-test("the playground compiles every example it offers, and the first ones are on its page", async () => {
+test("the playground compiles every example it offers, and its start page lists them in order", async () => {
   const page = await readFile(out("play.html"), "utf8");
   const play = await instantiatePlay(await readFile(out("play.wasm")));
   const examples = JSON.parse(await readFile(out("play-examples.json"), "utf8"));
@@ -19,11 +19,9 @@ test("the playground compiles every example it offers, and the first ones are on
     const project = { path: "main.vyrn", files: Object.fromEntries(files.map((f) => [f.name, f.text])) };
     const answer = play.compile(project.files["main.vyrn"], project);
     assert.ok(answer.module, `${id}: ${JSON.stringify(answer.diagnostics)}`);
-    assert.ok(page.includes(`data-play-tpl="${id}"`), id);
   }
-  const first = rows.filter((r) => r.group === rows[0].group).map((r) => r.id);
   const cards = [...page.matchAll(/<button[^>]*class="tpl[ "][^>]*>/g)].map(([tag]) => tag.match(/data-play-tpl="([^"]+)"/)[1]);
-  assert.deepEqual(cards, first);
+  assert.deepEqual(cards, rows.map((r) => r.id));
 });
 
 test("the playground compiles every program a page can run", async () => {

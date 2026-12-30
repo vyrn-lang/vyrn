@@ -52,6 +52,14 @@ test("the references of a name are found in every tab", () => {
   assert.deepEqual([...new Set(Object.keys(got.files))].sort(), [MAIN, SHAPE]);
 });
 
+test("every kind of file the editor registers has an icon of its own", async () => {
+  const { icons, endings } = JSON.parse(await read("std/codekit/files.json"));
+  const { contributes } = JSON.parse(await read("editor/vscode/package.json"));
+  const own = contributes.languages.flatMap((l) => l.extensions ?? []).map((ext) => endings[ext.slice(1)]);
+  assert.ok(own.length > 3 && own.every((name) => icons[name]), String(own));
+  assert.equal(new Set(own).size, own.length);
+});
+
 test("a run starts in the file that declares main", async () => {
   const main = "fn main() -> Int64 {\n    return 0\n}\n";
   const lib = "export fn f() -> Int64 {\n    return 1\n}\n";

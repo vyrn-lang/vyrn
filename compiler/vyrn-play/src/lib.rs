@@ -180,7 +180,7 @@ fn files_json(project: &Project) -> String {
             _ => language_id(&editor, path),
         };
         let kind = match id.as_deref() {
-            Some("vyrn" | "vyx" | "von") => "vyrn",
+            Some("vyrn" | "von") => "vyrn",
             Some(SYNTAX) => SYNTAX,
             _ => "",
         };
@@ -199,7 +199,7 @@ fn files_json(project: &Project) -> String {
         format!(
             "{}:{{\"kind\":\"{kind}\",\"name\":{},\"icon\":{},\"editing\":{}}}",
             json_str(path),
-            json_str(name.as_deref().unwrap_or("Plain text")),
+            name.map_or("null".to_string(), |n| json_str(&n)),
             icon.map_or("null".to_string(), |i| json_str(&i)),
             editing.unwrap_or("null"),
         )
@@ -1934,9 +1934,14 @@ mod tests {
             row("g.syntax"),
             r#"{"kind":"syntax","name":"Vyrn Syntax","icon":null,"editing":true"#
         );
+        // A component is no program of its own, so nothing here checks it.
+        assert_eq!(
+            row("card.vyx"),
+            r#"{"kind":"","name":"Vyx","icon":null,"editing":true"#
+        );
         assert_eq!(
             row("notes.md"),
-            r#"{"kind":"","name":"Plain text","icon":null,"editing":false"#
+            r#"{"kind":"","name":null,"icon":null,"editing":false"#
         );
     }
 
@@ -1958,7 +1963,7 @@ mod tests {
         ];
         let own =
             r#"{"kind":"","name":"Vyrn language file","icon":"p/icons/c.svg","editing":false"#;
-        let plain = r#"{"kind":"","name":"Plain text","icon":null,"editing":false"#;
+        let plain = r#"{"kind":"","name":null,"icon":null,"editing":false"#;
         assert_eq!(file_row(&files, "p/a.calc"), own);
         assert_eq!(file_row(&files, "p/deep/b.calc"), own);
         for path in ["p/g.syntax", "p/q/c.calc", "c.calc"] {
