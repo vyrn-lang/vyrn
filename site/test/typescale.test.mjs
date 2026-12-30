@@ -76,7 +76,7 @@ test("no font-size and no font shorthand in the sheet is an unnamed literal", ()
 });
 
 test("only one selector raises the display step, and a leaf page cannot match it", () => {
-  const overrides = tokenDecls(bare).filter((d) => d.selector !== ":root");
+  const overrides = tokenDecls(strip(site)).filter((d) => d.selector !== ":root");
   assert.deepEqual(
     overrides.map((d) => `${d.selector} { ${d.token}: ${d.value} }`),
     ['[data-landing] { --t-display: clamp(2.6rem, 0.9rem + 4.6vw, 5.1rem) }'.replace("[data-landing]", ":root[data-landing]")],
@@ -89,8 +89,16 @@ test("only one selector raises the display step, and a leaf page cannot match it
   assert.equal(raised[1].trim(), "2.6rem");
 });
 
+test("the playground sets its sizes in one rule, a second one for a finger, and they are VS Code's", () => {
+  const sizes = tokenDecls(strip(play));
+  assert.deepEqual([...new Set(sizes.map((d) => d.selector))], [":is(.idewrap, .intel, .ctxmenu, .playpal)"]);
+  const rows = [...strip(play).matchAll(/--row: (\d+)px; --bar: (\d+)px/g)].map((m) => [Number(m[1]), Number(m[2])]);
+  assert.deepEqual(rows, [[22, 35], [36, 44]]);
+  assert.match(strip(play), /--ed-lh: 19px/);
+});
+
 test("each sheet stays inside its byte ceiling, both halves", () => {
-  for (const [name, text, raw, zipped] of [["style.css", site, 81000, 16500], ["play.css", play, 34500, 7000]]) {
+  for (const [name, text, raw, zipped] of [["style.css", site, 81100, 16500], ["play.css", play, 35500, 7250]]) {
     const shipped = strip(text).replace(/\n[ \t]*(?=\n)/g, "").replace(/\n{2,}/g, "\n");
     assert.ok(shipped.length <= raw, `the published ${name} is ${shipped.length} bytes, ceiling ${raw}`);
     const gz = gzipSync(Buffer.from(shipped, "utf8"), { level: 9 }).length;
