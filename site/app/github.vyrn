@@ -8,6 +8,18 @@ export fn ghBlob(path: String) -> String {
     return "https://github.com/" + repoName() + "/blob/main/" + path
 }
 
+/// The address `url` as a page links it. A program under `examples/` opens in the playground, which
+/// has a button to `url` itself, and any other address stays.
+export fn openHref(url: String) -> String {
+    let scheme = "https://"
+    for kind in ["blob", "tree"] {
+        if url.startsWith("\{scheme}github.com/\{repoName()}/\{kind}/main/examples/") {
+            return "/play.html#open=" + url.substring(scheme.byteLength, url.byteLength)
+        }
+    }
+    return url.copy()
+}
+
 export fn ghSpec(path: String) -> String {
     return "github:" + repoName() + "@main/" + path
 }
@@ -21,6 +33,14 @@ export fn ghRelease(tag: String) -> String {
         return "https://github.com/" + repoName() + "/releases"
     }
     return "https://github.com/" + repoName() + "/releases/tag/" + tag
+}
+
+test "an example opens in the playground, and any other address stays" {
+    assertEq(openHref(ghBlob("examples/tree.vyrn")), "/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/tree.vyrn")
+    assertEq(openHref("https://github.com/vyrn-lang/vyrn/tree/main/examples/shelf"), "/play.html#open=github.com/vyrn-lang/vyrn/tree/main/examples/shelf")
+    for url in [ghBlob("examples"), ghBlob("std/json.vyrn"), "https://github.com/o/r/blob/main/examples/a.vyrn", "/install.html"] {
+        assertEq(openHref(url), url)
+    }
 }
 
 test "one repository name, four URL shapes" {
