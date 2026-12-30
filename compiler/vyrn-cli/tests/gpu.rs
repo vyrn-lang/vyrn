@@ -148,7 +148,7 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         ("floats.vyrn", 0, 3, ""),
         ("arrays.vyrn", 4, 0, ""),
         ("sums.vyrn", 0, 5, ""),
-        ("kernels.vyrn", 117, 64, ""),
+        ("kernels.vyrn", 135, 64, ""),
         ("subnormals.vyrn", 0, 17, ""),
         ("records.vyrn", 4, 0, "error: array index 5 out of bounds"),
         ("shrinks.vyrn", 232, 0, ""),

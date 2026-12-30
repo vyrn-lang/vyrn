@@ -142,6 +142,28 @@ fn above(a: UInt32, i: Int32) -> UInt8 {
     return if a > 2147483648 && UInt32(i) > a { 'y' } else { 'n' }
 }
 
+/// Two locals that take each other's value in each turn.
+fn exchanged(a: Int32, i: Int32) -> Int32 {
+    let mut x = a
+    let mut y = i
+    for turn in 0..7 {
+        let was = x
+        x = y
+        y = was - Int32(turn)
+    }
+    return x * 3 + y
+}
+
+/// One callee called twice, and once inside the other call.
+fn twice(a: Int32, i: Int32) -> Int32 {
+    return low(low(a, i), 7) * 31 + low(i, 5)
+}
+
+/// An arm that would fail its check in each lane, and that none takes.
+fn guarded(xs: read Array<Int32>, go: Bool, i: Int64) -> Int32 {
+    return if go { xs[i + 1000] } else { Int32(i) }
+}
+
 /// Sums that round, one operation at a time: a device that contracts `a * x + s` differs.
 fn weigh(xs: read Array<Float32>, a: Float32, i: Int32) -> Float32 {
     let mut s = Float32(i)
@@ -332,6 +354,9 @@ export fn integerKernels<D: Kernels>(dev: D) -> Array<String> {
         compare(dev, "quotient8", wrong, i -> quotient8(a8, i8 + Int8(i)))
         compare(dev, "above", wrong, i -> above(UInt32(a32), i32 + Int32(i)))
 
+        compare(dev, "exchanged", wrong, i -> exchanged(a32, i32 + Int32(i)))
+        compare(dev, "twice", wrong, i -> twice(a32, i32 + Int32(i)))
+
         let n = size(turn)
         let bytes = list(n, i -> Int8(input(i, 8)))
         let halves = list(n, i -> UInt16(input(i, 16)))
@@ -346,6 +371,7 @@ export fn integerKernels<D: Kernels>(dev: D) -> Array<String> {
         compare(dev, "remainder", wrong, i -> remainder(words, i32 + Int32(i)))
         compare(dev, "differs", wrong, i -> differs(words, others, i32 + Int32(i)))
         compare(dev, "holds", wrong, i -> holds(flags, turn < 3, first + i))
+        compare(dev, "guarded", wrong, i -> guarded(words, turn > 9, i))
         let w = Window { on: turn % 2 == 0, by: a32, xs: words.copy(), low: list(n, i -> UInt8(i * 3)), start: turn }
         compare(dev, "seen", wrong, i -> seen(w, i))
     }
