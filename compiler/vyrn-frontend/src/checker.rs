@@ -7440,6 +7440,15 @@ impl<'a> Checker<'a> {
     ) -> Result<Type, Diagnostic> {
         let joined = match result.take() {
             None => bty,
+            // A type the caller has not solved, as the receiver of a member
+            // of `SmallArray<T, N>` is expected, takes the arm's own.
+            Some(rt)
+                if crate::types::decl_name(&rt) == crate::types::decl_name(&bty)
+                    && self.open_params(&bty).is_empty()
+                    && !self.open_params(&rt).is_empty() =>
+            {
+                bty
+            }
             // Two records of other names, and a record and a union, join by
             // name before one is read as the other by its fields.
             Some(rt) if self.by_name(&rt, &bty) => {
@@ -9225,7 +9234,12 @@ impl<'a> Checker<'a> {
                     if err {
                         return Ok(Type::Err);
                     }
-                    if crate::types::option_payload(other).is_some() {
+                    let missing = crate::types::option_payload(other);
+                    let list = |t: &Type| {
+                        let t = self.base(t);
+                        t.array_of().is_some() || t.as_intrinsic().is_some()
+                    };
+                    if missing.is_some_and(list) {
                         let entry = match &args[0] {
                             Expr::Call { args, .. } if args.len() == 2 => {
                                 let on = self.expr(&args[0], scope, None, fn_ret)?;
