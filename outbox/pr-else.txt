@@ -1,0 +1,46 @@
+kind: pr
+head: region-else-and-gpu-buffer-reuse
+base: main
+title: feat(region)!: `else` for a full region, and GPU buffers that are used again
+
+A region that takes its memory from an allocator can say what happens when it is full, and an allocator that prints is refused at its own function.
+
+## What changed
+
+- **`else` for a full region.** `region in a { .. } else { .. }`: if the allocator has no room, the block stops, its memory is freed and the `else` runs. The `else` finds every outside name as it was before the region. Printing, writing files, the network and stores to module state are refused in such a region, because an `else` cannot undo them.
+- **No hidden copies.** A region with an `else` that changes an outside array, map or string in place needs a `.copy()` written in the region. The refusal says so.
+- **Effects on a protocol's member.** `fn score(self) -> Int64 effects pure` in a protocol limits that member in every impl. `Places` states `alloc + trap + unbounded`, so the message names the allocator's function and not a call inside the runtime.
+- **GPU buffers.** A kernel takes over a buffer an earlier one released, and makes one only if none fits. The host keeps at most 32 of them and 256 MB.
+- **Fix.** `push` on a copy of an array literal is accepted. The copy had the literal's fixed length in its type.
+
+BREAKING CHANGE: a region with an `else` that changes an outside array, map or string in place needs a written copy. An impl of `Places` with an effect besides `alloc`, `trap` and `unbounded` is refused at the impl.
+
+This contains #615 and lands after it.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| lines, against `simd-generic-size` | | src +1,029/-128, std +67/-19, tests +608, docs +88/-5, without the pins and generated pages |
+| refusals lost / gained | | 0 / 9 (r406 to r414) |
+| a region with an `else` that is not full, native | | 9 ns |
+| a region that is full, native / `vyrn run` | ends the program | 40 ns / 0.5 us |
+| the `vyrn` binary | | +0.4 MB |
+| recorded wasm that moves | | none |
+| allocations, build of the site, against `simd-generic-size` | 9,860,396 | 9,860,460 |
+| allocations, `vyrn check` of 371 roots | | only `site/export.vyrn` moves by more than 16, by +0.003% |
+| `fill` of 1,000 elements, Tesla T4 | 0.90 ms | 0.054 ms |
+| `fill` of 4,000,000 elements, Tesla T4 | 16.6 ms | 8.3 ms |
+| four `keep` and a `reduceKept` of 4,000,000 elements, Tesla T4 | 7.7 ms | 1.7 ms |
+
+## Gates
+
+On this head, with #615: the workspace (2,389), std's proofs, the pin and record suites, residue, fixtures and the wasm manifest (154), `vyrn doc --std --verify`. Before that join:
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings from rustc
+- [x] `cargo nextest run --release --workspace` (2,389), and with debug assertions (2,389)
+- [x] ignored suites with `VYRN_WASM_MANIFEST=check` (56), without `compiler_scaling` and `init_rechecks`, which needs Lean
+- [x] editor server (197)
+- [x] corpus diff against `simd-generic-size`: `std/places.vyrn` moves by a line number and is named in a trailer
+- [x] programs that move an outside value into a region with an `else`: each is refused by name, or right under the leak check
