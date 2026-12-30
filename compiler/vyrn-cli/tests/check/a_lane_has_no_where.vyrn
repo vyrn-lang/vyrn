@@ -1,0 +1,10 @@
+type Whole = Int64
+type Small = Int64 where value < 9
+fn same(v: Simd<Whole, 2>) -> Simd<Int64, 2> { return v }
+fn first(v: Simd<Small, 2>) -> Int64 { return 0 }
+fn texts<N: UInt32>(v: Simd<String, N>) -> Int64 { return 0 }
+fn main() -> Int64 {
+    let a = Simd<Small, 2>.splat(1)
+    let b = same(Simd<Whole, 2>.splat(1))
+    return b.lane(0)
+}

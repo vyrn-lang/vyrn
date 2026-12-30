@@ -844,8 +844,10 @@ pub enum Indexes {
     /// The byte range from operand 1 to operand 2 of a `String`; the
     /// one-operand form copies the whole string and checks nothing.
     Bytes,
-    /// The span of this many lanes at operand 1 of the receiver.
-    Lanes(i64),
+    /// The lane at operand 1 of a vector.
+    Lane,
+    /// The span at operand 1 of the receiver that the call's vector fills.
+    Lanes,
 }
 
 /// The refusal of an operand found at another type than its parameter's.
@@ -872,22 +874,6 @@ pub struct Typed {
     /// a use of it can be refused too: `render`'s operand and `bytes`'
     /// offsets.
     pub stops: usize,
-}
-
-/// Splits a vector builtin's name into its type and operation as written:
-/// `@f32x4Nearest` is `F32x4` and `nearest`.
-pub fn simd_words(name: &str) -> (String, String) {
-    // Every vector name is `@`, a five-character type word, then the operation.
-    let (ty, op) = name[1..].split_at(5);
-    let first = |s: &str, f: fn(char) -> String| {
-        s.chars()
-            .next()
-            .map_or_else(String::new, |c| f(c) + &s[1..])
-    };
-    (
-        first(ty, |c| c.to_uppercase().to_string()),
-        first(op, |c| c.to_lowercase().to_string()),
-    )
 }
 
 fn panic_arity(_: &str, _: usize, got: usize) -> Rule {
@@ -1040,7 +1026,7 @@ fn table() -> Vec<Builtin> {
     use crate::effects::Effect::{Args, GenOnly, ReadInput, Trap, WriteOutput};
     use Capability::{Consume, Modify, Read};
     use Shape::*;
-    use Type::{Bool, Float, Int, Unit};
+    use Type::{Bool, Int, Unit};
     let str_ = Type::string;
     let t = || Type::Param("T".into());
     let k = || Type::Param("K".into());
@@ -1051,59 +1037,14 @@ fn table() -> Vec<Builtin> {
         bits: 8,
         signed: false,
     };
-    let i32_ = Type::IntN {
-        bits: 32,
-        signed: true,
-    };
     let step = || Type::Fn(vec![Int, Int, Bool], Box::new(opt(t())));
     let lists = &[Array, ArrayN, SmallArray];
     // A method on a number that is one instruction at each type its homes
     // declare it on. Narrower integers have none: they live in an `i32` that
     // `clz` would count from bit 31.
     let unary = |n| b(n).takes(&[1], takes_none);
-    let (f4, d2) = (Type::F32X4, Type::F64X2);
-    // A vector row the checker types alone, in the vector surface's words.
-    let ctor = |n, lane: Type, vec: Type, k: usize| {
-        let lanes: fn(&str, usize, usize) -> Rule =
-            |what, lanes, got| rule!(LaneCount, what, lanes, got);
-        b(n).spec(Spec::Lanes).takes(&[k], lanes).typed(
-            vec![lane; k],
-            vec,
-            Some(|what, _, lane, t| rule!(LaneType, what = format!("`{what}(..)`"), lane, t)),
-        )
-    };
-    let splat = |n, lane: &Type, vec: &Type| {
-        b(n).takes(&[1], |n, _, got| {
-            rule!(SplatArity, what = simd_words(n).0, got)
-        })
-        .typed(
-            vec![lane.clone()],
-            vec.clone(),
-            Some(|n, _, lane, t| {
-                let what = format!("`{}.splat(..)`", simd_words(n).0);
-                rule!(LaneType, what, lane, t)
-            }),
-        )
-    };
-    let vector_arity: fn(&str, usize, usize) -> Rule = |n, want, got| {
-        let (what, op) = simd_words(n);
-        rule!(VectorOpArity, what, op, want, got)
-    };
-    // `load` and `store` type their operands by hand: the receiver is an array
-    // binding of the lane type.
-    let mem = |n, k: usize, lanes| {
-        (b(n).spec(Spec::Lanes).takes(&[k], vector_arity)).indexes(Indexes::Lanes(lanes))
-    };
-    let op = |n, k: usize, vec: &Type| {
-        b(n).takes(&[k], vector_arity).typed(
-            vec![vec.clone(); k],
-            vec.clone(),
-            Some(|n, _, _, t| {
-                let (ty, what) = simd_words(n);
-                rule!(VectorOpType, ty, what, t)
-            }),
-        )
-    };
+    // A function of `Simd`, which the checker types from the vector's own type.
+    let vector = |n| b(n).spec(Spec::Lanes);
     let code = || Type::Named("Code".into());
     let level = |name| {
         b(name)
@@ -1294,47 +1235,40 @@ fn table() -> Vec<Builtin> {
                 Type::map(str_(), Int),
                 &[],
             )),
-        // Value methods, not `F32x4.lane(v, k)`: a value-receiver method name is
+        // Value methods, not `Simd.lane(v, k)`: a value-receiver method name is
         // a global default, and `min`/`max`/`abs` are `std/math` exports, so the
         // rest of the vector surface is on the type name. `anyTrue` and
         // `allTrue` are the wasm instructions' names, which leave `any` and `all`
         // free.
         b("@lane")
+            .indexes(Indexes::Lane)
             .takes(&[2], |_, _, got| rule!(LaneArity, got)),
         b("@replaceLane")
+            .indexes(Indexes::Lane)
             .takes(&[3], |_, _, got| rule!(ReplaceLaneArity, got = got.saturating_sub(1))),
         b("@anyTrue")
             .takes(&[1], |n, _, got| rule!(MaskArity, what = &n[1..], got = got.saturating_sub(1))),
         b("@allTrue")
             .takes(&[1], |n, _, got| rule!(MaskArity, what = &n[1..], got = got.saturating_sub(1))),
-        ctor("F32x4", Type::Float32, f4.clone(), 4),
-        ctor("I32x4", i32_.clone(), Type::I32X4, 4),
-        ctor("F64x2", Float, d2.clone(), 2),
-        mem("@f32x4Load", 2, 4),
-        mem("@f32x4Store", 3, 4),
-        mem("@i32x4Load", 2, 4),
-        mem("@i32x4Store", 3, 4),
-        mem("@f64x2Load", 2, 2),
-        mem("@f64x2Store", 3, 2),
-        splat("@f32x4Splat", &Type::Float32, &f4),
-        splat("@i32x4Splat", &i32_, &Type::I32X4),
-        splat("@f64x2Splat", &Float, &d2),
+        b("@total")
+            .takes(&[1], |_, _, got| rule!(TotalArity, got = got.saturating_sub(1))),
+        b("@select")
+            .takes(&[3], |_, _, got| rule!(SelectArity, got = got.saturating_sub(1))),
+        vector("@simd_of"),
+        vector("@simd_load").indexes(Indexes::Lanes),
+        vector("@simd_store").indexes(Indexes::Lanes),
+        vector("@simd_splat"),
         // `min` and `max` follow IEEE-754-2019 `minimum` (wasm's rule): NaN
         // propagates and `-0.0 < +0.0`. Not `minNum` (`llvm.minnum`,
         // `f32::min`). `nearest` rounds ties to even, not away from zero.
-        // They sit on the type name so `ceil` stays free for `std/math`. By
-        // measurement: `I32x4` has none of these, `abs` is one line of
-        // `float64Bits`, and `F64x2` has no rounding.
-        op("@f32x4Min", 2, &f4),
-        op("@f32x4Max", 2, &f4),
-        op("@f32x4Sqrt", 1, &f4),
-        op("@f32x4Ceil", 1, &f4),
-        op("@f32x4Floor", 1, &f4),
-        op("@f32x4Trunc", 1, &f4),
-        op("@f32x4Nearest", 1, &f4),
-        op("@f64x2Min", 2, &d2),
-        op("@f64x2Max", 2, &d2),
-        op("@f64x2Sqrt", 1, &d2),
+        // They sit on the type name so `ceil` stays free for `std/math`.
+        vector("@simd_min"),
+        vector("@simd_max"),
+        vector("@simd_sqrt"),
+        vector("@simd_ceil"),
+        vector("@simd_floor"),
+        vector("@simd_trunc"),
+        vector("@simd_nearest"),
         unary("@clz"),
         unary("@ctz"),
         unary("@popcount"),
@@ -2554,7 +2488,7 @@ mod tests {
     fn derived_spec(f: &Function, owners: &[Type]) -> Option<Spec> {
         let recv = f.params.first()?;
         Some(match (&recv.ty, recv.capability) {
-            (t, _) if t.lanes().is_some() => Spec::Lanes,
+            (t, _) if crate::vector::of(t).is_some() => Spec::Lanes,
             (Type::Logger, _) => Spec::Logs,
             (_, Capability::Consume) => Spec::Effect(f.ret.clone()),
             (t, _) if t.is_scalar() && f.params.len() == 1 && f.ret == *t => {

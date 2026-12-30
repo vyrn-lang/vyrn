@@ -381,16 +381,17 @@ CAtom = int / '(' Const ')' / ('min' / 'max') '(' Const (',' Const)* ')' / Ident
 FnType = 'fn' '(' list Type sep ',' until ')' ')' ('->' Type)?
 DottedType = &(ident '.') ident ('.' Ident)+ ('<' list TypeArg sep ',' until '>' Close)?
 NamedType = Primitive
-          / &('Stream' / 'Task' / 'Array' / 'SmallArray' / 'Map' / 'Option' / 'Result' / 'Omit' / 'Pick' / 'Merge' / 'Partial' / 'Readonly') Constructor
+          / &('Stream' / 'Task' / 'Array' / 'SmallArray' / 'Simd' / 'Map' / 'Option' / 'Result' / 'Omit' / 'Pick' / 'Merge' / 'Partial' / 'Readonly') Constructor
           / TypeName (?scoped / '<' list TypeArg sep ',' until '>' Close)?
 Primitive = 'Int64' / 'Int8' / 'Int16' / 'Int32' / 'UInt8' / 'UInt16' / 'UInt32' / 'UInt64'
-          / 'Float64' / 'Float32' / 'F32x4' / 'I32x4' / 'Mask32x4' / 'F64x2' / 'Mask64x2'
+          / 'Float64' / 'Float32'
           / 'Prop'
           / 'Bool' / 'String' / 'Unit' / 'Logger'
 Constructor = 'Stream' '<' Type Close
             / 'Task' '<' Type Close
             / 'Array' '<' Type (',' TypeArg)? Close
             / 'SmallArray' '<' Type (',' / ^SmallArrayNeedsCapacity) TypeArg Close
+            / 'Simd' '<' Type (',' / ^SimdNeedsCount) TypeArg Close
             / 'Map' '<' Type ',' Type Close
             / 'Option' '<' Type Close
             / 'Result' '<' Type ',' Type Close

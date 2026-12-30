@@ -325,7 +325,7 @@ pub fn cells(
                 said = format!("{said}.{f}");
             }
             let args = vec![Arg::Type(ty.clone()), Arg::Const(Norm::lit(1))];
-            let one = Type::App(Head::Intrinsic(Intrinsic::ArrayN), args);
+            let one = Type::App(Head::Intrinsic(Intrinsic::ArrayN), args.into());
             let array = make(names, said, one);
             Some(Cell { place, array, ty })
         })

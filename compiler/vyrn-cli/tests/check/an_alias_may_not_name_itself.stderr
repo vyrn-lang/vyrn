@@ -1,4 +1,5 @@
 an_alias_may_not_name_itself.vyrn:1:0: `A` names itself, so it is no type: write the type it stands for
 an_alias_may_not_name_itself.vyrn:2:0: `B` names itself, so it is no type: write the type it stands for
 an_alias_may_not_name_itself.vyrn:4:0: `Years` names `Age`, which has a `where` of its own: use `Age`, or write the base of `Age` and a `where`
-an_alias_may_not_name_itself.vyrn:6:0: argument 1 of `Row` is a type, and the parameter is a `UInt32` constant
+an_alias_may_not_name_itself.vyrn:5:0: `Old` names `Age`, which has a `where` of its own: use `Age`, or write the base of `Age` and a `where`
+an_alias_may_not_name_itself.vyrn:7:0: argument 1 of `Row` is a type, and the parameter is a `UInt32` constant

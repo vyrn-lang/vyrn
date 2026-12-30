@@ -1115,7 +1115,9 @@ cannot combine type parameter `{t}` with {r}
 
 ## SimdIntDivide
 
-`I32x4` has no `/`: no hardware has SIMD integer divide, so there is no instruction to emit. Read the lanes out and divide them, or use `F32x4`
+`{ty}` has no `/`: no hardware has SIMD integer divide, so there is no instruction to emit. Read the lanes out and divide them, or use float lanes
+
+[Example](../compiler/vyrn-cli/tests/check/a_vector_fills_its_bytes_with_numbers.vyrn)
 
 ## ConcatOperands
 
@@ -1213,9 +1215,21 @@ bitwise operators need integer operands, found {l} and {r}
 
 `{what}(..)` takes {lanes} lanes, got {got}
 
-## SplatArity
+## VectorShape
 
-`{what}.splat(..)` takes 1 argument, got {got}
+`{ty}` is no vector: the lanes of a vector are numbers that fill 16, 32 or 64 bytes together, such as `Simd<Float32, 4>`, and a mask `Simd<Bool, N>` has 2, 4, 8, 16, 32 or 64 lanes
+
+[Example](../compiler/vyrn-cli/tests/check/a_call_that_makes_no_vector_is_refused.vyrn)
+
+## LaneRule
+
+`{ty}` is no vector: `{lane}` has a `where`, and a lane has none, so use the number type that `{lane}` is based on
+
+[Example](../compiler/vyrn-cli/tests/check/a_lane_has_no_where.vyrn)
+
+## VectorUnsized
+
+nothing here gives the vector's type: write it, as in `Simd<Float32, 4>.{op}(..)`
 
 ## LaneArity
 
@@ -1227,9 +1241,13 @@ bitwise operators need integer operands, found {l} and {r}
 
 ## LaneIndex
 
-a lane index must be a compile-time constant in 0..{max} (that is what makes `lane` total: there is no bounds check to fall back on)
+a lane index must be in 0..={max}
 
-[Example](../compiler/vyrn-cli/tests/check/a_lane_index_must_be_a_constant_in_range_2.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_constant_lane_is_below_the_count_2.vyrn)
+
+## LaneIndexType
+
+a lane index must be an Int64, found {t}
 
 ## ReplaceLaneArity
 
@@ -1239,10 +1257,6 @@ a lane index must be a compile-time constant in 0..{max} (that is what makes `la
 
 `replaceLane` must be called on a vector (e.g. `v.replaceLane(0, x)`), found {v}
 
-## ReplaceLaneIndex
-
-a lane index must be a compile-time constant in 0..{max} (that is what makes `replaceLane` total: there is no bounds check to fall back on)
-
 ## MaskArity
 
 `{what}` takes no arguments (it is `m.{what}()`), got {got}
@@ -1250,6 +1264,36 @@ a lane index must be a compile-time constant in 0..{max} (that is what makes `re
 ## MaskReceiver
 
 `{what}` must be called on a mask (e.g. `(a < b).{what}()`), found {m}
+
+## TotalArity
+
+`total` takes no arguments (it is `v.total()`), got {got}
+
+[Example](../compiler/vyrn-cli/tests/check/total_and_select_take_vectors_of_numbers.vyrn)
+
+## TotalReceiver
+
+`total` must be called on a vector of numbers (e.g. `v.total()`), found {v}
+
+[Example](../compiler/vyrn-cli/tests/check/total_and_select_take_vectors_of_numbers.vyrn)
+
+## SelectArity
+
+`select` takes the two vectors it picks lanes from (it is `m.select(a, b)`), got {got} argument(s)
+
+[Example](../compiler/vyrn-cli/tests/check/total_and_select_take_vectors_of_numbers.vyrn)
+
+## SelectReceiver
+
+`select` must be called on a mask (e.g. `(a < b).select(a, b)`), found {m}
+
+[Example](../compiler/vyrn-cli/tests/check/total_and_select_take_vectors_of_numbers.vyrn)
+
+## SelectOperand
+
+`select` on {n} lanes takes two vectors of {n} numbers, found {t}
+
+[Example](../compiler/vyrn-cli/tests/check/total_and_select_take_vectors_of_numbers.vyrn)
 
 ## VectorOpArity
 
@@ -1278,6 +1322,8 @@ a vector load/store index must be an Int64, found {i}
 ## VectorNoMethod
 
 `{ty}` has no `{m}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_vector_fills_its_bytes_with_numbers.vyrn)
 
 ## FnValueArity
 
@@ -2751,6 +2797,12 @@ an `extern fn` has no body
 
 [Example](../compiler/vyrn-cli/tests/check/an_unknown_effect_word_on_a_parameter_is_refused.vyrn)
 
+## SimdNeedsCount
+
+`Simd` needs its number of lanes: `Simd<Float32, 4>`
+
+[Example](../compiler/vyrn-cli/tests/check/a_vector_states_its_number_of_lanes.vyrn)
+
 ## SmallArrayNeedsCapacity
 
 `SmallArray<T, N>` needs an inline capacity, e.g. `SmallArray<Int64, 16>`
@@ -3885,6 +3937,12 @@ this array literal has {len} elements, past the limit of {limit}
   note: a table this long belongs in a file the program reads, not in the program
 
 [Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## AtInstance
+
+`{call}` makes this type: give `{name}` another argument
+
+[Example](../compiler/vyrn-cli/tests/check/a_constant_only_a_generic_body_builds_is_checked.vyrn)
 
 ## InlineTooLarge
 

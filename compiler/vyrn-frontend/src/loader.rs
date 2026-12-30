@@ -6711,9 +6711,13 @@ fn resolve_aliases(
     let mut module_exports: HashMap<String, HashSet<String>> = HashMap::new();
     // The records with no field, whose bare name is a value: `None.map(f)`.
     let mut bare_records: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut aliases: HashMap<String, HashSet<String>> = HashMap::new();
     let mut name_module_count: HashMap<&str, usize> = HashMap::new();
     for m in modules.iter() {
         for t in &m.program.type_decls {
+            if crate::types::names(t) || crate::types::decl_name(&t.base).is_some() {
+                (aliases.entry(m.key.clone()).or_default()).insert(t.name.clone());
+            }
             if matches!(&t.base, Type::Record(fs) if fs.is_empty()) {
                 (bare_records.entry(m.key.clone()).or_default()).insert(t.name.clone());
             }
@@ -7312,6 +7316,7 @@ fn resolve_aliases(
             module_exports: &module_exports,
             module_owned: &module_owned,
             bare_records: &bare_records,
+            aliases: &aliases,
             statics: &statics,
             types,
             type_calls: HashSet::new(),
@@ -7703,6 +7708,9 @@ struct NsResolver<'a> {
     /// The functions of each module's `impl T { .. }` blocks, as `T.f`.
     module_owned: &'a HashMap<String, HashSet<String>>,
     bare_records: &'a HashMap<String, HashSet<String>>,
+    /// By module, the types that name another type, whose functions the
+    /// checker finds (`ctor::name_unions`).
+    aliases: &'a HashMap<String, HashSet<String>>,
     /// The names of protocol members with no receiver, which `T.name(..)`
     /// calls through `T`'s impls ([`CallForm::Static`]).
     statics: &'a HashSet<String>,
@@ -7945,7 +7953,10 @@ impl BodyVisitMut for NsResolver<'_> {
                             *form = CallForm::Plain;
                             return true;
                         }
-                        if self.statics.contains(member) {
+                        let alias = self.aliases.get(home);
+                        if self.statics.contains(member)
+                            || alias.is_some_and(|a| a.contains(written))
+                        {
                             *form = CallForm::Static(head.clone());
                             args.remove(0);
                             return true;

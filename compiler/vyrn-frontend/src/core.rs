@@ -1829,7 +1829,7 @@ impl Body {
             G::NoOverflow(n, d, bits) => {
                 format!("({}, {}) != (min{bits}, -1)", self.val(n), self.val(d))
             }
-            G::Shift(k, bits) => format!("{} in 0..{bits}", self.val(k)),
+            G::Below(k, bits) => format!("{} in 0..{bits}", self.val(k)),
             G::Rule(n) => format!("{} holds its rule", self.spell(*n)),
             G::Scalar(n, t) => format!("{} holds the rule of {t}", self.spell(*n)),
             G::Clause { atoms, or, .. } => {

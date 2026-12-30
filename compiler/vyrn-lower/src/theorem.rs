@@ -2606,7 +2606,7 @@ impl<'a> Elab<'a> {
             Type::Enum(_) | Type::Record(_) => {
                 let (d, args) = self.declared(t)?;
                 let args: Vec<ast::Arg> = args.into_iter().map(ast::Arg::Type).collect();
-                let named = Type::App(ast::Head::Decl(d.name.as_str().into()), args);
+                let named = Type::App(ast::Head::Decl(d.name.as_str().into()), args.into());
                 return self.ty(&named, scope);
             }
             _ => return Err(format!("`{t}` has no meaning in the logic")),
@@ -2669,7 +2669,7 @@ impl<'a> Elab<'a> {
         };
         let list = Type::App(
             ast::Head::Decl(d.name.as_str().into()),
-            vec![ast::Arg::Type(byte)],
+            [ast::Arg::Type(byte)].into(),
         );
         self.ty(&list, &Scope::default())
     }

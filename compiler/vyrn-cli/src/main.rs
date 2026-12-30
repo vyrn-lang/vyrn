@@ -202,8 +202,8 @@ impl NativeTarget {
     }
 }
 
-/// v2, not v1: without SSE4.1, `F32x4.trunc` scalarizes to four `truncf`
-/// calls (0.43x of C); SSE4.1's `roundps` makes the loop 2.1x faster.
+/// v2, not v1: without SSE4.1, `trunc` of four Float32 lanes is four calls of
+/// `truncf` (0.43x of C); SSE4.1's `roundps` makes the loop 2.1x faster.
 const DEFAULT_NATIVE_TARGET: NativeTarget = NativeTarget::V2;
 
 /// Every flag a native clang compile needs. `bench_native` and `build` both

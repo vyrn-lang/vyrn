@@ -16,6 +16,7 @@ use crate::types::mentions_param as type_mentions_param;
 use crate::types::walk_type;
 use crate::types::Decls;
 use crate::types::Reach;
+use crate::vector;
 
 pub mod recheck;
 use recheck::Text;
@@ -475,11 +476,6 @@ pub const RESERVED: &[&str] = &[
     "Int8",
     "Float64",
     "Float32",
-    // `splat` and `lane` are absent: they reach the builtin only through
-    // method sugar's internal names, so a free `fn lane` still resolves.
-    "F32x4",
-    "I32x4",
-    "F64x2",
     "UInt8",
     "UInt16",
     "UInt32",
@@ -487,8 +483,6 @@ pub const RESERVED: &[&str] = &[
     // `r[i] = v` looks up `atSet`.
     "atSet",
 ];
-
-use crate::types::INT32;
 
 /// Returns the diagnostics, every `derive` site, the refused set, the root's
 /// bindings and the record. The refused set holds the functions and module
@@ -3502,6 +3496,9 @@ impl<'a> Checker<'a> {
                 for c in ty.children() {
                     self.ensure_type_exists(c, line)?;
                 }
+                if let Some(rule) = vector::fault(ty, self) {
+                    return Err(cerr!(line; rule));
+                }
             }
             Type::Record(fields) => {
                 for f in fields {
@@ -4133,16 +4130,19 @@ impl<'a> Checker<'a> {
             let name = DeclName(&t.name);
             self.ensure_type_exists(&t.base, t.line)?;
             // `ctor::name_unions` wrote every other alias of an alias out.
-            let base = crate::types::decl_name(&t.base).and_then(|n| self.decl(n));
-            return Err(match base {
-                Some(d) if d.predicate.is_some() && d.members.is_empty() => {
-                    cerr!(t.line, AliasOfRule, name, base = DeclName(&d.name))
+            let mut chain = vec![t];
+            while let Some(d) =
+                crate::types::decl_name(&chain[chain.len() - 1].base).and_then(|n| self.decl(n))
+            {
+                if chain.iter().any(|c| c.name == d.name) {
+                    return Err(cerr!(t.line, AliasLoop, name));
                 }
-                Some(d) if crate::types::decl_name(&d.base).is_some() => {
-                    cerr!(t.line, AliasLoop, name)
+                if d.predicate.is_some() && d.members.is_empty() {
+                    return Err(cerr!(t.line, AliasOfRule, name, base = DeclName(&d.name)));
                 }
-                _ => cerr!(t.line, ValidatedBaseNotScalar, name),
-            });
+                chain.push(d);
+            }
+            return Err(cerr!(t.line, ValidatedBaseNotScalar, name));
         }
         // A refinement sees `value` at the base type.
         self.check_predicate(
@@ -4380,7 +4380,7 @@ impl<'a> Checker<'a> {
     fn ctor_satisfies(&self, c: &Ctor, bound: &str) -> bool {
         match &c.head {
             Head::Param(f) => self.param_has_bound(f, bound),
-            h => crate::types::type_key(&Type::App(h.clone(), Vec::new()))
+            h => crate::types::type_key(&Type::App(h.clone(), Args::NONE))
                 .is_some_and(|k| self.implements(bound, &k)),
         }
     }
@@ -6194,14 +6194,11 @@ impl<'a> Checker<'a> {
                 let t = self.base(&written);
                 match op {
                     // `-v` on a float vector flips each lane's sign bit, unlike
-                    // `0.0 - v`, which loses the sign of a zero. On
-                    // an `I32x4` it wraps, as the scalar does.
+                    // `0.0 - v`, which loses the sign of a zero. On integer
+                    // lanes it wraps, as the scalar does.
                     UnOp::Neg
                         if t.is_numeric()
-                            || matches!(
-                                t.intrinsic(),
-                                Some(Intrinsic::F32x4 | Intrinsic::I32x4 | Intrinsic::F64x2)
-                            ) =>
+                            || vector::of(&t).is_some_and(|v| self.lane_number(v.0)) =>
                     {
                         Ok(t)
                     }
@@ -6210,10 +6207,8 @@ impl<'a> Checker<'a> {
                     // a mask lane-wise. `!` stays the Bool operator.
                     UnOp::BitNot
                         if t.is_integral()
-                            || matches!(
-                                t.intrinsic(),
-                                Some(Intrinsic::Mask32x4 | Intrinsic::Mask64x2 | Intrinsic::I32x4)
-                            ) =>
+                            || vector::of(&t)
+                                .is_some_and(|v| v.0.is_integral() || *v.0 == Type::Bool) =>
                     {
                         Ok(t)
                     }
@@ -6241,6 +6236,7 @@ impl<'a> Checker<'a> {
                             | Expr::ArrayLit { .. }
                             | Expr::MapLit { .. }
                     ) || is_none(e)
+                        || vector::unsized_call(e)
                 };
                 let (lt, rt) = match (&**lhs, &**rhs) {
                     (l, r)
@@ -6874,7 +6870,7 @@ impl<'a> Checker<'a> {
         if self.recording() {
             self.note_subst(name, &subst, &pairs);
         }
-        Ok(Type::App(Head::Decl(name.into()), args))
+        Ok(Type::App(Head::Decl(name.into()), args.into()))
     }
 
     /// Checks `expr?` and returns the payload type. `expr`'s type implements
@@ -7503,7 +7499,7 @@ impl<'a> Checker<'a> {
             if let Some(args) = args.filter(|_| cs.len() == ms.len()) {
                 return Some(match args.is_empty() {
                     true => Type::Named(d.name.as_str().into()),
-                    false => Type::App(Head::Decl(d.name.as_str().into()), args),
+                    false => Type::App(Head::Decl(d.name.as_str().into()), args.into()),
                 });
             }
         }
@@ -7546,6 +7542,7 @@ impl<'a> Checker<'a> {
             Expr::StructLit { name, .. } => crate::types::case_named(other, name, self).is_some(),
             Expr::ArrayLit { .. } => self.base(other).elem().is_some(),
             Expr::MapLit { .. } => self.base(other).map_of().is_some(),
+            e if vector::unsized_call(e) => vector::of(&self.base(other)).is_some(),
             e if is_none(e) => crate::types::option_payload(&self.base(other)).is_some(),
             _ => false,
         };
@@ -7753,7 +7750,7 @@ impl<'a> Checker<'a> {
                 _ => Err(cerr!(line, RangeEnds, l, r)),
             };
         }
-        let code = Type::Named("Code".into());
+        let code = |t: &Type| matches!(t, Type::Named(n) if n == "Code");
         // A built-in type's `+`, `<` and `==` are its impls in std/builtins.
         let has = |role: Role, t: &Type| crate::prelude::built_in(role.name(), t);
         match op {
@@ -7761,35 +7758,35 @@ impl<'a> Checker<'a> {
             Range if l == r && l.is_integral() => Ok(l),
             Range => Err(cerr!(line, RangeEnds, l, r)),
             // `Code + Code` concatenates fragments.
-            Add if l == code && r == code => Ok(code.clone()),
+            Add if code(&l) && code(&r) => Ok(l),
             Add if l == r && has(Role::Add, &l) => Ok(l),
-            // Lane-wise vector arithmetic. Not in `numeric`, which
-            // also gates comparison: a vector comparison yields a mask.
-            Add | Sub | Mul | Div if l == Type::F32X4 && r == Type::F32X4 => Ok(l),
-            Add | Sub | Mul | Div if l == Type::F64X2 && r == Type::F64X2 => Ok(l),
-            // No SIMD integer divide exists in wasm or the hardware targeted.
-            Add | Sub | Mul if l == Type::I32X4 && r == Type::I32X4 => Ok(l),
-            Div if l == Type::I32X4 && r == Type::I32X4 => Err(cerr!(line, SimdIntDivide)),
-            // Lane-wise comparison yields a mask, never a `Bool`. `I32x4`
-            // shares `Mask32x4`: same lane count and width. Signed, because the
-            // lane type is `Int32`.
-            Lt | LtEq | Gt | GtEq | Eq | NotEq
-                if l == r && matches!(l.intrinsic(), Some(Intrinsic::F32x4 | Intrinsic::I32x4)) =>
-            {
-                Ok(Type::MASK32X4)
-            }
-            Lt | LtEq | Gt | GtEq | Eq | NotEq if l == r && l == Type::F64X2 => Ok(Type::MASK64X2),
-            // Masks and `I32x4` combine with `&`, `|` and `^`, not `&&` and
-            // `||`, which short-circuit. No vector `<<` or `>>`: wasm masks the
-            // count, LLVM poisons past the width, and the scalar traps.
-            BitAnd | BitOr | BitXor
-                if l == r
-                    && matches!(
-                        l.intrinsic(),
-                        Some(Intrinsic::Mask32x4 | Intrinsic::Mask64x2 | Intrinsic::I32x4)
-                    ) =>
-            {
-                Ok(l)
+            // Lane-wise. Not in `numeric`, which also gates comparison: a
+            // vector's comparison yields a mask, never a `Bool`.
+            _ if l == r && vector::of(&l).is_some() => {
+                let (lane, n) = vector::of(&l).expect("the guard found it");
+                // A type parameter takes the operators its bounds grant.
+                let number = match (lane, crate::prelude::operator(Sign::Bin(op))) {
+                    (Type::Param(t), Some(o)) if self.param_has_bound(t, o.protocol) => true,
+                    (Type::Param(t), Some(o)) if op != Div => {
+                        let (sign, bound) = (crate::parser::binop_text(op), o.protocol);
+                        return Err(cerr!(line, ParamNeedsBound, t, sign, bound));
+                    }
+                    _ => lane.is_numeric(),
+                };
+                match op {
+                    Lt | LtEq | Gt | GtEq | Eq | NotEq if number => Ok(vector::mask(n)),
+                    Add | Sub | Mul if number => Ok(l),
+                    // Neither wasm nor the hardware has a vector integer divide.
+                    Div if lane.is_integral() || matches!(lane, Type::Param(_)) => {
+                        Err(cerr!(line, SimdIntDivide, ty = l))
+                    }
+                    Div if lane.is_numeric() => Ok(l),
+                    // Masks combine with `&`, `|` and `^`, not `&&` and `||`, which
+                    // short-circuit. No vector `<<` or `>>`: wasm masks the count,
+                    // LLVM poisons past the width, and the scalar traps.
+                    BitAnd | BitOr | BitXor if lane.is_integral() || *lane == Type::Bool => Ok(l),
+                    _ => Err(cerr!(line, ArithOperands, l, r)),
+                }
             }
             Add | Sub | Mul | Div => {
                 if l == r && l.is_numeric() {
@@ -7935,16 +7932,17 @@ impl<'a> Checker<'a> {
         Err(cerr!(line, UnaryOperand, what, admits, t))
     }
 
-    /// Types the vector builtins for `F32x4`, `I32x4` and `F64x2`.
-    /// A lane index must be a constant in range, so no backend emits a bounds
-    /// check for it. `load` and `store` take a runtime index and check it once
-    /// per vector.
+    /// Types a vector builtin. `load` and `store` check their index once per
+    /// vector.
+    #[allow(clippy::too_many_arguments)]
     fn vector_call(
         &self,
         name: &str,
         args: &[Expr],
+        written: &[Arg],
         line: usize,
         scope: &Scope,
+        expected: Option<&Type>,
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
         // A lane argument; a literal adapts to the lane type.
@@ -7964,14 +7962,11 @@ impl<'a> Checker<'a> {
                 if matches!(v, Type::Err) {
                     return Ok(Type::Err);
                 }
-                let Some((lanes, out)) = v.lanes() else {
+                let Some((lane, n)) = vector::of(&v) else {
                     return Err(cerr!(line, LaneReceiver, other = v));
                 };
-                let lanes = i64::from(lanes);
-                if crate::types::const_lane(&args[1], lanes).is_none() {
-                    return Err(cerr!(line, LaneIndex, max = lanes - 1));
-                }
-                Ok(out)
+                self.lane_index(&args[1], n, scope, fn_ret, line)?;
+                Ok(lane.clone())
             }
             // `v.replaceLane(k, x)`, on a vector only: masks come only from
             // comparison.
@@ -7980,63 +7975,197 @@ impl<'a> Checker<'a> {
                 if matches!(v, Type::Err) {
                     return Ok(Type::Err);
                 }
-                let (lanes, lane) = match v.lanes() {
-                    Some((n, lane)) if lane != Type::Bool => (i64::from(n), lane),
-                    _ => return Err(cerr!(line, ReplaceLaneReceiver, v)),
+                let Some((lane, n)) = vector::of(&v).filter(|(l, _)| **l != Type::Bool) else {
+                    return Err(cerr!(line, ReplaceLaneReceiver, v));
                 };
-                // Constant, as for `lane`: the replace-lane opcodes take an
-                // immediate.
-                if crate::types::const_lane(&args[1], lanes).is_none() {
-                    return Err(cerr!(line, ReplaceLaneIndex, max = lanes - 1));
-                }
-                if let Some(e) = lane_arg(&args[2], &lane, "`replaceLane`")? {
+                self.lane_index(&args[1], n, scope, fn_ret, line)?;
+                if let Some(e) = lane_arg(&args[2], lane, "`replaceLane`")? {
                     return Ok(e);
                 }
                 Ok(v)
             }
             // A mask reduced to one `Bool`. Masks only: on a float vector it
-            // would hide the NaN rule that `v != F32x4.splat(0.0)` states.
+            // would hide the NaN rule that `v != Simd.splat(0.0)` states.
             "@anyTrue" | "@allTrue" => {
                 let what = &name[1..];
                 let m = self.base(&self.expr(&args[0], scope, None, fn_ret)?);
                 if matches!(m, Type::Err) {
                     return Ok(Type::Err);
                 }
-                if !matches!(
-                    m.intrinsic(),
-                    Some(Intrinsic::Mask32x4 | Intrinsic::Mask64x2)
-                ) {
+                if vector::of(&m).is_none_or(|v| *v.0 != Type::Bool) {
                     return Err(cerr!(line, MaskReceiver, what, m));
                 }
                 Ok(Type::Bool)
             }
-            // `F32x4.load(xs, i)` and `.store(xs, i, v)`: consecutive lanes of
-            // an array, `i` counted in elements, bounds-checked once.
-            "@f32x4Load" | "@f32x4Store" | "@i32x4Load" | "@i32x4Store" | "@f64x2Load"
-            | "@f64x2Store" => {
-                let what = crate::prelude::simd_words(name).0;
-                let (vec, lane) = match what.as_str() {
-                    "I32x4" => (Type::I32X4, INT32),
-                    "F64x2" => (Type::F64X2, Type::Float),
-                    _ => (Type::F32X4, Type::Float32),
+            // The lanes added in order from the first, as a loop adds them.
+            "@total" => {
+                let v = self.base(&self.expr(&args[0], scope, None, fn_ret)?);
+                match vector::of(&v) {
+                    _ if v == Type::Err => Ok(v),
+                    Some((lane, _)) if self.lane_number(lane) => Ok(lane.clone()),
+                    _ => Err(cerr!(line, TotalReceiver, v)),
+                }
+            }
+            // `m.select(a, b)`: the lane of `a` where `m` is set, else that of `b`.
+            "@select" => {
+                let m = self.base(&self.expr(&args[0], scope, None, fn_ret)?);
+                if m == Type::Err {
+                    return Ok(m);
+                }
+                let Some((_, n)) = vector::of(&m).filter(|v| *v.0 == Type::Bool) else {
+                    return Err(cerr!(line, SelectReceiver, m));
                 };
-                let store = name.ends_with("Store");
+                let (i, k) = match vector::unsized_call(&args[1]) {
+                    true => (2, 1),
+                    false => (1, 2),
+                };
+                let a = self.base(&self.expr(&args[i], scope, expected, fn_ret)?);
+                let b = self.base(&self.expr(&args[k], scope, Some(&a), fn_ret)?);
+                if a == Type::Err || b == Type::Err {
+                    return Ok(Type::Err);
+                }
+                let fits =
+                    |t: &Type| vector::of(t).is_some_and(|v| self.lane_number(v.0) && v.1 == n);
+                match (fits(&a), a == b) {
+                    (true, true) => Ok(a),
+                    (true, false) => Err(cerr!(line, SelectOperand, n, t = b)),
+                    _ => Err(cerr!(line, SelectOperand, n, t = a)),
+                }
+            }
+            _ => self.vector_static(name, args, written, line, scope, expected, fn_ret),
+        }
+    }
+
+    /// Whether `lane` is a number, or a type parameter that is one. The instance a
+    /// call builds has a vector of numbers or is refused.
+    fn lane_number(&self, lane: &Type) -> bool {
+        match lane {
+            Type::Param(t) => [Role::Add, Role::Sub, Role::Mul, Role::Ord]
+                .iter()
+                .all(|r| self.param_has_bound(t, r.name())),
+            _ => lane.is_numeric(),
+        }
+    }
+
+    /// Checks the index `e` of a lane: a constant below `n`, where both are known
+    /// here, or any `Int64`, which the core checks.
+    fn lane_index(
+        &self,
+        e: &Expr,
+        n: &Norm,
+        scope: &Scope,
+        fn_ret: Option<&Type>,
+        line: usize,
+    ) -> Result<(), Diagnostic> {
+        let t = self.base(&self.expr(e, scope, Some(&Type::Int), fn_ret)?);
+        if !matches!(t, Type::Int | Type::Err) {
+            return Err(cerr!(line, LaneIndexType, t));
+        }
+        let at = crate::consteval::eval(e, &HashMap::new());
+        match (at, n.size()) {
+            (Some(crate::consteval::ConstVal::Int(k)), Some(n))
+                if !usize::try_from(k).is_ok_and(|k| k < n) =>
+            {
+                Err(cerr!(line, LaneIndex, max = n - 1))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Types `Simd<T, N>.f(..)`. The vector is the one written, else the one
+    /// expected, else the one an operand has.
+    #[allow(clippy::too_many_arguments)]
+    fn vector_static(
+        &self,
+        name: &str,
+        args: &[Expr],
+        written: &[Arg],
+        line: usize,
+        scope: &Scope,
+        expected: Option<&Type>,
+        fn_ret: Option<&Type>,
+    ) -> Result<Type, Diagnostic> {
+        let op = vector::op(name).expect("the parser names it");
+        let mut vec = match written {
+            [] => (expected.map(|t| self.base(t))).filter(|t| vector::of(t).is_some()),
+            _ => {
+                let ty = Type::App(Head::Intrinsic(Intrinsic::Simd), written.into());
+                self.ensure_type_exists(&ty, line)?;
+                Some(self.base(&ty))
+            }
+        };
+        let operand = |i: usize, want: Option<&Type>| -> Result<Type, Diagnostic> {
+            Ok(self.base(&self.expr(&args[i], scope, want, fn_ret)?))
+        };
+        // `Simd.of([a, b])` has as many lanes as elements, and `min`, `store` and
+        // the rest take a vector.
+        if vec.is_none() {
+            let t = match op {
+                "of" if !args.is_empty() => Type::simd(operand(0, None)?, args.len()),
+                "splat" | "load" | "of" => return Err(cerr!(line, VectorUnsized, op)),
+                "store" => operand(args.len() - 1, None)?,
+                _ => operand(0, None)?,
+            };
+            if t == Type::Err {
+                return Ok(t);
+            }
+            self.ensure_type_exists(&t, line)?;
+            vec = Some(t);
+        }
+        let vec = vec.expect("found above");
+        let what = || vec.to_string();
+        let Some((lane, n)) = vector::of(&vec) else {
+            return Err(cerr!(line, VectorOpType, ty = "Simd", what = op, t = vec));
+        };
+        if !self.lane_number(lane) {
+            return Err(cerr!(line, VectorNoMethod, ty = what(), m = op));
+        }
+        let count = |want: usize| match args.len() == want {
+            true => Ok(()),
+            false => {
+                let (what, got) = (what(), args.len());
+                Err(cerr!(line, VectorOpArity, what, op, want, got))
+            }
+        };
+        match op {
+            "of" | "splat" => {
+                let got = args.len();
+                if op == "splat" {
+                    count(1)?;
+                } else if n.size() != Some(got) {
+                    return Err(cerr!(line, LaneCount, what = what(), lanes = n, got));
+                }
+                for i in 0..args.len() {
+                    let t = operand(i, Some(lane))?;
+                    if t == Type::Err {
+                        return Ok(t);
+                    }
+                    if t != *lane {
+                        let said = format!("`{vec}.{op}(..)`");
+                        return Err(cerr!(line, LaneType, what = said, lane, t));
+                    }
+                }
+                Ok(vec)
+            }
+            "load" | "store" => {
+                let store = op == "store";
+                count(2 + usize::from(store))?;
                 // `store` writes through a binding; into a temporary it would
                 // be lost, as for `xs.pop()`.
                 if store && !matches!(&args[0], Expr::Var { .. }) {
-                    return Err(cerr!(line, VectorStoreTarget, what));
+                    return Err(cerr!(line, VectorStoreTarget, what = what()));
                 }
                 let a = self.base(&self.expr(&args[0], scope, None, fn_ret)?);
                 if matches!(a, Type::Err) {
                     return Ok(Type::Err);
                 }
                 match &a {
-                    t if t.array_of().is_some_and(|inner| self.base(inner) == lane) => {}
+                    t if t.array_of().is_some_and(|inner| self.base(inner) == *lane) => {}
                     other => {
                         return Err(cerr!(
                             line,
                             VectorArrayType,
-                            what,
+                            what = what(),
                             op = if store { "store" } else { "load" },
                             lane,
                             other
@@ -8058,14 +8187,25 @@ impl<'a> Checker<'a> {
                     return Ok(Type::Err);
                 }
                 if v != vec {
-                    return Err(cerr!(line, VectorStoreValue, what, v));
+                    return Err(cerr!(line, VectorStoreValue, what = what(), v));
                 }
                 Ok(Type::Unit)
             }
-            // Undo the parser's capital, so the message names what was written.
-            other => {
-                let (ty, m) = crate::prelude::simd_words(other);
-                Err(cerr!(line, VectorNoMethod, ty, m))
+            _ => {
+                let Some(want) = vector::lane_wise(op, lane) else {
+                    return Err(cerr!(line, VectorNoMethod, ty = what(), m = op));
+                };
+                count(want)?;
+                for i in 0..want {
+                    let t = operand(i, Some(&vec))?;
+                    if t == Type::Err {
+                        return Ok(t);
+                    }
+                    if t != vec {
+                        return Err(cerr!(line, VectorOpType, ty = what(), what = op, t));
+                    }
+                }
+                Ok(vec)
             }
         }
     }
@@ -9033,7 +9173,9 @@ impl<'a> Checker<'a> {
                     let head = Head::Intrinsic(k);
                     (
                         inner.clone(),
-                        Box::new(move |e| Type::App(head.clone(), vec![Arg::Type(e), n.clone()])),
+                        Box::new(move |e| {
+                            Type::App(head.clone(), [Arg::Type(e), n.clone()].into())
+                        }),
                     )
                 }
                 (other, _) => {
@@ -9292,12 +9434,12 @@ impl<'a> Checker<'a> {
         }
         // Vector builtins. The methods arrive under internal names
         // the parser assigns, so a user `fn min` or `fn lane` is untouched.
-        if matches!(name, "@lane" | "@replaceLane" | "@anyTrue" | "@allTrue")
-            || name.starts_with("@f32x4")
-            || name.starts_with("@i32x4")
-            || name.starts_with("@f64x2")
+        if matches!(
+            name,
+            "@lane" | "@replaceLane" | "@anyTrue" | "@allTrue" | "@total" | "@select"
+        ) || name.starts_with(vector::CALL)
         {
-            return self.vector_call(name, args, line, scope, fn_ret);
+            return self.vector_call(name, args, written, line, scope, expected, fn_ret);
         }
         // The reflection builtins are rewritten at the call site, so the
         // emitters need the target type written on the node; an expected type
@@ -10622,7 +10764,8 @@ impl<'a> Checker<'a> {
         if self.refinement_over(aty, pty).is_some() {
             return self.check_refined_handoff((key, fname.0), i, aty, pty, line);
         }
-        if !matches!(aty, Type::Err) && !matches!(pty, Type::Err) && aty != pty {
+        let known = !matches!(aty, Type::Err) && !matches!(pty, Type::Err);
+        if known && !crate::types::same(aty, pty, self) {
             return Err(cerr!(line, ModifyExactType, fname, arg = i + 1, pty, aty));
         }
         Ok(())
@@ -10843,8 +10986,7 @@ impl<'a> Checker<'a> {
                 }
             }
             // A const parameter binds from the argument's constant; two
-            // constants must be equal. A SIMD type binds nothing, so it takes
-            // the leaf rule below.
+            // constants must be equal.
             Type::App(pn, pargs) if !pargs.is_empty() => {
                 let resolved;
                 let shape = match pn {
@@ -10967,7 +11109,7 @@ impl<'a> Checker<'a> {
     fn ctor_of(&self, ty: &Type, f: &str) -> Option<(Ctor, Arg)> {
         let (head, args) = crate::types::head_of(ty, self)?;
         let last = args.len().checked_sub(1)?;
-        let bare = Type::App(head.clone(), Vec::new());
+        let bare = Type::App(head.clone(), Args::NONE);
         let key = crate::types::type_key(&bare);
         let bounds = self.ctor_bounds.borrow();
         let bound = |p: &str| bounds.get(f).is_some_and(|bs| bs.iter().any(|b| b == p));

@@ -2312,7 +2312,7 @@ pub enum Type {
     /// A constructor applied to arguments, such as `Box<Int64>` or
     /// `SmallArray<Int64, 8>`. The parser builds an intrinsic head with its
     /// arguments' kinds; the checker refuses a const argument to a declaration.
-    App(Head, Vec<Arg>),
+    App(Head, Args),
     /// An order of `std/order` in its normal form (`crate::order::name`). A
     /// type argument only: no value has it.
     Order(Box<crate::order::Order>),
@@ -2354,8 +2354,8 @@ pub enum Head {
 }
 
 /// A constructor the compiler supplies: an inline array, applied as
-/// `Name<T, N>` (the element type, then the const length), or a SIMD type,
-/// which takes no argument.
+/// `Name<T, N>` (the element type, then the const length), or a vector, which
+/// takes the same two.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Intrinsic {
     /// `Array<T, N>`: the value aggregate `[N x T]`, with no heap.
@@ -2380,24 +2380,11 @@ pub enum Intrinsic {
     /// answers `T`: the right to its result, owned by one holder and joined,
     /// cancelled or released by `std/task`. Lowers to a `ptr` to the task's block.
     Task,
-    /// Four `Float32` lanes as one value, with nothing to drop. Each
-    /// lane-wise operation is an independent IEEE-754 operation, so no
-    /// reassociation happens.
-    F32x4,
-    /// Four signed `Int32` lanes; arithmetic wraps at 32 bits. It has no `/`, no
-    /// `sqrt` and no rounding, and it has `& | ^ ~` directly. Unsigned lanes
-    /// would need a second type, because the choice belongs to the operand.
-    I32x4,
-    /// Two `Float64` lanes, with every [`Intrinsic::F32x4`] operation.
-    F64x2,
-    /// Four `Bool` lanes: a lane-wise comparison of two [`Intrinsic::F32x4`]s or
-    /// [`Intrinsic::I32x4`]s. A type of its own, although its bits are an `I32x4` of
-    /// all-ones or all-zeros, so no program can hand `select` other lane values.
-    Mask32x4,
-    /// Two `Bool` lanes: a comparison of two [`Intrinsic::F64x2`]s. A mask is
-    /// characterized by lane count and width, and Vyrn has no const generics for
-    /// a `Mask<N>`.
-    Mask64x2,
+    /// `Simd<T, N>`: `N` lanes of `T` as one value, with nothing to drop. Each
+    /// lane-wise operation is an independent operation of `T`, so no
+    /// reassociation happens. A comparison gives a `Simd<Bool, N>`, whose lanes
+    /// are all-ones or all-zeros and as wide as the operands'.
+    Simd,
     /// `Prop`: the type of a claim, the logic's sort of propositions. A
     /// function returning one is a logic function, whose body is a claim;
     /// no run-time value has it, as no run-time value has a std/logic type.
@@ -2415,6 +2402,70 @@ pub enum Arg {
     Bool(bool),
     /// A fieldless variant: its enum, then its name.
     Variant(String, String),
+}
+
+/// The arguments of a [`Type::App`]. Every pass copies types and few change
+/// one, so a copy shares them, and a change to shared ones copies them first.
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
+pub struct Args(Option<std::sync::Arc<[Arg]>>);
+
+impl Args {
+    pub const NONE: Args = Args(None);
+
+    pub fn as_slice(&self) -> &[Arg] {
+        self
+    }
+}
+
+impl std::ops::Deref for Args {
+    type Target = [Arg];
+    fn deref(&self) -> &[Arg] {
+        self.0.as_deref().unwrap_or_default()
+    }
+}
+
+impl std::ops::DerefMut for Args {
+    fn deref_mut(&mut self) -> &mut [Arg] {
+        (self.0.as_mut()).map_or(&mut [], std::sync::Arc::make_mut)
+    }
+}
+
+impl<'a> IntoIterator for &'a Args {
+    type Item = &'a Arg;
+    type IntoIter = std::slice::Iter<'a, Arg>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl From<Vec<Arg>> for Args {
+    fn from(args: Vec<Arg>) -> Args {
+        Args((!args.is_empty()).then(|| args.into()))
+    }
+}
+
+impl From<&[Arg]> for Args {
+    fn from(args: &[Arg]) -> Args {
+        Args((!args.is_empty()).then(|| args.into()))
+    }
+}
+
+impl<const N: usize> From<[Arg; N]> for Args {
+    fn from(args: [Arg; N]) -> Args {
+        Args((N > 0).then(|| args.into()))
+    }
+}
+
+impl FromIterator<Arg> for Args {
+    fn from_iter<I: IntoIterator<Item = Arg>>(args: I) -> Args {
+        args.into_iter().collect::<Vec<_>>().into()
+    }
+}
+
+impl std::fmt::Debug for Args {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.as_slice().fmt(f)
+    }
 }
 
 pub use crate::norm::Norm;
@@ -2749,11 +2800,11 @@ impl TypeParam {
 
 impl Intrinsic {
     /// The parameters the constructor takes: an inline array's element type,
-    /// then its length, a `UInt32` constant; a task's result type; none for
-    /// a SIMD type.
+    /// or a vector's lane type, then its length, a `UInt32` constant; a task's
+    /// result type.
     pub fn params(self) -> &'static [TypeParam] {
         match self {
-            Intrinsic::ArrayN | Intrinsic::SmallArray => {}
+            Intrinsic::ArrayN | Intrinsic::SmallArray | Intrinsic::Simd => {}
             Intrinsic::Array | Intrinsic::Stream | Intrinsic::Task => {
                 return &Self::array_params()[..1]
             }
@@ -2808,11 +2859,7 @@ impl Intrinsic {
             Intrinsic::Map => "Map",
             Intrinsic::Stream => "Stream",
             Intrinsic::Task => "Task",
-            Intrinsic::F32x4 => "F32x4",
-            Intrinsic::I32x4 => "I32x4",
-            Intrinsic::F64x2 => "F64x2",
-            Intrinsic::Mask32x4 => "Mask32x4",
-            Intrinsic::Mask64x2 => "Mask64x2",
+            Intrinsic::Simd => "Simd",
             Intrinsic::Prop => "Prop",
         }
     }
@@ -2824,28 +2871,6 @@ impl Intrinsic {
         use Intrinsic::*;
         matches!(self, Array | ArrayN | SmallArray | Map | Stream | Task)
     }
-
-    /// Returns a SIMD type's lane count and lane type; a mask's lane is a `Bool`.
-    pub fn lanes(self) -> Option<(u8, Type)> {
-        let int32 = Type::IntN {
-            bits: 32,
-            signed: true,
-        };
-        Some(match self {
-            Intrinsic::F32x4 => (4, Type::Float32),
-            Intrinsic::I32x4 => (4, int32),
-            Intrinsic::F64x2 => (2, Type::Float),
-            Intrinsic::Mask32x4 => (4, Type::Bool),
-            Intrinsic::Mask64x2 => (2, Type::Bool),
-            Intrinsic::Array
-            | Intrinsic::ArrayN
-            | Intrinsic::SmallArray
-            | Intrinsic::Map
-            | Intrinsic::Stream
-            | Intrinsic::Task
-            | Intrinsic::Prop => return None,
-        })
-    }
 }
 
 impl std::fmt::Display for Intrinsic {
@@ -2855,14 +2880,8 @@ impl std::fmt::Display for Intrinsic {
     }
 }
 
-/// The SIMD types: each constructor applied to no argument.
 impl Type {
-    pub const F32X4: Type = Type::App(Head::Intrinsic(Intrinsic::F32x4), Vec::new());
-    pub const I32X4: Type = Type::App(Head::Intrinsic(Intrinsic::I32x4), Vec::new());
-    pub const F64X2: Type = Type::App(Head::Intrinsic(Intrinsic::F64x2), Vec::new());
-    pub const MASK32X4: Type = Type::App(Head::Intrinsic(Intrinsic::Mask32x4), Vec::new());
-    pub const MASK64X2: Type = Type::App(Head::Intrinsic(Intrinsic::Mask64x2), Vec::new());
-    pub const PROP: Type = Type::App(Head::Intrinsic(Intrinsic::Prop), Vec::new());
+    pub const PROP: Type = Type::App(Head::Intrinsic(Intrinsic::Prop), Args::NONE);
 }
 
 /// The body of [`Type::children`] and [`Type::children_mut`], which differ
@@ -2962,11 +2981,16 @@ impl Type {
         )
     }
 
-    /// Returns `Array<T, N>` or `SmallArray<T, N>`.
+    /// Returns `Simd<lane, n>`.
+    pub fn simd(lane: Type, n: usize) -> Type {
+        Type::inline(Intrinsic::Simd, lane, n)
+    }
+
+    /// Returns `Array<T, N>`, `SmallArray<T, N>` or `Simd<T, N>`.
     pub fn inline(k: Intrinsic, elem: Type, n: usize) -> Type {
         Type::App(
             Head::Intrinsic(k),
-            vec![Arg::Type(elem), Arg::Const(Norm::lit(n as i128))],
+            [Arg::Type(elem), Arg::Const(Norm::lit(n as i128))].into(),
         )
     }
 
@@ -3013,7 +3037,10 @@ impl Type {
 
     /// Returns a SIMD type's lane count and lane type; a mask's lane is a `Bool`.
     pub fn lanes(&self) -> Option<(u8, Type)> {
-        self.intrinsic()?.lanes()
+        match self.as_inline()? {
+            (Intrinsic::Simd, lane, n) => Some((u8::try_from(n).ok()?, lane.clone())),
+            _ => None,
+        }
     }
 
     /// Returns `String`, the refinement type `std/strings` declares over
@@ -3042,7 +3069,7 @@ impl Type {
 
     /// Returns `Array<t>`.
     pub fn array(t: Type) -> Type {
-        Type::App(Head::Intrinsic(Intrinsic::Array), vec![Arg::Type(t)])
+        Type::App(Head::Intrinsic(Intrinsic::Array), [Arg::Type(t)].into())
     }
 
     /// Returns the element type of `Array<T>`, the heap array.
@@ -3055,20 +3082,14 @@ impl Type {
 
     /// [`Type::array_of`], taking the type out.
     pub fn into_array(self) -> Option<Type> {
-        match self {
-            Type::App(Head::Intrinsic(Intrinsic::Array), args) => match args.into_iter().next()? {
-                Arg::Type(t) => Some(t),
-                _ => None,
-            },
-            _ => None,
-        }
+        self.array_of().cloned()
     }
 
     /// Returns `Map<k, v>`.
     pub fn map(k: Type, v: Type) -> Type {
         Type::App(
             Head::Intrinsic(Intrinsic::Map),
-            vec![Arg::Type(k), Arg::Type(v)],
+            [Arg::Type(k), Arg::Type(v)].into(),
         )
     }
 
@@ -3085,18 +3106,12 @@ impl Type {
 
     /// [`Type::map_of`], taking the types out.
     pub fn into_map(self) -> Option<(Type, Type)> {
-        match self {
-            Type::App(Head::Intrinsic(Intrinsic::Map), args) => match <[Arg; 2]>::try_from(args) {
-                Ok([Arg::Type(k), Arg::Type(v)]) => Some((k, v)),
-                _ => None,
-            },
-            _ => None,
-        }
+        self.map_of().map(|(k, v)| (k.clone(), v.clone()))
     }
 
     /// Returns `Stream<t>`.
     pub fn stream(t: Type) -> Type {
-        Type::App(Head::Intrinsic(Intrinsic::Stream), vec![Arg::Type(t)])
+        Type::App(Head::Intrinsic(Intrinsic::Stream), [Arg::Type(t)].into())
     }
 
     /// Returns the element type of `Stream<T>`.
@@ -3109,7 +3124,7 @@ impl Type {
 
     /// Returns `Task<t>`.
     pub fn task(t: Type) -> Type {
-        Type::App(Head::Intrinsic(Intrinsic::Task), vec![Arg::Type(t)])
+        Type::App(Head::Intrinsic(Intrinsic::Task), [Arg::Type(t)].into())
     }
 
     /// Returns the result type of `Task<T>`.

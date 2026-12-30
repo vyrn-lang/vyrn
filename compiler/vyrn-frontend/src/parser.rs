@@ -16,6 +16,7 @@ use crate::lexer::{Hole, Spelling, Tok, Token};
 use crate::patterns::{self, Pat, Written};
 use crate::recognizer::{self, Cx, Event, HoleRun, Kind, Run, View};
 use crate::rules::{rule, Rule};
+use crate::vector;
 use std::collections::HashSet;
 
 /// Whether `name` in a contract member's type is an implicit type parameter:
@@ -982,6 +983,15 @@ type SkimmedBody = (
 enum Src<'a> {
     Read(&'a [Token], &'a [HoleRun]),
     Take(&'a mut [Token], &'a mut [HoleRun]),
+}
+
+/// [`vector::call`] where the first argument, which goes, is the type `Simd`.
+fn vector_fn(args: &mut Vec<Expr>, name: &str) -> Option<String> {
+    if !matches!(args.first(), Some(Expr::Var { name, .. }) if name == "Simd") {
+        return None;
+    }
+    args.remove(0);
+    Some(vector::call(args, name))
 }
 
 /// A read of [`Event`]s into the tree. The cursor is `at`.
@@ -3381,7 +3391,7 @@ impl<'a> Build<'a> {
                     args.push(self.type_arg());
                     self.eat(&Tok::Comma);
                 }
-                return Type::App(Head::Param(name.into()), args);
+                return Type::App(Head::Param(name.into()), args.into());
             }
             return match self.aliases.get(&name) {
                 Some(bound) => bound.clone(),
@@ -3440,7 +3450,7 @@ impl<'a> Build<'a> {
                 args.push(self.type_arg());
                 self.eat(&Tok::Comma);
             }
-            return Type::App(Head::Decl(full.into()), args);
+            return Type::App(Head::Decl(full.into()), args.into());
         }
         Type::Named(full.into())
     }
@@ -3490,14 +3500,6 @@ impl<'a> Build<'a> {
             "UInt64" => int(64, false),
             "Float64" => Type::Float,
             "Float32" => Type::Float32,
-            // One `Bool` mask type for both four-lane widths: an `I32x4` and an `F32x4`
-            // comparison both yield `<4 x i32>` / `v128`.
-            "F32x4" => Type::F32X4,
-            "I32x4" => Type::I32X4,
-            "Mask32x4" => Type::MASK32X4,
-            // The second mask: two 64-bit lanes are a different count and width.
-            "F64x2" => Type::F64X2,
-            "Mask64x2" => Type::MASK64X2,
             "Bool" => Type::Bool,
             "Prop" => Type::PROP,
             "String" => Type::string(),
@@ -3514,23 +3516,24 @@ impl<'a> Build<'a> {
                 match size {
                     Some(n) => Type::App(
                         Head::Intrinsic(Intrinsic::ArrayN),
-                        vec![Arg::Type(inner), n],
+                        [Arg::Type(inner), n].into(),
                     ),
                     None => Type::array(inner),
                 }
             }
             // `SmallArray<T, N>`: `N` inline elements, spilling to the heap
             // past `N`. The checker enforces `1 <= N <= 64` and the kinds.
-            "SmallArray" => {
+            "SmallArray" | "Simd" => {
                 self.eat(&Tok::Lt);
                 let inner = self.type_();
                 self.eat(&Tok::Comma);
                 let n = self.type_arg();
                 self.eat_close();
-                Type::App(
-                    Head::Intrinsic(Intrinsic::SmallArray),
-                    vec![Arg::Type(inner), n],
-                )
+                let k = match name {
+                    "Simd" => Intrinsic::Simd,
+                    _ => Intrinsic::SmallArray,
+                };
+                Type::App(Head::Intrinsic(k), [Arg::Type(inner), n].into())
             }
             // `Map<K, V>`: insertion-ordered. The checker enforces the key
             // rule, because a validated string type resolves to `String` only there.
@@ -4266,40 +4269,18 @@ impl<'a> Build<'a> {
                 // is `@str`) is the builtin in every module.
                 //
                 // `wrote` keeps the written name for the type-name arm below, so
-                // `F32x4.anyTrue(m)` reports what the program wrote, not `@anyTrue`.
+                // `Simd<Bool, 4>.anyTrue(m)` reports what the program wrote, not `@anyTrue`.
                 let wrote = name.clone();
                 let name = match crate::prelude::method_builtin(&name) {
                     Some(internal) if !self.answers.contains(&name) => internal.to_string(),
                     _ => name,
                 };
-                // `F32x4.splat(x)`, `F32x4.load(xs, i)`, `F32x4.min(a, b)`: the receiver is a
-                // type name, dropped here, so no later pass sees a bare `F32x4` variable.
-                //
-                // These live on the type name because a value-receiver method name is a
+                // `Simd.min(a, b)`: the receiver is a type name, dropped here. The
+                // functions live on the type name because a value-receiver method name is a
                 // global rename in the table above, and `min`, `max` and `abs` are `std/math`
-                // exports: `math.min(a, b)` arrives here in the same shape. One arm covers
-                // every width.
+                // exports: `math.min(a, b)` arrives here in the same shape.
                 let n = args.len() - 1;
-                let name = match args.first() {
-                    // One internal prefix per width, assigned here.
-                    Some(Expr::Var { name: ty, .. })
-                        if ty == "F32x4" || ty == "I32x4" || ty == "F64x2" =>
-                    {
-                        let pre = match ty.as_str() {
-                            "F32x4" => "@f32x4",
-                            "I32x4" => "@i32x4",
-                            _ => "@f64x2",
-                        };
-                        let mut it = wrote.chars();
-                        let m = match it.next() {
-                            Some(c) => c.to_uppercase().collect::<String>() + it.as_str(),
-                            None => name.clone(),
-                        };
-                        args.remove(0);
-                        format!("{pre}{m}")
-                    }
-                    _ => name,
-                };
+                let name = vector_fn(&mut args, &wrote).unwrap_or(name);
                 // `T.unit()` calls the static member of a type or constructor parameter's
                 // bound.
                 let form = match args.first() {
@@ -4312,8 +4293,6 @@ impl<'a> Build<'a> {
                     _ if args.len() > n => CallForm::Method,
                     _ => CallForm::Plain,
                 };
-                // Method form takes no explicit type arguments: the receiver is the first one
-                // and it is always concrete.
                 Expr::Call {
                     id,
                     form,
@@ -4637,6 +4616,10 @@ impl<'a> Build<'a> {
                 None => (spelled, CallForm::Plain, Vec::new()),
             };
             self.exprs_to_paren(&mut args);
+            let (form, mut name) = match vector_fn(&mut args, &name) {
+                Some(name) => (CallForm::Plain, name),
+                None => (form, name),
+            };
             return if fallible {
                 Expr::TryConstruct {
                     id: Id::NEW,

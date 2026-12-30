@@ -62,6 +62,7 @@ pub mod trap;
 pub mod types;
 pub mod unparse;
 pub mod validate;
+pub mod vector;
 
 pub use symbols::{
     analyze, analyze_judged, analyze_linked, at_module_scope, class_completions, class_site,

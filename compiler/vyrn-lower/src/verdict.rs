@@ -356,7 +356,7 @@ impl<'w> Graph<'w> {
                     continue;
                 }
                 St::Check(c) if c.runs() => {
-                    cause(Trap::Kept(crate::insight::guarded(&c.guard)), last);
+                    cause(Trap::Kept(crate::insight::guarded(&c.guard, c.rule)), last);
                     continue;
                 }
                 _ if erased.is_some_and(|e| e.erases(world, s)) => continue,

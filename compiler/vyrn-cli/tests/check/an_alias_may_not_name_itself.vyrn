@@ -2,6 +2,7 @@ type A = B
 type B = A
 type Age = Int64 where value >= 0
 type Years = Age
+type Old = Years where value > 60
 type Row<N: UInt32> = Array<Int64, N>
 type Bad = Row<String>
 fn main() -> Int64 { return 0 }

@@ -1097,8 +1097,12 @@ fn build_from<'a>(
         Source::Globals(_) | Source::Expr { .. } => return Ok(first),
     };
     // Only a constant argument folds a type the checker never saw.
-    let folded =
-        matches!(source, Source::Instance(inst) if inst.subst.values().any(|a| a.norm().is_some()));
+    let folded = match source {
+        Source::Instance(i) if i.subst.values().any(|a| a.norm().is_some()) => {
+            Some(crate::spell(first.spelled(fname), &i.type_args))
+        }
+        _ => None,
+    };
     frame_holds(&first, proto.types(), fname, folded)?;
     let seed = last_owner(&first);
     if seed.is_empty() {
@@ -1109,8 +1113,8 @@ fn build_from<'a>(
 }
 
 /// Refuses the first local of `body` whose type holds a constant its
-/// parameter refuses, which only an instance that `folded` constants builds,
-/// or whose own layout is
+/// parameter refuses, which only an instance that folded constants builds
+/// (`folded` spells it), or whose own layout is
 /// past [`vyrn_frontend::trap::FRAME_LIMIT`]: no frame of `fname` can hold
 /// it. A parameter is its caller's storage, so the caller's local is refused.
 /// The backend still refuses a frame whose locals pass the limit only
@@ -1119,15 +1123,16 @@ fn frame_holds(
     body: &Body,
     types: &HashMap<String, vyrn_frontend::ast::TypeDecl>,
     fname: &str,
-    folded: bool,
+    folded: Option<String>,
 ) -> Result<(), Gap> {
     let max = vyrn_frontend::trap::FRAME_LIMIT;
     let locals = (body.names.iter().enumerate())
         .filter(|(i, _)| !body.params.iter().any(|p| p.index() == *i));
     for (_, n) in locals {
-        let fault = folded.then(|| vyrn_frontend::types::type_const_fault(&n.ty, types));
-        if let Some(r) = fault.flatten() {
-            return refuse(r, Vec::new(), n.line);
+        let fault = |_: &String| vyrn_frontend::types::type_const_fault(&n.ty, types);
+        if let (Some(r), Some(call)) = (folded.as_ref().and_then(fault), &folded) {
+            let name = body.spelled(fname);
+            return refuse(r, vec![rule!(AtInstance, call, name)], n.line);
         }
         if layout::frame_bound(&n.ty, types).is_some_and(|b| b <= u64::from(max)) {
             continue;
@@ -12965,7 +12970,11 @@ fn typed(
                         let name = f.spelled(&f.name);
                         rule!(PayloadUnshown, name, clause = inv(), why)
                     }
-                    _ => rule!(ProvedKept, what = crate::insight::guarded(&c.guard), why),
+                    _ => rule!(
+                        ProvedKept,
+                        what = crate::insight::guarded(&c.guard, c.rule),
+                        why
+                    ),
                 };
                 let d = Diagnostic::refusal(c.site.line, 0, "check", rule).in_file(file.clone());
                 let same =

@@ -728,10 +728,10 @@ rules! {
     ParamNeedsBound { t, sign, bound } "`{sign}` on a `{t}` needs the bound `{t}: {bound}`";
     ParamLogic {} "`&&`/`||` need Bool operands";
     ParamMatch { t } "`=~` needs a String operand, not `{t}`";
-    SimdIntDivide {}
-        "`I32x4` has no `/`: no hardware has SIMD integer \
+    SimdIntDivide { ty }
+        "`{ty}` has no `/`: no hardware has SIMD integer \
         divide, so there is no instruction to emit. Read the lanes out \
-        and divide them, or use `F32x4`";
+        and divide them, or use float lanes";
     ConcatOperands { l, r } "`+` concatenates two Strings, found {l} and {r}";
     ArithOperands { l, r }
         "arithmetic needs matching numeric operands, \
@@ -768,30 +768,42 @@ rules! {
     MatchOperands { l, r } "`=~` needs a String and a pattern, found {l} and {r}";
     LaneType { what, lane, t } "{what} takes {lane} lanes, found {t}";
     LaneCount { what, lanes, got } "`{what}(..)` takes {lanes} lanes, got {got}";
-    SplatArity { what, got } "`{what}.splat(..)` takes 1 argument, got {got}";
+    VectorShape { ty }
+        "`{ty}` is no vector: the lanes of a vector are numbers that fill 16, 32 or 64 bytes \
+        together, such as `Simd<Float32, 4>`, and a mask `Simd<Bool, N>` has 2, 4, 8, 16, 32 or \
+        64 lanes";
+    LaneRule { ty, lane }
+        "`{ty}` is no vector: `{lane}` has a `where`, and a lane has none, so use the number type \
+        that `{lane}` is based on";
+    VectorUnsized { op }
+        "nothing here gives the vector's type: write it, as in `Simd<Float32, 4>.{op}(..)`";
     LaneArity { got } "`lane` takes a vector and a lane index, got {got} argument(s)";
     LaneReceiver { other }
         "`lane` must be called on a vector or a mask \
         (e.g. `v.lane(0)`), found {other}";
-    LaneIndex { max }
-        "a lane index must be a compile-time constant in 0..{max} \
-        (that is what makes `lane` total: there is no bounds check to fall back on)";
+    LaneIndex { max } "a lane index must be in 0..={max}";
+    LaneIndexType { t } "a lane index must be an Int64, found {t}";
     ReplaceLaneArity { got }
         "`replaceLane` takes a lane index and a value \
         (it is `v.replaceLane(k, x)`), got {got} argument(s)";
     ReplaceLaneReceiver { v }
         "`replaceLane` must be called on a vector \
         (e.g. `v.replaceLane(0, x)`), found {v}";
-    ReplaceLaneIndex { max }
-        "a lane index must be a compile-time constant in 0..{max} \
-        (that is what makes `replaceLane` total: there is no bounds check \
-        to fall back on)";
     MaskArity { what, got }
         "`{what}` takes no arguments (it is `m.{what}()`), \
         got {got}";
     MaskReceiver { what, m }
         "`{what}` must be called on a mask \
         (e.g. `(a < b).{what}()`), found {m}";
+    TotalArity { got } "`total` takes no arguments (it is `v.total()`), got {got}";
+    TotalReceiver { v }
+        "`total` must be called on a vector of numbers (e.g. `v.total()`), found {v}";
+    SelectArity { got }
+        "`select` takes the two vectors it picks lanes from \
+        (it is `m.select(a, b)`), got {got} argument(s)";
+    SelectReceiver { m }
+        "`select` must be called on a mask (e.g. `(a < b).select(a, b)`), found {m}";
+    SelectOperand { n, t } "`select` on {n} lanes takes two vectors of {n} numbers, found {t}";
     VectorOpArity { what, op, want, got } "`{what}.{op}(..)` takes {want} arguments, got {got}";
     VectorStoreTarget { what }
         "`{what}.store` needs an array binding as its first \
@@ -1423,6 +1435,7 @@ rules! {
         may state a theorem the logic takes with no proof"
         fix "prove `{name}`: `theorem {name}(..) where .. {{ tactics }}`";
     UnknownEffect { name, word } "`{word}` in the `effects` of `{name}` names no effect";
+    SimdNeedsCount {} "`Simd` needs its number of lanes: `Simd<Float32, 4>`";
     SmallArrayNeedsCapacity {}
         "`SmallArray<T, N>` needs an inline capacity, e.g. \
         `SmallArray<Int64, 16>`";
@@ -1919,6 +1932,7 @@ rules! {
         is lowered element by element into one call frame, so its length is a compile-time \
         cost on both backends\n  note: a table this long belongs in a file the program \
         reads, not in the program";
+    AtInstance { call, name } "`{call}` makes this type: give `{name}` another argument";
     InlineTooLarge { name, bytes, ty, max }
         "`{name}` needs {bytes} bytes of stack for one `{ty}`, past the frame limit of {max}\n  \
         note: a value this big belongs on the heap, as an `Array<T>`";

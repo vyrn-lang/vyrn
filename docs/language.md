@@ -822,7 +822,43 @@ fn total(s: consume Stream<Int64>) -> Int64 {
 
 ### SIMD
 
-`F32x4`, `F64x2` and `I32x4` are fixed-width vector values with no heap. `F32x4(a, b, c, d)` builds one and `F32x4.splat(x)` repeats a lane. Arithmetic is lane-wise; `v.lane(i)` reads and `v.replaceLane(i, x)` writes a lane. A lane-wise comparison yields `Mask32x4` or `Mask64x2`, read with `anyTrue()` and `allTrue()`. `I32x4` has bitwise operators and no division.
+`Simd<T, N>` holds `N` numbers of type `T` that are computed with together, and owns no heap. `T` is any integer or float type, and the `N` numbers fill 16, 32 or 64 bytes: `Simd<Float32, 4>`, `Simd<UInt8, 32>`, `Simd<Float64, 8>`. Any other size is refused where the type is written, or at the call that gives a generic function that size.
+
+An instruction computes with 16 bytes on every target. An operation on 32 bytes is two instructions and one on 64 bytes is four, and the vector stays in registers inside a function. A longer vector can still be faster, because the processor runs several of those instructions at once.
+
+```vyrn
+type Vec4 = Simd<Float32, 4>
+
+let v = Vec4.of([1.0, 2.0, 3.0, 4.0])
+let twice = v + v                 // each number with its partner
+let small = v < Simd.splat(2.5)   // Simd<Bool, 4>, one answer for each number
+print(small.anyTrue())
+let most = small.select(v, twice) // from v where small holds, from twice elsewhere
+print(most.total())               // the numbers added in order
+```
+
+The size can be a parameter of a function, and so can the type:
+
+```vyrn
+fn sum<T: Num, N: UInt32>(xs: Array<T>) -> T {
+    let mut all = Simd<T, N>.splat(xs[0] - xs[0])
+    let mut i = 0
+    while i + Int64(N) <= xs.length {
+        all += Simd<T, N>.load(xs, i)
+        i += Int64(N)
+    }
+    return all.total()
+}
+```
+
+- `splat(x)` repeats one number, `of([..])` takes them all, and `load(xs, i)` and `store(xs, i, v)` move `N` elements of an array behind one bounds check.
+- `v.lane(i)` reads one number and `v.replaceLane(i, x)` gives a vector with one changed. A constant `i` is one instruction. A variable `i` is checked as an array index is, and goes through memory.
+- `min` and `max` take every number type. `sqrt`, `ceil`, `floor`, `trunc` and `nearest` take floats.
+- Integers have `&`, `|` and `^`, and no `/`, because no target has an instruction for it.
+- A comparison gives a mask, `Simd<Bool, N>`, read with `anyTrue()`, `allTrue()` and `lane(i)`. `m.select(a, b)` takes each number from `a` if the mask holds there, otherwise from `b`.
+- `v.total()` adds the numbers in order from the first, so a float total has the bits a loop gives.
+
+These have no instruction of their own and take a few: `*` on 8-bit integers, `<` and its siblings on `UInt64`, and `min` and `max` on 64-bit integers. `vyrn why --cost` names each one it finds, and each `lane(i)` with a variable `i`.
 
 ## Functions
 

@@ -1,0 +1,9 @@
+fn main() -> Int64 {
+    let v = Simd<Float32, 3>.splat(1.0)
+    let s: Simd<String, 4> = v
+    let b = Simd<Float32, 4>.splat(1.0).lane(4)
+    let i = Simd<Int32, 4>.splat(1) / Simd.splat(2)
+    let m = Simd<Int32, 4>.sqrt(Simd.splat(2))
+  let t = Simd.of([1, 2, 3])
+  return 0
+}

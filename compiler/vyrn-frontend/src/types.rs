@@ -66,22 +66,11 @@ pub fn numeric_conv_target(name: &str) -> Option<Type> {
     }
 }
 
-/// `I32x4`'s lane type. Signed: the lane type, not the operation, picks the
-/// signed form of each wasm `min`/`max`/comparison pair.
+/// `Int32`.
 pub const INT32: Type = Type::IntN {
     bits: 32,
     signed: true,
 };
-
-/// The lane `v.lane(k)` reads, or `None` when `k` is not a compile-time constant
-/// in `0..lanes`. The checker refuses `None`, so no backend emits a bounds
-/// check.
-pub fn const_lane(idx: &Expr, lanes: i64) -> Option<u8> {
-    match crate::consteval::eval(idx, &HashMap::new()) {
-        Some(crate::consteval::ConstVal::Int(k)) if k >= 0 && k < lanes => Some(k as u8),
-        _ => None,
-    }
-}
 
 /// The key a type has as a protocol-impl target, or `None` for a structural
 /// type. A generic type keys on its constructor alone, so one impl serves every
@@ -147,7 +136,7 @@ pub fn built_in_key(ty: &Type) -> Option<&'static str> {
         Type::Int => "Int64",
         Type::Float => "Float64",
         Type::Float32 => "Float32",
-        Type::App(Head::Intrinsic(k), _) if k.lanes().is_some() => k.name(),
+        Type::App(Head::Intrinsic(Intrinsic::Simd), _) => "Simd",
         Type::Logger => "Logger",
         Type::App(Head::Intrinsic(Intrinsic::Stream), _) => "Stream",
         Type::App(Head::Intrinsic(Intrinsic::Task), _) => "Task",
@@ -415,7 +404,7 @@ impl Impls {
     pub fn static_member(&self, b: &Bound, name: &str) -> Option<String> {
         let key = match b {
             Bound::Type(ty) => type_key(ty)?,
-            Bound::Ctor(c) => type_key(&Type::App(c.head.clone(), Vec::new()))?
+            Bound::Ctor(c) => type_key(&Type::App(c.head.clone(), crate::ast::Args::NONE))?
                 .into_owned()
                 .into(),
             _ => return None,
@@ -1808,9 +1797,9 @@ impl Ctor {
                         _ => None,
                     }))
                 }
-                _ => Type::App(self.head.clone(), all),
+                _ => Type::App(self.head.clone(), all.into()),
             },
-            _ => Type::App(self.head.clone(), all),
+            _ => Type::App(self.head.clone(), all.into()),
         }
     }
 }
@@ -1851,13 +1840,13 @@ impl std::fmt::Display for Ctor {
     /// Writes the constructor with its hole: `Result<_, E>`, or `F`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Head::Param(_) = self.head {
-            return Type::App(self.head.clone(), Vec::new()).fmt(f);
+            return Type::App(self.head.clone(), crate::ast::Args::NONE).fmt(f);
         }
         let hole = Arg::Type(Type::Named("_".into()));
         let mut all = self.before.clone();
         all.push(hole);
         all.extend(self.after.iter().cloned());
-        Type::App(self.head.clone(), all).fmt(f)
+        Type::App(self.head.clone(), all.into()).fmt(f)
     }
 }
 
@@ -1902,9 +1891,9 @@ pub fn substitute(ty: &Type, subst: &(impl Solution + ?Sized)) -> Type {
             match head {
                 Head::Param(f) => match subst.bound(f).as_deref() {
                     Some(Bound::Ctor(c)) => c.apply(args),
-                    _ => Type::App(head.clone(), args),
+                    _ => Type::App(head.clone(), args.into()),
                 },
-                _ => Type::App(head.clone(), args),
+                _ => Type::App(head.clone(), args.into()),
             }
         }
         Type::Record(fields) => Type::Record(
@@ -2052,8 +2041,8 @@ fn clause_fault(c: i128, d: &TypeDecl) -> Option<crate::rules::Rule> {
     }
 }
 
-/// The first [`const_fault`] of a constant argument in `ty`: an instance's
-/// type, whose constants a substitution folded.
+/// The first [`const_fault`] of a constant argument in `ty`, or the vector in
+/// it that is none: an instance's type, whose constants a substitution folded.
 pub fn type_const_fault(ty: &Type, types: &dyn Decls) -> Option<crate::rules::Rule> {
     let mut fault = None;
     walk_type(ty, &mut |t| {
@@ -2071,6 +2060,7 @@ pub fn type_const_fault(ty: &Type, types: &dyn Decls) -> Option<crate::rules::Ru
                 fault = const_fault(n, tp, types);
             }
         }
+        fault = fault.take().or_else(|| crate::vector::fault(t, types));
     });
     fault
 }
@@ -2234,7 +2224,7 @@ impl Decls for Read<'_> {
 /// other type.
 pub fn applied(ty: &Type) -> Option<(Head, Vec<Arg>)> {
     match ty {
-        Type::App(h, args) => Some((h.clone(), args.clone())),
+        Type::App(h, args) => Some((h.clone(), args.to_vec())),
         Type::Enum(vs) => {
             let s = crate::sums::of_variants(vs)?;
             let args = s.args(vs).map(|t| Arg::Type(t.clone()));
@@ -2608,7 +2598,7 @@ pub fn one_union<'t>(
                 .collect();
             match args.is_empty() {
                 true => Type::Named(d.name.as_str().into()),
-                false => Type::App(Head::Decl(d.name.as_str().into()), args),
+                false => Type::App(Head::Decl(d.name.as_str().into()), args.into()),
             }
         });
         let u = whole.as_ref().unwrap_or(u);
@@ -2770,6 +2760,12 @@ pub fn canonical_union(ms: &[Type], types: &dyn Decls) -> Result<Type, UnionFaul
 /// `ty` with each union inside it replaced by its base, so no pass after the
 /// checker meets a type no declaration names.
 pub fn decay_unions(ty: &mut Type, types: &dyn Decls) {
+    // Most types hold none, and a walk that may write copies what a type shares.
+    let mut any = false;
+    walk_type(ty, &mut |t| any |= matches!(t, Type::Union(_)));
+    if !any {
+        return;
+    }
     walk_type_mut(ty, &mut |t| {
         if matches!(t, Type::Union(_)) && cases(t, types).is_none() {
             *t = resolve(t, types);
@@ -2973,6 +2969,9 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
     if let (Some((Intrinsic::SmallArray, a, na)), Some((Intrinsic::SmallArray, b, nb))) =
         (from.as_inline(), to.as_inline())
     {
+        return na == nb && assignable_d(a, b, false, depth + 1, types);
+    }
+    if let (Some((a, na)), Some((b, nb))) = (crate::vector::of(from), crate::vector::of(to)) {
         return na == nb && assignable_d(a, b, false, depth + 1, types);
     }
     // A type with a rule admits only itself, a generic one at arguments that fit.
@@ -3257,7 +3256,14 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
         // are not resolved, so `Field.ty` keeps the marker for the read, the
         // codec and reflection, which force it.
         Type::Lazy(inner) => Owned(Type::Fn(Vec::new(), inner.clone())),
-        other => Borrowed(other),
+        // A vector holds its lanes themselves, so one of `Whole` is one of `Int64`.
+        other => match crate::vector::of(other) {
+            Some((lane @ Type::Named(_), n)) => {
+                let lane = resolve_d(lane, types, depth + 1).into_owned();
+                Owned(crate::vector::with(lane, n.clone()))
+            }
+            _ => Borrowed(other),
+        },
     }
 }
 
@@ -3326,6 +3332,30 @@ pub fn chained(ty: &Type, types: &dyn Decls) -> Option<Type> {
         }
     }
     None
+}
+
+/// Whether `a` and `b` are one type, an alias being the type it names at any
+/// depth.
+pub fn same(a: &Type, b: &Type, types: &dyn Decls) -> bool {
+    same_in(a, b, types, &mut Vec::new())
+}
+
+/// [`same`] where `open` holds the pairs being compared: a recursive type meets
+/// its own pair again, and the parts beside it answer.
+fn same_in(a: &Type, b: &Type, types: &dyn Decls, open: &mut Vec<(Type, Type)>) -> bool {
+    if a == b || open.iter().any(|(x, y)| x == a && y == b) {
+        return true;
+    }
+    open.push((a.clone(), b.clone()));
+    let named = |t: &Type| chained(t, types).unwrap_or_else(|| t.clone());
+    let (a, b) = (named(a), named(b));
+    let shell = |t: &Type| {
+        let mut t = t.clone();
+        t.children_mut().for_each(|c| *c = Type::Err);
+        t
+    };
+    shell(&a) == shell(&b)
+        && (a.children().zip(b.children())).all(|(x, y)| same_in(x, y, types, open))
 }
 
 /// Whether each argument `ty` writes has the kind of the parameter of `d` it is

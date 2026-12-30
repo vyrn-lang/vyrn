@@ -615,13 +615,15 @@ fn clause_check(body: &Body, value: Option<&Val>) -> Guard {
 fn rhs_guards(body: &Body, tys: &Types<'_>, rhs: &Rhs, out: &mut Vec<(Rule, Guard)>) {
     match rhs {
         Rhs::Read(p) | Rhs::Take(p) => place_guards(body, tys, p, out),
-        Rhs::Call { callee, args, .. } => {
+        Rhs::Call {
+            callee, args, ret, ..
+        } => {
             for (a, _) in args {
                 if let Arg::Place(p) = a {
                     place_guards(body, tys, p, out);
                 }
             }
-            call_guards(callee, args, out);
+            call_guards(body, tys, callee, args, ret.as_ref(), out);
         }
         Rhs::Prim(Op::Bin(op), vs, ty) => {
             if let ([l, r], Some(ty)) = (vs.as_slice(), ty) {
@@ -709,7 +711,14 @@ fn clause_guards(
 }
 
 /// The checks of a builtin that indexes its receiver.
-fn call_guards(callee: &str, args: &[(Arg, Capability)], out: &mut Vec<(Rule, Guard)>) {
+fn call_guards(
+    body: &Body,
+    tys: &Types<'_>,
+    callee: &str,
+    args: &[(Arg, Capability)],
+    ret: Option<&Type>,
+    out: &mut Vec<(Rule, Guard)>,
+) {
     let base = |a: &Arg| match a {
         Arg::Place(p) => Some(p.clone()),
         Arg::Val(Val::Name(n)) => Some(Place::Name(*n)),
@@ -730,8 +739,30 @@ fn call_guards(callee: &str, args: &[(Arg, Capability)], out: &mut Vec<(Rule, Gu
                 out.push((Rule::StringIndex, Guard::Range(s, a, b)));
             }
         }
-        (Indexes::Lanes(n), [(r, _), (i, _), ..]) => {
-            if let (Some(p), Some(i)) = (base(r), val(i)) {
+        // A literal lane the vector has needs no check.
+        (Indexes::Lane, [(v, _), (i, _), ..]) => {
+            let ty = match v {
+                Arg::Val(Val::Name(v)) => &body.names[v.index()].ty,
+                Arg::Place(p) if let Some(t) = place_ty(body, tys, p) => &t.clone(),
+                _ => return,
+            };
+            let n = vyrn_frontend::types::resolve(ty, tys.decls).lanes();
+            match (val(i), n) {
+                (Some(Val::Lit(vyrn_frontend::core::Lit::Int(k))), Some((n, _)))
+                    if (0..i64::from(n)).contains(&k) => {}
+                (Some(i), Some((n, _))) => out.push((Rule::ArrayIndex, Guard::Below(i, n))),
+                _ => {}
+            }
+        }
+        // The vector is what a load gives or what a store takes last.
+        (Indexes::Lanes, [(r, _), (i, _), rest @ ..]) => {
+            let vec = match rest {
+                [(Arg::Val(Val::Name(v)), _)] => Some(&body.names[v.index()].ty),
+                _ => ret,
+            };
+            let n = vec.and_then(|t| Some(vyrn_frontend::types::resolve(t, tys.decls).lanes()?.0));
+            if let (Some(p), Some(i), Some(n)) = (base(r), val(i), n) {
+                let n = n as i64;
                 out.push((Rule::ArrayIndex, Guard::Span(p, i, n)));
             }
         }
@@ -749,7 +780,7 @@ fn prim_guards(op: BinOp, l: &Val, r: &Val, ty: &Type, out: &mut Vec<(Rule, Guar
             Rule::DivZero | Rule::RemZero => Guard::NonZero(r.clone()),
             // Only a signed type has a minimum whose negation overflows.
             Rule::DivOverflow if signed => Guard::NoOverflow(l.clone(), r.clone(), bits),
-            Rule::ShiftRange => Guard::Shift(r.clone(), bits),
+            Rule::ShiftRange => Guard::Below(r.clone(), bits),
             _ => continue,
         };
         out.push((rule, guard));

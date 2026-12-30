@@ -1,5 +1,8 @@
 // `F64x2`.
 
+type F64x2 = Simd<Float64, 2>
+type Mask64x2 = Simd<Bool, 2>
+
 import { print } from "std/io"
 
 fn lanes(v: F64x2) {
@@ -53,7 +56,7 @@ fn max1(a: Float64, b: Float64) -> Float64 {
 }
 
 fn main() -> Int64 {
-    let a = F64x2(1.0, 2.0)
+    let a = F64x2.of([1.0, 2.0])
     let b = F64x2.splat(0.5)
 
     lanes(a + b) // 1.5 2.5
@@ -80,52 +83,52 @@ fn main() -> Int64 {
     let e256 = e128 * e128
     let sub = e256 * e64
 
-    lanes(F64x2(nzero, inf)) // -0.0 inf
-    lanes(F64x2(ninf, sub)) // -inf 1.0e-320
+    lanes(F64x2.of([nzero, inf])) // -0.0 inf
+    lanes(F64x2.of([ninf, sub])) // -inf 1.0e-320
     print(sub / sub) // 1.0  (no flush to zero)
 
     let ones = F64x2.splat(1.0)
-    lanes(F64x2(nan, o) + ones) // NaN 2
-    lanes(F64x2(o, nan) - ones) // 0 NaN
-    lanes(F64x2(nan, o) * ones) // NaN 1
-    lanes(F64x2(o, nan) / ones) // 1 NaN
+    lanes(F64x2.of([nan, o]) + ones) // NaN 2
+    lanes(F64x2.of([o, nan]) - ones) // 0 NaN
+    lanes(F64x2.of([nan, o]) * ones) // NaN 1
+    lanes(F64x2.of([o, nan]) / ones) // 1 NaN
 
     print(inf - inf)
-    lanes(F64x2(inf, ninf) - F64x2.splat(inf)) // NaN -inf
+    lanes(F64x2.of([inf, ninf]) - F64x2.splat(inf)) // NaN -inf
     print(nzero * inf)
-    lanes(F64x2(nzero, o) * F64x2(inf, inf)) // NaN inf
-    lanes(F64x2(o, nzero) / F64x2.splat(z)) // inf NaN
+    lanes(F64x2.of([nzero, o]) * F64x2.of([inf, inf])) // NaN inf
+    lanes(F64x2.of([o, nzero]) / F64x2.splat(z)) // inf NaN
 
     lanes(a.replaceLane(0, 9.0)) // 9 2
     lanes(a.replaceLane(0, 7.0).replaceLane(1, 8.0)) // 7 8
     lanes(a.replaceLane(1, nan)) // 1 NaN
 
     lanes(-a) // -1 -2
-    lanes(-F64x2(z, ninf)) // -0 inf
-    lanes(F64x2.splat(z) - F64x2(z, ninf)) // 0 inf
-    lanes(-(-F64x2(nzero, sub))) // -0 sub
+    lanes(-F64x2.of([z, ninf])) // -0 inf
+    lanes(F64x2.splat(z) - F64x2.of([z, ninf])) // 0 inf
+    lanes(-(-F64x2.of([nzero, sub]))) // -0 sub
 
     print(min1(nan, o))
-    lanes(F64x2.min(F64x2(nan, o), F64x2(o, nan))) // NaN NaN
+    lanes(F64x2.min(F64x2.of([nan, o]), F64x2.of([o, nan]))) // NaN NaN
     print(max1(nan, o))
-    lanes(F64x2.max(F64x2(nan, o), F64x2(o, nan))) // NaN NaN
+    lanes(F64x2.max(F64x2.of([nan, o]), F64x2.of([o, nan]))) // NaN NaN
     print(min1(nzero, z))
     print(min1(z, nzero))
-    lanes(F64x2.min(F64x2(nzero, z), F64x2(z, nzero))) // -0 -0
+    lanes(F64x2.min(F64x2.of([nzero, z]), F64x2.of([z, nzero]))) // -0 -0
     print(max1(nzero, z))
     print(max1(z, nzero))
-    lanes(F64x2.max(F64x2(nzero, z), F64x2(z, nzero))) // 0 0
+    lanes(F64x2.max(F64x2.of([nzero, z]), F64x2.of([z, nzero]))) // 0 0
     print(min1(o, 2.0))
-    lanes(F64x2.min(F64x2(o, 2.0), F64x2(2.0, o))) // 1 1
-    lanes(F64x2.max(F64x2(inf, ninf), F64x2(ninf, inf))) // inf inf
-    lanes(F64x2.min(F64x2(inf, ninf), F64x2(ninf, inf))) // -inf -inf
+    lanes(F64x2.min(F64x2.of([o, 2.0]), F64x2.of([2.0, o]))) // 1 1
+    lanes(F64x2.max(F64x2.of([inf, ninf]), F64x2.of([ninf, inf]))) // inf inf
+    lanes(F64x2.min(F64x2.of([inf, ninf]), F64x2.of([ninf, inf]))) // -inf -inf
 
-    lanes(F64x2.sqrt(F64x2(2.0, 4.0))) // 1.4142135623730951 2
-    lanes(F64x2.sqrt(F64x2(nzero, z))) // -0 0
-    lanes(F64x2.sqrt(F64x2(neg, inf))) // NaN inf
-    lanes(F64x2.sqrt(F64x2(nan, sub))) // NaN 9.99994433575849e-161
+    lanes(F64x2.sqrt(F64x2.of([2.0, 4.0]))) // 1.4142135623730951 2
+    lanes(F64x2.sqrt(F64x2.of([nzero, z]))) // -0 0
+    lanes(F64x2.sqrt(F64x2.of([neg, inf]))) // NaN inf
+    lanes(F64x2.sqrt(F64x2.of([nan, sub]))) // NaN 9.99994433575849e-161
 
-    let pair = F64x2(o, 2.0)
+    let pair = F64x2.of([o, 2.0])
     let m = pair < F64x2.splat(1.5)
     both(m) // true false
     print(m.anyTrue())
@@ -137,10 +140,10 @@ fn main() -> Int64 {
     print((nv != nv).allTrue())
     print((nv == nv).anyTrue())
     print((nv < nv).anyTrue())
-    print((F64x2(o, 2.0) < F64x2(2.0, o)).anyTrue())
-    print((F64x2(o, 2.0) < F64x2(2.0, o)).allTrue())
-    print((F64x2(2.0, o) < F64x2(o, 2.0)).anyTrue())
-    print((F64x2(2.0, o) < F64x2(o, 2.0)).allTrue())
+    print((F64x2.of([o, 2.0]) < F64x2.of([2.0, o])).anyTrue())
+    print((F64x2.of([o, 2.0]) < F64x2.of([2.0, o])).allTrue())
+    print((F64x2.of([2.0, o]) < F64x2.of([o, 2.0])).anyTrue())
+    print((F64x2.of([2.0, o]) < F64x2.of([o, 2.0])).allTrue())
 
     let n = pair > F64x2.splat(0.5)
     both(m & n) // true false
@@ -156,7 +159,7 @@ fn main() -> Int64 {
     lanes(F64x2.load(xs, 0)) // 1 2
     lanes(F64x2.load(xs, 1)) // 2 3
     lanes(F64x2.load(xs, 4)) // 5 6
-    F64x2.store(xs, 2, F64x2(nzero, inf))
+    F64x2.store(xs, 2, F64x2.of([nzero, inf]))
     lanes(F64x2.load(xs, 2)) // -0 inf
     print(xs[1])
     print(xs[2])

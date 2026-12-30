@@ -1877,8 +1877,9 @@ examples/shelf/shared/wire.vyrn	where$pTitle	yes	no, `value` is String, not an i
 examples/shelf/shared/wire.vyrn	where$cTitle	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 examples/shelf/shared/wire.vyrn	where$pUrl	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 examples/shelf/shared/wire.vyrn	where$cUrl	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
-examples/shortnames.vyrn	twice	yes	no, `v` is Vec4, not an integer, Float32, Bool or a read array or record of them
-examples/shortnames.vyrn	main	no, it calls `after`, which is not trap-free	no, its effect set is alloc, write-output
+examples/shortnames.vyrn	twice	yes	no, the value of line 20 is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/shortnames.vyrn	grow	yes	no, its effect set is alloc
+examples/shortnames.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/shortnames.vyrn	where$pEven	yes	yes, emulated Int64
 examples/shortnames.vyrn	where$cEven	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
 examples/shortnames.vyrn	after	no, it calls a function value	no, it calls a function value
@@ -1896,29 +1897,29 @@ examples/showrenders.vyrn	Point.toString	yes	no, its effect set is alloc
 examples/showrenders.vyrn	describe	yes	no, its effect set is alloc
 examples/simd.vyrn	lanes	yes	no, its effect set is write-output
 examples/simd.vyrn	main	yes	no, its effect set is write-output
-examples/simdbench.vyrn	min1	yes	no, the value of line 14 is Float64, and WGSL has no 64-bit float
-examples/simdbench.vyrn	max1	yes	no, the value of line 34 is Float64, and WGSL has no 64-bit float
-examples/simdbench.vyrn	abs1	yes	no, the value of line 47 is Float64, and WGSL has no 64-bit float
+examples/simdbench.vyrn	min1	yes	no, the value of line 18 is Float64, and WGSL has no 64-bit float
+examples/simdbench.vyrn	max1	yes	no, the value of line 38 is Float64, and WGSL has no 64-bit float
+examples/simdbench.vyrn	abs1	yes	no, the value of line 51 is Float64, and WGSL has no 64-bit float
 examples/simdbench.vyrn	trunc1	yes	no, a GPU rounds the conversion to Int64 in its own way
 examples/simdbench.vyrn	floor1	yes	no, it calls `trunc1`, which is not a kernel
 examples/simdbench.vyrn	ceil1	yes	no, it calls `trunc1`, which is not a kernel
 examples/simdbench.vyrn	nearest1	yes	no, it calls `abs1`, which is not a kernel
 examples/simdbench.vyrn	min1w	yes	no, `a` is Float64, and WGSL has no 64-bit float
 examples/simdbench.vyrn	max1w	yes	no, `a` is Float64, and WGSL has no 64-bit float
-examples/simdbench.vyrn	minV	yes	no, `a` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	maxV	yes	no, `a` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	absV	yes	no, `v` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	ceilV	yes	no, `v` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	floorV	yes	no, `v` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	truncV	yes	no, `v` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	nearestV	yes	no, `v` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	selectV	yes	no, `m` is Mask32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	anyV	yes	no, `m` is Mask32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	allV	yes	no, `m` is Mask32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	sum	yes	no, `v` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	minWv	yes	no, `a` is F64x2, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	maxWv	yes	no, `a` is F64x2, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	sumW	yes	no, `v` is F64x2, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	minV	yes	no, the value of line 149 is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	maxV	yes	no, the value of line 158 is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	absV	yes	no, the value of line 167 is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	ceilV	yes	no, the value of line 171 is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	floorV	yes	no, the value of line 175 is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	truncV	yes	no, the value of line 179 is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	nearestV	yes	no, the value of line 183 is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	selectV	yes	no, the value of line 192 is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	anyV	yes	yes, native
+examples/simdbench.vyrn	allV	yes	yes, native
+examples/simdbench.vyrn	sum	yes	yes, emulated Float32
+examples/simdbench.vyrn	minWv	yes	no, `a` is F64x2, and WGSL has no 64-bit float
+examples/simdbench.vyrn	maxWv	yes	no, `a` is F64x2, and WGSL has no 64-bit float
+examples/simdbench.vyrn	sumW	yes	no, `v` is F64x2, and WGSL has no 64-bit float
 examples/simdbench.vyrn	data	yes	no, its effect set is alloc
 examples/simdbench.vyrn	data64	yes	no, its effect set is alloc
 examples/simdbench.vyrn	sumScalar	no, it keeps an index check	no, `xs` is Array<Float64>, and WGSL has no 64-bit float
@@ -1927,35 +1928,46 @@ examples/simdbench.vyrn	minWBuiltin	no, it keeps an index check	no, `xs` is Arra
 examples/simdbench.vyrn	minWVyrn	no, it keeps an index check	no, `xs` is Array<Float64>, and WGSL has no 64-bit float
 examples/simdbench.vyrn	maxWBuiltin	no, it keeps an index check	no, `xs` is Array<Float64>, and WGSL has no 64-bit float
 examples/simdbench.vyrn	maxWVyrn	no, it keeps an index check	no, `xs` is Array<Float64>, and WGSL has no 64-bit float
-examples/simdbench.vyrn	minBuiltin	no, it keeps an index check	no, `acc` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	minVyrn	no, it keeps an index check	no, `acc` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	maxBuiltin	no, it keeps an index check	no, `acc` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	maxVyrn	no, it keeps an index check	no, `acc` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	absVyrn	no, it keeps an index check	no, `acc` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	ceilBuiltin	no, it keeps an index check	no, `acc` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	ceilVyrn	no, it keeps an index check	no, `acc` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	floorBuiltin	no, it keeps an index check	no, `acc` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	floorVyrn	no, it keeps an index check	no, `acc` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	truncBuiltin	no, it keeps an index check	no, `acc` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	truncVyrn	no, it keeps an index check	no, `acc` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	nearestBuiltin	no, it keeps an index check	no, `acc` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	nearestVyrn	no, it keeps an index check	no, `acc` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	selVyrn	no, it keeps an index check	no, `acc` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	anyBuiltin	no, it keeps an index check	no, `h` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	anyVyrn	no, it keeps an index check	no, `h` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	allBuiltin	no, it keeps an index check	no, `h` is F32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	allVyrn	no, it keeps an index check	no, `h` is F32x4, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	minBuiltin	no, it keeps an index check	no, `acc` is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	minVyrn	no, it keeps an index check	no, `acc` is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	maxBuiltin	no, it keeps an index check	no, `acc` is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	maxVyrn	no, it keeps an index check	no, `acc` is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	absVyrn	no, it keeps an index check	no, `acc` is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	ceilBuiltin	no, it keeps an index check	no, `acc` is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	ceilVyrn	no, it keeps an index check	no, `acc` is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	floorBuiltin	no, it keeps an index check	no, `acc` is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	floorVyrn	no, it keeps an index check	no, `acc` is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	truncBuiltin	no, it keeps an index check	no, `acc` is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	truncVyrn	no, it keeps an index check	no, `acc` is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	nearestBuiltin	no, it keeps an index check	no, `acc` is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	nearestVyrn	no, it keeps an index check	no, `acc` is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	selVyrn	no, it keeps an index check	no, `acc` is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	anyBuiltin	no, it keeps an index check	no, `h` is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	anyVyrn	no, it keeps an index check	no, `h` is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	allBuiltin	no, it keeps an index check	no, `h` is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	allVyrn	no, it keeps an index check	no, `h` is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
 examples/simdbench.vyrn	main	no, it calls `minBuiltin`, which is not trap-free	no, its effect set is alloc, write-output
 examples/simdint.vyrn	lanes	yes	no, its effect set is write-output
 examples/simdint.vyrn	opaque	yes	yes, native
-examples/simdint.vyrn	minLanes	yes	no, `a` is I32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdint.vyrn	maxLanes	yes	no, `a` is I32x4, not an integer, Float32, Bool or a read array or record of them
+examples/simdint.vyrn	minLanes	yes	no, the value of line 20 is Simd<Int32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdint.vyrn	maxLanes	yes	no, the value of line 29 is Simd<Int32, 4>, not an integer, Float32, Bool or a read array or record of them
 examples/simdint.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/simdlanes.vyrn	checkInt8	no, it keeps an index check	no, its effect set is alloc
+examples/simdlanes.vyrn	checkInt16	no, it keeps an index check	no, its effect set is alloc
+examples/simdlanes.vyrn	checkInt32	no, it keeps an index check	no, its effect set is alloc
+examples/simdlanes.vyrn	checkInt64	no, it keeps an index check	no, its effect set is alloc
+examples/simdlanes.vyrn	checkUInt8	no, it keeps an index check	no, its effect set is alloc
+examples/simdlanes.vyrn	checkUInt16	no, it keeps an index check	no, its effect set is alloc
+examples/simdlanes.vyrn	checkUInt32	no, it keeps an index check	no, its effect set is alloc
+examples/simdlanes.vyrn	checkUInt64	no, it keeps an index check	no, its effect set is alloc
+examples/simdlanes.vyrn	checkFloat32	yes	no, its effect set is alloc
+examples/simdlanes.vyrn	checkFloat64	yes	no, its effect set is alloc
+examples/simdlanes.vyrn	main	no, it calls `checkInt8`, which is not trap-free	no, its effect set is alloc, write-output
 examples/simdmem.vyrn	lanes	yes	no, its effect set is write-output
 examples/simdmem.vyrn	mlanes	yes	no, its effect set is write-output
 examples/simdmem.vyrn	reduce	yes	no, its effect set is write-output
-examples/simdmem.vyrn	select	yes	no, `m` is Mask32x4, not an integer, Float32, Bool or a read array or record of them
-examples/simdmem.vyrn	abs	yes	no, `v` is F32x4, not an integer, Float32, Bool or a read array or record of them
+examples/simdmem.vyrn	select	yes	no, the value of line 28 is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdmem.vyrn	abs	yes	no, the value of line 39 is Float64, and WGSL has no 64-bit float
 examples/simdmem.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/simdmem2.vyrn	lanes	yes	no, its effect set is write-output
 examples/simdmem2.vyrn	main	yes	no, its effect set is alloc, write-output
@@ -1966,6 +1978,13 @@ examples/simdoobstore.vyrn	main	no, it keeps an index check	no, its effect set i
 examples/simdround.vyrn	lanes	yes	no, its effect set is write-output
 examples/simdround.vyrn	round4	yes	no, its effect set is write-output
 examples/simdround.vyrn	main	yes	no, its effect set is write-output
+examples/simdsizes.vyrn	twice	yes	no, the value of line 74 is Simd<Float32, 8>, not an integer, Float32, Bool or a read array or record of them
+examples/simdsizes.vyrn	held	yes	no, the value of line 75 is Simd<Float32, 8>, not an integer, Float32, Bool or a read array or record of them
+examples/simdsizes.vyrn	grow	yes	no, `v` is Simd<Float32, 8>, not an integer, Float32, Bool or a read array or record of them
+examples/simdsizes.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output
+examples/simdsizes.vyrn	both	no, it keeps an index check	no, its effect set is alloc
+examples/simdsizes.vyrn	memory	no, it keeps an index check	no, its effect set is alloc
+examples/simdsizes.vyrn	ops	yes	no, `add` is Simd<Float32, 16>, not an integer, Float32, Bool or a read array or record of them
 examples/simdwide.vyrn	lanes	yes	no, its effect set is write-output
 examples/simdwide.vyrn	both	yes	no, its effect set is write-output
 examples/simdwide.vyrn	min1	yes	no, `a` is Float64, and WGSL has no 64-bit float
@@ -3139,8 +3158,8 @@ site/guide/schema.vyrn	main	yes	no, its effect set is alloc, write-output
 site/guide/schema.vyrn	where$pPort	yes	yes, emulated Int64
 site/guide/schema.vyrn	where$cPort	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
 site/guide/sets.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
-site/guide/simddot.vyrn	dot	yes	no, `sum` is F32x4, not an integer, Float32, Bool or a read array or record of them
 site/guide/simddot.vyrn	main	yes	no, its effect set is alloc, write-output
+site/guide/simddot.vyrn	dot	yes	no, `sum` is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
 site/guide/sizes.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 site/guide/sizes.vyrn	recent	yes	no, its effect set is alloc
 site/guide/sizes.vyrn	remember	no, it keeps an index check	no, its effect set is alloc
@@ -4663,17 +4682,10 @@ std/narrow.vyrn	mxScale	no, it keeps a shift check	yes, emulated Int64
 std/narrow.vyrn	mxScaleOf	no, it calls `mxScale`, which is not trap-free	no, the value of line 253 is Array<Float32, 32>, not an integer, Float32, Bool or a read array or record of them
 std/narrow.vyrn	mxCode	no, it calls `narrow`, which is not trap-free	yes, emulated Float32
 std/narrow.vyrn	mxValue	yes	yes, emulated Float32
-std/narrow.vyrn	mxCodes8	no, it calls `mxCode`, which is not trap-free	no, `out` is Array<UInt8, 32>, not an integer, Float32, Bool or a read array or record of them
-std/narrow.vyrn	mxCodes6	no, it keeps an index check	no, `out` is Array<UInt8, 24>, not an integer, Float32, Bool or a read array or record of them
 std/narrow.vyrn	code6	no, it keeps an index check	yes, emulated Int64
+std/narrow.vyrn	setCode6	no, it keeps an index check	no, `b` is Array<UInt8, 24>, not an integer, Float32, Bool or a read array or record of them
 std/narrow.vyrn	nibble	yes	yes, emulated Int64
-std/narrow.vyrn	toMxFp8E4M3	no, it calls `mxScaleOf`, which is not trap-free	no, the value of line 338 is Format, not an integer, Float32, Bool or a read array or record of them
-std/narrow.vyrn	toMxFp8E5M2	no, it calls `mxScaleOf`, which is not trap-free	no, the value of line 353 is Format, not an integer, Float32, Bool or a read array or record of them
-std/narrow.vyrn	toMxFp6E2M3	no, it calls `mxCodes6`, which is not trap-free	no, the value of line 368 is Format, not an integer, Float32, Bool or a read array or record of them
-std/narrow.vyrn	toMxFp6E3M2	no, it calls `mxCodes6`, which is not trap-free	no, the value of line 383 is Format, not an integer, Float32, Bool or a read array or record of them
-std/narrow.vyrn	toMxFp4	no, it calls `mxScaleOf`, which is not trap-free	no, the value of line 399 is Format, not an integer, Float32, Bool or a read array or record of them
-std/narrow.vyrn	toMxInt8	no, it calls `mxScaleOf`, which is not trap-free	no, the value of line 421 is Format, not an integer, Float32, Bool or a read array or record of them
-std/narrow.vyrn	toNvFp4	no, it calls `decode`, which is not trap-free	no, the value of line 457 is Array<Float32, 16>, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	toNvFp4	no, it calls `decode`, which is not trap-free	no, the value of line 433 is Array<Float32, 16>, not an integer, Float32, Bool or a read array or record of them
 std/narrow.vyrn	packInt4	no, it keeps an index check	no, its effect set is alloc
 std/narrow.vyrn	int4At	no, it keeps an index check	yes, emulated Int64
 std/narrow.vyrn	strideHash	no, it calls `narrow`, which is not trap-free	yes, emulated Int64
@@ -4681,13 +4693,31 @@ std/narrow.vyrn	Float16.toFloat32	no, it calls `decode`, which is not trap-free	
 std/narrow.vyrn	BFloat16.toFloat32	no, it calls `decode`, which is not trap-free	no, the value of line 159 is Format, not an integer, Float32, Bool or a read array or record of them
 std/narrow.vyrn	Float8E4M3.toFloat32	no, it calls `decode`, which is not trap-free	no, the value of line 181 is Format, not an integer, Float32, Bool or a read array or record of them
 std/narrow.vyrn	Float8E5M2.toFloat32	no, it calls `decode`, which is not trap-free	no, the value of line 202 is Format, not an integer, Float32, Bool or a read array or record of them
-std/narrow.vyrn	MxFp8E4M3Block.valueAt	no, it keeps an index check	no, the value of line 332 is Format, not an integer, Float32, Bool or a read array or record of them
-std/narrow.vyrn	MxFp8E5M2Block.valueAt	no, it keeps an index check	no, the value of line 347 is Format, not an integer, Float32, Bool or a read array or record of them
-std/narrow.vyrn	MxFp6E2M3Block.valueAt	no, it calls `code6`, which is not trap-free	no, the value of line 362 is Array<UInt8, 24>, not an integer, Float32, Bool or a read array or record of them
-std/narrow.vyrn	MxFp6E3M2Block.valueAt	no, it calls `code6`, which is not trap-free	no, the value of line 377 is Array<UInt8, 24>, not an integer, Float32, Bool or a read array or record of them
-std/narrow.vyrn	MxFp4Block.valueAt	no, it keeps an index check	no, the value of line 393 is Format, not an integer, Float32, Bool or a read array or record of them
-std/narrow.vyrn	MxInt8Block.valueAt	no, it keeps an index check	yes, emulated Int64
-std/narrow.vyrn	NvFp4Block.valueAt	no, it keeps an index check	no, the value of line 446 is Format, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	E4M3.format	yes	no, the value of line 350 is Format, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	E4M3.zeros	yes	no, the value of line 351 is Array<UInt8, 32>, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	E4M3.element	no, it keeps an index check	no, the value of line 352 is Format, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	E4M3.setCode	no, it keeps an index check	no, `self` is E4M3, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	E5M2.format	yes	no, the value of line 360 is Format, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	E5M2.zeros	yes	no, the value of line 361 is Array<UInt8, 32>, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	E5M2.element	no, it keeps an index check	no, the value of line 362 is Format, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	E5M2.setCode	no, it keeps an index check	no, `self` is E5M2, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	E2M3.format	yes	no, the value of line 370 is Format, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	E2M3.zeros	yes	no, the value of line 371 is Array<UInt8, 24>, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	E2M3.element	no, it calls `code6`, which is not trap-free	no, the value of line 372 is Array<UInt8, 24>, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	E2M3.setCode	no, it calls `setCode6`, which is not trap-free	no, `self` is E2M3, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	E3M2.format	yes	no, the value of line 380 is Format, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	E3M2.zeros	yes	no, the value of line 381 is Array<UInt8, 24>, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	E3M2.element	no, it calls `code6`, which is not trap-free	no, the value of line 382 is Array<UInt8, 24>, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	E3M2.setCode	no, it calls `setCode6`, which is not trap-free	no, `self` is E3M2, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	E2M1.format	yes	no, the value of line 391 is Format, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	E2M1.zeros	yes	no, the value of line 392 is Array<UInt8, 16>, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	E2M1.element	no, it keeps an index check	no, the value of line 393 is Format, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	E2M1.setCode	no, it keeps an index check	no, `self` is E2M1, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	Fixed8.format	yes	no, the value of line 404 is Format, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	Fixed8.zeros	yes	no, the value of line 405 is Array<Int8, 32>, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	Fixed8.element	no, it keeps an index check	yes, emulated Int64
+std/narrow.vyrn	Fixed8.setCode	no, it keeps an index check	no, `self` is Fixed8, not an integer, Float32, Bool or a read array or record of them
+std/narrow.vyrn	NvFp4Block.valueAt	no, it keeps an index check	no, the value of line 422 is Format, not an integer, Float32, Bool or a read array or record of them
 std/net.vyrn	askSocket	no, it calls `unpacked`, which is not trap-free	no, its effect set is alloc, socket, waits
 std/net.vyrn	netReply	no, it calls `fieldText`, which is not trap-free	no, its effect set is alloc
 std/net.vyrn	askNumber	no, it calls `askSocket`, which is not trap-free	no, its effect set is alloc, socket, waits
