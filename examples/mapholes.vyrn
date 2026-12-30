@@ -104,6 +104,7 @@ fn all(rounds: Int64, span: Int64, stores: Int64, seed: Int64) -> Int64 {
     b += run(rounds, span, stores, seed + 2, i -> P { a: i, b: Int32(i) }, i -> Rec { x: i, y: i + 1, z: i + 2 })
     b += run(rounds, span, stores, seed + 3, i -> S { name: "n\{i}", n: i }, i -> ["a\{i}", "b"])
     b += run(rounds, span, stores, seed + 4, i -> "\{i}", i -> i % 2 == 0)
+    b += run(rounds, span, stores, seed + 5, i -> "a key of more than sixteen bytes \{i}", i -> i)
     return b
 }
 
@@ -138,11 +139,45 @@ fn reused() -> Int64 {
     return bad + astray(m)
 }
 
+/// A text of `n` letters, where letter `odd` is another than in the text without
+/// one.
+fn letters(n: Int64, odd: Int64) -> String {
+    let mut out = ""
+    for i in 0..n {
+        out += if i == odd { "#" } else { "\{i % 7}" }
+    }
+    return out
+}
+
+/// Text keys of every length to 40, and for each one that differs in one letter.
+fn lengths() -> Int64 {
+    let mut m: Map<String, Int64> = [:]
+    let mut bad = 0
+    for n in 0..41 {
+        for odd in -1..n {
+            let k = letters(n, odd)
+            if m.has(k) {
+                bad += 1
+            }
+            m[k] = n * 100 + odd
+        }
+    }
+    for n in 0..41 {
+        for odd in -1..n {
+            if m[letters(n, odd)] != Some(n * 100 + odd) {
+                bad += 1
+            }
+        }
+    }
+    return bad
+}
+
 fn main() -> Int64 {
     print("mismatches \{all(600, 5, 50, 11)}")
     print("mismatches \{all(600, 40, 55, 12)}")
     print("mismatches \{all(600, 200, 70, 13)}")
     print("mismatches \{all(600, 200, 40, 14)}")
     print("mismatches \{reused()}")
+    print("mismatches \{lengths()}")
     return 0
 }

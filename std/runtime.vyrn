@@ -28,19 +28,31 @@ export fn strLen(p: Int32) -> Int32 {
     return q - p
 }
 
+/// How many of the `n` bytes at `a` and at `b` are equal before the first pair
+/// that differs.
+fn commonBytes(a: Int32, b: Int32, n: Int32) -> Int32 {
+    let mut i: Int32 = 0
+    while n - i >= 8 && load64(a + i) == load64(b + i) {
+        i = i + 8
+    }
+    while i < n && load8(a + i) == load8(b + i) {
+        i = i + 1
+    }
+    return i
+}
+
 /// `strcmp`: unsigned byte order, then length, which is `String` order.
 /// Negative, zero or positive.
 export fn strCmp(a: Int32, b: Int32) -> Int32 {
     let la = Int32(load64At(a, "Array.len"))
     let lb = Int32(load64At(b, "Array.len"))
-    let mut i: Int32 = 0
-    while i < la && i < lb {
-        let ca = load8(a + 16 + i)
-        let cb = load8(b + 16 + i)
-        if ca != cb {
-            return Int32(ca) - Int32(cb)
-        }
-        i = i + 1
+    let mut n = la
+    if lb < la {
+        n = lb
+    }
+    let i = commonBytes(a + 16, b + 16, n)
+    if i < n {
+        return Int32(load8(a + 16 + i)) - Int32(load8(b + 16 + i))
     }
     return la - lb
 }
@@ -637,12 +649,12 @@ export fn strFromBytes(data: Int32, len: Int32, fault: Int32, butf8: Int32) -> R
 // key travels as an `Int64`: the value for an `Int64` key, else an address.
 //
 //   0  bytes        a 4-byte pointer to an `Array<UInt8>` block, which a
-//                   String is; FNV-1a over its bytes; `strCmp`
+//                   String is; `mapHash` over its bytes; a byte compare
 //   1  Int64        an 8-byte value column; SplitMix64's finalizer; the bits
-//   2  pack         `klen` canonical bytes inline; FNV-1a; a byte
+//   2  pack         `klen` canonical bytes inline; `mapHash`; a byte
 //                   compare, which is field-wise equality because the emitter
 //                   zeroes padding before packing
-//   3  byte window  `tallyBytes`'s probe against a String column: FNV-1a over
+//   3  byte window  `tallyBytes`'s probe against a String column: `mapHash` over
 //                   `klen` bytes, the stored String's hash of the same bytes;
 //                   equal when the stored String is `klen` bytes long and
 //                   they match. Never stored
@@ -650,19 +662,34 @@ export fn strFromBytes(data: Int32, len: Int32, fault: Int32, butf8: Int32) -> R
 // Any other key is hashed and compared by its type's `hash` and `eq`, which the
 // emitter calls; the runtime reads only its stored hash, through `mapProbe`.
 //
-// The hashes are not observable: the columns decide every visible order.
-// `std/hash`'s `fnv1a` works on an `Array<UInt8>`, not an address, so the two
-// stay separate.
+// The hashes are not observable: the columns decide every visible order. So a
+// `String` key's need not be the one its `hash` answers.
 
-/// FNV-1a over the `n` bytes at `p`.
+/// A hash of the `n` bytes at `p`, eight a step. It reads no byte past them, so
+/// the last step takes the last eight again, or fewer than eight from both ends.
 fn mapHash(p: Int32, n: Int32) -> UInt64 {
-    let mut h: UInt64 = 0xcbf2_9ce4_8422_2325
+    let mut h = UInt64(n)
     let mut i: Int32 = 0
-    while i < n {
-        h = (h ^ UInt64(load8(p + i))) * 1099511628211
-        i = i + 1
+    while n - i > 8 {
+        h = mapMix(h ^ load64(p + i))
+        i = i + 8
     }
-    return h
+    let mut last: UInt64 = 0
+    if n >= 8 {
+        last = load64(p + n - 8)
+    } else if n >= 4 {
+        last = UInt64(load32(p)) << 32 | UInt64(load32(p + n - 4))
+    } else if n > 0 {
+        last = UInt64(load8(p)) << 16 | UInt64(load8(p + n / 2)) << 8 | UInt64(load8(p + n - 1))
+    }
+    return mapMix(h ^ last)
+}
+
+/// One step of `mapHash`: the product carries each bit up, and the shift brings
+/// the high ones down to where a bucket is read.
+fn mapMix(h: UInt64) -> UInt64 {
+    let m = h * 0x9e37_79b9_7f4a_7c15
+    return m ^ (m >> 32)
 }
 
 /// `Int64`'s `hash`: SplitMix64's finalizer, the mix `mapSlotI64` probes a
@@ -676,8 +703,7 @@ export fn hashInt64V(k: Int64) -> UInt64 {
     return h ^ (h >> 31)
 }
 
-/// `String`'s `hash`: FNV-1a over the UTF-8 bytes, as `mapHash` hashes a
-/// map's `String` key.
+/// `String`'s `hash`: FNV-1a over the UTF-8 bytes.
 export fn hashStringV(s: String) -> UInt64 {
     let prime: UInt64 = 0x0100_0000_01b3
     let mut h: UInt64 = 0xcbf2_9ce4_8422_2325
@@ -704,29 +730,6 @@ export fn mapProbe(idx: Int32, nb: Int32, h: Int32, from: Int32) -> Int32 {
         s = (s + 1) & mask
     }
     return s
-}
-
-fn mapBytesEq(a: Int32, b: Int32, n: Int32) -> Bool {
-    let mut i: Int32 = 0
-    while i < n {
-        if load8(a + i) != load8(b + i) {
-            return false
-        }
-        i = i + 1
-    }
-    return true
-}
-
-/// Whether the key at position `i` equals `key` under a byte layout (0, 2 or 3).
-fn mapKeyEq(kind: Int32, klen: Int32, keys: Int32, i: Int32, key: Int64) -> Bool {
-    if kind == 2 {
-        return mapBytesEq(keys + i * klen, Int32(key), klen)
-    }
-    let stored = Int32(load32(keys + i * 4))
-    if kind == 0 {
-        return strCmp(stored, Int32(key)) == 0
-    }
-    return Int32(load64At(stored, "Array.len")) == klen && mapBytesEq(stored + 16, Int32(key), klen)
 }
 
 /// `map_find`: the position of `key`, or its hash as the index stores it, which
@@ -780,7 +783,14 @@ fn mapFindBytes(kind: Int32, klen: Int32, keys: Int32, key: Int64, idx: Int32, c
         if ent == 0 {
             return h
         }
-        if mapKeyEq(kind, klen, keys, ent - 1, key) {
+        let mut at = keys + (ent - 1) * klen
+        let mut len = n
+        if kind != 2 {
+            let stored = Int32(load32(keys + (ent - 1) * 4))
+            at = stored + 16
+            len = Int32(load64At(stored, "Array.len"))
+        }
+        if len == n && commonBytes(at, p, n) == n {
             return ent - 1
         }
         s = s + 1
