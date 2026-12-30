@@ -40,6 +40,7 @@
     { "id": "addBelow", "group": "Cursors", "label": "Add a cursor below", "keys": ["Ctrl+Alt+ArrowDown"], "at": "editor" },
     { "id": "selectLine", "group": "Cursors", "label": "Select the line", "keys": ["Ctrl+L"], "at": "editor" },
     { "id": "newProject", "group": "Project", "label": "New project", "keys": [], "at": "" },
+    { "id": "openRepository", "group": "Project", "label": "Open a repository", "keys": [], "at": "" },
     { "id": "openProject", "group": "Project", "label": "Open a project", "keys": ["Ctrl+O"], "at": "" },
     { "id": "newFile", "group": "Project", "label": "New file", "keys": ["Alt+Insert"], "at": "" },
     { "id": "newFolder", "group": "Project", "label": "New folder", "keys": [], "at": "" },

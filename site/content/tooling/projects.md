@@ -57,6 +57,18 @@ Commit `vyrn.lock`. If a downloaded file does not match its hash, the build stop
 
 `vyrn update --locked` downloads these versions. `vyrn deps` lists each tool with its version and location, and the modules the program loads.
 
+## Open a repository in the playground {#playground}
+
+The [playground](/play.html) opens a public repository from GitHub, GitLab, Codeberg or Gitea. Add the address of a repository, a folder or a file to the address of the playground:
+
+```md
+[Try it](https://vyrn-lang.github.io/play.html#open=github.com/owner/repo/blob/main/src/main.vyrn)
+```
+
+The file opens with completion, types and errors, and the page has a button to the same file on its host. Edits stay in the reader's browser.
+
+A dependency of `vyrn.json` is not loaded, so a file that imports one shows an error there.
+
 ## C libraries {#c}
 
 The `c` key describes the C libraries that a program can call, with their headers, C files and linker options. A module then declares a function with `extern "sqlite3" fn`, and clang compares the declaration with the header.
