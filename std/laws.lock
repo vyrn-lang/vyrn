@@ -556,6 +556,7 @@ packed	noFields
 packed	fieldCount
 packed	fieldBytes
 packed	fieldText
+packed	zeros
 par	hostWorkers
 par	hostStart
 par	hostJoin
@@ -587,6 +588,7 @@ password	hashPasswordAt
 password	verifyPassword
 password	needsRehash
 perm	perm
+permit	permits	n: value >= 1
 places	units
 places	moveInto
 places	open
@@ -755,6 +757,16 @@ slots	remove
 slots	count
 slots	capacity
 slots	handles
+sql	sql
+sql	listed
+sql	sqlName
+sql	answered
+sql	misplaced
+sql	row
+sqlpool	seatOf
+sqlpool	faultOf
+sqlpool	queried
+sqlpool	changed
 static	staticName
 static	staticHref
 static	staticRoot
@@ -996,6 +1008,16 @@ websocket	socketSays
 websocket	socketHears
 websocket	socketsBeat
 websocket	closeSockets
+wire	textOf
+wire	isLocal
+wire	encryptedBy
+wire	parseAddress
+wire	newPool	most: value >= 1
+wire	seatIn
+wire	lineOf
+wire	enterApart
+wire	keep
+wire	closePool
 wsaccept	acceptOf
 wsclient	connectWebSocket
 zone	zone

@@ -122,7 +122,7 @@ SQL that stands for it: `return sql"\{self.id}"`.
 ## FromSql
 
 ```vyrn
-protocol FromSql { fn fromSql(consume SqlValue) -> Result<Self, String> }
+protocol FromSql { fn fromSql(v: consume SqlValue) -> Result<Self, String> }
 ```
 
 A type that a column is read as, or why the value is none.
@@ -130,7 +130,7 @@ A type that a column is read as, or why the value is none.
 ## FromRow
 
 ```vyrn
-protocol FromRow { fn columns() -> Array<String>; fn fromRow(modify RowReader) -> Result<Self, SqlError> }
+protocol FromRow { fn columns() -> Array<String>; fn fromRow(r: modify RowReader) -> Result<Self, SqlError> }
 ```
 
 A type that a row is read as. `@row` before a record writes its impl.
@@ -139,7 +139,7 @@ A type that a row is read as. `@row` before a record writes its impl.
 
 The columns it reads, in the order it takes them.
 
-### `fn fromRow(modify RowReader) -> Result<Self, SqlError>`
+### `fn fromRow(r: modify RowReader) -> Result<Self, SqlError>`
 
 The value of the row that `r` stands at.
 
@@ -185,7 +185,7 @@ fn SqlQuery.marked(self: SqlQuery, mark: String, numbered: Bool) -> String
 ```
 
 The SQL as a database reads it: `mark` stands for each value, with its
-number from 1 where `numbered`.
+number from 1 if `numbered`.
 
 ## listed
 
@@ -228,7 +228,7 @@ order, and may answer more.
 fn Rows.first<T>(consume self: Rows) -> Result<Option<T>, SqlError>
 ```
 
-The first row as a `T`, or `None` where the query found none.
+The first row as a `T`, or `None` if the query found none.
 
 ## Rows.values
 
@@ -284,7 +284,7 @@ fn RowReader.refused(self: RowReader, why: String) -> SqlError
 type Column = { name: String }
 ```
 
-The name of the column that a field is read from, where it is not the
+The name of the column that a field is read from, if it is not the
 field's own.
 
 ## row

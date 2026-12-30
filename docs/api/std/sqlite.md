@@ -48,7 +48,7 @@ An open database. Its release closes it.
 fn Sqlite.open(path: String) -> Result<Sqlite, SqlError>
 ```
 
-Opens the database file at `path`, and makes it where there is none.
+Opens the database file at `path`, and makes it if there is none.
 `:memory:` is a database that goes with the value. Foreign keys are
 checked, which SQLite leaves off by itself, and a query waits up to 5
 seconds for a lock that another program holds.
@@ -76,7 +76,7 @@ and a second statement, are refused. SQLite keeps no truth value, so a `Bool` is
 fn Sqlite.transaction<T>(self: Sqlite, work: fn() -> Result<T, SqlError>) -> Result<T, SqlError>
 ```
 
-Runs `work` as one change: every query of it holds, or none does where
+Runs `work` as one change: every query of it holds, or none does if
 it answers `Err`. It takes the lock for writing at its start, so it waits
 its turn there and not in the middle. A `work` that waits for anything
 else is refused, so no other task's query joins the change.

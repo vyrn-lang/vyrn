@@ -94,7 +94,7 @@ What the server answers to one command.
 fn RedisReply.text(self: RedisReply) -> Option<String>
 ```
 
-The answer as text: an integer's digits, and `None` where there is no
+The answer as text: an integer's digits, and `None` if there is no
 value, or a list, a refusal or bytes that are not UTF-8.
 
 ## Redis
@@ -153,7 +153,7 @@ fn Redis.together(self: Redis, commands: Array<Array<String>>) -> Result<Array<R
 ```
 
 Runs `commands` as one step: no other client's command runs between
-them, and none of them runs where the server cannot read one.
+them, and none of them runs if the server cannot read one.
 
 ## Redis.get
 
@@ -177,7 +177,7 @@ The bytes that `key` holds, or `None`.
 fn Redis.set(self: Redis, key: String, value: String, seconds: Int64 where value >= 0 = 0) -> Result<Bool, RedisError>
 ```
 
-Keeps `value` under `key`, for `seconds` where that is above 0.
+Keeps `value` under `key`, for `seconds` if that is above 0.
 
 ## Redis.setBytes
 
@@ -185,7 +185,7 @@ Keeps `value` under `key`, for `seconds` where that is above 0.
 fn Redis.setBytes(self: Redis, key: String, value: consume Array<UInt8>, seconds: Int64 where value >= 0 = 0) -> Result<Bool, RedisError>
 ```
 
-Keeps the bytes `value` under `key`, for `seconds` where that is above 0.
+Keeps the bytes `value` under `key`, for `seconds` if that is above 0.
 
 ## Redis.delete
 
@@ -209,7 +209,7 @@ Whether `key` holds a value.
 fn Redis.increment(self: Redis, key: String, by: Int64 = 1) -> Result<Int64, RedisError>
 ```
 
-Adds `by` to the integer that `key` holds, which is 0 where it holds
+Adds `by` to the integer that `key` holds, which is 0 if it holds
 none, and answers the sum.
 
 ## Redis.expire

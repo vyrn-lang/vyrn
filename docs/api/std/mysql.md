@@ -53,7 +53,7 @@ the first query's error.
 A connection to another machine is encrypted, and the server's
 certificate has to name the host and lead to a public authority or to
 one of the PEM certificates `roots`. `?ssl-mode=disabled` sends
-everything in the open, and `?ssl-mode=preferred` does so where the
+everything in the open, and `?ssl-mode=preferred` does so if the
 server cannot encrypt. For a Unix socket, write `?socket=` and its path.
 
 ## MySql.query
@@ -72,7 +72,7 @@ fn MySql.transaction<T>(self: MySql, work: fn(MySql) -> Result<T, SqlError>) -> 
 ```
 
 Runs `work` as one change: every query it runs on the database it is
-given holds, or none does where it answers `Err`. A transaction in a
+given holds, or none does if it answers `Err`. A transaction in a
 transaction is a part of it that can fail alone. MySQL ends a
 transaction at a statement such as `CREATE TABLE`, and what ran before
 it holds then.

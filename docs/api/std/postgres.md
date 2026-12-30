@@ -23,7 +23,7 @@ a program makes one and shares it. A query that waits lets other tasks run.
 A column of type `boolean`, an integer, `real`, `double precision` or
 `bytea` answers the value of that kind. Any other type, such as `numeric`,
 `timestamptz`, `uuid` or `jsonb`, answers its text. The database reads a
-value as the type its place in the SQL needs; where the SQL names none, as
+value as the type its place in the SQL needs; if the SQL names none, as
 in `SELECT \{5}`, write it: `SELECT \{5}::int8`.
 
 ## Postgres
@@ -50,7 +50,7 @@ the first query's error.
 A connection to another machine is encrypted, and the server's
 certificate has to name the host and lead to a public authority or to
 one of the PEM certificates `roots`. `?sslmode=disable` sends everything
-in the open, and `?sslmode=prefer` does so where the server cannot
+in the open, and `?sslmode=prefer` does so if the server cannot
 encrypt. For a Unix socket, write `?host=` and its directory.
 
 ## Postgres.query
@@ -70,7 +70,7 @@ fn Postgres.transaction<T>(self: Postgres, work: fn(Postgres) -> Result<T, SqlEr
 ```
 
 Runs `work` as one change: every query it runs on the database it is
-given holds, or none does where it answers `Err`. A transaction in a
+given holds, or none does if it answers `Err`. A transaction in a
 transaction is a part of it that can fail alone.
 
 ```vyrn
