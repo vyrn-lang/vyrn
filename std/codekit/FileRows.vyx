@@ -9,14 +9,16 @@ props {
     to: String,
     /// The path of the file that is open.
     current: String,
+    /// The svg of each file that has an icon of its own, by path.
+    icons: Map<String, String>,
 }
 </script>
 <template>
 <ul role="list">
     <li v-for="n in nodes" :key="n.path">
-        <details v-if="n.folder" :open="n.open"><summary :data-path="n.path"><FileIcon class="shut" :path="n.path" folder/><FileIcon class="wide" :path="n.path" folder open/><span class="label">{{ n.label }}</span><span v-if='n.change != ""' class="dot" title="Holds changes"></span></summary><FileRows :nodes="n.children" :to="to" :current="current"/></details>
-        <a v-else-if='to != ""' :class='"row " + n.change' :href="fileHref(to, n.path)" :data-path="n.path" :aria-current='given(if n.path == current { "true" } else { "" })'><FileIcon :path="n.path"/><span class="label">{{ n.label }}</span><span v-if='n.change != ""' class="mark"><span aria-hidden="true">{{ n.change.substring(0, 1).toUpper() }}</span><span class="word">{{ n.change }}</span></span></a>
-        <button v-else type="button" :class='"row " + n.change' :data-path="n.path" :aria-current='given(if n.path == current { "true" } else { "" })'><FileIcon :path="n.path"/><span class="label">{{ n.label }}</span><span v-if='n.change != ""' class="mark"><span aria-hidden="true">{{ n.change.substring(0, 1).toUpper() }}</span><span class="word">{{ n.change }}</span></span></button>
+        <details v-if="n.folder" :open="n.open"><summary :data-path="n.path"><FileIcon class="shut" :path="n.path" folder/><FileIcon class="wide" :path="n.path" folder open/><span class="label">{{ n.label }}</span><span v-if='n.change != ""' class="dot" title="Holds changes"></span></summary><FileRows :nodes="n.children" :to="to" :current="current" :icons="icons"/></details>
+        <a v-else-if='to != ""' :class='"row " + n.change' :href="fileHref(to, n.path)" :data-path="n.path" :aria-current='given(if n.path == current { "true" } else { "" })'><FileIcon :path="n.path" :icons="icons"/><span class="label">{{ n.label }}</span><span v-if='n.change != ""' class="mark"><span aria-hidden="true">{{ n.change.substring(0, 1).toUpper() }}</span><span class="word">{{ n.change }}</span></span></a>
+        <button v-else type="button" :class='"row " + n.change' :data-path="n.path" :aria-current='given(if n.path == current { "true" } else { "" })'><FileIcon :path="n.path" :icons="icons"/><span class="label">{{ n.label }}</span><span v-if='n.change != ""' class="mark"><span aria-hidden="true">{{ n.change.substring(0, 1).toUpper() }}</span><span class="word">{{ n.change }}</span></span></button>
     </li>
 </ul>
 </template>
