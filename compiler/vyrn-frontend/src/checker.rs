@@ -1857,6 +1857,9 @@ fn check_places(checker: &Checker, program: &Program, out: &mut Vec<Diagnostic>)
             if let Err(s) = r {
                 push(s);
             }
+            if modifies {
+                checker.stores_through(y);
+            }
             for s in checker.errors.borrow_mut().drain(..) {
                 push(s);
             }
@@ -5666,6 +5669,32 @@ impl<'a> Checker<'a> {
         Ok(item.take(&mut base))
     }
 
+    /// Types `y`, the place a `modify` projection returns, as a store into it takes
+    /// a value: `self.m[k]` of a map reads as the `Option` a lookup answers, and a
+    /// store there takes the value and inserts the key.
+    fn stores_through(&self, y: &Expr) {
+        let Expr::Call { name, args, .. } = y else {
+            return;
+        };
+        if name != crate::project::AT {
+            return;
+        }
+        let Some(mut on) = self.recorded_type(&args[0]) else {
+            return;
+        };
+        let item = match self.impls.place(&on, "atSet") {
+            Some((imp, f)) => crate::types::under_head(imp, &on, &f.ret),
+            None => {
+                on = self.base(&on);
+                match crate::prelude::keyed(Role::IndexStore, &on) {
+                    Some((_, item)) => item.take(&mut on),
+                    None => return,
+                }
+            }
+        };
+        self.record_type(y, &item);
+    }
+
     /// The type of the place `step` names inside a place of type `ty`, on the
     /// way to a store's leaf. `None` where the typed judgment states the
     /// refusal (a field the type has not, a part of an unjudged type). A map
@@ -7495,6 +7524,12 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The type recorded for `e`, where the check records.
+    fn recorded_type(&self, e: &Expr) -> Option<Type> {
+        let acc = self.acc.borrow();
+        acc.record.as_ref()?.node_types.get(&e.id()).cloned()
+    }
+
     /// Records `ty` as the type of `e`, for a constant whose place reads it at
     /// another type than its own.
     fn record_type(&self, e: &Expr, ty: &Type) {
@@ -7674,7 +7709,11 @@ impl<'a> Checker<'a> {
                 {
                     Err(cerr!(line, ConcatOperands, l, r))
                 } else {
-                    Err(cerr!(line, ArithOperands, l, r))
+                    let some = |a: &Type, b: &Type| crate::types::option_payload(a) == Some(b);
+                    match some(&l, &r) || some(&r, &l) {
+                        true => Err(cerr!(line, ArithMissing, l, r)),
+                        false => Err(cerr!(line, ArithOperands, l, r)),
+                    }
                 }
             }
             Rem => {
@@ -8912,6 +8951,21 @@ impl<'a> Checker<'a> {
                     crate::types::walk_type(other, &mut |t| err |= matches!(t, Type::Err));
                     if err {
                         return Ok(Type::Err);
+                    }
+                    if crate::types::option_payload(other).is_some() {
+                        let entry = match &args[0] {
+                            Expr::Call { args, .. } if args.len() == 2 => {
+                                let on = self.expr(&args[0], scope, None, fn_ret)?;
+                                self.impls.place(&on, "atSet").is_some()
+                                    || crate::prelude::by_entry(&self.base(&on))
+                            }
+                            _ => false,
+                        };
+                        let target = crate::parser::store_target(&args[0]).filter(|_| entry);
+                        if let Some((_, root, base, _)) = target {
+                            let place = crate::project::path_text(&root, &base);
+                            return Err(cerr!(line, PushMissing, place, other));
+                        }
                     }
                     return Err(cerr!(line, PushReceiver, other));
                 }

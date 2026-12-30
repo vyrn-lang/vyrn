@@ -675,10 +675,16 @@ fn settle(e: &mut Expr, once: bool, later: bool, tag: &str, line: usize, out: &m
     }
 }
 
-/// Whether a projection member declares an `Option<T>` result, the optional
-/// kind. The checker enforces the body shape.
+/// Whether a projection member is the optional kind: it declares an `Option<T>`
+/// result, and its body tests for a miss. The checker enforces the shape. A body
+/// whose one `return` names a place that holds the `Option` (`return self.m[k]`)
+/// is a projection like any other.
 pub fn is_optional(f: &Function) -> bool {
     crate::types::option_payload(&f.ret).is_some()
+        && f.body.written().is_none_or(|b| {
+            b.stmts.iter().any(is_miss_return)
+                || !matches!(b.stmts.last(), Some(Stmt::Return { value: Some(v), .. }) if place_root(v).is_some())
+        })
 }
 
 /// [`inline`] for an optional projection: splits the body into the prologue,
@@ -1124,7 +1130,7 @@ pub fn element_container(path: &str) -> &str {
 /// `vyrn fix` refuses rather than guessing.
 fn index_text(e: Option<&Expr>) -> String {
     match e {
-        Some(Expr::Var { name, .. }) => name.clone(),
+        Some(Expr::Var { name, .. }) if !name.starts_with('@') => name.clone(),
         Some(Expr::Int(n, _)) => n.to_string(),
         _ => "..".to_string(),
     }

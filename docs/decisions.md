@@ -130,6 +130,7 @@ pull request.
 - A refutable `let Variant(x) = name` traps on a miss. Its scrutinee is a name, and it matches a declared union's cases only.
 - `break` and `continue` are unlabeled. No `loop {}`, no `break value`, no `let ... else`.
 - `t op= x` is `t = t op x` for every arithmetic and bitwise operator, a statement and never an expression, so it adds no protocol and no rule. There is no `++`, because `+= 1` says it, and no `&&=`, `||=` or `??=`, because whether each runs its right side needs a rule of its own.
+- `(a[k] ?? d) op= v` is `a[k] = (a[k] ?? d) op v`, and `(a[k] ?? d).push(v)` takes the entry out, or makes the default, and stores the grown value back. The rule is about an index whose read answers an `Option` and whose write takes the value, so it names no type and holds for a program's own container. `a[k].push(v)` stays refused, because adding an empty default the source does not write would hide a missing key.
 - Bitwise operators take two operands of one sized integer type. Signed `>>` is arithmetic and unsigned `>>` is logical.
 - Bitwise operators bind tighter than comparison and looser than `+`, so `x & mask == 0` means `(x & mask) == 0`.
 - A shift by the bit width or more, or by a negative amount, traps, and is a compile error when the amount is constant. C's undefined behaviour and x86's masking are both rejected.

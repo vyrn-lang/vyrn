@@ -406,6 +406,9 @@ fn put_back<'s>(
         return None;
     };
     let (recv, more) = args.split_first().filter(|_| rebuilds(value))?;
+    if let Some(Expr::Consume { place, .. }) = recv.as_or_default() {
+        return is_place(place, name, steps).then(|| recv.id());
+    }
     if !rebuilds(recv) {
         return is_place(recv, name, steps).then(|| recv.id());
     }
@@ -960,8 +963,6 @@ fn falls_through(body: &mut Body, owes: &Type, said: impl FnOnce(String) -> Said
 /// The tags of a right-hand side the emitter has no reader for.
 fn gaps_rhs(body: &Body, r: &Rhs, out: &mut Vec<String>) {
     match r {
-        // A take of a key has no reader; every other place read or take has.
-        Rhs::Take(Place::Key(..)) => out.push("Take:Key".into()),
         Rhs::Call { callee, kind, .. } => {
             // The emitter reads a declared function, a constructor, a builtin
             // with a row, and a call through a stored value (one call to its
@@ -2146,6 +2147,9 @@ struct Frame {
     pending_receiver: Option<(Name, NodeId, bool)>,
     /// The receiver the statement being built puts back ([`put_back`]).
     puts_back: Option<NodeId>,
+    /// The map entry [`Builder::scrutinee_val`] took for the construct being built,
+    /// which the construct's store puts back.
+    entry: Option<Place>,
     /// How many non-lending calls and operators enclose the expression being
     /// built. The compiled backends drain argument temporaries at each, so a
     /// receiver borrowed under one can be freed there.
@@ -6691,6 +6695,17 @@ impl<'a> Builder<'a> {
                 self.keyed(t, construct);
                 Ok((Val::Name(t), true))
             }
+            // The entry a store puts back ([`put_back`]), which no source writes.
+            Expr::Consume { place, line, .. } if self.frame.puts_back == Some(construct) => {
+                let ty = self.ty_of(place)?.into_owned();
+                let at = self.place(place, out)?;
+                self.frame.pending_receiver = None;
+                let t = self.temp(ty, *line);
+                self.frame.entry = Some(at.clone());
+                out.push(St::Let(t, Rhs::Take(at)));
+                self.keyed(t, construct);
+                Ok((Val::Name(t), self.taken_by(t, construct)))
+            }
             Expr::Consume { place, line, id } => match &**place {
                 Expr::Var { name, .. } => {
                     let Some(n) = self.lookup(name) else {
@@ -9839,6 +9854,7 @@ impl<'a> Builder<'a> {
                 let res = self.temp(ty.clone(), *line);
                 let (sv, consuming) =
                     self.scrutinee(scrutinee, mid, Takes::of(e), rebuilds(e), out)?;
+                let entry = self.frame.entry.take();
                 let owns = self.owns_boxes(scrutinee, mid, consuming);
                 let outer = self.body.names.len();
                 let held = self.frame.held.len();
@@ -9873,6 +9889,15 @@ impl<'a> Builder<'a> {
                                 self.frame.loop_aliased.insert(res, a);
                             }
                             yields.push(v.clone());
+                            // A default that calls may itself fill the missing entry,
+                            // which the store after it writes over.
+                            if let (Some(at), Pattern::Failure(_)) = (&entry, &arm.pattern) {
+                                if vyrn_frontend::ast::calls_with(ae, &|_| true) {
+                                    let t = self.temp(sty.clone().into_owned(), *line);
+                                    body.push(St::Let(t, Rhs::Take(at.clone())));
+                                    body.push(St::Drop(t, Site::None, 0, None));
+                                }
+                            }
                             body.push(St::Store {
                                 place: Place::Name(res),
                                 value: v,
@@ -10697,6 +10722,9 @@ impl<'a> Builder<'a> {
         // The place the write-back form's receiver leaves, with the end of the
         // statements that state it.
         let mut left = None;
+        // The receiver `consume a[k] ?? d`, built after the other arguments
+        // for the same reason.
+        let mut entry = None;
         // [`Rhs::Call`]'s `write_back`.
         let back = args
             .first()
@@ -10844,6 +10872,10 @@ impl<'a> Builder<'a> {
                 // the call fills it. A field of a value the body owns leaves
                 // with no store too, and the kernel keeps the hole. Any other
                 // place keeps its value, so a take of it is refused.
+                if k == 0 && back && a.as_or_default().is_some() {
+                    entry = Some(a);
+                    continue;
+                }
                 if k == 0
                     && rebuilds
                     && (global || !matches!(a, Expr::Var { .. } | Expr::Consume { .. }))
@@ -10903,6 +10935,10 @@ impl<'a> Builder<'a> {
             out.push(St::Let(t, Rhs::Take(place)));
             self.hold(t);
             vs.insert(0, (Arg::Val(Val::Name(t)), Capability::Consume));
+        }
+        if let Some(a) = entry {
+            let v = self.val(a, out)?;
+            vs.insert(0, (Arg::Val(v), Capability::Consume));
         }
         // The caller's line, which the call does not write
         // ([`vyrn_frontend::ast::Function::caller_line`]).

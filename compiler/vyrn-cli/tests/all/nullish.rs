@@ -523,6 +523,118 @@ fn main() -> Int64 {
     assert_eq!(leak_free("arms", src).join(" | "), want);
 }
 
+/// `(a[k] ?? d).push(v)` and `(a[k] ?? d) op= v` add the default where the key is
+/// missing and change the entry where it lies, for every place that holds a map.
+#[test]
+fn an_entry_or_its_default_is_changed_in_place() {
+    let src = r#"import { print } from "std/io"
+type Lists = Map<String, Array<String>>
+type Key = { a: Int64, b: String }
+type Page = { path: String, tags: Array<String> }
+type Site = { byTag: Map<String, Array<Page>>, n: Int64 }
+let mut seen: Map<String, Array<String>> = [:]
+let mut count: Map<String, Int64> = [:]
+fn text(m: Lists) -> String {
+    let mut s = ""
+    for k in m { s += "\{k}="
+        for v in m[k] ?? [] { s += "\{v}," } }
+    return s
+}
+fn add(m: modify Lists, k: String, v: String) -> Unit { (m[k.copy()] ?? []).push(v.copy()) }
+fn load(s: String) -> Result<Array<String>, String> {
+    if s == "bad" { return Err("no".copy()) }
+    return Ok([s.copy()])
+}
+fn leaves(m: modify Lists, k: String) -> Result<Int64, String> {
+    (m[k.copy()] ?? load(k)?).push("x".copy())
+    return Ok(1)
+}
+fn refills(m: modify Lists) -> Array<String> {
+    m["fill"] = ["lost".copy()]
+    return ["d".copy()]
+}
+fn say(s: String) -> String { print(s)
+    return s.copy() }
+fn main() -> Int64 {
+    let mut m: Lists = [:]
+    add(m, "a", "1")
+    add(m, "a", "2")
+    (m["b"] ?? (m["a"] ?? []).copy()).push("\{m.length}")
+    (m["a"] ?? []).push((m["a"] ?? [])[0].copy())
+    (m["fill"] ?? refills(m)).push("e".copy())
+    for k in ["c", "bad", "c"] { let r = leaves(m, k) }
+    print(text(m))
+    (seen["s"] ?? []).push("1".copy())
+    (seen["s"] ?? []).push("2".copy())
+    (count["s"] ?? 40) += 2
+    (count["s"] ?? 40) -= 1
+    print("\{text(seen)} \{count["s"] ?? 0}")
+    let mut site = [Site { byTag: [:], n: 0 }]
+    for i in 0..5 { (site[i - i].byTag["t\{i % 2}"] ?? []).push(Page { path: "p\{i}", tags: ["z".copy()] }) }
+    print("\{(site[0].byTag["t0"] ?? []).length} \{(site[0].byTag["t1"] ?? []).length}")
+    let mut wide: Map<Int64, SmallArray<String, 2>> = [:]
+    for i in 0..7 { (wide[i % 2] ?? []).push("\{i}") }
+    print("\{(wide[0] ?? []).length} \{(wide[1] ?? []).length}")
+    let mut keyed: Map<Key, Array<Int64>> = [:]
+    for i in 0..6 { (keyed[Key { a: i % 2, b: "k".copy() }] ?? []).push(i) }
+    print("\{keyed.length} \{(keyed[Key { a: 1, b: "k".copy() }] ?? [])[2]}")
+    let mut names: Map<String, String> = [:]
+    (names["n"] ?? "x") += "y"
+    (names["n"] ?? "x") += "z"
+    print(names["n"] ?? "")
+    (m[say("key")] ?? [say("default")]).push(say("value"))
+    (m[say("key")] ?? [say("default")]).push(say("value"))
+    return 0
+}
+"#;
+    let want = "a=1,2,1,b=1,2,1,fill=d,e,c=c,x,x, | s=1,2, 41 | 3 2 | 4 3 | 2 5 | xyz | \
+                key | value | default | key | value";
+    assert_eq!(leak_free("entries", src).join(" | "), want);
+}
+
+/// The same for a program's own container, whose index answers the entry of
+/// the map it holds.
+#[test]
+fn an_entry_of_an_own_container_is_changed_in_place() {
+    let src = r#"import { print } from "std/io"
+type Groups<T> = { m: Map<String, Array<T>>, tag: String }
+impl<T> Index for Groups<T> {
+    fn at(read self, k: String) -> read Option<Array<T>> { return self.m[k] }
+}
+impl<T> IndexStore for Groups<T> {
+    fn atSet(modify self, k: String) -> modify Array<T> { return self.m[k] }
+}
+type Tally = { m: Map<Int64, Int64> }
+impl Index for Tally {
+    fn at(read self, k: Int64) -> read Option<Int64> { let j = k % 10
+        return self.m[j] }
+}
+impl IndexStore for Tally {
+    fn atSet(modify self, k: Int64) -> modify Int64 { let j = k % 10
+        return self.m[j] }
+}
+type Shelf = { groups: Array<Groups<String>> }
+fn main() -> Int64 {
+    let mut g: Groups<String> = Groups { m: [:], tag: "t".copy() }
+    (g["a"] ?? []).push("1".copy())
+    (g["a"] ?? []).push("2".copy())
+    if let Some(v) = g["a"] { print(v[1]) }
+    print("\{(g["a"] ?? []).length} \{(g["b"] ?? []).length}")
+    let mut t = Tally { m: [:] }
+    for i in 0..25 { (t[i] ?? 0) += i }
+    print("\{t[3] ?? 0} \{t.m.length}")
+    let mut s = Shelf { groups: [Groups { m: [:], tag: "s".copy() }] }
+    let i = 0
+    (s.groups[i]["q"] ?? []).push("1".copy())
+    (s.groups[i]["q"] ?? []).push("2".copy())
+    print((s.groups[0]["q"] ?? []).length)
+    return 0
+}
+"#;
+    let want = "2 | 2 0 | 39 10 | 2";
+    assert_eq!(leak_free("own", src).join(" | "), want);
+}
+
 /// `let q = p` of a borrow is a second name for the place `p` reads: it runs, and a
 /// write of the place while `q` is read is refused.
 #[test]
