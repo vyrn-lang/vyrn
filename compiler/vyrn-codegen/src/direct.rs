@@ -516,7 +516,7 @@ fn compile_linked(
         oracle,
         sigs: HashMap::new(),
         turns_run: None,
-        devices: vyrn_lower::lanes::Devices::of(&world),
+        devices: Default::default(),
         rt,
         gen,
         generics,
@@ -2232,7 +2232,8 @@ struct Base<'a> {
     /// `std/turns`.
     turns_run: Option<u32>,
     /// Which loops a device's lanes may run.
-    devices: vyrn_lower::lanes::Devices,
+    /// Found for the first `parallel` loop, because it reads the body of every function.
+    devices: std::sync::OnceLock<vyrn_lower::lanes::Devices>,
     rt: Rt,
     /// The `vyrn_gen` host imports on the generator path. `None` in an ordinary build, where those
     /// builtins are refused by name.

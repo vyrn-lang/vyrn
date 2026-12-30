@@ -800,6 +800,10 @@ pub(crate) fn each_place(s: &St, f: &mut dyn FnMut(&Place)) {
 /// and a jump out of the loop.
 pub fn refused(b: &Body) -> Vec<Said> {
     let mut out = Vec::new();
+    // Every body is asked, and few have such a loop.
+    if !at_once(b) {
+        return out;
+    }
     for f in b.frames() {
         for (s, _) in rows(&f.stmts) {
             if let St::Loop {
@@ -813,6 +817,15 @@ pub fn refused(b: &Body) -> Vec<Said> {
         }
     }
     out
+}
+
+/// Whether `b` or a lambda of it has a loop whose turns run at once. Allocates nothing.
+fn at_once(b: &Body) -> bool {
+    fn any(ss: &[St]) -> bool {
+        ss.iter()
+            .any(|s| matches!(s, St::Loop { lanes: Some(_), .. }) || s.lists().any(|l| any(l)))
+    }
+    any(&b.stmts) || b.lambdas.iter().any(at_once)
 }
 
 /// The names no row binds and only rows of `body` use: the value an `if` or a `match` in it
