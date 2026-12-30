@@ -5698,7 +5698,7 @@ std/static.vyrn	attrsOf	no, it keeps an index check	no, its effect set is alloc,
 std/static.vyrn	isUrlAttr	yes	no, its effect set is alloc
 std/static.vyrn	pathOf	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 std/static.vyrn	isRooted	yes	no, `url` is String, not an integer, Float32, Bool or a read array or record of them
-std/static.vyrn	relativeTo	no, it calls `attrsOf`, which is not trap-free	no, its effect set is alloc, trap
+std/static.vyrn	relativeTo	no, it traps	no, its effect set is alloc, trap
 std/static.vyrn	factsOf	no, it calls `titleOf`, which is not trap-free	no, its effect set is alloc, trap
 std/static.vyrn	titleOf	no, it keeps an index check	no, its effect set is alloc, trap
 std/static.vyrn	linkProblems	no, it keeps an index check	no, its effect set is alloc, trap
@@ -5707,13 +5707,15 @@ std/static.vyrn	sharedBy	yes	no, its effect set is alloc
 std/static.vyrn	sitemapOf	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 std/static.vyrn	put	no, it calls `isFileName`, which is not trap-free	no, its effect set is alloc, trap
 std/static.vyrn	textOf	yes	no, its effect set is alloc
-std/static.vyrn	outputOf	no, it calls a function value	no, its effect set is alloc, trap
+std/static.vyrn	bytesOf	yes	no, its effect set is alloc, fs-read
+std/static.vyrn	versioned	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+std/static.vyrn	outputOf	no, it calls a function value	no, its effect set is alloc, fs-read, module-state, trap
 std/static.vyrn	movedDocument	no, it calls `titleOf`, which is not trap-free	no, its effect set is alloc, trap
 std/static.vyrn	after	no, it keeps an index check	no, its effect set is alloc, trap
 std/static.vyrn	metaTags	no, it keeps an index check	no, its effect set is alloc, trap
 std/static.vyrn	servedFiles	no, it calls a function value	no, its effect set is alloc, trap
-std/static.vyrn	staticProblems	no, it calls `outputOf`, which is not trap-free	no, its effect set is alloc, trap
-std/static.vyrn	writeStatic	no, it calls `outputOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-write, trap
+std/static.vyrn	staticProblems	no, it calls `outputOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+std/static.vyrn	writeStatic	no, it calls `outputOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-write, module-state, trap
 std/static.vyrn	writeFileOf	yes	no, its effect set is alloc, fs-read, fs-write
 std/static.vyrn	failure	yes	no, its effect set is alloc
 std/static.vyrn	demoPage	no, it keeps a where rule check	no, its effect set is alloc

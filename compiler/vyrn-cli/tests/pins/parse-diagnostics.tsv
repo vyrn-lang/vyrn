@@ -2474,8 +2474,8 @@ site/app/shape.vyrn	0	cbf29ce484222325	20	17	178ca7a41e4dd771
 site/app/site.vyrn	0	cbf29ce484222325	20	19	6a6a90cea16c0b16
 site/app/snippets.vyrn	0	cbf29ce484222325	20	18	aabd2e7d9543c5cf
 site/app/stdgraph.vyrn	0	cbf29ce484222325	20	17	3b41cb3e8dbd1d77
-site/app/theme.vyrn	0	cbf29ce484222325	20	16	b2936a5dbb8b22c4
-site/export.vyrn	0	cbf29ce484222325	20	14	7df0bc83c8827530
+site/app/theme.vyrn	0	cbf29ce484222325	20	16	cd4e200014c378fb
+site/export.vyrn	0	cbf29ce484222325	20	17	ed3801368a9f0f6f
 site/guide/anyprotocol.vyrn	0	cbf29ce484222325	20	19	9ed2ceba4baad7a1
 site/guide/arrays.vyrn	0	cbf29ce484222325	20	14	7be4ec839231aebd
 site/guide/arraywork.vyrn	0	cbf29ce484222325	20	19	67b08c158a2be23e
@@ -2739,7 +2739,7 @@ std/snapshot.vyrn	0	cbf29ce484222325	20	17	65d303376e6a0a7b
 std/sql.vyrn	0	cbf29ce484222325	20	20	5158ca2b61247f03
 std/sqlite.vyrn	0	cbf29ce484222325	20	19	c58f77680a3d8968
 std/sqlpool.vyrn	0	cbf29ce484222325	20	19	76b2d218b681a094
-std/static.vyrn	0	cbf29ce484222325	20	19	33e5bb23002b9025
+std/static.vyrn	0	cbf29ce484222325	20	20	3a6531394dd83d86
 std/storage.vyrn	0	cbf29ce484222325	20	17	f79b7c8a82bd0d22
 std/stream.vyrn	0	cbf29ce484222325	20	17	ef279f0f784ae5e2
 std/strings.vyrn	0	cbf29ce484222325	20	18	049a6e15d02b3d02
