@@ -2661,11 +2661,7 @@ fn input_type_hints(server: &Server, input_uri: &Url, from: usize, to: usize) ->
     input_back_map(
         server,
         input_uri,
-        // A line without a binding keyword carries no hint; most template lines.
-        |region, input_line| {
-            (from..=to).contains(&region.origin.line)
-                && (input_line.contains("let") || input_line.contains("for"))
-        },
+        |region, _| (from..=to).contains(&region.origin.line),
         |sp, out| {
             for b in &sp.synth.analysis.locals {
                 if !sp.within(b.line, b.end_col, b.end_col) {
