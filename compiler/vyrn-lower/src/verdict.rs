@@ -345,20 +345,24 @@ impl<'w> Graph<'w> {
                 Reach::Runs(id) => into(b.speech().name(callee), id, last, &mut cause),
             }
         }
-        // A name's declared releases run where it is released. A generic
-        // one runs one of its instances, and none where the program makes
-        // no value of its type.
-        for info in b.names.iter().filter(|i| !i.borrow) {
-            for r in &info.runs {
-                let f = world.fn_id(r);
-                let generic = f.and_then(|f| program.functions.get(f.index()));
-                match generic.filter(|d| !d.type_params.is_empty()) {
-                    Some(_) => (f.into_iter().flat_map(|f| sums.instances_of(f)))
-                        .for_each(|i| into(b.speech().name(r), Some(i), info.line, &mut cause)),
-                    None => into(b.speech().name(r), f, info.line, &mut cause),
-                }
+        // A name's declared releases run where it is released, and a copy runs
+        // the `impl Copy` of each part. A generic one runs one of its
+        // instances, and none where the program makes no value of its type.
+        let mut declared = |r: &String, line: usize| {
+            let f = world.fn_id(r);
+            let generic = f.and_then(|f| program.functions.get(f.index()));
+            match generic.filter(|d| !d.type_params.is_empty()) {
+                Some(_) => (f.into_iter().flat_map(|f| sums.instances_of(f)))
+                    .for_each(|i| into(b.speech().name(r), Some(i), line, &mut cause)),
+                None => into(b.speech().name(r), f, line, &mut cause),
             }
+        };
+        for info in b.names.iter().filter(|i| !i.borrow) {
+            info.runs.iter().for_each(|r| declared(r, info.line));
         }
+        crate::core::each_copied(b, &mut |i| {
+            i.copies.iter().for_each(|r| declared(r, i.line));
+        });
         (own, calls)
     }
 

@@ -1331,7 +1331,7 @@ pub const LOGIC_SPEC: &str = "std/logic";
 pub fn is_fenced(spec: &str) -> bool {
     matches!(
         spec,
-        MEM_SPEC | RUNTIME_SPEC | "std/builtins" | "std/arrayprotocols"
+        MEM_SPEC | RUNTIME_SPEC | crate::prelude::BUILT_IN_HOME | "std/arrayprotocols"
     ) || spec.ends_with(".page")
 }
 

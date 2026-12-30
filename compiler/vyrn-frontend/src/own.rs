@@ -166,6 +166,9 @@ pub struct Ownership {
     /// places (`vyrn_lower::append::global_append_candidates`). Empty before
     /// `augment`, and kept after it for the same reason.
     pub accumulators: std::collections::BTreeSet<String>,
+    /// The type of each value a built body copies by an `impl Copy`, whose
+    /// generic instances the lowering follows. Empty before `augment`.
+    pub copied: Vec<Type>,
 }
 
 /// Per frame ([`crate::core::Body::id`]), each callee name that may store
@@ -233,6 +236,7 @@ pub fn analyze(program: &Program, record: std::sync::Arc<crate::checker::Recorde
         placed: Placed::default(),
         record,
         state_callees: HashMap::new(),
+        copied: Vec::new(),
         accumulators: Default::default(),
     }
 }
