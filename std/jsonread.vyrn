@@ -595,6 +595,21 @@ fn parseArray(p: modify JsonReader) -> Json {
     return JArr(items)
 }
 
+/// The most fields an object may have before its keys enter a `JsonKeySet`,
+/// which copies each one. Up to here a new key is compared with every field.
+fn fewFields() -> Int64 {
+    return 16
+}
+
+fn hasKey(fields: Array<JsonField>, key: String) -> Bool {
+    for f in fields {
+        if f.key == key {
+            return true
+        }
+    }
+    return false
+}
+
 /// Reads an object, the cursor on `{`. A refused object holds what was read.
 fn parseObject(p: modify JsonReader) -> Json {
     let mut fields: Array<JsonField> = []
@@ -602,8 +617,20 @@ fn parseObject(p: modify JsonReader) -> Json {
         let mut seen = jsonKeySet()
         while true {
             let key = readJsonKey(p)
-            if admitJsonKey(p, seen, key) == false {
-                break
+            if fields.length < fewFields() {
+                if hasKey(fields, key) {
+                    refuseJsonDuplicate(p, key)
+                    break
+                }
+            } else {
+                if fields.length == fewFields() {
+                    for f in fields {
+                        ksAdd(seen, f.key)
+                    }
+                }
+                if admitJsonKey(p, seen, key) == false {
+                    break
+                }
             }
             readJsonColon(p)
             fields.push(JsonField { key: key, value: parseValue(p) })
@@ -805,3 +832,17 @@ test "nesting at maxDepth parses, and re-emits" {
     assertEq(parseErr(nest("{\"a\":", "1", "}", 128)), "")
 }
 import { stringFromBytes } from "std/text"
+
+test "a duplicate key is refused in a small object and in a large one" {
+    for n in [1, 15, 16, 17, 40] {
+        let mut text = "{"
+        for i in 0..n {
+            text = text + "\"k\{i}\":\{i},"
+        }
+        let whole = parseOr(text + "\"last\":0}")
+        assertEq(emit(whole.field("k\{n - 1}")), (n - 1).toString())
+        for i in [0, n - 1] {
+            assert(parseErr(text + "\"k\{i}\":0}").endsWith("duplicate object key: k\{i}"))
+        }
+    }
+}
