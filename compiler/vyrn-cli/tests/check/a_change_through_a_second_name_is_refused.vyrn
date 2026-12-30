@@ -1,0 +1,79 @@
+type User = { name: String, age: Int64 }
+type Team = { lead: User, rows: Array<User>, days: Array<Int64>, best: Option<User> }
+
+let mut team: Team = Team(User("Ada", 1), [User("Al", 2)], [1], None)
+
+fn birthday(u: modify User) {
+    u.age += 1
+}
+
+fn grow(xs: modify Array<Int64>) {
+    xs.push(1)
+}
+
+fn element(users: Array<User>) -> Int64 {
+    let mut u = users[0]
+    u.age = 1
+    return users[0].age
+}
+
+fn field(t: consume Team) -> Int64 {
+    let mut u = t.lead
+    u.name = "b"
+    return t.lead.age
+}
+
+fn nested(t: consume Team) -> Int64 {
+    let mut u = t.rows[0]
+    birthday(u)
+    return t.rows[0].age
+}
+
+fn array(t: consume Team) -> Int64 {
+    let mut days = t.days
+    days[0] = 9
+    return t.days[0]
+}
+
+fn grown(t: consume Team) -> Int64 {
+    let mut days = t.days
+    grow(days)
+    return t.days[0]
+}
+
+fn mapped(m: Map<String, User>) -> Int64 {
+    if let Some(v) = m["a"] {
+        let mut u = v
+        u.age = 1
+        return u.age
+    }
+    return 0
+}
+
+fn content(t: Team) -> Int64 {
+    if let Some(v) = t.best {
+        let mut u = v
+        u.age = 1
+        return u.age
+    }
+    return 0
+}
+
+fn looped(users: Array<User>) -> Int64 {
+    for v in users {
+        let mut u = v
+        u.age = 1
+        return u.age
+    }
+    return 0
+}
+
+fn state() -> Int64 {
+    let mut u = team.rows[0]
+    u.age = 1
+    return u.age
+}
+
+fn main() -> Int64 {
+    return 0
+}

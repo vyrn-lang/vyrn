@@ -1713,6 +1713,8 @@ rules! {
         "`{s}` may not be moved out of its `release`: a new owner would release it again"
         fix "`match consume {s}` or `consume {s}.field` takes it apart";
     CopyToOwn { s } "`{s}.copy()` if the value should own it";
+    CopyToChange { src, s } "`{src}.copy()` if the change is for `{s}` alone";
+    ChangePlace { src } "change `{src}` itself if the change is meant for it";
     CopyForCaller { s } "`{s}.copy()` if the caller needs its own value";
     CopyForJs { s } "`{s}.copy()`: an `export extern fn` owns its result";
     CopyFromJs { s }
@@ -1745,6 +1747,10 @@ rules! {
         "`{s}` is read out of `{src}` here: a place that owns it\nline {here}: ... and {by} \
         takes `{s}`, so `{s}` must be a value of its own"
         fix "`{src}.copy()` if `{s}` should own what {by} rebuilds";
+    // A name read out of a place, which a store or a `modify` call changes.
+    WrittenAlias { s, src, here, by }
+        "`{s}` is read out of `{src}` here: a place that owns it\nline {here}: ... and {by} \
+        changes `{s}`, so `{s}` must be a value of its own";
     DroppedBorrow { s, kind } "`{s}` may not be dropped: it is {kind}"
         fix "`consume` the place where `{s}` is bound, so `{s}` takes the value rather than \
             naming it"
