@@ -53,10 +53,10 @@ fn firstKey(c: Command) -> String {
                 <button type="button" class="projectbtn" data-play-project aria-haspopup="menu"><span>Project</span></button>
                 <p class="sidehead">Files
                     <span class="sideacts">
-                        <button type="button" class="sideact" data-play-cmd="newFile" data-ico="file-plus"></button>
-                        <button type="button" class="sideact" data-play-cmd="newFolder" data-ico="folder-plus"></button>
-                        <button type="button" class="sideact" data-play-cmd="upload" data-ico="upload"></button>
-                        <button type="button" class="sideact" data-play-cmd="download" data-ico="download"></button>
+                        <button type="button" class="sideact" data-play-cmd="newFile" aria-label="New file" data-ico="file-plus"></button>
+                        <button type="button" class="sideact" data-play-cmd="newFolder" aria-label="New folder" data-ico="folder-plus"></button>
+                        <button type="button" class="sideact" data-play-cmd="upload" aria-label="Upload files" data-ico="upload"></button>
+                        <button type="button" class="sideact" data-play-cmd="download" aria-label="Download the project as a zip" data-ico="download"></button>
                         <button type="button" class="sideact" data-play-share aria-label="Copy a link to this project" title="Copy a link to this project" data-ico="link"></button>
                     </span>
                 </p>
@@ -151,7 +151,7 @@ fn firstKey(c: Command) -> String {
                 <button type="button" class="ptab" role="tab" aria-selected="false" data-play-ptab="why" data-ico="proof">Proof and cost</button>
                 <button type="button" class="ptab" role="tab" aria-selected="false" data-play-ptab="preview" data-ico="file" hidden="hidden">Preview</button>
                 <span class="spacer"></span>
-                <button type="button" class="sideact" data-play-cmd="panel" data-ico="close"></button>
+                <button type="button" class="sideact" data-play-cmd="panel" aria-label="Show or hide the panel" data-ico="close"></button>
             </div>
 
             <div class="pane" data-play-pane="problems" hidden="hidden">
