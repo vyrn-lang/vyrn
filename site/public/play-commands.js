@@ -28,10 +28,12 @@ export function bindPalette(root, run, files) {
     chosen = null;
     if (act) act();
   });
-  return () => {
+  // Opens the palette, or with `only`, a list of just those rows.
+  return (only) => {
     if (dialog.open) return;
+    dialog.toggleAttribute("data-only", Boolean(only));
     for (const old of $$("button", group)) old.remove();
-    const rows = files();
+    const rows = only ?? files();
     for (const [name, open] of rows) {
       const b = Object.assign(document.createElement("button"), { type: "button", textContent: name });
       b.addEventListener("click", () => (chosen = open));

@@ -23,9 +23,6 @@ async function load() {
   return parts;
 }
 
-// What became of a file whose text was `base`: "added", "modified", or null. A file older than this record has no base.
-export const changeOf = (base, text) => (base === undefined || base === text ? null : base === "" ? "added" : "modified");
-
 const parentsOf = (path) => path.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/"));
 
 // Draws the tree in `box`. `ide` holds the files and what a row does.
@@ -97,33 +94,35 @@ export function bindTree(box, parts, ide) {
   };
 }
 
-// Shows the changes of each of `files`, `[name, base, text]`, in `pane`. `ide.go(name, line)` opens a line, and
-// `ide.restore(name, text)` gives a file another text.
+// Shows the changes of each of `files`, `{name, was, now}`, in `pane`. `ide.go(name, line)` opens a line, and
+// `ide.restore(name, text)` gives a file another text. Those that are not `live` are a commit's, which nothing takes back.
 export function bindChanges(pane, parts, ide) {
   let files = [];
+  let live = false;
   const list = pane.appendChild(Object.assign(document.createElement("div"), { className: "changes" }));
-  const fileOf = (el) => files.find(([name]) => name === el.closest("[data-name]")?.dataset.name);
+  const fileOf = (el) => files.find(({ name }) => name === el.closest("[data-name]")?.dataset.name);
   pane.addEventListener("click", (e) => {
     const button = e.target.closest("button");
-    const [name, base, text] = (button && fileOf(button)) ?? [];
-    if (name === undefined) return;
-    if (button.dataset.undo) ide.restore(name, parts().restored(base, text, BigInt(button.dataset.undo)));
+    const file = button && fileOf(button);
+    if (!file) return;
+    const { name, was = "", now = "" } = file;
+    if (button.dataset.undo) ide.restore(name, parts().restored(was, now, BigInt(button.dataset.undo)));
     else if (button.dataset.act === "open") ide.go(name, 1);
-    else if (button.dataset.act === "restore") ide.restore(name, base);
+    else if (button.dataset.act === "restore") ide.restore(name, was);
   });
   pane.addEventListener("dblclick", (e) => {
-    const line = [...(e.target.closest(".row")?.querySelectorAll("[data-n]") ?? [])].at(-1)?.dataset.n;
-    if (line) ide.go(fileOf(e.target)[0], Number(line));
+    const line = live && [...(e.target.closest(".row")?.querySelectorAll("[data-n]") ?? [])].at(-1)?.dataset.n;
+    if (line) ide.go(fileOf(e.target).name, Number(line));
   });
-  return (changed, split) => {
-    files = changed;
+  return (changed, split, current) => {
+    [files, live] = [changed, current];
     list.textContent = "";
-    for (const [name, base, text] of files) {
+    for (const { name, was = "", now = "" } of files) {
       const box = document.createElement("div");
       box.dataset.name = name;
-      box.innerHTML = parts().changesHtml(name, base, text, split);
+      box.innerHTML = parts().changesHtml(name, was, now, split, live);
       list.append(box);
     }
-    if (!files.length) list.innerHTML = '<p class="cap dim">Nothing has changed since these files were opened.</p>';
+    if (!files.length) list.innerHTML = '<p class="cap dim">Nothing has changed here.</p>';
   };
 }

@@ -47,6 +47,11 @@ test("a rename edits every tab, and the renamed project compiles", () => {
   for (const no of ["fn", "1x"]) assert.match(play.rename(files[MAIN], project, ...at, no).error, /not a valid identifier/);
 });
 
+test("the references of a name are found in every tab", () => {
+  const got = play.references(files[MAIN], project, ...cursor(files[MAIN], "area("));
+  assert.deepEqual([...new Set(Object.keys(got.files))].sort(), [MAIN, SHAPE]);
+});
+
 test("the format is the one `vyrn fmt` writes, and a text that does not lex says where", () => {
   const messy = files[MAIN].replaceAll("    ", "  ");
   assert.equal(play.format(messy, project).text, files[MAIN]);
@@ -102,7 +107,8 @@ test("a key press is at most one command, with exactly its modifiers", () => {
   const press = (key, held = {}, code = "") => ({ key, code, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, ...held });
   const of = (e) => commands.filter((c) => c.keys.some((keys) => matches(keys, e))).map((c) => c.id);
   assert.deepEqual(of(press("F12")), ["definition"]);
-  assert.deepEqual(of(press("F12", { shiftKey: true })), []);
+  assert.deepEqual(of(press("F12", { shiftKey: true })), ["references"]);
+  assert.deepEqual(of(press("F12", { altKey: true })), []);
   assert.deepEqual(of(press("\u00cf", { shiftKey: true, altKey: true }, "KeyF")), ["format"]);
   assert.deepEqual(of(press(" ", { ctrlKey: true }, "Space")), ["complete"]);
   // A layout that holds Shift to type the sign.

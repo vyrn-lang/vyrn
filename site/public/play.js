@@ -1,13 +1,14 @@
 import { $, $$ } from "./dom.js";
 import { writeClipboard } from "./copy.js";
 import { openCompiler } from "./play-compiler.js";
-import { painter, scrollLayer, showDiagnostics } from "./play-paint.js";
+import { editorIn } from "./play-editor.js";
+import { painter, showDiagnostics } from "./play-paint.js";
 import { runInWorker, runTests, say, showRun, stopWorker } from "./play-run.js";
 import { encodeSource, sourceFromHash } from "./play-share.js";
 import { mountIde } from "./play-ide.js";
-import { lineCol, squiggle } from "./play-intel.js";
-import { reveal } from "./play-edit.js";
-import { bindTyping } from "./play-keys.js";
+import { bindIntel, docHtml } from "./play-intel.js";
+import { indexOf, lineCol, reveal } from "./play-edit.js";
+import { openParts } from "./play-parts.js";
 import { showGoals, showTests, showWhy } from "./play-why.js";
 
 const CHECK_DELAY_MS = 350;
@@ -24,7 +25,7 @@ function setLabel(btn, text, state) {
 
 export function mountPlay(root, opts = {}) {
   const editor = $("[data-play-editor]", root);
-  const input = $("[data-play-src]", root);
+  const source = $("[data-play-src]", root);
   const layer = $("[data-play-hl]", root);
   const stdin = $("[data-play-stdin]", root);
   const outPane = $("[data-play-out]", root);
@@ -33,37 +34,54 @@ export function mountPlay(root, opts = {}) {
   const runBtn = $("[data-play-run]", root);
   const shareBtn = $("[data-play-share]", root);
   const resetBtn = $("[data-play-reset]", root);
-  if (!input || !layer || !runBtn) return;
+  if (!source || !layer || !runBtn) return;
+  const input = editorIn(source, layer);
   const idleText = outPane.textContent.trim() || "Not run yet.";
 
   stopWorker();
-
-  const examples = new Map();
-  for (const box of $$("[data-play-example]", root)) {
-    const files = $$("[data-play-file]", box).map((pre) => [pre.dataset.playFile, pre.textContent]);
-    examples.set(box.dataset.playExample, { files, stdin: $("[data-play-example-stdin]", box).textContent });
-  }
 
   let play = null;
   let checkTimer = null;
   let ide = null;
   const kindOf = async (textarea) => (ide ? ide.kindOf(textarea) : "vyrn");
 
-  // The painter of a textarea and its layer. A text that does not lex has no spans, and keeps the ones it carries.
-  const painterOf = (t, code) =>
-    painter(t, code, async (src) => {
-      const kind = play && (await kindOf(t));
-      if (!kind) return ide?.inksOf(t, src) ?? null;
+  // What colours an editor. A text that does not lex has no spans, and keeps the ones it carries.
+  const painterOf = (ed) =>
+    painter(ed, async (src) => {
+      const kind = play && (await kindOf(ed));
+      if (!kind) return play && (ide?.inksOf(ed, src) ?? []);
       return play.tokens(src, kind).then((answer) => answer.spans || null, () => null);
     });
-  const paint = painterOf(input, layer);
+  const paint = painterOf(input);
+
+  // What a file can import from `std/`, and the snippets: they never change, so one answer serves.
+  let offered = null;
+  const fromStd = () =>
+    (offered ??= play.stdExports().then(({ items, snippets }) => [
+      ...items,
+      ...Object.values(snippets).map((s) => ({ label: s.prefix, kind: "snippet", detail: s.description, doc: null, body: s.body })),
+    ]));
+  // The components that draw Markdown, once an editor needs them.
+  let parts = null;
+  const prose = (doc) => {
+    if (!parts) openParts().then((found) => (parts = found), () => {});
+    return parts ? parts.previewHtml("doc.md", doc, false) : docHtml(doc);
+  };
+  const intelOf = (ed, vyrn, project) =>
+    bindIntel(ed, {
+      api: () => play,
+      vyrn,
+      project,
+      prose,
+      others: async (api) => [...(await api.exports(project())).items, ...(await fromStd())],
+    });
 
   function showDiags(diags) {
     // A diagnostic in another tab is listed with its place, unanchored here.
     const here = project().path || "play.vyrn";
     diags = diags && diags.map((d) => (d.file && d.file !== here ? { ...d, line: 0, col: 0, message: `${d.file}:${d.line}:${d.col}: ${d.message}` } : d));
     showDiagnostics(diagPane, diags, caretToLine);
-    squiggle(srcHost(), diags);
+    (ide ? ide.intelAt(srcHost()) : intel).problems(diags ?? []);
   }
 
   const caretToLine = (line) => reveal(srcHost(), line, 1, 1);
@@ -104,11 +122,21 @@ export function mountPlay(root, opts = {}) {
     }
   }
 
-  // What each name resolves to. A text the compiler cannot read keeps the names it carries.
+  // What each name resolves to, and what the text leaves unsaid: a type, where a value goes, what a line costs. A text
+  // the compiler cannot read keeps what it carries.
   async function nameColours(host, src) {
     if ((await kindOf(host)) !== "vyrn" || host.readOnly) return;
-    const { spans } = await play.names(src, project()).catch(() => ({}));
-    if (spans) (ide ? ide.painterAt(host) : paint)?.names(src, spans);
+    const { spans, hints, symbols } = await play.names(src, project()).catch(() => ({}));
+    if (!spans) return;
+    const hint = (cls) => ([line, col, label]) => ({ at: indexOf(src, line, col), label, cls });
+    const types = hints.map(hint("type"));
+    if (ide) ide.outline(host, symbols);
+    host.show(src, { names: spans, hints: [...types, ...host.hints.filter((h) => h.cls !== "type")].sort((a, b) => a.at - b.at) });
+    const said = host.value === src ? await whyOf(src) : null;
+    if (!said) return;
+    const lines = src.split("\n");
+    const costs = said.functions.flatMap((f) => f.rows).map((r) => ({ at: indexOf(src, r.line, [...lines[r.line - 1]].length + 1), label: r.label, cls: "cost " + r.verb.replace(/ /g, "-") }));
+    host.show(src, { hints: [...types, ...said.moves.map(hint("move")), ...costs].sort((a, b) => a.at - b.at) });
   }
 
   const testPane = $('[data-play-pane="tests"]', root);
@@ -118,6 +146,16 @@ export function mountPlay(root, opts = {}) {
   let tested = { src: null, tests: [], states: [] };
   // What `vyrn why` says of the text `src`.
   let why = { src: null, answer: null };
+  async function whyOf(src) {
+    if (why.src !== src) {
+      const answer = await play.why(src, project()).catch(() => null);
+      if (srcHost().value !== src) return null;
+      why = { src, answer };
+    }
+    return why.answer;
+  }
+  // The text the pane shows.
+  let explained = null;
 
   async function refreshTests() {
     if (!play || !testPane) return;
@@ -132,20 +170,16 @@ export function mountPlay(root, opts = {}) {
     showTests(testPane, tests, tested.states, caretToLine);
   }
 
-  // A second analysis with the proofs traced, so only a pane that shows it asks.
   async function refreshWhy() {
     if (!play || !whyPane || whyPane.hidden) return;
     const host = srcHost();
     const src = host.value;
-    if (why.src !== src) {
-      const kind = await kindOf(host);
-      const answer = kind === "vyrn" && !host.readOnly ? await play.why(src, project()).catch(() => null) : null;
-      if (srcHost().value !== src) return;
-      why = { src, answer };
-      showWhy($("[data-play-why]", whyPane), answer, caretToLine);
-    }
+    const answer = (await kindOf(host)) === "vyrn" && !host.readOnly ? await whyOf(src) : null;
+    if (srcHost().value !== src) return;
+    if (explained !== src) showWhy($("[data-play-why]", whyPane), answer, caretToLine);
+    explained = src;
     const { line, col } = lineCol(src, host.selectionStart);
-    showGoals($("[data-play-goals]", whyPane), why.answer, line, col);
+    showGoals($("[data-play-goals]", whyPane), answer, line, col);
   }
   if (whyPane) for (const ev of ["click", "keyup"]) root.addEventListener(ev, refreshWhy);
 
@@ -234,7 +268,6 @@ export function mountPlay(root, opts = {}) {
   let original = input.value;
 
   input.addEventListener("input", edited);
-  input.addEventListener("scroll", () => scrollLayer(input, layer));
 
   runBtn.addEventListener("click", run);
 
@@ -252,15 +285,18 @@ export function mountPlay(root, opts = {}) {
     });
   }
 
-  ide = mountIde(root, { input, layer, editor, runBtn, stdin, examples, diagPane, paint, painterOf, scheduleCheck, ready: () => play !== null, startCompiler, api: () => play, test, say: (text) => (status.textContent = text) });
+  ide = mountIde(root, { input, editor, intelOf, runBtn, stdin, diagPane, paint, painterOf, scheduleCheck, ready: () => play !== null, startCompiler, api: () => play, test, say: (text) => (status.textContent = text) });
   // The keys of an editor that stands alone in a page. The playground's own are its commands.
+  if (!ide) input.without = new Set(["cost"]);
+  const intel = ide ? null : intelOf(input, () => true, () => ({}));
   if (!ide) {
     input.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return;
+      const ctrl = e.ctrlKey || e.metaKey;
+      const act = ctrl && e.key === "Enter" ? run : ctrl && e.code === "Space" ? intel.commands.complete : ctrl && e.key === "." ? intel.commands.quickFix : null;
+      if (!act) return;
       e.preventDefault();
-      run();
+      act();
     });
-    bindTyping(input, () => null, paint.runs);
   }
   const srcHost = ide ? ide.srcHost : () => input;
   // The tab being read and every tab's text: a relative import or a generator's
@@ -281,7 +317,7 @@ export function mountPlay(root, opts = {}) {
     input.value = fromLink;
     original = fromLink;
   }
-  paint(true);
+  paint();
 
   let starting = false;
   function startCompiler() {
@@ -293,7 +329,7 @@ export function mountPlay(root, opts = {}) {
         play = api;
         runBtn.disabled = false;
         status.textContent = "Ready";
-        paint(true);
+        paint();
         scheduleCheck();
         if (ide) ide.onPlayReady();
         if (opts.onReady) opts.onReady();

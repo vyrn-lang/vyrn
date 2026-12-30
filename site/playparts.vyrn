@@ -48,13 +48,17 @@ fn action(act: String, label: String, title: String) -> Html {
     return el("button", [A("type", "button"), A("class", "btn mini"), A("data-act", act.copy()), A("aria-label", title.copy())], [text(label.copy())])
 }
 
-/// The changes of one file, each hunk with a button that takes it back.
-export extern fn changesHtml(name: String, before: String, after: String, split: Bool) -> String {
-    let mut actions = [action("open", "Open", "Open \{name}")]
-    if before != "" {
-        actions.push(action("restore", "Restore", "Restore \{name} as it was opened"))
+/// The changes of one file. Those that are not `live` are a commit's, and the others have a
+/// button that takes back each hunk.
+export extern fn changesHtml(name: String, before: String, after: String, split: Bool, live: Bool) -> String {
+    let mut actions: Array<Html> = []
+    if live && after != "" {
+        actions.push(action("open", "Open", "Open \{name}"))
     }
-    return toHtmlString(kit.diff(fileDiff(name, before, after), split, true, if before == "" { "" } else { "Restore these lines" }, "", actions))
+    if live && before != "" {
+        actions.push(action("restore", "Discard", "Discard the changes of \{name}"))
+    }
+    return toHtmlString(kit.diff(fileDiff(name, before, after), split, true, if live && before != "" { "Discard these lines" } else { "" }, "", actions))
 }
 
 /// The text `after` with its hunk `n` as it was.

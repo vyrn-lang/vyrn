@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { gzipSync } from "node:zlib";
-import { sheet as css } from "./sheet.mjs";
+import { play, sheet as css, site } from "./sheet.mjs";
 
-const bare = css.replace(/\/\*[\s\S]*?\*\//g, "");
+const strip = (text) => text.replace(/\/\*[\s\S]*?\*\//g, "");
+const bare = strip(css);
 
 const SCALE = {
   "--t-display": "clamp(2.1rem, 0.9rem + 4.6vw, 5.1rem)",
@@ -88,9 +89,11 @@ test("only one selector raises the display step, and a leaf page cannot match it
   assert.equal(raised[1].trim(), "2.6rem");
 });
 
-test("the sheet stays inside its byte ceiling, both halves", () => {
-  const shipped = bare.replace(/\n[ \t]*(?=\n)/g, "").replace(/\n{2,}/g, "\n");
-  assert.ok(shipped.length <= 102000, `the published style.css is ${shipped.length} bytes, ceiling 102,000`);
-  const gz = gzipSync(Buffer.from(shipped, "utf8"), { level: 9 }).length;
-  assert.ok(gz <= 27000, `the published style.css is ${gz} bytes gzipped (${shipped.length} raw), ceiling 27,000`);
+test("each sheet stays inside its byte ceiling, both halves", () => {
+  for (const [name, text, raw, zipped] of [["style.css", site, 80000, 16500], ["play.css", play, 33500, 7000]]) {
+    const shipped = strip(text).replace(/\n[ \t]*(?=\n)/g, "").replace(/\n{2,}/g, "\n");
+    assert.ok(shipped.length <= raw, `the published ${name} is ${shipped.length} bytes, ceiling ${raw}`);
+    const gz = gzipSync(Buffer.from(shipped, "utf8"), { level: 9 }).length;
+    assert.ok(gz <= zipped, `the published ${name} is ${gz} bytes gzipped (${shipped.length} raw), ceiling ${zipped}`);
+  }
 });

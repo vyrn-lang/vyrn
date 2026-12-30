@@ -265,6 +265,22 @@ function api(instance) {
       const [n, p, m] = put([src, JSON.stringify(project || {}), name]);
       return take(wasm.play_rename(n, p, m, line, col));
     },
+    // Every place that names what the cursor is on, by tab: `[line, col, endCol]`.
+    references(src, project, line, col) {
+      const [n, p] = put([src, JSON.stringify(project || {})]);
+      return take(wasm.play_references(n, p, line, col));
+    },
+    stdExports() {
+      return take(wasm.play_std_exports());
+    },
+    exports(project) {
+      const [p] = put([JSON.stringify(project || {})]);
+      return take(wasm.play_exports(p));
+    },
+    importEdit(src, name, module) {
+      const [w, n] = put([`${name} ${module}`, src]);
+      return take(wasm.play_import(w, n));
+    },
     format(src, project) {
       const [n, p] = put([src, JSON.stringify(project || {})]);
       return take(wasm.play_format(n, p));

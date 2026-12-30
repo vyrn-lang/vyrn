@@ -1,0 +1,13 @@
+// A calculator in three files. Run it, then run its tests with the flask above.
+import { print } from "std/io"
+import { evaluate } from "./parser"
+
+fn main() -> Int64 {
+    while let Some(line) = readLine() {
+        match evaluate(line) {
+            Ok(value) => print("\{line} = \{value}"),
+            Err(why) => print("\{line}: \{why}"),
+        }
+    }
+    return 0
+}

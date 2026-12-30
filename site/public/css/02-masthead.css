@@ -162,3 +162,11 @@
 .rail a { counter-increment: section; }
 .rail a::before { content: counter(section, decimal-leading-zero); color: var(--n2); margin-right: var(--s1); }
 .rail a:hover, .rail a[aria-current="location"] { color: var(--accent); }
+
+@view-transition { navigation: auto; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 220ms; animation-timing-function: ease; }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}
+.masthead { view-transition-name: masthead; }
+::view-transition-group(masthead) { animation-duration: 260ms; animation-timing-function: var(--expo, ease); }

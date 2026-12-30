@@ -1,5 +1,5 @@
 /* The number of a note, after its line of a program and before its text. Drawn, so that copied code has none. */
-.mark::before {
+:is(.marks, .notes) .mark::before {
   content: attr(data-n);
   display: inline-block; box-sizing: border-box;
   min-width: 1.6em; height: 1.6em; padding: 0 0.3em;

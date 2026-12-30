@@ -1,6 +1,13 @@
-// Edits a textarea keeps its undo history over, and what the editor asks the compiler to do.
-import { cellAt, lineCol, pointOf } from "./play-intel.js";
-import { applyEdit } from "./play-keys.js";
+import { apply } from "./play-text.js";
+
+// Places in a text by line and column, and what an editor asks the compiler to do.
+
+// The 1-based line and code-point column of the index `at`, as the compiler counts them.
+export function lineCol(text, at) {
+  const before = text.slice(0, at);
+  const start = before.lastIndexOf("\n") + 1;
+  return { line: before.split("\n").length, col: [...before.slice(start)].length + 1 };
+}
 
 // The index of the 1-based line and code-point column in `text`, clamped to the line.
 export function indexOf(text, line, col) {
@@ -10,12 +17,11 @@ export function indexOf(text, line, col) {
   return before + [...row].slice(0, col - 1).join("").length;
 }
 
-// `text` with each `[line, col, endCol, new]` replaced.
-export function edited(text, edits) {
-  const at = edits.map(([line, col, end, name]) => [indexOf(text, line, col), indexOf(text, line, end), name]);
-  at.sort((a, b) => b[0] - a[0]);
-  return at.reduce((out, [from, to, name]) => out.slice(0, from) + name + out.slice(to), text);
-}
+// The edits of `text` that `[line, col, endCol, new]` are, in order.
+export const editsOf = (text, rows) =>
+  rows.map(([line, col, end, put]) => ({ from: indexOf(text, line, col), to: indexOf(text, line, end), put })).sort((a, b) => a.from - b.from);
+
+export const edited = (text, rows) => apply(text, editsOf(text, rows));
 
 // The one span where `from` and `to` differ: [start, end in `from`, what replaces it].
 export function difference(from, to) {
@@ -26,16 +32,14 @@ export function difference(from, to) {
   return [start, from.length - tail, to.slice(start, to.length - tail)];
 }
 
-// Makes `text` the content of `t` as one step of its undo history, with the caret on its line and column.
+// Makes `text` the content of `t` as one step of its past, with the caret on its line and column.
 export function setText(t, text) {
   if (t.value === text) return;
   const { line, col } = lineCol(t.value, t.selectionStart);
   const top = t.scrollTop;
   const [from, to, put] = difference(t.value, text);
-  t.focus();
-  applyEdit(t, { from, to, put, select: [from, from] });
   const at = indexOf(text, line, col);
-  t.setSelectionRange(at, at);
+  t.edit([{ from, to, put }], [{ anchor: at, head: at }]);
   t.scrollTop = top;
 }
 
@@ -47,10 +51,8 @@ export function reveal(t, line, col, end) {
 
 // Selects [from, to) of `t` and scrolls it into view. The focus stays where it is.
 export function pick(t, from, to) {
-  t.setSelectionRange(from, to);
-  const { line } = lineCol(t.value, from);
-  const top = (line - 1) * parseFloat(getComputedStyle(t).lineHeight);
-  if (top < t.scrollTop || top > t.scrollTop + t.clientHeight * 0.8) t.scrollTop = top - t.clientHeight / 3;
+  t.select([{ anchor: from, head: to }], true);
+  t.reveal(true);
 }
 
 // The commands of one editor over `ide`, which opens files and edits the project's texts.
@@ -95,7 +97,7 @@ export function editorCommands(t, api, vyrn, project, ide) {
       ide.say(target.error);
       return;
     }
-    const p = pointOf(t, line, col);
+    const p = t.pointAt(t.selectionStart);
     askName(p.x, p.y + p.lh, target.name, "New name", async (name) => {
       t.focus();
       if (!name || name === target.name) return;
@@ -109,7 +111,7 @@ export function editorCommands(t, api, vyrn, project, ide) {
   // A field for the number of a line, and of a column after a colon.
   function line() {
     const here = at();
-    const p = pointOf(t, here.line, here.col);
+    const p = t.pointAt(t.selectionStart);
     askName(p.x, p.y + p.lh, String(here.line), "Line, or line:column", (typed) => {
       t.focus();
       const [, line, col] = /^(\d+)(?::(\d+))?$/.exec(typed ?? "") ?? [];
@@ -119,13 +121,22 @@ export function editorCommands(t, api, vyrn, project, ide) {
   }
 
   t.addEventListener("click", (e) => {
-    if (e.ctrlKey || e.metaKey) definition(cellAt(t, e.clientX, e.clientY));
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const under = t.positionAt(e.clientX, e.clientY, true);
+    if (under !== null) definition(lineCol(t.value, under));
   });
-  return { definition: () => definition(), format, rename, line };
+
+  // Every place that names what the caret is on, in all the tabs.
+  async function references() {
+    const { line, col } = at();
+    const answer = await ask("references", line, col);
+    if (answer) ide.listPlaces(answer.files ?? {});
+  }
+  return { definition: () => definition(), references, format, rename, line };
 }
 
 // A one-line field at (x, y) of the window, named `label`. `done` hears the name, or null when it was left.
-function askName(x, y, name, label, done) {
+export function askName(x, y, name, label, done) {
   const field = document.createElement("input");
   field.className = "newname intel";
   field.setAttribute("aria-label", label);
