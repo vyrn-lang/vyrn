@@ -2536,7 +2536,7 @@ site/app/bench.vyrn	seriesOf	no, it calls `panic`	no, its effect set is alloc, t
 site/app/bench.vyrn	lanesOf	no, it keeps an index check	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	fullGroups	no, it calls `memOf`, which is not trap-free	no, its effect set is alloc, trap
 site/app/bench.vyrn	frontGroups	no, it calls `memOf`, which is not trap-free	no, its effect set is alloc, trap
-site/app/bench.vyrn	srcHref	yes	no, its effect set is alloc
+site/app/bench.vyrn	srcHref	no, it calls `openHref`, which is not trap-free	no, its effect set is alloc, trap
 site/app/bench.vyrn	nativeVsRust	no, it calls `ratioOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	axisPanels	no, it calls `sparkOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	listAt	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
@@ -2692,6 +2692,7 @@ site/app/gensrc.vyrn	sampleLookup	yes	no, its effect set is alloc, gen-only
 site/app/gensrc.vyrn	sampleList	yes	no, its effect set is alloc, gen-only
 site/app/github.vyrn	repoName	yes	no, the result is String, not an integer, Float32, Bool or a read array or record of them
 site/app/github.vyrn	ghBlob	yes	no, its effect set is alloc
+site/app/github.vyrn	openHref	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/github.vyrn	ghSpec	yes	no, its effect set is alloc
 site/app/github.vyrn	ghRaw	yes	no, its effect set is alloc
 site/app/github.vyrn	ghRelease	yes	no, its effect set is alloc
@@ -2947,7 +2948,7 @@ site/app/repo.vyrn	releaseUrlOf	yes	no, its effect set is alloc
 site/app/say.vyrn	say	no, it calls `filled`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/say.vyrn	sayMarkdown	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/app/say.vyrn	filled	no, it calls `installTargets`, which is not trap-free	no, its effect set is alloc, trap
-site/app/say.vyrn	siteLink	yes	no, its effect set is alloc
+site/app/say.vyrn	siteLink	no, it calls `openHref`, which is not trap-free	no, its effect set is alloc, trap
 site/app/search.vyrn	rows	no, it calls `oneLine`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
 site/app/search.vyrn	namedSections	no, it calls `Array.filter`, which is not trap-free	no, its effect set is alloc, trap
 site/app/search.vyrn	showsVyx	no, it calls `vyxOf`, which is not trap-free	no, its effect set is alloc, trap

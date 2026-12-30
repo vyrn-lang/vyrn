@@ -1,5 +1,6 @@
 <script>
 import { text, toMarkup } from "std/html"
+import { openHref } from "../../github"
 import { Package, Artifact, packageBlurb, packageKnown, packages, packageOf, packageDeps, packageSource, offerOf, addCommand, artifactsOf, packageReadme } from "../../packages"
 import { Head, PageError, ParamQuery, notFound, paramQuery } from "std/ui"
 import { pageHeadWith } from "../../nav"
@@ -54,7 +55,7 @@ fn buildLabel(d: Package) -> String {
             <span class="kindpill">{{ data.kind }}</span>
         </div>
         <p class="lede">{{ data.summary }}</p>
-        <p class="pkgmeta">{{ unitLabel(data) }} · {{ depLabel(data) }} · <a :href="packageSource(data.slug)">source</a></p>
+        <p class="pkgmeta">{{ unitLabel(data) }} · {{ depLabel(data) }} · <a :href="openHref(packageSource(data.slug))">open in the playground</a> · <a :href="packageSource(data.slug)">source</a></p>
     </section>
 
     <section class="band pkgbody">

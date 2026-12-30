@@ -16,7 +16,7 @@ test("what a page loads is in the directory of one version", () => {
   assert.deepEqual(loaded, []);
   let named = 0;
   for (const page of files.filter((f) => /\.(html|data\.json)$/.test(f))) {
-    for (const [, at] of text(page).matchAll(/ (?:href|src)=\\?"([^"\\]*\.(?:js|css|wasm|woff2|svg))\\?"/g)) {
+    for (const [, at] of text(page).matchAll(/ (?:href|src)=\\?"([^"\\#]*\.(?:js|css|wasm|woff2|svg))\\?"/g)) {
       if (/^[a-z]+:/.test(at)) continue;
       assert.equal(at.replace(/^(\.\.\/)*/, "").slice(0, ASSETS.length), ASSETS, `${page} names ${at}`);
       named += 1;
