@@ -1,0 +1,12 @@
+// The module of its own `old` and `decreases` beside the importer's.
+fn old(n: Int64) -> Int64 { return n + 100 }
+
+fn decreases(n: Int64) -> Int64 { return n + 200 }
+
+export fn grow(xs: modify Array<Int64>, v: Int64) -> Unit where xs.length == old(xs.length) + 1 { xs.push(v) }
+
+export fn halved(n: Int64 where value >= 0) -> Int64 {
+    let mut k = n
+    while k > 0 where k >= 0 && decreases(k) { k = k / 2 }
+    return old(k) + decreases(k)
+}

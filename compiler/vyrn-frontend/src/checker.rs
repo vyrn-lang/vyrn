@@ -11127,7 +11127,7 @@ pub fn pred_summary(expr: &Expr) -> String {
             let args: Vec<String> = args.iter().map(pred_summary).collect();
             format!("{name}<{}>({})", tys.join(", "), args.join(", "))
         }
-        Expr::Call { name, .. } => format!("{name}(..)"),
+        Expr::Call { name, .. } => format!("{}(..)", crate::core::check::written(name)),
         Expr::Match { .. } => "match { .. }".to_string(),
         Expr::IfExpr { .. } => "if .. { .. } else { .. }".to_string(),
         Expr::Try { expr, .. } => format!("{}?", pred_summary(expr)),

@@ -65,12 +65,15 @@ compiler/vyrn-cli/tests/check/a_caller_without_the_bound_cannot_pass_it_on.vyrn	
 compiler/vyrn-cli/tests/check/a_case_is_not_read_as_another_of_its_union.vyrn	0	cbf29ce484222325	20	17	6ac0547d577a81fe
 compiler/vyrn-cli/tests/check/a_case_of_option_is_no_type_of_its_own.vyrn	0	cbf29ce484222325	20	19	253bb8720c149d48
 compiler/vyrn-cli/tests/check/a_check_the_model_cannot_state_is_no_proof_of_it.vyrn	0	cbf29ce484222325	20	16	66ca13129c4fbbee
+compiler/vyrn-cli/tests/check/a_clause_calls_no_function_named_old.vyrn	0	cbf29ce484222325	20	17	827621475912c2ba
 compiler/vyrn-cli/tests/check/a_clause_calls_only_a_bool_function.vyrn	0	cbf29ce484222325	20	17	19b19a018a58869f
 compiler/vyrn-cli/tests/check/a_clause_may_call_before.vyrn	0	cbf29ce484222325	20	18	fe357b64f4988ba6
 compiler/vyrn-cli/tests/check/a_clause_names_a_fields_length_but_no_deeper_part.vyrn	0	cbf29ce484222325	20	17	b701ee55416de57e
 compiler/vyrn-cli/tests/check/a_clause_of_old_and_ending_values_is_not_read_where_the_body_starts.vyrn	0	cbf29ce484222325	20	17	0614c80df3e25379
 compiler/vyrn-cli/tests/check/a_clause_reads_a_public_field_or_a_predicate_of_a_private_one.vyrn	0	cbf29ce484222325	20	19	eae0838e4f310a2c
 compiler/vyrn-cli/tests/check/a_clause_states_facts_of_a_union_member.vyrn	0	cbf29ce484222325	20	18	d8b4c6bc7d55d57e
+compiler/vyrn-cli/tests/check/a_clause_word_beside_a_function_of_its_name.vyrn	0	cbf29ce484222325	20	19	888928c4f6b20996
+compiler/vyrn-cli/tests/check/a_clause_word_beside_a_function_of_its_name_lib.vyrn	0	cbf29ce484222325	20	14	5b2fcab7f52e0dc3
 compiler/vyrn-cli/tests/check/a_closure_keeps_no_borrow_of_a_text_field.vyrn	0	cbf29ce484222325	20	19	13e9a7da129d3e70
 compiler/vyrn-cli/tests/check/a_coalesced_value_ends_with_the_option_it_reads.vyrn	0	cbf29ce484222325	20	13	cfb067b12fa85232
 compiler/vyrn-cli/tests/check/a_comparison_of_two_strings_answers_any_bool.vyrn	0	cbf29ce484222325	20	16	7bccf4256afc0803

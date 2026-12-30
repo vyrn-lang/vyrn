@@ -1818,6 +1818,7 @@ pub fn spelled(e: &Expr) -> String {
             args,
             ..
         } => {
+            let name = written(name);
             let args: Vec<String> = args.iter().map(spelled).collect();
             let tys: Vec<String> = type_args.iter().map(|t| t.to_string()).collect();
             match tys.is_empty() {
@@ -3877,13 +3878,13 @@ fn fact_under(e: &Expr, orders: &crate::order::Names) -> Option<Word> {
 }
 
 /// The word of a result clause that names a value where the call starts:
-/// `old(e)`.
-pub const OLD: &str = "old";
+/// `old(e)`. `@` is no identifier character, so only the parser writes it.
+pub const OLD: &str = "@old";
 
 /// The name a loop's rule gives the value the `modify` parameter `param` had
 /// where the call started, `old(param)`: no program spells it.
 pub fn old_name(param: &str) -> String {
-    format!("{OLD}({param})")
+    format!("old({param})")
 }
 
 /// Each name `e` reads as `old(name)`.
@@ -3903,7 +3904,21 @@ pub fn olds_in(e: &Expr) -> Vec<String> {
 }
 
 /// The word of a loop clause that names its measure: `decreases(m)`.
-const DECREASES: &str = "decreases";
+const DECREASES: &str = "@decreases";
+
+/// The call a clause's word `name` stands for, in every clause of a function and of a
+/// loop: a declared function of that name is not callable there.
+pub fn word(name: &str) -> Option<&'static str> {
+    [OLD, DECREASES].into_iter().find(|w| w[1..] == *name)
+}
+
+/// The callee `name` as a source writes it: a clause's [`word`] without its mark.
+pub fn written(name: &str) -> &str {
+    match name {
+        OLD | DECREASES => &name[1..],
+        _ => name,
+    }
+}
 
 /// One side of a comparison in the clause `of` states in `f`, with its
 /// integer type; `None` for a literal, which takes the other side's.
