@@ -1,0 +1,21 @@
+kind: pr
+head: playground-filter-and-address
+base: main
+title: fix(site): the playground's file filter, side bar and address
+
+## What changed
+
+Four faults of the playground, each in its own commit.
+
+- The file filter was wider than the side bar, and the list scrolled sideways. It fits.
+- A filter that matched no file took its own field away, and could not be emptied. The field stays, and the tree says that no file matches.
+- A hidden side bar kept its 248 px. The editor and the bottom panel take them, and the icon no longer looks pressed.
+- The page's address follows the file in sight of an opened repository, with the branch of the link. A reload of an edited copy opens the copy, and the same address in another tab opens the repository.
+
+## Numbers
+
+No compiler, std or corpus file changed.
+
+## Gates
+
+`site/test/playside.test.mjs` checks all four in Chrome, with a stand-in for the host. site/test: 165 of 165 pass. The workspace and editor server suites were not run locally.
