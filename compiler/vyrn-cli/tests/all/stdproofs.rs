@@ -83,9 +83,14 @@ fn std_s_proofs_are_what_the_record_holds() {
         let loaded = vyrn_lower::load_warned(&src, &at, &opts, disk, Some(&*engine));
         loaded.0.ok().map(|(_, world)| world)
     };
-    // `std/logic` is the kernel's own and loads as no root.
-    let worlds: Vec<_> = files.iter().filter_map(load).collect();
-    assert!(worlds.len() + 1 >= files.len(), "every std module loads");
+    let mut worlds = Vec::new();
+    for path in &files {
+        match load(path) {
+            Some(world) => worlds.push(world),
+            // `std/logic` is the kernel's own and loads as no root.
+            None => assert!(path.ends_with("logic.vyrn"), "{} loads", path.display()),
+        }
+    }
     let programs = generic_uses(&files, &std.join("../examples"), load);
     let sets = [worlds, programs];
     let prove = |set: usize| {

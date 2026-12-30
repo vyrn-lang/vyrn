@@ -2742,8 +2742,10 @@ fn load_modules(
     // modules loaded before this loop mention; an injected one does not.
     let mentioning = w.modules.len();
     // A `gen fn`'s mention counts where one may run or be checked: in a
-    // generator's own load, and beside a user's `gen fn`, test or bench.
+    // generator's own load, in a load that gives no std body its stored row, and
+    // beside a user's `gen fn`, test or bench.
     let gens = opts.nest.gen.is_some()
+        || !(std_given(opts) || gives_unrun(opts))
         || (w.modules.iter())
             .filter(|m| !skims(&m.key, &root_key, opts))
             .any(|m| {

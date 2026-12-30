@@ -110,7 +110,12 @@ impl Entries {
             linker.func_wrap(IMPORTS, "call", relay)?;
             Ok(())
         })?;
-        let inst = wasi::join(&pre, store)?;
+        let inst = match wasi::join(&pre, store) {
+            Ok(inst) => inst,
+            // Compiled code copies the module's data here, and a stop ends that too.
+            Err(_) if stopped() => return Ok(Ended::Stopped),
+            Err(e) => return Err(e),
+        };
         store.data_mut().x.entries.push(inst);
         let start = (inst.get_func(&mut *store, "_start")).ok_or("the module exports no _start")?;
         let top = stack_top(store, &inst);
