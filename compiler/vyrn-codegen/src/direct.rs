@@ -11366,12 +11366,15 @@ impl<'p> Fn_<'_, 'p> {
             return internal(&format!("`{name}` of no vector"), line);
         };
         match name {
-            // Construction starts from `v128.const 0` and replaces each lane in order.
+            // The first lane, which the stack may hold already, fills the vector, and each
+            // later one replaces its own.
             "@simdOf" => {
-                b.ins(&Instruction::V128Const(0));
                 for i in 0..args.len() {
                     self.core_arg(m, b, name, args, i, Some(&v.lane), line)?;
-                    b.ins(&v.replace(i as u8));
+                    b.ins(&match i {
+                        0 => v.splat(),
+                        _ => v.replace(i as u8),
+                    });
                 }
             }
             "@simdSplat" => {

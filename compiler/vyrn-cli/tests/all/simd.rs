@@ -290,3 +290,40 @@ fn the_mask_reductions_are_one_reduce_and_not_four_lane_reads() {
         "a reduction read lanes one at a time:\n{body}"
     );
 }
+
+/// Each element of `Simd.of([..])` may be computed, the first one too, which is
+/// on the stack before the vector is.
+#[test]
+fn a_lane_of_any_position_may_be_computed() {
+    let dir = scratch("simd-of");
+    let src = r#"import { print } from "std/io"
+type Whole = Int64
+fn ints(n: Int32) {
+    let a = Simd.of([n * 2, 1, 2, 3])
+    let b = Simd<Int32, 4>.of([4, -n, 5, 6])
+    let c = Simd.of([-n, n + 1, n * n, n - 9])
+    for v in [a, b, c] { print("\{v.lane(0)} \{v.lane(1)} \{v.lane(2)} \{v.lane(3)}") }
+}
+fn floats(x: Float64) {
+    let a = Simd.of([-x, 5.0])
+    let b = Simd.of([5.0, x * 2.0])
+    let c = Simd.of([x + 1.0, x - 1.0])
+    for v in [a, b, c] { print("\{v.lane(0)} \{v.lane(1)}") }
+}
+fn main() -> Int64 {
+    ints(3)
+    floats(1.5)
+    let w = Simd<Whole, 2>.of([-9, 5]) + Simd<Int64, 2>.splat(1)
+    print("\{w.lane(0)} \{w.lane(1)}")
+    return 0
+}
+"#;
+    std::fs::write(dir.join("of.vyrn"), src).unwrap();
+    let out = vyrn().arg("run").arg(dir.join("of.vyrn")).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+        "6 1 2 3\n4 -3 5 6\n-3 4 9 -6\n-1.5 5.0\n5.0 3.0\n2.5 0.5\n-8 6\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
