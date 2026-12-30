@@ -143,14 +143,16 @@ export class Packages {
     const at = textAt(hosts, url);
     if (!at) return { error: `the playground loads packages from ${hosts.map((h) => h.name).join(", ")}, not from ${url}` };
     const keep = await keeperOf("packages");
-    const kept = await keep.match(at.url);
+    // Kept by its hash and not by its address, since the text at an address with a branch can change under a new pin.
+    const name = `https://packages.invalid/${encodeURIComponent(sha256)}`;
+    const kept = await keep.match(name);
     const got = kept ?? (await ask(at.host, at.url));
     if (!got) return { error: `${at.host.name} has no ${url}` };
     const bytes = await got.arrayBuffer();
     const hash = hex(await crypto.subtle.digest("SHA-256", bytes));
     if (hash !== sha256) return { error: `${url} hashes ${hash}, but vyrn.lock pins ${sha256}: the text there changed` };
     if (bytes.byteLength > TEXT_LIMIT) return { error: `${url} is larger than the ${TEXT_LIMIT / 1e6} MB the playground loads` };
-    if (!kept) await keep.put(at.url, new Response(bytes));
+    if (!kept) await keep.put(name, new Response(bytes));
     try {
       return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     } catch (err) {

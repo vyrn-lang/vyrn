@@ -127,6 +127,21 @@ test("a package comes only from a host of the list, and only with the pinned has
   const packages = new Packages();
   assert.deepEqual((await served({ [url]: "text" }, () => packages.get({ url, sha256 }, hosts)))[0], "text");
   assert.match((await served({ [url]: "text" }, () => packages.get({ url, sha256: "00" }, hosts)))[0].error, /but vyrn\.lock pins 00/);
+
+  // The text at an address with a branch changes, and the lock gets a new pin.
+  const kept = new Map();
+  globalThis.caches = { keys: async () => [], open: async () => ({ match: async (name) => kept.get(name)?.clone(), put: async (name, answer) => void kept.set(name, answer) }) };
+  try {
+    const moved = "https://raw.githubusercontent.com/o/r/main/x.vyrn";
+    const other256 = "d9298a10d1b0735837dc4bd85dac641b0f3cef27a47e5d53a54f2f3f5b2fcffa"; // of "other"
+    const read = (text, pin) => served({ [moved]: text }, () => new Packages().get({ url: moved, sha256: pin }, hosts));
+    assert.deepEqual(await read("text", sha256), ["text", [moved]]);
+    assert.deepEqual(await read("other", other256), ["other", [moved]]);
+    assert.deepEqual(await read("other", sha256), ["text", []]);
+  } finally {
+    delete globalThis.caches;
+  }
+
   const [other, asked] = await served({}, () => packages.get({ url: "https://evil.example/x", sha256 }, hosts));
   assert.match(other.error, /not from https:\/\/evil\.example\/x/);
   assert.deepEqual(asked, []);
