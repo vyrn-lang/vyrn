@@ -7189,7 +7189,7 @@ fn resolve_aliases(
                 && crate::prelude::PROTOCOLS.iter().any(|p| p.name == d.name)
                 && asked();
             let generation =
-                || crate::ast::is_gen_handle(d.name) || crate::ast::is_gen_record(d.name);
+                || crate::ast::is_gen_handle(d.name) || crate::prelude::is_gen_record(d.name);
             if bound
                 || (crate::prelude::type_decls().iter()).any(|t| t.name == d.name)
                 || (generation() && asked())

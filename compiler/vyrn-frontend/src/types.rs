@@ -3251,70 +3251,15 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
         // The builtin opaque `Code` and `Name` resolve to themselves; a user
         // declaration wins.
         Type::Named(n) if crate::ast::is_gen_handle(n) && types.decl(n).is_none() => Borrowed(ty),
-        // The builtin record `lex()` returns; a user `type Token` wins.
-        // The builtin record `vyrnModule` and `vyrnType` return; a user's type wins.
-        Type::Named(n) if n == "VyrnNode" && types.decl(n).is_none() => {
-            let field = |name: &str, ty: Type| Field {
-                name: name.to_string(),
-                ty,
-            };
-            Owned(Type::Record(vec![
-                field("rule", Type::string()),
-                field("start", Type::Int),
-                field("stop", Type::Int),
-                field("kids", Type::array(Type::Int)),
-            ]))
-        }
-        // One annotation of a reflected type (`TypeInfo.annotations`). `name` is
-        // its declaration as written and `module` the specifier of that
-        // declaration's module, as `TypeInfo.module` spells one. `member` is the
-        // field, variant or parameter it sits on, `""` for the declaration;
-        // `value` is its record as JSON, or its arguments by parameter name,
-        // which `fromJson` reads; `origin` is where its `@` is.
-        Type::Named(n) if n == "AnnotationInfo" && types.decl(n).is_none() => {
-            let field = |name: &str, ty: Type| Field {
-                name: name.to_string(),
-                ty,
-            };
-            let named = |n: &str| Type::Named(n.into());
-            Owned(Type::Record(vec![
-                field("name", Type::string()),
-                field("module", Type::string()),
-                field("member", Type::string()),
-                field("value", Type::string()),
-                field("origin", named("Origin")),
-            ]))
-        }
-        Type::Named(n) if n == "Token" && types.decl("Token").is_none() => {
-            Owned(Type::Record(vec![
-                Field {
-                    name: "kind".to_string(),
-                    ty: Type::string(),
-                },
-                Field {
-                    name: "text".to_string(),
-                    ty: Type::string(),
-                },
-                Field {
-                    name: "line".to_string(),
-                    ty: Type::Int,
-                },
-                Field {
-                    name: "col".to_string(),
-                    ty: Type::Int,
-                },
-                Field {
-                    name: "start".to_string(),
-                    ty: Type::Int,
-                },
-            ]))
-        }
         Type::Named(n) => match types.decl(n) {
             Some(d) => match types.joined(d) {
                 Some(c) => Borrowed(&c.sum),
                 None => resolve_d(&d.base, types, depth + 1),
             },
-            None => Owned(Type::Unit),
+            None => match crate::prelude::gen_record(n) {
+                Some(d) => Borrowed(&d.base),
+                None => Owned(Type::Unit),
+            },
         },
         Type::Literal(l) => Owned(l.ty()),
         // A union's members share one base.

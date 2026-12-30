@@ -43,20 +43,42 @@ pub const FILE: &str = "<prelude>";
 /// The prelude, parsed once.
 fn prelude() -> &'static Program {
     static PRELUDE: OnceLock<Program> = OnceLock::new();
-    PRELUDE.get_or_init(|| {
+    PRELUDE.get_or_init(|| section(PRELUDE_SRC.split(GEN_SECTION).next().unwrap_or_default()))
+}
+
+/// The types one section of the prelude declares.
+fn section(text: &str) -> Program {
+    let tokens = crate::lexer::lex(text).expect("the prelude lexes");
+    let (mut program, errors) = crate::parser::parse_bare(tokens);
+    assert!(
+        errors.is_empty(),
+        "the prelude does not parse: {}",
+        errors[0].render()
+    );
+    for t in &mut program.type_decls {
+        t.line = 0;
+    }
+    program
+}
+
+/// The first words of the section of [`gen_record`]'s declarations.
+const GEN_SECTION: &str = "// The records only a generator reads.";
+
+/// The declaration of the record `name` that only generation makes or reads, such as
+/// what `lex` answers. No program holds it, so one that does not name it pays nothing.
+pub fn gen_record(name: &str) -> Option<&'static TypeDecl> {
+    static RECORDS: OnceLock<Vec<TypeDecl>> = OnceLock::new();
+    let records = RECORDS.get_or_init(|| {
         let types = &PRELUDE_SRC[..protocols::SECTION];
-        let tokens = crate::lexer::lex(types).expect("the prelude lexes");
-        let (mut program, errors) = crate::parser::parse_bare(tokens);
-        assert!(
-            errors.is_empty(),
-            "the prelude does not parse: {}",
-            errors[0].render()
-        );
-        for t in &mut program.type_decls {
-            t.line = 0;
-        }
-        program
-    })
+        let (_, text) = types.split_once(GEN_SECTION).expect("the section");
+        section(text).type_decls
+    });
+    records.iter().find(|d| d.name == name)
+}
+
+/// Whether [`gen_record`] declares `name`.
+pub fn is_gen_record(name: &str) -> bool {
+    gen_record(name).is_some()
 }
 
 /// Returns the types the compiler puts into every program, the ones builtin

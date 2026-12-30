@@ -3434,7 +3434,7 @@ impl<'a> Checker<'a> {
             {
                 return Err(cerr!(line, GenOnlyType, name = n));
             }
-            Type::Named(n) if crate::ast::is_gen_record(n) && self.decl(n).is_none() => {
+            Type::Named(n) if crate::prelude::is_gen_record(n) && self.decl(n).is_none() => {
                 if !self.frame.borrow().in_gen {
                     return Err(cerr!(line, GenOnlyType, name = n));
                 }
@@ -4127,7 +4127,7 @@ impl<'a> Checker<'a> {
                 // makes or reads one.
                 let mut gen_record = false;
                 crate::loader::type_heads(&f.ty, &mut |n| {
-                    gen_record |= crate::ast::is_gen_record(n) && self.decl(n).is_none()
+                    gen_record |= crate::prelude::is_gen_record(n) && self.decl(n).is_none()
                 });
                 let gen = gen_record || self.gen_only(&f.ty, crate::prelude::type_decls().len());
                 if !(t.line == 0 && gen) {
@@ -6842,10 +6842,9 @@ impl<'a> Checker<'a> {
         if let Some(f) = private.filter(|_| !self.in_derived(scope)) {
             self.field_visible(&Type::Named(name.into()), f, "build", line)?;
         }
-        // A generation record has no declaration; `types::record_fields` states its
-        // fields. A synthesized decoder builds one in generation code
+        // No program declares a generation record; `prelude::gen_record` does. A synthesized decoder builds one in generation code
         // (`vyrn_genwasm`'s `Decoders::materialize`).
-        if decl.is_none() && !(crate::ast::is_gen_record(name) && self.frame.borrow().in_gen) {
+        if decl.is_none() && !(crate::prelude::is_gen_record(name) && self.frame.borrow().in_gen) {
             return self.judged();
         }
         let named = Type::Named(name.into());

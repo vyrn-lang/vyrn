@@ -2896,7 +2896,7 @@ impl<'a> Cx<'a> {
                 // `Code` and `Token` are builtins `resolve` knows without a decl.
                 None if vyrn_frontend::prelude::ambient_type(n).is_some()
                     || vyrn_frontend::ast::is_gen_handle(n)
-                    || vyrn_frontend::ast::is_gen_record(n) => {}
+                    || vyrn_frontend::prelude::is_gen_record(n) => {}
                 None => return Some(format!("the unknown type `{n}`")),
             },
             _ => {}

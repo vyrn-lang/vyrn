@@ -226,6 +226,31 @@ type CodeRun = {
     class: String
 }
 
+// The records only a generator reads.
+// They enter no program: the compiler looks one up by name where a generator
+// writes it, and a program's own type of the name wins (`prelude::gen_record`).
+//
+// `lex(source)` returns the tokens of a source.
+type Token = { kind: String, text: String, line: Int64, col: Int64, start: Int64 }
+
+// `vyrnModule` and `vyrnType` return the nodes of a syntax tree: `kids` are
+// indices of this list, and `start` and `stop` are byte offsets.
+type VyrnNode = { rule: String, start: Int64, stop: Int64, kids: Array<Int64> }
+
+// One annotation of a reflected type (`TypeInfo.annotations`). `name` is its
+// declaration as written and `module` the specifier of that declaration's
+// module, as `TypeInfo.module` spells one. `member` is the field, variant or
+// parameter it sits on, `""` for the declaration; `value` is its record as
+// JSON, or its arguments by parameter name, which `fromJson` reads; `origin`
+// is where its `@` is.
+type AnnotationInfo = {
+    name: String,
+    module: String,
+    member: String,
+    value: String,
+    origin: Origin
+}
+
 // The protocols the compiler gives a meaning, each declared here once: how a
 // type is released (`Owned`), that a value must be disposed of by name
 // (`MustUse`), that a value stays in the scope that made it (`Scoped`), how
