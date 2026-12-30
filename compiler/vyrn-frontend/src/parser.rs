@@ -3145,6 +3145,9 @@ impl<'a> Build<'a> {
             });
         }
         shorter.reverse();
+        if f.writes_await() {
+            shorter.iter_mut().for_each(Function::mark_short);
+        }
         shorter
     }
 
@@ -4276,6 +4279,7 @@ impl<'a> Build<'a> {
                     };
                 }
                 let name = self.ident();
+                let type_args = self.type_args();
                 if !self.eat(&Tok::LParen) {
                     return Expr::Field {
                         id,
@@ -4323,7 +4327,7 @@ impl<'a> Build<'a> {
                     mark: Mark::Plain,
                     name,
                     args,
-                    type_args: Vec::new(),
+                    type_args,
                     line,
                 }
             }
@@ -4466,8 +4470,10 @@ impl<'a> Build<'a> {
             Event::Open(Kind::Tagged, _) => {
                 self.at += 1;
                 let tag = self.ident();
-                let Tok::TemplateStr { parts, exprs } = self.advance() else {
-                    unreachable!("a plain string after a tag is TemplateNoHole")
+                let (parts, exprs) = match self.advance() {
+                    Tok::TemplateStr { parts, exprs } => (parts, exprs),
+                    Tok::Str(s) => (vec![s], Vec::new()),
+                    _ => unreachable!("`tagged` is a string"),
                 };
                 let e = self.tagged_template(tag, parts, &exprs, line);
                 self.at += 1;
@@ -4590,6 +4596,22 @@ impl<'a> Build<'a> {
         }
     }
 
+    /// The type arguments written here, `<A, B>`; none where no `<` opens them.
+    fn type_args(&mut self) -> Vec<Arg> {
+        let mut type_args = Vec::new();
+        if self.at_rule(Kind::TypeArgs) {
+            self.at += 2;
+            loop {
+                type_args.push(self.type_arg());
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            self.at += 2;
+        }
+        type_args
+    }
+
     /// A name and what the grammar matched after it: a `?(`-path, type arguments,
     /// a call, or a struct literal.
     fn ident_expr(&mut self, mut name: String, line: usize, spelled: Id) -> Expr {
@@ -4604,17 +4626,7 @@ impl<'a> Build<'a> {
         if fallible {
             self.at += 3;
         }
-        let mut type_args = Vec::new();
-        if self.at_rule(Kind::TypeArgs) {
-            self.at += 2;
-            loop {
-                type_args.push(self.type_arg());
-                if !self.eat(&Tok::Comma) {
-                    break;
-                }
-            }
-            self.at += 2;
-        }
+        let type_args = self.type_args();
         // `Box<Int64, 4>.of(xs)`: the type is the receiver, as in `Box.of(xs)`,
         // and its arguments go first in the call's.
         let of = (!type_args.is_empty() && self.at_rule(Kind::Folded)).then(|| {
@@ -4766,7 +4778,8 @@ impl<'a> Build<'a> {
 
     /// Desugars a tagged template `tag"a\{e}b"` into
     /// `tag(list([parts..]), list([value(e)..]))`, each value boxed in the built-in
-    /// `Value`. Needs at least one hole.
+    /// `Value`, or in the tag's own type (`ctor::tag_holes`). With no hole the
+    /// second list is `[]`, which takes its type from the tag.
     fn tagged_template(
         &mut self,
         tag: String,
@@ -4790,7 +4803,10 @@ impl<'a> Build<'a> {
             line,
         };
         // `@list` is unlexable, like `@str`.
-        let wrap = |e| Expr::call("@list", vec![e], line);
+        let wrap = |e: Expr| match &e {
+            Expr::ArrayLit { elems, .. } if elems.is_empty() => e,
+            _ => Expr::call("@list", vec![e], line),
+        };
         // The built-in `template` tag yields the `Template` record; any other tag is a
         // call `tag(parts, values)`.
         if tag == "template" {
@@ -5257,17 +5273,20 @@ test \"t\" {{ assert(c(1) == 1) }}"
         (crate::prelude::METHODS.iter()).map(|m| (m.name, m.internal()))
     }
 
-    /// A member that a protocol of the module declares takes a method-form
-    /// builtin's name; a function or an import of that name takes nothing, since a dot
-    /// call never reaches it, nor does a type's own, which the check finds by its receiver.
+    /// A member that a protocol of the module declares takes the name of a builtin
+    /// that gives its receiver back, since the tree of `recv.m(..)` depends on it. No
+    /// other declaration takes a method-form builtin's name: the receiver's type picks
+    /// the callee in the check.
     #[test]
-    fn only_a_member_takes_a_method_builtin_name() {
-        let main =
-            |surface: &str| format!("\nfn main() -> Int64 {{ let y = 1\n return y.{surface}() }}");
+    fn only_a_member_takes_a_rebuilding_builtins_name() {
         for (surface, internal) in methods() {
             if crate::checker::RESERVED.contains(&surface) {
                 continue;
             }
+            let member = match crate::prelude::rebuilds(internal) {
+                true => surface,
+                false => internal,
+            };
             for (item, called) in [
                 (
                     format!("fn {surface}(x: Int64) -> Int64 {{ return x }}"),
@@ -5276,14 +5295,15 @@ test \"t\" {{ assert(c(1) == 1) }}"
                 (format!("import {{ {surface} }} from \"lib\""), internal),
                 (
                     format!("protocol P {{ fn {surface}(self) -> Int64 }}"),
-                    surface,
+                    member,
                 ),
                 (
                     format!("impl T {{ fn {surface}(self) -> Int64 {{ return 1 }} }}"),
                     internal,
                 ),
             ] {
-                let p = parse_src(&(item.clone() + &main(surface)));
+                let main = format!("\nfn main() -> Int64 {{ let y = 1\n return y.{surface}() }}");
+                let p = parse_src(&(item.clone() + &main));
                 assert_eq!(first_call(&p), called, "{item}");
             }
         }

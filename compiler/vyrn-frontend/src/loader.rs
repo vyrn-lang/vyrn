@@ -2720,8 +2720,10 @@ fn load_modules(
     // modules loaded before this loop mention; an injected one does not.
     let mentioning = w.modules.len();
     // A `gen fn`'s mention counts where one may run or be checked: in a
-    // generator's own load, and beside a user's `gen fn`, test or bench.
+    // generator's own load, in a load that gives no std body its stored row, and
+    // beside a user's `gen fn`, test or bench.
     let gens = opts.nest.gen.is_some()
+        || !(std_given(opts) || gives_unrun(opts))
         || (w.modules.iter())
             .filter(|m| !skims(&m.key, &root_key, opts))
             .any(|m| {
@@ -3345,8 +3347,24 @@ impl Bodies {
             return Err(in_key(errors));
         }
         // The parse flattens impl members after the top-level functions.
-        let (short, mut read): (Vec<_>, Vec<_>) =
+        let (mut short, mut read): (Vec<_>, Vec<_>) =
             (program.functions.into_iter()).partition(Function::is_short);
+        // A short function waits where its full one does, which the empty body
+        // does not say.
+        for f in &mut short {
+            let full = crate::ast::full_name(&f.name);
+            let row = (rows.iter().map(|&ri| &self.rows[ri])).find(|r| Some(self.name(r)) == full);
+            let Some(cut) = row
+                .map(|r| &r.cut)
+                .filter(|c| self.source[c.span.clone()].contains("await"))
+            else {
+                continue;
+            };
+            let body = self.parse(cut, &f.type_params).map_err(in_key)?;
+            if body.writes_await() {
+                f.mark_short();
+            }
+        }
         read.sort_unstable_by_key(|f| (f.line, f.col));
         let same = read.len() == rows.len()
             && (read.iter().zip(rows)).all(|(f, &ri)| f.name == self.name(&self.rows[ri]));
@@ -7033,13 +7051,6 @@ fn resolve_aliases(
             if name == ENTRY {
                 continue;
             }
-            // A protocol method name is not a free-function name: `x.m(..)`
-            // parses like `m(x, ..)`, and the checker dispatches it to the impls
-            // and refuses the declaration. Renaming would hide that refusal and
-            // rewrite the module's `w.fetch()` into `fetch__from0(w)`.
-            if method_surface.contains(name) {
-                continue;
-            }
             if name_module_count.get(name).copied().unwrap_or(0) >= 2 {
                 rename_apart(&mut foreign_renames, &m.key, name);
             }
@@ -8352,10 +8363,9 @@ fn link(
         }
         for f in &m.program.functions {
             let Some(c) = &f.foreign else { continue };
-            let named = match c.library == crate::foreign::HOST {
-                true => !outside_std(),
-                false => opts.libraries.contains(&c.library),
-            };
+            // std's own are in its manifest, which the build reads.
+            let named = !outside_std()
+                || (c.library != crate::foreign::HOST && opts.libraries.contains(&c.library));
             if crate::guard!(ForeignLibrary, !named) {
                 let rule = rule!(ForeignLibrary, library = c.library);
                 errors.push(load_error(&m.key, root_key, f.line, rule));
@@ -10784,8 +10794,8 @@ impl BodyVisitMut for ClauseCalls<'_> {
             }
         };
         e.types_mut().for_each(|t| type_heads_mut(t, &mut swap));
-        if let Expr::Call { name, .. } = e {
-            if let Some(m) = map.get(name.as_str()) {
+        if let Expr::Call { name, form, .. } = e {
+            if let Some(m) = map.get(name.as_str()).filter(|_| !form.has_receiver()) {
                 name.clone_from(m);
             }
         }
@@ -10837,9 +10847,10 @@ impl BodyVisitMut for Renamer<'_> {
                 if let CallForm::Protocol(p) = form {
                     self.protocol(p);
                 }
+                // `x.f(..)` never calls the function `f`, so no rename of it applies.
                 let ns_receiver =
                     matches!(args.first(), Some(Expr::Var { name: h, .. }) if self.ns.contains(h));
-                if !ns_receiver && !locals.contains(name) {
+                if !ns_receiver && !form.has_receiver() && !locals.contains(name) {
                     if let Some(r) = renamed(self.map, name) {
                         r.as_ref().clone_into(name);
                     }

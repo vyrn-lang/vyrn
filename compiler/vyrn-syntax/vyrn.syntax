@@ -474,13 +474,12 @@ ForkTail = 'fork' Postfix
 Postfix = r:(Primary many Link until !('?' / '.' / '[' / &('::' ident '.' ident '(')) recover nest)
           (c:'::' p:Ident ^ProtocolCallNoValue(receiver=r, protocol=p)@c)?
 // `t.0` is the first part of a tuple.
-Link = '?' / '.' (int / Ident Args?) / '[' -nostruct(Expr) ']' / '::' Ident '.' Ident Args
+Link = '?' / '.' (int / Ident (&'<' @(TypeArgs &'('))? Args?) / '[' -nostruct(Expr) ']' / '::' Ident '.' Ident Args
 Args = '(' -nostruct(list Expr sep ',' until ')') ')'
 
 Primary = &(ident '->') Lambda
         / !?nostruct &(ident '.' ident '{') NsStruct
         / &(ident nonl string) ( 'vyrn' tagged
-                               / &(ident plainStr) t:ident ^TemplateNoHole(name=t)@t
                                / Tagged )
         / &('forall' ident ':') Forall
         / &(('all' / 'any') '(' ident 'in') Bounded

@@ -3751,7 +3751,7 @@ fn copied_from(body: &Body, n: Name) -> Option<Name> {
 fn written(body: &Body, n: Name) -> bool {
     let stored = vyrn_frontend::core::rows(&body.stmts)
         .any(|(s, _)| matches!(s, St::Store { place, .. } if place.root() == Some(n)));
-    stored || crate::kernel::modifies(&body.stmts, crate::kernel::Root::N(n), &body.names)
+    stored || crate::kernel::modifies(&body.stmts, crate::kernel::Root::N(n), "", &body.names)
 }
 
 /// What the `let` of `r` in `body` binds, where no row stores into `r`.

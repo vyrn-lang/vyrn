@@ -2111,11 +2111,17 @@ pub fn method_builtin(name: &str) -> Option<&'static str> {
 /// `push`, `@copy` to `copy`) for a diagnostic; any other name is returned
 /// unchanged.
 pub fn method_surface(internal: &str) -> &str {
+    surface_of(internal).unwrap_or(internal)
+}
+
+/// The surface spelling of the method-form builtin named `internal`, or `None`
+/// for any other name.
+pub fn surface_of(internal: &str) -> Option<&'static str> {
     let declared = METHODS
         .iter()
         .find(|m| m.internal() == internal)
         .map(|m| m.name);
-    (declared.or_else(|| row_role(internal).map(|role| role.member(0)))).unwrap_or(internal)
+    declared.or_else(|| row_role(internal).map(|role| role.member(0)))
 }
 
 /// The row the role member whose linked name is `f` answers: the impl
@@ -2634,6 +2640,7 @@ mod tests {
     }
 
     /// `build.rs` read each `export intrinsic type` of std as the parser reads it.
+    /// A type that only the modules beside its own may import is no home.
     #[test]
     fn the_type_homes_are_fresh() {
         let mut fresh = Vec::new();
@@ -2649,7 +2656,8 @@ mod tests {
                     .any(|f| crate::ast::owner_of(&f.name).is_some_and(|(o, _)| o == t))
             };
             let declared = (program.type_decls.iter())
-                .filter(|t| t.exported && (ctor(&t.name) || inherent(&t.name)))
+                .filter(|t| t.exported && t.export_to.is_empty())
+                .filter(|t| ctor(&t.name) || inherent(&t.name))
                 .map(|t| (t.name.clone(), format!("std/{stem}")));
             let exported = (program.intrinsic_types.iter()).filter(|t| t.exported);
             fresh.extend(exported.map(|t| (t.name.clone(), format!("std/{stem}"))));
@@ -2674,13 +2682,15 @@ mod tests {
                     let key = crate::types::type_key(&imp.ty).expect("an impl head has a key");
                     let spec = format!("std/{stem}");
                     // `loader::home_mentions` links only the home of a
-                    // receiver's type, so a home implements only its own.
+                    // receiver's type, so a home implements only its own, or
+                    // a protocol it declares, which a program reaches through it.
+                    let declares = program.protocols.iter().any(|p| p.name == imp.protocol);
                     let home = TYPE_HOMES.iter().find(|(t, _)| *t == key);
                     assert!(
-                        home.is_none_or(|(_, s)| *s == spec),
+                        declares || home.is_none_or(|(_, s)| *s == spec),
                         "{spec} implements {key}, another home's type"
                     );
-                    if home.is_none() {
+                    if home.is_none_or(|(_, s)| *s != spec) {
                         continue;
                     }
                     // A member without `self` is reached as `Array.wrap` alone.

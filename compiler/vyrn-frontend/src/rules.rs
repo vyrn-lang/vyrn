@@ -1500,9 +1500,6 @@ rules! {
         record field or an array element of one (`r.xs.push(v)`, \
         `a[i].xs.push(v)`), not a temporary. \
         An entry of a map takes a default: `(m[k] ?? []).push(v)`.";
-    TemplateNoHole { name }
-        "a tagged template `{name}\"..\"` needs at least one `\\{{ }}` \
-        interpolation; use a plain string otherwise";
     UnexpectedToken { found } "unexpected token in expression: {found}";
     InInterpolation { detail } "in interpolation: {detail}";
     InterpolationTrailing { src } "unexpected tokens after interpolation expression `{src}`";

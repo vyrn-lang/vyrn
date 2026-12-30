@@ -2941,12 +2941,6 @@ this `push` has no place to write back to, so it would silently do nothing. Its 
 
 [Example](../compiler/vyrn-cli/tests/check/push_on_a_temporary_is_rejected_not_silently_dropped.vyrn)
 
-## TemplateNoHole
-
-a tagged template `{name}".."` needs at least one `\{{ }}` interpolation; use a plain string otherwise
-
-[Example](../compiler/vyrn-cli/tests/check/row_template_no_hole.vyrn)
-
 ## UnexpectedToken
 
 unexpected token in expression: {found}
@@ -4145,7 +4139,7 @@ a record built from its values takes no type arguments, and `{name}` has some
 
 `{shown}` declares no type parameters, so it takes no type arguments
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_method_call_writes_too_many_type_arguments.vyrn)
 
 ## ReceiverType
 

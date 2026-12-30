@@ -1050,7 +1050,8 @@ pub fn owner_of(name: &str) -> Option<(&str, &str)> {
 }
 
 /// The function that a call of `f` with `n` arguments calls where `f` takes
-/// more: it takes those `n`, and its body passes the next parameter's default.
+/// more: it takes those `n`, and its body passes the next parameter's default. It
+/// waits for `f` where `f` waits.
 /// The parser declares one for each parameter with a default, beside `f`. No
 /// source spells an `@` in a name.
 pub fn short_name(f: &str, n: usize) -> String {
@@ -1998,6 +1999,23 @@ impl Function {
     /// Whether [`short_name`] names the function, which no source declares.
     pub fn is_short(&self) -> bool {
         full_name(&self.name).is_some()
+    }
+
+    /// Whether the body writes `await` ([`Block::writes_await`]), so a call of
+    /// the function waits, unless all it waits for is a function it is given.
+    pub fn writes_await(&self) -> bool {
+        self.body.written().is_some_and(Block::writes_await)
+    }
+
+    /// Marks the call of a function [`short_name`] names, whose full one waits.
+    pub fn mark_short(&mut self) {
+        if let Some(Stmt::Return {
+            value: Some(Expr::Call { mark, .. }),
+            ..
+        }) = self.block_mut().stmts.first_mut()
+        {
+            *mark = Mark::Await;
+        }
     }
 
     /// Returns a function no source spells: line 0, column 0, in the root
@@ -5392,6 +5410,24 @@ impl AstVisit<'_> for Each<'_> {
     }
 }
 
+impl Block {
+    /// Whether the block writes `await` outside a lambda.
+    pub fn writes_await(&self) -> bool {
+        let mut found = false;
+        each_expr(self, &mut |e| {
+            found |= matches!(
+                e,
+                Expr::Call {
+                    mark: Mark::Await,
+                    ..
+                }
+            );
+            !matches!(e, Expr::Lambda { .. })
+        });
+        found
+    }
+}
+
 /// Calls `f` on every expression of `b` before its children, in source order.
 /// `f` returns `false` to skip the expression's children.
 pub fn each_expr(b: &Block, f: &mut dyn FnMut(&Expr) -> bool) {
@@ -5435,6 +5471,10 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
                 form: CallForm::Method,
                 ..
             } if args.first().is_some_and(|recv| (self.1)(name, recv)) => {}
+            // A hole of a tag may be what the tag's own type makes of it.
+            Expr::Call { name, .. } if name == "value" => {
+                self.0.extend(["value", crate::ctor::HOLE]);
+            }
             Expr::Call { name, .. } | Expr::TryConstruct { name, .. } | Expr::Var { name, .. } => {
                 self.0.push(name)
             }

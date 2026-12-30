@@ -108,6 +108,22 @@ fn last(v: &str) -> &str {
     v.lines().last().unwrap_or("")
 }
 
+/// A std gen fn whose name a program spells stays linked, and a load that builds it
+/// links what it calls: `row` of `std/sql` decodes an annotation with `fromJson`.
+#[test]
+fn a_built_std_generator_links_what_it_calls() {
+    let dir = common::scratch("stdgen");
+    let path = dir.join("main.vyrn");
+    let src = "import { sql } from \"std/sql\"\n\
+               fn main() -> Int64 {\n    \
+               let row = sql\"a \\{1}\".values.length\n    \
+               return row - 1\n}\n";
+    std::fs::write(&path, src).expect("write the program");
+    for host in [Host::Check, Host::Report, Host::Emit] {
+        assert_eq!(verdict(&path, host), "ok\n", "{host:?}");
+    }
+}
+
 #[test]
 #[ignore = "checks every corpus root three times; run explicitly: cargo test -p vyrn-cli --test all -- --ignored given::"]
 fn every_given_verdict_is_the_built_one() {

@@ -91,6 +91,7 @@ pull request.
 - An interpolation with two or more pieces allocates its result once (decided on 2026-11-27): one `@concat` row reads every piece, sums the lengths and copies each piece in. A `String` hole is read, not copied; any other hole still renders into a String of its own.
 - A tagged template `tag"..."` calls `tag(parts, values)`. The parts are compile-time literals and `Value` is the closed union `IntVal | StrVal | BoolVal`, so a value can never become structure.
 - A user type in a template hole renders through its `impl Show` and is boxed as `StrVal`. `Value` stays closed, so a tag's `match` covers every kind of value.
+- A tag that needs more than `Value` says so by its own type: the holes of `tag(parts, holes: Array<T>)` are `T.hole(x)` where `T` declares it (`ctor::tag_holes`). The language names no protocol for it, so `std/sql` bounds a hole by `ToSql` and another tag by what it needs.
 
 ### Functions and protocols
 
@@ -158,7 +159,11 @@ pull request.
 - Once-only work at run time is module state. No `once` keyword, because grammar is the most expensive thing to add.
 - `extern fn` is the only way into the wasm host, under the import namespace `vyrn`. On a target with no host, a call traps with `extern \`name\` is not available on this target`; it is never stubbed.
 - A C library is called by `extern "library" fn` and held by `extern "library" type`, an opaque pointer. The word `extern "library"` is the whole mark of trust, so such a declaration is never exported and there is no `unsafe` block. clang holds it to the library's own header, so no binding is generated and none is written twice (measured 2026-12-26: wrong counts, pointer types and lossy integers are refused at the Vyrn line). Callbacks and structs by value go through the project's own C, because each would need a second calling convention.
-- Only the root project's `vyrn.json` names C libraries: a dependency that calls C must be granted it by name.
+- Only the root project's `vyrn.json` names C libraries: a dependency that calls C must be granted it by name. std is no dependency: `std/c/vyrn.json` names the ones it calls, so a program that imports `std/sqlite` writes nothing.
+- The drivers of network databases are Vyrn code over `std/net` and `std/tls`. One pool (`std/wire`) and one way to run a query or a transaction (`std/sqlpool`) serve them, and a driver adds only its protocol, as an impl of `Speaks` and `SpeaksSql`.
+- The Redis commands of all tasks share one connection, taken to the server by a task of their own (`carried` in `std/redis`), not by the first task that asked: a cancelled task would cut off the answers of the others. A command the server may answer late, and more than 64 KiB of commands, get a connection of their own.
+- A driver sends values beside the SQL, as a prepared statement takes them, and never writes one into the text. A connection whose answer was cut off, by a cancelled task or a fault, is closed and not used again.
+- A driver encrypts and verifies unless the host is this machine or the address says otherwise. No address turns off only the verification: a server with its own authority is given by `roots`.
 - A socket is a host wait, not a C call: a C call holds the thread that runs every task.
 - Every wasm export and `vyrn.*` import declares its signature in the `vyrn:exports` custom section. A host reads types from it and never infers them from the ABI.
 - An artifact is an entry plus a target (`native`, `wasi`, `browser`). The target is a capability set; `wasi` and `browser` are the same bytes.
