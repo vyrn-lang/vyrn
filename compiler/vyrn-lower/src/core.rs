@@ -2064,6 +2064,9 @@ struct Frame {
     /// nothing and the back edge repeats no release (`std/html.vyrn`'s
     /// `attrKey`).
     rebinding: bool,
+    /// The `match` or `if` lowered next is a statement: nothing takes its
+    /// value, so each arm is a statement too ([`Builder::discard`]).
+    unused: bool,
     /// Whether the argument position being lowered may keep what it is
     /// handed: `Some(false)` where it provably only borrows, `Some(true)`
     /// where it may store it, `None` outside an argument. Only the lambda
@@ -5180,62 +5183,7 @@ impl<'a> Builder<'a> {
                 if vyrn_frontend::loader::audit_hook(name)
                     && !vyrn_frontend::loader::audit_build(self.program.host.gen) => {}
             Stmt::Expr(e, _) if self.optional_if_let(e, sid, out)? => {}
-            // A part read as a statement takes nothing: the part stays in its
-            // place, and an unnamed receiver is released whole.
-            Stmt::Expr(e, _) if reads_a_part(e) && self.deferred_of(e).is_none() => {
-                let mark = self.frame.after.len();
-                let rhs = Rhs::Read(self.place(e, out)?);
-                out.push(St::Do {
-                    rhs,
-                    line: e.line(),
-                    col: start_col(e),
-                    end: e.end(),
-                    site: sid,
-                });
-                if let Some((r, _, malloc)) = self.frame.pending_receiver.take() {
-                    self.drop_receiver(r, malloc, Vec::new(), out);
-                }
-                self.drop_since(mark, out);
-            }
-            Stmt::Expr(e, _) => {
-                let ty = self.ty_of(e).map_or(Type::Unit, Cow::into_owned);
-                let rhs = self.rhs(e, out)?;
-                // A made layout is built in the place of a name.
-                let made = matches!(
-                    rhs,
-                    Rhs::Make(..)
-                        | Rhs::Call {
-                            kind: Callee::Ctor,
-                            ..
-                        }
-                );
-                if self.owns(&ty) || self.frame.owed.is_some() || made {
-                    let owns = self.owns(&ty);
-                    let t = self.temp(ty, e.line());
-                    self.quote(t, e);
-                    self.body.names[t.index()].value_col = start_col(e);
-                    self.body.names[t.index()].value_span = Span::of(e);
-                    self.bind(t, rhs, out);
-                    if owns && self.discards(e) {
-                        out.push(St::Drop(t, Site::Node(sid), 0, None));
-                    }
-                } else {
-                    // A bare value does nothing: a Unit `match` or `if` yields
-                    // a join no arm writes.
-                    if !matches!(rhs, Rhs::Val(_)) {
-                        out.push(St::Do {
-                            rhs,
-                            line: e.line(),
-                            col: start_col(e),
-                            end: e.end(),
-                            site: sid,
-                        });
-                    }
-                    for t in std::mem::take(&mut self.frame.after_of_rhs) {
-                        out.push(St::Drop(t, Site::None, 0, None));
-                    }
-                }
-            }
+            Stmt::Expr(e, _) => self.discard(e, sid, out)?,
             // The arena owns only what `direct.rs`'s `arena_route` routes into
             // it, and the closing brace is the runtime's, so the body is an
             // ordinary block here.
@@ -5259,18 +5207,83 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
+    /// Lowers `e` as a statement, of node `sid`: nothing takes its value, so a
+    /// value it makes ends here and one it only names stays where it is.
+    fn discard(&mut self, e: &'a Expr, sid: NodeId, out: &mut Vec<St>) -> Result<(), Gap> {
+        // A part, or a name, takes nothing, and an unnamed receiver is released
+        // whole.
+        let named = matches!(e, Expr::Var { name, .. } if self.lookup(name).is_some());
+        if named || (reads_a_part(e) && self.deferred_of(e).is_none()) {
+            let mark = self.frame.after.len();
+            let rhs = Rhs::Read(self.place(e, out)?);
+            out.push(St::Do {
+                rhs,
+                line: e.line(),
+                col: start_col(e),
+                end: e.end(),
+                site: sid,
+            });
+            if let Some((r, _, malloc)) = self.frame.pending_receiver.take() {
+                self.drop_receiver(r, malloc, Vec::new(), out);
+            }
+            self.drop_since(mark, out);
+            return Ok(());
+        }
+        let joins = matches!(e, Expr::Match { .. } | Expr::IfExpr { .. });
+        let ty = self.ty_of(e).map_or(Type::Unit, Cow::into_owned);
+        self.frame.unused = joins;
+        let rhs = self.rhs(e, out)?;
+        // A made layout is built in the place of a name.
+        let made = matches!(
+            rhs,
+            Rhs::Make(..)
+                | Rhs::Call {
+                    kind: Callee::Ctor,
+                    ..
+                }
+        );
+        if !joins && (self.owns(&ty) || self.frame.owed.is_some() || made) {
+            let owns = self.owns(&ty);
+            let t = self.temp(ty, e.line());
+            self.quote(t, e);
+            self.body.names[t.index()].value_col = start_col(e);
+            self.body.names[t.index()].value_span = Span::of(e);
+            // A result that is part of an argument stays its owner's, and so
+            // does module state read whole.
+            let lent = self.lends(e) || matches!(&rhs, Rhs::Val(v) if self.borrows(v));
+            if lent {
+                let info = &mut self.body.names[t.index()];
+                (info.releases, info.borrow) = (false, info.heap);
+            }
+            self.bind(t, rhs, out);
+            let ends = !matches!(e, Expr::Call { name, .. } if self.never_returns(name));
+            if owns && !lent && ends {
+                out.push(St::Drop(t, Site::Node(sid), 0, None));
+            }
+        } else {
+            // A bare value does nothing: a Unit `match` or `if` yields
+            // a join no arm writes.
+            if !matches!(rhs, Rhs::Val(_)) {
+                out.push(St::Do {
+                    rhs,
+                    line: e.line(),
+                    col: start_col(e),
+                    end: e.end(),
+                    site: sid,
+                });
+            }
+            for t in std::mem::take(&mut self.frame.after_of_rhs) {
+                out.push(St::Drop(t, Site::None, 0, None));
+            }
+        }
+        Ok(())
+    }
+
     /// Whether a call of `name` never returns: a stamped `panic`, or an intrinsic that
     /// answers `Never`.
     fn never_returns(&self, name: &str) -> bool {
         name == vyrn_frontend::ast::PANIC_AT
             || (self.program.intrinsics().iter()).any(|f| f.ret == Type::Never && f.name == name)
-    }
-
-    /// Whether a statement's unbound value is this frame's to release right
-    /// after the statement. The caller has checked that the type owns heap.
-    /// Excluded: a lending call, and one that never returns.
-    fn discards(&self, e: &Expr) -> bool {
-        !matches!(e, Expr::Call { name, .. } if self.never_returns(name)) && !self.lends(e)
     }
 
     /// Marks `n`, bound by a `let` of `name`, as a String accumulator where
@@ -6373,12 +6386,14 @@ impl<'a> Builder<'a> {
     }
 
     /// Whether the frame made the value a construct switches on: anything but
-    /// a name or a place. `m[k]` on a `Map` is a place: its `Option<V>`
+    /// a name, a place or a call that hands one of them back. `m[k]` on a `Map` is a place: its `Option<V>`
     /// borrows the entry, so its binders borrow too (#463).
     fn made_scrutinee(&self, e: &'a Expr) -> bool {
         use vyrn_frontend::ast::place_path;
         use vyrn_frontend::project::element_path;
-        place_path(e).is_none() && element_path(e, &self.own.place_names).is_none()
+        place_path(e).is_none()
+            && element_path(e, &self.own.place_names).is_none()
+            && !self.lends(e)
     }
 
     /// The scrutinee of a `match`, `if let` or `?`: the value it switches on,
@@ -6706,6 +6721,7 @@ impl<'a> Builder<'a> {
         else {
             return gap("a scalar `match` that is none", m.line());
         };
+        let unused = std::mem::take(&mut self.frame.unused);
         let line = *line;
         let ty = self.ty_of(m)?.into_owned();
         let sty = self.ty_of(scrutinee)?.into_owned();
@@ -6735,6 +6751,7 @@ impl<'a> Builder<'a> {
             self.alias(&arm.alias);
             let mark = self.frame.scope.len();
             match (&arm.body, res) {
+                (ArmBody::Expr(e), _) if unused => self.discard(e, e.id(), &mut body)?,
                 (ArmBody::Expr(e), Some(res)) => {
                     let v = self.val(e, &mut body)?;
                     let v = self.fit(v, Some(&ty), line, &mut body)?;
@@ -6810,6 +6827,7 @@ impl<'a> Builder<'a> {
         else {
             return gap("a record `match` that is none", m.line());
         };
+        let unused = std::mem::take(&mut self.frame.unused);
         let (line, mid) = (*line, m.id());
         let sty = self.ty_of(scrutinee)?.into_owned();
         let Some((arm, binds)) = self.record_arm(m, &sty, line) else {
@@ -6864,6 +6882,7 @@ impl<'a> Builder<'a> {
         self.alias(&arm.alias);
         let mut yielded = None;
         match (&arm.body, res) {
+            (ArmBody::Expr(e), _) if unused => self.discard(e, e.id(), &mut body)?,
             (ArmBody::Expr(e), Some(res)) => {
                 let v = self.val(e, &mut body)?;
                 let v = self.fit(v, Some(&ty), line, &mut body)?;
@@ -7021,13 +7040,20 @@ impl<'a> Builder<'a> {
 
     /// Makes a refusal about the value `a ?? b` hands on quote it as `a`, the
     /// scrutinee the reader wrote.
-    fn name_success(&mut self, p: &Pattern, binds: &[Name], scrutinee: &Expr) {
+    fn name_success(&mut self, p: &Pattern, binds: &[Name], mut scrutinee: &Expr) {
         let (Pattern::Success(_), [n]) = (p, binds) else {
             return;
         };
         // Only a borrow of heap is ever refused.
         let info = &self.body.names[n.index()];
         if info.borrow && self.owns(&info.ty) {
+            // A call that hands its argument back is that argument.
+            while let Expr::Call { name, args, .. } = scrutinee {
+                match args.first() {
+                    Some(of) if vyrn_frontend::movecheck::hands_back(name) => scrutinee = of,
+                    _ => break,
+                }
+            }
             self.body.names[n.index()].path = self.reader_path(scrutinee);
         }
     }
@@ -9499,6 +9525,7 @@ impl<'a> Builder<'a> {
                 id: _,
             } => {
                 let ty = self.ty_of(e)?.into_owned();
+                let unused = std::mem::take(&mut self.frame.unused);
                 // The plan keys an if-expression's edge rows by the expression.
                 let site = e.id();
                 let res = self.temp(ty.clone(), *line);
@@ -9507,6 +9534,26 @@ impl<'a> Builder<'a> {
                 let held = self.frame.held.len();
                 let mut t = Vec::new();
                 let scope = self.frame.scope.len();
+                if unused {
+                    let Some(eb) = else_branch else {
+                        return gap("an `if` expression without `else`", *line);
+                    };
+                    self.discard(then_branch, then_branch.id(), &mut t)?;
+                    self.edge_drops(site, 0, &mut t)?;
+                    self.frame.scope.truncate(scope);
+                    self.frame.held.truncate(held);
+                    let mut f = Vec::new();
+                    self.discard(eb, eb.id(), &mut f)?;
+                    self.edge_drops(site, 1, &mut f)?;
+                    self.frame.scope.truncate(scope);
+                    out.push(St::If {
+                        cond: c,
+                        then: t,
+                        els: f,
+                        site,
+                    });
+                    return Ok(Rhs::Val(Val::Name(res)));
+                }
                 let tv = self.val(then_branch, &mut t)?;
                 let tv = self.fit(tv, Some(&ty), *line, &mut t)?;
                 let mut aliased = self.alias_out(then_branch, &tv, mark);
@@ -9573,6 +9620,7 @@ impl<'a> Builder<'a> {
                 if matches!(rt, Type::Record(_)) {
                     return self.match_record(e, None, out);
                 }
+                let unused = std::mem::take(&mut self.frame.unused);
                 let mid = e.id();
                 let res = self.temp(ty.clone(), *line);
                 let (sv, consuming) = self.scrutinee(scrutinee, mid, Takes::of(e), out)?;
@@ -9597,6 +9645,7 @@ impl<'a> Builder<'a> {
                     self.name_success(&arm.pattern, &binds, scrutinee);
                     self.alias(&arm.alias);
                     match &arm.body {
+                        ArmBody::Expr(ae) if unused => self.discard(ae, ae.id(), &mut body)?,
                         ArmBody::Expr(ae) => {
                             let v = self.val(ae, &mut body)?;
                             let v = self.fit(v, Some(&ty), *line, &mut body)?;
@@ -14097,7 +14146,7 @@ fn place_frames(
                 continue;
             }
             // An owed release of a temporary has no row to key: the builder
-            // states it (`Builder::discards`, `Builder::drop_receiver`,
+            // states it (`Builder::discard`, `Builder::drop_receiver`,
             // `Builder::drop_since`, `Builder::leave_try`), so one found here
             // is a defect.
             let Some(binding) = info.binding else {

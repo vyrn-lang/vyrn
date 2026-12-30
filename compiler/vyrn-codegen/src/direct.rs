@@ -13679,22 +13679,14 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     if self.core_unit(&info.ty) {
                         continue;
                     }
-                    // `blackBox` of a layout returns the operand's own address, so the name
-                    // takes over the operand's slot, as a rename does.
-                    let barrier = match rhs {
-                        Rhs::Call {
-                            callee, kind, args, ..
-                        } if matches!(
-                            core_builtin(self.cx, callee, *kind),
-                            Some(Spec::Barrier)
-                        ) =>
-                        {
-                            Some(args.as_slice())
+                    // `blackBox` of a layout returns the operand's own address. The slot
+                    // goes to the name that ends last: a name read again keeps its own.
+                    let barrier = self.core_barrier(rhs);
+                    if let Some(x) = barrier {
+                        let end = |m: Name| ends.iter().position(|e| e.contains(&m));
+                        if end(x) <= end(*n) {
+                            self.core_hand_slot(&ends, x, *n);
                         }
-                        _ => None,
-                    };
-                    if let Some([(Arg::Val(Val::Name(x)), _)]) = barrier {
-                        self.core_hand_slot(&ends, *x, *n);
                     }
                     // A temporary the next statement reads once, first, and nothing else reads
                     // stays on the operand stack. Every other name takes a local, in row order,
@@ -17938,23 +17930,21 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         && matches!(self.cx.repr(&info.ty, 0), Ok(Repr::Agg(_)))))
                 && !(!self.annotated_apart(info)
                     && self.lets_of(Name(n as u32)).iter().any(|(b, rhs)| {
-                        self.core_makes( &self.core_made_ty( *b), rhs)
-                                || self.core_agg_call( rhs)
-                                || self.core_take_part( rhs)
-                                || self.core_rebuild( rhs)
-                                || matches!(rhs, Rhs::Call { callee, kind, args, .. }
-                                    if matches!(core_builtin(self.cx, callee, *kind), Some(Spec::Barrier))
-                                        && matches!(args.as_slice(), [(Arg::Val(Val::Name(_)), _)]))
-                                || matches!(rhs, Rhs::Read(vyrn_frontend::core::Place::Elem(s, _))
+                        self.core_makes(&self.core_made_ty(*b), rhs)
+                            || self.core_agg_call(rhs)
+                            || self.core_take_part(rhs)
+                            || self.core_rebuild(rhs)
+                            || self.core_barrier(rhs).is_some()
+                            || matches!(rhs, Rhs::Read(vyrn_frontend::core::Place::Elem(s, _))
                                     if self.core_pulls( s))
                     }))
                 && self.core_alias(Name(n as u32)).is_none()
-                && self.core_copies( Name(n as u32)).is_none()
-                && self.core_renames( Name(n as u32)).is_none()
+                && self.core_copies(Name(n as u32)).is_none()
+                && self.core_renames(Name(n as u32)).is_none()
                 && !self.core_lists().iter().any(|(_, a)| a.index() == n)
                 && !binder[n]
-                && !self.core_walked( Name(n as u32))
-                && !self.core_joins( Name(n as u32))
+                && !self.core_walked(Name(n as u32))
+                && !self.core_joins(Name(n as u32))
             {
                 return false;
             }
@@ -17996,6 +17986,22 @@ impl<'a, 'p> Fn_<'a, 'p> {
             if self.cx.types.get(n.as_str()).is_some_and(|d| d.predicate.is_some()))
     }
 
+    /// The name `blackBox` is given, where `rhs` is a call of it: a layout's
+    /// result is that name's own address.
+    fn core_barrier(&self, rhs: &Rhs) -> Option<Name> {
+        match rhs {
+            Rhs::Call {
+                callee, kind, args, ..
+            } if matches!(core_builtin(self.cx, callee, *kind), Some(Spec::Barrier)) => {
+                match args.as_slice() {
+                    [(Arg::Val(Val::Name(x)), _)] => Some(*x),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
     /// Whether every statement of `ss` is one [`Fn_::core_stmts`] reads.
     /// `bound` holds the names with a place on the path to `ss`: the payload
     /// binders of the arms it is inside, and the names an enclosing list made
@@ -18012,7 +18018,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         St::Let(l, rhs)
                             if matches!(rhs, Rhs::Make(..))
                                 || self.core_ctor(rhs)
-                                || self.core_agg_call(rhs) =>
+                                || self.core_agg_call(rhs)
+                                || self.core_barrier(rhs).is_some() =>
                         {
                             Some((j, *l))
                         }

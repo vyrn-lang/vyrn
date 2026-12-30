@@ -1,0 +1,10 @@
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    let mut name = "Ada"
+    let greet = () -> "hello, " + name
+    name = "Bo"
+    print(greet())
+    print(name)
+    return 0
+}

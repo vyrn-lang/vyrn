@@ -71,7 +71,7 @@ h2, .cards h3 { font-family: var(--sans-d); letter-spacing: -0.02em; font-weight
 }
 
 /* Trimmed to the cap height, so a label sits in the middle of its box whatever the face's ascent. */
-button, .btn, .tabset [role="tab"], .cta, .vx-btn, .find, .theme, .pagemenu > button, .ostabs label { text-box: trim-both cap alphabetic; }
+button, .btn, .tabset [role="tab"], .cta, .find, .theme, .pagemenu > button, .ostabs label { text-box: trim-both cap alphabetic; }
 /* A link styled as a button centres its label the way a <button> does. */
 a.btn { display: inline-flex; justify-content: center; }
 /* A flex button, such as a .jsonly one, centres its label as a block one does. */
