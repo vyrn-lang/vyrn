@@ -64,6 +64,7 @@ export function bindTree(box, parts, ide) {
     field().value = asked;
     if (had && !had.isConnected) field().setSelectionRange(caret, caret);
     filterTree(field().parentElement, asked);
+    if (asked.trim() && !files.length) field().after(Object.assign(document.createElement("p"), { className: "cap", role: "status", textContent: "No file has this in its path." }));
     if (focus !== undefined) (focus === "" ? field() : (rowOf(focus) ?? rowOf(current)))?.focus();
     if (moved) rowOf(current)?.scrollIntoView({ block: "nearest" });
   }
