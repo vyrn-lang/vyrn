@@ -464,10 +464,19 @@ pub fn app_root(start: &Path) -> PathBuf {
     nearest_manifest_dir(start).unwrap_or_else(|| start.to_path_buf())
 }
 
+/// The directories of a project that hold none of its source: build output, and what
+/// another tool or `vyrn vendor` fetched.
+pub const NO_SOURCE: [&str; 3] = ["target", "node_modules", "vyrn_vendor"];
+
+/// Whether a walk of a project enters no directory named `name`: a hidden one, or one of
+/// [`NO_SOURCE`].
+pub fn holds_no_source(name: &str) -> bool {
+    name.starts_with('.') || NO_SOURCE.contains(&name)
+}
+
 /// Appends the files under `dir` whose relative path matches the glob segments
 /// `segs`: `**` is any number of directories, `*` and `?` match within one name.
-/// A directory whose name starts with `.`, `target` and `node_modules` hold no
-/// source and are not entered; symbolic links are not followed, so the walk ends
+/// A directory that [`holds_no_source`] is not entered; symbolic links are not followed, so the walk ends
 /// on any tree. It stops at `cap` files.
 pub fn glob_files(dir: &Path, segs: &[&str], cap: usize, out: &mut Vec<PathBuf>) {
     let Some((first, rest)) = segs.split_first() else {
@@ -490,7 +499,7 @@ pub fn glob_files(dir: &Path, segs: &[&str], cap: usize, out: &mut Vec<PathBuf>)
         let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
             continue;
         };
-        if kind.is_dir() && (name.starts_with('.') || name == "target" || name == "node_modules") {
+        if kind.is_dir() && holds_no_source(&name) {
             continue;
         }
         if *first == "**" {

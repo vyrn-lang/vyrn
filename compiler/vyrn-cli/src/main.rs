@@ -2489,12 +2489,9 @@ fn rel_to(path: &str, base: &str) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
-/// The directories that hold no source of the project's: build output and vendored trees.
-const SKIPPED: &[&str] = &["target", "vendor", "node_modules"];
-
 /// Every file under `dir` with one of the extensions `exts`, or any file when
-/// `exts` is empty, as sorted slash paths. Hidden directories, build output
-/// and vendored trees are skipped: they are not the project.
+/// `exts` is empty, as sorted slash paths. What is not the project's
+/// ([`vyrn_frontend::manifest::holds_no_source`]) is skipped.
 fn files_under(dir: &Path, exts: &[&str]) -> Vec<String> {
     fn walk(dir: &Path, exts: &[&str], out: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -2504,7 +2501,7 @@ fn files_under(dir: &Path, exts: &[&str]) -> Vec<String> {
             let (p, name) = (e.path(), e.file_name());
             let name = name.to_string_lossy();
             if p.is_dir() {
-                if !(name.starts_with('.') || SKIPPED.contains(&&*name)) {
+                if !vyrn_frontend::manifest::holds_no_source(&name) {
                     walk(&p, exts, out);
                 }
             } else if exts.is_empty() || p.extension().is_some_and(|x| exts.iter().any(|e| x == *e))

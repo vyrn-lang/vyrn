@@ -3852,13 +3852,7 @@ fn collect_sources(
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            if name.starts_with('.')
-                || name == "vyrn_vendor"
-                || name == "target"
-                || name == "node_modules"
-                || name == "public"
-                || Some(p.as_path()) == except
-            {
+            if vyrn_frontend::manifest::holds_no_source(&name) || Some(p.as_path()) == except {
                 continue;
             }
             subdirs.push(p);
