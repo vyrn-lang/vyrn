@@ -1,0 +1,89 @@
+kind: pr
+head: small-array-in-std
+base: main
+title: feat(std)!: SmallArray is a std type, and sort compares elements where they lie
+
+## What changed
+
+`SmallArray<T, N>` is ordinary Vyrn now. It lives in `std/smallarray` as a record of two arrays: `near`, up to N elements in the value itself, and `far`, an `Array<T>` on the heap that takes over at the push past N.
+
+```vyrn
+import { SmallArray } from "std/smallarray"
+
+let mut xs: SmallArray<String, 4> = ["a", "b"]
+xs.push("c")
+```
+
+The compiler keeps one primitive under it, `BoundedArray<T, N>`: up to N elements in place, with a length and no heap. A push into a full one stops the program. `Array<Option<T>, N>` does not replace it: the tag doubles the place of an `Int64`, and an element is then not a place to read or write in.
+
+BREAKING CHANGE: a program imports `SmallArray`. Its `push` returns nothing, so pushes do not chain. `(m[k] ?? []).push(v)` changes a map's entry in place for the built-in arrays only (in the backlog for every type).
+
+## What any type gains from it
+
+- A projection picks its place by an `if`, and an array literal builds any type through `FromItems` (`std/set` uses it too).
+- A loop reads the headers its body uses once, and asks once which of two arrays holds the elements.
+- A value that every `return` hands back is built in the caller's storage.
+- A push writes a field back and frees the old block only when the array moved.
+- An `if` over const parameters, such as `if M <= N`, leaves one branch in each instance.
+- `bounded` of `std/inline` moves an inline array into a `BoundedArray` at once, and `heaped` moves a `BoundedArray` to the heap.
+- A push with room runs at its site, and only a growth is a call.
+- A literal is built in the place that the next row stores it in.
+- Each loop of a native build starts on a cache line, and clang joins memory reads.
+
+## A changed rule: `consume` and values without heap
+
+A value of a built-in type that owns no heap and has no release, such as a number, a `Bool` or a `Simd`, is copied when it is passed to a `consume` parameter, so the caller can keep using it. `f(consume n)` still gives it up. A record or a union moves as before, because its declaration may make it a right that is used once.
+
+The rule asks what the type owns and holds no list of names. The only programs it affects are ones that were refused before, for using such a value after passing it. No program that compiled is refused, and none changes what it does.
+
+## Numbers
+
+Against 8933e24f, the branch before this one. Native times are the best of three runs, in ns. These numbers replace the ones in the commit that says BREAKING CHANGE.
+
+| | main's `SmallArray` | this one | plain `Array` |
+|---|---|---|---|
+| made, filled with 3, read, dropped | 16 | 10 | 16 |
+| the same with 8 | 27 | 20 | 42 |
+| the same with 16 | 46 | 45 | 68 |
+| read 16 by index, 64 times | 456 | 230 | 271 |
+| walk 16 with `for`, 64 times | 709 | 229 | 270 |
+| read 200 by index, 64 times | 6,200 | 2,070 | 2,090 |
+| push 17 into one with room for 16 | 54 | 40 | 81 |
+| push 33 | 104 | 105 | 138 |
+| push 128 | 324 | 309 | 365 |
+| push 200 | 504 | 492 | 556 |
+| a literal of 4, made and read | 4.7 | 5.3 | 7 |
+
+A plain `Array` took 686 for 200 pushes before this branch.
+
+Two changes of native builds are behind the reads, and any array gains from them. Clang may now join and hoist memory reads, which wasm2c had forbidden for every load. And each loop starts on a cache line: the walk on main crosses one, and the same loop takes 460 where it does not. Ten benchmark programs, best of 7 for each of the two changes, take 0.95 to 1.02 of their time with the second and 0.87 to 1.07 with the first.
+
+Fuel against main's: push within N 0.75, push past N 0.70, read 1.11 (16 elements) and 1.07 (200), walk 1.18, write 1.05, push and pop 0.99, a literal of 4 1.84.
+
+Memory while running: no heap up to N elements, as before. 200 pushes take 4 blocks either way, with 4,800 bytes in all against 3,840, because an `Array` keeps its length in its block.
+
+Wasm of the 381 examples that build on both: 4,912,439 to 4,903,363 bytes. Programs with a `SmallArray` grow: `smallarray` from 12,080 to 17,052 bytes, `copy` by 1,065, the others by at most 431.
+
+Compiler: `vyrn build site/export.vyrn` makes 1.0% more allocations, `sort` included. 102 of the examples are over 0.1%, the largest `sets` with 4.4%, which now builds `Set` from a literal through `FromItems`.
+
+**Budget.** A literal of 4 takes 0.6 ns more, because its elements are copied once into place. In fuel a literal costs 1.84 times as much, a walk 1.18 and a read 1.11: each asks which of two arrays holds the elements. The heap blocks of a long list are 25% larger.
+
+The compiler's block per built-in name went from 3,382 lines and 748 wasm instructions to 3,485 and 747.
+
+## `sort` compares elements where they lie
+
+This pull request also holds `sort-without-push-back`.
+
+- Native, best of 7, interleaved, on small-array-in-std ace0f16d: 400,000 integers sorted 20 times take 893 ms, down from 1,495 (main 758354ea takes 2,055). 100,000 strings sorted 10 times take 399 ms, down from 462. A merge by index with no proof takes 719 ms, but it needs elements that can be copied.
+- `sort` states what it stated, and the kernel proves it: its result is in order. Ties keep their order, which a test checks at every length up to 60, both ways.
+- A program that sorts can now be trap-free. `ranked` in `examples/knucleotide.vyrn` and `main` in `site/guide/howsort.vyrn` are.
+- The model reads `swapRemove`, `replace`, `reserve` and a reversed order. An instance of a generic function with a proof block keeps no index check that the block proves.
+- Fix: a program that imported a std function with a `proof` block and a longer body read that body as empty.
+
+Compiling allocates 0.14% more for the site's build and 0.19% more for `examples/snocsorted.vyrn` (`Allocs-Budget: 0.2%`).
+
+Fuel falls in all 20 benchmark programs, by both parts together: `sorting` from 2,005 to 1,114 million, `revcomp` from 1.50 to 1.10 million, `huffman` from 535 to 422 million.
+
+## Gates
+
+On the joined tree, with #626 in it: the workspace suite (2,425 tests), the pins, the recorded wasm, the residue and the examples' outputs (154 tests), the editor server (197 tests) and the tests of `site/export.vyrn` (26). Before #626 was joined: the same suite with debug assertions (2,424), std's proofs, fuel, the site's 162 node tests, vyrn-genwasm, web and VS Code. The GPU tests and the slow ignored suites ran before `sort` was joined and are running again. The corpus moves five roots, which the commits name.
