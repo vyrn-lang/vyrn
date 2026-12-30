@@ -4242,6 +4242,10 @@ impl<'a> Builder<'a> {
                     self.refused_stmt(s, out, scope, at, true);
                 }
             }
+            // An `if` whose condition the instance decides leaves one branch. Where that
+            // returns, nothing reaches the statements after it.
+            let left = matches!(s, Stmt::If { cond, .. } if self.decided(cond).is_some())
+                && self::ends(&out[at..], true);
             let members = self.grouped_in(&out[at..], !open.is_empty());
             let (kept, closed): (Vec<_>, Vec<_>) =
                 (open.into_iter()).partition(|(c, ..)| members.iter().any(|(m, ..)| m == c));
@@ -4265,8 +4269,11 @@ impl<'a> Builder<'a> {
                 out.last(),
                 Some(St::Return { .. } | St::Break { .. } | St::Continue { .. } | St::Trap)
             );
-            if ends {
+            if ends || left {
                 open.clear();
+            }
+            if left {
+                break;
             }
         }
         let held = &self.frame.held_groups;
@@ -5242,6 +5249,13 @@ impl<'a> Builder<'a> {
                 line,
                 id: _,
             } => {
+                if let Some(holds) = self.decided(cond) {
+                    return match (holds, else_block) {
+                        (true, _) => self.block(then_block, out),
+                        (false, Some(b)) => self.block(b, out),
+                        (false, None) => Ok(()),
+                    };
+                }
                 let c = self.condition(cond, "if", *line, out)?;
                 let mut t = Vec::new();
                 self.block(then_block, &mut t)?;
@@ -6323,6 +6337,49 @@ impl<'a> Builder<'a> {
         (of.is_numeric() || *of == Type::Bool)
             && !matches!(a, Expr::Consume { .. })
             && self.proto.linear_kind(ty).is_none()
+    }
+
+    /// The value of a condition over the const parameters alone, in an instance that
+    /// solved them: the `if` it decides has one branch there. A condition that names none
+    /// is the program's own text and stays.
+    fn decided(&self, e: &Expr) -> Option<bool> {
+        fn num(b: &Builder, e: &Expr, named: &mut bool) -> Option<i128> {
+            match e {
+                Expr::Int(n, _) => Some(i128::from(*n)),
+                Expr::Var { .. } => match b.const_of(e)? {
+                    Lit::Int(n) => {
+                        *named = true;
+                        Some(i128::from(n))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
+        let mut named = false;
+        let holds = match e {
+            Expr::Var { .. } => match self.const_of(e)? {
+                Lit::Bool(b) => {
+                    named = true;
+                    b
+                }
+                _ => return None,
+            },
+            Expr::Binary { op, lhs, rhs, .. } => {
+                let (a, b) = (num(self, lhs, &mut named)?, num(self, rhs, &mut named)?);
+                match op {
+                    BinOp::Lt => a < b,
+                    BinOp::LtEq => a <= b,
+                    BinOp::Gt => a > b,
+                    BinOp::GtEq => a >= b,
+                    BinOp::Eq => a == b,
+                    BinOp::NotEq => a != b,
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        named.then_some(holds)
     }
 
     /// The constant a read of a const parameter no binding shadows is.
@@ -10378,6 +10435,11 @@ impl<'a> Builder<'a> {
                 id: _,
             } => {
                 let ty = self.ty_of(e)?.into_owned();
+                if let (Some(holds), Some(eb)) = (self.decided(cond), else_branch) {
+                    let taken = if holds { then_branch } else { eb };
+                    let v = self.val(taken, out)?;
+                    return Ok(Rhs::Val(self.fit(v, Some(&ty), *line, out)?));
+                }
                 let unused = std::mem::take(&mut self.frame.unused);
                 // The plan keys an if-expression's edge rows by the expression.
                 let site = e.id();
