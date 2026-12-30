@@ -100,7 +100,6 @@ body:has(.page.play.ide) { display: flex; flex-direction: column; height: 100dvh
 .commit:first-child::after { background: var(--accent); }
 .commit .msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .commit .when { color: var(--muted); font-size: var(--t-key); }
-.filetree .cap { padding: var(--s1) var(--s2); }
 .newname { display: block; width: calc(100% - var(--s2) * 2); margin: 2px var(--s2); border: 1px solid var(--accent); background: var(--paper); color: var(--ink); font: var(--t-code-s)/1.5 var(--mono); padding: 2px 6px; }
 .newname:focus-visible { outline: 0; }
 .idemain { grid-row: 1; grid-column: 4; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
