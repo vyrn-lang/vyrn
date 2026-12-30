@@ -479,12 +479,19 @@ fn bench_corpus_is_exactly_the_bench_bearing_examples() {
         vec![
             "benching".to_string(),
             "binarytrees".to_string(),
+            "brainfuck".to_string(),
+            "calculator".to_string(),
             "contractquery".to_string(),
             "fannkuch".to_string(),
             "fasta".to_string(),
+            "graphsearch".to_string(),
+            "huffman".to_string(),
+            "jsoncoords".to_string(),
             "jsonplace".to_string(),
             "knucleotide".to_string(),
             "langbench".to_string(),
+            "lrucache".to_string(),
+            "matmul".to_string(),
             "membench".to_string(),
             "namedplace".to_string(),
             "nbody".to_string(),
@@ -492,8 +499,10 @@ fn bench_corpus_is_exactly_the_bench_bearing_examples() {
             "revcomp".to_string(),
             "simdbench".to_string(),
             "smallarray".to_string(),
+            "sorting".to_string(),
             "spectralnorm".to_string(),
-            "tryplace".to_string()
+            "tryplace".to_string(),
+            "wordcount".to_string(),
         ],
         "bench corpus drifted"
     );
