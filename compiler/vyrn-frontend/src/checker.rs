@@ -8386,9 +8386,7 @@ impl<'a> Checker<'a> {
                         false => cerr!(line, StaticUnbound, tp = f, name),
                     }
                 })?;
-                if let Some(r) = &mut self.acc.borrow_mut().record {
-                    r.owned.insert(node, callee.clone());
-                }
+                self.note_callee(node, &callee);
                 let call = (args, false);
                 return self.call_declared(&callee, call, written, line, scope, expected, fn_ret);
             }
@@ -8455,6 +8453,7 @@ impl<'a> Checker<'a> {
 
     /// Records that the call `node` calls `callee`, which its name does not say.
     fn note_callee(&self, node: NodeId, callee: &str) {
+        self.dispatch([callee.to_string()]);
         if let Some(r) = &mut self.acc.borrow_mut().record {
             r.owned.insert(node, callee.to_string());
         }
@@ -11683,6 +11682,9 @@ struct FenceCx<'p> {
     globals: HashSet<String>,
     through: &'p HashSet<NodeId>,
     impls_called: HashMap<&'p str, Vec<Name>>,
+    /// The functions of no type and no protocol, which a dot call of their
+    /// name does not reach. What it reaches is in `impls_called`.
+    plain: HashSet<&'p str>,
 }
 
 impl<'p> FenceCx<'p> {
@@ -11708,13 +11710,19 @@ impl<'p> FenceCx<'p> {
             globals: program.globals.iter().map(|g| g.name.clone()).collect(),
             through,
             impls_called,
+            plain: (program.functions.iter())
+                .filter(|f| !f.is_extern && crate::ast::owner_of(&f.name).is_none())
+                .map(|f| f.name.as_str())
+                .collect(),
         }
     }
 
     /// The fence's row of `f`, whose body is `body`. Its calls are sorted, so
     /// the reason and the chain a sentence prints do not hang on hash order.
     fn row(&self, f: &Function, body: &Block) -> Fenced {
-        let mut calls: Vec<Name> = fn_calls(body, self.through).into_iter().collect();
+        let mut calls: Vec<Name> = fn_calls(body, self.through, &self.plain)
+            .into_iter()
+            .collect();
         calls.sort_unstable();
         let impure = match touches_globals(&f.params, body, &self.globals) {
             true => Some("reads or writes module state".to_string()),
@@ -12008,9 +12016,13 @@ fn init_restrictions(
 crate::body_scope_descent!(BodyVisit, body_block, body_stmt, body_expr);
 
 /// Collects the names a call or a `try`-construct reaches, except each call
-/// node in `.1`. A call inside a lambda counts for the enclosing function, its
-/// monomorphization site.
-struct Calls<'a>(&'a mut HashSet<Name>, &'a HashSet<NodeId>);
+/// node in `.1`, and each dot call of a name in `.2`. A call inside a lambda
+/// counts for the enclosing function, its monomorphization site.
+struct Calls<'a>(
+    &'a mut HashSet<Name>,
+    &'a HashSet<NodeId>,
+    &'a HashSet<&'a str>,
+);
 
 impl BodyVisit<'_> for Calls<'_> {
     const SCOPED: bool = false;
@@ -12018,6 +12030,11 @@ impl BodyVisit<'_> for Calls<'_> {
     fn expr(&mut self, e: &Expr, _: &HashSet<String>) -> bool {
         match e {
             Expr::Call { .. } if self.1.contains(&e.id()) => {}
+            Expr::Call {
+                form: CallForm::Method,
+                name,
+                ..
+            } if self.2.contains(name.as_str()) => {}
             Expr::Call { name, .. } | Expr::TryConstruct { name, .. } => {
                 self.0.insert(name.into());
             }
@@ -12030,11 +12047,11 @@ impl BodyVisit<'_> for Calls<'_> {
 /// Returns every function name called anywhere in `b`. `through` is the
 /// check's [`StoredFnEffects::through`]: a call the checker resolved through
 /// a binding reaches no function. An empty `through` counts every call by its
-/// name.
-pub fn fn_calls(b: &Block, through: &HashSet<NodeId>) -> HashSet<Name> {
+/// name. `plain` names functions no dot call reaches.
+pub fn fn_calls(b: &Block, through: &HashSet<NodeId>, plain: &HashSet<&str>) -> HashSet<Name> {
     let mut out = HashSet::new();
     let mut locals = HashSet::new();
-    body_block(b, &mut locals, &mut Calls(&mut out, through));
+    body_block(b, &mut locals, &mut Calls(&mut out, through, plain));
     out
 }
 
