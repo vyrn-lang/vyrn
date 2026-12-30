@@ -13829,6 +13829,17 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     }
                     let ty = self.core_made_ty(*n);
                     let r = self.cx.repr(&ty, line)?;
+                    if self.core_made_in(ss, i) {
+                        let St::Store { place, .. } = &ss[i + 1] else {
+                            return internal("a value made in no place", line);
+                        };
+                        let (_, off) = self.core_addr(m, b, place, line)?;
+                        self.core_step(b, off);
+                        let a = b.local(ValType::I32);
+                        b.ins(&Instruction::LocalSet(a));
+                        self.core_make(m, b, Dest::Addr(a, 0), &ty, rhs, taken, line)?;
+                        continue;
+                    }
                     if let (Repr::Scalar(v), Rhs::Make(Ctor::Array, vs), Some(inner)) =
                         (&r, rhs, self.cx.resolve(&ty).array_of())
                     {
@@ -14214,6 +14225,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     ..
                 } if (self.core_place(*x))
                     .is_some_and(|p| Some(p.0) == self.core_place(*t).map(|q| q.0)) => {}
+                // The value the row before made in this place.
+                St::Store { .. } if i > 0 && self.core_made_in(ss, i - 1) => {}
                 // The array a push took out of this field: a push that did not move it leaves
                 // the field's word as it is.
                 St::Store { place, line, .. } if self.core_puts_back(ss, i) => {
@@ -19328,6 +19341,39 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
         };
         (t == v && back && self.core_rebuild(rhs)).then_some((*r, *t))
+    }
+
+    /// Whether `ss[i]` makes a layout of scalars alone that the next row stores into a field
+    /// or a name holding nothing to release, so it is built there. No part reads the place, and
+    /// none stops the program once the first is written.
+    fn core_made_in(&self, ss: &[St], i: usize) -> bool {
+        let St::Let(n, Rhs::Make(Ctor::Array, vs)) = &ss[i] else {
+            return false;
+        };
+        let Some(St::Store {
+            place,
+            value: Val::Name(v),
+            releases: false,
+            ..
+        }) = ss.get(i + 1)
+        else {
+            return false;
+        };
+        let names = &self.body().names;
+        let ty = &names[n.index()].ty;
+        let scalar = |v: &Val| match v {
+            Val::Lit(_) => true,
+            Val::Name(p) => matches!(self.cx.repr(&names[p.index()].ty, 0), Ok(Repr::Scalar(_))),
+        };
+        v == n
+            && self.core_w.reads[n.index()] == 1
+            && fixed(place)
+            && !matches!(place, vyrn_frontend::core::Place::Name(x) if self.core_flat(x) || self.core_joins(*x))
+            && matches!(self.cx.repr(ty, 0), Ok(Repr::Agg(_)))
+            && self
+                .core_place_ty(place)
+                .is_some_and(|t| self.core_as_is(ty, &t))
+            && vs.iter().all(scalar)
     }
 
     /// Whether `ss[i]` puts an `Array` back in the field a `take` left it from, right after a
