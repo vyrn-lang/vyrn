@@ -26,6 +26,9 @@ impl<T: Named, N: UInt32> Named for Grid<T, N> {
     }
 }
 
+// An alias is what it names.
+type Small = Int32
+
 fn of<T: Named>() -> String {
     return T.name()
 }
@@ -33,6 +36,7 @@ fn of<T: Named>() -> String {
 fn main() -> Int64 {
     print(of<Int8>())
     print(of<Int64>())
+    print(of<Small>())
     print(of<Grid<String, 3>>())
     print(of<Grid<Grid<Int16, 2>, 9>>())
     return 0

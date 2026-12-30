@@ -468,18 +468,21 @@ impl Impls {
     /// The linked name of the static member `name`, one with no `self`, of
     /// the impl of the type `b`, or of the constructor `b`'s head, and what
     /// `b` fixes of that impl's own parameters: `N` of `Int<N>` for `Int8`.
-    pub fn static_member(&self, b: &Bound, name: &str) -> Option<(String, HashMap<String, Bound>)> {
-        let key = match b {
-            Bound::Type(ty) => type_key(ty)?,
-            Bound::Ctor(c) => type_key(&Type::App(c.head.clone(), crate::ast::Args::NONE))?
-                .into_owned()
-                .into(),
+    pub fn static_member(
+        &self,
+        b: &Bound,
+        name: &str,
+        decls: &dyn Decls,
+    ) -> Option<(String, HashMap<String, Bound>)> {
+        let on = match b {
+            Bound::Type(ty) => self.read_as(ty, decls, name, None)?,
+            Bound::Ctor(c) => Cow::Owned(Type::App(c.head.clone(), crate::ast::Args::NONE)),
             _ => return None,
         };
-        let imp = self.statics(&key, name).next()?;
+        let imp = self.statics(&type_key(&on)?, name).next()?;
         let mut fixed = HashMap::new();
-        if let Bound::Type(ty) = b {
-            solve_param(&imp.ty, ty, &mut fixed);
+        if let Bound::Type(_) = b {
+            solve_param(&imp.ty, &on, &mut fixed);
         }
         Some((imp.member(name)?, fixed))
     }

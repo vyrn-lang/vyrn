@@ -11331,9 +11331,8 @@ impl<'a> Builder<'a> {
     /// The impl member `f.name(..)` calls in this instance: the static
     /// member `name` of the impl of the constructor `f` is bound to.
     fn static_member(&self, f: &str, name: &str) -> Option<(String, HashMap<String, Bound>)> {
-        self.program
-            .impls
-            .static_member(self.statics?.get(f)?, name)
+        let b = self.statics?.get(f)?;
+        (self.program.impls).static_member(b, name, self.proto.types())
     }
 
     /// Whether the program declares `f` as a non-generic function.

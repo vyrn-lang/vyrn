@@ -828,7 +828,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             }
             _ => apply_arg(&Bound::Type(Type::Param(f.into())), &self.chain),
         };
-        let Some((callee, on)) = self.impls.static_member(&fixed, name) else {
+        let Some((callee, on)) = self.impls.static_member(&fixed, name, self.decls) else {
             return;
         };
         let Some(target) = self.functions.iter().find(|g| g.name == callee) else {
