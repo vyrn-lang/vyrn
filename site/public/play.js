@@ -76,15 +76,20 @@ export function mountPlay(root, opts = {}) {
       others: async (api) => [...(await api.exports(project())).items, ...(await fromStd())],
     });
 
-  function showDiags(diags) {
-    // A diagnostic in another tab is listed with its place, unanchored here.
-    const here = project().path || "play.vyrn";
-    diags = diags && diags.map((d) => (d.file && d.file !== here ? { ...d, line: 0, col: 0, message: `${d.file}:${d.line}:${d.col}: ${d.message}` } : d));
-    showDiagnostics(diagPane, diags, caretToLine);
-    (ide ? ide.intelAt(srcHost()) : intel).problems(diags ?? []);
+  // The diagnostics of the tab `path`, those of the tab in sight without a file: only they are marked in its text.
+  const here = () => project().path || "play.vyrn";
+  const from = (diags, path) => diags?.map((d) => ({ ...d, file: (d.file ?? path) === here() ? null : (d.file ?? path) }));
+  function showDiags(diags, path = here()) {
+    diags = from(diags, path);
+    showDiagnostics(diagPane, diags, goTo);
+    (ide ? ide.intelAt(srcHost()) : intel).problems((diags ?? []).filter((d) => !d.file));
   }
 
   const caretToLine = (line) => reveal(srcHost(), line, 1, 1);
+  function goTo(d) {
+    if (ide && d.file) ide.open(d);
+    else if (d.line > 0) caretToLine(d.line);
+  }
 
   let checking = false;
   let checkAgain = false;
@@ -242,21 +247,33 @@ export function mountPlay(root, opts = {}) {
 
   async function run() {
     if (!(await starts())) return;
+    if (ide) ide.showPane("output");
     say(outPane, "…", "dim");
     const src = srcHost().value;
-    runInWorker(src, stdin ? stdin.value : "", project(), play, {
+    const own = here();
+    const { path } = await play.main(src, project()).catch(() => ({ path: own }));
+    if (!path) {
+      say(outPane, "No file of this project declares a main function, so there is nothing to run.", "dim");
+      finish("Nothing to run");
+      return;
+    }
+    const text = path === own ? src : ide.contentOf(path);
+    runInWorker(text, stdin ? stdin.value : "", { ...project(), path }, play, {
       done: (r) => {
         if (r.exitCode === undefined) {
-          say(outPane, "This program did not compile.", "dim");
+          say(outPane, (path === own ? "This program" : path) + " did not compile.", "dim");
+          const list = document.createElement("div");
+          outPane.append(list);
+          showDiagnostics(list, from(r.diagnostics, path), goTo);
           // The diagnostics describe the text that ran; a newer edit gets a check of its own.
-          if (srcHost().value === src) showDiags(r.diagnostics);
+          if (srcHost().value === src) showDiags(r.diagnostics, path);
           else recheck();
           finish("Did not compile");
           return;
         }
         showRun(outPane, r);
         recheck();
-        finish("Ran");
+        finish(path === own ? "Ran" : `Ran ${path}`);
       },
       fail: (error, label) => {
         say(outPane, error, "stderr");

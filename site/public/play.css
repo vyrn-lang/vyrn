@@ -1,9 +1,9 @@
 .page.play.ide > * { grid-column: 1 / 13; }
 .idecompact { --mast: 40px; }
-.masthead { transition: min-height 260ms var(--expo), padding-block 260ms var(--expo); }
+#root:has(.page.play.ide) .masthead { transition: min-height 260ms var(--expo), padding-block 260ms var(--expo); }
 .idewrap { transition: height 260ms var(--expo); }
 @media (prefers-reduced-motion: reduce) {
-  .masthead, .idewrap { transition: none; }
+  #root:has(.page.play.ide) .masthead, .idewrap { transition: none; }
 }
 .idecompact .masthead { min-height: var(--mast); padding-block: 2px; }
 .idecompact .masthead a,
@@ -37,9 +37,9 @@
 .railbtn[data-ico]::before { width: 20px; height: 20px; }
 .railbtn:hover { color: var(--ink); }
 .railbtn[aria-pressed="true"] { color: var(--ink); background: color-mix(in oklab, var(--ink) 9%, transparent); }
-.badge { font: var(--t-key)/1 var(--mono); }
+.iderail .badge { font: var(--t-key)/1 var(--mono); }
 .railbtn .badge { position: absolute; right: 1px; bottom: 1px; min-width: 9px; padding: 2px 3px; border-radius: 8px; background: var(--accent); color: var(--paper); font-size: var(--t-tick); text-align: center; }
-.badge[hidden] { display: none; }
+.idewrap .badge[hidden] { display: none; }
 .ideside { grid-row: 1 / 4; grid-column: 2; display: flex; flex-direction: column; min-width: 0; }
 .view { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-bottom: var(--s2); display: flex; flex-direction: column; }
 .view[hidden] { display: none; }

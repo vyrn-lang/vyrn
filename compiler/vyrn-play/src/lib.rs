@@ -7,7 +7,7 @@
 //! `vyrn-lsp` serves, the last three at a 1-based line and char column. [`play_std_exports`],
 //! [`play_exports`] and [`play_import`] are what it could import and how, and
 //! [`play_references`], [`play_definition`],
-//! [`play_rename`], [`play_format`], [`play_tests`], [`play_test`] and
+//! [`play_rename`], [`play_format`], [`play_main`], [`play_tests`], [`play_test`] and
 //! [`play_why`] are its find references, go to definition and rename, `vyrn fmt`, `vyrn test`
 //! and `vyrn why`. `site/public/play-worker.js` runs the
 //! module with `web/wasi-min.js`; this crate cannot, because it is one. `std/`
@@ -813,6 +813,42 @@ fn grammar_check_json(src: &str) -> String {
 
 /// The program as a wasm module from the direct backend, or the diagnostics of
 /// one that did not compile. Warnings are left to `play_check`.
+/// The tab a run of the one being read starts in, `{"path"}`: itself when it
+/// declares `main`, otherwise one that does, in its own folder first and then in
+/// the fewest folders. `{}` when no tab declares it. A text that does not lex is
+/// itself, because compiling it says why.
+#[no_mangle]
+pub extern "C" fn play_main(src_len: usize, project_len: usize) -> usize {
+    with_project(src_len, project_len, |src, project| {
+        main_tab(src, project)
+            .map_or("{}".to_string(), |path| {
+                format!("{{\"path\":{}}}", json_str(path))
+            })
+            .into_bytes()
+    })
+}
+
+fn main_tab<'a>(src: &str, project: &'a Project) -> Option<&'a str> {
+    let declares = |text: &str| {
+        let tokens = lexer::lex(text).ok()?;
+        let program = parser::parse_accum(tokens).0;
+        Some(program.functions.iter().any(|f| f.name == "main"))
+    };
+    let root = project.root();
+    if declares(src).unwrap_or(true) {
+        return Some(root);
+    }
+    let folder = |path: &'a str| path.rsplit_once('/').map_or("", |(dir, _)| dir);
+    (project.files.iter())
+        .filter(|(path, _)| path != root && path.ends_with(".vyrn"))
+        .filter(|(_, text)| declares(text) == Some(true))
+        .map(|(path, _)| path.as_str())
+        .min_by_key(|path| {
+            let away = folder(path) != folder(root);
+            (away, path.matches('/').count(), *path)
+        })
+}
+
 fn compile_result(src: &str, project: &Project) -> Vec<u8> {
     module_or_diags(src, project, |program, world| {
         vyrn_codegen::direct::compile(program, world)

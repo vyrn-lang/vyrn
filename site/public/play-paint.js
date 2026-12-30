@@ -103,7 +103,8 @@ export const painter = (ed, read) => async () => {
   if (spans) ed.show(text, { spans });
 };
 
-export function showDiagnostics(pane, diags, pickLine) {
+// Lists `diags` in `pane`, and `go` hears the one that is pressed.
+export function showDiagnostics(pane, diags, go) {
   pane.textContent = "";
   if (!diags || !diags.length) {
     pane.hidden = true;
@@ -115,15 +116,16 @@ export function showDiagnostics(pane, diags, pickLine) {
     row.className = "diag " + d.severity;
     const where = document.createElement("span");
     where.className = "at";
-    where.textContent = d.col > 0 ? `${d.line}:${d.col}` : String(d.line);
-    row.append(where, document.createTextNode(d.message));
+    where.textContent = (d.file ? d.file + ":" : "") + (d.col > 0 ? `${d.line}:${d.col}` : String(d.line));
+    if (d.line > 0) row.append(where);
+    row.append(document.createTextNode(d.message));
     if (d.note) {
       const note = document.createElement("span");
       note.className = "note";
       note.textContent = d.note;
       row.append(note);
     }
-    row.addEventListener("click", () => pickLine(d.line));
+    row.addEventListener("click", () => go(d));
     pane.append(row);
   }
   pane.hidden = false;

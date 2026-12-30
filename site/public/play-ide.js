@@ -1304,6 +1304,8 @@ export function mountIde(root, core) {
       return parts && name ? JSON.parse(parts.inksJson(name, text)) : null;
     },
     srcHost: () => focusedG.input,
+    open,
+    contentOf,
     intelAt: (ed) => groupIn(ed).intel,
     outline(ed, symbols) {
       groupIn(ed).symbols = symbols;
