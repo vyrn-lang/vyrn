@@ -55,6 +55,13 @@ test("every host's own address of a file is a link it reads back", () => {
   }
 });
 
+test("a file's address keeps the branch of the link, and names the commit if the link has none", async () => {
+  const pages = { [TREES + "fix?recursive=1"]: new Response("", { status: 404 }), [TREES + "fix%2Fa?recursive=1"]: listOf(["x y", "z"]), [TREES + "HEAD?recursive=1"]: listOf(["z"]) };
+  const opened = async (link) => (await served(pages, () => Repo.open(linkOf(hosts, link))))[0];
+  assert.equal((await opened("https://github.com/o/r/blob/fix/a/z")).address("x y"), "https://github.com/o/r/blob/fix/a/x%20y");
+  assert.equal((await opened("https://github.com/o/r")).address("z"), "https://github.com/o/r/blob/c0ffee1234/z");
+});
+
 test("a branch with a slash ends where the host knows it", async () => {
   const [it, asked] = await served({ [TREES + "fix%2Fa?recursive=1"]: listOf(["b/x.vyrn", "y"]) }, () => Repo.open(linkOf(hosts, "https://github.com/o/r/blob/fix/a/b/x.vyrn")));
   assert.deepEqual([it.at.path, it.folder, it.first], ["b/x.vyrn", "b/", "b/x.vyrn"]);

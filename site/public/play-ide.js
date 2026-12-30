@@ -151,7 +151,7 @@ export function mountIde(root, core) {
   function touch() {
     if (!stored) {
       stored = true;
-      history.replaceState(null, "", location.pathname);
+      showAddress();
     }
     persist();
   }
@@ -305,6 +305,7 @@ export function mountIde(root, core) {
   function syncChrome() {
     projectBtn.querySelector("span").textContent = project.name;
     showPageLink();
+    showAddress();
     projectBtn.title = stored ? "Stored in this browser" : "Stored in this browser once you change it";
     drawCrumbs(crumbs, focusedG.active);
     if (kindEl) named(kindEl, focusedG.active, languageOf(focusedG.active));
@@ -322,6 +323,22 @@ export function mountIde(root, core) {
     pageLink.href = from.page(focusedG.active);
     pageLink.lastElementChild.textContent = `Open on ${from.host.name}`;
     pageLink.title = pageLink.href;
+  }
+
+  const bare = (url) => url.replace("https://", "");
+  // Puts `hash` in the page's address. `copy` is the stored project it stands for, which a reload opens. Another tab
+  // opens what the address says.
+  const setAddress = (hash, copy) => history.replaceState({ ...history.state, copy }, "", hash ? "#" + hash : location.pathname);
+  // The address of the page is the link to the repository's file in sight.
+  function showAddress() {
+    const from = repo();
+    if (!from) return stored && setAddress("");
+    // Only this link holds the edits of a shared copy that the reader has not changed.
+    if (!stored && location.hash.startsWith("#p=")) return;
+    const name = focusedG.active;
+    const own = !from.known.has(name) && project.files.has(name);
+    const url = from.known.has(name) && name !== from.first ? from.address(name) : project.from;
+    setAddress(own ? "" : "open=" + bare(url), stored ? project.id : undefined);
   }
 
   // Shows `name` in the group: a file's text in its editor, or a page in its place.
@@ -1295,7 +1312,7 @@ export function mountIde(root, core) {
     openProject(p, false, edits?.open ?? found.first ?? undefined);
     if (link.line && gA.active === found.at.path) reveal(gA.input, link.line, 1, 1);
     if (gA.active === WELCOME) run.files();
-    if (!edits) history.replaceState(null, "", "#open=" + bare(link.url));
+    if (!edits) setAddress("open=" + bare(link.url));
     if (found.cut) say(`${found.host.name} did not list every file, so some may be missing here.`);
     else if (why) say(why);
     bringFolder();
@@ -1324,7 +1341,7 @@ export function mountIde(root, core) {
     const p = newProjectOf(e.title, e.files.map((f) => [f.name, f.text]), { from: id, stdin: e.stdin });
     begin(p);
     openProject(p, false);
-    history.replaceState(null, "", "#example=" + id);
+    setAddress("example=" + id);
   }
   async function openNew() {
     const taken = new Set(store.rows().map((r) => r.name));
@@ -1444,7 +1461,6 @@ export function mountIde(root, core) {
     listChanges();
   });
 
-  const bare = (url) => url.replace("https://", "");
   const shareHash = () => {
     const from = repo();
     const open = isPage(focusedG.active) ? null : focusedG.active;
@@ -1533,6 +1549,8 @@ export function mountIde(root, core) {
     const address = linked ? linked.repo : /^#open=(.+)$/.exec(location.hash)?.[1];
     if (address) {
       openProject(newProjectOf("No project"), false, WELCOME);
+      const copy = history.state?.copy;
+      if (!linked && copy && store.has(copy)) return openStored(copy);
       return openRepository(address, linked ? { edits: { files: linked.files, gone: linked.gone ?? [], open: linked.open } } : {});
     }
     const example = /^#example=([\w-]+)$/.exec(location.hash)?.[1];

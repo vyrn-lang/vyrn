@@ -15,14 +15,15 @@ const KEEP = "vyrn.play.repo ";
 
 export class RepoError extends Error {}
 
+const encoded = (path) => path.split("/").map(encodeURIComponent).join("/");
 const fill = (template, values) =>
-  template.replace(/\{(\+?)(\w+)\}/g, (_, plus, name) => (plus ? values[name].split("/").map(encodeURIComponent).join("/") : encodeURIComponent(values[name])));
+  template.replace(/\{(\+?)(\w+)\}/g, (_, plus, name) => (plus ? encoded(values[name]) : encodeURIComponent(values[name])));
 
 const literal = (text) => text.replace(/[.*+?^$()|[\]\\]/g, "\\$&");
 const patternOf = (host, link) => new RegExp("^" + literal(link).replace("{repo}", `(?<repo>${host.repo})`).replace("{rest}", "(?<rest>.+)") + "$");
 
 // What the address `text` names: `{url, host, repo, rest, line}`, with no `host` for one that no host of `hosts` has, and
-// null for no address.
+// null for no address. `form` is the one of the host's `links` it was read by.
 export function linkOf(hosts, text) {
   let url;
   try {
@@ -45,7 +46,7 @@ export function linkOf(hosts, text) {
   if (!host) return none;
   for (const link of [...host.links, "{repo}.git", "{repo}"]) {
     const found = patternOf(host, link).exec(path)?.groups;
-    if (found) return { url: url.href, host, repo: found.repo, rest: found.rest ?? "", line: Number(/^#L(\d+)/.exec(url.hash)?.[1] ?? 0) };
+    if (found) return { url: url.href, host, repo: found.repo, rest: found.rest ?? "", form: link, line: Number(/^#L(\d+)/.exec(url.hash)?.[1] ?? 0) };
   }
   return none;
 }
@@ -110,30 +111,32 @@ async function listing(host, repo, ref) {
 }
 
 export class Repo {
-  // `at` is `{host, repo, commit, path}`: the host's name, the commit whose files these are, and the file or folder the
-  // link named. It is what a stored project holds.
+  // `at` is `{host, repo, commit, path, root}`: the host's name, the commit whose files these are, the file or folder the
+  // link named, and the start of the link up to its branch, or "" for one that names none. It is what a stored project
+  // holds.
   constructor(host, at, { files, cut }, keep) {
     Object.assign(this, { host, at, files, cut, keep, known: new Set(files), asked: new Map(), running: 0, waiting: [] });
   }
 
   // Opens what `link` names.
   static async open(link) {
-    const { host, repo, rest } = link;
+    const { host, repo, rest, form } = link;
     const parts = rest ? rest.split("/") : ["HEAD"];
     for (let n = 1; n <= Math.min(parts.length, REF_PARTS); n++) {
       const [ref, path] = [parts.slice(0, n).join("/"), parts.slice(n).join("/")];
+      const root = rest ? form.replace("{repo}", encoded(repo)).replace("{rest}", encoded(ref)) : "";
       let found;
       try {
         found = await listing(host, repo, ref);
       } catch (err) {
-        const alone = err.limit && path ? await Repo.#alone(host, { host: host.name, repo, commit: ref, path }) : null;
+        const alone = err.limit && path ? await Repo.#alone(host, { host: host.name, repo, commit: ref, path, root }) : null;
         if (alone) return alone;
         throw err;
       }
       if (!found) continue;
       const keep = await keeperOf(`${host.site} ${repo} ${found.commit}`);
       await keep.put(Repo.#listUrl(host, repo, found.commit), new Response(JSON.stringify(found)));
-      const it = new Repo(host, { host: host.name, repo, commit: found.commit, path }, found, keep);
+      const it = new Repo(host, { host: host.name, repo, commit: found.commit, path, root }, found, keep);
       if (path && !it.known.has(path) && !found.files.some((f) => f.startsWith(path + "/"))) throw new RepoError(`${repo} has no ${path} at ${ref}.`);
       return it;
     }
@@ -178,6 +181,11 @@ export class Repo {
   // The address of the file or the folder at `path` in this commit.
   place(path) {
     return this.host.site + "/" + fill(this.host.page, { ...this.at, path });
+  }
+
+  // The address of the file at `path` as the link that was opened writes it, with its branch.
+  address(path) {
+    return this.at.root ? `${this.host.site}/${this.at.root}/${encoded(path)}` : this.place(path);
   }
 
   // The text of the file at `path`, or null for one that is no text.
