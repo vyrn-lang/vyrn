@@ -1,0 +1,54 @@
+kind: pr
+head: integers-by-size
+base: main
+title: feat(types): integers by size, Int<N> and UInt<N>
+
+`Int8` to `Int64` are now one type, `Int<N>`, and `UInt8` to `UInt64` are `UInt<N>`. A function can take an integer of any size:
+
+```vyrn
+fn highBit<N: UInt32>(x: UInt<N>) -> Bool { .. }   // UInt8, UInt16, UInt32 and UInt64
+```
+
+## What changed
+
+- The names in use today stay. `Int64` is `Int<64>`, and messages and the editor write `Int64`.
+- `N` is 8, 16, 32 or 64. Any other size is refused.
+- `clz`, `ctz` and `popcount` are written once for every size, so `Int8` and `Int16` have them too.
+- std/builtins.vyrn states each operator once instead of once per size.
+- A module that declares its own `Int` or `UInt` keeps it.
+- `Float32` and `Float64` do not change.
+- Fix: `Box<1>([7])` on a record said "expects 1 argument(s), got 1". It now says that such a record takes no type arguments there.
+
+This contains #616 and lands after it.
+
+## Numbers
+
+Measured against region-else-and-gpu-buffer-reuse at 89467f3d.
+
+| What | Result |
+|---|---|
+| Wasm of the examples | 371 of 371 are byte for byte the same (4,765,227 bytes) |
+| `vyrn check` of the site | 1.020 s before, 1.015 s after (best of 12) |
+| `vyrn check` of two small examples | +0.5% and +1.6% (best of 40 and 30) |
+| Messages | of 2,745 programs one differs: `clz` on a Float64 now says it needs `Int<N>` or `UInt<N>` |
+| std's proofs | checked again, none changed |
+| Allocations, site | build +0.005%, check equal |
+| Allocations, examples | 16 of 371 are over the 0.1% gate, by 17 to 85 allocations each |
+
+The roots over the allocation gate: argsdemo, floats, hashkey, herofield, htmltree, input, jsonbytes, mandelbrot, mapkey, matchown, numbertypes (the most, +0.669%), numbytes, simdmem, sizedints, stringops, twotypes. The budget is 0.7%. Eleven of them add 17 to 20, where the phase is listed in the parser.
+
+The gzipped search index is 32,488 of 32,500 bytes, so the next new page needs a higher ceiling.
+
+`std-names.tsv` grows by 5 for vyrn-frontend: it names the types `Int` and `UInt`, and std/logic exports an `Int` too.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo nextest run --release --workspace`, and the frontend and lowering tests with debug assertions
+- [x] the ignored pins, fixtures, residue, modelgate and `compiler_scaling`
+- [x] std's proofs, checked again
+- [x] editor server, SPIR-V on lavapipe
+- [x] every test of `site/app`, `site/export.vyrn` and the page tests
+- [x] 28 programs in review: every size, wrapping at the ends, refused sizes, impls over `Int<N>`, a module's own `Int`
+
+`guardmut` was not run: no guard was added or moved.
