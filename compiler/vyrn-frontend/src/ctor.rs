@@ -79,20 +79,37 @@ pub fn constructors(types: &[TypeDecl]) -> Vec<Function> {
         if decl.predicate.is_none() {
             continue;
         }
-        // A generic validated type has no single base: its predicate is written over
-        // type parameters. The backends check it at the boundary instead.
-        if !decl.type_params.is_empty() {
+        // A generic record's functions are generic too. A value type (`Key<m>`)
+        // is erased, so nothing constructs one.
+        if !decl.type_params.is_empty() && !matches!(decl.base, Type::Record(_)) {
             continue;
         }
         // Each states its declaration's lines, so it belongs to the declaration's module.
-        for f in [predicate_fn(decl), constructor_fn(decl)] {
+        let read = read_params(decl);
+        for (f, params) in [
+            (predicate_fn(decl), read),
+            (constructor_fn(decl), decl.type_params.clone()),
+        ] {
             out.push(Function {
                 module: decl.module.clone(),
+                type_params: params,
+                type_bounds: decl.type_bounds.clone(),
                 ..f
             });
         }
     }
     out
+}
+
+/// The type parameters of `decl` that its fields name, which a call of the
+/// predicate solves from the fields.
+fn read_params(decl: &TypeDecl) -> Vec<TypeParam> {
+    let mut solved = HashMap::new();
+    crate::types::solve_param(&decl.base, &decl.base, &mut solved);
+    (decl.type_params.iter())
+        .filter(|p| solved.contains_key(&p.name))
+        .cloned()
+        .collect()
 }
 
 /// `fn where$p<Name>(binds..) -> Bool { return <the where clause> }`, whose
@@ -116,10 +133,17 @@ fn predicate_fn(decl: &TypeDecl) -> Function {
 fn constructor_fn(decl: &TypeDecl) -> Function {
     let value = Expr::var("value", 0);
     let holds = Expr::call(pred_name(&decl.name), pred_args(decl, value), 0);
+    // A generic one at its name, so that the argument of a call fixes each
+    // parameter, read by a field or not.
+    let args = decl.type_params.iter().filter_map(|p| p.bound().arg());
+    let over = match decl.type_params.is_empty() {
+        true => decl.base.clone(),
+        false => Type::App(Head::Decl(decl.name.as_str().into()), args.collect()),
+    };
     let fail = failure(decl, 0);
     Function::synth(
         ctor_name(&decl.name),
-        vec![Param::synth("value", decl.base.clone())],
+        vec![Param::synth("value", over)],
         Type::Unit,
         vec![Stmt::If {
             id: Id::NEW,
@@ -405,6 +429,46 @@ pub fn record_forms(program: &mut Program, at: usize) {
     program.units += 1;
 }
 
+/// Writes out what an alias of an alias names and each alias with arguments:
+/// after `type A = Array<Int64>`, `type B = A` is `Array<Int64>`, and `Cb<Int64>`
+/// of `type Cb<T> = fn(T) -> T` is `fn(Int64) -> Int64`. An alias on a cycle
+/// keeps its name: a recursive type needs it, and the checker refuses one that
+/// names only itself.
+fn write_aliases_out(program: &mut Program) {
+    use crate::types::{based, chained, decl_index, decl_name, fits_kinds, names, names_type};
+    let decls = &program.type_decls;
+    let generic = |d: &TypeDecl| !d.type_params.is_empty() && d.type_bounds.is_empty();
+    if !(decls.iter()).any(|d| decl_name(&d.base).is_some() || generic(d) && names(d)) {
+        return;
+    }
+    let types = decl_index(decls);
+    let chains: Vec<(usize, Type)> = (decls.iter().enumerate())
+        .filter_map(|(i, d)| Some((i, chained(&d.base, &types)?)))
+        .collect();
+    for (i, base) in chains {
+        program.type_decls[i].base = base;
+    }
+    let types = decl_index(&program.type_decls);
+    let whole: HashMap<String, TypeDecl> = (program.type_decls.iter())
+        .filter(|d| generic(d) && names(d) && !names_type(d, &d.name, &types))
+        .map(|d| (d.name.clone(), d.clone()))
+        .collect();
+    if whole.is_empty() {
+        return;
+    }
+    let written = |t: &Type| {
+        let d = whole
+            .get(decl_name(t)?)
+            .filter(|d| fits_kinds(d, t, &whole))?;
+        based(t, &whole, |b| *b == d.base)
+    };
+    each_written_type(program, &mut |t, _| {
+        while let Some(base) = written(t) {
+            *t = base;
+        }
+    });
+}
+
 /// Makes each literal type and each union `program` writes a validated type
 /// before the checker runs, so every pass checks it as one: `"GET"` becomes
 /// the name of a declaration [`literal_decl`] writes and `Port | Age` of one
@@ -416,6 +480,7 @@ pub fn record_forms(program: &mut Program, at: usize) {
 /// checker to refuse.
 /// Running it again names only what the last run did not.
 pub fn name_unions(program: &mut Program) {
+    write_aliases_out(program);
     let decls = &program.type_decls;
     let named = |d: &TypeDecl| {
         let mut of = (crate::types::decl_name(&d.base)).filter(|_| d.predicate.is_none());
@@ -930,6 +995,10 @@ pub fn forwarded(
     (!derives && !written).then(|| forwarded_to(&cases, program, imp, decl, types))
 }
 
+/// How a given member names the fields of the case it takes apart, which it
+/// builds again before anything reads it.
+pub const REBUILT: &str = "@case";
+
 /// [`forwarded`] over the union's `cases`.
 fn forwarded_to(
     cases: &[Type],
@@ -950,11 +1019,12 @@ fn forwarded_to(
     use crate::ast::{ArmBody, Binder, Capability, MatchArm, Pattern};
     let open = crate::any::of(&imp.ty).is_some();
     let protocol = &imp.protocol;
-    let implements = |m: &Type| {
+    let of_role = |m: &Type, protocol: &str| {
         (program.impls.iter()).any(|i| {
             i.protocol == *protocol && crate::types::type_key(&i.ty) == crate::types::type_key(m)
         })
     };
+    let implements = |m: &Type| of_role(m, protocol);
     if let Some(m) = cases.iter().find(|m| !open && !implements(m)) {
         return Err(of(m, format!(" has no impl of `{protocol}`")));
     }
@@ -1016,12 +1086,16 @@ fn forwarded_to(
                 let why = format!(" owns memory in `{f}`, which a call of `{name}` would copy");
                 return Err(of(m, why));
             }
+            if recv.cap != Capability::Consume && of_role(m, crate::prelude::Role::Owned.name()) {
+                let why = format!(" has a release, which a call of `{name}` would run");
+                return Err(of(m, why));
+            }
             let mut kept = 0..stored.len();
             let fields = (fields.iter())
                 .map(|f| {
                     let value = match crate::types::only_value(&f.ty, types) {
                         Some(l) => l.expr(),
-                        None => Expr::var(format!("@case{}", kept.next()?), line),
+                        None => Expr::var(format!("{REBUILT}{}", kept.next()?), line),
                     };
                     Some((f.name.clone(), value))
                 })
@@ -1072,7 +1146,7 @@ fn forwarded_to(
                 });
             }
             let binders = (0..stored.len())
-                .map(|k| Binder::synthetic(format!("@case{k}")))
+                .map(|k| Binder::synthetic(format!("{REBUILT}{k}")))
                 .collect();
             let case = crate::types::decl_name(m).unwrap_or_default();
             let pattern = Pattern::variant(case, binders);

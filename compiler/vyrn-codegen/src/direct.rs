@@ -516,7 +516,7 @@ fn compile_linked(
         oracle,
         sigs: HashMap::new(),
         turns_run: None,
-        devices: vyrn_lower::lanes::Devices::of(&world),
+        devices: Default::default(),
         rt,
         gen,
         generics,
@@ -2232,7 +2232,8 @@ struct Base<'a> {
     /// `std/turns`.
     turns_run: Option<u32>,
     /// Which loops a device's lanes may run.
-    devices: vyrn_lower::lanes::Devices,
+    /// Found for the first `parallel` loop, because it reads the body of every function.
+    devices: std::sync::OnceLock<vyrn_lower::lanes::Devices>,
     rt: Rt,
     /// The `vyrn_gen` host imports on the generator path. `None` in an ordinary build, where those
     /// builtins are refused by name.
@@ -2827,8 +2828,7 @@ impl<'a> Cx<'a> {
             return None;
         };
         let proto = &self.world.ownership.proto;
-        let ruled = matches!(ty, Type::Named(n)
-            if self.types.get(n.as_str()).is_some_and(|d| d.predicate.is_some()));
+        let ruled = ftypes::ruled(ty, &self.types);
         if ruled || vyrn_frontend::declared::owns_heap(ty, &self.types) {
             return None;
         }
@@ -4918,6 +4918,10 @@ impl<'p> Fn_<'_, 'p> {
         if let Some(DropKind::Release(f, _)) = self.cx.world.ownership.proto.release_kind(ty) {
             return Ok(Some(Rel::Call(f, ty.clone())));
         }
+        let proto = &self.cx.world.ownership.proto;
+        if (proto.released_whole(&self.cx.sub(ty), &|_| true)).is_some() {
+            return Ok(Some(Rel::Deep(ty.clone(), Vec::new())));
+        }
         let t = self.cx.resolve(ty);
         let bufs = |which: &[usize]| -> Result<Rel, String> {
             let l = self.cx.layout(&t, line)?;
@@ -5069,6 +5073,7 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<(), String> {
         // No region test here: `free` refuses an arena block by its class word, so the walk
         // frees every block and the arena keeps its own.
+        let named = ty;
         let ty = &self.cx.represented(ty);
         match self.cx.resolve(ty) {
             // The elements first, then their buffer, which the walk still reads.
@@ -5174,7 +5179,32 @@ impl<'p> Fn_<'_, 'p> {
                 self.each(m, b, ShapeWalk::Rel, a, count, stride, inner, line)
             }
             Type::Enum(_) => {
+                // A case with its own release ends by it, unless its module took a part of it.
+                let proto = &self.cx.world.ownership.proto;
+                let cases = self.cases_that(named, |c| {
+                    let k = ftypes::decl_name(c).unwrap_or_default();
+                    proto.declares_release(c).is_some()
+                        && !holes
+                            .iter()
+                            .any(|h| h.strip_prefix(k).is_some_and(|r| r.starts_with('.')))
+                });
+                for (tag, case) in &cases {
+                    tag_eq(b, a, *tag as i64);
+                    b.ins(&Instruction::If(BlockType::Empty));
+                    self.depth += 1;
+                    let (rec, _, boxes) = self.case_record(m, b, a, ty, *tag, case, line)?;
+                    for at in boxes {
+                        load_wrapped(b, a, at);
+                        b.ins(&Instruction::Call(self.cx.rt.free));
+                    }
+                    self.rel_at(m, b, rec, case, line)?;
+                    self.depth -= 1;
+                    b.ins(&Instruction::End);
+                }
                 for (tag, name, slots) in self.owning_payloads(true, ty, line)? {
+                    if cases.iter().any(|(t, _)| *t as i64 == tag) {
+                        continue;
+                    }
                     tag_eq(b, a, tag);
                     b.ins(&Instruction::If(BlockType::Empty));
                     self.depth += 1;
@@ -5885,8 +5915,8 @@ impl<'p> Fn_<'_, 'p> {
                 };
                 // The predicate reads the base's representation. The recursion ends because a
                 // base is one step nearer a builtin than the name it backs.
-                self.coerce(m, b, from, &decl.base, line)?;
-                self.emit_validation(b, &decl, line)
+                self.coerce(m, b, from, &self.cx.resolve(to), line)?;
+                self.emit_validation(m, b, &decl, to, line)
             }
             // Widening reads the source's signedness; narrowing renormalizes into the target's.
             layout::Rung::Resize => {
@@ -6187,12 +6217,14 @@ impl<'p> Fn_<'_, 'p> {
     /// on the stack.
     fn emit_validation(
         &mut self,
+        m: &mut Log,
         b: &mut Frame,
         decl: &TypeDecl,
+        ty: &Type,
         line: usize,
     ) -> Result<(), String> {
         let name = vyrn_frontend::ctor::ctor_name(&decl.name);
-        if let Some(held) = self.call_generated(b, decl, &name, "constructor", line)? {
+        if let Some(held) = self.call_generated(m, b, decl, ty, &name, "constructor", line)? {
             b.ins(&Instruction::LocalGet(held));
         }
         Ok(())
@@ -6203,12 +6235,14 @@ impl<'p> Fn_<'_, 'p> {
     /// type with no refinement. Scalar bases only: the one caller needs a single-word payload.
     fn predicate_holds(
         &mut self,
+        m: &mut Log,
         b: &mut Frame,
         decl: &TypeDecl,
         line: usize,
     ) -> Result<Option<u32>, String> {
         let name = vyrn_frontend::ctor::pred_name(&decl.name);
-        self.call_generated(b, decl, &name, "predicate", line)
+        let ty = Type::Named(decl.name.as_str().into());
+        self.call_generated(m, b, decl, &ty, &name, "predicate", line)
     }
 
     /// Parks the value on the stack and passes it to the generated function `name`, returning
@@ -6216,8 +6250,10 @@ impl<'p> Fn_<'_, 'p> {
     /// names the function in the refusal.
     fn call_generated(
         &mut self,
+        m: &mut Log,
         b: &mut Frame,
         decl: &TypeDecl,
+        ty: &Type,
         name: &str,
         what: &str,
         line: usize,
@@ -6225,8 +6261,8 @@ impl<'p> Fn_<'_, 'p> {
         if decl.predicate.is_none() {
             return Ok(None);
         }
-        let held = self.park_for_predicate(b, decl, line)?;
-        let Some(sig) = self.cx.sigs.get(name) else {
+        let held = self.park_for_predicate(b, decl, ty, line)?;
+        let Some(sig) = self.rule_sig(m, decl, ty, name) else {
             return internal(
                 &format!(
                     "a `where` clause on `{}` with no {what} in the link",
@@ -6241,15 +6277,34 @@ impl<'p> Fn_<'_, 'p> {
         Ok(Some(held))
     }
 
+    /// The signature of `decl`'s generated function `name` at the instance `ty` is.
+    fn rule_sig(&self, m: &mut Log, decl: &TypeDecl, ty: &Type, name: &str) -> Option<Sig> {
+        let mut solved = HashMap::new();
+        if !decl.type_params.is_empty() {
+            let args = decl.type_params.iter().filter_map(|p| p.bound().arg());
+            let own = Type::App(Head::Decl(decl.name.as_str().into()), args.collect());
+            ftypes::solve_param(&own, &self.cx.sub(ty), &mut solved);
+        }
+        let solved: Vec<(String, Bound)> = solved.into_iter().collect();
+        match self.cx.generics.get(name).copied() {
+            Some(f) => {
+                let (targs, subst) = solved_instance(f, &solved)?;
+                self.cx.instantiate(m, f, targs, subst).ok()
+            }
+            None => self.cx.sigs.get(name).cloned(),
+        }
+    }
+
     /// Moves the value on the stack into a local. An aggregate base is its address, which is
     /// how a `read` parameter is passed, so one `i32` local holds it.
     fn park_for_predicate(
         &mut self,
         b: &mut Frame,
         decl: &TypeDecl,
+        ty: &Type,
         line: usize,
     ) -> Result<u32, String> {
-        let Some(v) = self.cx.repr(&decl.base, line)?.val() else {
+        let Some(v) = self.cx.repr(ty, line)?.val() else {
             return unsupported(
                 &format!("a `where` clause over the Unit base `{}`", decl.base),
                 line,
@@ -8365,14 +8420,15 @@ impl<'p> Fn_<'_, 'p> {
             return Ok(());
         };
         if row.verdict == Verdict::Kept {
-            let ty = Type::Named(decl.name.clone().into());
+            let ty = self.body().names[n.index()].ty.clone();
             self.core_val(m, b, &Val::Name(n), &ty, line)?;
-            self.emit_validation(b, decl, line)?;
+            self.emit_validation(m, b, decl, &ty, line)?;
             b.ins(&Instruction::Drop);
             return Ok(());
         }
         let pred = vyrn_frontend::ctor::pred_name(&decl.name);
-        let Some(index) = self.cx.sigs.get(&pred).map(|s| s.index) else {
+        let ty = self.body().names[n.index()].ty.clone();
+        let Some(index) = self.rule_sig(m, decl, &ty, &pred).map(|s| s.index) else {
             return internal(&format!("the predicate `{pred}` outside the link"), line);
         };
         // Each field as a `read` argument: a layout crosses as its address.
@@ -8422,9 +8478,10 @@ impl<'p> Fn_<'_, 'p> {
             return Ok(());
         };
         if row.verdict == Verdict::Kept {
-            return self.emit_validation(b, decl, line);
+            let ty = Type::Named(decl.name.as_str().into());
+            return self.emit_validation(m, b, decl, &ty, line);
         }
-        let held = (self.predicate_holds(b, decl, line)?)
+        let held = (self.predicate_holds(m, b, decl, line)?)
             .ok_or_else(|| defect("a rule check of a type with no rule", line))?;
         self.unless_true(m, b, &row);
         b.ins(&Instruction::LocalGet(held));
@@ -9851,17 +9908,14 @@ impl<'p> Fn_<'_, 'p> {
         }
         self.copy_parts(m, b, a, ty, line)?;
         // The part an `impl Copy` answered may break the rule of the type around it.
-        let decl = match ty {
-            Type::Named(n) => self.cx.types.get(n.as_str()),
-            _ => None,
-        };
+        let decl = ftypes::decl_name(ty).and_then(|n| self.cx.types.get(n));
         if let Some(d) = decl.filter(|d| {
             let proto = &self.cx.world.ownership.proto;
             d.predicate.is_some() && self.dup == Dup::Fresh && proto.runs_copy(ty)
         }) {
             let d = d.clone();
             self.push_at(b, a, ty, line)?;
-            self.emit_validation(b, &d, line)?;
+            self.emit_validation(m, b, &d, ty, line)?;
             b.ins(&Instruction::Drop);
         }
         Ok(())
@@ -10064,7 +10118,7 @@ impl<'p> Fn_<'_, 'p> {
             // A copy that skipped a boxed payload would share the box, and both copies would
             // release it.
             Type::Enum(_) => {
-                let cases = self.copied_cases(named);
+                let cases = self.cases_that(named, |c| self.own_copy(c).is_some());
                 for (tag, case) in &cases {
                     tag_eq(b, a, *tag as i64);
                     b.ins(&Instruction::If(BlockType::Empty));
@@ -10110,16 +10164,15 @@ impl<'p> Fn_<'_, 'p> {
         }
     }
 
-    /// The cases of the union `ty` that a copy hands to the case's own `impl Copy`, each with
-    /// its tag.
-    fn copied_cases(&self, ty: &Type) -> Vec<(usize, Type)> {
+    /// The cases of the union `ty` that `own` holds of, each with its tag.
+    fn cases_that(&self, ty: &Type, own: impl Fn(&Type) -> bool) -> Vec<(usize, Type)> {
         let ty = self.cx.sub(ty);
         let (Some(cases), Some(vs)) = (ftypes::cases(&ty, &self.cx.types), self.cx.sum_vs(&ty))
         else {
             return Vec::new();
         };
         (cases.iter())
-            .filter(|c| self.own_copy(c).is_some())
+            .filter(|c| own(c))
             .filter_map(|c| {
                 let n = ftypes::decl_name(c)?;
                 Some((vs.iter().position(|v| v.name == n)?, c.clone()))
@@ -10144,6 +10197,39 @@ impl<'p> Fn_<'_, 'p> {
         let Some((f, home)) = self.own_copy(case) else {
             return internal("a case copied by no `impl Copy`", line);
         };
+        let (rec, kept, _) = self.case_record(m, b, a, ty, tag, case, line)?;
+        self.copy_call(m, b, rec, (&f, &home), line)?;
+        for (word, from, t) in kept {
+            b.ins(&Instruction::LocalGet(a));
+            let p = self.offset_local(b, rec, from as i32);
+            if self.word2(&t)? == Word::Inline2 {
+                b.ins(&Instruction::I32Const(word as i32))
+                    .ins(&Instruction::I32Add)
+                    .ins(&Instruction::LocalGet(p));
+                b.copy(self.cx.layout(&t, line)?.size);
+                continue;
+            }
+            self.push_at(b, p, &t, line)?;
+            self.encode_word2(b, &t, line)?;
+            b.ins(&Instruction::I64Store(at(word)));
+        }
+        Ok(())
+    }
+
+    /// The union at `a`, which holds the case `case` at `tag`, as a record of `case` in this
+    /// frame: its address, each stored field's word in the union, offset in the record and
+    /// type, and the words that hold a box, which the record no longer needs.
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn case_record(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        a: u32,
+        ty: &Type,
+        tag: usize,
+        case: &Type,
+        line: usize,
+    ) -> Result<(u32, Vec<(u32, u32, Type)>, Vec<u32>), String> {
         let sum = self.cx.layout(ty, line)?;
         let payload = (self.cx.sum_vs(ty).unwrap_or_default())
             .swap_remove(tag)
@@ -10155,7 +10241,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::LocalSet(rec));
         let stored = ftypes::case_fields(case, &self.cx.types);
         let fields = self.cx.fields(case).unwrap_or_default();
-        let mut kept = Vec::new();
+        let (mut kept, mut boxes) = (Vec::new(), Vec::new());
         for (k, field) in fields.iter().enumerate() {
             let to = l.fields[k];
             let Some(i) = stored.iter().position(|s| s.name == field.name) else {
@@ -10175,8 +10261,11 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&self.cx.store(&field.ty, to));
                 continue;
             };
-            if self.word2(&field.ty)? == Word::Void {
-                continue;
+            let word = sum.fields[self.cx.payload_slot(&payload, i)];
+            match self.word2(&field.ty)? {
+                Word::Void => continue,
+                Word::Boxed => boxes.push(word),
+                _ => {}
             }
             let held = self.bind_payload(b, a, &sum, &payload, i, &field.ty, line, false)?;
             b.ins(&Instruction::LocalGet(rec));
@@ -10192,25 +10281,9 @@ impl<'p> Fn_<'_, 'p> {
                     b.ins(&self.cx.store(&field.ty, to));
                 }
             }
-            kept.push((i, to, field.ty.clone()));
+            kept.push((word, to, field.ty.clone()));
         }
-        self.copy_call(m, b, rec, (&f, &home), line)?;
-        for (i, from, t) in kept {
-            let word = sum.fields[self.cx.payload_slot(&payload, i)];
-            b.ins(&Instruction::LocalGet(a));
-            let p = self.offset_local(b, rec, from as i32);
-            if self.word2(&t)? == Word::Inline2 {
-                b.ins(&Instruction::I32Const(word as i32))
-                    .ins(&Instruction::I32Add)
-                    .ins(&Instruction::LocalGet(p));
-                b.copy(self.cx.layout(&t, line)?.size);
-                continue;
-            }
-            self.push_at(b, p, &t, line)?;
-            self.encode_word2(b, &t, line)?;
-            b.ins(&Instruction::I64Store(at(word)));
-        }
-        Ok(())
+        Ok((rec, kept, boxes))
     }
 
     /// Gives the sum payload word at `a + off` its own heap: a `String` in the word, or a
@@ -10411,7 +10484,7 @@ impl<'p> Fn_<'_, 'p> {
         // `predicate_holds` parks the value where the `where` clause binds it, so
         // both halves of the answer are in locals before either store.
         let (held, base_v) = match self.cx.repr(&base, line)? {
-            Repr::Scalar(v) => (self.predicate_holds(b, &decl, line)?, v),
+            Repr::Scalar(v) => (self.predicate_holds(m, b, &decl, line)?, v),
             // Only the record arm of `emit_validation` binds an aggregate base, by field,
             // so no single local can become the payload word. Refuse rather than guess.
             _ => {
@@ -15382,7 +15455,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 (Callee::Named, Val::Name(n)) if integer_rule(&decl) => {
                     self.core_scalar_check(m, b, &decl, *n, line)?
                 }
-                (Callee::Named, _) => self.emit_validation(b, &decl, line)?,
+                (Callee::Named, _) => {
+                    let ty = Type::Named(decl.name.as_str().into());
+                    self.emit_validation(m, b, &decl, &ty, line)?
+                }
                 _ => {}
             }
             return Ok(Type::Named(decl.name.into()));
@@ -16971,7 +17047,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let agg = |t: &Type| matches!(self.cx.repr(t, 0), Ok(Repr::Agg(_)));
         // A record of a validated type is its own: the constructor row after it checks its
         // cross-field `where`, or the checker proved it.
-        let own = matches!(ctor, Ctor::Record(name, _) if *self.cx.sub(ty) == Type::Named(name.clone().into()));
+        let own = matches!(ctor, Ctor::Record(name, _) if ftypes::decl_name(&self.cx.sub(ty)) == Some(name));
         // An `Array` literal is its block's address, a scalar this walk builds the same way.
         let block = self.cx.resolved(ty).array_of().is_some();
         if !((agg(ty) || block) && (own || !self.checks(ty))) {
@@ -17594,7 +17670,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .types
             .get(callee)
             .filter(|d| d.predicate.is_some())?;
-        matches!(self.cx.repr(&decl.base, 0), Ok(Repr::Agg(_))).then(|| (decl.clone(), n))
+        matches!(self.cx.repr(&body.names[n.index()].ty, 0), Ok(Repr::Agg(_)))
+            .then(|| (decl.clone(), n))
     }
 
     /// The signature this walk calls a [`Callee::Fn`] through; `None` for a callee whose
@@ -18096,8 +18173,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// Whether `t`, under this instance's type arguments, names a declaration with a `where`
     /// clause, so a value of it is checked where it is made or stored.
     fn checks(&self, t: &Type) -> bool {
-        matches!(&*self.cx.sub(t), Type::Named(n)
-            if self.cx.types.get(n.as_str()).is_some_and(|d| d.predicate.is_some()))
+        ftypes::ruled(&self.cx.sub(t), &self.cx.types)
     }
 
     /// The name `blackBox` is given, where `rhs` is a call of it: a layout's
@@ -18252,7 +18328,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             St::Break { .. } | St::Continue { .. } => true,
             // [`Fn_::core_switch`] needs a scrutinee this walk can take the address of, a tag
             // on every arm, and a place for every payload binder ([`Fn_::core_payload`]).
-            St::Switch { on, arms, site, .. } => {
+            St::Switch { on, arms, .. } => {
                 let Val::Name(n) = on else {
                     return false;
                 };
@@ -18266,11 +18342,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     || self.core_renames( *n).is_some();
                 placed
                     && self.sum_of(&body.names[n.index()].ty).is_some()
-                    // A construct the plan releases WHOLE is one the arm gives
-                    // a slot and a copy of its own, because an arm may build
-                    // over the scratch the scrutinee was left in. The row
-                    // states the release and not the copy.
-                    && !self.releases_whole(*site)
                     && arms.iter().all(|a| {
                         a.test
                             .reads()
