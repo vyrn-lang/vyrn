@@ -128,3 +128,13 @@ test("a repository's file that nothing changed is no change and is not stored", 
   assert.deepEqual([[...again.files.keys()], changes(again)], [["edited"], changes(p)]);
   assert.equal(p.files.get("same"), "same");
 });
+
+test("every link of the README to the playground names a file of this repository", async () => {
+  const readme = await readFile(new URL("../../README.md", import.meta.url), "utf8");
+  const links = [...readme.matchAll(/play\.html#open=([^)\s]+)/g)].map((m) => linkOf(hosts, m[1]));
+  assert.ok(links.length > 0);
+  for (const { repo, rest } of links) {
+    assert.equal(repo, "vyrn-lang/vyrn");
+    await readFile(new URL("../../" + rest.replace(/^main\//, ""), import.meta.url));
+  }
+});
