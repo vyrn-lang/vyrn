@@ -299,5 +299,9 @@ fn run() {
 
 fn emit(program: &Program) -> Result<Vec<u8>, String> {
     let _lowered = vyrn_lower::lower(program);
-    vyrn_codegen::direct::compile(program, vyrn_lower::analyze(program))
+    vyrn_codegen::direct::compile(
+        program,
+        vyrn_lower::analyze(program),
+        &vyrn_codegen::direct::no_translator,
+    )
 }

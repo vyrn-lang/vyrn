@@ -57,6 +57,8 @@ site/data/history.json
 # afternoon, and the site says which version produced it. The fixture beside it
 # IS committed.
 site/data/demo.json
+# play.wasm and parts.wasm, which the site's workflow builds
+site/built/
 # `vyrn vendor` output: content-addressed copies of everything vyrn.lock pins,
 # the toolchain archives included — hundreds of megabytes, all of it
 # regenerable from the lock.

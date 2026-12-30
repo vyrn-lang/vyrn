@@ -3709,14 +3709,14 @@ pub fn std_given(opts: &LoadOptions) -> bool {
 /// ([`parse_reached`]): the outermost load of a [`Host::Emit`], which reads
 /// the rows as [`std_given`]'s does, where the cache keeps the rows entries.
 /// Without the cache an own load would write rows no later run reads. A
-/// generator's load runs its gen fn.
+/// generator's load runs its gen fn. A page's load gives too: what only a gen fn
+/// reaches runs on the machine that compiles, and its rows are for that machine.
 ///
 /// [`Host::Emit`]: crate::movecheck::Host::Emit
 fn gives_unrun(opts: &LoadOptions) -> bool {
     crate::movecheck::host() == crate::movecheck::Host::Emit
         && opts.nest.depth == 0
         && opts.artifacts.is_none()
-        && !opts.page
         && !gen_cache_off()
 }
 

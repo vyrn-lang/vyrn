@@ -1,6 +1,6 @@
 constructor	checker	shared	wasm	types	prelude	editor	all
 Type::Int	33	4	81	12	1	1	132
-Type::IntN	3	4	8	19	2	1	37
+Type::IntN	3	4	10	19	2	1	39
 Type::Float	7	2	13	6	0	1	29
 Type::Float32	10	2	13	6	0	0	31
 Type::Bool	26	2	35	8	0	1	72
@@ -23,4 +23,4 @@ Type::Fn	30	4	20	11	2	0	67
 Type::Lazy	3	2	2	7	0	0	14
 Type::Never	3	3	3	1	1	0	11
 Type::Err	110	1	0	5	2	1	119
-all	431	63	269	265	41	23	1092
+all	431	63	271	265	41	23	1094

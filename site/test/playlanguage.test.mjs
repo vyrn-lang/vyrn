@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { runVyrn } from "../../web/wasi-min.js";
+import { asset } from "./out.mjs";
 import { instantiatePlay } from "../public/play-wasm.js";
 import { difference, edited, indexOf } from "../public/play-edit.js";
 import { matches } from "../public/play-commands.js";
@@ -10,7 +11,7 @@ import { goalAt } from "../public/play-why.js";
 
 const root = new URL("../../", import.meta.url);
 const read = (path) => readFile(fileURLToPath(new URL(path, root)), "utf8");
-const play = await instantiatePlay(await readFile(fileURLToPath(new URL("out/play.wasm", root))));
+const play = await instantiatePlay(await readFile(asset("play.wasm")));
 
 const commands = JSON.parse(await read("site/play/commands.json"));
 
@@ -95,6 +96,9 @@ test("the proof template has a proved check, a kept one, and goals at the caret"
   assert.ok(verbs.includes("check proved") && verbs.includes("check kept"), String(verbs));
   const proved = why.functions.flatMap((f) => f.rows).find((r) => r.verb === "check proved");
   assert.ok(why.proofs.some(([line]) => line === proved.line));
+  const glyphs = why.marks.filter(([line]) => line === proved.line).map(([, , label, hover]) => [label, hover]);
+  assert.ok(glyphs.some(([label, hover]) => label.startsWith("\u21d2") && hover.startsWith("**\u21d2 Always safe, no check needed**\n\n")), JSON.stringify(glyphs));
+  assert.ok(why.marks.some(([, , label, hover, more]) => label.startsWith("?") && hover.startsWith("**? Checked when this runs") && more === "Show full reason"), JSON.stringify(why.marks));
   const goal = goalAt(why.goals, ...cursor(src, "simp(append, ih)"));
   assert.match(goal.before[0].target, /append\(Cons\(h, t\), Nil\) == Cons\(h, t\)/);
   assert.deepEqual(goal.after, []);

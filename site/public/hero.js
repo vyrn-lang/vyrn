@@ -1,4 +1,4 @@
-import { $ } from "./dom.js";
+import { $, missing } from "./dom.js";
 
 export function armHeroEditor(root) {
   const runBtn = $("[data-play-run]", root);
@@ -34,6 +34,7 @@ export function armHeroEditor(root) {
         runBtn.disabled = true;
         if (resetBtn) resetBtn.disabled = true;
         console.error("the hero editor did not load", err);
+        missing();
       }
     );
   };

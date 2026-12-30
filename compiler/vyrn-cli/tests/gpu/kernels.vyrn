@@ -1,0 +1,15 @@
+//! The shared kernels of `std/kerneltests` on the GPU.
+
+import { print } from "std/io"
+import { Gpu, FloatGpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+import { floatKernels, integerKernels } from "std/kerneltests"
+
+fn main() -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    for line in integerKernels(dev) { print(line) }
+    let floats = FloatGpu.open() ?? Cpu.threads()
+    for line in floatKernels(floats) { print(line) }
+    print("done")
+    return 0
+}

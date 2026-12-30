@@ -5,7 +5,9 @@ import { assert, assertEq } from "std/assert"
 
 /// Before the stylesheet link in every head: the colour scheme, the colours of the
 /// browser's own furniture, and `site/boot.js`. The script is inlined, not linked: it
-/// must run before the first paint, or the theme flashes.
+/// must run before the first paint, or the theme flashes. If an asset is missing, it asks
+/// for the page again and loads it if the site has another version by now: the browser had
+/// kept a page whose assets a later deploy removed.
 export fn themeNodes() -> Array<Html> {
     let paper = paperColours()
     return [

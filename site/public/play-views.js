@@ -69,7 +69,7 @@ export function bindSearch(view, ide) {
 
   function show(places, none) {
     const n = places.reduce((sum, p) => sum + p.spans.length, 0);
-    said.textContent = n ? `${n} ${n === 1 ? "result" : "results"} in ${places.length} ${places.length === 1 ? "file" : "files"}` : none;
+    said.textContent = (n ? `${n} ${n === 1 ? "result" : "results"} in ${places.length} ${places.length === 1 ? "file" : "files"}` : none) + (n || none ? ide.leftOut() && "." + ide.leftOut() : "");
     drawPlaces(box, places, ide);
   }
   function search() {
