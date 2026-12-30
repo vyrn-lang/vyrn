@@ -93,7 +93,7 @@ export function mountIde(root, core) {
   let saveTimer = 0;
   // The files of `std/` a jump opened, by name: read-only tabs, in no project.
   const library = new Map();
-  const layout = Object.assign({ side: 248, panel: 200, split: 0.5, beside: false, palette: "", view: "files", sideOff: false, panelOff: false, hints: true, lenses: true, costs: false }, readLayout());
+  const layout = Object.assign({ side: 248, panel: 200, split: 0.5, beside: false, palette: "", view: "files", sideOff: false, panelOff: false, hints: true, lenses: true, glyphs: true }, readLayout());
 
   // The reader changed the project.
   function touch() {
@@ -617,7 +617,7 @@ export function mountIde(root, core) {
     if (tabs.length > 1) activateIn(focusedG, tabs[(tabs.indexOf(active) + by + tabs.length) % tabs.length]);
   };
   function applyHints(ed) {
-    ed.without = new Set([...(layout.hints ? [] : ["type", "move"]), ...(layout.lenses ? [] : ["lens"]), ...(layout.costs ? [] : ["cost"])]);
+    ed.without = new Set([...(layout.hints ? [] : ["type", "move"]), ...(layout.lenses ? [] : ["lens"]), ...(layout.glyphs ? [] : ["cost"])]);
   }
   function toggleHints(which) {
     layout[which] = !layout[which];
@@ -657,7 +657,7 @@ export function mountIde(root, core) {
     },
     hints: () => toggleHints("hints"),
     lenses: () => toggleHints("lenses"),
-    costs: () => toggleHints("costs"),
+    glyphs: () => toggleHints("glyphs"),
     palette: () => palette(),
     symbols: () => palette(focusedG.symbols.map(([name, , line, col]) => [name, () => goSymbol(line, col)])),
     nextProblem,

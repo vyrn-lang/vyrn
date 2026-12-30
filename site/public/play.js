@@ -67,8 +67,9 @@ export function mountPlay(root, opts = {}) {
     ]));
   // The components that draw Markdown, once an editor needs them.
   let parts = null;
+  const markdown = () => openParts().then((found) => (parts = found), () => {});
   const prose = (doc) => {
-    if (!parts) openParts().then((found) => (parts = found), () => {});
+    if (!parts) markdown();
     return parts ? parts.previewHtml("doc.md", doc, false) : docHtml(doc);
   };
   const intelOf = (ed, vyrn, project) =>
@@ -77,6 +78,7 @@ export function mountPlay(root, opts = {}) {
       vyrn,
       project,
       prose,
+      markdown,
       others: async (api) => [...(await api.exports(project())).items, ...(await fromStd())],
     });
 
@@ -131,7 +133,7 @@ export function mountPlay(root, opts = {}) {
     }
   }
 
-  // What each name resolves to, and what the text leaves unsaid: a type, where a value goes, what a line costs. A text
+  // What each name resolves to, and what the text leaves unsaid: a type, where a value goes, what it costs. A text
   // the compiler cannot read keeps what it carries.
   async function nameColours(host, src) {
     if ((await kindOf(host)) !== "vyrn" || host.readOnly) return;
@@ -147,8 +149,7 @@ export function mountPlay(root, opts = {}) {
     }
     const said = host.value === src ? await whyOf(src) : null;
     if (!said) return;
-    const lines = src.split("\n");
-    const costs = said.functions.flatMap((f) => f.rows).map((r) => ({ at: indexOf(src, r.line, [...lines[r.line - 1]].length + 1), label: r.label, cls: "cost " + r.verb.replace(/ /g, "-") }));
+    const costs = said.marks.map(([line, col, label, tip]) => ({ at: indexOf(src, line, col), label, tip, cls: "cost" }));
     host.show(src, { hints: inOrder([...types, ...said.moves.map(hint("move")), ...costs]) });
   }
 

@@ -70,7 +70,7 @@ code-editor[data-plain] .ed-lines { animation: ed-plain 90ms steps(1); }
 /* A hint is drawn, so that it is no text to select or copy. */
 .ed-lines .hint::before { content: attr(data-h); padding: 0 4px; border-radius: 3px; background: color-mix(in oklab, var(--ink) 7%, transparent); color: var(--muted); font-size: var(--t-key); }
 .ed-lines .hint.move::before { margin-left: 4px; }
-.ed-lines .hint.cost::before { margin-left: 2ch; background: none; color: color-mix(in oklab, var(--muted) 75%, transparent); font-style: italic; }
+.ed-lines .hint.cost::before { margin-left: 4px; font-size: var(--t-code-s); }
 .plate.block.play code-editor { padding: 12px var(--code-end) 12px var(--s2); border: 1px solid transparent; font-size: var(--t-code-s); --ed-lh: 1.5; scrollbar-width: none; }
 
 .play .btn.primary { border-color: color-mix(in oklab, var(--accent) 55%, transparent); color: var(--accent); }

@@ -28,6 +28,7 @@ use std::cell::RefCell;
 use vyrn_frontend::ast::Program;
 use vyrn_frontend::classify::{code_runs, Class};
 use vyrn_frontend::diagnostics::{Diagnostic, Severity};
+use vyrn_frontend::glyphs;
 use vyrn_frontend::imports::{self, Export};
 use vyrn_frontend::lexer::{self, Tok};
 use vyrn_frontend::loader::{import_specifier, normalize, LoadOptions, MapResolver};
@@ -1211,9 +1212,11 @@ fn lenses_of(src: &str, project: &Project) -> Vec<Lens> {
 
 /// What the compiler decided about a text, as `vyrn why` prints it:
 ///
-/// - `"functions"`: `{"name","line","rows":[{"line","verb","label","text"}]}`, each row
-///   a copy, an allocation, or a check with why it stays or goes, in a few words and in full.
+/// - `"functions"`: `{"name","line","rows":[{"line","verb","text"}]}`, each row
+///   a copy, an allocation, or a check with why it stays or goes.
 /// - `"moves"`: `[line, col, label]`, where a value goes at the use that moves it.
+/// - `"marks"`: `[line, col, label, hover]`, the glyphs an editor draws after the code they
+///   are about ([`glyphs::groups`]), and what each says in Markdown.
 /// - `"proofs"`: `[line, text]`, the proof of each check it removed.
 /// - `"goals"`: `{"case","from","to","before","after"}` per tactic and `case` arm
 ///   of a theorem, each goal `{"hyps","target"}`; `after` is null for an arm and
@@ -1242,10 +1245,9 @@ fn why_json(src: &str, project: &Project) -> String {
     let functions = a.cost.iter().map(|f| {
         let rows = f.lines.iter().map(|r| {
             format!(
-                "{{\"line\":{},\"verb\":\"{}\",\"label\":{},\"text\":{}}}",
+                "{{\"line\":{},\"verb\":\"{}\",\"text\":{}}}",
                 r.line,
                 r.verb,
-                json_str(&r.label),
                 json_str(&r.text)
             )
         });
@@ -1257,6 +1259,14 @@ fn why_json(src: &str, project: &Project) -> String {
         )
     });
     let moves = (inlay_hints(&a).into_iter()).map(|h| hint_json(h.line, h.col, &h.label));
+    let marks = (glyphs::groups(&glyphs::rows(&a), src).into_iter()).map(|g| {
+        let (line, col) = g.at;
+        let hover = match g.proof {
+            true => glyphs::proved(&g.hover, line, &a.proofs),
+            false => g.hover,
+        };
+        format!("[{line},{col},{},{}]", json_str(&g.label), json_str(&hover))
+    });
     let proofs = (a.proofs.iter()).map(|(line, text)| format!("[{line},{}]", json_str(text)));
     let shown = |goals: &[ShownGoal]| {
         list(
@@ -1287,9 +1297,10 @@ fn why_json(src: &str, project: &Project) -> String {
         )
     });
     format!(
-        "{{\"functions\":{},\"moves\":{},\"proofs\":{},\"goals\":{}}}",
+        "{{\"functions\":{},\"moves\":{},\"marks\":{},\"proofs\":{},\"goals\":{}}}",
         list(functions.collect()),
         list(moves.collect()),
+        list(marks.collect()),
         list(proofs.collect()),
         list(goals.collect())
     )
