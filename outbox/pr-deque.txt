@@ -1,0 +1,29 @@
+kind: pr
+head: deque-and-heap
+base: main
+title: feat(std): Deque and Heap
+
+## What changed
+
+- `std/deque` has `Deque<T>`, a queue that adds and removes at both ends in a constant number of steps on average. It indexes from the front, is walked by `for`, and is equal to another by its values.
+- `std/heap` has `Heap<T>`, a priority queue over any type with `Ord`, so `Float64` and a program's own types work.
+- The guide's collections page has a section on each, with a program.
+
+It holds PR 602 (and with it 599 and 600), so it lands after them.
+
+## Numbers
+
+| | before | after |
+| --- | --- | --- |
+| a step of a queue of 1,000 values | 920 ns (`removeAt(0)`) | 30 ns |
+| 1,000,000 pushes and pops of a `Heap<Int64>` | no heap | 0.25 s |
+| std claims with a stored proof | | 2 more |
+
+No root of the corpus moves, and no allocation budget is needed: 5 programs and modules are new.
+
+## Gates
+
+- The workspace in release (2,349) on the joined head, and with debug assertions before the last join.
+- std's proofs, residue, fixtures, modelgate, the wasm manifest, the editor server and check-allocs.
+- The site's own tests, 117 node tests, `vyrn doc --std --verify`.
+- Not run here: spirv, because no compiler source changes.
