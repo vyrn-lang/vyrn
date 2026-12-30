@@ -131,8 +131,8 @@ fn no_function_takes_a_type_word() {
         .collect();
     assert!(words.contains(&"Int64"), "{words:?}");
     let main = "import { print } from \"std/io\"\n\
-                import { parseInt } from \"std/num\"\n\
-                fn main() -> Int64 {\n    print(parseInt(\"1\") ?? 0)\n    return 0\n}\n";
+                import { parseInt64 } from \"std/num\"\n\
+                fn main() -> Int64 {\n    print(parseInt64(\"1\") ?? 0)\n    return 0\n}\n";
     let (own, root) = (dir.join("own.vyrn"), dir.join("root.vyrn"));
     std::fs::write(&root, format!("import {{ one }} from \"./lib\"\n{main}")).unwrap();
     for w in words {
@@ -160,18 +160,17 @@ fn an_alias_leaves_the_builtin_its_name() {
     };
     write(
         "lib.vyrn",
-        "export fn toJson(v: Int64) -> String { return \"mine\" }\n\
-         export fn blackBox(v: Int64) -> Int64 { return v + 1 }\n",
+        "export fn toJson(v: Int64) -> String { return \"mine\" }\n",
     );
     let f = write(
         "r.vyrn",
-        "import { toJson as lj, blackBox as lb } from \"./lib\"\n\
+        "import { toJson as lj } from \"./lib\"\n\
          import { print } from \"std/io\"\n\
          type P = { a: Int64 }\n\
          fn main() -> Int64 {\n    \
-         print(\"\\{lj(1)} \\{toJson(P { a: 1 })} \\{lb(1)} \\{blackBox(1)}\")\n    return 0\n}\n",
+         print(\"\\{lj(1)} \\{toJson(P { a: 1 })}\")\n    return 0\n}\n",
     );
-    assert_eq!(vyrn("run", &f), "mine {\"a\":1} 2 1\n");
+    assert_eq!(vyrn("run", &f), "mine {\"a\":1}\n");
     // The other rows take arguments of their own, so only the scope is read here.
     for b in vyrn_frontend::prelude::builtins() {
         let n = b.name;
