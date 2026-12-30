@@ -154,19 +154,19 @@ fn firstKey(c: Command) -> String {
                 <button type="button" class="sideact" data-play-cmd="panel" aria-label="Show or hide the panel" data-ico="close"></button>
             </div>
 
-            <div class="pane" data-play-pane="problems" hidden="hidden">
+            <div class="pane" tabindex="0" role="tabpanel" data-play-pane="problems" hidden="hidden">
                 <div class="diags" data-play-diags hidden="hidden" aria-live="polite"></div>
                 <p class="cap dim" data-play-noprob>No problems. The compiler will list what it refuses here.</p>
             </div>
-            <div class="pane" data-play-pane="output">
+            <div class="pane" tabindex="0" role="tabpanel" data-play-pane="output">
                 <div class="out" data-play-out aria-live="polite"><span class="dim">Nothing has run yet.</span></div>
             </div>
-            <div class="pane" data-play-pane="tests" hidden="hidden"></div>
-            <div class="pane" data-play-pane="why" hidden="hidden">
+            <div class="pane" tabindex="0" role="tabpanel" data-play-pane="tests" hidden="hidden"></div>
+            <div class="pane" tabindex="0" role="tabpanel" data-play-pane="why" hidden="hidden">
                 <div data-play-goals></div>
                 <div data-play-why></div>
             </div>
-            <div class="pane" data-play-pane="preview" hidden="hidden"></div>
+            <div class="pane" tabindex="0" role="tabpanel" data-play-pane="preview" hidden="hidden"></div>
             <div class="pane" data-play-pane="input" hidden="hidden">
                 <textarea data-play-stdin spellcheck="false" aria-label="Standard input"></textarea>
                 <p class="cap">These lines reach <code>readLine()</code>, one per call. After the last one it answers <code>None</code>.</p>
