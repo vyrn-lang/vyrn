@@ -40,6 +40,7 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 ## Lowering
 
 - A generic refinement type. Open: `type NonEmpty<T> = Array<T> where value.length > 0` is refused with "`NonEmpty` is a refinement type, so it takes no type parameter `T`". `ctor::constructors` writes the check of a generic record alone.
+- A plain record as a field of a generic record with a rule. Open: with `type Two<T> = { a: T, n: Int64 } where n <= 3`, `type Plain = { a: String, n: Int64 }` and `type Box = { two: Two<String> }`, `Box { two: p }` for a `p: Plain` is refused with "expected Two<String>, found Plain". It is accepted, and its rule checked at run time, where `Two` takes no parameter, and `f(p)` for a `Two<String>` parameter is accepted in both.
 - An operator coerces no variable into a refinement operand. Open: with `type Pos = Int64 where value > 0` and `impl Mul for M { fn mul(self, k: Pos) -> M { .. } }` as `M`'s one impl, `m.mul(n)` for an `n: Int64` checks `n` at run time as any argument, and `m * n` is refused with "no `impl Mul for M` takes Int64". A literal works in both. `Checker::read_literal` is where the operand would be read; the core then has to check it where it lowers the operator.
 - The core binds a copy for each `&&` of a condition. Open: `vyrn emit-lowered` of `if a > 0 && b > 0 && a < b` writes `let @t5 = @t2` and `let @t7 = @t1`.
 
