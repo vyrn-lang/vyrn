@@ -2785,6 +2785,8 @@ an `extern fn` has no body
 
 `Simd` needs its number of lanes: `Simd<Float32, 4>`
 
+[Example](../compiler/vyrn-cli/tests/check/a_vector_states_its_number_of_lanes.vyrn)
+
 ## SmallArrayNeedsCapacity
 
 `SmallArray<T, N>` needs an inline capacity, e.g. `SmallArray<Int64, 16>`

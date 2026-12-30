@@ -517,12 +517,6 @@ narrow	toFloat8E4M3
 narrow	toFloat8E4M3Sat
 narrow	toFloat8E5M2
 narrow	toFloat8E5M2Sat
-narrow	toMxFp8E4M3
-narrow	toMxFp8E5M2
-narrow	toMxFp6E2M3
-narrow	toMxFp6E3M2
-narrow	toMxFp4
-narrow	toMxInt8
 narrow	toNvFp4
 narrow	packInt4
 narrow	int4At
@@ -746,8 +740,10 @@ serve	serveArgs
 serve	clientAddress
 simd	Simd.lane
 simd	Simd.replaceLane
+simd	Simd.total
 simd	Simd.anyTrue
 simd	Simd.allTrue
+simd	Simd.select
 slots	newSlots
 slots	insert
 slots	alive

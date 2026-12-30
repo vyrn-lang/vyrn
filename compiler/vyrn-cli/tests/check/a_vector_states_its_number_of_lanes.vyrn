@@ -1,0 +1,5 @@
+// `Simd<T>` alone names no type: the number of lanes is part of it.
+
+fn first(v: Simd<Int64>) -> Int64 { return v.lane(0) }
+
+fn main() -> Int64 { return 0 }
