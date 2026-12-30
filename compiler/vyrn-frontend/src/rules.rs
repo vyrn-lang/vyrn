@@ -766,6 +766,9 @@ rules! {
     VectorShape { ty }
         "`{ty}` is no vector: the lanes of a vector are numbers that fill 16 bytes together, \
         such as `Simd<Float32, 4>`, and a mask `Simd<Bool, N>` has 2, 4, 8 or 16 lanes";
+    LaneRule { ty, lane }
+        "`{ty}` is no vector: `{lane}` has a `where`, and a lane has none, so use the number type \
+        that `{lane}` is based on";
     VectorUnsized { op }
         "nothing here gives the vector's type: write it, as in `Simd<Float32, 4>.{op}(..)`";
     LaneArity { got } "`lane` takes a vector and a lane index, got {got} argument(s)";

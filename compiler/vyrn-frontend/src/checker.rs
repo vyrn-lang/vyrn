@@ -3497,12 +3497,8 @@ impl<'a> Checker<'a> {
                 for c in ty.children() {
                     self.ensure_type_exists(c, line)?;
                 }
-                if let Some((lane, n)) = vector::of(ty) {
-                    let lane = self.base(lane);
-                    let open = matches!(lane, Type::Param(_)) || n.size().is_none();
-                    if !open && !vector::exists(&lane, n.size().unwrap_or(0)) {
-                        return Err(cerr!(line, VectorShape, ty));
-                    }
+                if let Some(rule) = vector::fault(ty, self) {
+                    return Err(cerr!(line; rule));
                 }
             }
             Type::Record(fields) => {
@@ -7912,7 +7908,7 @@ impl<'a> Checker<'a> {
             _ => {
                 let ty = Type::App(Head::Intrinsic(Intrinsic::Simd), written.to_vec());
                 self.ensure_type_exists(&ty, line)?;
-                Some(ty)
+                Some(self.base(&ty))
             }
         };
         let operand = |i: usize, want: Option<&Type>| -> Result<Type, Diagnostic> {

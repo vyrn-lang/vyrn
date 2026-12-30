@@ -3,6 +3,8 @@
 //! them, for every vector it meets.
 
 use crate::ast::{Arg, Expr, Head, Intrinsic, Norm, Type};
+use crate::rules::{rule, Rule};
+use crate::types::{self, Decls};
 
 /// The bytes of every vector.
 pub const BYTES: u32 = 16;
@@ -57,10 +59,31 @@ pub fn of(ty: &Type) -> Option<(&Type, &Norm)> {
     }
 }
 
+/// The vector of `n` lanes of `lane`.
+pub fn with(lane: Type, n: Norm) -> Type {
+    let args = vec![Arg::Type(lane), Arg::Const(n)];
+    Type::App(Head::Intrinsic(Intrinsic::Simd), args)
+}
+
 /// The mask a comparison of two vectors of `n` lanes gives.
 pub fn mask(n: &Norm) -> Type {
-    let args = vec![Arg::Type(Type::Bool), Arg::Const(n.clone())];
-    Type::App(Head::Intrinsic(Intrinsic::Simd), args)
+    with(Type::Bool, n.clone())
+}
+
+/// Why `ty` is no vector, where it is written as one. A parameter decides later.
+pub fn fault(ty: &Type, types: &dyn Decls) -> Option<Rule> {
+    let (written, n) = of(ty)?;
+    let lane = types::resolve(written, types);
+    if matches!(lane, Type::Param(_) | Type::Err) {
+        return None;
+    }
+    let number = lane == Type::Bool || width(&lane).is_some();
+    if !number || n.size().is_some_and(|n| !exists(&lane, n)) {
+        return Some(rule!(VectorShape, ty));
+    }
+    // An alias is the type it names; any other declaration has a `where`.
+    let ruled = types::decl_name(written).is_some() && types::chained(written, types).is_none();
+    ruled.then(|| rule!(LaneRule, ty, lane = written))
 }
 
 /// Whether `e` is `Simd.splat(..)` or `Simd.load(..)` with no vector written:

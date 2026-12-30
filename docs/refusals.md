@@ -1213,6 +1213,12 @@ bitwise operators need integer operands, found {l} and {r}
 
 [Example](../compiler/vyrn-cli/tests/check/a_call_that_makes_no_vector_is_refused.vyrn)
 
+## LaneRule
+
+`{ty}` is no vector: `{lane}` has a `where`, and a lane has none, so use the number type that `{lane}` is based on
+
+[Example](../compiler/vyrn-cli/tests/check/a_lane_has_no_where.vyrn)
+
 ## VectorUnsized
 
 nothing here gives the vector's type: write it, as in `Simd<Float32, 4>.{op}(..)`

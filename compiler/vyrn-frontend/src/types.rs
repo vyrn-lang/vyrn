@@ -2049,12 +2049,7 @@ pub fn type_const_fault(ty: &Type, types: &dyn Decls) -> Option<crate::rules::Ru
                 fault = const_fault(n, tp, types);
             }
         }
-        if let (None, Some((lane, n))) = (&fault, crate::vector::of(t)) {
-            let lane = resolve(lane, types);
-            if n.size().is_some_and(|n| !crate::vector::exists(&lane, n)) {
-                fault = Some(crate::rules::rule!(VectorShape, ty = t));
-            }
-        }
+        fault = fault.take().or_else(|| crate::vector::fault(t, types));
     });
     fault
 }
@@ -2954,6 +2949,9 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
     {
         return na == nb && assignable_d(a, b, false, depth + 1, types);
     }
+    if let (Some((a, na)), Some((b, nb))) = (crate::vector::of(from), crate::vector::of(to)) {
+        return na == nb && assignable_d(a, b, false, depth + 1, types);
+    }
     // A predicated named type admits only itself.
     if let Type::Named(n) = to {
         if let Some(d) = types.decl(n) {
@@ -3242,7 +3240,14 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
         // are not resolved, so `Field.ty` keeps the marker for the read, the
         // codec and reflection, which force it.
         Type::Lazy(inner) => Owned(Type::Fn(Vec::new(), inner.clone())),
-        other => Borrowed(other),
+        // A vector holds its lanes themselves, so one of `Whole` is one of `Int64`.
+        other => match crate::vector::of(other) {
+            Some((lane @ Type::Named(_), n)) => {
+                let lane = resolve_d(lane, types, depth + 1).into_owned();
+                Owned(crate::vector::with(lane, n.clone()))
+            }
+            _ => Borrowed(other),
+        },
     }
 }
 
