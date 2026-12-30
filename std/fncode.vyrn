@@ -57,13 +57,11 @@ export type Equal = {}
 export type Unequal = {}
 export type Less = {}
 export type LessEqual = {}
-export type Greater = {}
-export type GreaterEqual = {}
 
 /// An operation on two values of one kind. An integer result wraps to its kind, a `Float32`
 /// one is rounded to nearest even, and each from `Equal` on makes a `Bool`. A comparison with a
-/// NaN is false, and `Unequal` is true.
-export type BinaryOp = Plus | Minus | Times | Quotient | Remainder | And | Or | Xor | ShiftLeft | ShiftRight | Equal | Unequal | Less | LessEqual | Greater | GreaterEqual
+/// NaN is false, and `Unequal` is true. `a > b` is `Less` of `b` and `a`.
+export type BinaryOp = Plus | Minus | Times | Quotient | Remainder | And | Or | Xor | ShiftLeft | ShiftRight | Equal | Unequal | Less | LessEqual
 
 export type Negate = {}
 

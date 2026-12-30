@@ -6,7 +6,7 @@
 /// parameter, where an array's is its length and the last is the first lane, then the number of
 /// lanes, then a word a lane makes 1 where it fails a check. `Gpu` of `std/gpu` runs it.
 
-import { Plus, And, BinaryOp, BoolKind, Leave, ByArray, ByPlace, ByValue, Call, Const, Again, Convert, Quotient, Equal, Fail, Float32Kind, CheckedCode, GreaterEqual, Greater, If, IntKind, Join, Kind, LessEqual, Count, Load, Repeat, Less, Times, Unequal, Negate, Not, Or, Remainder, Return, Row, Set, ShiftLeft, ShiftRight, Action, Store, Minus, Translation, Unary, UnaryOp, Value, Xor, Binary, refused, translation } from "std/fncode"
+import { Plus, And, BinaryOp, BoolKind, Leave, ByArray, ByPlace, ByValue, Call, Const, Again, Convert, Quotient, Equal, Fail, Float32Kind, CheckedCode, If, IntKind, Join, Kind, LessEqual, Count, Load, Repeat, Less, Times, Unequal, Negate, Not, Or, Remainder, Return, Row, Set, ShiftLeft, ShiftRight, Action, Store, Minus, Translation, Unary, UnaryOp, Value, Xor, Binary, refused, translation } from "std/fncode"
 
 /// The lanes of one group, the groups in one row of a dispatch, and the buffers one kernel
 /// binds: the most each device allows.
@@ -75,10 +75,6 @@ fn LOGICAL_NOT() -> Int64 { return 168 }
 fn SELECT() -> Int64 { return 169 }
 fn I_EQUAL() -> Int64 { return 170 }
 fn I_NOT_EQUAL() -> Int64 { return 171 }
-fn U_GREATER() -> Int64 { return 172 }
-fn S_GREATER() -> Int64 { return 173 }
-fn U_GREATER_EQUAL() -> Int64 { return 174 }
-fn S_GREATER_EQUAL() -> Int64 { return 175 }
 fn U_LESS() -> Int64 { return 176 }
 fn S_LESS() -> Int64 { return 177 }
 fn U_LESS_EQUAL() -> Int64 { return 178 }
@@ -258,8 +254,6 @@ fn codesOf(op: BinaryOp) -> Codes {
         Unequal => compares(I_NOT_EQUAL(), I_NOT_EQUAL(), LOGICAL_NOT_EQUAL()),
         Less => compares(U_LESS(), S_LESS(), 0),
         LessEqual => compares(U_LESS_EQUAL(), S_LESS_EQUAL(), 0),
-        Greater => compares(U_GREATER(), S_GREATER(), 0),
-        GreaterEqual => compares(U_GREATER_EQUAL(), S_GREATER_EQUAL(), 0),
     }
 }
 

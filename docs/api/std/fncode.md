@@ -171,27 +171,15 @@ type Less = {  }
 type LessEqual = {  }
 ```
 
-## Greater
-
-```vyrn
-type Greater = {  }
-```
-
-## GreaterEqual
-
-```vyrn
-type GreaterEqual = {  }
-```
-
 ## BinaryOp
 
 ```vyrn
-type BinaryOp = Plus | Minus | Times | Quotient | Remainder | And | Or | Xor | ShiftLeft | ShiftRight | Equal | Unequal | Less | LessEqual | Greater | GreaterEqual
+type BinaryOp = Plus | Minus | Times | Quotient | Remainder | And | Or | Xor | ShiftLeft | ShiftRight | Equal | Unequal | Less | LessEqual
 ```
 
 An operation on two values of one kind. An integer result wraps to its kind, a `Float32`
 one is rounded to nearest even, and each from `Equal` on makes a `Bool`. A comparison with a
-NaN is false, and `Unequal` is true.
+NaN is false, and `Unequal` is true. `a > b` is `Less` of `b` and `a`.
 
 ## Negate
 

@@ -635,6 +635,12 @@ impl<'b> Frame<'_, '_, 'b> {
     }
 
     fn two(&mut self, op: Bin, kind: Kind, a: usize, b: usize) -> usize {
+        // `a > b` is `b < a`, for a NaN too, so a translator has two orders to write, not four.
+        let (op, a, b) = match op {
+            BinOp::Gt => (BinOp::Lt, b, a),
+            BinOp::GtEq => (BinOp::LtEq, b, a),
+            op => (op, a, b),
+        };
         self.make(kind, |to| Step::Binary(op, to, a, b))
     }
 
@@ -1343,8 +1349,6 @@ fn operation(op: BinOp) -> Expr {
         BinOp::NotEq => "Unequal",
         BinOp::Lt => "Less",
         BinOp::LtEq => "LessEqual",
-        BinOp::Gt => "Greater",
-        BinOp::GtEq => "GreaterEqual",
         op => unreachable!("[`Frame::binary`] writes no `{op:?}`"),
     };
     record(name, vec![])
