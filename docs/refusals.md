@@ -1389,11 +1389,11 @@ a vector load/store index must be an Int64, found {i}
 
 `{name}` is only available during generation
 
-## GenOnlySurface
-
-{surface} only available during generation
-
 [Example](../compiler/vyrn-cli/tests/check/syntax_parser_is_gen_only.vyrn)
+
+## GenOnlyQuote
+
+`vyrn"…"` code quotes are only available during generation
 
 ## QuoteSplice
 

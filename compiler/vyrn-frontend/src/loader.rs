@@ -395,9 +395,13 @@ fn stamp_sites(program: &mut Program, file: &str, key: &str) {
     crate::project::walk_program(program, &mut site_stamp(file, key, &panics));
 }
 
-/// The local names of the module's imports of `panic`.
+/// The local names of the module's imports of `std/assert`'s `panic`.
 fn panic_locals(program: &Program) -> HashSet<String> {
-    (program.imports.iter().flat_map(|i| &i.names))
+    let home = |i: &&ImportDecl| match &i.source {
+        ImportSource::Path(p) => p.strip_suffix(".vyrn").unwrap_or(p) == "std/assert",
+        ImportSource::Generator { .. } => false,
+    };
+    (program.imports.iter().filter(home).flat_map(|i| &i.names))
         .filter(|n| n.original == "panic")
         .map(|n| n.local().to_string())
         .collect()
@@ -1076,10 +1080,27 @@ fn away_from_home(
         .collect();
     let mut out = Vec::new();
     for m in modules {
+        // A name the module declares or imports is not the builtin's.
+        let imports = &m.program.imports;
+        let own = |n: &str| {
+            (imports.iter().flat_map(|i| &i.names)).any(|i| i.local() == n)
+                || decls(&m.program).any(|d| d.name == n)
+        };
         let mut calls = Vec::new();
         let mut visit = |e: &Expr| {
-            if let Expr::Call { name, line, .. } = e {
-                if let Some(&h) = homed.iter().find(|(n, _)| *n == name.as_str()) {
+            if let Expr::Call {
+                name, line, args, ..
+            } = e
+            {
+                // `ns.f(x)` calls what the module bound to `ns` exports.
+                let of = |v: &Expr| match v {
+                    Expr::Var { name, .. } => {
+                        (imports.iter()).any(|i| i.namespace.as_deref() == Some(name.as_str()))
+                    }
+                    _ => false,
+                };
+                let mut homed = homed.iter().filter(|_| !args.first().is_some_and(of));
+                if let Some(&h) = homed.find(|(n, _)| *n == name.as_str()) {
                     calls.push((h, *line, e.col()));
                 }
             }
@@ -1111,6 +1132,9 @@ fn away_from_home(
             crate::ast::each_expr_in(e, &mut visit);
         }
         for ((name, home), line, col) in calls {
+            if own(name) {
+                continue;
+            }
             let at_home = resolve_spec(home, &m.key, opts)
                 .is_ok_and(|k| same_file(&m.key, &k, opts, real_paths));
             if !at_home {
@@ -2438,7 +2462,6 @@ fn load_modules(
                     logic: None,
                     instance_state: std::sync::Arc::default(),
                     log_level: DEFAULT_LOG_LEVEL,
-                    surface_shadows: std::collections::HashSet::new(),
                     keyed: false,
                     words: Vec::new(),
                     log_sink: LogSink::Stderr,
@@ -6766,6 +6789,16 @@ fn resolve_aliases(
         (module_decls.entry(&m.key).or_default()).extend(decls(&m.program).map(|d| d.name));
     }
 
+    // Each intrinsic and the module that declares it under its own spelling.
+    let mut intrinsics: HashSet<(&str, &str)> = HashSet::new();
+    let mut intrinsic_names: HashSet<&str> = HashSet::new();
+    for m in modules.iter().filter(|m| m.injected.is_none()) {
+        for f in m.program.functions.iter().filter(|f| f.is_intrinsic) {
+            intrinsics.insert((&f.name, &m.key));
+            intrinsic_names.insert(&f.name);
+        }
+    }
+
     // Exported decl names per module: what a namespace import reaches.
     // `name_module_count` counts the modules declaring each name, so a
     // namespaced export is renamed only when its name would collide.
@@ -6834,7 +6867,9 @@ fn resolve_aliases(
     // program, once, whichever rule asks: co-naming, a namespaced
     // export or name privacy.
     let mut rename_apart = |renames: &mut Renames, target: &str, name: &str| {
-        if renames.get(target).is_some_and(|r| r.contains_key(name)) {
+        // The emitter and the fact passes know an intrinsic by its declared name.
+        let intrinsic = || intrinsics.contains(&(name, target));
+        if renames.get(target).is_some_and(|r| r.contains_key(name)) || intrinsic() {
             return;
         }
         let minted = minted.get_or_insert_with(|| {
@@ -6857,6 +6892,17 @@ fn resolve_aliases(
         };
         (renames.entry(target.to_string()).or_default()).insert(name.to_string(), fresh);
     };
+
+    // The passes after the link know a builtin and an intrinsic by its name alone, so
+    // every other declaration of such a name is renamed apart from it. An extern keeps
+    // its spelling, the host's, and the checker refuses it (`checker::reserved`).
+    for m in modules.iter().filter(|m| m.injected.is_none()) {
+        for d in decls(&m.program).filter(|d| !d.injected && !d.is_extern) {
+            if crate::prelude::builtin(d.name).is_some() || intrinsic_names.contains(d.name) {
+                rename_apart(&mut foreign_renames, &m.key, d.name);
+            }
+        }
+    }
 
     // Every declaration of an injected module takes its reserved spelling,
     // unconditionally. So `link`'s uniqueness check never names a module the
@@ -7140,30 +7186,6 @@ fn resolve_aliases(
     for (name, homes) in &exporters {
         for key in homes.values().skip(1).flatten() {
             rename_apart(&mut foreign_renames, key, name);
-        }
-    }
-
-    // A module that neither declares nor imports a surface builtin's name means
-    // the builtin by it, and the passes after the link know a callee by its
-    // linked name alone, so a declaration of that name elsewhere is renamed
-    // apart from the builtin. Only a generator may call one, so a module with
-    // no `gen fn` calls none.
-    for name in crate::ast::SURFACE_BUILTINS {
-        if !name_module_count.contains_key(name) {
-            continue;
-        }
-        let means_builtin = |m: &Module| {
-            m.program.functions.iter().any(|f| f.is_gen)
-                && m.spells(name)
-                && !decls(&m.program).any(|d| d.name == name)
-                && !import_locals(&m.program).contains(name)
-        };
-        if modules.iter().any(means_builtin) {
-            for of in modules.iter().filter(|m| m.injected.is_none()) {
-                if decls(&of.program).any(|d| d.name == name && !d.is_extern) {
-                    rename_apart(&mut foreign_renames, &of.key, name);
-                }
-            }
         }
     }
 
@@ -8407,14 +8429,6 @@ fn link(
         (name, module, exported): (&'a str, &'a str, bool),
         clashes: &mut Vec<(String, String, String)>,
     ) {
-        // A reserved name never enters the flat namespace. `owner` decides
-        // whether a use is a foreign reference, so registering one made every
-        // use of the builtin in a linked `std/` module look unimported. The
-        // checker's `RESERVED` guard reports the declaration, once. An
-        // intrinsic's declaration enters, for its importers.
-        if crate::checker::RESERVED.contains(&name) && !intrinsic_names.contains(name) {
-            return;
-        }
         // Two declarations of one intrinsic name one machine operation:
         // a std file checked as its own root is also its imported module.
         if let Some((prev, _)) = owner.get(name) {
@@ -8480,9 +8494,7 @@ fn link(
     drop(index_span);
     let visible_span = crate::prof::phase("link: visibility");
 
-    // Per-module import and visibility checks. `surface_shadows` gathers the
-    // shadowing fact for the checker (see `ast::Program::surface_shadows`).
-    let mut surface_shadows: HashSet<(Option<Name>, String)> = HashSet::new();
+    // Per-module import and visibility checks.
     let keyed = (modules.iter()).any(|m| m.program.keyed && m.cut.is_none());
     // The `export to` paths of `def_module`'s `name` when they leave out
     // `importer`. Every refusal of a qualified export asks this one function.
@@ -8513,6 +8525,9 @@ fn link(
         let mut d = in_module(Diagnostic { line: at, ..d }, key, root_key).with_note(note);
         d.from_generated = true;
         d
+    };
+    let declares_intrinsic = |m: &Module, name: &str| {
+        (m.program.functions.iter()).any(|f| f.is_intrinsic && f.name == name)
     };
     // The names `x.f()` spells that a type's own function answers.
     let owned_short: HashSet<&str> = (modules.iter())
@@ -8573,7 +8588,13 @@ fn link(
                         // Importing a protocol brings its methods; the check below resolves them through this name.
                         visible.insert(name.clone());
                     }
-                    Some((def_module, _)) if !clashed.contains(name.as_str()) => {
+                    // An intrinsic keeps its name in each module that declares it, and
+                    // a std file checked as its own root is also its imported module.
+                    Some((def_module, _))
+                        if !clashed.contains(name.as_str())
+                            && !(modules.iter())
+                                .any(|t| t.key == *target && declares_intrinsic(t, name)) =>
+                    {
                         errors.push(at_name(rule!(
                             NotDefinedIn,
                             name = written,
@@ -8630,19 +8651,6 @@ fn link(
             .filter(|f| f.is_host_import() && !f.exported)
             .map(|f| f.name.as_str())
             .collect();
-        // A module shadows a surface builtin when it sees a
-        // declaration of that name, its own or imported. Only this loop knows
-        // both: `imports` never reach the checker.
-        for b in crate::ast::SURFACE_BUILTINS {
-            if own.contains(b) || visible.contains(b) {
-                let home = if m.key == root_key {
-                    None
-                } else {
-                    Some(Name::from(&m.key))
-                };
-                surface_shadows.insert((home, b.to_string()));
-            }
-        }
         let mut check_name = |name: &str, line: usize, what: &str, errors: &mut Vec<Diagnostic>| {
             let dot = what == "method";
             let what = if dot { "function" } else { what };
@@ -8657,7 +8665,11 @@ fn link(
             if let Some(ps) = method_protocol.get(name) {
                 candidates.extend(ps);
             }
-            let in_scope = |decl: &str| own.contains(decl) || visible.contains(decl);
+            let in_scope = |decl: &str| {
+                own.contains(decl)
+                    || visible.contains(decl)
+                    || intrinsic_names.contains(decl) && declares_intrinsic(m, decl)
+            };
             // A declaration this module owns or imports resolves the use,
             // whatever a method elsewhere is called.
             if in_scope(name) {
@@ -8672,9 +8684,9 @@ fn link(
             {
                 return;
             }
-            // A surface builtin this module has not declared or
-            // imported means the builtin, whatever another module declared.
-            if crate::ast::is_surface_builtin(name) {
+            // No declaration is linked under a builtin's name, so the use means the
+            // builtin.
+            if crate::prelude::builtin(name).is_some() {
                 return;
             }
             // Every module names an ambient type or sum without an import.
@@ -8907,7 +8919,6 @@ fn link(
     program.islands = islands.into();
     // Which modules can see a declaration of a surface builtin. The
     // checker cannot compute it, because `imports` are consumed here.
-    program.surface_shadows = surface_shadows;
     program.keyed = keyed;
     // One declaration per shared-extern name: the copies are identical, and a
     // second wasm import is waste. One per impl method name too, as in one

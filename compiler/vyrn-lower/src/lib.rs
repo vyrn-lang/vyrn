@@ -1732,7 +1732,9 @@ fn fallible_twins(callee: &str) -> impl Iterator<Item = String> + '_ {
 /// `Show` for the builtins that render their argument.
 pub(crate) fn argument_role(internal: &str) -> Option<vyrn_frontend::prelude::Role> {
     use vyrn_frontend::prelude::{row_role, Role};
-    row_role(internal).or_else(|| matches!(internal, "print" | "value").then_some(Role::Show))
+    row_role(internal).or_else(|| {
+        matches!(internal, "print" | vyrn_frontend::ast::TAG_VALUE).then_some(Role::Show)
+    })
 }
 
 /// The type arguments of `target`, an impl member, at a call whose

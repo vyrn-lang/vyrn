@@ -3,6 +3,7 @@ type P = { x: Int64 }
 impl Show for P {
     fn toString(self) -> String { return "p" }
 }
+fn tag(parts: Array<String>, holes: Array<Value>) -> Int64 { return holes.length }
 fn main() -> Int64 { let p = P { x: 1 }
-    let v: Value = value(p)
+    let n = tag"\{p}"
     return 0 }
