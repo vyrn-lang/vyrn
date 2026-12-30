@@ -24,6 +24,7 @@
 //! every call.
 
 use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use vyrn_frontend::ast::Program;
 use vyrn_frontend::classify::{code_runs, Class};
@@ -31,7 +32,9 @@ use vyrn_frontend::diagnostics::{Diagnostic, Severity};
 use vyrn_frontend::glyphs;
 use vyrn_frontend::imports::{self, Export};
 use vyrn_frontend::lexer::{self, Tok};
-use vyrn_frontend::loader::{import_specifier, normalize, LoadOptions, MapResolver};
+use vyrn_frontend::loader::{
+    import_specifier, normalize, LoadOptions, MapResolver, ModuleResolver,
+};
 use vyrn_frontend::manifest::{language_entry, language_of, languages_of, Language};
 use vyrn_frontend::rules::{IntoHole, Rule};
 use vyrn_frontend::schema::Json;
@@ -92,11 +95,38 @@ pub extern "C" fn play_check(kind_len: usize, src_len: usize, project_len: usize
 /// tab's text by its path, which a relative import or a generator's read
 /// resolves to. The page sends it as JSON, `{"path": "a/main.vyrn", "files":
 /// {"a/x.syntax": "..."}}`; an empty or malformed one is the one tab
-/// `play.vyrn`.
+/// `play.vyrn`. `absent` lists the files of a repository whose text the page has
+/// not loaded: a call that reads one answers `{"needs": [path]}`, and the page
+/// asks again with those texts ([`with_input`]).
 #[derive(Default, Clone)]
 struct Project {
     path: String,
     files: Vec<(String, String)>,
+    absent: Vec<String>,
+}
+
+thread_local! {
+    /// The absent files this call has read.
+    static NEEDS: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
+}
+
+/// The project's tabs and `std/`, where an absent file has no text.
+struct Files {
+    texts: MapResolver,
+    absent: HashSet<String>,
+}
+
+impl ModuleResolver for Files {
+    fn read(&self, resolved: &str) -> Result<String, String> {
+        if self.absent.contains(resolved) {
+            NEEDS.with(|n| n.borrow_mut().insert(resolved.to_string()));
+            return Err(format!("not loaded: {resolved}"));
+        }
+        self.texts.read(resolved)
+    }
+    fn list_kinds(&self, resolved: &str) -> Result<Vec<String>, String> {
+        self.texts.list_kinds(resolved)
+    }
 }
 
 impl Project {
@@ -117,7 +147,12 @@ impl Project {
                 .collect(),
             _ => Vec::new(),
         };
-        Project { path, files }
+        let absent = strings(&doc, "absent");
+        Project {
+            path,
+            files,
+            absent,
+        }
     }
 
     /// The resolver key of the tab being read.
@@ -129,12 +164,29 @@ impl Project {
     }
 
     /// `std/` and the project's tabs; a tab never shadows a std module.
-    fn resolver(&self) -> MapResolver {
-        let tabs = self.files.iter().filter(|(k, _)| !k.starts_with("std/"));
+    fn resolver(&self) -> Files {
+        let own = |path: &str| !path.starts_with("std/");
+        let absent: HashSet<String> = (self.absent.iter()).filter(|k| own(k)).cloned().collect();
+        let tabs = self.files.iter().filter(|(k, _)| own(k));
         let std = std_modules::STD
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()));
-        MapResolver(tabs.cloned().chain(std).collect())
+        let unread = absent.iter().map(|k| (k.clone(), String::new()));
+        let texts = MapResolver(unread.chain(tabs.cloned()).chain(std).collect());
+        Files { texts, absent }
+    }
+}
+
+/// The strings of the array `key` of `doc`.
+fn strings(doc: &Json, key: &str) -> Vec<String> {
+    match doc.get(key) {
+        Some(Json::Arr(items)) => (items.iter())
+            .filter_map(|v| match v {
+                Json::Str(s) => Some(s.clone()),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -173,8 +225,12 @@ pub extern "C" fn play_files(project_len: usize) -> usize {
 
 fn files_json(project: &Project) -> String {
     let editor = vyrn_frontend::schema::parse_json(EDITOR).unwrap_or(Json::Null);
+    let texts: HashMap<&str, &str> = (project.files.iter())
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let absent: HashSet<&str> = project.absent.iter().map(String::as_str).collect();
     let rows = project.files.iter().map(|(path, _)| {
-        let own = own_language(project, path);
+        let own = own_language(&texts, &absent, path);
         let id = match &own {
             Some((_, l)) if l.module.is_none() => None,
             Some((_, l)) if !is_default(path, l) => Some(CUSTOM.to_string()),
@@ -210,14 +266,26 @@ const CUSTOM: &str = "vyrn-dsl";
 
 /// The `languages` entry of the nearest `vyrn.json` above `path` that names
 /// it, with that manifest's directory. A manifest that cannot be read has none.
-fn own_language(project: &Project, path: &str) -> Option<(String, Language)> {
-    let text = |file: &str| project.files.iter().find(|(p, _)| p == file);
+fn own_language(
+    texts: &HashMap<&str, &str>,
+    absent: &HashSet<&str>,
+    path: &str,
+) -> Option<(String, Language)> {
     let mut dir = path;
     loop {
         dir = dir.rfind('/').map_or("", |i| &dir[..i]);
         let manifest = normalize(&format!("{dir}/vyrn.json"));
-        if let Some((_, json)) = text(manifest.trim_start_matches('/')) {
-            let exists = |f: &str| text(normalize(f).trim_start_matches('/')).is_some();
+        let manifest = manifest.trim_start_matches('/');
+        if absent.contains(manifest) {
+            NEEDS.with(|n| n.borrow_mut().insert(manifest.to_string()));
+            return None;
+        }
+        if let Some(json) = texts.get(manifest) {
+            let exists = |f: &str| {
+                let f = normalize(f);
+                let f = f.trim_start_matches('/');
+                texts.contains_key(f) || absent.contains(f)
+            };
             let languages = languages_of(json, dir, &exists).ok()?;
             let rel = path[dir.len()..].trim_start_matches('/');
             let entry = language_entry(&languages, rel)?.clone();
@@ -325,7 +393,8 @@ fn with_project(
 /// Decodes the input as UTF-8, hands it to `f`, and publishes the result.
 ///
 /// Invalid UTF-8 and a `src_len` past the reserved buffer answer a diagnostic,
-/// because a panic on this target aborts the instance silently.
+/// because a panic on this target aborts the instance silently. A call that read
+/// an absent file answers `{"needs"}` in place of the result.
 fn with_input(src_len: usize, f: impl FnOnce(&str) -> Vec<u8>) -> usize {
     let too_long = INPUT.with(|i| src_len > i.borrow().len());
     if too_long {
@@ -340,6 +409,7 @@ fn with_input(src_len: usize, f: impl FnOnce(&str) -> Vec<u8>) -> usize {
         return publish_json(format!("{{\"diagnostics\":[{}]}}", diag_json(&d, "[]")));
     }
     let bytes = INPUT.with(|i| i.borrow()[..src_len].to_vec());
+    NEEDS.with(|n| n.borrow_mut().clear());
     let result = match std::str::from_utf8(&bytes) {
         Ok(src) => f(src),
         Err(_) => {
@@ -347,7 +417,12 @@ fn with_input(src_len: usize, f: impl FnOnce(&str) -> Vec<u8>) -> usize {
             format!("{{\"diagnostics\":[{}]}}", diag_json(&d, "[]")).into_bytes()
         }
     };
-    publish(result)
+    let needs = NEEDS.with(|n| std::mem::take(&mut *n.borrow_mut()));
+    if needs.is_empty() {
+        return publish(result);
+    }
+    let needs: Vec<String> = needs.iter().map(|path| json_str(path)).collect();
+    publish_json(format!("{{\"needs\":[{}]}}", needs.join(",")))
 }
 
 fn publish(bytes: Vec<u8>) -> usize {
@@ -640,7 +715,7 @@ fn gen_request(module: &[u8], argv: &[String], atoms: &[vyrn_genwasm::Atom]) -> 
 
 /// The playground's generation engine: each generator runs in the page and
 /// reads the files `files` holds, the project's tabs and `std/`.
-fn engine(files: std::sync::Arc<MapResolver>) -> Box<vyrn_frontend::gen::GenEngine> {
+fn engine(files: std::sync::Arc<Files>) -> Box<vyrn_frontend::gen::GenEngine> {
     vyrn_lower::gen_engine(move |p, f, a, i| {
         vyrn_genwasm::run_pure(p, f, a, i, files.clone(), run_generator)
     })
@@ -2015,6 +2090,7 @@ mod tests {
         let project = Project {
             path: String::new(),
             files: files.iter().map(owned).collect(),
+            ..Project::default()
         };
         let json = files_json(&project);
         let at = json.find(&json_str(path)).expect("the file has a row");
@@ -2057,6 +2133,7 @@ mod tests {
         let mut project = Project {
             path: "a.vyrn".into(),
             files: vec![("a.vyrn".into(), src.into()), ("b.vyrn".into(), b.into())],
+            ..Project::default()
         };
         let said = |src: &str, project: &Project| -> Vec<String> {
             (lenses_of(src, project).into_iter())
@@ -2141,6 +2218,7 @@ mod tests {
             files: (tabs.iter())
                 .map(|(p, t)| (p.to_string(), t.to_string()))
                 .collect(),
+            ..Project::default()
         }
     }
 
@@ -2232,6 +2310,7 @@ mod tests {
                 "lib/shape.vyrn".into(),
                 "export fn area(x: Int64) -> Int64 { return x }\n".into(),
             )],
+            ..Project::default()
         };
         let got = check_json(src, &project);
         assert!(
@@ -2260,6 +2339,7 @@ mod tests {
         let project = Project {
             path: "main.vyrn".into(),
             files: vec![("shape.vyrn".into(), shape.into())],
+            ..Project::default()
         };
         let got = references_in(src, &project, 2, 30).unwrap();
         assert_eq!(got.len(), 2, "{got:?}");
@@ -2274,5 +2354,46 @@ mod tests {
             .iter()
             .any(|e| e.name == "print" && e.module == "std/io"));
         assert!(all.iter().all(|e| !e.module.contains(".")));
+    }
+
+    /// What a call that takes a text and a project answers for `src` in `project`.
+    fn answered(call: extern "C" fn(usize, usize) -> usize, src: &str, project: &str) -> String {
+        let input = format!("{src}{project}");
+        let at = input_ptr(input.len());
+        // SAFETY: `input_ptr` reserved `input.len()` bytes at `at`.
+        unsafe { std::ptr::copy_nonoverlapping(input.as_ptr(), at, input.len()) };
+        call(src.len(), project.len());
+        RESULT.with(|r| String::from_utf8_lossy(&r.borrow()).into_owned())
+    }
+
+    #[test]
+    fn a_call_names_the_absent_files_it_read_until_it_has_them() {
+        let src = "import { one } from \"./a\"\n\nfn main() -> Int64 {\n    return one()\n}\n";
+        let a = r#""lib/a.vyrn":"import { two } from \"../b\"\n\nexport fn one() -> Int64 {\n    return two()\n}\n""#;
+        let b = r#""b.vyrn":"export fn two() -> Int64 {\n    return 2\n}\n""#;
+        let names = |files: &str, absent: &str| {
+            let project =
+                format!(r#"{{"path":"lib/main.vyrn","files":{{{files}}},"absent":[{absent}]}}"#);
+            answered(play_names, src, &project)
+        };
+        let other = r#""other.vyrn""#;
+        let first = names("", &format!(r#""lib/a.vyrn","b.vyrn",{other}"#));
+        assert_eq!(first, r#"{"needs":["lib/a.vyrn"]}"#);
+        assert_eq!(
+            names(a, &format!(r#""b.vyrn",{other}"#)),
+            r#"{"needs":["b.vyrn"]}"#
+        );
+        assert!(names(&format!("{a},{b}"), other).starts_with("{\"spans\""));
+    }
+
+    #[test]
+    fn a_file_whose_manifest_is_absent_needs_it() {
+        let project = r#"{"path":"","files":{"a/x.vyrn":""},"absent":["a/vyrn.json"]}"#;
+        let at = input_ptr(project.len());
+        // SAFETY: `input_ptr` reserved `project.len()` bytes at `at`.
+        unsafe { std::ptr::copy_nonoverlapping(project.as_ptr(), at, project.len()) };
+        play_files(project.len());
+        let said = RESULT.with(|r| String::from_utf8_lossy(&r.borrow()).into_owned());
+        assert_eq!(said, r#"{"needs":["a/vyrn.json"]}"#);
     }
 }
