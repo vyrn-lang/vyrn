@@ -750,7 +750,7 @@ enum Asks {
 /// How `ss`, a reading of the whole of `body`, comes out ([`answers::ask`]),
 /// and the check rows of `body` it leaves out.
 fn answered(body: &Body, slots: &Slots, ss: &[Stmt], asks: Asks) -> (Found, Vec<Site>) {
-    let (Some(pre), Ok(post)) = (precondition(body, slots, true), model::post(body, slots)) else {
+    let Some(pre) = precondition(body, slots, true) else {
         return (Found::Capped(Vec::new()), Vec::new());
     };
     let (mut said, mut rows) = (ss.to_vec(), Vec::new());
@@ -759,7 +759,7 @@ fn answered(body: &Body, slots: &Slots, ss: &[Stmt], asks: Asks) -> (Found, Vec<
     // Which locals hold a length guides the search, so it is a part of what
     // the answer rests on.
     let lengths: Vec<usize> = (0..body.names.len()).filter(|x| slots.length(*x)).collect();
-    let claim = claim_of(&said, &pre, &post, slots.r, &typing, &lengths);
+    let claim = claim_of(&said, &pre, slots.r, &typing, &lengths);
     let share = match asks {
         Asks::Removed { part: true } => Share::Checks,
         Asks::Owed { part: true } => Share::Contracts,
@@ -789,22 +789,14 @@ fn answered(body: &Body, slots: &Slots, ss: &[Stmt], asks: Asks) -> (Found, Vec<
     (found, failed)
 }
 
-/// The claim that `ss` shows its goals and `post` of result `r` under `pre`,
+/// The claim that `ss` shows its goals under `pre`, `r` being its result,
 /// as [`answers::ask`] keys it: each slot by its rank among those the claim
 /// names, so what a claim names nothing of, a type argument's fields, leaves
 /// it the same. A typing or a length of a slot it does not name bounds
 /// nothing it says.
-fn claim_of(
-    ss: &[Stmt],
-    pre: &[Poly],
-    post: &[Quant],
-    r: usize,
-    typing: &Typing,
-    lengths: &[usize],
-) -> String {
+fn claim_of(ss: &[Stmt], pre: &[Poly], r: usize, typing: &Typing, lengths: &[usize]) -> String {
     let of = |f: &dyn Fn(usize) -> usize| {
-        let (pre, post) = (model::polys_moved(pre, f)?, model::quants_moved(post, f)?);
-        Some((model::moved(ss, f)?, pre, post, f(r)))
+        Some((model::moved(ss, f)?, model::polys_moved(pre, f)?, f(r)))
     };
     let named = std::cell::RefCell::new(std::collections::BTreeSet::new());
     let all = of(&|x| {
@@ -825,7 +817,7 @@ fn claim_of(
     let typed = (wins(&typing.v), wins(&typing.a), orders);
     match said {
         Some(said) => format!("{:?}", (said, typed, long)),
-        None => format!("{:?}", (ss, pre, post, r, typing, lengths)),
+        None => format!("{:?}", (ss, pre, r, typing, lengths)),
     }
 }
 
@@ -882,6 +874,10 @@ fn prove(
     };
     let mut ss = std::borrow::Cow::Borrowed(ss);
     let pre = precondition(body, slots, whole).ok_or(capped(None, Vec::new()))?;
+    let post = match whole {
+        true => Vec::new(),
+        false => model::post(body, slots).map_err(|_| capped(None, Vec::new()))?,
+    };
     let mut cands: Vec<Vec<Poly>> = Vec::new();
     let (before, known) = (&mut Vec::new(), &mut Vec::new());
     let mut elems = Vec::new();
@@ -913,7 +909,7 @@ fn prove(
                 ..*c
             })
         };
-        let answer = claimed(body, slots, &ss, &pre, tried, most, reach, prove);
+        let answer = claimed(body, slots, &ss, (&pre, &post), tried, most, reach, prove);
         let (open, short) = match answer.unwrap_or(bodyproof::Answer::Unread(Vec::new())) {
             bodyproof::Answer::Proved => return Ok(failed),
             bodyproof::Answer::Open(open) => (open, false),
@@ -1001,7 +997,7 @@ fn claimed<T>(
     body: &Body,
     slots: &Slots,
     ss: &[Stmt],
-    pre: &[Poly],
+    (pre, post): (&[Poly], &[Quant]),
     cands: Guesses,
     most: usize,
     reach: &dyn Fn(Ob) -> Reach,
@@ -1012,7 +1008,7 @@ fn claimed<T>(
     Some(f(&bodyproof::Claim {
         ss: &annotated,
         pre,
-        post: &model::post(body, slots).ok()?,
+        post,
         r: slots.r,
         typing: &typing(&annotated, body, slots),
         tags: &tags_of(ss, cands),
@@ -1080,7 +1076,8 @@ pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), Unpr
     let ss = model::prog(body, &slots).map_err(unfit)?;
     let pre = precondition(body, &slots, false)
         .ok_or("`vcgen` reads no clause outside what the model holds")?;
-    model::post(body, &slots).map_err(|why| format!("`vcgen` reads no clause with {why}"))?;
+    let post =
+        model::post(body, &slots).map_err(|why| format!("`vcgen` reads no clause with {why}"))?;
     let loops = lines(&ss);
     let tactics = |name: &str| {
         (cases.iter().find(|c| c.name == name))
@@ -1095,7 +1092,7 @@ pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), Unpr
         body,
         &slots,
         &ss,
-        &pre,
+        (&pre, &post),
         (&none, &no_every),
         bodyproof::WORK,
         &least,

@@ -79,6 +79,10 @@ pub const REGHOSTS: usize = 48;
 struct Ghosts {
     known: Vec<(usize, usize, usize)>,
     wanted: std::cell::RefCell<Vec<(usize, usize)>>,
+    /// Whether the model is for a proof of the body's checks, which asks
+    /// nothing of the result clause and leaves out each quantifier the model
+    /// does not read: the function's own proof shows both.
+    kept: bool,
 }
 
 impl Ghosts {
@@ -2404,7 +2408,7 @@ pub fn removed(
         let mut fixed = Vec::new();
         take_fixed(&mut ss, &mut fixed);
         ss.splice(0..0, fixed);
-        ss = to_its_goals(body, ss);
+        ss = ended(ss, true);
     }
     Ok(sliced(ss, slots.test, true))
 }
@@ -2430,14 +2434,6 @@ fn take_fixed(ss: &mut Vec<Stmt>, out: &mut Vec<Stmt>) {
         }
         true
     });
-}
-
-/// `ss`, the model of `body`, [`ended`] where nothing asks of its result.
-fn to_its_goals(body: &Body, ss: Vec<Stmt>) -> Vec<Stmt> {
-    match body.post.is_empty() && body.implied.is_empty() {
-        true => ended(ss, true),
-        false => ss,
-    }
 }
 
 /// `ss` with a bare return for the rows past its last goal, where every run
@@ -2549,10 +2545,7 @@ pub fn obligations(
     }
     let mut goals = Vec::new();
     let ss = numbered(ss, &mut goals);
-    Ok(Some((
-        sliced(to_its_goals(body, ss), slots.test, false),
-        goals,
-    )))
+    Ok(Some((sliced(ended(ss, true), slots.test, false), goals)))
 }
 
 /// `ss` with each fact of a check a check of its own, its row the fact's
@@ -4061,7 +4054,10 @@ fn model_of(
             .collect())
     };
     // A first build finds the ghosts the clauses read; a second reads them.
-    let mut ghosts = Ghosts::default();
+    let mut ghosts = Ghosts {
+        kept: mode != Mode::Shows,
+        ..Ghosts::default()
+    };
     let first = build(&ghosts);
     let wanted = ghosts.wanted.take();
     if wanted.is_empty() {
@@ -4076,7 +4072,15 @@ fn model_of(
     let ss = build(&ghosts)?;
     let mut init = Vec::new();
     for (k, a, g) in &ghosts.known {
-        call_stmts(*k, vec![*a], Vec::new(), &[*a], *g, slots, &mut init)?;
+        call_stmts(
+            *k,
+            vec![*a],
+            Vec::new(),
+            &[*a],
+            *g,
+            (slots, ghosts.kept),
+            &mut init,
+        )?;
         // Nothing wrote the array yet, so it is what it was.
         if slots.calls[*k].claims.same {
             init.push(Stmt::Assume(vec![Poly::var(*g, 1).shift(-1)], Vec::new()));
@@ -4121,7 +4125,8 @@ fn before_returns(ss: Vec<Stmt>, pre: &[Stmt]) -> Vec<Stmt> {
 /// where the body starts, the value of each atom that reads `old(..)`, and
 /// before each return, the value of each other atom, then for each
 /// implication `P ==> Q`, where each atom of `P` holds, a check of each atom
-/// of `Q`.
+/// of `Q`. None where [`Ghosts::kept`] says the
+/// function's own proof shows them.
 fn implied(
     body: &Body,
     slots: &Slots,
@@ -4175,7 +4180,7 @@ fn implied(
         .any(|s| s.atom.reads(Name(0)));
     let (mut entry, mut at_ret, mut checks) = (Vec::new(), Vec::new(), Vec::new());
     let mut next = slots.clause;
-    for i in &body.implied {
+    for i in body.implied.iter().filter(|_| !ghosts.kept) {
         // An atom of `Q` is read where `P` holds, so a value it computes,
         // as an index, need fit only there.
         let mut inner = Vec::new();
@@ -4498,10 +4503,13 @@ fn clause_atom(
             // A ghost holds the call's value on the array as it stands, so
             // the call's clause holds of it here.
             Some(g) => {
-                out.push(Stmt::Assume(Vec::new(), posts(k, &slot, g, slots)?));
+                out.push(Stmt::Assume(
+                    Vec::new(),
+                    posts(k, &slot, g, (slots, ghosts.kept))?,
+                ));
                 out.push(Stmt::Set(b, Ex::Var(g)));
             }
-            None => call_stmts(k, arrays, words, &slot, b, slots, out)?,
+            None => call_stmts(k, arrays, words, &slot, b, (slots, ghosts.kept), out)?,
         }
     }
     Ok(Held::word(b, !o.neg))
@@ -4515,7 +4523,7 @@ fn call_stmts(
     words: Vec<usize>,
     slot: &[usize],
     b: usize,
-    slots: &Slots,
+    slots: (&Slots, bool),
     out: &mut Vec<Stmt>,
 ) -> Result<(), Unfit> {
     let call = Ex::Fit(0, 2, Box::new(Ex::Call(k, arrays, words)));
@@ -4526,17 +4534,26 @@ fn call_stmts(
 }
 
 /// The quantifiers of call `k`'s clause where slot `b` holds its value on
-/// the arguments `slot`.
-fn posts(k: usize, slot: &[usize], b: usize, slots: &Slots) -> Result<Vec<Quant>, Unfit> {
+/// the arguments `slot`; those the model reads alone where `kept` is
+/// [`Ghosts::kept`].
+fn posts(
+    k: usize,
+    slot: &[usize],
+    b: usize,
+    (slots, kept): (&Slots, bool),
+) -> Result<Vec<Quant>, Unfit> {
     let at = |p: Name| match p.index().checked_sub(1) {
         None => Some(b),
         Some(j) => slot.get(j).copied(),
     };
     let c = &slots.calls[k];
-    (c.post.iter())
-        .map(|q| quant(q, slots, &at, &c.solved))
-        .collect::<Option<Vec<_>>>()
-        .ok_or("a call whose clause is outside the fragment")
+    let quants = c.post.iter().map(|q| quant(q, slots, &at, &c.solved));
+    match kept {
+        true => Ok(quants.flatten().collect()),
+        false => {
+            (quants.collect::<Option<_>>()).ok_or("a call whose clause is outside the fragment")
+        }
+    }
 }
 
 /// Two stores of one array, which trade two of its elements where each writes
@@ -4698,7 +4715,15 @@ fn reghost(
                     if *temp >= slots.ghost + GHOSTS + REGHOSTS {
                         return Err("more writes of an array a ghost reads than the model keeps");
                     }
-                    call_stmts(*k, vec![a], Vec::new(), &[a], *temp, slots, &mut out)?;
+                    call_stmts(
+                        *k,
+                        vec![a],
+                        Vec::new(),
+                        &[a],
+                        *temp,
+                        (slots, ghosts.kept),
+                        &mut out,
+                    )?;
                     out.push(Stmt::Set(*g, Ex::Var(*temp)));
                     *temp += 1;
                 }
@@ -8398,18 +8423,24 @@ impl Arrays<'_> {
                             .map(|q| quant(q, self.slots, &at, &HashMap::new()));
                         let polys = clause_polys(&inv.atoms, &inv.products, self.slots)
                             .ok_or("an invariant outside the fragment")?;
-                        (
-                            self.view_lengths(polys)?,
-                            quants
-                                .collect::<Option<_>>()
+                        // The function's own proof shows each, so a proof of
+                        // its checks may leave out one the model cannot read.
+                        let quants = match self.kept {
+                            true => quants.flatten().collect(),
+                            false => (quants.collect::<Option<_>>())
                                 .ok_or("an invariant quantifier outside the fragment")?,
-                        )
+                        };
+                        (self.view_lengths(polys)?, quants)
                     }
                 };
                 // Each predicate of an array the invariant calls is its ghost.
                 let mut inv = inv;
                 for st in invariant.iter().flat_map(|i| &i.opaque) {
-                    inv.push(self.ghost_atom(&st.atom)?);
+                    match self.ghost_atom(&st.atom) {
+                        Ok(p) => inv.push(p),
+                        Err(_) if self.kept => {}
+                        Err(why) => return Err(why),
+                    }
                 }
                 // Each bounded length stays in `0..=MAX`: a pop lowers one
                 // only where it is past 0, and a push raises one only where

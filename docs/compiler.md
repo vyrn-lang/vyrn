@@ -694,7 +694,9 @@ the whole body without it. `World::keep_unproved` asks `vcgen::removed` for one
 proof of every removed row, each kept row assumed. A row no search shows is a
 kept one from there on, so that proof names each row it leaves out and shows
 the rest. Where a goal of no row stays open, or the proof runs past its limit,
-it asks for each half with the rest run, down to a row alone. A row no proof
+it asks for each half with the rest run, down to a row alone. The proof asks
+nothing of the result clause, which the function's own proof shows, and leaves
+out a loop's quantifier the model does not read at the instance's types. A row no proof
 shows is kept (`check::Why::NoProof`). What the walk assumed of callers, callees and
 types is a `Contracts` each body proves, a greatest fixpoint
 (`World::contracts`). An analysis that feeds no emitter, an editor's, shows
