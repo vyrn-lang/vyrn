@@ -935,7 +935,10 @@ build refuses any other name.
 
 Two sides refuse. The compiler refuses what no `CheckedCode` holds: a value that is no
 integer, `Bool`, `Float32` or `read` array or record of them, a call it cannot
-resolve, and allocation. The translator refuses what its target cannot do, as
+resolve, and allocation. A function's `name` and `file` are the same on every machine for one of std, so a
+translator may write its machine's own instruction where a program calls that function
+(`examples/translator.vyrn`); std/spirv replaces none, because the results may differ from the
+CPU's. The translator refuses what its target cannot do, as
 `refused(at, line, has)`, and the compiler prints that at the user's line with the
 calls that lead there. A translator that fails itself is named with the function it was
 given. Only the emitter knows which function a call hands on, so
