@@ -88,7 +88,7 @@ enum Rule {
     /// immediately afterwards, so no program notices. The positions are ones the
     /// form's has-derivation does not settle: a `match` arm's, a wasm local's.
     DefaultedPosition,
-    /// A heap array against a fixed-size one, or a `SmallArray`: the literal's
+    /// A heap array against a fixed-size one, or a `BoundedArray`: the literal's
     /// own type against the type it is stored as.
     ArrayShape,
     /// One side is strictly less specific: it kept a type parameter, or dropped
@@ -302,7 +302,7 @@ fn dropped_args(a: &Type, b: &Type) -> bool {
     matches!((a, b), (Type::App(Head::Decl(x), _), Type::Named(y)) | (Type::Named(y), Type::App(Head::Decl(x), _)) if x == y)
 }
 
-/// `Array<E>` against `Array<E, N>` or `SmallArray<E, N>`, at the top or under
+/// `Array<E>` against `Array<E, N>` or `BoundedArray<E, N>`, at the top or under
 /// one container.
 fn array_shape(a: &Type, b: &Type) -> bool {
     let elem = |t: &Type| t.elem().cloned();
@@ -337,7 +337,7 @@ fn defaulted(a: &Type, b: &Type) -> bool {
                         && x.payload.iter().zip(&y.payload).all(|(p, q)| walk(p, q))
                 })
             }
-            // `Array<T, N>` and `SmallArray<T, N>` compare their elements only.
+            // `Array<T, N>` and `BoundedArray<T, N>` compare their elements only.
             (Type::App(n1, a1), Type::App(n2, a2)) if n1 == n2 && a1.len() == a2.len() => {
                 a1.iter().zip(a2).all(|(x, y)| match (x, y) {
                     (Arg::Type(x), Arg::Type(y)) => walk(x, y),

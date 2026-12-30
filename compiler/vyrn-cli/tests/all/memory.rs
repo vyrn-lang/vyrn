@@ -4060,28 +4060,63 @@ fn drop_releases_a_value_whose_release_the_compiler_writes() {
     assert_eq!((o.status.code(), common::norm(&o.stdout)), want);
 }
 
-/// A generic body pushes into `SmallArray<T, N>` at the capacity its
+/// A generic body pushes into `BoundedArray<T, N>` at the capacity its
 /// caller fixes, and every pushed `String` is released once.
 #[test]
-fn a_generic_body_pushes_into_a_small_array_of_its_capacity() {
-    let src = r#"fn pair<T, N: UInt32>(a: consume T, b: consume T) -> SmallArray<T, N> {
-    let mut ys: SmallArray<T, N> = []
+fn a_generic_body_pushes_into_a_bounded_array_of_its_capacity() {
+    let src = r#"fn pair<T, N: UInt32>(a: consume T, b: consume T) -> BoundedArray<T, N> {
+    let mut ys: BoundedArray<T, N> = []
     ys.push(a)
     ys.push(b)
     return ys
 }
 fn main() -> Int64 {
-    let xs: SmallArray<String, 4> = pair("a", "bc")
-    let ns: SmallArray<Int64, 2> = pair(5, 7)
+    let xs: BoundedArray<String, 4> = pair("a", "bc")
+    let ns: BoundedArray<Int64, 2> = pair(5, 7)
     print(xs[1])
     let n = xs.length + ns.length + ns[0] + ns[1]
     drop xs
-    drop ns
     return n
 }
 import { print } from "std/io"
 "#;
     assert_eq!(audited_run("genpush", src), (Some(16), "bc\n".to_string()));
+}
+
+/// A push past the capacity of a `BoundedArray` traps, and `SmallArray` moves
+/// its elements to the heap there. Each is released once on both sides.
+#[test]
+fn a_full_bounded_array_traps_and_a_small_array_moves_to_the_heap() {
+    let src = r#"import { SmallArray } from "std/smallarray"
+import { print } from "std/io"
+fn filled<N: UInt32>(n: Int64) -> SmallArray<String, N> {
+    let mut xs: SmallArray<String, N> = []
+    for i in 0..n { xs.push("s\{i}") }
+    return xs
+}
+fn joined<N: UInt32>(xs: SmallArray<String, N>) -> String {
+    let mut out = ""
+    for i in 0..xs.length { out += xs[i] }
+    return out
+}
+fn main() -> Int64 {
+    let near = filled<3>(3)
+    let mut far = filled<3>(5)
+    far[4] = far[0].copy()
+    print("\{joined(near)} \{joined(far)}")
+    return near.length + far.length
+}
+"#;
+    let want = (Some(8), "s0s1s2 s0s1s2s3s0\n".to_string());
+    assert_eq!(audited_run("smallfar", src), want);
+    let full = "fn main() -> Int64 {
+    let mut xs: BoundedArray<Int64, 2> = [1, 2]
+    xs.push(3)
+    return xs.length
+}
+";
+    let refused = (Some(1), "error: push: the BoundedArray is full\n".to_string());
+    assert_eq!(audited_run("full", full), refused);
 }
 
 /// `t = t + a` over a type with `impl Add` builds a new value from reads of

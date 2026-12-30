@@ -2715,7 +2715,7 @@ fn fieldless<'d>(decls: &'d [TypeDecl], d: &'d TypeDecl) -> Option<Vec<&'d str>>
 }
 
 /// Writes each module `let` that consteval folds to an integer, as `SIZE`
-/// in `SmallArray<Int64, SIZE>` with `let SIZE: UInt32 = 8`, as its value,
+/// in `BoundedArray<Int64, SIZE>` with `let SIZE: UInt32 = 8`, as its value,
 /// in every type argument and every constant, and each type argument that
 /// names a case of a [`fieldless`] sum as that case. A case that is a type of
 /// its own is one only where the parameter it is written for takes a case.

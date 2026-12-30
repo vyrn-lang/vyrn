@@ -91,11 +91,11 @@ pub fn type_key(ty: &Type) -> Option<std::borrow::Cow<'_, str>> {
 }
 
 /// The key that names the functions an `impl` of `ty` declares (`Array.push`,
-/// `SmallArray.push`): an inline array's own, where [`home_key`] gives the
+/// `BoundedArray.push`): an inline array's own, where [`home_key`] gives the
 /// home's.
 pub fn owner_key(ty: &Type) -> Option<Cow<'static, str>> {
     match ty {
-        Type::App(Head::Intrinsic(k @ (Intrinsic::ArrayN | Intrinsic::SmallArray)), _) => {
+        Type::App(Head::Intrinsic(k @ (Intrinsic::ArrayN | Intrinsic::BoundedArray)), _) => {
             Some(Cow::Borrowed(k.key()))
         }
         t => home_key(t),
@@ -129,7 +129,7 @@ pub fn length_part<'d>(ty: &Type, decls: &'d dyn Decls) -> Option<&'d str> {
 pub fn built_in_key(ty: &Type) -> Option<&'static str> {
     Some(match ty {
         Type::App(Head::Intrinsic(Intrinsic::Array), _)
-        | Type::App(Head::Intrinsic(Intrinsic::ArrayN | Intrinsic::SmallArray), _) => "Array",
+        | Type::App(Head::Intrinsic(Intrinsic::ArrayN | Intrinsic::BoundedArray), _) => "Array",
         Type::App(Head::Intrinsic(Intrinsic::Map), _) => "Map",
         t if t.is_string() => crate::ast::STRING,
         Type::Bool => "Bool",
@@ -2966,7 +2966,7 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
         return assignable_d(a, b, false, depth + 1, types);
     }
     // Invariant in the capacity `N`.
-    if let (Some((Intrinsic::SmallArray, a, na)), Some((Intrinsic::SmallArray, b, nb))) =
+    if let (Some((Intrinsic::BoundedArray, a, na)), Some((Intrinsic::BoundedArray, b, nb))) =
         (from.as_inline(), to.as_inline())
     {
         return na == nb && assignable_d(a, b, false, depth + 1, types);
@@ -3606,7 +3606,7 @@ mod struct_key_tests {
                     Type::array(t.clone()),
                     Type::inline(Intrinsic::ArrayN, t.clone(), 4),
                     Type::inline(Intrinsic::ArrayN, t.clone(), 8),
-                    Type::inline(Intrinsic::SmallArray, t.clone(), 4),
+                    Type::inline(Intrinsic::BoundedArray, t.clone(), 4),
                     Type::stream(t.clone()),
                     Type::Lazy(b()),
                     Type::app("P", [t.clone()]),
@@ -3961,7 +3961,7 @@ pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Bound>) {
         }
         Type::App(pn, pa) => {
             if let Type::App(an, aa) = aty {
-                let small = *pn == Head::Intrinsic(Intrinsic::SmallArray)
+                let small = *pn == Head::Intrinsic(Intrinsic::BoundedArray)
                     && *an == Head::Intrinsic(Intrinsic::ArrayN);
                 if (pn == an || small) && pa.len() == aa.len() {
                     for (p, a) in pa.iter().zip(aa) {

@@ -48,7 +48,7 @@ checker-rules.vyrn:261:13: `Age` is built from Int64, but the argument is String
 checker-rules.vyrn:273:13: this array literal has 513 elements, past the limit of 512
   note: a literal is lowered element by element into one call frame, so its length is a compile-time cost on both backends
   note: a table this long belongs in a file the program reads, not in the program
-checker-rules.vyrn:277:35: this literal has 3 elements but the slot is SmallArray<_, 2>
+checker-rules.vyrn:277:37: this literal has 3 elements but the slot is BoundedArray<_, 2>
 checker-rules.vyrn:310:5: cannot assign to `x` (declared without `mut`)
 checker-rules.vyrn:311:8: `if` condition must be Bool, found Int64
 checker-rules.vyrn:325:5: cannot assign to `x` (declared without `mut`)

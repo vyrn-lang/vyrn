@@ -100,6 +100,7 @@
 - [std/set](std/set.md) — `Set<K>`, a collection that holds each value once and keeps the order in
 - [std/simd](std/simd.md) — `Simd<T, N>`, `N` numbers of type `T` that one instruction computes with,
 - [std/slots](std/slots.md) — A generational slab over `Array`, in Vyrn.
+- [std/smallarray](std/smallarray.md) — `SmallArray<T, N>`, an array that keeps its first `N` elements in the value
 - [std/static](std/static.md)
 - [std/storage](std/storage.md)
 - [std/stream](std/stream.md) — The linear `Stream<T>` combinators, written in Vyrn.

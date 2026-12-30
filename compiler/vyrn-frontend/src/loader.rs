@@ -1526,8 +1526,8 @@ runtime_calls! {
     // takes the one header it grows and returns the buffer a growth left behind; the emitter
     // frees it after storing the element. `a[i]` stays inline, by measurement.
     arr_push = "arrPush" (I32; 2) -> (I32);
-    // `SmallArray` `push`: the header, the stride, `N` and the inline slots' offset.
-    sa_push = "saPush" (I32, I32, I64, I32) -> (I32);
+    // `BoundedArray` `push`: the address and `N`, for the index of the new element.
+    bounded_push = "boundedPush" (I32, I64) -> (I64);
     arr_reserve = "arrReserve" (I32, I32, I64) -> (I32);
     arr_append = "arrAppend" (I32; 3) -> (I32);
     arr_copy_from = "arrCopyFrom" (I32; 3) -> (I32);

@@ -3521,9 +3521,8 @@ impl<'a> Build<'a> {
                     None => Type::array(inner),
                 }
             }
-            // `SmallArray<T, N>`: `N` inline elements, spilling to the heap
-            // past `N`. The checker enforces `1 <= N <= 64` and the kinds.
-            "SmallArray" | "Simd" => {
+            // `BoundedArray<T, N>`: up to `N` elements, in place.
+            "BoundedArray" | "Simd" => {
                 self.eat(&Tok::Lt);
                 let inner = self.type_();
                 self.eat(&Tok::Comma);
@@ -3531,7 +3530,7 @@ impl<'a> Build<'a> {
                 self.eat_close();
                 let k = match name {
                     "Simd" => Intrinsic::Simd,
-                    _ => Intrinsic::SmallArray,
+                    _ => Intrinsic::BoundedArray,
                 };
                 Type::App(Head::Intrinsic(k), [Arg::Type(inner), n].into())
             }

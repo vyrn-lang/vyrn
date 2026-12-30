@@ -20,7 +20,7 @@ Inside the runtime a `String` is an `Int32` address of an `Array<UInt8>` block: 
 
 The allocator is a segregated free list with four size classes per power of two, from 8 bytes to 2 GiB. A request rounds up to a multiple of eight, and a class wastes at most 25 percent. Every block has an eight-byte header whose second word is the class, so a literal carries only that word. `malloc` traps `out of memory` when a request cannot fit in wasm32 memory or `grow` refuses.
 
-- `free` ignores a null pointer, which an inline `SmallArray` holds, and a block of class 0: an arena block, or a string literal, which the data segment lays out behind a class word of 0.
+- `free` ignores a null pointer, which an empty `Array` is, and a block of class 0: an arena block, or a string literal, which the data segment lays out behind a class word of 0.
 - A `region` block allocates from an arena. Arena blocks carry class 0, and `regionExit` frees the whole arena at the closing brace.
 - An audited build counts live blocks at exit; the test suites use it to prove that every block is released exactly once.
 
@@ -112,6 +112,7 @@ The compiler injects these declarations into every program, so a file names them
 | `std/inline` | `concat(a, b)` and `append(a, x)`: an `Array<T, N + M>` or an `Array<T, N + 1>` built by moving inline arrays and an element. The emitter writes `concat`, and `append` is `concat(a, [x])`. A separate module, so `std/arrays` users do not parse them. |
 | `std/map` | The home of `Map`: `has`, `remove`, `keys`, `values`, `entries` (each a `MapEntry` with `key` and `value`), `tally` and `tallyBytes`, and `Mappable`, `Filterable` and `Foldable` over its values. |
 | `std/set` | `Set<K>`, each value once in the order added, for any `K` with `Hashable`: `let s: Set<Int64> = [1, 2]`, `Set.of(xs)`, `add`, `remove`, `has`, `length`, `==`, `for k in s`, `toArray`, `union`, `intersection`, `difference` and `isSubsetOf`. `add` and `remove` state what `has` answers after them where `K: LawfulHash`, and `Key<s>` of `std/keys` is a value `s` holds. |
+| `std/smallarray` | `SmallArray<T, N>`, an array whose first `N` elements lie in the value itself: `let xs: SmallArray<Int64, 4> = [1, 2]`, `push`, `pop`, `swapRemove`, `replace`, `[i]`, `length`, `==`, `for x in xs`, `map`, `filter`, `fold`, `toArray` and `intoArray`. The `push` past `N` elements moves them all to the heap. |
 | `std/deque` | `Deque<T>`, a queue with two ends: `Deque.of(xs)`, `pushFront`, `pushBack`, `popFront`, `popBack`, `d[i]`, `length`, `==`, `for x in d`, `toArray` and `clear`. A push or a pop takes a constant number of steps on average. A pop moves half of the values if its end is empty, so it may allocate. |
 | `std/heap` | `Heap<T>`, a priority queue of any `T` with `Ord`: `Heap.of(xs)`, `push`, `pop` (the smallest value, or `None`), `peek` (a copy of it), `length` and `clear`. |
 | `std/log` | The home of `Logger`: the levels `trace` to `error`, and `with(key, value)`, which gives a `FieldLogger` that ends each line with ` key=value`. |

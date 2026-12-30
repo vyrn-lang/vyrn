@@ -1,3 +1,0 @@
-fn f(x: SmallArray<Int64, n>) -> Int64 { return 0 }
-
-fn main() -> Int64 { return 0 }

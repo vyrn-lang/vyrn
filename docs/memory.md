@@ -514,7 +514,7 @@ ended, the rest.
 
 The target is wasm32. A pointer is 4 bytes.
 
-- The `intrinsic type` declarations of `Array`, `SmallArray` and `Map` in
+- The `intrinsic type` declarations of `Array`, `BoundedArray` and `Map` in
   std state each header's fields in run-time order, and the emitter reads
   them through `prelude::layouts`. An `Int32` field is an address.
   `std/runtime` loads a field as `load64At(base, "Array.len")`; the core

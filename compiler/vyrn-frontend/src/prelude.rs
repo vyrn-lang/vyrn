@@ -719,7 +719,7 @@ fn bounded(mut f: Function, tp: &str, bound: &str) -> Function {
 pub enum Shape {
     Array,
     ArrayN,
-    SmallArray,
+    BoundedArray,
     Map,
     Str,
     /// A number or a `Bool`.
@@ -735,7 +735,7 @@ impl Shape {
         Some(match ty {
             ref arr_ty if let Some(_) = arr_ty.array_of() => Shape::Array,
             Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => Shape::ArrayN,
-            Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) => Shape::SmallArray,
+            Type::App(Head::Intrinsic(Intrinsic::BoundedArray), _) => Shape::BoundedArray,
             Type::App(Head::Intrinsic(Intrinsic::Map), _) => Shape::Map,
             ref t if t.is_string() => Shape::Str,
             t if t.is_scalar() => Shape::Scalar,
@@ -1047,7 +1047,7 @@ fn table() -> Vec<Builtin> {
         signed: false,
     };
     let step = || Type::Fn(vec![Int, Int, Bool], Box::new(opt(t())));
-    let lists = &[Array, ArrayN, SmallArray];
+    let lists = &[Array, ArrayN, BoundedArray];
     // A method on a number that is one instruction at each type its homes
     // declare it on. Narrower integers have none: they live in an `i32` that
     // `clz` would count from bit 31.
@@ -1153,7 +1153,6 @@ fn table() -> Vec<Builtin> {
                 arr(t()),
                 &[],
             )),
-        b("@toArray").takes(&[1], takes_none),
         b("@has")
             .on(&[Map])
             .spec(Spec::Finds)
@@ -1213,7 +1212,7 @@ fn table() -> Vec<Builtin> {
         // type owns heap by its shape; on a scalar it is the identity.
         b("@copy")
             .takes(&[1], takes_none)
-            .on(&[Shape::Str, Array, ArrayN, SmallArray, Map, Record, Enum])
+            .on(&[Shape::Str, Array, ArrayN, BoundedArray, Map, Record, Enum])
             .spec(Spec::OwnType)
             .fresh()
             .hover("x.copy() -> T \u{2014} a value of the receiver's type that shares no heap with it. The copy is deep, and calls the `impl Copy` of each part that has one. A handle copies as the value it is, so the copy names the same thing"),
@@ -1664,7 +1663,7 @@ pub fn home_built_in_methods(
 }
 
 /// The members of std/arrayprotocols' impls (`Resizable` and `Store`), each as
-/// its owner's method (`SmallArray.push`) with its protocol member's clause
+/// its owner's method (`BoundedArray.push`) with its protocol member's clause
 /// and, where it writes none, its doc.
 fn built_in_methods() -> impl Iterator<Item = Function> {
     let ArrayProtocols { impls, protocols } = array_protocols();
@@ -2094,11 +2093,11 @@ impl Method {
 }
 
 /// The key of the receiver type `ty` in [`METHODS`]: its home's type key, or
-/// for an `Array<T, N>` or a `SmallArray`, which share the home of `Array`,
+/// for an `Array<T, N>` or a `BoundedArray`, which share the home of `Array`,
 /// the key of its own `impl` block.
 pub fn owner_key(ty: &Type) -> Option<&'static str> {
     match ty {
-        Type::App(Head::Intrinsic(k @ (Intrinsic::ArrayN | Intrinsic::SmallArray)), _) => {
+        Type::App(Head::Intrinsic(k @ (Intrinsic::ArrayN | Intrinsic::BoundedArray)), _) => {
             Some(k.key())
         }
         t => crate::types::built_in_key(t),
@@ -2321,7 +2320,7 @@ pub fn rebuilds(name: &str) -> bool {
         && matches!(
             f.ret,
             Type::App(Head::Intrinsic(Intrinsic::Array), _)
-                | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
+                | Type::App(Head::Intrinsic(Intrinsic::BoundedArray), _)
                 | Type::App(Head::Intrinsic(Intrinsic::Map), _)
         )
 }
@@ -2407,11 +2406,11 @@ mod tests {
                 "Array.push",
                 "Array.pop",
                 "Array.swapRemove",
-                "SmallArray.push",
-                "SmallArray.pop",
-                "SmallArray.swapRemove",
+                "BoundedArray.push",
+                "BoundedArray.pop",
+                "BoundedArray.swapRemove",
                 "Array.replace",
-                "SmallArray.replace",
+                "BoundedArray.replace",
                 "ArrayN.replace"
             ]
         );

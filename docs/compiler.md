@@ -700,7 +700,7 @@ types is a `Contracts` each body proves, a greatest fixpoint
 what the walk removed.
 
 The model has no reading yet of these shapes, so a check the walk shows there
-stays: a borrow of a global, an element of an array of arrays, a `SmallArray`,
+stays: a borrow of a global, an element of an array of arrays, a `BoundedArray`,
 a record inside an `Option`, a length two records share across a call, a
 counter that halves, and what a recursive callee keeps of an array where its
 measure is no smaller. `emit-lowered` marks each `unproven`, and the tests in

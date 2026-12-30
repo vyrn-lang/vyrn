@@ -541,15 +541,7 @@ impl Owned {
                     Some(DropKind::FreeArr)
                 }
             }
-            // The same recursion over a `SmallArray`'s slots and a `Map`'s keys
-            // and values.
-            t @ Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) => {
-                if t.children().any(|e| part(e)) {
-                    deep()
-                } else {
-                    Some(DropKind::FreeSmallArr)
-                }
-            }
+            // The same recursion over a `Map`'s keys and values.
             t if let Some((k, v)) = t.map_of() => {
                 if part(k) || part(v) {
                     deep()
@@ -704,7 +696,6 @@ fn owns_heap_as(ty: &Type, types: &dyn Decls, params_own: bool) -> bool {
         let mut deeper = |t: &Type| go(t, types, seen, params_own);
         match &*crate::types::represented(ty, types) {
             Type::App(Head::Intrinsic(Intrinsic::Array), _)
-            | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
             | Type::App(Head::Intrinsic(Intrinsic::Map), _)
             | Type::App(Head::Intrinsic(Intrinsic::Stream), _)
             | Type::App(Head::Intrinsic(Intrinsic::Task), _) => true,

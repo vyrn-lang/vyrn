@@ -2738,7 +2738,7 @@ impl Recognizer<'_> {
         let hit = me._primitive()?
             || ({
                 let p0 = me.save();
-                (matches!(me.peek(), Tok::Ident(w) if matches!(w.as_str(), "Stream" | "Task" | "Array" | "SmallArray" | "Simd" | "Map" | "Option" | "Result" | "Omit" | "Pick" | "Merge" | "Partial" | "Readonly"))
+                (matches!(me.peek(), Tok::Ident(w) if matches!(w.as_str(), "Stream" | "Task" | "Array" | "BoundedArray" | "Simd" | "Map" | "Option" | "Result" | "Omit" | "Pick" | "Merge" | "Partial" | "Readonly"))
                     && (me._constructor()? || (me.committed(p0) && me.expected("\"Readonly\"")?)))
                 || { me.back(p0); false }
             })
@@ -2800,13 +2800,13 @@ impl Recognizer<'_> {
             })
             || ({
                 let p0 = me.save();
-                (me.word("SmallArray")
+                (me.word("BoundedArray")
                     && (me.eat(&Tok::Lt) || (me.committed(p0) && me.expected("Lt")?))
                     && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
                     && ((
                     me.eat(&Tok::Comma)
-                    || me.refuse((me.here().0, me.here().1), |me| rule!(SmallArrayNeedsCapacity))?
-                ) || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(SmallArrayNeedsCapacity))?))
+                    || me.refuse((me.here().0, me.here().1), |me| rule!(BoundedArrayNeedsCapacity))?
+                ) || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(BoundedArrayNeedsCapacity))?))
                     && (me._type_arg()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
                     && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
                 || { me.back(p0); false }

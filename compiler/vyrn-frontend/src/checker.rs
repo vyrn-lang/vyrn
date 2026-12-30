@@ -6575,7 +6575,7 @@ impl<'a> Checker<'a> {
                     return match expected {
                         Some(t) if t.array_of().is_some() => Ok(t.clone()),
                         Some(t) => match t.as_intrinsic() {
-                            Some((Intrinsic::SmallArray, ..)) => Ok(t.clone()),
+                            Some((Intrinsic::BoundedArray, ..)) => Ok(t.clone()),
                             Some((k, e, _)) => Ok(Type::inline(k, e.clone(), 0)),
                             None => Err(cerr!(line, ArrayLiteralNotArray, ty = written.unwrap())),
                         },
@@ -6629,8 +6629,8 @@ impl<'a> Checker<'a> {
                     self.prove_coercion(e, &elem_ty, *line)?;
                     self.prove_string_interpolation(e, &elem_ty, scope, fn_ret, *line)?;
                 }
-                if let Some((Intrinsic::SmallArray, _, n)) = expected.and_then(Type::as_inline) {
-                    Ok(Type::inline(Intrinsic::SmallArray, elem_ty, n))
+                if let Some((Intrinsic::BoundedArray, _, n)) = expected.and_then(Type::as_inline) {
+                    Ok(Type::inline(Intrinsic::BoundedArray, elem_ty, n))
                 } else if grows {
                     Ok(Type::array(elem_ty))
                 } else {
@@ -9211,12 +9211,12 @@ impl<'a> Checker<'a> {
                 self.grow(name, &at, &Type::array(elem), scope)?;
             }
             // The result keeps the receiver's kind, so `xs = xs.push(v)` keeps
-            // a `SmallArray<T, N>` binding.
+            // a `BoundedArray<T, N>` binding.
             let base = self.base(&at);
             let at_n = base.as_intrinsic();
             let (elem, rebuild): (Type, Box<dyn Fn(Type) -> Type>) = match (&base, at_n) {
                 (t, _) if let Some(inner) = t.array_of() => (inner.clone(), Box::new(Type::array)),
-                (_, Some((k @ Intrinsic::SmallArray, inner, n))) => {
+                (_, Some((k @ Intrinsic::BoundedArray, inner, n))) => {
                     let n = Arg::Const(n.clone());
                     let head = Head::Intrinsic(k);
                     (
@@ -9373,18 +9373,6 @@ impl<'a> Checker<'a> {
                 }
             }
             return Ok(elem);
-        }
-        // The one conversion from `SmallArray<T, N>` to `Array<T>`.
-        if name == "@toArray" {
-            let at = self.expr(&args[0], scope, None, fn_ret)?;
-            let elem = match self.base(&at) {
-                Type::Err => return Ok(Type::Err),
-                other => match other.as_intrinsic() {
-                    Some((Intrinsic::SmallArray, e, _)) => e.clone(),
-                    _ => return Err(cerr!(line, ToArrayReceiver, other)),
-                },
-            };
-            return Ok(Type::array(elem));
         }
         // An interpolation's join (`parser::template`): every piece is a
         // `String`, at any count.
@@ -10172,7 +10160,7 @@ impl<'a> Checker<'a> {
             }
             let rty = crate::types::substitute(ret, &subst);
             // A constant argument builds the instance's types, which the
-            // declaration's own check never saw: `SmallArray<T, N>` at `N = 0`.
+            // declaration's own check never saw: `BoundedArray<T, N>` at `N = 0`.
             if (type_params.iter()).any(|tp| !matches!(tp.kind, Kind::Type | Kind::Ctor)) {
                 for t in params.iter().chain([ret]) {
                     self.ensure_type_exists(&crate::types::substitute(t, &subst), line)?;
@@ -12522,17 +12510,14 @@ mod tests {
     }
 
     #[test]
-    fn smallarray_basic_surface_type_checks() {
+    fn a_bounded_arrays_basic_surface_type_checks() {
         let src = "fn main() -> Int64 {\n\
-             let mut xs: SmallArray<Int64, 4> = []\n\
+             let mut xs: BoundedArray<Int64, 4> = []\n\
              xs.push(1)\n\
              xs.push(2)\n\
              xs[0] = 9\n\
-             let a = xs.toArray()\n\
              let p = match xs.pop() { Some(v) => v, None => 0 }\n\
              let r = xs.swapRemove(0)\n\
-             drop a\n\
-             drop xs\n\
              return xs.length + p + r }";
         assert!(check_src(src).is_ok(), "{:?}", check_src(src));
     }

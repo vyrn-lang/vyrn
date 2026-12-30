@@ -1222,8 +1222,8 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                     return Some(rule!(ArrayLiteralTooLong, len, limit));
                 }
                 match resolved(e)?.as_inline() {
-                    Some((Intrinsic::SmallArray, _, n)) if len > n => {
-                        Some(rule!(SmallArrayOverflow, len, n))
+                    Some((Intrinsic::BoundedArray, _, n)) if len > n => {
+                        Some(rule!(BoundedArrayOverflow, len, n))
                     }
                     _ => None,
                 }
@@ -6452,7 +6452,7 @@ impl<'a> Builder<'a> {
         let t = self.body.speech().ty(&resolved).to_string();
         let refusal = match resolved {
             Type::App(Head::Intrinsic(Intrinsic::Array), _)
-            | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
+            | Type::App(Head::Intrinsic(Intrinsic::BoundedArray), _)
             | Type::Err => return None,
             Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => rule!(ShrinkFixedArray, op, t),
             _ => rule!(ShrinkNeedsArray, op, t),
@@ -6549,12 +6549,14 @@ impl<'a> Builder<'a> {
                 path = format!("{path}.{f}");
                 ty = t;
             }
-            let indexed = matches!(
-                &*vyrn_frontend::types::represented(&ty, &decls),
-                Type::App(Head::Intrinsic(Intrinsic::Array), _)
-                    | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
-            );
-            if !indexed || !heap {
+            // Slots in place own no heap where their elements own none, and are walked
+            // where they lie all the same.
+            let walked = match &*vyrn_frontend::types::represented(&ty, &decls) {
+                Type::App(Head::Intrinsic(Intrinsic::Array), _) => heap,
+                Type::App(Head::Intrinsic(Intrinsic::BoundedArray), _) => true,
+                _ => false,
+            };
+            if !walked {
                 continue;
             }
             // A write to what a `for` borrowed is one to its header.
@@ -6571,8 +6573,9 @@ impl<'a> Builder<'a> {
                 continue;
             }
             let h = self.name("@borrow", ty, false, line);
-            self.body.names[h.index()].walked = Some(Walk::While);
-            self.body.names[h.index()].path = Some(path);
+            let info = &mut self.body.names[h.index()];
+            (info.walked, info.path) = (Some(Walk::While), Some(path));
+            info.borrow = true;
             header_reads(l, Some((&from, h)), &mut Vec::new());
             out.push(St::Let(h, Rhs::Read(from)));
         }
