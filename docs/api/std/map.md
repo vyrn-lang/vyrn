@@ -17,9 +17,9 @@ One entry of a map, as `entries` hands it out.
 fn Map.remove<K, V>(modify self: Map<K, V>, k: K) -> Bool where !@has(..) && forall j: K, j != k ==> @has(..) == @has(..)
 ```
 
-Removes the entry for `k`, keeping the order of the rest, and returns
-whether it was present. Afterwards the map holds no `k`, and holds
-every other key exactly if it held it before.
+Removes `k` and its value, and returns whether
+the map had `k`. The other entries keep their
+order.
 
 ## Map.keys
 
@@ -27,8 +27,8 @@ every other key exactly if it held it before.
 fn Map.keys<K, V>(self: Map<K, V>) -> Array<K> where all(i in 0..value.length, @has(..)) && forall j: K, @has(..) ==> any(i in 0..value.length, value[i] == j)
 ```
 
-Copies the keys, in insertion order. The map holds each of them, and
-no other key.
+A new array with a copy of each key, in the order the keys were
+added.
 
 ## Map.get
 
@@ -62,8 +62,8 @@ reads `e.key` and `e.value`.
 fn Map.tally<K>(self: Map<K, Int64>, k: K, n: Int64) -> Map<K, Int64>
 ```
 
-Adds `n` to the count at `k`, inserting `k` at `n` when absent, in one
-probe; a statement writes the result back through the receiver.
+Adds `n` to the count stored at `k`. If the map has no `k`, the count
+starts at `n`.
 
 ## Map.tallyBytes
 
@@ -71,8 +71,8 @@ probe; a statement writes the result back through the receiver.
 fn Map.tallyBytes(self: Map<String, Int64>, w: Array<UInt8>, n: Int64) -> Map<String, Int64>
 ```
 
-Tallies as `tally` does, keyed by the bytes `w`: a hit compares them in
-place, and a miss builds the `String` key once and traps on invalid UTF-8.
+`tally` with the key given as UTF-8 bytes. It makes a `String` only for a new
+key, and stops the program if the bytes are not valid UTF-8.
 
 ## Mappable for Map<K, _>
 

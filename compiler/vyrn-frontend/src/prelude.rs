@@ -152,6 +152,8 @@ pub struct Protocol {
 /// One member's signature, as [`crate::ast::MethodSig`] holds it.
 pub struct Member {
     pub name: &'static str,
+    /// Its `///`, a paragraph on one line; empty where it has none.
+    pub doc: &'static str,
     /// The receiver's capability and, where the member writes one, its type
     /// (`self: Self<A>`); `None` for a static member.
     recv: Option<(Capability, Option<Ty>)>,
@@ -254,7 +256,7 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
         let methods = (p.members.iter())
             .map(|m| crate::ast::MethodSig {
                 name: m.name.to_string(),
-                doc: None,
+                doc: (!m.doc.is_empty()).then(|| m.doc.to_string()),
                 recv: (m.recv.as_ref()).map(|(cap, ty)| crate::ast::Receiver {
                     cap: *cap,
                     ty: ty.as_ref().map(Ty::ty),
@@ -617,6 +619,11 @@ impl Role {
     pub fn member(self, i: usize) -> &'static str {
         PROTOCOLS[self as usize].members[i].name
     }
+
+    /// The declaration of its `i`th member.
+    pub fn declares(self, i: usize) -> &'static crate::ast::MethodSig {
+        &protocol(self as usize).methods[i]
+    }
 }
 
 /// One seeded signature. `place` is empty for a row that allocates its result;
@@ -817,8 +824,8 @@ pub struct Builtin {
     /// calls instead.
     pub route: Option<&'static str>,
     pub gen_route: Option<&'static str>,
-    /// Hover and completion text, under the method's spelling.
-    pub hover: Option<String>,
+    /// What hover and completion say of it.
+    pub says: Option<Says>,
     /// The operand counts a call admits, checked before anything types it.
     pub arity: Option<Arity>,
     /// How the checker types a call's operands and result from this row
@@ -835,6 +842,15 @@ pub struct Builtin {
     /// refuses a call from any other module: a call that could read a value
     /// at a type no argument fixes is trusted to that module alone.
     pub home: Option<&'static str>,
+}
+
+/// What the editor says of a builtin.
+#[derive(Clone, Copy)]
+pub enum Says {
+    /// The signature and doc of the protocol member it is, by its index.
+    Member(Role, usize),
+    /// The words under the row's own declaration.
+    Words(&'static str),
 }
 
 /// The operands a builtin indexes with, and the check it makes of them.
@@ -963,9 +979,9 @@ impl Builtin {
             ..self
         }
     }
-    fn hover(self, h: &str) -> Self {
+    fn says(self, says: Says) -> Self {
         Builtin {
-            hover: Some(h.to_string()),
+            says: Some(says),
             ..self
         }
     }
@@ -1061,14 +1077,13 @@ fn table() -> Vec<Builtin> {
     let mut rows = vec![
         // The pushed value goes into the array. The receiver is `read` because
         // `push` rebuilds the array rather than mutating it (see [`rebuilds`]).
-        b("@push").takes(&[2], takes_two)
-            .sig(row(
-                "@push",
-                &["T"],
-                &[("self", Read, arr(t())), ("v", Consume, t())],
-                arr(t()),
-                &[],
-            )),
+        b("@push").takes(&[2], takes_two).sig(row(
+            "@push",
+            &["T"],
+            &[("self", Read, arr(t())), ("v", Consume, t())],
+            arr(t()),
+            &[],
+        )),
         // The builtin containers' `place at` / `place atSet`. The body names no
         // type, so one pair serves every container and each backend types
         // [`ELEM`] itself; the `Unit` types are inert. `xs[i]` is `@at` too, and
@@ -1082,7 +1097,7 @@ fn table() -> Vec<Builtin> {
                 &["self", "i"],
             ))
             .on(lists)
-            .hover("array.at(index) -> T \u{2014} read an element by index; `array[index]` is the same call"),
+            .says(Says::Member(Role::Index, 0)),
         b("atSet").sig(row(
             "atSet",
             &[],
@@ -1091,10 +1106,17 @@ fn table() -> Vec<Builtin> {
             &["self", "i"],
         )),
         // `modify`: both write the array back, so the binding must be `mut`.
-        b("@pop").takes(&[1], takes_none)
-            .sig(row("@pop", &["T"], &[("self", Modify, arr(t()))], opt(t()), &[])),
+        b("@pop").takes(&[1], takes_none).sig(row(
+            "@pop",
+            &["T"],
+            &[("self", Modify, arr(t()))],
+            opt(t()),
+            &[],
+        )),
         b("@swapRemove")
-            .takes(&[2], |_, _, got| rule!(SwapRemoveArity, got = got.saturating_sub(1)))
+            .takes(&[2], |_, _, got| {
+                rule!(SwapRemoveArity, got = got.saturating_sub(1))
+            })
             .sig(row(
                 "@swapRemove",
                 &["T"],
@@ -1108,7 +1130,11 @@ fn table() -> Vec<Builtin> {
             .sig(row(
                 "@replace",
                 &["T"],
-                &[("self", Modify, arr(t())), ("i", Read, Int), ("v", Consume, t())],
+                &[
+                    ("self", Modify, arr(t())),
+                    ("i", Read, Int),
+                    ("v", Consume, t()),
+                ],
                 t(),
                 &[],
             ))
@@ -1116,71 +1142,63 @@ fn table() -> Vec<Builtin> {
         // Rebuilds like `push`: the result carries the possibly reallocated
         // buffer and the statement form writes it back. A named array type
         // (`type Buf = Array<Int64>`) survives through the ordinary coercion.
-        b("@reserve")
-            .sig(row(
-                "@reserve",
-                &["T"],
-                &[("self", Read, arr(t())), ("n", Read, Int)],
-                arr(t()),
-                &[],
-            )),
+        b("@reserve").sig(row(
+            "@reserve",
+            &["T"],
+            &[("self", Read, arr(t())), ("n", Read, Int)],
+            arr(t()),
+            &[],
+        )),
         // `clear` releases each element and keeps the buffer for the next fill.
         // `append` moves its argument's elements in, and `copyFrom` overwrites
         // the receiver's with copies of its argument's, reusing the buffer.
-        b("@clear")
-            .sig(row("@clear", &["T"], &[("self", Read, arr(t()))], arr(t()), &[])),
-        b("@append")
-            .sig(row(
-                "@append",
-                &["T"],
-                &[("self", Read, arr(t())), ("xs", Consume, arr(t()))],
-                arr(t()),
-                &[],
-            )),
-        b("@copyFrom")
-            .sig(row(
-                "@copyFrom",
-                &["T"],
-                &[("self", Read, arr(t())), ("xs", Read, arr(t()))],
-                arr(t()),
-                &[],
-            )),
+        b("@clear").sig(row(
+            "@clear",
+            &["T"],
+            &[("self", Read, arr(t()))],
+            arr(t()),
+            &[],
+        )),
+        b("@append").sig(row(
+            "@append",
+            &["T"],
+            &[("self", Read, arr(t())), ("xs", Consume, arr(t()))],
+            arr(t()),
+            &[],
+        )),
+        b("@copyFrom").sig(row(
+            "@copyFrom",
+            &["T"],
+            &[("self", Read, arr(t())), ("xs", Read, arr(t()))],
+            arr(t()),
+            &[],
+        )),
         b("@toArray").takes(&[1], takes_none),
         b("@has")
             .on(&[Map])
             .spec(Spec::Finds)
-            .hover("m.has(k) -> Bool \u{2014} whether the map holds an entry for `k`; `Contains`'s member"),
+            .says(Says::Member(Role::Contains, 0)),
         // Shrinks the map in place, as `@pop` does an array.
-        b("@remove")
-            .sig(row(
-                "@remove",
-                &["K", "V"],
-                &[
-                    (
-                        "m",
-                        Modify,
-                        Type::map(k(), Type::Param("V".into())),
-                    ),
-                    ("k", Read, k()),
-                ],
-                Bool,
-                &[],
-            )),
+        b("@remove").sig(row(
+            "@remove",
+            &["K", "V"],
+            &[
+                ("m", Modify, Type::map(k(), Type::Param("V".into()))),
+                ("k", Read, k()),
+            ],
+            Bool,
+            &[],
+        )),
         // Copies the keys into a new buffer. `Array<K>`, not `Array<String>`,
         // so an Int64-keyed snapshot does not release its keys as Strings. `K`
         // is the row's own parameter name, which the core's result names too.
-        b("@keys")
-            .sig(row(
-                "@keys",
-                &["K", "V"],
-                &[(
-                    "m",
-                    Read,
-                    Type::map(k(), Type::Param("V".into())),
-                )],
-                arr(k()),
-                &[],
-            )),
+        b("@keys").sig(row(
+            "@keys",
+            &["K", "V"],
+            &[("m", Read, Type::map(k(), Type::Param("V".into())))],
+            arr(k()),
+            &[],
+        )),
         // `Show` holds for a type the language renders and a type that declares
         // how it renders (`Checker::type_satisfies`). Both read and keep
         // nothing, so a temporary argument is the caller's to release.
@@ -1193,9 +1211,8 @@ fn table() -> Vec<Builtin> {
             .on(&[Shape::Str, Scalar])
             .spec(Spec::Renders(str_()))
             .fresh()
-            .hover("x.toString() -> String \u{2014} render a number, Bool, or String"),
-        b("close")
-            .sig(row("close", &["T"], &[("s", Consume, stm(t()))], Unit, &[])),
+            .says(Says::Member(Role::Show, 0)),
+        b("close").sig(row("close", &["T"], &[("s", Consume, stm(t()))], Unit, &[])),
     ];
     // A seeded row is matched by name, so the unlexable `@info` keeps a user
     // `fn info(..)` from inheriting the log contract.
@@ -1208,7 +1225,7 @@ fn table() -> Vec<Builtin> {
             .on(&[Shape::Str, Array, ArrayN, SmallArray, Map, Record, Enum])
             .spec(Spec::OwnType)
             .fresh()
-            .hover("x.copy() -> T \u{2014} a value of the receiver's type that shares no heap with it. The copy is deep, and calls the `impl Copy` of each part that has one. A handle copies as the value it is, so the copy names the same thing"),
+            .says(Says::Member(Role::Copy, 0)),
         // Insert-or-add in one probe. The key is read: a miss copies it in.
         b("@tally")
             .sig(row(
@@ -1280,7 +1297,7 @@ fn table() -> Vec<Builtin> {
         b("bytes")
             .sig(row("bytes", &[], &[("s", Read, str_())], arr(u8_()), &[]))
             .spec(Spec::Builds)
-            .hover("bytes(s) -> Array<UInt8> \u{2014} copy the bytes of `s` into a new array, one element per byte; `bytes(s, from, to)` copies a range")
+            .says(Says::Words("The bytes of `s`, copied into a new array. `bytes(s, from, to)` copies only the bytes from `from` up to `to`, without `to`."))
             .takes(&[1, 3], |_, _, got| rule!(BytesArity, got))
             .typed(
                 vec![str_(), Int, Int],
@@ -1307,8 +1324,9 @@ fn table() -> Vec<Builtin> {
             .spec(Spec::Builds)
             .indexes(Indexes::Bytes)
             .home("std/strings")
-            .hover("stringOf(s, start, end) -> Option<String> \u{2014} the bytes of `s` from `start` to `end` as a String, `None` where either falls on a continuation byte; only `std/strings` may call it, and `s.slice(start, end)` is the one to call"),
+            .says(Says::Words("The bytes of `s` from `start` up to `end` as a `String`, or `None` if one of them is inside a character. Only `std/strings` calls it: write `s.slice(start, end)`.")),
         b("logger")
+            .says(Says::Words("A `Logger` that writes its lines under `name`."))
             .sig(row("logger", &[], &[("name", Read, str_())], Type::Logger, &[]))
             .spec(Spec::Logs),
         // The stamped form: the site is a literal the loader wrote, which no
@@ -1334,7 +1352,7 @@ fn table() -> Vec<Builtin> {
                 &[],
             ))
             .spec(Spec::Builds)
-            .hover("fromArray(array) -> Stream<T> \u{2014} move an array's elements into a linear stream"),
+            .says(Says::Words("A stream of the elements of an array, which moves into it.")),
         // The pull producer: the stream carries a cursor (`slot`, `gen`) into a
         // slab in `std/stream`, and every `next` hands it to `step`. The runtime
         // dispatches by the step's signature, so it must depend on the element
@@ -1353,14 +1371,14 @@ fn table() -> Vec<Builtin> {
                 &[],
             ))
             .spec(Spec::Builds)
-            .hover("fromStep(slot, generation, step) -> Stream<T> \u{2014} a stream that pulls from `step: fn(Int64, Int64, Bool) -> Option<T>` over a cursor its caller minted; `std/stream`'s `unfold` is the one to call"),
+            .says(Says::Words("A stream that asks `step` for each value. Only `std/stream` calls it: write `unfold`.")),
         // The box's address is an `Int64` and says nothing of `T`, so a call
         // anywhere but `std/stream` could read the stream at any type.
         b("boxStream")
             .sig(row("boxStream", &["T"], &[("s", Consume, stm(t()))], Int, &[]))
             .spec(Spec::Effect(Int))
             .home("std/stream")
-            .hover("boxStream(s) -> Int64 \u{2014} move a stream into one heap box and answer its address; only `std/stream` may call it, to keep a wrapper's source"),
+            .says(Says::Words("Stores a stream in memory and returns its address. Only `std/stream` calls it.")),
         // `std/order`'s `before` is the one caller: the core lowers each call
         // into the order's key reads and compares (`vyrn_lower::core`), so no
         // engine sees it.
@@ -1373,19 +1391,19 @@ fn table() -> Vec<Builtin> {
                 &[],
             ))
             .home(crate::order::SPEC)
-            .hover("orderBefore(a, b) -> Bool \u{2014} whether `a` is strictly before `b` under the order `O`; `std/order`'s `before` is the one to call"),
+            .says(Says::Words("Whether `a` comes before `b` in the order `O`. Only `std/order` calls it: write `before`.")),
         // The argument is an address, so nothing is consumed; the result's
         // stream type carries the disposal obligation.
         b("unboxStream").takes(&[1], takes_one)
             .sig(row("unboxStream", &["T"], &[("a", Read, Int)], stm(t()), &[]))
             .spec(Spec::Builds)
             .home("std/stream")
-            .hover("unboxStream(address) -> Stream<T> \u{2014} take a boxed stream back out at the annotated type; only `std/stream` may call it"),
+            .says(Says::Words("The stream stored at an address. Only `std/stream` calls it.")),
         b("pullAt")
             .takes(&[1], takes_one)
             .spec(Spec::Builds)
             .home("std/stream")
-            .hover("pullAt(address) -> Option<T> \u{2014} one element from the stream in that box, at the annotated type; only `std/stream` may call it"),
+            .says(Says::Words("The next value of the stream stored at an address. Only `std/stream` calls it.")),
         b("@pull").spec(Spec::Pulls),
         b("@strAppend").spec(Spec::Rebuilds),
         // The copy of a value that holds a type with an `impl Copy`, which the core
@@ -1414,19 +1432,23 @@ fn table() -> Vec<Builtin> {
         // Every allocating builtin needs a row, or an unannotated binding to its
         // result has no type and leaks. `toJson`'s parameter is a union: inert.
         b("toJson")
+            .says(Says::Words("`x` as JSON text, its fields in the order the type declares them."))
             .takes(&[1], |_, _, got| rule!(ToJsonArity, got))
             .sig(row("toJson", &[], &[("x", Read, Unit)], str_(), &[])),
         // Both fold to literals, whose release is a no-op (`cap == 0`); the
         // rows exist so the declared reading names the type at every site.
-        b("jsonSchema").sig(row("jsonSchema", &["T"], &[], str_(), &[])),
-        b("schemaOf").sig(row(
+        b("jsonSchema")
+            .says(Says::Words("The JSON Schema document of the type `T`.")).sig(row("jsonSchema", &["T"], &[], str_(), &[])),
+        b("schemaOf")
+            .says(Says::Words("What the declaration of the type `T` states: its name, its doc, its bounds and its pattern.")).sig(row(
             "schemaOf",
             &["T"],
             &[],
             Type::Named("Schema".into()),
             &[],
         )),
-        b("fromJson").sig(bounded(
+        b("fromJson")
+            .says(Says::Words("The value that the JSON text `s` holds, checked against every `where` of `T`, or a list of all problems with their paths.")).sig(bounded(
             row(
                 "fromJson",
                 &["T"],
@@ -1441,20 +1463,24 @@ fn table() -> Vec<Builtin> {
         // to a typed function over `std/runtime`'s untyped bodies; a generator
         // host reads a resource through the loader's resolver instead of WASI.
         b("args")
+            .says(Says::Words("The arguments after the program's name."))
             .sig(row("args", &[], &[], arr(str_()), &[]))
             .route("runtime$argsV")
             .effect(Args),
         b("readLine")
+            .says(Says::Words("The next line of standard input, or `None` at its end."))
             .sig(row("readLine", &[], &[], opt(str_()), &[]))
             .route("runtime$readLineV")
             .effect(ReadInput),
         b("writeStdout")
+            .says(Says::Words("Writes bytes to standard output, with no newline."))
             .sig(row("writeStdout", &[], &[("b", Read, arr(u8_()))], Unit, &[]))
             .route("runtime$writeStdoutV")
             .effect(WriteOutput),
         // An input path as the project root spells it, so an output keyed by
         // a path does not depend on the importer's spelling.
         b("appPath")
+            .says(Says::Words("The path `p` of an input as seen from the project's directory, the same for every file that names it."))
             .sig(row("appPath", &[], &[("p", Read, str_())], str_(), &[]))
             .gen_route("runtime$appPathGenV")
             .effect(GenOnly),
@@ -2069,9 +2095,10 @@ pub struct Method {
     pub name: &'static str,
     /// The row a call becomes, by its index in [`builtins`].
     pub row: usize,
-    /// The declaration's signature and the first paragraph of its doc, which
-    /// the editor shows.
+    /// The declaration's signature, which the editor shows as code.
     pub detail: &'static str,
+    /// The first paragraph of its doc, which the editor shows under it.
+    pub doc: &'static str,
     /// What the row's calls do, as the declaration states it.
     pub spec: fn() -> Spec,
 }
@@ -2553,6 +2580,12 @@ mod tests {
         }
     }
 
+    /// The first paragraph of `doc` on one line, as a table holds it.
+    fn one_line(doc: &str) -> String {
+        let first = doc.split("\n\n").next().unwrap_or_default();
+        first.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
     /// [`METHODS`] is every builtin method's declaration in its home: its
     /// owner, its spelling, the row a call becomes, what the editor shows and
     /// the [`Spec`] [`derived_spec`] reads from it.
@@ -2579,20 +2612,15 @@ mod tests {
             });
             let derived = derived_spec(f, &owners).expect("a declaration a rule classifies");
             let spec = spec_code(&derived);
-            let doc = f.doc.as_deref().unwrap_or_default();
-            let first = doc.split("\n\n").next().unwrap_or_default();
-            let words = first.split_whitespace().collect::<Vec<_>>().join(" ");
+            let doc = f.doc.as_deref().map(one_line).unwrap_or_default();
             let bare = Function {
                 ret_clause: None,
                 ..f.clone()
             };
             let sig = crate::symbols::function_detail(&bare, &sp);
-            // The table is ASCII: the dash is written as its escape.
-            let detail = format!("{:?}", format!("{sig} \u{2014} {words}"));
-            let detail = detail.replace('\u{2014}', "\\u{2014}");
             let at = row_of(row.name).expect("a row's index");
             fresh += &format!(
-                "    Method {{ owner: {owner:?}, name: {name:?}, row: {at}, detail: {detail}, spec: || {spec} }},\n"
+                "    Method {{ owner: {owner:?}, name: {name:?}, row: {at}, detail: {sig:?}, doc: {doc:?}, spec: || {spec} }},\n"
             );
         }
         fresh += "];\n";
@@ -3090,8 +3118,9 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                     c.map_or("None".into(), |c| format!("Some(Capability::{c:?})"))
                 };
                 rows += &format!(
-                    "        Member {{ name: {:?}, recv: {recv}, binder: &[{}], params: &[{}], ret: {}, result_cap: {}, line: {} }},\n",
+                    "        Member {{ name: {:?}, doc: {:?}, recv: {recv}, binder: &[{}], params: &[{}], ret: {}, result_cap: {}, line: {} }},\n",
                     m.name,
+                    m.doc.as_deref().map(one_line).unwrap_or_default(),
                     binder.join(", "),
                     params.join(", "),
                     ty(&m.ret),
@@ -3149,9 +3178,10 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         // The table holds no clause: [`flows`] holds what one states.
         for (i, p) in parsed.iter().enumerate().take(PROTOCOLS.len()) {
             let mut p = p.clone();
-            p.methods
-                .iter_mut()
-                .for_each(|m| (m.clause, m.names) = (None, Vec::new()));
+            p.methods.iter_mut().for_each(|m| {
+                (m.clause, m.names) = (None, Vec::new());
+                m.doc = m.doc.as_deref().map(one_line);
+            });
             // Nor a derivation: [`derives`] parses those when a type asks.
             p.derives.clear();
             p.operators.clear();
