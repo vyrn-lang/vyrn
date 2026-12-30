@@ -6996,7 +6996,8 @@ fn resolve_aliases(
             }
         }
         // An aliased import hides the original name unless the module also
-        // defines or bare-imports it. Caught before the reference rewrite fuses
+        // defines or bare-imports it, or a builtin has it: the name means the
+        // builtin beside another module's declaration of it. Caught before the reference rewrite fuses
         // alias and original.
         let bare_imported: HashSet<&str> = m
             .program
@@ -7008,14 +7009,20 @@ fn resolve_aliases(
             .collect();
         // Walked only for a module with an aliased import.
         let mut kinds = None;
-        for imp in &m.program.imports {
+        for (imp, target) in m.program.imports.iter().zip(&m.import_targets) {
             for n in &imp.names {
                 if let Some(_alias) = &n.alias {
                     let (refs, ambiguous_only) =
                         kinds.get_or_insert_with(|| program_ref_kinds(&m.program, true));
                     let orig = &n.original;
+                    let builtin = || {
+                        crate::prelude::builtin(orig).is_some()
+                            && (module_decls.get(target.as_str()))
+                                .is_some_and(|d| d.contains(orig.as_str()))
+                    };
                     if !mine.contains(orig.as_str())
                         && !bare_imported.contains(orig.as_str())
+                        && !builtin()
                         && (refs.contains(orig) || proofs_name(&m.program, orig))
                         // An argument-bearing call to a protocol method name may
                         // be `widget.render()`, which dispatches to impls before
@@ -8454,6 +8461,9 @@ fn link(
             if d.injected
                 || impl_methods.contains(d.name)
                 || (d.kind == DeclKind::Fn && shared_externs.contains(d.name))
+                // A type word stands for the type in each module, so a function of
+                // that name, which the checker refuses, answers no use of it.
+                || (d.kind == DeclKind::Fn && crate::checker::type_word(d.name))
             {
                 continue;
             }
@@ -8917,8 +8927,6 @@ fn link(
     program.reflectors = reflectors;
     islands.extend(opts.std_root.as_deref().map(crate::gen::regex_island));
     program.islands = islands.into();
-    // Which modules can see a declaration of a surface builtin. The
-    // checker cannot compute it, because `imports` are consumed here.
     program.keyed = keyed;
     // One declaration per shared-extern name: the copies are identical, and a
     // second wasm import is waste. One per impl method name too, as in one

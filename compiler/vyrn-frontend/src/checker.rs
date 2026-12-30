@@ -392,7 +392,7 @@ pub fn reserved(name: &str) -> bool {
 }
 
 /// Whether the parser reads `name` as a built-in type wherever a type stands.
-fn type_word(name: &str) -> bool {
+pub(crate) fn type_word(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_uppercase()) && crate::lexer::CONTEXTUAL.contains(&name)
 }
 

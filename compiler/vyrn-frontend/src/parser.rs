@@ -973,7 +973,6 @@ fn build(
         instance_state: std::sync::Arc::default(),
         log_level: DEFAULT_LOG_LEVEL,
         log_sink: LogSink::Stderr,
-        // The loader fills this once every module is linked.
         keyed: false,
         words: Vec::new(),
         host: Host::default(),
