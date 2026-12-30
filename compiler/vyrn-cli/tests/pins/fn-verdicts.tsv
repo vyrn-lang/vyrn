@@ -5671,7 +5671,21 @@ std/sqlite.vyrn	Running.release	no, it calls `vyrn_sqlite_done`, which is not tr
 std/sqlite.vyrn	Item.columns	yes	no, its effect set is alloc
 std/sqlite.vyrn	Item.fromRow	no, it calls `RowReader.take`, which is not trap-free	no, its effect set is alloc
 std/sqlite.vyrn	Sqlite.transaction	no, it calls a function value	no, its effect set is alloc, foreign, module-state, trap
-std/sqlpool.vyrn		does not check	does not check
+std/sqlpool.vyrn	seatOf	yes	no, the value of line 15 is Seat, not an integer, Float32, Bool or a read array or record of them
+std/sqlpool.vyrn	faultOf	yes	no, its effect set is alloc
+std/sqlpool.vyrn	errorOf	yes	no, its effect set is alloc
+std/sqlpool.vyrn	changeAt	no, it keeps an index check	no, its effect set is module-state
+std/sqlpool.vyrn	undone	yes	no, its effect set is alloc
+std/sqlpool.vyrn	savepoint	no, it calls `sql`, which is not trap-free	no, its effect set is alloc, trap
+std/sqlpool.vyrn	failedChange	no, it keeps an index check	no, its effect set is module-state
+std/sqlpool.vyrn	taken	no, it keeps an index check	no, its effect set is alloc, socket, module-state, trap
+std/sqlpool.vyrn	Change.release	no, it keeps an index check	no, its effect set is alloc, socket, module-state, trap
+std/sqlpool.vyrn	where$p"always"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/sqlpool.vyrn	where$c"always"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/sqlpool.vyrn	where$p"never"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/sqlpool.vyrn	where$c"never"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/sqlpool.vyrn	where$p"possible"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/sqlpool.vyrn	where$c"possible"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 std/static.vyrn	staticName	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 std/static.vyrn	staticHref	no, it calls `staticName`, which is not trap-free	no, its effect set is alloc, trap
 std/static.vyrn	stemOf	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
