@@ -40,7 +40,7 @@ import { Seat, SpeaksSql, changed, faultOf, queried, seatOf } from "std/sqlpool"
 import { join, sleep } from "std/task"
 import { stringFromBytes } from "std/text"
 import {
-    Fault, Inbox, Line, Place, Speaks, Wire, closePool, encryptedBy, isLocal, newPool, parseAddress, part, textOf,
+    Fault, Inbox, Line, Place, Speaks, Wire, closePool, encryptedBy, isLocal, newPool, parseAddress, textOf,
 } from "std/wire"
 
 fn online<T>(r: consume Result<T, NetError>) -> Result<T, SqlError> {
@@ -106,7 +106,7 @@ fn putPacket(out: modify Array<UInt8>, first: Int64, b: consume Array<UInt8>) {
         let to = if b.length - at < packetLimit() { b.length } else { at + packetLimit() }
         putInt(out, to - at, 3)
         putInt(out, n, 1)
-        out.append(part(b, at, to))
+        out.append(b.slice(at, to))
         n = n + 1
         at = at + packetLimit()
     }
@@ -141,7 +141,7 @@ fn next(line: modify Line) -> Result<Message, SqlError> {
         return Ok(Message { at: at + 4, end: at + 4 + size, number: number })
     }
     // A message of several packets: its parts are put together.
-    let mut whole = part(line.came.bytes, at + 4, at + 4 + size)
+    let mut whole = line.came.bytes.slice(at + 4, at + 4 + size)
     let mut last = number
     let mut more = true
     while more {
@@ -150,12 +150,12 @@ fn next(line: modify Line) -> Result<Message, SqlError> {
         online(await line.came.need(line.wire, 4 + n))?
         let from = line.came.at
         last = Int64(line.came.bytes[from + 3])
-        whole.append(part(line.came.bytes, from + 4, from + 4 + n))
+        whole.append(line.came.bytes.slice(from + 4, from + 4 + n))
         line.came.at = from + 4 + n
         more = n == packetLimit()
     }
     let end = whole.length
-    whole.append(part(line.came.bytes, line.came.at, line.came.bytes.length))
+    whole.append(line.came.bytes.slice(line.came.at))
     line.came.bytes = whole
     line.came.at = end
     return Ok(Message { at: 0, end: end, number: last })
@@ -359,7 +359,7 @@ fn valueOf(b: Array<UInt8>, m: modify Message, c: Column) -> SqlValue {
     if c.kind == 11 {
         return SqlText(timeText(b, s.from, s.to - s.from, c))
     }
-    return stringValue(part(b, s.from, s.to), c)
+    return stringValue(b.slice(s.from, s.to), c)
 }
 
 /// The string `b` of column `c`: bytes where it holds bytes, or where it calls
@@ -379,7 +379,7 @@ fn textValue(b: Array<UInt8>, m: modify Message, c: Column) -> SqlValue {
         return SqlNull
     }
     let s = span(b, m)
-    let v = stringValue(part(b, s.from, s.to), c)
+    let v = stringValue(b.slice(s.from, s.to), c)
     let SqlText(text) = v else {
         return v
     }
@@ -656,13 +656,13 @@ fn greeted(line: modify Line) -> Result<Greeting, SqlError> {
     }
     // The nonce comes in two parts, of 8 and 12 bytes.
     let first = i + 5
-    let mut nonce = part(b, first, first + 8)
+    let mut nonce = b.slice(first, first + 8)
     let can = intAt(b, first + 9, 2) | intAt(b, first + 14, 2) << 16
     let second = first + 27
     if second + 12 > m.end {
         return Err(strange())
     }
-    nonce.append(part(b, second, second + 12))
+    nonce.append(b.slice(second, second + 12))
     if can & 16777216 == 0 || can & 524288 == 0 {
         return Err(SqlOffline("the server is older than MySQL 5.7 or MariaDB 10.2"))
     }
@@ -795,7 +795,7 @@ fn admitted(line: modify Line, p: Place, first: String, given: Array<UInt8>) -> 
             if from + 20 > m.end {
                 return Err(strange())
             }
-            nonce = part(line.came.bytes, from, from + 20)
+            nonce = line.came.bytes.slice(from, from + 20)
             await say(line, m.number, proof(method, p.password, nonce)?)?
             continue
         }
@@ -862,7 +862,7 @@ fn keyOf(pem: String) -> Result<Array<UInt8>, SqlError> {
     if !fits || exponent.to - exponent.from != 3 || intAt(b, exponent.from, 3) != 65537 {
         return Err(strange())
     }
-    return Ok(part(b, from, modulus.to))
+    return Ok(b.slice(from, modulus.to))
 }
 
 /// `size` bytes made from `seed`, as RFC 8017 makes a mask with SHA-1.
@@ -877,7 +877,7 @@ fn mask(seed: Array<UInt8>, size: Int64) -> Array<UInt8> {
         out.append(sha1(b))
         n = n + 1
     }
-    return part(out, 0, size)
+    return out.slice(0, size)
 }
 
 /// `secret` encrypted for the key `modulus`, as RFC 8017 says of RSAES-OAEP
@@ -1172,7 +1172,7 @@ fn dripped(c: Connection, b: Array<UInt8>) -> Result<Bool, NetError> {
     let mut at = 0
     while at < b.length {
         let to = if at + 7 < b.length { at + 7 } else { b.length }
-        await c.write(part(b, at, to))?
+        await c.write(b.slice(at, to))?
         await sleep(0)
         at = to
     }
@@ -1262,6 +1262,6 @@ test "an answer in pieces, a refusal and a lost connection" {
     let heard = await join(server) ?? []
     let mut run: Array<UInt8> = [23, 7, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 253, 0, 1]
     run.append(bytes("x"))
-    assertEq(hexEncodeBytes(part(heard, heard.length - run.length, heard.length)), hexEncodeBytes(run))
+    assertEq(hexEncodeBytes(heard.slice(heard.length - run.length)), hexEncodeBytes(run))
     db.close()
 }

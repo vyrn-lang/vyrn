@@ -37,7 +37,7 @@ import { Seat, SpeaksSql, changed, faultOf, queried, seatOf } from "std/sqlpool"
 import { join, timeout } from "std/task"
 import { monotonic } from "std/time"
 import {
-    Fault, Inbox, Line, Place, Speaks, Wire, closePool, encryptedBy, isLocal, newPool, parseAddress, part, textOf,
+    Fault, Inbox, Line, Place, Speaks, Wire, closePool, encryptedBy, isLocal, newPool, parseAddress, textOf,
 } from "std/wire"
 
 /// One message of the server: its kind and where its body stands in `came`.
@@ -104,7 +104,7 @@ fn textAt(b: Array<UInt8>, from: Int64) -> String {
     while to < b.length && b[to] != 0 {
         to = to + 1
     }
-    return String.fromBytesOr(part(b, from, to), "")
+    return String.fromBytesOr(b.slice(from, to), "")
 }
 
 /// Takes the next message, once the whole of it came.
@@ -191,7 +191,7 @@ fn valueAt(b: Array<UInt8>, from: Int64, to: Int64, kind: Int64) -> SqlValue {
         }
         return SqlBytes(out)
     }
-    let s = String.fromBytesOr(part(b, from, to), "")
+    let s = String.fromBytesOr(b.slice(from, to), "")
     if kind == 700 || kind == 701 {
         if let Some(x) = parseFloat64(s) {
             return SqlFloat(x)

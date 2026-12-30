@@ -69,7 +69,7 @@ impl Inbox {
     fn need(modify self, wire: Wire, n: Int64) -> Result<Bool, NetError> {
         while self.bytes.length - self.at < n {
             if self.at > 0 {
-                self.bytes = part(self.bytes, self.at, self.bytes.length)
+                self.bytes = self.bytes.slice(self.at)
                 self.at = 0
             }
             let more = await wire.read()?
@@ -82,19 +82,9 @@ impl Inbox {
     }
 }
 
-/// The bytes of `b` from `from` to `to`.
-export to "./postgres", "./mysql", "./sqlpool", "./redis" fn part(b: Array<UInt8>, from: Int64, to: Int64) -> Array<UInt8> {
-    let mut out: Array<UInt8> = []
-    out.reserve(to - from)
-    for i in from..to {
-        out.push(b[i])
-    }
-    return out
-}
-
-/// `part` as text, or "" where the bytes are not UTF-8.
+/// The bytes of `b` from `from` to `to` as text, or "" where the bytes are not UTF-8.
 export to "./postgres", "./mysql", "./sqlpool", "./redis" fn textOf(b: Array<UInt8>, from: Int64, to: Int64) -> String {
-    return String.fromBytesOr(part(b, from, to), "")
+    return String.fromBytesOr(b.slice(from, to), "")
 }
 
 /// Whether `host` is this machine, or the path of a Unix socket.

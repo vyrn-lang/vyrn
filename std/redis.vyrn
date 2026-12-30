@@ -28,7 +28,7 @@ import { Bell, awaitBell, cancel, join, newBell, ringBell, sleep } from "std/tas
 import { stringFromBytes } from "std/text"
 import {
     Encrypted, Fault, Inbox, Line, Place, Speaks, Wire, closePool, enterApart, keep, lineOf, newPool,
-    parseAddress, part, seatIn, textOf,
+    parseAddress, seatIn, textOf,
 } from "std/wire"
 
 /// The server cannot be reached, or the connection to it ended.
@@ -168,7 +168,7 @@ fn reply(line: modify Line, off: modify Int64, depth: Int64) -> Result<RedisRepl
     let at = line.came.at
     let kind = line.came.bytes[at + from]
     if kind == '+' {
-        return Ok(RedisBytes(part(line.came.bytes, at + from + 1, at + end)))
+        return Ok(RedisBytes(line.came.bytes.slice(at + from + 1, at + end)))
     }
     if kind == '-' {
         return Ok(RedisRefused(textOf(line.came.bytes, at + from + 1, at + end)))
@@ -189,7 +189,7 @@ fn reply(line: modify Line, off: modify Int64, depth: Int64) -> Result<RedisRepl
         online(await line.came.need(line.wire, end + n + 4))?
         off = end + n + 4
         let start = line.came.at + end + 2
-        return Ok(RedisBytes(part(line.came.bytes, start, start + n)))
+        return Ok(RedisBytes(line.came.bytes.slice(start, start + n)))
     }
     if kind != '*' {
         return Err(strange())
@@ -730,7 +730,7 @@ fn serving(l: consume Listener, says: consume Array<String>) -> Result<String, N
         let mut at = 0
         while at < b.length {
             let to = if at + 3 < b.length { at + 3 } else { b.length }
-            await c.write(part(b, at, to))?
+            await c.write(b.slice(at, to))?
             await sleep(0)
             at = to
         }

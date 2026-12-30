@@ -172,14 +172,6 @@ fn several() -> SqlError {
     return SqlRefused { code: "1", why: "the query holds more than one statement" }
 }
 
-fn rest(b: Array<UInt8>, from: Int64) -> Array<UInt8> {
-    let mut out: Array<UInt8> = []
-    for i in from..b.length {
-        out.push(b[i])
-    }
-    return out
-}
-
 /// The statement of `text`, or `None` where it holds blanks and comments alone.
 /// SQLite prepares the first statement of a text and leaves the rest, so the rest is
 /// read too: a second statement is refused, not dropped.
@@ -189,7 +181,7 @@ fn single(db: sqlite3, text: Array<UInt8>) -> Result<Option<Running>, SqlError> 
     let mut from = 0
     while from < text.length {
         let mut used = 0
-        let next = if from == 0 { prepared(db, text, used) } else { prepared(db, rest(text, from), used) }
+        let next = if from == 0 { prepared(db, text, used) } else { prepared(db, text.slice(from), used) }
         if any && !next.isSuccess() {
             return Err(several())
         }
