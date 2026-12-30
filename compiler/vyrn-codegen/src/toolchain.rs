@@ -511,8 +511,24 @@ pub fn sysv_multi_returns(w2c_c: &str) -> String {
 /// of a loop: a read of `xs[i]` loaded the array's address again for each element. The
 /// module checks its indexes itself, and only the probe of a frame
 /// (`wasm::Frame::probe`, the one `i64.load8_u`) has to trap by its address.
-pub fn free_reads(w2c_c: &str) -> String {
+///
+/// # Errors
+///
+/// If `w2c_c` defines the forced reads but not the probe's load exactly once: freeing the
+/// others would free the probe too, and a stack overflow would pass unseen.
+pub fn free_reads(w2c_c: &str) -> Result<String, String> {
+    const FORCED: &str = "#define FORCE_READ_";
     const PROBE: &str = "DEFINE_LOAD(i64_load8_u, u8, u64, u64, FORCE_READ_INT)";
+    if !w2c_c.lines().any(|l| l.starts_with(FORCED)) {
+        return Ok(w2c_c.to_string());
+    }
+    let probes = w2c_c.lines().filter(|l| l.trim_end() == PROBE).count();
+    if probes != 1 {
+        return Err(format!(
+            "wasm2c's C has the line `{PROBE}` {probes} times instead of once, so the check for \
+             a stack overflow cannot be kept"
+        ));
+    }
     let mut out = String::with_capacity(w2c_c.len() + 64);
     for line in w2c_c.split_inclusive('\n') {
         if line.trim_end() == PROBE {
@@ -521,7 +537,7 @@ pub fn free_reads(w2c_c: &str) -> String {
             out.push('\n');
         } else if let Some((head, _)) = line
             .split_once(" __asm__(")
-            .filter(|(head, _)| head.starts_with("#define FORCE_READ_"))
+            .filter(|(head, _)| head.starts_with(FORCED))
         {
             out.push_str(head);
             out.push('\n');
@@ -529,7 +545,7 @@ pub fn free_reads(w2c_c: &str) -> String {
             out.push_str(line);
         }
     }
-    out
+    Ok(out)
 }
 
 /// Turns a wasm2c C symbol back into the imported name. wasm2c writes any byte
@@ -694,13 +710,20 @@ mod tests {
                  DEFINE_LOAD(i64_load, u64, u64, u64, FORCE_READ_INT)\n\
                  DEFINE_LOAD(i64_load8_u, u8, u64, u64, FORCE_READ_INT)\n";
         assert_eq!(
-            free_reads(c),
+            free_reads(c).unwrap(),
             "#define FORCE_READ_INT(var)\n\
              #define FORCE_READ_FLOAT(var)\n\
              DEFINE_LOAD(i64_load, u64, u64, u64, FORCE_READ_INT)\n\
              #define PROBE_READ(var) __asm__(\"\" ::\"r\"(var));\n\
              DEFINE_LOAD(i64_load8_u, u8, u64, u64, PROBE_READ)\n"
         );
+        let reworded = c.replace("i64_load8_u, u8,", "i64_load8_u, uint8_t,");
+        let refused = free_reads(&reworded).unwrap_err();
+        assert!(refused.contains("i64_load8_u"), "{refused}");
+        assert!(refused.contains("0 times"), "{refused}");
+        assert!(free_reads(&(c.to_string() + c)).is_err());
+        let declared = "u64 w2c_prog_f1(w2c_prog*);\n";
+        assert_eq!(free_reads(declared).unwrap(), declared);
     }
 
     /// The declaration and the definition change; the struct's own definition,

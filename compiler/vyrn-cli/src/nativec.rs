@@ -306,7 +306,8 @@ impl Native {
         let text = |name: &str| {
             let text = String::from_utf8(read(&tmp.join(name))?)
                 .map_err(|e| eprintln!("error: wasm2c wrote {name}: {e}"))?;
-            let text = vyrn_codegen::toolchain::free_reads(&text);
+            let text = vyrn_codegen::toolchain::free_reads(&text)
+                .map_err(|e| eprintln!("error: {e} ({name})"))?;
             Ok(if cfg!(all(windows, target_arch = "x86_64")) {
                 vyrn_codegen::toolchain::sysv_multi_returns(&text)
             } else {
