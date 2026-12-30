@@ -1427,7 +1427,7 @@ An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `
 
 ### C libraries
 
-`extern "name" fn f(..) -> R` declares the C function `f` of the library `name`, and `extern "name" type T` a C type the program holds by pointer. `vyrn.json` says what `name` is under its `c` key ([tooling.md](tooling.md), Packages): the headers, the project's own C files and what to link. Only the root project's manifest counts, so a dependency calls no library the project does not name.
+`extern "name" fn f(..) -> R` declares the C function `f` of the library `name`, and `extern "name" type T` a C type the program holds by pointer. `vyrn.json` says what `name` is under its `c` key ([tooling.md](tooling.md), Packages): the headers, the project's own C files and what to link. Only the root project's manifest counts, so a dependency calls no library the project does not name. The project's entry may take its description `from` the directory of a dependency that has its own C.
 
 ```vyrn
 extern "sqlite3" type sqlite3

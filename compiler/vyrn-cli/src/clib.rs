@@ -42,14 +42,17 @@ pub fn build(rows: &[Row], root: &str) -> Result<Built, String> {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
         _ => PathBuf::from("."),
     };
-    // The loader lets std alone name a library the project does not.
-    let mut named = manifest::find(&dir)?.map_or_else(Vec::new, |m| m.libraries);
-    named.extend(manifest::std_libraries()?);
+    let project = manifest::find(&dir)?.map_or_else(Vec::new, |m| m.libraries);
+    let std = manifest::std_libraries()?;
     let clang = Clang::find()?;
-    let mut names: Vec<&str> = rows.iter().map(|r| r.library.as_str()).collect();
+    // std's library and the project's may have one name, so each is compiled for its own rows.
+    let of = |r: &'_ Row| (r.library.clone(), of_std(r));
+    let mut names: Vec<(String, bool)> = rows.iter().map(of).collect();
     names.sort_unstable();
     names.dedup();
-    for name in names {
+    for key in names {
+        let name = key.0.as_str();
+        let named = if key.1 { &std } else { &project };
         let lib = match named.iter().find(|l| l.name == name) {
             Some(l) => l.clone(),
             None if name == foreign::HOST => Library::default(),
@@ -62,7 +65,7 @@ pub fn build(rows: &[Row], root: &str) -> Result<Built, String> {
         if name == foreign::HOST {
             text.push_str(cglue::HOST);
         }
-        for (k, r) in rows.iter().enumerate().filter(|(_, r)| r.library == name) {
+        for (k, r) in rows.iter().enumerate().filter(|(_, r)| of(r) == key) {
             let file = match r.module.is_empty() {
                 true => root,
                 false => &r.module,
@@ -70,16 +73,16 @@ pub fn build(rows: &[Row], root: &str) -> Result<Built, String> {
             text.push_str(&r.text(k, file));
         }
         let search = lib.flags();
-        let of = format!("C library `{name}`");
+        let what = format!("C library `{name}`");
         let mut args = search.clone();
         args.extend(cglue::FLAGS.iter().map(|f| f.to_string()));
         built
             .objects
-            .push(clang.object(&of, Source::Text(&text), &args)?);
+            .push(clang.object(&what, Source::Text(&text), &args)?);
         for s in &lib.sources {
             built
                 .objects
-                .push(clang.object(&of, Source::File(s), &search)?);
+                .push(clang.object(&what, Source::File(s), &search)?);
         }
         for arg in lib.link_args() {
             if !built.link.contains(&arg) {

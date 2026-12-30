@@ -817,6 +817,17 @@ for headers and libraries, `link` holds names as `-l` takes them, and `define`
 holds macros, `NAME` or `NAME=VALUE`. A relative path starts at the manifest.
 Only the root project's `c` counts.
 
+A dependency that has its own C describes it in the `vyrn.json` of its
+directory. The root project allows it by name with `from`, the path of that
+directory:
+
+```json
+"c": { "sqlite3": { "from": "libs/sqlite" } }
+```
+
+An array beside `from` replaces the dependency's own. `from` cannot name a
+remote import, and the entry it names has no `from` itself.
+
 `on` holds what differs by host: an object of these arrays under `linux`,
 `macos` or `windows`. An array there replaces the library's own on that host.
 
