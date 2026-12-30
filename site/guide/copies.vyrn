@@ -1,0 +1,20 @@
+import { print } from "std/io"
+
+type Point = { x: Int64, y: Int64 }
+
+fn main() -> Int64 {
+    let start = Point(3, 4)
+    let mut end = start
+    end.x = 9
+    print("\{start.x}, \{end.x}")
+
+    let near: Option<Point> = Some(start)
+    let same = near
+    print(near == same)
+
+    let row: Array<Int64, 3> = [1, 2, 3]
+    let mut other = row
+    other[0] = 7
+    print("\{row[0]}, \{other[0]}")
+    return 0
+}

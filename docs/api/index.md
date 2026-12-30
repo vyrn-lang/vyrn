@@ -25,6 +25,7 @@
 - [std/csrf](std/csrf.md) — CSRF tokens: proof that a form or a request came from a page this server
 - [std/decimal](std/decimal.md) — `Decimal`, a decimal number held exactly: `0.1 + 0.2 == 0.3`, for prices
 - [std/deflate](std/deflate.md) — Compression: DEFLATE (RFC 1951) and its gzip form (RFC 1952), which
+- [std/deque](std/deque.md) — `Deque<T>`, a queue with two ends: values go in and come out at the front or at the back.
 - [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.
 - [std/dom](std/dom.md) — The program's side of a mounted view: what `web/vyrn-dom.js` calls after each
 - [std/dotenv](std/dotenv.md) — `.env` files: the settings of a development machine, one `NAME=value` a
@@ -41,6 +42,7 @@
 - [std/grammar.editor](std/grammar.editor.md) — Editor support for the `.syntax` files `std/grammar` reads.
 - [std/graphql](std/graphql.md) — The contract as a GraphQL SDL document, built on
 - [std/hash](std/hash.md) — Non-cryptographic byte hashing, and SHA-1 for the
+- [std/heap](std/heap.md) — `Heap<T>`, a priority queue: the smallest value is always the next one out.
 - [std/highlight](std/highlight.md) — Colours source code by a data file for each language, in the program or while it compiles.
 - [std/hints](std/hints.md) — Policy for checking libraries: per-project rule levels and per-line waivers.
 - [std/html](std/html.md) — The view tree and its string renderer. A view is a pure function

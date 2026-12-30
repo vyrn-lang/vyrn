@@ -1,0 +1,7 @@
+type Place = { x: Int64, y: Int64, name: String }
+
+fn main() -> Int64 {
+    let start = Place(3, 4, "home")
+    let end = start
+    return start.x + end.x
+}

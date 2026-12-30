@@ -51,6 +51,21 @@ pre.code:has(> .marks) { position: relative; }
 .pic-flow .box b { font-weight: 600; font-size: var(--t-mark); color: var(--ink); }
 .pic-flow .box > span { font: var(--t-cap)/1.45 var(--sans); color: var(--muted); }
 
+/* A row for each variable: its type, its own cells, and the heap blocks it reaches. */
+.pic-stores { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); gap: var(--s2); align-items: center; font: var(--t-cap)/1.45 var(--sans); }
+.pic-stores :is(.head, .store) { display: contents; }
+.pic-stores .head span { color: var(--muted); }
+.pic-stores .store > b { font-weight: 600; color: var(--ink); }
+.pic-stores :is(.own, .heap) { display: inline-flex; border: 1px solid var(--rule); border-radius: var(--r-s); }
+.pic-stores .own { justify-self: start; border-color: var(--accent); background: color-mix(in oklab, var(--accent) 14%, var(--paper)); }
+.pic-stores .heap { background: color-mix(in oklab, var(--plate) 45%, transparent); }
+.pic-stores :is(.own, .heap) > span { padding: 6px 10px; }
+.pic-stores :is(.own, .heap) > span + span { border-left: 1px solid var(--rule); }
+.pic-stores .blocks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); }
+.pic-stores .heap { position: relative; margin-left: var(--s3); }
+.pic-stores .heap::before { content: "\2192"; position: absolute; right: 100%; top: 6px; padding-right: 9px; color: var(--accent); }
+.pic-stores .blocks > i { margin-left: var(--s3); font-style: normal; color: var(--muted); }
+
 .docs .band :is(.pic, ol.notes) + :is(p, ul, .scroller) { margin-top: var(--s3); }
 
 @media (max-width: 640px) {
@@ -61,5 +76,13 @@ pre.code:has(> .marks) { position: relative; }
   .docs .pic-flow, .pic-flow li { display: block; }
   .pic-flow li:not(:first-child)::before { content: "\2193"; display: inline-block; padding: 4px 14px; }
   .pic-flow .by { padding: 0; }
+  .pic-stores { display: block; }
+  .pic-stores .head { display: none; }
+  .pic-stores .blocks > i { margin-left: 0; }
+  .pic-stores .store { display: grid; gap: 6px; justify-items: start; }
+  .pic-stores .store + .store { margin-top: var(--s3); }
+  .pic-stores .own { position: relative; }
+  .pic-stores .own::after { content: "in the variable"; position: absolute; left: 100%; top: 6px; padding-left: var(--s1); white-space: nowrap; color: var(--muted); }
+  .pic-stores .blocks::after { content: "on the heap"; color: var(--muted); }
   .docs ol.notes { padding-left: 0; }
 }

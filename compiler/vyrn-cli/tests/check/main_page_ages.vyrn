@@ -1,0 +1,7 @@
+import { Asc, sort, lowerBound } from "std/order"
+
+fn main() -> Int64 {
+    let mut ages = sort<Asc<Int64>>([41, 17, 30])
+    ages.push(25)
+    return lowerBound<Asc<Int64>>(ages, 18)
+}
