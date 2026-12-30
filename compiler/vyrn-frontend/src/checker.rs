@@ -501,7 +501,7 @@ pub fn check_accum_with_sites(program: &mut Program) -> (Appended, Binders, Reco
     }
     loop {
         let (mut out, binders, _, derived, mut refused, made) =
-            check_accum_inner(program, true, 0, &[]);
+            check_accum_inner(program, true, 0, None);
         let made = made.unwrap_or_default();
         // Both grow the program from one check, so it is typed once for them.
         match crate::any::close(program, &made.entered) {
@@ -534,7 +534,7 @@ pub fn check_accum_with_sites(program: &mut Program) -> (Appended, Binders, Reco
 pub fn check_appended(
     program: &Program,
     at: usize,
-    earlier: &[(String, String)],
+    earlier: Option<&Recorded>,
 ) -> (Appended, Recorded) {
     let (out, _, _, derived, typed, made) = check_accum_inner(program, true, at, earlier);
     ((out, derived, typed), made.unwrap_or_default())
@@ -793,7 +793,7 @@ fn check_accum_inner(
     program: &Program,
     recording: bool,
     bodies_from: usize,
-    earlier: &[(String, String)],
+    earlier: Option<&Recorded>,
 ) -> (
     Vec<Diagnostic>,
     Binders,
@@ -1680,8 +1680,11 @@ fn check_accum_inner(
 
     // 7. Comptime purity of every `gen fn` and its callees, after
     //    the body checks so a generator's type errors come first.
-    let dispatched = earlier.iter().chain(&effects.dispatched);
-    check_comptime_purity(program, &effects.through, dispatched, &mut out);
+    let dispatched = (earlier.iter()).flat_map(|r| &r.stored.dispatched);
+    let dispatched = dispatched.chain(&effects.dispatched);
+    let owned = earlier.into_iter().chain(&acc.record).map(|r| &r.owned);
+    let owned = owned.collect();
+    check_comptime_purity(program, &effects.through, dispatched, owned, &mut out);
     for d in &mut out {
         d.name_union(&program.type_decls);
         d.speak(&program.spellings);
@@ -2215,7 +2218,7 @@ impl Recorded {
 
 /// One pass that returns the diagnostics, the root's bindings and the record.
 fn recording_check(program: &Program) -> (Vec<Diagnostic>, Binders, Recorded) {
-    let (diags, binders, _, _, _, made) = check_accum_inner(program, true, 0, &[]);
+    let (diags, binders, _, _, _, made) = check_accum_inner(program, true, 0, None);
     (diags, binders, made.unwrap_or_default())
 }
 
@@ -8453,10 +8456,11 @@ impl<'a> Checker<'a> {
 
     /// Records that the call `node` calls `callee`, which its name does not say.
     fn note_callee(&self, node: NodeId, callee: &str) {
-        self.dispatch([callee.to_string()]);
         if let Some(r) = &mut self.acc.borrow_mut().record {
             r.owned.insert(node, callee.to_string());
+            return;
         }
+        self.dispatch([callee.to_string()]);
     }
 
     /// The short function that a call of `name` with `got` arguments calls,
@@ -11563,13 +11567,10 @@ fn check_comptime_purity<'a>(
     program: &'a Program,
     through: &'a HashSet<NodeId>,
     dispatched: impl Iterator<Item = &'a (String, String)>,
+    owned: Vec<&'a HashMap<NodeId, String>>,
     out: &mut Vec<Diagnostic>,
 ) {
-    let fn_map: HashMap<&str, &Function> = program
-        .functions
-        .iter()
-        .map(|f| (f.name.as_str(), f))
-        .collect();
+    let fn_map = by_name(program);
     let written = |f: &&Function| matches!(f.body, Body::Written(_));
     // A given function's verdict is its module's own load's.
     let gen_fns = (program.functions.iter().filter(|f| f.is_gen))
@@ -11591,7 +11592,7 @@ fn check_comptime_purity<'a>(
     if roots.is_empty() {
         return;
     }
-    let cx = FenceCx::new(program, through, dispatched);
+    let cx = FenceCx::new(program, &fn_map, through, dispatched, owned);
     // A function's own violation and call edges depend on its body alone, so
     // they are computed once and shared by every root's search.
     let mut facts: HashMap<String, Fenced> = HashMap::new();
@@ -11658,14 +11659,23 @@ fn check_comptime_purity<'a>(
     }
 }
 
+/// The functions of `program`, by name.
+fn by_name(program: &Program) -> HashMap<&str, &Function> {
+    let fns = program.functions.iter();
+    fns.map(|f| (f.name.as_str(), f)).collect()
+}
+
 /// What the generation fence reads of each function of `program` with a
 /// body, by name, from `record`: the row a std module's own load stores for
 /// the functions its importers take as given.
 pub fn fenced(program: &Program, record: &Recorded) -> HashMap<String, Fenced> {
+    let fns = by_name(program);
     let cx = FenceCx::new(
         program,
+        &fns,
         &record.stored.through,
         record.stored.dispatched.iter(),
+        vec![&record.owned],
     );
     (program.functions.iter())
         .filter_map(|f| Some((f.name.to_string(), cx.row(f, f.body.written()?))))
@@ -11675,23 +11685,27 @@ pub fn fenced(program: &Program, record: &Recorded) -> HashMap<String, Fenced> {
 /// What the generation fence asks of every body: the program's externs and
 /// module state, the calls through a function value, and the impls each
 /// function's method calls dispatch to.
-struct FenceCx<'p> {
+struct FenceCx<'p, 'm> {
     /// A call to a declared extern is refused by its declaration, so a
     /// function spelled like a host-boundary extern is an ordinary one.
     extern_refusals: HashMap<&'p str, String>,
     globals: HashSet<String>,
     through: &'p HashSet<NodeId>,
     impls_called: HashMap<&'p str, Vec<Name>>,
-    /// The functions of no type and no protocol, which a dot call of their
-    /// name does not reach. What it reaches is in `impls_called`.
-    plain: HashSet<&'p str>,
+    /// The function each dot call of a type's own function reaches
+    /// ([`Recorded::owned`]). A check that keeps no record has them in
+    /// `impls_called`.
+    owned: Vec<&'p HashMap<NodeId, String>>,
+    fns: &'m HashMap<&'p str, &'p Function>,
 }
 
-impl<'p> FenceCx<'p> {
+impl<'p, 'm> FenceCx<'p, 'm> {
     fn new(
         program: &'p Program,
+        fns: &'m HashMap<&'p str, &'p Function>,
         through: &'p HashSet<NodeId>,
         dispatched: impl Iterator<Item = &'p (String, String)>,
+        owned: Vec<&'p HashMap<NodeId, String>>,
     ) -> Self {
         let mut impls_called: HashMap<&str, Vec<Name>> = HashMap::new();
         for (from, to) in dispatched {
@@ -11710,19 +11724,16 @@ impl<'p> FenceCx<'p> {
             globals: program.globals.iter().map(|g| g.name.clone()).collect(),
             through,
             impls_called,
-            plain: (program.functions.iter())
-                .filter(|f| !f.is_extern && crate::ast::owner_of(&f.name).is_none())
-                .map(|f| f.name.as_str())
-                .collect(),
+            owned,
+            fns,
         }
     }
 
     /// The fence's row of `f`, whose body is `body`. Its calls are sorted, so
     /// the reason and the chain a sentence prints do not hang on hash order.
     fn row(&self, f: &Function, body: &Block) -> Fenced {
-        let mut calls: Vec<Name> = fn_calls(body, self.through, &self.plain)
-            .into_iter()
-            .collect();
+        let (calls, owned) = calls(body, self.through, self.fns, &self.owned);
+        let mut calls: Vec<Name> = calls.into_iter().collect();
         calls.sort_unstable();
         let impure = match touches_globals(&f.params, body, &self.globals) {
             true => Some("reads or writes module state".to_string()),
@@ -11739,6 +11750,7 @@ impl<'p> FenceCx<'p> {
                 .flatten()
                 .cloned(),
         );
+        calls.extend(owned);
         Fenced { impure, calls }
     }
 }
@@ -12016,27 +12028,45 @@ fn init_restrictions(
 crate::body_scope_descent!(BodyVisit, body_block, body_stmt, body_expr);
 
 /// Collects the names a call or a `try`-construct reaches, except each call
-/// node in `.1`, and each dot call of a name in `.2`. A call inside a lambda
-/// counts for the enclosing function, its monomorphization site.
-struct Calls<'a>(
-    &'a mut HashSet<Name>,
-    &'a HashSet<NodeId>,
-    &'a HashSet<&'a str>,
-);
+/// node in `through`, and each dot call of a name `fns` gives a function of no
+/// type and no protocol, which it does not reach. A call inside a lambda counts
+/// for the enclosing function, its monomorphization site.
+struct Calls<'a> {
+    named: HashSet<Name>,
+    /// What `owners` says the dot calls reach, each once.
+    owned: Vec<Name>,
+    through: &'a HashSet<NodeId>,
+    fns: &'a HashMap<&'a str, &'a Function>,
+    owners: &'a [&'a HashMap<NodeId, String>],
+}
+
+impl Calls<'_> {
+    /// `n` as a name, its function's own where one has it.
+    fn name(&self, n: &str) -> Name {
+        (self.fns.get(n)).map_or_else(|| n.into(), |f| f.name.clone())
+    }
+}
 
 impl BodyVisit<'_> for Calls<'_> {
     const SCOPED: bool = false;
 
     fn expr(&mut self, e: &Expr, _: &HashSet<String>) -> bool {
         match e {
-            Expr::Call { .. } if self.1.contains(&e.id()) => {}
-            Expr::Call {
-                form: CallForm::Method,
-                name,
-                ..
-            } if self.2.contains(name.as_str()) => {}
-            Expr::Call { name, .. } | Expr::TryConstruct { name, .. } => {
-                self.0.insert(name.into());
+            Expr::Call { .. } if self.through.contains(&e.id()) => {}
+            Expr::Call { form, name, .. } => {
+                let method = *form == CallForm::Method;
+                if method {
+                    let to = self.owners.iter().find_map(|o| o.get(&e.id()));
+                    let new = to.filter(|t| self.owned.iter().all(|o| o != t.as_str()));
+                    self.owned.extend(new.map(|t| self.name(t)));
+                }
+                let plain = |f: &&Function| !f.is_extern && crate::ast::owner_of(&f.name).is_none();
+                if !method || !self.fns.get(name.as_str()).is_some_and(plain) {
+                    self.named.insert(self.name(name));
+                }
+            }
+            Expr::TryConstruct { name, .. } => {
+                self.named.insert(name.into());
             }
             _ => {}
         }
@@ -12044,15 +12074,27 @@ impl BodyVisit<'_> for Calls<'_> {
     }
 }
 
-/// Returns every function name called anywhere in `b`. `through` is the
-/// check's [`StoredFnEffects::through`]: a call the checker resolved through
-/// a binding reaches no function. An empty `through` counts every call by its
-/// name. `plain` names functions no dot call reaches.
-pub fn fn_calls(b: &Block, through: &HashSet<NodeId>, plain: &HashSet<&str>) -> HashSet<Name> {
-    let mut out = HashSet::new();
-    let mut locals = HashSet::new();
-    body_block(b, &mut locals, &mut Calls(&mut out, through, plain));
-    out
+/// The names `b` calls, and what `owners` says its dot calls reach ([`Calls`]).
+fn calls(
+    b: &Block,
+    through: &HashSet<NodeId>,
+    fns: &HashMap<&str, &Function>,
+    owners: &[&HashMap<NodeId, String>],
+) -> (HashSet<Name>, Vec<Name>) {
+    let mut out = Calls {
+        named: HashSet::new(),
+        owned: Vec::new(),
+        through,
+        fns,
+        owners,
+    };
+    body_block(b, &mut HashSet::new(), &mut out);
+    (out.named, out.owned)
+}
+
+/// Every function name called anywhere in `b`, by its name.
+pub fn fn_calls(b: &Block) -> HashSet<Name> {
+    calls(b, &HashSet::new(), &HashMap::new(), &[]).0
 }
 
 /// Collects what a body calls and every name it reads or assigns that is not a
@@ -12156,7 +12198,7 @@ mod tests {
 
     fn check_src(s: &str) -> Result<(), String> {
         let program = parse(lex(s).unwrap()).unwrap();
-        match check_accum_inner(&program, false, 0, &[]).0.first() {
+        match check_accum_inner(&program, false, 0, None).0.first() {
             Some(d) => Err(d.render()),
             None => Ok(()),
         }
