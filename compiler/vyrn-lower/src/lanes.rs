@@ -801,7 +801,7 @@ pub(crate) fn each_place(s: &St, f: &mut dyn FnMut(&Place)) {
 pub fn refused(b: &Body) -> Vec<Said> {
     let mut out = Vec::new();
     // Every body is asked, and few have such a loop.
-    if !at_once(b) {
+    if !any_row(b, |s| matches!(s, St::Loop { lanes: Some(_), .. })) {
         return out;
     }
     for f in b.frames() {
@@ -819,13 +819,12 @@ pub fn refused(b: &Body) -> Vec<Said> {
     out
 }
 
-/// Whether `b` or a lambda of it has a loop whose turns run at once. Allocates nothing.
-fn at_once(b: &Body) -> bool {
-    fn any(ss: &[St]) -> bool {
-        ss.iter()
-            .any(|s| matches!(s, St::Loop { lanes: Some(_), .. }) || s.lists().any(|l| any(l)))
+/// Whether a row of `b` or of a lambda of it is one `test` looks for. Allocates nothing.
+pub(crate) fn any_row(b: &Body, test: fn(&St) -> bool) -> bool {
+    fn any(ss: &[St], test: fn(&St) -> bool) -> bool {
+        (ss.iter()).any(|s| test(s) || s.lists().any(|l| any(l, test)))
     }
-    any(&b.stmts) || b.lambdas.iter().any(at_once)
+    any(&b.stmts, test) || b.lambdas.iter().any(|l| any_row(l, test))
 }
 
 /// The names no row binds and only rows of `body` use: the value an `if` or a `match` in it

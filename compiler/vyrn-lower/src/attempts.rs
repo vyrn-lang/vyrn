@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::lanes::{bound, joins, path, reads, written};
+use crate::lanes::{any_row, bound, joins, path, reads, written};
 use vyrn_frontend::core::{rows, Body, Memory, Name, Rhs, Said, St, Use, Val};
 use vyrn_frontend::loader::PLACES_OPEN_ELSE;
 use vyrn_frontend::rule;
@@ -26,6 +26,10 @@ pub(crate) fn opens(s: &St) -> Option<usize> {
 /// outside it, a move out of one, and a jump out of it.
 pub fn refused(b: &Body) -> Vec<Said> {
     let mut out = Vec::new();
+    // Every body is asked, and few have such a region.
+    if !any_row(b, |s| opens(s).is_some()) {
+        return out;
+    }
     for f in b.frames() {
         if rows(&f.stmts).any(|(s, _)| opens(s).is_some()) {
             // The region would copy a value that owns heap, and only `.copy()` does that.
