@@ -77,6 +77,9 @@ pub struct World {
     declared: OnceLock<crate::elide::Summaries>,
     /// The modules the manifest's `proved` key names ([`Program::proved`]).
     proved: std::collections::BTreeSet<Option<Name>>,
+    /// Whether a body's checks are decided. A generator's program keeps every
+    /// one: it runs once, and proving them costs more than running them.
+    decides: bool,
     /// The declared functions only a call can enter: none is `export`,
     /// `extern`, `gen`, `main`, synthesized, an `impl` method or derived
     /// function (two `$` in its spelling), or `std/runtime`'s, which the
@@ -490,6 +493,7 @@ impl World {
             private,
             records,
             proved: program.proved.clone(),
+            decides: crate::core::decides() && !program.host.gen,
             ..World::default()
         };
         world.reads.replace(rows);
@@ -527,7 +531,7 @@ impl World {
                 .and_then(|id| self.bodies.get(&id)?.as_ref()))
             .is_some_and(|s| s.decided.get().is_none() && !self.proves(&s.body))
         };
-        if crate::core::decides() && fs.iter().any(undecided) {
+        if self.decides && fs.iter().any(undecided) {
             self.summaries();
         }
         let weight = |f: &&vyrn_frontend::ast::Function| f.block().stmts.len();
@@ -539,7 +543,7 @@ impl World {
     /// typed judgment refuses its kept rows by ([`crate::elide::demanded`]).
     pub fn body_at(&self, id: FnId) -> Option<&Body> {
         let s = self.bodies.get(&id)?.as_ref()?;
-        if !crate::core::decides() {
+        if !self.decides {
             return Some(&s.body);
         }
         Some(s.decided.get_or_init(|| {
@@ -1324,7 +1328,7 @@ impl World {
         let (Some(Some(s)), Some(decided)) = (self.bodies.get(&id), self.body_at(id)) else {
             return Vec::new();
         };
-        if !crate::core::decides() {
+        if !self.decides {
             return Vec::new();
         }
         let sums = match self.proves(&s.body) {
