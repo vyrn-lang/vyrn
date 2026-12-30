@@ -351,6 +351,8 @@ compiler/vyrn-cli/tests/check/a_member_equal_to_the_base_absorbs_the_union.vyrn	
 compiler/vyrn-cli/tests/check/a_member_holds_the_associated_type_its_impl_binds.vyrn	0	cbf29ce484222325	20	20	0b3b6cc87810f635
 compiler/vyrn-cli/tests/check/a_member_takes_a_key_of_its_receiver.vyrn	0	cbf29ce484222325	20	17	affa5a86d1f6a52f
 compiler/vyrn-cli/tests/check/a_member_that_names_an_associated_type_binds_it.vyrn	0	cbf29ce484222325	20	19	63575f625b880ef8
+compiler/vyrn-cli/tests/check/a_merge_that_takes_each_last_element_is_sorted_in_reverse.vyrn	0	cbf29ce484222325	20	19	88a9920ff69efa37
+compiler/vyrn-cli/tests/check/a_merge_that_takes_the_smaller_last_element_is_not_proved.vyrn	0	cbf29ce484222325	20	19	88a9920ff69efa37
 compiler/vyrn-cli/tests/check/a_method_and_a_function_of_one_name_do_not_clash.vyrn	0	cbf29ce484222325	20	18	39128fbde0821754
 compiler/vyrn-cli/tests/check/a_method_call_writes_too_many_type_arguments.vyrn	0	cbf29ce484222325	20	17	04be6703be1fb9a9
 compiler/vyrn-cli/tests/check/a_method_call_writes_type_arguments.vyrn	0	cbf29ce484222325	20	19	c645b4e1571c24e5
@@ -874,6 +876,8 @@ compiler/vyrn-cli/tests/check/an_inline_refinement_on_a_merged_record_is_a_diagn
 compiler/vyrn-cli/tests/check/an_insert_proves_a_map_key_and_keeps_the_others.vyrn	0	cbf29ce484222325	20	14	d36f177ef8b44d11
 compiler/vyrn-cli/tests/check/an_insertion_sort_that_drops_a_value_is_no_permutation.vyrn	0	cbf29ce484222325	20	16	b41ea40dd442ffa3
 compiler/vyrn-cli/tests/check/an_insertion_sort_with_its_comparison_swapped_is_not_sorted.vyrn	0	cbf29ce484222325	20	17	d6ee6c8858c98b3b
+compiler/vyrn-cli/tests/check/an_insertion_that_never_reaches_the_first_place_is_not_proved.vyrn	0	cbf29ce484222325	19	15	1ec1af4d69786752
+compiler/vyrn-cli/tests/check/an_insertion_that_replaces_each_later_element_is_sorted.vyrn	0	cbf29ce484222325	19	15	1ec1af4d69786752
 compiler/vyrn-cli/tests/check/an_int64s_hash_respects_its_eq.vyrn	0	cbf29ce484222325	20	18	c359afe355b3dad9
 compiler/vyrn-cli/tests/check/an_integer_has_8_16_32_or_64_bits.vyrn	0	cbf29ce484222325	20	17	ccdc7ea346c12ea5
 compiler/vyrn-cli/tests/check/an_integer_literal_fits_every_size.vyrn	0	cbf29ce484222325	20	12	73718b6a59a67b5a
@@ -2658,7 +2662,7 @@ std/assert.vyrn	0	cbf29ce484222325	20	17	ca33c9047dac5198
 std/attr.vyrn	0	cbf29ce484222325	20	18	b76d3e3182570f70
 std/bench.vyrn	0	cbf29ce484222325	20	17	3c663da38e8df484
 std/bigint.vyrn	0	cbf29ce484222325	20	17	51f05b10bfd4c05b
-std/bodymodel.vyrn	0	cbf29ce484222325	20	19	cd42ca653624716c
+std/bodymodel.vyrn	0	cbf29ce484222325	20	18	8ed6cee897c2635b
 std/builtins.vyrn	0	cbf29ce484222325	20	19	6b657973e4359101
 std/c.vyrn	0	cbf29ce484222325	20	17	82eba055e1d85338
 std/cli.vyrn	0	cbf29ce484222325	20	18	061094aef0d0619f
@@ -2738,7 +2742,7 @@ std/net.vyrn	0	cbf29ce484222325	20	18	2391659c48f5fbd2
 std/num.vyrn	0	cbf29ce484222325	20	16	b05c0efb9c9c7d3e
 std/openapi.vyrn	0	cbf29ce484222325	20	18	8bebfb8842143be2
 std/option.vyrn	0	cbf29ce484222325	20	17	7b5293f9a9a7ae63
-std/order.vyrn	0	cbf29ce484222325	20	18	14626df48e6d4341
+std/order.vyrn	0	cbf29ce484222325	20	19	6e4a5bf6c49791a5
 std/packed.vyrn	0	cbf29ce484222325	20	17	69f22dd56896a2e6
 std/par.vyrn	0	cbf29ce484222325	20	18	3140f88feed81eff
 std/password.vyrn	0	cbf29ce484222325	20	16	8af7946ae1dd1ca5
