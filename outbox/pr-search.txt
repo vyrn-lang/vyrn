@@ -1,0 +1,36 @@
+kind: pr
+head: bound-the-slow-build-search
+base: main
+title: fix(lower): one goal of a proof stays near the cap on its search
+
+`vyrn build` of an 18-line loop over two `UInt8` arrays took 3.8 s, and one with four such tests had not finished after 330 s. The compiler was looking for a proof that lets it leave out a check.
+
+## What changed
+
+- The cap on what a proof's search reads was looked at only between goals. One goal, split into cases again and again, read 2.9 million facts of a cap of 65,536. A goal begun within the cap may now pass it by a quarter and no more. The bound is a count, so each machine gives the same answer.
+- The quarter is there because `examples/sparseset.vyrn` loses two checks at exactly the cap: one of its goals closes at 74,827.
+- The search looks facts up in tables, where it compared every pair and copied each fact it read. It asks the same questions in the same order.
+- `VYRN_BUILD_PROFILE` has a new row, `vcgen: facts read`.
+
+## Numbers
+
+One thread, no stored answers. Best of 5, interleaved, but for the variant with four tests.
+
+| build of | main | here |
+|---|---|---|
+| the 18-line loop | 3.84 s | 1.44 s |
+| the same with four tests in the loop | over 330 s | 6.7 s |
+| examples/fannkuch.vyrn | 1.82 s | 1.45 s |
+| examples/sortinplace.vyrn | 0.89 s | 0.73 s |
+
+`vyrn why --cost` prints the same for all 2,640 programs of the repository, so no proof is lost. `std/proofs.lock` holds. Allocations of 367 roots pass with no budget (maxof -39%, sortinplace -32%).
+
+6.7 s is still slow: up to nine proofs are tried for one body, each up to the cap.
+
+## Gates
+
+- Workspace with debug assertions on this head: 2,350 passed.
+- Before the merge of main: workspace in release 2,350 passed, and 33 tests of recorded results.
+- `a_goal_of_many_cases_stays_within_the_proof_s_cap` holds the count under a ceiling, and fails without the bound.
+
+Not run locally: the editor server, the site tests, the other slow tests, `compiler_scaling`, Windows, macOS.
