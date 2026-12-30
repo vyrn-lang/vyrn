@@ -1,6 +1,6 @@
 /* Runs a SPIR-V kernel on a Vulkan device: the one GPU host, which `vyrn` links for
    `vyrn run` and the driver compiles for a native program (`toolchain::GPU_C`). The
-   module's side of the contract is `spirv.rs`. The machine's Vulkan loader is opened at
+   module's side of the contract is `std/spirv`. The machine's Vulkan loader is opened at
    run time, so a machine without one builds and runs every program. Each failure is an
    answer of 0, and the caller computes the result on the CPU. */
 
@@ -42,7 +42,6 @@ INSTANCE_FUNCTIONS
 struct kernel {
     uint8_t* code;
     size_t len;
-    const char* entry;
     uint32_t buffers;
     VkDescriptorSetLayout set;
     VkPipelineLayout layout;
@@ -222,7 +221,7 @@ enum { OP_CAPABILITY = 17, OP_EXECUTION_MODE = 16, OP_MODULE_PROCESSED = 330 };
 
 /* Where the device `floats` tells of lacks a float control the module `code` of `*words`
    words asks for, removes the request; 0 where the module was not built with
-   `--native-float`, which no such device may run. */
+   `--set native-float`, which no such device may run. */
 int vyrn_gpu_adapt(uint32_t* code, size_t* words, const struct vyrn_gpu_floats* floats) {
     const struct {
         uint32_t capability, mode, has;
@@ -255,17 +254,16 @@ int vyrn_gpu_adapt(uint32_t* code, size_t* words, const struct vyrn_gpu_floats* 
 }
 
 /* The kernel `code`, made on first use; NULL where the device refuses it. */
-static struct kernel* kernel(struct gpu* g, const uint8_t* code, size_t len, const char* entry, uint32_t buffers) {
+static struct kernel* kernel(struct gpu* g, const uint8_t* code, size_t len, uint32_t buffers) {
     for (uint32_t i = 0; i < g->made; i++) {
         struct kernel* k = &g->kernels[i];
-        if (k->len == len && k->buffers == buffers && !strcmp(k->entry, entry) && !memcmp(k->code, code, len))
+        if (k->len == len && k->buffers == buffers && !memcmp(k->code, code, len))
             return k->pipeline ? k : NULL;
     }
     if (g->made == MOST_KERNELS) return NULL;
     struct kernel* k = &g->kernels[g->made];
-    size_t named = strlen(entry) + 1;
     uint32_t* words = malloc(len);
-    k->code = malloc(len + named);
+    k->code = malloc(len);
     if (!words || !k->code) {
         free(words);
         free(k->code);
@@ -273,7 +271,6 @@ static struct kernel* kernel(struct gpu* g, const uint8_t* code, size_t len, con
     }
     memcpy(words, code, len);
     memcpy(k->code, code, len);
-    k->entry = memcpy(k->code + len, entry, named);
     k->len = len;
     k->buffers = buffers;
     k->pipeline = VK_NULL_HANDLE;
@@ -312,7 +309,7 @@ static struct kernel* kernel(struct gpu* g, const uint8_t* code, size_t len, con
         info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
         info.stage.module = module;
-        info.stage.pName = k->entry;
+        info.stage.pName = VYRN_ENTRY;
         info.layout = k->layout;
         if (g->vkCreateComputePipelines(g->device, VK_NULL_HANDLE, 1, &info, NULL, &k->pipeline) != VK_SUCCESS)
             k->pipeline = VK_NULL_HANDLE;
@@ -571,16 +568,16 @@ static enum role role(uint32_t how, uint32_t b) {
     return b == VYRN_RESULTS && how <= VYRN_KEEP ? RESULTS : READ;
 }
 
-/* `seen` gives the kernel the results' bytes too, so one it leaves shows. `how` is
-   `vyrn_gpu_run`'s. */
-static int run(uint32_t device, const char* entry, const uint8_t* code, size_t len, const struct vyrn_gpu_span* spans, uint32_t count, uint32_t groups, int seen, uint32_t how, struct copied* copied) {
+/* `how` is `vyrn_gpu_run`'s. */
+static int run(uint32_t device, const uint8_t* code, size_t len, const struct vyrn_gpu_span* spans, uint32_t count, uint32_t lanes, uint32_t how, struct copied* copied) {
     const int keep = how & VYRN_KEEP;
     find();
     if (device >= g_gpu_count || count > VYRN_MOST_SPANS || count > g_gpus[device].of.limits.maxPerStageDescriptorStorageBuffers) return 0;
     struct gpu* g = &g_gpus[device];
+    uint32_t groups = lanes / VYRN_GROUP + (lanes % VYRN_GROUP != 0);
     if (!groups) return 1;
     if (!open_device(g)) return 0;
-    struct kernel* k = kernel(g, code, len, entry, count);
+    struct kernel* k = kernel(g, code, len, count);
     if (!k) return 0;
     struct room rooms[VYRN_MOST_SPANS];
     struct room* bound[VYRN_MOST_SPANS];
@@ -594,7 +591,7 @@ static int run(uint32_t device, const char* entry, const uint8_t* code, size_t l
         if (h && h->len != spans[b].len) ran = 0;
         if (h || !ran) continue;
         ran = make_room(g, &rooms[b], spans[b].len, is == READ ? SENT : keep ? KEPT : BACK);
-        if (ran && (seen || is != RESULTS)) {
+        if (ran && is != RESULTS) {
             memcpy(rooms[b].at, spans[b].at, spans[b].len);
             copied->in += spans[b].len;
         }
@@ -618,11 +615,6 @@ static int run(uint32_t device, const char* entry, const uint8_t* code, size_t l
     }
     for (uint32_t b = 0; b < count; b++) free_room(g, &rooms[b]);
     return ran;
-}
-
-int vyrn_gpu_run_on(uint32_t device, const char* entry, const uint8_t* code, size_t len, const struct vyrn_gpu_span* spans, uint32_t count, uint32_t groups) {
-    struct copied copied = {0};
-    return run(device, entry, code, len, spans, count, groups, 1, 0, &copied);
 }
 
 const char* vyrn_gpu_device(uint32_t device, struct vyrn_gpu_floats* floats) {
@@ -666,12 +658,12 @@ static const char* name_of(uint32_t device) {
     return device < g_gpu_count ? g_gpus[device].of.deviceName : "no device";
 }
 
-int vyrn_gpu_run(const uint8_t* code, size_t len, const struct vyrn_gpu_span* spans, uint32_t count, uint32_t groups, uint32_t how) {
+int vyrn_gpu_run(const uint8_t* code, size_t len, const struct vyrn_gpu_span* spans, uint32_t count, uint32_t lanes, uint32_t how) {
     uint32_t device = chosen();
     struct copied copied = {0};
-    int ran = run(device, VYRN_ENTRY, code, len, spans, count, groups, 0, how, &copied);
+    int ran = run(device, code, len, spans, count, lanes, how, &copied);
     if (logs())
-        fprintf(stderr, "gpu: %s %s %u groups, copied %llu bytes in and %llu out\n", name_of(device), ran ? "ran" : "did not run", groups, (unsigned long long)copied.in, (unsigned long long)copied.out);
+        fprintf(stderr, "gpu: %s %s %u lanes, copied %llu bytes in and %llu out\n", name_of(device), ran ? "ran" : "did not run", lanes, (unsigned long long)copied.in, (unsigned long long)copied.out);
     return ran;
 }
 

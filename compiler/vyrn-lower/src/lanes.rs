@@ -416,34 +416,39 @@ impl<'a> Windows<'a> {
 /// The functions that may answer turns a device's lanes run ([`Spec::DeviceTurns`]).
 #[derive(Default)]
 pub struct Devices {
-    /// Whether a row is one, of a device without `Float32` and of one with it.
-    reach: [Vec<bool>; 2],
-    any: [bool; 2],
+    /// Each translator the program names for such turns, and whether a row may answer turns of it.
+    of: Vec<(String, Vec<bool>)>,
 }
 
 impl Devices {
     pub fn of(world: &World) -> Devices {
-        let calls = |is: fn(&Spec) -> bool| -> Vec<FnId> {
-            (0..world.fn_rows().len())
-                .map(FnId::nth)
-                .filter(|id| {
-                    (world.body_at(*id)).is_some_and(|b| crate::sends::calls_intrinsic(b, is))
-                })
-                .collect()
-        };
-        let seeds = [
-            calls(|s| matches!(s, Spec::DeviceTurns(false))),
-            calls(|s| matches!(s, Spec::DeviceTurns(true))),
-        ];
+        let mut seeds: Vec<(String, Vec<FnId>)> = Vec::new();
+        for id in (0..world.fn_rows().len()).map(FnId::nth) {
+            let Some(b) = world.body_at(id) else {
+                continue;
+            };
+            for with in crate::sends::translators(b) {
+                match seeds.iter_mut().find(|(n, _)| n == with) {
+                    Some((_, at)) => at.push(id),
+                    None => seeds.push((with.to_string(), vec![id])),
+                }
+            }
+        }
+        let of = seeds.into_iter();
         Devices {
-            any: seeds.each_ref().map(|s| !s.is_empty()),
-            reach: seeds.map(|s| world.callers_closure(s)),
+            of: of.map(|(n, at)| (n, world.callers_closure(at))).collect(),
         }
     }
 
-    /// Whether a device may run the turns `lanes` of `b`: `Some` of whether each such device
-    /// computes `Float32`. Turns no call of `b` answers may be any device's.
-    pub fn runs(&self, world: &World, b: &Body, lanes: Lanes) -> Option<bool> {
+    /// The `jobs` that says a loop's turns are lanes of a kernel the translator `with` writes.
+    pub fn jobs(&self, with: &str) -> Option<i64> {
+        let at = self.of.iter().position(|(n, _)| n == with)?;
+        Some(-1 - at as i64)
+    }
+
+    /// The translators that may write the turns `lanes` of `b`, each with its [`Devices::jobs`].
+    /// Turns no call of `b` answers may be any translator's.
+    pub fn runs(&self, world: &World, b: &Body, lanes: Lanes) -> Vec<(i64, String)> {
         let made = |n: Name| {
             rows(&b.stmts).find_map(|(s, _)| match s {
                 St::Let(m, rhs) if *m == n => Some(rhs),
@@ -460,11 +465,11 @@ impl Devices {
             };
             world.summaries().runs(run)
         };
-        let [plain, floats] = match of() {
-            Some(f) => (self.reach.each_ref()).map(|r| r.get(f.index()) == Some(&true)),
-            None => self.any,
-        };
-        (plain || floats).then_some(!plain)
+        let by = of();
+        (self.of.iter().enumerate())
+            .filter(|(_, (_, reach))| by.is_none_or(|f| reach.get(f.index()) == Some(&true)))
+            .map(|(at, (with, _))| (-1 - at as i64, with.clone()))
+            .collect()
     }
 }
 

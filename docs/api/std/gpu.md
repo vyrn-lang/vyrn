@@ -50,4 +50,4 @@ fn FloatGpu.open() -> Option<FloatGpu>
 ```
 
 The machine's GPU if its driver promises exact `Float32`, or if the
-program was built with `--native-float`.
+program was built with `--set native-float`.

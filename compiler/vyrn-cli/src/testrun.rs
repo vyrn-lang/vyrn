@@ -524,7 +524,7 @@ fn one_file(call: &Call, asked: &Asked, path: &str) -> Outcome {
             file: path.to_string(),
             ..FileRun::default()
         },
-        false => run_bodies(path, &program, "test", &bodies, profile, asked)?,
+        false => run_bodies(&p, path, &program, "test", &bodies, profile, asked)?,
     };
     if let Some(live) = asked.told.live {
         match run.cases.is_empty() && run.left_out == 0 {
@@ -553,6 +553,7 @@ fn ended(live: &Reporter, run: &FileRun, passed: &str, seed: Option<u64>) {
 
 /// `vyrn bench --check`: runs each of `bodies` once.
 pub(super) fn check_benches(
+    p: &Project,
     path: &str,
     program: &vyrn_frontend::ast::Program,
     bodies: &[NamedBlock],
@@ -571,7 +572,7 @@ pub(super) fn check_benches(
             documents: Vec::new(),
         },
     };
-    let run = run_bodies(path, program, "bench", bodies, None, &asked)?;
+    let run = run_bodies(p, path, program, "bench", bodies, None, &asked)?;
     if let Some(live) = live {
         ended(live, &run, "ok", None);
     }
@@ -757,6 +758,7 @@ impl Plan {
 ///
 /// The module does not compile or start: printed, exit 1.
 fn run_bodies(
+    p: &Project,
     path: &str,
     program: &vyrn_frontend::ast::Program,
     kind: &str,
@@ -790,7 +792,7 @@ fn run_bodies(
                 })
             })
     } else {
-        vyrn_codegen::direct::compile(&prog, world)
+        p.compile(path, &prog, world)
     };
     let bytes = failed(compiled)?;
     let covered = wasmrun::custom_section(&bytes, vyrn_codegen::wasm::LINES_SECTION);

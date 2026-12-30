@@ -1,0 +1,77 @@
+// The product of two matrices of floats, from LangArena's Matmul::Single: the
+// second is transposed first, so the inner loop reads two rows.
+
+import { print } from "std/io"
+import { toFixed } from "std/num"
+
+let order = 100
+
+let benchOrder = 200
+
+type Matrix = Array<Array<Float64>>
+
+fn zeros(n: Int64) -> Matrix {
+    let mut m: Matrix = []
+    for i in 0..n {
+        let mut row: Array<Float64> = []
+        for j in 0..n {
+            row.push(0.0)
+        }
+        m.push(row)
+    }
+    return m
+}
+
+fn generate(n: Int64) -> Matrix {
+    let scale = 1.0 / Float64(n * n)
+    let mut m = zeros(n)
+    for i in 0..n {
+        for j in 0..n {
+            m[i][j] = scale * Float64(i - j) * Float64(i + j)
+        }
+    }
+    return m
+}
+
+fn transpose(m: Matrix) -> Matrix {
+    let mut t = zeros(m.length)
+    for i in 0..m.length {
+        for j in 0..m.length {
+            t[j][i] = m[i][j]
+        }
+    }
+    return t
+}
+
+fn dot(a: Array<Float64>, b: Array<Float64>) -> Float64 {
+    let mut sum = 0.0
+    for i in 0..a.length {
+        sum += a[i] * b[i]
+    }
+    return sum
+}
+
+fn multiply(a: Matrix, b: Matrix) -> Matrix {
+    let columns = transpose(b)
+    let mut c = zeros(a.length)
+    for i in 0..a.length {
+        for j in 0..a.length {
+            c[i][j] = dot(a[i], columns[j])
+        }
+    }
+    return c
+}
+
+fn center(n: Int64) -> Float64 {
+    let c = multiply(generate(n), generate(n))
+    return c[n / 2][n / 2]
+}
+
+bench "matmul, 200 x 200" {
+    blackBox(center(blackBox(benchOrder)))
+}
+
+fn main() -> Int64 {
+    print("center \{toFixed(center(order), 7)}")
+    return 0
+}

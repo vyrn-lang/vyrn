@@ -78,7 +78,7 @@ starts none, and neither do the shim and a generator, which answer 1 worker.
 `wasmtime run` lacks these imports and refuses such a module.
 
 A module that uses `std/gpu` imports `vyrn_gpu.hostLanes(code, size, spans,
-count, groups, how) -> ran`, `hostSend(at, size) -> ran`, `hostHome(at, size) ->
+count, lanes, how) -> ran`, `hostSend(at, size) -> ran`, `hostHome(at, size) ->
 ran` and `hostDrop(at)` (compiler.md, "A kernel called from a program"). `vyrn
 run` and a native binary run the kernel through the machine's Vulkan driver, on
 a discrete GPU first. `VYRN_GPU=off` uses none, and `VYRN_GPU=<part of a name>`
@@ -354,23 +354,19 @@ because `consume p.f.copy()` is refused. Every other fix on the menu
 `fix` refuses it. A diagnostic with no `Fix` is reported, so is one in an
 imported file. A round is kept only if the diagnostic count falls.
 
-### `vyrn build [file] [-o out] [--target wasm|spirv] [--native-float]`
+### `vyrn build [file] [-o out] [--target wasm] [--set name,..]`
 
 With `--target wasm` (or `wasm32-wasi`), writes the module (default
 `<stem>.wasm`). It needs no LLVM, clang or sysroot.
 
-With `--target spirv`, writes the root file's kernels (`vyrn why --cost` names
-them) as one SPIR-V 1.3 module for Vulkan (default `<stem>.spv`), one compute
-entry point per kernel whose last parameter is an integer. A dispatch runs the
-kernel once per value of that parameter and fills an array with the results.
-A note names each kernel with no entry point, and a file with none is refused.
-`docs/compiler.md` ("Kernels as SPIR-V") states the buffers a host binds.
-A kernel of `Float32` gives the CPU's bits, NaN payloads aside, and runs only
-where the driver promises to keep subnormals, to round to nearest even and to
-keep signed zeros, infinities and NaN. NVIDIA's 610.88 does not promise the
-first. `--native-float`, which every target takes, runs the kernel there too,
-and then a result may differ from the CPU's where a subnormal takes part. It is
-a build option, because whether results must match is the program's property.
+`--set name,..` gives the build names that a translator of `std/fncode` reads. A name
+no translator of the program states with `reading` is refused.
+`std/spirv` reads `native-float`. A kernel of `Float32` gives the CPU's bits, NaN
+payloads aside, and runs only where the driver promises to keep subnormals, to
+round to nearest even and to keep signed zeros, infinities and NaN. NVIDIA's 610.88
+does not promise the first. `--set native-float` runs the kernel there too, and
+then a result may differ from the CPU's where a subnormal takes part. It is a build
+option, because whether results must match is the program's property.
 
 With no `--target`, writes a native executable (default `<stem>`, `<stem>.exe` on
 Windows). The route is the same module through `wasm2c`, compiled by clang
@@ -692,7 +688,7 @@ compile, except `--contract`.
   `kernel: yes, emulated Int64`. A callee's form counts, so the type may be a
   callee's. A counter loop opens with `while k < c`, where `c` is a literal
   or a value the loop does not write, and each turn steps `k` by a positive
-  literal, its only write. `vyrn build --target spirv` writes the trap-free kernels, with
+  literal, its only write. `std/spirv` uses
   the device's own `Float32` and 8-, 16- and 64-bit integers in place of the packed and
   emulated forms.
 - `vyrn why --postulates <file>`: each clause on a declaration with no body,
