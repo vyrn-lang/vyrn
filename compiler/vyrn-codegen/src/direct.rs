@@ -15635,7 +15635,15 @@ impl<'a, 'p> Fn_<'a, 'p> {
             || self.lets_of(*x).iter().any(|(_, r)| made(r)))
             && (info.source.starts_with('@') || info.borrow)
             && unwritten(n);
-        ((joins || param || (!info.borrow && self.owns_heap(&info.ty) && !from.borrow))
+        // So is a second name for a payload binder, or for a borrow of a place, which
+        // holds the address of what it reads.
+        let borrow = info.borrow
+            && from.borrow
+            && unwritten(n)
+            && (from.lent.is_some()
+                || self.core_alias(*x).is_some()
+                || self.core_renames(*x).is_some());
+        ((joins || param || borrow || (!info.borrow && self.owns_heap(&info.ty) && !from.borrow))
             && self.core_as_is(&from.ty, &info.ty)
             && (joins || unwritten(*x)))
         .then_some(*x)

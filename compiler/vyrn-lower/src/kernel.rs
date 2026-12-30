@@ -2707,9 +2707,7 @@ impl<'b> Kernel<'b> {
                     Rhs::Read(p @ Place::Global(_)) if self.owned(*n) => {
                         st.set_alias(*n, Some(self.srcs_of(st, p)));
                     }
-                    Rhs::Val(Val::Name(m))
-                        if self.borrowed(*n) && self.borrowed(*m) && !self.gives(st, *m) =>
-                    {
+                    Rhs::Val(Val::Name(m)) if self.borrowed(*n) && self.borrowed(*m) => {
                         self.read(st, &Val::Name(*m))?;
                         st.set_alias(*n, Some(self.srcs_of(st, &Place::Name(*m))));
                         return Ok(());

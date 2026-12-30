@@ -523,6 +523,88 @@ fn main() -> Int64 {
     assert_eq!(leak_free("arms", src).join(" | "), want);
 }
 
+/// `let q = p` of a borrow is a second name for the place `p` reads: it runs, and a
+/// write of the place while `q` is read is refused.
+#[test]
+fn a_second_name_for_a_borrow_reads_its_place() {
+    let read = r#"import { print } from "std/io"
+type P = { a: String, b: Array<String> }
+type R = { p: P, n: Int64 }
+fn mk(i: Int64) -> R { return R { p: P { a: "a\{i}", b: ["b".copy()] }, n: i } }
+fn main() -> Int64 {
+    let mut r = mk(1)
+    let rs = [mk(3), mk(4)]
+    let a = r.p
+    let q = a
+    print("\{q.a} \{a.a}")
+    r = mk(2)
+    let c = r.p
+    let d = c
+    let e = d
+    print("\{e.a} \{c.b[0]} \{d.b.length}")
+    for x in rs { let y = x
+      let z = y.p
+      let zz = z
+      print("\{zz.a} \{y.n} \{z.a}") }
+    return 0
+}
+"#;
+    let want = "a1 a1 | a2 b 1 | a3 3 a3 | a4 4 a4";
+    assert_eq!(leak_free("place", read).join(" | "), want);
+    let bound = r#"import { print } from "std/io"
+type P = { a: String, b: Array<String> }
+type W = Box | Nope
+type Box = { p: P, s: String }
+type Nope = { z: Int64 }
+fn mk(i: Int64) -> W { return Box { p: P { a: "a\{i}", b: ["b".copy()] }, s: "s".copy() } }
+fn main() -> Int64 {
+    let mut w = mk(1)
+    for i in 0..3 {
+      match w { Box(p, s) => { let q = p
+        let r = q
+        let t = s
+        let u = t
+        print("\{q.a} \{r.b[0]} \{p.a} \{u} \{t}") }, Nope(z) => {} }
+      w = mk(i + 2) }
+    let ws = [mk(8), mk(9)]
+    for x in ws { match x { Box(p, _) => { let q = p
+       let r = q.b
+       let v = r
+       print("\{q.a} \{v[0]}") }, Nope(_) => {} } }
+    match w { Box(p, s) => { let q = p
+      w = mk(2)
+      print("w") }, Nope(z) => {} }
+    return 0
+}
+"#;
+    let want = "a1 b a1 s s | a2 b a2 s s | a3 b a3 s s | a8 b | a9 b | w";
+    assert_eq!(leak_free("bound", bound).join(" | "), want);
+    let src = r#"type P = { a: String }
+type W = Box | Nope
+type Box = { p: P }
+type Nope = { z: Int64 }
+fn f(w: modify W, v: consume W) -> Int64 {
+    match w { Box(p) => { let q = p
+        w = v
+        return q.a.byteLength }, Nope(z) => { return z } }
+}
+fn main() -> Int64 { return 0 }
+"#;
+    for src in [
+        src.to_string(),
+        src.replace("w: modify W", "at: consume W")
+            .replace("    match", "    let mut w = at\n    match"),
+    ] {
+        let (_dir, path) = write("second", &src);
+        let out = vyrn().arg("check").arg(&path).output().expect("vyrn check");
+        let text = norm(&out.stderr) + &norm(&out.stdout);
+        assert!(
+            text.contains("`w` is written here while `q` still reads out of it"),
+            "{text}"
+        );
+    }
+}
+
 /// A join that borrows is refused where a value is taken or its place written.
 #[test]
 fn a_default_that_reads_an_entry_is_not_taken() {
