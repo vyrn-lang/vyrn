@@ -1,4 +1,4 @@
-//! `vyrn why --cost` over ten programs, each pinned in `tests/cost/`.
+//! `vyrn why --cost` over eleven programs, each pinned in `tests/cost/`.
 //!
 //! The pin is the command's whole standard output, run from the repository
 //! root so the header names a relative path. `VYRN_PIN=write` rewrites it.
@@ -124,6 +124,13 @@ fn a_parameter_clause_checks_at_the_call() {
 #[test]
 fn a_function_that_is_not_trap_free_names_its_first_cause() {
     holds("traps", "compiler/vyrn-cli/tests/cost/traps.vyrn");
+}
+
+/// A vector operation with no instruction of its own says so, and one with an
+/// instruction says nothing.
+#[test]
+fn a_vector_operation_of_several_instructions_is_named() {
+    holds("vectors", "compiler/vyrn-cli/tests/cost/vectors.vyrn");
 }
 
 /// A trap-free function says when the logic kernel proves its removed checks for the whole

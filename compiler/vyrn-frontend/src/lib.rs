@@ -26,6 +26,7 @@ pub mod gen;
 pub mod hash;
 pub mod held;
 pub mod implied;
+pub mod imports;
 pub mod laws;
 pub mod layout;
 pub mod lexer;
@@ -62,6 +63,7 @@ pub mod trap;
 pub mod types;
 pub mod unparse;
 pub mod validate;
+pub mod vector;
 
 pub use symbols::{
     analyze, analyze_judged, analyze_linked, at_module_scope, class_completions, class_site,
@@ -73,7 +75,7 @@ pub use symbols::{
     SemMods, SemToken, Site, Symbol, SymbolKind, Target, TokenInfo,
 };
 // Hover's type spelling, shared with the LSP's inlay hints.
-pub use symbols::type_to_string;
+pub use symbols::{type_hint_label, type_to_string};
 
 // Contract knowledge lives here; the LSP and the CLI are adapters over it.
 pub use contracts::{

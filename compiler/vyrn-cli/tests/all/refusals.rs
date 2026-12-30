@@ -292,26 +292,30 @@ fn census() -> Vec<Row> {
         ),
         row(
             "r37_join_of_a_borrow_then_an_owned_if_arm.vyrn",
-            "rule 2: a join an arm owns may not hold another arm's borrow (#518)",
-            "`xs[0]` may not be stored into a store: it is a `read` parameter",
+            "rule 2: a join of a borrow and a made value is a borrow (#518)",
+            "`m` may not be returned: it is a second name for the `read` parameter `xs`, and a return \
+             is owned",
             Kernel::Its,
         ),
         row(
             "r38_join_of_an_owned_then_a_borrowed_if_arm.vyrn",
             "rule 2: the same, with the owned arm first (#518)",
-            "`xs[0]` may not be stored into a store: it is a `read` parameter",
+            "`m` may not be returned: it is a second name for the `read` parameter `xs`, and a return \
+             is owned",
             Kernel::Its,
         ),
         row(
             "r39_join_of_a_borrowed_then_an_owned_match_arm.vyrn",
-            "rule 2: a match join an arm owns may not hold a borrowed payload binder (#518)",
-            "`s` may not be stored into a store: it is a second name for the `read` parameter `o`",
+            "rule 2: a match join of a borrowed payload and a made value is a borrow (#518)",
+            "`m` may not be returned: it is a second name for the `read` parameter `o`, and a return \
+             is owned",
             Kernel::Its,
         ),
         row(
             "r40_join_of_an_owned_then_a_borrowed_match_arm.vyrn",
             "rule 2: the same, with the owned arm first (#518)",
-            "`s` may not be stored into a store: it is a second name for the `read` parameter `o`",
+            "`m` may not be returned: it is a second name for the `read` parameter `o`, and a return \
+             is owned",
             Kernel::Its,
         ),
         row(
@@ -3713,9 +3717,8 @@ import { print } from \"std/io\"\n";
     release_refused("release-generic", rest, 21);
 }
 
-// A refused store into a join's temporary leaves the temporary filled, so the
-// join and the `let` after it draw no second sentence about it. Before, each
-// program drew a second one that named the temporary (`@t1`).
+// A take of a join that borrows draws one sentence, worded by the place the
+// reader wrote and not by the slot that keeps the made value.
 #[test]
 fn a_refused_join_draws_one_sentence_and_names_no_temporary() {
     for f in [

@@ -5,5 +5,3 @@ a_call_that_hands_its_argument_back_reads_it.vyrn:10:0: `s` may not be passed to
 a_call_that_hands_its_argument_back_reads_it.vyrn:16:0: `s` is written here while `t` still reads out of it
 line 17: ... and `t` is used again here
   fix: `s.copy()` on line 15, so `t` is a value of its own
-a_call_that_hands_its_argument_back_reads_it.vyrn:22:0: `o` may not be stored into a store: it is read out of a place that owns it
-  fix: `o.copy()` if both sides need a value

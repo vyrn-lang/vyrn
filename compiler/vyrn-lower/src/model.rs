@@ -4677,7 +4677,7 @@ fn reghost(
 /// body shows it holds.
 pub fn reads(guard: &Guard) -> bool {
     match guard {
-        Guard::Index(..) | Guard::Span(..) | Guard::Shift(..) => true,
+        Guard::Index(..) | Guard::Span(..) | Guard::Below(..) => true,
         Guard::Range(s, ..) => matches!(s, Val::Name(_)),
         Guard::NonZero(Val::Lit(Lit::Int(k))) => *k != 0,
         Guard::NoOverflow(_, Val::Lit(Lit::Int(k)), _) => *k != -1,
@@ -8425,7 +8425,7 @@ impl Arrays<'_> {
                         vec![c.site],
                     )
                 }
-                Guard::Shift(k, bits) => {
+                Guard::Below(k, bits) => {
                     let k = self.word(k)?;
                     Stmt::Check(
                         vec![k.clone(), k.scale(-1).shift(i128::from(*bits) - 1)],

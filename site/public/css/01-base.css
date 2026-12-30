@@ -243,3 +243,11 @@ h1 code, h2 code, h3 code, h4 code {
 table {
   font-variant-numeric: tabular-nums slashed-zero;
 }
+
+kbd {
+  font: var(--t-key)/1 var(--mono);
+  border: 1px solid var(--rule);
+  border-bottom-width: 2px;
+  padding: 3px 5px;
+  color: var(--ink);
+}

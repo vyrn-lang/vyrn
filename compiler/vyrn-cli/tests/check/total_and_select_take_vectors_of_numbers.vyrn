@@ -1,0 +1,15 @@
+// `total` adds numbers, and `select` picks from two vectors with the mask's count.
+fn main() -> Int64 {
+    let a = Simd<Float32, 8>.splat(1.0)
+    let b = Simd<Float32, 4>.splat(1.0)
+    let m = a < Simd.splat(2.0)
+    let c = m.select(b, b)
+    let d = m.select(1, 2)
+    let e = m.select(a)
+    let f = a.total(1)
+    let g = m.total()
+    let h = a.select(a, a)
+    return 0
+}
+fn quotient<T: Num, N: UInt32>(a: Simd<T, N>) -> Simd<T, N> { return a / a }
+fn twice<T, N: UInt32>(a: Simd<T, N>) -> Simd<T, N> { return a + a }

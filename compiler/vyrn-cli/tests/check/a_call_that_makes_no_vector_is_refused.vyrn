@@ -1,0 +1,11 @@
+// The body serves every `N`, so the call that asks for one no vector has is refused.
+fn first<N: UInt32>(x: Float32) -> Float32 {
+    let v = Simd<Float32, N>.splat(x)
+    return v.lane(0)
+}
+fn main() -> Int64 {
+    print(first<4>(1.0))
+    print(first<3>(1.0))
+    return 0
+}
+import { print } from "std/io"

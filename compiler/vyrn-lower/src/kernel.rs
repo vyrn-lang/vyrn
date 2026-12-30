@@ -170,6 +170,9 @@ struct Alias {
     /// are any.
     hole: Option<String>,
     via: Option<Name>,
+    /// Whether the root is a slot no source names (`Builder::lends_owned`), so
+    /// a refusal is worded by another place the alias may read.
+    unnamed: bool,
 }
 
 impl Alias {
@@ -186,6 +189,7 @@ impl Alias {
             path: longer(&self.path),
             hole: self.hole.as_ref().map(longer),
             via: Some(via),
+            unnamed: self.unnamed,
         }
     }
 }
@@ -630,6 +634,8 @@ struct Kernel<'b> {
     outside: Vec<bool>,
     /// What takes a value of one of those: the name the row says, and its line.
     taken_out: std::cell::RefCell<Vec<(Name, usize)>>,
+    /// The last take of a map's entry: the `Option` it answers, and the hole it leaves.
+    entry: Option<(Name, Name, String)>,
 }
 
 /// What took one name, for the memory report.
@@ -815,6 +821,7 @@ fn run(
         opened: false,
         outside: Vec::new(),
         taken_out: std::cell::RefCell::new(Vec::new()),
+        entry: None,
     };
     let mut st = State::default();
     for p in &body.params {
@@ -1153,6 +1160,7 @@ impl<'b> Kernel<'b> {
                 path,
                 hole: None,
                 via,
+                unnamed: via.is_some_and(|n| self.slot(n)),
             })
         };
         let n = match root {
@@ -1168,6 +1176,11 @@ impl<'b> Kernel<'b> {
         }
     }
 
+    /// Whether `n` is a slot `Builder::lends_owned` made.
+    fn slot(&self, n: Name) -> bool {
+        (self.body.names[n.index()].binding).is_some_and(NodeId::is_made)
+    }
+
     /// The source of an alias, spelled for a refusal: `h.meta`, `xs[..]`.
     fn src_text(&self, st: &State, n: Name) -> String {
         match st.alias(n) {
@@ -1178,6 +1191,26 @@ impl<'b> Kernel<'b> {
 
     fn alias_text(&self, a: &Alias) -> String {
         format!("{}{}", self.root_text(&a.root), spell(&a.path))
+    }
+
+    /// The place `a` reads as the program can write it. `w.a` names no field where
+    /// `a` is one of a payload of `w`, so such a place is spelled through the
+    /// nearest name on the way: `p.a` after `Box(p, _) =>`.
+    fn source_text(&self, st: &State, a: &Alias) -> String {
+        let up = |v: &Name| st.alias(*v).and_then(|b| b.via);
+        let mut names = std::iter::successors(a.via.filter(|_| a.hole.is_some()), up);
+        let near = names.find_map(|v| {
+            let info = &self.body.names[v.index()];
+            let written = Some(&info.source).filter(|s| !s.starts_with('@'));
+            let from = st.alias(v).map_or("", |b| &b.path);
+            let rest = a.path.strip_prefix(from)?;
+            Some(format!(
+                "{}{}",
+                info.path.as_ref().or(written)?,
+                spell(rest)
+            ))
+        });
+        near.unwrap_or_else(|| self.alias_text(a))
     }
 
     fn root_text(&self, r: &Root) -> String {
@@ -1246,6 +1279,7 @@ impl<'b> Kernel<'b> {
                     root: Root::N(*n),
                     path: String::new(),
                     hole: None,
+                    unnamed: false,
                     via: None,
                 };
                 (Sources::one(a), Some(*n))
@@ -1266,7 +1300,7 @@ impl<'b> Kernel<'b> {
                 });
                 !copied && written && !chained(st, first, *k)
             })
-            .map(|(k, x)| (k, self.alias_text(x)))
+            .map(|(k, x)| (k, self.source_text(st, x)))
             .collect();
         // Spelled as the reader wrote it: `t.xs[..]`, not `t.xs[][..]`.
         self.bury(st, dead, || match whole {
@@ -1302,6 +1336,17 @@ impl<'b> Kernel<'b> {
         let runs = &self.body.names[m.name.index()].runs;
         let gs = release_state(runs.iter().map(String::as_str), self.body.id, self.state);
         self.end(st, Write::State(gs));
+        // The value is gone after the row, as after a `St::Drop`. Where its own
+        // scope ends, only a name bound before it is read again.
+        let outlives = |k: Name| match m.kind {
+            MissingKind::Edge { .. } => true,
+            MissingKind::Exit if matches!(m.exit, Exit::Return | Exit::Try) => false,
+            MissingKind::Exit | MissingKind::ArmBinder { .. } => k.index() < m.name.index(),
+            MissingKind::EdgePlace { .. } | MissingKind::Store | MissingKind::Drop => false,
+        };
+        if (st.aliases()).any(|(k, a)| a.root == Root::N(m.name) && outlives(k)) {
+            self.end(st, Write::Release(m.name));
+        }
         self.missing.push(m);
     }
 
@@ -2668,7 +2713,8 @@ impl<'b> Kernel<'b> {
                 // allocate, and treating them as static leaks them.
                 // A value made from no parts (`None`, `[]`) holds no
                 // must-use part, so an owing name bound to one is `Static`
-                // and a store over it displaces nothing.
+                // and a store over it displaces nothing. So is the slot of
+                // `Builder::lends_owned`, which an exit before its store reaches.
                 let empty = match rhs {
                     Rhs::Make(_, parts) => parts.is_empty(),
                     Rhs::Call { kind, args, .. } => kind.ctor() && args.is_empty(),
@@ -2676,7 +2722,7 @@ impl<'b> Kernel<'b> {
                 };
                 let is_static = self.releases(*n)
                     && (matches!(rhs, Rhs::Val(Val::Lit(_)))
-                        || empty && self.body.owes(*n).is_some());
+                        || empty && (self.body.owes(*n).is_some() || self.slot(*n)));
                 // A closure that outlives its call may not hold a borrow.
                 // The core marks which closures escape
                 // ([`NameInfo::closure_escapes`]).
@@ -2705,9 +2751,7 @@ impl<'b> Kernel<'b> {
                     Rhs::Read(p @ Place::Global(_)) if self.owned(*n) => {
                         st.set_alias(*n, Some(self.srcs_of(st, p)));
                     }
-                    Rhs::Val(Val::Name(m))
-                        if self.borrowed(*n) && self.borrowed(*m) && !self.gives(st, *m) =>
-                    {
+                    Rhs::Val(Val::Name(m)) if self.borrowed(*n) && self.borrowed(*m) => {
                         self.read(st, &Val::Name(*m))?;
                         st.set_alias(*n, Some(self.srcs_of(st, &Place::Name(*m))));
                         return Ok(());
@@ -2729,6 +2773,9 @@ impl<'b> Kernel<'b> {
                 }
                 self.rhs(st, rhs)?;
                 self.cancel(st, rhs)?;
+                if let Rhs::Take(p @ Place::Key(..)) = rhs {
+                    self.entry = root_of(p).map(|(root, path)| (*n, root, path));
+                }
                 if self.owned(*n) {
                     st.set_own(*n, if is_static { Own::Static } else { Own::Held });
                     st.keep_holes(*n, |_| false);
@@ -2955,6 +3002,7 @@ impl<'b> Kernel<'b> {
                     self.read(st, on)?;
                 }
                 let join = arms.first().map_or(NodeId::NONE, |a| a.site);
+                let entry_of = (self.entry.take()).filter(|(t, ..)| *on == Val::Name(*t));
                 self.branch(st, |k, entry| {
                     let mut outs = Vec::new();
                     for (edge, arm) in (0..).zip(arms) {
@@ -2972,6 +3020,13 @@ impl<'b> Kernel<'b> {
                             ..
                         } = arm;
                         let mut a = entry.arm();
+                        // A take of an entry the map does not hold leaves no hole: the
+                        // arm of the miss reads the map whole. The arms agree again
+                        // where they join, before the store.
+                        let missed = (entry_of.as_ref()).filter(|_| binds.is_empty());
+                        if let Some((_, root, path)) = missed {
+                            a.keep_holes(*root, |h| h != path);
+                        }
                         for b in binds {
                             if k.owned(*b) {
                                 a.set_own(*b, Own::Held);
@@ -3001,6 +3056,11 @@ impl<'b> Kernel<'b> {
                         walked?;
                         if !a.ended {
                             k.scope_end(&mut a, binds, End::Arm(*site, *index))?;
+                        }
+                        if let Some((_, root, path)) = missed {
+                            if !a.ended && !a.holes(*root).contains(path) {
+                                a.add_hole(*root, path.clone());
+                            }
                         }
                         outs.push(a);
                     }

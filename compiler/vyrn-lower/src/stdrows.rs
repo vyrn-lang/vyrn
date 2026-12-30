@@ -686,18 +686,13 @@ fn once_each(sources: &mut Vec<StoredSource>) {
     sources.retain(|_| keep.next().unwrap_or(false));
 }
 
-const N_LEAVES: usize = 13;
+const N_LEAVES: usize = 8;
 
 /// The types an entry codes as their tag alone, the tag being the index.
 const LEAVES: [Type; N_LEAVES] = [
     Type::Int,
     Type::Float,
     Type::Float32,
-    Type::F32X4,
-    Type::I32X4,
-    Type::F64X2,
-    Type::MASK32X4,
-    Type::MASK64X2,
     Type::Bool,
     Type::Unit,
     Type::Logger,

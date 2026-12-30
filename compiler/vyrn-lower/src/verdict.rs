@@ -356,7 +356,7 @@ impl<'w> Graph<'w> {
                     continue;
                 }
                 St::Check(c) if c.runs() => {
-                    cause(Trap::Kept(crate::insight::guarded(&c.guard)), last);
+                    cause(Trap::Kept(crate::insight::guarded(&c.guard, c.rule)), last);
                     continue;
                 }
                 _ if erased.is_some_and(|e| e.erases(world, s)) => continue,
@@ -678,10 +678,11 @@ pub struct Erased {
 impl Erased {
     /// Whether the emitter removes the row `s`.
     pub fn erases(&self, world: &World, s: &St) -> bool {
-        matches!(
-            effect_call(world, s).map(|f| self.at.get(&f)),
-            Some(Some(None))
-        )
+        !self.at.is_empty()
+            && matches!(
+                effect_call(world, s).map(|f| self.at.get(&f)),
+                Some(Some(None))
+            )
     }
 
     /// Why the call row `s` stays: the callee and the first rule it fails.
@@ -710,8 +711,12 @@ fn effect_call(world: &World, s: &St) -> Option<FnId> {
 /// The judgment of every row a call row for its effect runs, in the bodies
 /// the World serves ([`Erased`]). Only a row with an empty effect set and
 /// `read` parameters is walked: any other fails by those rules alone, and
-/// every row it reaches has an empty set too.
+/// every row it reaches has an empty set too. A generator's program, which runs
+/// once, removes no row.
 pub fn erased(program: &Program, world: &World) -> Erased {
+    if program.host.gen {
+        return Erased { at: HashMap::new() };
+    }
     let mut called: Vec<FnId> = Vec::new();
     for b in world.stated() {
         for (s, _) in rows(&b.stmts) {

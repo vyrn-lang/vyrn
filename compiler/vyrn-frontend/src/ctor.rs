@@ -22,9 +22,9 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
-    Arg, BinOp, Binder, Block, Bound, ContractMemberKind, Expr, Function, Head, Id, ImplBlock,
-    Kind, Literal, Norm, Numbering, Param, Pattern, Program, ProtocolDecl, Stmt, Type, TypeDecl,
-    TypeParam, UnOp,
+    Arg, BinOp, Binder, Block, Bound, CallForm, ContractMemberKind, Expr, Function, Head, Id,
+    ImplBlock, Kind, Literal, Norm, Numbering, Param, Pattern, Program, ProtocolDecl, Stmt, Type,
+    TypeDecl, TypeParam, UnOp,
 };
 use crate::rules::{rule, Hole, Rule};
 use crate::types::Decls;
@@ -438,7 +438,11 @@ fn write_aliases_out(program: &mut Program) {
     use crate::types::{based, chained, decl_index, decl_name, fits_kinds, names, names_type};
     let decls = &program.type_decls;
     let generic = |d: &TypeDecl| !d.type_params.is_empty() && d.type_bounds.is_empty();
-    if !(decls.iter()).any(|d| decl_name(&d.base).is_some() || generic(d) && names(d)) {
+    let written = |d: &TypeDecl| {
+        decl_name(&d.base).is_some()
+            || names(d) && (generic(d) || crate::vector::of(&d.base).is_some())
+    };
+    if !decls.iter().any(written) {
         return;
     }
     let types = decl_index(decls);
@@ -453,6 +457,13 @@ fn write_aliases_out(program: &mut Program) {
         .filter(|d| generic(d) && names(d) && !names_type(d, &d.name, &types))
         .map(|d| (d.name.clone(), d.clone()))
         .collect();
+    let vectors: HashMap<String, TypeDecl> = (program.type_decls.iter())
+        .filter(|d| names(d) && crate::vector::of(&d.base).is_some())
+        .map(|d| (d.name.clone(), d.clone()))
+        .collect();
+    if !vectors.is_empty() {
+        call_by_alias(program, &vectors);
+    }
     if whole.is_empty() {
         return;
     }
@@ -467,6 +478,45 @@ fn write_aliases_out(program: &mut Program) {
             *t = base;
         }
     });
+}
+
+/// Makes `Vec4.splat(x)` the call `Simd<Float32, 4>.splat(x)`, for each alias of a
+/// vector: no other type of the compiler's has functions.
+fn call_by_alias(program: &mut Program, vectors: &HashMap<String, TypeDecl>) {
+    let mut call = |e: &mut Expr| {
+        let Expr::Call {
+            form,
+            name,
+            args,
+            type_args,
+            ..
+        } = e
+        else {
+            return;
+        };
+        let CallForm::Static(head) = &*form else {
+            return;
+        };
+        let Some(d) = vectors.get(head) else { return };
+        let of = if type_args.is_empty() {
+            d.type_params.is_empty().then(|| d.base.clone())
+        } else {
+            let ty = Type::App(
+                Head::Decl(head.as_str().into()),
+                type_args.as_slice().into(),
+            );
+            let fits = crate::types::fits_kinds(d, &ty, vectors);
+            crate::types::based(&ty, vectors, |_| fits)
+        };
+        if let Some(Type::App(_, of)) = of {
+            *form = CallForm::Plain;
+            // The parser wrote `sqrt` as the builtin method `@sqrt`.
+            let op = name.strip_prefix('@').unwrap_or(name);
+            *name = crate::vector::call(args, op);
+            *type_args = of.to_vec();
+        }
+    };
+    written_sites(program, &mut |_, _| {}, Some(&mut call), None);
 }
 
 /// Makes each literal type and each union `program` writes a validated type
@@ -1998,7 +2048,7 @@ fn value_ctor_fn(d: &TypeDecl, fallible: bool, declared: &HashSet<String>) -> Fu
         _ => {}
     });
     params[0].ty = base.clone();
-    let own = Type::App(Head::Decl(d.name.clone().into()), args);
+    let own = Type::App(Head::Decl(d.name.clone().into()), args.into());
     let holds = d.predicate.clone().expect("a value type with a rule");
     let value = || Expr::var("value", line);
     let (ret, stmts) = match fallible {
@@ -2143,7 +2193,7 @@ fn erase_values(program: &mut Program) -> Vec<(usize, Rule)> {
             *ty = None;
         }
     };
-    written_types(program, &mut |_, _| {}, Some(&mut lets));
+    written_sites(program, &mut |_, _| {}, None, Some(&mut lets));
     each_written_type(program, &mut |t, line| {
         let Type::App(Head::Decl(name), args) = &*t else {
             return;
@@ -2497,7 +2547,7 @@ fn value_site(
     kinds: &Kinds,
 ) -> Result<(Type, Option<Expr>), Rule> {
     let decls = &kinds.decls;
-    let ty = Type::App(Head::Decl(d.name.clone().into()), args.to_vec());
+    let ty = Type::App(Head::Decl(d.name.clone().into()), args.into());
     let name = crate::rules::DeclName(&d.name);
     if args.len() != d.type_params.len() {
         let (want, got) = (d.type_params.len(), args.len());
@@ -2774,12 +2824,14 @@ fn fill_defaults(program: &mut Program) {
         let mut subst: HashMap<String, Bound> = (tps.iter().zip(args.iter()))
             .map(|(tp, a)| (tp.name.clone(), Bound::from(a.clone())))
             .collect();
+        let mut all = args.to_vec();
         for tp in missing {
             let Some(d) = &tp.default else { return };
             let a = crate::types::substitute_arg(d, &subst);
             subst.insert(tp.name.clone(), Bound::from(a.clone()));
-            args.push(a);
+            all.push(a);
         }
+        *args = all.into();
     });
 }
 
@@ -2890,20 +2942,21 @@ pub(crate) fn each_type_of(f: &mut Function, ty: &mut dyn FnMut(&mut Type, usize
 /// declaration's base, a signature, an annotation, and a call's type
 /// arguments in a body or a clause.
 pub(crate) fn each_written_type(program: &mut Program, f: &mut dyn FnMut(&mut Type, usize)) {
-    written_types(program, f, None);
+    written_sites(program, f, None, None);
 }
 
-/// [`each_written_type`], which also calls `lets` on each annotated `let`
-/// ([`Sites::lets`]).
-fn written_types<'f>(
+/// [`each_written_type`], which also calls `value` on each expression and `lets`
+/// on each annotated `let` ([`Sites`]).
+fn written_sites<'f>(
     program: &mut Program,
     f: &'f mut dyn FnMut(&mut Type, usize),
+    value: Option<&'f mut dyn FnMut(&mut Expr)>,
     lets: Option<&'f mut dyn FnMut(&mut Option<Type>, &mut Option<Expr>, usize)>,
 ) {
     let mut sites = Sites {
         ty: f,
         args: None,
-        value: None,
+        value,
         lets,
     };
     let walk = |t: &mut Type, line: usize, sites: &mut Sites| sites.walk(t, line);

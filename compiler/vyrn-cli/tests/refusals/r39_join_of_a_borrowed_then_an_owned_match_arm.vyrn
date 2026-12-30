@@ -3,7 +3,7 @@ fn f(o: Option<String>, k: Int64) -> String {
         Some(s) => s,
         None => k.toString(),
     }
-    return "a" + m
+    return m
 }
 
 fn main() -> Int64 {

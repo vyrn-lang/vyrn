@@ -10,6 +10,7 @@ pub mod paths;
 pub mod session;
 pub mod spirv;
 pub mod toolchain;
+mod vector;
 pub mod wasm;
 
 use std::collections::HashMap;

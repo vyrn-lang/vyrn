@@ -1,15 +1,15 @@
 import { print } from "std/io"
 
-fn dot(a: Array<Float32>, b: Array<Float32>) -> Float32 {
-    let mut sum = F32x4.splat(0.0)
+fn dot<N: UInt32>(a: Array<Float32>, b: Array<Float32>) -> Float32 {
+    let mut sum = Simd<Float32, N>.splat(0.0)
     let mut i = 0
-    while i + 4 <= a.length && i + 4 <= b.length {
-        let x = F32x4(a[i], a[i + 1], a[i + 2], a[i + 3])
-        let y = F32x4(b[i], b[i + 1], b[i + 2], b[i + 3])
+    while i + Int64(N) <= a.length && i + Int64(N) <= b.length {
+        let x = Simd<Float32, N>.load(a, i)
+        let y = Simd<Float32, N>.load(b, i)
         sum += x * y
-        i += 4
+        i += Int64(N)
     }
-    let mut total = sum.lane(0) + sum.lane(1) + sum.lane(2) + sum.lane(3)
+    let mut total = sum.total()
     while i < a.length && i < b.length {
         total += a[i] * b[i]
         i += 1
@@ -20,6 +20,6 @@ fn dot(a: Array<Float32>, b: Array<Float32>) -> Float32 {
 fn main() -> Int64 {
     let a: Array<Float32> = [1.0, 2.0, 3.0, 4.0, 5.0]
     let b: Array<Float32> = [2.0, 2.0, 2.0, 2.0, 10.0]
-    print(dot(a, b))
+    print(dot<4>(a, b))
     return 0
 }

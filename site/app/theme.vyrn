@@ -80,6 +80,11 @@ export fn siteSheet() -> Result<String, String> {
     return Ok(stripCssComments(sheet))
 }
 
+/// What only the playground needs, beside [`siteSheet`].
+export fn playSheet() -> Result<String, String> {
+    return Ok(stripCssComments(readFile("site/public/play.css")?))
+}
+
 /// It skips quoted strings, because `content: "/*"` is legal CSS.
 fn stripCssComments(css: String) -> String {
     let mut out = ""

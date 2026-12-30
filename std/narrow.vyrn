@@ -1,5 +1,5 @@
 /// Narrow number formats for storage: `Float16`, `BFloat16`, the two FP8
-/// formats, the OCP MX blocks, the NVFP4 block and packed Int4. A program
+/// formats, the OCP MX block, the NVFP4 block and packed Int4. A program
 /// widens a value to `Float32`, computes, and narrows the result; the narrow
 /// types have no arithmetic of their own.
 ///
@@ -280,36 +280,8 @@ fn mxValue(v: Float32, k: Int64) -> Float32 {
     return v * scale
 }
 
-/// The 8-bit codes of `xs` of `f` in an MX block with scale code `k`.
-fn mxCodes8(xs: read Array<Float32, 32>, f: Format, k: Int64) -> Array<UInt8, 32> {
-    let mut out: Array<UInt8, 32> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    let mut i = 0
-    while i < 32 {
-        out[i] = UInt8(mxCode(xs[i], f, k))
-        i = i + 1
-    }
-    return out
-}
-
-/// The 6-bit codes of `xs` of `f` in an MX block with scale code `k`: a stream
-/// of bits, code `i` at bits 6i to 6i + 5, bit `j` in bit `j % 8` of byte
-/// `j / 8`.
-fn mxCodes6(xs: read Array<Float32, 32>, f: Format, k: Int64) -> Array<UInt8, 24> {
-    let mut out: Array<UInt8, 24> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    let mut i = 0
-    while i < 32 {
-        let c = mxCode(xs[i], f, k)
-        let at = 6 * i
-        out[at >> 3] = out[at >> 3] | UInt8(c << (at & 7))
-        if (at & 7) > 2 {
-            out[(at >> 3) + 1] = out[(at >> 3) + 1] | UInt8(c >> (8 - (at & 7)))
-        }
-        i = i + 1
-    }
-    return out
-}
-
-/// Code `i` of a stream of 6-bit codes, as [`mxCodes6`] writes it.
+/// Code `i` of a stream of 6-bit codes: code `i` is at bits 6i to 6i + 5, and
+/// bit `j` is in bit `j % 8` of byte `j / 8`.
 fn code6(b: read Array<UInt8, 24>, i: Int64) -> Int64 {
     let at = 6 * i
     let mut w = Int64(b[at >> 3]) >> (at & 7)
@@ -319,121 +291,125 @@ fn code6(b: read Array<UInt8, 24>, i: Int64) -> Int64 {
     return w & 63
 }
 
+/// Writes code `i`, which is still 0, into a stream of 6-bit codes.
+fn setCode6(b: modify Array<UInt8, 24>, i: Int64, c: Int64) {
+    let at = 6 * i
+    b[at >> 3] = b[at >> 3] | UInt8(c << (at & 7))
+    if (at & 7) > 2 {
+        b[(at >> 3) + 1] = b[(at >> 3) + 1] | UInt8(c >> (8 - (at & 7)))
+    }
+}
+
 /// The 4-bit value `i % 2` of byte `b`: the low nibble first.
 fn nibble(b: UInt8, i: Int64) -> Int64 {
     return (Int64(b) >> ((i & 1) * 4)) & 15
 }
 
-/// MXFP8 with E4M3 elements.
-export type MxFp8E4M3Block = { e8m0: UInt8, e4m3: Array<UInt8, 32> }
-
-impl Block for MxFp8E4M3Block {
-    fn valueAt(self, i: Int64) -> Float32 {
-        return mxValue(decode(Int64(self.e4m3[i]), e4m3()), Int64(self.e8m0))
-    }
+/// The 32 elements of an MX block, stored in one format.
+export protocol MxElements {
+    /// The format of an element.
+    fn format() -> Format
+    /// 32 elements of value 0.
+    fn zeros() -> Self
+    /// Element `i` before the scale.
+    fn element(self, i: Int64) -> Float32
+    /// Stores the code `c`, a sign above a magnitude, as element `i`, which is
+    /// still 0.
+    fn setCode(modify self, i: Int64, c: Int64)
 }
 
-/// The MXFP8 E4M3 block of `xs`.
-export fn toMxFp8E4M3(xs: read Array<Float32, 32>) -> MxFp8E4M3Block {
-    let k = mxScaleOf(xs, e4m3())
-    return MxFp8E4M3Block { e8m0: UInt8(k), e4m3: mxCodes8(xs, e4m3(), k) }
-}
+/// An MX block: 32 elements and the scale they share. `E` is their format, as
+/// in `MxBlock<E4M3>.of(xs)`.
+export type MxBlock<E: MxElements> = { e8m0: UInt8, elements: E }
 
-/// MXFP8 with E5M2 elements.
-export type MxFp8E5M2Block = { e8m0: UInt8, e5m2: Array<UInt8, 32> }
-
-impl Block for MxFp8E5M2Block {
-    fn valueAt(self, i: Int64) -> Float32 {
-        return mxValue(decode(Int64(self.e5m2[i]), e5m2()), Int64(self.e8m0))
-    }
-}
-
-/// The MXFP8 E5M2 block of `xs`.
-export fn toMxFp8E5M2(xs: read Array<Float32, 32>) -> MxFp8E5M2Block {
-    let k = mxScaleOf(xs, e5m2())
-    return MxFp8E5M2Block { e8m0: UInt8(k), e5m2: mxCodes8(xs, e5m2(), k) }
-}
-
-/// MXFP6 with E2M3 elements, which have no infinity or NaN and reach 7.5.
-export type MxFp6E2M3Block = { e8m0: UInt8, e2m3: Array<UInt8, 24> }
-
-impl Block for MxFp6E2M3Block {
-    fn valueAt(self, i: Int64) -> Float32 {
-        return mxValue(decode(code6(self.e2m3, i), e2m3()), Int64(self.e8m0))
-    }
-}
-
-/// The MXFP6 E2M3 block of `xs`.
-export fn toMxFp6E2M3(xs: read Array<Float32, 32>) -> MxFp6E2M3Block {
-    let k = mxScaleOf(xs, e2m3())
-    return MxFp6E2M3Block { e8m0: UInt8(k), e2m3: mxCodes6(xs, e2m3(), k) }
-}
-
-/// MXFP6 with E3M2 elements, which have no infinity or NaN and reach 28.
-export type MxFp6E3M2Block = { e8m0: UInt8, e3m2: Array<UInt8, 24> }
-
-impl Block for MxFp6E3M2Block {
-    fn valueAt(self, i: Int64) -> Float32 {
-        return mxValue(decode(code6(self.e3m2, i), e3m2()), Int64(self.e8m0))
-    }
-}
-
-/// The MXFP6 E3M2 block of `xs`.
-export fn toMxFp6E3M2(xs: read Array<Float32, 32>) -> MxFp6E3M2Block {
-    let k = mxScaleOf(xs, e3m2())
-    return MxFp6E3M2Block { e8m0: UInt8(k), e3m2: mxCodes6(xs, e3m2(), k) }
-}
-
-/// MXFP4: E2M1 elements, which have no infinity or NaN and reach 6, two to a
-/// byte with element `2i` in the low nibble of byte `i`.
-export type MxFp4Block = { e8m0: UInt8, e2m1: Array<UInt8, 16> }
-
-impl Block for MxFp4Block {
-    fn valueAt(self, i: Int64) -> Float32 {
-        return mxValue(decode(nibble(self.e2m1[i >> 1], i), e2m1()), Int64(self.e8m0))
-    }
-}
-
-/// The MXFP4 block of `xs`.
-export fn toMxFp4(xs: read Array<Float32, 32>) -> MxFp4Block {
-    let k = mxScaleOf(xs, e2m1())
-    let mut out: Array<UInt8, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    let mut i = 0
-    while i < 32 {
-        out[i >> 1] = out[i >> 1] | UInt8(mxCode(xs[i], e2m1(), k) << ((i & 1) * 4))
-        i = i + 1
-    }
-    return MxFp4Block { e8m0: UInt8(k), e2m1: out }
-}
-
-/// MXINT8: two's complement elements with an implicit scale of 2^-6. A
-/// narrowing keeps them within -127 to 127.
-export type MxInt8Block = { e8m0: UInt8, int8: Array<Int8, 32> }
-
-impl Block for MxInt8Block {
-    fn valueAt(self, i: Int64) -> Float32 {
-        return mxValue(Float32(self.int8[i]) * 0.015625, Int64(self.e8m0))
-    }
-}
-
-/// The MXINT8 block of `xs`.
-export fn toMxInt8(xs: read Array<Float32, 32>) -> MxInt8Block {
-    let k = mxScaleOf(xs, int8())
-    let mut out: Array<Int8, 32> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    let mut i = 0
-    while i < 32 {
-        // A sign above the magnitude, as two's complement.
-        let c = mxCode(xs[i], int8(), k)
-        out[i] = Int8(c & 127)
-        if c > 127 {
-            out[i] = Int8(128 - c)
+impl<E: MxElements> MxBlock<E> {
+    /// The block of `xs`.
+    fn of(xs: read Array<Float32, 32>) -> MxBlock<E> {
+        let f = E.format()
+        let k = mxScaleOf(xs, f)
+        let mut out = E.zeros()
+        let mut i = 0
+        while i < 32 {
+            out.setCode(i, mxCode(xs[i], f, k))
+            i = i + 1
         }
-        i = i + 1
+        return MxBlock { e8m0: UInt8(k), elements: out }
     }
-    return MxInt8Block { e8m0: UInt8(k), int8: out }
 }
 
-/// NVFP4: 16 E2M1 elements, packed as in `MxFp4Block`, and a UE4M3 scale, an
+impl<E: MxElements> Block for MxBlock<E> {
+    fn valueAt(self, i: Int64) -> Float32 {
+        return mxValue(self.elements.element(i), Int64(self.e8m0))
+    }
+}
+
+/// MXFP8 elements with 4 exponent and 3 mantissa bits.
+export type E4M3 = { codes: Array<UInt8, 32> }
+
+impl MxElements for E4M3 {
+    fn format() -> Format { return e4m3() }
+    fn zeros() -> E4M3 { return E4M3 { codes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] } }
+    fn element(self, i: Int64) -> Float32 { return decode(Int64(self.codes[i]), e4m3()) }
+    fn setCode(modify self, i: Int64, c: Int64) { self.codes[i] = UInt8(c) }
+}
+
+/// MXFP8 elements with 5 exponent and 2 mantissa bits.
+export type E5M2 = { codes: Array<UInt8, 32> }
+
+impl MxElements for E5M2 {
+    fn format() -> Format { return e5m2() }
+    fn zeros() -> E5M2 { return E5M2 { codes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] } }
+    fn element(self, i: Int64) -> Float32 { return decode(Int64(self.codes[i]), e5m2()) }
+    fn setCode(modify self, i: Int64, c: Int64) { self.codes[i] = UInt8(c) }
+}
+
+/// MXFP6 elements that reach 7.5 and have no infinity or NaN.
+export type E2M3 = { codes: Array<UInt8, 24> }
+
+impl MxElements for E2M3 {
+    fn format() -> Format { return e2m3() }
+    fn zeros() -> E2M3 { return E2M3 { codes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] } }
+    fn element(self, i: Int64) -> Float32 { return decode(code6(self.codes, i), e2m3()) }
+    fn setCode(modify self, i: Int64, c: Int64) { setCode6(self.codes, i, c) }
+}
+
+/// MXFP6 elements that reach 28 and have no infinity or NaN.
+export type E3M2 = { codes: Array<UInt8, 24> }
+
+impl MxElements for E3M2 {
+    fn format() -> Format { return e3m2() }
+    fn zeros() -> E3M2 { return E3M2 { codes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] } }
+    fn element(self, i: Int64) -> Float32 { return decode(code6(self.codes, i), e3m2()) }
+    fn setCode(modify self, i: Int64, c: Int64) { setCode6(self.codes, i, c) }
+}
+
+/// MXFP4 elements, which reach 6 and have no infinity or NaN: two to a byte,
+/// with element `2i` in the low nibble of byte `i`.
+export type E2M1 = { codes: Array<UInt8, 16> }
+
+impl MxElements for E2M1 {
+    fn format() -> Format { return e2m1() }
+    fn zeros() -> E2M1 { return E2M1 { codes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] } }
+    fn element(self, i: Int64) -> Float32 { return decode(nibble(self.codes[i >> 1], i), e2m1()) }
+    fn setCode(modify self, i: Int64, c: Int64) {
+        self.codes[i >> 1] = self.codes[i >> 1] | UInt8(c << ((i & 1) * 4))
+    }
+}
+
+/// MXINT8 elements: two's complement with an implicit scale of 2^-6. A
+/// narrowing keeps them within -127 to 127.
+export type Fixed8 = { codes: Array<Int8, 32> }
+
+impl MxElements for Fixed8 {
+    fn format() -> Format { return int8() }
+    fn zeros() -> Fixed8 { return Fixed8 { codes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] } }
+    fn element(self, i: Int64) -> Float32 { return Float32(self.codes[i]) * 0.015625 }
+    fn setCode(modify self, i: Int64, c: Int64) {
+        self.codes[i] = if c > 127 { Int8(128 - c) } else { Int8(c) }
+    }
+}
+
+/// NVFP4: 16 E2M1 elements, packed as in `E2M1`, and a UE4M3 scale, an
 /// E4M3 code without a sign. A scale code of 127 is NaN; bit 7 is ignored.
 export type NvFp4Block = { ue4m3: UInt8, e2m1: Array<UInt8, 8> }
 
@@ -569,30 +545,33 @@ test "an MX block shares the scale of its largest magnitude" {
     xs[1] = -0.5
     xs[30] = 3.0
     xs[31] = 6.0
-    let b4 = toMxFp4(xs)
+    let b4 = MxBlock<E2M1>.of(xs)
     assertEq(b4.e8m0, 127)
     assertEq(b4.valueAt(0), Float32(1.0))
     assertEq(b4.valueAt(1), Float32(-0.5))
     assertEq(b4.valueAt(30), Float32(3.0))
     assertEq(b4.valueAt(31), Float32(6.0))
     xs[31] = 1000.0
-    let b8 = toMxFp8E4M3(xs)
+    let b8 = MxBlock<E4M3>.of(xs)
     assertEq(b8.e8m0, 128)
     assertEq(b8.valueAt(31), Float32(896.0))
     assertEq(b8.valueAt(1), Float32(-0.5))
-    let b6 = toMxFp6E3M2(xs)
+    let b6 = MxBlock<E3M2>.of(xs)
     assertEq(b6.e8m0, 132)
     assertEq(b6.valueAt(31), Float32(896.0))
     assertEq(b6.valueAt(30), Float32(4.0))
     assertEq(b6.valueAt(0), Float32(0.0))
-    let i8 = toMxInt8(xs)
+    let i8 = MxBlock<Fixed8>.of(xs)
     assertEq(i8.e8m0, 136)
-    assertEq(i8.int8[31], 125)
+    assertEq(i8.elements.codes[31], 125)
     assertEq(i8.valueAt(31), Float32(1000.0))
     assertEq(i8.valueAt(1), Float32(0.0))
+    let mut least = Fixed8.zeros()
+    least.codes[0] = -128
+    assertEq(MxBlock { e8m0: 127, elements: least }.valueAt(0), Float32(-2.0))
     xs[5] = float32FromBits(2143289345)
-    assertEq(toMxFp6E2M3(xs).e8m0, 255)
-    assertEq(float32Bits(toMxFp8E5M2(xs).valueAt(0)), 2143289344)
+    assertEq(MxBlock<E2M3>.of(xs).e8m0, 255)
+    assertEq(float32Bits(MxBlock<E5M2>.of(xs).valueAt(0)), 2143289344)
 }
 
 test "an NVFP4 block scales by its largest magnitude over 6" {

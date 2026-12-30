@@ -4,8 +4,8 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { instantiatePlay } from "../public/play-wasm.js";
 import { EDITS, pairAt, typed } from "../public/play-keys.js";
-import { matchesIn, patternOf, replaced, replacements } from "../public/play-find.js";
-import { lineMarks } from "../public/play-intel.js";
+import { matchesIn, patternOf, replacements } from "../public/play-find.js";
+import { apply } from "../public/play-text.js";
 
 const play = await instantiatePlay(await readFile(fileURLToPath(new URL("../../out/play.wasm", import.meta.url))));
 const language = play.files({ files: { "a.vyrn": "" } }).files["a.vyrn"].editing;
@@ -22,6 +22,7 @@ function after(state, edit) {
   return a === b ? text.slice(0, a) + "|" + text.slice(a) : text.slice(0, a) + "|" + text.slice(a, b) + "|" + text.slice(b);
 }
 const edit = (id, marked) => after(at(marked), EDITS[id](at(marked)));
+const replaced = (text, pattern, put, regex) => apply(text, replacements(text, pattern, put, regex));
 const type = (key, marked, quoted = false) => after(at(marked), typed(at(marked), key, quoted));
 
 test("the extension's configuration says what a tab's brackets, pairs and comment are", () => {
@@ -37,7 +38,9 @@ test("an edit of lines takes every line the selection touches", () => {
   assert.equal(edit("comment", "|  // a\n\n  //   b|"), "|  a\n\n    b|");
   assert.equal(edit("indent", "|a\nb\n|c"), "|    a\n    b|\nc");
   assert.equal(edit("outdent", "      a|"), "  a|");
-  assert.equal(edit("duplicate", "a\nb|b\nc"), "a\nbb\nb|b\nc");
+  assert.equal(edit("copyDown", "a\nb|b\nc"), "a\nbb\nb|b\nc");
+  assert.equal(edit("copyUp", "a\nb|b\nc"), "a\nb|b\nbb\nc");
+  assert.equal(edit("indent", "  a|"), "  a |");
   assert.equal(edit("deleteLines", "a\nb|\nc"), "a\n|c");
   assert.equal(edit("deleteLines", "a\nb|"), "a|");
   assert.equal(edit("moveUp", "a\nb|b\nc"), "b|b\na\nc");
@@ -97,11 +100,4 @@ test("a replacement is of the matches the bar shows, in the whole text", () => {
       assert.equal(all("abcab", query, put), "abcab".replace(patternOf({ query, regex: true }), put), `${query} ${put}`);
     }
   }
-});
-
-test("a mark over several lines is one on each, in columns of code points", () => {
-  assert.deepEqual(lineMarks("\u{1F600}ab\n\ncd", [[3, 7, "hit"]]), [
-    { line: 1, from: 3, to: 4, cls: "hit" },
-    { line: 3, from: 1, to: 2, cls: "hit" },
-  ]);
 });

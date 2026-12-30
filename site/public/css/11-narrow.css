@@ -70,6 +70,7 @@
   .docs .scroller td code { white-space: normal; overflow-wrap: break-word; }
 
   .play .editor, .play .diags, .play .out { margin-left: 0; margin-right: 0; }
+  .intel.picksdoc { display: none; }
   .play .editor pre.hl, .play .editor textarea { padding: var(--s1); font-size: var(--t-code-s); }
   .play .editor textarea { height: 46vh; min-height: 220px; }
 }

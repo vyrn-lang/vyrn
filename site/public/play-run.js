@@ -22,10 +22,10 @@ export function runInWorker(src, stdin, project, compiler, handlers) {
   return runModule(() => compiler.compile(src, project), { stdin }, handlers);
 }
 
-// Runs each `test` block of `src` in one instance, in order. `tested(k, error)` hears each as it ends, with a null
+// Runs each `test` block of `src` in one instance, in order, or with a number `only`, that one. `tested(k, error)` hears each as it ends, with a null
 // `error` for one that passed.
-export function runTests(src, project, compiler, handlers) {
-  return runModule(() => compiler.compileTests(src, project), { tests: true }, handlers);
+export function runTests(src, project, compiler, only, handlers) {
+  return runModule(() => compiler.compileTests(src, project), { tests: true, only }, handlers);
 }
 
 async function runModule(compile, how, { done, fail, tested }) {

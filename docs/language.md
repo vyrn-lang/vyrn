@@ -222,7 +222,8 @@ scores["ada"] = 6          // an update keeps the key's slot
 let ada = scores["ada"]    // Option<Int64>
 ```
 
-- `m[k]` answers `Option<V>`, which reads the value in place. `m[k].copy() ?? []` is a value of its own, to change and store back with `m[k] = row`. `m[k] = v` inserts or updates. A remove and a later insert move the key to the end.
+- `m[k]` answers `Option<V>`, which reads the value in place, and so does `m[k] ?? []`: `(m[k] ?? []).length` copies nothing. `m[k].copy() ?? []` is a value of its own. `m[k] = v` inserts or updates. A remove and a later insert move the key to the end.
+- `(m[k] ?? []).push(v)` and `(n[k] ?? 0) += 1` change the entry where it lies. If the key is missing, they add it with the default first. The right side of `??` runs only then, and the pushed value is made before the entry is looked up. The key is stored if it is missing, so the map takes it, as in `m[k] = v`: write `(m[name.copy()] ?? []).push(v)` to keep `name`. `m[k].push(v)` and `n[k] += 1` are refused, because the key may be missing.
 - `m.has(k)`, `m.remove(k)` (answers whether a key was removed), `m.keys()` (an `Array<K>` in order) and `m.length`.
 - `type Key<m: Contains> = m.Key where m.has(value)` is a key `m` holds, with no run-time check, for a `Map` and for any type that implements `Contains`; `std/keys` declares it (`import { Key } from "std/keys"`), and a program may declare its own: a branch on `m.has(k)`, an insert `m[k] = v`, a map literal that writes `k` and a parameter of the type prove it, and `m.remove(k)` drops it. A remove keeps a key that is another literal, or a name whose one `let` binds another literal: `Map.remove` states `!self.has(k)` and the frame over every other key (`examples/mapkeys.vyrn`). `m.get(k)` takes a `Key<m>` and hands back a copy of its value, with no `None` to handle; `m[k]` reads it in place as an `Option` (`compiler/vyrn-cli/tests/check/a_map_get_takes_a_key_the_map_holds.vyrn`).
 - `for k in m` walks a snapshot of the keys in order, the array `m.keys()` hands back, so the body may store into `m`. The map holds each of them while the body removes none, so `m.get(k)` in the loop needs no `Option`.
@@ -821,7 +822,43 @@ fn total(s: consume Stream<Int64>) -> Int64 {
 
 ### SIMD
 
-`F32x4`, `F64x2` and `I32x4` are fixed-width vector values with no heap. `F32x4(a, b, c, d)` builds one and `F32x4.splat(x)` repeats a lane. Arithmetic is lane-wise; `v.lane(i)` reads and `v.replaceLane(i, x)` writes a lane. A lane-wise comparison yields `Mask32x4` or `Mask64x2`, read with `anyTrue()` and `allTrue()`. `I32x4` has bitwise operators and no division.
+`Simd<T, N>` holds `N` numbers of type `T` that are computed with together, and owns no heap. `T` is any integer or float type, and the `N` numbers fill 16, 32 or 64 bytes: `Simd<Float32, 4>`, `Simd<UInt8, 32>`, `Simd<Float64, 8>`. Any other size is refused where the type is written, or at the call that gives a generic function that size.
+
+An instruction computes with 16 bytes on every target. An operation on 32 bytes is two instructions and one on 64 bytes is four, and the vector stays in registers inside a function. A longer vector can still be faster, because the processor runs several of those instructions at once.
+
+```vyrn
+type Vec4 = Simd<Float32, 4>
+
+let v = Vec4.of([1.0, 2.0, 3.0, 4.0])
+let twice = v + v                 // each number with its partner
+let small = v < Simd.splat(2.5)   // Simd<Bool, 4>, one answer for each number
+print(small.anyTrue())
+let most = small.select(v, twice) // from v where small holds, from twice elsewhere
+print(most.total())               // the numbers added in order
+```
+
+The size can be a parameter of a function, and so can the type:
+
+```vyrn
+fn sum<T: Num, N: UInt32>(xs: Array<T>) -> T {
+    let mut all = Simd<T, N>.splat(xs[0] - xs[0])
+    let mut i = 0
+    while i + Int64(N) <= xs.length {
+        all += Simd<T, N>.load(xs, i)
+        i += Int64(N)
+    }
+    return all.total()
+}
+```
+
+- `splat(x)` repeats one number, `of([..])` takes them all, and `load(xs, i)` and `store(xs, i, v)` move `N` elements of an array behind one bounds check.
+- `v.lane(i)` reads one number and `v.replaceLane(i, x)` gives a vector with one changed. A constant `i` is one instruction. A variable `i` is checked as an array index is, and goes through memory.
+- `min` and `max` take every number type. `sqrt`, `ceil`, `floor`, `trunc` and `nearest` take floats.
+- Integers have `&`, `|` and `^`, and no `/`, because no target has an instruction for it.
+- A comparison gives a mask, `Simd<Bool, N>`, read with `anyTrue()`, `allTrue()` and `lane(i)`. `m.select(a, b)` takes each number from `a` if the mask holds there, otherwise from `b`.
+- `v.total()` adds the numbers in order from the first, so a float total has the bits a loop gives.
+
+These have no instruction of their own and take a few: `*` on 8-bit integers, `<` and its siblings on `UInt64`, and `min` and `max` on 64-bit integers. `vyrn why --cost` names each one it finds, and each `lane(i)` with a variable `i`.
 
 ## Functions
 
@@ -888,7 +925,7 @@ fn redeem(t: consume Ticket) -> Int64 {
 - A method receiver takes the same words: `read self` (a bare `self`), `modify self`, `consume self`.
 - Using a consumed value is refused, naming the line that took it.
 - A `modify` or `consume` argument is exclusive: another argument of the same call that names it or an overlapping path is refused, because the callee could write or free it before it reads the other argument. Paths compare field by field: `f(p.a, p.b)` is accepted; `f(p, p.a)` and `f(p.a, p.a.b)` are refused. All elements of an array are one path, so `f(xs[0], xs[1])` is refused too. Module state given as `modify`, whole or a part of it, is exclusive for the whole call: with `let mut g`, `f(g)` is refused where `f`, or anything it runs, reads or stores into `g` by its name.
-- An index in a `modify` argument runs once, before the call, and is checked as in `xs[i] = v`. An element of a user type is the place its `atSet` gives. An entry of a map is no place, because the key may be missing: change a copy and store it with `m[k] = v`. Neither is a byte of a `String`.
+- An index in a `modify` argument runs once, before the call, and is checked as in `xs[i] = v`. An element of a user type is the place its `atSet` gives. An entry of a map is no place, because the key may be missing: change a copy and store it with `m[k] = v`, or write `(m[k] ?? []).push(v)`. Neither is a byte of a `String`.
 - The words are erased before the program runs.
 
 `consume place` in an expression moves a value out of a binding or a field chain; the place is dead afterwards. `drop x` releases a value and ends the binding. `region { .. }` frees every allocation made inside it at its closing brace; storing a heap value made inside into a binding that outlives the region is refused. `region in a { .. }` takes every allocation made inside it from the allocator `a`, a value of a type that implements `std/places`' `Places`. In `region in a { .. } else { .. }` the `else` runs if the allocator has no room for a block, and finds every name from outside as it was before the region; the region may then assign an outside name, but not change one that owns heap in place, read it after that, pass one as a `modify` argument, move one, jump out, or have an effect other than allocating, trapping, looping and reading. [memory.md](memory.md) states when the compiler releases each value.
@@ -1178,7 +1215,9 @@ impl Index for Window {
 - The inlined body reads as the module that wrote it: a projection may use private fields and functions of its module, and every module indexes and walks the container.
 - A projection may compute before its `return`; those statements run in the caller's frame, and the index expression runs once.
 - `at` answers `x[i]` for `Index`, `atSet` (`modify self` to `-> modify T`) answers `x[i] = v` for `IndexStore`, and `nth` serves `Iterate`. Any other name dispatches at a method call: `ledger.tag(i)`.
-- A result `-> read Option<T>` is optional. It is consumed only by `if let Some(v) = x.tryAt(h) { .. } else { .. }`, which reads the element in place on a hit and builds no `Option`.
+- An index that may miss returns the entry of a map its type holds: with `at` as `-> read Option<V> { return self.m[k] }` and `atSet` as `-> modify V { return self.m[k] }`, `c[k] ?? d`, `(c[k] ?? []).push(v)` and `c[k] = v` work on the container as on the map.
+- `atSet` may change `self` before its `return`, so a container may add a missing key when it is written, and `c[k].push(v)` works on it.
+- A result `-> read Option<T>` whose body tests for a miss is optional, and needs a name of its own. It is consumed only by `if let Some(v) = x.tryAt(h) { .. } else { .. }`, which reads the element in place on a hit and builds no `Option`.
 - A protocol may declare a projection requirement; the impl satisfies it with a projection of the same name, receiver and signature.
 
 ## Modules and imports

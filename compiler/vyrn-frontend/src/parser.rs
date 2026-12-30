@@ -16,6 +16,7 @@ use crate::lexer::{Hole, Spelling, Tok, Token};
 use crate::patterns::{self, Pat, Written};
 use crate::recognizer::{self, Cx, Event, HoleRun, Kind, Run, View};
 use crate::rules::{rule, Rule};
+use crate::vector;
 use std::collections::HashSet;
 
 /// Whether `name` in a contract member's type is an implicit type parameter:
@@ -615,6 +616,12 @@ pub fn place_steps(e: &Expr) -> Option<(Id, &str, Vec<At<'_>>)> {
     }
 }
 
+/// The place `a[k]` of `a[k] ?? d`, where a statement that reads the value and
+/// writes another stores it: `(a[k] ?? d) += v` is `a[k] = (a[k] ?? d) + v`.
+fn or_default(e: &Expr) -> Option<&Expr> {
+    (e.as_or_default()).filter(|e| matches!(store_target(e), Some((.., Step::Index(_)))))
+}
+
 /// What an expression before a `=` is to a statement.
 pub(crate) enum StoreShape {
     /// A place: the `=` stores into it.
@@ -630,8 +637,19 @@ pub(crate) enum StoreShape {
 /// Reads the expression at event `open` and returns its [`StoreShape`]. The shape
 /// is read before the value parses, so an unreachable target gets its own refusal,
 /// not an error from the right side.
-pub(crate) fn store_shape(view: View<'_>, open: usize, answers: &HashSet<String>) -> StoreShape {
+///
+/// `applies` says that the token is an operator's, `+=`, whose target may be
+/// `a[k] ?? d` ([`or_default`]).
+pub(crate) fn store_shape(
+    view: View<'_>,
+    open: usize,
+    applies: bool,
+    answers: &HashSet<String>,
+) -> StoreShape {
     let e = Build::read(view, open, answers).expr();
+    if applies && or_default(&e).is_some() {
+        return StoreShape::Place;
+    }
     let (mut under, mut fields) = (&e, 0);
     while let Expr::Field { expr, .. } = under {
         (under, fields) = (expr, fields + 1);
@@ -667,7 +685,8 @@ pub(crate) fn push_has_place(view: View<'_>, open: usize, answers: &HashSet<Stri
 /// is discarded, or the push lands on a copy. `sq.push(v)` is
 /// `sq = @push(sq, v)`, `r.f.push(v)` is `r.f = @push(r.f, v)`,
 /// `a[i].f.push(v)` is `a[i].f = @push(a[i].f, v)`; [`hoist_operands`] keeps an
-/// index that calls to one evaluation. `pop`, `swapRemove` and `remove` return
+/// index that calls to one evaluation. `(a[k] ?? d).push(v)` is
+/// `a[k] = @push(a[k] ?? d, v)` ([`or_default`]). `pop`, `swapRemove` and `remove` return
 /// a value and mutate, so they stay calls over their place. `None` where `e` is
 /// no rebuild call over a variable, a field or an element of one.
 fn write_back(e: &mut Expr) -> Option<&mut Expr> {
@@ -683,7 +702,11 @@ fn write_back(e: &mut Expr) -> Option<&mut Expr> {
     }
     match e {
         Expr::Call { name, args, .. } if crate::prelude::rebuilds(name) => {
-            args.first_mut().filter(|place| has_root(place))
+            let recv = args.first_mut()?;
+            if or_default(recv).is_some() {
+                return recv.as_or_default_mut();
+            }
+            Some(recv).filter(|place| has_root(place))
         }
         _ => None,
     }
@@ -782,6 +805,7 @@ fn stored(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) -> Option<Stmt> {
         Expr::Var { name, id, .. } => Some((name.clone(), Id::at(id.col()))),
         _ => None,
     };
+    take_or_default(e);
     let value = std::mem::replace(e, Expr::Bool(false, Id::NEW));
     Some(match (step, root) {
         (Some((id, name, base, leaf)), _) => Stmt::Store {
@@ -802,6 +826,23 @@ fn stored(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) -> Option<Stmt> {
             }
         }
     })
+}
+
+/// Makes the receiver `a[k] ?? d` of the [`write_back`] call `e` take the entry
+/// out of its place, which the store of the call's result fills.
+fn take_or_default(e: &mut Expr) {
+    let Expr::Call { args, .. } = e else { return };
+    let Some(place) = args.first_mut().and_then(Expr::as_or_default_mut) else {
+        return;
+    };
+    let line = place.line();
+    let entry = Box::new(std::mem::replace(place, Expr::Bool(false, Id::NEW)));
+    let id = Id::NEW;
+    *place = Expr::Consume {
+        place: entry,
+        line,
+        id,
+    };
 }
 
 /// Whether `await` and the postfix chain at event `open` mark a call, under any
@@ -942,6 +983,15 @@ type SkimmedBody = (
 enum Src<'a> {
     Read(&'a [Token], &'a [HoleRun]),
     Take(&'a mut [Token], &'a mut [HoleRun]),
+}
+
+/// [`vector::call`] where the first argument, which goes, is the type `Simd`.
+fn vector_fn(args: &mut Vec<Expr>, name: &str) -> Option<String> {
+    if !matches!(args.first(), Some(Expr::Var { name, .. }) if name == "Simd") {
+        return None;
+    }
+    args.remove(0);
+    Some(vector::call(args, name))
 }
 
 /// A read of [`Event`]s into the tree. The cursor is `at`.
@@ -3343,7 +3393,7 @@ impl<'a> Build<'a> {
                     args.push(self.type_arg());
                     self.eat(&Tok::Comma);
                 }
-                return Type::App(Head::Param(name.into()), args);
+                return Type::App(Head::Param(name.into()), args.into());
             }
             return match self.aliases.get(&name) {
                 Some(bound) => bound.clone(),
@@ -3402,7 +3452,7 @@ impl<'a> Build<'a> {
                 args.push(self.type_arg());
                 self.eat(&Tok::Comma);
             }
-            return Type::App(Head::Decl(full.into()), args);
+            return Type::App(Head::Decl(full.into()), args.into());
         }
         Type::Named(full.into())
     }
@@ -3452,14 +3502,6 @@ impl<'a> Build<'a> {
             "UInt64" => int(64, false),
             "Float64" => Type::Float,
             "Float32" => Type::Float32,
-            // One `Bool` mask type for both four-lane widths: an `I32x4` and an `F32x4`
-            // comparison both yield `<4 x i32>` / `v128`.
-            "F32x4" => Type::F32X4,
-            "I32x4" => Type::I32X4,
-            "Mask32x4" => Type::MASK32X4,
-            // The second mask: two 64-bit lanes are a different count and width.
-            "F64x2" => Type::F64X2,
-            "Mask64x2" => Type::MASK64X2,
             "Bool" => Type::Bool,
             "Prop" => Type::PROP,
             "String" => Type::string(),
@@ -3476,23 +3518,24 @@ impl<'a> Build<'a> {
                 match size {
                     Some(n) => Type::App(
                         Head::Intrinsic(Intrinsic::ArrayN),
-                        vec![Arg::Type(inner), n],
+                        [Arg::Type(inner), n].into(),
                     ),
                     None => Type::array(inner),
                 }
             }
             // `SmallArray<T, N>`: `N` inline elements, spilling to the heap
             // past `N`. The checker enforces `1 <= N <= 64` and the kinds.
-            "SmallArray" => {
+            "SmallArray" | "Simd" => {
                 self.eat(&Tok::Lt);
                 let inner = self.type_();
                 self.eat(&Tok::Comma);
                 let n = self.type_arg();
                 self.eat_close();
-                Type::App(
-                    Head::Intrinsic(Intrinsic::SmallArray),
-                    vec![Arg::Type(inner), n],
-                )
+                let k = match name {
+                    "Simd" => Intrinsic::Simd,
+                    _ => Intrinsic::SmallArray,
+                };
+                Type::App(Head::Intrinsic(k), [Arg::Type(inner), n].into())
             }
             // `Map<K, V>`: insertion-ordered. The checker enforces the key
             // rule, because a validated string type resolves to `String` only there.
@@ -3993,9 +4036,14 @@ impl<'a> Build<'a> {
             let op = self.store_op();
             let mut once = Vec::new();
             if op.is_some() {
-                hoist_operands(&mut e, false, line, &mut once);
+                let place = match or_default(&e).is_some() {
+                    true => e.as_or_default_mut().expect("read just above"),
+                    false => &mut e,
+                };
+                hoist_operands(place, false, line, &mut once);
             }
-            let Some((id, name, base, leaf)) = store_target(&e) else {
+            let place = or_default(&e).unwrap_or(&e);
+            let Some((id, name, base, leaf)) = store_target(place) else {
                 unreachable!("the recognizer lets a store through after a place")
             };
             let value = self.expr();
@@ -4079,8 +4127,8 @@ impl<'a> Build<'a> {
             lhs,
             vec![
                 MatchArm::new(
-                    Pattern::Success(Binder::synthetic("@v")),
-                    ArmBody::Expr(Expr::var("@v", line)),
+                    Pattern::Success(Binder::synthetic(Expr::KEPT)),
+                    ArmBody::Expr(Expr::var(Expr::KEPT, line)),
                 ),
                 MatchArm::new(
                     Pattern::Failure(Binder::synthetic("@e")),
@@ -4229,40 +4277,18 @@ impl<'a> Build<'a> {
                 // is `@str`) is the builtin in every module.
                 //
                 // `wrote` keeps the written name for the type-name arm below, so
-                // `F32x4.anyTrue(m)` reports what the program wrote, not `@anyTrue`.
+                // `Simd<Bool, 4>.anyTrue(m)` reports what the program wrote, not `@anyTrue`.
                 let wrote = name.clone();
                 let name = match crate::prelude::method_builtin(&name) {
                     Some(internal) if !self.answers.contains(&name) => internal.to_string(),
                     _ => name,
                 };
-                // `F32x4.splat(x)`, `F32x4.load(xs, i)`, `F32x4.min(a, b)`: the receiver is a
-                // type name, dropped here, so no later pass sees a bare `F32x4` variable.
-                //
-                // These live on the type name because a value-receiver method name is a
+                // `Simd.min(a, b)`: the receiver is a type name, dropped here. The
+                // functions live on the type name because a value-receiver method name is a
                 // global rename in the table above, and `min`, `max` and `abs` are `std/math`
-                // exports: `math.min(a, b)` arrives here in the same shape. One arm covers
-                // every width.
+                // exports: `math.min(a, b)` arrives here in the same shape.
                 let n = args.len() - 1;
-                let name = match args.first() {
-                    // One internal prefix per width, assigned here.
-                    Some(Expr::Var { name: ty, .. })
-                        if ty == "F32x4" || ty == "I32x4" || ty == "F64x2" =>
-                    {
-                        let pre = match ty.as_str() {
-                            "F32x4" => "@f32x4",
-                            "I32x4" => "@i32x4",
-                            _ => "@f64x2",
-                        };
-                        let mut it = wrote.chars();
-                        let m = match it.next() {
-                            Some(c) => c.to_uppercase().collect::<String>() + it.as_str(),
-                            None => name.clone(),
-                        };
-                        args.remove(0);
-                        format!("{pre}{m}")
-                    }
-                    _ => name,
-                };
+                let name = vector_fn(&mut args, &wrote).unwrap_or(name);
                 // `T.unit()` calls the static member of a type or constructor parameter's
                 // bound.
                 let form = match args.first() {
@@ -4275,8 +4301,6 @@ impl<'a> Build<'a> {
                     _ if args.len() > n => CallForm::Method,
                     _ => CallForm::Plain,
                 };
-                // Method form takes no explicit type arguments: the receiver is the first one
-                // and it is always concrete.
                 Expr::Call {
                     id,
                     form,
@@ -4600,6 +4624,10 @@ impl<'a> Build<'a> {
                 None => (spelled, CallForm::Plain, Vec::new()),
             };
             self.exprs_to_paren(&mut args);
+            let (form, mut name) = match vector_fn(&mut args, &name) {
+                Some(name) => (CallForm::Plain, name),
+                None => (form, name),
+            };
             return if fallible {
                 Expr::TryConstruct {
                     id: Id::NEW,

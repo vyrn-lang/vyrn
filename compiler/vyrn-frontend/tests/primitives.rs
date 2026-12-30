@@ -56,13 +56,8 @@ const CENSUS: &[(&str, Why, &str)] = &[
     ("@copy", Memory, "a value that shares no heap with its receiver"),
     ("@copyParts", Memory, "`@copy` of a value that holds an `impl Copy`"),
     // Array access with a bounds trap, as `at`; one check covers the span.
-    ("@f32x4Load", Memory, "Array<Float32>: four consecutive elements, one bounds check"),
-    ("@f32x4Store", Memory, "Array<Float32>: the same four written back"),
-    ("@i32x4Load", Memory, "Array<Int32>: four consecutive elements, one bounds check"),
-    ("@i32x4Store", Memory, "Array<Int32>: the same four written back"),
-    // The span of the check is a parameter: two elements at an 8-byte stride.
-    ("@f64x2Load", Memory, "Array<Float64>: two consecutive elements, one bounds check"),
-    ("@f64x2Store", Memory, "Array<Float64>: the same two written back"),
+    ("@simd_load", Memory, "Array<T>: the consecutive elements of one vector, one bounds check"),
+    ("@simd_store", Memory, "Array<T>: the same elements written back"),
     // Nothing else makes or unmakes a `Stream<T>`, which is what makes
     // "disposed exactly once" checkable.
     ("fromArray", Memory, "Stream: the array's buffer, moved into a buffer-tagged header"),
@@ -100,15 +95,12 @@ const CENSUS: &[(&str, Why, &str)] = &[
     ("num$float64FromBits", View, "the other direction"),
     // Vector arithmetic is a `BinOp`, not a Call arm, so the census covers only
     // construction and lane access.
-    ("F32x4", View, "four Float32 lanes into one value"),
-    ("@f32x4Splat", View, "one value into all four lanes"),
-    ("@lane", View, "a lane back out, at a checker-proven constant index"),
-    ("@replaceLane", View, "one lane written back, same constant index"),
-    // `@lane` and `@replaceLane` serve every width: the index rule is the same.
-    ("I32x4", View, "four Int32 lanes into one value"),
-    ("@i32x4Splat", View, "one value into all four lanes"),
-    ("F64x2", View, "two Float64 lanes into one value"),
-    ("@f64x2Splat", View, "one value into both lanes"),
+    ("@simd_of", View, "the lanes into one value"),
+    ("@simd_splat", View, "one value into every lane"),
+    ("@lane", View, "a lane back out: one instruction at a constant index"),
+    ("@replaceLane", View, "one lane written back"),
+    ("@total", View, "the lanes added in order; a Vyrn loop reaches each through memory"),
+    ("@select", View, "v128.bitselect, one instruction for each 16 bytes"),
     ("panic", Control, "the abort itself, and the only irreducible row here"),
     // `@panicAt` is `panic` with the file and line the loader stamped. `@` does
     // not lex, so no source can write it and `panic` stays one-argument.
@@ -144,9 +136,8 @@ const CENSUS: &[(&str, Why, &str)] = &[
     ("__vyrnGenResult", Compiler, "hands a `Code` generator's result to the host"),
     // No finite sequence of Vyrn arithmetic is the correctly-rounded IEEE
     // square root, and parity compares bytes.
-    ("@f32x4Sqrt", Semantics, "a Vyrn Newton iteration is not the correctly-rounded IEEE result"),
-    ("@f64x2Sqrt", Semantics, "as `@f32x4Sqrt`, at 64 bits"),
-    ("@sqrt", Semantics, "as `@f32x4Sqrt`, on one Float64 or Float32"),
+    ("@simd_sqrt", Semantics, "a Vyrn Newton iteration is not the correctly-rounded IEEE result"),
+    ("@sqrt", Semantics, "as `@simd_sqrt`, on one Float64 or Float32"),
     // Against the best Vyrn spelling, over 65536 UInt32 values. Clang folds
     // the Vyrn `ctz` and `popcount` to one instruction; Cranelift does not.
     ("@clz", Measured, "1.9x native (2.04 ms against 1.05 ms per 4 M counts) / 51x wasm (801 ms against 16 ms per 67 M), against a five-step binary search"),
@@ -158,12 +149,8 @@ const CENSUS: &[(&str, Why, &str)] = &[
     ("@concat", Measured, "9.7x native / 11x wasm (580 ns against 60 ns): a Vyrn join must revalidate UTF-8"),
     // `examples/simdbench.vyrn` holds the Vyrn implementations and `vyrn bench`
     // prices them against these builtins.
-    ("@f32x4Min", Measured, "3.6x native (44.4 us against 12.3 us per 65536 lanes); Vyrn needs float64Bits for -0.0"),
-    ("@f32x4Max", Measured, "3.7x native (44.1 us against 12.1 us per 65536 lanes), the mirror of `min`"),
-    // The Vyrn version must reproduce the NaN rule and the sign of a zero,
-    // which costs the same at 64 bits. The `f64x2` roundings are left out.
-    ("@f64x2Min", Measured, "2.5x native (39.0 us against 15.2 us per 65536 lanes); the Vyrn version needs float64Bits for -0.0"),
-    ("@f64x2Max", Measured, "2.5x native (38.7 us against 15.0 us per 65536 lanes), the mirror of `min`"),
+    ("@simd_min", Measured, "3.6x native (44.4 us against 12.3 us per 65536 lanes); Vyrn needs float64Bits for -0.0. 2.5x at two Float64 lanes"),
+    ("@simd_max", Measured, "3.7x native (44.1 us against 12.1 us per 65536 lanes), the mirror of `min`"),
     // The mask reductions in Vyrn short-circuit, so on a monotonic array the
     // chain is predicted and the ratio drops to 1.3x / 2.3x. The rows quote
     // the unpredictable case.
@@ -174,13 +161,13 @@ const CENSUS: &[(&str, Why, &str)] = &[
     // four libc calls. An x86-64-v2 baseline would make each one instruction.
     // Every number is against an inline Vyrn spelling: Cranelift does not
     // inline across calls.
-    ("@f32x4Ceil", Measured, "1.1x native (49.9 us against 56.1 us per 65536 lanes) / 2.3x wasm (54 ms against 126 ms per 102 M lanes), both inline"),
-    ("@f32x4Floor", Measured, "1.0x native (53.9 us against 52.7 us) / 2.3x wasm (54 ms against 124 ms), the mirror of `ceil`"),
+    ("@simd_ceil", Measured, "1.1x native (49.9 us against 56.1 us per 65536 lanes) / 2.3x wasm (54 ms against 126 ms per 102 M lanes), both inline"),
+    ("@simd_floor", Measured, "1.0x native (53.9 us against 52.7 us) / 2.3x wasm (54 ms against 124 ms), the mirror of `ceil`"),
     // The one row where the builtin is slower natively. Kept for the 1.9x on
     // wasm and because the Vyrn version needs `float64Bits` for the sign of a
     // zero; an x86-64-v2 baseline would settle it.
-    ("@f32x4Trunc", Measured, "0.43x native — the builtin LOSES (97.2 us against 42.0 us, four truncf calls) — and 1.9x wasm (53 ms against 100 ms), which is all that keeps it"),
-    ("@f32x4Nearest", Measured, "1.4x native (49.8 us against 70.7 us) / 4.1x wasm (54 ms against 219 ms); ties-to-even by hand is 20 lines and gets `-0.0` wrong first"),
+    ("@simd_trunc", Measured, "0.43x native — the builtin LOSES (97.2 us against 42.0 us, four truncf calls) — and 1.9x wasm (53 ms against 100 ms), which is all that keeps it"),
+    ("@simd_nearest", Measured, "1.4x native (49.8 us against 70.7 us) / 4.1x wasm (54 ms against 219 ms); ties-to-even by hand is 20 lines and gets `-0.0` wrong first"),
 ];
 
 /// Every censused name is lowered by the direct backend; `ABSENT` is empty.

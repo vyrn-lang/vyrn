@@ -9,13 +9,13 @@ fn main() -> Int64 {
     region in memory {
         match name {
             Some(text) => {
-                let own = text
-                n = own.byteLength
+                let all = [text]
+                n = all.length
             },
             None => {}
         }
     } else {
         n = 1
     }
-    return n + (name ?? "").byteLength
+    return n
 }

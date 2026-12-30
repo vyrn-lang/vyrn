@@ -14,8 +14,8 @@ import { theme } from "std/theme"
 import { everyPalette } from theme("std/codekit/code.json")
 
 /// What the tree shows: the files, the folders that may be empty, those that are closed, what
-/// became of a file, and the file that is open.
-type TreeAsked = { files: Array<String>, folders: Array<String>, shut: Array<String>, changes: Map<String, String>, current: String }
+/// became of a file, the svg of each file with an icon of its own, and the file that is open.
+type TreeAsked = { files: Array<String>, folders: Array<String>, shut: Array<String>, changes: Map<String, String>, icons: Map<String, String>, current: String }
 
 let LANGUAGES = languages()
 
@@ -35,26 +35,45 @@ export extern fn paletteList() -> String {
 
 export extern fn treeHtml(asked: String) -> String {
     return match fromJson<TreeAsked>(asked) {
-        Valid(a) => toHtmlString(kit.fileTree("Files", fileTree(a.files, a.folders, a.shut, a.changes), "", a.current.copy(), "Filter the files", "")),
+        Valid(a) => toHtmlString(kit.fileTree("Files", fileTree(a.files, a.folders, a.shut, a.changes), "", a.current.copy(), "Filter the files", "", a.icons)),
         Invalid(why) => "",
     }
 }
 
-export extern fn iconHtml(path: String) -> String {
-    return toHtmlString(kit.fileIcon(path.copy(), false, false))
+/// The language `std/highlight` colours the file `path` as, "text" when it knows none.
+export extern fn languageName(path: String) -> String {
+    let name = languageOf(LANGUAGES, path)
+    return if name == "" { "text" } else { name }
+}
+
+/// The icon of the file at `path`: the svg `own`, or by its name for "".
+export extern fn iconHtml(path: String, own: String) -> String {
+    return toHtmlString(kit.fileIcon(path.copy(), false, false, iconsOf(path, own)))
+}
+
+fn iconsOf(path: String, own: String) -> Map<String, String> {
+    let mut icons: Map<String, String> = [:]
+    if own != "" {
+        icons[path.copy()] = own.copy()
+    }
+    return icons
 }
 
 fn action(act: String, label: String, title: String) -> Html {
     return el("button", [A("type", "button"), A("class", "btn mini"), A("data-act", act.copy()), A("aria-label", title.copy())], [text(label.copy())])
 }
 
-/// The changes of one file, each hunk with a button that takes it back.
-export extern fn changesHtml(name: String, before: String, after: String, split: Bool) -> String {
-    let mut actions = [action("open", "Open", "Open \{name}")]
-    if before != "" {
-        actions.push(action("restore", "Restore", "Restore \{name} as it was opened"))
+/// The changes of one file. Those that are not `live` are a commit's, and the others have a
+/// button that takes back each hunk. `own` is the svg of its own icon, or "".
+export extern fn changesHtml(name: String, before: String, after: String, split: Bool, live: Bool, own: String) -> String {
+    let mut actions: Array<Html> = []
+    if live && after != "" {
+        actions.push(action("open", "Open", "Open \{name}"))
     }
-    return toHtmlString(kit.diff(fileDiff(name, before, after), split, true, if before == "" { "" } else { "Restore these lines" }, "", actions))
+    if live && before != "" {
+        actions.push(action("restore", "Discard", "Discard the changes of \{name}"))
+    }
+    return toHtmlString(kit.diff(fileDiff(name, before, after), split, true, if live && before != "" { "Discard these lines" } else { "" }, "", iconsOf(name, own), actions))
 }
 
 /// The text `after` with its hunk `n` as it was.
@@ -80,7 +99,7 @@ export extern fn previewHtml(name: String, text: String, split: Bool) -> String 
     return if lang == "markdown" {
         toHtmlString(kit.markdown(text.copy(), true, codeLook(), ""))
     } else if lang == "diff" {
-        toHtmlString(kit.patch(patchFiles(text), split, ""))
+        toHtmlString(kit.patch(patchFiles(text), split, "", [:]))
     } else {
         ""
     }

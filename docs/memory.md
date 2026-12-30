@@ -201,6 +201,17 @@ consume s { .. }` takes `s`, and each binder is owned. A refutable `let`
 (`let Node(l, r) = t`) binds in the enclosing scope and traps when the
 variant does not match; its binders borrow as a `match` arm's do.
 
+An `if`, a `match` or a `??` may read a place on one side and make a value on
+the other: `(m[k] ?? []).length`, `for x in m[k] ?? []`, `if c { p } else {
+make() }`. The result is a borrow, as if both sides read a place. The function
+owns the made value: it releases the value where the block ends, or as soon as
+the expression is done if its result owns no memory, such as a number. Write
+`m[k].copy() ?? []` for a value to keep or change.
+
+`(m[k] ?? []).push(v)` copies nothing: the array leaves the map, or the default
+is made, and the grown array is stored back. The default runs only if the key
+is missing, so no code reads the entry while it is out.
+
 A value read out of a place is an alias of that place. `let a = b.xs[0]`
 followed by a store of `a`, or by `consume a.name`, is refused, because `b.xs`
 still owns the element. `let a = consume b.f` takes the field instead.

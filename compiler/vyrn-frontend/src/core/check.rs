@@ -195,8 +195,9 @@ pub enum Guard {
     /// Not the minimum of a signed width over `-1`: the dividend, the
     /// divisor, and the width in bits.
     NoOverflow(Val, Val, u8),
-    /// `0 <= k < bits`: a shift amount.
-    Shift(Val, u8),
+    /// `0 <= k < n`: a shift amount below the width, a vector's lane below its
+    /// count.
+    Below(Val, u8),
     /// The record name satisfies its type's `where` rule: the row after the
     /// check calls the type's constructor on it.
     Rule(Name),

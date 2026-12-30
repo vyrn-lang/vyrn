@@ -16,6 +16,7 @@
 
 import { assert, assertEq } from "std/assert"
 import { join } from "std/code"
+import { urlEncode } from "std/codecs"
 import { Error, reportHere } from "std/diag"
 import { readFile } from "std/fs"
 import { Ink, Languages, inkHtmlBetween, inkHtml, inksOf, languageOf, languagesIn, readOn, reading, languageNames, ruleTexts } from "std/highlight"
@@ -148,6 +149,18 @@ export fn iconName(path: String, named: fn(String) -> String, ended: fn(String) 
         }
     }
     return "file"
+}
+
+/// The address of the svg `text` as an image. A page that shows it runs no script of it and
+/// loads nothing it names, so the svg may be anyone's.
+export fn svgAddress(text: String) -> String {
+    return "data:image/svg+xml," + urlEncode(text)
+}
+
+/// Whether the svg `text` asks for the colour of the text around it, by `currentColor`. An image
+/// has no text around it, so such an icon is drawn as a mask.
+export fn inTextColour(text: String) -> Bool {
+    return text.toLower().contains("currentcolor")
 }
 
 // ---- code ----
@@ -522,6 +535,12 @@ test "a name beats an ending, and a long ending a short one" {
     assertEq(iconName("shop.api.test.ts", named, ended), "test")
     assertEq(iconName("a.json/x", named, ended), "file")
     assertEq(iconName("", named, ended), "file")
+}
+
+test "an svg cannot leave the address it is written in" {
+    assertEq(svgAddress("<svg a=\"b\"/>')"), "data:image/svg+xml,%3Csvg%20a%3D%22b%22%2F%3E%27%29")
+    assert(inTextColour("<path fill=\"currentcolor\"/>"))
+    assert(!inTextColour("<path fill=\"red\"/>"))
 }
 
 fn said(nodes: Array<FileNode>, depth: Int64) -> String {
