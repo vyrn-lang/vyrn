@@ -31,7 +31,7 @@ All problems are reported together:
 ```console
 $ vyrn run site/guide/greetcli.vyrn --times 9
 name: required option `--name` is missing
-times: option `--times` expects a whole number, 1 to 5
+times: option `--times` expects a number, 1 to 5
 ```
 
 The help text uses the doc comments of the fields:
