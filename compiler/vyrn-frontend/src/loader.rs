@@ -10696,7 +10696,7 @@ impl BodyVisitMut for ClauseCalls<'_> {
         };
         e.types_mut().for_each(|t| type_heads_mut(t, &mut swap));
         if let Expr::Call { name, form, .. } = e {
-            if let Some(m) = map.get(name.as_str()).filter(|_| !form.has_receiver()) {
+            if let Some(m) = map.get(name.as_str()).filter(|_| *form == CallForm::Plain) {
                 name.clone_from(m);
             }
         }
@@ -10748,10 +10748,11 @@ impl BodyVisitMut for Renamer<'_> {
                 if let CallForm::Protocol(p) = form {
                     self.protocol(p);
                 }
-                // `x.f(..)` never calls the function `f`, so no rename of it applies.
+                // `x.f(..)` and `T.f(..)` never call the function `f`, so no rename of it
+                // applies.
                 let ns_receiver =
                     matches!(args.first(), Some(Expr::Var { name: h, .. }) if self.ns.contains(h));
-                if !ns_receiver && !form.has_receiver() && !locals.contains(name) {
+                if !ns_receiver && *form == CallForm::Plain && !locals.contains(name) {
                     if let Some(r) = renamed(self.map, name) {
                         r.as_ref().clone_into(name);
                     }
