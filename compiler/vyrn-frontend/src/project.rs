@@ -11,6 +11,7 @@ use crate::ast::{
     Type, TypeDecl,
 };
 use crate::types::{Bound, Impls};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 /// The element-place primitive `@slot(container, index)`: the element or the
@@ -393,6 +394,8 @@ impl Expansions {
     /// type `ty`: `fromItems([1, 2])` of its impl, `callee`, expanded once.
     /// Its argument is the literal as an `Array<Item, N>`, which owns no
     /// buffer. `args` are the type arguments of the impl that `ty` fixes.
+    /// A body can be checked twice, and each check names an open parameter
+    /// apart, so the table holds `ty` with the parameters as written.
     pub fn from_items(
         &self,
         lit: &Expr,
@@ -400,9 +403,10 @@ impl Expansions {
         callee: String,
         args: Vec<Arg>,
     ) -> &'static Expr {
+        let ty = (crate::types::written_params(ty)).map_or(Cow::Borrowed(ty), Cow::Owned);
         let known = |t: &Tables| {
             let made = t.arrays.get(&lit.id())?;
-            made.iter().find(|(of, _)| of == ty).map(|(_, e)| *e)
+            made.iter().find(|(of, _)| *of == *ty).map(|(_, e)| *e)
         };
         if let Some(e) = known(&self.read()) {
             return e;
@@ -423,7 +427,10 @@ impl Expansions {
             .expand(lit.id(), lit.line(), build, |e, n| n.expr(e))
             .expect("a call is built from its literal alone");
         if self.shared {
-            t.arrays.entry(lit.id()).or_default().push((ty.clone(), e));
+            t.arrays
+                .entry(lit.id())
+                .or_default()
+                .push((ty.into_owned(), e));
         }
         e
     }
