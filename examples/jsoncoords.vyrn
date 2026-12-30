@@ -6,7 +6,7 @@ import { print } from "std/io"
 import { panic } from "std/assert"
 import { Json, JNum, JArr } from "std/json"
 import { parseJson } from "std/jsonread"
-import { parseFloat64, toFixed } from "std/num"
+import { toFixed } from "std/num"
 
 let order = 1
 
@@ -46,8 +46,8 @@ fn sample(n: Int64) -> Coordinates {
 }
 
 fn number(j: Json) -> Float64 {
-    let JNum(text) = j
-    return parseFloat64(text) ?? 0.0
+    let JNum(n) = j
+    return n.toFloat64()
 }
 
 type Center = { x: Float64, y: Float64, z: Float64 }
