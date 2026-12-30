@@ -1,0 +1,45 @@
+// A projection reads the type parameters of its impl.
+
+import { print } from "std/io"
+
+type Ring<T, N: UInt32> = { cells: Array<T, N> }
+
+impl<T, N: UInt32> Index for Ring<T, N> {
+    fn at(read self, i: Int64) -> read T {
+        let k = i % N
+        return self.cells[k]
+    }
+}
+
+impl<T, N: UInt32> IndexStore for Ring<T, N> {
+    fn atSet(modify self, i: Int64) -> modify T {
+        return self.cells[i % N]
+    }
+}
+
+type Paged<T, N: UInt32> = { first: Array<T, N>, rest: Array<T> }
+
+impl<T, N: UInt32> Index for Paged<T, N> {
+    fn at(read self, i: Int64) -> read T {
+        return if i < N { self.first[i] } else { self.rest[i - N] }
+    }
+}
+
+// `N` here is another size than the `N` of `Ring`.
+fn last<N: UInt32>(r: Ring<String, N + 1>) -> String {
+    return r[N].copy()
+}
+
+fn shown<T: Show, N: UInt32>(p: Paged<Array<T>, N>, i: Int64) -> String {
+    return p[i][0].toString()
+}
+
+fn main() -> Int64 {
+    let mut r: Ring<String, 3> = Ring { cells: ["a\{1}", "b\{2}", "c\{3}"] }
+    print(r[4])
+    r[5] = "z\{5}"
+    print(last<2>(r))
+    let p: Paged<Array<Int64>, 2> = Paged { first: [[1], [2]], rest: [[3], [4]] }
+    print("\{shown(p, 1)} \{shown(p, 3)}")
+    return 0
+}

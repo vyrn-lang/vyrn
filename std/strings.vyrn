@@ -1363,8 +1363,8 @@ test "stringOf cuts at character boundaries and answers None inside one" {
     assertEq(stringOf("caf\u{e9}", 2, 2) ?? "None", "")
     assertEq(stringOf("caf\u{e9}", 5, 5) ?? "None", "")
 }
-/// A sequence of UTF-8 bytes: an `Array<UInt8>` whose bytes are valid UTF-8.
-/// Every program names it without an import.
+/// Text, stored as UTF-8 bytes that are always valid. Every program can use it
+/// without an import.
 export type String = Array<UInt8> where validUtf8(value)
 
 /// A string literal is the `String` it spells: the member returns its

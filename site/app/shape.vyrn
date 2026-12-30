@@ -84,13 +84,17 @@ export type Door = { export label: Line, export text: String, export path: Path 
 
 /// `site/bench.von`: the record the page reads, the file of every record, the engines
 /// and the programs.
-export type BenchPage = { export record: Line, export history: Line, export engines: Array<Engine>, export programs: Array<BenchProgram> }
+export type BenchPage = { export record: Line, export history: Line, export engines: Array<Engine>, export groups: Array<BenchGroup> }
 
 export type Engine = { export key: Line, export name: Line, export tone: Line }
 
-/// A program of the Benchmarks Game, which calls it `game`. `cause` says what makes the
-/// verdict, under `label`; both are empty when there is nothing to explain.
-export type BenchProgram = { export key: Line, export name: Line, export game: Line, export verdict: Line, export label: String, export cause: String }
+/// Programs of one origin, under a heading of their own. `id` is the section's anchor.
+/// `credit` says who wrote them and under which licence, and links to `source`.
+export type BenchGroup = { export id: Line, export name: Line, export intro: Line, export credit: Line, export source: Line, export programs: Array<BenchProgram> }
+
+/// `page` is where its origin describes it. `cause` says why Vyrn is off the engine it is
+/// held against, under `label`; both are empty when there is nothing to explain.
+export type BenchProgram = { export key: Line, export name: Line, export page: Line, export label: String, export cause: String }
 
 /// `site/pictures.von`: the pictures of the documentation. A page shows one with a link to
 /// `pictures.von#<id>`, whose label is the caption.

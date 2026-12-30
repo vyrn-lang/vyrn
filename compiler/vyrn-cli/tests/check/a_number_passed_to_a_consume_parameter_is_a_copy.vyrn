@@ -1,0 +1,12 @@
+fn keep<T>(v: consume T, w: consume T) -> Array<T> {
+    return [v, w]
+}
+fn main() -> Int64 {
+    let n = 7
+    let on = true
+    let xs = keep(n, n)
+    let ys = keep(on, on)
+    let v = Simd<Int32, 4>.splat(1)
+    let vs = keep(v, v)
+    return n + vs.length + xs.length + ys.length
+}

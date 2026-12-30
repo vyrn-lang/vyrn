@@ -439,6 +439,9 @@ rules! {
         access site does not own: a projection may only return a place \
         inside `self`, a parameter, or a prologue `let` that borrows \
         from one";
+    PickedAfterCall {}
+        "this call changes an element that an `if` picks, and an argument before it \
+        makes a call: bind that argument to a name first";
     DuplicateBlockName { noun, name, prev }
         "duplicate {noun} name {name:?} (already declared on line {prev})";
     MapKeyFloat { key }
@@ -866,7 +869,6 @@ rules! {
     TakesNone { name } "`{name}` takes no arguments";
     SwapRemoveArity { got } "`swapRemove` takes 1 argument (an index), got {got}";
     ArrayOpIndex { op, i } "`{op}` index must be an Int64, found {i}";
-    ToArrayReceiver { other } "`toArray` needs a SmallArray, found {other}";
     CopyOwned { owned }
         "this copies a value of `{owned}`, which has a release and no `impl Copy`, so \
         both copies would release it"
@@ -1460,9 +1462,9 @@ rules! {
         fix "prove `{name}`: `theorem {name}(..) where .. {{ tactics }}`";
     UnknownEffect { name, word } "`{word}` in the `effects` of `{name}` names no effect";
     SimdNeedsCount {} "`Simd` needs its number of lanes: `Simd<Float32, 4>`";
-    SmallArrayNeedsCapacity {}
-        "`SmallArray<T, N>` needs an inline capacity, e.g. \
-        `SmallArray<Int64, 16>`";
+    BoundedArrayNeedsCapacity {}
+        "`BoundedArray<T, N>` needs an inline capacity, e.g. \
+        `BoundedArray<Int64, 16>`";
     NeedsField { name } "`{name}` needs at least one field, e.g. `{name}<T, field>`";
     NestingTooDeep { max } "nesting exceeds {max} levels";
     AwaitNotCall {} "`await` marks a call: write `await f(..)`";
@@ -1975,7 +1977,7 @@ rules! {
     InlineTooLarge { name, bytes, ty, max }
         "`{name}` needs {bytes} bytes of stack for one `{ty}`, past the frame limit of {max}\n  \
         note: a value this big belongs on the heap, as an `Array<T>`";
-    SmallArrayOverflow { len, n } "this literal has {len} elements but the slot is SmallArray<_, {n}>";
+    BoundedArrayOverflow { len, n } "this literal has {len} elements but the slot is BoundedArray<_, {n}>";
     NegNeedsNumber { t } "unary `-` needs a numeric type, found {t}";
     NotNeedsBool { t } "unary `!` needs Bool, found {t}";
     BitNotNeedsInteger { t } "unary `~` needs an integer type, found {t}";

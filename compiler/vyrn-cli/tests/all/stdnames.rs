@@ -622,7 +622,7 @@ fn the_layout_census_only_shrinks() {
     for (label, n) in [
         "V Array",
         "V Map",
-        "V SmallArray",
+        "V BoundedArray",
         "V map key column",
         "V heap map",
     ]

@@ -135,6 +135,7 @@ pagesdemo	clean
 parallel	clean
 patchdemo	clean
 patterns	other
+pickedplaces	other
 pidigits	clean
 placeclauses	other
 placeorder	clean
