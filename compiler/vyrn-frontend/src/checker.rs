@@ -1822,14 +1822,16 @@ fn check_places(checker: &Checker, program: &Program, out: &mut Vec<Diagnostic>)
             // argument's value at the site, with nowhere to write.
             let modifies =
                 f.params.first().map(|p| p.capability) == Some(crate::ast::Capability::Modify);
-            let root = crate::project::place_root(y);
-            let read_root = modifies
-                && root.as_ref().is_some_and(|r| {
-                    f.params
-                        .iter()
-                        .any(|p| p.name == *r && p.capability != crate::ast::Capability::Modify)
-                });
-            if root.is_none() || read_root {
+            let places = crate::project::arms(y);
+            let no_place = places.iter().any(|y| {
+                crate::project::place_root(y).is_none_or(|r| {
+                    let read = |p: &crate::ast::Param| {
+                        p.name == r && p.capability != crate::ast::Capability::Modify
+                    };
+                    modifies && f.params.iter().any(read)
+                })
+            });
+            if no_place {
                 push(cerr_at!(
                     f.line,
                     f.name_span(checker.spellings),
@@ -1852,7 +1854,7 @@ fn check_places(checker: &Checker, program: &Program, out: &mut Vec<Diagnostic>)
                 push(s);
             }
             if modifies {
-                checker.stores_through(y);
+                places.iter().for_each(|y| checker.stores_through(y));
             }
             for s in checker.errors.borrow_mut().drain(..) {
                 push(s);
@@ -1975,16 +1977,17 @@ fn rooted_where_the_site_owns<'s>(
             }
         }
     }
-    match crate::project::place_root(y) {
-        Some(root) if roots.contains(&root) => {}
-        Some(root) => push(cerr_at!(
+    let foreign = (crate::project::arms(y).into_iter())
+        .filter_map(crate::project::place_root)
+        .find(|root| !roots.contains(root));
+    if let Some(root) = foreign {
+        push(cerr_at!(
             f.line,
             f.name_span(sp),
             ProjectionForeignRoot,
             name = f.name,
             root
-        )),
-        None => {}
+        ));
     }
 }
 
@@ -5868,7 +5871,9 @@ impl<'a> Checker<'a> {
         let ty = |e: &Expr| self.expr(e, scope, None, fn_ret).ok();
         if let Ok(Some((_, p))) = self.expansions.modify_site(self.impls, recv, ty, line) {
             self.record_projection(p, scope, fn_ret, |c, sc| {
-                c.record_modify_place(&p.place, sc, fn_ret, line)
+                for place in crate::project::arms(&p.place) {
+                    c.record_modify_place(place, sc, fn_ret, line);
+                }
             });
         }
     }

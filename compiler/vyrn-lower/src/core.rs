@@ -2118,7 +2118,7 @@ struct Builder<'a> {
     /// member of the type or constructor it fixes `T` to.
     statics: Option<&'a BTreeMap<String, Bound>>,
     body: Body,
-    frame: Frame,
+    frame: Frame<'a>,
     temps: u32,
     /// The constructs this build may take their named scrutinee at, as
     /// [`last_owner`] decided over the previous build. Empty on the first.
@@ -2136,7 +2136,10 @@ struct Builder<'a> {
 /// pending temporaries and names. A lambda's body is built in a frame of its
 /// own, which [`Builder::lambda_frame`] swaps in whole and swaps back.
 #[derive(Default)]
-struct Frame {
+struct Frame<'a> {
+    /// The arm the call being built takes of each place an `if` picks, by the
+    /// `if` ([`Builder::branches`]).
+    picked: HashMap<NodeId, &'a Expr>,
     /// The body's String accumulators ([`crate::append::append_candidates`]).
     appends: std::collections::HashSet<String>,
     /// The names the body stores into whole ([`rebound`]).
@@ -2153,6 +2156,11 @@ struct Frame {
     pending_receiver: Option<(Name, NodeId, bool)>,
     /// The receiver the statement being built puts back ([`put_back`]).
     puts_back: Option<NodeId>,
+    /// Whether the store being built is an arm of a place an `if` picks.
+    in_arm: bool,
+    /// The place of [`Frame::puts_back`] where such an arm knows it: reading
+    /// the receiver again would pick again.
+    back_at: Option<Place>,
     /// The map entry [`Builder::scrutinee_val`] took for the construct being built,
     /// which the construct's store puts back.
     entry: Option<Place>,
@@ -4393,68 +4401,142 @@ impl<'a> Builder<'a> {
         col: usize,
         out: &mut Vec<St>,
     ) -> Result<(), Gap> {
+        let Some((k, blk)) = self.program.expansions.stored_step(base, leaf) else {
+            let (root, rty) = self.named_place(name, line)?;
+            let steps: Vec<At> = base.iter().map(Step::at).collect();
+            let mut tmp = name.to_string();
+            let at = self.walk(root, rty, &steps, true, &mut tmp, line, out)?;
+            return self.store_leaf(sid, name, base, leaf, value, at, None, line, col, out);
+        };
+        let Some((last, prologue)) = blk.stmts.split_last() else {
+            return gap("an `atSet` expansion with no store", line);
+        };
+        for s in prologue {
+            self.stmt(s, out)?;
+        }
+        self.store_yielded(sid, name, base, leaf, k, last, value, line, col, out)
+    }
+
+    /// The store `last` at the end of the expansion of step `k` of a store's
+    /// path. Where the expansion picks its place by an `if`, each arm stores
+    /// into its own.
+    #[allow(clippy::too_many_arguments)]
+    fn store_yielded(
+        &mut self,
+        sid: NodeId,
+        name: &str,
+        base: &'a [Step],
+        leaf: &'a Step,
+        k: usize,
+        last: &'a Stmt,
+        value: &'a Expr,
+        line: usize,
+        col: usize,
+        out: &mut Vec<St>,
+    ) -> Result<(), Gap> {
+        let (into, b, l) = match last {
+            Stmt::Store {
+                name, base, leaf, ..
+            } => (name, base, leaf),
+            Stmt::If {
+                cond,
+                then_block,
+                else_block: Some(else_block),
+                ..
+            } => {
+                let cond = self.condition(cond, "if", line, out)?;
+                let (scope, held) = (self.frame.scope.len(), self.frame.held.len());
+                let mut arms = [then_block, else_block].into_iter().map(|b| {
+                    let [s] = b.stmts.as_slice() else {
+                        return gap("an `atSet` arm that is no store", line);
+                    };
+                    let mut arm = Vec::new();
+                    let (v, outer) = (value, std::mem::replace(&mut self.frame.in_arm, true));
+                    let r =
+                        self.store_yielded(sid, name, base, leaf, k, s, v, line, col, &mut arm);
+                    self.frame.in_arm = outer;
+                    r?;
+                    self.frame.scope.truncate(scope);
+                    self.frame.held.truncate(held);
+                    Ok(arm)
+                });
+                let (then, els) = (arms.next(), arms.next());
+                let (Some(then), Some(els)) = (then.transpose()?, els.transpose()?) else {
+                    return gap("an `atSet` branch without two arms", line);
+                };
+                let site = NodeId::default();
+                out.push(St::If {
+                    cond,
+                    then,
+                    els,
+                    site,
+                });
+                return Ok(());
+            }
+            _ => return gap("an `atSet` expansion whose store is no place", line),
+        };
+        // A second projected step is the expansion's own, which the checker
+        // typed and expanded in turn.
+        if self.program.expansions.stored_step(b, l).is_some() {
+            return self.store(sid, into, b, l, value, line, col, out);
+        }
         let (root, rty) = self.named_place(name, line)?;
-        let quoted = self.quoted(name, base);
-        let expansion = self.program.expansions.stored_step(base, leaf);
+        let steps: Vec<At> = b.iter().chain([l]).map(Step::at).collect();
+        // The steps up to the element `atSet` yields: the receiver's own and
+        // the projection's. The expansion appends the source's steps after the
+        // projected one.
+        let Some(yielded) = steps.len().checked_sub(base.len() - k).map(|n| &steps[..n]) else {
+            return gap("an `atSet` expansion shorter than the store", line);
+        };
+        let (eroot, ety) = self.named_place(into, line)?;
         // The place the leaf writes into, and for `c[i] = v` on a user container
         // the place `atSet` yields, which is the element itself.
-        let mut tmp = name.to_string();
-        let (at, whole) = match expansion {
-            Some((k, blk)) => {
-                let Some((
-                    Stmt::Store {
-                        name: into,
-                        base: b,
-                        leaf: l,
-                        ..
-                    },
-                    prologue,
-                )) = blk.stmts.split_last()
-                else {
-                    return gap("an `atSet` expansion whose store is no place", line);
-                };
-                for s in prologue {
-                    self.stmt(s, out)?;
-                }
-                // A second projected step is the expansion's own, which the
-                // checker typed and expanded in turn.
-                if self.program.expansions.stored_step(b, l).is_some() {
-                    return self.store(sid, into, b, l, value, line, col, out);
-                }
-                let steps: Vec<At> = b.iter().chain([l]).map(Step::at).collect();
-                // The steps up to the element `atSet` yields: the receiver's own
-                // and the projection's. The expansion appends the source's steps
-                // after the projected one.
-                let Some(yielded) = steps.len().checked_sub(base.len() - k).map(|n| &steps[..n])
-                else {
-                    return gap("an `atSet` expansion shorter than the store", line);
-                };
-                let (eroot, ety) = self.named_place(into, line)?;
-                tmp = into.clone();
-                let (place, ty) = self.walk(eroot, ety, yielded, false, &mut tmp, line, out)?;
-                match base.get(k + 1..) {
-                    // The leaf is the projected step: the receiver's type is
-                    // the one the leaf's index is judged against.
-                    None => {
-                        let at = self.path_ty(rty, &base[..k], line)?;
-                        ((root, at), Some(place))
-                    }
-                    Some(rest) => {
-                        let rest: Vec<At> = rest.iter().map(Step::at).collect();
-                        let at = self.walk(place, ty, &rest, true, &mut tmp, line, out)?;
-                        (at, None)
-                    }
-                }
-            }
-            None => {
-                let steps: Vec<At> = base.iter().map(Step::at).collect();
+        let mut tmp = into.clone();
+        let (place, ty) = self.walk(eroot, ety, yielded, false, &mut tmp, line, out)?;
+        let (at, whole) = match base.get(k + 1..) {
+            // The leaf is the projected step: the receiver's type is the one
+            // the leaf's index is judged against.
+            None => ((root, self.path_ty(rty, &base[..k], line)?), Some(place)),
+            Some(rest) => {
+                let rest: Vec<At> = rest.iter().map(Step::at).collect();
                 (
-                    self.walk(root, rty, &steps, true, &mut tmp, line, out)?,
+                    self.walk(place, ty, &rest, true, &mut tmp, line, out)?,
                     None,
                 )
             }
         };
+        self.store_leaf(sid, name, base, leaf, value, at, whole, line, col, out)
+    }
+
+    /// The leaf of a store: `at` is the place it steps into, and `whole` the
+    /// element itself where a user container's `atSet` yields it.
+    #[allow(clippy::too_many_arguments)]
+    fn store_leaf(
+        &mut self,
+        sid: NodeId,
+        name: &str,
+        base: &'a [Step],
+        leaf: &'a Step,
+        value: &'a Expr,
+        at: (Place, Type),
+        whole: Option<Place>,
+        line: usize,
+        col: usize,
+        out: &mut Vec<St>,
+    ) -> Result<(), Gap> {
+        let quoted = self.quoted(name, base);
         let nested = !base.is_empty();
+        if self.frame.in_arm && self.frame.puts_back.is_some() {
+            self.frame.back_at = Some(match &whole {
+                Some(place) => place.clone(),
+                None => {
+                    let (place, ty) = at.clone();
+                    let mut tmp = format!("{name}[]back");
+                    self.walk(place, ty, &[leaf.at()], false, &mut tmp, line, out)?
+                        .0
+                }
+            });
+        }
         match leaf {
             Step::Field(field, _) => self.set_field(at, &quoted, field, value, sid, line, col, out),
             Step::Index(index) => self.index_set(
@@ -4543,10 +4625,17 @@ impl<'a> Builder<'a> {
             .modify_site(&self.program.impls, recv, ty, line);
         let (place, ty, steps) = match site {
             Ok(Some((after, p))) => {
-                for s in &p.prologue {
-                    self.stmt(s, out)?;
+                // The branch that picks an arm ran what stands before it.
+                let mut at = &p.place;
+                if !self.picks(at) {
+                    for s in &p.prologue {
+                        self.stmt(s, out)?;
+                    }
                 }
-                let (place, ty) = self.modify_place(&p.place, line, out)?;
+                while let Some(arm) = self.frame.picked.get(&at.id()) {
+                    at = arm;
+                }
+                let (place, ty) = self.modify_place(at, line, out)?;
                 (place, ty, &steps[steps.len() - after..])
             }
             Ok(None) => {
@@ -8784,6 +8873,13 @@ impl<'a> Builder<'a> {
         else {
             return gap("a lambda frame of no lambda literal", e.line());
         };
+        // The arms of a place an `if` picks build one source expression twice,
+        // and the frame reads its captures by name.
+        let key = lambda_spelling(&self.body.name, *line, *col);
+        let twice = self.frame.in_arm || !self.frame.picked.is_empty();
+        if twice && self.body.lambdas.iter().any(|l| l.name == key) {
+            return Ok(key);
+        }
         let decls = self.proto.types();
         let (ptys, ret): (Vec<Type>, Option<Type>) = match self.ty_of(e).ok() {
             // A `lazy T` field's initializer is a nullary closure.
@@ -8876,7 +8972,7 @@ impl<'a> Builder<'a> {
                 consumed: HashMap::new(),
             },
         );
-        self.body.name = lambda_spelling(&outer.name, *line, *col);
+        self.body.name = key;
         self.body.id = self.fns.id(&self.body.name);
         let mut rebound_names = std::collections::HashSet::new();
         if let LambdaBody::Block(b) = body {
@@ -9309,6 +9405,9 @@ impl<'a> Builder<'a> {
     /// follows; an enclosing expression's are kept aside meanwhile, so a
     /// nested read cannot drop what an outer one is about to read.
     fn rhs(&mut self, e: &'a Expr, out: &mut Vec<St>) -> Result<Rhs, Gap> {
+        if let Some(joined) = self.branches(e, out)? {
+            return Ok(joined);
+        }
         let outer = std::mem::take(&mut self.frame.after);
         let held = self.frame.held.len();
         let mut r = match e {
@@ -9340,6 +9439,114 @@ impl<'a> Builder<'a> {
         let mine = std::mem::replace(&mut self.frame.after, outer);
         self.frame.after_of_rhs = mine;
         r
+    }
+
+    /// The call `e` where it writes an element that an `if` picks: a branch
+    /// whose arms each make the call on their own place, and the name the two
+    /// results join in. `None` where every place is one.
+    fn branches(&mut self, e: &'a Expr, out: &mut Vec<St>) -> Result<Option<Rhs>, Gap> {
+        let Expr::Call { args, line, .. } = e else {
+            return Ok(None);
+        };
+        if self.program.impls.is_empty() {
+            return Ok(None);
+        }
+        let Some((k, prologue, pick)) =
+            (args.iter().enumerate()).find_map(|(k, a)| self.unpicked(a).map(|(p, e)| (k, p, e)))
+        else {
+            return Ok(None);
+        };
+        // The branch runs before the arguments, so none may do work first.
+        if args[..k].iter().any(vyrn_frontend::project::calls) {
+            self.body.mistyped.push(Said::line(*line, rule!(PickedAfterCall)));
+            return gap("a call before the place an `if` picks", *line);
+        }
+        let Some((cond, places)) = vyrn_frontend::project::choice(pick) else {
+            return gap("a pick that is no `if`", *line);
+        };
+        for s in prologue {
+            self.stmt(s, out)?;
+        }
+        let ty = self.ty_of(e)?.into_owned();
+        let res = (ty != Type::Unit).then(|| self.temp(ty.clone(), *line));
+        let cond = self.condition(cond, "if", *line, out)?;
+        let mark = self.body.names.len();
+        let (scope, held) = (self.frame.scope.len(), self.frame.held.len());
+        let mut arms = [Vec::new(), Vec::new()];
+        let mut yields = Vec::new();
+        for (arm, place) in arms.iter_mut().zip(places) {
+            self.frame.picked.insert(pick.id(), place);
+            match res {
+                None => self.discard(e, e.id(), arm)?,
+                Some(res) => {
+                    let v = self.val(e, arm)?;
+                    yields.push(v.clone());
+                    arm.push(St::Store {
+                        place: Place::Name(res),
+                        value: v,
+                        old: Old::Nothing,
+                        line: *line,
+                        col: 0,
+                        site: Site::None,
+                        releases: false,
+                        holes: Vec::new(),
+                    });
+                }
+            }
+            self.frame.scope.truncate(scope);
+            self.frame.held.truncate(held);
+        }
+        self.frame.picked.remove(&pick.id());
+        let at = out.len();
+        let ([then, els], site) = (arms, NodeId::default());
+        out.push(St::If {
+            cond,
+            then,
+            els,
+            site,
+        });
+        Ok(Some(Rhs::Val(match res {
+            Some(res) => {
+                self.join_borrows(res, &yields, (at, mark), site, out);
+                Val::Name(res)
+            }
+            None => Val::Name(self.temp(ty, *line)),
+        })))
+    }
+
+    /// The first `if` on the way to the place a `modify` argument `recv`
+    /// names whose arm is not picked, and the statements that run before it.
+    fn unpicked(&self, recv: &'a Expr) -> Option<(Vec<&'a Stmt>, &'a Expr)> {
+        let mut before = Vec::new();
+        let mut at = recv;
+        loop {
+            if vyrn_frontend::project::choice(at).is_some() {
+                at = match self.frame.picked.get(&at.id()) {
+                    Some(arm) => arm,
+                    None => return Some((before, at)),
+                };
+                before.clear();
+                continue;
+            }
+            let ty = |e: &Expr| self.ty_of(e).ok().map(Cow::into_owned);
+            let p = (self.program.expansions).modified(&self.program.impls, at, ty)?;
+            before.extend(&p.prologue);
+            at = &p.place;
+        }
+    }
+
+    /// Whether the way to the place `at` passes an `if` whose arm is picked.
+    fn picks(&self, mut at: &'a Expr) -> bool {
+        let ty = |e: &Expr| self.ty_of(e).ok().map(Cow::into_owned);
+        loop {
+            if self.frame.picked.contains_key(&at.id()) {
+                return true;
+            }
+            match (self.program.expansions).modified(&self.program.impls, at, ty) {
+                Some(p) => at = &p.place,
+                None => return false,
+            }
+        }
     }
 
     /// `fork f(..)` at `e`: the call, built as a call on its own, whose task
@@ -11075,7 +11282,10 @@ impl<'a> Builder<'a> {
                     && is_place_read(a)
                     && (back || self.leaves_a_hole(a))
                 {
-                    let place = self.place(a, out)?;
+                    let place = match self.frame.back_at.take().filter(|_| back) {
+                        Some(place) => place,
+                        None => self.place(a, out)?,
+                    };
                     self.frame.pending_receiver = None;
                     left = Some((place, out.len()));
                     continue;

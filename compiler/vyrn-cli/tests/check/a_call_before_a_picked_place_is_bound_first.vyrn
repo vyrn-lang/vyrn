@@ -1,0 +1,28 @@
+// The `if` that picks an element runs before the call's arguments, so an
+// argument written before the element makes no call of its own.
+
+type Halves = { first: Array<String>, second: Array<String> }
+
+impl Index for Halves {
+    fn at(read self, i: Int64) -> read String {
+        return if i < 1 { self.first[i] } else { self.second[i - 1] }
+    }
+}
+
+impl IndexStore for Halves {
+    fn atSet(modify self, i: Int64) -> modify String {
+        return if i < 1 { self.first[i] } else { self.second[i - 1] }
+    }
+}
+
+fn more() -> Int64 { return 1 }
+
+fn fill(n: Int64, s: modify String) { s = "\{n}" }
+
+fn main() -> Int64 {
+    let mut h = Halves { first: ["a".copy()], second: ["b".copy()] }
+    fill(more(), h[1])
+    let n = more()
+    fill(n, h[1])
+    return 0
+}

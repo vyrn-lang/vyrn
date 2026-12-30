@@ -435,6 +435,9 @@ rules! {
         access site does not own: a projection may only return a place \
         inside `self`, a parameter, or a prologue `let` that borrows \
         from one";
+    PickedAfterCall {}
+        "this call changes an element that an `if` picks, and an argument before it \
+        makes a call: bind that argument to a name first";
     DuplicateBlockName { noun, name, prev }
         "duplicate {noun} name {name:?} (already declared on line {prev})";
     MapKeyFloat { key }

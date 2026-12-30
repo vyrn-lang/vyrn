@@ -176,7 +176,7 @@ fn atSet(modify self, i: Int64) -> modify T {
 
 This is a projection. The body is a prologue of statements and one final
 `return <place>`, where the place is a field and element chain rooted in
-`self`. A projection is never called: its body is inlined at the access site,
+`self`, or an `if` whose arms are two such places. A projection is never called: its body is inlined at the access site,
 so the borrow cannot outlive the expression that reads it. `a[i]` uses `at`,
 `a[i] = v` uses `atSet`, and `for` uses `nth`; any other name is called as
 `x.name(args)`. A projection on a free function is refused, because a free

@@ -849,7 +849,9 @@ impl<'a, 'r> Walk<'a, 'r> {
         let ty = |e: &Expr| self.recorded(e);
         if let Some(p) = self.expansions.modified(self.impls, arg, ty) {
             self.projection(p);
-            self.modify_place(&p.place);
+            for place in vyrn_frontend::project::arms(&p.place) {
+                self.modify_place(place);
+            }
         }
     }
 

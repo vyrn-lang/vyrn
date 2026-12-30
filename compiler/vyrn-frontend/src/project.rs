@@ -48,8 +48,30 @@ pub struct Projection {
     /// caller's frame.
     pub prologue: Vec<Stmt>,
     /// The yielded place, substituted: a variable, a field of one, or
-    /// [`ELEM`].
+    /// [`ELEM`]. For a `modify` projection it is also an `if` whose arms are
+    /// such places ([`choice`]): a write runs in the arm that is taken.
     pub place: Expr,
+}
+
+/// The condition and the two arms of a place an `if` picks.
+pub fn choice(e: &Expr) -> Option<(&Expr, [&Expr; 2])> {
+    match e {
+        Expr::IfExpr {
+            cond,
+            then_branch,
+            else_branch: Some(els),
+            ..
+        } => Some((cond, [then_branch, els])),
+        _ => None,
+    }
+}
+
+/// Each place `e` may be: the arms of an `if`, nested ones too, or `e`.
+pub fn arms(e: &Expr) -> Vec<&Expr> {
+    match choice(e) {
+        Some((_, [a, b])) => [arms(a), arms(b)].concat(),
+        None => vec![e],
+    }
 }
 
 /// Whether `ty` indexes through the seeded row rather than a user `impl`:
@@ -399,31 +421,12 @@ impl Expansions {
         else {
             return Ok(None);
         };
-        let Some((_, root, path)) = crate::parser::place_steps(&p.place) else {
+        let Some(store) = stored_at(&p.place, rest, value, line) else {
             return Err(format!(
                 "line {line}: `{name}[..] = v` goes through an `atSet` projection whose \
                   result has no address \u{2014} a call result or a temporary. A projection \
                   returns a place: a binding, a field of one, or an element of one"
             ));
-        };
-        let mut path: Vec<Step> = path.into_iter().map(At::to_step).collect();
-        path.extend(rest.iter().cloned());
-        let (value, id, root) = (value.clone(), Id::NEW, root.to_string());
-        let store = match path.pop() {
-            Some(leaf) => Stmt::Store {
-                id,
-                name: root,
-                base: path,
-                leaf,
-                value,
-                line,
-            },
-            None => Stmt::Assign {
-                id,
-                name: root,
-                value,
-                line,
-            },
         };
         let mut out = temps;
         out.extend(p.prologue.iter().cloned());
@@ -532,6 +535,46 @@ impl Expansions {
     }
 }
 
+/// The store of `value` at the steps `rest` below `place`. Where an `if` picks
+/// the place, each arm stores into its own. `None` where a place has no address.
+fn stored_at(place: &Expr, rest: &[Step], value: &Expr, line: usize) -> Option<Stmt> {
+    if let Some((cond, [a, b])) = choice(place) {
+        let arm = |p| {
+            Some(Block {
+                id: Id::NEW,
+                stmts: vec![stored_at(p, rest, value, line)?],
+            })
+        };
+        return Some(Stmt::If {
+            id: Id::NEW,
+            cond: cond.clone(),
+            then_block: arm(a)?,
+            else_block: Some(arm(b)?),
+            line,
+        });
+    }
+    let (_, root, path) = crate::parser::place_steps(place)?;
+    let mut path: Vec<Step> = path.into_iter().map(At::to_step).collect();
+    path.extend(rest.iter().cloned());
+    let (value, id, name) = (value.clone(), Id::NEW, root.to_string());
+    Some(match path.pop() {
+        Some(leaf) => Stmt::Store {
+            id,
+            name,
+            base: path,
+            leaf,
+            value,
+            line,
+        },
+        None => Stmt::Assign {
+            id,
+            name,
+            value,
+            line,
+        },
+    })
+}
+
 /// The receiver's type key and its user projection named `method`; `None`
 /// for a builtin container, which indexes through the seeded row.
 fn member<'a>(
@@ -567,9 +610,17 @@ pub fn inline(
             f.name
         ));
     };
-    let place = place.clone();
+    let mut place = place.clone();
     stmts.pop();
     prologue.extend(stmts);
+    // A read names the place the `if` picks, as a `let` of it does. A write
+    // needs the place itself, so its site branches.
+    let reads = (f.params.first()).is_none_or(|p| p.capability != crate::ast::Capability::Modify);
+    if reads && choice(&place).is_some() {
+        let tmp = format!("{OPERAND}{tag}.@@");
+        prologue.push(Stmt::let_(tmp.clone(), place, line));
+        place = Expr::var(tmp, line);
+    }
     Ok(Projection { prologue, place })
 }
 
@@ -641,7 +692,7 @@ pub struct OptionalProjection {
 }
 
 /// Whether `e` calls anything, so running it may change what is read after it.
-fn calls(e: &Expr) -> bool {
+pub fn calls(e: &Expr) -> bool {
     let mut found = false;
     crate::ast::each_expr_in(e, &mut |e| {
         found |= matches!(e, Expr::Call { name, .. } if name != AT && name != ELEM);
@@ -1021,18 +1072,26 @@ pub(crate) fn positions(p: &mut Program) {
         else {
             continue;
         };
-        let mut at = e;
-        loop {
-            at = match at {
-                Expr::Field { expr, .. } => expr,
+        let mut left = vec![e];
+        while let Some(at) = left.pop() {
+            match at {
+                Expr::IfExpr {
+                    then_branch,
+                    else_branch,
+                    ..
+                } => {
+                    left.push(then_branch);
+                    left.extend(else_branch.as_deref_mut());
+                }
+                Expr::Field { expr, .. } => left.push(expr),
                 Expr::Call { name, args, .. } if args.len() == 2 && (name == AT || name == nth) => {
                     if name == nth {
                         *name = ELEM.to_string();
                     }
-                    &mut args[0]
+                    left.push(&mut args[0]);
                 }
-                _ => break,
-            };
+                _ => {}
+            }
         }
     }
 }
