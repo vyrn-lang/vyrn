@@ -202,7 +202,7 @@ protocol `{protocol}` states no theorem `{theorem}`: an impl proves only the the
 
 ## ImplHeadCollides
 
-`{head}` collides with `{prev}` (line {prev_line}): a call picks an impl of `{protocol}` by the type constructor, and by the operand where the protocol lets it differ, and the two answer one call; write one generic impl (`impl<T> {protocol} for {key}<T>`) to cover every instantiation
+`{head}` collides with `{prev}` (line {prev_line}): a call picks an impl of `{protocol}` by the type constructor, and by the operand where the protocol lets it differ, and the two answer one call; write one generic impl (`{whole}`) to cover every instantiation
 
 [Example](../compiler/vyrn-cli/tests/check/two_modules_cannot_implement_one_protocol_for_one_type.vyrn)
 

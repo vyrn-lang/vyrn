@@ -2478,6 +2478,10 @@ mod tests {
                 format!("Type::IntN {{ bits: {bits}, signed: {signed} }}")
             }
             Type::Param(p) => format!("Type::Param({p:?}.into())"),
+            t if let (Some(signed), Some((_, n))) = (t.open_int(), t.int_size()) => {
+                let p = n.as_param().expect("a size the table can spell");
+                format!("Type::sized({signed}, Norm::param({p:?}))")
+            }
             ref arr_ty if let Some(e) = arr_ty.array_of() => {
                 format!("Type::array({})", type_code(e))
             }
@@ -2558,7 +2562,7 @@ mod tests {
         pin_table("src/prelude/methods.rs", &fresh);
     }
 
-    const METHODS_HEADER: &str = "// Written by prelude::tests::the_method_table_is_fresh from the std homes.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse super::{Method, Spec};\nuse crate::ast::Type;\n\n#[rustfmt::skip]\npub static METHODS: &[Method] = &[\n";
+    const METHODS_HEADER: &str = "// Written by prelude::tests::the_method_table_is_fresh from the std homes.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse super::{Method, Spec};\nuse crate::ast::{Norm, Type};\n\n#[rustfmt::skip]\npub static METHODS: &[Method] = &[\n";
 
     /// Holds the table at `rel`, under the crate, to `fresh`; `VYRN_PIN=write`
     /// rewrites it.

@@ -203,6 +203,15 @@ pub fn served_keys(ty: &Type) -> impl Iterator<Item = Cow<'_, str>> {
     (type_key(ty).into_iter()).chain(sizes.iter().map(|k| Cow::Borrowed(*k)))
 }
 
+/// Whether `ty` is the number type `want`, or one of its sizes where `want` is
+/// `Int<N>` or `UInt<N>`.
+pub fn admits(want: &Type, ty: &Type) -> bool {
+    match want.open_int() {
+        Some(signed) => ty.int_size().is_some_and(|(s, _)| s == signed),
+        None => want == ty,
+    }
+}
+
 /// Whether an impl for the built-in type `ty` is one for the type keyed `key`.
 pub fn serves(ty: &Type, key: &str) -> bool {
     built_in_key(ty) == Some(key) || served_keys(ty).skip(1).any(|k| k == key)

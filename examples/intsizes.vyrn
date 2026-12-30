@@ -43,6 +43,27 @@ fn name<N: UInt32>(x: UInt<N>) -> String {
     return match x { 0 => "zero", 1 => "one", _ => "many" }
 }
 
+fn counts<N: UInt32>(x: UInt<N>) -> String {
+    return "\{x.clz()} \{x.ctz()} \{x.popcount()}"
+}
+
+// The type an impl fixes is read at the size of the argument.
+protocol Wraps {
+    type Item
+
+    fn wrapped(self) -> Item
+}
+
+impl<N: UInt32> Wraps for UInt<N> {
+    fn wrapped(self) -> Array<UInt<N>> { return [self] }
+}
+
+type Wrapped<x: Wraps> = x.Item
+
+fn put(x: UInt8, xs: Wrapped<x>) -> UInt8 { return xs[0] + x }
+
+fn squared<V: Mul<Other = V, Output = R>, R>(v: V) -> R { return v * v }
+
 fn main() -> Int64 {
     let a: UInt16 = 40000
     print(say(a))
@@ -60,6 +81,17 @@ fn main() -> Int64 {
     let w: Word = 7
     print(name(w))
     print(name(w - 6))
+    print(counts<8>(0)) // 8 8 0
+    print(counts<8>(40)) // 2 3 2
+    print(counts<16>(40)) // 10 3 2
+    print(counts<32>(40)) // 26 3 2
+    print(counts<64>(40)) // 58 3 2
+    let low: Int8 = -128
+    print("\{low.clz()} \{low.ctz()} \{low.popcount()}") // 0 7 1
+    let all: Int16 = -1
+    print("\{all.clz()} \{all.ctz()} \{all.popcount()}") // 0 0 16
+    print(put(3, UInt8(255).wrapped())) // 2
+    print(squared(UInt16(300))) // 24464
     let n: Int<64> = 5
     print(n + 1)
     return 0

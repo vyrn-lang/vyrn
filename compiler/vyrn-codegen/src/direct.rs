@@ -12586,21 +12586,30 @@ fn builtin_spec(
     Some((params.as_slice(), ins, ret))
 }
 
-/// A [`Spec::Unary`] row's instruction at the operand's type, or `None` at a type the row
-/// does not admit.
-fn unary_ins(name: &str, ty: &Type) -> Option<Instruction<'static>> {
+/// A [`Spec::Unary`] row's instructions at the operand's type, or `None` at a type the row
+/// does not admit. An integer of 8 or 16 bits is a 32-bit one here, whose bits above its
+/// size are its sign's: `clz` and `popcount` clear them, and a bit set at the size ends `ctz`.
+fn unary_ins(name: &str, ty: &Type) -> Option<Vec<Instruction<'static>>> {
     use Instruction::*;
-    let wide = matches!(ty, Type::Int | Type::IntN { bits: 64, .. });
-    let narrow = matches!(ty, Type::IntN { bits: 32, .. });
-    Some(match name {
-        "@clz" if narrow => I32Clz,
-        "@clz" if wide => I64Clz,
-        "@ctz" if narrow => I32Ctz,
-        "@ctz" if wide => I64Ctz,
-        "@popcount" if narrow => I32Popcnt,
-        "@popcount" if wide => I64Popcnt,
-        "@sqrt" if *ty == Type::Float => F64Sqrt,
-        "@sqrt" if *ty == Type::Float32 => F32Sqrt,
+    let bits = vyrn_frontend::validate::width(ty).map(|(bits, _)| i32::from(bits));
+    Some(match (name, bits) {
+        ("@clz", Some(64)) => vec![I64Clz],
+        ("@ctz", Some(64)) => vec![I64Ctz],
+        ("@popcount", Some(64)) => vec![I64Popcnt],
+        ("@clz", Some(32)) => vec![I32Clz],
+        ("@ctz", Some(32)) => vec![I32Ctz],
+        ("@popcount", Some(32)) => vec![I32Popcnt],
+        ("@clz", Some(n)) => vec![
+            I32Const((1 << n) - 1),
+            I32And,
+            I32Clz,
+            I32Const(32 - n),
+            I32Sub,
+        ],
+        ("@ctz", Some(n)) => vec![I32Const(1 << n), I32Or, I32Ctz],
+        ("@popcount", Some(n)) => vec![I32Const((1 << n) - 1), I32And, I32Popcnt],
+        ("@sqrt", _) if *ty == Type::Float => vec![F64Sqrt],
+        ("@sqrt", _) if *ty == Type::Float32 => vec![F32Sqrt],
         _ => return None,
     })
 }
@@ -14981,7 +14990,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     return unsupported(&format!("`{callee}` of `{ty}`"), line);
                 };
                 self.core_val(m, b, v, &ty, line)?;
-                b.ins(&ins);
+                for i in &ins {
+                    b.ins(i);
+                }
                 return Ok(ty);
             }
             // `x.copy()`: the operand at its own type, then the duplication it asks for. The
@@ -19105,9 +19116,15 @@ mod tests {
                     "`{name}` has a row and no instruction"
                 ),
                 Spec::Unary(admits) => {
-                    for t in admits {
+                    let sizes = |t: &Type| match t.open_int() {
+                        Some(s) => [8, 16, 32, 64]
+                            .map(|n| Type::sized(s, vyrn_frontend::ast::Norm::lit(n)))
+                            .to_vec(),
+                        None => vec![t.clone()],
+                    };
+                    for t in admits.iter().flat_map(sizes) {
                         assert!(
-                            unary_ins(name, t).is_some(),
+                            unary_ins(name, &t).is_some(),
                             "`{name}` has no instruction at `{t}`"
                         );
                     }

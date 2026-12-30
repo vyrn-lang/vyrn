@@ -1393,6 +1393,15 @@ fn check_accum_inner(
                     .take_while(|f| !std::ptr::eq(*f, imp))
                     .find(|f| !decl.is_some_and(|p| told_apart(p, f, imp)));
                 if let Some(first) = first {
+                    let open = [first, imp].into_iter().find(|i| i.ty.open_int().is_some());
+                    let whole = match open {
+                        Some(sizes) => render_impl_head(sizes),
+                        None => Hole::Parts(vec![
+                            Hole::Text(format!("impl<T> {} for ", imp.protocol)),
+                            Hole::Decl(key.to_string()),
+                            Hole::Text("<T>".into()),
+                        ]),
+                    };
                     out.push(cerr_at!(
                         imp.line,
                         imp.head_span(),
@@ -1400,7 +1409,7 @@ fn check_accum_inner(
                         head = render_impl_head(imp),
                         prev = render_impl_head(first),
                         prev_line = first.line,
-                        key = DeclName(&key),
+                        whole = whole,
                         protocol = imp.protocol
                     ));
                 }
@@ -4374,11 +4383,10 @@ impl<'a> Checker<'a> {
                     .map(|i| read(i, t)),
             );
         }
-        let of = |i: &&ImplBlock| {
-            i.protocol == protocol
-                && crate::types::built_in_key(&i.ty) == crate::types::built_in_key(&base)
-        };
-        if crate::prelude::built_in(protocol, &base) {
+        let key =
+            crate::types::built_in_key(&base).filter(|_| crate::prelude::built_in(protocol, &base));
+        if let Some(key) = key {
+            let of = |i: &&ImplBlock| i.protocol == protocol && crate::types::serves(&i.ty, key);
             let impls = crate::prelude::built_in_impls_of(protocol).iter();
             out.extend(impls.filter(of).map(|i| read(i, &base)));
         }
@@ -7798,9 +7806,10 @@ impl<'a> Checker<'a> {
         expected: Option<&Type>,
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
-        let want = expected.filter(|t| admits.contains(&self.base(t)));
+        let admitted = |t: &Type| admits.iter().any(|a| crate::types::admits(a, t));
+        let want = expected.filter(|t| admitted(&self.base(t)));
         let t = self.base(&self.expr(&args[0], scope, want, fn_ret)?);
-        if t == Type::Err || admits.contains(&t) {
+        if t == Type::Err || admitted(&t) {
             return Ok(t);
         }
         use crate::rules::Hole;

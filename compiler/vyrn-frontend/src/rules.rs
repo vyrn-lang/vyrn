@@ -388,10 +388,10 @@ rules! {
         "`{ty}`'s field `{field}` is private to the module that declares \
         `{ty}`, so this module cannot {verb} it: mark the field `export`, or \
         call a function `{ty}`'s module exports";
-    ImplHeadCollides { head, prev, prev_line, key, protocol }
+    ImplHeadCollides { head, prev, prev_line, whole, protocol }
         "`{head}` collides with `{prev}` (line {prev_line}): a call picks an impl of `{protocol}` \
         by the type constructor, and by the operand where the protocol lets it differ, \
-        and the two answer one call; write one generic impl (`impl<T> {protocol} for {key}<T>`) to \
+        and the two answer one call; write one generic impl (`{whole}`) to \
         cover every instantiation";
     ImplUnsupported { protocol, ty, why } "`impl {protocol} for {ty}` is not supported: {why}";
     NoMain {} "no `main` function found";

@@ -56,8 +56,8 @@
 - [std/icons](std/icons.md) — Inline SVG icons generated from a pinned Iconify collection, one function
 - [std/imports](std/imports.md) — The import block of a generated module.
 - [std/inline](std/inline.md) — Fixed-length inline arrays built from shorter ones, apart from `std/arrays` so
-- [std/int32](std/int32.md) — The home of `Int32`: its builtin methods, which the machine supplies.
-- [std/int64](std/int64.md) — The `impl Int64` block: `Int64.parse(s)` calls its functions with no
+- [std/int32](std/int32.md) — The home of `Int32`: its methods are those of every size, in `std/int64`.
+- [std/int64](std/int64.md) — The home of `Int64` and of the methods of every `Int<N>`. `Int64.parse(s)`
 - [std/io](std/io.md) — Standard output and standard error: `print` and `printError` write a value and a newline.
 - [std/json](std/json.md) — The JSON value tree and its canonical writer.
 - [std/json5](std/json5.md) — A JSON5 reader that builds the `Json` tree of `std/json`.
@@ -117,8 +117,8 @@
 - [std/ui](std/ui.md) — File-based routing as a generator: `pages(dir)` scans a
 - [std/ui.editor](std/ui.editor.md) — Editor support for the `.vyx` pages `std/ui` claims.
 - [std/uikit](std/uikit.md) — What the components in `std/uikit` share, and the folder itself.
-- [std/uint32](std/uint32.md) — The home of `UInt32`: its builtin methods, which the machine supplies.
-- [std/uint64](std/uint64.md) — The home of `UInt64`: its builtin methods, which the machine supplies.
+- [std/uint32](std/uint32.md) — The home of `UInt32`: its methods are those of every size, in `std/uint64`.
+- [std/uint64](std/uint64.md) — The home of `UInt64` and of the methods of every `UInt<N>`, which the machine
 - [std/uuid](std/uuid.md) — UUIDs (RFC 9562): random ids, ids that sort by the time they were made, and
 - [std/viewstate](std/viewstate.md) — The state of the components a view shows, which outlives each render of it.
 - [std/von](std/von.md) — VON, Vyrn Object Notation, Vyrn's literal grammar saved to a file.
