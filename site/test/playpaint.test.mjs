@@ -12,19 +12,16 @@ const index = (await read("out/index.html")).toString("utf8");
 
 const unescape = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
 
-// Each code line of the landing page's cards, as site/app/hl.vyrn coloured it at export.
-// A hint line (`vx-js`) is markup, not code, and a line holding a clickable word nests the scene's span.
-const lines = [...index.matchAll(/<div class="(vx-line[^"]*)"[^>]*>((?:(?!<\/div>).)*)<\/div>/g)]
-  .filter((m) => !m[1].includes("vx-js") && !m[2].includes("data-op"))
-  .map((m) => m[2]);
+// Each program of the main page, as site/app/hl.vyrn coloured it at export.
+const programs = [...index.matchAll(/<pre class="code"[^>]*>(.*?)<\/pre>/gs)].map((m) => m[1]);
 
-test("the landing page's cards are coloured by the highlighter", () => {
-  assert.ok(lines.length >= 15, `found ${lines.length} card lines`);
-  assert.ok(lines.some((l) => l.includes('<span class="f">')), "no function name is marked");
+test("the main page's programs are coloured by the highlighter", () => {
+  assert.ok(programs.length >= 4, `found ${programs.length} programs`);
+  for (const p of programs) assert.ok(p.includes('<span class="f">'), "no function name is marked");
 });
 
-test("the playground colours every card line as the landing page does", () => {
-  for (const html of lines) {
+test("the playground colours every program as the main page does", () => {
+  for (const html of programs) {
     const src = unescape(html.replace(/<[^>]*>/g, ""));
     assert.equal(highlight(src, play.tokens(src, "vyrn").spans).replace(/\n$/, ""), html, src);
   }

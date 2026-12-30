@@ -1,7 +1,7 @@
 /// The pictures of `site/pictures.von`, as HTML in the site's own colours and as Markdown.
 import { von } from "std/content"
 import { document } from von("../pictures.von")
-import { Bar, Bars, BarSet, Box, Flow, Life, Line, Lives, Picture, Shape, Stage } from "./shape"
+import { Bar, Bars, BarSet, Box, Flow, HeapBlock, Life, Line, Lives, Picture, Shape, Stage, Store, Stores } from "./shape"
 import { lineHtml, pageHtml } from "./markdown"
 import { siteLink } from "./say"
 import { escapeHtml } from "./code"
@@ -33,6 +33,7 @@ export fn pictureHtml(id: String, caption: String) -> String {
         Bars(sets) => barsHtml(sets),
         Lives(steps, lives) => livesHtml(steps, lives),
         Flow(stages) => flowHtml(stages),
+        Stores(rows) => storesHtml(rows),
     }
     return "<figure class=\"pic\">\{drawn}<figcaption>\{lineHtml(caption, siteLink)}</figcaption></figure>"
 }
@@ -43,6 +44,7 @@ export fn pictureMarkdown(id: String, caption: String) -> String {
         Bars(sets) => barsText(sets),
         Lives(steps, lives) => livesText(steps, lives),
         Flow(stages) => flowText(stages),
+        Stores(rows) => storesText(rows),
     }
     return "\{caption}\n\n\{said}\n"
 }
@@ -63,26 +65,35 @@ fn longest(bars: Array<Bar>) -> Int64 {
     return most
 }
 
-/// The shortest time of a set has the accent.
 fn barsHtml(sets: Array<BarSet>) -> String {
     let mut out = "<div class=\"pic-bars\">"
     for s in sets {
-        let most = longest(s.bars)
-        let mut least = most
-        for bar in s.bars {
-            if bar.micros < least {
-                least = bar.micros
-            }
-        }
-        out = out + "<div class=\"set\"><p>\{lineHtml(s.label, siteLink)}</p><ul>"
-        for bar in s.bars {
-            let best = if bar.micros == least { " class=\"best\"" } else { "" }
-            let share = toFixed(Float64(bar.micros) / Float64(most), 4)
-            out = out + "<li\{best}><span>\{escapeHtml(bar.label)}</span><span class=\"track\"><i style=\"--w:\{share}\"></i><b>\{millis(bar.micros)}</b></span></li>"
-        }
-        out = out + "</ul></div>"
+        out = out + "<div class=\"set\"><p>\{lineHtml(s.label, siteLink)}</p>\{barList(s.bars)}</div>"
     }
     return out + "</div>"
+}
+
+/// One set of bars without a label.
+export fn barsOf(bars: Array<Bar>) -> String {
+    return "<div class=\"pic-bars\">\{barList(bars)}</div>"
+}
+
+/// The shortest time has the accent.
+fn barList(bars: Array<Bar>) -> String {
+    let most = longest(bars)
+    let mut least = most
+    for bar in bars {
+        if bar.micros < least {
+            least = bar.micros
+        }
+    }
+    let mut out = "<ul>"
+    for bar in bars {
+        let best = if bar.micros == least { " class=\"best\"" } else { "" }
+        let share = toFixed(Float64(bar.micros) / Float64(most), 4)
+        out = out + "<li\{best}><span>\{escapeHtml(bar.label)}</span><span class=\"track\"><i style=\"--w:\{share}\"></i><b>\{millis(bar.micros)}</b></span></li>"
+    }
+    return out + "</ul>"
 }
 
 fn barsText(sets: Array<BarSet>) -> String {
@@ -147,6 +158,46 @@ fn flowText(stages: Array<Stage>) -> String {
         let by = if s.by.byteLength > 0 { "\{s.by} to " } else { "" }
         out = out + "\{n}. \{by}\{String.join(boxes, " or ")}\n"
         n = n + 1
+    }
+    return out
+}
+
+fn cellsHtml(cells: Array<Line>, class: String) -> String {
+    let mut out = "<span class=\"\{class}\">"
+    for c in cells {
+        out = out + "<span>\{lineHtml(c, siteLink)}</span>"
+    }
+    return out + "</span>"
+}
+
+/// A row for each variable. A screen reader gets the list.
+fn storesHtml(rows: Array<Store>) -> String {
+    let mut out = "<div class=\"sr-only\">\{pageHtml(storesText(rows), siteLink)}</div>"
+    out = out + "<div class=\"pic-stores\" aria-hidden=\"true\">"
+    out = out + "<p class=\"head\"><span>Type</span><span>In the variable</span><span>On the heap</span></p>"
+    for r in rows {
+        out = out + "<div class=\"store\"><b>\{lineHtml(r.name, siteLink)}</b>\{cellsHtml(r.cells, "own")}<span class=\"blocks\">"
+        for b in r.blocks {
+            out = out + cellsHtml(b.cells, "heap")
+        }
+        if r.blocks.length == 0 {
+            out = out + "<i>nothing</i>"
+        }
+        out = out + "</span></div>"
+    }
+    return out + "</div>"
+}
+
+fn cellsText(cells: Array<Line>) -> String {
+    return String.join(cells.map(c -> c.toString()), ", ")
+}
+
+fn storesText(rows: Array<Store>) -> String {
+    let mut out = ""
+    for r in rows {
+        let blocks = r.blocks.map(b -> cellsText(b.cells))
+        let heap = if blocks.length == 0 { "nothing" } else { String.join(blocks, "; then ") }
+        out = out + "- \{r.name}: in the variable \{cellsText(r.cells)}; on the heap \{heap}\n"
     }
     return out
 }

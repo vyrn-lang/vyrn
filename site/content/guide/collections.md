@@ -2,7 +2,7 @@
 title: "Arrays and maps"
 description: "Arrays that grow, sorting and filtering, small arrays, maps with your own types as keys, sets and queues."
 group: "The memory model"
-order: 2
+order: 3
 ---
 
 ## Arrays {#arrays}
