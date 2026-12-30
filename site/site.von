@@ -179,7 +179,7 @@ Site {
         PageRow {
             path: "/benchmarks",
             title: "Benchmarks — Vyrn",
-            description: "The Benchmarks Game programs against C, Rust, node and bun, with peak memory, the raw table, and a named cause under every deviation.",
+            description: "Nineteen programs against C, Rust, node and bun, with peak memory, the raw table, and a named cause under every deviation.",
             landing: true,
             place: None,
         },

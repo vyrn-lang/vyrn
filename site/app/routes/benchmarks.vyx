@@ -21,7 +21,7 @@ fn programTabs(panels: Array<Panel>) -> Array<Tab> {
 <main class="page benchpage">
     <section class="hero benchhero">
         <h1 class="display">Benchmarks</h1>
-        <p class="lede">The Benchmarks Game programs in Vyrn, C, Rust and JavaScript, run on one machine.</p>
+        <p class="lede">Nineteen programs in Vyrn, C, Rust and JavaScript, run on one machine.</p>
         <p class="pkgmeta">{{ benchMachine() }} · p50 and p99 of {{ benchRuns() }} runs</p>
     </section>
 

@@ -784,7 +784,7 @@ export fn envRows() -> Array<Array<String>> {
 
 test "the record still has the shape this reader cuts" {
     loadCells()
-    assertEq(cells.length, 70)
+    assertEq(cells.length, 131)
     for p in listed() {
         assert(p50Of(p.key, "vyrn-native") > 0)
     }
@@ -836,7 +836,7 @@ test "the normalized figures are the ones the record computes" {
 
 test "a panel is the whole of what is known about one program" {
     let panels = axisPanels()
-    assertEq(panels.length, 10)
+    assertEq(panels.length, 19)
     for p in panels {
         assert(p.lanes.length >= 5)
         assert(p.verdict.byteLength > 0)
@@ -1042,7 +1042,7 @@ test "a row with nothing to explain explains nothing" {
         assert(!p.cause.contains("Not a deviation"))
         assert(!p.cause.contains("noise band"))
     }
-    assertEq(silent, 2)
+    assertEq(silent, 3)
     for p in axisPanels() {
         if p.verdict == "a deviation" {
             assert(p.cause.byteLength > 40)
