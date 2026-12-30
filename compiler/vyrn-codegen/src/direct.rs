@@ -4921,10 +4921,18 @@ impl<'p> Fn_<'_, 'p> {
     /// alone where `key` is a `for` whose elements all left through the loop variable
     /// ([`Cx::loop_buffer_only`]).
     fn rel_owed(&mut self, key: NodeId, ty: &Type, line: usize) -> Result<Option<Rel>, String> {
-        let buffer = self.cx.loop_buffer_only(key);
-        Ok(self
-            .rel_for(ty, line)?
-            .map(|r| if buffer { Rel::Word } else { r }))
+        if !self.cx.loop_buffer_only(key) {
+            return self.rel_for(ty, line);
+        }
+        let t = self.cx.resolve(ty);
+        Ok(match t.as_intrinsic() {
+            Some((Intrinsic::ArrayN, ..)) => None,
+            Some((Intrinsic::SmallArray, ..)) => {
+                let l = self.cx.layout(&t, line)?;
+                Some(Rel::Buffers(vec![l.fields[small_array::DATA]]))
+            }
+            _ => Some(Rel::Word),
+        })
     }
 
     /// How a value of `ty` is reclaimed, or `None` for one that owns no heap: the
