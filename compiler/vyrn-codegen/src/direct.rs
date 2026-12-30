@@ -12214,9 +12214,25 @@ impl<'p> Fn_<'_, 'p> {
             b.ins(&Instruction::Call(self.cx.rt.bounded_push));
             b.ins(&Instruction::Drop);
         } else if len > 0 {
-            dest.addr(b, l.fields[bounded_array::INLINE]);
-            self.core_val(m, b, v, &from, line)?;
-            b.copy(self.extent(inner, len, line)?);
+            let bytes = self.extent(inner, len, line)?;
+            let to = l.fields[bounded_array::INLINE];
+            if bytes <= WORDS && bytes % 8 == 0 {
+                // A literal was just stored a word at a time, and a wider read of it waits for
+                // those stores.
+                let src = b.local(ValType::I32);
+                self.core_val(m, b, v, &from, line)?;
+                b.ins(&Instruction::LocalSet(src));
+                for k in (0..bytes).step_by(8) {
+                    let to = dest.base(b, to + k);
+                    b.ins(&Instruction::LocalGet(src));
+                    b.ins(&Instruction::I64Load(at(k)));
+                    b.ins(&Instruction::I64Store(at(to)));
+                }
+            } else {
+                dest.addr(b, to);
+                self.core_val(m, b, v, &from, line)?;
+                b.copy(bytes);
+            }
         }
         dest.addr(b, 0);
         self.dest_used = used;
@@ -12306,6 +12322,9 @@ impl<'p> Fn_<'_, 'p> {
         self.fixed_elems(m, b, slots, inner, parts, line)
     }
 }
+
+/// The most bytes a literal moves a word at a time ([`Fn_::bounded`]).
+const WORDS: u32 = 64;
 
 /// Writes the length of a `BoundedArray` at `dest`.
 fn bounded_len(b: &mut Frame, dest: Dest, l: &Layout, len: usize) {
