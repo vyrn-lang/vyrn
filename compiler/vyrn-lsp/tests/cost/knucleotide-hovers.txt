@@ -29,7 +29,7 @@
 38 ⇒
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22file%3A///home/user/vyrn/examples/knucleotide.vyrn%22%2C38%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C38%5D)
 
 39 ↗
 **↗ Allocates when it runs out of room, in 2 nested loops**
@@ -50,7 +50,7 @@ Fix: `reserve` the room before the loop
 58 ⇒
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22file%3A///home/user/vyrn/examples/knucleotide.vyrn%22%2C58%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C58%5D)
 
 60 ↗
 **↗ Allocates when it runs out of room, in a loop**
@@ -78,24 +78,24 @@ Fix: `reserve` the room before the loop
 71 ⇒²
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22file%3A///home/user/vyrn/examples/knucleotide.vyrn%22%2C71%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C71%5D)
 
 73 ⇒²
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22file%3A///home/user/vyrn/examples/knucleotide.vyrn%22%2C73%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C73%5D)
 
 73 ⇒
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22file%3A///home/user/vyrn/examples/knucleotide.vyrn%22%2C73%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C73%5D)
 
 73 ?
 **? Checked when this runs, in a loop**
 
 Can't prove this value >= 0
 
-[Show full reason](command:vyrn._showWhy?%5B%22file%3A///home/user/vyrn/examples/knucleotide.vyrn%22%2C73%5D)
+[Show full reason](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C73%5D)
 
 73 ↗
 **↗ Allocates when it runs out of room, in a loop**
@@ -109,7 +109,7 @@ Fix: `reserve` the room before the loop
 74 ⇒²
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22file%3A///home/user/vyrn/examples/knucleotide.vyrn%22%2C74%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C74%5D)
 
 76 ⊞
 **⊞ Allocates memory**
@@ -128,17 +128,17 @@ Fix: `reserve` the room before the loop
 84 ⇒
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22file%3A///home/user/vyrn/examples/knucleotide.vyrn%22%2C84%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C84%5D)
 
 92 ⇒²
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22file%3A///home/user/vyrn/examples/knucleotide.vyrn%22%2C92%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C92%5D)
 
 93 ⇒
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22file%3A///home/user/vyrn/examples/knucleotide.vyrn%22%2C93%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C93%5D)
 
 93 ⊞
 **⊞ Allocates memory**
@@ -178,7 +178,7 @@ Fix: `reserve` the room before the loop
 102 ⇒
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22file%3A///home/user/vyrn/examples/knucleotide.vyrn%22%2C102%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C102%5D)
 
 107 ↗
 **↗ Allocates when it runs out of room, in a loop**
@@ -192,7 +192,7 @@ Fix: `reserve` the room before the loop
 115 ⇒
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22file%3A///home/user/vyrn/examples/knucleotide.vyrn%22%2C115%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C115%5D)
 
 116 ⊞
 **⊞ Allocates memory, in a loop**
@@ -211,17 +211,17 @@ Fix: `reserve` the room before the loop
 135 ⇒
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22file%3A///home/user/vyrn/examples/knucleotide.vyrn%22%2C135%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C135%5D)
 
 136 ⇒²
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22file%3A///home/user/vyrn/examples/knucleotide.vyrn%22%2C136%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C136%5D)
 
 136 ⇒
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22file%3A///home/user/vyrn/examples/knucleotide.vyrn%22%2C136%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C136%5D)
 
 136 ↗
 **↗ Allocates when it runs out of room, in a loop**
@@ -235,7 +235,7 @@ Fix: `reserve` the room before the loop
 156 ⇒
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22file%3A///home/user/vyrn/examples/knucleotide.vyrn%22%2C156%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C156%5D)
 
 157 ⊞
 **⊞ Allocates memory, in a loop**
