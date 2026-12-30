@@ -1416,7 +1416,7 @@ impl Step {
                     ("other", block(other)),
                 ],
             ),
-            Step::Loop(body) => record("Repeat", vec![("body", block(body))]),
+            Step::Loop(body) => record("Cycle", vec![("body", block(body))]),
             Step::Break => record("Leave", vec![]),
             Step::Continue => record("Again", vec![]),
             Step::Return(v) => record("Return", vec![("value", maybe(v.map(at)))]),

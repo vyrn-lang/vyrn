@@ -103,7 +103,7 @@ export type Call = { export callee: Int64, export to: Option<Int64>, export args
 export type If = { export holds: Int64, export then: Array<Row>, export other: Array<Row> }
 
 /// Repeats `body` until a `Leave` or a `Return` leaves it.
-export type Repeat = { export body: Array<Row> }
+export type Cycle = { export body: Array<Row> }
 export type Leave = {}
 export type Again = {}
 export type Return = { export value: Option<Int64> }
@@ -111,10 +111,10 @@ export type Return = { export value: Option<Int64> }
 /// Ends this run of the entry: a check failed. The program finds out which.
 export type Fail = {}
 
-export type Action = Const | Unary | Binary | Convert | Count | Load | Store | Join | Set | Call | If | Repeat | Leave | Again | Return | Fail
+export type Action = Const | Unary | Binary | Convert | Count | Load | Store | Join | Set | Call | If | Cycle | Leave | Again | Return | Fail
 
 /// One step and the source line it comes from. A `Leave`, an `Again`, a `Return` and a `Fail`
-/// are the last row of their block, and so is an `If` or a `Repeat` no path leaves at its end.
+/// are the last row of their block, and so is an `If` or a `Cycle` no path leaves at its end.
 export type Row = { export line: Int64, export does: Action }
 
 export type Func = { export name: String, export file: String, export result: Option<Kind>, export params: Array<Param>, export values: Array<Value>, export rows: Array<Row> }

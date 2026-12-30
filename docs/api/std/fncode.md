@@ -285,10 +285,10 @@ or an array per parameter.
 type If = { holds: Int64, then: Array<Row>, other: Array<Row> }
 ```
 
-## Repeat
+## Cycle
 
 ```vyrn
-type Repeat = { body: Array<Row> }
+type Cycle = { body: Array<Row> }
 ```
 
 Repeats `body` until a `Leave` or a `Return` leaves it.
@@ -322,7 +322,7 @@ Ends this run of the entry: a check failed. The program finds out which.
 ## Action
 
 ```vyrn
-type Action = Const | Unary | Binary | Convert | Count | Load | Store | Join | Set | Call | If | Repeat | Leave | Again | Return | Fail
+type Action = Const | Unary | Binary | Convert | Count | Load | Store | Join | Set | Call | If | Cycle | Leave | Again | Return | Fail
 ```
 
 ## Row
@@ -332,7 +332,7 @@ type Row = { line: Int64, does: Action }
 ```
 
 One step and the source line it comes from. A `Leave`, an `Again`, a `Return` and a `Fail`
-are the last row of their block, and so is an `If` or a `Repeat` no path leaves at its end.
+are the last row of their block, and so is an `If` or a `Cycle` no path leaves at its end.
 
 ## Func
 

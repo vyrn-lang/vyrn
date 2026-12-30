@@ -6,7 +6,7 @@
 /// parameter, where an array's is its length and the last is the first lane, then the number of
 /// lanes, then a word a lane makes 1 where it fails a check. `Gpu` of `std/gpu` runs it.
 
-import { Plus, And, BinaryOp, BoolKind, Leave, ByArray, ByPlace, ByValue, Call, Const, Again, Convert, Quotient, Equal, Fail, Float32Kind, CheckedCode, If, IntKind, Join, Kind, LessEqual, Count, Load, Repeat, Less, Times, Unequal, Negate, Not, Or, Remainder, Return, Row, Set, ShiftLeft, ShiftRight, Action, Store, Minus, Translation, Unary, UnaryOp, Value, Xor, Binary, refused, translation } from "std/fncode"
+import { Plus, And, BinaryOp, BoolKind, Leave, ByArray, ByPlace, ByValue, Call, Const, Again, Convert, Quotient, Equal, Fail, Float32Kind, CheckedCode, If, IntKind, Join, Kind, LessEqual, Count, Load, Cycle, Less, Times, Unequal, Negate, Not, Or, Remainder, Return, Row, Set, ShiftLeft, ShiftRight, Action, Store, Minus, Translation, Unary, UnaryOp, Value, Xor, Binary, refused, translation } from "std/fncode"
 
 /// The lanes of one group, the groups in one row of a dispatch, and the buffers one kernel
 /// binds: the most each device allows.
@@ -805,7 +805,7 @@ impl Frame {
                 }
                 return self.meet(end, first || second)
             }
-            Repeat(body) => {
+            Cycle(body) => {
                 let head = m.id()
                 let first = m.id()
                 let again = m.id()
@@ -921,7 +921,7 @@ fn madeBy(does: Action) -> Int64 {
         Store(_, _, _) => -1,
         Join(_, _, _, _) => -1,
         If(_, _, _) => -1,
-        Repeat(_) => -1,
+        Cycle(_) => -1,
         Leave => -1,
         Again => -1,
         Return(_) => -1,
@@ -941,7 +941,7 @@ fn refuseFloats(m: modify Module, code: CheckedCode, at: Int64, rows: Array<Row>
                 refuseFloats(m, code, at, then)
                 refuseFloats(m, code, at, other)
             }
-            Repeat(body) => { refuseFloats(m, code, at, body) }
+            Cycle(body) => { refuseFloats(m, code, at, body) }
             Const(_, _) => {}
             Unary(_, _, _) => {}
             Binary(_, _, _, _) => {}
@@ -1068,7 +1068,7 @@ fn findTotals(code: CheckedCode, at: Int64, arrays: Array<Int64>, rows: Array<Ro
                 findTotals(code, at, arrays, then, totals)
                 findTotals(code, at, arrays, other, totals)
             }
-            Repeat(body) => { findTotals(code, at, arrays, body, totals) }
+            Cycle(body) => { findTotals(code, at, arrays, body, totals) }
             Call(callee, _, args) => {
                 let mut given: Array<Int64> = []
                 for i in 0..args.length {
