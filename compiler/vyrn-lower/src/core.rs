@@ -2049,7 +2049,8 @@ struct Frame {
     /// The owning temporaries evaluated for a consumer that has not run yet,
     /// which a `?` in a later operand releases on its failure exit
     /// ([`Builder::leave_try`]). An `rhs` and a join arm truncate it to its
-    /// length at entry; a statement and a lambda frame start it empty.
+    /// length at entry, and so does a statement: one of an inlined projection
+    /// runs inside an expression. A lambda frame starts it empty.
     held: Vec<Name>,
     /// The check `rhs` owes a record literal of a validated type, with its
     /// line: [`Builder::bind`] states it after the literal's row.
@@ -2877,10 +2878,10 @@ impl<'a> Builder<'a> {
             self.stmt(s, out)?;
         }
         let cond = self.read_val(&p.miss, out)?;
-        // The true edge is the miss: the source's `else`, the plan's edge 1.
+        // The true edge is the miss: the source's `else`, the branch's edge 0.
         let mut miss = Vec::new();
         self.block(else_block, &mut miss)?;
-        self.edge_drops(sid, 1, &mut miss)?;
+        self.edge_drops(sid, 0, &mut miss)?;
         let mut hit = Vec::new();
         let mark = self.frame.scope.len();
         for s in &p.hit {
@@ -2901,7 +2902,7 @@ impl<'a> Builder<'a> {
             }
         }
         self.block(then_block, &mut hit)?;
-        self.edge_drops(sid, 0, &mut hit)?;
+        self.edge_drops(sid, 1, &mut hit)?;
         self.frame.scope.truncate(mark);
         out.push(St::If {
             cond,
@@ -4351,11 +4352,11 @@ impl<'a> Builder<'a> {
     }
 
     fn stmt(&mut self, s: &'a Stmt, out: &mut Vec<St>) -> Result<(), Gap> {
-        let held = std::mem::take(&mut self.frame.held);
+        let held = self.frame.held.len();
         let outer = std::mem::replace(&mut self.frame.stmt, s.id());
         let r = self.stmt_rows(s, out);
         self.frame.stmt = outer;
-        self.frame.held = held;
+        self.frame.held.truncate(held);
         r?;
         match self.frame.owed.take() {
             Some((to, line)) => gap_d("an unbound check of a record refinement type", &to, line),
@@ -4430,16 +4431,20 @@ impl<'a> Builder<'a> {
         };
         let global = self.in_module_state(read);
         let union = annotation.filter(|t| self.crosses(&ty, t));
+        let operand = name.starts_with(vyrn_frontend::project::OPERAND);
         if check.is_none()
             && union.is_none()
             && !copied
-            && (global || !matches!(read, Expr::Var { .. }))
+            && (global || operand && moved || !matches!(read, Expr::Var { .. }))
             && is_place_read(read)
             && !self.forces(read)
         {
             let mark = self.frame.after.len();
             let place = self.place(read, out)?;
             let n = self.name(name, ty.clone(), false, line);
+            if operand {
+                self.body.names[n.index()].path = self.reader_path(read);
+            }
             let rhs = Rhs::Read(place);
             self.body.names[n.index()].not_owned =
                 self.report_reason(&rhs, &ty, false, false, self.lends(read));
@@ -4845,7 +4850,23 @@ impl<'a> Builder<'a> {
             } => {
                 let invariant = (invariant.as_ref()).and_then(|e| self.invariant(e, body, *line));
                 let mut l = Vec::new();
-                let c = self.condition(cond, "while", *line, &mut l)?;
+                let scope = self.frame.scope.len();
+                let mut c = self.condition(cond, "while", *line, &mut l)?;
+                // What the condition binds ends before the branch on it.
+                let binds = |(_, n): &(String, Name)| self.body.names[n.index()].releases;
+                if self.frame.scope[scope..].iter().any(binds) {
+                    let res = self.temp(Type::Bool, *line);
+                    l.push(stored_in(res, c, *line));
+                    c = Val::Name(res);
+                    self.drops_at(Exit::Block, sid, &mut l)?;
+                    let body = std::mem::take(&mut l);
+                    l.push(St::Block {
+                        site: sid,
+                        body,
+                        region: false,
+                    });
+                }
+                self.frame.scope.truncate(scope);
                 // The condition's exit is a `break` keyed by the loop's node,
                 // so the join after the loop states its drops (Rule N).
                 let mut stop = Vec::new();
@@ -5488,30 +5509,28 @@ impl<'a> Builder<'a> {
             return Ok(());
         };
         for row in ers.iter().filter(|r| r.edge == edge) {
-            let EdgeRow { name, holes, .. } = row;
+            let EdgeRow {
+                name, path, holes, ..
+            } = row;
             // `d.line`: a sub-place the other edge took, released on this one
             // as a take into a temporary dropped at once, so the kernel sees
             // the hole.
-            let mut parts = name.split('.');
-            let root = parts.next().unwrap_or_default();
             // The innermost of the spelling may be the arm's own binder.
             let owed = |n: &Name| self.body.names[n.index()].hides == row.hides;
-            let Some(n) = self.bound_as(root).find(owed) else {
+            let Some(n) = self.bound_as(name).find(owed) else {
                 return gap_d("an edge release of a name out of scope", name, 0);
             };
             let mut place = Place::Name(n);
             let mut ty = self.body.names[n.index()].ty.clone();
-            let mut sub = false;
-            for f in parts {
+            for f in path {
                 ty = self.field_ty(&ty, f, 0)?;
-                place = Place::Field(Box::new(place), f.to_string());
-                sub = true;
+                place = Place::Field(Box::new(place), f.clone());
             }
             let at = Site::Edge(join, edge);
-            if sub {
+            if !path.is_empty() {
                 let t = self.temp(ty, self.body.names[n.index()].line);
                 // Spelled as the sub-place, so a reader gets the row's name.
-                self.body.names[t.index()].source = name.clone();
+                self.body.names[t.index()].source = format!("{name}.{}", path.join("."));
                 out.push(St::Let(t, Rhs::Take(place)));
                 out.push(St::Drop(t, at, 0, None));
             } else {
@@ -6646,8 +6665,9 @@ impl<'a> Builder<'a> {
             };
             self.frame.held.truncate(held);
             let mut body = Vec::new();
-            let mark = self.frame.scope.len();
+            let alias = self.frame.scope.len();
             self.alias(&arm.alias);
+            let mark = self.frame.scope.len();
             match (&arm.body, res) {
                 (ArmBody::Expr(e), Some(res)) => {
                     let v = self.val(e, &mut body)?;
@@ -6669,16 +6689,22 @@ impl<'a> Builder<'a> {
             if let Some((_, site)) = cond {
                 self.edge_drops(site, 0, &mut body)?;
             }
-            self.frame.scope.truncate(mark);
-            chain.push((test, cond, body));
+            // What the arm's value binds ends at the edge that runs it, which
+            // for the last arm is stated below.
+            let binds = self.frame.scope.split_off(mark);
+            self.frame.scope.truncate(alias);
+            chain.push((test, cond, body, binds));
         }
+        let mark = self.frame.scope.len();
         let mut rest = Vec::new();
-        for (mut test, cond, body) in chain.into_iter().rev() {
+        for (mut test, cond, body, binds) in chain.into_iter().rev() {
             let Some((cond, site)) = cond else {
                 rest = body;
+                self.frame.scope.extend(binds);
                 continue;
             };
             self.edge_drops(site, 1, &mut rest)?;
+            self.frame.scope.truncate(mark);
             test.push(St::If {
                 cond,
                 then: body,
@@ -8264,7 +8290,7 @@ impl<'a> Builder<'a> {
     /// its key. Captures are borrowed inputs and parameters are `read`.
     /// The plan keys its bindings' rows by the lambda's nodes
     /// under the enclosing function's id. An expression body is a `return`
-    /// at no site, so a name still held there is refused, not placed.
+    /// at the expression.
     fn lambda_frame(&mut self, e: &'a Expr, caps: &[Val]) -> Result<String, Gap> {
         let Expr::Lambda {
             params,
@@ -8409,13 +8435,7 @@ impl<'a> Builder<'a> {
             LambdaBody::Expr(x) => self.val(x, &mut stmts).and_then(|v| {
                 let ret = self.frame.ret.clone();
                 let v = self.fit(v, ret.as_ref(), *line, &mut stmts)?;
-                stmts.push(St::Return {
-                    value: Some(v),
-                    site: NodeId::NONE,
-                    is_try: false,
-                    line: *line,
-                });
-                Ok(())
+                self.return_exit(Some(v), x.id(), *line, &mut stmts)
             }),
         };
         cut(&mut stmts);
@@ -8990,26 +9010,17 @@ impl<'a> Builder<'a> {
         out: &mut Vec<St>,
     ) -> Result<Rhs, Gap> {
         let res = self.temp(Type::Bool, line);
-        let store = |value| St::Store {
-            place: Place::Name(res),
-            value,
-            old: Old::Nothing,
-            line,
-            col: 0,
-            site: Site::None,
-            releases: false,
-            holes: Vec::new(),
-        };
+        let store = |value| stored_in(res, value, line);
         // The left operand runs where the expression does, and the emitter
         // drains its temporaries at the operator (`Fn_::binary`).
         self.frame.drain += 1;
         let cond = self.read_val(lhs, out)?;
-        let mark = self.frame.after.len();
+        let (mark, scope) = (self.frame.after.len(), self.frame.scope.len());
         let mut taken = Vec::new();
         let v = self.read_val(rhs, &mut taken)?;
         taken.push(store(v));
         // The right operand's temporaries are released on its edge, the only
-        // path that evaluates it.
+        // path that evaluates it, and what it binds ends there.
         self.drop_since(mark, &mut taken);
         self.frame.drain -= 1;
         let decided = vec![store(Val::Lit(Lit::Bool(op == BinOp::Or)))];
@@ -9020,6 +9031,7 @@ impl<'a> Builder<'a> {
         };
         self.edge_drops(site, 0, &mut then)?;
         self.edge_drops(site, 1, &mut els)?;
+        self.frame.scope.truncate(scope);
         out.push(St::If {
             cond,
             then,
@@ -9456,6 +9468,7 @@ impl<'a> Builder<'a> {
                 let mark = self.body.names.len();
                 let held = self.frame.held.len();
                 let mut t = Vec::new();
+                let scope = self.frame.scope.len();
                 let tv = self.val(then_branch, &mut t)?;
                 let tv = self.fit(tv, Some(&ty), *line, &mut t)?;
                 let mut aliased = self.alias_out(then_branch, &tv, mark);
@@ -9471,6 +9484,7 @@ impl<'a> Builder<'a> {
                     holes: Vec::new(),
                 });
                 self.edge_drops(site, 0, &mut t)?;
+                self.frame.scope.truncate(scope);
                 let mut f = Vec::new();
                 self.frame.held.truncate(held);
                 match else_branch {
@@ -9490,6 +9504,7 @@ impl<'a> Builder<'a> {
                             holes: Vec::new(),
                         });
                         self.edge_drops(site, 1, &mut f)?;
+                        self.frame.scope.truncate(scope);
                         self.join_borrows(res, &[then_v, else_v]);
                         if let Some(a) = aliased {
                             self.frame.loop_aliased.insert(res, a);
@@ -11678,7 +11693,9 @@ fn plan_holes(holes: &[String]) -> Vec<String> {
 /// Adds `row` to the releases of a join where it has none of the same binding,
 /// sub-place and edge, and says whether it did.
 fn owe_edge(rows: &mut Vec<EdgeRow>, row: EdgeRow) -> bool {
-    let same = |r: &EdgeRow| (&r.name, r.hides, r.edge) == (&row.name, row.hides, row.edge);
+    let same = |r: &EdgeRow| {
+        (&r.name, &r.path, r.hides, r.edge) == (&row.name, &row.path, row.hides, row.edge)
+    };
     if rows.iter().any(same) {
         return false;
     }
@@ -11715,6 +11732,7 @@ fn fold_facts(body: &Body, proto: &Owned, out: &mut Facts) {
                     let info = &body.names[n.index()];
                     let row = EdgeRow {
                         name: info.source.clone(),
+                        path: Vec::new(),
                         hides: info.hides,
                         edge: *edge,
                         holes: plan_holes(body.drop_holes(*n, holes)),
@@ -13287,23 +13305,19 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 }
             },
             NameMemo::default,
-            |names, j| {
-                if !touched.contains(&j.id()) {
-                    return None;
-                }
-                match j {
-                    Job::Inst(inst) => {
-                        build_in(program, inst, shared, &shared.proto, fns, names).ok()
-                    }
-                    Job::Outside(ob) => outside_in(program, shared, fns, names, ob).ok(),
-                }
-            },
+            |names, j| (touched.contains(&j.id())).then(|| j.build(program, shared, fns, names)),
         );
         drop((sealed, _p));
         // `test` and `bench` bodies follow the instances, whose nodes an emitter looks up too.
-        let mut fresh = fresh.into_iter();
-        for b in built.iter_mut().chain(outside.iter_mut()) {
-            tops.extend(fresh.next().flatten().or(b.take()));
+        let firsts = built.iter_mut().chain(outside.iter_mut());
+        for ((j, fresh), first) in jobs.iter().zip(fresh).zip(firsts) {
+            match (fresh, first.take()) {
+                (Some(Ok(top)), _) | (None, Some(top)) => tops.push(top),
+                // The body built before its rows were placed, so the gap is
+                // a row the builder cannot state: without it the value leaks.
+                (Some(Err(g)), Some(_)) => refuse_gap(g, j.module(), j.owner(), &mut r),
+                (Some(Err(_)) | None, None) => {}
+            }
         }
         fold_frames(
             program,
@@ -13971,12 +13985,17 @@ fn place_frames(
                 }
                 continue;
             }
-            if m.site == NodeId::NONE {
-                continue;
-            }
             let Some(kind) = kind else {
                 continue;
             };
+            // Without a node to key the row by, the value would leak in silence.
+            assert!(
+                m.site != NodeId::NONE,
+                "placer: `{}` (line {}) in `{}` ends where no row can release it",
+                info.source,
+                info.line,
+                body.name
+            );
             // An element hole (`.[]`) cannot be skipped: no row, and the
             // judgment refuses the name.
             if m.holes.iter().any(|h| h.contains("[]")) {
@@ -14000,6 +14019,7 @@ fn place_frames(
                     let rows = own.placed.edges.entry(m.site).or_default();
                     let row = EdgeRow {
                         name: info.source.clone(),
+                        path: Vec::new(),
                         hides: info.hides,
                         edge,
                         holes,
@@ -14014,7 +14034,8 @@ fn place_frames(
                 MissingKind::EdgePlace { edge, path } => {
                     let rows = own.placed.edges.entry(m.site).or_default();
                     let row = EdgeRow {
-                        name: format!("{}{}", info.source, path),
+                        name: info.source.clone(),
+                        path: path.split('.').skip(1).map(str::to_string).collect(),
                         hides: info.hides,
                         edge,
                         holes: Vec::new(),
