@@ -126,9 +126,9 @@ export function editorCommands(t, api, vyrn, project, ide) {
     if (under !== null) definition(lineCol(t.value, under));
   });
 
-  // Every place that names what the caret is on, in all the tabs.
-  async function references() {
-    const { line, col } = at();
+  // Every place that names what is at the offset `on`, or what the caret is on, in all the tabs.
+  async function references(on = t.selectionStart) {
+    const { line, col } = lineCol(t.value, on);
     const answer = await ask("references", line, col);
     if (answer) ide.listPlaces(answer.files ?? {});
   }

@@ -12,7 +12,7 @@ const MAC = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
 const KEYS = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down", Home: "home", End: "end", PageUp: "pageUp", PageDown: "pageDown" };
 const WORDS = { left: "wordLeft", right: "wordRight", home: "top", end: "bottom" };
 const EDGES = { left: "home", right: "end", up: "top", down: "bottom" };
-const NONE = { spans: [], names: [], hints: [] };
+const NONE = { spans: [], names: [], hints: [], lenses: [] };
 
 const fresh = (text) => ({ text, selections: [{ anchor: 0, head: 0 }], history: new History(), found: NONE, top: 0, left: 0 });
 
@@ -61,6 +61,10 @@ class CodeEditor extends (globalThis.HTMLElement ?? Object) {
   #gutter = div("ed-gutter");
   #view = div("ed-lines");
   #under = div("ed-marks");
+  #over = div("ed-lenses");
+  // The 0-based lines that have a row above them for their lenses, in order, and what those rows hold.
+  #tall = [];
+  #overKey = "";
   #composing = false;
   #touch = false;
   #shown = [];
@@ -77,7 +81,11 @@ class CodeEditor extends (globalThis.HTMLElement ?? Object) {
     view.setAttribute("aria-label", this.getAttribute("aria-label") ?? "");
     view.setAttribute("aria-description", "Tab indents. Press Escape, then Tab, to leave the editor.");
     const body = div("ed-body");
-    body.append(this.#under, view);
+    body.append(this.#under, view, this.#over);
+    this.#over.addEventListener("click", (e) => {
+      const lens = this.#doc.found.lenses[e.target.closest("button")?.dataset.lens];
+      if (lens) this.dispatchEvent(new CustomEvent("lens", { detail: lens }));
+    });
     this.append(gutter, body);
     view.addEventListener("beforeinput", (e) => this.#beforeInput(e));
     view.addEventListener("input", () => this.#takeBack());
@@ -206,7 +214,8 @@ class CodeEditor extends (globalThis.HTMLElement ?? Object) {
     const hints = doc.found.hints
       .filter(({ at }) => !edits.some((e) => e.from < at && at < e.to))
       .map((h) => ({ ...h, at: shifted(h.at, edits.filter((e) => e.from < h.at || e.to > e.from)) }));
-    doc.found = { spans: spans(doc.found.spans), names: spans(doc.found.names), hints };
+    const lenses = doc.found.lenses.map((l) => ({ ...l, at: shifted(l.at, edits), to: shifted(l.to, edits) }));
+    doc.found = { spans: spans(doc.found.spans), names: spans(doc.found.names), hints, lenses };
     doc.text = text;
     // What is typed at the start of the place being filled is in it, and any other place moves on.
     if (this.#stops) this.#stops = this.#stops.map((stop, i) => stop.map(([from, to]) => [shifted(from, i ? edits : edits.filter((e) => e.from < from)), shifted(to, edits)]));
@@ -277,12 +286,22 @@ class CodeEditor extends (globalThis.HTMLElement ?? Object) {
 
   // ----- What the compiler says of the text.
 
-  // Shows `found`, some of `spans`, `names` and `hints`, unless the text is another by now. A hint is `{at, label, cls}`.
+  // Shows `found`, some of `spans`, `names`, `hints` and `lenses`, unless the text is another by now. A hint is
+  // `{at, label, cls}`. A lens is `{at, title, ...}`, a button above the line of `at` whose press is a `lens` event.
   show(text, found) {
     if (text !== this.#doc.text) return;
     this.#doc.found = { ...this.#doc.found, ...found };
     this.removeAttribute("data-plain");
+    this.#keepTop(() => this.#measure());
     this.#draw();
+  }
+  // Runs `change`, which may give lines a row more or less, with the line at the top staying there.
+  #keepTop(change) {
+    const height = this.scrollTop > 0 ? this.lineHeight : 0;
+    const line = height && this.#lineAtRow(Math.floor(this.scrollTop / height));
+    const was = height && this.#rowOf(line);
+    change();
+    if (height) this.scrollTop += (this.#rowOf(line) - was) * height;
   }
   get hints() {
     return this.#doc.found.hints;
@@ -290,6 +309,7 @@ class CodeEditor extends (globalThis.HTMLElement ?? Object) {
   // The kinds of hint, the first class of each, that are not drawn.
   set without(kinds) {
     this.#without = kinds;
+    this.#keepTop(() => this.#measure());
     this.#draw();
   }
   get spans() {
@@ -318,8 +338,23 @@ class CodeEditor extends (globalThis.HTMLElement ?? Object) {
     this.#starts = starts;
     let longest = 0;
     for (let i = 1; i < starts.length; i++) longest = Math.max(longest, starts[i] - starts[i - 1]);
-    this.style.setProperty("--ed-rows", starts.length);
+    this.#tall = this.#without.has("lens") ? [] : [...new Set(this.#doc.found.lenses.map((l) => this.lineOf(l.at)))].sort((a, b) => a - b);
+    this.style.setProperty("--ed-rows", starts.length + this.#tall.length);
     this.style.setProperty("--ed-long", longest);
+  }
+
+  // The row of the text of the 0-based `line`: a line with lenses has them in the row above.
+  #rowOf(line) {
+    let n = 0;
+    while (n < this.#tall.length && this.#tall[n] <= line) n++;
+    return line + n;
+  }
+  // The line that has the row, its lenses' row included.
+  #lineAtRow(row) {
+    let n = 0;
+    while (n < this.#tall.length && this.#tall[n] + n <= row) n++;
+    // The row of the last of those lenses is above its own line.
+    return n && this.#tall[n - 1] + n - 1 === row ? this.#tall[n - 1] : row - n;
   }
 
   // The 0-based line that holds `at`.
@@ -337,7 +372,7 @@ class CodeEditor extends (globalThis.HTMLElement ?? Object) {
   #window() {
     const count = this.#starts.length;
     const height = this.lineHeight;
-    const top = Math.floor(this.scrollTop / height);
+    const top = this.#lineAtRow(Math.floor(this.scrollTop / height));
     const bottom = top + Math.ceil(this.clientHeight / height);
     const [first, end] = [this.#first, this.#first + this.#drawn.length];
     const near = BESIDE / 4;
@@ -353,7 +388,7 @@ class CodeEditor extends (globalThis.HTMLElement ?? Object) {
     const [from, to] = [this.#starts[first], end < this.#starts.length ? this.#starts[end] - 1 : text.length];
     const inside = (spans) => spans.flatMap(([at, len, cls]) => (at + len <= from || at >= to ? [] : [[Math.max(at, from) - from, Math.min(at + len, to) - Math.max(at, from), cls]]));
     const hints = found.hints.filter((h) => h.at >= from && h.at <= to && !this.#without.has(h.cls.split(" ")[0])).map((h) => ({ ...h, at: h.at - from }));
-    const lines = lineHtml(text.slice(from, to), overlay(inside(found.spans), inside(found.names)), hints);
+    const lines = lineHtml(text.slice(from, to), overlay(inside(found.spans), inside(found.names)), hints).map((l, i) => `<div${this.#tall.includes(first + i) ? ' class="tall"' : ""}>${l || "<br>"}</div>`);
     const [view, old] = [this.#view, this.#drawn];
     // A window that moved keeps the lines it shares with the one before.
     for (let n = Math.min(old.length, first - this.#first); n > 0; n--) old.shift(), view.firstChild.remove();
@@ -364,20 +399,44 @@ class CodeEditor extends (globalThis.HTMLElement ?? Object) {
     while (tail < most - head && old.at(-1 - tail) === lines.at(-1 - tail)) tail++;
     for (let n = old.length - head - tail; n > 0; n--) view.children[head].remove();
     const next = document.createElement("template");
-    next.innerHTML = lines.slice(head, lines.length - tail).map((l) => `<div>${l || "<br>"}</div>`).join("");
+    next.innerHTML = lines.slice(head, lines.length - tail).join("");
     view.insertBefore(next.content, view.children[head] ?? null);
     this.#drawn = lines;
     this.#first = first;
-    this.style.setProperty("--ed-first", first);
+    this.style.setProperty("--ed-first", first ? this.#rowOf(first - 1) + 1 : 0);
+    this.#drawLenses(first, first + lines.length);
     const gutter = this.#gutter;
     while (gutter.childElementCount > lines.length) gutter.lastElementChild.remove();
     while (gutter.childElementCount < lines.length) gutter.append(document.createElement("span"));
     [...gutter.children].forEach((el, i) => {
       const number = String(first + i + 1);
       if (el.textContent !== number) el.textContent = number;
+      el.classList.toggle("tall", this.#tall.includes(first + i));
     });
     this.#showSelection();
     this.redraw();
+  }
+
+  // Draws the lenses of the lines [first, end) again if they differ, since a press is over once its button is another.
+  #drawLenses(first, end) {
+    const rows = this.#tall.filter((line) => line >= first && line < end).map((line) => {
+      const [start, stop] = lineAt(this.#doc.text, this.#starts[line]);
+      const own = this.#doc.found.lenses.flatMap((l, i) => (this.lineOf(l.at) === line ? [[i, l.title]] : []));
+      return [this.#rowOf(line) - 1, this.#doc.text.slice(start, stop).search(/\S|$/), own];
+    });
+    const key = JSON.stringify(rows);
+    if (key === this.#overKey) return;
+    this.#overKey = key;
+    this.#over.replaceChildren(
+      ...rows.map(([row, lead, own]) => {
+        const el = document.createElement("div");
+        el.style.cssText = `top:${row}lh;left:${lead}ch`;
+        // A command does each of these too, so none is a stop of Tab between the editor and what follows it.
+        for (const [i, title] of own) el.append(Object.assign(document.createElement("button"), { type: "button", tabIndex: -1, textContent: title }));
+        own.forEach(([i], n) => (el.children[n].dataset.lens = i));
+        return el;
+      }),
+    );
   }
 
   // Draws the lines that a scroll brought near.
@@ -401,12 +460,12 @@ class CodeEditor extends (globalThis.HTMLElement ?? Object) {
     const under = this.#under;
     under.textContent = "";
     const height = this.lineHeight;
-    const top = Math.floor(this.scrollTop / height) - 1;
+    const top = this.#lineAtRow(Math.floor(this.scrollTop / height)) - 1;
     const bottom = top + Math.ceil(this.clientHeight / height) + 2;
     const put = (cls, x, line, width) => {
       const el = document.createElement("i");
       el.className = cls;
-      el.style.cssText = `left:${x}px;top:${line * height}px;height:${height}px`;
+      el.style.cssText = `left:${x}px;top:${this.#rowOf(line) * height}px;height:${height}px`;
       if (width !== undefined) el.style.width = `${width}px`;
       under.append(el);
     };
@@ -481,15 +540,15 @@ class CodeEditor extends (globalThis.HTMLElement ?? Object) {
   // The window's point at the top left of the position `at`.
   pointAt(at) {
     const { left } = this.#rectOf(this.#clamp(at));
-    return { x: left, y: this.#view.getBoundingClientRect().top + this.lineOf(at) * this.lineHeight, lh: this.lineHeight };
+    return { x: left, y: this.#view.getBoundingClientRect().top + this.#rowOf(this.lineOf(at)) * this.lineHeight, lh: this.lineHeight };
   }
 
   // The position nearest the window's point (x, y). `over` answers null where no character is under the point.
   positionAt(x, y, over) {
     const box = this.#view.getBoundingClientRect();
     const row = Math.floor((y - box.top) / this.lineHeight);
-    if (over && (row < 0 || row >= this.#starts.length)) return null;
-    const line = Math.max(0, Math.min(row, this.#starts.length - 1));
+    const line = Math.max(0, Math.min(this.#lineAtRow(Math.max(row, 0)), this.#starts.length - 1));
+    if (over && row !== this.#rowOf(line)) return null;
     let low = this.#starts[line];
     const end = (this.#starts[line + 1] ?? this.#doc.text.length + 1) - 1;
     let high = end;
@@ -508,7 +567,7 @@ class CodeEditor extends (globalThis.HTMLElement ?? Object) {
   reveal(middle) {
     if (!this.#view.isConnected) return;
     const height = this.lineHeight;
-    const top = this.lineOf(this.#main.head) * height;
+    const top = this.#rowOf(this.lineOf(this.#main.head)) * height;
     const [from, to] = [this.scrollTop, this.scrollTop + this.clientHeight - 2 * height];
     if (top < from || top > to) this.scrollTop = middle ? top - this.clientHeight / 2 : top < from ? top : top - this.clientHeight + 2 * height;
     this.#follow();
@@ -640,7 +699,7 @@ class CodeEditor extends (globalThis.HTMLElement ?? Object) {
   }
 
   #press(e) {
-    if (this.#touch || e.button !== 0) return;
+    if (this.#touch || e.button !== 0 || this.#over.contains(e.target)) return;
     const box = this.getBoundingClientRect();
     // The scrollbars are the browser's.
     if (e.clientX - box.left > this.clientWidth || e.clientY - box.top > this.clientHeight) return;
