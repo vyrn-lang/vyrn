@@ -4,9 +4,11 @@
 //! grammar loader's) and [`play_compile`] (the bytes
 //! `vyrn build --target wasm` writes). [`play_names`], [`play_complete`],
 //! [`play_hover`] and [`play_signature`] answer the editor from the analysis
-//! `vyrn-lsp` serves, the last three at a 1-based line and char column, and [`play_definition`],
-//! [`play_rename`], [`play_format`], [`play_tests`], [`play_test`] and
-//! [`play_why`] are its go to definition and rename, `vyrn fmt`, `vyrn test`
+//! `vyrn-lsp` serves, the last three at a 1-based line and char column. [`play_std_exports`],
+//! [`play_exports`] and [`play_import`] are what it could import and how, and
+//! [`play_references`], [`play_definition`],
+//! [`play_rename`], [`play_format`], [`play_main`], [`play_tests`], [`play_test`] and
+//! [`play_why`] are its find references, go to definition and rename, `vyrn fmt`, `vyrn test`
 //! and `vyrn why`. `site/public/play-worker.js` runs the
 //! module with `web/wasi-min.js`; this crate cannot, because it is one. `std/`
 //! is embedded by `build.rs`; a relative import reads the project's other tabs
@@ -26,17 +28,18 @@ use std::cell::RefCell;
 use vyrn_frontend::ast::Program;
 use vyrn_frontend::classify::{code_runs, Class};
 use vyrn_frontend::diagnostics::{Diagnostic, Severity};
+use vyrn_frontend::imports::{self, Export};
 use vyrn_frontend::lexer::{self, Tok};
-use vyrn_frontend::loader::{normalize, LoadOptions, MapResolver};
+use vyrn_frontend::loader::{import_specifier, normalize, LoadOptions, MapResolver};
 use vyrn_frontend::manifest::{language_entry, language_of, languages_of, Language};
 use vyrn_frontend::rules::{IntoHole, Rule};
 use vyrn_frontend::schema::Json;
 use vyrn_frontend::symbols::{After, ShownGoal};
 use vyrn_frontend::{analyze_judged, bodies, fmt, parser, prelude, prelude_document, rename};
 use vyrn_frontend::{
-    analyze_linked, member_completions, member_context, resolve, scope_completions,
-    semantic_tokens, string_context, string_literal_completions, Analysis, Completion, Resolution,
-    SemKind, SemToken, SymbolKind,
+    analyze_linked, inlay_hints, member_completions, member_context, resolve, scope_completions,
+    semantic_tokens, string_context, string_literal_completions, type_hint_label, Analysis,
+    Completion, Resolution, SemKind, SemToken, Symbol, SymbolKind,
 };
 
 thread_local! {
@@ -89,7 +92,7 @@ pub extern "C" fn play_check(kind_len: usize, src_len: usize, project_len: usize
 /// resolves to. The page sends it as JSON, `{"path": "a/main.vyrn", "files":
 /// {"a/x.syntax": "..."}}`; an empty or malformed one is the one tab
 /// `play.vyrn`.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Project {
     path: String,
     files: Vec<(String, String)>,
@@ -177,26 +180,20 @@ fn files_json(project: &Project) -> String {
             _ => language_id(&editor, path),
         };
         let kind = match id.as_deref() {
-            Some("vyrn" | "vyx" | "von") => "vyrn",
+            Some("vyrn" | "von") => "vyrn",
             Some(SYNTAX) => SYNTAX,
             _ => "",
         };
         let editing = id.as_deref().and_then(|id| configuration(&editor, id));
         let name = id.and_then(|id| language_name(&editor, &id));
         let icon = own.and_then(|(dir, l)| {
-            let icon = normalize(&format!("{dir}/{}", l.icon?))
-                .trim_start_matches('/')
-                .to_string();
-            project
-                .files
-                .iter()
-                .any(|(p, _)| *p == icon)
-                .then_some(icon)
+            let icon = normalize(&format!("{dir}/{}", l.icon?));
+            Some(icon.trim_start_matches('/').to_string())
         });
         format!(
             "{}:{{\"kind\":\"{kind}\",\"name\":{},\"icon\":{},\"editing\":{}}}",
             json_str(path),
-            json_str(name.as_deref().unwrap_or("Plain text")),
+            name.map_or("null".to_string(), |n| json_str(&n)),
             icon.map_or("null".to_string(), |i| json_str(&i)),
             editing.unwrap_or("null"),
         )
@@ -339,14 +336,14 @@ fn with_input(src_len: usize, f: impl FnOnce(&str) -> Vec<u8>) -> usize {
                 src_len: src_len.hole(),
             },
         );
-        return publish_json(format!("{{\"diagnostics\":[{}]}}", diag_json(&d)));
+        return publish_json(format!("{{\"diagnostics\":[{}]}}", diag_json(&d, "[]")));
     }
     let bytes = INPUT.with(|i| i.borrow()[..src_len].to_vec());
     let result = match std::str::from_utf8(&bytes) {
         Ok(src) => f(src),
         Err(_) => {
             let d = Diagnostic::refusal(0, 0, "lex", Rule::NotUtf8 {});
-            format!("{{\"diagnostics\":[{}]}}", diag_json(&d)).into_bytes()
+            format!("{{\"diagnostics\":[{}]}}", diag_json(&d, "[]")).into_bytes()
         }
     };
     publish(result)
@@ -685,7 +682,113 @@ fn check_json(src: &str, project: &Project) -> String {
         Err(diags) => diags,
     };
     all.extend(warnings);
-    format!("{{\"diagnostics\":{}}}", diags_json(&all))
+    let rows = (all.iter()).map(|d| diag_json(d, &fixes_json(d, src, || importable(project))));
+    format!(
+        "{{\"diagnostics\":[{}]}}",
+        rows.collect::<Vec<_>>().join(",")
+    )
+}
+
+/// The quick fixes of `d` in the tab `src`: `[{"title","edits":[[line,col,endCol,new]]}]`.
+fn fixes_json(d: &Diagnostic, src: &str, exports: impl FnOnce() -> Vec<Export>) -> String {
+    let fixes = imports::quick_fixes(d, src, exports)
+        .into_iter()
+        .map(|fix| {
+            let edits = (fix.edits.iter())
+                .map(|(line, col, end, new)| format!("[{line},{col},{end},{}]", json_str(new)));
+            format!(
+                "{{\"title\":{},\"edits\":[{}]}}",
+                json_str(&fix.title),
+                edits.collect::<Vec<_>>().join(",")
+            )
+        });
+    format!("[{}]", fixes.collect::<Vec<_>>().join(","))
+}
+
+thread_local! {
+    /// What `std/` exports, read once: it is embedded, so it never changes.
+    static STD_EXPORTS: std::cell::OnceCell<Vec<Export>> = const { std::cell::OnceCell::new() };
+}
+
+fn std_exports() -> Vec<Export> {
+    STD_EXPORTS.with(|known| {
+        known
+            .get_or_init(|| {
+                let std = Project::default().resolver();
+                imports::std_exports(&options(Default::default()), &std)
+            })
+            .clone()
+    })
+}
+
+/// What the tab `project` reads could import from the other tabs.
+fn tab_exports(project: &Project) -> Vec<Export> {
+    let root = project.root();
+    let dir = root.rsplit_once('/').map_or("", |(dir, _)| dir);
+    (project.files.iter())
+        .filter(|(path, _)| path != root && path.ends_with(".vyrn"))
+        .flat_map(|(path, text)| imports::exports_of(&import_specifier(dir, path, None), text))
+        .collect()
+}
+
+fn importable(project: &Project) -> Vec<Export> {
+    let mut all = tab_exports(project);
+    all.extend(std_exports());
+    all
+}
+
+fn exports_json(exports: &[Export]) -> String {
+    let rows = exports.iter().map(|e| {
+        let item = item_json(&e.name, kind_name(e.kind), &e.detail, e.doc.as_deref());
+        let item = &item[..item.len() - 1];
+        format!("{item},\"module\":{}}}", json_str(&e.module))
+    });
+    format!("{{\"items\":[{}]}}", rows.collect::<Vec<_>>().join(","))
+}
+
+/// The snippets the VS Code extension offers, by name.
+const SNIPPETS: &str = include_str!("../../../editor/vscode/snippets/vyrn.code-snippets");
+
+/// What any tab can complete to: under `"items"` the names of `std/`, as
+/// [`play_complete`] gives an item, each with its `"module"`, and under
+/// `"snippets"` the extension's. They never change, so the page asks once.
+#[no_mangle]
+pub extern "C" fn play_std_exports() -> usize {
+    let items = exports_json(&std_exports());
+    publish_json(format!(
+        "{},\"snippets\":{SNIPPETS}}}",
+        &items[..items.len() - 1]
+    ))
+}
+
+/// The names the tab being read can import from the other tabs.
+#[no_mangle]
+pub extern "C" fn play_exports(project_len: usize) -> usize {
+    with_project(0, project_len, |_, project| {
+        exports_json(&tab_exports(project)).into_bytes()
+    })
+}
+
+/// The edit that imports a name, `{"line","col","text"}`, or `{}` for one the
+/// tab imports already. `what` is `name module`, one space between.
+#[no_mangle]
+pub extern "C" fn play_import(what_len: usize, src_len: usize) -> usize {
+    with_input(what_len.saturating_add(src_len), |all| {
+        let (Some(what), Some(src)) = (all.get(..what_len), all.get(what_len..)) else {
+            return b"{}".to_vec();
+        };
+        (what.split_once(' '))
+            .and_then(|(name, module)| imports::import_edit(src, name, module))
+            .map_or("{}".to_string(), |e| {
+                format!(
+                    "{{\"line\":{},\"col\":{},\"text\":{}}}",
+                    e.line,
+                    e.col,
+                    json_str(&e.text)
+                )
+            })
+            .into_bytes()
+    })
 }
 
 /// What `vyrn_syntax::load` refuses in a grammar, at its line and column.
@@ -704,6 +807,42 @@ fn grammar_check_json(src: &str) -> String {
 
 /// The program as a wasm module from the direct backend, or the diagnostics of
 /// one that did not compile. Warnings are left to `play_check`.
+/// The tab a run of the one being read starts in, `{"path"}`: itself when it
+/// declares `main`, otherwise one that does, in its own folder first and then in
+/// the fewest folders. `{}` when no tab declares it. A text that does not lex is
+/// itself, because compiling it says why.
+#[no_mangle]
+pub extern "C" fn play_main(src_len: usize, project_len: usize) -> usize {
+    with_project(src_len, project_len, |src, project| {
+        main_tab(src, project)
+            .map_or("{}".to_string(), |path| {
+                format!("{{\"path\":{}}}", json_str(path))
+            })
+            .into_bytes()
+    })
+}
+
+fn main_tab<'a>(src: &str, project: &'a Project) -> Option<&'a str> {
+    let declares = |text: &str| {
+        let tokens = lexer::lex(text).ok()?;
+        let program = parser::parse_accum(tokens).0;
+        Some(program.functions.iter().any(|f| f.name == "main"))
+    };
+    let root = project.root();
+    if declares(src).unwrap_or(true) {
+        return Some(root);
+    }
+    let folder = |path: &'a str| path.rsplit_once('/').map_or("", |(dir, _)| dir);
+    (project.files.iter())
+        .filter(|(path, _)| path != root && path.ends_with(".vyrn"))
+        .filter(|(_, text)| declares(text) == Some(true))
+        .map(|(path, _)| path.as_str())
+        .min_by_key(|path| {
+            let away = folder(path) != folder(root);
+            (away, path.matches('/').count(), *path)
+        })
+}
+
 fn compile_result(src: &str, project: &Project) -> Vec<u8> {
     module_or_diags(src, project, |program, world| {
         vyrn_codegen::direct::compile(program, world)
@@ -730,7 +869,7 @@ fn module_or_diags(
         // A backend refusal is a diagnostic with no position.
         Err(e) => {
             let d = Diagnostic::error(0, 0, "codegen", e);
-            format!("{{\"diagnostics\":[{}]}}", diag_json(&d)).into_bytes()
+            format!("{{\"diagnostics\":[{}]}}", diag_json(&d, "[]")).into_bytes()
         }
     }
 }
@@ -928,10 +1067,153 @@ fn rename_json(
     Ok(format!("{{\"edits\":{{{}}}}}", files.join(",")))
 }
 
+/// Every place the tabs name what the cursor names: `{"files":{path:[[line,col,endCol]]}}`,
+/// with no file where the cursor names nothing.
+#[no_mangle]
+pub extern "C" fn play_references(
+    src_len: usize,
+    project_len: usize,
+    line: usize,
+    col: usize,
+) -> usize {
+    with_project(src_len, project_len, |src, project| {
+        let files = references_in(src, project, line, col).unwrap_or_default();
+        format!("{{\"files\":{{{}}}}}", files.join(",")).into_bytes()
+    })
+}
+
+fn references_in(src: &str, project: &Project, line: usize, col: usize) -> Option<Vec<String>> {
+    let root = project.root().to_string();
+    let found = analysis(src, project);
+    let target = vyrn_frontend::target_at(&found, line, col)?.from(&root);
+    let named = (found.tokens.iter())
+        .find(|t| t.line == line && (t.col..=t.end_col).contains(&col) && t.text != ".")?;
+    let names = [named.text.as_str()];
+    let mut out = Vec::new();
+    let rest = project.files.iter().filter(|(path, _)| *path != root);
+    let own = (root.clone(), src.to_string());
+    for (path, text) in std::iter::once(&own).chain(rest) {
+        if !path.ends_with(".vyrn") || !text.contains(names[0]) {
+            continue;
+        }
+        let mut there = project.clone();
+        there.path = path.clone();
+        let refs = vyrn_frontend::references_to(&analysis(text, &there), path, &target, &names);
+        let rows = refs
+            .iter()
+            .map(|r| format!("[{},{},{}]", r.line, r.col, r.end_col));
+        let rows: Vec<String> = rows.collect();
+        if !rows.is_empty() {
+            out.push(format!("{}:[{}]", json_str(path), rows.join(",")));
+        }
+    }
+    Some(out)
+}
+
+/// What stands above the lines of a text, in the order it is shown:
+/// `{"lenses":[[line, title, act, name, [line, col]]]}`. `act` is what a press does: `run`, `tests`,
+/// `test` of that name, `theorem`, or `references` of the name declared there. The place at
+/// the end is what it acts on: a theorem's first step, a declared name. Empty for a text
+/// that does not lex.
+#[no_mangle]
+pub extern "C" fn play_lenses(src_len: usize, project_len: usize) -> usize {
+    with_project(src_len, project_len, |src, project| {
+        let lenses: Vec<String> = (lenses_of(src, project).iter())
+            .map(|l| {
+                let [title, name] = [&l.title, &l.name].map(|s| json_str(s));
+                let (line, act, (to, col)) = (l.line, l.act, l.to);
+                format!("[{line},{title},\"{act}\",{name},[{to},{col}]]")
+            })
+            .collect();
+        format!("{{\"lenses\":[{}]}}", lenses.join(",")).into_bytes()
+    })
+}
+
+struct Lens {
+    line: usize,
+    title: String,
+    act: &'static str,
+    name: String,
+    to: (usize, usize),
+}
+
+fn lenses_of(src: &str, project: &Project) -> Vec<Lens> {
+    let Ok(tokens) = lexer::lex(src) else {
+        return Vec::new();
+    };
+    let program = parser::parse_accum(tokens).0;
+    let mut out = Vec::new();
+    let mut lens = |line, title: String, act, name: &str, to| {
+        let name = name.to_string();
+        out.push(Lens {
+            line,
+            title,
+            act,
+            name,
+            to,
+        });
+    };
+    if let Some(f) = program.functions.iter().find(|f| f.name == "main") {
+        lens(f.line, "\u{25b6} Run".into(), "run", "", (f.line, 1));
+    }
+    if let Some(first) = program.tests.first() {
+        let all = "\u{25b6} Run all tests".into();
+        lens(first.line, all, "tests", "", (first.line, 1));
+    }
+    for t in &program.tests {
+        let one = "\u{25b6} Run test".into();
+        lens(t.line, one, "test", &t.name, (t.line, 1));
+    }
+    let found = judged(src, project, &vyrn_lower::JUDGE);
+    for t in &found.theorems {
+        let own = found.goals.iter().filter(|g| g.case.starts_with(&t.name));
+        let steps = own.map(|g| (g.from.line, g.from.col));
+        let step = steps.filter(|at| at.0 >= t.line).min();
+        let to = step.unwrap_or((t.line, 1));
+        lens(t.line, t.title(src), "theorem", &t.name, to);
+    }
+    let own = |s: &&Symbol| {
+        let kind = matches!(s.kind, SymbolKind::Function | SymbolKind::Type);
+        kind && s.file.is_none() && s.col > 0 && s.name != "main"
+    };
+    let named: Vec<&Symbol> = found.symbols.iter().filter(own).collect();
+    let root = project.root();
+    let others: Vec<(&str, Analysis)> = (project.files.iter())
+        .filter(|(path, text)| {
+            let names = || named.iter().any(|s| text.contains(&s.name));
+            path != root && path.ends_with(".vyrn") && names()
+        })
+        .map(|(path, text)| {
+            let mut there = project.clone();
+            there.path = path.clone();
+            (path.as_str(), analysis(text, &there))
+        })
+        .collect();
+    for s in named {
+        let Some(target) = vyrn_frontend::target_at(&found, s.line, s.col) else {
+            continue;
+        };
+        let (target, names) = (target.from(root), [s.name.as_str()]);
+        let uses = std::iter::once((root, &found))
+            .chain(others.iter().map(|(path, a)| (*path, a)))
+            .flat_map(|(path, a)| vyrn_frontend::references_to(a, path, &target, &names))
+            .filter(|r| !r.write)
+            .count();
+        let title = match uses {
+            1 => "1 reference".to_string(),
+            n => format!("{n} references"),
+        };
+        lens(s.line, title, "references", &s.name, (s.line, s.col));
+    }
+    out.sort_by_key(|l| l.line);
+    out
+}
+
 /// What the compiler decided about a text, as `vyrn why` prints it:
 ///
-/// - `"functions"`: `{"name","line","rows":[{"line","verb","text"}]}`, each row
-///   a copy, an allocation, or a check with why it stays or goes.
+/// - `"functions"`: `{"name","line","rows":[{"line","verb","label","text"}]}`, each row
+///   a copy, an allocation, or a check with why it stays or goes, in a few words and in full.
+/// - `"moves"`: `[line, col, label]`, where a value goes at the use that moves it.
 /// - `"proofs"`: `[line, text]`, the proof of each check it removed.
 /// - `"goals"`: `{"case","from","to","before","after"}` per tactic and `case` arm
 ///   of a theorem, each goal `{"hyps","target"}`; `after` is null for an arm and
@@ -945,23 +1227,25 @@ pub extern "C" fn play_why(src_len: usize, project_len: usize) -> usize {
     })
 }
 
-fn why_json(src: &str, project: &Project) -> String {
+/// The analysis of `src` with what `judge` says of it: its theorems, and what each line costs.
+fn judged(src: &str, project: &Project, judge: &vyrn_frontend::symbols::Judge) -> Analysis {
     let files = std::sync::Arc::new(project.resolver());
     let engine = engine(files.clone());
     let opts = options(Default::default());
-    let a = analyze_judged(
-        src,
-        Some((project.root(), &opts, &*files)),
-        Some(&*engine),
-        &vyrn_lower::JUDGE_ROWS,
-    );
+    let linked = Some((project.root(), &opts, &*files as _));
+    analyze_judged(src, linked, Some(&*engine), judge)
+}
+
+fn why_json(src: &str, project: &Project) -> String {
+    let a = judged(src, project, &vyrn_lower::JUDGE_ROWS);
     let list = |rows: Vec<String>| format!("[{}]", rows.join(","));
     let functions = a.cost.iter().map(|f| {
         let rows = f.lines.iter().map(|r| {
             format!(
-                "{{\"line\":{},\"verb\":\"{}\",\"text\":{}}}",
+                "{{\"line\":{},\"verb\":\"{}\",\"label\":{},\"text\":{}}}",
                 r.line,
                 r.verb,
+                json_str(&r.label),
                 json_str(&r.text)
             )
         });
@@ -972,6 +1256,7 @@ fn why_json(src: &str, project: &Project) -> String {
             list(rows.collect())
         )
     });
+    let moves = (inlay_hints(&a).into_iter()).map(|h| hint_json(h.line, h.col, &h.label));
     let proofs = (a.proofs.iter()).map(|(line, text)| format!("[{line},{}]", json_str(text)));
     let shown = |goals: &[ShownGoal]| {
         list(
@@ -1002,15 +1287,18 @@ fn why_json(src: &str, project: &Project) -> String {
         )
     });
     format!(
-        "{{\"functions\":{},\"proofs\":{},\"goals\":{}}}",
+        "{{\"functions\":{},\"moves\":{},\"proofs\":{},\"goals\":{}}}",
         list(functions.collect()),
+        list(moves.collect()),
         list(proofs.collect()),
         list(goals.collect())
     )
 }
 
 /// The names of the tab by what the compiler resolves them to, as spans the page
-/// paints over [`play_tokens`]: `{"spans":[[start,length,class]]}`, or
+/// paints over [`play_tokens`], and the types the text does not say, which it draws
+/// in the line: `{"spans":[[start,length,class]],"hints":[[line,col,label]],
+/// "symbols":[[name,kind,line,col]]}`, the last the declarations of the tab in order, or
 /// `{"error":...}` for a text that does not lex. It links the project, so the page
 /// asks at a pause in the typing and not on every key.
 #[no_mangle]
@@ -1044,7 +1332,36 @@ fn names_json(src: &str, analysis: &Analysis) -> String {
         .collect();
     runs.sort_unstable();
     runs.dedup_by_key(|r| r.0);
-    spans_json(src, runs.into_iter())
+    let spans = spans_json(src, runs.into_iter());
+    let lines: Vec<&str> = src.lines().collect();
+    let hints = analysis
+        .locals
+        .iter()
+        .filter(|b| b.end_col > 0)
+        .filter_map(|b| {
+            let line = lines.get(b.line.checked_sub(1)?)?;
+            let label = type_hint_label(b, &analysis.spellings, line, b.end_col)?;
+            Some(hint_json(b.line, b.end_col, &format!(": {label}")))
+        });
+    let mut own: Vec<_> = (analysis.symbols.iter())
+        .filter(|s| s.file.is_none() && s.line > 0)
+        .collect();
+    own.sort_by_key(|s| (s.line, s.col));
+    let symbols = own.iter().map(|s| {
+        let kind = kind_name(s.kind);
+        format!("[{},\"{kind}\",{},{}]", json_str(&s.name), s.line, s.col)
+    });
+    let symbols: Vec<String> = symbols.collect();
+    format!(
+        "{},\"hints\":[{}],\"symbols\":[{}]}}",
+        &spans[..spans.len() - 1],
+        hints.collect::<Vec<_>>().join(","),
+        symbols.join(",")
+    )
+}
+
+fn hint_json(line: usize, col: usize, label: &str) -> String {
+    format!("[{line},{col},{}]", json_str(label))
 }
 
 /// The class of the site's token palette that paints the name `t`. A binding that
@@ -1296,7 +1613,8 @@ fn json_str(s: &str) -> String {
     out
 }
 
-fn diag_json(d: &Diagnostic) -> String {
+/// `fixes` is the JSON of [`fixes_json`].
+fn diag_json(d: &Diagnostic, fixes: &str) -> String {
     let note = match &d.note {
         Some(n) => json_str(n),
         None => "null".to_string(),
@@ -1307,7 +1625,7 @@ fn diag_json(d: &Diagnostic) -> String {
         None => "null".to_string(),
     };
     format!(
-        "{{\"file\":{file},\"line\":{},\"col\":{},\"endCol\":{},\"severity\":\"{}\",\"stage\":\"{}\",\"message\":{},\"note\":{}}}",
+        "{{\"file\":{file},\"line\":{},\"col\":{},\"endCol\":{},\"severity\":\"{}\",\"stage\":\"{}\",\"message\":{},\"note\":{},\"fixes\":{fixes}}}",
         d.line,
         d.col,
         d.end_col,
@@ -1327,7 +1645,7 @@ fn diags_json(ds: &[Diagnostic]) -> String {
         if i > 0 {
             out.push(',');
         }
-        out.push_str(&diag_json(d));
+        out.push_str(&diag_json(d, "[]"));
     }
     out.push(']');
     out
@@ -1345,7 +1663,7 @@ mod tests {
     fn spans_of(json: &str) -> Vec<(usize, usize, String)> {
         let body = json
             .strip_prefix("{\"spans\":[")
-            .and_then(|s| s.strip_suffix("]}"))
+            .and_then(|s| Some(&s[..s.find("],\"").or(s.len().checked_sub(2))?]))
             .unwrap_or_else(|| panic!("not a span list: {json}"));
         if body.is_empty() {
             return Vec::new();
@@ -1710,9 +2028,46 @@ mod tests {
             row("g.syntax"),
             r#"{"kind":"syntax","name":"Vyrn Syntax","icon":null,"editing":true"#
         );
+        // A component is no program of its own, so nothing here checks it.
+        assert_eq!(
+            row("card.vyx"),
+            r#"{"kind":"","name":"Vyx","icon":null,"editing":true"#
+        );
         assert_eq!(
             row("notes.md"),
-            r#"{"kind":"","name":"Plain text","icon":null,"editing":false"#
+            r#"{"kind":"","name":null,"icon":null,"editing":false"#
+        );
+    }
+
+    #[test]
+    fn a_lens_says_what_stands_on_its_line_and_what_a_press_does() {
+        let src = "import { twice } from \"./b\"\nimport { List, append, Nil, Cons } from \"std/logic\"\nfn one() -> Int64 {\n    return 1\n}\n\nfn main() -> Int64 {\n    return twice(one()) + one()\n}\n\ntheorem same<T>(xs: List<T>) where append(xs, Nil) == xs {\n    induction xs {\n        Nil => simp(append),\n        Cons(h, t), ih => simp(append, ih),\n    }\n}\n\ntest \"a\" {\n}\n\ntest \"b\" {\n}\n";
+        let b = "export fn twice(n: Int64) -> Int64 {\n    return n + 1\n}\n";
+        let mut project = Project {
+            path: "a.vyrn".into(),
+            files: vec![("a.vyrn".into(), src.into()), ("b.vyrn".into(), b.into())],
+        };
+        let said = |src: &str, project: &Project| -> Vec<String> {
+            (lenses_of(src, project).into_iter())
+                .map(|l| format!("{} {} [{} {}] {:?}", l.line, l.title, l.act, l.name, l.to))
+                .collect()
+        };
+        assert_eq!(
+            said(src, &project),
+            [
+                "3 2 references [references one] (3, 4)",
+                "7 \u{25b6} Run [run ] (7, 1)",
+                "11 \u{2713} proved [theorem same] (12, 5)",
+                "18 \u{25b6} Run all tests [tests ] (18, 1)",
+                "18 \u{25b6} Run test [test a] (18, 1)",
+                "21 \u{25b6} Run test [test b] (21, 1)",
+            ]
+        );
+        // The import and the call of the other tab.
+        project.path = "b.vyrn".into();
+        assert_eq!(
+            said(b, &project),
+            ["1 2 references [references twice] (1, 11)"]
         );
     }
 
@@ -1734,7 +2089,7 @@ mod tests {
         ];
         let own =
             r#"{"kind":"","name":"Vyrn language file","icon":"p/icons/c.svg","editing":false"#;
-        let plain = r#"{"kind":"","name":"Plain text","icon":null,"editing":false"#;
+        let plain = r#"{"kind":"","name":null,"icon":null,"editing":false"#;
         assert_eq!(file_row(&files, "p/a.calc"), own);
         assert_eq!(file_row(&files, "p/deep/b.calc"), own);
         for path in ["p/g.syntax", "p/q/c.calc", "c.calc"] {
@@ -1742,6 +2097,31 @@ mod tests {
         }
         let broken = [("vyrn.json", "{"), ("m.vyrn", "")];
         assert!(file_row(&broken, "m.vyrn").contains("\"kind\":\"vyrn\""));
+    }
+
+    /// An icon is a tab of the project or nothing: a path that leaves the
+    /// project, an absolute one and an address of the web name no tab.
+    #[test]
+    fn an_icon_outside_the_project_is_refused() {
+        for icon in [
+            "../../x.svg",
+            "/etc/x.svg",
+            "C:/x.svg",
+            "https://x.y/x.svg",
+            "data:,x",
+        ] {
+            let entry = format!(r#"{{"files":"*.calc","module":null,"icon":"{icon}"}}"#);
+            let manifest = format!(r#"{{"languages":[{entry}]}}"#);
+            let files = [("p/vyrn.json", &*manifest), ("p/a.calc", "")];
+            let row = file_row(&files, "p/a.calc");
+            assert!(row.contains("\"icon\":null"), "{icon}: {row}");
+            let project = project(&files, "p/a.calc");
+            let said = languages_of(&manifest, "p", &|f| {
+                let f = normalize(f);
+                project.files.iter().any(|(p, _)| *p == f)
+            });
+            assert!(said.is_err_and(|e| e.ends_with(&format!("no icon {icon}"))));
+        }
     }
 
     fn project(tabs: &[(&str, &str)], open: &str) -> Project {
@@ -1830,5 +2210,58 @@ mod tests {
         let why = why_json(src, &Project::default());
         assert!(why.contains(r#""goals":[{"case":""#), "{why}");
         assert!(why.contains(r#""target":""#), "{why}");
+    }
+
+    #[test]
+    fn a_refused_name_offers_its_import() {
+        let src = "fn main() -> Int64 {\n    let s = [\"a\", \"b\"]\n    print(leftPad(\"a\", 3))\n    return area(2)\n}\n";
+        let project = Project {
+            path: "main.vyrn".into(),
+            files: vec![(
+                "lib/shape.vyrn".into(),
+                "export fn area(x: Int64) -> Int64 { return x }\n".into(),
+            )],
+        };
+        let got = check_json(src, &project);
+        assert!(
+            got.contains("\"title\":\"Import `area` from \\\"./lib/shape\\\"\""),
+            "{got}"
+        );
+        assert!(
+            got.contains("import { area } from \\\"./lib/shape\\\"\\n\\n"),
+            "{got}"
+        );
+    }
+
+    #[test]
+    fn a_binding_whose_line_hides_its_type_has_a_hint() {
+        let src = "fn pick() -> Int64 { return 3 }\nfn main() -> Int64 {\n    let n = pick()\n    let m = 4\n    return n + m\n}\n";
+        let got = names_json(src, &analysis(src, &Project::default()));
+        assert!(got.contains("\"hints\":[[3,10,\": Int64\"]]"), "{got}");
+        assert!(got.contains("[\"pick\",\"function\",1,4]"), "{got}");
+    }
+
+    #[test]
+    fn references_are_found_in_every_tab() {
+        let shape = "export fn area(x: Int64) -> Int64 { return x }\n";
+        let src =
+            "import { area } from \"./shape\"\nfn main() -> Int64 { return area(1) + area(2) }\n";
+        let project = Project {
+            path: "main.vyrn".into(),
+            files: vec![("shape.vyrn".into(), shape.into())],
+        };
+        let got = references_in(src, &project, 2, 30).unwrap();
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0], "\"main.vyrn\":[[1,10,14],[2,29,33],[2,39,43]]");
+        assert_eq!(got[1], "\"shape.vyrn\":[[1,11,15]]");
+    }
+
+    #[test]
+    fn std_offers_its_exports_once_each_with_a_module() {
+        let all = std_exports();
+        assert!(all
+            .iter()
+            .any(|e| e.name == "print" && e.module == "std/io"));
+        assert!(all.iter().all(|e| !e.module.contains(".")));
     }
 }

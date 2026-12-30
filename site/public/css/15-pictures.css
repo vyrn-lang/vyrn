@@ -1,6 +1,6 @@
 /* The number of a note, after its line of a program and before its text. Drawn, so that copied code has none. */
-.mark::before {
-  content: attr(data-n);
+:is(.marks, .notes) .mark::before, .ed-lines .hint.note::before {
+  content: attr(data-n) attr(data-h);
   display: inline-block; box-sizing: border-box;
   min-width: 1.6em; height: 1.6em; padding: 0 0.3em;
   border-radius: 0.8em;
@@ -14,9 +14,14 @@ pre.code:has(> .marks) { position: relative; }
 .plate.block.play .editor pre.code:has(> .marks) { position: absolute; }
 .marks i { position: absolute; top: calc(12px + var(--at) * 1.5em); left: 0; height: 1.5em; font-style: normal; line-height: 1.5; }
 .marks .mark { left: calc(var(--s2) + var(--ch) * 1ch); }
-.marks .said { left: calc(var(--s2) + var(--ch) * 1ch); width: calc(var(--len) * 1ch); border-bottom: 1px solid color-mix(in oklab, var(--accent) 70%, transparent); box-sizing: border-box; }
-.marks .add { width: max(100%, calc(var(--cols) * 1ch + var(--s2) + var(--code-end))); background: color-mix(in oklab, var(--syn-str) 15%, transparent); }
-.marks .add::before { content: "+"; padding-left: 4px; color: var(--syn-str); font-weight: 600; }
+.marks .said { left: calc(var(--s2) + var(--ch) * 1ch); width: calc(var(--len) * 1ch); box-sizing: border-box; }
+.marks .add { width: max(100%, calc(var(--cols) * 1ch + var(--s2) + var(--code-end))); }
+/* The same in an editor, which draws a number after what else it says at the end of the line. */
+.ed-lines .hint.note::before { margin-left: 1ch; }
+.ed-marks .added { left: calc(-1 * var(--s2)) !important; width: calc(100% + var(--s2) + var(--code-end)) !important; }
+:is(.marks, .ed-marks) .said { border-bottom: 1px solid color-mix(in oklab, var(--accent) 70%, transparent); border-radius: 0; }
+:is(.marks .add, .ed-marks .added) { background: color-mix(in oklab, var(--syn-str) 15%, transparent); border-radius: 0; }
+:is(.marks .add, .ed-marks .added)::before { content: "+"; padding-left: 4px; color: var(--syn-str); font-weight: 600; }
 
 .docs ol.notes { list-style: none; margin: var(--s2) 0 0; padding: 0 0 0 var(--s2); display: grid; gap: 6px; max-width: 68ch; }
 .notes li { display: flex; gap: 10px; align-items: baseline; font-size: var(--t-body-s); color: var(--muted); }

@@ -1,0 +1,73 @@
+// Conway's Game of Life. The board is one array of cells, and its edges meet.
+import { print } from "std/io"
+
+type Board = { width: Int64, height: Int64, cells: Array<Bool> }
+
+fn boardOf(rows: Array<String>) -> Board {
+    let mut cells: Array<Bool> = []
+    for row in rows {
+        for b in bytes(row) {
+            cells.push(b == '#')
+        }
+    }
+    return Board { width: rows[0].byteLength, height: rows.length, cells: cells }
+}
+
+fn alive(b: read Board, x: Int64, y: Int64) -> Bool {
+    let column = (x + b.width) % b.width
+    let row = (y + b.height) % b.height
+    return b.cells[row * b.width + column]
+}
+
+fn neighbours(b: read Board, x: Int64, y: Int64) -> Int64 {
+    let mut n = 0
+    for dy in -1..2 {
+        for dx in -1..2 {
+            if (dx != 0 || dy != 0) && alive(b, x + dx, y + dy) {
+                n += 1
+            }
+        }
+    }
+    return n
+}
+
+fn step(b: read Board) -> Board {
+    let mut cells: Array<Bool> = []
+    for y in 0..b.height {
+        for x in 0..b.width {
+            let n = neighbours(b, x, y)
+            cells.push(n == 3 || (n == 2 && alive(b, x, y)))
+        }
+    }
+    return Board { width: b.width, height: b.height, cells: cells }
+}
+
+fn show(b: read Board) {
+    for y in 0..b.height {
+        let mut line = ""
+        for x in 0..b.width {
+            line += if alive(b, x, y) { "\u{2588}\u{2588}" } else { "\u{00B7} " }
+        }
+        print(line)
+    }
+    print("")
+}
+
+fn main() -> Int64 {
+    let mut board = boardOf([
+        "..#.........",
+        "#.#.........",
+        ".##.........",
+        "............",
+        ".......###..",
+        "............",
+        "............",
+        "............",
+    ])
+    for generation in 0..6 {
+        print("generation \{generation}")
+        show(board)
+        board = step(board)
+    }
+    return 0
+}

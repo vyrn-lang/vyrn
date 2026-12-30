@@ -1,0 +1,47 @@
+// `m[k] ?? []` reads the entry in place, or a list made for the read, which the
+// function releases. An `if` or a `match` with such a side works the same way.
+import { print } from "std/io"
+
+type Page = { path: String, tags: Array<String> }
+
+fn byTag(pages: Array<Page>) -> Map<String, Array<String>> {
+    let mut found: Map<String, Array<String>> = [:]
+    for page in pages {
+        for tag in page.tags {
+            let mut paths = found[tag].copy() ?? []
+            paths.push(page.path.copy())
+            found[tag.copy()] = paths
+        }
+    }
+    return found
+}
+
+fn tagged(found: Map<String, Array<String>>, tag: String) -> String {
+    let count = (found[tag] ?? []).length
+    let mut line = "\{tag} \{count}:"
+    for path in found[tag] ?? ["no page has \{tag}"] {
+        line += " \{path}"
+    }
+    return line
+}
+
+fn longer(a: Page, b: Page) -> String {
+    let page = if a.tags.length > b.tags.length { a } else { b }
+    let shown = if page.tags.length > 1 { page } else { Page { path: "\{page.path}?", tags: [] } }
+    return "\{shown.path} \{shown.tags.length}"
+}
+
+fn main() -> Int64 {
+    let pages = [
+        Page { path: "/", tags: ["home"] },
+        Page { path: "/start", tags: ["guide", "home"] },
+        Page { path: "/maps", tags: ["guide"] },
+    ]
+    let found = byTag(pages)
+    for tag in ["home", "guide", "gpu"] {
+        print(tagged(found, tag))
+    }
+    print(longer(pages[0], pages[1]))
+    print(longer(pages[0], pages[2]))
+    return 0
+}

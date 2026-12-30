@@ -135,7 +135,12 @@ impl LspClient {
         loop {
             let msg = self.read().expect("server closed before responding");
             if msg.json.get("id") == Some(id) {
-                return msg.json;
+                let mut json = msg.json;
+                // A completion answers a list or an object that holds one.
+                if json.pointer("/result/isIncomplete").is_some() {
+                    json["result"] = json["result"]["items"].take();
+                }
+                return json;
             }
         }
     }
@@ -7178,6 +7183,7 @@ fn a_project_language_file_is_coloured_and_refused_through_its_grammar() {
         "calc.vyrn",
         "calc.syntax",
         "calc.errors/en.json",
+        "calc.svg",
         "orders.calc",
     ] {
         std::fs::copy(example.join(name), dir.join(name)).unwrap();
@@ -7446,6 +7452,7 @@ fn every_module_under_a_workspace_folder_registers_its_languages() {
         "calc.vyrn",
         "calc.syntax",
         "calc.errors/en.json",
+        "calc.svg",
     ] {
         std::fs::copy(example.join(name), dir.join(name)).unwrap();
     }
@@ -7523,6 +7530,7 @@ fn open_in_dsl(tag: &str, name: &str, text: Option<&str>) -> (String, String, Ls
         "calc.editor.vyrn",
         "calc.syntax",
         "calc.errors/en.json",
+        "calc.svg",
     ] {
         std::fs::copy(example.join(name), dir.join(name)).unwrap();
     }
@@ -7967,6 +7975,7 @@ fn a_language_companion_checks_past_the_grammar_and_hovers() {
         "calc.editor.vyrn",
         "calc.syntax",
         "calc.errors/en.json",
+        "calc.svg",
         "orders.calc",
     ];
     for name in files {
@@ -8031,6 +8040,7 @@ fn a_language_file_under_the_client_spelling_of_its_drive_is_claimed() {
         "calc.editor.vyrn",
         "calc.syntax",
         "calc.errors/en.json",
+        "calc.svg",
         "orders.calc",
     ] {
         std::fs::copy(example.join(name), dir.join(name)).unwrap();
@@ -8500,4 +8510,36 @@ fn references_reach_a_pages_script_and_a_generated_call() {
     let page: Vec<&String> = found.iter().filter(|f| f.contains("index.vyx")).collect();
     assert_eq!(page, ["index.vyx:14:9", "index.vyx:30:28"], "{found:?}");
     let _ = client.child.kill();
+}
+
+/// A name no import brings in is offered once two letters of it are typed,
+/// with the import it needs, and a refusal of it offers the same import.
+#[test]
+fn a_name_not_imported_yet_brings_its_import() {
+    let mut client = handshake(spawn_client());
+    let uri = "file:///c%3A/tmp/vyrn_import_me.vyrn";
+    let src = "import { print } from \"std/io\"\n\nfn main() -> Int64 {\n    printError(\"a\")\n    return 0\n}\n";
+    did_open(&mut client, uri, "vyrn", src);
+    let _ = read_diags_for(&mut client, "vyrn_import_me");
+    let want = "import { print, printError } from \"std/io\"";
+    let applied = |edit: &serde_json::Value| {
+        let at = edit["range"]["start"]["character"].as_u64().unwrap() as usize;
+        let mut line = src.lines().next().unwrap().to_string();
+        assert_eq!(edit["range"]["start"]["line"], 0, "{edit}");
+        line.insert_str(at, edit["newText"].as_str().unwrap());
+        line
+    };
+    let one = |items: Vec<serde_json::Value>| {
+        let found = items.into_iter().filter(|i| i["label"] == "printError");
+        found.collect::<Vec<_>>()
+    };
+    assert_eq!(one(completion_items(&mut client, uri, 3, 5)).len(), 0);
+    let items = one(completion_items(&mut client, uri, 3, 7));
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["labelDetails"]["description"], "std/io");
+    assert_eq!(applied(&items[0]["additionalTextEdits"][0]), want);
+    let actions = code_actions(&mut client, uri, 3, 6, 6);
+    assert_eq!(actions.len(), 1, "{actions:?}");
+    assert_eq!(actions[0]["title"], "Import `printError` from \"std/io\"");
+    assert_eq!(applied(&actions[0]["edit"]["changes"][uri][0]), want);
 }

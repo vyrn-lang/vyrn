@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
-use vyrn_frontend::loader::ModuleResolver;
+use vyrn_frontend::loader::{import_specifier, ModuleResolver};
 use vyrn_frontend::session::Session;
 use vyrn_genwasm::engine;
 
@@ -27,32 +27,33 @@ use lsp_types::notification::{
 use lsp_types::request::{RegisterCapability, Request as _, UnregisterCapability};
 use lsp_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, CodeActionParams,
-    CodeActionProviderCapability, CompletionItem, CompletionItemKind, CompletionOptions,
-    CompletionParams, CompletionResponse, CompletionTextEdit, Diagnostic as LspDiagnostic,
-    DiagnosticSeverity, DidChangeTextDocumentParams, DidChangeWatchedFilesParams,
-    DidChangeWatchedFilesRegistrationOptions, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, DocumentFormattingParams, DocumentHighlight, DocumentHighlightKind,
-    DocumentHighlightParams, DocumentSymbol, DocumentSymbolParams, DocumentSymbolResponse,
-    Documentation, FileSystemWatcher, GlobPattern, GotoDefinitionParams, GotoDefinitionResponse,
-    Hover, HoverContents, HoverParams, InitializeResult, InlayHint, InlayHintKind, InlayHintLabel,
-    InlayHintLabelPart, InlayHintOptions, InlayHintParams, InlayHintServerCapabilities,
-    InsertTextFormat, Location, LocationLink, MarkupContent, MarkupKind, OneOf, Position,
-    PrepareRenameResponse, PublishDiagnosticsParams, Range, Registration, RegistrationParams,
-    RelativePattern, RenameOptions, RenameParams, SemanticToken, SemanticTokenModifier,
-    SemanticTokenType, SemanticTokens, SemanticTokensFullOptions, SemanticTokensLegend,
-    SemanticTokensOptions, SemanticTokensParams, SemanticTokensRangeParams,
-    SemanticTokensRangeResult, SemanticTokensResult, SemanticTokensServerCapabilities,
-    ServerCapabilities, ServerInfo, TextDocumentPositionParams, TextDocumentSyncCapability,
-    TextDocumentSyncKind, TextEdit, Url, WorkspaceEdit,
+    CodeActionProviderCapability, CompletionItem, CompletionItemKind, CompletionItemLabelDetails,
+    CompletionList, CompletionOptions, CompletionParams, CompletionResponse, CompletionTextEdit,
+    Diagnostic as LspDiagnostic, DiagnosticSeverity, DidChangeTextDocumentParams,
+    DidChangeWatchedFilesParams, DidChangeWatchedFilesRegistrationOptions,
+    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DocumentFormattingParams,
+    DocumentHighlight, DocumentHighlightKind, DocumentHighlightParams, DocumentSymbol,
+    DocumentSymbolParams, DocumentSymbolResponse, Documentation, FileSystemWatcher, GlobPattern,
+    GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents, HoverParams,
+    InitializeResult, InlayHint, InlayHintKind, InlayHintLabel, InlayHintLabelPart,
+    InlayHintOptions, InlayHintParams, InlayHintServerCapabilities, InsertTextFormat, Location,
+    LocationLink, MarkupContent, MarkupKind, OneOf, Position, PrepareRenameResponse,
+    PublishDiagnosticsParams, Range, Registration, RegistrationParams, RelativePattern,
+    RenameOptions, RenameParams, SemanticToken, SemanticTokenModifier, SemanticTokenType,
+    SemanticTokens, SemanticTokensFullOptions, SemanticTokensLegend, SemanticTokensOptions,
+    SemanticTokensParams, SemanticTokensRangeParams, SemanticTokensRangeResult,
+    SemanticTokensResult, SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo,
+    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind, TextEdit, Url,
+    WorkspaceEdit,
 };
 
 use vyrn_frontend::audience::ClaimKind;
+use vyrn_frontend::imports;
 use vyrn_frontend::symbolmap::MappedSymbol;
 use vyrn_frontend::{
     analyze_judged, class_completions, class_site, class_token_hover, member_completions,
     member_context, references, resolve, scope_completions, string_context,
-    string_literal_completions, Analysis, Completion, LocalKind, RefRange, SemKind, SemMods,
-    SymbolKind,
+    string_literal_completions, Analysis, Completion, RefRange, SemKind, SemMods, SymbolKind,
 };
 
 /// Whether the client asked for what each line costs ([`cost`]): its `costHints`
@@ -958,11 +959,10 @@ fn handle_cost_lenses(server: &Server, params: serde_json::Value) -> Vec<serde_j
 }
 
 /// `vyrn/theoremLenses`: one `{ line, title, name }` per theorem of the document, `line`
-/// 0-based and `name` as `vyrn why --axioms` takes it: proved or not, or an axiom, and how many
-/// later theorems cite it. A law an impl's protocol proves for it stands at the impl, by name.
-/// Empty for a document another error refuses, whose theorems no check read.
+/// 0-based and `name` as `vyrn why --axioms` takes it
+/// ([`vyrn_frontend::symbols::TheoremNote::title`]). Empty for a document another error
+/// refuses, whose theorems no check read.
 fn handle_theorem_lenses(server: &Server, params: serde_json::Value) -> Vec<serde_json::Value> {
-    use vyrn_frontend::symbols::TheoremState;
     let uri = (params.pointer("/textDocument/uri"))
         .and_then(|v| v.as_str())
         .and_then(|u| Url::parse(u).ok());
@@ -973,30 +973,7 @@ fn handle_theorem_lenses(server: &Server, params: serde_json::Value) -> Vec<serd
         return Vec::new();
     };
     (analysis.theorems.iter())
-        .map(|t| {
-            let state = match t.state {
-                TheoremState::Proved => "\u{2713} proved",
-                TheoremState::Refused => "\u{2717} not proved",
-                TheoremState::Axiom => "axiom, taken with no proof",
-            };
-            let member = t.name.rsplit('.').next().unwrap_or_default();
-            let written =
-                (line_of_text(&src, t.line - 1).split_whitespace()).any(|w| w == "theorem");
-            let of = if written {
-                String::new()
-            } else {
-                format!(": {member}")
-            };
-            let cited = match t.cited {
-                0 => String::new(),
-                n => format!(" \u{b7} cited by {n}"),
-            };
-            serde_json::json!({
-                "line": t.line - 1,
-                "title": format!("{state}{of}{cited}"),
-                "name": t.name,
-            })
-        })
+        .map(|t| serde_json::json!({ "line": t.line - 1, "title": t.title(&src), "name": t.name }))
         .collect()
 }
 
@@ -1702,8 +1679,92 @@ fn handle_completion(server: &Server, params: serde_json::Value) -> Option<Compl
         let mut members = contract_completion_items(server, uri, line, col);
         members.append(&mut items);
         items = members;
+        // The names no import brings in yet depend on what is typed, so the client asks again.
+        let more = importable_items(server, uri, &raw, (line, col), &items);
+        items.extend(more);
+        return Some(CompletionResponse::List(CompletionList {
+            is_incomplete: true,
+            items,
+        }));
     }
     Some(CompletionResponse::Array(items))
+}
+
+/// How many names an import would bring in one completion offers.
+const MOST_IMPORTABLE: usize = 50;
+
+/// What the program at `uri` could import: the names of `std/`, read once, and
+/// those of the other open modules.
+fn importable(server: &Server, uri: &Url) -> Vec<imports::Export> {
+    static STD: std::sync::OnceLock<Vec<imports::Export>> = std::sync::OnceLock::new();
+    let std = STD.get_or_init(|| {
+        let opts = vyrn_frontend::loader::LoadOptions {
+            std_root: std_root(),
+            ..Default::default()
+        };
+        imports::std_exports(&opts, &vyrn_frontend::loader::DiskResolver)
+    });
+    let slash = |u: &Url| Some(uri_path(u)?.replace('\\', "/"));
+    let within_std = |path: &str| std_root().is_some_and(|root| path.starts_with(&*root));
+    let from = slash(uri);
+    let mut open: Vec<_> = (server.docs.iter())
+        .filter(|(other, _)| *other != uri && is_vyrn_uri(other))
+        .filter_map(|(other, text)| {
+            let (dir, to) = (from.as_deref()?.rsplit_once('/')?.0, slash(other)?);
+            let spec = import_specifier(dir, &to, None);
+            (!within_std(&to)).then(|| imports::exports_of(&spec, text))
+        })
+        .flatten()
+        .collect();
+    open.sort_by(|a, b| (&a.name, &a.module).cmp(&(&b.name, &b.module)));
+    open.extend(std.iter().cloned());
+    open
+}
+
+/// The importable names that begin with what is typed before the cursor and
+/// that `known` does not offer, each with the edit that imports it.
+fn importable_items(
+    server: &Server,
+    uri: &Url,
+    raw: &str,
+    (line, col): (usize, usize),
+    known: &[CompletionItem],
+) -> Vec<CompletionItem> {
+    let row = raw.lines().nth(line - 1).unwrap_or_default();
+    let before: Vec<char> = row.chars().take(col.saturating_sub(1)).collect();
+    let start = (before.iter())
+        .rposition(|c| !(c.is_alphanumeric() || *c == '_'))
+        .map_or(0, |i| i + 1);
+    let typed = before[start..].iter().collect::<String>().to_lowercase();
+    if typed.chars().count() < 2 {
+        return Vec::new();
+    }
+    let have: HashSet<&str> = known.iter().map(|k| k.label.as_str()).collect();
+    (importable(server, uri).into_iter())
+        .filter(|e| !have.contains(e.name.as_str()) && e.name.to_lowercase().starts_with(&typed))
+        .take(MOST_IMPORTABLE)
+        .filter_map(|e| {
+            let edit = imports::import_edit(raw, &e.name, &e.module)?;
+            Some(CompletionItem {
+                label_details: Some(CompletionItemLabelDetails {
+                    detail: None,
+                    description: Some(e.module.clone()),
+                }),
+                additional_text_edits: Some(vec![TextEdit {
+                    range: lsp_range(raw, edit.line, edit.col, edit.col),
+                    new_text: edit.text,
+                }]),
+                // After every name in scope.
+                sort_text: Some(format!("~{}", e.name)),
+                ..to_completion_item(vyrn_frontend::Completion {
+                    label: e.name,
+                    kind: e.kind,
+                    detail: e.detail,
+                    doc: e.doc,
+                })
+            })
+        })
+        .collect()
 }
 
 /// Completion in a generator input. The generator module that claims the file
@@ -2462,35 +2523,13 @@ fn type_hints(
         let Some(line) = lines.get(b.line - 1) else {
             continue;
         };
-        let Some(label) = type_hint_label(b, &analysis.spellings, line, b.end_col) else {
+        let Some(label) = vyrn_frontend::type_hint_label(b, &analysis.spellings, line, b.end_col)
+        else {
             continue;
         };
         out.push(type_hint_at(line, b.line, b.end_col, &label, locate));
     }
     out
-}
-
-/// The `: Type` label a binding earns on the author's own `line`, or `None`
-/// when the analysis gives it no type or the source already says it: an
-/// annotation, or an initializer on `line` that shows it.
-///
-/// `end_col` is the 1-based column just past the name in `line`. The spelling is
-/// hover's renderer, [`vyrn_frontend::type_to_string`].
-fn type_hint_label(
-    b: &vyrn_frontend::LocalBinding,
-    spellings: &vyrn_frontend::ast::Spellings,
-    line: &str,
-    end_col: usize,
-) -> Option<String> {
-    // Only `let`s and `for` variables can hide a type.
-    if !matches!(b.kind, LocalKind::Let { .. } | LocalKind::ForVar) {
-        return None;
-    }
-    let label = vyrn_frontend::type_to_string(b.ty.as_ref()?, spellings);
-    if b.annotated || init_shows_type(line, end_col, &label) {
-        return None;
-    }
-    Some(label)
 }
 
 /// One type hint just past a name at 1-based `(line, end_col)`, `end_col` a char
@@ -2599,9 +2638,12 @@ fn input_type_hints(server: &Server, input_uri: &Url, from: usize, to: usize) ->
                 if !name_ends_at(sp.input_line, col, &b.name) {
                     continue;
                 }
-                let Some(label) =
-                    type_hint_label(b, &sp.synth.analysis.spellings, sp.input_line, col)
-                else {
+                let Some(label) = vyrn_frontend::type_hint_label(
+                    b,
+                    &sp.synth.analysis.spellings,
+                    sp.input_line,
+                    col,
+                ) else {
                     continue;
                 };
                 let analysis = &sp.synth.analysis;
@@ -2629,46 +2671,6 @@ fn name_ends_at(line: &str, col: usize, name: &str) -> bool {
         return false;
     }
     chars[end - len..end].iter().collect::<String>() == name
-}
-
-/// Whether the initializer after a binding's name already says its type.
-/// `end_col` is the 1-based char column just past the name, `ty` the rendered
-/// type. True for:
-///
-/// * a literal, which is its own evidence (`3`, `"s"`, `true`, `[1, 2]`);
-/// * an initializer that opens with the type's own name (`Outer { .. }`,
-///   `Color.Red`).
-///
-/// Anything else hides the type. In doubt the answer is false: a hint too many
-/// is noise, a hint too few is the feature not working.
-fn init_shows_type(line: &str, end_col: usize, ty: &str) -> bool {
-    let rest: String = line.chars().skip(end_col.saturating_sub(1)).collect();
-    let rest = rest.trim_start();
-    // The binding's `=` is the first one after its name, so a comparison inside
-    // the initializer (`a == b`) cannot be mistaken for it.
-    let Some((_, init)) = rest.split_once('=') else {
-        // A `for` variable: its element type is never written.
-        return false;
-    };
-    let init = init.trim_start();
-    let mut chars = init.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if first.is_ascii_digit() || matches!(first, '"' | '\'' | '[' | '`') {
-        return true;
-    }
-    if first == '-' && chars.next().is_some_and(|c| c.is_ascii_digit()) {
-        return true;
-    }
-    let word: String = init
-        .chars()
-        .take_while(|c| c.is_alphanumeric() || *c == '_')
-        .collect();
-    // `Slots<Int64>` is spelled by a `Slots { .. }`; the head is what a source
-    // line can carry.
-    let head = ty.split(['<', ' ']).next().unwrap_or(ty);
-    word == "true" || word == "false" || word == head
 }
 
 /// A token at a 0-based line and UTF-16 column: its line, column, length,
@@ -3013,16 +3015,51 @@ fn contract_member_definition(
     }))
 }
 
-/// The did-you-mean rename of an export a closed contract does not name.
-///
-/// Computed from the contract, not by parsing a generator's diagnostic text.
-/// The client's diagnostics are attached by range overlap, so the lightbulb
-/// appears on the squiggle.
+/// The quick fixes at a range: those each diagnostic of the program carries
+/// ([`imports::quick_fixes`]), and the names a contract expects.
 fn handle_code_action(
     server: &Server,
     params: serde_json::Value,
 ) -> Option<Vec<CodeActionOrCommand>> {
     let p: CodeActionParams = serde_json::from_value(params).ok()?;
+    let uri = &p.text_document.uri;
+    let mut out = contract_actions(server, &p).unwrap_or_default();
+    if !is_vyrn_uri(uri) {
+        return Some(out);
+    }
+    let text = doc_text(server, uri)?;
+    let (analysis, _) = lookup(server, uri)?;
+    for d in &analysis.diagnostics {
+        let shown = lsp_diagnostic(&text, d);
+        if !ranges_overlap(&shown.range, &p.range) {
+            continue;
+        }
+        for fix in imports::quick_fixes(d, &text, || importable(server, uri)) {
+            let edits = (fix.edits.into_iter()).map(|(line, col, end, new_text)| TextEdit {
+                range: lsp_range(&text, line, col, end),
+                new_text,
+            });
+            out.push(CodeActionOrCommand::CodeAction(CodeAction {
+                title: fix.title,
+                kind: Some(CodeActionKind::QUICKFIX),
+                diagnostics: Some(vec![shown.clone()]),
+                edit: Some(WorkspaceEdit {
+                    changes: Some(HashMap::from([(uri.clone(), edits.collect())])),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }));
+        }
+    }
+    Some(out)
+}
+
+/// The did-you-mean rename of an export a closed contract does not name.
+///
+/// Computed from the contract, not by parsing a generator's diagnostic text.
+/// The client's diagnostics are attached by range overlap, so the lightbulb
+/// appears on the squiggle.
+fn contract_actions(server: &Server, p: &CodeActionParams) -> Option<Vec<CodeActionOrCommand>> {
     let uri = &p.text_document.uri;
     let ctx = contract_ctx(server, uri)?;
     let mut out = Vec::new();
@@ -3700,7 +3737,6 @@ fn check_language(connection: &Connection, server: &Server, uri: &Url, claim: Re
 /// language module states ([`vyrn_frontend::loader::grammar_of`]), from the
 /// grammar's start rule.
 fn language_runs(server: &Server, uri: &Url) -> Option<Vec<vyrn_syntax::colour::Run>> {
-    use vyrn_frontend::loader::ModuleResolver;
     // A generator input, such as a `.vyx` file, is coloured through its owner.
     language_claim(uri).ok()??;
     let (root, claim, _) = input_claim(server, uri)?;
@@ -3983,12 +4019,59 @@ enum Owed {
     Nothing,
 }
 
+/// `d`, of the text `source`, as the client shows it. A diagnostic with
+/// `col == 0` knows only its line and squiggles the whole line; a zero-length
+/// range would mark just the first token.
+fn lsp_diagnostic(source: &str, d: &vyrn_frontend::diagnostics::Diagnostic) -> LspDiagnostic {
+    let line = d.line.saturating_sub(1) as u32;
+    // `end_col == 0` is a point.
+    let line_text = line_of_text(source, line as usize);
+    let (start_char, end_char) = if d.col == 0 {
+        (0, line_utf16_len(source, d.line.saturating_sub(1)))
+    } else {
+        let s = char_col_to_utf16(line_text, d.col.saturating_sub(1));
+        let e = if d.end_col == 0 {
+            s
+        } else {
+            char_col_to_utf16(line_text, d.end_col.saturating_sub(1))
+        };
+        (s, e)
+    };
+    LspDiagnostic {
+        range: Range {
+            start: Position {
+                line,
+                character: start_char,
+            },
+            end: Position {
+                line,
+                character: end_char,
+            },
+        },
+        severity: Some(match d.severity {
+            vyrn_frontend::diagnostics::Severity::Error => DiagnosticSeverity::ERROR,
+            vyrn_frontend::diagnostics::Severity::Warning => DiagnosticSeverity::WARNING,
+        }),
+        // The rule's name, which `docs/refusals.md` lists.
+        code: (d.rule.as_ref()).map(|r| lsp_types::NumberOrString::String(r.name().into())),
+        code_description: None,
+        source: Some("vyrn".into()),
+        // The note (a remapped diagnostic's generated location) has no
+        // other place in the client, so it joins the message.
+        message: match &d.note {
+            Some(n) => format!("{}\n{n}", d.message),
+            None => d.message.clone(),
+        },
+        related_information: None,
+        tags: None,
+        data: None,
+    }
+}
+
 /// Push the frontend's diagnostics for `uri` to the client.
 ///
 /// `source` is the text the diagnostics were computed from, and `version` the
-/// client's version of it, `None` for a file read from disk. A diagnostic with
-/// `col == 0` knows only its line and squiggles the whole line; a zero-length
-/// range would mark just the first token.
+/// client's version of it, `None` for a file read from disk.
 fn publish(
     connection: &Connection,
     uri: &Url,
@@ -3996,61 +4079,13 @@ fn publish(
     source: &str,
     diags: &[vyrn_frontend::diagnostics::Diagnostic],
 ) {
-    let mapped: Vec<LspDiagnostic> = diags
-        .iter()
-        .map(|d| {
-            let line = d.line.saturating_sub(1) as u32;
-            // `end_col == 0` is a point.
-            let line_text = line_of_text(source, line as usize);
-            let (start_char, end_char) = if d.col == 0 {
-                (0, line_utf16_len(source, d.line.saturating_sub(1)))
-            } else {
-                let s = char_col_to_utf16(line_text, d.col.saturating_sub(1));
-                let e = if d.end_col == 0 {
-                    s
-                } else {
-                    char_col_to_utf16(line_text, d.end_col.saturating_sub(1))
-                };
-                (s, e)
-            };
-            LspDiagnostic {
-                range: Range {
-                    start: Position {
-                        line,
-                        character: start_char,
-                    },
-                    end: Position {
-                        line,
-                        character: end_char,
-                    },
-                },
-                severity: Some(match d.severity {
-                    vyrn_frontend::diagnostics::Severity::Error => DiagnosticSeverity::ERROR,
-                    vyrn_frontend::diagnostics::Severity::Warning => DiagnosticSeverity::WARNING,
-                }),
-                // The rule's name, which `docs/refusals.md` lists.
-                code: (d.rule.as_ref()).map(|r| lsp_types::NumberOrString::String(r.name().into())),
-                code_description: None,
-                source: Some("vyrn".into()),
-                // The note (a remapped diagnostic's generated location) has no
-                // other place in the client, so it joins the message.
-                message: match &d.note {
-                    Some(n) => format!("{}\n{n}", d.message),
-                    None => d.message.clone(),
-                },
-                related_information: None,
-                tags: None,
-                data: None,
-            }
-        })
-        .collect();
     let _ = connection
         .sender
         .send(Message::Notification(Notification::new(
             PublishDiagnostics::METHOD.to_string(),
             PublishDiagnosticsParams {
                 uri: uri.clone(),
-                diagnostics: mapped,
+                diagnostics: diags.iter().map(|d| lsp_diagnostic(source, d)).collect(),
                 version,
             },
         )));
@@ -4294,6 +4329,7 @@ mod tests {
     }
     use super::*;
     use vyrn_frontend::ast::Type;
+    use vyrn_frontend::LocalKind;
 
     /// The annotation is the parser's, not the line's: a binding the AST
     /// marks annotated earns no hint, whatever its line spells.
@@ -4310,7 +4346,7 @@ mod tests {
             fn_line: 1,
         };
         assert_eq!(
-            type_hint_label(&b, &Default::default(), "let n = pick()", 6),
+            vyrn_frontend::type_hint_label(&b, &Default::default(), "let n = pick()", 6),
             None
         );
     }

@@ -1,22 +1,33 @@
 const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
-// The markup of each line of `src`, painted with `spans`. A span that crosses lines is closed and opened again.
-export function lineHtml(src, spans) {
+// The markup of each line of `src`, painted with `spans`. A span that crosses lines is closed and opened again. A hint
+// `{at, label, cls}` is a label that stands before the character `at` and is no text of the line.
+export function lineHtml(src, spans, hints = []) {
   const lines = [""];
-  const put = (text, cls) => {
-    text.split("\n").forEach((part, i) => {
-      if (i) lines.push("");
-      if (part) lines[lines.length - 1] += cls ? `<span class="${cls}">${escapeHtml(part)}</span>` : escapeHtml(part);
-    });
-  };
+  let next = 0;
   let at = 0;
+  const add = (html) => (lines[lines.length - 1] += html);
+  const put = (to, cls) => {
+    while (at < to) {
+      const stop = Math.min(to, hints[next]?.at ?? to);
+      src.slice(at, stop).split("\n").forEach((part, i) => {
+        if (i) lines.push("");
+        if (part) add(cls ? `<span class="${cls}">${escapeHtml(part)}</span>` : escapeHtml(part));
+      });
+      at = stop;
+      label();
+    }
+  };
+  const label = () => {
+    for (; hints[next]?.at <= at; next++) add(`<span class="hint ${hints[next].cls}" data-h="${escapeHtml(hints[next].label)}"></span>`);
+  };
+  label();
   for (const [start, len, cls] of spans) {
     if (start < at) continue;
-    put(src.slice(at, start));
-    put(src.slice(start, start + len), cls);
-    at = start + len;
+    put(start);
+    put(start + len, cls);
   }
-  put(src.slice(at));
+  put(src.length);
   return lines;
 }
 
@@ -84,47 +95,16 @@ export function paintLines(el, lines) {
   el.insertBefore(fresh.content, el.children[head] || null);
 }
 
-const HOLD_MS = 60;
+// Colours the text of the editor `ed`. `read(src)` promises the text's spans, or null when it has none to give: the text
+// then keeps those that an edit carried over it.
+export const painter = (ed, read) => async () => {
+  const text = ed.value;
+  const spans = await read(text);
+  if (spans) ed.show(text, { spans });
+};
 
-// Paints textarea `t` into its layer `code`. `read(src)` promises the text's spans, or null when it has none to give.
-// A keystroke is painted at once with the carried spans. `fresh` says `t` shows another file, whose colours are worth
-// a short wait: painting it plain first would flash. `paint.names(src, spans)` lays what the names of `src` resolve to
-// over them, and an edit carries those too. `paint.runs()` are the spans last read.
-export function painter(t, code, read) {
-  let src = "";
-  let spans = [];
-  let names = [];
-  let latest = 0;
-  const draw = (text, found, named) => {
-    src = text;
-    spans = found;
-    names = named;
-    paintLines(code, lineHtml(src, overlay(spans, names)));
-    scrollLayer(t, code);
-  };
-  const paint = async (fresh) => {
-    const mine = ++latest;
-    const text = t.value;
-    if (!fresh) draw(text, carry(src, text, spans), carry(src, text, names));
-    const hold = fresh ? setTimeout(() => mine === latest && draw(text, [], []), HOLD_MS) : 0;
-    const found = await read(text);
-    clearTimeout(hold);
-    if (mine === latest && (found || fresh)) draw(text, found || [], fresh && src !== text ? [] : names);
-  };
-  paint.names = (text, found) => {
-    if (src === text && t.value === text) draw(src, spans, found);
-  };
-  paint.runs = () => spans;
-  return paint;
-}
-
-export function scrollLayer(textarea, code) {
-  const pre = code.parentElement;
-  pre.scrollTop = textarea.scrollTop;
-  pre.scrollLeft = textarea.scrollLeft;
-}
-
-export function showDiagnostics(pane, diags, pickLine) {
+// Lists `diags` in `pane`, and `go` hears the one that is pressed.
+export function showDiagnostics(pane, diags, go) {
   pane.textContent = "";
   if (!diags || !diags.length) {
     pane.hidden = true;
@@ -136,15 +116,16 @@ export function showDiagnostics(pane, diags, pickLine) {
     row.className = "diag " + d.severity;
     const where = document.createElement("span");
     where.className = "at";
-    where.textContent = d.col > 0 ? `${d.line}:${d.col}` : String(d.line);
-    row.append(where, document.createTextNode(d.message));
+    where.textContent = (d.file ? d.file + ":" : "") + (d.col > 0 ? `${d.line}:${d.col}` : String(d.line));
+    if (d.line > 0) row.append(where);
+    row.append(document.createTextNode(d.message));
     if (d.note) {
       const note = document.createElement("span");
       note.className = "note";
       note.textContent = d.note;
       row.append(note);
     }
-    row.addEventListener("click", () => pickLine(d.line));
+    row.addEventListener("click", () => go(d));
     pane.append(row);
   }
   pane.hidden = false;
