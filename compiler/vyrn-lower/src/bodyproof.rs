@@ -16,6 +16,7 @@ use std::rc::Rc;
 
 use vyrn_frontend::core::check::{Raises, Site};
 use vyrn_frontend::prelude::Role;
+use vyrn_frontend::prof;
 use vyrn_frontend::trap::Rule;
 use vyrn_frontend::types::impl_method_name;
 use vyrn_logic::{Expr, ExprId, Name, Store};
@@ -62,7 +63,8 @@ enum Shape {
 struct Val {
     e: ExprId,
     shape: Rc<Shape>,
-    poly: Poly,
+    /// Shared, as a search copies the facts it reads.
+    poly: Rc<Poly>,
 }
 
 /// How each value of an array compares with the one before it.
@@ -269,7 +271,7 @@ struct Walk<'a> {
     quiet: usize,
     /// What the facts already say of an atom, and each quantified fact read
     /// at a value.
-    said: Vec<(usize, usize)>,
+    said: Said,
     /// The type of each local.
     locals: Vec<ExprId>,
     /// Each list of statements as a `Step`.
@@ -329,6 +331,58 @@ struct Walk<'a> {
 }
 
 type Res<T> = Option<T>;
+
+/// What a leaf's search has already added, in order, so that a scope can
+/// forget what it added itself.
+#[derive(Default)]
+struct Said {
+    order: Vec<(usize, usize)>,
+    set: vyrn_logic::FxSet<(usize, usize)>,
+}
+
+/// Atoms, each once, in the order met.
+#[derive(Default)]
+struct Seen {
+    met: Vec<usize>,
+    has: Vec<bool>,
+}
+
+impl Seen {
+    fn has(&self, x: usize) -> bool {
+        self.has.get(x).is_some_and(|h| *h)
+    }
+
+    fn add(&mut self, x: usize) {
+        if self.has.len() <= x {
+            self.has.resize(x + 1, false);
+        }
+        if !std::mem::replace(&mut self.has[x], true) {
+            self.met.push(x);
+        }
+    }
+}
+
+impl Said {
+    fn contains(&self, x: &(usize, usize)) -> bool {
+        self.set.contains(x)
+    }
+
+    fn push(&mut self, x: (usize, usize)) {
+        if self.set.insert(x) {
+            self.order.push(x);
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    fn truncate(&mut self, n: usize) {
+        for x in self.order.drain(n..) {
+            self.set.remove(&x);
+        }
+    }
+}
 
 /// How many conditions a leaf may split on, one inside another.
 const SPLITS: usize = 3;
@@ -428,7 +482,7 @@ impl<'a> Walk<'a> {
         Val {
             e,
             shape: Rc::new(Shape::Num(v)),
-            poly: Poly::constant(v as i128),
+            poly: Poly::constant(v as i128).into(),
         }
     }
 
@@ -448,7 +502,7 @@ impl<'a> Walk<'a> {
         Val {
             e,
             shape: Rc::new(Shape::Plus(a.shape.clone(), b.shape.clone())),
-            poly: a.poly.plus(&b.poly, 1),
+            poly: a.poly.plus(&b.poly, 1).into(),
         }
     }
 
@@ -457,7 +511,7 @@ impl<'a> Walk<'a> {
         Val {
             e,
             shape: Rc::new(Shape::Minus(a.shape.clone(), b.shape.clone())),
-            poly: a.poly.plus(&b.poly, -1),
+            poly: a.poly.plus(&b.poly, -1).into(),
         }
     }
 
@@ -466,7 +520,7 @@ impl<'a> Walk<'a> {
         Some(Val {
             e,
             shape: Rc::new(Shape::Times(a.shape.clone(), b.shape.clone())),
-            poly: a.poly.mul(&b.poly)?,
+            poly: a.poly.mul(&b.poly)?.into(),
         })
     }
 
@@ -487,7 +541,7 @@ impl<'a> Walk<'a> {
         Val {
             e,
             shape: Rc::new(Shape::Atom(i)),
-            poly: Poly::var(i, 1),
+            poly: Poly::var(i, 1).into(),
         }
     }
 
@@ -830,7 +884,7 @@ impl<'a> Walk<'a> {
     /// The value of polynomial `p` of a claim, bound for a bound's sake.
     fn bound(&mut self, p: &Poly, s: &State, binds: &[(usize, Val)]) -> Res<Val> {
         let (low, high) = self.sides(p, s, binds)?;
-        Some(match low.poly == Poly::constant(0) {
+        Some(match *low.poly == Poly::constant(0) {
             true => high,
             false => self.minus(&high, &low),
         })
@@ -2423,6 +2477,13 @@ impl<'a> Walk<'a> {
         first.or_else(|| (1..=SPLITS).find_map(|n| self.scoped(|w| find(w, n))))
     }
 
+    /// Whether a goal begun within the cap is past it by a quarter. Its cases,
+    /// each split again, can outgrow the rest of the walk many times over, and
+    /// one a little past the cap may still close.
+    fn spent(&self) -> bool {
+        self.work > self.most + self.most / 4
+    }
+
     fn search(&mut self, a: &Val, b: &Val, splits: usize) -> Res<ExprId> {
         if splits > 0 || self.supposed.is_empty() {
             return self.searched(a, b, splits);
@@ -2441,6 +2502,9 @@ impl<'a> Walk<'a> {
     }
 
     fn searched(&mut self, a: &Val, b: &Val, splits: usize) -> Res<ExprId> {
+        if self.spent() {
+            return None;
+        }
         if let Some(p) = self.linear(a, b) {
             return Some(p);
         }
@@ -2583,7 +2647,7 @@ impl<'a> Walk<'a> {
             self.alike(&reached, &mut open);
             self.far(&reached);
             self.between(&reached);
-            if self.facts.len() == before {
+            if self.facts.len() == before || self.spent() {
                 break;
             }
         }
@@ -2630,8 +2694,17 @@ impl<'a> Walk<'a> {
     /// Adds that reads of one array at equal indexes, and one comparison of
     /// equal values, answer alike.
     fn alike(&mut self, reached: &[usize], open: &mut Vec<(Val, Val)>) {
-        for (n, &i) in reached.iter().enumerate() {
-            for &j in &reached[..n] {
+        // Only two atoms of one kind can: a body names a great many others.
+        let mut kinds: BTreeMap<(bool, usize), Vec<usize>> = BTreeMap::new();
+        for &i in reached {
+            let kind = match &self.atoms[i].1 {
+                What::At(a, _) => (true, *a),
+                What::Flag(_, Cond::Rel(k, ..)) => (false, *k),
+                _ => continue,
+            };
+            let before = kinds.entry(kind).or_default();
+            before.push(i);
+            for j in before[..before.len() - 1].to_vec() {
                 let told = (ATOM - 1 - i, j);
                 if self.said.contains(&told) {
                     continue;
@@ -2977,16 +3050,21 @@ impl<'a> Walk<'a> {
 
     /// The atoms of the goal and of each fact that shares one with those.
     fn reached(&self, a: &Val, b: &Val) -> Vec<usize> {
-        let mut seen = std::collections::BTreeSet::new();
-        let add = |seen: &mut std::collections::BTreeSet<usize>, v: &Val| {
-            seen.extend(v.poly.ts.keys().flatten().copied());
-        };
-        add(&mut seen, a);
-        add(&mut seen, b);
-        let all = seen.is_empty();
-        let goal: Vec<usize> = (seen.iter())
+        fn atoms(v: &Val) -> impl Iterator<Item = usize> + '_ {
+            v.poly.ts.keys().flatten().copied()
+        }
+        let mut seen = Seen::default();
+        atoms(a).chain(atoms(b)).for_each(|x| seen.add(x));
+        let all = seen.met.is_empty();
+        let goal: Vec<usize> = (seen.met.iter())
             .filter_map(|i| match &self.atoms[*i].1 {
                 What::At(a, _) => Some(*a),
+                _ => None,
+            })
+            .collect();
+        let pairs: Vec<(&Val, &Val)> = (self.facts.iter())
+            .filter_map(|(_, f)| match f {
+                Fact::Le(l, h, _) | Fact::Apart(l, h) => Some((l, h)),
                 _ => None,
             })
             .collect();
@@ -2994,67 +3072,58 @@ impl<'a> Walk<'a> {
         // comes here, whatever the goal is.
         for (_, f) in self.facts.iter().skip(self.quiet) {
             if let Fact::Le(l, h, _) | Fact::Apart(l, h) = f {
-                add(&mut seen, l);
-                add(&mut seen, h);
+                atoms(l).chain(atoms(h)).for_each(|x| seen.add(x));
             }
         }
-        let (mut parts, mut ks) = (0, Vec::new());
-        let mut used = vec![false; self.facts.len()];
+        // A comparison may answer as one of equal values does, and a read
+        // the goal makes as one of its array at an equal index.
+        let like = |i: usize| match &self.atoms[i].1 {
+            What::Flag(_, Cond::Rel(k, ..)) => Some((true, *k)),
+            What::At(a, _) if goal.contains(a) => Some((false, *a)),
+            _ => None,
+        };
+        let mut left = pairs.clone();
+        let mut kinds: HashSet<(bool, usize)> = HashSet::new();
+        // Of `seen`, in the order met, those whose parts are followed.
+        let mut followed = 0;
         loop {
-            let mut grew = false;
-            for (i, (_, f)) in self.facts.iter().enumerate() {
-                let (Fact::Le(l, h, _) | Fact::Apart(l, h)) = f else {
-                    continue;
-                };
-                if used[i] {
-                    continue;
+            let before = seen.met.len();
+            left.retain(|(l, h)| {
+                let own = || atoms(l).chain(atoms(h));
+                let shares = all || own().any(|x| seen.has(x));
+                if shares {
+                    own().for_each(|x| seen.add(x));
                 }
-                let mut own = std::collections::BTreeSet::new();
-                add(&mut own, l);
-                add(&mut own, h);
-                if all || own.iter().any(|x| seen.contains(x)) {
-                    used[i] = true;
-                    seen.extend(own);
-                    grew = true;
-                }
-            }
+                !shares
+            });
             // The values an atom compares and the index it reads at.
-            for i in seen.clone() {
+            let mut more = false;
+            while followed < seen.met.len() {
+                let i = seen.met[followed];
+                followed += 1;
                 match &self.atoms[i].1 {
-                    What::At(_, v) | What::Quotient(v, _) => add(&mut seen, v),
+                    What::At(_, v) | What::Quotient(v, _) => atoms(v).for_each(|x| seen.add(x)),
                     What::Flag(_, Cond::Rel(_, x, y)) => {
-                        add(&mut seen, x);
-                        add(&mut seen, y);
+                        atoms(x).chain(atoms(y)).for_each(|x| seen.add(x));
                     }
                     _ => {}
                 }
+                if let Some(k) = like(i) {
+                    more |= kinds.insert(k);
+                }
             }
-            // A comparison may answer as one of equal values does, and a read
-            // the goal makes as one of its array at an equal index.
-            let like = |w: &Self, i: usize| match &w.atoms[i].1 {
-                What::Flag(_, Cond::Rel(k, ..)) => Some((true, *k)),
-                What::At(a, _) if goal.contains(a) => Some((false, *a)),
-                _ => None,
-            };
-            ks.clear();
-            ks.extend(seen.iter().filter_map(|i| like(self, *i)));
-            if !ks.is_empty() {
-                for (_, f) in &self.facts {
-                    let (Fact::Le(l, h, _) | Fact::Apart(l, h)) = f else {
-                        continue;
-                    };
-                    for v in [l, h] {
-                        let own = v.poly.ts.keys().flatten().copied();
-                        seen.extend(
-                            own.filter(|i| like(self, *i).is_some_and(|k| ks.contains(&k))),
-                        );
+            if more {
+                for (l, h) in &pairs {
+                    for i in atoms(l).chain(atoms(h)) {
+                        if like(i).is_some_and(|k| kinds.contains(&k)) {
+                            seen.add(i);
+                        }
                     }
                 }
             }
-            grew |= seen.len() > parts;
-            parts = seen.len();
-            if !grew {
-                return seen.into_iter().collect();
+            if seen.met.len() == before && followed == before {
+                seen.met.sort_unstable();
+                return seen.met;
             }
         }
     }
@@ -3416,17 +3485,34 @@ impl<'a> Walk<'a> {
         new: usize,
     ) -> (Vec<usize>, Vec<Poly>) {
         let hs: Vec<(usize, &Poly)> = self.differences().collect();
-        let mut seen: vyrn_logic::FxSet<&[usize]> = seen.iter().map(|m| &m[..]).collect();
+        // Most terms are one atom, which a table answers for.
+        let mut atoms = Seen::default();
+        let mut products: vyrn_logic::FxSet<&[usize]> = Default::default();
+        for m in &seen {
+            match m[..] {
+                [x] => atoms.add(x),
+                _ => _ = products.insert(m),
+            }
+        }
         let mut used: Vec<bool> = hs.iter().map(|(i, _)| *i >= new).collect();
         loop {
-            let before = seen.len();
+            let before = atoms.met.len() + products.len();
             for ((_, h), used) in hs.iter().zip(&mut used) {
-                if !*used && h.ts.keys().any(|m| seen.contains(&m[..])) {
+                let meets = |m: &Vec<usize>| match m[..] {
+                    [x] => atoms.has(x),
+                    _ => products.contains(&m[..]),
+                };
+                if !*used && h.ts.keys().any(meets) {
                     *used = true;
-                    seen.extend(h.ts.keys().map(|m| &m[..]));
+                    for m in h.ts.keys() {
+                        match m[..] {
+                            [x] => atoms.add(x),
+                            _ => _ = products.insert(m),
+                        }
+                    }
                 }
             }
-            if seen.len() == before {
+            if atoms.met.len() + products.len() == before {
                 break;
             }
         }
@@ -3805,10 +3891,14 @@ pub struct Claim<'a> {
     pub length: &'a dyn Fn(usize) -> bool,
 }
 
+/// What a build's profile calls the walks: its count is what their searches
+/// read of [`WORK`], the same on every machine.
+const FACTS_READ: &str = "vcgen: facts read";
+
 /// Whether the kernel accepts the proof the walk writes of `c`.
 pub fn prove(c: &Claim) -> Answer {
     let walked = walk(c, |w, ds| {
-        let whole = w.whole(ds);
+        let whole = prof::steps(FACTS_READ, || (w.whole(ds), w.work));
         // A round that ends early still tells which goals failed.
         if w.work <= w.most && !w.failed.is_empty() {
             return Answer::Open(std::mem::take(&mut w.failed));
@@ -3920,7 +4010,7 @@ impl<'a> Walk<'a> {
             seqs: Vec::new(),
             facts: Vec::new(),
             quiet: 0,
-            said: Vec::new(),
+            said: Said::default(),
             locals: Vec::new(),
             steps: HashMap::new(),
             failed: Vec::new(),
