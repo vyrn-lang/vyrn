@@ -1,25 +1,25 @@
 ---
 title: "Radio group"
-description: "A question with a few answers, of which the reader picks one: a list, a row or one bar."
+description: "A question with several answers, of which one can be chosen."
 group: "Forms"
 order: 13
 ---
 
 ## Example {#example}
 
-The question is a `<legend>`, so it is read with each answer. The browser gives the arrow keys.
-
 [ViewChoice](../../demos/ViewChoice.vyx)
+
+The question is the `<legend>` of a `<fieldset>`, and a screen reader reads it with the answers. The arrow keys move between the answers.
 
 ## Props {#props}
 
-The choices are the records a [select](/vyx/select.html) takes. With `look="segments"` the answers are joined into one bar.
+The choices are the same records as for a [select](/vyx/select.html). `look` displays them as a list, as a row, or with `segments` as one connected bar.
 
 [RadioGroup](../../../std/uikit/RadioGroup.vyx)
 
 ## Without styles {#base}
 
-The same group for your own styles.
+For your own CSS, use `RadioGroup` from `std/components`. This group has only the styles of the browser:
 
 [SizeChoice](../../demos/SizeChoice.vyx)
 

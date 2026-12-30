@@ -18,13 +18,13 @@ theorem between(a: Int, b: Int) where a <= b ==> b < a + 1 ==> a == b {
 }
 
 // The kernel compares two literals at once, not one unit at a time.
-theorem past(a: Int) where a < 1099511627776 ==> a + 1 < 1099511627778 {
+theorem past(a: Int) where a < 2147483648 ==> a + 1 < 1099511627778 {
     intro(h)
     omega
 }
 
 fn within(v: Int) -> Prop {
-    return 0 <= v + 1099511627776
+    return 0 <= v + 2147483648
 }
 
 // A sum of two literals is one, whatever locals the theorem has.

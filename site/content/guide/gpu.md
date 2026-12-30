@@ -1,35 +1,69 @@
 ---
 title: "Run it on the GPU"
-description: "Fill an array with one function of the index, on the GPU where there is one and on the CPU where there is not."
+description: "Fill an array on the GPU if one exists, otherwise on the CPU."
 group: "Speed"
 order: 3
 ---
 
 ## Fill an array {#fill}
 
-`device.fill(n, f)` computes `f(0)` to `f(n - 1)` and returns them as an array. `f` is ordinary Vyrn, with no second language and no copy commands.
-
 [gpufill](../../guide/gpufill.vyrn)
 
+1. `Gpu.open()` The GPU, or `None` on a machine without one. `Cpu.threads()` is the replacement.
+2. `device.fill` Calls the function with 0, 1, 2 and so on up to 999, and stores the results in order.
+
+[The program is the same with and without a GPU](../../pictures.von#fill)
+
+## Work on an array {#map}
+
+`map` and `reduce` take an array that already exists:
+
+[gpumap](../../guide/gpumap.vyrn#gpufill)
+
+1. `device.map` Calls the function with each element. The result has one number for each square.
+2. `device.reduce` Combines all elements into one value, here their sum. `0` is the sum of an empty array.
+
+## When the GPU is faster {#faster}
+
+A GPU wins when each element takes a lot of work and there are many elements. Each call has a fixed cost of about half a millisecond, plus the time to copy the result back.
+
+[Shorter is faster. Each group has its own scale. RTX 3060 and Ryzen 5 9600X](../../pictures.von#gpu-times)
+
+The 1,000 squares above are faster on the CPU. To compare the two on your machine, run a program a second time with `VYRN_GPU=off`.
+
+## What the function can contain {#kernel}
+
+The compiler checks each function that is passed to a device:
+
+| Allowed | A compile error |
+| --- | --- |
+| integers, `Bool`, `Float32` | `Float64` |
+| reading an array of these | building a string or an array |
+| `for turn in 0..200` | a `while` loop the compiler cannot prove to end |
+
+This function builds a string:
+
+```console
+$ vyrn check site/refused/gputext.vyrn
+site/refused/gputext.vyrn:10:0: `fill` takes a `f` whose effects are at most `trap`, and the function given here also has `alloc`; the lambda calls `digits` at line 10, which allocates at line 5 via `toString`
+  fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
 ```
-$ vyrn run site/guide/gpufill.vyrn
-6171 takes 261 steps
-```
 
-`Gpu.open()` is `None` on a machine with no GPU, and then the CPU's threads do the work. The answer is the same.
-
-## What a kernel may hold {#kernel}
-
-The function on the GPU, the kernel, works with integers, `Bool`, `Float32` and arrays of them that it only reads. It has no strings, no allocation and no `Float64`, and every loop must have an end the compiler can see. A function that breaks a rule is refused with the reason. `vyrn why --cost file.vyrn` says for each function whether it can be a kernel.
-
-A failed check, such as an index out of bounds, stops the program with the same message as on the CPU.
+An index out of bounds inside the function stops the program with the usual index error.
 
 ## Float32 {#floats}
 
-Use `FloatGpu` when the kernel computes `Float32`. It opens only where the driver promises the CPU's results, bit for bit. If small differences are fine for your program, build with `--native-float` and it opens on every GPU.
+Some GPU drivers round `Float32` differently from the CPU. A function that computes with it therefore needs a `FloatGpu`:
 
-## Choose a device {#device}
+- `FloatGpu.open()` returns `None` if the driver does not guarantee the CPU's rounding.
+- `--native-float` skips that check. Use it when a different last digit is acceptable.
 
-The GPU is reached through Vulkan. `VYRN_GPU=off` uses none, `VYRN_GPU=<part of its name>` picks one, and `VYRN_GPU_LOG=1` prints what ran where.
+## Pick a GPU {#device}
 
-`vyrn build --target spirv` writes the kernels as a file for a host program of your own.
+The GPU needs an installed Vulkan driver. Environment variables select it:
+
+| Variable | Effect |
+| --- | --- |
+| `VYRN_GPU=off` | `Gpu.open()` returns `None` |
+| `VYRN_GPU=Radeon` | uses the GPU whose name contains `Radeon` |
+| `VYRN_GPU_LOG=1` | prints the device that ran each call |

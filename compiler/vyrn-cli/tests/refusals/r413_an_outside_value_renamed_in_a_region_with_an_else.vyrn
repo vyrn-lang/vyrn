@@ -1,0 +1,20 @@
+// The region gives a value from outside another name, on a way that ends the program.
+
+import { panic } from "std/assert"
+import { Bump, units } from "std/places"
+
+fn main() -> Int64 {
+    let mut memory = Bump.of(units(1000))
+    let names: Array<String> = ["Ada".repeat(9)]
+    let mut n = 0
+    region in memory {
+        if n > 0 {
+            let mut more = names
+            more.push("Grace".repeat(99))
+            panic("no names")
+        }
+    } else {
+        n = names.length
+    }
+    return n
+}

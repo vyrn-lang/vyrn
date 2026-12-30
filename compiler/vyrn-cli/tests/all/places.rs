@@ -879,3 +879,73 @@ fn main() -> Int64 {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+fn runs(name: &str, src: &str) -> String {
+    let dir = scratch(name);
+    let file = dir.join("p.vyrn");
+    std::fs::write(&file, src).unwrap();
+    let out = (vyrn().arg("run").arg(&file).env("VYRN_LEAK_CHECK", "1"))
+        .output()
+        .unwrap();
+    norm(&[out.stdout, out.stderr].concat())
+}
+
+/// A binding of a body that holds a function was passed as one, and module state had no
+/// lowering.
+#[test]
+fn a_function_value_in_module_state_is_an_argument() {
+    let src = r#"import { print } from "std/io"
+
+let xs: Array<Int64> = [1, 2]
+let mut label: fn(Int64) -> String = (n: Int64) -> "a\{n}"
+
+fn named(s: consume String) -> fn(Int64) -> String {
+    return (n: Int64) -> "\{s}\{n}"
+}
+
+fn apply(f: fn(Int64) -> String) -> String {
+    return f(9)
+}
+
+fn main() -> Int64 {
+    print(apply(label))
+    label = named("long ")
+    print(apply(label))
+    print(xs.map(label)[1])
+    return 0
+}
+"#;
+    assert_eq!(runs("state-fn", src), "a9\nlong 9\nlong 2\n");
+}
+
+#[test]
+fn any_value_may_stand_as_a_statement() {
+    let values = [
+        "x + 2",
+        "x > 2 && x < 9",
+        "-x",
+        "1.5 * 2.0",
+        "7",
+        "\"a\" + \"\\{x}\"",
+        "x",
+        "p.b",
+        "p",
+        "P { a: x, b: \"\\{x}\" }",
+        "Q { a: x }",
+        "Some(x)",
+        "(x, 2)",
+        "(n: Int64) -> n + x",
+        "[x, 2]",
+        "if x > 1 { 2 } else { 3 }",
+    ];
+    // One program for each, after a block: a line may continue the statement before it.
+    for value in values {
+        let src = format!(
+            "import {{ print }} from \"std/io\"\ntype P = {{ a: Int64, b: String }}\n\
+             type Q = {{ a: Int64 }}\nfn main() -> Int64 {{\n    let x = 3\n    \
+             let p = P {{ a: x, b: \"b\" }}\n    \
+             if x > 9 {{ return 1 }}\n    {value}\n    print(\"ran\")\n    return 0\n}}\n"
+        );
+        assert_eq!(runs("statement", &src), "ran\n", "{value}");
+    }
+}

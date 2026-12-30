@@ -1,67 +1,91 @@
 ---
 title: "Coming from another language"
-description: "What Rust, TypeScript and Go have, how Vyrn writes it, and what Vyrn leaves out on purpose."
+description: "What Rust, TypeScript and Go call the things you know in Vyrn, and what Vyrn does not have."
 group: "First steps"
 order: 2
 ---
 
 ## Rules live in types {#rules}
 
-This is the part most likely to be new. In most languages a rule is code that somebody has to call: a constructor, a schema, a validating function. In Vyrn the rule is part of the type, so an `Age` is a number that already passed it.
+In most languages, a check such as "at least 18" is code that has to be called. In Vyrn it can be part of the type, and a function that takes such a value contains no check of its own.
 
-The compiler proves the rule where it can. `Age(30)` costs nothing at run time, and `Age(5)` does not compile. For input, `Age?(n)` gives an `Option<Age>`.
+| Expression | Result |
+| --- | --- |
+| `Age(30)` | an `Age`, checked at compile time |
+| `Age(5)` | a compile error |
+| `Age?(n)` | an `Option<Age>`, checked at run time |
 
 [Validation](../../compare/types.md)
 
 ## Ownership is a word {#intent}
 
-Rust says who owns a value with borrows and lifetimes. Vyrn puts one word on the parameter: `read`, `modify` or `consume`. There is no lifetime to write, and the compiler frees the memory.
+Rust expresses ownership with references and lifetimes. In Vyrn, a parameter is read-only unless `modify` or `consume` stands before its type. There is no lifetime syntax.
 
 [Ownership](../../compare/memory.md)
 
 ## Failure is a value {#failure}
 
-An absent value is an `Option` and a failure is a `Result`. `?` hands a failure to the caller. There is no null and no exception.
+Failures and missing values are ordinary results of a function:
+
+- `Result` is the result of a function that can fail.
+- `Option` is the result of one that may have nothing to return.
+- `?` returns a failure to the caller.
 
 [Errors](../../compare/failure.md)
 
 ## From Rust {#rust}
 
-- `struct` is `type User = { name: String }`. `enum` is a union of record types: `type Shape = Circle | Square`.
-- `trait` is `protocol`, and `#[derive(PartialEq)]` is `impl Eq for User {}` with no body.
-- `&T` is the default way to pass a value, `&mut T` is `modify`, and passing by value is `consume`.
-- `clone()` is `copy()`. A value that owns memory moves, as in Rust.
-- `macro_rules!` and derive macros are generators: ordinary functions that run while you compile. See [Generators](/guide/generators.html).
-- `Vec<T>` is `Array<T>`, and `HashMap` is `Map`, which keeps the order of insertion.
-- There are no lifetimes, no `unsafe` and no `dyn`. A list of different shapes is an array of a union.
+| Rust | Vyrn |
+| --- | --- |
+| `struct User { name: String }` | `type User = { name: String }` |
+| `enum Shape { .. }` | `type Shape = Circle \| Square`, a union of record types |
+| `trait` | `protocol` |
+| `#[derive(PartialEq, Debug, Hash)]` | nothing: a type has these when its fields do |
+| `&T`, `&mut T`, `T` as a parameter | no word, `modify`, `consume` |
+| `x.clone()` | `x.copy()` |
+| `Vec<T>`, `HashMap<K, V>` | `Array<T>`, `Map<K, V>`, which keeps insertion order |
+| `dyn Trait` | `any Protocol` |
+| macros | [generators](/guide/generators.html), functions that run at compile time |
 
-Read [Ownership](/guide/ownership.html) first. It is where the two languages differ most.
+There are no lifetimes and no `unsafe`. The largest difference is how values are passed, and [Ownership](/guide/ownership.html) is the page to read first.
 
 ## From TypeScript {#typescript}
 
-- Types are checked at run time too, where a value enters the program. `fromJson<User>(text)` checks the shape and every rule, so you need no schema library.
-- `number` is a type with a width: `Int64`, `Float64`, `UInt8`. Nothing converts by itself.
-- Record types compare by shape, as in TypeScript: a value with more fields fits where fewer are wanted.
-- A union is told apart by the name of its record, so it needs no `kind` field. Add one when the JSON should have it.
-- `undefined` and `null` are `Option<T>`, and `a ?? b` works on it.
-- `await` marks a call that waits, but no function is declared `async`. Assigning an object moves it, so write `copy()` to keep both.
+| TypeScript | Vyrn |
+| --- | --- |
+| `number` | `Int64`, `Float64`, `UInt8` and others, with no implicit conversion |
+| `null`, `undefined` | `Option<T>`, with `a ?? b` |
+| `{ kind: "circle" } \| { kind: "square" }` | `Circle \| Square`, with a `kind` field if the JSON needs one |
+| a schema library such as Zod | `fromJson<User>(text)`, which checks the rules of the type |
+| `async function` | an ordinary function, called with `await` |
 
-Read [Values](/guide/values.html), then [Ownership](/guide/ownership.html).
+Record types are compared by shape, and a value with extra fields is accepted, as in TypeScript.
+
+The habit to change is assignment. `let b = a` does not make a second name for the same array. It moves the array, and `a` cannot be used afterwards.
+
+A record moves too if it contains a string or an array. Otherwise it is copied.
+
+To have both, write `let b = a.copy()`.
+
+Read [Values](/guide/values.html), then [Ownership](/guide/ownership.html) and [Copies, moves and storage](/guide/copies.html).
 
 ## From Go {#go}
 
-- An `interface` with a type switch is a union with a `match`, and the compiler checks that every case is there.
-- `if err != nil { return err }` is `?`.
-- `defer f.Close()` is `impl Owned`: the compiler calls `release` on every way out.
-- A goroutine is `fork f(x)`, which gives a handle you can wait for or cancel. For work on several cores, use `std/par`.
-- Methods live in an `impl` block, and a value's type says whether it may be empty.
+| Go | Vyrn |
+| --- | --- |
+| an interface with a type switch | a union with `match`, where a missing case is a compile error |
+| `if err != nil { return err }` | `?` |
+| `defer f.Close()` | `impl Owned`, whose `release` is called at the end of the block |
+| `go f(x)` | `fork f(x)`, which returns a task you can join or cancel |
+| goroutines on several cores | [std/par](/guide/threads.html) |
+| `nil` | `Option<T>` |
 
 Read [Unions and match](/guide/unions.html), then [Errors](/guide/errors.html).
 
 ## What Vyrn does not have {#absent}
 
-- **A garbage collector.** Memory goes back at a point the compiler chose, and the editor shows it.
-- **Exceptions.** A `panic` ends the program, and nothing catches it.
+- **Garbage collection.** Memory is freed at the end of the owner's block. The editor shows the place.
+- **Exceptions.** A `panic` ends the program and cannot be caught.
 - **Inheritance.** Use a union, a protocol, or a record inside a record.
-- **Macros.** A generator writes ordinary code, and `vyrn emit-gen` prints it.
-- **Null.** There is no value that a type did not promise.
+- **Macros.** [Generators](/guide/generators.html) return ordinary code, and `vyrn emit-gen` prints it.
+- **Null.** A value that can be absent has the type `Option<T>`.

@@ -1,5 +1,5 @@
 // The patch protocol.
-import { el, text, cls, keyed, empty, copyHtmlArray, Html, Empty, Text, Raw, El } from "std/html"
+import { el, text, cls, keyed, empty, Html, Empty, Text, Raw, El } from "std/html"
 import { PatchOp, diff, patchJson, OpSetText, OpSetAttrs, OpReplace, OpInsert, OpRemove, OpMove } from "std/htmldiff"
 import { htmlJson } from "std/htmljson"
 import { print } from "std/io"
@@ -123,8 +123,8 @@ fn listOf(n: Int64, side: String) -> Array<Html> {
 
 /// `old` after the ops of its diff to `new`, as the DOM applies them.
 fn patched(old: Array<Html>, new: Array<Html>) -> Array<Html> {
-    let mut dom = copyHtmlArray(old)
-    for op in diff(el("ul", [], copyHtmlArray(old)), el("ul", [], copyHtmlArray(new))) {
+    let mut dom = old.copy()
+    for op in diff(el("ul", [], old.copy()), el("ul", [], new.copy())) {
         match op {
             OpRemove(_, at) => { dom = spliced(dom, at, 1, []) }
             OpInsert(_, at, h) => { dom = spliced(dom, at, 0, [h.copy()]) }

@@ -1,0 +1,10 @@
+// `a` and `c` both before `b` says nothing of `a` and `c`.
+import { Order, Elem, before } from "std/order"
+
+fn through<O: Order>(a: Elem<O>, b: Elem<O>, c: Elem<O>) -> Bool where value ==> all(k in 0..1, before<O>(a, c)) {
+    return before<O>(a, b) && before<O>(c, b)
+}
+
+fn main() -> Int64 {
+    return 0
+}

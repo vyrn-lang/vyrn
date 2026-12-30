@@ -1,14 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { gzipSync } from "node:zlib";
-import { sheet as css } from "./sheet.mjs";
+import { play, sheet as css, site } from "./sheet.mjs";
 
-const bare = css.replace(/\/\*[\s\S]*?\*\//g, "");
+const strip = (text) => text.replace(/\/\*[\s\S]*?\*\//g, "");
+const bare = strip(css);
 
 const SCALE = {
   "--t-display": "clamp(2.1rem, 0.9rem + 4.6vw, 5.1rem)",
   "--t-h1": "clamp(1.7rem, 1.1rem + 1.8vw, 2.4rem)",
   "--t-h2": "clamp(1.6rem, 1rem + 2vw, 2.75rem)",
+  "--t-doc-h1": "2rem", "--t-doc-h2": "1.4rem",
   "--t-h3": "1.5rem",
   "--t-h4": "1.1rem",
   "--t-h5": "1rem",
@@ -30,10 +32,6 @@ const SCALE = {
   "--t-minimap": "2px",
   "--t-svg": "18px",
   "--t-svg-s": "17px",
-  "--t-hero": "clamp(84px, 10vw, 168px)",
-  "--t-hero-lede": "clamp(23px, 2.3vw, 32px)",
-  "--t-scene": "clamp(36px, 3.8vw, 58px)",
-  "--t-scene-lede": "clamp(19px, 1.7vw, 23px)",
 };
 
 const ONE_OFFS = new Set(["1.6rem", "1.25rem", "0.92em", "0.9em", "inherit"]);
@@ -91,9 +89,11 @@ test("only one selector raises the display step, and a leaf page cannot match it
   assert.equal(raised[1].trim(), "2.6rem");
 });
 
-test("the sheet stays inside its byte ceiling, both halves", () => {
-  const shipped = bare.replace(/\n[ \t]*(?=\n)/g, "").replace(/\n{2,}/g, "\n");
-  assert.ok(shipped.length <= 100000, `the published style.css is ${shipped.length} bytes, ceiling 100,000`);
-  const gz = gzipSync(Buffer.from(shipped, "utf8"), { level: 9 }).length;
-  assert.ok(gz <= 27000, `the published style.css is ${gz} bytes gzipped (${shipped.length} raw), ceiling 27,000`);
+test("each sheet stays inside its byte ceiling, both halves", () => {
+  for (const [name, text, raw, zipped] of [["style.css", site, 81000, 16500], ["play.css", play, 34500, 7000]]) {
+    const shipped = strip(text).replace(/\n[ \t]*(?=\n)/g, "").replace(/\n{2,}/g, "\n");
+    assert.ok(shipped.length <= raw, `the published ${name} is ${shipped.length} bytes, ceiling ${raw}`);
+    const gz = gzipSync(Buffer.from(shipped, "utf8"), { level: 9 }).length;
+    assert.ok(gz <= zipped, `the published ${name} is ${gz} bytes gzipped (${shipped.length} raw), ceiling ${zipped}`);
+  }
 });

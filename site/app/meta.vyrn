@@ -113,7 +113,7 @@ fn wordEnd(text: String, max: Int64) -> Int64 {
 
 test "every row is a consumer path with a sentence on it" {
     let all = pageRows()
-    assertEq(all.length, 15)
+    assertEq(all.length, 14)
     for m in all {
         assert(m.description.byteLength > 50)
         assert(m.description.byteLength <= blurbLimit())
@@ -122,7 +122,7 @@ test "every row is a consumer path with a sentence on it" {
 }
 
 test "a page with no row says so rather than answering with someone else's" {
-    for path in ["/", "/install", "/tooling/editors"] {
+    for path in ["/", "/install"] {
         assertEq((metaOf(path) ?? pageRows()[1]).path, path)
     }
     if let Some(row) = metaOf("/guide/values") {

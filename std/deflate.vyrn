@@ -9,7 +9,7 @@
 import { assert, assertEq } from "std/assert"
 import { isSome } from "std/option"
 
-/// The bytes are no compressed data, or were changed or cut.
+/// The bytes are not compressed data, or were changed or cut.
 export type Damaged = {}
 
 /// The data holds more bytes than the caller takes.
@@ -565,7 +565,7 @@ impl BitReader {
 /// `symbol << 4 | length` of the code they start with, 0 for none.
 type HuffmanCode = { longest: Int64, entries: Array<Int64> }
 
-/// The code of symbols of these lengths, or `None` where they are none: two
+/// The code of symbols of these lengths, or `None` if they do not form a code: two
 /// codes start alike, or some bits start none. One code of 1 bit may stand
 /// alone, and no code at all.
 fn codeOf(lengths: Array<Int64>) -> Option<HuffmanCode> {
@@ -596,7 +596,7 @@ fn codeOf(lengths: Array<Int64>) -> Option<HuffmanCode> {
     return Some(HuffmanCode { longest: longest, entries: entries })
 }
 
-/// The next symbol in code `c`, or -1 where the bits are none.
+/// The next symbol in code `c`, or -1 if the bits match no symbol.
 fn symbol(s: modify BitReader, data: Array<UInt8>, c: HuffmanCode) -> Int64 {
     // The last code of the data may be shorter than the longest.
     s.need(data, c.longest)
@@ -808,7 +808,7 @@ export fn gzip(data: Array<UInt8>) -> Array<UInt8> {
     return consume b.out
 }
 
-/// Decompresses a gzip file to at most `most` bytes, its parts joined where it
+/// Decompresses a gzip file to at most `most` bytes, its parts joined if it
 /// has several. See `inflate` for `most`.
 export fn gunzip(data: Array<UInt8>, most: Int64) -> Result<Array<UInt8>, InflateError> {
     let mut s = BitReader.from(0)
@@ -859,7 +859,7 @@ fn header(s: modify BitReader, data: Array<UInt8>) -> Bool {
     return flags & 2 == 0 || s.take(data, 16) >= 0
 }
 
-/// What `data` decompresses to, `None` where that fails.
+/// What `data` decompresses to, `None` if that fails.
 fn back(data: Array<UInt8>) -> Option<Array<UInt8>> {
     return match gunzip(data, 1000000) {
         Ok(b) => Some(b),

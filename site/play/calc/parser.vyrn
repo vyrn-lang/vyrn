@@ -1,0 +1,92 @@
+/// A sum of products, read and worked out in one walk over the tokens.
+import { assertEq } from "std/assert"
+import { Number, Sign, Token, tokensOf } from "./tokens"
+
+type Place = { tokens: Array<Token>, at: Int64 }
+
+/// The value of the expression `text`, or why it has none.
+export fn evaluate(text: String) -> Result<Int64, String> {
+    let mut p = Place { tokens: tokensOf(text)?, at: 0 }
+    let value = sum(p)?
+    return if p.at == p.tokens.length { Ok(value) } else { Err("there is more after the end") }
+}
+
+/// Steps over the next token if it is the sign `byte`.
+fn take(p: modify Place, byte: UInt8) -> Bool {
+    if p.at < p.tokens.length {
+        if let Sign(b) = p.tokens[p.at] {
+            if b == byte {
+                p.at += 1
+                return true
+            }
+        }
+    }
+    return false
+}
+
+fn sum(p: modify Place) -> Result<Int64, String> {
+    let mut left = product(p)?
+    while true {
+        if take(p, '+') {
+            left = left + product(p)?
+        } else if take(p, '-') {
+            left = left - product(p)?
+        } else {
+            break
+        }
+    }
+    return Ok(left)
+}
+
+fn product(p: modify Place) -> Result<Int64, String> {
+    let mut left = factor(p)?
+    while true {
+        if take(p, '*') {
+            left = left * factor(p)?
+        } else if take(p, '/') {
+            let right = factor(p)?
+            if right == 0 {
+                return Err("a division by zero")
+            }
+            left = left / right
+        } else {
+            break
+        }
+    }
+    return Ok(left)
+}
+
+fn factor(p: modify Place) -> Result<Int64, String> {
+    if take(p, '-') {
+        return Ok(0 - factor(p)?)
+    }
+    if take(p, '(') {
+        let inner = sum(p)?
+        return if take(p, ')') { Ok(inner) } else { Err("a bracket is not closed") }
+    }
+    if p.at < p.tokens.length {
+        if let Number(value) = p.tokens[p.at] {
+            p.at += 1
+            return Ok(value)
+        }
+    }
+    return Err("a number is missing")
+}
+
+test "a product binds before a sum" {
+    assertEq(evaluate("1 + 2 * 3") ?? 0, 7)
+    assertEq(evaluate("(1 + 2) * 3") ?? 0, 9)
+}
+
+test "signs of one kind go from left to right" {
+    assertEq(evaluate("10 - 3 - 2") ?? 0, 5)
+    assertEq(evaluate("100 / 5 / 2") ?? 0, 10)
+}
+
+test "a broken expression says why" {
+    let why = match evaluate("2 * (3 + 4") {
+        Ok(value) => "\{value}",
+        Err(text) => text.copy(),
+    }
+    assertEq(why, "a bracket is not closed")
+}

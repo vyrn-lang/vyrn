@@ -1,7 +1,7 @@
 /// The machine's GPU as a device, with the results the CPU gives.
 
 import { panic } from "std/assert"
-import { Cpu, Kernels, reduceEnd, reduceRuns, reduceSize } from "std/kernels"
+import { Cpu, DeviceArray, Kernels, deviceArray, reduceEnd, reduceRuns, reduceSize, sentArray, turnsOf, Turns } from "std/kernels"
 
 // The compiler writes `f` as a SPIR-V kernel, or refuses it: a kernel holds
 // integers, `Float32`, `Bool` and `read` arrays of them. The host runs a lane of
@@ -9,16 +9,39 @@ import { Cpu, Kernels, reduceEnd, reduceRuns, reduceSize } from "std/kernels"
 // fails it on the CPU, where it prints why.
 
 /// Runs the module of `size` bytes at `code` in `groups` groups over `count`
-/// spans, address and length each: 1, or 0 where no GPU ran it.
-intrinsic fn hostLanes(code: Int32, size: Int32, spans: Int32, count: Int32, groups: Int32) -> Int32
+/// spans, address and length each: 1, or 0 if no GPU ran it. With bit 0 of `how`
+/// the results stay on the GPU, which holds them as `hostSend` holds an array.
+/// With bit `b` above it the kernel changes the array of span `b` in place.
+intrinsic fn hostLanes(code: Int32, size: Int32, spans: Int32, count: Int32, groups: Int32, how: Int32) -> Int32
 
-/// `f(0)` to `f(n - 1)`, computed by a GPU, or an empty array where none ran it
-/// or a lane failed a check. `n` is above 0, and `f` computes no `Float32`.
-intrinsic fn runLanes<T>(n: Int64, f: fn(Int64) -> T effects trap) -> Array<T> effects alloc
+/// Holds a copy of the `size` bytes at `at` on the GPU, for every later run that
+/// reads them: 1, or 0 if no GPU took it.
+intrinsic fn hostSend(at: Int32, size: Int32) -> Int32
+
+/// Copies what the GPU holds of the `size` bytes at `at` into them: 1, or 0 if
+/// it could not.
+intrinsic fn hostHome(at: Int32, size: Int32) -> Int32
+
+/// Forgets each array the GPU holds whose bytes begin at `at` or above, and below `end`.
+intrinsic fn hostDrop(at: Int32, end: Int32) -> Int32
+
+/// `f(0)` to `f(n - 1)`, computed by a GPU, or an empty array if none ran it
+/// or a lane failed a check. `n` is above 0, and `f` computes no `Float32`. With
+/// `keep` the elements stay on the GPU.
+intrinsic fn runLanes<T>(n: Int64, keep: Bool, f: fn(Int64) -> T effects trap) -> Array<T> effects alloc
 
 /// `runLanes` of an `f` that may compute `Float32`, on a GPU that promises the
 /// CPU's results.
-intrinsic fn runFloatLanes<T>(n: Int64, f: fn(Int64) -> T effects trap) -> Array<T> effects alloc
+intrinsic fn runFloatLanes<T>(n: Int64, keep: Bool, f: fn(Int64) -> T effects trap) -> Array<T> effects alloc
+
+/// What `turnsOf` takes for a loop whose turns are lanes of a GPU. The compiler
+/// writes such a loop as a kernel, or refuses it, and copies back each array the
+/// loop writes. A loop with a lane that fails a check runs on the CPU, in order,
+/// and prints why there.
+intrinsic fn laneTurns() -> Int64
+
+/// `laneTurns` of a loop that may compute `Float32`.
+intrinsic fn floatLaneTurns() -> Int64
 
 /// A GPU for kernels of integers and `Bool`.
 export type Gpu = { id: Int64 }
@@ -27,24 +50,24 @@ export type Gpu = { id: Int64 }
 /// keep subnormals and signed zeros and to round to nearest even.
 export type FloatGpu = { id: Int64 }
 
-/// A GPU where the machine has one, or the CPU's threads.
+/// A GPU if the machine has one, otherwise the CPU's threads.
 export type Device = Gpu | Cpu
 
 /// A GPU that computes `Float32` exactly, or the CPU's threads.
 export type FloatDevice = FloatGpu | Cpu
 
 impl Gpu {
-    /// The machine's GPU; `None` where it has none.
+    /// The machine's GPU; `None` if there is no GPU.
     fn open() -> Option<Gpu> {
-        return if runLanes(1, i -> i).length == 1 { Some(Gpu { id: 0 }) } else { None }
+        return if runLanes(1, false, i -> i).length == 1 { Some(Gpu { id: 0 }) } else { None }
     }
 }
 
 impl FloatGpu {
-    /// The machine's GPU where its driver promises exact `Float32`, or where the
+    /// The machine's GPU if its driver promises exact `Float32`, or if the
     /// program was built with `--native-float`.
     fn open() -> Option<FloatGpu> {
-        return if runFloatLanes(1, i -> Float32(i)).length == 1 { Some(FloatGpu { id: 0 }) } else { None }
+        return if runFloatLanes(1, false, i -> Float32(i)).length == 1 { Some(FloatGpu { id: 0 }) } else { None }
     }
 }
 
@@ -67,6 +90,37 @@ fn rerun<T>(n: Int64, f: fn(Int64) -> T effects trap) {
     panic("the GPU did not run a kernel")
 }
 
+/// The run of at most `reduceSize()` elements of `xs` from `at` on folded by `f`; it
+/// has two or more.
+fn someRun<T>(xs: DeviceArray<T>, at: Int64, f: fn(T, T) -> T effects trap) -> T {
+    let mut run = f(xs[at], xs[at + 1])
+    for i in 2..reduceSize() {
+        if at + i < xs.length {
+            run = f(run, xs[at + i])
+        }
+    }
+    return run
+}
+
+/// `xs` folded by `f` on `dev`, as `reduceRuns` and `reduceEnd` fold an array. No
+/// element of `xs` comes back: a last run of one element is folded there too.
+fn reduceThere<T, D: Kernels>(dev: D, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T {
+    let full = xs.length / reduceSize() * reduceSize()
+    let runs = dev.fill(xs.length / reduceSize(), k -> someRun(xs, k * reduceSize(), f))
+    let out = reduceEnd(runs, zero, f)
+    let last: Array<T> = if xs.length - full == 0 {
+        []
+    } else if xs.length - full == 1 {
+        dev.fill(1, i -> f(out, xs[full]))
+    } else {
+        dev.fill(1, i -> f(out, someRun(xs, full, f)))
+    }
+    for x in consume last {
+        return x
+    }
+    return out
+}
+
 /// The run of `xs` from element `at` on folded by `f`, as `reduceRuns` folds it. A
 /// copy of a `T` may allocate, so the last run, which may hold one element, is the CPU's.
 fn fullRun<T>(xs: Array<T>, at: Int64, f: fn(T, T) -> T effects trap) -> T {
@@ -78,15 +132,38 @@ fn fullRun<T>(xs: Array<T>, at: Int64, f: fn(T, T) -> T effects trap) -> T {
 }
 
 impl Kernels for Gpu {
+    fn lanes(self, n: Int64) -> Turns where value.count == n {
+        return turnsOf(n, laneTurns())
+    }
+
     fn fill<T>(self, n: Int64, f: fn(Int64) -> T) -> Array<T> {
         if !sized(n) {
             return []
         }
-        let out = runLanes(n, f)
+        let out = runLanes(n, false, f)
         if out.length < n {
             rerun(n, f)
         }
         return out
+    }
+
+    fn keep<T>(self, n: Int64, f: fn(Int64) -> T) -> DeviceArray<T> {
+        if !sized(n) {
+            return deviceArray([])
+        }
+        let out = deviceArray(runLanes(n, true, f))
+        if out.length < n {
+            rerun(n, f)
+        }
+        return out
+    }
+
+    fn send<T>(self, xs: consume Array<T>) -> DeviceArray<T> {
+        return sentArray(xs)
+    }
+
+    fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T) -> T {
+        return reduceThere(self, xs, zero, f)
     }
 
     fn map<T, R>(self, xs: Array<T>, f: fn(T) -> R) -> Array<R> {
@@ -101,15 +178,38 @@ impl Kernels for Gpu {
 }
 
 impl Kernels for FloatGpu {
+    fn lanes(self, n: Int64) -> Turns where value.count == n {
+        return turnsOf(n, floatLaneTurns())
+    }
+
     fn fill<T>(self, n: Int64, f: fn(Int64) -> T) -> Array<T> {
         if !sized(n) {
             return []
         }
-        let out = runFloatLanes(n, f)
+        let out = runFloatLanes(n, false, f)
         if out.length < n {
             rerun(n, f)
         }
         return out
+    }
+
+    fn keep<T>(self, n: Int64, f: fn(Int64) -> T) -> DeviceArray<T> {
+        if !sized(n) {
+            return deviceArray([])
+        }
+        let out = deviceArray(runFloatLanes(n, true, f))
+        if out.length < n {
+            rerun(n, f)
+        }
+        return out
+    }
+
+    fn send<T>(self, xs: consume Array<T>) -> DeviceArray<T> {
+        return sentArray(xs)
+    }
+
+    fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T) -> T {
+        return reduceThere(self, xs, zero, f)
     }
 
     fn map<T, R>(self, xs: Array<T>, f: fn(T) -> R) -> Array<R> {

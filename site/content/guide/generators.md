@@ -1,49 +1,74 @@
 ---
 title: "Generators and annotations"
-description: "Write a function that writes code. It runs while the program compiles, and its result is an ordinary module."
+description: "Functions that run at compile time and return Vyrn code, from a table, a file or a type."
 group: "Programs"
 order: 9
 ---
 
 ## A function that writes code {#genfn}
 
-A `gen fn` runs while the program compiles and returns `Code`. Use one for code that follows from something else: a table, a file, a type.
+A `gen fn` runs while the program compiles and returns code:
 
 [gentiny](../../guide/gentiny.vyrn)
 
-`vyrn"..."` is code in quotes, and `\{ }` puts a value into it. The compiler parses the quotes when it checks the generator, so a typo is found here and not in the program that uses it.
+1. `export gen fn` Called by the compiler, not by the running program.
+2. `arms.push(` Vyrn code in quotes. `\{ }` inserts a value.
+3. `return vyrn"""` A module with one function, which has an `if` for each number from 1 to 9.
+
+The compiler parses the quoted code when it checks this file. A syntax error is reported here, at its line in the generator.
 
 ## Import what it wrote {#genimport}
 
-An import can take its names from a call:
+A call to a generator can stand after `from`:
 
 [genuse](../../guide/genuse.vyrn)
 
-`vyrn emit-gen file.vyrn` prints everything the generators wrote. The compiler keeps the result and runs a generator again only when its input changed.
+1. `from squares()` Runs the generator and imports from the module it returns.
+2. `squareOf(3)` An ordinary function.
+
+The result is stored, and the generator runs again when its input has changed. To print the generated code, run `vyrn emit-gen file.vyrn`.
 
 ## What a hole means {#holes}
 
-- A `String` in a hole is always a string literal, so no text can turn into code.
-- A number or a `Bool` is a literal.
-- `name(s)` makes a name, after it checks that `s` is one.
-- A `Code` value goes in as it is. Join a list with `join(parts, vyrn", ")`.
+| Type of the value | What is inserted |
+| --- | --- |
+| `String` | a string literal, with quotes and escapes |
+| a number or `Bool` | a literal |
+| `name(s)` | an identifier. It fails if `s` is not a valid one |
+| `Code` | the code itself |
+
+Text from a file can therefore not become code by accident. `join(parts, vyrn", ")` turns an array of `Code` into one, with a separator.
 
 ## Annotations {#annotations}
 
-A generator can also stand on a type, with an `@`. It receives the declaration and writes code beside it. `@cli` works this way.
+A generator can be applied to a declaration with `@`. It receives the type and generates code next to it. This one writes a function that turns records into lines of CSV:
 
 [csvgen](../../guide/csvgen.vyrn)
 
+1. `t: TypeCode` The type that the annotation stands before.
+2. `for field in` Its fields.
+3. `let made` The name of the new function, such as `csvOfSale`.
+
 [csvuse](../../guide/csvuse.vyrn)
 
-An annotation can also be plain data, such as `@Opt { short: "n" }`: a record in front of a field, a function or a parameter. It does nothing by itself. A generator reads it, and the compiler refuses one that nothing reads.
+1. `@csv` Runs the generator for `Sale`.
+2. `csvOfSale(` Calls the generated function.
+
+An annotation can also be a record in front of a field, such as `@Opt { short: "n" }`. It is data for a generator. An annotation that no generator reads is a compile error.
 
 ## Read a file or a module {#inputs}
 
-A generator may read files under the paths its caller gave it. `moduleInterface(path)` lists the functions and types of a module. It cannot write a file, use the network or ask for the time, so the same input gives the same code on every machine.
+A generator has its own limits:
 
-This website is built like that: one generator reads the pages, and another the standard library's comments.
+| A generator can | It cannot |
+| --- | --- |
+| read files under the paths passed to it | write files |
+| read the functions and types of a module with `moduleInterface(path)` | use the network or the clock |
+
+The same input therefore produces the same code on every machine.
+
+The pages of this website are read by a generator, and the [reference](/docs.html) is generated from the comments of the standard library.
 
 ## Read a type {#reflection}
 
-`schemaOf<T>()` gives the name, the doc comment and the limits of a type with a rule, and `jsonSchema<T>()` the JSON Schema. Both are worked out while compiling. [JSON and validation](/guide/json.html#schema) shows them.
+`schemaOf<T>()` returns the name, the doc comment and the limits of a type. [JSON and validation](/guide/json.html#schema) has an example.

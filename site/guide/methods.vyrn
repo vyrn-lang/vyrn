@@ -1,5 +1,5 @@
-// Functions of a type live in its `impl` block. One with `self` is a method,
-// and one without is called on the type.
+import { print } from "std/io"
+
 type Account = { owner: String, cents: Int64 }
 
 impl Account {
@@ -8,7 +8,7 @@ impl Account {
     }
 
     fn deposit(modify self, cents: Int64) {
-        self.cents = self.cents + cents
+        self.cents += cents
     }
 
     fn line(self) -> String {
@@ -16,9 +16,10 @@ impl Account {
     }
 }
 
-export fn demo() -> String {
-    let mut a = Account.forOwner("Ada")
-    a.deposit(250)
-    a.deposit(50)
-    return a.line()
+fn main() -> Int64 {
+    let mut account = Account.forOwner("Ada")
+    account.deposit(250)
+    account.deposit(50)
+    print(account.line())
+    return 0
 }

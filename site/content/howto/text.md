@@ -1,17 +1,18 @@
 ---
 title: "Fields, columns and slugs"
-description: "Split a line into fields, line up a table, and turn a title into an address."
+description: "Split lines into fields, print aligned columns, and turn a title into part of a URL."
 group: "Text and data"
 order: 1
 ---
 
 ## Work on lines {#lines}
 
-`split`, `map` and `String.join` do most text jobs. This program reads lines with a comma, prints them in even columns, and makes a slug.
-
 [howtext](../../guide/howtext.vyrn)
 
-- `padEnd` and `padStart` count bytes, so a column of non-English text can be uneven.
-- `replace` replaces every occurrence.
-- To find a pattern in place of a fixed text, see [Regular expressions](/guide/patterns.html).
-- To put many parts together, collect them in an array and join them once.
+1. `.splitWhitespace()` Several spaces in a row count as one.
+2. `String.join(words, "-")` Also the way to build a long text: push the parts to an array and join them once.
+3. `padEnd(6, " ")` Fills up on the right, for names. `padStart` fills up on the left, for numbers.
+
+Padding counts bytes. With letters outside ASCII, the columns are uneven.
+
+`slug` replaces two punctuation characters. For other titles, use a [pattern](/guide/patterns.html#search) that replaces everything except letters and digits.

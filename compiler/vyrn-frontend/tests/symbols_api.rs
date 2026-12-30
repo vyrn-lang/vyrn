@@ -128,8 +128,10 @@ fn completions_list_top_level() {
 #[test]
 fn completions_offer_builtin_functions_by_name() {
     let a = analyze("fn main() -> Int64 { return 0 }");
-    let print = completions(&a).into_iter().find(|c| c.label == "print");
-    assert!(print.is_some_and(|c| c.detail.starts_with("fn print")));
+    let offered = |name: &str| completions(&a).into_iter().find(|c| c.label == name);
+    assert!(offered("toJson").is_some_and(|c| c.detail.starts_with("fn toJson")));
+    // `print` is std/io's, so it comes with its import.
+    assert!(offered("print").is_none());
 }
 
 #[test]
@@ -1058,4 +1060,103 @@ fn a_doc_link_to_an_unknown_name_reads_as_code() {
 fn a_doc_link_with_its_own_target_stays_as_written() {
     let doc = "see [`b`](https://example.com) and [a] list";
     assert_eq!(vyrn_frontend::doc_links(doc, |_| Some(String::new())), doc);
+}
+
+/// Each member goes to its own declaration: by the receiver's type, whatever
+/// expression the receiver is, through a generic impl, and past a function and
+/// a field of the same name. A field's label in a literal is that field.
+#[test]
+fn a_member_resolves_to_its_own_declaration() {
+    let src = "type Square = { side: Int64 }
+type Line = { side: Int64 }
+type Mark = Square | Line
+type Box<T> = { item: T }
+protocol Area {
+    fn area(read self) -> Int64
+}
+impl Area for Square {
+    fn area(read self) -> Int64 { return self.side }
+}
+impl Area for Line {
+    fn area(read self) -> Int64 { return 0 }
+}
+impl<T: Area> Area for Box<T> {
+    fn area(read self) -> Int64 { return self.item.area() }
+}
+fn area(n: Int64) -> Int64 { return n }
+fn pick(m: Mark) -> Int64 {
+    return match m {
+        Square { side } => side,
+        Line(l) => l,
+    }
+}
+fn main() -> Int64 {
+    let all = [Line { side: 1 }]
+    let b = Box { item: Square { side: 1 } }
+    return all[0].area() + all[0].side + b.area() + b.item.area() + area(1)
+}
+fn any(list: Array<any Area>) -> Int64 { return list[0].area() }
+";
+    let resolver = vyrn_frontend::loader::DiskResolver;
+    let opts = vyrn_frontend::loader::LoadOptions {
+        std_root: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../std").to_string()),
+        ..Default::default()
+    };
+    let a = vyrn_frontend::analyze_linked(src, "main.vyrn", &opts, &resolver, None);
+    assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+    // `(line, text before the name, the declaration's line)`, 1-based.
+    for (line, before, want) in [
+        (9, "    fn ", 9),
+        (9, "self.", 1),
+        (12, "    fn ", 12),
+        (15, "self.item.", 6),
+        (25, "Line { ", 2),
+        (26, "Square { ", 1),
+        (26, "Box { ", 4),
+        (27, "all[0].", 12),
+        (27, "+ all[0].", 2),
+        (27, "+ b.", 15),
+        (27, "b.item.", 9),
+        (27, "() + ", 17),
+        (29, "list[0].", 6),
+    ] {
+        let text = src.lines().nth(line - 1).unwrap();
+        let at = match before {
+            "() + " => text.rfind(before),
+            _ => text.find(before),
+        };
+        let col = at.unwrap() + before.len() + 1;
+        let r = resolve(&a, line, col).unwrap_or_else(|| panic!("{line}: {before}"));
+        assert_eq!(r.target_line, want, "{line}: {before}");
+    }
+}
+
+/// A field's label is the field where a local has its name too, and a binder
+/// that a pattern takes by place is a local, whatever field it is named like.
+#[test]
+fn a_label_is_its_field_beside_a_local_of_that_name() {
+    let src = "type Pair = { a: Int64, b: Int64 }
+type Lone = { c: Int64 }
+type Some2 = Pair | Lone
+fn main() -> Int64 {
+    let a = 4
+    let p = Pair { a: a, b: 2 }
+    let Pair { a: x, b: y } = p
+    let s: Some2 = Pair { a: x, b: y }
+    return match s {
+        Pair(b, a) => b - a,
+        Lone(c) => c,
+    }
+}
+";
+    let an = analyze(src);
+    assert!(an.diagnostics.is_empty(), "{:?}", an.diagnostics);
+    let named = |line, col| {
+        let refs = vyrn_frontend::references(&an, line, col);
+        refs.iter().map(|r| (r.line, r.col)).collect::<Vec<_>>()
+    };
+    assert_eq!(named(1, 15), [(1, 15), (6, 20), (7, 16), (8, 27)]);
+    assert_eq!(named(5, 9), [(5, 9), (6, 23)]);
+    assert_eq!(named(10, 14), [(10, 14), (10, 23)]);
+    assert_eq!(named(10, 17), [(10, 17), (10, 27)]);
 }

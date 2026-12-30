@@ -1,0 +1,18 @@
+// A caller of the protocol's member relies on its clause, so an impl states no more.
+
+protocol Score {
+    fn score(self) -> Int64 effects pure
+}
+
+type Player = { points: Array<Int64> }
+
+impl Score for Player {
+    fn score(self) -> Int64 effects trap {
+        return self.points[0]
+    }
+}
+
+fn main() -> Int64 {
+    let p = Player { points: [3] }
+    return p.score()
+}

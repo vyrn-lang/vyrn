@@ -1,0 +1,1 @@
+a_relation_with_no_law_of_a_trade_ends_at_a_store.vyrn:10:4: the proof of `f` does not hold: `omega` finds no linear proof of `result`, at the goal `old(xs.length) >= 2, any value >= 1, old(xs.length) == xs.length, xs.length >= 2 |- any value >= 1`

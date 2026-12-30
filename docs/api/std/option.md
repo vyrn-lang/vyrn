@@ -13,7 +13,7 @@ order `?`, `??` and `if let` read.
 type None = {  }
 ```
 
-Nothing, where an `Option` holds no value.
+An `Option` without a value.
 
 ## Some
 
@@ -65,7 +65,7 @@ impl Filterable for Option<_>
 
 ### `fn filter<A>(consume self: Option<A>, keep: fn(A) -> Bool) -> Option<A>`
 
-`self` where its value passes `keep`, and `None` otherwise.
+`self` if its value passes `keep`, and `None` otherwise.
 
 ## Foldable for Option<_>
 
@@ -89,7 +89,7 @@ impl Zip for Option<_>
 
 ### `fn zipWith<A, B, C>(consume self: Option<A>, other: consume Option<B>, f: fn(A, B) -> C) -> Option<C>`
 
-`Some(f(a, b))` where both are `Some`, and `None` otherwise.
+`Some(f(a, b))` if both are `Some`, and `None` otherwise.
 
 ## Chain for Option<_>
 

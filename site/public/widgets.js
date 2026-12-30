@@ -1,5 +1,5 @@
 import { $$ } from "./dom.js";
-import { announce, bindInlineCopy, copyPageButtons, markCopyable } from "./copy.js";
+import { announce, copyPageButtons } from "./copy.js";
 import { closeLanes, lanesWidget } from "./lanes.js";
 import { moduleSearch } from "./search.js";
 import { bindFind } from "./find.js";
@@ -7,7 +7,6 @@ import { graphWidget } from "./graph.js";
 import { demoWidget } from "./demo.js";
 import { armHeroEditor } from "./hero.js";
 import { anchorShell, markEditorChrome, markNav } from "./masthead.js";
-import { vortexWidget } from "./vortex.js";
 
 window.__vyrnNavConfig = { staticData: true };
 
@@ -53,7 +52,6 @@ function guessOs(root) {
 function boot() {
   markEditorChrome();
   copyPageButtons();
-  markCopyable();
   entrance();
   anchorShell();
   markNav();
@@ -67,10 +65,8 @@ function boot() {
   }
   for (const el of $$('[data-widget="playhero"]')) armHeroEditor(el);
   for (const el of $$("svg.graph")) graphWidget(el);
-  for (const el of $$('[data-widget="vortex"]')) vortexWidget(el);
 }
 
-bindInlineCopy();
 addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeLanes();
 });

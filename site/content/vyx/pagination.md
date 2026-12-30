@@ -1,18 +1,18 @@
 ---
 title: "Pagination"
-description: "Links to the pages of a long list: the first, the last, and those around the one shown."
+description: "Links to the first page, the last page and the pages around the current one."
 group: "Navigation"
 order: 1
 ---
 
 ## Example {#example}
 
-Pages that are left out show as a gap. A gap never stands for one page alone.
-
 [PostPages](../../demos/PostPages.vyx)
+
+Skipped pages are shown as a gap. A gap stands for two or more pages.
 
 ## Props {#props}
 
-The address of a page is `href` and its number, so `/posts?page=` makes `/posts?page=5`.
+The number of the page is added to `href`, which therefore ends in something like `/posts?page=`.
 
 [Pagination](../../../std/uikit/Pagination.vyx)

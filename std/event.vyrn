@@ -154,7 +154,7 @@ export fn runHandler(h: EventHandler, parts: Array<String>) {
     run(parts)
 }
 
-/// The value the form control `name` sends, or `None` when the form sends none.
+/// The value the form control `name` sends, or `None` if the form does not send it.
 export fn fieldOf(e: SubmitEvent, name: String) -> Option<String> {
     for f in e.fields {
         if f.name == name {

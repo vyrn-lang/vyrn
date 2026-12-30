@@ -1,0 +1,17 @@
+{
+  "names": ["ini", "conf", "properties"],
+  "files": ["ini", "conf", "properties", "cfg", ".editorconfig", ".gitconfig"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "plain": true,
+      "rules": [
+        { "text": "#", "when": "first", "to": "text/line" },
+        { "text": ";", "when": "first", "to": "text/line" },
+        { "text": "[", "when": "first", "to": "toml/table" },
+        { "text": "=", "paint": "mark", "to": "value" }
+      ]
+    },
+    "value": { "paint": "string", "line": true }
+  }
+}

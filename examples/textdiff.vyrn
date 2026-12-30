@@ -1,0 +1,21 @@
+/// Compares two versions of a file by line and by word, prints the change as a patch, and
+/// reads the patch back.
+
+import { print } from "std/io"
+import { fileDiff, patchText, patchFiles, wordMarks, countOf } from "std/textdiff"
+
+fn main() -> Int64 {
+    let before = "name = \"shop\"\nport = 8080\n\n[log]\nlevel = \"info\"\n"
+    let after = "name = \"shop\"\nport = 9090\nhost = \"0.0.0.0\"\n\n[log]\nlevel = \"info\"\n"
+    let d = fileDiff("shop.toml", before, after)
+    let patch = patchText(d)
+    print(patch)
+    let marks = wordMarks(d.oldLines[1], d.newLines[1])
+    for m in marks.new {
+        print("changed: \{d.newLines[1].substring(m.start, m.stop)}")
+    }
+    for f in patchFiles(patch) {
+        print("\{f.name} \{f.change} +\{countOf(f, '+')} -\{countOf(f, '-')}")
+    }
+    return 0
+}

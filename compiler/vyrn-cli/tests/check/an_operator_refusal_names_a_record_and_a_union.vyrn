@@ -1,11 +1,11 @@
-type Dot = {}
+type Dot = { at: fn(Int64) -> Int64 }
 
 type Ring = { r: Int64 }
 
 type Shape = Dot | Ring
 
 fn main() -> Int64 {
-    let a: Shape = Dot
+    let a: Shape = Dot(x -> x)
     let b: Shape = Ring(1)
     let r = Ring(2)
     let same = a == b

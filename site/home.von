@@ -1,0 +1,75 @@
+/// The main page: the program beside its heading, a section for each point, the engines
+/// its chart compares, what else there is, and where a reader goes next.
+import type { HomePage, Point, Refused, Booked, Rack, Door } from "./app/shape"
+
+HomePage {
+    opening: Refused { refused: "age" },
+    points: [
+        Point {
+            id: "memory",
+            heading: "Memory is freed without a garbage collector",
+            text: "Each value has one owner, and its memory is freed when the owner ends. A parameter states what the function does with its argument: read it, `modify` it or `consume` it. `redeem` consumes the ticket, so the line that reads it afterwards does not compile.",
+            code: Refused { refused: "ticket" },
+            more: Door { label: "Ownership", text: "", path: "/guide/ownership" },
+        },
+        Point {
+            id: "facts",
+            heading: "A result keeps the facts proved about it",
+            text: "`sort` returns an array that is known to be sorted, and the binary search `lowerBound` requires one. The push can break the order, so the compiler refuses the search and names the push.",
+            code: Refused { refused: "ages" },
+            more: Door { label: "Facts about data", text: "", path: "/guide/invariants" },
+        },
+        Point {
+            id: "server",
+            heading: "A web server is one function",
+            text: "`vyrn serve` calls `handle` for each request. Routes, JSON, WebSockets and HTML components are modules of the standard library.",
+            code: Booked { booked: "webhello" },
+            more: Door { label: "Web servers", text: "", path: "/web/server" },
+        },
+        Point {
+            id: "gpu",
+            heading: "The same program runs on the GPU or the CPU",
+            text: "`Gpu.open()` returns the GPU if one exists, otherwise the program continues on all CPU threads. The functions are ordinary Vyrn, and the results are the same on both.",
+            code: Booked { booked: "gpumap" },
+            more: Door { label: "Work on the GPU", text: "", path: "/guide/gpu" },
+        },
+    ],
+    engines: ["vyrn-native", "c", "rust", "js"],
+    racks: [
+        Rack {
+            heading: "Language",
+            items: [
+                Door { label: "Unions", text: "A `match` that misses a case does not compile.", path: "/guide/unions" },
+                Door { label: "Your own types", text: "`==`, `print` and map keys work without extra code.", path: "/guide/protocols#derive" },
+                Door { label: "Open lists", text: "`Array<any Widget>` holds each type that implements `Widget`.", path: "/guide/unions#any" },
+                Door { label: "Effects", text: "`effects pure` on a function is checked by the compiler.", path: "/guide/functions#effects" },
+                Door { label: "Theorems", text: "A claim about all values, proved in Vyrn itself.", path: "/guide/theorems" },
+            ],
+        },
+        Rack {
+            heading: "Standard library",
+            items: [
+                Door { label: "CPU threads", text: "`parMap` runs a function on every core.", path: "/guide/threads" },
+                Door { label: "APIs", text: "RPC, REST, GraphQL and OpenAPI from one module.", path: "/web/api" },
+                Door { label: "Live updates", text: "Server-sent events and WebSockets.", path: "/web/live" },
+                Door { label: "User interfaces", text: "Vyx components: forms, menus, tables, diffs, file trees.", path: "/vyx" },
+                Door { label: "C libraries", text: "Declare a C function and call it.", path: "/tooling/projects#c" },
+            ],
+        },
+        Rack {
+            heading: "Tools",
+            items: [
+                Door { label: "Editor", text: "Errors, completion, rename and find references.", path: "/tooling/editors" },
+                Door { label: "Debugger", text: "Breakpoints, steps and variables in VS Code.", path: "/tooling/debugging" },
+                Door { label: "Profiler", text: "The functions and lines where the work is.", path: "/guide/profiling" },
+                Door { label: "Prompt", text: "`vyrn repl` runs each line as you enter it.", path: "/tooling/commands#repl" },
+                Door { label: "Tests and benchmarks", text: "Written next to the code they cover.", path: "/tooling/testing" },
+            ],
+        },
+    ],
+    doors: [
+        Door { label: "Guide", text: "The language from the first program on, one short chapter at a time.", path: "/guide" },
+        Door { label: "How-to", text: "Programs to copy: sort records, read files, call a server.", path: "/howto" },
+        Door { label: "Reference", text: "Every module of the standard library and every name it exports.", path: "/docs" },
+    ],
+}

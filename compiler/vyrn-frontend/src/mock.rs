@@ -306,6 +306,7 @@ fn add(program: &mut Program, k: usize, m: &Mocked) {
             doc: None,
             module: None,
             line: 0,
+            held: None,
         });
     };
     if m.mocked {

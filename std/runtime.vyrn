@@ -1075,7 +1075,7 @@ export fn bytesOf(s: Int32, from: Int64, to: Int64) -> Int32 {
 }
 
 /// `stringOf(s, from, to)`: the string's bytes `from..to` as a fresh String, or
-/// `None` where `from` or `to` is a continuation byte. The caller guarantees
+/// `None` if `from` or `to` is a continuation byte. The caller guarantees
 /// `0 <= from <= to <= s.byteLength`. Cut at character boundaries, valid UTF-8
 /// with no NUL stays so, so the copy runs no check.
 export fn strOf(s: Int32, from: Int64, to: Int64) -> Option<Int64> {
@@ -1731,7 +1731,7 @@ fn onPath(op: Int32, path: Int32, out: Int32) -> Int32 {
     return worst
 }
 
-/// `makeDir`: `Ok` carries 0 where `path` is a directory already. The filestat
+/// `makeDir`: `Ok` carries 0 if `path` is a directory already. The filestat
 /// decides that and not the errno, because a host may refuse for another reason
 /// a directory that exists.
 fn makeDirAt(path: Int32) -> Result<Int64, Int64> {
@@ -1747,7 +1747,7 @@ fn makeDirAt(path: Int32) -> Result<Int64, Int64> {
     return Err(ioErr(5, path))
 }
 
-/// `removeDir` and `removeFile`, `op` 1 and 2 of `onPath`: `Ok` carries 0 where
+/// `removeDir` and `removeFile`, `op` 1 and 2 of `onPath`: `Ok` carries 0 if
 /// nothing was there.
 fn removeAt(op: Int32, path: Int32) -> Result<Int64, Int64> {
     let e = onPath(op, path, 0)

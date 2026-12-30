@@ -418,6 +418,13 @@ u
 joined u
 ",
         ),
+        (
+            "operands.vyrn",
+            "exit Some(0)
+s1b1a2
+main ends
+",
+        ),
     ] {
         assert_eq!(on_every_host(&waits_dir(), name), want, "{name}");
     }
@@ -516,6 +523,16 @@ main ends
 ab 3 7
 shown ab
 "
+    );
+}
+
+/// A program that waits and links the workers and the GPU, whose host functions it never calls,
+/// builds and runs on every host.
+#[test]
+fn a_waiting_program_links_other_host_functions_on_every_host() {
+    assert_eq!(
+        on_every_host(&waits_dir(), "linked.vyrn"),
+        "exit Some(0)\n7\n"
     );
 }
 

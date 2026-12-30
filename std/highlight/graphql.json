@@ -1,0 +1,23 @@
+{
+  "names": ["graphql", "gql"],
+  "files": ["graphql", "gql"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "numbers": true,
+      "capital": "type",
+      "label": "property",
+      "words": {
+        "keyword": "directive enum extend fragment implements input interface mutation on query repeatable scalar schema subscription type union",
+        "number": "true false null"
+      },
+      "rules": [
+        { "text": "#", "to": "text/line" },
+        { "text": "\"", "to": "text/string" },
+        { "text": "\"\"\"", "to": "text/triple" },
+        { "text": "$", "when": "letter", "paint": "parameter", "name": "parameter" },
+        { "text": "@", "when": "letter", "paint": "function", "name": "function" }
+      ]
+    }
+  }
+}

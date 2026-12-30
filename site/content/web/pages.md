@@ -1,20 +1,20 @@
 ---
 title: "Pages and routes"
-description: "A directory of files becomes the pages of a site, with typed links and data for each page."
+description: "Turn a directory of files into the pages of a site, with parameters, data and checked links."
 group: "The page"
 order: 3
 ---
 
 ## A file is a page {#files}
 
-[std/ui](/docs/std/ui.html) reads a directory when the program is built and writes the router:
+[std/ui](/docs/std/ui.html) reads a directory at compile time and generates a router from its files:
 
-```
-pages/index.vyx          /
-pages/about.vyx          /about
-pages/users/index.vyx    /users
-pages/users/[id].vyx     /users/7
-```
+| File | Address |
+|---|---|
+| `pages/index.vyx` | `/` |
+| `pages/about.vyx` | `/about` |
+| `pages/users/index.vyx` | `/users` |
+| `pages/users/[id].vyx` | `/users/7` |
 
 ```vyrn
 import { pages } from "std/ui"
@@ -26,11 +26,11 @@ fn handle(req: Request) -> Response {
 }
 ```
 
-A page is a [.vyx file](/vyx/files.html), or a `.vyrn` module that exports `page()`. This site is made this way.
+A page is a [.vyx file](/vyx/files.html) or a `.vyrn` module with an exported function `page`.
 
 ## Part of the address {#params}
 
-A name in brackets is a parameter, and the page gives its type:
+A name in brackets is a parameter. The page declares its type:
 
 ```vyrn
 export type Params = { id: Int64 }
@@ -40,27 +40,37 @@ export fn page(p: Params) -> Html {
 }
 ```
 
-`/users/seven` is not a number, so it is a 404 before your code runs.
+`/users/seven` is answered with 404, because it does not contain a number.
 
 ## Data and the title {#data}
 
-A page can also export `data()`, which runs on the server before the page is drawn, and `head()` for the title and the description. The page receives what `data()` returned, with its type.
+A page module can export two more functions:
+
+| Function | Purpose |
+| --- | --- |
+| `data` | runs on the server before `page`, which receives its result |
+| `head` | returns the title and the description |
 
 ## Layout and errors {#layout}
 
-`layout.vyx` in a directory wraps every page below it. `error.vyx` is shown when a page is missing or its data fails.
+Two names in a directory of pages are special:
+
+| File | Purpose |
+| --- | --- |
+| `layout.vyx` | surrounds all pages of its directory and the directories below |
+| `error.vyx` | is shown for a missing page, and for a page whose `data` fails |
 
 ## Links {#links}
 
-The router writes one function for each page, such as `hrefUsersId(7)`. Rename a page and every link to it stops compiling, so a dead link does not reach the site.
+The router contains one function for each page, such as `hrefUsersId(7)` for `/users/7`. After a file is renamed, links to the old page no longer compile.
 
-`vyrn routes` prints every address of the program and the file behind it. Look there first when an address does not do what you expected.
+`vyrn routes` lists all addresses of the program with their files.
 
 ## The dev server {#dev}
 
-`vyrn dev` builds the program, serves it and reloads the page when you save. When a build fails, the page shows the errors and the last good version keeps running. It needs a `vyrn.json` that names the server and the client:
+`vyrn dev` serves the project and reloads the page after each save. While the code has an error, the page shows it, and the last working version stays available. The command needs these keys in `vyrn.json`:
 
-```
+```json
 {
     "server": "server.vyrn",
     "client": "client/boot.vyrn",
@@ -68,4 +78,4 @@ The router writes one function for each page, such as `hrefUsersId(7)`. Rename a
 }
 ```
 
-[examples/fullstack](https://github.com/vyrn-lang/vyrn/tree/main/examples/fullstack) is a small project with both.
+[examples/fullstack](https://github.com/vyrn-lang/vyrn/tree/main/examples/fullstack) is a small project with a server and a client.

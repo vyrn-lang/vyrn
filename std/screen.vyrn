@@ -2,13 +2,13 @@
 /// read what it shows then.
 ///
 /// ```vyrn
-/// import { clickOn, countOf, showView, textOf, typeInto } from "std/screen"
+/// import { clickOn, countAll, showView, textOf, typeInto } from "std/screen"
 ///
 /// test "a new task joins the list" {
 ///     showView(() -> taskList())
 ///     typeInto("input[name=title]", "Milk")
 ///     clickOn("button.add")
-///     assertEq(countOf("li"), 1)
+///     assertEq(countAll("li"), 1)
 ///     assertEq(textOf("li"), "Milk")
 /// }
 /// ```
@@ -24,7 +24,7 @@
 /// whose text holds `Save`. A quoted value may hold any text but its quote. A function that
 /// needs one element fails the test where the selector finds none or several.
 
-import { A, Attr, Cls, El, Empty, Html, Id, Key, On, Raw, Text, attr, cls, copyHtmlArray, el, empty, markupString, on, text, toHtmlString } from "std/html"
+import { A, Attr, Cls, El, Empty, Html, Id, Key, On, Raw, Text, attr, cls, el, empty, markupString, on, text, toHtmlString } from "std/html"
 import { fireEvent, patchView, preventDefault } from "std/dom"
 import { SubmitEvent, fieldOf, onInput, onKey, onMouse, onPlain, onSubmit } from "std/event"
 import { urlEncode } from "std/codecs"
@@ -117,7 +117,7 @@ export fn findOne(selector: String, callerLine: Int64) -> Element {
 }
 
 /// How many elements `selector` finds.
-export fn countOf(selector: String) -> Int64 {
+export fn countAll(selector: String) -> Int64 {
     return findAll(selector).length
 }
 
@@ -211,7 +211,7 @@ export fn fireOn(selector: String, name: String, parts: Array < (String, String)
 fn one(selector: String) -> Result<Element, String> {
     let found = findAll(selector)
     if found.length == 1 {
-        return Ok(sameAs(found[0]))
+        return Ok(found[0].copy())
     }
     let page = screenHtml()
     let cut = if page.byteLength > shownBytes { "\{page.substring(0, shownBytes)} .." } else { page.copy() }
@@ -240,7 +240,7 @@ fn send(event: String, e: Element, parts: Array<String>) -> Bool {
 fn click(e: Element) {
     let target = match closest(e.path, ["button", "input", "label", "select", "textarea"]) {
         Some(t) => t,
-        None => sameAs(e),
+        None => e.copy(),
     }
     if isOff(target) {
         return
@@ -350,10 +350,6 @@ fn submit(f: Element, by: Option<Element>) {
     let _ = send("submit", f, parts)
 }
 
-fn sameAs(e: Element) -> Element {
-    return Element { path: e.path.copy(), node: e.node.copy() }
-}
-
 /// `e` and every element in it, in the order of the page.
 fn elementsIn(e: Element) -> Array<Element> {
     let mut out: Array<Element> = []
@@ -413,7 +409,7 @@ fn labelled(label: Element) -> Option<Element> {
     for e in among {
         let control = ["input", "select", "textarea", "button"].includes(tagOf(e.node))
         if control && (isNone(name) || (said(e.node, "id") ?? "") == (name ?? "")) {
-            return Some(sameAs(e))
+            return Some(e.copy())
         }
     }
     return None
@@ -428,7 +424,7 @@ fn tagOf(h: Html) -> String {
 
 fn kidsOf(h: Html) -> Array<Html> {
     return match h {
-        El(_, _, kids) => copyHtmlArray(kids),
+        El(_, _, kids) => kids.copy(),
         Empty | Text(_) | Raw(_) => [],
     }
 }

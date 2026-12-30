@@ -1,7 +1,8 @@
 a_default_value_is_named_as_the_reader_wrote_it.vyrn:5:0: `r.o` may not be returned: it is read out of a place that owns it, and a return is owned
   fix: `r.o.copy()` if both sides need a value
-a_default_value_is_named_as_the_reader_wrote_it.vyrn:9:0: `r` may not be stored into a store: it is a `read` parameter
+a_default_value_is_named_as_the_reader_wrote_it.vyrn:9:0: `r` may not be returned: it is a `read` parameter, and a return is owned
   fix: declare the parameter `r: consume ..` if this function should own it
   fix: `r.copy()` if both sides need a value
-a_default_value_is_named_as_the_reader_wrote_it.vyrn:15:0: `m[k]` may not be stored into a store: it is read out of a place that owns it
-  fix: `m[k].copy()` if both sides need a value
+a_default_value_is_named_as_the_reader_wrote_it.vyrn:19:0: `m[k]` may not be passed to a `consume` parameter via `taken(..)`: it is read out of a place that owns it
+  fix: `m[k].copy()`: the callee owns its copy
+  fix: `m.swapRemove(..)` returns the element and leaves the container one shorter

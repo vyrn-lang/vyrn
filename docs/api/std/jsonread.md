@@ -51,7 +51,7 @@ fn jsonKindAt(p: JsonReader) -> Int64
 
 The kind of the value at the cursor, named by a byte that starts it: `{`,
 `[`, `"`, `t` for a boolean, `n` for `null` and `0` for a number. `-1`
-where no value can start, which a read then refuses.
+if no value can start, which a read then refuses.
 
 ## jsonKindName
 

@@ -1,0 +1,25 @@
+// `P ==> Q` between comparisons of integers is proved at each return, of a
+// record's field and of an array's length.
+type Pair = { a: Int64, n: Int64 }
+
+fn record(xs: Array<Int64>) -> Pair where value.n >= 5 ==> xs.length > 3 {
+    if xs.length > 3 {
+        return Pair { a: 1, n: 5 }
+    }
+    return Pair { a: 1, n: 0 }
+} proof {
+    case result => omega
+}
+
+fn array(k: Int64) -> Array<Int64> where k >= 5 ==> value.length >= 1 {
+    if k >= 5 {
+        return [k]
+    }
+    return []
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    return record([1]).n + array(7).length
+}

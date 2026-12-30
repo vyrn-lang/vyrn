@@ -1,6 +1,6 @@
 fn f(xs: Array<String>, c: Bool, k: Int64) -> String {
     let m = if c { xs[0] } else { k.toString() }
-    return "a" + m
+    return m
 }
 
 fn main() -> Int64 {

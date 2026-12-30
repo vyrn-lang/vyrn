@@ -1,4 +1,4 @@
-// The components of `std/components` and `std/uikit` in headless Chrome, on the page that
+// The components of `std/components`, `std/uikit` and `std/codekit` in headless Chrome, on the page that
 // `web/test/components/page.vyrn` prints: what assistive technology reads, what the keyboard reaches, contrast in
 // both colour schemes, and what works without `vyrn-ui.js`.
 //
@@ -113,7 +113,17 @@ const expected = {
     "TipButton": ["button Store (Keeps a draft)"],
     "User": [],
   },
+  codekit: {
+    "Code Inks": ["button Copy"],
+    "Diff": ["button Restore these lines"],
+    "FileTree FileRows": ["navigation Files", "list", "list", "list", "button app.ts", "button main.rs added", "button README.md"],
+    "FileIcon": [],
+    "Markdown": ["link link", "list", "checkbox Done checked disabled"],
+    "Patch": ["navigation Files changed", "list", "list", "link x.py modified"],
+  },
 };
+// The kits with a menu, a dialog and tabs.
+const FULL = ["components", "uikit"];
 
 // The text of `document` whose contrast with what is painted behind it is under WCAG's level AA. A disabled control is
 // exempt there. The canvas turns any CSS colour into bytes.
@@ -240,10 +250,32 @@ try {
       }
     }
 
+    await test("a file's own icon is an image that runs nothing", async () => {
+      assert.deepEqual(await run(`(() => {
+        const inside = (of) => [...document.querySelectorAll('[data-of="' + of + '"] :is(img, .own).icon')].map((el) => el.localName);
+        return [inside("FileIcon"), inside("FileTree FileRows"), inside("Patch")];
+      })()`), [["img", "span"], ["img"], ["span", "span"]]);
+      const { data } = await send("Page.captureScreenshot", { format: "png", clip: await run(`(() => {
+        const at = document.querySelector('[data-of="FileIcon"] img').getBoundingClientRect();
+        return { x: at.x + scrollX, y: at.y + scrollY, width: 2 * at.width + 8, height: at.height, scale: 1 };
+      })()`), captureBeyondViewport: true });
+      const [red, ink, text] = await run(`(async () => {
+        const image = await createImageBitmap(await (await fetch("data:image/png;base64,${data}")).blob());
+        const paint = new OffscreenCanvas(image.width, image.height).getContext("2d");
+        paint.drawImage(image, 0, 0);
+        const [img, own] = [...document.querySelectorAll('[data-of="FileIcon"] :is(img, .own)')].map((el) => el.getBoundingClientRect());
+        const at = (el) => [...paint.getImageData(el.x - img.x + 8, 8, 1, 1).data.slice(0, 3)].join();
+        return [at(img), at(own), getComputedStyle(document.querySelector('[data-of="FileIcon"]')).color];
+      })()`);
+      assert.equal(red, "255,0,0");
+      assert.equal(ink, text.match(/\d+/g).join());
+      assert.equal(await run("window.ran"), undefined);
+    });
+
     await test("the current page and the current step are marked", async () => {
       assert.deepEqual(await run(`[...document.querySelectorAll("[data-of] [aria-current]:not([data-day])")].map((el) => [el.closest("[data-of]").dataset.of, el.textContent.trim(), el.getAttribute("aria-current")].join())`), [
         "Breadcrumb,Install,page", "NavTree NavLabel,Install,page", "Toc,First,location",
-        "NavMenu NavMenuLink NavMenuPanel,News,page", "NavMenu NavMenuLink NavMenuPanel,News,page", "Pagination,5,page", "Steps,Address,step",
+        "NavMenu NavMenuLink NavMenuPanel,News,page", "NavMenu NavMenuLink NavMenuPanel,News,page", "Pagination,5,page", "Steps,Address,step", "FileTree FileRows,README.md,true",
       ]);
     });
 
@@ -280,7 +312,7 @@ try {
       assert.deepEqual(stops.filter((s) => !s.ring), []);
     });
 
-    for (const kit of Object.keys(expected)) {
+    for (const kit of FULL) {
       const root = `[data-kit=${kit}]`;
       await test(`std/${kit}: a menu is worked with the keyboard`, async () => {
         await goto(url);
@@ -915,6 +947,27 @@ try {
     });
 
     await test("no handler threw in all of the above", () => assert.deepEqual([...new Set(thrown)], []));
+
+    await test("a tree of files is one stop of Tab, and the keyboard moves in it and filters it", async () => {
+      await goto(url);
+      const at = () => run("document.activeElement.dataset.path ?? document.activeElement.type");
+      const rows = () => run(`[...document.querySelectorAll("[data-of^=FileTree] [data-path]")].filter((row) => row.checkVisibility()).map((row) => row.dataset.path)`);
+      assert.deepEqual(await rows(), ["docs", "src", "src/web", "src/web/app.ts", "src/main.rs", "README.md"]);
+      await focus("[data-of^=FileTree] input");
+      await press("Tab");
+      assert.equal(await at(), "README.md", "Tab stops at the file that is open");
+      const met = [];
+      for (const key of ["ArrowDown", "Home", "ArrowUp", "ArrowRight", "ArrowRight", "ArrowLeft", "ArrowLeft", "ArrowDown", "ArrowRight", "ArrowRight", "End"]) {
+        await press(key);
+        met.push(await at());
+      }
+      assert.deepEqual(met, ["README.md", "docs", "docs", "docs", "docs/a.md", "docs", "docs", "src", "src/web", "src/web/app.ts", "README.md"]);
+      await focus("[data-of^=FileTree] input");
+      for (const key of "MD") await press(key);
+      assert.deepEqual(await rows(), ["docs", "docs/a.md", "README.md"]);
+      await press("Escape");
+      assert.deepEqual(await rows(), ["docs", "src", "src/web", "src/web/app.ts", "src/main.rs", "README.md"]);
+    });
 
     await test("without a script the menu, the dialog and the tabs work, and what needs one is not shown", async () => {
       await send("Emulation.setScriptExecutionDisabled", { value: true });

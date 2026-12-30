@@ -29,6 +29,28 @@ fn collatz(i: Int64) -> UInt16 {
     return steps
 }
 
+/// Leaves the quotient in `n` and answers the digit, which `bump` counts.
+fn digit(n: modify Int64, seen: modify UInt8) -> Int64 {
+    let last = n % 10
+    n = n / 10
+    bump(seen)
+    return last
+}
+
+fn bump(n: modify UInt8) {
+    n = n + 1
+}
+
+fn digits(i: Int64) -> Int64 {
+    let mut n = i * 37
+    let mut seen: UInt8 = 250
+    let mut sum = 0
+    for turn in 0..9 {
+        sum = sum * 3 + digit(n, seen)
+    }
+    return sum * 1000 + Int64(seen)
+}
+
 fn main() -> Int64 {
     let dev = Gpu.open() ?? Cpu.threads()
     let xs: Array<Int64> = [3, -1, 9223372036854775807]
@@ -53,6 +75,10 @@ fn main() -> Int64 {
         sum = sum + Int64(x)
     }
     print("\{sum}")
+    // A call that modifies the lane's own variables.
+    for x in dev.fill(4, i -> digits(i * i * i * 1009)) {
+        print("\{x}")
+    }
     // More groups than one row of a dispatch, and a last one with idle lanes.
     let mut odd = 0
     for b in dev.fill(4200001, i -> UInt8(i % 251)) {

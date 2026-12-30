@@ -1,6 +1,8 @@
 /// A device that runs one function over many indexes, and the CPU's threads as one.
 
+import { panic } from "std/assert"
 import { parMap, parRuns, workers } from "std/par"
+import { runOf } from "std/turns"
 
 /// A device that computes arrays by one function of an index or an element. Each
 /// device gives the same results.
@@ -15,10 +17,169 @@ export protocol Kernels {
     /// then `zero` and those answers in order. So a rounding `f` gives one answer
     /// on every device, and an associative `f` the fold of `xs`.
     fn reduce<T>(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T
+
+    /// `fill` whose elements stay on the device, for its next kernels to read.
+    fn keep<T>(self, n: Int64, f: fn(Int64) -> T effects trap) -> DeviceArray<T>
+
+    /// `xs` on the device, so each kernel that reads it finds it there.
+    fn send<T>(self, xs: consume Array<T>) -> DeviceArray<T>
+
+    /// `reduce` of an array on the device, which stays there.
+    fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T
+
+    /// The turns of a loop, from 0 up to `n`, for `parallel i in dev.lanes(n)`. A turn writes only
+    /// its own elements of an array from outside the loop, so the turns may run at once, and
+    /// the loop gives what it gives in order.
+    fn lanes(self, n: Int64) -> Turns where value.count == n
+}
+
+/// The turns of a loop that may run at once: at most 2^31, so that an index computed from a
+/// turn's number does not wrap.
+export type Turns = { export count: Int64 where value <= 2147483648, jobs: Int64 }
+
+impl Lanes for Turns {
+    fn turns(self) -> Int64 where value <= 2147483648 && value == self.count {
+        return self.count
+    }
+
+    fn jobs(self) -> Int64 {
+        return self.jobs
+    }
+}
+
+/// `n` turns, on at most `jobs` threads, or on a device's lanes where `jobs` is below 0.
+export to "std/gpu" fn turnsOf(n: Int64, jobs: Int64) -> Turns where value.count == n {
+    if n > 2147483648 {
+        panic("a loop has at most 2^31 turns")
+    }
+    return Turns { count: n, jobs: jobs }
+}
+
+/// `xs`, which the device also holds from here on.
+intrinsic fn arraySend<T>(xs: consume Array<T>) -> Array<T>
+
+/// Copies the elements of `xs` back if the device alone has them. Whether they are here.
+intrinsic fn arrayHome<T>(xs: Array<T>) -> Bool
+
+/// How many elements `xs` has, here or on the device.
+intrinsic fn arrayCount<T>(xs: Array<T>) -> Int64
+
+/// Ends the device's hold of `xs`.
+intrinsic fn arrayForget<T>(xs: Array<T>)
+
+/// An array a device holds. A kernel of that device reads it with no copy, and `a[i]`
+/// or `toArray` elsewhere first copies it back, once. It never changes, so where its
+/// elements are shows in the time alone.
+export type DeviceArray<T> = { xs: Array<T> }
+
+fn lost() {
+    panic("the device lost an array")
+}
+
+impl<T> Index for DeviceArray<T> {
+    fn at(read self, i: Int64) -> read T {
+        // An array on the device alone has no length here.
+        if i >= self.xs.length && !arrayHome(self.xs) {
+            lost()
+        }
+        return self.xs[i]
+    }
+}
+
+impl<T> Length for DeviceArray<T> {
+    fn length(self) -> Int64 {
+        return arrayCount(self.xs)
+    }
+}
+
+impl<T> Copy for DeviceArray<T> {
+    fn copy(self) -> DeviceArray<T> {
+        if !arrayHome(self.xs) {
+            lost()
+        }
+        return DeviceArray { xs: self.xs.copy() }
+    }
+}
+
+impl<T> Owned for DeviceArray<T> {
+    fn release(consume self) {
+        arrayForget(self.xs)
+    }
+}
+
+impl<T> DeviceArray<T> {
+    /// The elements as an array of the program's, and the end of the device's hold.
+    fn toArray(consume self) -> Array<T> {
+        if !arrayHome(self.xs) {
+            lost()
+        }
+        arrayForget(self.xs)
+        let mut rest = self
+        let xs = consume rest.xs
+        rest.xs = []
+        return xs
+    }
+}
+
+/// The array whose elements a run left in `xs` or on the device.
+export to "std/gpu" fn deviceArray<T>(xs: consume Array<T>) -> DeviceArray<T> {
+    return DeviceArray { xs: xs }
+}
+
+/// `xs` on the device.
+export to "std/gpu" fn sentArray<T>(xs: consume Array<T>) -> DeviceArray<T> {
+    return DeviceArray { xs: arraySend(xs) }
+}
+
+/// Lets a turn of a `parallel` loop store element `i` of `xs` with no proof that no other
+/// turn does. The caller must find out after the loop, and drop `xs` if two did.
+intrinsic fn claim<T>(xs: Array<T>, i: Int64)
+
+/// An array for a `parallel` loop whose turns write elements the compiler cannot prove to
+/// be different ones: `out[to[i]] = x`. `take` then checks that no element was written
+/// twice. A turn may not read it.
+export type Claimed<T> = { xs: Array<T>, marks: Array<UInt8>, writes: Int64 }
+
+impl<T> Claimed<T> {
+    /// `n` elements, each `v` until one is written.
+    fn of(n: Int64, v: T) -> Claimed<T> {
+        let mut xs: Array<T> = []
+        let mut marks: Array<UInt8> = []
+        for i in 0..n {
+            xs.push(v.copy())
+            marks.push(0)
+        }
+        return Claimed { xs: xs, marks: marks, writes: 0 }
+    }
+
+    /// The elements, if none was written twice. Otherwise the program stops.
+    fn take(consume self) -> Array<T> {
+        // Each write marks its element, so with as many marks as writes each had its own.
+        let mut marked = 0
+        for m in self.marks {
+            marked += Int64(m)
+        }
+        if marked != self.writes {
+            panic("\{self.writes - marked} of \{self.writes} writes went to an element that was written before")
+        }
+        let mut rest = self
+        let xs = consume rest.xs
+        rest.xs = []
+        return xs
+    }
+}
+
+impl<T> IndexStore for Claimed<T> {
+    fn atSet(modify self, i: Int64) -> modify T {
+        self.marks[i] = self.marks[i] | 1
+        self.writes += 1
+        claim(self.xs, i)
+        return self.xs[i]
+    }
 }
 
 /// How many elements a device folds in one run of `reduce`. The answer depends on
-/// it where `f` rounds.
+/// it if `f` rounds.
 export fn reduceSize() -> Int64 {
     return 256
 }
@@ -53,7 +214,8 @@ export fn reduceEnd<T>(runs: Array<T>, zero: T, f: fn(T, T) -> T effects alloc +
 export type Cpu = { count: Int64 }
 
 impl Cpu {
-    /// The CPU's threads: as many as the host runs jobs on, and one where it runs none.
+    /// The CPU's threads: as many as the host runs jobs on, or one if the host runs no
+    /// jobs.
     fn threads() -> Cpu {
         let n = workers()
         return Cpu { count: if n > 1 { n } else { 1 } }
@@ -90,6 +252,10 @@ fn joined<T>(runs: consume Array<Array<T>>, n: Int64) -> Array<T> {
 // ends early takes another. Only the elements a job reads are copied to it, so
 // `map` and `reduce` are no `fill` that captures `xs`.
 impl Kernels for Cpu {
+    fn lanes(self, n: Int64) -> Turns where value.count == n {
+        return turnsOf(n, self.count)
+    }
+
     fn fill<T>(self, n: Int64, f: fn(Int64) -> T effects alloc + trap + unbounded) -> Array<T> {
         if self.count < 2 || n < 2 {
             return each(0, n, f)
@@ -107,5 +273,20 @@ impl Kernels for Cpu {
         let size = (xs.length / (self.count * 4 * reduceSize()) + 1) * reduceSize()
         let parts = parRuns(xs, size, some -> reduceRuns(some, 0, [], f))
         return reduceEnd(joined(parts, xs.length / reduceSize() + 1), zero, f)
+    }
+
+    fn keep<T>(self, n: Int64, f: fn(Int64) -> T effects alloc + trap + unbounded) -> DeviceArray<T> {
+        return deviceArray(self.fill(n, f))
+    }
+
+    fn send<T>(self, xs: consume Array<T>) -> DeviceArray<T> {
+        return deviceArray(xs)
+    }
+
+    fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects alloc + trap + unbounded) -> T {
+        if !arrayHome(xs.xs) {
+            lost()
+        }
+        return self.reduce(xs.xs, zero, f)
     }
 }

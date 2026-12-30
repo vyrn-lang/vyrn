@@ -57,7 +57,7 @@ fn sameName(a: String, b: String) -> Bool {
 /// One header line of a response.
 export type Header = { export name: HeaderName, export value: HeaderValue }
 
-/// The header line `name: value`, or `None` where either is not one, as in
+/// The header line `name: value`, or `None` if either is not one, as in
 /// text read off the wire.
 export fn headerOf(name: String, value: String) -> Option<Header> {
     if isToken(name) && isLine(value) {

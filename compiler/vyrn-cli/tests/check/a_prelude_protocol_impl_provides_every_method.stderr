@@ -1,1 +1,1 @@
-a_prelude_protocol_impl_provides_every_method.vyrn:3:1: `impl Show for R` does not provide `fn toString(self) -> String`, which protocol `Show` declares: a protocol's methods are all required, so anything holding a `T: Show` may call it
+a_prelude_protocol_impl_provides_every_method.vyrn:3:1: `impl Length for R` does not provide `fn length(self) -> Int64`, which protocol `Length` declares: a protocol's methods are all required, so anything holding a `T: Length` may call it

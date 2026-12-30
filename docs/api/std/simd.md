@@ -1,103 +1,57 @@
 # std/simd
 
-The home of the SIMD vector types and the comparison masks: their builtin
-methods, which the machine supplies. The rest of the vector surface is on
-the type name (`F32x4.splat(x)`), because `min`, `max` and `abs` are
-`std/math` exports. A lane index `k` is a compile-time constant inside the
-width, which the checker refuses otherwise.
+`Simd<T, N>`, `N` numbers of type `T` that one instruction computes with,
+and `Simd<Bool, N>`, the mask that comparing two vectors gives.
 
-## F32x4.lane
+Here are the methods of a vector. Its functions are on the type name, as in
+`Simd<Float32, 4>.splat(x)`: `of`, `splat`, `load`, `store`, `min`, `max`,
+`sqrt`, `ceil`, `floor`, `trunc` and `nearest`. A constant lane index past
+`N` is refused, and any other is checked as an array index is.
+
+## Simd.lane
 
 ```vyrn
-fn F32x4.lane(self: F32x4, k: Int64) -> Float32
+fn Simd.lane<T, N: UInt32>(self: Simd<T, N>, k: Int64) -> T
 ```
 
-Lane `k`.
+Lane `k`. In a mask, whether the comparison held there.
 
-## F32x4.replaceLane
-
-```vyrn
-fn F32x4.replaceLane(self: F32x4, k: Int64, x: Float32) -> F32x4
-```
-
-The same vector with lane `k` set to `x`.
-
-## I32x4.lane
+## Simd.replaceLane
 
 ```vyrn
-fn I32x4.lane(self: I32x4, k: Int64) -> Int32
-```
-
-Lane `k`.
-
-## I32x4.replaceLane
-
-```vyrn
-fn I32x4.replaceLane(self: I32x4, k: Int64, x: Int32) -> I32x4
+fn Simd.replaceLane<T, N: UInt32>(self: Simd<T, N>, k: Int64, x: T) -> Simd<T, N>
 ```
 
 The same vector with lane `k` set to `x`.
 
-## F64x2.lane
+## Simd.total
 
 ```vyrn
-fn F64x2.lane(self: F64x2, k: Int64) -> Float64
+fn Simd.total<T, N: UInt32>(self: Simd<T, N>) -> T
 ```
 
-Lane `k`.
+The lanes added in order, lane 0 first.
 
-## F64x2.replaceLane
-
-```vyrn
-fn F64x2.replaceLane(self: F64x2, k: Int64, x: Float64) -> F64x2
-```
-
-The same vector with lane `k` set to `x`.
-
-## Mask32x4.lane
+## Simd.anyTrue
 
 ```vyrn
-fn Mask32x4.lane(self: Mask32x4, k: Int64) -> Bool
-```
-
-Lane `k`: whether the comparison held there.
-
-## Mask32x4.anyTrue
-
-```vyrn
-fn Mask32x4.anyTrue(self: Mask32x4) -> Bool
+fn Simd.anyTrue<N: UInt32>(self: Simd<Bool, N>) -> Bool
 ```
 
 Whether any lane is set.
 
-## Mask32x4.allTrue
+## Simd.allTrue
 
 ```vyrn
-fn Mask32x4.allTrue(self: Mask32x4) -> Bool
+fn Simd.allTrue<N: UInt32>(self: Simd<Bool, N>) -> Bool
 ```
 
 Whether every lane is set.
 
-## Mask64x2.lane
+## Simd.select
 
 ```vyrn
-fn Mask64x2.lane(self: Mask64x2, k: Int64) -> Bool
+fn Simd.select<N: UInt32, T>(self: Simd<Bool, N>, a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
 ```
 
-Lane `k`: whether the comparison held there.
-
-## Mask64x2.anyTrue
-
-```vyrn
-fn Mask64x2.anyTrue(self: Mask64x2) -> Bool
-```
-
-Whether any lane is set.
-
-## Mask64x2.allTrue
-
-```vyrn
-fn Mask64x2.allTrue(self: Mask64x2) -> Bool
-```
-
-Whether every lane is set.
+The lane of `a` where this lane is set, and the lane of `b` elsewhere.

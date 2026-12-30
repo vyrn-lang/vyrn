@@ -104,30 +104,6 @@ type VonDoc = { imports: Array<VonImport>, value: Von, line: Int64, col: Int64 }
 
 A document: its header, its value, and the 1-based place where the value starts.
 
-## copyVonArray
-
-```vyrn
-fn copyVonArray(xs: Array<Von>) -> Array<Von>
-```
-
-`copy` over a list of values; `xs.copy()` is refused for this element type.
-
-## copyVonFields
-
-```vyrn
-fn copyVonFields(fs: Array<VonField>) -> Array<VonField>
-```
-
-`copy` over a list of record fields, for the same reason.
-
-## copyVonEntries
-
-```vyrn
-fn copyVonEntries(es: Array<VonEntry>) -> Array<VonEntry>
-```
-
-`copy` over a list of map entries, for the same reason.
-
 ## VonTok
 
 ```vyrn

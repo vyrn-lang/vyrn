@@ -829,7 +829,7 @@ fn a_mock_stands_for_its_function_until_its_test_ends() {
     );
 }
 
-const SCREEN: &str = r##"import { clickOn, countOf, showView, textOf, typeInto, valueOf } from "std/screen"
+const SCREEN: &str = r##"import { clickOn, countAll, showView, textOf, typeInto, valueOf } from "std/screen"
 import { el, text, attr, cls, on, Html } from "std/html"
 import { onInput, onPlain } from "std/event"
 import { assertEq } from "std/assert"
@@ -862,7 +862,7 @@ test "a new task joins the list" {
     showView(view)
     typeInto("input[name=title]", "Milk")
     clickOn("button.add")
-    assertEq(countOf("li"), 1)
+    assertEq(countAll("li"), 1)
     assertEq(textOf("li"), "Milk")
     assertEq(valueOf("input"), "")
     clickOn("button.gone")
@@ -883,5 +883,51 @@ fn a_view_is_tested_with_no_browser() {
          Add</button><ul><li>Milk</li></ul></div>\n\
          test \"nobody types into a list\" ... FAILED: assertion failed at line 39: nobody types \
          into `<ul>`\n\n0 passed, 2 failed\n"
+    );
+}
+
+/// The test build drops `main` and numbers the program again, so each body after it takes
+/// the numbers of the one before. The literal of a `schemaOf` stays with its own call.
+#[test]
+fn a_schema_stays_with_its_call_where_main_is_dropped() {
+    let dir = scratch("renumbered");
+    let file = dir.join("t.vyrn");
+    std::fs::write(
+        &file,
+        r#"import { assertEq } from "std/assert"
+
+type Port = Int64 where value >= 1
+
+fn main() -> Int64 {
+    return 0
+}
+
+fn schemaName() -> String {
+    let s = schemaOf<Port>()
+    return s.name.copy()
+}
+
+fn plain() -> String {
+    let s = greeting()
+    return s
+}
+
+fn greeting() -> String {
+    return "hello"
+}
+
+test "a call keeps its meaning beside a schema" {
+    assertEq(schemaName(), "Port")
+    assertEq(plain(), "hello")
+}
+"#,
+    )
+    .unwrap();
+    let out = vyrn().arg("test").arg(&file).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}{}",
+        norm(&out.stdout),
+        norm(&out.stderr)
     );
 }

@@ -1,14 +1,14 @@
 # Devices: a GPU, an NPU or CPU threads as a value
 
 Decided by Max on 2026-12-25. Built so far: one Vulkan host, and `Kernels` with
-`fill`, `map` and `reduce` on `Gpu`, `FloatGpu` and `Cpu.threads()`
+`fill`, `map`, `reduce` and arrays that stay on the device, on `Gpu`, `FloatGpu` and `Cpu.threads()`
 (`std/kernels`, `std/gpu`). Everything under "Not built" waits
 for a program that needs it and a measurement.
 
 ## A device is a value, and a protocol is what it can do
 
 ```vyrn
-protocol Kernels { fill, map, reduce }      // Gpu, FloatGpu, Cpu.threads()
+protocol Kernels { fill, map, reduce, .. }  // Gpu, FloatGpu, Cpu.threads()
 protocol Tensors { matmul, conv, .. }       // Npu, Gpu, Cpu
 protocol Digest  { sha256, .. }             // a hashing ASIC, Cpu
 
@@ -48,6 +48,57 @@ elements from its first, then `zero` and the runs' answers in order. So a sum of
 `Float32` is one value, though not the one of a fold from left to right. Precision is the element's type, `Tensor<Float16>`, and
 nothing converts down unasked.
 
+## Arrays that stay on the device
+
+`fill` copies each array its kernel reads to the GPU and the result back. In a
+chain of kernels nothing in between is read by the program, so `keep` leaves the
+result there:
+
+```vyrn
+let a = dev.keep(n, i -> i * i)
+let b = dev.keep(n, i -> a[i] + a[(i + 1) % n])  // reads `a` where it is
+let sum = dev.reduceKept(b, 0, (x, y) -> x + y)
+print("\{sum} \{b[0]}")                          // `b` comes back here, once
+```
+
+`dev.send(xs)` puts an array of the program's there, for more than one kernel to
+read. A `DeviceArray` never changes, so where it is shows in the time alone, and
+on `Cpu.threads()` it is an array. `vyrn why --cost` names each array a run
+copies.
+
+Twelve kernels in a row, the last a sum, native on Mesa's lavapipe with 4 cores,
+where a copy is one of memory to memory, best of 9, in microseconds on
+2026-12-29:
+
+| Elements | `fill` and `reduce` | `keep` and `reduceKept` |
+|---|---|---|
+| 4,096 | 2,084 | 1,652 |
+| 65,536 | 6,492 | 3,890 |
+| 1,048,576 | 88,360 | 45,503 |
+
+Twelve kernels in a row, the last a sum, on a Tesla T4 (driver 580, Vulkan), best
+of 11 interleaved runs, in microseconds on 2026-12-29 at 012bd7eb8:
+
+| Elements | `fill` and `reduce` | `keep` and `reduceKept` |
+|---|---|---|
+| 1,000 | 15,712 | 9,562 |
+| 64,000 | 19,634 | 8,927 |
+| 256,000 | 30,405 | 11,226 |
+| 1,000,000 | 128,252 | 40,912 |
+| 4,000,000 | 287,303 | 26,641 |
+
+Each kernel is a call of its own and waits for its end, so twelve cost about 9 ms
+however short they are. The 1,000,000 row was slower than the 4,000,000 row with
+`keep`, and the cause was not looked for.
+
+A loop of the program that adds up 1,048,576 elements takes 512 microseconds over
+a `DeviceArray` and 422 over an array, because each index also asks whether the
+elements are here.
+
+It holds memory twice: the program keeps a block of the array's size for it to
+come back to. `Cpu.threads()` reads an array another device alone holds slowly,
+because its workers do not have it; `toArray` first is the way.
+
 ## What it costs
 
 `fill` on 2026-12-26 at e5895108, on a Tesla T4 (driver 580, Vulkan) against 4
@@ -82,13 +133,47 @@ those of the RTX runs:
 | `reduce` of `a + b` | 64,000 | 1,099 | 1,042 | 374 | 5 |
 | `reduce` of `a + b` | 4,000,000 | 21,726 | 23,098 | 12,686 | 476 |
 
-A small `fill` takes the T4 1 to 2 ms and the RTX 0.5 to 0.8 ms, so either wins
+A kernel takes over a buffer that an earlier one released, and makes one only if
+none fits. The host keeps at most 32 released buffers and 256 MB. The same
+program with and without this on a Tesla T4 (driver 580, Vulkan) on 2026-12-30,
+best of 31 in the first of three alternating runs, in microseconds:
+
+| Kernels | Elements | New buffers | Reused buffers |
+|---|---|---|---|
+| `fill` of `i * 3 + k` | 1,000 | 896 | 54 |
+| `fill` of `i * 3 + k` | 65,536 | 1,071 | 124 |
+| `fill` of `i * 3 + k` | 1,000,000 | 3,839 | 1,308 |
+| `fill` of `i * 3 + k` | 4,000,000 | 16,560 | 8,280 |
+| four `keep` and a `reduceKept` | 1,000 | 4,100 | 468 |
+| four `keep` and a `reduceKept` | 4,000,000 | 7,657 | 1,721 |
+
+The other tables on this page were measured with new buffers for each kernel.
+There, a small `fill` takes the T4 1 to 2 ms and the RTX 0.5 to 0.8 ms, so either wins
 where the threads need more than about 2 ms. The Radeon loses `collatz` to the
 threads at every size. A `fill` of a few operations is fastest on one thread,
 because the array has to cross to the GPU or to a thread; of the three GPUs only
 the RTX passed it, at 4,000,000 elements. A `reduce` with one addition belongs
 on one thread, which took a twenty-sixth of the threads' time and a forty-fifth
 of the RTX's. A program chooses its device by that: no `open` measures it.
+
+`parallel` loops on 2026-12-30 at ba13d1c4, on a Tesla T4 (Vulkan) against 4
+threads of a 2.0 GHz Xeon, best of 11 interleaved runs, in microseconds. The one
+thread runs the same turns by `for`:
+
+| Loop | Turns | GPU | 4 threads | 1 thread |
+|---|---|---|---|---|
+| `xs[i] += vs[i]` | 4,000 | 1,324 | 13 | 6 |
+| `xs[i] += vs[i]` | 256,000 | 5,404 | 246 | 410 |
+| `xs[i] += vs[i]` | 4,000,000 | 37,863 | 2,991 | 7,532 |
+| 256 counters and a sum | 256,000 | 7,497 | 371 | 402 |
+| 256 counters and a sum | 4,000,000 | 45,435 | 4,690 | 7,062 |
+| up to 200 steps of collatz | 16,000 | 1,557 | 1,005 | 2,391 |
+| up to 200 steps of collatz | 64,000 | 2,343 | 3,824 | 9,363 |
+| up to 200 steps of collatz | 4,000,000 | 60,434 | 242,987 | 597,359 |
+
+A turn of a few operations belongs on the threads at every size, because they
+work in the program's memory and the arrays have to cross to the GPU and back.
+A long turn wins on the T4 from about 64,000 turns.
 
 ## What the language has, and lacks
 
@@ -114,7 +199,7 @@ a lambda:
 ## Open
 
 - A record as an element. A kernel holds integers, `Bool`, `Float32` and `read`
-  arrays of them, and `vyrn check` refuses any other function by its calls and
+  arrays and records of them, and `vyrn check` refuses any other function by its calls and
   line.
 
 ## Not built

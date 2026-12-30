@@ -1,0 +1,23 @@
+// A result clause `P ==> Q` over a returned number is proved at each return,
+// of a name and of a literal, and the caller that tests `P` reads `xs[i]`.
+fn find(xs: Array<Int64>, key: Int64) -> Int64 where value >= 0 ==> value < xs.length {
+    let mut i = 0
+    while i < xs.length where 0 <= i && i <= xs.length && decreases(xs.length - i) {
+        if xs[i] == key {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, 5]
+    let i = find(xs, 5)
+    if i >= 0 {
+        return xs[i]
+    }
+    return 0
+}

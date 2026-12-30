@@ -1,0 +1,25 @@
+// An alias is the type it names, at any depth and through a recursive type. A
+// wider record and a type with a `where` are other types.
+type P = { x: Int64 }
+type Q = { x: Int64, y: Int64 }
+type Kids = Array<Node>
+type Node = { v: Int64, kids: Kids }
+type Loop = Array<Loop>
+type Small = Int64 where value < 10
+
+fn p(a: modify P) { a = P { x: 1 } }
+fn k(a: modify Array<Node>) { a.push(Node { v: 1, kids: [] }) }
+fn l(a: modify Array<Loop>) { a.push([]) }
+fn n(a: modify Array<Int64>) { a.push(1) }
+
+fn main() -> Int64 {
+    let mut ks: Kids = []
+    k(ks)
+    let mut ls: Loop = []
+    l(ls)
+    let mut q: Q = Q { x: 1, y: 2 }
+    p(q)
+    let mut bad: Array<Small> = []
+    n(bad)
+    return 0
+}

@@ -1,15 +1,15 @@
 ---
 title: "Translations"
-description: "Keep each language in a JSON file. A missing text or a wrong argument is a compile error."
+description: "One JSON file for each language, with plural forms, and compile errors for missing messages."
 group: "The page"
 order: 5
 ---
 
 ## Messages {#messages}
 
-A directory has one file for each language. This is `site/locales/en.json`:
+Each language is a file in one directory. This is `site/locales/en.json`:
 
-```
+```json
 {
     "title": "Your cart",
     "greeting": "Hello, {$name}!",
@@ -17,22 +17,37 @@ A directory has one file for each language. This is `site/locales/en.json`:
 }
 ```
 
-[std/i18n](/docs/std/i18n.html) reads the directory when the program is built and writes a function for each message:
+[std/i18n](/docs/std/i18n.html) generates a function for each message:
 
 [translate](../../guide/translate.vyrn)
 
-```
+1. `from i18n("../locales")` Reads the directory at compile time.
+2. `t("title")` A message without parameters, by its key.
+3. `setLocale(En)` Sets the language of the messages that follow.
+
+```console
 $ vyrn run site/guide/translate.vyrn
 Your cart: Hello, Ada! 1 item, 3 items, 5 items
 Ваш кошик: Привіт, Ada! 1 товар, 3 товари, 5 товарів
 ```
 
-`t("title")` takes only a key that exists. `tGreeting` takes a name because its message has one.
+`tGreeting` takes a name, because its message contains `{$name}`.
 
 ## Plurals {#plurals}
 
-`.match` picks a text by the number, with the rules of the language. English has `one` and the rest, and Ukrainian has `one`, `few` and `many`. `*` is for every other case. The format is Unicode MessageFormat 2.
+`.match` selects a text by the plural form of a number, following the rules of each language:
+
+| Language | 1 | 3 | 5 |
+| --- | --- | --- | --- |
+| English | `one` | `*` | `*` |
+| Ukrainian | `one` | `few` | `many` |
+
+`*` covers all forms that are not listed. The syntax is Unicode MessageFormat 2.
 
 ## What is checked {#checked}
 
-The build fails when a language lacks a message that another has, when two languages disagree on an argument, and when a message cannot be read. The error names the file and the key.
+These are compile errors, with the file and the key:
+
+- a message that one language has and another does not
+- a message whose parameters differ between languages
+- a message with a syntax error

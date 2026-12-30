@@ -1,0 +1,29 @@
+import { highlightRows } from "./hl"
+import { quotedList, branch, lookup, vyrnStems } from "./gensrc"
+import { readFile } from "std/fs"
+
+/// The programs `<prefix><id>.vyrn` of the directory `dir`, which the compiler refuses,
+/// each with what `vyrn check` prints for it: the `.stderr` beside it, which the
+/// compiler's test `check` compares with a run. Each stands as the file `<id>.vyrn`.
+export gen fn refusedCode(dir: String, prefix: String) -> Code {
+    let mut lines: Array<Code> = []
+    let mut says: Array<Code> = []
+    for stem in vyrnStems(dir) {
+        if !stem.startsWith(prefix) {
+            continue
+        }
+        let id = stem.substring(prefix.byteLength, stem.byteLength)
+        lines.push(branch("id", id, quotedList(highlightRows(readFile(dir + "/" + stem + ".vyrn") ?? ""))))
+        let said = (readFile(dir + "/" + stem + ".stderr") ?? "").trimEnd().replace(prefix, "")
+        says.push(branch("id", id, vyrn"\{said}"))
+    }
+    let linesFn = lookup("refusedLines", "id", vyrn"Array<String>", lines, vyrn"[]")
+    let saysFn = lookup("refusedSays", "id", vyrn"String", says, vyrn"\"\"")
+    return vyrn"""
+        /// A refused program, coloured, one string per line.
+        \{linesFn}
+        /// What `vyrn check` prints for a refused program.
+        \{saysFn}
+
+        """
+}

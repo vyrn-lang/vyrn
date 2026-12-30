@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { instantiatePlay } from "../public/play-wasm.js";
-import { hoverHtml, lineCol, markOf, prefixAt, rank, splitParams } from "../public/play-intel.js";
+import { lineCol } from "../public/play-edit.js";
+import { hoverHtml, markOf, splitParams } from "../public/play-intel.js";
+import { matchOf, prefixAt, ranked, snippetOf } from "../public/play-suggest.js";
 import { sheet } from "./sheet.mjs";
 
 const root = new URL("../../", import.meta.url);
-const intelJs = await readFile(fileURLToPath(new URL("site/public/play-intel.js", root)), "utf8");
+const intelJs = (await Promise.all(["intel", "suggest"].map((n) => readFile(fileURLToPath(new URL(`site/public/play-${n}.js`, root)), "utf8")))).join("");
 const play = await instantiatePlay(await readFile(fileURLToPath(new URL("out/play.wasm", root))));
 const labels = (answer) => answer.items.map((i) => i.label);
 
@@ -23,11 +25,50 @@ test("the prefix is the identifier run before the caret", () => {
   assert.deepEqual(prefixAt("xs.", 3), { start: 3, prefix: "" });
 });
 
-test("prefix matches rank before substring matches, once per label", () => {
-  const items = ["popAll", "push", "unshift", "push", "map"].map((label) => ({ label }));
-  assert.deepEqual(rank(items, "pu").map((i) => i.label), ["push"]);
-  assert.deepEqual(rank(items, "sh").map((i) => i.label), ["push", "unshift"]);
-  assert.deepEqual(rank(items, "").length, 4);
+test("a prefix beats a word inside a name, and that beats letters in order", () => {
+  const items = ["bytePush", "pickUpHere", "push", "map", "push"].map((label) => ({ label }));
+  assert.deepEqual(ranked(items, "pu").map(({ item }) => item.label), ["push", "bytePush", "pickUpHere"]);
+  assert.equal(ranked(items, "").length, 4);
+  assert.deepEqual(matchOf("parseDate", "pd").at, [0, 5]);
+  assert.equal(matchOf("push", "hs"), null);
+});
+
+test("a name to import is offered from its second letter, after a name in scope", () => {
+  const items = [{ label: "readLine", module: "std/io" }, { label: "readings" }];
+  assert.deepEqual(ranked(items, "r").map(({ item }) => item.label), ["readings"]);
+  assert.deepEqual(ranked(items, "re").map(({ item }) => item.label), ["readings", "readLine"]);
+});
+
+test("a snippet's places are found in the text it puts in, the last one last", () => {
+  const { text, stops } = snippetOf(["for ${1:x} in ${2:xs} {", "\tuse($1)$0", "}"], "  ");
+  assert.equal(text, "for x in xs {\n  \tuse(x)\n  }");
+  assert.deepEqual(stops.map((s) => s.map(([a, b]) => text.slice(a, b))), [["x", "x"], ["xs"], [""]]);
+  assert.deepEqual(snippetOf(["a"]).stops, [[[1, 1]]]);
+});
+
+test("a name of std that no import brings in is not in scope", () => {
+  const src = (head) => `${head}fn main() -> Int64 {\n    \n    return 0\n}\n`;
+  const prints = (head, line) => labels(play.complete(src(head), {}, line, 5)).filter((l) => l === "print").length;
+  assert.equal(prints("", 2), 0);
+  assert.equal(prints('import { print } from "std/io"\n', 3), 1);
+});
+
+test("std's exports come with their module, and the import of one is an edit", () => {
+  const { items, snippets } = play.stdExports();
+  assert.equal(items.find((i) => i.label === "parseDate").module, "std/time");
+  assert.ok(Object.values(snippets).every((s) => s.prefix && s.body));
+  assert.deepEqual(play.importEdit(FIELD_PATH, "trailing", "std/jsondec"), { line: 1, col: 19, text: ", trailing" });
+});
+
+test("a refused name brings the import that answers it", () => {
+  const [d] = play.check("fn main() -> Int64 {\n    printError(\"a\")\n    return 0\n}\n", "vyrn").diagnostics;
+  assert.deepEqual(d.fixes, [{ title: 'Import `printError` from "std/io"', edits: [[1, 1, 1, 'import { printError } from "std/io"\n\n']] }]);
+});
+
+test("a name whose type the line does not show has a hint, and a refused type has none", () => {
+  const hints = (src) => play.names(src, {}).hints;
+  assert.ok(hints(FIELD_PATH).some((h) => JSON.stringify(h).includes(": String")), JSON.stringify(hints(FIELD_PATH)));
+  assert.doesNotMatch(JSON.stringify(hints("fn main() -> Int64 {\n    let x = nope()\n    return 0\n}\n")), /error/);
 });
 
 test("the active parameter is cut out at depth zero", () => {
@@ -63,13 +104,13 @@ test("inside a call the signature names the argument under the caret", () => {
 
 test("a floating box's classes are styled only under .intel, so no shell rule reaches it", () => {
   const classes = new Set([...intelJs.matchAll(/floating\("([^"]+)"\)/g)].flatMap((m) => m[1].split(" ")));
-  assert.ok(classes.has("intel") && classes.size > 1, [...classes].join(" "));
+  assert.ok(classes.size > 1, [...classes].join(" "));
   const css = sheet.replace(/\/\*[\s\S]*?\*\//g, "");
   const leaks = [];
   for (const [, selectors] of css.matchAll(/([^{}]+)\{[^{}]*\}/g)) {
     for (const sel of selectors.split(",")) {
       for (const c of classes) {
-        if (c !== "intel" && new RegExp(`\\.${c}(?![\\w-])`).test(sel) && !/\.intel(?![\w-])/.test(sel)) leaks.push(`${sel.trim()} styles .${c}`);
+        if (new RegExp(`\\.${c}(?![\\w-])`).test(sel) && !/\.intel(?![\w-])/.test(sel)) leaks.push(`${sel.trim()} styles .${c}`);
       }
     }
   }

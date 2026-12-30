@@ -139,6 +139,12 @@ fn is_type_end(t: Option<&Tok>) -> bool {
     )
 }
 
+/// Whether `toks` are the sizes of a constant argument list, then its `>`.
+fn sizes_close<'a>(toks: impl Iterator<Item = &'a Tok>) -> bool {
+    let mut after = (toks.skip_while(|t| matches!(t, Tok::Int(_) | Tok::Comma))).peekable();
+    matches!(after.peek(), Some(Tok::Gt))
+}
+
 /// Whether `t` can end an operand, so an operator after it is binary.
 ///
 /// `}` ends a `match`, `if` or record-literal operand, but also a statement block,
@@ -194,7 +200,7 @@ fn compute_roles(items: &[Triv]) -> Vec<Roles> {
             Tok::Lt => {
                 // A generic `<` is tight on both sides, and its first argument starts a type:
                 // a name, `fn` or `{`. No expression follows `<` with `fn` or `{`. A const size
-                // is never the first argument, so `n<10` is a comparison.
+                // is one where the list closes, `Vec<3>`, so `n<10` is a comparison.
                 let tight_before = !items[idx].space_before;
                 let tight_after = next_idx.map(|n| !items[n].space_before).unwrap_or(false);
                 // `impl<T>` opens a generic after a keyword; no comparison follows `impl`.
@@ -202,7 +208,7 @@ fn compute_roles(items: &[Triv]) -> Vec<Roles> {
                 let next_ok = matches!(
                     next,
                     Some(Tok::Ident(_) | Tok::Vself | Tok::Fn | Tok::LBrace)
-                );
+                ) || sizes_close(toks[k + 1..].iter().map(|&i| kind(i)));
                 if tight_before && tight_after && prev_ok && next_ok {
                     roles[idx].generic_angle = true;
                     generic_depth += 1;
@@ -593,6 +599,12 @@ mod tests {
             f("let a: Array<{ x: Int64 }> = v\n"),
             "let a: Array<{ x: Int64 }> = v\n"
         );
+    }
+
+    #[test]
+    fn a_generic_argument_list_of_sizes_alone() {
+        assert_eq!(f("let a: Grid<3, 4> = v\n"), "let a: Grid<3, 4> = v\n");
+        assert_eq!(f("let b = n<10\n"), "let b = n < 10\n");
     }
 
     #[test]

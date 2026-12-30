@@ -188,7 +188,7 @@ fn quotient(v: Int, less: Nat) -> Int {
     }
 }
 
-/// The value a run gives `e`: each `Fit` goes through `over` where its operand is outside its window.
+/// The value a run gives `e`: each `Fit` goes through `over` if its operand is outside its window.
 fn valueOf(w: World, e: Ex, s: State) -> Int {
     return match e {
         Var(k) => pick(s.words, k, 0),
@@ -208,7 +208,7 @@ fn valueOf(w: World, e: Ex, s: State) -> Int {
     }
 }
 
-/// `valueOf` where every `Fit` keeps its operand.
+/// `valueOf` if every `Fit` keeps its operand.
 fn exact(w: World, e: Ex, s: State) -> Int {
     return match e {
         Var(k) => pick(s.words, k, 0),
@@ -265,7 +265,7 @@ theorem bothSame<T>(f: fn(Int, Int) -> T, a: Int, b: Int, x: Int, y: Int) where 
     rw(k)
 }
 
-/// Where each `Fit` keeps its operand, a run computes the exact value.
+/// If each `Fit` keeps its operand, a run computes the exact value.
 theorem exactly(w: World, e: Ex, s: State) where fits(w, e, s) ==> valueOf(w, e, s) == exact(w, e, s) {
     induction e {
         Var(k) => simp(valueOf, exact),
@@ -744,7 +744,7 @@ fn gives(p: fn(Int, State) -> Prop, v: Int, s: State) -> Prop {
     return p(v, s)
 }
 
-/// Goes on by `k` where `o` falls through.
+/// Goes on by `k` if `o` falls through.
 fn after(o: Outcome, k: fn(State) -> Outcome) -> Outcome {
     return match o {
         Trap => Trap,
@@ -947,7 +947,7 @@ theorem turnedEnds(o: Outcome, k: fn(State) -> Outcome, mw: Marks, ma: Marks, z:
     }
 }
 
-/// A loop ends as asked where each turn keeps its invariant, from a state that
+/// A loop ends as asked if each turn keeps its invariant, from a state that
 /// differs from the first at marked entries only.
 theorem turnsEnds(f: Nat, body: fn(State, Nat) -> Outcome, mw: Marks, ma: Marks, z: State, inv: fn(State) -> Prop, q: Posts) where (forall t: State, forall g: Nat, nearState(mw, ma, z, t) ==> inv(t) ==> kept(body(t, g), t -> nearState(mw, ma, z, t))) ==> (forall t: State, forall g: Nat, nearState(mw, ma, z, t) ==> inv(t) ==> ends(body(t, g), turnPosts(inv, q))) ==> forall s: State, nearState(mw, ma, z, s) ==> inv(s) ==> ends(turns(f, body, s), q) {
     induction f {
@@ -1082,6 +1082,11 @@ fn inTurn(rel: fn(Nat, Int, Int) -> Bool, t: Nat, a: Nat, b: Nat) -> Prop {
     return forall x: Int, forall y: Int, related(rel, t, x, y) == (related(rel, a, x, y) || !related(rel, a, y, x) && related(rel, b, x, y))
 }
 
+/// Relation `k` puts `z` before `x` only where it puts `z` before `y` or `y` before `x`, as an order's `before` does: what is not after chains.
+fn level(rel: fn(Nat, Int, Int) -> Bool, k: Nat) -> Prop {
+    return forall x: Int, forall y: Int, forall z: Int, related(rel, k, y, x) == false ==> related(rel, k, z, y) == false ==> related(rel, k, z, x) == false
+}
+
 /// `w` decides true what holds, and nothing else.
 fn honest(w: World) -> Prop {
     return (forall p: Prop, decided(w.decides, p) == true ==> p) && (forall p: Prop, p ==> decided(w.decides, p) == true)
@@ -1109,7 +1114,7 @@ theorem decidedNot(w: World, p: Prop) where honest(w) ==> !p ==> decided(w.decid
     exact e
 }
 
-/// What is left of `x` once each of `m`, twice `m` and so on for `n` doublings is taken from it where it fits.
+/// What is left of `x` once each of `m`, twice `m` and so on for `n` doublings is taken from it if it fits.
 fn folded(n: Nat, m: Int, x: Int) -> Int {
     return match n {
         Zero => x,
@@ -1131,7 +1136,7 @@ fn lessWindows(m: Int, x: Int) -> Int {
     return if x - m < m { x - m } else { folded(70, m, x) }
 }
 
-/// `w`, where every overflow is the machine's.
+/// `w`, if every overflow is the machine's.
 fn wrapping(w: World) -> World {
     return World { rel: w.rel, call: w.call, over: machine, anyWords: w.anyWords, anyArrays: w.anyArrays, decides: w.decides }
 }
@@ -1977,6 +1982,20 @@ theorem flagNo(p: Bool) where holding(flag(p), false) ==> flag(p) <= 0 {
     }
 }
 
+theorem flagOn(p: Bool) where 1 <= flag(p) ==> holding(flag(p), true) {
+    cases p {
+        true => simp(flag, holding),
+        false => intro(h) apply never exact h simp(flag),
+    }
+}
+
+theorem flagOff(p: Bool) where flag(p) <= 0 ==> holding(flag(p), false) {
+    cases p {
+        true => intro(h) apply never exact h simp(flag),
+        false => simp(flag, holding),
+    }
+}
+
 /// A condition holds or it does not.
 theorem either(v: Int, q: Prop) where (holding(v, true) ==> q) ==> (holding(v, false) ==> q) ==> q {
     cases v == 0 {
@@ -2128,6 +2147,175 @@ theorem oneOfTwo(p: Bool, q: Bool) where (p == true ==> q == false) ==> flag(p) 
     }
 }
 
+/// `q` relates each value of `xs` from `lo` below `hi` to the one before it.
+fn linked(xs: List<Int>, q: fn(Int, Int) -> Prop, lo: Int, hi: Int) -> Prop {
+    return forall k: Int, lo <= k ==> k + 1 <= hi ==> q(at(xs, k - 1), at(xs, k))
+}
+
+fn chains(q: fn(Int, Int) -> Prop) -> Prop {
+    return forall a: Int, forall b: Int, forall c: Int, q(a, b) ==> q(b, c) ==> q(a, c)
+}
+
+theorem linkedAt(xs: List<Int>, q: fn(Int, Int) -> Prop, lo: Int, hi: Int, k: Int) where linked(xs, q, lo, hi) ==> lo <= k ==> k + 1 <= hi ==> q(at(xs, k - 1), at(xs, k)) {
+    intro(h, a, b)
+    apply h
+    exact a
+    exact b
+}
+
+theorem chainsAt(q: fn(Int, Int) -> Prop, a: Int, b: Int, c: Int) where q(a, b) ==> chains(q) ==> q(b, c) ==> q(a, c) {
+    intro(p, h, q)
+    apply h
+    exact p
+    exact q
+}
+
+theorem chainOn(xs: List<Int>, q: fn(Int, Int) -> Prop, lo: Int, hi: Int, i: Int, j: Int) where q(at(xs, i), at(xs, j - 1)) ==> linked(xs, q, lo, hi) ==> chains(q) ==> lo <= j ==> j + 1 <= hi ==> q(at(xs, i), at(xs, j)) {
+    intro(p, l, c, a, b)
+    apply chainsAt
+    exact p
+    exact c
+    apply linkedAt
+    exact l
+    exact a
+    exact b
+}
+
+theorem offNone(i: Int) where i + 0 == i {
+    omega
+}
+
+theorem atNone(i: Int, j: Int) where j == i + OfNat(Zero) ==> j == i {
+    intro(e)
+    rw(e)
+    exact offNone(i)
+}
+
+theorem nextNat(n: Nat) where OfNat(Succ(n)) == OfNat(n) + 1 {
+    rfl
+}
+
+theorem lessOne(i: Int, j: Int, p: Int, q: Int) where j == i + q ==> q == p + 1 ==> j - 1 == i + p {
+    intro(e, h)
+    omega
+}
+
+theorem beforeNat(i: Int, j: Int, n: Nat) where j == i + OfNat(Succ(n)) ==> j - 1 == i + OfNat(n) {
+    intro(e)
+    apply lessOne
+    exact e
+    exact nextNat(n)
+}
+
+theorem linkFrom(lo: Int, i: Int, j: Int, p: Int) where j - 1 == i + p ==> lo <= i + 1 ==> 0 <= p ==> lo <= j {
+    intro(e, a, h)
+    omega
+}
+
+theorem linkAbove(lo: Int, i: Int, j: Int, n: Nat) where j == i + OfNat(Succ(n)) ==> lo <= i + 1 ==> lo <= j {
+    intro(e, a)
+    exact linkFrom(lo, i, j, OfNat(n), beforeNat(i, j, n, e), a, intoFloor(n))
+}
+
+theorem relatedSame(xs: List<Int>, q: fn(Int, Int) -> Prop, i: Int, j: Int) where j == i ==> q(at(xs, i), at(xs, i)) ==> q(at(xs, i), at(xs, j)) {
+    intro(e, h)
+    rw(e)
+    exact h
+}
+
+theorem chainedBy(xs: List<Int>, q: fn(Int, Int) -> Prop, lo: Int, hi: Int, i: Int, n: Nat) where linked(xs, q, lo, hi) ==> chains(q) ==> q(at(xs, i), at(xs, i)) ==> lo <= i + 1 ==> forall j: Int, j == i + OfNat(n) ==> j + 1 <= hi ==> q(at(xs, i), at(xs, j)) {
+    induction n {
+        Zero => intro(l, c, s, a, j, e, b) apply relatedSame apply atNone exact e exact s,
+        Succ(m), ih => intro(l, c, s, a, j, e, b) apply chainOn apply ih exact l exact c exact s exact a apply beforeNat exact e omega exact l exact c apply linkAbove exact e exact a exact b,
+    }
+}
+
+theorem sameGap(i: Int, j: Int) where j - i == j - i {
+    rfl
+}
+
+theorem floorBy(i: Int, j: Int, d: Int) where d == j - i ==> i <= j ==> 0 <= d {
+    intro(e, o)
+    omega
+}
+
+theorem upBy(i: Int, j: Int, d: Int) where d == j - i ==> j == i + d {
+    intro(e)
+    omega
+}
+
+theorem chainedOver(xs: List<Int>, q: fn(Int, Int) -> Prop, lo: Int, hi: Int, i: Int, j: Int, d: Int) where d == j - i ==> linked(xs, q, lo, hi) ==> chains(q) ==> q(at(xs, i), at(xs, i)) ==> lo <= i + 1 ==> i <= j ==> j + 1 <= hi ==> q(at(xs, i), at(xs, j)) {
+    cases d {
+        OfNat(n) => intro(e, l, c, s, a, o, b) apply chainedBy exact l exact c exact s exact a apply upBy exact e exact b,
+        NegSucc(n) => intro(e, l, c, s, a, o, b) apply negBelow apply floorBy exact e exact o,
+    }
+}
+
+/// What holds of each index and the one before it, where it chains, holds
+/// at any distance.
+theorem chained(xs: List<Int>, q: fn(Int, Int) -> Prop, lo: Int, hi: Int, i: Int, j: Int) where linked(xs, q, lo, hi) ==> chains(q) ==> q(at(xs, i), at(xs, i)) ==> lo <= i + 1 ==> i <= j ==> j + 1 <= hi ==> q(at(xs, i), at(xs, j)) {
+    exact chainedOver(xs, q, lo, hi, i, j, j - i, sameGap(i, j))
+}
+
+fn atMost(a: Int, b: Int) -> Prop {
+    return a <= b
+}
+
+fn atLeast(a: Int, b: Int) -> Prop {
+    return b <= a
+}
+
+theorem inOrder(a: Int, b: Int, c: Int) where a <= b ==> b <= c ==> a <= c {
+    intro(h, k)
+    omega
+}
+
+theorem mostChains() where chains(atMost) {
+    simp(chains, atMost)
+    intro(a, b, c, h, k)
+    exact inOrder(a, b, c, h, k)
+}
+
+theorem leastChains() where chains(atLeast) {
+    simp(chains, atLeast)
+    intro(a, b, c, h, k)
+    exact inOrder(c, b, a, k, h)
+}
+
+theorem mostSelf(a: Int) where atMost(a, a) {
+    simp(atMost)
+    omega
+}
+
+theorem leastSelf(a: Int) where atLeast(a, a) {
+    simp(atLeast)
+    omega
+}
+
+/// Values each at most the next are so at any distance.
+theorem risesFar(xs: List<Int>, lo: Int, hi: Int, i: Int, j: Int) where linked(xs, atMost, lo, hi) ==> lo <= i + 1 ==> i <= j ==> j + 1 <= hi ==> atMost(at(xs, i), at(xs, j)) {
+    intro(l, a, o, b)
+    apply chained
+    exact l
+    apply mostChains
+    apply mostSelf
+    exact a
+    exact o
+    exact b
+}
+
+/// Values each at least the next are so at any distance.
+theorem fallsFar(xs: List<Int>, lo: Int, hi: Int, i: Int, j: Int) where linked(xs, atLeast, lo, hi) ==> lo <= i + 1 ==> i <= j ==> j + 1 <= hi ==> atLeast(at(xs, i), at(xs, j)) {
+    intro(l, a, o, b)
+    apply chained
+    exact l
+    apply leastChains
+    apply leastSelf
+    exact a
+    exact o
+    exact b
+}
+
 theorem oneWayAt(rel: fn(Nat, Int, Int) -> Bool, k: Nat, x: Int, y: Int) where oneWay(rel, k) ==> related(rel, k, x, y) == true ==> related(rel, k, y, x) == false {
     intro(h, e)
     apply h
@@ -2140,6 +2328,73 @@ theorem oneWayHolds(rel: fn(Nat, Int, Int) -> Bool, k: Nat, x: Int, y: Int) wher
     apply oneOfTwo
     apply oneWayAt
     exact h
+}
+
+theorem noneOfTwo(p: Bool, q: Bool, r: Bool) where (p == false ==> q == false ==> r == false) ==> flag(r) <= flag(q) + flag(p) {
+    cases r {
+        false => cases p {
+            true => cases q {
+                true => intro(h) simp(flag),
+                false => intro(h) simp(flag),
+            },
+            false => cases q {
+                true => intro(h) simp(flag),
+                false => intro(h) simp(flag),
+            },
+        },
+        true => cases p {
+            true => cases q {
+                true => intro(h) simp(flag),
+                false => intro(h) simp(flag),
+            },
+            false => cases q {
+                true => intro(h) simp(flag),
+                false => intro(h) apply splitTruth apply h rfl rfl,
+            },
+        },
+    }
+}
+
+theorem levelAt(rel: fn(Nat, Int, Int) -> Bool, k: Nat, x: Int, y: Int, z: Int) where level(rel, k) ==> related(rel, k, y, x) == false ==> related(rel, k, z, y) == false ==> related(rel, k, z, x) == false {
+    intro(h, a, b)
+    apply h
+    exact a
+    exact b
+}
+
+/// Of three values an order's `before` places the outer two only by the one between.
+theorem levelHolds(rel: fn(Nat, Int, Int) -> Bool, k: Nat, x: Int, y: Int, z: Int) where level(rel, k) ==> flag(related(rel, k, z, x)) <= flag(related(rel, k, z, y)) + flag(related(rel, k, y, x)) {
+    intro(h)
+    apply noneOfTwo
+    apply levelAt
+    exact h
+}
+
+theorem addsNone(r: Int, q: Int, p: Int) where r <= q + p ==> p <= 0 ==> q <= 0 ==> r <= 0 {
+    intro(h, a, b)
+    omega
+}
+
+theorem levelChains(rel: fn(Nat, Int, Int) -> Bool, k: Nat) where level(rel, k) ==> chains((a, b) -> flag(related(rel, k, b, a)) <= 0) {
+    simp(chains)
+    intro(l, a, b, c, h, i)
+    exact addsNone(flag(related(rel, k, c, a)), flag(related(rel, k, c, b)), flag(related(rel, k, b, a)), levelHolds(rel, k, a, b, c, l), h, i)
+}
+
+theorem halfNone(p: Int) where p + p <= 1 ==> p <= 0 {
+    intro(h)
+    omega
+}
+
+theorem levelSelf(rel: fn(Nat, Int, Int) -> Bool, k: Nat, a: Int) where oneWay(rel, k) ==> flag(related(rel, k, a, a)) <= 0 {
+    intro(o)
+    exact halfNone(flag(related(rel, k, a, a)), oneWayHolds(rel, k, a, a, o))
+}
+
+/// Values none of which is before the one ahead of it are so at any distance.
+theorem levelFar(rel: fn(Nat, Int, Int) -> Bool, k: Nat, xs: List<Int>, lo: Int, hi: Int, i: Int, j: Int) where level(rel, k) ==> oneWay(rel, k) ==> linked(xs, (a, b) -> flag(related(rel, k, b, a)) <= 0, lo, hi) ==> lo <= i + 1 ==> i <= j ==> j + 1 <= hi ==> flag(related(rel, k, at(xs, j), at(xs, i))) <= 0 {
+    intro(v, w, l, a, o, b)
+    exact chained(xs, (a, b) -> flag(related(rel, k, b, a)) <= 0, lo, hi, i, j, l, levelChains(rel, k, v), levelSelf(rel, k, at(xs, i), w), a, o, b)
 }
 
 theorem lowest(t: Bool) where flag(false) <= flag(t) {

@@ -36,6 +36,11 @@ pub fn is_place_read(e: &Expr) -> bool {
     }
 }
 
+/// What the name of a temporary for an operand of a place starts with: an index,
+/// or an argument of an inlined projection. Such a `let` reads the name or the
+/// place it is given, as a call's `read` parameter does.
+pub const OPERAND: &str = "@p";
+
 /// One access site's lowering: statements to run first, then the place.
 #[derive(Debug, Clone)]
 pub struct Projection {
@@ -372,7 +377,7 @@ impl Expansions {
         let recv = prefix
             .iter()
             .fold(Expr::var(name, line), |e, step| match step {
-                Step::Field(f) => Expr::field(e, f.as_str(), line),
+                Step::Field(f, _) => Expr::field(e, f.as_str(), line),
                 Step::Index(i @ (Expr::Int(..) | Expr::Var { .. })) => {
                     Expr::call(AT, vec![e, i.clone()], line)
                 }
@@ -495,7 +500,7 @@ impl Expansions {
             .enumerate()
             .find_map(|(k, s)| match s {
                 Step::Index(i) => self.stored(i).map(|b| (k, b)),
-                Step::Field(_) => None,
+                Step::Field(..) => None,
             })
     }
 
@@ -538,9 +543,11 @@ fn member<'a>(
     Some((crate::types::type_key(recv?)?.into_owned(), f))
 }
 
-/// Inlines `f` at an access site. An argument used exactly once is substituted
-/// in place; any other binds a temporary first, so its side effects happen
-/// exactly once.
+/// Inlines `f` at an access site. The indices of the receiver and then the
+/// arguments run once each, in that order, before the body. One that the order
+/// cannot tell apart is substituted: it calls nothing, nothing after it does, and
+/// the body uses it exactly once. Any other binds a temporary. So does the root of
+/// a receiver that is a value, as in `make(4)[0]`: a place needs one to lie in.
 pub fn inline(
     f: &Function,
     recv: &Expr,
@@ -596,18 +603,24 @@ fn substituted(
         rename_bindings(&mut body, &rename);
     }
 
+    // A use under a lambda or a loop runs once per call or turn, so only an
+    // eager use outside both counts as exactly once.
+    let once = |name: &str| {
+        count_uses(&body, name, true) == 1
+            && count_uses(&body, name, false) == 1
+            && !is_under_loop(&body, name)
+    };
     let mut prologue = Vec::new();
     let mut map: HashMap<String, Expr> = HashMap::new();
-    // The receiver is a place: a `let` would copy the container.
-    map.insert("self".to_string(), recv.clone());
-    for (p, a) in f.params[1..].iter().zip(args) {
-        let uses = count_uses(&body, &p.name, true);
-        // A use under a lambda or a loop runs once per call or turn, so only an
-        // eager use outside both counts as exactly once.
-        if uses == 1 && count_uses(&body, &p.name, false) == 1 && !is_under_loop(&body, &p.name) {
+    let mut place = recv.clone();
+    let later = args.iter().any(calls);
+    settle(&mut place, once("self"), later, tag, line, &mut prologue);
+    map.insert("self".to_string(), place);
+    for (i, (p, a)) in f.params[1..].iter().zip(args).enumerate() {
+        if once(&p.name) && !args[i..].iter().any(calls) {
             map.insert(p.name.to_string(), a.clone());
         } else {
-            let tmp = format!("@p{tag}.{}", p.name);
+            let tmp = format!("{OPERAND}{tag}.{}", p.name);
             prologue.push(Stmt::let_(tmp.clone(), a.clone(), line));
             map.insert(p.name.to_string(), Expr::var(tmp, line));
         }
@@ -627,10 +640,51 @@ pub struct OptionalProjection {
     pub place: Expr,
 }
 
-/// Whether a projection member declares an `Option<T>` result, the optional
-/// kind. The checker enforces the body shape.
+/// Whether `e` calls anything, so running it may change what is read after it.
+fn calls(e: &Expr) -> bool {
+    let mut found = false;
+    crate::ast::each_expr_in(e, &mut |e| {
+        found |= matches!(e, Expr::Call { name, .. } if name != AT && name != ELEM);
+        !found
+    });
+    found
+}
+
+/// Makes `e`, a receiver, a place that reads the same each time: a root that is
+/// a value binds a temporary in `out`, and so does each index that calls
+/// something, that runs before something that does (`later`), or that the body
+/// would run more than `once`. A place keeps its root, which a `let` would copy.
+fn settle(e: &mut Expr, once: bool, later: bool, tag: &str, line: usize, out: &mut Vec<Stmt>) {
+    let bind = |e: &mut Expr, out: &mut Vec<Stmt>| {
+        let tmp = format!("{OPERAND}{tag}.@{}", out.len());
+        let value = std::mem::replace(e, Expr::var(tmp.clone(), line));
+        out.push(Stmt::let_(tmp, value, line));
+    };
+    match e {
+        Expr::Var { .. } => {}
+        Expr::Field { expr, .. } => settle(expr, once, later, tag, line, out),
+        Expr::Call { name, args, .. } if (name == AT || name == ELEM) && args.len() == 2 => {
+            let later_or_here = later || calls(&args[1]);
+            settle(&mut args[0], once, later_or_here, tag, line, out);
+            let again = !once && !matches!(args[1], Expr::Var { .. });
+            if !matches!(args[1], Expr::Int(..)) && (later_or_here || again) {
+                bind(&mut args[1], out);
+            }
+        }
+        _ => bind(e, out),
+    }
+}
+
+/// Whether a projection member is the optional kind: it declares an `Option<T>`
+/// result, and its body tests for a miss. The checker enforces the shape. A body
+/// whose one `return` names a place that holds the `Option` (`return self.m[k]`)
+/// is a projection like any other.
 pub fn is_optional(f: &Function) -> bool {
     crate::types::option_payload(&f.ret).is_some()
+        && f.body.written().is_none_or(|b| {
+            b.stmts.iter().any(is_miss_return)
+                || !matches!(b.stmts.last(), Some(Stmt::Return { value: Some(v), .. }) if place_root(v).is_some())
+        })
 }
 
 /// [`inline`] for an optional projection: splits the body into the prologue,
@@ -844,6 +898,55 @@ fn subst_block(b: &mut Block, map: &HashMap<String, Expr>) {
         }
     };
     walk_block(b, &mut f);
+    crate::body_scope_descent!(StoreVisit, into_block, into_stmt, into_expr, mut);
+
+    /// A store's root is a name of the statement, not an expression.
+    struct Into<'a>(&'a HashMap<String, Expr>);
+
+    impl StoreVisit for Into<'_> {
+        const SCOPED: bool = false;
+        fn stmt(&mut self, s: &mut Stmt, _: &std::collections::HashSet<String>) {
+            if let Stmt::Assign { name, .. } | Stmt::Store { name, .. } = s {
+                if let Some((_, root, steps)) =
+                    (self.0.get(name)).and_then(crate::parser::place_steps)
+                {
+                    reroot(s, root, steps.into_iter().map(At::to_step));
+                }
+            }
+        }
+    }
+
+    into_block(b, &mut std::collections::HashSet::new(), &mut Into(map));
+}
+
+/// Makes the store `s` write below the place `steps` name from `root`.
+fn reroot(s: &mut Stmt, root: &str, steps: impl Iterator<Item = Step>) {
+    match s {
+        Stmt::Store { name, base, .. } => {
+            *name = root.to_string();
+            base.splice(..0, steps);
+        }
+        Stmt::Assign { name, .. } => {
+            *name = root.to_string();
+            let mut base: Vec<Step> = steps.collect();
+            let Some(leaf) = base.pop() else { return };
+            let Stmt::Assign {
+                name, value, line, ..
+            } = std::mem::replace(s, Stmt::expr(Expr::int(0)))
+            else {
+                unreachable!("matched just above")
+            };
+            *s = Stmt::Store {
+                id: Id::NEW,
+                name,
+                base,
+                leaf,
+                value,
+                line,
+            };
+        }
+        _ => {}
+    }
 }
 
 /// Applies `f` to every expression in `b`, each after its children, so a
@@ -1009,7 +1112,7 @@ pub fn path_text(root: &str, steps: &[Step]) -> String {
     let mut text = root.to_string();
     for step in steps {
         match step {
-            Step::Field(f) => text.push_str(&format!(".{f}")),
+            Step::Field(f, _) => text.push_str(&format!(".{f}")),
             Step::Index(i) => text.push_str(&format!("[{}]", index_text(Some(i)))),
         }
     }
@@ -1027,7 +1130,7 @@ pub fn element_container(path: &str) -> &str {
 /// `vyrn fix` refuses rather than guessing.
 fn index_text(e: Option<&Expr>) -> String {
     match e {
-        Some(Expr::Var { name, .. }) => name.clone(),
+        Some(Expr::Var { name, .. }) if !name.starts_with('@') => name.clone(),
         Some(Expr::Int(n, _)) => n.to_string(),
         _ => "..".to_string(),
     }

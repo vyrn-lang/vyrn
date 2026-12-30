@@ -1,0 +1,48 @@
+{
+  "names": ["kotlin", "kt"],
+  "files": ["kt", "kts"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "numbers": true,
+      "called": "function",
+      "capital": "type",
+      "built": "type",
+      "member": "property",
+      "words": {
+        "keyword": "abstract actual annotation as break by catch class companion const constructor continue crossinline data do else enum expect external final finally for fun get if import in infix init inline inner interface internal is lateinit noinline object open operator out override package private protected public reified return sealed set super suspend tailrec this throw try typealias val value var vararg when where while",
+        "number": "true false null"
+      },
+      "rules": [
+        { "text": "//", "to": "text/line" },
+        { "text": "'", "to": "text/quoted" },
+        { "text": "{", "to": "braces" },
+        { "text": "\"", "to": "string" },
+        { "text": "\"\"\"", "to": "text3" },
+        { "text": "/*", "to": "text/nested" },
+        { "text": "@", "when": "letter", "paint": "function", "name": "function" },
+        { "text": "->", "paint": "keyword" }
+      ]
+    },
+    "braces": { "like": "code", "rules": [{"text": "}", "back": true}] },
+    "hole": { "like": "code", "rules": [{"text": "}", "paint": "mark", "back": true}] },
+    "string": {
+      "paint": "string",
+      "escape": "\\",
+      "line": true,
+      "rules": [
+        { "text": "\"", "back": true },
+        { "text": "${", "paint": "mark", "to": "hole" },
+        { "text": "$", "when": "letter", "paint": "parameter", "name": "parameter" }
+      ]
+    },
+    "text3": {
+      "paint": "string",
+      "rules": [
+        { "text": "\"\"\"", "back": true },
+        { "text": "${", "paint": "mark", "to": "hole" },
+        { "text": "$", "when": "letter", "paint": "parameter", "name": "parameter" }
+      ]
+    }
+  }
+}

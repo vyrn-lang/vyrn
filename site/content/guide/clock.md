@@ -1,29 +1,63 @@
 ---
 title: "Time, random numbers and settings"
-description: "Read the clock, format a date, draw random numbers you can repeat, and read environment variables."
+description: "Dates, time zones, random numbers and environment variables."
 group: "Programs"
 order: 8
 ---
 
 ## Dates {#dates}
 
+A moment is stored as milliseconds since the start of 1970, in UTC:
+
 [clock](../../guide/clock.vyrn)
 
-`now()` is the current moment, as milliseconds since 1970. `civil` splits a moment into year, month and day, and `format` and `formatIso` write it. All of it is UTC. Time zones are not supported.
+1. `fromMillis(` A fixed moment. `now()` returns the current one.
+2. `formatIso(start)` The moment as text.
+3. `civil(start)` The year, month and day.
 
-`monotonic()` is for measuring how long something took. It never goes back, even when the clock is set.
+To measure how long something took, subtract two results of `monotonic()`, which are in nanoseconds. `now()` can jump when the system clock is adjusted.
 
-A duration is a number of milliseconds, so a day later is `fromMillis(toMillis(t) + 86400000)`.
+## Calendar dates {#calendar}
+
+A date without a time, such as a birthday, is a `Civil`:
+
+[dates](../../guide/dates.vyrn)
+
+1. `addMonths(paid, 1)` 28 February, because the function returns the last day of a month that is too short.
+2. `dayNumber(ended)` The difference of two day numbers is the number of days between them.
+
+[std/time](/docs/std/time.html) has more, such as `addDays` and `weekday`.
+
+## Time zones {#zones}
+
+A meeting is at 10:00 in Kyiv. This program prints when that is in UTC and in Tokyo:
+
+[zones](../../guide/zones.vyrn)
+
+1. `zone("Europe/Kyiv")` A name of the IANA database. An unknown name gives `None`.
+2. `parseDateTime(` A date and time without a zone.
+3. `kyiv.instantOf(meeting)` The moment, with summer time taken into account.
+4. `tokyo.dateTime(moment)` The date and time in Tokyo.
+
+The table of zones adds about 120 KB to a program that imports [std/zone](/docs/std/zone.html).
 
 ## Random numbers {#random}
 
-A generator is a value. A draw gives the number and the next generator, so the same seed gives the same numbers on every machine. That makes a test repeatable. For different numbers in each run, start from `randomSeed()`.
+[dice](../../guide/dice.vyrn)
 
-Do not use it for passwords or tokens: a reader who sees a few numbers can work out the rest.
+1. `seededRng(42)` The same seed produces the same numbers on every machine, which makes tests repeatable.
+2. `nextInRange(rng, 1, 6)` A number together with the next generator.
+3. `rng = roll.rng` The next turn draws from the new generator.
+
+| For | Use |
+| --- | --- |
+| the same numbers in each run | `seededRng(42)` |
+| different numbers in each run | `seededRng(randomSeed())` |
+| tokens and keys, which nobody may predict | `randomBytes` from [std/crypto](/docs/std/crypto.html) |
 
 ## Environment variables {#env}
 
-`env(name)` from [std/env](/docs/std/env.html) is `None` where the variable is not set:
+`env(name)` from [std/env](/docs/std/env.html) returns `None` if the variable is not set:
 
 ```vyrn
 import { env } from "std/env"
@@ -33,4 +67,4 @@ fn port() -> Int64 {
 }
 ```
 
-A program for the browser that reads one is refused when it is built.
+Reading a variable in a program built for the browser is a compile error. [std/dotenv](/docs/std/dotenv.html) reads a `.env` file.

@@ -1,2 +1,2 @@
-copy_sees_an_owned_container_behind_a_masked_sibling_option.vyrn:3:214: `copy` cannot copy `Ring`: it has a release and no `impl Copy`, so a field-by-field copy would release it twice
+copy_sees_an_owned_container_behind_a_masked_sibling_option.vyrn:3:214: this copies a value of `Ring`, which has a release and no `impl Copy`, so both copies would release it
   fix: copy the parts you need; a type's own module may declare what a copy means with `impl Copy`

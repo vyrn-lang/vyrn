@@ -3,7 +3,7 @@ R1 shape arms	4
 R1 layout rules	3
 R1 sum payload rule	2
 R1 hand-built shapes	5
-R2 literal field index	60
+R2 literal field index	61
 R3 type-keyed header index	0
 R5 sum tag word	23
 R6 literal block bytes	13
@@ -14,5 +14,7 @@ V Map	0
 V SmallArray	0
 V map key column	4
 V heap map	2
-M std/mem calls in std/par	20
+M std/mem calls in std/par	11
+M std/mem calls in std/places	71
 M std/mem calls in std/runtime	456
+M std/mem calls in std/turns	0

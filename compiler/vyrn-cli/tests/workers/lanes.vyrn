@@ -1,0 +1,115 @@
+// Loops whose turns may run at once: each turn writes its own elements.
+
+import { panic } from "std/assert"
+import { print } from "std/io"
+import { Cpu, Kernels } from "std/kernels"
+
+type Row = { name: String, cells: Array<Int64> }
+
+type Picture = { width: Int64 where value >= 0 && value <= 65536, pixels: Array<Int64> }
+
+fn filled(n: Int64) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    for _ in 0..n {
+        out.push(0)
+    }
+    return out
+}
+
+fn say(xs: Array<Int64>) {
+    let mut line = ""
+    for x in xs {
+        line = line + "\{x} "
+    }
+    print(line)
+}
+
+fn move(cpu: Cpu, x: modify Array<Int64>, v: Array<Int64>) {
+    parallel i in cpu.lanes(x.length) {
+        x[i] += v[i]
+    }
+}
+
+fn pairs(cpu: Cpu, n: Int64) -> Array<Int64> {
+    let mut out = filled(n * 2)
+    parallel i in cpu.lanes(n) {
+        out[2 * i] = i
+        out[2 * i + 1] = i * i
+    }
+    return out
+}
+
+fn rows(cpu: Cpu, picture: modify Picture, height: Int64) {
+    let width = picture.width
+    parallel y in cpu.lanes(height) {
+        for x in 0..width {
+            picture.pixels[y * width + x] = y * 10 + x
+        }
+    }
+}
+
+fn colors(cpu: Cpu, width: Int64 where value <= 65536, height: Int64) -> Array<Int64> {
+    let mut out = filled(width * height * 3)
+    parallel y in cpu.lanes(height) {
+        for x in 0..width {
+            for c in 0..3 {
+                out[(y * width + x) * 3 + c] = c
+            }
+        }
+    }
+    return out
+}
+
+fn nested(cpu: Cpu) -> Array<Int64> {
+    let mut out = filled(8)
+    parallel g in cpu.lanes(4) {
+        parallel i in cpu.lanes(2) {
+            out[2 * g + i] = g + i
+        }
+    }
+    return out
+}
+
+fn after(cpu: Cpu, x: modify Array<Int64>) {
+    parallel i in cpu.lanes(x.length - 1) {
+        x[i + 1] = if i > 1 && x.length > 3 { i } else { 7 }
+    }
+}
+
+fn names(cpu: Cpu, rows: modify Array<Row>) {
+    parallel i in cpu.lanes(rows.length) {
+        if rows[i].cells.length == 1 {
+            continue
+        }
+        rows[i].name = "row \{i}"
+        rows[i].cells.push(i)
+        for k in 0..rows[i].cells.length {
+            rows[i].cells[k] *= 2
+        }
+    }
+}
+
+fn main() -> Int64 {
+    let cpu = Cpu.threads()
+    let mut xs: Array<Int64> = [1, 2, 3, 4]
+    move(cpu, xs, [10, 20, 30, 40])
+    say(xs)
+    say(pairs(cpu, 3))
+    let mut picture = Picture { width: 3, pixels: filled(6) }
+    rows(cpu, picture, 2)
+    say(picture.pixels)
+    say(colors(cpu, 2, 1))
+    say(nested(cpu))
+    after(cpu, xs)
+    say(xs)
+    let mut table: Array<Row> = [Row { name: "a", cells: [1, 2] }, Row { name: "b", cells: [3] }, Row { name: "c", cells: [] }]
+    names(cpu, table)
+    for row in table {
+        print(row.name)
+        say(row.cells)
+    }
+    parallel _ in cpu.lanes(-3) {
+        panic("no turn")
+    }
+    return 0
+}

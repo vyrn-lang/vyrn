@@ -34,6 +34,7 @@ use std::sync::Arc;
 use vyrn_frontend::ast::{Arg, Body, Bound, Function, Head, Intrinsic, Name, Norm, Program, Type};
 use vyrn_frontend::checker::{Fenced, Recorded, StoredLambda, StoredSource};
 use vyrn_frontend::core::check::{Fact, Word};
+use vyrn_frontend::declared::Walk;
 use vyrn_frontend::diagnostics::Diagnostic;
 use vyrn_frontend::effects::{self, Call, Effect, Effects, Mark, Walked};
 use vyrn_frontend::gen::GenEngine;
@@ -42,7 +43,7 @@ use vyrn_frontend::movecheck::{Judgment, JudgmentKey};
 use vyrn_frontend::session::Session;
 
 /// The format word that opens an entry.
-const TAG: &str = "stdrows8";
+const TAG: &str = "stdrows10";
 
 /// The stored rows of a program's given functions, each decoded once from
 /// its module's entry and named as the program names it.
@@ -185,6 +186,7 @@ impl Given {
             frames: j.frames.clone(),
             state: j.state.clone(),
             summary: j.summary.clone(),
+            carries: j.carries.clone(),
             calls: Vec::new(),
         };
         let key = (m.to_string(), hash, func.name.to_string());
@@ -338,7 +340,8 @@ fn each_name(s: &mut Stored, f: &mut impl FnMut(&mut dyn Spelt)) {
                 f(g);
             }
             f(&mut c.callee);
-            if let Some(t) = &mut c.through {
+            let released = c.part.iter_mut().filter_map(|r| r.value.as_mut());
+            for t in c.through.iter_mut().chain(released) {
                 type_names(t, f);
             }
         }
@@ -683,18 +686,13 @@ fn once_each(sources: &mut Vec<StoredSource>) {
     sources.retain(|_| keep.next().unwrap_or(false));
 }
 
-const N_LEAVES: usize = 13;
+const N_LEAVES: usize = 8;
 
 /// The types an entry codes as their tag alone, the tag being the index.
 const LEAVES: [Type; N_LEAVES] = [
     Type::Int,
     Type::Float,
     Type::Float32,
-    Type::F32X4,
-    Type::I32X4,
-    Type::F64X2,
-    Type::MASK32X4,
-    Type::MASK64X2,
     Type::Bool,
     Type::Unit,
     Type::Logger,
@@ -1008,6 +1006,11 @@ impl<'a> Enc<'a> {
                 e.list(c.through.iter(), Enc::ty);
                 e.list(c.most.iter(), |e, m| e.u(mask_of(*m)));
                 e.list(c.lends.iter(), |e, g| e.s(g));
+                e.list(c.part.iter(), |e, r| {
+                    e.u(usize::from(r.walk == Walk::Copy));
+                    e.u(usize::from(r.captured));
+                    e.list(r.value.iter(), Enc::ty);
+                });
             });
             e.list(f.bounds.iter(), |e, b| {
                 e.s(&b.callee);
@@ -1032,6 +1035,12 @@ impl<'a> Enc<'a> {
                         e.u(mask_of(*m));
                     }
                 }
+            });
+            e.list(f.bounded.iter(), |e, l| {
+                e.u(usize::from(l.rows == effects::Rows::Else));
+                e.u(l.line);
+                e.u(mask_of(l.own));
+                e.list(l.calls.iter(), |e, c| e.u(*c));
             });
             e.list(state.iter(), |e, (c, gs)| {
                 e.s(c);
@@ -1227,6 +1236,16 @@ impl<'t> Dec<'t> {
             passes,
             mark,
             lends: self.list(Dec::name)?,
+            part: self.opt(|d| {
+                Some(effects::Part {
+                    walk: match d.u()? {
+                        0 => Walk::Release,
+                        _ => Walk::Copy,
+                    },
+                    captured: d.u()? != 0,
+                    value: d.opt(Dec::ty)?,
+                })
+            })?,
         })
     }
 
@@ -1256,6 +1275,17 @@ impl<'t> Dec<'t> {
             lambdas: self.list(Dec::u)?,
             calls: self.list(Dec::call)?,
             bounds: self.list(Dec::bound_fn)?,
+            bounded: self.list(|d| {
+                Some(effects::Bounded {
+                    rows: match d.u()? {
+                        0 => effects::Rows::Turn,
+                        _ => effects::Rows::Else,
+                    },
+                    line: d.u()?,
+                    own: set_of(d.u()?),
+                    calls: d.list(Dec::u)?,
+                })
+            })?,
         };
         let answer = self.list(|d| Some((d.name()?, d.list(Dec::name)?)))?;
         Some((walked, answer))
@@ -1283,6 +1313,8 @@ impl<'t> Dec<'t> {
             frames,
             state,
             summary,
+            // Not stored: a function of std that hands keys on states so.
+            carries: Vec::new(),
             calls,
         };
         let fenced = Fenced {

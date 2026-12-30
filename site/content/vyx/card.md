@@ -1,18 +1,18 @@
 ---
 title: "Card"
-description: "A box around things that belong together, with an optional head and foot."
+description: "A box with a border, and an optional header and footer."
 group: "Content"
 order: 3
 ---
 
 ## Example {#example}
 
-A slot that nothing fills writes no element.
-
 [PlanCard](../../demos/PlanCard.vyx)
+
+The content of the tag is the middle part. The elements for the header and the footer are rendered if their slots are filled.
 
 ## Props {#props}
 
-What you write in the tag goes in the middle.
+The header and the footer are slots, because they can contain other components.
 
 [Card](../../../std/uikit/Card.vyx)

@@ -1,29 +1,31 @@
 ---
 title: "Date range"
-description: "Two date fields and one calendar for a first and a last day, such as a stay."
+description: "Two date fields with one calendar, for a first and a last day."
 group: "Forms"
 order: 6
 ---
 
 ## Example {#example}
 
-The first pick is the first day, the second is the last. A range cannot hold a day that is taken: a pick beyond one starts a new range.
-
 [TripDates](../../demos/TripDates.vyx)
+
+The first click sets the first day, and the second click sets the last day. If a day that is taken lies between them, the second click starts a new range.
 
 ## What the form sends {#form}
 
-A range named `trip` is sent as `trip-start` and `trip-end`. The browser holds the form back when the range ends before it starts or holds a taken day.
+A range is sent as two fields. In the example, they are `trip-start` and `trip-end`.
+
+The browser does not send the form if the end is before the start, or if the range contains a taken day.
 
 ## Props {#props}
 
-The keys and the language are those of the [date picker](/vyx/date-picker.html).
+Keyboard and language work as in the [date picker](/vyx/date-picker.html).
 
 [DateRange](../../../std/uikit/DateRange.vyx)
 
 ## A calendar that is always open {#calendar}
 
-`<Calendar>` fills the date fields whose ids it takes, wherever they stand.
+`<Calendar>` is the calendar without fields. It fills the date fields whose ids it is given, which can be anywhere on the page.
 
 [DeliveryDay](../../demos/DeliveryDay.vyx)
 
@@ -31,6 +33,10 @@ The keys and the language are those of the [date picker](/vyx/date-picker.html).
 
 ## Without styles {#base}
 
-The same calendar for your own styles. The script writes a `<header>` with two buttons and an `<h2>`, and a `<table>`. A day in the range has `aria-selected="true"`, its first and last have `data-edge`, and one that cannot be picked has `aria-disabled="true"`.
+The script renders a header with two buttons and a heading, and a table of days. For your styles, days have these attributes:
+
+- `aria-selected="true"` on days in the range
+- `data-edge` on the first and the last day
+- `aria-disabled="true"` on days that cannot be chosen
 
 [Calendar](../../../std/components/Calendar.vyx)

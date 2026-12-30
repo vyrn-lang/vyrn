@@ -1,0 +1,12 @@
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+
+fn main() -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    let mut xs = [1, 2]
+    let g = [[1, 2], [3, 4]]
+
+    let row = g[1]
+    parallel i in dev.lanes(2) { xs[i] = row[i] }
+    return 0
+}

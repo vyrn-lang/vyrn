@@ -4,12 +4,15 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { runVyrn } from "../../web/wasi-min.js";
 import { instantiatePlay } from "../public/play-wasm.js";
-import { COMMANDS, difference, edited, indexOf, matches } from "../public/play-edit.js";
+import { difference, edited, indexOf } from "../public/play-edit.js";
+import { matches } from "../public/play-commands.js";
 import { goalAt } from "../public/play-why.js";
 
 const root = new URL("../../", import.meta.url);
 const read = (path) => readFile(fileURLToPath(new URL(path, root)), "utf8");
 const play = await instantiatePlay(await readFile(fileURLToPath(new URL("out/play.wasm", root))));
+
+const commands = JSON.parse(await read("site/play/commands.json"));
 
 const MAIN = "modules/main.vyrn";
 const SHAPE = "modules/shape.vyrn";
@@ -42,6 +45,30 @@ test("a rename edits every tab, and the renamed project compiles", () => {
   for (const text of Object.values(renamed)) assert.doesNotMatch(text, /\barea\b/);
   assert.ok(play.compile(renamed[MAIN], { path: MAIN, files: renamed }).module);
   for (const no of ["fn", "1x"]) assert.match(play.rename(files[MAIN], project, ...at, no).error, /not a valid identifier/);
+});
+
+test("the references of a name are found in every tab", () => {
+  const got = play.references(files[MAIN], project, ...cursor(files[MAIN], "area("));
+  assert.deepEqual([...new Set(Object.keys(got.files))].sort(), [MAIN, SHAPE]);
+});
+
+test("every kind of file the editor registers has an icon of its own", async () => {
+  const { icons, endings } = JSON.parse(await read("std/codekit/files.json"));
+  const { contributes } = JSON.parse(await read("editor/vscode/package.json"));
+  const own = contributes.languages.flatMap((l) => l.extensions ?? []).map((ext) => endings[ext.slice(1)]);
+  assert.ok(own.length > 3 && own.every((name) => icons[name]), String(own));
+  assert.equal(new Set(own).size, own.length);
+});
+
+test("a run starts in the file that declares main", async () => {
+  const main = "fn main() -> Int64 {\n    return 0\n}\n";
+  const lib = "export fn f() -> Int64 {\n    return 1\n}\n";
+  const at = (path, files) => play.main(files[path], { path, files }).path;
+  assert.equal(at("a/lib.vyrn", { "a/lib.vyrn": lib, "main.vyrn": main, "a/z.vyrn": main }), "a/z.vyrn");
+  assert.equal(at("a/lib.vyrn", { "a/lib.vyrn": lib, "b/c/x.vyrn": main, "main.vyrn": main }), "main.vyrn");
+  assert.equal(at("z.vyrn", { "a.vyrn": main, "z.vyrn": main }), "z.vyrn");
+  assert.equal(at("lib.vyrn", { "lib.vyrn": lib }), undefined);
+  assert.equal(at("bad.vyrn", { "bad.vyrn": 'let s = "open\n', "main.vyrn": main }), "bad.vyrn");
 });
 
 test("the format is the one `vyrn fmt` writes, and a text that does not lex says where", () => {
@@ -97,9 +124,22 @@ test("a difference is the one span that changed", () => {
 
 test("a key press is at most one command, with exactly its modifiers", () => {
   const press = (key, held = {}, code = "") => ({ key, code, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, ...held });
-  const of = (e) => COMMANDS.filter((c) => matches(c.keys, e)).map((c) => c.id);
+  const of = (e) => commands.filter((c) => c.keys.some((keys) => matches(keys, e))).map((c) => c.id);
   assert.deepEqual(of(press("F12")), ["definition"]);
-  assert.deepEqual(of(press("F12", { shiftKey: true })), []);
+  assert.deepEqual(of(press("F12", { shiftKey: true })), ["references"]);
+  assert.deepEqual(of(press("F12", { altKey: true })), []);
   assert.deepEqual(of(press("\u00cf", { shiftKey: true, altKey: true }, "KeyF")), ["format"]);
   assert.deepEqual(of(press(" ", { ctrlKey: true }, "Space")), ["complete"]);
+  // A layout that holds Shift to type the sign.
+  assert.deepEqual(of(press("/", { ctrlKey: true, shiftKey: true })), ["comment"]);
+});
+
+test("every command has an action, and the page renders a palette row for it", async () => {
+  const ide = (await read("site/public/play-ide.js")) + (await read("site/public/play-find.js"));
+  const page = await read("out/play.html");
+  for (const { id, keys, at } of commands) {
+    assert.match(ide, new RegExp(`\\b${id}\\b`), id);
+    const row = page.match(new RegExp(`<button[^>]*data-command="${id}"[^>]*>`))?.[0];
+    assert.ok(row?.includes(`data-keys="${keys.join(" ")}"`) && row.includes(`data-at="${at}"`), `${id}: ${row}`);
+  }
 });

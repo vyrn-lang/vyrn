@@ -1,43 +1,65 @@
 ---
 title: "Files"
-description: "Read a file, write one so that a crash leaves no torn copy, and list a directory. Every call returns a `Result`, so no failure is silent."
+description: "Read, write and replace files, list directories, and store a value as JSON."
 group: "Programs"
 order: 3
 ---
 
 ## Read and write {#read}
 
-`readFile` returns the whole text, or a message that says why it cannot. A file that is not UTF-8 is an error there. `readFileBytes` reads any file.
-
-`writeFile` replaces the text of a file, and `appendFile` adds to its end. `writeFile` empties the file before it writes, so a crash in the middle leaves a part of the text. `writeAtomic` writes a new file beside the old one and renames it over, so a reader sees all of one or all of the other.
-
 [files](../../guide/files.vyrn)
 
-```
+1. `readFile(path)?` The text of a file. It fails if the file is missing or is not valid UTF-8.
+2. `writeAtomic(path` Writes to a temporary file and renames it over the old one.
+3. `appendFile(path` Adds to the end.
+4. `removeFile(path)?` Deletes the file.
+
+```console
 $ vyrn run site/guide/files.vyrn
 3 lines
 error: cannot read `missing.txt`
 ```
 
-`writeAtomic` survives a crash of the program. To survive a power cut, the new file must also reach the disk before the rename. [std/storage](/docs/std/storage.html) says how to do that with `fsyncFile`.
+`readFileBytes` reads any file as bytes.
+
+## Writes that are interrupted {#atomic}
+
+A program can be stopped in the middle of a write:
+
+| Function | The file afterwards |
+| --- | --- |
+| `writeFile` | cut short |
+| `writeAtomic` | the old content or the new content |
+
+After a power cut, the rename can be on disk while the content is not. For data that has to survive that, call `fsyncFile` as described in [std/storage](/docs/std/storage.html).
 
 ## Directories {#directories}
 
-`createDir` makes a directory and every missing one above it. `listDir` returns the names in one, sorted. `listDirKinds` does the same and ends each directory's name with `/`.
+| Function | Effect |
+| --- | --- |
+| `createDir` | creates a directory with its missing parents |
+| `listDir` | returns the names in sorted order |
+| `listDirKinds` | the same, with a `/` after the names of directories |
+| `removeDir`, `removeFile` | `Ok(true)` if something was removed, `Ok(false)` if the path did not exist |
 
-`removeFile` and `removeDir` answer `Ok(false)` where nothing was there, so a second call is no error. [std/fs](/docs/std/fs.html) lists every function.
+[std/fs](/docs/std/fs.html) lists all functions.
 
 ## A value as a file {#values}
 
-`toJson` turns a value into text. `loadFile` reads the file and gives the text to your decoder, which checks it against the type.
+A record can be saved as JSON and is checked when it is read again:
 
 [savedvalue](../../guide/savedvalue.vyrn)
 
-```
+1. `loadFile<Config>` Reads the file and passes the text to the function in the second argument.
+2. `Corrupt(issues)` The file is not valid JSON or breaks a rule of `Config`.
+3. `toJson(Config` Writes the value.
+4. `writeFile(path` Stands for a file edited by hand, with a port that breaks the rule.
+
+```console
 $ vyrn run site/guide/savedvalue.vyrn
 no file yet
 shop on port 8080
 corrupt: port validation failed for `Config.port`
 ```
 
-`loadFileOr` takes a value to use where nothing was loaded. It says nothing about why, so use `loadFile` where a corrupt file matters.
+`loadFileOr` returns a default for a missing and for a corrupt file. A program that then saves overwrites the corrupt file. If its content matters, handle `Corrupt` separately.

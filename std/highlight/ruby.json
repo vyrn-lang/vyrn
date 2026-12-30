@@ -1,0 +1,42 @@
+{
+  "names": ["ruby", "rb"],
+  "files": ["rb", "rake", "gemspec", "gemfile", "rakefile"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "numbers": true,
+      "called": "function",
+      "capital": "type",
+      "built": "type",
+      "names": "?!",
+      "label": "property",
+      "words": {
+        "keyword": "alias and begin break case class def defined? do else elsif end ensure extend for if in include module next not or prepend private protected public raise redo require require_relative rescue retry return self super then undef unless until when while yield",
+        "number": "true false nil"
+      },
+      "rules": [
+        { "text": "#", "to": "text/line" },
+        { "text": "\"", "to": "string" },
+        { "text": "'", "to": "text/quoted" },
+        { "text": "{", "to": "braces" },
+        { "text": "`", "to": "text/ticks" },
+        { "text": ":", "when": "letter", "paint": "number", "name": "number" },
+        { "text": "::" },
+        { "text": "@", "when": "letter", "paint": "parameter", "name": "parameter" },
+        { "text": "@@", "when": "letter", "paint": "parameter", "name": "parameter" },
+        { "text": "$", "when": "letter", "paint": "parameter", "name": "parameter" },
+        { "text": "/", "when": "operand", "to": "javascript/pattern" }
+      ]
+    },
+    "braces": { "like": "code", "rules": [{"text": "}", "back": true}] },
+    "hole": { "like": "code", "rules": [{"text": "}", "paint": "mark", "back": true}] },
+    "string": {
+      "paint": "string",
+      "escape": "\\",
+      "rules": [
+        { "text": "\"", "back": true },
+        { "text": "#{", "paint": "mark", "to": "hole" }
+      ]
+    }
+  }
+}

@@ -385,6 +385,49 @@ pub struct Walked {
     pub lambdas: Vec<usize>,
     /// The functions it gives parameters with an `effects` clause.
     pub bounds: Vec<Bound>,
+    /// Its rows with rules of their own.
+    pub bounded: Vec<Bounded>,
+}
+
+/// Which rows a [`Bounded`] is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rows {
+    /// One turn of a loop whose turns may run at once.
+    Turn,
+    /// A region with an `else`.
+    Else,
+}
+
+impl Rows {
+    /// The most the rows may do. A region with an `else` may also read what reading leaves as
+    /// it is.
+    pub fn most(self) -> Effects {
+        let turn = [Effect::Alloc, Effect::Trap, Effect::Unbounded];
+        let reads = [
+            Effect::FsRead,
+            Effect::FsList,
+            Effect::FsInfo,
+            Effect::Args,
+            Effect::Env,
+            Effect::Clock,
+            Effect::Random,
+        ];
+        let reads = reads.into_iter().filter(|_| self == Rows::Else);
+        turn.into_iter()
+            .chain(reads)
+            .fold(Effects::PURE, Effects::with)
+    }
+}
+
+/// What some rows of a frame do that may do less than the frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bounded {
+    pub rows: Rows,
+    pub line: usize,
+    /// The atoms of the rows' own statements, calls left out.
+    pub own: Effects,
+    /// The calls the rows make, as places in [`Walked::calls`].
+    pub calls: Vec<usize>,
 }
 
 /// One function given to a parameter whose `effects` clause bounds it.
@@ -430,6 +473,22 @@ pub struct Call {
     pub mark: Mark,
     /// The globals the call is given as `modify`, whole or a part.
     pub lends: Vec<crate::ast::Name>,
+    /// Set where the call is the declared release or copy of a name, which runs
+    /// where the name is released or copied.
+    pub part: Option<Part>,
+}
+
+/// What a [`Call`] of a declared release or copy runs on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    /// Which of the two it is.
+    pub walk: crate::declared::Walk,
+    /// Whether the name is a capture of the frame, a lambda's: the release or
+    /// the copy of the function value the lambda makes calls it too.
+    pub captured: bool,
+    /// The type of the function value the part lies in. The call is made only
+    /// where a function of that type captures what it runs on.
+    pub value: Option<crate::ast::Type>,
 }
 
 /// How the source marked a [`Call`].

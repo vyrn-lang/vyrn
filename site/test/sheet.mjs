@@ -5,4 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const dir = fileURLToPath(new URL("../public/css/", import.meta.url));
 
-export const sheet = readdirSync(dir).sort().map((name) => readFileSync(dir + name, "utf8")).join("");
+// What every page reads, and what only the playground does.
+export const site = readdirSync(dir).sort().map((name) => readFileSync(dir + name, "utf8")).join("");
+export const play = readFileSync(dir + "../play.css", "utf8");
+export const sheet = site + play;

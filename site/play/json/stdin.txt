@@ -1,0 +1,2 @@
+{"customer":"ada@example.com","lines":[{"product":"lamp","quantity":2,"cents":1950},{"product":"bulb","quantity":6,"cents":275}]}
+{"customer":"not an address","lines":[{"product":"lamp","quantity":0,"cents":1950},{"product":"bulb","cents":-5}]}

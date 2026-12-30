@@ -146,6 +146,14 @@ projection `{name}` does not match protocol `{protocol}`: it declares `{want}`, 
 
 [Example](../compiler/vyrn-cli/tests/check/an_impl_admits_no_less_than_its_protocol.vyrn)
 
+## ImplStatesMore
+
+`{head}` states effects of `{member}` that `{protocol}.{member}` rules out for its callers: {more}
+
+- Fix: take them out of the clause, or leave the clause out to have the protocol's
+
+[Example](../compiler/vyrn-cli/tests/refusals/r412_an_impl_that_states_more_effects.vyrn)
+
 ## ImplMethodUndeclared
 
 `{head}` provides `{sig}`, which protocol `{protocol}` does not declare: dispatch knows only a protocol's own method names, so this one is reachable from nowhere; {fix}
@@ -210,6 +218,8 @@ protocol `{protocol}` states no theorem `{theorem}`: an impl proves only the the
 
 `impl {protocol} for {ty}` is not supported: {why}
 
+[Example](../compiler/vyrn-cli/tests/check/an_equality_of_a_tuple_reads_its_parts.vyrn)
+
 ## NoMain
 
 no `main` function found
@@ -256,7 +266,7 @@ projection `{name}` returns a value, not a place: a `read`/`modify` result must 
 
 ## OptionalProjectionSugarName
 
-`{name}` is dispatched by sugar that consumes a place unconditionally: an optional projection needs a name of its own
+`{name}` is dispatched by sugar that consumes a place unconditionally: an optional projection needs a name of its own. An index that may miss returns the entry of a map it holds: `return self.m[k]`
 
 [Example](../compiler/vyrn-cli/tests/check/the_sugar_names_cannot_be_optional.vyrn)
 
@@ -294,15 +304,11 @@ duplicate {noun} name {name:?} (already declared on line {prev})
 
 `{key}` holds a float, and a `Map` key must hash and compare by equality: `NaN != NaN`, and `+0.0 == -0.0` would hash apart
 
+[Example](../compiler/vyrn-cli/tests/check/an_implied_impl_needs_every_field_and_reads_it.vyrn)
+
 ## MapKeyNeedsEq
 
 `{key}` owns heap or a payload, so a `Map` compares its keys through `impl Eq for {key}`, which it lacks
-
-## ChainedProjectionUnresolved
-
-the inner projection's result is not a concrete named type here, so no engine can resolve the chain: bind the inner access with a `let`, then read through the binding
-
-[Example](../compiler/vyrn-cli/tests/check/a_generic_chain_is_still_refused.vyrn)
 
 ## OptionalPlaceTested
 
@@ -534,6 +540,16 @@ the value type's rule takes a value of {want} here, and this value is {got}
 
 [Example](../compiler/vyrn-cli/tests/refusals/r367_a_construction_of_a_protocol_kind_value_type.vyrn)
 
+## FieldGrows
+
+`{name}` has no end: field `{field}` holds `{held}`, so each `{name}` holds another one with a new argument in place of `{param}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_type_that_grows_is_refused.vyrn)
+
+## TypeGrows
+
+`{name}` has no end: it holds `{held}`, so each `{name}` holds another one with a new argument in place of `{param}`
+
 ## TransformerBaseNotRecord
 
 the transformer's base must be a record type
@@ -561,6 +577,14 @@ field `{k}` is not in the transformer's base record
 ## MapKeyNeedsHashable
 
 `{key}` can be a `Map` key once it declares the obligation: `impl Hashable for {key}`; equal values must return equal hashes
+
+[Example](../compiler/vyrn-cli/tests/check/a_key_with_its_own_eq_writes_its_hash.vyrn)
+
+## MapKeyPart
+
+`{key}` can be a `Map` key once every part of it can, and `{part}` inside it has no `Hashable`
+
+[Example](../compiler/vyrn-cli/tests/check/a_store_into_a_refused_binding_says_nothing_more.vyrn)
 
 ## MapKeyType
 
@@ -719,6 +743,18 @@ no generator reads `@{name}`: a reflection lists a module's exports, and `{decl}
 `{name}` must have a scalar base (Int64, sized int, Float64, Bool, or String)
 
 [Example](../compiler/vyrn-cli/tests/check/a_refinement_alias_needs_a_scalar_base.vyrn)
+
+## AliasLoop
+
+`{name}` names itself, so it is no type: write the type it stands for
+
+[Example](../compiler/vyrn-cli/tests/check/an_alias_may_not_name_itself.vyrn)
+
+## AliasOfRule
+
+`{name}` names `{base}`, which has a `where` of its own: use `{base}`, or write the base of `{base}` and a `where`
+
+[Example](../compiler/vyrn-cli/tests/check/an_alias_may_not_name_itself.vyrn)
 
 ## PredicateCalls
 
@@ -1083,7 +1119,9 @@ cannot combine type parameter `{t}` with {r}
 
 ## SimdIntDivide
 
-`I32x4` has no `/`: no hardware has SIMD integer divide, so there is no instruction to emit. Read the lanes out and divide them, or use `F32x4`
+`{ty}` has no `/`: no hardware has SIMD integer divide, so there is no instruction to emit. Read the lanes out and divide them, or use float lanes
+
+[Example](../compiler/vyrn-cli/tests/check/a_vector_fills_its_bytes_with_numbers.vyrn)
 
 ## ConcatOperands
 
@@ -1096,6 +1134,14 @@ cannot combine type parameter `{t}` with {r}
 arithmetic needs matching numeric operands, found {l} and {r}
 
 [Example](../compiler/vyrn-cli/tests/check/a_vector_does_not_mix_with_a_scalar_2.vyrn)
+
+## ArithMissing
+
+arithmetic needs matching numeric operands, found {l} and {r}
+
+- Fix: give a value to use in place of `None`: `(a ?? 0) + b`, or `(m[k] ?? 0) += b` for an entry of a map
+
+[Example](../compiler/vyrn-cli/tests/check/arithmetic_on_an_entry_that_may_be_missing_names_the_default.vyrn)
 
 ## RangeEnds
 
@@ -1124,6 +1170,12 @@ comparison needs matching numeric or String operands, or a type with `impl Ord`,
 `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found {l} and {r}
 
 [Example](../compiler/vyrn-cli/tests/check/fn_types_still_rejected_where_illegal_3.vyrn)
+
+## EqualityPart
+
+`{op}` compares two values of {ty} by what they hold, and {part} inside them has no `Eq`
+
+[Example](../compiler/vyrn-cli/tests/check/an_implied_impl_needs_every_field_and_reads_it.vyrn)
 
 ## NeverEqual
 
@@ -1167,9 +1219,21 @@ bitwise operators need integer operands, found {l} and {r}
 
 `{what}(..)` takes {lanes} lanes, got {got}
 
-## SplatArity
+## VectorShape
 
-`{what}.splat(..)` takes 1 argument, got {got}
+`{ty}` is no vector: the lanes of a vector are numbers that fill 16, 32 or 64 bytes together, such as `Simd<Float32, 4>`, and a mask `Simd<Bool, N>` has 2, 4, 8, 16, 32 or 64 lanes
+
+[Example](../compiler/vyrn-cli/tests/check/a_call_that_makes_no_vector_is_refused.vyrn)
+
+## LaneRule
+
+`{ty}` is no vector: `{lane}` has a `where`, and a lane has none, so use the number type that `{lane}` is based on
+
+[Example](../compiler/vyrn-cli/tests/check/a_lane_has_no_where.vyrn)
+
+## VectorUnsized
+
+nothing here gives the vector's type: write it, as in `Simd<Float32, 4>.{op}(..)`
 
 ## LaneArity
 
@@ -1181,9 +1245,13 @@ bitwise operators need integer operands, found {l} and {r}
 
 ## LaneIndex
 
-a lane index must be a compile-time constant in 0..{max} (that is what makes `lane` total: there is no bounds check to fall back on)
+a lane index must be in 0..={max}
 
-[Example](../compiler/vyrn-cli/tests/check/a_lane_index_must_be_a_constant_in_range_2.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_constant_lane_is_below_the_count_2.vyrn)
+
+## LaneIndexType
+
+a lane index must be an Int64, found {t}
 
 ## ReplaceLaneArity
 
@@ -1193,10 +1261,6 @@ a lane index must be a compile-time constant in 0..{max} (that is what makes `la
 
 `replaceLane` must be called on a vector (e.g. `v.replaceLane(0, x)`), found {v}
 
-## ReplaceLaneIndex
-
-a lane index must be a compile-time constant in 0..{max} (that is what makes `replaceLane` total: there is no bounds check to fall back on)
-
 ## MaskArity
 
 `{what}` takes no arguments (it is `m.{what}()`), got {got}
@@ -1204,6 +1268,36 @@ a lane index must be a compile-time constant in 0..{max} (that is what makes `re
 ## MaskReceiver
 
 `{what}` must be called on a mask (e.g. `(a < b).{what}()`), found {m}
+
+## TotalArity
+
+`total` takes no arguments (it is `v.total()`), got {got}
+
+[Example](../compiler/vyrn-cli/tests/check/total_and_select_take_vectors_of_numbers.vyrn)
+
+## TotalReceiver
+
+`total` must be called on a vector of numbers (e.g. `v.total()`), found {v}
+
+[Example](../compiler/vyrn-cli/tests/check/total_and_select_take_vectors_of_numbers.vyrn)
+
+## SelectArity
+
+`select` takes the two vectors it picks lanes from (it is `m.select(a, b)`), got {got} argument(s)
+
+[Example](../compiler/vyrn-cli/tests/check/total_and_select_take_vectors_of_numbers.vyrn)
+
+## SelectReceiver
+
+`select` must be called on a mask (e.g. `(a < b).select(a, b)`), found {m}
+
+[Example](../compiler/vyrn-cli/tests/check/total_and_select_take_vectors_of_numbers.vyrn)
+
+## SelectOperand
+
+`select` on {n} lanes takes two vectors of {n} numbers, found {t}
+
+[Example](../compiler/vyrn-cli/tests/check/total_and_select_take_vectors_of_numbers.vyrn)
 
 ## VectorOpArity
 
@@ -1232,6 +1326,8 @@ a vector load/store index must be an Int64, found {i}
 ## VectorNoMethod
 
 `{ty}` has no `{m}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_vector_fills_its_bytes_with_numbers.vyrn)
 
 ## FnValueArity
 
@@ -1351,6 +1447,14 @@ a hole glued to a word writes part of a name, so it takes a `Name`, found {t}
 
 `push` needs an Array as its first argument, found {other}
 
+## PushMissing
+
+`push` needs an Array, and `{place}[..]` is {other}, because the key may be missing
+
+- Fix: `({place}[..] ?? []).push(..)` adds the key with an empty array if it is missing
+
+[Example](../compiler/vyrn-cli/tests/check/a_push_into_an_entry_that_may_be_missing_names_the_default.vyrn)
+
 ## ArrayOpValue
 
 `{op}` value is {v} but the array holds {elem}
@@ -1401,15 +1505,11 @@ indexing needs an Array or String, found {other}
 
 ## CopyOwned
 
-`copy` cannot copy `{owned}`: it has a release and no `impl Copy`, so a field-by-field copy would release it twice
+this copies a value of `{owned}`, which has a release and no `impl Copy`, so both copies would release it
 
 - Fix: copy the parts you need; a type's own module may declare what a copy means with `impl Copy`
 
 [Example](../compiler/vyrn-cli/tests/check/copy_refuses_a_stream.vyrn)
-
-## CopyRecursive
-
-`copy` cannot copy `{name}`: it refers to itself, so a structural copy has no bottom to stop at. Write a recursive function that copies it one variant at a time, and declare it with `impl Copy for {name}`
 
 ## MapOpReceiver
 
@@ -1504,6 +1604,8 @@ cannot infer the type of `{name}(..)`; add an annotation (e.g. `-> Result<Int64,
 ## InferParam
 
 cannot infer type parameter `{tp}` of `{name}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_function_of_an_applied_type_takes_every_argument.vyrn)
 
 ## NeedsReceiver
 
@@ -1839,7 +1941,7 @@ this {write} drops `{clause}`, which {need} on line {line} needs
 
 `{callee}` needs `{word}<{order}>` of {arg}, and the {write} on line {at} may break it
 
-[Example](../compiler/vyrn-cli/tests/check/a_push_that_breaks_a_needed_order_is_named.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/main_page_ages.vyrn)
 
 ## ResultFactMissing
 
@@ -1852,6 +1954,12 @@ the result of `{name}` holds `{word}<{order}>`, and nothing shows the value retu
 the result clause of `{name}` keeps every key of `{state}`, and a write of `{state}` before this return may add or drop one: only a write whose callee keeps every key, or one at a key `{state}` holds, keeps them
 
 [Example](../compiler/vyrn-cli/tests/refusals/r336_a_body_that_may_add_a_key_keeps_no_frame.vyrn)
+
+## CarryUnshown
+
+the result clause of `{name}` states `{says}` for every `j`, and this return does not show it: a call whose clause states it, or a `for` over every key that ends each turn with it, does
+
+[Example](../compiler/vyrn-cli/tests/check/a_result_without_a_key_of_its_argument_is_refused.vyrn)
 
 ## FactUnproved
 
@@ -1901,7 +2009,7 @@ the `where` clause on the result of `{name}` may compare only `value`, a `read` 
 
 ## OldOutside
 
-`old(e)` is the value of `e` where a call starts, so only a result clause names it
+`old(e)` is the value of `e` where a call starts, so only a result clause names it, and a loop's rule where a call takes `old(xs)` of a `modify` parameter
 
 [Example](../compiler/vyrn-cli/tests/refusals/r114_old_outside_a_result_clause.vyrn)
 
@@ -1979,6 +2087,22 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 
 [Example](../compiler/vyrn-cli/tests/check/a_waiting_call_without_await_is_refused.vyrn)
 
+## ReleaseWaits
+
+`{callee}` waits, and the end of the value calls it, where no `await` can stand
+
+- Fix: do what waits in a function that takes the value with `consume`, `await` that call where the value ends, and keep in `release` only what does not wait
+
+[Example](../compiler/vyrn-cli/tests/check/a_release_that_waits_is_refused.vyrn)
+
+## CopyWaits
+
+`{callee}` waits, and the copy of a value that holds one calls it, where no `await` can stand
+
+- Fix: write `await part.copy()` for that part and build the value from the copies
+
+[Example](../compiler/vyrn-cli/tests/check/a_copied_part_that_waits_is_refused.vyrn)
+
 ## AwaitMissingValue
 
 `{callee}` waits, and its call has no `await`
@@ -2014,6 +2138,36 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 `fork` cannot start a task inside a `region`: the task may outlive the region's arena
 
 [Example](../compiler/vyrn-cli/tests/refusals/r106_a_fork_inside_a_region.vyrn)
+
+## RegionAllocator
+
+`region in` takes a local variable declared with `let mut`, or a `modify` parameter
+
+- Fix: store the allocator in a `let mut` before the region
+
+[Example](../compiler/vyrn-cli/tests/refusals/r391_a_region_in_an_allocator_that_is_no_local.vyrn)
+
+## RegionAllocatorScalar
+
+`{name}` is the allocator of a `region`, and its type `{ty}` is no record or union
+
+- Fix: keep the value in a field of a record that implements `Places`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r394_an_allocator_that_is_a_number.vyrn)
+
+## RegionUsesAllocator
+
+`{name}` is the allocator of the enclosing `region`, so nothing in the region may use it
+
+[Example](../compiler/vyrn-cli/tests/refusals/r392_a_region_that_uses_its_allocator.vyrn)
+
+## AwaitInRegion
+
+`await` may not stand inside a `region in`: another task would allocate from this region's allocator
+
+- Fix: wait before the region, or after it
+
+[Example](../compiler/vyrn-cli/tests/refusals/r393_an_await_in_a_region_with_an_allocator.vyrn)
 
 ## ForkScopedResult
 
@@ -2052,6 +2206,106 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 - Fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
 
 [Example](../compiler/vyrn-cli/tests/check/a_job_whose_capture_prints_at_release_is_refused.vyrn)
+
+## LaneApart
+
+two turns of this loop may meet at one element: a turn has {window} to itself, and this index may be outside it: {why}
+
+- Fix: index by the loop's variable, read from an array the loop does not write, or only add to its elements
+
+[Example](../compiler/vyrn-cli/tests/refusals/r395_two_turns_may_meet_at_one_element.vyrn)
+
+## LaneStore
+
+a turn of this loop writes `{name}`, which every other turn shares: a turn may write only its own elements of an array from outside the loop, or an integer that the turns only add to, or only join by one of `&`, `|` and `^`, and do not read
+
+[Example](../compiler/vyrn-cli/tests/refusals/r396_a_turn_writes_a_shared_name.vyrn)
+
+## LaneClaimed
+
+a turn of this loop replaces an element of `{name}` that owns memory, and another turn may replace the same one
+
+- Fix: store numbers or records of numbers, and make the rest from them after the loop
+
+[Example](../compiler/vyrn-cli/tests/check/a_turn_replaces_no_claimed_string.vyrn)
+
+## LaneWhole
+
+a turn of this loop reads `{name}` whole, and other turns write its elements
+
+- Fix: read its elements by the loop's variable, or copy the array before the loop
+
+[Example](../compiler/vyrn-cli/tests/refusals/r397_a_turn_reads_a_written_array_whole.vyrn)
+
+## LaneElement
+
+a turn of this loop reads `{name}`, a name from before the loop for `{array}` or a part of it, and other turns write elements of `{array}`
+
+- Fix: copy what the turns read before the loop, or read it in the turn by the loop's variable
+
+[Example](../compiler/vyrn-cli/tests/refusals/r405_an_element_named_before_turns_that_write_it.vyrn)
+
+## LaneLeaves
+
+`{what}` may not leave a loop whose turns run at once: the other turns run to their end
+
+[Example](../compiler/vyrn-cli/tests/refusals/r398_a_break_out_of_turns_at_once.vyrn)
+
+## LaneEffects
+
+the turns of this `parallel` loop run at once, so their effects are at most {most}, and a turn also has {over}{why}
+
+- Fix: do that work before or after the loop
+
+[Example](../compiler/vyrn-cli/tests/refusals/r399_a_turn_that_prints.vyrn)
+
+## ElseLeaves
+
+`{what}` may not leave a region with an `else`: what the region changed is kept only where it ends
+
+- Fix: set a variable in the region, and leave after it
+
+[Example](../compiler/vyrn-cli/tests/refusals/r408_a_way_out_of_a_region_with_an_else.vyrn)
+
+## ElseChanges
+
+a region with an `else` may not change `{name}` in place, or read it after assigning it, because the `else` finds it as it was before the region
+
+- Fix: change a copy in the region, and assign it: `let mut changed = {name}.copy()`, and at the end `{name} = changed`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r410_a_hidden_copy_in_a_region_with_an_else.vyrn)
+
+## ElseTakes
+
+a region with an `else` may not take `{name}` from outside it, because the `else` finds it as it was before the region
+
+- Fix: take `{name}.copy()`, or move `{name}` after the region
+
+[Example](../compiler/vyrn-cli/tests/refusals/r414_an_outside_payload_taken_in_a_region_with_an_else.vyrn)
+
+## ElseEffects
+
+a `region` with an `else` may only do what the `else` can undo, and this one has {over}{why}
+
+- Fix: do that work before or after the region
+
+[Example](../compiler/vyrn-cli/tests/refusals/r409_an_effect_of_a_region_with_an_else.vyrn)
+
+## EffectsOverClause
+
+`{name}` states effects of at most {most}, and its body also has {over}{why}
+
+- Fix: move that work out of `{name}`, or add the missing effects to its clause
+
+[Example](../compiler/vyrn-cli/tests/check/a_function_with_more_effects_than_it_states_is_refused.vyrn)
+
+## EffectsOverMember
+
+`{protocol}.{member}` has effects of at most {most} in every impl, and `{name}` also has {over}{why}
+
+- Fix: move that work out of `{name}`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r411_an_allocator_that_prints.vyrn)
 
 ## EffectsOfNoFn
 
@@ -2197,7 +2451,13 @@ extern fn `{func}` parameter `{param}` may not be `consume`: the caller across t
 
 `{shown}` needs a number, Bool, or String, found {found}: say how it renders with `impl Show for {key}`
 
-[Example](../compiler/vyrn-cli/tests/check/foreign_pointer_is_no_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/an_implied_impl_needs_every_field_and_reads_it.vyrn)
+
+## NeedsShowHidden
+
+`{shown}` needs a number, Bool, or String, found {found}: `{key}` has a private field, so write an `impl Show for {key} {{}}` in its own module, or one with a `toString` here
+
+[Example](../compiler/vyrn-cli/tests/check/an_implied_impl_needs_every_field_and_reads_it.vyrn)
 
 ## LambdaAssignsCapture
 
@@ -2341,7 +2601,7 @@ theorem `{name}` is not proved: {why}
 
 the proof of `{name}` does not hold: {why}
 
-[Example](../compiler/vyrn-cli/tests/check/a_proof_of_a_clause_over_a_returned_word_is_refused.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_proof_that_does_not_show_a_word_clause_is_refused.vyrn)
 
 ## ProofEmpty
 
@@ -2513,13 +2773,13 @@ an inline field `where` needs a named record type (`type T = {{ field: .. where 
 
 ## ForallForm
 
-a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a parameter and `s` a `modify` parameter
+a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a parameter and `s` a `modify` parameter, or as what the result has at each key of an argument, `forall j: K, f(s, j) ==> g(value, j)`
 
 [Example](../compiler/vyrn-cli/tests/refusals/r203_a_forall_outside_a_result_clause.vyrn)
 
 ## BoundedForm
 
-a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a conjunct of a loop invariant or a result clause, guarded by `value ==>` or `!value ==>` where the result is a `Bool`, and `P` is a conjunction of comparisons of `Int64` sums and of calls that answer `Bool`, negated or not, whose arguments are names and elements `xs[k]`, `xs[k + 1]` or `xs[k - 1]`
+a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a conjunct of a loop invariant or a result clause, guarded by `value ==>` or `!value ==>` where the result is a `Bool`, or by `value == N ==>` where `N` is a variant of it, as `None` is of an `Option`, and `P` is a conjunction of comparisons of `Int64` sums and of calls that answer `Bool`, negated or not, whose arguments are names and elements `xs[k]`, `xs[k + 1]` or `xs[k - 1]`
 
 [Example](../compiler/vyrn-cli/tests/refusals/r316_a_quantifier_is_only_a_clause_conjunct.vyrn)
 
@@ -2580,6 +2840,12 @@ an `extern fn` has no body
 `{word}` in the `effects` of `{name}` names no effect
 
 [Example](../compiler/vyrn-cli/tests/check/an_unknown_effect_word_on_a_parameter_is_refused.vyrn)
+
+## SimdNeedsCount
+
+`Simd` needs its number of lanes: `Simd<Float32, 4>`
+
+[Example](../compiler/vyrn-cli/tests/check/a_vector_states_its_number_of_lanes.vyrn)
 
 ## SmallArrayNeedsCapacity
 
@@ -2661,7 +2927,7 @@ the left side of `[i].field = ..` must be an array variable, a record field, or 
 
 ## PushNoPlace
 
-this `push` has no place to write back to, so it would silently do nothing. Its receiver must be an assignable place: a variable (`xs.push(v)`), or a record field or an array element of one (`r.xs.push(v)`, `a[i].xs.push(v)`), not a temporary.
+this `push` has no place to write back to, so it would silently do nothing. Its receiver must be an assignable place: a variable (`xs.push(v)`), or a record field or an array element of one (`r.xs.push(v)`, `a[i].xs.push(v)`), not a temporary. An entry of a map takes a default: `(m[k] ?? []).push(v)`.
 
 [Example](../compiler/vyrn-cli/tests/check/push_on_a_temporary_is_rejected_not_silently_dropped.vyrn)
 
@@ -3067,7 +3333,7 @@ namespace `{ns}` (module `{target}`) has no exported member `{member}`: namespac
 
 `{ty}.{name}` takes no `self`, so a dot call cannot call it; write `{ty}.{name}(..)`
 
-[Example](../compiler/vyrn-cli/tests/check/a_static_function_called_by_dot_is_refused.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_value_takes_no_type_arguments.vyrn)
 
 ## AmbiguousOwned
 
@@ -3316,7 +3582,7 @@ line {here}: ... and `{s}{path}` is written here, under the hole
 
 `{s}` is {a} `{ty}` and is never disposed
 
-[Example](../compiler/vyrn-cli/tests/refusals/r30_stream_never_disposed.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_stream_under_an_alias_is_still_disposed.vyrn)
 
 ## DisposedTwice
 
@@ -3364,7 +3630,7 @@ a `{ty}` a call returns must fill a position that takes it: a `let`, a `consume`
 
 `{s}` may not be returned: it is {what}, and a return is owned
 
-[Example](../compiler/vyrn-cli/tests/refusals/r18_return_a_read_parameter.vyrn)
+[Example](../compiler/vyrn-cli/tests/refusals/r39_join_of_a_borrowed_then_an_owned_match_arm.vyrn)
 
 ## TakenBorrow
 
@@ -3385,6 +3651,18 @@ a `{ty}` a call returns must fill a position that takes it: a `let`, a `consume`
 `{s}.copy()` if the value should own it
 
 [Example](../compiler/vyrn-cli/tests/check/borrow_put_into_a_constructor.vyrn)
+
+## CopyToChange
+
+`{src}.copy()` if the change is for `{s}` alone
+
+[Example](../compiler/vyrn-cli/tests/check/a_change_through_a_second_name_is_refused.vyrn)
+
+## ChangePlace
+
+change `{src}` itself if the change is meant for it
+
+[Example](../compiler/vyrn-cli/tests/check/a_change_through_a_second_name_is_refused.vyrn)
 
 ## CopyForCaller
 
@@ -3474,6 +3752,13 @@ line {here}: ... and {by} takes `{s}`, so `{s}` must be a value of its own
 - Fix: `{src}.copy()` if `{s}` should own what {by} rebuilds
 
 [Example](../compiler/vyrn-cli/tests/refusals/r26_rebuild_a_borrowed_receiver.vyrn)
+
+## WrittenAlias
+
+`{s}` is read out of `{src}` here: a place that owns it
+line {here}: ... and {by} changes `{s}`, so `{s}` must be a value of its own
+
+[Example](../compiler/vyrn-cli/tests/check/a_change_through_a_second_name_is_refused.vyrn)
 
 ## DroppedBorrow
 
@@ -3731,6 +4016,12 @@ this array literal has {len} elements, past the limit of {limit}
 
 [Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
 
+## AtInstance
+
+`{call}` makes this type: give `{name}` another argument
+
+[Example](../compiler/vyrn-cli/tests/check/a_constant_only_a_generic_body_builds_is_checked.vyrn)
+
 ## InlineTooLarge
 
 `{name}` needs {bytes} bytes of stack for one `{ty}`, past the frame limit of {max}
@@ -3966,6 +4257,22 @@ cannot bind `{name}` to a Unit value
 return type mismatch: expected {ret}, found {vty}
 
 [Example](../compiler/vyrn-cli/tests/check/a_larger_union_is_no_smaller_one.vyrn)
+
+## ForOverLanes
+
+`for` runs its turns one after another, and {t} gives turns that may run at once
+
+- Fix: write `parallel i in ..`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r400_a_for_over_turns_at_once.vyrn)
+
+## ParallelNeedsLanes
+
+`parallel` needs a type that implements `Lanes`, such as what `lanes(n)` of a device gives, found {t}
+
+- Fix: write `for` if the turns run one after another
+
+[Example](../compiler/vyrn-cli/tests/refusals/r401_a_parallel_loop_over_an_array.vyrn)
 
 ## ForNeedsIterable
 

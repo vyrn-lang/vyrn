@@ -1,18 +1,18 @@
 ---
 title: "Slider"
-description: "A field for a number in a range, set by dragging or with the arrow keys."
+description: "A field for a number that is set by dragging or with the arrow keys."
 group: "Forms"
 order: 14
 ---
 
 ## Example {#example}
 
-Use it where the exact number matters little. An [input](/vyx/input.html) of the kind `number` is better for an exact one.
-
 [Volume](../../demos/Volume.vyx)
+
+A slider suits values such as a volume, where the exact number does not matter. Otherwise, use a [number input](/vyx/number-input.html).
 
 ## Props {#props}
 
-`min`, `max` and `step` are whole numbers.
+The limits and the step are whole numbers.
 
 [Slider](../../../std/uikit/Slider.vyx)

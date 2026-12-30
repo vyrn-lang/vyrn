@@ -63,6 +63,9 @@ pub struct World {
     /// The `fn` types a call waits through, as the effect judgment found them:
     /// what [`World::waits_through`] answers.
     pub(crate) waiting_values: Vec<Type>,
+    /// By declared function, what its result has at each key where an argument has it, as
+    /// the fact judgment inferred it.
+    pub(crate) passed: HashMap<FnId, Vec<String>>,
     /// What every entry and every return of each directly called body
     /// states, made once from `bodies` when an emitter first decides one
     /// ([`World::summaries`]).
@@ -74,6 +77,9 @@ pub struct World {
     declared: OnceLock<crate::elide::Summaries>,
     /// The modules the manifest's `proved` key names ([`Program::proved`]).
     proved: std::collections::BTreeSet<Option<Name>>,
+    /// Whether a body's checks are decided. A generator's program keeps every
+    /// one: it runs once, and proving them costs more than running them.
+    decides: bool,
     /// The declared functions only a call can enter: none is `export`,
     /// `extern`, `gen`, `main`, synthesized, an `impl` method or derived
     /// function (two `$` in its spelling), or `std/runtime`'s, which the
@@ -353,7 +359,7 @@ pub(crate) fn add_callees(top: &Body, fns: &HashMap<&str, (FnId, &Function)>, ou
                 }
             }
         }
-        let runs = (b.names.iter()).flat_map(|i| &i.runs);
+        let runs = (b.names.iter()).flat_map(|i| i.runs.iter().chain(&i.copies));
         runs.filter_map(|r| fns.get(r.as_str()))
             .for_each(|(g, _)| add(*g));
     }
@@ -487,6 +493,7 @@ impl World {
             private,
             records,
             proved: program.proved.clone(),
+            decides: crate::core::decides() && !program.host.gen,
             ..World::default()
         };
         world.reads.replace(rows);
@@ -524,7 +531,7 @@ impl World {
                 .and_then(|id| self.bodies.get(&id)?.as_ref()))
             .is_some_and(|s| s.decided.get().is_none() && !self.proves(&s.body))
         };
-        if crate::core::decides() && fs.iter().any(undecided) {
+        if self.decides && fs.iter().any(undecided) {
             self.summaries();
         }
         let weight = |f: &&vyrn_frontend::ast::Function| f.block().stmts.len();
@@ -536,7 +543,7 @@ impl World {
     /// typed judgment refuses its kept rows by ([`crate::elide::demanded`]).
     pub fn body_at(&self, id: FnId) -> Option<&Body> {
         let s = self.bodies.get(&id)?.as_ref()?;
-        if !crate::core::decides() {
+        if !self.decides {
             return Some(&s.body);
         }
         Some(s.decided.get_or_init(|| {
@@ -577,7 +584,7 @@ impl World {
         let types = self.ownership.proto.types();
         let contracts = self.contracts();
         let mut lost = Vec::new();
-        for frame in frames(body) {
+        for frame in body.frames() {
             let mut caps = 0;
             // The rows of the first are every one the walk removed.
             let mut parts = vec![None];
@@ -702,9 +709,9 @@ impl World {
                 let Some(Some(s)) = self.bodies.get(&id) else {
                     continue;
                 };
-                // A lambda's rows count as its function's, which the model
-                // cannot read.
-                let frames = frames(&s.body);
+                // A lambda's rows count as its function's, which shows them
+                // beside its own.
+                let frames = s.body.frames();
                 let of = uses.entry(id).or_default();
                 for n in frames.iter().flat_map(|b| &b.names) {
                     mentions(&n.ty, types, &mut of.decls);
@@ -778,8 +785,8 @@ impl World {
                     let Some(Some(s)) = self.bodies.get(&id) else {
                         continue;
                     };
-                    use crate::model::{Mode, Poly};
-                    use crate::vcgen::Owed;
+                    use crate::model::Mode;
+                    use crate::vcgen::{Goal, Owed};
                     let owed = |under: &Contracts, shows: &Contracts, mode| {
                         let part = !std::ptr::eq(shows, &kept);
                         crate::vcgen::obliged(&s.body, types, under, shows, mode, part)
@@ -789,14 +796,14 @@ impl World {
                     // None where the goals of each alone are not together the
                     // proof's own: one it cannot place may be any item's.
                     let stating = |items: &[Item],
-                                   open: &[Poly],
+                                   open: &[Goal],
                                    under: &Contracts,
                                    shows: &Contracts,
                                    mode| {
                         let owes = |shows: &Contracts| {
                             crate::vcgen::owes(&s.body, types, under, shows, mode)
                         };
-                        let each: Vec<Vec<Poly>> = (items.iter())
+                        let each: Vec<Vec<Goal>> = (items.iter())
                             .map(|i| owes(&Item::only(std::slice::from_ref(i), &kept)))
                             .collect();
                         if !crate::vcgen::same_goals(&owes(shows), &each) {
@@ -839,7 +846,7 @@ impl World {
                     // Takes those of `group` that state one of `open` out of it
                     // where all else a body owes fails to show them.
                     let without = |group: &mut Vec<Item>,
-                                   open: &[Poly],
+                                   open: &[Goal],
                                    under: &Contracts,
                                    shows: &Contracts| {
                         let open = match open.is_empty() {
@@ -968,11 +975,13 @@ impl World {
     pub fn contract_notes(&self, id: FnId) -> Vec<String> {
         use crate::facts::{Lin, Term};
         let kept = self.contracts();
+        let passed = (self.passed.get(&id).into_iter().flatten())
+            .map(|said| format!("ensures {said} (inferred); each return shows it"));
         let Some(Some(s)) = self.bodies.get(&id) else {
-            return Vec::new();
+            return passed.collect();
         };
         if *kept == Contracts::default() {
-            return Vec::new();
+            return passed.collect();
         }
         let first = self.summaries().contracts();
         let body = &s.body;
@@ -1142,6 +1151,7 @@ impl World {
                 });
             }
         }
+        out.extend(passed);
         out
     }
 
@@ -1240,7 +1250,7 @@ impl World {
     fn ran(&self, body: &Body) -> Vec<FnId> {
         let sums = self.summaries();
         let mut out = Vec::new();
-        for (st, _) in frames(body).into_iter().flat_map(|b| rows(&b.stmts)) {
+        for (st, _) in body.frames().into_iter().flat_map(|b| rows(&b.stmts)) {
             let (St::Let(_, rhs) | St::Do { rhs, .. }) = st else {
                 continue;
             };
@@ -1265,32 +1275,24 @@ impl World {
     /// each reaches the other by calls, and a body that calls itself
     /// shares its own with itself.
     fn groups(&self, ids: &[FnId]) -> HashMap<FnId, usize> {
-        let calls: HashMap<FnId, Vec<FnId>> = (ids.iter())
-            .filter_map(|f| Some((*f, self.ran(&self.bodies.get(f)?.as_ref()?.body))))
-            .collect();
-        let reach = |f: FnId| -> HashSet<FnId> {
-            let mut seen = HashSet::new();
-            let mut todo = vec![f];
-            while let Some(g) = todo.pop() {
-                for h in calls.get(&g).into_iter().flatten() {
-                    if seen.insert(*h) {
-                        todo.push(*h);
-                    }
-                }
-            }
-            seen
-        };
-        let reaches: HashMap<FnId, HashSet<FnId>> = ids.iter().map(|f| (*f, reach(*f))).collect();
-        (ids.iter())
-            .map(|f| {
-                let mine = (reaches[f].iter())
-                    .filter(|g| reaches.get(g).is_some_and(|r| r.contains(f)))
-                    .map(|g| g.index())
-                    .chain([f.index()])
-                    .min()
-                    .unwrap_or(f.index());
-                (*f, mine)
+        let at: HashMap<FnId, usize> = ids.iter().enumerate().map(|(i, f)| (*f, i)).collect();
+        let calls: Vec<Vec<usize>> = (ids.iter())
+            .map(|f| match self.bodies.get(f) {
+                Some(Some(s)) => (self.ran(&s.body).iter())
+                    .filter_map(|g| at.get(g).copied())
+                    .collect(),
+                _ => Vec::new(),
             })
+            .collect();
+        // A lambda's calls are its function's, so they lie in its recursion.
+        let frames = |f: FnId| {
+            let s = self.bodies.get(&f).and_then(Option::as_ref);
+            let ids = s.into_iter().flat_map(|s| s.body.frames());
+            ids.filter_map(|b| b.id).filter(move |g| *g != f)
+        };
+        (crate::fixpoint::components(&calls).iter().enumerate())
+            .flat_map(|(group, of)| of.iter().map(move |&i| (ids[i], group)))
+            .flat_map(|(f, group)| [f].into_iter().chain(frames(f)).map(move |g| (g, group)))
             .collect()
     }
 
@@ -1326,7 +1328,7 @@ impl World {
         let (Some(Some(s)), Some(decided)) = (self.bodies.get(&id), self.body_at(id)) else {
             return Vec::new();
         };
-        if !crate::core::decides() {
+        if !self.decides {
             return Vec::new();
         }
         let sums = match self.proves(&s.body) {
@@ -1465,9 +1467,9 @@ impl World {
             }
             path.push(next);
         }
-        let decls = self.ownership.proto.types();
+        let own = &self.ownership.proto;
         let global = match self.body_at(path[path.len() - 1]) {
-            Some(b) => Some(crate::effects::first_global(b, decls)?),
+            Some(b) => Some(crate::effects::first_global(b, own)?),
             None => None,
         };
         Some((path, global))
@@ -1699,21 +1701,9 @@ fn mentions(
     });
 }
 
-/// The bodies of `body`'s frame and of each lambda it holds.
-fn frames(body: &Body) -> Vec<&Body> {
-    let mut frames = vec![body];
-    let mut at = 0;
-    while let Some(b) = frames.get(at) {
-        let b: &Body = b;
-        frames.extend(&b.lambdas);
-        at += 1;
-    }
-    frames
-}
-
 /// The functions `body`'s rows call by name, its lambdas' included.
 fn callees(body: &Body) -> Vec<FnId> {
-    let mut out: Vec<FnId> = (frames(body).into_iter())
+    let mut out: Vec<FnId> = (body.frames().into_iter())
         .flat_map(|b| rows(&b.stmts))
         .filter_map(|(st, _)| match st {
             St::Let(

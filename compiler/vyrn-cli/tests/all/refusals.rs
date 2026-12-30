@@ -292,26 +292,30 @@ fn census() -> Vec<Row> {
         ),
         row(
             "r37_join_of_a_borrow_then_an_owned_if_arm.vyrn",
-            "rule 2: a join an arm owns may not hold another arm's borrow (#518)",
-            "`xs[0]` may not be stored into a store: it is a `read` parameter",
+            "rule 2: a join of a borrow and a made value is a borrow (#518)",
+            "`m` may not be returned: it is a second name for the `read` parameter `xs`, and a return \
+             is owned",
             Kernel::Its,
         ),
         row(
             "r38_join_of_an_owned_then_a_borrowed_if_arm.vyrn",
             "rule 2: the same, with the owned arm first (#518)",
-            "`xs[0]` may not be stored into a store: it is a `read` parameter",
+            "`m` may not be returned: it is a second name for the `read` parameter `xs`, and a return \
+             is owned",
             Kernel::Its,
         ),
         row(
             "r39_join_of_a_borrowed_then_an_owned_match_arm.vyrn",
-            "rule 2: a match join an arm owns may not hold a borrowed payload binder (#518)",
-            "`s` may not be stored into a store: it is a second name for the `read` parameter `o`",
+            "rule 2: a match join of a borrowed payload and a made value is a borrow (#518)",
+            "`m` may not be returned: it is a second name for the `read` parameter `o`, and a return \
+             is owned",
             Kernel::Its,
         ),
         row(
             "r40_join_of_an_owned_then_a_borrowed_match_arm.vyrn",
             "rule 2: the same, with the owned arm first (#518)",
-            "`s` may not be stored into a store: it is a second name for the `read` parameter `o`",
+            "`m` may not be returned: it is a second name for the `read` parameter `o`, and a return \
+             is owned",
             Kernel::Its,
         ),
         row(
@@ -748,7 +752,8 @@ fn census() -> Vec<Row> {
         row(
             "r114_old_outside_a_result_clause.vyrn",
             "only a result clause names a value where the call starts",
-            "`old(e)` is the value of `e` where a call starts, so only a result clause names it",
+            "`old(e)` is the value of `e` where a call starts, so only a result clause \
+             names it, and a loop's rule where a call takes `old(xs)` of a `modify` parameter",
             Kernel::Elsewhere,
         ),
         row(
@@ -1029,7 +1034,8 @@ fn census() -> Vec<Row> {
             "a bounded quantifier stands only as a conjunct of a loop invariant or a result clause",
             "a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a conjunct of \
              a loop invariant or a result clause, guarded by `value ==>` or `!value ==>` where \
-             the result is a `Bool`, and `P` is a conjunction of comparisons of `Int64` sums \
+             the result is a `Bool`, or by `value == N ==>` where `N` is a variant of it, as \
+             `None` is of an `Option`, and `P` is a conjunction of comparisons of `Int64` sums \
              and of calls that answer `Bool`, negated or not, whose arguments are names and \
              elements `xs[k]`, `xs[k + 1]` or `xs[k - 1]`",
             Kernel::Elsewhere,
@@ -1091,13 +1097,13 @@ fn census() -> Vec<Row> {
         row(
             "r203_a_forall_outside_a_result_clause.vyrn",
             "a body holds no forall",
-            "a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a parameter and `s` a `modify` parameter",
+            "a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a parameter and `s` a `modify` parameter, or as what the result has at each key of an argument, `forall j: K, f(s, j) ==> g(value, j)`",
             Kernel::Elsewhere,
         ),
         row(
             "r204_a_forall_that_is_no_frame.vyrn",
             "a result clause's forall is a frame",
-            "a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a parameter and `s` a `modify` parameter",
+            "a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a parameter and `s` a `modify` parameter, or as what the result has at each key of an argument, `forall j: K, f(s, j) ==> g(value, j)`",
             Kernel::Elsewhere,
         ),
         row(
@@ -1290,6 +1296,150 @@ fn census() -> Vec<Row> {
             "a mock stands for a function whose type a function type can take",
             "`mock` cannot stand for `run`: its `h` holds a function, and a function type may not take one",
             Kernel::Elsewhere,
+        ),
+        row(
+            "r391_a_region_in_an_allocator_that_is_no_local.vyrn",
+            "a region holds its allocator alone, so the allocator is a local variable",
+            "`region in` takes a local variable declared with `let mut`, or a `modify` parameter",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r392_a_region_that_uses_its_allocator.vyrn",
+            "nothing in a region uses the region's allocator",
+            "`frame` is the allocator of the enclosing `region`, so nothing in the region may use it",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r393_an_await_in_a_region_with_an_allocator.vyrn",
+            "a region with an allocator does not wait, or another task would allocate from it",
+            "`await` may not stand inside a `region in`: another task would allocate from this region's allocator",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r394_an_allocator_that_is_a_number.vyrn",
+            "a region reaches its allocator by its address, so it is a record or a union",
+            "`mark` is the allocator of a `region`, and its type `Mark` is no record or union",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r395_two_turns_may_meet_at_one_element.vyrn",
+            "an element another turn of a `parallel` loop may touch",
+            "two turns of this loop may meet at one element: a turn has `xs[i]` to itself, and this index may be outside it: it needs i <= the value of line 10, and the compiler cannot show that here",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r396_a_turn_writes_a_shared_name.vyrn",
+            "a turn of a `parallel` loop writes no name that the turns share",
+            "a turn of this loop writes `last`, which every other turn shares: a turn may write only its own elements of an array from outside the loop, or an integer that the turns only add to, or only join by one of `&`, `|` and `^`, and do not read",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r397_a_turn_reads_a_written_array_whole.vyrn",
+            "a turn of a `parallel` loop reads no array whole that the turns write",
+            "a turn of this loop reads `xs` whole, and other turns write its elements",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r398_a_break_out_of_turns_at_once.vyrn",
+            "no turn of a `parallel` loop ends the others",
+            "`break` may not leave a loop whose turns run at once: the other turns run to their end",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r399_a_turn_that_prints.vyrn",
+            "a turn of a `parallel` loop allocates, traps and loops, and has no other effect",
+            "the turns of this `parallel` loop run at once, so their effects are at most `alloc`, `trap`, `unbounded`, and a turn also has `write-output`",
+            Kernel::Its,
+        ),
+        row(
+            "r400_a_for_over_turns_at_once.vyrn",
+            "`for` runs its turns one after another, so it takes no value whose turns run at once",
+            "`for` runs its turns one after another, and Turns gives turns that may run at once",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r401_a_parallel_loop_over_an_array.vyrn",
+            "`parallel` takes only a value that implements `Lanes`",
+            "`parallel` needs a type that implements `Lanes`, such as what `lanes(n)` of a device gives, found Array<Int64, 3>",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r402_a_float_total.vyrn",
+            "a total of a `parallel` loop is an integer, because a sum of floats depends on its order",
+            "a turn of this loop writes `sum`, which every other turn shares: a turn may write only its own elements of an array from outside the loop, or an integer that the turns only add to, or only join by one of `&`, `|` and `^`, and do not read",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r403_a_total_a_turn_reads.vyrn",
+            "no turn of a `parallel` loop reads a total",
+            "a turn of this loop writes `seen`, which every other turn shares: a turn may write only its own elements of an array from outside the loop, or an integer that the turns only add to, or only join by one of `&`, `|` and `^`, and do not read",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r404_a_total_of_two_operators.vyrn",
+            "the turns of a `parallel` loop update a total by one operator",
+            "a turn of this loop writes `bits`, which every other turn shares: a turn may write only its own elements of an array from outside the loop, or an integer that the turns only add to, or only join by one of `&`, `|` and `^`, and do not read",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r405_an_element_named_before_turns_that_write_it.vyrn",
+            "no turn of a `parallel` loop reads what another writes through a name from before it",
+            "a turn of this loop reads `row`, a name from before the loop for `rows` or a part of it, and other turns write elements of `rows`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r406_a_change_in_place_in_a_region_with_an_else.vyrn",
+            "a region with an `else` changes no outside value in place",
+            "a region with an `else` may not change `names` in place, or read it after assigning it, because the `else` finds it as it was before the region",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r407_an_outside_value_taken_in_a_region_with_an_else.vyrn",
+            "a region with an `else` takes no value from outside it",
+            "a region with an `else` may not take `names` from outside it, because the `else` finds it as it was before the region",
+            Kernel::Its,
+        ),
+        row(
+            "r408_a_way_out_of_a_region_with_an_else.vyrn",
+            "a region with an `else` is left only at its end",
+            "`break` may not leave a region with an `else`: what the region changed is kept only where it ends",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r409_an_effect_of_a_region_with_an_else.vyrn",
+            "a region with an `else` has no effect that its `else` cannot undo",
+            "a `region` with an `else` may only do what the `else` can undo, and this one has `write-output`",
+            Kernel::Its,
+        ),
+        row(
+            "r410_a_hidden_copy_in_a_region_with_an_else.vyrn",
+            "a region with an `else` copies no value that owns heap",
+            "a region with an `else` may not change `names` in place, or read it after assigning it, because the `else` finds it as it was before the region",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r411_an_allocator_that_prints.vyrn",
+            "an impl's member does at most what the clause of its protocol's member allows",
+            "`Places.place` has effects of at most `alloc`, `trap`, `unbounded` in every impl, and `Loud.place` also has `write-output`; `Loud.place` writes output at line 15 via `print`",
+            Kernel::Its,
+        ),
+        row(
+            "r412_an_impl_that_states_more_effects.vyrn",
+            "an impl states no effect that its protocol's member rules out",
+            "`impl Score for Player` states effects of `score` that `Score.score` rules out for its callers: `trap`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r413_an_outside_value_renamed_in_a_region_with_an_else.vyrn",
+            "a region with an `else` gives no value from outside it another owner",
+            "a region with an `else` may not take `names` from outside it, because the `else` finds it as it was before the region",
+            Kernel::Its,
+        ),
+        row(
+            "r414_an_outside_payload_taken_in_a_region_with_an_else.vyrn",
+            "a region with an `else` takes no payload of a value from outside it",
+            "a region with an `else` may not take `text` from outside it, because the `else` finds it as it was before the region",
+            Kernel::Its,
         ),
     ]
 }
@@ -3597,9 +3747,8 @@ import { print } from \"std/io\"\n";
     release_refused("release-generic", rest, 21);
 }
 
-// A refused store into a join's temporary leaves the temporary filled, so the
-// join and the `let` after it draw no second sentence about it. Before, each
-// program drew a second one that named the temporary (`@t1`).
+// A take of a join that borrows draws one sentence, worded by the place the
+// reader wrote and not by the slot that keeps the made value.
 #[test]
 fn a_refused_join_draws_one_sentence_and_names_no_temporary() {
     for f in [

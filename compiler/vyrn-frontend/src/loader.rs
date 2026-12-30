@@ -704,6 +704,9 @@ pub struct LoadOptions {
     /// key ([`generated_modules`]), so each import is judged by its author as in the load
     /// that generated it. `None` for a hand-written root; a generator's load clears it.
     pub root_spans: Option<std::sync::Arc<[SpanRow]>>,
+    /// The module state whose value is not its initializer's, in a program that continues
+    /// another.
+    pub held: std::sync::Arc<crate::held::States>,
 }
 
 /// The generator runs that enclose a load or a check.
@@ -989,11 +992,19 @@ pub(crate) fn spoken(importer: &str, key: &str, opts: &LoadOptions) -> String {
 
 /// The modules the compiler keeps from a program, each with the modules that may
 /// import it and what a program uses instead: the raw-memory primitives, the
-/// runtime, whose exports `std/task` and `std/par` build on, and what the
+/// runtime, whose exports `std/task`, `std/par` and `std/places` build on, and what the
 /// compiler writes around a C declaration.
 pub const FENCES: [(&str, &[&str], &str); 3] = [
-    (MEM_SPEC, &[RUNTIME_SPEC, PAR_SPEC], SURFACE),
-    (RUNTIME_SPEC, &[TASK_SPEC, PAR_SPEC], SURFACE),
+    (
+        MEM_SPEC,
+        &[RUNTIME_SPEC, PAR_SPEC, PLACES_SPEC, TURNS_SPEC],
+        SURFACE,
+    ),
+    (
+        RUNTIME_SPEC,
+        &[TASK_SPEC, PAR_SPEC, PLACES_SPEC, TURNS_SPEC],
+        SURFACE,
+    ),
     (
         crate::foreign::SPEC,
         &[],
@@ -1337,7 +1348,7 @@ pub const LOGIC_SPEC: &str = "std/logic";
 pub fn is_fenced(spec: &str) -> bool {
     matches!(
         spec,
-        MEM_SPEC | RUNTIME_SPEC | "std/builtins" | "std/arrayprotocols"
+        MEM_SPEC | RUNTIME_SPEC | crate::prelude::BUILT_IN_HOME | "std/arrayprotocols"
     ) || spec.ends_with(".page")
 }
 
@@ -1576,6 +1587,50 @@ pub const INSTANCE_STATE: &[&str] = &[TASK_SPEC, "std/httpclient"];
 /// The worker instances, whose copies between memories need the primitives.
 pub const PAR_SPEC: &str = "std/par";
 
+/// The runs of a loop's turns on worker instances.
+pub const TURNS_SPEC: &str = "std/turns";
+
+/// `std/turns`' functions the emitter calls: how many turns a run has, open an image, a block
+/// of it, send it, take an answer in, end one, put the heap back, and end a program whose device
+/// ran no loop.
+pub const TURNS_CALLS: [&str; 8] = [
+    "turns$runOf",
+    "turns$runOpen",
+    "turns$runBlock",
+    "turns$runSend",
+    "turns$runLand",
+    "turns$runAnswer",
+    "turns$runClose",
+    "turns$unrun",
+];
+
+/// The allocators a program writes, and the regions that use them.
+pub const PLACES_SPEC: &str = "std/places";
+
+/// `std/places`' functions the emitter and `region in` call: open and end a region, and what
+/// `malloc` and `free` are in a program that links the module.
+pub const PLACES_PREFIX: &str = "places$";
+pub const PLACES_OPEN: &str = "places$open";
+/// [`PLACES_OPEN`] for a region with an `else`.
+pub const PLACES_OPEN_ELSE: &str = "places$openElse";
+/// The condition of the `if` that a region with an `else` is ([`crate::attempt`]).
+pub const PLACES_ATTEMPT: &str = "places$attempt";
+/// The empty `Option` of the type of its argument.
+pub const PLACES_UNSET: &str = "places$unset";
+/// Ends the region whose buffer it takes, with all that was allocated in it.
+pub const PLACES_ABANDON: &str = "places$abandon";
+pub const PLACES_CLOSE: &str = "places$close";
+pub const PLACES_ALLOCATE: &str = "places$allocate";
+pub const PLACES_RELEASE: &str = "places$release";
+
+/// The runtime's allocator, by its reserved spellings.
+pub const HEAP_MALLOC: &str = "runtime$malloc";
+pub const HEAP_FREE: &str = "runtime$free";
+
+/// The runtime's functions that keep a block for the whole program: the arena's chunks and the
+/// environment. A block of theirs in a region's buffer would hold the buffer for good.
+pub const HEAP_KEEPERS: [&str; 2] = ["runtime$arenaAlloc", "runtime$envGet"];
+
 /// The module whose backtracking search `=~` calls over a pattern no DFA matches
 /// ([`crate::regex::BACKTRACK_MATCH`]). A module that holds such a `=~` mentions
 /// [`crate::gen::REGEX_ISLAND`] ([`backtracking_refs`]).
@@ -1735,6 +1790,33 @@ pub const RT_MODULES: &[RtModule] = &[
             "task$taskForked",
             "task$taskHold",
             "task$waitFor",
+        ]),
+    },
+    // The runs of a loop's turns, in a program that links `std/kernels`.
+    RtModule {
+        spec: TURNS_SPEC,
+        prefix: "turns$",
+        desugared: &[],
+        always: false,
+        global: true,
+        entries: Entries::Named(&TURNS_CALLS),
+    },
+    // The regions with an allocator, in every program that opens one or writes one.
+    RtModule {
+        spec: PLACES_SPEC,
+        prefix: PLACES_PREFIX,
+        desugared: &[PLACES_OPEN, PLACES_OPEN_ELSE, PLACES_ATTEMPT, PLACES_UNSET],
+        always: false,
+        global: true,
+        entries: Entries::Named(&[
+            PLACES_OPEN,
+            PLACES_OPEN_ELSE,
+            PLACES_ATTEMPT,
+            PLACES_UNSET,
+            PLACES_ABANDON,
+            PLACES_CLOSE,
+            PLACES_ALLOCATE,
+            PLACES_RELEASE,
         ]),
     },
     // The backtracking search, in every program that holds a `=~` over a pattern no
@@ -1983,6 +2065,7 @@ pub fn load_with_origins(
                 p.expansions = opts.expansions.clone();
                 p.session = crate::session::SessionRef(opts.session.clone());
                 p.seen = seen;
+                crate::held::mark(&mut p, &opts.held);
                 p
             });
             match linked {
@@ -1996,8 +2079,9 @@ pub fn load_with_origins(
     }
 }
 
-/// Gives each parameter of an impl member that states no `effects` clause its
-/// protocol member's, so a call of either holds a function to it.
+/// Gives an impl member, and each parameter of one, that states no `effects` clause its
+/// protocol member's. So its body is held to the member's, and a call of either holds a
+/// function to the parameter's.
 fn member_effects(p: &mut Program) {
     let mut bounds: HashMap<String, &MethodSig> = HashMap::new();
     for imp in &p.impls {
@@ -2005,7 +2089,7 @@ fn member_effects(p: &mut Program) {
             continue;
         };
         for sig in &decl.methods {
-            if sig.param_effects.iter().any(Option::is_some) {
+            if !sig.effects.is_empty() || sig.param_effects.iter().any(Option::is_some) {
                 bounds.extend(imp.member(&sig.name).map(|n| (n, sig)));
             }
         }
@@ -2017,6 +2101,9 @@ fn member_effects(p: &mut Program) {
         let own = f.params.iter_mut().skip(usize::from(sig.recv.is_some()));
         for (p, most) in own.zip(&sig.param_effects) {
             p.effects = p.effects.take().or_else(|| most.clone());
+        }
+        if f.effects.is_empty() {
+            f.effects.clone_from(&sig.effects);
         }
     }
 }
@@ -2352,6 +2439,8 @@ fn load_modules(
                     instance_state: std::sync::Arc::default(),
                     log_level: DEFAULT_LOG_LEVEL,
                     surface_shadows: std::collections::HashSet::new(),
+                    keyed: false,
+                    words: Vec::new(),
                     log_sink: LogSink::Stderr,
                     units: 0,
                     host: Host::default(),
@@ -2366,6 +2455,7 @@ fn load_modules(
                     given: Default::default(),
                     session: Default::default(),
                     lazy: None,
+                    entered: Box::default(),
                     seen: Default::default(),
                     unclosed: Default::default(),
                     islands: Default::default(),
@@ -2638,6 +2728,10 @@ fn load_modules(
         &root_key,
     ) {
         return Err(failed(diags, w.origins));
+    }
+
+    if let Some(root) = w.modules.iter_mut().find(|m| m.key == root_key) {
+        root.program.keyed |= opts.held.keyed();
     }
 
     // The injected imports: a program that mentions a builtin in `RT_MODULES`
@@ -6660,9 +6754,13 @@ fn resolve_aliases(
     let mut module_exports: HashMap<String, HashSet<String>> = HashMap::new();
     // The records with no field, whose bare name is a value: `None.map(f)`.
     let mut bare_records: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut aliases: HashMap<String, HashSet<String>> = HashMap::new();
     let mut name_module_count: HashMap<&str, usize> = HashMap::new();
     for m in modules.iter() {
         for t in &m.program.type_decls {
+            if crate::types::names(t) || crate::types::decl_name(&t.base).is_some() {
+                (aliases.entry(m.key.clone()).or_default()).insert(t.name.clone());
+            }
             if matches!(&t.base, Type::Record(fs) if fs.is_empty()) {
                 (bare_records.entry(m.key.clone()).or_default()).insert(t.name.clone());
             }
@@ -7261,6 +7359,7 @@ fn resolve_aliases(
             module_exports: &module_exports,
             module_owned: &module_owned,
             bare_records: &bare_records,
+            aliases: &aliases,
             statics: &statics,
             types,
             type_calls: HashSet::new(),
@@ -7437,7 +7536,7 @@ pub fn type_heads(ty: &Type, f: &mut impl FnMut(&Name)) {
     });
 }
 
-fn type_heads_mut(ty: &mut Type, f: &mut impl FnMut(&mut Name)) {
+pub(crate) fn type_heads_mut(ty: &mut Type, f: &mut impl FnMut(&mut Name)) {
     crate::types::walk_type_mut(ty, &mut |t| {
         if let Type::Named(n) | Type::App(Head::Decl(n), _) = t {
             match crate::any::protocol(n) {
@@ -7652,6 +7751,9 @@ struct NsResolver<'a> {
     /// The functions of each module's `impl T { .. }` blocks, as `T.f`.
     module_owned: &'a HashMap<String, HashSet<String>>,
     bare_records: &'a HashMap<String, HashSet<String>>,
+    /// By module, the types that name another type, whose functions the
+    /// checker finds (`ctor::name_unions`).
+    aliases: &'a HashMap<String, HashSet<String>>,
     /// The names of protocol members with no receiver, which `T.name(..)`
     /// calls through `T`'s impls ([`CallForm::Static`]).
     statics: &'a HashSet<String>,
@@ -7894,7 +7996,10 @@ impl BodyVisitMut for NsResolver<'_> {
                             *form = CallForm::Plain;
                             return true;
                         }
-                        if self.statics.contains(member) {
+                        let alias = self.aliases.get(home);
+                        if self.statics.contains(member)
+                            || alias.is_some_and(|a| a.contains(written))
+                        {
                             *form = CallForm::Static(head.clone());
                             args.remove(0);
                             return true;
@@ -8260,7 +8365,7 @@ fn link(
             }
         }
         for sig in m.program.protocols.iter().flat_map(|p| &p.methods) {
-            for words in sig.param_effects.iter().flatten() {
+            for words in sig.param_effects.iter().flatten().chain([&sig.effects]) {
                 if let Some(word) = crate::effects::unknown_word(words) {
                     let rule = rule!(UnknownEffect, name = sig.name, word);
                     errors.push(load_error(&m.key, root_key, sig.line, rule));
@@ -8368,6 +8473,7 @@ fn link(
     // Per-module import and visibility checks. `surface_shadows` gathers the
     // shadowing fact for the checker (see `ast::Program::surface_shadows`).
     let mut surface_shadows: HashSet<(Option<Name>, String)> = HashSet::new();
+    let keyed = (modules.iter()).any(|m| m.program.keyed && m.cut.is_none());
     // The `export to` paths of `def_module`'s `name` when they leave out
     // `importer`. Every refusal of a qualified export asks this one function.
     let mut real_paths = HashMap::new();
@@ -8792,6 +8898,7 @@ fn link(
     // Which modules can see a declaration of a surface builtin. The
     // checker cannot compute it, because `imports` are consumed here.
     program.surface_shadows = surface_shadows;
+    program.keyed = keyed;
     // One declaration per shared-extern name: the copies are identical, and a
     // second wasm import is waste. One per impl method name too, as in one
     // module: the checker refuses the second impl. The root's copy, or the
@@ -9375,6 +9482,12 @@ fn binds(params: &[Param], b: &Block, v: &str) -> bool {
     bound
 }
 
+/// Whether `text` holds `name` as a word.
+fn spells(text: &str, name: &str) -> bool {
+    text.split(|c: char| !c.is_alphanumeric() && c != '_')
+        .any(|w| w == name)
+}
+
 /// Parses each theorem of a std module's interface that an import names or a
 /// proof cites: one the root or an imported module writes, an impl's or a
 /// protocol's, and in turn one a theorem read here holds. An imported theorem
@@ -9410,6 +9523,20 @@ fn cite(modules: &mut [Module]) -> Result<(), Vec<Diagnostic>> {
             let stated = |n: &str| b.laws.lines().any(|l| l.split(' ').nth(3) == Some(n));
             let names = imp.names.iter().map(|n| &n.original);
             cited.extend(names.filter(|n| stated(n)).cloned());
+            // A clause calls a function to `Prop` for what its module's
+            // theorems show of it.
+            let claims = |n: &str| {
+                let functions = at.map_or(&[][..], |t| &modules[t].program.functions);
+                (functions.iter()).any(|f| f.name == n && f.ret == Type::PROP)
+            };
+            for n in imp.names.iter().filter(|n| claims(&n.original)) {
+                let laws = b.laws.lines().filter_map(|l| Law::read(l, &b.source));
+                let of = laws.filter(|l| {
+                    let text = &b.source[l.span.clone()];
+                    text.starts_with("export ") && spells(text, &n.original)
+                });
+                cited.extend(of.map(|l| l.name.to_string()));
+            }
         }
     }
     let mut read: HashSet<(usize, String)> = HashSet::new();
@@ -9565,6 +9692,10 @@ fn parse_reached(
         }
         for d in m.program.derivations() {
             d.spelled(&mut names);
+        }
+        // A cut module is std's, whose maps take their caller's keys.
+        if m.program.keyed && m.cut.is_none() {
+            names.push(crate::prelude::Role::Hashable.member(0));
         }
         // A proof names an import's function by itself, which the imports
         // hold, or as `ns.f`.
@@ -10087,6 +10218,9 @@ fn reached<'a>(program: &'a Program, mut work: Vec<&'a str>) -> HashSet<&'a str>
     }
     for d in program.derivations() {
         d.spelled(&mut work);
+    }
+    if program.keyed {
+        work.push(crate::prelude::Role::Hashable.member(0));
     }
     for m in (program.impls.iter()).flat_map(|i| i.methods.iter().chain(&i.places)) {
         if let Some(b) = m.body.written() {

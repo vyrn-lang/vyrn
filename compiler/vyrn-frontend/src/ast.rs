@@ -163,6 +163,20 @@ impl NodeId {
         Self::EXPANDED | self.unit
     }
 
+    /// The unit bit of the ids [`NodeId::made`] answers, below the expansion range
+    /// and above every program's own units.
+    const MADE: u32 = 1 << 30;
+
+    /// The key of the value the core makes beside this node, which no node has.
+    pub fn made(self) -> NodeId {
+        self.in_unit(self.unit | Self::MADE)
+    }
+
+    /// Whether [`NodeId::made`] answered this key.
+    pub fn is_made(self) -> bool {
+        self.unit & Self::MADE != 0
+    }
+
     /// The unit the node was numbered in ([`Numbering::unit`]).
     pub fn unit(self) -> u32 {
         self.unit
@@ -558,6 +572,14 @@ pub struct Program {
     /// module (`examples/shadowbuiltin.vyrn`). `None` is the root module, as on
     /// [`Function::module`].
     pub surface_shadows: std::collections::HashSet<(Option<Name>, String)>,
+    /// Whether a `Map` type or literal may be keyed by a type other than a
+    /// built-in one. Such a key's implied `hash` ([`crate::implied`]) is
+    /// found after the load has read the names a program spells, so the load
+    /// reaches what it calls.
+    pub keyed: bool,
+    /// Where the clauses write a word ([`crate::core::check::word`]), by `(line, col)`:
+    /// an editor takes none of them for a declared function's name.
+    pub words: Vec<(usize, usize)>,
     /// The logging threshold ordinal; a log call below it is dropped at compile
     /// time. [`DEFAULT_LOG_LEVEL`] without a `logging` block.
     pub log_level: usize,
@@ -635,6 +657,8 @@ pub struct Program {
     /// module runs a function of one only where an entry calls it
     /// (`vyrn_lower::World::runs`).
     pub lazy: Option<std::sync::Arc<std::collections::BTreeSet<String>>>,
+    /// The first cases of its `any P` types, in order ([`crate::held::States::entered`]).
+    pub entered: Box<[crate::any::Entry]>,
     /// What the load that linked the program found of each file a cache
     /// entry records, which its check's entries go on from. Empty for a
     /// program no load linked.
@@ -938,6 +962,19 @@ pub struct GlobalDecl {
     /// diagnostics uniform.
     pub module: Option<Name>,
     pub line: usize,
+    /// Set for a program that continues another ([`crate::loader::LoadOptions::held`]).
+    /// The initializer of the root's is then a placeholder ([`crate::held::State::ty`]).
+    pub held: Option<Held>,
+}
+
+/// Where the value of a module-state binding comes from when a program continues another,
+/// as an entry of `vyrn repl` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Held {
+    /// The program stores it once, from `main`.
+    Fresh,
+    /// A program before this one stored it.
+    Kept,
 }
 
 /// One imported binding: `original`, bound locally as `alias` when written
@@ -1283,21 +1320,23 @@ pub struct ProtocolDecl {
 /// `derive m { .. }` in a protocol: how the member `m` folds over a record's
 /// fields, or a variant's payload, for an impl that writes no members.
 ///
-/// * `start(name, tag) => s`: the value the fold starts from; `name` is the
+/// * `start(name, tag, count, named) => s`: the value the fold starts from; `name` is the
 ///   type's or the variant's name as a String, `tag` the variant's index (0 for
-///   a record).
-/// * `field(acc, a, b, name, at, of) => step`: the value after each field;
+///   a record), `count` how many fields the fold takes, and `named` whether they
+///   have names: a tuple's have none, nor does a tuple itself.
+/// * `field(acc, a, b, name, at, of, named) => step`: the value after each field;
 ///   `acc` is the value so far, `a` the receiver's field, `b` the other
 ///   operand's for a member that takes one of `Self`'s type, `name` the
-///   field's name (a payload's is its position), `at` its position, and `of`
+///   field's name, `at` its position, and `of`
 ///   the type's or variant's name.
 /// * `stop if c`: read after each step, over the step's binders; when it
 ///   holds, the member returns the value so far.
-/// * `finish(acc) => f`: what the member returns after the last field.
+/// * `finish(acc, count, named) => f`: what the member returns after the last field.
 /// * `apart(a, b) => d`: for a member of two values, what it returns when
 ///   their variants differ, `a` and `b` their indexes.
 ///
-/// Every binder list is optional from its end.
+/// Every binder list is optional from its end. A field whose type has one
+/// value, as `kind: "circle"`, is no part of the fold.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Derive {
     pub member: String,
@@ -1359,6 +1398,8 @@ pub struct MethodSig {
     /// ([`crate::prelude::flows`]); a program protocol's becomes each impl
     /// member's result clause ([`crate::loader`]'s `member_clauses`).
     pub clause: Option<Expr>,
+    /// The words of the `effects` clause: the most an impl's member may do. Empty without one.
+    pub effects: Vec<String>,
     pub line: usize,
 }
 
@@ -1636,6 +1677,8 @@ pub struct ImplBlock {
     /// Whether the protocol's derivation wrote `methods`: the source wrote
     /// none ([`crate::ctor`]).
     pub derived: bool,
+    /// Whether no source writes the impl ([`crate::implied`]).
+    pub implied: bool,
     /// `None` for the root module.
     pub module: Option<Name>,
     pub line: usize,
@@ -1751,6 +1794,7 @@ impl ImplBlock {
             // by the impl or by the protocol's own proofs.
             None => {
                 self.proofs.is_empty()
+                    && !self.implied
                     && crate::types::built_in_key(&self.ty).is_some()
                     && crate::prelude::protocol_named(&[], &self.protocol).is_some()
             }
@@ -1825,8 +1869,9 @@ pub struct Function {
     /// supplies. The link moves it to [`Program::intrinsics`]; a call to it is
     /// typed by this signature and emitted from the emitter's one table.
     pub is_intrinsic: bool,
-    /// The words of an `intrinsic fn`'s `effects` clause, as written; empty without one.
-    /// [`crate::effects::declared`] reads them.
+    /// The words of the `effects` clause after the signature, as written; empty without
+    /// one. An `intrinsic fn` has these effects ([`crate::effects::declared`]), and the
+    /// body of any other function has at most these.
     pub effects: Vec<String>,
     /// The annotations written on the function and on its parameters, in
     /// source order. No judgment of the body reads them.
@@ -2274,7 +2319,7 @@ pub enum Type {
     /// A constructor applied to arguments, such as `Box<Int64>` or
     /// `SmallArray<Int64, 8>`. The parser builds an intrinsic head with its
     /// arguments' kinds; the checker refuses a const argument to a declaration.
-    App(Head, Vec<Arg>),
+    App(Head, Args),
     /// An order of `std/order` in its normal form (`crate::order::name`). A
     /// type argument only: no value has it.
     Order(Box<crate::order::Order>),
@@ -2316,8 +2361,8 @@ pub enum Head {
 }
 
 /// A constructor the compiler supplies: an inline array, applied as
-/// `Name<T, N>` (the element type, then the const length), or a SIMD type,
-/// which takes no argument.
+/// `Name<T, N>` (the element type, then the const length), or a vector, which
+/// takes the same two.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Intrinsic {
     /// `Array<T, N>`: the value aggregate `[N x T]`, with no heap.
@@ -2342,24 +2387,11 @@ pub enum Intrinsic {
     /// answers `T`: the right to its result, owned by one holder and joined,
     /// cancelled or released by `std/task`. Lowers to a `ptr` to the task's block.
     Task,
-    /// Four `Float32` lanes as one value, with nothing to drop. Each
-    /// lane-wise operation is an independent IEEE-754 operation, so no
-    /// reassociation happens.
-    F32x4,
-    /// Four signed `Int32` lanes; arithmetic wraps at 32 bits. It has no `/`, no
-    /// `sqrt` and no rounding, and it has `& | ^ ~` directly. Unsigned lanes
-    /// would need a second type, because the choice belongs to the operand.
-    I32x4,
-    /// Two `Float64` lanes, with every [`Intrinsic::F32x4`] operation.
-    F64x2,
-    /// Four `Bool` lanes: a lane-wise comparison of two [`Intrinsic::F32x4`]s or
-    /// [`Intrinsic::I32x4`]s. A type of its own, although its bits are an `I32x4` of
-    /// all-ones or all-zeros, so no program can hand `select` other lane values.
-    Mask32x4,
-    /// Two `Bool` lanes: a comparison of two [`Intrinsic::F64x2`]s. A mask is
-    /// characterized by lane count and width, and Vyrn has no const generics for
-    /// a `Mask<N>`.
-    Mask64x2,
+    /// `Simd<T, N>`: `N` lanes of `T` as one value, with nothing to drop. Each
+    /// lane-wise operation is an independent operation of `T`, so no
+    /// reassociation happens. A comparison gives a `Simd<Bool, N>`, whose lanes
+    /// are all-ones or all-zeros and as wide as the operands'.
+    Simd,
     /// `Prop`: the type of a claim, the logic's sort of propositions. A
     /// function returning one is a logic function, whose body is a claim;
     /// no run-time value has it, as no run-time value has a std/logic type.
@@ -2377,6 +2409,70 @@ pub enum Arg {
     Bool(bool),
     /// A fieldless variant: its enum, then its name.
     Variant(String, String),
+}
+
+/// The arguments of a [`Type::App`]. Every pass copies types and few change
+/// one, so a copy shares them, and a change to shared ones copies them first.
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
+pub struct Args(Option<std::sync::Arc<[Arg]>>);
+
+impl Args {
+    pub const NONE: Args = Args(None);
+
+    pub fn as_slice(&self) -> &[Arg] {
+        self
+    }
+}
+
+impl std::ops::Deref for Args {
+    type Target = [Arg];
+    fn deref(&self) -> &[Arg] {
+        self.0.as_deref().unwrap_or_default()
+    }
+}
+
+impl std::ops::DerefMut for Args {
+    fn deref_mut(&mut self) -> &mut [Arg] {
+        (self.0.as_mut()).map_or(&mut [], std::sync::Arc::make_mut)
+    }
+}
+
+impl<'a> IntoIterator for &'a Args {
+    type Item = &'a Arg;
+    type IntoIter = std::slice::Iter<'a, Arg>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl From<Vec<Arg>> for Args {
+    fn from(args: Vec<Arg>) -> Args {
+        Args((!args.is_empty()).then(|| args.into()))
+    }
+}
+
+impl From<&[Arg]> for Args {
+    fn from(args: &[Arg]) -> Args {
+        Args((!args.is_empty()).then(|| args.into()))
+    }
+}
+
+impl<const N: usize> From<[Arg; N]> for Args {
+    fn from(args: [Arg; N]) -> Args {
+        Args((N > 0).then(|| args.into()))
+    }
+}
+
+impl FromIterator<Arg> for Args {
+    fn from_iter<I: IntoIterator<Item = Arg>>(args: I) -> Args {
+        args.into_iter().collect::<Vec<_>>().into()
+    }
+}
+
+impl std::fmt::Debug for Args {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.as_slice().fmt(f)
+    }
 }
 
 pub use crate::norm::Norm;
@@ -2711,11 +2807,11 @@ impl TypeParam {
 
 impl Intrinsic {
     /// The parameters the constructor takes: an inline array's element type,
-    /// then its length, a `UInt32` constant; a task's result type; none for
-    /// a SIMD type.
+    /// or a vector's lane type, then its length, a `UInt32` constant; a task's
+    /// result type.
     pub fn params(self) -> &'static [TypeParam] {
         match self {
-            Intrinsic::ArrayN | Intrinsic::SmallArray => {}
+            Intrinsic::ArrayN | Intrinsic::SmallArray | Intrinsic::Simd => {}
             Intrinsic::Array | Intrinsic::Stream | Intrinsic::Task => {
                 return &Self::array_params()[..1]
             }
@@ -2770,44 +2866,17 @@ impl Intrinsic {
             Intrinsic::Map => "Map",
             Intrinsic::Stream => "Stream",
             Intrinsic::Task => "Task",
-            Intrinsic::F32x4 => "F32x4",
-            Intrinsic::I32x4 => "I32x4",
-            Intrinsic::F64x2 => "F64x2",
-            Intrinsic::Mask32x4 => "Mask32x4",
-            Intrinsic::Mask64x2 => "Mask64x2",
+            Intrinsic::Simd => "Simd",
             Intrinsic::Prop => "Prop",
         }
     }
 
     /// Whether a value of the constructor carries the name its impls are
     /// keyed by ([`crate::types::type_key`]): a growable or small array, a
-    /// `Map`, a `Stream` or a `Task`. An inline array keys none, as it has no
-    /// `Array` method.
+    /// `Map`, a `Stream` or a `Task`, or an inline array under its own name.
     pub fn keys_impls(self) -> bool {
         use Intrinsic::*;
-        matches!(self, Array | SmallArray | Map | Stream | Task)
-    }
-
-    /// Returns a SIMD type's lane count and lane type; a mask's lane is a `Bool`.
-    pub fn lanes(self) -> Option<(u8, Type)> {
-        let int32 = Type::IntN {
-            bits: 32,
-            signed: true,
-        };
-        Some(match self {
-            Intrinsic::F32x4 => (4, Type::Float32),
-            Intrinsic::I32x4 => (4, int32),
-            Intrinsic::F64x2 => (2, Type::Float),
-            Intrinsic::Mask32x4 => (4, Type::Bool),
-            Intrinsic::Mask64x2 => (2, Type::Bool),
-            Intrinsic::Array
-            | Intrinsic::ArrayN
-            | Intrinsic::SmallArray
-            | Intrinsic::Map
-            | Intrinsic::Stream
-            | Intrinsic::Task
-            | Intrinsic::Prop => return None,
-        })
+        matches!(self, Array | ArrayN | SmallArray | Map | Stream | Task)
     }
 }
 
@@ -2818,14 +2887,8 @@ impl std::fmt::Display for Intrinsic {
     }
 }
 
-/// The SIMD types: each constructor applied to no argument.
 impl Type {
-    pub const F32X4: Type = Type::App(Head::Intrinsic(Intrinsic::F32x4), Vec::new());
-    pub const I32X4: Type = Type::App(Head::Intrinsic(Intrinsic::I32x4), Vec::new());
-    pub const F64X2: Type = Type::App(Head::Intrinsic(Intrinsic::F64x2), Vec::new());
-    pub const MASK32X4: Type = Type::App(Head::Intrinsic(Intrinsic::Mask32x4), Vec::new());
-    pub const MASK64X2: Type = Type::App(Head::Intrinsic(Intrinsic::Mask64x2), Vec::new());
-    pub const PROP: Type = Type::App(Head::Intrinsic(Intrinsic::Prop), Vec::new());
+    pub const PROP: Type = Type::App(Head::Intrinsic(Intrinsic::Prop), Args::NONE);
 }
 
 /// The body of [`Type::children`] and [`Type::children_mut`], which differ
@@ -2925,11 +2988,16 @@ impl Type {
         )
     }
 
-    /// Returns `Array<T, N>` or `SmallArray<T, N>`.
+    /// Returns `Simd<lane, n>`.
+    pub fn simd(lane: Type, n: usize) -> Type {
+        Type::inline(Intrinsic::Simd, lane, n)
+    }
+
+    /// Returns `Array<T, N>`, `SmallArray<T, N>` or `Simd<T, N>`.
     pub fn inline(k: Intrinsic, elem: Type, n: usize) -> Type {
         Type::App(
             Head::Intrinsic(k),
-            vec![Arg::Type(elem), Arg::Const(Norm::lit(n as i128))],
+            [Arg::Type(elem), Arg::Const(Norm::lit(n as i128))].into(),
         )
     }
 
@@ -2976,7 +3044,10 @@ impl Type {
 
     /// Returns a SIMD type's lane count and lane type; a mask's lane is a `Bool`.
     pub fn lanes(&self) -> Option<(u8, Type)> {
-        self.intrinsic()?.lanes()
+        match self.as_inline()? {
+            (Intrinsic::Simd, lane, n) => Some((u8::try_from(n).ok()?, lane.clone())),
+            _ => None,
+        }
     }
 
     /// Returns `String`, the refinement type `std/strings` declares over
@@ -3005,7 +3076,7 @@ impl Type {
 
     /// Returns `Array<t>`.
     pub fn array(t: Type) -> Type {
-        Type::App(Head::Intrinsic(Intrinsic::Array), vec![Arg::Type(t)])
+        Type::App(Head::Intrinsic(Intrinsic::Array), [Arg::Type(t)].into())
     }
 
     /// Returns the element type of `Array<T>`, the heap array.
@@ -3018,20 +3089,14 @@ impl Type {
 
     /// [`Type::array_of`], taking the type out.
     pub fn into_array(self) -> Option<Type> {
-        match self {
-            Type::App(Head::Intrinsic(Intrinsic::Array), args) => match args.into_iter().next()? {
-                Arg::Type(t) => Some(t),
-                _ => None,
-            },
-            _ => None,
-        }
+        self.array_of().cloned()
     }
 
     /// Returns `Map<k, v>`.
     pub fn map(k: Type, v: Type) -> Type {
         Type::App(
             Head::Intrinsic(Intrinsic::Map),
-            vec![Arg::Type(k), Arg::Type(v)],
+            [Arg::Type(k), Arg::Type(v)].into(),
         )
     }
 
@@ -3048,18 +3113,12 @@ impl Type {
 
     /// [`Type::map_of`], taking the types out.
     pub fn into_map(self) -> Option<(Type, Type)> {
-        match self {
-            Type::App(Head::Intrinsic(Intrinsic::Map), args) => match <[Arg; 2]>::try_from(args) {
-                Ok([Arg::Type(k), Arg::Type(v)]) => Some((k, v)),
-                _ => None,
-            },
-            _ => None,
-        }
+        self.map_of().map(|(k, v)| (k.clone(), v.clone()))
     }
 
     /// Returns `Stream<t>`.
     pub fn stream(t: Type) -> Type {
-        Type::App(Head::Intrinsic(Intrinsic::Stream), vec![Arg::Type(t)])
+        Type::App(Head::Intrinsic(Intrinsic::Stream), [Arg::Type(t)].into())
     }
 
     /// Returns the element type of `Stream<T>`.
@@ -3072,7 +3131,7 @@ impl Type {
 
     /// Returns `Task<t>`.
     pub fn task(t: Type) -> Type {
-        Type::App(Head::Intrinsic(Intrinsic::Task), vec![Arg::Type(t)])
+        Type::App(Head::Intrinsic(Intrinsic::Task), [Arg::Type(t)].into())
     }
 
     /// Returns the result type of `Task<T>`.
@@ -3478,24 +3537,25 @@ pub struct Block {
     pub id: Id,
 }
 
-/// The step a [`Stmt::Store`] writes through: a field, or an element.
+/// The step a [`Stmt::Store`] writes through: a field, at the slot of the
+/// name it spells, or an element.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
-    Field(String),
+    Field(String, Id),
     Index(Expr),
 }
 
 /// A [`Step`] borrowed from a place written as an expression (`a.f[i]`).
 #[derive(Debug, Clone, Copy)]
 pub enum At<'a> {
-    Field(&'a str),
+    Field(&'a str, Id),
     Index(&'a Expr),
 }
 
 impl Step {
     pub fn at(&self) -> At<'_> {
         match self {
-            Step::Field(f) => At::Field(f),
+            Step::Field(f, id) => At::Field(f, *id),
             Step::Index(e) => At::Index(e),
         }
     }
@@ -3504,10 +3564,23 @@ impl Step {
 impl At<'_> {
     pub fn to_step(self) -> Step {
         match self {
-            At::Field(f) => Step::Field(f.to_string()),
+            At::Field(f, id) => Step::Field(f.to_string(), id),
             At::Index(e) => Step::Index(e.clone()),
         }
     }
+}
+
+/// How a [`Stmt::ForIn`] goes over what it is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Turns {
+    /// `for x in xs`: one turn after another, each over a borrowed element.
+    Borrow,
+    /// `for x in consume xs`: each `x` is an owned element, and the container is dead after
+    /// the loop. A loop over a temporary, such as `for o in diff(..)`, consumes without the
+    /// word.
+    Consume,
+    /// `parallel i in run`: turns that may run at once, of a value that implements `Lanes`.
+    AtOnce,
 }
 
 /// A statement. `if` also has an expression form, [`Expr::IfExpr`]; `match` is
@@ -3575,8 +3648,8 @@ pub enum Stmt {
         line: usize,
         id: Id,
     },
-    /// `for var in iter { .. }` over a container or a [`BinOp::Range`]; `var` is
-    /// immutable and scoped to the body.
+    /// `for var in iter { .. }` over a container or a [`BinOp::Range`], or
+    /// `parallel var in iter { .. }`; `var` is immutable and scoped to the body.
     ForIn {
         var: String,
         /// See [`Binder::col`].
@@ -3584,10 +3657,7 @@ pub enum Stmt {
         iter: Expr,
         body: Block,
         line: usize,
-        /// `for x in consume xs`: each `x` is an owned element, and the container
-        /// is dead after the loop. A loop over a temporary,
-        /// such as `for o in diff(..)`, consumes without the word.
-        consuming: bool,
+        turns: Turns,
         id: Id,
     },
     /// `drop name`: frees a heap value the compiler cannot prove dead and
@@ -3597,7 +3667,15 @@ pub enum Stmt {
     Expr(Expr, Id),
     /// `region { .. }`: an arena scope. Its allocations are freed when the block
     /// exits, and the checker refuses a value that escapes it.
-    Region { body: Block, line: usize, id: Id },
+    ///
+    /// `region in a { .. }` takes its memory from the allocator `a`: `open` is the call
+    /// `open(a)` of `std/places`, and every allocation until the block ends comes from `a`.
+    Region {
+        open: Option<Box<Stmt>>,
+        body: Block,
+        line: usize,
+        id: Id,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4181,6 +4259,31 @@ impl Expr {
         }
     }
 
+    /// The left side of a parsed `a ?? b`: a `match` whose success arm answers its
+    /// own binder, which only the parser's desugar names [`Expr::KEPT`].
+    pub fn as_or_default(&self) -> Option<&Expr> {
+        match self {
+            Expr::Match {
+                scrutinee, arms, ..
+            } if matches!(&arms[..], [MatchArm { pattern: Pattern::Success(b), .. }, _] if b.name == Self::KEPT) => {
+                Some(scrutinee)
+            }
+            _ => None,
+        }
+    }
+
+    /// [`Expr::as_or_default`], to write.
+    pub fn as_or_default_mut(&mut self) -> Option<&mut Expr> {
+        self.as_or_default()?;
+        match self {
+            Expr::Match { scrutinee, .. } => Some(scrutinee),
+            _ => None,
+        }
+    }
+
+    /// The binder of the value `a ?? b` keeps of `a`.
+    pub const KEPT: &'static str = "@v";
+
     /// The pattern, scrutinee and two blocks of a parsed `if let`: a statement
     /// `match` whose last arm is [`Pattern::Other`], which no source writes.
     pub fn as_if_let(&self) -> Option<(&Pattern, &Expr, &Block, &Block)> {
@@ -4469,8 +4572,13 @@ impl Program {
 
     /// Numbers every node of the program, overwriting any id it held. The
     /// parser and the loader call it once the tree is whole; a side table
-    /// built before it is stale.
+    /// built before it is stale. The expansions are keyed by node, so a program
+    /// that shares a table starts an empty one: a kept entry would answer for
+    /// whichever node took its number.
     pub fn number(&mut self) {
+        if self.expansions.is_shared() {
+            self.expansions = crate::project::Expansions::shared();
+        }
         let mut units = 0;
         let mut unit = || {
             units += 1;
@@ -4628,7 +4736,12 @@ impl Numbering {
                 self.block(body);
             }
             Stmt::Expr(e, _) => self.expr(e),
-            Stmt::Region { body, .. } => self.block(body),
+            Stmt::Region { open, body, .. } => {
+                if let Some(open) = open {
+                    self.stmt(open);
+                }
+                self.block(body)
+            }
         }
     }
 
@@ -5000,7 +5113,10 @@ macro_rules! body_scope_descent {
                 }
                 Stmt::Drop { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => {}
                 Stmt::Expr(e, _) => $ex(e, locals, v),
-                Stmt::Region { body, .. } => {
+                Stmt::Region { open, body, .. } => {
+                    if let Some(open) = open {
+                        $st(open, locals, v);
+                    }
                     let mut inner = locals.clone();
                     $blk(body, &mut inner, v);
                 }

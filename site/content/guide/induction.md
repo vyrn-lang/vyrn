@@ -1,34 +1,46 @@
 ---
 title: "Induction and cases"
-description: "Prove a claim about a list of any length by induction, split a proof with cases, and build a longer proof from small theorems."
+description: "Prove claims about lists of any length, split a proof into cases, and choose a tactic."
 group: "Proofs"
 order: 4
 ---
 
 ## Induction on a list {#induction}
 
-A list is `Nil`, or `Cons(h, t)`: a first element and the rest. `induction xs` asks for a proof of each. In the `Cons` arm, `ih` says that the claim holds for `t`.
+A `List` is empty, or it is a first element followed by a list. A proof by induction has one part for each:
 
 [induction](../../guide/induction.vyrn)
 
-Read it from the last theorem up. The proof of `reverseReverse` stops at a goal that holds a reverse of an append, so `reverseAppend` states what that is. Its proof needs the two theorems above it. When a proof stops, look at the goal, state it as a theorem of its own, and cite it.
+1. `Nil => simp(append)` The claim for the empty list.
+2. `Cons(h, t), ih` The claim for `h` followed by `t`. `ih` is the claim for `t`.
+3. `theorem reverseReverse` The goal of the file: reversing a list twice returns the original.
+4. `simp(reverse, reverseAppend` Uses a theorem from above.
 
-A theorem cites only theorems written before it.
+Longer proofs are found from the end:
+
+1. State the goal and write its proof until it stops.
+2. State the open goal as a theorem of its own, above the first one, and prove it.
+3. Add its name to `simp`.
 
 ## Split by cases {#cases}
 
-`cases` splits a proof without a hypothesis. It splits a value by its constructors, or a claim by whether it holds. Then each arm knows which branch the function took.
+`cases` splits a proof without induction, by the cases of a union or by whether a condition is true:
 
 [cases](../../guide/cases.vyrn)
 
-In the `false` arm, `h` says that `a <= b` does not hold. `omega` closes goals about sums and order of whole numbers.
+1. `cases l` One arm for each color.
+2. `cases a <= b` One arm for true and one for false.
+3. `true, h` `h` is the fact `a <= b`. With it, `simp` selects the branch of the `if`.
+4. `false, h` `h` is the opposite.
 
 ## Which tactic {#which}
 
-- An equation that follows from definitions: `simp(f, g)`.
-- An equation of sums and products: `ring`.
-- An order, or an equation without products of variables: `omega`.
-- A claim with no variable in it: `decide`.
-- A claim that a theorem already states: `apply name`.
+| Goal | Tactic |
+| --- | --- |
+| an equation that follows from definitions | `simp(f, g)` |
+| an equation of sums and products | `ring` |
+| `<`, `<=` or `==` between sums, without products of variables | `omega` |
+| a claim without variables | `decide` |
+| a claim that a theorem already states | `apply name` |
 
-[docs/tactics.md](https://github.com/vyrn-lang/vyrn/blob/main/docs/tactics.md) says what each one does.
+[docs/tactics.md](https://github.com/vyrn-lang/vyrn/blob/main/docs/tactics.md) describes each one.

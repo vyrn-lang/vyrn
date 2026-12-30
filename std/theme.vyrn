@@ -1,8 +1,8 @@
 /// A design system as data: tokens, and the values each variant may take.
 ///
 /// `theme("./theme.json")` writes, for each axis of the file such as `color`, a type
-/// `Color` that only its values satisfy and `defaultColor()`, and one stylesheet in
-/// `vyxCss()`. A `.vyx` component whose script imports `vyxCss` with the types serves the sheet.
+/// `Color` that only its values satisfy, `defaultColor()` and `everyColor()`, and one
+/// stylesheet in `vyxCss()`. A `.vyx` component whose script imports `vyxCss` with the types serves the sheet.
 ///
 /// ```json
 /// {
@@ -19,10 +19,12 @@
 /// }
 /// ```
 ///
-/// An element with `data-color="primary"` carries the properties of that value, so a
+/// An element with `data-color="primary"` carries the properties of that value, and the page
+/// those of each axis's default, so a
 /// component states its rules once in terms of `--ui-c`, and a new colour is one line of
 /// the file. These are refused, each naming its place: a value that leaves out a property
-/// another value of its axis sets, a default that is no value, a `var()` of a property
+/// another value of its axis sets, a default that is not one of the values, a `var()` of
+/// a property
 /// the file does not set, and text that would end its declaration.
 ///
 /// `"contrast": [{ "text": "--ui-on", "on": "--ui-c", "over": "--ui-page", "least": 4.5 }]`
@@ -42,7 +44,7 @@ import { floor, pow, round } from "std/math"
 
 type ThemeAxis = { default: String, values: Map<String, Map<String, String>> }
 
-/// The text colour `text` stays readable on `on`, or on `over` where `on` is
+/// The text colour `text` stays readable on `on`, or on `over` if `on` is
 /// `transparent`: a WCAG contrast of at least `least` to 1.
 type ThemePair = { text: String, on: String, over: String, least: Float64 }
 
@@ -72,11 +74,19 @@ gen fn themeModule(path: String, file: ThemeFile) -> Code {
     for axis in file.axes {
         if let Some(a) = file.axes[axis] {
             let ty = themeType(axis)
+            let mut names: Array<Code> = []
+            for value in a.values {
+                names.push(vyrn"\{value}")
+            }
             out.push(vyrn"""
                 export type \{name(ty)} = String where value =~ \{String.join(a.values.keys(), "|")}
 
                 export fn \{name("default" + ty)}() -> \{name(ty)} {
                     return \{a.default}
+                }
+
+                export fn \{name("every" + ty)}() -> Array<\{name(ty)}> {
+                    return [\{join(names, vyrn", ")}]
                 }
 
                 """)
@@ -247,7 +257,7 @@ fn themeUnder(prop: String, file: ThemeFile, pick: Map<String, String>) -> Optio
     return None
 }
 
-/// The arguments of `value` where it is a call of `name`.
+/// The arguments of `value` if it is a call of `name`.
 fn themeCall(name: String, value: String) -> Option<Array<String>> {
     if value.startsWith(name + "(") == false || value.endsWith(")") == false {
         return None
@@ -453,7 +463,8 @@ fn themeRule(selector: String, rule: Map<String, String>) -> String {
     return out + " }\n"
 }
 
-/// The stylesheet of `file`: the tokens on `:root`, then a rule per value.
+/// The stylesheet of `file`: the tokens on `:root`, then a rule per value. The default of an
+/// axis holds on `:root` too, so it needs no attribute.
 fn themeSheet(file: ThemeFile) -> String {
     let mut out = ":root { color-scheme: light dark; }\n:root[data-theme=\"light\"] { color-scheme: light; }\n:root[data-theme=\"dark\"] { color-scheme: dark; }\n"
     out = out + themeRule(":root", file.tokens)
@@ -461,7 +472,8 @@ fn themeSheet(file: ThemeFile) -> String {
         if let Some(a) = file.axes[axis] {
             for value in a.values {
                 if let Some(rule) = a.values[value] {
-                    out = out + themeRule("[data-\{axis}=\"\{value}\"]", rule)
+                    let root = if value == a.default { ":root, " } else { "" }
+                    out = out + themeRule("\{root}[data-\{axis}=\"\{value}\"]", rule)
                 }
             }
         }
@@ -478,7 +490,7 @@ fn themeOf(text: String) -> ThemeFile {
 
 test "a rule per value, after the tokens" {
     let sheet = themeSheet(themeOf("{\"tokens\":{\"--ui-t\":\"#111\"},\"axes\":{\"size\":{\"default\":\"sm\",\"values\":{\"sm\":{\"--ui-h\":\"2rem\"}}}}}"))
-    assert(sheet.endsWith(":root { --ui-t: #111; }\n[data-size=\"sm\"] { --ui-h: 2rem; }\n"))
+    assert(sheet.endsWith(":root { --ui-t: #111; }\n:root, [data-size=\"sm\"] { --ui-h: 2rem; }\n"))
 }
 
 test "a hole, a stray default and an unknown property are each named" {

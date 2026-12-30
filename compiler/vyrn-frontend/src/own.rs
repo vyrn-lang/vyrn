@@ -166,6 +166,12 @@ pub struct Ownership {
     /// places (`vyrn_lower::append::global_append_candidates`). Empty before
     /// `augment`, and kept after it for the same reason.
     pub accumulators: std::collections::BTreeSet<String>,
+    /// The type of each value a built body copies by an `impl Copy`, whose
+    /// generic instances the lowering follows. Empty before `augment`.
+    pub copied: Vec<Type>,
+    /// The generic record types with a `where` rule the program holds values of, at
+    /// the arguments it holds them at: the check of each is a function to build.
+    pub ruled: Vec<Type>,
 }
 
 /// Per frame ([`crate::core::Body::id`]), each callee name that may store
@@ -180,8 +186,11 @@ pub type StateRow = Vec<(crate::ast::Name, Vec<crate::ast::Name>)>;
 /// One edge release.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EdgeRow {
-    /// The name as the source spells it, with a sub-place after it: `d.line`.
+    /// The name as the source spells it.
     pub name: String,
+    /// The fields down to the sub-place the edge owes, outermost first. Empty
+    /// for the whole value.
+    pub path: Vec<String>,
     /// Which binding of that name ([`crate::core::NameInfo::hides`]): an arm's
     /// binder may hide the one the edge owes.
     pub hides: u32,
@@ -230,6 +239,8 @@ pub fn analyze(program: &Program, record: std::sync::Arc<crate::checker::Recorde
         placed: Placed::default(),
         record,
         state_callees: HashMap::new(),
+        copied: Vec::new(),
+        ruled: Vec::new(),
         accumulators: Default::default(),
     }
 }

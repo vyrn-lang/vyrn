@@ -1,0 +1,1 @@
+a_value_takes_no_type_arguments.vyrn:3:83: `Row.width` takes no `self`, so a dot call cannot call it; write `Row.width(..)`

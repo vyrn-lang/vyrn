@@ -1,27 +1,27 @@
 ---
 title: "Tabs"
-description: "A row of tabs over panes that share one place on the page. Each tab is a link, so it works before any script."
+description: "Several panes in one place of the page, of which one is visible."
 group: "Content"
 order: 1
 ---
 
 ## Example {#example}
 
-A tab and its pane share an id.
-
 [InstallTabs](../../demos/InstallTabs.vyx)
+
+A tab and its pane have the same id.
 
 ## Keyboard {#keyboard}
 
-Tab moves to the open tab, and then to its pane. The left and right arrows, Home and End move between the tabs and open them.
+Tab moves to the selected tab and then into its pane. The left and right arrow keys, Home and End select another tab.
 
 ## Without a script {#script}
 
-Each tab is a link to its pane, and CSS shows the pane that the address names, or the first. A link to a pane from elsewhere opens it.
+Each tab is a link to its pane. CSS shows the pane whose id is in the address of the page, or the first pane. A link from another page can therefore open a certain tab.
 
 ## Props {#props}
 
-The kit does not write the panes from the data, so a pane can hold anything.
+`<Tabs>` renders the row of tabs from data. The panes are written in the template, one `<TabPane>` for each.
 
 [Tabs](../../../std/uikit/Tabs.vyx)
 
@@ -29,7 +29,7 @@ The kit does not write the panes from the data, so a pane can hold anything.
 
 ## Without styles {#base}
 
-The same tabs for your own styles.
+For your own CSS, use the same two components from `std/components`.
 
 [Tabs](../../../std/components/Tabs.vyx)
 

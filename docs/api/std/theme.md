@@ -3,8 +3,8 @@
 A design system as data: tokens, and the values each variant may take.
 
 `theme("./theme.json")` writes, for each axis of the file such as `color`, a type
-`Color` that only its values satisfy and `defaultColor()`, and one stylesheet in
-`vyxCss()`. A `.vyx` component whose script imports `vyxCss` with the types serves the sheet.
+`Color` that only its values satisfy, `defaultColor()` and `everyColor()`, and one
+stylesheet in `vyxCss()`. A `.vyx` component whose script imports `vyxCss` with the types serves the sheet.
 
 ```json
 {
@@ -21,10 +21,12 @@ A design system as data: tokens, and the values each variant may take.
 }
 ```
 
-An element with `data-color="primary"` carries the properties of that value, so a
+An element with `data-color="primary"` carries the properties of that value, and the page
+those of each axis's default, so a
 component states its rules once in terms of `--ui-c`, and a new colour is one line of
 the file. These are refused, each naming its place: a value that leaves out a property
-another value of its axis sets, a default that is no value, a `var()` of a property
+another value of its axis sets, a default that is not one of the values, a `var()` of
+a property
 the file does not set, and text that would end its declaration.
 
 `"contrast": [{ "text": "--ui-on", "on": "--ui-c", "over": "--ui-page", "least": 4.5 }]`

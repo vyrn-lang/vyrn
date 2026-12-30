@@ -644,7 +644,8 @@ in the window, else whatever the world says, and its condition holds `e` in
 the window, so one constructor serves every width. A division, a call and a
 havoc are a `Forget` of what they write, then a `Suppose` of what is known of
 it. The types' windows, a callee's clause and the laws of the relations a body
-reads are supposed too: `oneWay` for an order's `before`, and `inTurn` for
+reads are supposed too: `oneWay` and `level` for an order's `before`, which
+never holds both ways and what it does not put after chains, and `inTurn` for
 `Then<A, B>`'s, which is `A`'s and then `B`'s among ties. The trusted part is
 the `Step`: that it does what the body does, and that each thing it supposes
 holds of every run.
@@ -856,6 +857,23 @@ The module's shape:
   `regionCarry` end it. They use `std/runtime`'s `arenaSwap`, exported only
   to `std/task`, and `regionExit` and `free`, so the emitter writes no arena
   layout.
+- Regions with an allocator: `region in a { .. }` is a call of `std/places`'
+  `open(a)` and a block whose memory is `Memory::Placed`. The region word holds
+  the count of open regions in its low byte and the open buffer's address above
+  it, so a host that restores the word after a trap leaves the buffer too.
+  `Fn_::placed_sig` sends `std/runtime`'s `malloc` and `free` to `std/places`'
+  `allocate` and `release` in a program that links the module. Each exit edge
+  calls `close` with the word the region opened with. A `return` that releases
+  the allocator closes the region first (`Fn_::core_drop`).
+- An `else` of such a region is a rewrite of the source tree
+  (`vyrn-frontend/src/attempt.rs`): what the region assigns to an outside name
+  waits in a slot, which the name takes at the end. A name changed in place is a
+  copy in the region; `vyrn-lower/src/attempts.rs` refuses that for a type that
+  owns heap, and with `Judged::row_rules` whatever else an `else` cannot undo. A full buffer throws
+  the one wasm tag; `Fn_::core_attempt` catches it, restores the stack pointer
+  and the region word, ends the plain regions opened inside, tells the GPU host
+  to forget the arrays in the buffer, and frees the buffer. A module has the tag
+  and `try_table` only if it has such a region.
 - Function values: a waiting type's dispatcher (`World::waits_through`) takes
   and returns a frame as a waiting body does, and holds a block of its own
   with the tag and its target's frame while the target waits
@@ -907,6 +925,10 @@ descriptor set 0:
 | 1 | the results, laid out as an `Array` of the result type |
 | 2 and up | each `read` array's elements, in parameter order |
 
+A record parameter is each scalar and array it holds, in field order, as a
+parameter of its own (`verdict::leaves`), so a kernel reads a record of arrays
+by its fields and its projections.
+
 A host proves nothing of what it passes, so a kernel that assumes a fact of its
 arguments has no entry point and runs only as a callee: one with a `where`
 clause on a parameter or on a parameter's type, and a private one whose
@@ -934,13 +956,13 @@ passed on and a function a lambda captured, each known at the call
 (`core::Target`): `spirv::function` writes one function per target. `reduce`
 gives a lane to each full run and folds the last run and the answers on the CPU.
 
-`fill(n, f)` on a `std/gpu` device calls the intrinsic `runLanes(n, f)`, or
+`fill(n, f)` on a `std/gpu` device calls the intrinsic `runLanes(n, keep, f)`, or
 `runFloatLanes` where the device may compute `Float32`, and each `f` gives an
 instance of its own. The emitter writes that function as a module of
 one kernel into the data segment (`spirv::called`). The captures come before the
 lane, as a lambda's lifted function takes them. The program calls the import
-`vyrn_gpu.hostLanes(code, size, spans, count, groups)` with the address and the
-length of each binding. The host answers 1 where a device ran it. On 0 the
+`vyrn_gpu.hostLanes(code, size, spans, count, groups, how)` with the address and the
+length of each binding, bit 0 of `how` being `keep`. The host answers 1 where a device ran it. On 0 the
 intrinsic answers an empty array. `Gpu.open()` and `FloatGpu.open()` run a kernel
 of one lane and answer `None` on it, so a program knows before its first fill.
 
@@ -950,7 +972,7 @@ in, writes no result and sets the last slot. The intrinsic then answers an empty
 array too, and `fill` runs the lanes in order on the CPU, so the first that fails
 prints its message there. Where none fails, the device was lost, and `fill`
 panics with that. What is left is refused by `spirv::called`: a value that is no
-integer, `Bool`, `Float32` or `read` array of one, a `Float32` in `runLanes`, and
+integer, `Bool`, `Float32` or `read` array or record of them, a `Float32` in `runLanes`, and
 an operation a GPU rounds in its own way. Only the emitter knows which function a call hands on, so
 `vyrn check` emits a program with a `main` that uses `std/gpu`. A library with
 none and the editor show no such refusal.
@@ -962,6 +984,35 @@ needs a Vulkan SDK or a GPU. A device it cannot use, a module it may not run
 there and a failure at any step are each an answer of 0. It keeps up to 64
 kernels ready, by their bytes. A worker of `std/par`, a generator and the
 browser shim answer 0.
+
+A `DeviceArray` is a record of one `Array`, whose block in the program's memory
+stays where it is. The host holds a buffer of the device under the block's
+address (`gpu.c`, `held`), and a run binds that buffer where a span has the
+address of one, with no copy. `keep` runs the lanes with `keep` set, and the
+elements are then on the device alone. The array's header says so: a length of 0
+and a capacity of the count below zero. So `a[i]` fails its bound and nothing
+else asks where an array is; `at` then calls `hostHome`, which fills the block,
+and the header is an ordinary one from there on. The buffer stays, so the next
+kernel still copies nothing. A release calls `hostDrop`. An address names a
+buffer whoever chose it, so an allocator other than the runtime's can place these
+blocks. In a kernel every array is on the device, so the checks of `at` are
+constants there. A worker has none of the buffers: a job that reads such an
+array fails, and the program runs it itself, as any job that fails.
+
+A `parallel` loop whose device may be a `std/gpu` one is a kernel too
+(`spirv::turns`): its body as the threads' function has it (`lanes::outline`),
+with each capture a leaf of a parameter. It has no result binding. An array the
+turns write is bound for writing, the host copies it in, and copies it back if no
+lane failed; bit `b` of `how` names binding `b`. The proof that no two turns
+write one element is the threads' (`Raises::Lane`), so the kernel needs no
+barrier. `lanes::Devices` finds the loops: those whose `lanes` call may reach the
+intrinsic `laneTurns` or `floatLaneTurns`, which `Turns.jobs` carries as -1 or -2
+(`Fn_::on_device`). What a thread cannot have, a loop runs in order; what a GPU
+cannot have is refused, because nothing falls back in silence.
+
+`vyrn why --cost` follows each lambda to the intrinsic (`vyrn-lower/src/sends.rs`)
+and names the arrays a run copies: those of a call's lambdas, and those a callee
+hands on. An array is held where its type's release calls `arrayForget`.
 
 `vyrn-cli/tests/spirv.rs` runs each kernel of
 `tests/spirv/kernels.vyrn` on every Vulkan device of the machine and compares
@@ -1269,6 +1320,44 @@ block of any type. `blockMoved` runs the copy walk of the type in
 allocates nothing, so a type that copies also crosses. The import names are
 `direct::PAR_HOST` and the exports `direct::PAR_EXPORTS`; the hosts are
 `vyrn_cli::workers` and the `VYRN_PAR` part of `wasi_host.c`.
+
+A `parallel` loop is a `St::Loop` whose `lanes` names the turn, the counter, the
+count and the most threads. `vyrn_lower::lanes` states a `Raises::Lane` row
+before each access of an array the turns write, and the program is refused if
+one is kept. A `Raises::Near` row bounds each read of another array; a kept one
+refuses nothing. `lanes::outline` makes the loop a body of its own, and
+`direct::turns` emits three functions for it: the loop, the one that shares the
+turns out, and the job. The emitter writes these images part by part, because an
+image holds only a run's own elements of a written array, and `std/turns` sends
+them. The size word of an image's first block is 0xFFFFFFFF, which no block has,
+so `parRun` tells it from one of a closure. A run that no worker finished runs in
+the program, in its order among the runs, so the first trap is the loop's.
+
+If a loop's function reaches no allocator, no host call and no function that
+calls itself, its turns need no images. `Module::share` finds that out in the
+finished module, with the most stack a turn takes, and `hostTurns` then runs the
+turns on threads in the program's memory. A thread has an instance of its own,
+whose globals are its own and whose stack lies below the program's. Natively that is a
+copy of the instance's struct. Under `vyrn run` it is an instance on an engine
+whose memories `lanes::Aimed` makes, which point at the program's. A trap is
+written through the runtime's own bytes, so a thread that traps calls `hostHalt`
+first, which lets one through at a time, and the host keeps the text of the
+earliest turn. The host takes the images' way instead where the instance outlives a trap
+and a turn may trap, because later turns' writes would stay.
+
+`vyrn_lower::totals` finds the places that turns only update. A single integer
+moves into an array of one element before the loop and back after it, so every
+later step sees only arrays. If the rows of a total's array are all proved, it is
+an ordinary written array. Otherwise its `lanes::Part` names the operator. The
+thread that reached the loop updates the array itself, and each other thread
+updates a slot on the program's heap that starts at the operator's neutral
+value: 0, or all ones for `&`. The slots are joined to the array after
+`hostTurns`, and so are the answers of worker images. A total that every update
+joins one literal to (`Total::steady`) needs no slot.
+
+`claim(xs, i)` of `std/kernels` (`Spec::Claims`) names an array whose elements a
+turn stores with no `Raises::Lane` row. Its `lanes::Part` is `open` and has no
+span, so such a loop runs in place or in order, never on worker images.
 
 ## Switches for diagnosis
 

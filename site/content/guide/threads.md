@@ -1,33 +1,52 @@
 ---
 title: "Work on every CPU"
-description: "Spread a slow, pure function over the CPU's threads. The program prints what it would print on one."
+description: "Run a function for each element of an array on all CPU threads."
 group: "Speed"
 order: 2
 ---
 
 ## Map over threads {#map}
 
-`parMap` calls a function for each element, on several threads, and returns the answers in order. `parReduce` folds them.
-
 [threads](../../guide/threads.vyrn)
 
-```
+1. `fn primesFrom` Counts the primes among a thousand numbers.
+2. `starts.push` One element for each job.
+3. `parMap(starts, primesFrom)` Calls the function for each element, on several threads. The results have the order of `starts`.
+4. `parReduce(` Adds them up.
+
+[The elements are divided between the threads](../../pictures.von#par-map)
+
+```console
 $ vyrn run site/guide/threads.vyrn
 primes below 100000: 9592
 ```
 
-`parFilter` keeps some elements, `parRuns` hands over whole runs of them, and `par(a, b)` makes two calls at once. All are in [std/par](/docs/std/par.html).
+[std/par](/docs/std/par.html) has three more forms:
+
+| Function | Use |
+| --- | --- |
+| `parFilter` | keep some of the elements |
+| `parRuns` | pass a whole slice to each call |
+| `par(a, b)` | two different calls |
 
 ## What a job may do {#pure}
 
-A job computes and returns. It may not print, read a file or change module state, and the compiler refuses one that does, naming the call that is at fault. So no lock is needed, and two runs give the same answer.
+The compiler checks what a job does:
 
-If a job traps, the program reports the same trap as on one thread: the first in the order of the elements.
+| A job can | A compile error |
+| --- | --- |
+| compute | print |
+| allocate | read a file |
+| trap | change module state |
+
+The message names the call that is not allowed. The results do not depend on the number of threads.
+
+If several jobs trap, the program ends with the trap of the first one in the order of the elements.
 
 ## When it helps {#cost}
 
-Threads share no memory. What a job reads is copied to its thread and its answer is copied back, so a job must cost more than the copy. Adding up an array is faster in a plain loop. Give each job a large piece, such as a thousand numbers.
+The arguments of a job are copied to its thread, and the result is copied back. A job has to take longer than that copy to be worth a thread. Adding up an array takes less time in a plain loop.
 
-`workers()` says how many threads there are. `VYRN_WORKERS=4` sets the number. In a browser page there is one, and the same program runs in place.
-
-Threads are for computing. To wait for several timers or requests at once, use [tasks](/guide/tasks.html).
+- `workers()` returns the number of threads.
+- The environment variable `VYRN_WORKERS` sets it.
+- In a browser it is 1, and the jobs run one after another.

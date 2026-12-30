@@ -1,0 +1,12 @@
+fn twice() -> Int64 {
+    let names = ["Ada"]
+    let mut more = names.copy()
+    let mut most = more.copy()
+    most.push("Grace")
+    more.push("Edsger")
+    return names.length + more.length + most.length
+}
+
+fn main() -> Int64 {
+    return twice()
+}

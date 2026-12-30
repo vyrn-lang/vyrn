@@ -1,5 +1,4 @@
-// A stream makes its elements one at a time. `naturals` never ends, and the
-// loop asks it for five.
+import { print } from "std/io"
 import { Cursor, cursorGet, cursorSet, unfold, take } from "std/stream"
 
 fn naturals(c: Cursor) -> Option<Int64> {
@@ -8,11 +7,10 @@ fn naturals(c: Cursor) -> Option<Int64> {
     return Some(n)
 }
 
-export fn demo() -> String {
-    let squares = unfold(1, naturals).map(n -> n * n).filter(n -> n % 2 == 1)
-    let mut out: Array<String> = []
-    for n in take(squares, 5) {
-        out.push(n.toString())
+fn main() -> Int64 {
+    let odd = unfold(1, naturals).map(n -> n * n).filter(n -> n % 2 == 1)
+    for n in take(odd, 3) {
+        print(n)
     }
-    return String.join(out, " ")
+    return 0
 }

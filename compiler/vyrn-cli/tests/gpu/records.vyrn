@@ -1,0 +1,41 @@
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+
+type Shade = { by: Int32, on: Bool }
+
+/// A view of an array that starts elsewhere: a kernel reads it by its projection.
+type Window = { shade: Shade, xs: Array<Int64>, few: Array<UInt8, 3>, start: Int64 }
+
+impl Index for Window {
+    fn at(read self, i: Int64) -> read Int64 {
+        return self.xs[self.start + i]
+    }
+}
+
+fn lit(shade: Shade, x: Int64) -> Int64 {
+    return if shade.on { x + Int64(shade.by) } else { x }
+}
+
+/// Takes the record whole and hands on a record inside it.
+fn seen(w: Window, i: Int64) -> Int64 {
+    let few = w.few
+    return lit(w.shade, w[i]) * 1000 + Int64(few[i % few.length]) + w.xs.length
+}
+
+fn main() -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    let w = Window { shade: Shade { by: -7, on: true }, xs: [3, 5, 8, 13, 21], few: [1, 2, 250], start: 2 }
+    for x in dev.fill(3, i -> seen(w, i)) {
+        print("\{x}")
+    }
+    let at = 1
+    for x in dev.fill(3, i -> w[i] * 2 + w.start + at) {
+        print("\{x}")
+    }
+    // The last lane reads past the end.
+    for x in dev.fill(4, i -> w[i]) {
+        print("\{x}")
+    }
+    return 0
+}

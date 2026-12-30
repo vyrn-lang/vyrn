@@ -8,7 +8,8 @@ import { theme } from "std/theme"
 props {
     /// The accessible name of the place where messages appear.
     label: String = "Notifications",
-    /// The corner of the window. `start` is the left one where text runs to the right.
+    /// The corner of the window. `start` is the left side in languages written from left
+    /// to right.
     corner: Corner = "bottom-end",
     /// The key that moves the focus here.
     hotkey: String = "F8",

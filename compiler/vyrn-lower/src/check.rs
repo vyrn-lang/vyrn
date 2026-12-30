@@ -25,6 +25,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use crate::lanes::{Nest, Reads, Windows};
 use vyrn_frontend::ast::{BinOp, Capability, Function, Type, TypeDecl};
 use vyrn_frontend::prelude::{self, Indexes, Role};
 use vyrn_frontend::trap::Rule;
@@ -72,12 +73,18 @@ pub struct Types<'a> {
 
 /// Inserts the check rows of `body` and of every lambda body it holds.
 pub fn state(body: &mut Body, tys: &Types<'_>) {
+    // Only a `Lanes` loop asks what a name reads.
+    let lanes = vyrn_frontend::core::rows(&body.stmts)
+        .any(|(s, _)| matches!(s, St::Loop { lanes: Some(_), .. }));
+    let reads = lanes.then(|| crate::lanes::reads(body)).unwrap_or_default();
     let mut stmts = std::mem::take(&mut body.stmts);
     let mut lines = BTreeMap::new();
     let none = BTreeSet::new();
     let exits = Exits {
         broken: &none,
         continued: &none,
+        lanes: None,
+        reads: &reads,
     };
     let mut moves = Moves::new();
     let mut fresh = Vec::new();
@@ -164,8 +171,17 @@ fn list(
             }
             _ => 0,
         };
+        let lanes: Vec<_> = (exits.lanes.iter())
+            .flat_map(|n| n.each())
+            .flat_map(|w| guards.iter().map(move |(_, g)| (w, g)))
+            .filter_map(|(w, g)| match g {
+                Guard::Index(base, i) => w.guard(body, base, i),
+                _ => None,
+            })
+            .collect();
         let guards = (guards.into_iter())
             .map(|(r, g)| (Raises::Row(r), g))
+            .chain(lanes)
             .chain(ruled.map(|g| (ruling(body, tys, &g), g)))
             .chain(returned.into_iter().flatten());
         let span = s.span(&body.names);
@@ -183,9 +199,22 @@ fn list(
             St::Loop { body: b, .. } if depends => looped(b, &after),
             _ => Names::new(),
         };
+        let windows = match &s {
+            St::Loop {
+                body: b,
+                lanes: Some(l),
+                ..
+            } => Some(Nest {
+                windows: Windows::of(body, exits.reads, *l, b),
+                outer: exits.lanes,
+            }),
+            _ => None,
+        };
         let inner = Exits {
             broken: &after,
             continued: &head,
+            lanes: windows.as_ref().or(exits.lanes),
+            reads: exits.reads,
         };
         match &mut s {
             St::If { then, els, .. } => {
@@ -299,6 +328,10 @@ fn moved(body: &Body, s: &St, moves: &mut Moves) {
 struct Exits<'a> {
     broken: &'a Names,
     continued: &'a Names,
+    /// The arrays the turns of an enclosing `Lanes` loop write.
+    lanes: Option<&'a Nest<'a>>,
+    /// The place each name reads, where the frame has a `Lanes` loop.
+    reads: &'a Reads,
 }
 
 /// The names live before `s`, where `after` is live after it: read on some
@@ -343,10 +376,13 @@ fn live_list(ss: &[St], after: &Names, exits: &Exits<'_>) -> Names {
 /// within as many turns as the body has names.
 fn looped(b: &[St], after: &Names) -> Names {
     let mut head = Names::new();
+    let reads = Reads::new();
     loop {
         let exits = Exits {
             broken: after,
             continued: &head,
+            lanes: None,
+            reads: &reads,
         };
         let mut next = live_list(b, &head, &exits);
         next.extend(head.iter().copied());
@@ -579,13 +615,15 @@ fn clause_check(body: &Body, value: Option<&Val>) -> Guard {
 fn rhs_guards(body: &Body, tys: &Types<'_>, rhs: &Rhs, out: &mut Vec<(Rule, Guard)>) {
     match rhs {
         Rhs::Read(p) | Rhs::Take(p) => place_guards(body, tys, p, out),
-        Rhs::Call { callee, args, .. } => {
+        Rhs::Call {
+            callee, args, ret, ..
+        } => {
             for (a, _) in args {
                 if let Arg::Place(p) = a {
                     place_guards(body, tys, p, out);
                 }
             }
-            call_guards(callee, args, out);
+            call_guards(body, tys, callee, args, ret.as_ref(), out);
         }
         Rhs::Prim(Op::Bin(op), vs, ty) => {
             if let ([l, r], Some(ty)) = (vs.as_slice(), ty) {
@@ -673,7 +711,14 @@ fn clause_guards(
 }
 
 /// The checks of a builtin that indexes its receiver.
-fn call_guards(callee: &str, args: &[(Arg, Capability)], out: &mut Vec<(Rule, Guard)>) {
+fn call_guards(
+    body: &Body,
+    tys: &Types<'_>,
+    callee: &str,
+    args: &[(Arg, Capability)],
+    ret: Option<&Type>,
+    out: &mut Vec<(Rule, Guard)>,
+) {
     let base = |a: &Arg| match a {
         Arg::Place(p) => Some(p.clone()),
         Arg::Val(Val::Name(n)) => Some(Place::Name(*n)),
@@ -694,8 +739,30 @@ fn call_guards(callee: &str, args: &[(Arg, Capability)], out: &mut Vec<(Rule, Gu
                 out.push((Rule::StringIndex, Guard::Range(s, a, b)));
             }
         }
-        (Indexes::Lanes(n), [(r, _), (i, _), ..]) => {
-            if let (Some(p), Some(i)) = (base(r), val(i)) {
+        // A literal lane the vector has needs no check.
+        (Indexes::Lane, [(v, _), (i, _), ..]) => {
+            let ty = match v {
+                Arg::Val(Val::Name(v)) => &body.names[v.index()].ty,
+                Arg::Place(p) if let Some(t) = place_ty(body, tys, p) => &t.clone(),
+                _ => return,
+            };
+            let n = vyrn_frontend::types::resolve(ty, tys.decls).lanes();
+            match (val(i), n) {
+                (Some(Val::Lit(vyrn_frontend::core::Lit::Int(k))), Some((n, _)))
+                    if (0..i64::from(n)).contains(&k) => {}
+                (Some(i), Some((n, _))) => out.push((Rule::ArrayIndex, Guard::Below(i, n))),
+                _ => {}
+            }
+        }
+        // The vector is what a load gives or what a store takes last.
+        (Indexes::Lanes, [(r, _), (i, _), rest @ ..]) => {
+            let vec = match rest {
+                [(Arg::Val(Val::Name(v)), _)] => Some(&body.names[v.index()].ty),
+                _ => ret,
+            };
+            let n = vec.and_then(|t| Some(vyrn_frontend::types::resolve(t, tys.decls).lanes()?.0));
+            if let (Some(p), Some(i), Some(n)) = (base(r), val(i), n) {
+                let n = n as i64;
                 out.push((Rule::ArrayIndex, Guard::Span(p, i, n)));
             }
         }
@@ -713,7 +780,7 @@ fn prim_guards(op: BinOp, l: &Val, r: &Val, ty: &Type, out: &mut Vec<(Rule, Guar
             Rule::DivZero | Rule::RemZero => Guard::NonZero(r.clone()),
             // Only a signed type has a minimum whose negation overflows.
             Rule::DivOverflow if signed => Guard::NoOverflow(l.clone(), r.clone(), bits),
-            Rule::ShiftRange => Guard::Shift(r.clone(), bits),
+            Rule::ShiftRange => Guard::Below(r.clone(), bits),
             _ => continue,
         };
         out.push((rule, guard));

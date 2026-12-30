@@ -50,29 +50,6 @@ export type El = { export tag: String, export attrs: Array<Attr>, export kids: A
 /// `Empty` renders as nothing.
 export type Html = Empty | Text | Raw | El
 
-/// Written out because `Html` reaches itself through `El`, and the structural
-/// copy has no bottom to stop at.
-impl Copy for Html {
-    fn copy(self) -> Html {
-        return match self {
-            Empty => Empty,
-            Text(s) => Text(s.copy()),
-            Raw(s) => Raw(s.copy()),
-            El(tag, attrs, kids) => El(tag.copy(), attrs.copy(), copyHtmlArray(kids)),
-        }
-    }
-}
-
-/// Exported because `ks.copy()` cannot be written for this element type: a
-/// declared `Copy` answers for the whole value, not a part of one.
-export fn copyHtmlArray(ks: Array<Html>) -> Array<Html> {
-    let mut out: Array<Html> = []
-    for k in ks {
-        out.push(k.copy())
-    }
-    return out
-}
-
 // Every constructor takes its arguments by `consume`: the node holds them and
 // outlives the call. A caller holding a borrow passes `.copy()`.
 

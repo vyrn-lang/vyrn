@@ -1,0 +1,9 @@
+import { List } from "std/logic"
+fn odd<V>(xs: List<V>, ys: List<V>) -> Prop {
+    return xs != ys
+}
+fn f(xs: modify Array<Int64>) -> Unit where odd(xs, old(xs)) {
+} proof {
+    case result => omega
+}
+fn main() -> Int64 { return 0 }

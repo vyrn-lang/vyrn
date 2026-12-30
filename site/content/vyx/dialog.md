@@ -1,23 +1,23 @@
 ---
 title: "Dialog"
-description: "A window over the page that holds focus until the reader closes it, opened by a button and with no script of its own."
+description: "A modal window that is opened by a button and closed with Escape or a button."
 group: "Actions"
 order: 5
 ---
 
 ## Example {#example}
 
-The button names the dialog by its id.
+`DialogButton` opens the dialog with the id in its `dialog` prop. No event handler is needed.
 
 [DeleteDialog](../../demos/DeleteDialog.vyx)
 
 ## What the browser does {#native}
 
-The dialog is a `<dialog>` opened as a modal. The browser keeps focus inside it, makes the page behind it inert, closes it on Escape and gives focus back to the button. Nothing is written on `<body>`, so no scroll lock can stay behind.
+The component is a `<dialog>` element, opened as a modal. The browser keeps the focus inside, blocks clicks on the page behind it, closes it on Escape and returns the focus to the button.
 
 ## Props {#props}
 
-The heading of a dialog is its accessible name, so `label` is required.
+`label` is the heading of the dialog and its name for a screen reader. It is required.
 
 [Dialog](../../../std/uikit/Dialog.vyx)
 
@@ -25,7 +25,7 @@ The heading of a dialog is its accessible name, so `label` is required.
 
 ## Without styles {#base}
 
-The same dialog for your own styles. The slot `close` takes a button of your own in place of the one it writes.
+In the unstyled version, the slot `close` replaces the close button.
 
 [Dialog](../../../std/components/Dialog.vyx)
 

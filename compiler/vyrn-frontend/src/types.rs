@@ -66,26 +66,16 @@ pub fn numeric_conv_target(name: &str) -> Option<Type> {
     }
 }
 
-/// `I32x4`'s lane type. Signed: the lane type, not the operation, picks the
-/// signed form of each wasm `min`/`max`/comparison pair.
+/// `Int32`.
 pub const INT32: Type = Type::IntN {
     bits: 32,
     signed: true,
 };
 
-/// The lane `v.lane(k)` reads, or `None` when `k` is not a compile-time constant
-/// in `0..lanes`. The checker refuses `None`, so no backend emits a bounds
-/// check.
-pub fn const_lane(idx: &Expr, lanes: i64) -> Option<u8> {
-    match crate::consteval::eval(idx, &HashMap::new()) {
-        Some(crate::consteval::ConstVal::Int(k)) if k >= 0 && k < lanes => Some(k as u8),
-        _ => None,
-    }
-}
-
 /// The key a type has as a protocol-impl target, or `None` for a structural
 /// type. A generic type keys on its constructor alone, so one impl serves every
-/// instance and two impls for one constructor collide.
+/// instance and two impls for one constructor collide. A tuple keys on how many
+/// parts it has; only an implied impl ([`crate::implied`]) is for one.
 pub fn type_key(ty: &Type) -> Option<std::borrow::Cow<'_, str>> {
     use std::borrow::Cow::Borrowed;
     match ty {
@@ -93,7 +83,9 @@ pub fn type_key(ty: &Type) -> Option<std::borrow::Cow<'_, str>> {
         Type::Named(n) | Type::App(Head::Decl(n), _) => Some(Borrowed(n)),
         t if t.is_numeric() => built_in_key(t).map(Borrowed),
         Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name.into()),
-        Type::App(Head::Intrinsic(k), _) if k.keys_impls() => Some(Borrowed(k.name())),
+        Type::App(Head::Intrinsic(k), _) if k.keys_impls() => Some(Borrowed(k.key())),
+        // No declaration's name starts with a parenthesis.
+        Type::Record(fs) if crate::ast::positional(fs) => Some(format!("({})", fs.len()).into()),
         _ => None,
     }
 }
@@ -144,7 +136,7 @@ pub fn built_in_key(ty: &Type) -> Option<&'static str> {
         Type::Int => "Int64",
         Type::Float => "Float64",
         Type::Float32 => "Float32",
-        Type::App(Head::Intrinsic(k), _) if k.lanes().is_some() => k.name(),
+        Type::App(Head::Intrinsic(Intrinsic::Simd), _) => "Simd",
         Type::Logger => "Logger",
         Type::App(Head::Intrinsic(Intrinsic::Stream), _) => "Stream",
         Type::App(Head::Intrinsic(Intrinsic::Task), _) => "Task",
@@ -412,7 +404,7 @@ impl Impls {
     pub fn static_member(&self, b: &Bound, name: &str) -> Option<String> {
         let key = match b {
             Bound::Type(ty) => type_key(ty)?,
-            Bound::Ctor(c) => type_key(&Type::App(c.head.clone(), Vec::new()))?
+            Bound::Ctor(c) => type_key(&Type::App(c.head.clone(), crate::ast::Args::NONE))?
                 .into_owned()
                 .into(),
             _ => return None,
@@ -525,10 +517,12 @@ pub fn renders(t: &Type) -> bool {
 }
 
 /// The refusal of `shown` at `t`, a type that does not render.
-pub fn needs_show(shown: &str, t: &Type) -> crate::rules::Rule {
+/// `hidden` where the code read may not read each field of `lacks`.
+pub fn needs_show(shown: &str, t: &Type, lacks: &Type, hidden: bool) -> crate::rules::Rule {
     use crate::rules::{rule, DeclName};
     let (shown, found) = (DeclName(shown), t);
-    match show_key(t) {
+    match show_key(lacks) {
+        Some(key) if hidden => rule!(NeedsShowHidden, shown, found, key = DeclName(&key)),
         Some(key) => rule!(NeedsShowImpl, shown, found, key = DeclName(&key)),
         None => rule!(NeedsShow, shown, found),
     }
@@ -538,7 +532,7 @@ pub fn needs_show(shown: &str, t: &Type) -> crate::rules::Rule {
 /// type has no spelling at the call site, so it gets no hint.
 pub fn show_key(t: &Type) -> Option<String> {
     type_key(t)
-        .filter(|k| !k.contains('$'))
+        .filter(|k| !k.contains(['$', '(']))
         .map(std::borrow::Cow::into_owned)
 }
 
@@ -580,17 +574,33 @@ pub fn iterate_impl<'a>(
     ))
 }
 
+/// The flattened `turns` and `jobs` of the `impl Lanes` of `ty`: a `for` over such a value
+/// counts its turns, which may run at once.
+pub fn lanes_impl<'a>(impls: &'a Impls, ty: &Type) -> Option<(&'a ImplBlock, [String; 2])> {
+    use crate::prelude::Role::Lanes;
+    let key = type_key(ty)?;
+    let imp = impls.get(Lanes.name(), &key)?;
+    let has = |i| imp.methods.iter().any(|m| m.name == Lanes.member(i));
+    let name = |i| impl_method_name(Lanes.name(), &key, Lanes.member(i));
+    (has(0) && has(1)).then(|| (imp, [name(0), name(1)]))
+}
+
 /// The first answer of `f` to a receiver and an operand as written, else with
 /// either read as its base: a value of a refinement type counts as one of its
-/// base, as it does at a parameter.
-fn first_reading<T>(
+/// base, as it does at a parameter. A type that names a tuple is its own type,
+/// as any record's is.
+pub(crate) fn first_reading<T>(
     recv: &Type,
     operand: &Type,
     decls: &dyn Decls,
     f: impl Fn(&Type, &Type) -> Option<T>,
 ) -> Option<T> {
     f(recv, operand).or_else(|| {
-        let (r, o) = (resolved(recv, decls), resolved(operand, decls));
+        let read = |t| match resolved(t, decls) {
+            b if matches!(*b, Type::Record(_)) => Cow::Borrowed(t),
+            b => b,
+        };
+        let (r, o) = (read(recv), read(operand));
         (f(recv, &o))
             .or_else(|| f(&r, operand))
             .or_else(|| f(&r, &o))
@@ -1488,6 +1498,84 @@ pub fn names_type(of: &TypeDecl, name: &str, types: &dyn Decls) -> bool {
     seen.iter().any(|s| s == name)
 }
 
+/// Where the declaration `d` holds itself, through any types, at an argument
+/// that grows, so that reading its fields never ends: the field, the type in it
+/// that grows and the parameter it grows from. `type N<T> = { v: T, next:
+/// Option<N<(T, T)>> }` does so, and `V<N + 1>` inside `V<N>`.
+///
+/// A parameter written in an argument leads to the parameter that the argument
+/// gives, and the step grows where the argument is more than the parameter
+/// alone. The walk ends unless a growing step lies on a cycle (Kennedy and
+/// Pierce, "On Decidability of Nominal Subtyping with Variance", 2007).
+pub fn grows<'a>(
+    d: &'a TypeDecl,
+    types: &'a dyn Decls,
+) -> Option<(Option<&'a str>, Type, &'a str)> {
+    let held = |field: Option<&'a str>, ty: &'a Type| {
+        let mut found = None;
+        steps(d, ty, &mut |i, app, j, grows| {
+            if grows && found.is_none() && leads(types, (decl_name(app), j), (&d.name, i)) {
+                found = Some((field, app.clone(), d.type_params[i].name.as_str()));
+            }
+        });
+        found
+    };
+    match &d.base {
+        Type::Record(fs) => fs.iter().find_map(|f| held(Some(&f.name), &f.ty)),
+        base => held(None, base),
+    }
+}
+
+/// Calls `f` for each parameter of `d` written in an argument of a declared
+/// type inside `ty`: the parameter's index, the type applied, the argument's
+/// index, and whether the argument is more than the parameter alone.
+fn steps(d: &TypeDecl, ty: &Type, f: &mut dyn FnMut(usize, &Type, usize, bool)) {
+    if d.type_params.is_empty() {
+        return;
+    }
+    let at = |p: &str| d.type_params.iter().position(|q| q.name == p);
+    walk_type(ty, &mut |app| {
+        let Type::App(Head::Decl(_), args) = app else {
+            return;
+        };
+        for (j, arg) in args.iter().enumerate() {
+            match arg {
+                Arg::Type(arg) => walk_type(arg, &mut |t| {
+                    let Type::Param(p) = t else { return };
+                    if let Some(i) = at(p) {
+                        f(i, app, j, !matches!(arg, Type::Param(_)));
+                    }
+                }),
+                Arg::Const(n) => n.each_param(&mut |p| {
+                    if let Some(i) = at(p) {
+                        f(i, app, j, n.as_param().is_none());
+                    }
+                }),
+                Arg::Bool(_) | Arg::Variant(..) => {}
+            }
+        }
+    });
+}
+
+/// Whether the parameter `from` of a declaration leads to `to`, by [`steps`].
+fn leads(types: &dyn Decls, from: (Option<&str>, usize), to: (&str, usize)) -> bool {
+    let Some(name) = from.0 else { return false };
+    let mut seen = vec![(name.to_string(), from.1)];
+    let mut at = 0;
+    while let Some((name, i)) = seen.get(at).cloned() {
+        if (name.as_str(), i) == to {
+            return true;
+        }
+        at += 1;
+        let Some(d) = types.decl(&name) else { continue };
+        steps(d, &d.base, &mut |k, app, j, _| {
+            let next = decl_name(app).map(|n| (n.to_string(), j));
+            seen.extend(next.filter(|n| k == i && !seen.contains(n)));
+        });
+    }
+    false
+}
+
 /// `ty` with each bare `Self` replaced by `by`: in a protocol member, `Self`
 /// is the implementing type.
 pub fn with_self(mut ty: Type, by: &Type) -> Type {
@@ -1709,9 +1797,9 @@ impl Ctor {
                         _ => None,
                     }))
                 }
-                _ => Type::App(self.head.clone(), all),
+                _ => Type::App(self.head.clone(), all.into()),
             },
-            _ => Type::App(self.head.clone(), all),
+            _ => Type::App(self.head.clone(), all.into()),
         }
     }
 }
@@ -1752,13 +1840,13 @@ impl std::fmt::Display for Ctor {
     /// Writes the constructor with its hole: `Result<_, E>`, or `F`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Head::Param(_) = self.head {
-            return Type::App(self.head.clone(), Vec::new()).fmt(f);
+            return Type::App(self.head.clone(), crate::ast::Args::NONE).fmt(f);
         }
         let hole = Arg::Type(Type::Named("_".into()));
         let mut all = self.before.clone();
         all.push(hole);
         all.extend(self.after.iter().cloned());
-        Type::App(self.head.clone(), all).fmt(f)
+        Type::App(self.head.clone(), all.into()).fmt(f)
     }
 }
 
@@ -1803,9 +1891,9 @@ pub fn substitute(ty: &Type, subst: &(impl Solution + ?Sized)) -> Type {
             match head {
                 Head::Param(f) => match subst.bound(f).as_deref() {
                     Some(Bound::Ctor(c)) => c.apply(args),
-                    _ => Type::App(head.clone(), args),
+                    _ => Type::App(head.clone(), args.into()),
                 },
-                _ => Type::App(head.clone(), args),
+                _ => Type::App(head.clone(), args.into()),
             }
         }
         Type::Record(fields) => Type::Record(
@@ -1953,8 +2041,8 @@ fn clause_fault(c: i128, d: &TypeDecl) -> Option<crate::rules::Rule> {
     }
 }
 
-/// The first [`const_fault`] of a constant argument in `ty`: an instance's
-/// type, whose constants a substitution folded.
+/// The first [`const_fault`] of a constant argument in `ty`, or the vector in
+/// it that is none: an instance's type, whose constants a substitution folded.
 pub fn type_const_fault(ty: &Type, types: &dyn Decls) -> Option<crate::rules::Rule> {
     let mut fault = None;
     walk_type(ty, &mut |t| {
@@ -1972,6 +2060,7 @@ pub fn type_const_fault(ty: &Type, types: &dyn Decls) -> Option<crate::rules::Ru
                 fault = const_fault(n, tp, types);
             }
         }
+        fault = fault.take().or_else(|| crate::vector::fault(t, types));
     });
     fault
 }
@@ -2135,7 +2224,7 @@ impl Decls for Read<'_> {
 /// other type.
 pub fn applied(ty: &Type) -> Option<(Head, Vec<Arg>)> {
     match ty {
-        Type::App(h, args) => Some((h.clone(), args.clone())),
+        Type::App(h, args) => Some((h.clone(), args.to_vec())),
         Type::Enum(vs) => {
             let s = crate::sums::of_variants(vs)?;
             let args = s.args(vs).map(|t| Arg::Type(t.clone()));
@@ -2339,6 +2428,11 @@ pub fn decl_name(ty: &Type) -> Option<&str> {
     }
 }
 
+/// Whether `ty` names a declaration with a `where` rule, at any type arguments.
+pub fn ruled(ty: &Type, types: &dyn Decls) -> bool {
+    (decl_name(ty).and_then(|n| types.decl(n))).is_some_and(|d| d.predicate.is_some())
+}
+
 /// The name [`decl_name`]'s declaration has in its own module.
 pub fn written_name<'a>(ty: &'a Type, types: &'a dyn Decls) -> Option<&'a str> {
     let n = decl_name(ty)?;
@@ -2347,7 +2441,7 @@ pub fn written_name<'a>(ty: &'a Type, types: &'a dyn Decls) -> Option<&'a str> {
 
 /// The base of the declaration `ty` names, under its type arguments, where
 /// `wanted` answers for the base as declared.
-fn based(ty: &Type, types: &dyn Decls, wanted: impl Fn(&Type) -> bool) -> Option<Type> {
+pub fn based(ty: &Type, types: &dyn Decls, wanted: impl Fn(&Type) -> bool) -> Option<Type> {
     let d = types.decl(decl_name(ty)?).filter(|d| wanted(&d.base))?;
     let Type::App(_, args) = ty else {
         return Some(d.base.clone());
@@ -2403,7 +2497,11 @@ pub fn cases<'a>(ty: &'a Type, types: &'a dyn Decls) -> Option<Cow<'a, [Type]>> 
         }
     }
     let mut out = written_cases(ty, types)?;
-    out.sort_by(|a, b| decl_name(a).cmp(&decl_name(b)));
+    // The cases of an `any P` stay in the order they were added, so one more case moves no
+    // case a held value has.
+    if !(out.iter().filter_map(decl_name)).any(crate::any::is_case) {
+        out.sort_by(|a, b| decl_name(a).cmp(&decl_name(b)));
+    }
     let distinct = (out.windows(2)).all(|w| decl_name(&w[0]) != decl_name(&w[1]));
     distinct.then_some(Cow::Owned(out))
 }
@@ -2512,7 +2610,7 @@ pub fn one_union<'t>(
                 .collect();
             match args.is_empty() {
                 true => Type::Named(d.name.as_str().into()),
-                false => Type::App(Head::Decl(d.name.as_str().into()), args),
+                false => Type::App(Head::Decl(d.name.as_str().into()), args.into()),
             }
         });
         let u = whole.as_ref().unwrap_or(u);
@@ -2674,6 +2772,12 @@ pub fn canonical_union(ms: &[Type], types: &dyn Decls) -> Result<Type, UnionFaul
 /// `ty` with each union inside it replaced by its base, so no pass after the
 /// checker meets a type no declaration names.
 pub fn decay_unions(ty: &mut Type, types: &dyn Decls) {
+    // Most types hold none, and a walk that may write copies what a type shares.
+    let mut any = false;
+    walk_type(ty, &mut |t| any |= matches!(t, Type::Union(_)));
+    if !any {
+        return;
+    }
     walk_type_mut(ty, &mut |t| {
         if matches!(t, Type::Union(_)) && cases(t, types).is_none() {
             *t = resolve(t, types);
@@ -2831,38 +2935,12 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
             types,
         );
     }
-    // An alias with no `where` to one of these is interchangeable with its
-    // resolved form.
-    let transparent = |b: &Type| {
-        is_sum_alias(b)
-            || b.is_string()
-            || matches!(
-                b,
-                Type::Int
-                | Type::IntN { .. }
-                | Type::Float
-                | Type::Float32
-                | Type::Bool
-                | Type::App(Head::Intrinsic(Intrinsic::Map), _)
-                | Type::App(Head::Intrinsic(Intrinsic::Array), _)
-                | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _)
-                // A named function type is its structural form.
-                | Type::Fn(..)
-            )
-    };
-    if let Type::Named(n) = to {
-        if let Some(d) = types.decl(n) {
-            if d.predicate.is_none() && transparent(&d.base) {
-                return assignable_d(from, &d.base, width, depth + 1, types);
-            }
-        }
+    // An alias with no `where` is interchangeable with what it names.
+    if let Some(base) = aliased(to, types) {
+        return assignable_d(from, &base, width, depth + 1, types);
     }
-    if let Type::Named(n) = from {
-        if let Some(d) = types.decl(n) {
-            if d.predicate.is_none() && transparent(&d.base) {
-                return assignable_d(&d.base, to, width, depth + 1, types);
-            }
-        }
+    if let Some(base) = aliased(from, types) {
+        return assignable_d(&base, to, width, depth + 1, types);
     }
     // A named type decays to its base scalar, and a refinement to its base.
     if let Type::Named(n) = from {
@@ -2905,13 +2983,12 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
     {
         return na == nb && assignable_d(a, b, false, depth + 1, types);
     }
-    // A predicated named type admits only itself.
-    if let Type::Named(n) = to {
-        if let Some(d) = types.decl(n) {
-            if d.predicate.is_some() {
-                return matches!(from, Type::Named(m) if m == n);
-            }
-        }
+    if let (Some((a, na)), Some((b, nb))) = (crate::vector::of(from), crate::vector::of(to)) {
+        return na == nb && assignable_d(a, b, false, depth + 1, types);
+    }
+    // A type with a rule admits only itself, a generic one at arguments that fit.
+    if ruled(to, types) {
+        return decl_name(from) == decl_name(to);
     }
     // Width subtyping: every field `to` needs, with an assignable type, and
     // no other field below the top. A tuple is its parts, all of them.
@@ -2940,12 +3017,10 @@ pub fn coercible(from: &Type, to: &Type, types: &dyn Decls) -> bool {
     if assignable(from, to, types) {
         return true;
     }
-    if let Type::Named(n) = to {
-        if let Some(d) = types.decl(n) {
-            // No build checks a rule `proved` marks ([`TypeDecl::proved`]).
-            if d.predicate.is_some() && !d.proved {
-                return assignable(from, &d.base, types);
-            }
+    if let Some(d) = decl_name(to).and_then(|n| types.decl(n)) {
+        // No build checks a rule `proved` marks ([`TypeDecl::proved`]).
+        if d.predicate.is_some() && !d.proved {
+            return assignable(from, &resolved(to, types), types);
         }
     }
     false
@@ -3007,9 +3082,13 @@ fn normalize_in(t: &Type, types: &HashMap<String, TypeDecl>, inside: Option<&Ins
     }
 }
 
-/// Reduces `ty` to its structural form: a named type to its base, an
-/// application to its substituted base, a transformer to a `Record`, and
-/// `lazy T` to `fn() -> T`. An unknown name is `Unit`.
+/// Whether a `Map` holds each key of type `ty` behind its hash, eight bytes before it: a
+/// record or a union that is not its own bytes ([`key_packs`]).
+pub fn key_hashed(ty: &Type, types: &dyn Decls) -> bool {
+    let t = resolved(ty, types);
+    matches!(*t, Type::Record(_) | Type::Enum(_)) && key_packs(&t, types) != Some(true)
+}
+
 /// Whether a `Map` key of the resolved type `ty` is its bytes: integers,
 /// `Bool`, records of such and fieldless enums, which a map packs and hashes
 /// inline. Any other key is hashed and compared through its `Hashable` and
@@ -3026,6 +3105,9 @@ pub fn key_packs(ty: &Type, types: &dyn Decls) -> Option<bool> {
     }
 }
 
+/// Reduces `ty` to its structural form: a named type to its base, an
+/// application to its substituted base, a transformer to a `Record`, and
+/// `lazy T` to `fn() -> T`. An unknown name is `Unit`.
 pub fn resolve(ty: &Type, types: &dyn Decls) -> Type {
     resolved(ty, types).into_owned()
 }
@@ -3186,7 +3268,14 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
         // are not resolved, so `Field.ty` keeps the marker for the read, the
         // codec and reflection, which force it.
         Type::Lazy(inner) => Owned(Type::Fn(Vec::new(), inner.clone())),
-        other => Borrowed(other),
+        // A vector holds its lanes themselves, so one of `Whole` is one of `Int64`.
+        other => match crate::vector::of(other) {
+            Some((lane @ Type::Named(_), n)) => {
+                let lane = resolve_d(lane, types, depth + 1).into_owned();
+                Owned(crate::vector::with(lane, n.clone()))
+            }
+            _ => Borrowed(other),
+        },
     }
 }
 
@@ -3215,6 +3304,85 @@ pub fn result_payloads(ty: &Type) -> Option<(&Type, &Type)> {
 /// `type Maybe = Option<Int64>`.
 pub fn is_sum_alias(base: &Type) -> bool {
     matches!(base, Type::Enum(vs) if crate::sums::of_variants(vs).is_some())
+}
+
+/// Whether `d` is an alias with no `where`: of a scalar, a function type or a
+/// constructor the compiler supplies. A record or a union of its own is none.
+pub fn names(d: &TypeDecl) -> bool {
+    d.predicate.is_none()
+        && match &d.base {
+            Type::App(Head::Intrinsic(_), _) | Type::Fn(..) => true,
+            Type::Int | Type::IntN { .. } | Type::Float | Type::Float32 | Type::Bool => true,
+            b => is_sum_alias(b) || b.is_string(),
+        }
+}
+
+/// What `ty` names, where its declaration is an alias ([`names`]), applied to
+/// the arguments `ty` writes.
+pub fn aliased<'a>(ty: &'a Type, types: &'a dyn Decls) -> Option<Cow<'a, Type>> {
+    let d = types.decl(decl_name(ty)?).filter(|d| names(d))?;
+    Some(match ty {
+        Type::App(..) => resolved(ty, types),
+        _ => Cow::Borrowed(&d.base),
+    })
+}
+
+/// What `ty` names at the end of a chain of aliases, where it names one.
+pub fn chained(ty: &Type, types: &dyn Decls) -> Option<Type> {
+    let mut ty = Cow::Borrowed(ty);
+    let mut seen: Vec<String> = Vec::new();
+    while let Some(n) = decl_name(&ty).filter(|_| !ty.is_string()) {
+        // An alias that names itself ends at nothing.
+        if seen.iter().any(|s| s == n) {
+            return None;
+        }
+        seen.push(n.to_string());
+        let d = types.decl(n).filter(|d| d.predicate.is_none())?;
+        ty = Cow::Owned(based(&ty, types, |_| fits_kinds(d, &ty, types))?);
+        if names(d) {
+            return Some(ty.into_owned());
+        }
+    }
+    None
+}
+
+/// Whether `a` and `b` are one type, an alias being the type it names at any
+/// depth.
+pub fn same(a: &Type, b: &Type, types: &dyn Decls) -> bool {
+    same_in(a, b, types, &mut Vec::new())
+}
+
+/// [`same`] where `open` holds the pairs being compared: a recursive type meets
+/// its own pair again, and the parts beside it answer.
+fn same_in(a: &Type, b: &Type, types: &dyn Decls, open: &mut Vec<(Type, Type)>) -> bool {
+    if a == b || open.iter().any(|(x, y)| x == a && y == b) {
+        return true;
+    }
+    open.push((a.clone(), b.clone()));
+    let named = |t: &Type| chained(t, types).unwrap_or_else(|| t.clone());
+    let (a, b) = (named(a), named(b));
+    let shell = |t: &Type| {
+        let mut t = t.clone();
+        t.children_mut().for_each(|c| *c = Type::Err);
+        t
+    };
+    shell(&a) == shell(&b)
+        && (a.children().zip(b.children())).all(|(x, y)| same_in(x, y, types, open))
+}
+
+/// Whether each argument `ty` writes has the kind of the parameter of `d` it is
+/// for, a constant in the range of its type.
+pub fn fits_kinds(d: &TypeDecl, ty: &Type, types: &dyn Decls) -> bool {
+    let args: &[Arg] = match ty {
+        Type::App(_, args) => args,
+        _ => &[],
+    };
+    let fits = |(tp, a): (&crate::ast::TypeParam, &Arg)| match a {
+        Arg::Type(_) => tp.kind == crate::ast::Kind::Type,
+        Arg::Const(n) => tp.kind.int_type().is_some() && const_fault(n, tp, types).is_none(),
+        _ => false,
+    };
+    d.type_params.len() == args.len() && d.type_params.iter().zip(args).all(fits)
 }
 
 /// What a `lazy T` field defers, or `None` for a field not forced on read.

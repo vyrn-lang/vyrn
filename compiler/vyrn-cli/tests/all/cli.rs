@@ -40,12 +40,12 @@ fn help_prints_the_usage_screen_and_exits_zero() {
     }
 }
 
-/// `vyrn help check`, `vyrn check --help` and `vyrn check -h` print one command's
+/// `vyrn help fix`, `vyrn fix --help` and `vyrn fix -h` print one command's
 /// part of the usage screen.
 #[test]
 fn help_for_one_command_prints_its_row() {
-    for ask in [["help", "check"], ["check", "--help"], ["check", "-h"]] {
-        let out = vyrn().args(ask).output().expect("vyrn help check");
+    for ask in [["help", "fix"], ["fix", "--help"], ["fix", "-h"]] {
+        let out = vyrn().args(ask).output().expect("vyrn help fix");
         assert_eq!(
             out.status.code(),
             Some(0),
@@ -54,7 +54,7 @@ fn help_for_one_command_prints_its_row() {
         );
         assert_eq!(
             String::from_utf8_lossy(&out.stdout),
-            "  vyrn check [file.vyrn]\n      loads, checks and judges the program, runs every generator, and prints ok\n",
+            "  vyrn fix [file.vyrn]\n      applies the `.copy()` a move diagnostic names, in the file given; every other fix on the menu is a decision and is refused\n",
         );
     }
 }
@@ -304,4 +304,67 @@ fn main() -> Int64 {
         .expect("run vyrn");
     assert!(out.status.success(), "the program failed: {out:?}");
     assert_eq!(common::norm(&out.stdout), "3 3 100\n12 12 7\n");
+}
+
+/// `check --json` prints one array on stdout and nothing on stderr: every diagnostic
+/// with its rule and its edits, and an empty array for a program with none.
+#[test]
+fn check_json_prints_every_diagnostic_as_one_array() {
+    use vyrn_frontend::schema::{parse_json, Json};
+    let dir = common::scratch("check-json");
+    let check = |name: &str, source: &str| {
+        std::fs::write(dir.join(name), source).expect("write the program");
+        let args = ["check", name, "--json"];
+        let out = (vyrn().args(args).current_dir(&*dir).output()).expect("vyrn check --json");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{name}: stderr");
+        let text = String::from_utf8(out.stdout).expect("UTF-8");
+        let Json::Arr(rows) = parse_json(&text).expect("one JSON document") else {
+            panic!("an array:\n{text}")
+        };
+        (out.status.code(), rows)
+    };
+    let text = |row: &Json, key: &str| match row.get(key) {
+        Some(Json::Str(s)) => s.clone(),
+        other => panic!("`{key}` is a string: {other:?}"),
+    };
+    let number = |row: &Json, key: &str| match row.get(key) {
+        Some(Json::Num(n)) => *n,
+        other => panic!("`{key}` is a number: {other:?}"),
+    };
+
+    let (code, rows) = check("good.vyrn", "fn main() -> Int64 { return 0 }\n");
+    assert_eq!((code, rows.len()), (Some(0), 0));
+
+    let two = "fn main() -> Int64 {\n    let a: Int64 = \"a\"\n    return missing\n}\n";
+    let (code, rows) = check("bad.vyrn", two);
+    assert_eq!(code, Some(1));
+    let lines: Vec<f64> = rows.iter().map(|r| number(r, "line")).collect();
+    assert_eq!(lines, [2.0, 3.0]);
+    for r in &rows {
+        assert_eq!(
+            (text(r, "file").as_str(), text(r, "severity").as_str()),
+            ("bad.vyrn", "error")
+        );
+        assert!(!text(r, "rule").is_empty() && !text(r, "message").is_empty());
+    }
+
+    let moved = "type Person = { name: String }\n\
+        fn names(ps: read Array<Person>) -> Array<String> {\n\
+            let mut out: Array<String> = []\n\
+            for p in ps {\n\
+                out.push(p.name)\n\
+            }\n\
+            return out\n\
+        }\n\
+        fn main() -> Int64 { return names([]).length }\n";
+    let (code, rows) = check("moved.vyrn", moved);
+    assert_eq!(code, Some(1));
+    let Some(Json::Arr(edits)) = rows[0].get("edits") else {
+        panic!("`edits` is an array")
+    };
+    assert_eq!(text(&edits[0], "insert"), ".copy()");
+    let Some(Json::Arr(fixes)) = rows[0].get("fixes") else {
+        panic!("`fixes` is an array")
+    };
+    assert!(!fixes.is_empty() && !text(&rows[0], "message").contains("fix:"));
 }

@@ -55,8 +55,9 @@ use vyrn_frontend::ast::{
     BinOp, Bound, Capability, EnumVariant, FnId, Function, Program, Type, UnOp,
 };
 use vyrn_frontend::core::check::{
-    frames, guarantees, implications, opaques, requirements, Fact, Flow, Frame, Guarantee, Head,
-    Implied, Opaque, Operand, Requirement, Side, Stated, Term as Element, Word,
+    carries, frames, guarantees, implications, opaques, requirements, Carry, Ensures, Fact, Flow,
+    Frame, Guarantee, Head, Implied, Keyed, Opaque, Operand, Requirement, Side, Stated,
+    Term as Element, To, Word,
 };
 use vyrn_frontend::core::{Arg, Body, Callee, Ctor, Lit, Name, Op, Place, Rhs, St, Test, Val};
 use vyrn_frontend::diagnostics::Diagnostic;
@@ -106,6 +107,12 @@ pub(crate) struct Facts<'a> {
     at: HashMap<usize, Vec<(Vec<Bound>, usize)>>,
     /// What each summarized row's result holds.
     summaries: Vec<Vec<Fact>>,
+    /// Per function, the type arguments of each instance and what
+    /// [`Facts::passed_at`] answers of it.
+    passed: HashMap<usize, Vec<(Vec<Bound>, Vec<Carry>)>>,
+    /// The atoms a clause carries from an argument, over the argument as name
+    /// 0, by the type of the parameter that takes it.
+    keyed: Vec<(String, Keyed)>,
     /// Whether a clause or a promise states an opaque atom. Where none does,
     /// no row reads one, so a builtin's flow and a `Some` state none: in
     /// `examples/knucleotide.vyrn` they cost 5% of its placer's allocations.
@@ -132,6 +139,12 @@ struct Clauses {
     own: Vec<(Option<usize>, Stated)>,
     implied: Vec<Implied>,
     frames: Vec<Frame>,
+    /// What the result clause states of every element of the result
+    /// ([`Bounded::each`](vyrn_frontend::core::check::Bounded::each)).
+    each: Vec<(Opaque, usize)>,
+    /// What the result clause states at each key where an atom of the
+    /// arguments holds.
+    carries: Vec<Carry>,
 }
 
 /// `opaque`, the atoms `f`'s clauses state, with each result atom that calls
@@ -215,7 +228,8 @@ fn unfolded(
 }
 
 /// The summaries a judgment memo kept, by function and type arguments.
-pub(crate) type Served = Vec<(FnId, Vec<Bound>, Vec<Fact>)>;
+pub(crate) type Served = Vec<Row>;
+type Row = (FnId, Vec<Bound>, (Vec<Fact>, Vec<Carry>));
 
 /// One body the placer built: the instance of `program.functions[decl]` at
 /// `subst`, or a body no function declares where `decl` is `None`.
@@ -266,8 +280,22 @@ impl<'a> Facts<'a> {
                     false => Vec::new(),
                 },
                 frames: frames(f, decls, orders).unwrap_or_default(),
+                each: match says {
+                    true => (Ensures::bounded(f, decls, orders).iter())
+                        .filter_map(|q| q.each())
+                        .collect(),
+                    false => Vec::new(),
+                },
+                carries: match says {
+                    true => carries(f, decls, orders),
+                    false => Vec::new(),
+                },
             };
-            let states = !c.opaque.is_empty() || !c.implied.is_empty() || !c.frames.is_empty();
+            let states = !c.opaque.is_empty()
+                || !c.carries.is_empty()
+                || !c.implied.is_empty()
+                || !c.frames.is_empty()
+                || !c.each.is_empty();
             (!c.requires.is_empty() || !c.guarantees.is_empty() || states).then_some(c)
         };
         let clauses: HashMap<usize, Clauses> = (program.functions.iter().enumerate())
@@ -292,6 +320,13 @@ impl<'a> Facts<'a> {
             c.opaque.iter().for_each(|(_, s)| called(s, &mut named));
             let implied = c.implied.iter().flat_map(|i| i.when.iter().chain(&i.then));
             implied.for_each(|s| called(s, &mut named));
+            c.each.iter().for_each(|(o, _)| head(o, &mut named));
+            for c in &c.carries {
+                head(&c.from.atom, &mut named);
+                if let To::Holds(k) = &c.to {
+                    head(&k.atom, &mut named);
+                }
+            }
         }
         built.iter().for_each(|b| heads(b.body, &mut named));
         let promised = |b: &Body| b.promises.iter().any(|(_, p)| !p.opaque.is_empty());
@@ -308,28 +343,75 @@ impl<'a> Facts<'a> {
                 }
             });
         }
-        let states = |c: &Clauses| !c.opaque.is_empty() || !c.implied.is_empty();
+        let states = |c: &Clauses| {
+            !c.opaque.is_empty()
+                || !c.implied.is_empty()
+                || !c.each.is_empty()
+                || !c.carries.is_empty()
+        };
         let opaque = (clauses.iter()).any(|(i, c)| reached.contains(i) && states(c))
             || intrinsic.values().any(states)
             || built.iter().any(|b| promised(b.body));
         // Only an opaque atom reads what a store states, so a program with
-        // none parses no std/builtins.
+        // none parses no std/builtins, and one that calls no member with a
+        // clause parses no home.
         if opaque {
-            for m in prelude::METHODS {
-                // A row with a flow is judged by it ([`Judge::flows`]).
-                let read = prelude::flows(m.internal()).is_empty();
-                let f =
-                    prelude::method_decl(m.internal()).filter(|f| read && f.ret_clause.is_some());
+            let mut called: HashSet<&str> = HashSet::new();
+            built.iter().for_each(|b| members_in(b.body, &mut called));
+            // A row with a flow is judged by it ([`Judge::flows`]).
+            let read = |m: &&prelude::Method| {
+                called.contains(m.internal()) && prelude::flows(m.internal()).is_empty()
+            };
+            for m in prelude::METHODS.iter().filter(read) {
+                let f = prelude::method_decl(m.internal()).filter(|f| f.ret_clause.is_some());
                 if let Some(c) = f.and_then(stated) {
                     intrinsic.insert(m.internal().to_string(), c);
                 }
             }
-            let stores = (prelude::BUILT_IN.iter()).filter(|(p, _)| *p == STORE.name());
-            for (_, key) in stores {
-                let f = prelude::built_in_member(STORE.name(), key, STORE.member(0));
-                if let Some(c) = f.and_then(stated) {
-                    intrinsic.insert(store_name(key), c);
+            for role in [READ, STORE] {
+                let of = (prelude::BUILT_IN.iter()).filter(|(p, _)| *p == role.name());
+                for (_, key) in of {
+                    let f = prelude::built_in_member(role.name(), key, role.member(0));
+                    if let Some(c) = f.and_then(stated) {
+                        intrinsic.insert(place_name(role, key), c);
+                    }
                 }
+            }
+        }
+        let mut keyed: Vec<(String, Keyed)> = Vec::new();
+        let mut take = |f: &Function, c: &Clauses| {
+            let sides = |c: &'_ Carry| match &c.to {
+                To::Holds(to) => vec![c.from.clone(), to.clone()],
+                To::Element => vec![c.from.clone()],
+            };
+            for from in c.carries.iter().flat_map(sides) {
+                let Some([n]) = from
+                    .names()
+                    .as_deref()
+                    .map(|ns| <[Name; 1]>::try_from(ns).ok())
+                    .flatten()
+                else {
+                    continue;
+                };
+                let ty = match n.index() {
+                    0 => Some(&f.ret),
+                    i => f.params.get(i - 1).map(|p| &p.ty),
+                };
+                let key = ty.and_then(vyrn_frontend::types::home_key);
+                let from = from.map(&|_| Some(Operand::of(Val::Name(Name(0)))));
+                if let (Some(key), Some(from)) = (key, from) {
+                    add(&mut keyed, [(key.to_string(), from)]);
+                }
+            }
+        };
+        for (i, c) in &clauses {
+            take(&program.functions[*i], c);
+        }
+        for (name, c) in intrinsic.iter().filter(|(_, c)| !c.carries.is_empty()) {
+            let linked = program.intrinsics.iter().flatten();
+            let mut of = linked.filter(|f| f.name == *name);
+            if let Some(f) = of.next().or_else(|| prelude::method_decl(name)) {
+                take(f, c);
             }
         }
         let laws = Laws::of(program, &|i| clauses.get(&i).map(|c| c.implied.clone()));
@@ -344,10 +426,15 @@ impl<'a> Facts<'a> {
             fns,
             at: HashMap::new(),
             summaries: Vec::new(),
+            passed: HashMap::new(),
+            keyed,
             opaque,
             cert: Default::default(),
             decls: Default::default(),
         };
+        if facts.opaque {
+            facts.passes(built, served.as_deref().unwrap_or_default());
+        }
         facts.summarize(built, served, decls);
         Some(facts)
     }
@@ -359,11 +446,139 @@ impl<'a> Facts<'a> {
 
     /// The summary of `b`, for the judgment memo; empty for a body with
     /// none.
-    pub(crate) fn summary(&self, b: &Built<'_>) -> Vec<Fact> {
-        let at = b
-            .decl
-            .and_then(|d| self.instance(d.index(), &self.args(d, b.subst)));
-        at.map(|i| self.summaries[i].clone()).unwrap_or_default()
+    pub(crate) fn summary(&self, b: &Built<'_>) -> (Vec<Fact>, Vec<Carry>) {
+        let Some(d) = b.decl else {
+            return Default::default();
+        };
+        let facts = self.instance(d.index(), &self.args(d, b.subst));
+        let facts = facts.map(|i| self.summaries[i].clone()).unwrap_or_default();
+        (facts, self.carries(b).to_vec())
+    }
+
+    /// [`Facts::passed_at`] of the instance `b`.
+    pub(crate) fn carries(&self, b: &Built<'_>) -> &[Carry] {
+        let at = |d: FnId| self.passed_at(d.index(), &self.args(d, b.subst));
+        b.decl.map_or(&[], at)
+    }
+
+    /// The atoms [`Facts::keyed`] has of a value of type `ty`.
+    fn atoms_of(&self, ty: &Type) -> impl Iterator<Item = &Keyed> {
+        let key = vyrn_frontend::types::home_key(ty);
+        (self.keyed.iter())
+            .filter(move |(k, _)| key.as_deref() == Some(k))
+            .map(|(_, k)| k)
+    }
+
+    /// What the body of the instance of `program.functions[d]` at `args`
+    /// shows its result has at each key where an argument has it, where the
+    /// function states no clause of that kind.
+    fn passed_at(&self, d: usize, args: &[Bound]) -> &[Carry] {
+        let rows = self.passed.get(&d).into_iter().flatten();
+        let mut of = rows.filter(|(a, _)| a == args);
+        of.next().map_or(&[], |(_, cs)| cs)
+    }
+
+    /// Solves [`Facts::passed`] for the private functions of `built`, beside
+    /// the rows `served` fixes. Each starts with none and gains what its walk
+    /// shows from its callees' rows, so a recursive one rests on no row of
+    /// its own that a shorter call did not show.
+    fn passes(&mut self, built: &[Built<'_>], served: &[Row]) {
+        for (d, args, (_, carries)) in served.iter().filter(|(_, _, (_, cs))| !cs.is_empty()) {
+            let rows = self.passed.entry(d.index()).or_default();
+            rows.push((args.clone(), carries.clone()));
+        }
+        let private = |b: &&Built| {
+            let Some(d) = b.decl else { return false };
+            let f = &self.program.functions[d.index()];
+            let own = self.clauses.get(&d.index());
+            !f.exported && !f.is_extern && own.is_none_or(|c| c.carries.is_empty())
+        };
+        let walked: Vec<&Built> = built.iter().filter(private).collect();
+        let substs: Vec<HashMap<String, Bound>> = (walked.iter())
+            .map(|b| b.subst.clone().into_iter().collect())
+            .collect();
+        // The bodies that may pass a key on: they take and answer a value of a
+        // type that has an atom.
+        let keeps = |b: &Built, n: Name| {
+            let ty = &b.body.names[n.index()].ty;
+            self.atoms_of(ty).next().is_some()
+        };
+        let passes = |b: &Built| {
+            let mut rows = vyrn_frontend::core::rows(&b.body.stmts);
+            b.body.params.iter().any(|p| keeps(b, *p))
+                && rows.any(|(s, _)| matches!(s, St::Return { value: Some(Val::Name(r)), .. } if keeps(b, *r)))
+        };
+        let mut todo: Vec<usize> = (0..walked.len()).filter(|i| passes(walked[*i])).collect();
+        // Per declaration, those that call it.
+        let mut callers: HashMap<usize, Vec<usize>> = HashMap::new();
+        for &i in &todo {
+            for (s, _) in vyrn_frontend::core::rows(&walked[i].body.stmts) {
+                let St::Let(_, Rhs::Call { kind, .. }) = s else {
+                    continue;
+                };
+                let Callee::Fn(g) = kind else { continue };
+                if let Some((d, _)) = self.fns.declaration(self.program, *g) {
+                    let at = callers.entry(d.index()).or_default();
+                    if at.last() != Some(&i) {
+                        at.push(i);
+                    }
+                }
+            }
+        }
+        todo.reverse();
+        while let Some(i) = todo.pop() {
+            let (b, subst) = (walked[i], &substs[i]);
+            let Some(d) = b.decl else { continue };
+            let shown = self.passes_of(b, subst);
+            let args = self.args(d, b.subst);
+            if shown
+                .iter()
+                .all(|c| self.passed_at(d.index(), &args).contains(c))
+            {
+                continue;
+            }
+            let rows = self.passed.entry(d.index()).or_default();
+            match rows.iter_mut().find(|(a, _)| *a == args) {
+                Some((_, cs)) => add(cs, shown),
+                None => rows.push((args, shown)),
+            }
+            for &c in callers.get(&d.index()).into_iter().flatten() {
+                if !todo.contains(&c) {
+                    todo.push(c);
+                }
+            }
+        }
+    }
+
+    /// What every return of `b` shows its result has at each key where a
+    /// parameter had it at the entry, over the names of a result clause.
+    fn passes_of(&self, b: &Built<'_>, subst: &HashMap<String, Bound>) -> Vec<Carry> {
+        let mut j = Judge::new(self, b, b.body, &[], &[], subst, &[]);
+        j.returned = Some(Vec::new());
+        let entry = j.entry();
+        j.record = true;
+        j.list(entry, &b.body.stmts);
+        if j.unnamed {
+            return Vec::new();
+        }
+        let mut returned = (j.returned.take().unwrap_or_default().into_iter())
+            .filter(|(st, _)| !st.dead && !st.void)
+            .map(|(st, r)| {
+                let param = |n: usize| b.body.params.iter().position(|p| p.index() == n);
+                let from = |n: usize| Some(Operand::of(Val::Name(Name(param(n)? as u32 + 1))));
+                let to = |n: usize| (n == r.index()).then(|| Operand::of(Val::Name(Name(0))));
+                (st.carried.iter())
+                    .filter_map(|(f, t)| {
+                        Some(Carry {
+                            from: f.map(&from)?,
+                            to: To::Holds(t.map(&to)?),
+                            says: "".into(),
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            });
+        let first = returned.next().unwrap_or_default();
+        returned.fold(first, |a, b| both(&a, &b))
     }
 
     /// The type arguments of the instance of `program.functions[d]` at
@@ -454,7 +669,7 @@ impl<'a> Facts<'a> {
             cs.iter().for_each(|&j| callers[j].push(i));
         }
         self.summaries = (walked.iter().map(|_| Vec::new()))
-            .chain(served.into_iter().map(|(_, _, fs)| fs))
+            .chain(served.into_iter().map(|(_, _, (fs, _))| fs))
             .collect();
         // Only a summary a body the judgment walks reads is solved, and the
         // summaries that one reads.
@@ -582,11 +797,13 @@ impl<'a> Facts<'a> {
                 _ => (&[][..], &[][..]),
             };
             let mut j = Judge::new(self, b, body, own, said, &subst, &self.summaries);
-            // A body with a `proof` block has its implications proved by
+            // A body with a `proof` block has its result clause proved by
             // `vcgen`, which refuses the body where it cannot.
             let proved = decl.is_some_and(|d| !self.program.functions[d.index()].proof.is_empty());
+            j.proved = k == 0 && proved;
             j.implied = if k == 0 && !proved { &c.implied } else { &[] };
             j.frames = if k == 0 { &c.frames } else { &[] };
+            j.carries = if k == 0 { &c.carries } else { &[] };
             if k == 0 {
                 let line = decl.map_or(0, |d| self.program.functions[d.index()].line);
                 j.pure(said, line);
@@ -681,6 +898,7 @@ impl<'a> Facts<'a> {
                 || !c.opaque.is_empty()
                 || !c.implied.is_empty()
                 || c.frames.iter().any(|fr| fr.every)
+                || !c.carries.is_empty()
         };
         own.is_some_and(said) || self.calls(b.body) || states(b.body) || quantifies(b.body)
     }
@@ -705,12 +923,14 @@ impl<'a> Facts<'a> {
         Some(Decl { f, name, at: None })
     }
 
-    /// The `atSet` a store `m[k] = v` into a value of type `ty` calls, where
-    /// its declaration states a clause.
-    fn store(&self, ty: &Type) -> Option<(Decl<'_>, Vec<(String, Bound)>)> {
+    /// The member a read `m[k]` ([`READ`]) or a store `m[k] = v` ([`STORE`])
+    /// of a value of type `ty` calls, where its declaration states a clause.
+    fn place(&self, role: prelude::Role, ty: &Type) -> Option<(Decl<'_>, Vec<(String, Bound)>)> {
         let key = vyrn_frontend::types::built_in_key(ty)?;
-        let (name, _) = self.intrinsic.get_key_value(store_name(key).as_str())?;
-        let f = prelude::built_in_member(STORE.name(), key, STORE.member(0))?;
+        let (name, _) = self
+            .intrinsic
+            .get_key_value(place_name(role, key).as_str())?;
+        let f = prelude::built_in_member(role.name(), key, role.member(0))?;
         Some((Decl { f, name, at: None }, receiver_bound(f, ty)))
     }
 
@@ -778,7 +998,12 @@ pub(crate) fn pure(e: Effects) -> bool {
 
 /// Adds the function the atom `s` calls to `out`, once.
 fn called(s: &Stated, out: &mut Vec<String>) {
-    if let Head::Call(n, _) = &s.atom.head {
+    head(&s.atom, out);
+}
+
+/// [`called`] of the atom itself.
+fn head(o: &Opaque, out: &mut Vec<String>) {
+    if let Head::Call(n, _) = &o.head {
         if !out.contains(n) {
             out.push(n.clone());
         }
@@ -891,6 +1116,21 @@ fn fact(laws: &Laws, w: usize, o: &Order) -> Fact {
     }
 }
 
+/// Adds the callee of each call in `b` of no function of the program.
+fn members_in<'b>(b: &'b Body, out: &mut HashSet<&'b str>) {
+    for (s, _) in vyrn_frontend::core::rows(&b.stmts) {
+        let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
+            continue;
+        };
+        if let Rhs::Call { callee, kind, .. } = rhs {
+            if !matches!(kind, Callee::Fn(_)) {
+                out.insert(callee);
+            }
+        }
+    }
+    b.lambdas.iter().for_each(|l| members_in(l, out));
+}
+
 /// [`each_call`] over every frame of `b`.
 fn each_call_in(b: &Body, f: &mut impl FnMut(FnId, &[(String, Bound)])) {
     each_call(&b.stmts, f);
@@ -998,12 +1238,16 @@ pub(crate) struct State {
     pub(crate) atoms: BTreeSet<Atom>,
     /// Per Bool name, the atoms its truth and its falsehood give.
     pub(crate) conds: BTreeMap<Name, [Vec<Atom>; 2]>,
-    /// Per Bool name a call of an order predicate bound, the array it read
-    /// and the fact of it that the Bool's truth gives.
-    pub(crate) tells: BTreeMap<Name, (Name, Held)>,
+    /// Per Bool name and answer, the facts of arrays that answer gives: of the
+    /// call of an order predicate its truth, and of a test joined by `&&` or
+    /// `||` what each part says ([`Walk::told`]).
+    pub(crate) tells: BTreeMap<(Name, bool), BTreeSet<(Name, Held)>>,
     /// Per Bool name bound to `!c`, the name `c`: a branch on one is a branch
     /// on the other with its sides exchanged.
-    nots: BTreeMap<Name, Name>,
+    pub(crate) nots: BTreeMap<Name, Name>,
+    /// The Bool names bound to a literal, which the short side of `&&` or
+    /// `||` binds.
+    pub(crate) bools: BTreeMap<Name, bool>,
     /// Per `Option` name a [`Flow::Truncate`] bound, the array it shortened,
     /// the tag of `Some`, and whether the array was known empty, so `Some`
     /// is dead.
@@ -1016,6 +1260,27 @@ pub(crate) struct State {
     /// (`forall j: K, f(s, j) == f(old(s), j)`) and still holds here: its
     /// atom over the body's names, and the position of the key.
     same: Vec<(Opaque, usize)>,
+    /// What holds of every element of an array: the atom with the array where
+    /// an element goes, and that argument's position. A read of an element
+    /// states the atom of the element.
+    each: Vec<(Opaque, usize)>,
+    /// The name each name is another name of (`let n = m`, as a `for` over
+    /// `m` binds), while neither is written.
+    alias: BTreeMap<Name, Name>,
+    /// The parameters that hold their value of the entry.
+    entry: BTreeSet<Name>,
+    /// Each array that has every key of an atom as an element: `forall j,
+    /// atom(j) ==> any(i in 0..xs.length, xs[i] == j)`.
+    covers: Vec<(Keyed, Name)>,
+    /// What holds of every element of an array a loop over it has read
+    /// before the turn, as [`State::each`] states it of every element.
+    seen: Vec<(Opaque, usize)>,
+    /// What holds at each key where an atom of the parameters' values at the
+    /// entry holds: `forall j, from(j) ==> to(j)`.
+    carried: Vec<(Keyed, Keyed)>,
+    /// Whether an opaque atom that holds here is false, so the row never
+    /// runs: a join takes the opaque atoms of the other side alone.
+    void: bool,
     /// Each opaque atom a write dropped and nothing stated again, with the
     /// row and its line: a use that needs it is refused there.
     broken: Vec<(Opaque, Write, usize)>,
@@ -1046,8 +1311,10 @@ impl State {
         self.conds.remove(&n);
         let about = |c: &[Atom]| c.iter().any(|a| a.lo.names(n) || a.hi.names(n));
         self.conds.retain(|_, [yes, no]| !about(yes) && !about(no));
-        self.tells.retain(|c, (xs, _)| *c != n && *xs != n);
+        self.tells.retain(|(c, _), _| *c != n);
+        self.untell(n);
         self.nots.retain(|c, of| *c != n && *of != n);
+        self.bools.remove(&n);
         self.taken.retain(|t, (xs, _, _)| *t != n && *xs != n);
         self.lost.remove(&n);
         self.forget(n);
@@ -1056,12 +1323,29 @@ impl State {
         self.variants.remove(&n);
     }
 
+    /// Drops what an answer gives of the array `n`.
+    fn untell(&mut self, n: Name) {
+        self.tells.retain(|_, facts| {
+            facts.retain(|(xs, _)| *xs != n);
+            !facts.is_empty()
+        });
+    }
+
     /// Drops every opaque atom that reads `n`.
     fn forget(&mut self, n: Name) {
         self.opaque.retain(|o| !o.reads(n));
         self.same.retain(|(o, _)| !o.reads(n));
+        self.each.retain(|(o, _)| !o.reads(n));
+        self.alias.retain(|a, b| *a != n && *b != n);
+        self.entry.remove(&n);
+        self.covers.retain(|(k, xs)| !k.atom.reads(n) && *xs != n);
+        self.seen.retain(|(o, _)| !o.reads(n));
+        self.carried.retain(|(_, to)| !to.atom.reads(n));
         let about = |c: &[Opaque]| c.iter().any(|o| o.reads(n));
-        self.said.retain(|_, [yes, no]| !about(yes) && !about(no));
+        self.said.retain(|_, sides| {
+            sides.iter_mut().for_each(|s| s.retain(|o| !o.reads(n)));
+            sides.iter().any(|s| !s.is_empty())
+        });
         self.variants
             .retain(|_, on| on.values().all(|atoms| !about(atoms)));
     }
@@ -1080,7 +1364,7 @@ impl State {
 
     /// Whether the opaque atom `o` holds: it is stated, or the state is dead.
     fn shows(&self, o: &Opaque) -> bool {
-        self.dead || self.opaque.contains(o)
+        self.dead || self.void || self.opaque.contains(o)
     }
 
     /// States the opaque atom `o`.
@@ -1091,18 +1375,99 @@ impl State {
         }
     }
 
-    /// Drops the facts of the array `n` and the atoms about its last element,
-    /// recording the row that did.
-    fn lose(&mut self, n: Name, write: Write, line: usize) {
-        self.empty.remove(&n);
-        self.full.remove(&n);
-        self.tells.retain(|_, (xs, _)| *xs != n);
-        if self.held.remove(&n).is_some_and(|h| !h.is_empty()) | self.single.remove(&n) {
-            self.lost.insert(n, (write, line));
+    /// `from` with each name replaced by the one it is another name of.
+    fn source_of(&self, from: &Keyed) -> Option<Keyed> {
+        from.map(&|k| {
+            let n = Name(k as u32);
+            let n = self.alias.get(&n).copied().unwrap_or(n);
+            Some(Operand::of(Val::Name(n)))
+        })
+        .filter(|k| k != from)
+    }
+
+    /// Adds to `out` what follows from `forall j, from(j) ==> to(j)`: `to` at
+    /// each key where the state holds `from`, but for a key or an array one
+    /// of `taken` names, and at each key a parameter had at the entry.
+    fn follow(&self, from: &Keyed, to: &Keyed, taken: &[Name], out: &mut State) {
+        let moved = |j: &Element| taken.iter().any(|n| j.reads(*n));
+        for j in self.opaque.iter().filter_map(|o| from.key_of(o)) {
+            if !moved(j) {
+                add(&mut out.opaque, [to.at(j)]);
+            }
         }
-        self.atoms
-            .retain(|a| a.lo != Term::Last(n) && a.hi != Term::Last(n));
+        // The array stands where the element goes, so `to` has it at its own
+        // key.
+        for (o, _) in self.each.iter().filter(|(_, key)| *key == from.key) {
+            if let Some(xs) = from.key_of(o).filter(|xs| !moved(xs)) {
+                add(&mut out.each, [(to.at(xs), to.key)]);
+            }
+        }
+        let names = from.names().unwrap_or_default();
+        if !names.is_empty() && names.iter().all(|n| self.entry.contains(n)) {
+            add(&mut out.carried, [(from.clone(), to.clone())]);
+        }
+        for (first, _) in self.carried.iter().filter(|(_, k)| k == from) {
+            add(&mut out.carried, [(first.clone(), to.clone())]);
+        }
+    }
+
+    /// After the walk `w`, which read every element of its array: what each
+    /// turn showed of its element holds of every element, so at each key of
+    /// an atom that has its keys there.
+    fn walked(&mut self, w: &Walk) {
+        let (of, seen): (Vec<_>, Vec<_>) =
+            (std::mem::take(&mut self.seen).into_iter()).partition(|(o, key)| w.of(o, *key));
+        self.seen = seen;
+        let mut out = State::default();
+        for (from, _) in self.covers.iter().filter(|(_, xs)| *xs == w.xs) {
+            for (o, key) in &of {
+                self.follow(from, &Keyed::of(o, *key), &[], &mut out);
+            }
+        }
+        add(&mut self.each, of);
+        self.learn(out);
+    }
+
+    /// Adds the opaque atoms and what holds at each key of `o`.
+    fn learn(&mut self, o: State) {
+        o.opaque.into_iter().for_each(|o| self.state(o));
+        add(&mut self.each, o.each);
+        add(&mut self.seen, o.seen);
+        add(&mut self.covers, o.covers);
+        add(&mut self.carried, o.carried);
+    }
+
+    /// Takes the opaque atoms of `o`, a state of a row that runs, for its own
+    /// of a row that never does.
+    fn atoms_of(&mut self, o: &State) {
+        self.opaque = o.opaque.clone();
+        self.same = o.same.clone();
+        self.each = o.each.clone();
+        self.alias = o.alias.clone();
+        self.entry = o.entry.clone();
+        self.covers = o.covers.clone();
+        self.seen = o.seen.clone();
+        self.carried = o.carried.clone();
+        self.broken = o.broken.clone();
+        self.said = o.said.clone();
+        self.variants = o.variants.clone();
+        self.void = false;
+    }
+
+    /// Forgets everything about `n`, which the row on `line` gives another
+    /// value or a part of one, recording the facts and the opaque atoms it
+    /// drops.
+    fn lose(&mut self, n: Name, write: Write, line: usize) {
+        let held = self.held.get(&n).is_some_and(|h| !h.is_empty()) || self.single.contains(&n);
+        let lost = match held {
+            true => Some((write, line)),
+            false => self.lost.get(&n).copied(),
+        };
         self.changed(n, write, line);
+        let broken = std::mem::take(&mut self.broken);
+        self.kill(n);
+        self.broken = broken;
+        self.lost.extend(lost.map(|l| (n, l)));
     }
 
     /// Drops each opaque atom that reads `n`, which the row on `line` writes.
@@ -1133,8 +1498,13 @@ impl State {
         if let Some(c) = self.conds.get(&from).cloned() {
             self.conds.insert(to, c);
         }
-        if let Some(t) = self.tells.get(&from).copied() {
-            self.tells.insert(to, t);
+        for b in [true, false] {
+            if let Some(t) = self.tells.get(&(from, b)).cloned() {
+                self.tells.insert((to, b), t);
+            }
+        }
+        if let Some(b) = self.bools.get(&from).copied() {
+            self.bools.insert(to, b);
         }
         if let Some(c) = self.nots.get(&from).copied() {
             self.nots.insert(to, c);
@@ -1165,6 +1535,22 @@ impl State {
             .filter_map(|o| o.with(&by))
             .collect();
         more.into_iter().for_each(|o| self.state(o));
+        let more: Vec<(Opaque, usize)> = (self.each.iter())
+            .filter(|(o, _)| o.reads(from))
+            .filter_map(|(o, key)| Some((o.with(&by)?, *key)))
+            .collect();
+        self.each.extend(more);
+        let more: Vec<(Keyed, Name)> = (self.covers.iter())
+            .filter(|(_, xs)| *xs == from)
+            .map(|(k, _)| (k.clone(), to))
+            .collect();
+        self.covers.extend(more);
+        let by = |k: usize| by(k).map(Operand::of);
+        let more: Vec<(Keyed, Keyed)> = (self.carried.iter())
+            .filter(|(_, k)| k.atom.reads(from))
+            .filter_map(|(f, k)| Some((f.clone(), k.map(&by)?)))
+            .collect();
+        self.carried.extend(more);
         if let Some(c) = self.said.get(&from).cloned() {
             self.said.insert(to, c);
         }
@@ -1229,10 +1615,15 @@ struct Judge<'a> {
     own: &'a [Guarantee],
     /// The opaque atoms of the body's own clauses ([`opaques`]).
     opaque: &'a [(Option<usize>, Stated)],
+    /// Whether a `proof` block shows the body's own result clause and the
+    /// rules of its loops.
+    proved: bool,
     /// The implications of the body's own result clause.
     implied: &'a [Implied],
     /// The frames of the body's own result clause.
     frames: &'a [Frame],
+    /// What the body's own result clause states at each key.
+    carries: &'a [Carry],
     /// The instance's type arguments, by parameter name.
     subst: &'a HashMap<String, Bound>,
     /// The orders the walk met, by index; an atom's are canonical.
@@ -1257,6 +1648,8 @@ struct Judge<'a> {
     /// Where a summary is solved, the state and the name at each return the
     /// recording walk meets.
     returned: Option<Vec<(State, Name)>>,
+    /// Whether a return hands back no name, of which the walk says nothing.
+    unnamed: bool,
     /// The recording walk's obligations, which [`crate::factcert`] checks.
     steps: Vec<Step>,
     /// What the row being walked gives, in the recording walk.
@@ -1318,15 +1711,18 @@ impl<'a> Judge<'a> {
             opaque,
             implied: &[],
             frames: &[],
+            carries: &[],
             subst,
             orders: Vec::new(),
             record: false,
             certify: false,
             loops: Vec::new(),
+            proved: false,
             refused: Vec::new(),
             unmet: Vec::new(),
             told,
             returned: None,
+            unnamed: false,
             steps: Vec::new(),
             given: Vec::new(),
             derived: Default::default(),
@@ -1372,6 +1768,23 @@ impl<'a> Judge<'a> {
             0 => None,
             j => body.params.get(j - 1).map(|n| Val::Name(*n)),
         };
+        st.entry = body.params.iter().copied().collect();
+        // An atom of a parameter holds at each key where it holds.
+        for c in self.carries {
+            let from = c.from.map(&|j| at(j).map(Operand::of));
+            if let Some(k) = from.map(|k| self.keyed(&k, &[])) {
+                add(&mut st.carried, [(k.clone(), k)]);
+            }
+        }
+        // A summary may hand on what its parameter holds.
+        for p in body.params.iter().filter(|_| self.returned.is_some()) {
+            for k in self.facts.atoms_of(&body.names[p.index()].ty) {
+                let k = k.map(&|_| Some(Operand::of(Val::Name(*p))));
+                if let Some(k) = k {
+                    add(&mut st.carried, [(k.clone(), k)]);
+                }
+            }
+        }
         for fr in self.frames.iter().filter(|fr| fr.every) {
             if let Some(o) = fr.atom.with(&at) {
                 st.same.push((self.typed(&o, &[]), fr.key));
@@ -1409,6 +1822,14 @@ impl<'a> Judge<'a> {
         })
     }
 
+    /// [`Judge::typed`] of an atom at any key.
+    fn keyed(&self, k: &Keyed, solved: &[(String, Bound)]) -> Keyed {
+        Keyed {
+            atom: self.typed(&k.atom, solved),
+            key: k.key,
+        }
+    }
+
     /// `lo <= hi` (`lo < hi` where `strict`) under `o`, in `o`'s canonical
     /// direction.
     fn atom(&mut self, lo: Term, hi: Term, strict: bool, o: usize) -> Atom {
@@ -1434,6 +1855,27 @@ impl<'a> Judge<'a> {
         }
     }
 
+    /// The name and the fact of it that `o` states, where `o` calls a word
+    /// with laws on a name alone.
+    fn worded(&mut self, o: &Opaque) -> Option<(Name, Held)> {
+        let (Head::Call(word, args), [Element::Side(s)]) = (&o.head, &o.args[..]) else {
+            return None;
+        };
+        let word = self.facts.laws.words.iter().position(|w| w == word)?;
+        let ([order], false) = (&args[..], o.neg) else {
+            return None;
+        };
+        let Operand {
+            of: Val::Name(n),
+            part: None,
+        } = s.alone()?
+        else {
+            return None;
+        };
+        let order = self.order_of(order.ty()?, &[])?;
+        Some((*n, Held { word, order }))
+    }
+
     /// Whether `n` holds `want`: by a law of small arrays where `n` has at
     /// most one element, or by the laws that one fact implies another
     /// ([`Laws::derives`]).
@@ -1454,12 +1896,17 @@ impl<'a> Judge<'a> {
         })
     }
 
-    fn join(&self, a: State, b: State) -> State {
+    fn join(&self, mut a: State, mut b: State) -> State {
         if a.dead {
             return b;
         }
         if b.dead {
             return a;
+        }
+        match (a.void, b.void) {
+            (true, false) => a.atoms_of(&b),
+            (false, true) => b.atoms_of(&a),
+            _ => {}
         }
         let mut held: BTreeMap<Name, BTreeSet<Held>> = BTreeMap::new();
         for n in a.held.keys().chain(b.held.keys()) {
@@ -1482,7 +1929,7 @@ impl<'a> Judge<'a> {
         for (n, l) in &b.lost {
             lost.entry(*n).or_insert(*l);
         }
-        State {
+        let mut out = State {
             dead: false,
             held,
             empty: a.empty.intersection(&b.empty).copied().collect(),
@@ -1497,8 +1944,9 @@ impl<'a> Judge<'a> {
                 .filter(|(n, c)| b.nots.get(n) == Some(c))
                 .map(|(n, c)| (*n, *c))
                 .collect(),
-            tells: (a.tells.iter())
-                .filter(|(n, x)| b.tells.get(n) == Some(x))
+            tells: BTreeMap::new(),
+            bools: (a.bools.iter())
+                .filter(|(n, x)| b.bools.get(n) == Some(x))
                 .map(|(n, x)| (*n, *x))
                 .collect(),
             taken: (a.taken.iter())
@@ -1514,6 +1962,19 @@ impl<'a> Judge<'a> {
                 .filter(|o| b.same.contains(o))
                 .cloned()
                 .collect(),
+            each: (a.each.iter())
+                .filter(|o| b.each.contains(o))
+                .cloned()
+                .collect(),
+            alias: (a.alias.iter())
+                .filter(|(n, m)| b.alias.get(n) == Some(m))
+                .map(|(n, m)| (*n, *m))
+                .collect(),
+            entry: a.entry.intersection(&b.entry).copied().collect(),
+            covers: both(&a.covers, &b.covers),
+            seen: both(&a.seen, &b.seen),
+            carried: both(&a.carried, &b.carried),
+            void: a.void && b.void,
             broken: (a.broken.iter())
                 .chain(
                     b.broken
@@ -1530,6 +1991,91 @@ impl<'a> Judge<'a> {
                 .filter(|(n, c)| b.variants.get(n) == Some(c))
                 .map(|(n, c)| (*n, c.clone()))
                 .collect(),
+        };
+        self.told(&a, &b, &mut out);
+        out
+    }
+
+    /// Adds to `out`, the join of `a` and `b`, what each answer of a Bool
+    /// gives. `x && y` binds a name to `y` on one side and to `false` on the
+    /// other, so its truth means the first side ran: it gives what held there
+    /// and what `y`'s truth gives. `||` is the same of `true` and falsehood.
+    fn told(&self, a: &State, b: &State, out: &mut State) {
+        let names: BTreeSet<Name> = (a.bools.keys().chain(b.bools.keys()))
+            .chain(a.tells.keys().map(|(c, _)| c))
+            .filter(|c| !out.bools.contains_key(c))
+            .copied()
+            .collect();
+        for c in names {
+            // Where the names of `!` lead, with the answer there.
+            let at = |s: &State, mut b: bool| {
+                let mut c = c;
+                while let Some(of) = s.nots.get(&c) {
+                    (c, b) = (*of, !b);
+                }
+                (c, b)
+            };
+            let never = |s: &State, v: bool| s.bools.get(&c) == Some(&!v);
+            let short = [a, b].iter().any(|s| s.bools.contains_key(&c));
+            let mut conds: [Vec<Atom>; 2] = Default::default();
+            let mut said: [Vec<Opaque>; 2] = Default::default();
+            for v in [true, false] {
+                let facts = |s: &State| -> BTreeSet<(Name, Held)> {
+                    let held = s
+                        .held
+                        .iter()
+                        .flat_map(|(n, hs)| hs.iter().map(|h| (*n, *h)));
+                    let told = s.tells.get(&(c, v)).into_iter();
+                    let not = s.tells.get(&at(s, v)).into_iter();
+                    held.chain(told.chain(not).flatten().copied()).collect()
+                };
+                let atoms = |s: &State| -> Vec<Atom> {
+                    let (of, v) = at(s, v);
+                    let given = s.conds.get(&of).into_iter();
+                    let given = given.flat_map(|c| &c[usize::from(!v)]);
+                    s.atoms.iter().chain(given).copied().collect()
+                };
+                let opaque = |s: &State| -> Vec<Opaque> {
+                    let (of, v) = at(s, v);
+                    let given = s.said.get(&of).into_iter();
+                    let given = given.flat_map(|c| &c[usize::from(!v)]);
+                    s.opaque.iter().chain(given).cloned().collect()
+                };
+                let (gives, says, holds) = match (never(a, v), never(b, v)) {
+                    (true, true) => continue,
+                    (true, false) => (facts(b), atoms(b), opaque(b)),
+                    (false, true) => (facts(a), atoms(a), opaque(a)),
+                    (false, false) => (
+                        facts(a).intersection(&facts(b)).copied().collect(),
+                        both(&atoms(a), &atoms(b)),
+                        both(&opaque(a), &opaque(b)),
+                    ),
+                };
+                let new = |(n, h): &(Name, Held)| !out.held.get(n).is_some_and(|k| k.contains(h));
+                let gives: BTreeSet<_> = gives.into_iter().filter(new).collect();
+                if !gives.is_empty() {
+                    out.tells.insert((c, v), gives);
+                }
+                if short {
+                    let side = usize::from(!v);
+                    for x in says {
+                        if !out.atoms.contains(&x) && !conds[side].contains(&x) {
+                            conds[side].push(x);
+                        }
+                    }
+                    for o in holds {
+                        if !out.opaque.contains(&o) && !said[side].contains(&o) {
+                            said[side].push(o);
+                        }
+                    }
+                }
+            }
+            if conds.iter().any(|s| !s.is_empty()) {
+                out.conds.insert(c, conds);
+            }
+            if said.iter().any(|s| !s.is_empty()) {
+                out.said.insert(c, said);
+            }
         }
     }
 
@@ -1570,21 +2116,71 @@ impl<'a> Judge<'a> {
             St::Do { line, .. } | St::Store { line, .. } => *line,
             _ => return self.control(st, s),
         };
+        let writes = || crate::factcert::writes(s);
+        if let St::Let(n, rhs @ Rhs::Make(Ctor::Map, parts)) = s {
+            return self.map_literal(st, *n, rhs, parts, line);
+        }
+        self.step(st, line, writes, |w, st| w.control(st, s))
+    }
+
+    /// `f` from `st`, recorded as one step that writes the names `writes`
+    /// answers in the recording walk.
+    fn step(
+        &mut self,
+        st: State,
+        line: usize,
+        writes: impl FnOnce() -> Vec<Name>,
+        f: impl FnOnce(&mut Self, State) -> State,
+    ) -> State {
         if !self.certify {
-            return self.control(st, s);
+            return f(self, st);
         }
         let pre = st.clone();
         let outer = std::mem::take(&mut self.given);
-        let post = self.control(st, s);
+        let post = f(self, st);
         let given = std::mem::replace(&mut self.given, outer);
         self.steps.push(Step::Row {
             line,
             pre,
-            writes: crate::factcert::writes(s),
+            writes: writes(),
             given,
             post: post.clone(),
         });
         post
+    }
+
+    /// `let n = [k: v, ..]`, `parts` its keys and values in turn: an empty
+    /// value of its type and a store `n[k] = v` for each, in order.
+    fn map_literal(&mut self, st: State, n: Name, rhs: &Rhs, parts: &[Val], line: usize) -> State {
+        let mut st = self.step(
+            st,
+            line,
+            || vec![n],
+            |w, mut st| {
+                w.rhs(&mut st, Some(n), rhs, line);
+                st
+            },
+        );
+        let facts = self.facts;
+        let store = match facts.opaque {
+            true => facts.place(STORE, &self.body.names[n.index()].ty),
+            false => None,
+        };
+        if let Some((d, solved)) = store {
+            for k in parts.iter().step_by(2) {
+                let args = [
+                    (Arg::Val(Val::Name(n)), Capability::Modify),
+                    (Arg::Val(k.clone()), Capability::Read),
+                ];
+                let store = |w: &mut Self, mut st: State| {
+                    w.call(&mut st, d, &args, &solved, None, line);
+                    st
+                };
+                st = self.step(st, line, || vec![n], store);
+            }
+        }
+        self.keeps(&mut st, n, line);
+        st
     }
 
     fn control(&mut self, mut st: State, s: &St) -> State {
@@ -1610,6 +2206,10 @@ impl<'a> Judge<'a> {
                             st.copy(*t, *x);
                             self.give(Given::Copy { to: *x, from: *t });
                         }
+                        if let Val::Lit(Lit::Bool(b)) = value {
+                            st.bools.insert(*x, *b);
+                            self.give(Given::Bool { n: *x, b: *b });
+                        }
                         if had && !st.held.contains_key(x) {
                             st.lost.insert(*x, (Write::Store, *line));
                         }
@@ -1621,7 +2221,7 @@ impl<'a> Judge<'a> {
                             // calls the map's `atSet`.
                             let stored = match p {
                                 Place::Key(m, k) => (self.place_ty(m))
-                                    .and_then(|t| self.facts.store(&t))
+                                    .and_then(|t| self.facts.place(STORE, &t))
                                     .map(|(d, solved)| (d, solved, Arg::Place((**m).clone()), k)),
                                 _ => None,
                             };
@@ -1671,14 +2271,14 @@ impl<'a> Judge<'a> {
                     let pre = self.certify.then(|| sides[0].clone());
                     let conds = sides[0].conds.get(&c).cloned().unwrap_or_default();
                     let said = sides[0].said.get(&c).cloned().unwrap_or_default();
-                    let told = sides[0].tells.get(&c).copied();
                     let answers = [then_is, !then_is];
-                    for (post, b) in sides.iter_mut().zip(answers) {
+                    let told = answers.map(|b| sides[0].tells.get(&(c, b)).cloned());
+                    for ((post, b), told) in sides.iter_mut().zip(answers).zip(told) {
                         post.atoms.extend(&conds[usize::from(!b)]);
                         for o in &said[usize::from(!b)] {
                             post.state(o.clone());
                         }
-                        if let (true, Some((xs, h))) = (b, told) {
+                        for (xs, h) in told.into_iter().flatten() {
                             post.held.entry(xs).or_default().insert(h);
                         }
                     }
@@ -1744,6 +2344,13 @@ impl<'a> Judge<'a> {
                             let bound: Vec<Opaque> =
                                 atoms.iter().map(|o| unpaid(o, *t, &a.binds)).collect();
                             here.holds(&bound);
+                            here.void |= bound.iter().any(|o| {
+                                let not = Opaque {
+                                    neg: !o.neg,
+                                    ..o.clone()
+                                };
+                                here.opaque.contains(&not)
+                            });
                         }
                     }
                     if let Some((t, xs, some, none)) = taken {
@@ -1813,8 +2420,9 @@ impl<'a> Judge<'a> {
                     _ => None,
                 };
                 self.ends(&st, r, *line);
-                if let Some(r) = r {
-                    self.returns(&st, r, *line);
+                match r {
+                    Some(r) => self.returns(&st, r, *line),
+                    None => self.unnamed |= !st.dead,
                 }
                 State::dead()
             }
@@ -1835,8 +2443,23 @@ impl<'a> Judge<'a> {
         (self.record, self.certify) = (false, false);
         let mut head = st.clone();
         let mut settled = false;
-        for _ in 0..ROUNDS {
+        // A walk of an array that has every key of an atom as an element: what
+        // each turn shows of its element holds of every element after it.
+        let walk = (!st.covers.is_empty())
+            .then(|| walk_of(self.body, body))
+            .flatten()
+            .filter(|w| st.covers.iter().any(|(_, xs)| *xs == w.xs));
+        if let Some(w) = &walk {
+            head.seen.retain(|(o, key)| !w.of(o, *key));
             let back = self.turn(head.clone(), body).0;
+            add(&mut head.seen, w.shown(&back));
+        }
+        for _ in 0..ROUNDS {
+            let mut back = self.turn(head.clone(), body).0;
+            if let (Some(w), false) = (&walk, back.dead || back.void) {
+                let State { seen, opaque, .. } = &mut back;
+                seen.retain(|(o, key)| !w.of(o, *key) || opaque.contains(&w.at(o, *key)));
+            }
             let next = self.join(head.clone(), back);
             if next == head {
                 settled = true;
@@ -1855,6 +2478,11 @@ impl<'a> Judge<'a> {
         // turn, so an invariant holds where the head shows it.
         for s in inv.map_or(&[][..], |i| &i.opaque[..]) {
             let o = self.typed(&s.atom, &[]);
+            // A `proof` block shows each rule of a loop of its body.
+            if self.proved {
+                head.state(o);
+                continue;
+            }
             if !head.shows(&o) {
                 let at = inv.map_or(0, |i| i.line);
                 let need = format!("the invariant of the loop on line {at}");
@@ -1867,9 +2495,12 @@ impl<'a> Judge<'a> {
             self.joined(vec![st, back], &head, 0);
         }
         let kept = self.certify.then(|| breaks.clone()).unwrap_or_default();
-        let exit = breaks
+        let mut exit = breaks
             .into_iter()
             .fold(State::dead(), |a, b| self.join(a, b));
+        if let Some(w) = walk {
+            exit.walked(&w);
+        }
         self.joined(kept, &exit, 0);
         exit
     }
@@ -1906,18 +2537,59 @@ impl<'a> Judge<'a> {
             Rhs::Val(Val::Name(m)) | Rhs::Read(Place::Name(m)) | Rhs::Take(Place::Name(m)) => {
                 if let Some(n) = n {
                     st.copy(*m, n);
+                    let source = st.alias.get(m).copied().unwrap_or(*m);
+                    st.alias.insert(n, source);
                     self.give(Given::Copy { to: n, from: *m });
                 }
+            }
+            // `v = m[k]` calls the member that reads a key.
+            Rhs::Read(Place::Key(m, k)) => {
+                let (Some(n), Place::Name(m)) = (n, &**m) else {
+                    return;
+                };
+                let facts = self.facts;
+                let read = match facts.opaque {
+                    true => facts.place(READ, &self.body.names[m.index()].ty),
+                    false => None,
+                };
+                if let Some((d, solved)) = read {
+                    let args = [
+                        (Arg::Val(Val::Name(*m)), Capability::Read),
+                        (Arg::Val(k.clone()), Capability::Read),
+                    ];
+                    self.call(st, d, &args, &solved, Some(n), line);
+                }
+            }
+            // `k = xs[i]`: what holds of every element of `xs` holds of `k`.
+            Rhs::Read(Place::Elem(xs, _)) | Rhs::Take(Place::Elem(xs, _)) => {
+                let (Some(n), Place::Name(xs)) = (n, &**xs) else {
+                    return;
+                };
+                let all = one(Val::Name(*xs));
+                let more: Vec<Opaque> = (st.each.iter())
+                    .filter(|(o, key)| o.args.get(*key) == Some(&Element::Side(all.clone())))
+                    .map(|(o, key)| {
+                        let mut o = o.clone();
+                        o.args[*key] = Element::Side(one(Val::Name(n)));
+                        o
+                    })
+                    .collect();
+                more.into_iter().for_each(|o| st.state(o));
             }
             Rhs::Prim(Op::Un(UnOp::Not), vs, _) => {
                 if let (Some(n), [Val::Name(c)]) = (n, vs.as_slice()) {
                     st.nots.insert(n, *c);
+                    self.give(Given::Not { n, of: *c });
                 }
             }
             // `n = 3` after `m[3] = v`: what an atom says of the literal it
             // says of `n`.
             Rhs::Val(lit @ Val::Lit(_)) => {
                 if let Some(n) = n {
+                    if let Val::Lit(Lit::Bool(b)) = lit {
+                        st.bools.insert(n, *b);
+                        self.give(Given::Bool { n, b: *b });
+                    }
                     let lit = Element::Side(one(lit.clone()));
                     let named = Element::Side(one(Val::Name(n)));
                     let more: Vec<Opaque> = (st.opaque.iter())
@@ -2142,7 +2814,7 @@ impl<'a> Judge<'a> {
         };
         let none = st.empty.contains(&xs);
         st.full.remove(&xs);
-        st.tells.retain(|_, (ys, _)| *ys != xs);
+        st.untell(xs);
         if st.single.contains(&xs) {
             st.empty.insert(xs);
         }
@@ -2233,7 +2905,7 @@ impl<'a> Judge<'a> {
             let order = o.ty().and_then(|t| self.order_of(t, &[]));
             if let (Some(order), Some(Val::Name(xs))) = (order, arg_val(a)) {
                 let held = Held { word, order };
-                st.tells.insert(c, (xs, held));
+                st.tells.insert((c, true), BTreeSet::from([(xs, held)]));
                 self.give(Given::Answers { c, xs, held });
             }
         }
@@ -2334,17 +3006,46 @@ impl<'a> Judge<'a> {
             .collect();
         let kept = self.framed(st, c, &result, solved, &taken);
         let same = self.same_kept(st, c, &result, solved);
-        let written = self.wrote(st, args, line);
-        kept.into_iter().for_each(|o| st.state(o));
-        for s in same {
-            if !st.same.contains(&s) {
-                st.same.push(s);
-            }
-        }
         let result_at = |j: usize| match j {
             0 => n.map(|n| Operand::of(Val::Name(n))),
             j => operand(j - 1),
         };
+        let mut told = State::default();
+        let passed = match d.at {
+            Some((g, _)) if !self.facts.passed.is_empty() => {
+                let args: Vec<Bound> = (solved.iter())
+                    .map(|(_, t)| vyrn_frontend::types::substitute_bound(t, self.subst))
+                    .collect();
+                self.facts.passed_at(g, &args)
+            }
+            _ => &[],
+        };
+        for carry in c.carries.iter().chain(passed) {
+            let Some(from) = carry.from.map(&result_at) else {
+                continue;
+            };
+            let from = self.keyed(&from, solved);
+            let to = match &carry.to {
+                To::Holds(to) => match to.map(&result_at) {
+                    Some(to) => Some(self.keyed(&to, solved)),
+                    None => continue,
+                },
+                To::Element => None,
+            };
+            // What holds of a name holds of the one it is another name of.
+            for from in [st.source_of(&from), Some(from)].into_iter().flatten() {
+                match (&to, n) {
+                    (Some(to), _) => st.follow(&from, to, &taken, &mut told),
+                    (None, Some(n)) if !taken.iter().any(|t| from.atom.reads(*t)) => {
+                        add(&mut told.covers, [(from, n)]);
+                    }
+                    (None, _) => {}
+                }
+            }
+        }
+        let written = self.wrote(st, args, line);
+        st.learn(kept);
+        add(&mut st.same, same);
         for (_, s) in c.opaque.iter().filter(|(k, _)| k.is_none()) {
             if let Some(o) = s.atom.at(&result_at) {
                 let o = self.typed(&o, solved);
@@ -2352,7 +3053,28 @@ impl<'a> Judge<'a> {
                     st.copy(x, n);
                     self.give(Given::Copy { to: n, from: x });
                 }
+                if let Some((m, h)) = self.worded(&o) {
+                    st.held.entry(m).or_default().insert(h);
+                    self.give(Given::Fact { n: m, held: h });
+                }
                 st.state(o);
+            }
+        }
+        st.learn(told);
+        for (o, key) in &c.each {
+            // Of an argument that is another name of `m`, it holds of `m` too.
+            let source = |j: usize| match (j, arg(j.wrapping_sub(1))) {
+                (1.., Some(Val::Name(n))) => {
+                    let m = st.alias.get(&n).copied().unwrap_or(n);
+                    Some(Operand::of(Val::Name(m)))
+                }
+                _ => result_at(j),
+            };
+            for o in [o.at(&result_at), o.at(&source)].into_iter().flatten() {
+                let each = (self.typed(&o, solved), *key);
+                if !st.each.contains(&each) {
+                    st.each.push(each);
+                }
             }
         }
         // The instance takes an unfixed parameter at `Never`; the clause
@@ -2404,7 +3126,9 @@ impl<'a> Judge<'a> {
     /// but the key, where its key is a literal other than the call's, or the
     /// callee's result clause states it at the call's key. Both cases of
     /// `j == k` then give it after the call. The call writes the names `taken`,
-    /// so nothing holds at a key one of them names.
+    /// so nothing holds at a key one of them names. What holds of each element of
+    /// an array, or at each key of another atom, is kept so where the callee
+    /// keeps every key or states the atom at its own.
     fn framed(
         &self,
         st: &State,
@@ -2412,34 +3136,43 @@ impl<'a> Judge<'a> {
         result: &dyn Fn(usize) -> Option<Val>,
         solved: &[(String, Bound)],
         taken: &[Name],
-    ) -> Vec<Opaque> {
+    ) -> State {
         let stated: Vec<Opaque> = (c.opaque.iter().filter(|(k, _)| k.is_none()))
             .filter_map(|(_, s)| Some(self.typed(&s.atom.with(result)?, solved)))
             .collect();
-        let mut kept = Vec::new();
+        let mut kept = State::default();
         for fr in &c.frames {
             let Some(t) = fr.atom.with(result).map(|t| self.typed(&t, solved)) else {
                 continue;
             };
-            for o in st
-                .opaque
-                .iter()
-                .filter(|o| o.head == t.head && o.args.len() == t.args.len())
-            {
+            // Whether the frame keeps `o` at its key, whatever the key is but
+            // where `apart`.
+            let keeps = |o: &Opaque, apart: &dyn Fn() -> bool| {
+                if o.head != t.head
+                    || o.args.len() != t.args.len()
+                    || taken.iter().any(|n| o.args[fr.key].reads(*n))
+                {
+                    return false;
+                }
                 let mut at_k = o.clone();
                 at_k.args[fr.key] = t.args[fr.key].clone();
-                let moved = taken.iter().any(|n| o.args[fr.key].reads(*n));
-                if at_k.args != t.args || moved {
-                    continue;
-                }
                 // std/seqmodel's `everyKeep`, `frameKeep`, or the callee's clause.
-                if fr.every
-                    || distinct(self.body, &o.args[fr.key], &t.args[fr.key])
-                    || stated.contains(&at_k)
-                {
-                    kept.push(o.clone());
+                at_k.args == t.args && (fr.every || apart() || stated.contains(&at_k))
+            };
+            for o in &st.opaque {
+                if keeps(o, &|| distinct(self.body, &o.args[fr.key], &t.args[fr.key])) {
+                    kept.opaque.push(o.clone());
                 }
             }
+            let all = |o: &Opaque, key: usize| key == fr.key && keeps(o, &|| false);
+            let held = |of: &[(Opaque, usize)]| -> Vec<(Opaque, usize)> {
+                of.iter().filter(|(o, k)| all(o, *k)).cloned().collect()
+            };
+            add(&mut kept.each, held(&st.each));
+            add(&mut kept.seen, held(&st.seen));
+            let to = |k: &Keyed| all(&k.atom, k.key);
+            let carried = st.carried.iter().filter(|(_, k)| to(k)).cloned();
+            add(&mut kept.carried, carried);
         }
         kept
     }
@@ -2514,7 +3247,8 @@ impl<'a> Judge<'a> {
         if let (true, Some(rs)) = (self.record, &mut self.returned) {
             rs.push((st.clone(), r));
         }
-        for Guarantee(f) in self.own {
+        let proved = self.proved;
+        for Guarantee(f) in self.own.iter().filter(|_| !proved) {
             let Some(order) = self.order_of(&f.order, &[]) else {
                 continue;
             };
@@ -2620,7 +3354,7 @@ impl<'a> Judge<'a> {
     /// body that falls off it, where the state does not show an opaque atom
     /// of the body's result clause.
     fn ends(&mut self, st: &State, r: Option<Name>, line: usize) {
-        let (opaque, body) = (self.opaque, self.body);
+        let (opaque, body, proved) = (self.opaque, self.body, self.proved);
         let at = |j: usize| match j {
             0 => r.map(Val::Name),
             j => body.params.get(j - 1).map(|n| Val::Name(*n)),
@@ -2644,8 +3378,29 @@ impl<'a> Judge<'a> {
             let name = body.spelled(self.name).to_string();
             self.refused.push((line, rule!(FrameUnkept, name, state)));
         }
-        for (_, s) in opaque.iter().filter(|(k, _)| k.is_none() && !gated) {
+        for c in self.carries.iter().filter(|_| !gated && self.record) {
+            let at = |j: usize| at(j).map(Operand::of);
+            let To::Holds(to) = &c.to else { continue };
+            let (Some(from), Some(to)) = (c.from.map(&at), to.map(&at)) else {
+                continue;
+            };
+            let pair = (self.keyed(&from, &[]), self.keyed(&to, &[]));
+            if !(st.dead || st.void || st.carried.contains(&pair)) {
+                let name = body.spelled(self.name).to_string();
+                let says = c.says.to_string();
+                self.refused.push((line, rule!(CarryUnshown, name, says)));
+            }
+        }
+        for (_, s) in (opaque.iter()).filter(|(k, _)| k.is_none() && !gated && !proved) {
             let o = (s.atom.with(&at)).map(|o| self.typed(&o, &[]));
+            if let Some((n, want)) = o.as_ref().and_then(|o| self.worded(o)) {
+                if self.holds(st, n, want) {
+                    if self.record {
+                        self.need(st, n, want, line);
+                    }
+                    continue;
+                }
+            }
             if !o.as_ref().is_some_and(|o| st.shows(o)) {
                 let name = body.spelled(self.name);
                 let need = format!("the result clause of `{name}`");
@@ -2920,11 +3675,12 @@ fn matches(w: &Opaque, s: &Opaque, b: &mut HashMap<String, Bound>) -> bool {
 
 /// The role whose member a store `m[k] = v` calls.
 const STORE: prelude::Role = prelude::Role::IndexStore;
+const READ: prelude::Role = prelude::Role::Index;
 
-/// The name [`Facts::intrinsic`] keeps the clauses of the `atSet` of the
-/// built-in type `key` by.
-fn store_name(key: &str) -> String {
-    vyrn_frontend::types::impl_method_name(STORE.name(), key, STORE.member(0))
+/// The name [`Facts::intrinsic`] keeps the clauses of the member of `role` of
+/// the built-in type `key` by.
+fn place_name(role: prelude::Role, key: &str) -> String {
+    vyrn_frontend::types::impl_method_name(role.name(), key, role.member(0))
 }
 
 /// The type parameters of the impl member `f` that the receiver type `ty`'s
@@ -2987,12 +3743,15 @@ fn copied_from(body: &Body, n: Name) -> Option<Name> {
     let (true, Some(Val::Name(m))) = (callee == crate::core::COPY, arg_val(a)) else {
         return None;
     };
-    let written = |x: Name| {
-        let stored = vyrn_frontend::core::rows(&body.stmts)
-            .any(|(s, _)| matches!(s, St::Store { place, .. } if place.root() == Some(x)));
-        stored || crate::kernel::modifies(&body.stmts, crate::kernel::Root::N(x), &body.names)
-    };
-    (!written(n) && !written(m)).then_some(m)
+    (!written(body, n) && !written(body, m)).then_some(m)
+}
+
+/// Whether a row of `body` stores into `n` or a part of it, or a call may
+/// change it.
+fn written(body: &Body, n: Name) -> bool {
+    let stored = vyrn_frontend::core::rows(&body.stmts)
+        .any(|(s, _)| matches!(s, St::Store { place, .. } if place.root() == Some(n)));
+    stored || crate::kernel::modifies(&body.stmts, crate::kernel::Root::N(n), &body.names)
 }
 
 /// What the `let` of `r` in `body` binds, where no row stores into `r`.
@@ -3139,6 +3898,105 @@ fn one(v: Val) -> Side {
     Side {
         first: (1, Operand { of: v, part: None }),
         rest: Vec::new(),
+    }
+}
+
+/// A `for` over the array `xs` that ends only after its last element, `x`
+/// each turn's.
+struct Walk {
+    xs: Name,
+    x: Name,
+}
+
+impl Walk {
+    /// Whether `o` is an atom of each element of the array.
+    fn of(&self, o: &Opaque, key: usize) -> bool {
+        o.args[key] == Element::Side(one(Val::Name(self.xs)))
+    }
+
+    /// The atom `o` of each element at this turn's.
+    fn at(&self, o: &Opaque, key: usize) -> Opaque {
+        let mut o = o.clone();
+        o.args[key] = Element::Side(one(Val::Name(self.x)));
+        o
+    }
+
+    /// The atoms `st` holds of this turn's element, as atoms of each element.
+    fn shown(&self, st: &State) -> Vec<(Opaque, usize)> {
+        let (x, xs) = (one(Val::Name(self.x)), one(Val::Name(self.xs)));
+        let mut out = Vec::new();
+        for o in &st.opaque {
+            for key in (0..o.args.len()).filter(|&i| o.args[i] == Element::Side(x.clone())) {
+                let mut o = o.clone();
+                o.args[key] = Element::Side(xs.clone());
+                if !o.reads(self.x) {
+                    out.push((o, key));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The walk of the loop over `rows`, the rows a `for` over an array builds: a
+/// counter below the length read before the loop, or else the loop's one
+/// `break`, the element at the counter, and the counter's step.
+fn walk_of(body: &Body, rows: &[St]) -> Option<Walk> {
+    let [St::Let(c, Rhs::Prim(Op::Bin(BinOp::Lt), ends, _)), St::If {
+        cond: Val::Name(on),
+        then,
+        els,
+        ..
+    }, St::Block { body: turn, .. }] = rows
+    else {
+        return None;
+    };
+    let [Val::Name(i), Val::Name(n)] = &ends[..] else {
+        return None;
+    };
+    // The counter is a name only the lowering of a `for` binds, right before
+    // the loop and at zero.
+    let temp = |n: Name| body.names[n.index()].is_temp();
+    let stops = matches!(els.last(), Some(St::Break { .. }));
+    if c != on || !then.is_empty() || !stops || !temp(*i) || !temp(*n) || breaks(rows) != 1 {
+        return None;
+    }
+    let (x, xs) = turn.iter().find_map(|s| match s {
+        St::Let(
+            x,
+            Rhs::Read(Place::Elem(xs, Val::Name(at))) | Rhs::Take(Place::Elem(xs, Val::Name(at))),
+        ) if at == i => match &**xs {
+            Place::Name(xs) => Some((*x, *xs)),
+            _ => None,
+        },
+        _ => None,
+    })?;
+    let length = matches!(let_of(body, *n)?, Rhs::Read(Place::Field(of, part))
+        if part == prelude::LENGTH && **of == Place::Name(xs));
+    (length && !written(body, x)).then_some(Walk { xs, x })
+}
+
+/// How many `break`s leave the loop over `rows`.
+fn breaks(rows: &[St]) -> usize {
+    let of = |s: &St| match s {
+        St::Break { .. } => 1,
+        St::Loop { .. } => 0,
+        s => s.lists().map(|l| breaks(l)).sum(),
+    };
+    rows.iter().map(of).sum()
+}
+
+/// The entries of `a` that `b` holds too.
+fn both<T: Clone + PartialEq>(a: &[T], b: &[T]) -> Vec<T> {
+    a.iter().filter(|x| b.contains(x)).cloned().collect()
+}
+
+/// Adds each of `more` to `into`, once.
+fn add<T: PartialEq>(into: &mut Vec<T>, more: impl IntoIterator<Item = T>) {
+    for x in more {
+        if !into.contains(&x) {
+            into.push(x);
+        }
     }
 }
 

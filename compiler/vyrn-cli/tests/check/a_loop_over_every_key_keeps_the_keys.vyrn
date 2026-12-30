@@ -1,0 +1,88 @@
+// A `for` over every key of a map that ends each turn with the key in the
+// result shows that the result has each key.
+fn y1(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j) ==> value.has(j) {
+    let mut out: Map<Int64, Int64> = [:]
+    for k in m { out[k] = 1 }
+    return out
+}
+fn useY1() -> Int64 {
+    let m: Map<Int64, Int64> = [1: 1, 2: 2]
+    let r = y1(m)
+    return r.get(2)
+}
+
+fn y2(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j) ==> value.has(j) {
+    let mut out: Map<Int64, Int64> = [:]
+    for k in m { if k > 1 { out[k] = 1 } else { out[k] = 2 } }
+    return out
+}
+fn useY2() -> Int64 {
+    let m: Map<Int64, Int64> = [1: 1, 2: 2]
+    let r = y2(m)
+    return r.get(2)
+}
+
+fn y3(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j) ==> value.has(j) {
+    let mut out: Map<Int64, Int64> = [:]
+    for k in m { out[k] = 1
+        if k > 1 { continue }
+        out[k + 1] = 3 }
+    return out
+}
+fn useY3() -> Int64 {
+    let m: Map<Int64, Int64> = [1: 1, 2: 2]
+    let r = y3(m)
+    return r.get(2)
+}
+
+fn y4(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j) ==> value.has(j) {
+    let mut out: Map<Int64, Int64> = [:]
+    let ks = m.keys()
+    for k in ks { for q in m { if q > 1 { break } }
+        out[k] = 1 }
+    return out
+}
+fn useY4() -> Int64 {
+    let m: Map<Int64, Int64> = [1: 1, 2: 2]
+    let r = y4(m)
+    return r.get(2)
+}
+
+fn y5(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j) ==> value.has(j) {
+    let mut out: Map<Int64, Int64> = [:]
+    out = m.copy()
+    return out
+}
+fn useY5() -> Int64 {
+    let m: Map<Int64, Int64> = [1: 1, 2: 2]
+    let r = y5(m)
+    return r.get(2)
+}
+
+fn y6(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j) ==> value.has(j) {
+    let mut out: Map<Int64, Int64> = [:]
+    out = m.map((v) -> v + 1)
+    out[7] = 1
+    return out
+}
+fn useY6() -> Int64 {
+    let m: Map<Int64, Int64> = [1: 1, 2: 2]
+    let r = y6(m)
+    return r.get(2)
+}
+
+fn y7(m: Map<Int64, Int64>) -> Map<Int64, Int64> where forall j: Int64, m.has(j) ==> value.has(j) {
+    let mut out: Map<Int64, Int64> = [:]
+    for k in m { out[k] = m.get(k) }
+    for q in m { out[q] = 2 }
+    return out
+}
+fn useY7() -> Int64 {
+    let m: Map<Int64, Int64> = [1: 1, 2: 2]
+    let r = y7(m)
+    return r.get(2)
+}
+
+fn main() -> Int64 {
+    return useY1() + useY2() + useY3() + useY4() + useY5() + useY6() + useY7()
+}

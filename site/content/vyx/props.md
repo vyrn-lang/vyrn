@@ -1,35 +1,54 @@
 ---
 title: "Props, slots and events"
-description: "What a component takes from its caller: typed values, content in named places, and functions to call when something happens."
+description: "Typed values, content and event handlers that a component takes from its caller."
 group: "Writing components"
 order: 3
 ---
 
 ## Props {#props}
 
-Each line of the `props` block is a name and a type. One with a value after `=` may be left out of a tag, and any other is required. A `///` line above a prop says what it is, and the editor shows it.
-
 [Hint](../../demos/Hint.vyx)
 
-A tag passes text as `title="Keep a copy"`, an expression as `:title="heading"`, and `true` as a bare name. A prop the component does not have is refused, and so is a value of another type.
+1. `title: String` Each line has a name and a type.
+2. `/// Runs when` The editor shows this comment.
+3. `onClose: fn()` A prop with a default after `=` is optional.
+4. `<slot/>` The content of the tag goes here.
+5. `<slot name="end">` A second place, with a button as its default.
+
+The caller writes props as attributes:
+
+| In the tag | The value |
+| --- | --- |
+| `title="Keep a copy"` | the text |
+| `:title="heading"` | the value of an expression |
+| `disabled` | `true` |
+
+Unknown props and values of the wrong type are compile errors.
 
 ## Slots {#slots}
 
-`<slot/>` is where the content of the tag goes. `<slot name="end">` is a second place, which an element fills with `slot="end"`. What stands inside the slot is shown when the caller fills nothing.
+The caller fills a slot with a name by `slot="…"` on an element. The rest of the content goes to `<slot/>`:
 
 [BackupHint](../../demos/BackupHint.vyx)
 
+1. `<p>The key` Goes to `<slot/>`.
+2. `slot="end"` Replaces the button that is the default of this slot.
+
 ## Events {#events}
 
-A prop named `on` and a name is an event. The component calls it as a function, and the caller writes code after `@`:
+A prop whose name starts with `on` and whose type is a function is an event. The component calls the function, and the caller provides it with `@`:
 
-```html
+```vyx
 <Hint title="Keep a copy" @close="dismiss()">..</Hint>
 <Stepper label="Guests" @change="setGuests(event)"/>
 ```
 
-When the function takes a value, the code reads it as `event`. An `@click` on a plain element works the same way, and there `event` is what the browser reported, such as `event.key` for a key.
+`event` is the argument passed by the component. On an ordinary HTML element, it is the event of the browser, with fields such as `event.key`.
 
 ## Attributes of the root {#rest}
 
-`class`, an attribute with a hyphen such as `aria-label`, and an event the component does not declare go to its root element. So a caller can place a component without a prop for it.
+These attributes are added to the root element of the component, which does not have to declare them:
+
+- `class`
+- names with a hyphen, such as `aria-label`
+- events that the component does not declare

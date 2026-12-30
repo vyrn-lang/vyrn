@@ -62,6 +62,21 @@ pub struct Cause {
     pub line: usize,
 }
 
+/// The name [`Trap::Explicit`] holds for a `panic`.
+const PANIC: &str = "panic";
+
+impl Trap {
+    /// Whether a lane can hold it: a failed check or a `panic` ends the lane, and
+    /// the CPU runs the lanes again to report it.
+    fn ends_a_lane(&self) -> bool {
+        match self {
+            Trap::Explicit(f) => f.as_deref().is_none_or(|f| f == PANIC),
+            Trap::Kept(_) | Trap::Callee(_) | Trap::Default(_) => true,
+            Trap::Value | Trap::Extern(_) | Trap::Unbuilt(_) | Trap::Backtracks => false,
+        }
+    }
+}
+
 impl Cause {
     /// The cause as a clause after "no, ": with its line when `at` holds
     /// and the row has one.
@@ -97,15 +112,17 @@ fn article(word: &str) -> &'static str {
 /// Why a function is not a kernel: the first rule it fails, in this order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unfit {
-    /// Its effect set is not empty; `None` where the judgment has no row
-    /// for it.
+    /// It has an effect other than `trap`; `None` where the judgment has no
+    /// row for it.
     Effects(Option<Effects>),
-    /// It is not trap-free.
+    /// It is an erased call that is not trap-free.
     Traps,
+    /// It traps in a way no lane does ([`Trap::ends_a_lane`]).
+    Trap(Cause),
     /// It is in a cycle of the call graph.
     Recursive,
     /// A parameter, local or result is not an integer, `Float32` or `Bool`,
-    /// or a `read` array of one: who, its type as spelled, and the type's kind.
+    /// or a `read` array or record of them: who, its type as spelled, and the type's kind.
     Type(String, String, Scalar),
     /// An operation on `Float32` that Vulkan does not round as the CPU does
     /// ([`exact`]), as spelled, and its line.
@@ -176,12 +193,14 @@ impl Unfit {
             Unfit::Effects(Some(e)) => format!("its effect set is {e}"),
             Unfit::Effects(None) => "its effect set is unknown".into(),
             Unfit::Traps => "it is not trap-free".into(),
+            Unfit::Trap(c) => c.text(at),
             Unfit::Recursive => "it is recursive".into(),
             Unfit::Type(who, ty, kind) => format!(
                 "{who} is {ty}, {}",
                 match kind {
                     Scalar::Float64 => "and WGSL has no 64-bit float",
-                    Scalar::Other => "not an integer, Float32, Bool or a read array of one",
+                    Scalar::Other =>
+                        "not an integer, Float32, Bool or a read array or record of them",
                 }
             ),
             Unfit::Inexact(what, l) => {
@@ -196,7 +215,8 @@ impl Unfit {
 }
 
 /// One function's verdicts: `trap` is `None` where it is trap-free, and
-/// `kernel` is a kernel's form or the first rule it fails.
+/// `kernel` is a kernel's form or the first rule it fails. A kernel need not be
+/// trap-free: `std/gpu` runs one whose lanes may fail a check.
 #[derive(Debug, Clone)]
 pub struct Verdicts {
     pub id: FnId,
@@ -227,7 +247,12 @@ pub fn table(program: &Program, world: &World) -> Vec<Verdicts> {
     (tops.into_iter())
         .filter_map(|(id, b)| {
             let i = *graph.at.get(&b.id?)?;
-            let (trap, kernel) = (causes[i].clone(), unfit[i].clone());
+            let (trap, mut kernel) = (causes[i].clone(), unfit[i].clone());
+            // A kernel may call it, and a device has no lane's result to keep.
+            if kernel.is_ok() && result(program, world, id) == Some(Type::Unit) {
+                let unit = b.speech().ty(&Type::Unit).to_string();
+                kernel = Err(Unfit::Type("the result".into(), unit, Scalar::Other));
+            }
             Some(Verdicts { id, trap, kernel })
         })
         .collect()
@@ -241,6 +266,8 @@ struct Graph<'w> {
     frames: Vec<(FnId, &'w Body)>,
     /// Per frame, its first own cause.
     own: Vec<Option<Cause>>,
+    /// Per frame, its first own cause no lane can hold.
+    hard: Vec<Option<Cause>>,
     /// Per frame, each call into a frame, in row order.
     calls: Vec<Vec<Call>>,
 }
@@ -262,6 +289,7 @@ impl<'w> Graph<'w> {
             at: HashMap::new(),
             frames: Vec::new(),
             own: Vec::new(),
+            hard: Vec::new(),
             calls: Vec::new(),
         };
         for (_, b) in tops {
@@ -274,7 +302,7 @@ impl<'w> Graph<'w> {
         let mut next = 0;
         let types = vyrn_frontend::types::decl_map(program);
         while let Some(&(_, b)) = g.frames.get(next) {
-            (g.own[next], g.calls[next]) = g.walk(program, world, &types, b, erased);
+            (g.own[next], g.hard[next], g.calls[next]) = g.walk(program, world, &types, b, erased);
             next += 1;
         }
         g
@@ -285,13 +313,14 @@ impl<'w> Graph<'w> {
         *self.at.entry(id).or_insert_with(|| {
             self.frames.push((id, b));
             self.own.push(None);
+            self.hard.push(None);
             self.calls.push(Vec::new());
             self.frames.len() - 1
         })
     }
 
-    /// The first own cause of `b` and its calls into frames, each callee
-    /// numbered.
+    /// The first own cause of `b`, the first no lane can hold, and its calls into
+    /// frames, each callee numbered.
     fn walk(
         &mut self,
         program: &Program,
@@ -299,12 +328,16 @@ impl<'w> Graph<'w> {
         types: &HashMap<String, TypeDecl>,
         b: &'w Body,
         erased: Option<&Erased>,
-    ) -> (Option<Cause>, Vec<Call>) {
+    ) -> (Option<Cause>, Option<Cause>, Vec<Call>) {
         let sums = world.summaries();
-        let mut own: Option<Cause> = None;
+        let (mut own, mut hard): (Option<Cause>, Option<Cause>) = (None, None);
         let mut calls = Vec::new();
         let mut cause = |trap: Trap, line: usize| {
-            own.get_or_insert(Cause { trap, line });
+            let cause = Cause { trap, line };
+            if !cause.trap.ends_a_lane() {
+                hard.get_or_insert_with(|| cause.clone());
+            }
+            own.get_or_insert(cause);
         };
         let mut last = 0;
         // A call into a row with a body is an edge; any other is a cause.
@@ -323,7 +356,7 @@ impl<'w> Graph<'w> {
                     continue;
                 }
                 St::Check(c) if c.runs() => {
-                    cause(Trap::Kept(crate::insight::guarded(&c.guard)), last);
+                    cause(Trap::Kept(crate::insight::guarded(&c.guard, c.rule)), last);
                     continue;
                 }
                 _ if erased.is_some_and(|e| e.erases(world, s)) => continue,
@@ -345,21 +378,25 @@ impl<'w> Graph<'w> {
                 Reach::Runs(id) => into(b.speech().name(callee), id, last, &mut cause),
             }
         }
-        // A name's declared releases run where it is released. A generic
-        // one runs one of its instances, and none where the program makes
-        // no value of its type.
-        for info in b.names.iter().filter(|i| !i.borrow) {
-            for r in &info.runs {
-                let f = world.fn_id(r);
-                let generic = f.and_then(|f| program.functions.get(f.index()));
-                match generic.filter(|d| !d.type_params.is_empty()) {
-                    Some(_) => (f.into_iter().flat_map(|f| sums.instances_of(f)))
-                        .for_each(|i| into(b.speech().name(r), Some(i), info.line, &mut cause)),
-                    None => into(b.speech().name(r), f, info.line, &mut cause),
-                }
+        // A name's declared releases run where it is released, and a copy runs
+        // the `impl Copy` of each part. A generic one runs one of its
+        // instances, and none where the program makes no value of its type.
+        let mut declared = |r: &String, line: usize| {
+            let f = world.fn_id(r);
+            let generic = f.and_then(|f| program.functions.get(f.index()));
+            match generic.filter(|d| !d.type_params.is_empty()) {
+                Some(_) => (f.into_iter().flat_map(|f| sums.instances_of(f)))
+                    .for_each(|i| into(b.speech().name(r), Some(i), line, &mut cause)),
+                None => into(b.speech().name(r), f, line, &mut cause),
             }
+        };
+        for info in b.names.iter().filter(|i| !i.borrow) {
+            info.runs.iter().for_each(|r| declared(r, info.line));
         }
-        (own, calls)
+        crate::core::each_copied(b, &mut |i| {
+            i.copies.iter().for_each(|r| declared(r, i.line));
+        });
+        (own, hard, calls)
     }
 
     /// Per frame, the frames it calls.
@@ -471,7 +508,7 @@ fn reach(program: &Program, world: &World, b: &Body, rhs: &Rhs) -> Reach {
     if atom(callee) == Some(Effect::Trap) || traps.is_some_and(|e| e.has(Effect::Trap)) {
         // The loader stamps each `panic`, which no source spells so.
         let said = if vyrn_frontend::ast::is_panic(callee) {
-            "panic".to_string()
+            PANIC.to_string()
         } else {
             name()
         };
@@ -547,9 +584,9 @@ impl crate::fixpoint::Lattice for Dist {
     }
 }
 
-/// What [`Graph::judged`] holds a frame to beside an empty effect set, no
-/// trap and no cycle: a kernel's types, or an erased call's `read`
-/// parameters. An erased call needs no form, so its frames pass as
+/// What [`Graph::judged`] holds a frame to beside an empty effect set and no
+/// cycle: a kernel's types and traps, or an erased call's `read` parameters
+/// and no trap. An erased call needs no form, so its frames pass as
 /// [`Form::Native`].
 #[derive(Clone, Copy)]
 enum Rules {
@@ -590,12 +627,21 @@ impl Graph<'_> {
                         Err(_) => Err(called(c)),
                     })
                 };
-                out[i] = match world.state_use(id).map(|u| done(u.effects)) {
-                    Some(e) if !e.is_pure() => Err(Unfit::Effects(Some(e))),
-                    None => Err(Unfit::Effects(None)),
-                    Some(_) if causes[i].is_some() => Err(Unfit::Traps),
-                    Some(_) if cyclic => Err(Unfit::Recursive),
-                    Some(_) => own()
+                let traps = Effects::of(Effect::Trap);
+                let beside = |e: Effects| match rules {
+                    Rules::Kernel => e.minus(traps),
+                    Rules::Erased => e,
+                };
+                let trap = match rules {
+                    Rules::Kernel => self.hard[i].clone().map(Unfit::Trap),
+                    Rules::Erased => causes[i].as_ref().map(|_| Unfit::Traps),
+                };
+                out[i] = match (world.state_use(id).map(|u| done(u.effects)), trap) {
+                    (Some(e), _) if !beside(e).is_pure() => Err(Unfit::Effects(Some(e))),
+                    (None, _) => Err(Unfit::Effects(None)),
+                    (_, Some(trap)) => Err(trap),
+                    _ if cyclic => Err(Unfit::Recursive),
+                    _ => own()
                         .and_then(|f| match rules {
                             Rules::Kernel => inexact(world, b).map_or(Ok(f), Err),
                             Rules::Erased => Ok(f),
@@ -632,10 +678,11 @@ pub struct Erased {
 impl Erased {
     /// Whether the emitter removes the row `s`.
     pub fn erases(&self, world: &World, s: &St) -> bool {
-        matches!(
-            effect_call(world, s).map(|f| self.at.get(&f)),
-            Some(Some(None))
-        )
+        !self.at.is_empty()
+            && matches!(
+                effect_call(world, s).map(|f| self.at.get(&f)),
+                Some(Some(None))
+            )
     }
 
     /// Why the call row `s` stays: the callee and the first rule it fails.
@@ -664,8 +711,12 @@ fn effect_call(world: &World, s: &St) -> Option<FnId> {
 /// The judgment of every row a call row for its effect runs, in the bodies
 /// the World serves ([`Erased`]). Only a row with an empty effect set and
 /// `read` parameters is walked: any other fails by those rules alone, and
-/// every row it reaches has an empty set too.
+/// every row it reaches has an empty set too. A generator's program, which runs
+/// once, removes no row.
 pub fn erased(program: &Program, world: &World) -> Erased {
+    if program.host.gen {
+        return Erased { at: HashMap::new() };
+    }
     let mut called: Vec<FnId> = Vec::new();
     for b in world.stated() {
         for (s, _) in rows(&b.stmts) {
@@ -722,6 +773,22 @@ pub fn line_of(s: &St, b: &Body) -> Option<usize> {
     (line > 0).then_some(line)
 }
 
+/// Each scalar and array a value of `ty` holds, by the fields that lead to it: one with no
+/// field where `ty` is no record. A kernel takes a record as these.
+pub fn leaves(ty: &Type, types: &dyn vyrn_frontend::types::Decls) -> Vec<(Vec<String>, Type)> {
+    let Some(fields) = vyrn_frontend::types::record_fields(ty, types) else {
+        return vec![(Vec::new(), ty.clone())];
+    };
+    (fields.iter())
+        .flat_map(|f| {
+            (leaves(&f.ty, types).into_iter()).map(|(mut path, leaf)| {
+                path.insert(0, f.name.clone());
+                (path, leaf)
+            })
+        })
+        .collect()
+}
+
 /// The form of the frame `b` of row `id` by its own types, the names in order
 /// and then the result, or the first whose type no kernel holds.
 fn kernel_form(world: &World, b: &Body, returns: Option<Type>) -> Result<Form, Unfit> {
@@ -742,12 +809,20 @@ fn kernel_form(world: &World, b: &Body, returns: Option<Type>) -> Result<Form, U
         let ty = resolve(&info.ty);
         let read =
             !matches!(&info.borrow_kind, Some(BorrowKind::Param { cap, .. }) if *cap != "read");
-        let kind = match ty.elem().filter(|_| ty.is_seq()) {
-            Some(e) => scalar(e).and_then(|f| match info.borrow && read {
-                true => Ok(f),
-                false => Err(Scalar::Other),
-            }),
-            None => scalar(&ty),
+        // An array is a borrow, and a record one or a parameter: one with no heap is a value.
+        let lent = info.borrow || b.params.iter().any(|p| p.index() == i);
+        let part = |ty: &Type| {
+            let ty = resolve(ty);
+            match ty.elem().filter(|_| ty.is_seq()) {
+                Some(e) => scalar(e),
+                None => scalar(&ty),
+            }
+        };
+        let kind = match ty.is_seq() || matches!(ty, Type::Record(_)) {
+            true if !(lent && read) => Err(Scalar::Other),
+            true => (leaves(&ty, decls).iter())
+                .try_fold(Form::Native, |f, (_, leaf)| Ok(f.join(&part(leaf)?))),
+            false => scalar(&ty),
         };
         match kind {
             Ok(f) => form = form.join(&f),
@@ -763,6 +838,7 @@ fn kernel_form(world: &World, b: &Body, returns: Option<Type>) -> Result<Form, U
     }
     let said = |t: &Type| b.speech().ty(t).to_string();
     match returns {
+        Some(Type::Unit) => Ok(form),
         Some(t) => match scalar(&t) {
             Ok(f) => Ok(form.join(&f)),
             Err(kind) => Err(Unfit::Type("the result".into(), said(&t), kind)),

@@ -1,0 +1,14 @@
+// A `break` cannot stop the turns that already run.
+
+import { Cpu, Kernels } from "std/kernels"
+
+fn main() -> Int64 {
+    let mut xs = [1, 2, 3]
+    parallel i in Cpu.threads().lanes(xs.length) {
+        if xs[i] == 2 {
+            break
+        }
+        xs[i] = 0
+    }
+    return xs[2]
+}

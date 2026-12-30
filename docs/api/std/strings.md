@@ -256,7 +256,7 @@ fn String.trimAscii(self: String) -> String
 ```
 
 `self` with leading and trailing ASCII whitespace removed: space, tab,
-LF, form feed and CR, the set of WHATWG Infra. Use it where a format
+LF, form feed and CR, the set of WHATWG Infra. Use it if a format
 names these bytes, as HTTP and HTML do; `trim` also takes `\u{a0}`.
 
 ## String.replace

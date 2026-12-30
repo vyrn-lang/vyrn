@@ -1,0 +1,81 @@
+// A total of an inner `parallel` loop may be a name of the outer loop's turn, or one from
+// outside both. Each function runs once by `for` and once by `parallel`.
+
+import { print } from "std/io"
+import { Cpu, Kernels } from "std/kernels"
+
+fn byFor(n: Int64) -> Array<Int64> {
+    let mut out = [0]
+    for g in 0..n { out.push(0) }
+    let mut all = 0
+    for g in 0..n {
+        let mut t = 0
+        for i in 0..16 {
+            t += i * g
+            let mut u = 0
+            for j in 0..3 {
+                u += j
+                t += 1
+                all += 1
+            }
+            all += u
+        }
+        out[g] = t
+    }
+    out.push(all)
+    return out
+}
+
+fn byTurns(cpu: Cpu, n: Int64) -> Array<Int64> {
+    let mut out = [0]
+    for g in 0..n { out.push(0) }
+    let mut all = 0
+    parallel g in cpu.lanes(n) {
+        let mut t = 0
+        parallel i in cpu.lanes(16) {
+            t += i * g
+            let mut u = 0
+            parallel j in cpu.lanes(3) {
+                u += j
+                t += 1
+                all += 1
+            }
+            all += u
+        }
+        out[g] = t
+    }
+    out.push(all)
+    return out
+}
+
+fn hash(xs: Array<Int64>) -> Int64 {
+    let mut s = 0
+    for x in xs { s = (s * 31 + x) % 1000003 }
+    return s
+}
+
+fn check(what: String, a: Int64, b: Int64) {
+    if a == b { print("\{what}: \{a}") } else { print("\{what} differs: \{a} \{b}") }
+}
+
+/// The turns read a copy of a row they write.
+fn copied(cpu: Cpu, n: Int64) -> Int64 {
+    let mut rows = [[0, 7]]
+    for i in 0..n { rows.push([i, i]) }
+    let row = rows[0].copy()
+    parallel i in cpu.lanes(rows.length) { rows[i][1] = row[1] + i }
+    let mut s = 0
+    for r in rows { s = (s * 31 + r[1]) % 1000003 }
+    return s
+}
+
+fn main() -> Int64 {
+    let cpu = Cpu.threads()
+    for n in [0, 1, 7, 3000] {
+        check("nested(\{n})", hash(byFor(n)), hash(byTurns(cpu, n)))
+    }
+    let mut s = 0
+    for i in 0..3001 { s = (s * 31 + 7 + i) % 1000003 }
+    check("copied", s, copied(cpu, 3000))
+    return 0
+}

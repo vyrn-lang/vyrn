@@ -1,0 +1,37 @@
+// The Mandelbrot set in characters: the denser one is, the longer its point stays near zero.
+import { print } from "std/io"
+
+let WIDTH = 78
+let HEIGHT = 32
+let LIMIT = 200
+let SHADES = " .:-=+*#%@"
+
+/// How many steps of `z = z * z + c` stay within 2, at most `LIMIT`.
+fn escape(cx: Float64, cy: Float64) -> Int64 {
+    let mut x = 0.0
+    let mut y = 0.0
+    for n in 0..LIMIT {
+        let next = x * x - y * y + cx
+        y = 2.0 * x * y + cy
+        x = next
+        if x * x + y * y > 4.0 {
+            return n
+        }
+    }
+    return LIMIT
+}
+
+fn main() -> Int64 {
+    let shades = bytes(SHADES)
+    for row in 0..HEIGHT {
+        let cy = Float64(row) / Float64(HEIGHT) * 2.4 - 1.2
+        let mut line: Array<UInt8> = []
+        for column in 0..WIDTH {
+            let cx = Float64(column) / Float64(WIDTH) * 3.2 - 2.2
+            let n = escape(cx, cy)
+            line.push(if n == LIMIT { shades[shades.length - 1] } else { shades[n % (shades.length - 1)] })
+        }
+        print(String.fromBytesOr(line, ""))
+    }
+    return 0
+}

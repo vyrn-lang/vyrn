@@ -4,6 +4,7 @@
 pub mod any;
 pub mod artifacts;
 pub mod ast;
+pub mod attempt;
 pub mod audience;
 pub mod bodies;
 pub mod checker;
@@ -23,9 +24,13 @@ pub mod fmt;
 pub mod foreign;
 pub mod gen;
 pub mod hash;
+pub mod held;
+pub mod implied;
+pub mod imports;
 pub mod laws;
 pub mod layout;
 pub mod lexer;
+pub mod links;
 pub mod loader;
 pub mod manifest;
 pub mod mock;
@@ -59,18 +64,19 @@ pub mod trap;
 pub mod types;
 pub mod unparse;
 pub mod validate;
+pub mod vector;
 
 pub use symbols::{
     analyze, analyze_judged, analyze_linked, at_module_scope, class_completions, class_site,
     class_token_hover, classify_at, completions, doc_links, import_spec_at, inlay_hints,
     member_completions, member_context, module_doc, prelude_document, references, references_to,
     resolve, scope_completions, semantic_tokens, string_context, string_literal_completions,
-    Analysis, Completion, CostItem, CostLine, DocExport, FnCost, InlayHint, Judge, LocalBinding,
-    LocalKind, MemoryNote, ModuleDoc, PreludeDocument, RefRange, Resolution, SemKind, SemMods,
-    SemToken, Symbol, SymbolKind, TokenInfo,
+    target_at, Analysis, Completion, CostItem, CostLine, DocExport, FnCost, InlayHint, Judge,
+    LocalBinding, LocalKind, MemoryNote, ModuleDoc, PreludeDocument, RefRange, Resolution, SemKind,
+    SemMods, SemToken, Site, Symbol, SymbolKind, Target, TokenInfo,
 };
 // Hover's type spelling, shared with the LSP's inlay hints.
-pub use symbols::type_to_string;
+pub use symbols::{type_hint_label, type_to_string};
 
 // Contract knowledge lives here; the LSP and the CLI are adapters over it.
 pub use contracts::{

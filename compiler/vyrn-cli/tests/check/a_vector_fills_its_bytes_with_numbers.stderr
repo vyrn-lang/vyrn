@@ -1,0 +1,6 @@
+a_vector_fills_its_bytes_with_numbers.vyrn:2:13: `Simd<Float32, 3>` is no vector: the lanes of a vector are numbers that fill 16, 32 or 64 bytes together, such as `Simd<Float32, 4>`, and a mask `Simd<Bool, N>` has 2, 4, 8, 16, 32 or 64 lanes
+a_vector_fills_its_bytes_with_numbers.vyrn:3:0: `Simd<String, 4>` is no vector: the lanes of a vector are numbers that fill 16, 32 or 64 bytes together, such as `Simd<Float32, 4>`, and a mask `Simd<Bool, N>` has 2, 4, 8, 16, 32 or 64 lanes
+a_vector_fills_its_bytes_with_numbers.vyrn:4:41: a lane index must be in 0..=3
+a_vector_fills_its_bytes_with_numbers.vyrn:5:13: `Simd<Int32, 4>` has no `/`: no hardware has SIMD integer divide, so there is no instruction to emit. Read the lanes out and divide them, or use float lanes
+a_vector_fills_its_bytes_with_numbers.vyrn:6:13: `Simd<Int32, 4>` has no `sqrt`
+a_vector_fills_its_bytes_with_numbers.vyrn:7:11: `Simd<Int64, 3>` is no vector: the lanes of a vector are numbers that fill 16, 32 or 64 bytes together, such as `Simd<Float32, 4>`, and a mask `Simd<Bool, N>` has 2, 4, 8, 16, 32 or 64 lanes

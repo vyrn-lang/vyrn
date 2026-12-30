@@ -1,24 +1,29 @@
 ---
 title: "State"
-description: "What one copy of a component remembers between renders, and the functions that change it."
+description: "Values that a component keeps between renders, and the events that change them."
 group: "Writing components"
 order: 4
 ---
 
 ## Declare it {#declare}
 
-The `state` block gives each value a type and a start, which can use the props. Every copy of the component on the page has its own.
-
 [Stepper](../../demos/Stepper.vyx)
 
-The template reads `state.count`. Only the code of an event may change it, by itself or through a function that takes `state: modify State`. A write anywhere else is refused.
+1. `state { count: Int64 = start }` Each value has a type and an initial value, which can use the props.
+2. `state: modify State` A function that changes the state takes it as `modify`.
+3. `state.count == 0` The template reads the state.
+4. `@click="add(state, -1` Assignments are allowed in event handlers. In any other place they are compile errors.
+
+Each copy of the component on a page has its own state.
 
 ## Which copy is which {#copies}
 
-A copy is known by its place in the template and by the `:key` of each `v-for` around it. A row that moves in a list keeps its state, and a row that goes loses it. A start value follows the prop until an event changes that copy.
+A state belongs to the place of its component in the template and to the `:key` of each surrounding `v-for`. A row that moves within a list keeps its state. The state of a removed row is discarded.
+
+The initial value follows the props until the first event changes the state of that copy.
 
 ## Where it runs {#where}
 
-The server renders the first state, so the page is complete before a script runs. In the browser, the client program holds the state and renders the view again after each event. [Views](/web/views.html) shows how the page is updated.
+The server renders the page with the initial state. In the browser, the client program stores the state, and the view is rendered again after each event. [Views](/web/views.html) describes how the page is updated.
 
-State is kept as JSON between renders, so its type must be one that `toJson` takes. Keep a large table in a module and only its row number in the state.
+Between renders, the state is stored as JSON, and its types have to work with `toJson`. For a large table, store the number of the selected row in the state and the table itself in a module.

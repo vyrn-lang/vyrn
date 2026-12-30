@@ -19,15 +19,16 @@ fn Map.remove<K, V>(modify self: Map<K, V>, k: K) -> Bool where !@has(..) && for
 
 Removes the entry for `k`, keeping the order of the rest, and returns
 whether it was present. Afterwards the map holds no `k`, and holds
-every other key exactly where it held it before.
+every other key exactly if it held it before.
 
 ## Map.keys
 
 ```vyrn
-fn Map.keys<K, V>(self: Map<K, V>) -> Array<K>
+fn Map.keys<K, V>(self: Map<K, V>) -> Array<K> where all(i in 0..value.length, @has(..)) && forall j: K, @has(..) ==> any(i in 0..value.length, value[i] == j)
 ```
 
-Copies the keys, in insertion order.
+Copies the keys, in insertion order. The map holds each of them, and
+no other key.
 
 ## Map.get
 
@@ -35,8 +36,8 @@ Copies the keys, in insertion order.
 fn Map.get<K, V>(self: Map<K, V>, k: Key<self>) -> V
 ```
 
-A copy of the value at `k`, a key the map holds, so no `None` to
-handle; `m[k]` reads it in place.
+A copy of the value at `k`, a key the map holds, so there is no `None` to handle;
+`m[k]` reads it in place.
 
 ## Map.values
 
@@ -79,7 +80,7 @@ place, and a miss builds the `String` key once and traps on invalid UTF-8.
 impl<K> Mappable for Map<K, _>
 ```
 
-### `fn map<K, A, B>(self: Map<K, A>, f: fn(A) -> B) -> Map<K, B>`
+### `fn map<K, A, B>(self: Map<K, A>, f: fn(A) -> B) -> Map<K, B> where forall j: K, @has(..) ==> @has(..)`
 
 Applies `f` to every value, keeping each key and the map's order.
 

@@ -1,5 +1,4 @@
-// A `fn` type is storable: a let, a record field, an array. A lambda that reads
-// an outer local carries a copy of it, taken where the lambda is written.
+import { print } from "std/io"
 
 type Transform = fn(Int64) -> Int64
 
@@ -7,15 +6,12 @@ fn makeAdder(n: Int64) -> Transform {
     return x -> x + n
 }
 
-export fn demo() -> String {
-    let tenfold: Transform = x -> x * 10
-    let addFive = makeAdder(5)
-    let steps: Array<Transform> = [tenfold.copy(), addFive.copy()]
-
-    let mut value = 1
+fn main() -> Int64 {
+    let steps: Array<Transform> = [x -> x * 10, makeAdder(5)]
+    let mut value = 4
     for step in steps {
         value = step(value)
+        print(value)
     }
-
-    return String.join(["tenfold 4 is \{tenfold(4)}", "add five to 4 is \{addFive(4)}", "both, from 1, give \{value}"], "\n")
+    return 0
 }

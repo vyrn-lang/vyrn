@@ -1,75 +1,91 @@
 ---
 title: "Ownership"
-description: "Every value that owns memory has one owner. One word on a parameter says what a function does with it, and the compiler frees it."
+description: "When memory is freed, and how a function reads, changes or takes over a value passed to it."
 group: "The memory model"
 order: 1
 ---
 
 ## One owner {#owner}
 
-A `String`, an array, a map, and a record that holds one of them own memory. Such a value has one owner at a time:
-
-- `let b = a` moves the value to `b`, and `a` is gone.
-- `let b = a.copy()` makes a second value, and both stay.
-- When the owner's block ends, the memory goes back.
-
-A number, a `Bool`, or a record of them owns no memory. It is copied, and you never think about it.
+Each string, array and map belongs to one variable, its **owner**. The memory is freed at the end of the owner's block, without a garbage collector.
 
 [moves](../../guide/moves.vyrn)
 
-## Three words {#capabilities}
+1. `= list` The array moves to `shopping` without a copy. Using `list` after this line is a compile error.
+2. `shopping.copy()` A second array, with an owner of its own.
+3. `push` Only the array of `shopping` grows.
 
-A parameter says what the function does with the value:
+[Each array has one owner at a time](../../pictures.von#one-owner)
 
-- `read` looks at it. This is the default, so you rarely write it.
-- `modify` changes it, and the caller sees the change.
-- `consume` takes it. The caller cannot use it again.
+Numbers are copied on assignment, and so are records that contain only numbers. [Copies, moves and storage](/guide/copies.html) has the rule for each type.
+
+## Pass a value to a function {#capabilities}
+
+The word before a parameter's type states what the function does with the value:
+
+| Parameter | The function | The caller afterwards |
+| --- | --- | --- |
+| `list: Array<String>` | reads it | still owns it |
+| `list: modify Array<String>` | changes it | still owns it, changed |
+| `list: consume Array<String>` | becomes the owner | cannot use it |
 
 [capabilities](../../guide/capabilities.vyrn)
 
-Which one do you need? Start with none. Write `modify` when the function's job is to change the value. Write `consume` when the function stores the value or gives it away, because then the caller decides whether to hand over its own or a copy.
+1. `let mut list` A value passed to `modify` has to be declared with `let mut`.
+2. `finish(list))` The last use of `list` in `main`.
 
-## What the compiler refuses {#refused}
+## Use after a move {#refused}
 
-It names the place and the line that took the value:
+This program reads the length of a list after `finish` has consumed it:
 
-```
+```console
 $ vyrn check site/refused/usedafter.vyrn
-site/refused/usedafter.vyrn:10:0: `t.id` is used here but was already consumed by `redeem(..)` on line 9
+site/refused/usedafter.vyrn:8:0: `list.length` is used here but was already consumed by `finish(..)` on line 7
   (a `consume` parameter takes ownership; the value can't be used afterward)
 ```
 
-There are three ways to fix that. Read what you need before the call, pass `t.copy()`, or let the function take `read`. `vyrn fix` writes the `copy()` for you.
+Three changes fix it:
 
-A call also cannot take one value twice when it changes it: `f(p, p.name)` is refused if `f` modifies `p`.
+- Read `list.length` before the call.
+- Pass `list.copy()` if the list is needed later.
+- Remove `consume` from the parameter, because `finish` does not keep the list.
 
 ## Loops {#loops}
 
-`for x in xs` lends each element, so `xs` is still there after the loop. To keep an element, copy it. `for x in consume xs` hands each element over, and `xs` is gone.
+A loop reads the elements or takes them over:
 
-## Run code when a value goes {#release}
+| Loop | Owner of an element | To store it elsewhere |
+| --- | --- | --- |
+| `for x in xs` | `xs` | `x.copy()` |
+| `for x in consume xs` | `x` | `x`; `xs` is gone after the loop |
 
-`impl Owned` gives a type a `release`, which the compiler calls once, on every way out. Use it to close, unlock or count.
+## Clean up {#release}
+
+A type that holds something to close or unlock implements `Owned`:
 
 [owned](../../guide/owned.vyrn)
 
-```
-$ vyrn run site/guide/owned.vyrn
-refused
-unlock account
-paid 40
-unlock account
-total 40
-```
+1. `fn release` Called when the owner's block ends.
+2. `return` An early `return` ends the block too, and the door is closed.
 
-## Regions {#regions}
+## Free many values at once {#regions}
 
-A `region` frees everything made inside it at its closing brace, in one step. It suits a loop that builds many short-lived values.
+The strings and arrays created inside a `region` are freed together at its closing brace, not one at a time:
 
 [regions](../../guide/regions.vyrn)
 
-A value that must live longer cannot be stored outside from inside the block. The compiler refuses it.
+1. `region {` Suits a loop that builds many short strings.
+2. `let row` One of 1,000 strings. Storing it in a variable outside the region is a compile error.
 
-## See what it costs {#see}
+## See what is copied {#see}
 
-Move the pointer over a name in the editor, and it shows whether the value is freed and where. `vyrn why --cost file.vyrn` lists every line that allocates or copies.
+`vyrn why --cost` lists each line that allocates or copies:
+
+```console
+$ vyrn why --cost site/guide/moves.vyrn
+site/guide/moves.vyrn
+fn main() -> Int64
+    4           allocates `Array<String>`
+    6           copies `Array<String>`
+...
+```

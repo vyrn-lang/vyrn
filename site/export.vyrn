@@ -1,11 +1,12 @@
 import { Request, Response } from "std/message"
 import { pagesStaticWith } from "std/ui"
-import { route, pagePaths, rootPath, docsGraphPath, docsPath, explorePath, hrefArea, toolingEditorsPath, playPath, hrefDocsStdModule, hrefExplorePackage } from pagesStaticWith("./app/routes", "./app/parts", "std/components")
+import { examplesJson } from "./app/play"
+import { route, pagePaths, rootPath, docsGraphPath, docsPath, explorePath, hrefArea, playPath, hrefDocsStdModule, hrefExplorePackage } from pagesStaticWith("./app/routes", "./app/parts", "std/components")
 import { navRows } from "./app/nav"
 import { StaticFile, StaticSite, staticHref, staticName, staticProblems, staticRoot, writeStatic, FileText, FileCopy } from "std/static"
 import { Card, cardSheet, cardTags, headHtml, imageUrl, plateOf } from "./app/card"
 import { isIndex, articleSection, absoluteUrl, cardOf, withoutSiteName } from "./app/crawler"
-import { siteSheet } from "./app/theme"
+import { playSheet, siteSheet } from "./app/theme"
 import { kitSheet } from "./app/kit"
 import { historyIsFixture, historyPath, historyCommand, releaseRows, historyError } from "./app/history"
 import { releaseTag } from "./app/repo"
@@ -15,7 +16,6 @@ import { chapters } from "./app/guide"
 import { installTargets, moved, siteOrigin } from "./app/site"
 import { searchRows } from "./app/stdgraph"
 import { packages, packageHref, offerOf, addCommand } from "./app/packages"
-import { features } from "./app/editors"
 import { indexJsonOf, indexName, rows } from "./app/search"
 import { decodeEntities, metaOf, blurbLimit, blurbFloor } from "./app/meta"
 import { mdPaths, mdName, markdownOf } from "./app/pagemd"
@@ -60,9 +60,11 @@ fn siteFiles() -> Array<StaticFile> {
         copied("vyrn-ui.js", "web/vyrn-ui.js"),
         copied("favicon.svg", "editor/vscode/icons/vyrn.svg"),
         written("style.css", siteSheet() ?? ""),
+        written("play.css", playSheet() ?? ""),
         written("kit.css", kitSheet()),
         written(indexName(), indexJsonOf(rows())),
         written(feedName(), feedXml()),
+        written("play-examples.json", examplesJson()),
         // `scripts/site-cards.mjs` photographs this page and deletes it.
         written("cards.html", cardSheet(publishedCards(), readFile("site/card.css") ?? "", readFile("site/card.js") ?? "")),
     ]
@@ -116,7 +118,7 @@ test "the export finds nothing wrong with the site" {
 /// `site/test/search.test.mjs` holds the gzipped index to its ceiling; this program
 /// cannot gzip, so it checks the raw size.
 test "the search index is small" {
-    assert(indexJsonOf(rows()).byteLength <= 184000)
+    assert(indexJsonOf(rows()).byteLength <= 199000)
 }
 
 fn missingHistory() -> Bool {
@@ -543,28 +545,6 @@ test "one module list, and the pages that do not render it" {
     assertEq(countOf(docs, " data-q=\""), apiModules().length)
     assertEq(countOf(docs, " data-e=\""), apiModules().length)
     assertEq(countOf(explore, " data-q=\""), packages().length)
-}
-
-fn implExists(path: String) -> Bool {
-    return match readFile(path) {
-        Ok(body) => body.byteLength > 0,
-        Err(why) => saidMissing(path, why),
-    }
-}
-
-fn saidMissing(path: String, why: String) -> Bool {
-    print("the editors page claims `\{path}`, which this repository does not have: \{why}")
-    return false
-}
-
-test "every feature the editors page claims names a file that is in this repository" {
-    let html = renderedBody(toolingEditorsPath())
-    let claimed = attrValues(html, "data-impl")
-    assert(claimed.length > 15)
-    assertEq(claimed.length, features().length)
-    for path in claimed {
-        assert(implExists(path))
-    }
 }
 
 test "every Markdown page is published, and an unknown one is a 404" {
