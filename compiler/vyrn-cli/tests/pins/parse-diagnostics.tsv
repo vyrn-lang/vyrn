@@ -1483,7 +1483,7 @@ compiler/vyrn-cli/tests/fetch/reuse.vyrn	0	cbf29ce484222325	20	19	1dc4b645fd59a7
 compiler/vyrn-cli/tests/fetch/roundtrip.vyrn	0	cbf29ce484222325	20	20	6302e7be537cb0ca
 compiler/vyrn-cli/tests/fetch/socketclient.vyrn	0	cbf29ce484222325	20	16	ea0c9268bf38efdb
 compiler/vyrn-cli/tests/fetch/tls.vyrn	0	cbf29ce484222325	20	15	b3cb0d6888f8d227
-compiler/vyrn-cli/tests/gpu/arrays.vyrn	0	cbf29ce484222325	20	17	3099e4f09a0c8606
+compiler/vyrn-cli/tests/gpu/arrays.vyrn	0	cbf29ce484222325	20	19	8ff97757686da913
 compiler/vyrn-cli/tests/gpu/checks.vyrn	0	cbf29ce484222325	20	17	774f5fb38924e3e8
 compiler/vyrn-cli/tests/gpu/claims.vyrn	0	cbf29ce484222325	20	17	abdae365c1a88f2f
 compiler/vyrn-cli/tests/gpu/fills.vyrn	0	cbf29ce484222325	20	18	5a66d803a379c13f
@@ -1777,7 +1777,6 @@ compiler/vyrn-cli/tests/shapes/a-borrowed-payload-copied-into-a-join-an-arm-owns
 compiler/vyrn-cli/tests/shapes/a-boundedarray-literal-of-owned-elements-the-core-makes.vyrn	0	cbf29ce484222325	20	17	eff8e634c20cb97b
 compiler/vyrn-cli/tests/shapes/a-boundedarray-literal-the-core-makes.vyrn	0	cbf29ce484222325	20	18	dbf51279e93bb0e6
 compiler/vyrn-cli/tests/shapes/a-boundedarray-name-read-beside-a-statement-the-arm-emits.vyrn	0	cbf29ce484222325	20	16	dbbffb6dcb8a2a89
-compiler/vyrn-cli/tests/shapes/a-boundedarray-shrunk-and-copied-out-by-core-rows.vyrn	0	cbf29ce484222325	20	13	324ab254ca8ed004
 compiler/vyrn-cli/tests/shapes/a-call-through-a-fn-parameter-bound-to-a-named-function.vyrn	0	cbf29ce484222325	20	18	f3d9e5f057a644ab
 compiler/vyrn-cli/tests/shapes/a-call-through-a-stored-value.vyrn	0	cbf29ce484222325	20	18	bc42b8d76aaee8e3
 compiler/vyrn-cli/tests/shapes/a-call-to-a-generic-function-s-instance.vyrn	0	cbf29ce484222325	20	18	92ade97b4da96580
@@ -1867,6 +1866,7 @@ compiler/vyrn-cli/tests/shapes/a-removal-from-a-field-of-a-modify-parameter.vyrn
 compiler/vyrn-cli/tests/shapes/a-removal-through-a-user-container-element.vyrn	0	cbf29ce484222325	20	17	64fc7e307729d168
 compiler/vyrn-cli/tests/shapes/a-scalar-modify-argument.vyrn	0	cbf29ce484222325	20	17	580875726e9b2ab1
 compiler/vyrn-cli/tests/shapes/a-second-name-for-a-borrowed-layout-parameter.vyrn	0	cbf29ce484222325	20	14	3d143ef423884476
+compiler/vyrn-cli/tests/shapes/a-smallarray-shrunk-and-copied-out-by-core-rows.vyrn	0	cbf29ce484222325	20	18	19fb528c8fbbb38d
 compiler/vyrn-cli/tests/shapes/a-std-release-of-a-sum-dropped-whole.vyrn	0	cbf29ce484222325	20	18	4d8c31b79f823bc5
 compiler/vyrn-cli/tests/shapes/a-store-evaluates-its-receiver-indices-once.vyrn	0	cbf29ce484222325	20	18	fe603bbe1f4306f3
 compiler/vyrn-cli/tests/shapes/a-store-into-a-binding-of-a-where-type.vyrn	0	cbf29ce484222325	20	14	56fc7b8526452b16
