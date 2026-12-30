@@ -670,6 +670,17 @@ fn dispatches_on(ty: &Type, types: &HashMap<&str, (DeclId, &TypeDecl)>) -> bool 
     }
 }
 
+/// Whether `e` is `recv.f(..)`.
+fn is_dot_call(e: &Expr) -> bool {
+    matches!(
+        e,
+        Expr::Call {
+            form: CallForm::Method,
+            ..
+        }
+    )
+}
+
 /// Whether `e` is the `Option` case that holds nothing, which names no type.
 fn is_none(e: &Expr) -> bool {
     matches!(e, Expr::Var { name, .. } if name == crate::sums::option().failure())
@@ -2418,6 +2429,10 @@ struct Checker<'a> {
     /// The declaration of the call [`Checker::check_declared_call`] just typed
     /// `Err`, for the same wrapper.
     pending_call: RefCell<Option<CallDecl>>,
+    /// The type of each dot call that is the receiver of the call being checked: it is
+    /// typed to pick the callee and stands in the arguments too, and typing it twice
+    /// at every link would double the work of a chain with its length.
+    received: RefCell<Vec<(NodeId, Type)>>,
     /// The serial [`Checker::rename_apart`] gives the next instantiation.
     fresh: std::cell::Cell<u32>,
     /// The bounds of each renamed-apart constructor parameter of a call:
@@ -2770,6 +2785,7 @@ impl<'a> Checker<'a> {
             reader: Default::default(),
             pending_subst: Default::default(),
             pending_call: Default::default(),
+            received: Default::default(),
             fresh: Default::default(),
             ctor_bounds: Default::default(),
             recheck: None,
@@ -6039,6 +6055,9 @@ impl<'a> Checker<'a> {
         expected: Option<&Type>,
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
+        if let Some(ty) = is_dot_call(expr).then(|| self.received_as(expr)).flatten() {
+            return Ok(ty);
+        }
         if let Expr::Var { name, line, id }
         | Expr::Call {
             name,
@@ -8449,6 +8468,56 @@ impl<'a> Checker<'a> {
                 };
             }
         }
+        let held = self.received.borrow().len();
+        let call = (args, dot);
+        let ty = self.named_call(
+            name,
+            (node, form),
+            call,
+            written,
+            line,
+            scope,
+            expected,
+            fn_ret,
+        );
+        self.received.borrow_mut().truncate(held);
+        ty
+    }
+
+    /// The type of `recv`, asked before the call that takes it is typed.
+    fn receiver(
+        &self,
+        recv: &Expr,
+        scope: &Scope,
+        fn_ret: Option<&Type>,
+    ) -> Result<Type, Diagnostic> {
+        let ty = self.expr(recv, scope, None, fn_ret)?;
+        if is_dot_call(recv) && self.received_as(recv).is_none() {
+            self.received.borrow_mut().push((recv.id(), ty.clone()));
+        }
+        Ok(ty)
+    }
+
+    /// What [`Checker::receiver`] answered for `e` within the call being checked.
+    fn received_as(&self, e: &Expr) -> Option<Type> {
+        let (at, held) = (e.id(), self.received.borrow());
+        let mut last = held.iter().rev().filter(|_| at != NodeId::NONE);
+        last.find(|(id, _)| *id == at).map(|(_, t)| t.clone())
+    }
+
+    /// [`Checker::call`] of a name that no binding answers for.
+    #[allow(clippy::too_many_arguments)]
+    fn named_call(
+        &self,
+        name: &str,
+        (node, form): (NodeId, &CallForm),
+        (args, dot): (&[Expr], bool),
+        written: &[Arg],
+        line: usize,
+        scope: &Scope,
+        expected: Option<&Type>,
+        fn_ret: Option<&Type>,
+    ) -> Result<Type, Diagnostic> {
         let owned = match form {
             CallForm::Method
                 if self
@@ -8528,7 +8597,7 @@ impl<'a> Checker<'a> {
         line: usize,
     ) -> Result<Option<&'a str>, Diagnostic> {
         let name = crate::prelude::method_surface(name);
-        let ty = self.expr(recv, scope, None, fn_ret)?;
+        let ty = self.receiver(recv, scope, fn_ret)?;
         let Some((key, module)) = self.home_of(&ty) else {
             return Ok(None);
         };
@@ -8593,7 +8662,7 @@ impl<'a> Checker<'a> {
         if !self.protocol_methods.get(member).any(|(p, _)| declares(p)) {
             return Ok(None);
         }
-        let ty = self.expr(recv, scope, None, fn_ret)?;
+        let ty = self.receiver(recv, scope, fn_ret)?;
         let here = self.frame.borrow();
         let answers = self.impls.answers_dot(&ty, member, self)
             && (self.spellings).reaches_method(self.protocols, here.here.as_deref(), member);

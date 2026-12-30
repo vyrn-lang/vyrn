@@ -975,6 +975,35 @@ fn main() -> Int64 {
     assert!(refused.contains("`read` is a plain function"), "{refused}");
 }
 
+/// Each link of a chain is typed once: to pick its callee and again as an argument
+/// would double the check's time with every link.
+#[test]
+fn a_chain_of_sixty_dot_calls_is_checked() {
+    let links = |f: &str| f.repeat(60);
+    let own = "type W = { x: Int64 }
+impl W { fn trim(self) -> W { return W { x: self.x + 1 } }
+    fn map(self) -> W { return W { x: self.x } } }";
+    let other = "protocol Cut { fn trim(self) -> W }
+type W = { x: Int64 }
+impl Cut for W { fn trim(self) -> W { return W { x: self.x + 1 } } }";
+    let w = format!("W {{ x: 1 }}{}.x", links(".trim()"));
+    let text = format!("\"a\"{}", links(".trim()"));
+    let array = format!("[1]{}[0]", links(".map(n -> n + 1)"));
+    for (decls, value, says) in [
+        (own, &w, "61"),
+        (own, &text, "a"),
+        (own, &array, "61"),
+        (other, &w, "61"),
+        (other, &text, "a"),
+    ] {
+        let src = format!(
+            "import {{ print }} from \"std/io\"\n{decls}\nfn main() -> Int64 {{\n    \
+             print({value})\n    return 0\n}}\n"
+        );
+        assert_eq!(runs("chain", &src), format!("{says}\n"), "{value}");
+    }
+}
+
 fn runs(name: &str, src: &str) -> String {
     let dir = scratch(name);
     let file = dir.join("p.vyrn");
