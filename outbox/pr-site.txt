@@ -1,0 +1,35 @@
+kind: pr
+head: playground-repository-links
+base: main
+title: feat!: the playground opens repositories and shows costs, and a site's assets have a version
+
+## What changed
+
+Five changes of the playground, the editor and the site, joined on `bench-everyday-programs` (PR 622).
+
+**A link opens a public repository.** `play.html#open=github.com/owner/repo/blob/main/file.vyrn#L10` takes the address of a repository, a folder or a file. "Open on GitHub" leads to the same file on the host.
+
+- The browser reads the host itself, with no server between and no sign-in. Hosts are rows of `site/play/hosts.json`: GitHub, GitLab, Codeberg, Gitea.
+- A text is loaded when it is opened or when the compiler needs it. `play.wasm` answers `{"needs": [path]}` for a file it read and does not have, and the page asks again.
+- A stored project and a shared link hold the commit and the edits, not the rest.
+- Limits: GitHub answers 60 anonymous listings an hour for one network; past them a link to a file opens that file alone. In a folder of more than 200 files, a search and a rename cover the loaded files and say how many are not.
+
+**The code shows what a line costs.** After an expression that copies, allocates, may grow, keeps a check or has one proved stands the glyph of the VS Code extension, from `vyrn_frontend::glyphs`.
+
+**A proof or cost hover starts with its result.** It then names each fact it rests on once, and a kept check says what cannot be proved and its fix. Line 20 of `bsearch.vyrn` goes from 9 lines of proof to 2. A link opens the full proof, beside the code in VS Code and in the "Proof and cost" tab in the playground.
+
+**The playground is as dense as VS Code.** 14 px code on 19 px lines, rows of 22 px, bars of 35 px, and larger ones for a finger. The panes and the file list scroll, and the page and the file buttons stay. A zoomed diff has no stripe between two rows.
+
+**What a static site loads is addressed by its version.** A page that a browser kept loaded today's scripts under its old styles. `std/static` writes a site's assets to `assets/<version>/`, keeps five versions, and a page whose version is gone loads again once.
+
+BREAKING CHANGE: `StaticSite` has the field `assets`.
+
+## Numbers
+
+- Line 20 of `bsearch.vyrn`: 9 lines of proof in its hover before, 2 now.
+- `play.css` is 34 bytes over its old ceiling, which is now 36,300.
+- The hovers move the allocations of none of 374 roots, measured on their own branch. The count and the corpus diff of the joined head against main are this PR's CI jobs.
+
+## Gates
+
+Checked on the joined head: 2,418 workspace tests, `syntaxgate`, `canon`, `fnverdicts`, `whyproofs` and the wasm manifest, 197 of the editor server, 38 of `vyrn-play`, 5 of `vyrn-genwasm`, 160 of `site/test` (one failed on the ceiling of `play.css` and passes with the new one) and the tests of `site/app`. `std/proofs.lock` is written for `std/static`. Every public repository read was tried in a browser: GitHub, GitLab, Codeberg and Gitea.
