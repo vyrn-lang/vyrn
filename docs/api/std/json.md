@@ -132,11 +132,12 @@ The number if it is written as an integer that fits, otherwise `None`:
 ## NumberScan
 
 ```vyrn
-type NumberScan = { end: Int64, fault: String, placed: Bool, digits: Int64, places: Int64 }
+type NumberScan = { end: Int64, fault: Int64, placed: Bool, digits: Int64, places: Int64 }
 ```
 
-What `scanNumber` read: the offset after the number, and what is wrong at
-that offset, or `""`. If `placed`, the number is `digits / 10^places`.
+What `scanNumber` read: the offset after the number, and in `fault` what is
+wrong at that offset, as `numberFault` words it, or 0. If `placed`, the
+number is `digits / 10^places`.
 
 ## scanNumber
 
@@ -147,6 +148,14 @@ fn scanNumber(s: String, from: Int64 where value >= 0) -> NumberScan
 Reads the JSON number that starts at `from`:
 `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`. Every reader of JSON
 numbers calls it.
+
+## numberFault
+
+```vyrn
+fn numberFault(fault: Int64) -> String
+```
+
+The sentence for a scan's `fault`.
 
 ## numberOf
 

@@ -18,6 +18,21 @@ the same way; overflow is an exponent field past its maximum. At most 800
 significant digits are kept; a dropped nonzero digit sets a sticky flag
 that turns an exact tie into a round-up.
 
+## exactInt
+
+```vyrn
+fn exactInt(neg: Bool, w: UInt64, q: Int64, mantBits: Int64) -> Float64
+```
+
+`w * 10^q` for `w > 0` and `q` in `[-26, 27]`, correctly rounded to
+`mantBits` bits; every such value is a normal `Float64`. The value is
+`w * 5^q * 2^q`. For `q >= 0`, `w * 5^q` is exact in 128 bits. For `q < 0`,
+`w * 5^j`, shifted until its top bit is set, is divided by `5^13` once or
+twice, so `j - 13` or `j - 26` is `q`; the quotient keeps at least 66 bits.
+Either way `m` holds the 64 leading bits and `sticky` whether any bit below
+them is set, so the round bit is exact and the rounding is the digit path's:
+half to even. The divisor is a literal, so no division check stays.
+
 ## parseFloat64
 
 ```vyrn

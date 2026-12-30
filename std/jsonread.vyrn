@@ -17,7 +17,7 @@
 /// moves the cursor to the end, so every later reader sees the end of input,
 /// refuses nothing more, and returns.
 
-import { Json, JsonField, JsonNumber, JsonReader, NumberScan, numberOf, scanNumber, emit, emitPretty, jsonEq, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
+import { Json, JsonField, JsonNumber, JsonReader, NumberScan, numberFault, numberOf, scanNumber, emit, emitPretty, jsonEq, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { fnv1aStr } from "std/hash"
 import { assert, assertEq, panic } from "std/assert"
 
@@ -319,7 +319,7 @@ fn refusedString(p: modify JsonReader, msg: String) -> String {
 export fn readJsonNumber(p: modify JsonReader) -> JsonNumber {
     let start = p.pos
     let scan = scanJsonNumber(p)
-    if scan.fault != "" {
+    if scan.fault != 0 {
         return JsonNumber.of(0)
     }
     return numberOf(p.src, start, scan)
@@ -329,14 +329,14 @@ export fn readJsonNumber(p: modify JsonReader) -> JsonNumber {
 /// it was one; the number is the source from the cursor's old position to its
 /// new one.
 export fn skipJsonNumber(p: modify JsonReader) -> Bool {
-    return scanJsonNumber(p).fault == ""
+    return scanJsonNumber(p).fault == 0
 }
 
 fn scanJsonNumber(p: modify JsonReader) -> NumberScan {
     let scan = scanNumber(p.src, p.pos)
     p.pos = scan.end
-    if scan.fault != "" {
-        refuse(p, 0, scan.fault)
+    if scan.fault != 0 {
+        refuse(p, 0, numberFault(scan.fault))
     }
     return scan
 }

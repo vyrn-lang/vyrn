@@ -339,7 +339,7 @@ fn normalize(x: U128) -> Shifted {
 /// Either way `m` holds the 64 leading bits and `sticky` whether any bit below
 /// them is set, so the round bit is exact and the rounding is the digit path's:
 /// half to even. The divisor is a literal, so no division check stays.
-fn exactInt(neg: Bool, w: UInt64, q: Int64, mantBits: Int64) -> Float64 {
+export fn exactInt(neg: Bool, w: UInt64, q: Int64, mantBits: Int64) -> Float64 {
     let mut m: UInt64 = 0
     let mut e = 0
     let mut sticky = false

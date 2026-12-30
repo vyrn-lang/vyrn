@@ -10,7 +10,7 @@
 /// order.
 
 import { panic, assertEq } from "std/assert"
-import { appendFloat64, parseFloat64, parseInt64 } from "std/num"
+import { appendFloat64, exactInt, parseFloat64, parseInt64 } from "std/num"
 import { stringFromBytes } from "std/text"
 
 export type JsonField = { export key: String, export value: Json }
@@ -71,7 +71,7 @@ impl JsonNumber {
     /// number.
     fn parse(text: String) -> Option<JsonNumber> {
         let scan = scanNumber(text, 0)
-        if scan.fault != "" || scan.end != text.byteLength {
+        if scan.fault != 0 || scan.end != text.byteLength {
             return None
         }
         return Some(numberOf(text, 0, scan))
@@ -104,15 +104,19 @@ impl JsonNumber {
 
 fn isNumber(text: String) -> Bool {
     let scan = scanNumber(text, 0)
-    return scan.fault == "" && scan.end == text.byteLength
+    return scan.fault == 0 && scan.end == text.byteLength
 }
 
-/// `digits / 10^places` if both sides are exact as a `Float64`, so the division
-/// rounds once.
+/// The nearest `Float64` to `digits / 10^places`, or `None` past 22 places.
 fn placedFloat(digits: Int64, places: Int64) -> Option<Float64> {
-    if digits <= 0 - 9007199254740992 || digits >= 9007199254740992 || places > 22 {
+    if places > 22 {
         return None
     }
+    if digits <= 0 - 9007199254740992 || digits >= 9007199254740992 {
+        let neg = digits < 0
+        return Some(exactInt(neg, if neg { 0 - UInt64(digits) } else { UInt64(digits) }, 0 - places, 53))
+    }
+    // Both sides are exact as a `Float64`, so the division rounds once.
     let mut power = 1.0
     let mut i = 0
     while i < places {
@@ -126,9 +130,10 @@ fn textFloat(text: String) -> Float64 {
     return parseFloat64(text) ?? panic("json: a JSON number is a float's text")
 }
 
-/// What `scanNumber` read: the offset after the number, and what is wrong at
-/// that offset, or `""`. If `placed`, the number is `digits / 10^places`.
-export type NumberScan = { export end: Int64, export fault: String, placed: Bool, digits: Int64, places: Int64 }
+/// What `scanNumber` read: the offset after the number, and in `fault` what is
+/// wrong at that offset, as `numberFault` words it, or 0. If `placed`, the
+/// number is `digits / 10^places`.
+export type NumberScan = { export end: Int64, export fault: Int64, placed: Bool, digits: Int64, places: Int64 }
 
 /// Reads the JSON number that starts at `from`:
 /// `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`. Every reader of JSON
@@ -140,19 +145,23 @@ export fn scanNumber(s: String, from: Int64 where value >= 0) -> NumberScan {
     if neg {
         i = i + 1
     }
-    let first = i
     let mut digits = 0
     let mut placed = true
-    while i < n && s[i] >= '0' && s[i] <= '9' && !(i == first + 1 && s[first] == '0') {
-        if digits < 922337203685477580 {
-            digits = digits * 10 + Int64(s[i] - 48)
-        } else {
-            placed = false
-        }
+    if i < n && s[i] == '0' {
         i = i + 1
-    }
-    if i == first {
-        return badNumber(i, "invalid number: expected a digit")
+    } else {
+        let first = i
+        while i < n && s[i] >= '0' && s[i] <= '9' {
+            if digits < 922337203685477580 {
+                digits = digits * 10 + Int64(s[i] - 48)
+            } else {
+                placed = false
+            }
+            i = i + 1
+        }
+        if i == first {
+            return badNumber(i, 1)
+        }
     }
     let mut places = 0
     if i < n && s[i] == '.' {
@@ -168,7 +177,7 @@ export fn scanNumber(s: String, from: Int64 where value >= 0) -> NumberScan {
         }
         places = i - point
         if places == 0 {
-            return badNumber(i, "invalid number: expected a digit after '.'")
+            return badNumber(i, 2)
         }
     }
     if i < n && (s[i] == 'e' || s[i] == 'E') {
@@ -182,17 +191,26 @@ export fn scanNumber(s: String, from: Int64 where value >= 0) -> NumberScan {
             i = i + 1
         }
         if i == start {
-            return badNumber(i, "invalid number: expected a digit in the exponent")
+            return badNumber(i, 3)
         }
     }
     if places > 255 || (neg && digits == 0) {
         placed = false
     }
-    return NumberScan { end: i, fault: "", placed: placed, digits: if neg { 0 - digits } else { digits }, places: places }
+    return NumberScan { end: i, fault: 0, placed: placed, digits: if neg { 0 - digits } else { digits }, places: places }
 }
 
-fn badNumber(end: Int64, fault: String) -> NumberScan {
-    return NumberScan { end: end, fault: fault.copy(), placed: false, digits: 0, places: 0 }
+fn badNumber(end: Int64, fault: Int64) -> NumberScan {
+    return NumberScan { end: end, fault: fault, placed: false, digits: 0, places: 0 }
+}
+
+/// The sentence for a scan's `fault`.
+export fn numberFault(fault: Int64) -> String {
+    return match fault {
+        1 => "invalid number: expected a digit",
+        2 => "invalid number: expected a digit after '.'",
+        _ => "invalid number: expected a digit in the exponent",
+    }
 }
 
 /// The number `scanNumber(s, from)` read; traps if it found a fault.
@@ -200,7 +218,8 @@ export fn numberOf(s: String, from: Int64, scan: NumberScan) -> JsonNumber {
     if scan.placed {
         return JsonNumber { form: PlacedNumber(scan.digits, UInt8(scan.places)) }
     }
-    return JsonNumber { form: WrittenNumber(String.slice(s, from, scan.end) ?? panic("json: a number is ASCII")) }
+    // Not `String.slice`: with one caller, clang inlines it in `readJsonString`.
+    return JsonNumber { form: WrittenNumber(stringFromBytes(bytes(s, from, scan.end)) ?? panic("json: a number is ASCII")) }
 }
 
 /// The reading projections: `j[i]` is an element of a `JArr` and
