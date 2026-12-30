@@ -37,7 +37,7 @@ export type S3Keys = { export id: String, export secret: String }
 export type S3Offline = { export why: String }
 
 /// The store refuses the request. `code` is its own, such as `AccessDenied`, or
-/// "" where it gives none.
+/// "" if it gives none.
 export type S3Refused = { export status: Int64, export code: String, export why: String }
 
 /// Why a request gave no answer.
@@ -61,7 +61,7 @@ export type S3Info = {
     export changed: String,
 }
 
-/// Some of a bucket's files. `next` lists those after them, and is `None` where
+/// Some of a bucket's files. `next` lists those after them, and is `None` if
 /// these are the last.
 export type S3Listing = { export files: Array<S3Info>, export next: Option<String> }
 
@@ -244,7 +244,7 @@ impl S3 {
         return Err(S3Offline("\{self.host} does not answer"))
     }
 
-    /// The text of the file `key`, or `None` where there is no such file.
+    /// The text of the file `key`, or `None` if there is no such file.
     fn get(self, key: String) -> Result<Option<String>, S3Error> {
         let Some(b) = await self.getBytes(key)? else {
             return Ok(None)
@@ -255,7 +255,7 @@ impl S3 {
         }
     }
 
-    /// The bytes of the file `key`, or `None` where there is no such file.
+    /// The bytes of the file `key`, or `None` if there is no such file.
     fn getBytes(self, key: String) -> Result<Option<Array<UInt8>>, S3Error> {
         let mut r = await self.sent(wanted("GET", self.place(key), ""))?
         if r.status == 200 {
@@ -279,7 +279,7 @@ impl S3 {
         return done(await self.sent(a))
     }
 
-    /// What the store knows of the file `key`, or `None` where there is no such
+    /// What the store knows of the file `key`, or `None` if there is no such
     /// file.
     fn info(self, key: String) -> Result<Option<S3Info>, S3Error> {
         let r = await self.sent(wanted("HEAD", self.place(key), ""))?

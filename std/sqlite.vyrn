@@ -172,7 +172,7 @@ fn several() -> SqlError {
     return SqlRefused { code: "1", why: "the query holds more than one statement" }
 }
 
-/// The statement of `text`, or `None` where it holds blanks and comments alone.
+/// The statement of `text`, or `None` if it holds blanks and comments alone.
 /// SQLite prepares the first statement of a text and leaves the rest, so the rest is
 /// read too: a second statement is refused, not dropped.
 fn single(db: sqlite3, text: Array<UInt8>) -> Result<Option<Running>, SqlError> {
@@ -227,7 +227,7 @@ fn ran(st: Running) -> Result<Rows, SqlError> {
 }
 
 impl Sqlite {
-    /// Opens the database file at `path`, and makes it where there is none.
+    /// Opens the database file at `path`, and makes it if there is none.
     /// `:memory:` is a database that goes with the value. Foreign keys are
     /// checked, which SQLite leaves off by itself, and a query waits up to 5
     /// seconds for a lock that another program holds.
@@ -258,7 +258,7 @@ impl Sqlite {
         return ran(st)
     }
 
-    /// Runs `work` as one change: every query of it holds, or none does where
+    /// Runs `work` as one change: every query of it holds, or none does if
     /// it answers `Err`. It takes the lock for writing at its start, so it waits
     /// its turn there and not in the middle. A `work` that waits for anything
     /// else is refused, so no other task's query joins the change.

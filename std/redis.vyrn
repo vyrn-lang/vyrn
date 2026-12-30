@@ -61,13 +61,13 @@ export type RedisList = { export items: Array<RedisReply> }
 /// What the server answers to one command.
 export type RedisReply = RedisNone | RedisInt | RedisBytes | RedisList | RedisRefused
 
-/// `b` as text, or `None` where it is not UTF-8.
+/// `b` as text, or `None` if it is not UTF-8.
 fn decoded(b: Array<UInt8>) -> Option<String> {
     return match stringFromBytes(b) { Ok(s) => Some(s), Err(_) => None }
 }
 
 impl RedisReply {
-    /// The answer as text: an integer's digits, and `None` where there is no
+    /// The answer as text: an integer's digits, and `None` if there is no
     /// value, or a list, a refusal or bytes that are not UTF-8.
     fn text(self) -> Option<String> {
         return match self {
@@ -326,7 +326,7 @@ let mut ready: Array<Ready> = []
 /// The asks whose task was cancelled before the answers came.
 let mut left: Map<Int64, Bool> = [:]
 
-/// The wait for the answers to ask `number`. Where it is cancelled, its release
+/// The wait for the answers to ask `number`. If it is cancelled, its release
 /// says that nobody takes them.
 type Wait = { number: Int64, over: Bool }
 
@@ -524,7 +524,7 @@ impl Redis {
     }
 
     /// Runs `commands` as one step: no other client's command runs between
-    /// them, and none of them runs where the server cannot read one.
+    /// them, and none of them runs if the server cannot read one.
     fn together(self, commands: Array<Array<String>>) -> Result<Array<RedisReply>, RedisError> {
         let mut out: Array<UInt8> = []
         putCommand(out, ["MULTI"])
@@ -573,12 +573,12 @@ impl Redis {
         }
     }
 
-    /// Keeps `value` under `key`, for `seconds` where that is above 0.
+    /// Keeps `value` under `key`, for `seconds` if that is above 0.
     fn set(self, key: String, value: String, seconds: Int64 where value >= 0 = 0) -> Result<Bool, RedisError> {
         return await self.setBytes(key, bytes(value), seconds)
     }
 
-    /// Keeps the bytes `value` under `key`, for `seconds` where that is above 0.
+    /// Keeps the bytes `value` under `key`, for `seconds` if that is above 0.
     fn setBytes(self, key: String, value: consume Array<UInt8>, seconds: Int64 where value >= 0 = 0) -> Result<Bool, RedisError> {
         let mut out: Array<UInt8> = []
         putCount(out, '*', if seconds > 0 { 5 } else { 3 })
@@ -603,7 +603,7 @@ impl Redis {
         return Ok(await self.count(["EXISTS", key.copy()])? > 0)
     }
 
-    /// Adds `by` to the integer that `key` holds, which is 0 where it holds
+    /// Adds `by` to the integer that `key` holds, which is 0 if it holds
     /// none, and answers the sum.
     fn increment(self, key: String, by: Int64 = 1) -> Result<Int64, RedisError> {
         return await self.count(["INCRBY", key.copy(), by.toString()])

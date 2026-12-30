@@ -122,7 +122,7 @@ impl SqlQuery {
     }
 
     /// The SQL as a database reads it: `mark` stands for each value, with its
-    /// number from 1 where `numbered`.
+    /// number from 1 if `numbered`.
     fn marked(self, mark: String, numbered: Bool) -> String {
         let mut out = ""
         let mut from = 0
@@ -339,7 +339,7 @@ impl Rows {
         return Ok(out)
     }
 
-    /// The first row as a `T`, or `None` where the query found none.
+    /// The first row as a `T`, or `None` if the query found none.
     fn first<T: FromRow>(consume self) -> Result<Option<T>, SqlError> {
         let mut every = self.records<T>()?
         return Ok(if every.length > 0 { Some(every.swapRemove(0)) } else { None })
@@ -410,7 +410,7 @@ impl RowReader {
     }
 }
 
-/// The name of the column that a field is read from, where it is not the
+/// The name of the column that a field is read from, if it is not the
 /// field's own.
 export type Column = { export name: String }
 
@@ -426,7 +426,7 @@ gen fn columnOf(t: TypeInfo, f: String) -> String {
     return f.copy()
 }
 
-/// The base that the type `named` refines, or `None` where it is no
+/// The base that the type `named` refines, or `None` if it is no
 /// refinement type.
 gen fn refinedOf(named: String, iface: ModuleInterface) -> Option<Name> {
     for t in iface.types {

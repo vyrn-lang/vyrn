@@ -60,7 +60,7 @@ impl Owned for Permit {
     }
 }
 
-/// A place in the queue. Where the wait is cancelled, its release leaves the
+/// A place in the queue. If the wait is cancelled, its release leaves the
 /// queue, or gives back the permit that came in the same moment.
 type Waiting = { gate: Int64, number: Int64, over: Bool }
 

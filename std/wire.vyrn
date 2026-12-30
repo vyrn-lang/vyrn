@@ -19,7 +19,7 @@ type Secure = { c: TlsConnection }
 export to "./postgres", "./mysql", "./sqlpool", "./redis" type Wire = Plain | Secure
 
 impl Wire {
-    /// Connects to `port` of `host`, or to the Unix socket at `host` where that
+    /// Connects to `port` of `host`, or to the Unix socket at `host` if that
     /// is a path.
     fn open(host: String, port: Int64) -> Result<Wire, NetError> {
         let c = if host.startsWith("/") { await Connection.openPath(host) } else { await Connection.open(host, port) }
@@ -82,7 +82,7 @@ impl Inbox {
     }
 }
 
-/// The bytes of `b` from `from` to `to` as text, or "" where the bytes are not UTF-8.
+/// The bytes of `b` from `from` to `to` as text, or "" if the bytes are not UTF-8.
 export to "./postgres", "./mysql", "./sqlpool", "./redis" fn textOf(b: Array<UInt8>, from: Int64, to: Int64) -> String {
     return String.fromBytesOr(b.slice(from, to), "")
 }
@@ -93,7 +93,7 @@ export to "./postgres", "./mysql", "./sqlpool", "./redis" fn isLocal(host: Strin
 }
 
 /// The parts of `scheme://user:password@host:port/path?name=value`. `port` is 0
-/// where the address names none, and `host` "".
+/// if the address names none, and `host` "".
 export to "./postgres", "./mysql", "./sqlpool", "./redis" type Address = {
     export scheme: String,
     export user: String,
@@ -104,8 +104,8 @@ export to "./postgres", "./mysql", "./sqlpool", "./redis" type Address = {
     export asks: Map<String, String>,
 }
 
-/// How a connection to `host` is encrypted where the address says `mode`, in the
-/// words of PostgreSQL or of MySQL, or `None` where it says something else. With
+/// How a connection to `host` is encrypted if the address says `mode`, in the
+/// words of PostgreSQL or of MySQL, or `None` if it says something else. With
 /// no mode, only a connection to this machine is not.
 export to "./postgres", "./mysql", "./sqlpool", "./redis" fn encryptedBy(mode: String, host: String) -> Option<Encrypted> {
     if host.startsWith("/") {
@@ -200,7 +200,7 @@ export to "./postgres", "./mysql", "./sqlpool", "./redis" type Line = {
     export used: Int64,
 }
 
-/// Why no connection was made: the server's code, or "" where no server
+/// Why no connection was made: the server's code, or "" if no server
 /// answered.
 export to "./postgres", "./mysql", "./sqlpool", "./redis" type Fault = { export code: String, export why: String }
 

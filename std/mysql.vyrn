@@ -295,7 +295,7 @@ fn timeText(b: Array<UInt8>, i: Int64, size: Int64, c: Column) -> String {
     return "\{sign}\{at}\{fraction(if size >= 12 { intAt(b, i + 8, 4) } else { 0 }, c.decimals)}"
 }
 
-/// How many bytes an integer of type `kind` has, or 0 where it is none.
+/// How many bytes an integer of type `kind` has, or 0 if it is none.
 fn integerSize(kind: Int64) -> Int64 {
     return match kind { 1 => 1, 2 => 2, 13 => 2, 3 => 4, 9 => 4, 8 => 8, _ => 0 }
 }
@@ -362,7 +362,7 @@ fn valueOf(b: Array<UInt8>, m: modify Message, c: Column) -> SqlValue {
     return stringValue(b.slice(s.from, s.to), c)
 }
 
-/// The string `b` of column `c`: bytes where it holds bytes, or where it calls
+/// The string `b` of column `c`: bytes if it holds bytes, or if it calls
 /// them text and they are none, as in `SELECT \{b}`.
 fn stringValue(b: consume Array<UInt8>, c: Column) -> SqlValue {
     if holdsBytes(c) {
@@ -953,7 +953,7 @@ fn addModulo(r: modify Array<Int64>, b: Array<Int64>, n: Array<Int64>) {
         r[i] = sum & 16777215
         carry = sum >> 24
     }
-    // Where the sum reaches `n`, `n` goes away once.
+    // If the sum reaches `n`, `n` goes away once.
     let mut over = carry > 0
     if !over {
         let mut i = n.length - 1
@@ -1047,7 +1047,7 @@ impl MySql {
     /// A connection to another machine is encrypted, and the server's
     /// certificate has to name the host and lead to a public authority or to
     /// one of the PEM certificates `roots`. `?ssl-mode=disabled` sends
-    /// everything in the open, and `?ssl-mode=preferred` does so where the
+    /// everything in the open, and `?ssl-mode=preferred` does so if the
     /// server cannot encrypt. For a Unix socket, write `?socket=` and its path.
     fn at(address: String, most: Int64 where value >= 1 = 10, roots: String = "") -> MySql {
         return MySql { seat: seatOf(newPool(placed(address, roots), most)) }
@@ -1060,7 +1060,7 @@ impl MySql {
     }
 
     /// Runs `work` as one change: every query it runs on the database it is
-    /// given holds, or none does where it answers `Err`. A transaction in a
+    /// given holds, or none does if it answers `Err`. A transaction in a
     /// transaction is a part of it that can fail alone. MySQL ends a
     /// transaction at a statement such as `CREATE TABLE`, and what ran before
     /// it holds then.
@@ -1223,7 +1223,7 @@ fn served(l: consume Listener) -> Result<Array<UInt8>, NetError> {
     await dripped(c, packets(2, [[1, 3], ok.copy()]))?
     await c.read(65536)?
     await dripped(c, packets(1, [ok]))?
-    // One place where the query has no hole: the driver forgets it and says why.
+    // The query has no hole for the one place: the driver forgets it and says why.
     await c.read(65536)?
     await dripped(c, packets(1, [[0, 5, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0], columnOf("?", 253)]))?
     await c.read(65536)?
