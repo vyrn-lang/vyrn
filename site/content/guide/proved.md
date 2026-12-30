@@ -1,40 +1,42 @@
 ---
 title: "A proved module"
-description: "Make the compiler refuse every check it cannot remove, then read exactly what a proof rests on and what it does not cover."
+description: "Turn every run-time check of a module into a compile error, and see what a proof rests on."
 group: "Proofs"
 order: 6
 ---
 
 ## Demand the proofs {#proved}
 
-`vyrn.json` names the modules in which every check must be proved:
+The `proved` key of `vyrn.json` lists modules in which no check may stay at run time:
 
-```
+```json
 { "main": "main.vyrn", "proved": ["core/**", "scan.vyrn"] }
 ```
 
-A check that would stay at run time is now an error, with the rule to add:
+A check without a proof is then an error, which names the missing rule:
 
-```
+```console
 $ vyrn check site/refused/proved/get.vyrn
 site/refused/proved/get.vyrn:2:0: the index check stays at run time, and this module is in `proved` (vyrn.json): it needs `i >= 0`, and `i` is a parameter, so the function cannot know what its callers pass; add `where value >= 0` to `i`, and each call checks it where the caller cannot show it
 ```
 
-A parameter's rule is the border of the module. A caller inside must prove it. A caller outside may prove it too, and otherwise its call keeps the check.
+Calls from other modules are allowed without a proof. The condition of the parameter is tested at such a call.
 
-Callers rely on the rules you export, so `vyrn.lock` records them. A change that promises less is refused until you run `vyrn laws accept`.
+The promises of exported functions are recorded in `vyrn.lock`. A change that weakens one is an error until you run `vyrn laws accept`.
 
 ## What a proof means {#meaning}
 
-Tactics search for a proof, and nothing trusts them. A small kernel checks the proof they find, in the type theory of Lean 4. In CI, a second checker that ships with Lean and shares no code with Vyrn checks the theorems again.
+The tactics produce a proof, and a separate small program, the kernel, checks each step of it.
 
-What is left to trust:
+[Two programs without common code check each exported theorem](../../pictures.von#proof-check)
 
-- The kernel, and the compiler that turns the source into a claim and into code.
-- One axiom: two claims that follow from each other are equal. `vyrn why --axioms` says whether a theorem uses it.
-- What the built-in functions promise, such as that `push` adds one element. `vyrn why --postulates` lists these.
+A proof depends on these parts being correct:
 
-```
+- The kernel, which implements the type theory of Lean 4, and the translation from Vyrn source to claims and to machine code.
+- One axiom, which says that two claims that imply each other are equal. `vyrn why --axioms` shows whether a theorem uses it.
+- The stated behaviour of built-in functions, for example that `push` makes an array longer by one. `vyrn why --postulates` lists these statements.
+
+```console
 $ vyrn why --axioms oddSumSquare site/guide/firsttheorem.vyrn
 site/guide/firsttheorem.vyrn
 theorem oddSumSquare rests on: std.logic.extensional
@@ -42,10 +44,6 @@ theorem oddSumSquare rests on: std.logic.extensional
 
 ## What a proof leaves out {#limits}
 
-A proof covers what you stated, and nothing else. A wrong claim can have a correct proof, so read the claim first.
+A proof is about the claim as it is written. A claim that does not say what you meant can still be proved, so review the `where` before the proof.
 
-No proof covers these:
-
-- Memory that runs out, or a stack that does.
-- What the host does: files, the network, the clock.
-- How long the program takes.
+Three things are outside all claims: running out of memory or stack, the behaviour of files, the network and the clock, and how long the program takes.

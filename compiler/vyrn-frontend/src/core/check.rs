@@ -29,7 +29,7 @@ impl Check {
     /// proof row of a program that checks is one the logic kernel proved
     /// ([`Raises::proof`]), so it counts as proved.
     pub fn runs(&self) -> bool {
-        self.verdict == Verdict::Kept && !self.rule.proof()
+        self.verdict == Verdict::Kept && self.rule.runs()
     }
 }
 
@@ -119,6 +119,15 @@ pub enum Raises {
     /// [`Guard::Clause`] carries with the clause as its `says`. No build
     /// runs it: a program that keeps one is refused.
     Payload,
+    /// The access of an array that the turns of a `Lanes` loop write, at an
+    /// element of the turn's own window, which [`Guard::Clause`] carries with
+    /// the window as its `says`. No build runs it: a program that keeps one is
+    /// refused.
+    Lane,
+    /// The read, in a `Lanes` loop, of an array no turn writes, at an element near the turn's
+    /// own, which [`Guard::Clause`] carries. No build runs it, and a kept one refuses nothing:
+    /// a thread then gets the whole array and not the part its turns read.
+    Near,
 }
 
 impl Raises {
@@ -135,6 +144,8 @@ impl Raises {
             Raises::Depends { .. } => "depends",
             Raises::Fields { .. } => "fields",
             Raises::Payload => "where-some",
+            Raises::Lane => "lane",
+            Raises::Near => "near",
         }
     }
 
@@ -149,7 +160,13 @@ impl Raises {
                 | Raises::Depends { .. }
                 | Raises::Fields { .. }
                 | Raises::Payload
+                | Raises::Lane
         )
+    }
+
+    /// Whether some build runs the row where no pass proves it.
+    pub fn runs(self) -> bool {
+        !self.proof() && self != Raises::Near
     }
 }
 
@@ -178,8 +195,9 @@ pub enum Guard {
     /// Not the minimum of a signed width over `-1`: the dividend, the
     /// divisor, and the width in bits.
     NoOverflow(Val, Val, u8),
-    /// `0 <= k < bits`: a shift amount.
-    Shift(Val, u8),
+    /// `0 <= k < n`: a shift amount below the width, a vector's lane below its
+    /// count.
+    Below(Val, u8),
     /// The record name satisfies its type's `where` rule: the row after the
     /// check calls the type's constructor on it.
     Rule(Name),
@@ -239,6 +257,10 @@ pub struct Ensures {
     /// checks one at run time, so a body that cannot show one at a return
     /// is refused.
     payload: Vec<Atom>,
+    /// Each implication between comparisons, the premises and what holds
+    /// under them, outside every case. Nothing checks one at run time: a
+    /// return that cannot show one is refused ([`implications`]).
+    guarded: Vec<(Vec<Atom>, Vec<Atom>)>,
     /// The clause in source form, which a refusal of a payload comparison
     /// quotes; `None` where it compares no payload, which allocates nothing.
     pub clause: Option<Arc<str>>,
@@ -367,6 +389,14 @@ impl Side {
         std::iter::once(&self.first).chain(&self.rest)
     }
 
+    /// The sum of the terms `first` and `rest`.
+    pub fn sum(first: (i64, Operand), rest: impl Into<Vec<(i64, Operand)>>) -> Side {
+        Side {
+            first,
+            rest: rest.into(),
+        }
+    }
+
     fn one(o: Operand) -> Side {
         Side {
             first: (1, o),
@@ -430,9 +460,9 @@ impl Side {
 /// body is refused.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bounded {
-    /// Where a result clause guards the quantifier by `value ==>`, `true`,
-    /// or by `!value ==>`, `false`: it holds where the `Bool` result is.
-    pub when: Option<bool>,
+    /// What a result clause guards the quantifier by: it holds where the
+    /// result is so.
+    pub when: Option<Answer>,
     /// The comparisons `C` of `C ==> q`: the quantifier holds where each
     /// does.
     pub pre: Vec<Atom>,
@@ -441,6 +471,15 @@ pub struct Bounded {
     pub hi: Side,
     pub atoms: Vec<(Arms, BinOp, Arms)>,
     pub says: Arc<str>,
+}
+
+/// What a result is where a guarded quantifier of its clause holds.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Answer {
+    /// `value ==>`, or `!value ==>`, of a `Bool`.
+    Bool(bool),
+    /// `value == N ==>`, the variant of an enum.
+    Variant(String),
 }
 
 /// A sum of [`Arm`]s, each with its factor.
@@ -462,6 +501,67 @@ pub enum Arm {
 }
 
 impl Bounded {
+    /// The type arguments of each call that writes none, as its arguments
+    /// give them: `callee` answers the type parameters and the parameters'
+    /// types of a function, `ty` the type of a name.
+    pub fn solve(
+        &mut self,
+        callee: &dyn Fn(&str) -> Option<(Vec<String>, Vec<Type>)>,
+        ty: &dyn Fn(Name) -> Option<Type>,
+    ) {
+        let named = |o: &Operand| match (&o.of, &o.part) {
+            (Val::Name(n), None) => ty(*n),
+            _ => None,
+        };
+        let of = |t: &Arm| match t {
+            Arm::Bound => Some(Type::Int),
+            Arm::Of(o) => named(o),
+            Arm::At(xs, _) => named(xs)?.array_of().cloned(),
+            Arm::Call(..) => None,
+        };
+        for (l, _, r) in &mut self.atoms {
+            for (_, t) in l.iter_mut().chain(r) {
+                let Arm::Call(n, ts, xs) = t else { continue };
+                if !ts.is_empty() {
+                    continue;
+                }
+                let Some((params, tys)) = callee(n) else {
+                    continue;
+                };
+                let mut sub = std::collections::HashMap::new();
+                for (p, x) in tys.iter().zip(&*xs) {
+                    if let Some(x) = of(x) {
+                        crate::types::solve_param(p, &x, &mut sub);
+                    }
+                }
+                let solved = params.iter().map(|p| sub.get(p).cloned());
+                if let Some(solved) = solved.collect::<Option<Vec<_>>>() {
+                    *ts = solved;
+                }
+            }
+        }
+    }
+
+    /// The quantifier in an instance of its function: each call it makes at
+    /// the type arguments `subst` gives.
+    pub fn instance(&mut self, subst: &std::collections::HashMap<String, crate::ast::Bound>) {
+        fn arm(t: &mut Arm, subst: &std::collections::HashMap<String, crate::ast::Bound>) {
+            match t {
+                Arm::Call(_, ts, xs) => {
+                    for t in ts {
+                        *t = crate::types::substitute_bound(t, subst);
+                    }
+                    xs.iter_mut().for_each(|x| arm(x, subst));
+                }
+                Arm::At(_, i) => i.iter_mut().for_each(|(_, t)| arm(t, subst)),
+                Arm::Bound | Arm::Of(_) => {}
+            }
+        }
+        for (l, _, r) in &mut self.atoms {
+            l.iter_mut().chain(r).for_each(|(_, t)| arm(t, subst));
+        }
+    }
+
     /// The quantifier with each name replaced as [`Atom::with`] replaces it.
     pub fn with(&self, by: &dyn Fn(usize) -> Option<Val>) -> Option<Bounded> {
         let name = |o: &Operand| Some(Side::one(o.clone()).with(by)?.first.1);
@@ -496,6 +596,44 @@ impl Bounded {
     }
 }
 
+impl Bounded {
+    /// The atom the quantifier states of every element of the result,
+    /// `all(k in 0..value.length, f(value[k], ..))`, and the position of the
+    /// element in it, where the atom holds the result itself, a placeholder
+    /// no reader takes. `None` for any other quantifier.
+    pub fn each(&self) -> Option<(Opaque, usize)> {
+        let result = Operand::of(Val::Name(Name(0)));
+        let whole = !self.any
+            && self.when.is_none()
+            && self.pre.is_empty()
+            && self.lo.alone() == Some(&Operand::of(Val::Lit(Lit::Int(0))))
+            && self.hi == length(0);
+        let [(call, op, _)] = &self.atoms[..] else {
+            return None;
+        };
+        // A call's truth compares with a literal ([`holds`]).
+        let [(1, Arm::Call(name, types, args))] = &call[..] else {
+            return None;
+        };
+        let element = |a: &Arm| matches!(a, Arm::At(xs, i) if *xs == result && matches!(i[..], [(1, Arm::Bound)]));
+        let mut at = args.iter().enumerate().filter(|(_, a)| element(a));
+        let (key, _) = at.next().filter(|_| whole)?;
+        let args = (args.iter().enumerate())
+            .map(|(i, a)| match a {
+                _ if i == key => Some(Term::Side(Side::one(result.clone()))),
+                Arm::Of(o) => Some(Term::Side(Side::one(o.clone()))),
+                _ => None,
+            })
+            .collect::<Option<_>>()?;
+        let atom = Opaque {
+            neg: *op == BinOp::LtEq,
+            head: Head::Call(name.clone(), types.clone()),
+            args,
+        };
+        Some((atom, key))
+    }
+}
+
 /// `e` as a bounded quantifier of the clause `of`; `None` where it is none.
 fn bounded(of: Of, e: &Expr, decls: &dyn Decls) -> Result<Option<Bounded>, crate::rules::Rule> {
     let Expr::Bounded {
@@ -512,16 +650,7 @@ fn bounded(of: Of, e: &Expr, decls: &dyn Decls) -> Result<Option<Bounded>, crate
     let mut parts = Vec::new();
     split(body, &mut parts);
     let atoms = (parts.into_iter())
-        .map(|p| match p {
-            Expr::Binary { op, lhs, rhs, .. } if op.compare().is_some() && *op != BinOp::NotEq => {
-                Ok((
-                    arms(of, lhs, var, 1, decls)?,
-                    *op,
-                    arms(of, rhs, var, 1, decls)?,
-                ))
-            }
-            p => holds(of, p, false, var, decls),
-        })
+        .map(|p| holds(of, p, false, var, decls))
         .collect::<Result<_, _>>()?;
     let int = |x: &Expr| {
         let (mut s, mut ty) = (None, None);
@@ -543,8 +672,8 @@ fn bounded(of: Of, e: &Expr, decls: &dyn Decls) -> Result<Option<Bounded>, crate
 }
 
 /// `e`, a part of a quantifier of the clause `of` that binds `var` under
-/// `neg`: a call that answers `Bool`, as the comparison of its value with
-/// `1`, or with `0` where `neg`.
+/// `neg`: a comparison, or a call that answers `Bool`, as the comparison of
+/// its value with `1`, or with `0` where `neg`.
 fn holds(
     of: Of,
     e: &Expr,
@@ -558,6 +687,14 @@ fn holds(
             expr,
             ..
         } => return holds(of, expr, !neg, var, decls),
+        Expr::Binary { op, lhs, rhs, .. } if op.compare().is_some() => {
+            let op = if neg { negated(*op) } else { *op };
+            return Ok((
+                arms(of, lhs, var, 1, decls)?,
+                op,
+                arms(of, rhs, var, 1, decls)?,
+            ));
+        }
         Expr::Call {
             name,
             type_args,
@@ -836,6 +973,33 @@ impl Implied {
     }
 }
 
+/// What `e`, the premise of a quantifier of the result clause `of`, says the
+/// result is, and the names it gives what the variant holds; `None` where it
+/// says anything else.
+fn answer(of: Of, e: &Expr, decls: &dyn Decls) -> Option<(Answer, Vec<String>)> {
+    let bool = |yes: bool| (Answer::Bool(yes), Vec::new());
+    let value = |e: &Expr| matches!(e, Expr::Var { name, .. } if name == "value");
+    let of_bool = || crate::types::resolve(of.subject(), decls) == Type::Bool;
+    match e {
+        e if value(e) => of_bool().then(|| bool(true)),
+        Expr::Unary {
+            op: UnOp::Not,
+            expr,
+            ..
+        } if value(expr) => of_bool().then(|| bool(false)),
+        e => match variant_premise(of, e, decls)? {
+            (
+                Opaque {
+                    head: Head::Is { variant, .. },
+                    ..
+                },
+                ys,
+            ) => Some((Answer::Variant(variant), ys)),
+            _ => None,
+        },
+    }
+}
+
 /// `value == C(y1, .., yn)` or `value == N`, `e` the premise of an
 /// implication of the result clause `of` whose type is an enum, `C` a variant
 /// of it with `n` values and `N` one with none: the atom that the result is
@@ -903,6 +1067,29 @@ fn bind_payload(e: &Expr, c: &str, ys: &[String]) -> Expr {
         }
     });
     q
+}
+
+/// The quantifier `e` with each read of a name of `ys` read as what the
+/// result's variant `c` holds ([`bind_payload`]); in its body the name it
+/// binds is its own. `None` where `e` is none or `ys` is empty.
+fn bind_held(e: &Expr, c: &str, ys: &[String]) -> Option<Expr> {
+    if ys.is_empty() || !matches!(e, Expr::Bounded { .. }) {
+        return None;
+    }
+    let mut q = e.clone();
+    let Expr::Bounded {
+        var, lo, hi, body, ..
+    } = &mut q
+    else {
+        return None;
+    };
+    let inner: Vec<String> = (ys.iter())
+        .map(|y| if y == var { String::new() } else { y.clone() })
+        .collect();
+    for (part, ys) in [(lo, ys), (hi, ys), (body, &inner)] {
+        **part = bind_payload(part, c, ys);
+    }
+    Some(q)
 }
 
 /// `@some(value, C, i, n)`: the value the variant `c` of the result, which
@@ -1003,6 +1190,110 @@ pub struct Frame {
     pub atom: Opaque,
     pub key: usize,
     pub every: bool,
+}
+
+/// `forall j: K, f(s, j) ==> to` in a result clause: what holds at each `j`
+/// where `f(s, j)` holds before the call. `from` is `f(s, j)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Carry {
+    pub from: Keyed,
+    pub to: To,
+    pub says: Arc<str>,
+}
+
+/// What a [`Carry`] states at `j`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum To {
+    /// `g(value, j)`.
+    Holds(Keyed),
+    /// `any(i in 0..value.length, value[i] == j)`: `j` is an element of the
+    /// result.
+    Element,
+}
+
+/// An atom of a call at any key: the call, with `0` where the key goes, and
+/// the key's position.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Keyed {
+    pub atom: Opaque,
+    pub key: usize,
+}
+
+impl Carry {
+    /// The clause in source form, a name as `name` spells it.
+    pub fn said(&self, name: &dyn Fn(Name) -> String) -> String {
+        let to = match &self.to {
+            To::Holds(k) => k.said(name),
+            To::Element => format!("an element of {} is j", name(Name(0))),
+        };
+        format!("{} ==> {to} for every j", self.from.said(name))
+    }
+}
+
+impl Keyed {
+    /// `o` at any key, its argument at `key`.
+    pub fn of(o: &Opaque, key: usize) -> Keyed {
+        let mut atom = o.clone();
+        atom.args[key] = Term::Side(Side::one(Operand::of(Val::Lit(Lit::Int(0)))));
+        Keyed { atom, key }
+    }
+
+    /// The atom at the key `j`.
+    pub fn at(&self, j: &Term) -> Opaque {
+        let mut o = self.atom.clone();
+        o.args[self.key] = j.clone();
+        o
+    }
+
+    /// The key of `o` where `o` is the atom at a key.
+    pub fn key_of<'o>(&self, o: &'o Opaque) -> Option<&'o Term> {
+        let same = o.neg == self.atom.neg
+            && o.head == self.atom.head
+            && o.args.len() == self.atom.args.len()
+            && (o.args.iter().zip(&self.atom.args).enumerate())
+                .all(|(i, (a, b))| i == self.key || a == b);
+        same.then(|| &o.args[self.key])
+    }
+
+    /// The atom at the key `j` in source form, a name as `name` spells it.
+    fn said(&self, name: &dyn Fn(Name) -> String) -> String {
+        let args: Vec<String> = (self.atom.args.iter().enumerate())
+            .map(|(i, a)| match a {
+                _ if i == self.key => "j".to_string(),
+                Term::Side(s) => s.said(name),
+                _ => "..".to_string(),
+            })
+            .collect();
+        match &self.atom.head {
+            Head::Call(f, _) if f.starts_with('@') && !args.is_empty() => {
+                let f = crate::prelude::method_surface(f);
+                format!("{}.{f}({})", args[0], args[1..].join(", "))
+            }
+            Head::Call(f, _) => format!("{f}({})", args.join(", ")),
+            _ => args.join(" == "),
+        }
+    }
+
+    /// The names the atom reads; `None` where an argument is no sum.
+    pub fn names(&self) -> Option<Vec<Name>> {
+        let mut out = Vec::new();
+        for a in &self.atom.args {
+            let Term::Side(s) = a else { return None };
+            out.extend(s.terms().filter_map(|(_, o)| match o.of {
+                Val::Name(n) => Some(n),
+                Val::Lit(_) => None,
+            }));
+        }
+        Some(out)
+    }
+
+    /// The atom with each name replaced as [`Opaque::at`] replaces it.
+    pub fn map(&self, by: &dyn Fn(usize) -> Option<Operand>) -> Option<Keyed> {
+        Some(Keyed {
+            atom: self.atom.at(by)?,
+            key: self.key,
+        })
+    }
 }
 
 /// An [`Opaque`] atom and its clause text, which a refusal quotes.
@@ -1553,6 +1844,7 @@ pub fn spelled(e: &Expr) -> String {
             args,
             ..
         } => {
+            let name = written(name);
             let args: Vec<String> = args.iter().map(spelled).collect();
             let tys: Vec<String> = type_args.iter().map(|t| t.to_string()).collect();
             match tys.is_empty() {
@@ -1654,6 +1946,117 @@ pub fn frames(
     let mut rest = Rest::of(orders);
     conjuncts(Of::Result(f), e, decls, &mut Vec::new(), &mut rest).map_err(|r| (line, r))?;
     Ok(rest.frames)
+}
+
+/// The [`Carry`]s the result clause of `f` states; none where the checker
+/// refuses it.
+pub fn carries(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> Vec<Carry> {
+    let Some(e) = f.ret_clause.as_ref().filter(|e| forall_in(e)) else {
+        return Vec::new();
+    };
+    let mut rest = Rest::of(orders);
+    match conjuncts(Of::Result(f), e, decls, &mut Vec::new(), &mut rest) {
+        Ok(()) => rest.carries,
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The [`Carry`] `forall var: _, body` of the result clause of `f` states;
+/// `None` where `body` has another form.
+fn carry(
+    of: Of,
+    f: &Function,
+    var: &str,
+    body: &Expr,
+    decls: &dyn Decls,
+    orders: &crate::order::Names,
+) -> Option<Carry> {
+    let Expr::Binary {
+        op: BinOp::Implies,
+        lhs,
+        rhs,
+        ..
+    } = body
+    else {
+        return None;
+    };
+    let keyed = |e: &Expr| {
+        let Expr::Call { args, .. } = e else {
+            return None;
+        };
+        let is_var = |a: &Expr| matches!(a, Expr::Var { name, .. } if name == var);
+        let mut at = args.iter().enumerate().filter(|(_, a)| is_var(a));
+        let (key, _) = at.next()?;
+        if args
+            .iter()
+            .enumerate()
+            .any(|(i, a)| i != key && mentions(a, var))
+        {
+            return None;
+        }
+        // Any name the clause may read stands for the key until `Keyed::of`
+        // takes it out.
+        let named = args
+            .iter()
+            .find(|a| !is_var(a) && matches!(a, Expr::Var { .. }))?;
+        let mut call = e.clone();
+        if let Expr::Call { args, .. } = &mut call {
+            args[key] = named.clone();
+        }
+        let atom = opaque(of, &call, false, decls, orders).ok()??;
+        Some(Keyed::of(&atom, key))
+    };
+    let result = Name(0);
+    // `from` holds before the call, so it reads no parameter the call writes.
+    let before = |n: &Name| {
+        let p = n.index().checked_sub(1).and_then(|i| f.params.get(i));
+        p.is_some_and(|p| p.capability != Capability::Modify)
+    };
+    let from = keyed(lhs).filter(|k| k.names().is_some_and(|ns| ns.iter().all(before)))?;
+    let to = match &**rhs {
+        Expr::Bounded { .. } => element_of(rhs, var).then_some(To::Element)?,
+        e => To::Holds(keyed(e).filter(|k| k.atom.reads(result))?),
+    };
+    Some(Carry {
+        from,
+        to,
+        says: spelled(body).into(),
+    })
+}
+
+/// Whether `e` is `any(i in 0..value.length, value[i] == j)`, either way
+/// round, for the bound name `j`.
+fn element_of(e: &Expr, j: &str) -> bool {
+    let named = |e: &Expr, n: &str| matches!(e, Expr::Var { name, .. } if name == n);
+    let Expr::Bounded {
+        any: true,
+        var,
+        lo,
+        hi,
+        body,
+        ..
+    } = e
+    else {
+        return false;
+    };
+    let Expr::Binary {
+        op: BinOp::Eq,
+        lhs,
+        rhs,
+        ..
+    } = &**body
+    else {
+        return false;
+    };
+    let at = |e: &Expr| {
+        matches!(e, Expr::Call { name, args, .. } if name == AT
+            && matches!(&args[..], [xs, i] if named(xs, "value") && named(i, var)))
+    };
+    let length = spelled(hi) == "value.length";
+    var != j
+        && matches!(&**lo, Expr::Int(0, _))
+        && length
+        && ((at(lhs) && named(rhs, j)) || (named(lhs, j) && at(rhs)))
 }
 
 /// Whether a conjunct of `e` is a `forall`.
@@ -2081,15 +2484,28 @@ pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> V
     out
 }
 
-/// Whether the clause `e` may state an opaque atom: some part of it is one
-/// ([`is_opaque`]), where `orders` names the fact words. Allocates nothing.
+/// Whether the clause `e` may state an opaque atom or an implication: some
+/// part of it is an atom ([`is_opaque`]), where `orders` names the fact
+/// words, or a `==>`, whose sides may only compare integers. Allocates
+/// nothing.
 pub fn opaque_in(e: &Expr, orders: &crate::order::Names) -> bool {
     let mut found = false;
     crate::ast::each_expr_in(e, &mut |x| {
-        found |= is_opaque(x, orders) || names_eq(x);
+        found |= is_opaque(x, orders) || names_eq(x) || implies(x);
         !found
     });
     found
+}
+
+/// Whether `e` is `p ==> q`.
+fn implies(e: &Expr) -> bool {
+    matches!(
+        e,
+        Expr::Binary {
+            op: BinOp::Implies,
+            ..
+        }
+    )
 }
 
 /// Whether `e` is `l == r` of two names, either under `old(..)`: an opaque
@@ -2200,7 +2616,9 @@ impl Ensures {
         // A fact is only a conjunct, so no case of `or` is empty.
         let products = std::mem::take(&mut facts.products);
         let payload = std::mem::take(&mut facts.payload);
-        if atoms.is_empty() && or.is_empty() && products.is_empty() && payload.is_empty() {
+        let guarded = std::mem::take(&mut facts.guarded);
+        let empty = atoms.is_empty() && or.is_empty() && products.is_empty();
+        if empty && payload.is_empty() && guarded.is_empty() {
             return Ok(None);
         }
         let says = crate::trap::result_clause(func).into();
@@ -2211,6 +2629,7 @@ impl Ensures {
             or,
             products,
             payload,
+            guarded,
             clause,
             params,
             says,
@@ -2277,6 +2696,23 @@ impl Ensures {
     ) -> impl Iterator<Item = Option<Atom>> + 'a {
         let by = self.operands(result, param, old);
         self.case(case).iter().map(move |a| a.map(&by))
+    }
+
+    /// The implications between comparisons, over the names of
+    /// [`Ensures::over`]: the premises, then what holds under them. One with
+    /// a premise that reads a side of no value is left out, and so is such a
+    /// conclusion.
+    pub fn guarded_over<'a>(
+        &'a self,
+        result: Option<&'a Val>,
+        param: &'a dyn Fn(usize) -> Option<Val>,
+        old: &'a dyn Fn(usize, Option<&str>) -> Option<Val>,
+    ) -> impl Iterator<Item = (Vec<Atom>, Vec<Atom>)> + 'a {
+        let by = self.operands(result, param, old);
+        self.guarded.iter().filter_map(move |(when, then)| {
+            let when = when.iter().map(|a| a.map(&by)).collect::<Option<_>>()?;
+            Some((when, then.iter().filter_map(|a| a.map(&by)).collect()))
+        })
     }
 
     /// The comparisons that multiply values, over the names of
@@ -2570,9 +3006,11 @@ struct Rest<'o> {
     opaque: Vec<Stated>,
     products: Vec<Product>,
     payload: Vec<Atom>,
+    guarded: Vec<(Vec<Atom>, Vec<Atom>)>,
     bounded: Vec<Bounded>,
     implied: Vec<Implied>,
     frames: Vec<Frame>,
+    carries: Vec<Carry>,
     joined: bool,
     orders: &'o crate::order::Names,
 }
@@ -2584,12 +3022,26 @@ impl<'o> Rest<'o> {
             opaque: Vec::new(),
             products: Vec::new(),
             payload: Vec::new(),
+            guarded: Vec::new(),
             bounded: Vec::new(),
             implied: Vec::new(),
             frames: Vec::new(),
+            carries: Vec::new(),
             joined: false,
             orders,
         }
+    }
+
+    /// Whether the clause stated nothing but comparisons.
+    fn plain(&self) -> bool {
+        self.facts.is_empty()
+            && self.opaque.is_empty()
+            && self.products.is_empty()
+            && self.payload.is_empty()
+            && self.bounded.is_empty()
+            && self.implied.is_empty()
+            && self.frames.is_empty()
+            && self.carries.is_empty()
     }
 }
 
@@ -2726,21 +3178,15 @@ fn conj(
         if let Some(q) = bounded(of, rhs, decls)? {
             let (mut pre, mut inner) = (Vec::new(), Rest::of(rest.orders));
             conj(of, lhs, false, decls, &mut pre, &mut inner)?;
-            let plain = inner.facts.is_empty()
-                && inner.opaque.is_empty()
-                && inner.products.is_empty()
-                && inner.payload.is_empty()
-                && inner.bounded.is_empty()
-                && inner.implied.is_empty()
-                && inner.frames.is_empty();
-            if !plain || pre.is_empty() {
+            if !inner.plain() || pre.is_empty() {
                 return Err(of.form());
             }
             rest.bounded.push(Bounded { pre, ..q });
             return Ok(());
         }
     }
-    // `value ==> q` or `!value ==> q` of a `Bool` result.
+    // `value ==> q` or `!value ==> q` of a `Bool` result, or `value == N ==>
+    // q` of an enum's.
     if let (
         Expr::Binary {
             op: BinOp::Implies,
@@ -2753,22 +3199,18 @@ fn conj(
         false,
     ) = (e, of, neg, rest.joined)
     {
-        let when = match &**lhs {
-            Expr::Var { name, .. } if name == "value" => Some(true),
-            Expr::Unary {
-                op: UnOp::Not,
-                expr,
-                ..
-            } if matches!(&**expr, Expr::Var { name, .. } if name == "value") => Some(false),
-            _ => None,
-        };
-        let bool_result = crate::types::resolve(of.subject(), decls) == Type::Bool;
-        if let (Some(when), true) = (when, bool_result) {
-            if let Some(q) = bounded(of, rhs, decls)? {
-                rest.bounded.push(Bounded {
-                    when: Some(when),
-                    ..q
-                });
+        let quantified = matches!(&**rhs, Expr::Bounded { .. });
+        if let Some((when, ys)) = quantified.then(|| answer(of, lhs, decls)).flatten() {
+            let held = match &when {
+                Answer::Variant(c) => bind_held(rhs, c, &ys),
+                Answer::Bool(_) => None,
+            };
+            if let Some(mut q) = bounded(of, held.as_ref().unwrap_or(rhs), decls)? {
+                if held.is_some() {
+                    q.says = spelled(rhs).into();
+                }
+                q.when = Some(when);
+                rest.bounded.push(q);
                 return Ok(());
             }
         }
@@ -2777,7 +3219,19 @@ fn conj(
         let Of::Result(f) = of else {
             return Err(rule!(ForallForm));
         };
-        let frame = (!neg && !rest.joined).then(|| frame(of, f, var, body, decls, rest.orders));
+        let plain = !neg && !rest.joined;
+        if let Some(c) = plain
+            .then(|| carry(of, f, var, body, decls, rest.orders))
+            .flatten()
+        {
+            // No walk shows that a body's result has every key an element.
+            if c.to == To::Element && !(f.is_intrinsic || f.is_extern) {
+                return Err(rule!(FrameOfBody, name = crate::rules::DeclName(&f.name)));
+            }
+            rest.carries.push(c);
+            return Ok(());
+        }
+        let frame = plain.then(|| frame(of, f, var, body, decls, rest.orders));
         let frame = frame.flatten().ok_or(rule!(ForallForm))?;
         // The walk shows a body keeps every key; no walk shows a guarded
         // frame of a body, and a `forall` is no run-time check.
@@ -2833,6 +3287,14 @@ fn conj(
             split(x, &mut parts);
             parts.into_iter().map(|p| stated(p, p)).collect()
         };
+        // Where both sides only compare integers, the integer prover reads it.
+        let compares = |x: &Expr| -> Option<Vec<Atom>> {
+            let (mut atoms, mut inner) = (Vec::new(), Rest::of(orders));
+            conj(of, x, false, decls, &mut atoms, &mut inner).ok()?;
+            (inner.plain() && !atoms.is_empty()).then_some(atoms)
+        };
+        let plain = ![lhs, rhs].iter().any(|x| opaque_in(x, orders));
+        let guarded = plain.then(|| compares(lhs).zip(compares(rhs))).flatten();
         let (when, binders) = match variant_premise(of, lhs, decls) {
             Some((atom, binders)) => {
                 let says = spelled(lhs).into();
@@ -2874,6 +3336,7 @@ fn conj(
         if then.is_empty() {
             return Ok(());
         }
+        rest.guarded.extend(guarded);
         rest.implied.push(Implied {
             when,
             then,
@@ -3441,11 +3904,47 @@ fn fact_under(e: &Expr, orders: &crate::order::Names) -> Option<Word> {
 }
 
 /// The word of a result clause that names a value where the call starts:
-/// `old(e)`.
-pub const OLD: &str = "old";
+/// `old(e)`. `@` is no identifier character, so only the parser writes it.
+pub const OLD: &str = "@old";
+
+/// The name a loop's rule gives the value the `modify` parameter `param` had
+/// where the call started, `old(param)`: no program spells it.
+pub fn old_name(param: &str) -> String {
+    format!("old({param})")
+}
+
+/// Each name `e` reads as `old(name)`.
+pub fn olds_in(e: &Expr) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    crate::ast::each_expr_in(e, &mut |x| {
+        if let Expr::Call { name, args, .. } = x {
+            if let (OLD, [Expr::Var { name, .. }]) = (name.as_str(), args.as_slice()) {
+                if !out.contains(name) {
+                    out.push(name.clone());
+                }
+            }
+        }
+        true
+    });
+    out
+}
 
 /// The word of a loop clause that names its measure: `decreases(m)`.
-const DECREASES: &str = "decreases";
+const DECREASES: &str = "@decreases";
+
+/// The call a clause's word `name` stands for, in every clause of a function and of a
+/// loop: a declared function of that name is not callable there.
+pub fn word(name: &str) -> Option<&'static str> {
+    [OLD, DECREASES].into_iter().find(|w| w[1..] == *name)
+}
+
+/// The callee `name` as a source writes it: a clause's [`word`] without its mark.
+pub fn written(name: &str) -> &str {
+    match name {
+        OLD | DECREASES => &name[1..],
+        _ => name,
+    }
+}
 
 /// One side of a comparison in the clause `of` states in `f`, with its
 /// integer type; `None` for a literal, which takes the other side's.
@@ -3693,9 +4192,13 @@ fn sibling<'f>(of: Of<'f>, name: &str, old: bool) -> Result<(usize, &'f Type), c
             };
         }
         Of::Loop { line, names, .. } => {
-            let at = names.iter().position(|(n, _)| n == name);
+            let at = names.iter().position(|(n, _)| match old {
+                true => *n == old_name(name),
+                false => n == name,
+            });
             return match at {
                 Some(j) => Ok((j, &names[j].1)),
+                None if old => Err(rule!(OldOutside)),
                 None => Err(rule!(InvariantName, line, name)),
             };
         }

@@ -1,0 +1,5 @@
+// A name a pattern binds does not change, so `mut` has no place before one.
+fn swapped(t: (Int64, Int64)) -> Int64 {
+    let mut (a, b) = t
+    return b - a
+}

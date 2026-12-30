@@ -1,50 +1,92 @@
 ---
 title: "Errors"
-description: "An absent value is an `Option` and a failure is a `Result`. Handle one where you can, and hand it on with `?` where you cannot."
+description: "`Option` for a value that may be absent, `Result` for a call that can fail, and the short forms for handling both."
 group: "Programs"
 order: 1
 ---
 
 ## Option and Result {#option}
 
-- `Option<T>` is `Some(value)` or `None`. Use it when there may be nothing, as with a key in a map.
-- `Result<T, E>` is `Ok(value)` or `Err(why)`. Use it when something can go wrong and the caller should know why.
+A value that can be absent or can fail has a type that says so:
 
-The type shows which calls can fail, and you cannot read the value without looking.
+| Type | Cases |
+| --- | --- |
+| `Option<T>` | `Some(value)` or `None` |
+| `Result<T, E>` | `Ok(value)` or `Err(error)` |
+
+Neither can be used as a `T` directly. The value has to be taken out first:
 
 [options](../../guide/options.vyrn)
 
-`?` takes the value out of an `Ok`. On an `Err` it leaves the function and returns that `Err`.
+1. `Int64.parse(text)` Returns an `Option<Int64>`.
+2. `number(text)?` The number after an `Ok`. After an `Err`, `double` returns that error here.
+3. `match double(text)` Handles both cases.
 
 ## Pick the shortest form {#forms}
 
-- `value ?? 3` gives a default.
-- `value?` hands the failure to the caller.
-- `let Some(x) = value else { .. }` leaves early.
-- `if let Some(x) = value { .. }` does something only when there is a value.
-- `value.map(f)` changes a success and leaves a failure alone.
-- `match` handles each case.
+| Form | Effect |
+| --- | --- |
+| `value ?? 3` | the value, or 3 if there is none |
+| `value?` | the value, or the function returns the failure |
+| `let Some(x) = value else { return 0 }` | binds `x`, or runs the block, which has to leave |
+| `if let Some(x) = value { .. }` | runs the block if there is a value |
+| `value.map(f)` | applies `f` to the value and keeps a failure as it is |
+| `match value { .. }` | one arm for each case |
+
+This program uses four of them:
 
 [chain](../../guide/chain.vyrn)
 
-`?` changes nothing on the way. In a function that returns a `Result`, `?` works on a `Result` with the same error type. For an `Option`, write `let .. else` and say what went wrong.
+1. `let Some(n)` Turns a `None` into an `Err` with a message. `?` cannot do that.
+2. `number(a)? + number(b)?` The first failure is returned. The function has to return the same error type.
+3. `.map(n -> n * 10)` Multiplies a success and keeps a failure.
+4. `?? 3` The value if the text is not a number.
 
 ## A failure you ignore {#ignored}
 
-A `Result` that nothing reads is refused. When you do not care, say so: `let _ = removeFile("old.txt")`.
+A call whose `Result` is not used is a compile error. To ignore a failure, assign it to `_`:
+
+```vyrn
+let _ = removeFile("old.txt")
+```
 
 ## Many problems at once {#validation}
 
-`?` stops at the first problem. A form or a config file should report all of them. That is `Validation<T>`: `Valid(value)`, or `Invalid(issues)` with a path and a message for each. [JSON and validation](/guide/json.html) uses it.
+`?` stops at the first failure. For a form or a config file, a list of all problems is more useful, and `Validation<T>` holds one:
+
+| Case | Contents |
+| --- | --- |
+| `Valid(value)` | the value |
+| `Invalid(issues)` | the path of the field and a message for each problem |
+
+`fromJson` returns this type, as shown in [JSON and validation](/guide/json.html).
 
 ## Panic {#panic}
 
-`panic("why")` ends the program with a message and exit code 1. Use it for what cannot happen, never for bad input. Nothing catches it.
+`panic("why")` prints the message and ends the program with exit code 1. It cannot be caught.
 
-An index out of range, a division by zero and a broken rule end the program in the same way. A server is the exception: there only the one request fails, with a 500.
+| Situation | Use |
+| --- | --- |
+| the input is wrong | `Result` |
+| the program itself is wrong | `panic` |
+
+These end the program the same way:
+
+- an index outside an array
+- an integer division by zero
+- a rule that fails at run time
+
+In a server, they end the request with status 500, and the server continues.
 
 ## ? on your own type {#fallible}
 
-`?` works through a protocol, `Fallible`. A type that has it says which values are a success and how to build a failed one.
+`?` works on every type with an `impl Fallible`, such as this union of a body and a failed status:
 
 [fallible](../../guide/fallible.vyrn)
+
+1. `type Output` The type that `?` produces.
+2. `fn isSuccess` Selects between the next two methods.
+3. `fn success` The value of the `?` expression.
+4. `fn failure` The part of a failure that is passed on.
+5. `fn fail` Builds the value that the function returns after a failure.
+6. `load(path)?` The text of the body, or `shout` returns the failed status.

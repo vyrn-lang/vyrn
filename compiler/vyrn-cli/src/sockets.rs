@@ -10,7 +10,7 @@
 //!
 //! No socket blocks. An operation runs as far as it can ([`Sockets::go`]); where
 //! it has to wait it says for what ([`Wait`]), and the event loop
-//! ([`crate::fetch::Net`]) runs it again when that came. So a read may wait while
+//! ([`crate::ops::Net`]) runs it again when that came. So a read may wait while
 //! a write on the same connection does.
 
 use std::collections::{HashMap, VecDeque};
@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use socket2::{Domain, SockAddr, Socket, Type};
 use vyrn_frontend::session::locked;
 
-use crate::fetch::{Job, Post};
+use crate::ops::{Job, Post};
 use crate::poll::{fd, Fd, For};
 
 /// A port that a command listens on, and the connections an instance gave back.
@@ -228,6 +228,8 @@ pub struct Sockets {
     pub hosted: Option<Hosted>,
     /// The number a close ended, whose waiting operations end too.
     pub closed: Option<u64>,
+    /// The connections whose next write is due, since the one before it ended.
+    pub turns: Vec<u64>,
     post: Post,
     next: u64,
     tickets: u64,
@@ -332,6 +334,7 @@ impl Sockets {
         Sockets {
             hosted: None,
             closed: None,
+            turns: Vec::new(),
             post,
             next: 0,
             tickets: 0,
@@ -549,10 +552,8 @@ impl Sockets {
                     return Step::done(closed());
                 };
                 s.request = Request::Answered;
-                let mut said = match s.writes.front() {
-                    Some(&first) if first != ticket => None,
-                    _ => Some(ok()),
-                };
+                let first = s.writes.front().is_none_or(|t| *t == ticket);
+                let mut said = first.then(ok);
                 while said.is_some() && sent < bytes.len() {
                     match (&s.socket).write(&bytes[sent..]) {
                         Ok(k) => sent += k,
@@ -565,6 +566,9 @@ impl Sockets {
                 }
                 if let Some(said) = said {
                     s.writes.retain(|t| *t != ticket);
+                    if !s.writes.is_empty() {
+                        self.turns.push(conn);
+                    }
                     return Step::done(said);
                 }
                 if ticket == 0 {
@@ -572,17 +576,19 @@ impl Sockets {
                     ticket = self.tickets;
                     s.writes.push_back(ticket);
                 }
-                let on = fd(&s.socket);
-                wait(
-                    on,
-                    For::Room,
-                    Act::Write {
+                // Only the first watches the socket: another would be woken for room
+                // it may not use, and the poll of macOS tells one of two that
+                // watch for the same.
+                Step::Waits(Wait {
+                    on: first.then(|| (fd(&s.socket), For::Room)),
+                    until: None,
+                    act: Act::Write {
                         conn,
                         bytes,
                         sent,
                         ticket,
                     },
-                )
+                })
             }
             Act::Receive(n) => {
                 let Some(Handle::Datagrams(s)) = self.open.get(&n) else {
@@ -672,6 +678,7 @@ impl Sockets {
         if let Act::Write { conn, ticket, .. } = act {
             if let Some(Handle::Stream(s)) = self.open.get_mut(conn) {
                 s.writes.retain(|t| t != ticket);
+                self.turns.push(*conn);
             }
         }
     }
@@ -895,6 +902,35 @@ mod tests {
         crate::wire::fields(&r).expect("a reply")[1].to_vec()
     }
 
+    /// Two that watch one socket for the same would not both hear of it on macOS.
+    #[test]
+    fn a_write_that_is_not_the_first_watches_no_socket() {
+        let far = TcpListener::bind(("127.0.0.1", 0)).expect("listen");
+        let port = far.local_addr().expect("its port").port().to_string();
+        let mut net = crate::ops::Net::new(Vec::new());
+        net.socket(1, reply(&[b"connect", b"127.0.0.1", port.as_bytes()]));
+        let (_, r) = net.next(None, false).expect("a connection");
+        let c = opened(&r).to_string();
+        let more = vec![0; 64 << 20];
+        // Windows takes a write of any size while the socket has room, and then none.
+        let mut write = || {
+            (0..9).find_map(
+                |_| match net.sockets.start(&reply(&[b"write", c.as_bytes(), &more])) {
+                    Step::Waits(w) => Some(w),
+                    _ => None,
+                },
+            )
+        };
+        let (a, b) = (write().expect("no room"), write().expect("no room"));
+        assert!(a.on.is_some() && b.on.is_none());
+        net.sockets.cancelled(&a.act);
+        assert_eq!(net.sockets.turns, [opened(&r)]);
+        let Step::Waits(b) = net.sockets.go(b.act) else {
+            panic!("there is no room yet")
+        };
+        assert!(b.on.is_some());
+    }
+
     #[test]
     fn a_connection_the_old_build_did_not_read_goes_to_the_new_one() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("listen");
@@ -906,7 +942,7 @@ mod tests {
             clients.push(c);
         }
         let on = |door: &Arc<Door>| {
-            let mut net = crate::fetch::Net::new(Vec::new());
+            let mut net = crate::ops::Net::new(Vec::new());
             net.sockets.hosted = Some(Hosted {
                 door: Arc::clone(door),
                 dev: None,

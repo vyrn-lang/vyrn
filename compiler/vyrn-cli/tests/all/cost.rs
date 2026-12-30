@@ -1,4 +1,4 @@
-//! `vyrn why --cost` over ten programs, each pinned in `tests/cost/`.
+//! `vyrn why --cost` over eleven programs, each pinned in `tests/cost/`.
 //!
 //! The pin is the command's whole standard output, run from the repository
 //! root so the header names a relative path. `VYRN_PIN=write` rewrites it.
@@ -91,6 +91,13 @@ fn a_name_rebound_to_a_borrow_copies() {
     );
 }
 
+/// A function that holds a lambda shows what it returns, and a lambda shows
+/// what its own rows owe.
+#[test]
+fn a_function_with_a_lambda_shows_its_contracts() {
+    holds("lambdas", "compiler/vyrn-cli/tests/cost/lambdas.vyrn");
+}
+
 /// A default's rows are rows of the function it is written in, which has one verdict.
 #[test]
 fn a_default_costs_in_its_function() {
@@ -117,6 +124,13 @@ fn a_parameter_clause_checks_at_the_call() {
 #[test]
 fn a_function_that_is_not_trap_free_names_its_first_cause() {
     holds("traps", "compiler/vyrn-cli/tests/cost/traps.vyrn");
+}
+
+/// A vector operation with no instruction of its own says so, and one with an
+/// instruction says nothing.
+#[test]
+fn a_vector_operation_of_several_instructions_is_named() {
+    holds("vectors", "compiler/vyrn-cli/tests/cost/vectors.vyrn");
 }
 
 /// A trap-free function says when the logic kernel proves its removed checks for the whole
@@ -230,6 +244,13 @@ fn a_function_that_is_no_kernel_names_its_first_rule() {
     holds("kernels", "compiler/vyrn-cli/tests/cost/kernels.vyrn");
 }
 
+/// A call that runs a kernel names each array a GPU gets a copy of: under a device that is a type
+/// parameter, of a record's fields, and of a value with no name. One the device holds has no row.
+#[test]
+fn a_kernel_names_the_arrays_it_copies() {
+    holds("sends", "compiler/vyrn-cli/tests/cost/sends.vyrn");
+}
+
 /// `vyrn run --profile` saves its counts, and `why --cost` prints them beside the rows whose
 /// source and imports it ran.
 #[test]
@@ -279,4 +300,57 @@ fn an_edited_source_makes_the_last_run_stale() {
     let stale = cost(&file, &dir);
     assert!(stale.contains("profile: stale"), "{stale}");
     assert!(!stale.contains("last run"), "{stale}");
+}
+
+/// One goal of a proof, split into cases again and again, stays near the cap
+/// on what the walk reads. With no bound inside a goal the first body reads
+/// 946,019 facts and the second 3,656,667, and one with a fourth test takes
+/// minutes, so each ceiling lies between that and what it reads now (814,429
+/// and 2,341,665). The count is the same on every machine.
+#[test]
+fn a_goal_of_many_cases_stays_within_the_proof_s_cap() {
+    let xs = "0, 255, 0, 1, 254, 1, 128, 3, 111, 157, 11, 137, 245, 195, 102, 88, 184, 122, 164, 247, 73, 214, 245, 105, 239, 14, 246, 37, 204, 23, 239, 136";
+    let ys = "1, 22, 50, 192, 0, 255, 255, 145, 45, 1, 255, 31, 92, 123, 127, 128, 128, 214, 192, 211, 82, 3, 128, 76, 3, 226, 95, 1, 1, 151, 211, 136";
+    let dir = common::scratch("cost-many-cases");
+    let read = |tests: usize| -> u64 {
+        let test = "            if ys[k] != x - y || ys[k] != x + y { bad += 1 }\n";
+        let src = format!(
+            "import {{ print }} from \"std/io\"
+fn check() -> Int64 {{
+    let xs: Array<UInt8> = [{xs}]
+    let ys: Array<UInt8> = [{ys}]
+    let mut bad = 0
+    let mut i = 0
+    while i + 16 <= xs.length {{
+        for k in 0..16 {{
+            let (x, y) = (xs[i + k], ys[i + k])
+{}        }}
+        i += 16
+    }}
+    return bad
+}}
+fn main() -> Int64 {{ print(check()); return 0 }}
+",
+            test.repeat(tests)
+        );
+        let file = dir.join(format!("t{tests}.vyrn"));
+        std::fs::write(&file, src).unwrap();
+        let out = vyrn()
+            .env("VYRN_BUILD_PROFILE", "1")
+            .env("VYRN_GEN_CACHE_DIR", dir.join(format!("cache{tests}")))
+            .args(["build", "--target", "wasm", "-o"])
+            .arg(dir.join("t.wasm"))
+            .arg(&file)
+            .output()
+            .expect("vyrn build");
+        let table = String::from_utf8_lossy(&out.stderr);
+        let row = table
+            .lines()
+            .find_map(|l| l.strip_prefix("vcgen: facts read"));
+        let count = row.and_then(|r| r.split_whitespace().next()?.parse().ok());
+        count.unwrap_or_else(|| panic!("no count of the facts read:\n{table}"))
+    };
+    let (one, three) = (read(1), read(3));
+    assert!(one < 880_000, "{one} facts read for one test");
+    assert!(three < 3_000_000, "{three} facts read for three tests");
 }

@@ -103,7 +103,7 @@ export fn joinOr<T>(t: consume Task<T>) -> Joined<T> {
 }
 
 /// Waits for `t` to end: its result, or `None` when it was cancelled or a trap
-/// ended it. A trap ends one task alone only where the program serves
+/// ended it. A trap ends one task alone only if the program serves
 /// (`std/serve`) or a page calls it; elsewhere it ends the program.
 export fn settled<T>(t: consume Task<T>) -> Option<T> {
     let id = taskId(t)
@@ -207,8 +207,7 @@ fn unhang(id: Int64, op: Int64) {
     if i < 0 {
         return
     }
-    let rest = bells[i].ops.copy().filter(o -> o != op)
-    bells[i].ops = rest
+    bells[i].ops = bells[i].ops.filter(o -> o != op)
     if bells[i].ops.length == 0 {
         let h = takeHung(i)
         drop h
@@ -905,7 +904,7 @@ fn drain() {
 /// running task never ends, nor does a task that was starting it with `fork`:
 /// both were in the call. Forgets each, ends any cancellation the trap cut
 /// short, and returns the host's id for the outermost, 0 for a task no host
-/// names. It returns -1 where the program is over: a task called `exit`, the
+/// names. It returns -1 if the program is over: a task called `exit`, the
 /// task was `main`'s, or none is left. The tasks that are ready run in the host's next wake, which
 /// may name no operation.
 fn taskTrapped() -> Int64 {

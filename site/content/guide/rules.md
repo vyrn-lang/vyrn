@@ -1,34 +1,39 @@
 ---
 title: "Rules the compiler proves"
-description: "Write what must hold with `where`. The compiler proves it and drops the check, keeps the check, or refuses the program, and tells you which."
+description: "Conditions on parameters and results: what the compiler proves, what it checks at run time, and what it refuses."
 group: "Proofs"
 order: 1
 ---
 
 ## Clauses {#clauses}
 
-A `where` on a parameter says what the caller must give. A `where` after the result type says what the function gives back. `value` is the parameter or the result it stands on.
-
-Inside the body, a parameter's rule is a known fact. That is why `get` below reads the array with no check.
+A `where` states what the caller has to provide, or what the function promises:
 
 [rules](../../guide/rules.vyrn)
 
+1. `fn get` A condition for the caller. `value` stands for the parameter.
+2. `return xs[i]` Reads without a bounds check, because the condition states that `i` is in range.
+3. `fn clamp` The `where` after the result type is a promise. `value` stands for the result.
+4. `return get(xs, clamp` Compiles without a check, because of the `if` above and the promise of `clamp`.
+
 ## Proved, checked or refused {#verdicts}
 
-- **Proved.** The compiler shows that the rule holds. No check runs.
-- **Checked.** The compiler cannot show it. The rule stays as a check at run time, and a value that breaks it stops the program.
-- **Refused.** A constant breaks the rule, or no check could test the rule at run time, or the module demands proofs.
+The compiler gives each condition one of three answers:
 
-So a program that compiles may still hold rules that nothing proved. `vyrn why --cost` names each check that stays, and what would remove it:
+[Only the middle case costs time in the running program](../../pictures.von#verdicts)
 
-```
+In a [proved module](/guide/proved.html), a condition without a proof is refused as well.
+
+A program that compiles can contain run-time checks. `vyrn why --cost` lists them:
+
+```console
 $ vyrn why --cost site/guide/rules.vyrn
 ...
 fn peek(xs: Array<Int64>, i: Int64) -> Int64
-   11           index check: it needs `i >= 0`, and `i` is a parameter, so the function cannot know what its callers pass; add `where value >= 0` to `i`, and each call checks it where the caller cannot show it
+   10           index check: it needs `i >= 0`, and `i` is a parameter, so the function cannot know what its callers pass; add `where value >= 0` to `i`, and each call checks it where the caller cannot show it
 ...
-summary: allocating rows 5 (0 in loops), growing rows 0 (0 in loops), copies 0 (0 in loops), checks kept 1 (0 in loops), checks proved 6 (0 in loops)
+summary: allocating rows 1 (0 in loops), growing rows 0 (0 in loops), copies 0 (0 in loops), checks kept 1 (0 in loops), checks proved 6 (0 in loops)
 ...
 ```
 
-The editor shows the same at the end of the line. [A proved module](/guide/proved.html) turns every kept check into an error.
+`peek` is exported and has no clause. Its `i` can be any number, and the check stays. The editor shows the same information at the end of the line.

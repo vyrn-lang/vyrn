@@ -1,0 +1,3 @@
+verbose: true
+port: 8080
+files: site, docs

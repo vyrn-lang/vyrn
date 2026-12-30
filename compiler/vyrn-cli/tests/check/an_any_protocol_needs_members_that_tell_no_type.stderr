@@ -1,0 +1,14 @@
+an_any_protocol_needs_members_that_tell_no_type.vyrn:15:0: `any Area` is no case of a union: a value of a type with an impl of `Area` could be either
+  fix: write `any Area` alone, and `impl Area` for the other types
+an_any_protocol_needs_members_that_tell_no_type.vyrn:17:0: `any Areas` names no protocol: `any` stands before a protocol, and there is no protocol `Areas`
+an_any_protocol_needs_members_that_tell_no_type.vyrn:18:0: `any B` names no protocol: `any` stands before a protocol, and there is no protocol `B`
+an_any_protocol_needs_members_that_tell_no_type.vyrn:19:0: `any Eq` cannot be a type: `eq` names `Self` beside its receiver, and a call on an `any Eq` does not know which type it holds
+  fix: take a type parameter, `<T: Eq>`, where one type at a time is enough
+  fix: declare a union of the types, `type U = A | B`, and match on it
+an_any_protocol_needs_members_that_tell_no_type.vyrn:20:0: `any Made` cannot be a type: `made` takes no `self` to tell them apart, and a call on an `any Made` does not know which type it holds
+  fix: take a type parameter, `<T: Made>`, where one type at a time is enough
+  fix: declare a union of the types, `type U = A | B`, and match on it
+an_any_protocol_needs_members_that_tell_no_type.vyrn:21:0: `any Ranked` cannot be a type: `Ranked` requires `Eq`, and `eq` names `Self` beside its receiver, and a call on an `any Ranked` does not know which type it holds
+  fix: take a type parameter, `<T: Ranked>`, where one type at a time is enough
+  fix: declare a union of the types, `type U = A | B`, and match on it
+an_any_protocol_needs_members_that_tell_no_type.vyrn:21:0: internal error: the core cannot state a call this slice cannot attribute `rank`, so `e` is not judged

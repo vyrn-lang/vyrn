@@ -13,8 +13,8 @@ extern "vyrn" fn vyrn_text_length(at: Int64) -> Int64
 /// Fills `to` with the bytes at `at`.
 extern "vyrn" fn vyrn_text_copy(at: Int64, to: modify Array<UInt8>)
 
-/// Ends the program where `s`, which the C function `name` takes, holds a NUL:
-/// C would read the text up to it.
+/// Ends the program if `s`, an argument of the C function `name`, holds a NUL, because C
+/// would stop reading there.
 export fn textForC(s: String, name: String) {
     if s.contains("\u{0}") {
         panic("\{name} takes a text that holds a NUL, where C would end it")
@@ -51,7 +51,7 @@ export fn textFromC(at: Int64) -> Option<String> {
     }
 }
 
-/// `at`, where the C function `name` promised a pointer.
+/// `at`, for a C function `name` that promises a pointer. NULL ends the program.
 export fn needPointer(at: Int64, name: String) -> Int64 {
     if at == 0 {
         panic("\{name} gave NULL, and its declaration has no Option")
@@ -59,12 +59,12 @@ export fn needPointer(at: Int64, name: String) -> Int64 {
     return at
 }
 
-/// `bytesFromC`, where the C function `name` promised text.
+/// `bytesFromC`, for a C function `name` that promises text. NULL ends the program.
 export fn needBytesFromC(at: Int64, name: String) -> Array<UInt8> {
     return bytesFromC(needPointer(at, name)) ?? []
 }
 
-/// `textFromC`, where the C function `name` promised text.
+/// `textFromC`, for a C function `name` that promises text. NULL ends the program.
 export fn needTextFromC(at: Int64, name: String) -> String {
     return textFromC(needPointer(at, name)) ?? ""
 }

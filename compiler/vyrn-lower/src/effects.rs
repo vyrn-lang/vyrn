@@ -9,21 +9,23 @@
 //! own, and the body that builds it joins its set, because the value can run it.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use vyrn_frontend::ast::{self, Capability, FnId, Type, TypeDecl};
+use vyrn_frontend::declared::{Owned, Walk as Kind};
 use vyrn_frontend::floor;
 use vyrn_frontend::own::StateCallees;
 
 use vyrn_frontend::core::{
-    rows, Arg, Body, BorrowKind, Made, Name, NameInfo, Place, Rhs, St, Target, Val,
+    rows, Arg, Body, BorrowKind, Made, NameInfo, Place, Rhs, St, Target, Val,
 };
 use vyrn_frontend::rules::{rule, DeclName, Hole, IntoHole, Rule};
 
 /// The lattice's table lives in `vyrn_frontend::effects` because the
 /// generation fence reads it mid-check and cannot see this crate.
 pub use vyrn_frontend::effects::{
-    atom, atoms, declared, gen_allows, gen_refusal, Call, Effect, Effects, Given, Mark, Walked,
+    atom, atoms, declared, gen_allows, gen_refusal, Bounded, Call, Effect, Effects, Given, Mark,
+    Part, Rows, Walked,
 };
 
 /// An instance that carries a capability of the floor's: its function, the
@@ -114,12 +116,16 @@ pub struct Judged<'a> {
     solved: Vec<Fact>,
     /// Every global, which a wait may store into.
     globals: &'a [&'a str],
+    /// The frames a host import may call back.
+    doors: &'a [usize],
 }
 
 /// Where a judged frame comes from, for a refusal that names its lines.
 pub struct Sources<'a> {
     /// The bodies of the first frames, in their order.
     pub bodies: &'a [&'a Body],
+    /// Per frame, the module it is in, a served frame's included.
+    pub files: &'a [&'a Option<vyrn_frontend::ast::Name>],
     /// Per frame, whether it is outside the program's own modules.
     pub foreign: &'a [bool],
     pub decls: &'a HashMap<String, TypeDecl>,
@@ -151,6 +157,16 @@ fn awaits(f: &ast::Function) -> bool {
     f.writes_await() && !f.params.iter().any(|p| matches!(p.ty, Type::Fn(..)))
 }
 
+/// The callee `n`, quoted as a sentence spells it.
+fn named(n: &str) -> [Hole; 3] {
+    let text = |s: &str| Hole::Text(s.to_string());
+    let n = match n.starts_with('@') {
+        true => text(vyrn_frontend::prelude::method_surface(n)),
+        false => DeclName(n).hole(),
+    };
+    [text("`"), n, text("`")]
+}
+
 /// The line a lambda frame's name keys it by; `None` for any other frame.
 fn lambda_line(name: &str) -> Option<usize> {
     let (_, at) = name.rsplit_once("@lambda:")?;
@@ -176,15 +192,14 @@ impl Judged<'_> {
             if !self.stores[*k] {
                 continue;
             }
-            let gs: std::collections::BTreeSet<&str> = match &self.callees[*k] {
+            let gs: BTreeSet<vyrn_frontend::ast::Name> = match &self.callees[*k] {
                 Callee::Bodies(idx) | Callee::Dispatched(idx) => (idx.iter())
-                    .flat_map(|j| &self.solved[*j].1)
-                    .map(String::as_str)
+                    .flat_map(|j| self.solved[*j].1.iter().cloned())
                     .collect(),
-                _ => self.globals.iter().copied().collect(),
+                _ => self.globals.iter().map(|g| (*g).into()).collect(),
             };
             if !gs.is_empty() && !out.iter().any(|(m, _)| *m == c.callee) {
-                out.push((c.callee.clone(), gs.into_iter().map(String::from).collect()));
+                out.push((c.callee.clone(), gs.into_iter().collect()));
             }
         }
         out
@@ -236,14 +251,21 @@ impl Judged<'_> {
         param
     }
 
-    /// Whether call `c`, resolved to callee `k`, waits or not by a function
-    /// value the caller gives: it runs through one, or passes one into a body
-    /// that opens ([`StateUse::opens`]).
+    /// Whether call `c`, resolved to callee `k`, waits or not by a value: it
+    /// runs through a function value, passes one into a body that opens
+    /// ([`StateUse::opens`]), or runs a body that awaits such a call or is a
+    /// member of an `any P`.
     fn waits_by_value(&self, c: &Call, k: usize) -> bool {
+        let (Callee::Bodies(idx) | Callee::Dispatched(idx)) = &self.callees[k] else {
+            return c.through.is_some();
+        };
         c.through.is_some()
-            || c.passes
-                && matches!(&self.callees[k], Callee::Bodies(idx) | Callee::Dispatched(idx)
-                    if idx.iter().any(|j| self.solved[*j].2))
+            || idx.iter().any(|j| {
+                let f = self.frames[*j];
+                c.passes && self.solved[*j].2
+                    || vyrn_frontend::any::is_member(&f.name)
+                    || f.calls.iter().any(|c| c.mark == Mark::Await)
+            })
     }
 
     /// Each call of frame `i`, run where `at` says, that breaks a waiting
@@ -265,9 +287,14 @@ impl Judged<'_> {
     ) -> impl Iterator<Item = (usize, Rule)> + 's {
         let (calls, ks) = (&self.frames[i].calls, &self.resolved[i]);
         let inside = move |f: usize| self.waits_inside(f).filter(|_| foreign[f]);
+        let copies_a_wait = move |line: usize| {
+            let copies = |c: &Call| c.part.as_ref().is_some_and(|p| p.walk == Kind::Copy);
+            let mut all = calls.iter().zip(ks);
+            all.any(|(c, k)| c.line == line && copies(c) && self.waits(*k))
+        };
         (0..calls.len()).filter_map(move |j| {
             let c = &calls[j];
-            let callee = DeclName(&c.callee);
+            let callee = DeclName(crate::core::written_row(&c.callee));
             let waits = self.waits(ks[j]);
             let by_value = self.waits_by_value(c, ks[j]);
             if c.through.is_some() && c.mark == Mark::None && inside(i).is_some() {
@@ -289,7 +316,13 @@ impl Judged<'_> {
                 (true, Waiting::Body, Mark::None) if c.through.is_some() => {
                     rule!(AwaitMissingValue, callee)
                 }
-                (true, Waiting::Body, Mark::None) => rule!(AwaitMissing, callee),
+                (true, Waiting::Body, Mark::None) => match c.part.as_ref().map(|p| p.walk) {
+                    Some(Kind::Release) => rule!(ReleaseWaits, callee),
+                    Some(Kind::Copy) => rule!(CopyWaits, callee),
+                    None => rule!(AwaitMissing, callee),
+                },
+                // The part that waits is refused, and no mark on the copy helps it.
+                (false, _, Mark::Await) if copies_a_wait(c.line) => return None,
                 (false, _, Mark::Await) if by_value => return None,
                 (false, _, Mark::Await) => rule!(AwaitNoWait, callee),
                 (true, Waiting::Body, Mark::Await | Mark::Fork) | (false, _, Mark::None) => {
@@ -298,6 +331,67 @@ impl Judged<'_> {
             };
             Some((c.line, r))
         })
+    }
+
+    /// Each global a call of frame `i` lends as `modify` to a callee that may
+    /// use it by its name, with the line of the call. The callee writes the
+    /// global where it lies, so a borrow of the name would dangle. The kernel
+    /// refuses the callee that stores into it (`StateRead`).
+    pub fn lend_rules(&self, i: usize) -> impl Iterator<Item = (usize, Rule)> + '_ {
+        (self.frames[i].calls.iter().zip(&self.resolved[i])).flat_map(move |(c, k)| {
+            (c.lends.iter()).filter_map(move |g| {
+                let user = self.user(*k, g)?;
+                let rule = rule!(
+                    StateLent,
+                    state = DeclName(g),
+                    callee = DeclName(&c.callee),
+                    user
+                );
+                Some((c.line, rule))
+            })
+        })
+    }
+
+    /// The nearest frame a call to the callee `k` runs that uses the global `g`
+    /// itself. `None` where no frame does, or where the call may store into `g`.
+    fn user(&self, k: usize, g: &str) -> Option<Hole> {
+        let bodies = |k: usize| match &self.callees[k] {
+            Callee::Bodies(idx) | Callee::Dispatched(idx) => &idx[..],
+            _ => &[],
+        };
+        let mut met: Vec<usize> = bodies(k).to_vec();
+        let solved = || met.iter().map(|j| &self.solved[*j]);
+        if solved().any(|f| f.1.contains(g)) || !solved().any(|f| f.3.contains(g)) {
+            return None;
+        }
+        let mut at = 0;
+        while let Some(&j) = met.get(at) {
+            let f = self.frames[j];
+            if f.state.iter().any(|(n, _)| **n == *g) {
+                return Some(match lambda_line(&f.name) {
+                    Some(l) => Hole::Text(format!("the lambda of line {l}")),
+                    None => Hole::Parts(named(&f.name).into()),
+                });
+            }
+            let opens: &[usize] =
+                match f.calls.iter().zip(&self.resolved[j]).any(
+                    |(_, k)| matches!(&self.callees[*k], Callee::Atom(a) if a.has(Effect::Extern)),
+                ) {
+                    true => self.doors,
+                    false => &[],
+                };
+            let next = (self.resolved[j].iter().flat_map(|k| bodies(*k)).copied())
+                .chain(f.lambdas.iter().map(|d| j + d))
+                .chain(opens.iter().copied());
+            for n in next {
+                if !met.contains(&n) {
+                    met.push(n);
+                }
+            }
+            at += 1;
+        }
+        met.first()
+            .map(|j| Hole::Parts(named(&self.frames[*j].name).into()))
     }
 
     /// The effects a call to the callee `k` has.
@@ -325,10 +419,10 @@ impl Judged<'_> {
             };
             let over = has.minus(b.most);
             (!over.is_pure()).then(|| {
-                let why = (given.iter())
-                    .flat_map(|k| over.iter().filter_map(|e| self.why(*k, e, i, src)))
-                    .flat_map(|h| [Hole::Text("; ".into()), h]);
-                let why = Hole::Parts(why.collect());
+                let why = self.whys(over, i, src, |e| {
+                    let own = |k| self.own_bodies(k, e, src);
+                    given.iter().flat_map(|k| own(*k)).collect()
+                });
                 let rule = rule!(
                     EffectsBeyond,
                     callee = DeclName(&b.callee),
@@ -342,21 +436,103 @@ impl Judged<'_> {
         })
     }
 
-    /// Why a call to the callee `k` has the effect `e`: the shortest chain of
-    /// calls to a frame of the program's own that has it, each with its line, as
-    /// a reader of frame `from` finds it. `None` where no such frame does.
-    fn why(&self, k: usize, e: Effect, from: usize, src: &Sources) -> Option<Hole> {
-        let own = |k: usize| -> Vec<usize> {
-            let (Callee::Bodies(idx) | Callee::Dispatched(idx)) = &self.callees[k] else {
-                return Vec::new();
-            };
-            let of = |j: &&usize| !src.foreign[**j] && self.effects[**j].has(e);
-            idx.iter().filter(of).copied().collect()
+    /// Each loop whose turns may run at once and each region with an `else` of frame `i` that
+    /// does more than it may ([`Rows::most`]), with its line.
+    pub fn row_rules<'s>(
+        &'s self,
+        i: usize,
+        src: &'s Sources<'s>,
+    ) -> impl Iterator<Item = (usize, Rule)> + 's {
+        let state = Effects::PURE.with(Effect::ModuleState);
+        self.frames[i].bounded.iter().filter_map(move |l| {
+            let most = l.rows.most();
+            let ks = || l.calls.iter().map(|c| self.resolved[i][*c]);
+            // An `else` finds the module state as it was unless something stored into it.
+            let reads = |k: &usize| l.rows == Rows::Else && !self.stores[*k];
+            let has = ks().fold(l.own, |s, k| {
+                let own = self.effects_of(k);
+                s.join(if reads(&k) { own.minus(state) } else { own })
+            });
+            let over = has.minus(most);
+            (!over.is_pure()).then(|| {
+                let why = self.whys(over, i, src, |e| {
+                    ks().flat_map(|k| self.own_bodies(k, e, src)).collect()
+                });
+                let (most, over) = (most.quoted(), over.quoted());
+                let rule = match l.rows {
+                    Rows::Turn => rule!(LaneEffects, most, over, why),
+                    Rows::Else => rule!(ElseEffects, over, why),
+                };
+                (l.line, rule)
+            })
+        })
+    }
+
+    /// What frame `i`, the body of `name`, does beyond `most`, the bound of the
+    /// function's own `effects` clause, or of the one of `member`, a protocol and its member.
+    pub fn clause_rule(
+        &self,
+        i: usize,
+        name: &str,
+        most: Effects,
+        member: Option<(&str, &str)>,
+        src: &Sources,
+    ) -> Option<Rule> {
+        let over = self.effects[i].minus(most);
+        (!over.is_pure()).then(|| {
+            if let Some((protocol, member)) = member {
+                return rule!(
+                    EffectsOverMember,
+                    name = DeclName(name),
+                    protocol = DeclName(protocol),
+                    member,
+                    most = most.quoted(),
+                    over = over.quoted(),
+                    why = self.whys(over, i, src, |_| vec![i]),
+                );
+            }
+            rule!(
+                EffectsOverClause,
+                name = DeclName(name),
+                most = most.quoted(),
+                over = over.quoted(),
+                why = self.whys(over, i, src, |_| vec![i]),
+            )
+        })
+    }
+
+    /// The bodies of the program's own that a call to the callee `k` may run and
+    /// that have the effect `e`.
+    fn own_bodies(&self, k: usize, e: Effect, src: &Sources) -> Vec<usize> {
+        let (Callee::Bodies(idx) | Callee::Dispatched(idx)) = &self.callees[k] else {
+            return Vec::new();
         };
+        let of = |j: &&usize| !src.foreign[**j] && self.effects[**j].has(e);
+        idx.iter().filter(of).copied().collect()
+    }
+
+    /// [`Judged::why`] of each effect of `over`, from the frames `start` gives for
+    /// it, each after a `; `.
+    fn whys(
+        &self,
+        over: Effects,
+        from: usize,
+        src: &Sources,
+        start: impl Fn(Effect) -> Vec<usize>,
+    ) -> Hole {
+        let each = over.iter().filter_map(|e| self.why(start(e), e, from, src));
+        Hole::Parts(each.flat_map(|h| [Hole::Text("; ".into()), h]).collect())
+    }
+
+    /// Why the frames `start` have the effect `e`: the shortest chain of calls to
+    /// a frame of the program's own that has it, each with its line, as a reader
+    /// of frame `from` finds it. `None` where no such frame does.
+    fn why(&self, start: Vec<usize>, e: Effect, from: usize, src: &Sources) -> Option<Hole> {
+        let own = |k: usize| self.own_bodies(k, e, src);
         // Each frame reached, with the step that reached it: the place in `met` it
         // came from, the line there, and the call there or `None` for a lambda built.
         type Step<'c> = (usize, usize, Option<&'c Call>);
-        let mut met: Vec<(usize, Option<Step>)> = own(k).into_iter().map(|j| (j, None)).collect();
+        let mut met: Vec<(usize, Option<Step>)> = start.into_iter().map(|j| (j, None)).collect();
         let mut at = 0;
         let (does, line, via) = loop {
             let &(j, _) = met.get(at)?;
@@ -395,15 +571,8 @@ impl Judged<'_> {
             first = prev;
         }
         let text = |s: &str| Hole::Text(s.to_string());
-        let named = |n: &str| -> [Hole; 3] {
-            let n = match n.starts_with('@') {
-                true => text(vyrn_frontend::prelude::method_surface(n)),
-                false => DeclName(n).hole(),
-            };
-            [text("`"), n, text("`")]
-        };
         let place = |frame: usize, line: usize| {
-            let file = |j: usize| src.bodies.get(j).and_then(|b| b.file.as_deref());
+            let file = |j: usize| src.files[j].as_deref();
             match file(frame) {
                 Some(f) if file(from) != Some(f) => {
                     let shown = vyrn_frontend::loader::shown_key(f, None);
@@ -454,10 +623,14 @@ impl Judged<'_> {
 
     /// [`StateUse`] of every frame of `refs` with a row, by frame id. It takes the
     /// judgment so the write sets move rather than copy.
-    fn into_state_uses(self, refs: &[&Body], queue: Option<&str>) -> HashMap<FnId, StateUse> {
-        let steps = self.state_steps(refs, queue);
+    fn into_state_uses(
+        self,
+        refs: &[&Body],
+        kept: &[vyrn_frontend::ast::Name],
+    ) -> HashMap<FnId, StateUse> {
+        let steps = self.state_steps(refs, kept);
         let mut out: HashMap<FnId, StateUse> = HashMap::with_capacity(refs.len());
-        for ((((b, e), Fact(_, mut writes, opens)), step), f) in (refs.iter().zip(&self.effects))
+        for ((((b, e), Fact(_, mut writes, opens, _)), step), f) in (refs.iter().zip(&self.effects))
             .zip(self.solved)
             .zip(steps)
             .zip(self.frames)
@@ -480,16 +653,17 @@ impl Judged<'_> {
     /// Per body, the body it reaches module state through on a shortest call
     /// path to a body whose own statements touch it. `None` for such a body
     /// and for one that reaches no module state. The path passes no frame of
-    /// the run queue's module, `queue` ([`vyrn_frontend::ast::Program::run_queue`]):
-    /// the run queue is each instance's scheduler, and a handler that joins a
-    /// task still runs under `--workers`.
-    fn state_steps(&self, refs: &[&Body], queue: Option<&str>) -> Vec<Option<usize>> {
-        // A served frame past `refs` has no body to name its module, so it is not the queue.
-        let queue =
-            |i: usize| queue.is_some() && refs.get(i).is_some_and(|b| b.file.as_deref() == queue);
-        let touches = |i: usize| self.effects[i].has(Effect::ModuleState) && !queue(i);
+    /// a module of `kept` ([`vyrn_frontend::ast::Program::instance_state`]), so a
+    /// handler that joins a task or fetches still runs under `--workers`.
+    fn state_steps(&self, refs: &[&Body], kept: &[vyrn_frontend::ast::Name]) -> Vec<Option<usize>> {
+        // A served frame past `refs` has no body to name its module, so it is none of them.
+        let kept = |i: usize| {
+            let file = refs.get(i).and_then(|b| b.file.as_deref());
+            file.is_some_and(|f| kept.iter().any(|k| *k == f))
+        };
+        let touches = |i: usize| self.effects[i].has(Effect::ModuleState) && !kept(i);
         let mut depth: Vec<Option<usize>> = (0..self.frames.len())
-            .map(|i| (self.frames[i].own.has(Effect::ModuleState) && !queue(i)).then_some(0))
+            .map(|i| (self.frames[i].own.has(Effect::ModuleState) && !kept(i)).then_some(0))
             .collect();
         let mut steps = vec![None; self.frames.len()];
         // Round `r` gives depth `r` to each touching body with an edge to depth
@@ -520,7 +694,7 @@ pub struct StateUse {
     /// Its effect set.
     pub effects: Effects,
     /// The globals it may store into.
-    pub writes: std::collections::BTreeSet<String>,
+    pub writes: BTreeSet<vyrn_frontend::ast::Name>,
     /// The frame a call into it reaches module state through, one step on a
     /// shortest call path ([`crate::World::state_path`]). `None` where its own
     /// statements touch module state, and where it touches none.
@@ -537,7 +711,11 @@ pub struct StateUse {
 /// The globals a call to `callee` in the frame `frame` may store into, by
 /// `state`, the effect judgment of the program being placed. A frame without
 /// a row has none. The kernel ends every borrow of one of them at the call.
-pub fn writes_state(state: &StateCallees, frame: Option<FnId>, callee: &str) -> Vec<String> {
+pub fn writes_state(
+    state: &StateCallees,
+    frame: Option<FnId>,
+    callee: &str,
+) -> Vec<vyrn_frontend::ast::Name> {
     (frame.and_then(|f| state.get(&f)))
         .and_then(|cs| cs.iter().find(|(c, _)| c == callee))
         .map(|(_, gs)| gs.clone())
@@ -547,13 +725,13 @@ pub fn writes_state(state: &StateCallees, frame: Option<FnId>, callee: &str) -> 
 /// Walks every frame of `bodies`, on every thread. A body's lambdas are
 /// joined only when their frames are in `bodies`, and each comes after the
 /// frame that builds it, as [`Body::frames`] lists them.
-pub fn walk_frames(bodies: &[&Body], decls: &HashMap<String, TypeDecl>) -> Vec<Walked> {
+pub fn walk_frames(bodies: &[&Body], own: &Owned) -> Vec<Walked> {
     let mut out = vyrn_frontend::par::in_parallel(
         bodies,
         // A frame's walk takes about 3 us on `site/export.vyrn`; each weighs one.
         |_| 1,
         || (),
-        |_, b| walk(b, decls).out,
+        |_, b| walk(b, own).out,
     );
     let index: HashMap<*const Body, usize> = bodies
         .iter()
@@ -572,28 +750,36 @@ pub fn walk_frames(bodies: &[&Body], decls: &HashMap<String, TypeDecl>) -> Vec<W
     out
 }
 
-/// A frame's effect set, the globals it may store to, and whether it opens
-/// ([`StateUse::opens`]).
+/// A frame's effect set, the globals it may store to, whether it opens
+/// ([`StateUse::opens`]), and which of the globals some call lends it may use.
 #[derive(Debug, Clone)]
-struct Fact(Effects, std::collections::BTreeSet<String>, bool);
+struct Fact(
+    Effects,
+    BTreeSet<vyrn_frontend::ast::Name>,
+    bool,
+    BTreeSet<vyrn_frontend::ast::Name>,
+);
 
 impl crate::fixpoint::Lattice for Fact {
     fn join(&mut self, o: &Fact) -> bool {
-        let before = (self.0, self.1.len(), self.2);
+        let before = (self.0, self.1.len(), self.2, self.3.len());
         self.0 = self.0.join(o.0);
         self.1.extend(o.1.iter().cloned());
         self.2 |= o.2;
-        (self.0, self.1.len(), self.2) != before
+        self.3.extend(o.3.iter().cloned());
+        (self.0, self.1.len(), self.2, self.3.len()) != before
     }
 }
 
 /// Returns the effect set of every frame in `frames`, to a fixpoint.
 /// `resolve` says what a callee name is; `through` says what a function type
 /// may hold, for a call through a local. A wait may store into every one of
-/// `globals`, because the host runs other tasks before it ends.
+/// `globals`, because the host runs other tasks before it ends. `doors` are the
+/// frames a host import may call back.
 pub fn judge<'a>(
     frames: &'a [&'a Walked],
     globals: &'a [&'a str],
+    doors: &'a [usize],
     resolve: &mut dyn FnMut(&str) -> Callee<'a>,
     through: &mut dyn FnMut(&Type) -> Callee<'a>,
 ) -> Judged<'a> {
@@ -606,6 +792,7 @@ pub fn judge<'a>(
     let mut callees: Vec<Callee<'a>> = Vec::new();
     let mut named: HashMap<&str, usize> = HashMap::new();
     let mut typed: HashMap<&Type, usize> = HashMap::new();
+    let mut holds: HashMap<(Kind, &Type), Option<Held<'a>>> = HashMap::new();
     // The frame (plus one) whose edges last took a callee's bodies: many calls
     // to one callee add them once.
     let mut taken: Vec<usize> = Vec::new();
@@ -631,21 +818,37 @@ pub fn judge<'a>(
         let mut e = f.own;
         let mut to: Vec<usize> = Vec::new();
         let mut ids = Vec::with_capacity(f.calls.len());
-        let mut opens = false;
+        let (mut opens, mut anywhere) = (false, false);
         for c in &f.calls {
             // A call through a value reaches what the value's type may hold;
             // any other callee is resolved by name.
-            let k = match &c.through {
+            let part = c.part.as_ref();
+            let most = c.most.or_else(|| {
+                let p = part?;
+                let held = holds
+                    .entry((p.walk, p.value.as_ref()?))
+                    .or_insert_with_key(|(k, ty)| held(*k, ty, frames, through));
+                let (rows, most) = held.as_ref()?;
+                (!rows.contains(c.callee.as_str())).then_some(*most)
+            });
+            // A lambda's frame copies no capture: the copy of its value does.
+            if part.is_some_and(|p| p.captured && p.walk == Kind::Copy) {
+                callees.push(Callee::Pure);
+                ids.push(callees.len() - 1);
+                continue;
+            }
+            anywhere |= stores_any(most);
+            let k = match (&c.through, most) {
                 // The clause on the value's parameter answers for it.
-                Some(_) if c.most.is_some() => {
-                    callees.push(Callee::Atom(c.most.unwrap_or_default()));
+                (_, Some(most)) => {
+                    callees.push(Callee::Atom(most));
                     callees.len() - 1
                 }
-                None => *named.entry(c.callee.as_str()).or_insert_with(|| {
+                (None, None) => *named.entry(c.callee.as_str()).or_insert_with(|| {
                     callees.push(resolve(&c.callee));
                     callees.len() - 1
                 }),
-                Some(ty) => {
+                (Some(ty), None) => {
                     let k = *typed.entry(ty).or_insert_with(|| {
                         callees.push(through(ty));
                         callees.len() - 1
@@ -686,13 +889,31 @@ pub fn judge<'a>(
         to.extend(f.lambdas.iter().map(|d| i + d));
         to.sort_unstable();
         to.dedup();
-        let mut writes = f.writes.clone();
-        if f.calls.iter().any(|c| stores_any(c.most)) {
-            writes.extend(globals.iter().map(|g| g.to_string()));
+        let mut writes: BTreeSet<_> = (f.state.iter())
+            .filter(|(_, stored)| *stored)
+            .map(|(g, _)| g.clone())
+            .collect();
+        if anywhere {
+            writes.extend(globals.iter().map(|g| vyrn_frontend::ast::Name::from(*g)));
         }
-        own.push(Fact(e, writes, opens));
+        own.push(Fact(e, writes, opens, BTreeSet::new()));
         edges.push(to);
         resolved.push(ids);
+    }
+    // Only a lent global's uses are asked for, so a program that lends none joins none.
+    let lent: BTreeSet<&str> = (frames.iter().zip(&resolved))
+        .flat_map(|(f, ks): (_, &Vec<usize>)| f.calls.iter().zip(ks))
+        .filter(|(_, k)| matches!(callees[**k], Callee::Bodies(_) | Callee::Dispatched(_)))
+        .flat_map(|(c, _)| c.lends.iter().map(|g| g.as_str()))
+        .collect();
+    if !lent.is_empty() {
+        for (fact, f) in own.iter_mut().zip(frames) {
+            let used = f.state.iter().map(|(g, _)| g);
+            fact.3 = used
+                .filter(|g| lent.contains(g.as_str()))
+                .cloned()
+                .collect();
+        }
     }
     let mut cyclic = vec![false; frames.len()];
     let components = crate::fixpoint::components(&edges);
@@ -716,8 +937,8 @@ pub fn judge<'a>(
                     continue;
                 };
                 for &j in idx.iter() {
-                    let Fact(e, writes, opens) = &solved[j];
-                    let task = Fact(e.minus(waits), writes.clone(), *opens);
+                    let mut task = solved[j].clone();
+                    task.0 = task.0.minus(waits);
                     grew |= crate::fixpoint::Lattice::join(&mut own[i], &task);
                 }
             }
@@ -727,9 +948,15 @@ pub fn judge<'a>(
         },
     };
     let mut solved = solved;
-    for Fact(e, writes, _) in &mut solved {
+    let reentered: BTreeSet<_> = (doors.iter())
+        .flat_map(|d| solved[*d].3.iter().cloned())
+        .collect();
+    for Fact(e, writes, _, uses) in &mut solved {
         if e.has(Effect::Waits) {
-            writes.extend(globals.iter().map(|g| g.to_string()));
+            writes.extend(globals.iter().map(|g| vyrn_frontend::ast::Name::from(*g)));
+        }
+        if e.has(Effect::Extern) {
+            uses.extend(reentered.iter().cloned());
         }
     }
     let effects = solved.iter().map(|f| f.0).collect();
@@ -758,6 +985,7 @@ pub fn judge<'a>(
         stores,
         solved,
         globals,
+        doors,
     }
 }
 
@@ -777,13 +1005,13 @@ fn global_root(p: &Place) -> Option<&String> {
 
 /// Returns the first global `b`'s own statements read or store, as the effect
 /// judgment reads them; `None` when they touch no module state.
-pub fn first_global<'a>(b: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Option<&'a str> {
-    walk(b, decls).global
+pub fn first_global<'a>(b: &'a Body, own: &'a Owned) -> Option<&'a str> {
+    walk(b, own).global
 }
 
 /// Walks the frame `b`: its own statements and its names' releases.
-fn walk<'a>(b: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Walk<'a> {
-    let mut w = Walk::new(b, decls);
+fn walk<'a>(b: &'a Body, own: &'a Owned) -> Walk<'a> {
+    let mut w = Walk::new(b, own.types());
     w.out.bounds = b.bounds.clone();
     for (s, _) in rows(&b.stmts) {
         w.stmt(s);
@@ -794,11 +1022,39 @@ fn walk<'a>(b: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Walk<'a> {
     }
     // A closure owns its captures where it outlives the frame that built it, and then
     // releases them.
-    let owned = |i: &&NameInfo| !i.borrow || i.borrow_kind == Some(BorrowKind::Capture);
-    for info in b.names.iter().filter(owned) {
-        for r in &info.runs {
-            w.call(r, None, info.line, (false, false), Mark::None);
+    let captured = |i: &NameInfo| i.borrow_kind == Some(BorrowKind::Capture);
+    let owned = |i: &&NameInfo| !i.borrow || captured(i);
+    // Two names of one type run the same releases, so the first says it for both.
+    let mut said: Vec<&NameInfo> = Vec::new();
+    for info in (b.names.iter()).filter(|i| owned(i) && !i.runs.is_empty()) {
+        let same = |o: &&NameInfo| {
+            (&o.ty, o.most, &o.borrow_kind) == (&info.ty, info.most, &info.borrow_kind)
+        };
+        if !said.iter().any(same) {
+            said.push(info);
+            w.runs(info, Kind::Release, captured(info), own);
         }
+    }
+    crate::core::each_copied(b, &mut |i| {
+        w.runs(i, Kind::Copy, false, own);
+    });
+    for i in (b.names.iter()).filter(|i| captured(i) && !i.copies.is_empty()) {
+        w.runs(i, Kind::Copy, true, own);
+    }
+    // Their releases and copies again, for the rows that make them.
+    for (at, turn) in std::mem::take(&mut w.bounded).into_iter().enumerate() {
+        let from = w.out.calls.len();
+        for n in crate::lanes::bound(turn) {
+            let info = &b.names[n.index()];
+            if !info.borrow {
+                w.runs(info, Kind::Release, false, own);
+            }
+        }
+        for (s, _) in rows(turn) {
+            crate::core::copied(s, &b.names, &mut |i| w.runs(i, Kind::Copy, false, own));
+        }
+        let calls = from..w.out.calls.len();
+        w.out.bounded[at].calls.extend(calls);
     }
     w
 }
@@ -810,6 +1066,10 @@ struct Walk<'a> {
     decls: &'a HashMap<String, TypeDecl>,
     /// The first global a place of the frame is rooted at.
     global: Option<&'a str>,
+    /// The rows each of `out.bounded` is about.
+    bounded: Vec<&'a [St]>,
+    /// The line of the region with an `else` the row before opened.
+    opened: Option<usize>,
     out: Walked,
 }
 
@@ -819,18 +1079,22 @@ impl<'a> Walk<'a> {
             body,
             decls,
             global: None,
+            bounded: Vec::new(),
+            opened: None,
             out: Walked {
                 name: body.name.as_str().into(),
                 own: Effects::PURE,
-                writes: Default::default(),
+                state: Vec::new(),
                 calls: Vec::new(),
                 lambdas: Vec::new(),
                 bounds: Vec::new(),
+                bounded: Vec::new(),
             },
         }
     }
 
     fn stmt(&mut self, s: &'a St) {
+        let opened = std::mem::replace(&mut self.opened, crate::attempts::opens(s));
         match s {
             St::Let(n, rhs) => {
                 let line = self.body.names[n.index()].line;
@@ -846,23 +1110,68 @@ impl<'a> Walk<'a> {
                 }
             }
             St::Do { rhs, line, .. } => self.rhs(rhs, *line, false),
+            // The rows of a loop come right after it ([`rows`]), and so do its calls.
+            St::Loop {
+                body,
+                lanes: Some(l),
+                ..
+            } => self.bounds(Rows::Turn, self.body.names[l.turn.index()].line, body),
+            St::Block {
+                body,
+                memory: vyrn_frontend::core::Memory::Placed,
+                ..
+            } => {
+                if let Some(line) = opened {
+                    self.bounds(Rows::Else, line, body);
+                }
+            }
+            St::Loop { .. } => {}
             St::Trap | St::Check(_) => self.out.own = self.out.own.with(Effect::Trap),
             St::Store { place, .. } => {
                 if let Some(g) = global_root(place) {
-                    self.out.writes.insert(g.clone());
+                    self.uses(g, true);
                 }
                 self.place(place)
             }
             St::Drop(..)
             | St::Row { .. }
             | St::If { .. }
-            | St::Loop { .. }
             | St::Block { .. }
             | St::Switch { .. }
             | St::Break { .. }
             | St::Continue { .. }
             | St::Return { .. } => {}
         }
+    }
+
+    /// Records that `body`, the rows right after this one, may do less than the frame.
+    fn bounds(&mut self, which: Rows, line: usize, body: &'a [St]) {
+        let mut own = Walk::new(self.body, self.decls);
+        rows(body).for_each(|(s, _)| own.stmt(s));
+        // A region with an `else` may read module state, as it may read a file.
+        if which == Rows::Else && !own.out.state.iter().any(|(_, stored)| *stored) {
+            own.out.own = own.out.own.minus(Effects::PURE.with(Effect::ModuleState));
+        }
+        let from = self.out.calls.len();
+        self.bounded.push(body);
+        self.out.bounded.push(Bounded {
+            rows: which,
+            line,
+            own: own.out.own,
+            calls: (from..from + own.out.calls.len()).collect(),
+        });
+    }
+
+    /// Records a use of the global `g`, a store into it where `stores`, and
+    /// returns its name.
+    fn uses(&mut self, g: &str, stores: bool) -> vyrn_frontend::ast::Name {
+        if let Some((n, stored)) = self.out.state.iter_mut().find(|(n, _)| **n == *g) {
+            *stored |= stores;
+            return n.clone();
+        }
+        let n: vyrn_frontend::ast::Name = g.into();
+        self.out.state.push((n.clone(), stores));
+        n
     }
 
     /// A place rooted at a global is module state; one rooted at a name is the
@@ -872,6 +1181,7 @@ impl<'a> Walk<'a> {
             Place::Global(g) => {
                 self.out.own = self.out.own.with(Effect::ModuleState);
                 self.global = self.global.or(Some(g));
+                self.uses(g, false);
             }
             Place::Name(_) => {}
             Place::Field(b, _) | Place::Elem(b, _) | Place::Key(b, _) => self.place(b),
@@ -892,10 +1202,11 @@ impl<'a> Walk<'a> {
             return;
         };
         // A place argument is the place the call writes.
+        let mut lends = Vec::new();
         for (a, _) in args {
             if let Arg::Place(p) = a {
                 if let Some(g) = global_root(p) {
-                    self.out.writes.insert(g.clone());
+                    lends.push(self.uses(g, true));
                 }
                 self.place(p);
             }
@@ -907,7 +1218,9 @@ impl<'a> Walk<'a> {
         };
         // Only a mark reads whether a call passes a value (Judged::wait_rules).
         let passes = mark != Mark::None && self.passes(args, targets);
-        self.call(callee, kind.value(), line, (born, passes), mark);
+        let value = kind.value().map(|n| &self.body.names[n.index()]);
+        let (through, most) = (value.map(|i| i.ty.clone()), value.and_then(|i| i.most));
+        self.call(callee, (through, most), line, (born, passes), mark, lends);
     }
 
     /// Whether a call with `args` and `targets` passes a function value: a
@@ -926,26 +1239,107 @@ impl<'a> Walk<'a> {
             })
     }
 
-    /// Records a call to `callee`, through `value` when it is a function value,
-    /// with whether it binds an owned result and whether it passes a value.
+    /// Records a call to `callee`, with the type of the function value it runs
+    /// through, the most an `effects` clause lets it do, whether it binds an owned
+    /// result, whether it passes a value and the globals it lends.
     fn call(
         &mut self,
         callee: &str,
-        value: Option<Name>,
+        (through, most): (Option<Type>, Option<Effects>),
         line: usize,
         (born, passes): (bool, bool),
         mark: Mark,
+        lends: Vec<vyrn_frontend::ast::Name>,
     ) {
         self.out.calls.push(Call {
             callee: callee.into(),
-            through: value.map(|n| self.body.names[n.index()].ty.clone()),
-            most: value.and_then(|n| self.body.names[n.index()].most),
+            through,
+            most,
             line,
             born,
             passes,
             mark,
+            lends,
+            part: None,
         });
     }
+
+    /// Records the declared functions the release or the copy of `info` may call.
+    fn runs(&mut self, info: &NameInfo, walk: Kind, captured: bool, own: &Owned) {
+        let all = match walk {
+            Kind::Release => &info.runs,
+            Kind::Copy => &info.copies,
+        };
+        let mut call = |callee: &str, value: Option<Type>| {
+            self.out.calls.push(Call {
+                callee: callee.into(),
+                through: None,
+                // A clause covers what a function given for it captures.
+                most: info.most,
+                line: info.line,
+                born: false,
+                passes: false,
+                mark: Mark::None,
+                lends: Vec::new(),
+                part: Some(Part {
+                    walk,
+                    captured,
+                    value,
+                }),
+            })
+        };
+        if info.most.is_some() || !own.may_hold_function(&info.ty) {
+            return all.iter().for_each(|r| call(r, None));
+        }
+        let (rows, values) = own.apart(walk, &info.ty);
+        rows.iter().for_each(|r| call(r, None));
+        for v in &values {
+            let held = all.iter().filter(|r| !rows.contains(r));
+            held.for_each(|r| call(r, Some(v.clone())));
+        }
+    }
+}
+
+/// What the release or the copy of a function value calls: the declared ones of
+/// what the functions of its type capture, by name, and the most a clause lets
+/// those of the captured parameters do.
+type Held<'a> = (HashSet<&'a str>, Effects);
+
+/// Returns what `walk` calls on a value of the function type `ty`, by the
+/// captures of every function `through` says the type may hold, and of those
+/// that they capture. `None` where `through` cannot say.
+fn held<'a>(
+    walk: Kind,
+    ty: &'a Type,
+    frames: &'a [&'a Walked],
+    through: &mut dyn FnMut(&Type) -> Callee<'a>,
+) -> Option<Held<'a>> {
+    let mut out = Held::default();
+    let mut types = vec![ty];
+    let mut at = 0;
+    // Each type of the program's captures is taken once.
+    while let Some(ty) = types.get(at) {
+        at += 1;
+        let idx = match through(ty) {
+            Callee::Bodies(idx) => idx,
+            Callee::Empty => continue,
+            _ => return None,
+        };
+        for c in idx.iter().flat_map(|i| &frames[*i].calls) {
+            match &c.part {
+                Some(r) if r.captured && r.walk == walk => match (c.most, &r.value) {
+                    (Some(most), _) => out.1 = out.1.join(most),
+                    (None, None) => {
+                        out.0.insert(&c.callee);
+                    }
+                    (None, Some(t)) if !types.contains(&t) => types.push(t),
+                    (None, Some(_)) => {}
+                },
+                _ => {}
+            }
+        }
+    }
+    Some(out)
 }
 
 /// Returns the floor's judged capabilities each module of a checked `program`
@@ -1246,7 +1640,15 @@ pub(crate) fn judge_built<R>(
     let mut named: Vec<(&str, usize)> = (tops.iter().zip(&top))
         .map(|((name, _), at)| (*name, *at))
         .collect();
-    let built = walk_frames(&refs, own.proto.types());
+    let mut built = walk_frames(&refs, &own.proto);
+    // A global that is no `mut` binding is never lent, so no answer reads its uses.
+    let constant: HashSet<&str> = (program.globals.iter())
+        .filter(|g| !g.mutable)
+        .map(|g| g.name.as_str())
+        .collect();
+    for f in &mut built {
+        f.state.retain(|(g, _)| !constant.contains(g.as_str()));
+    }
     let mut frames: Vec<&Walked> = built.iter().collect();
     let mut served_at: Vec<usize> = Vec::with_capacity(served.len());
     for (name, walked) in served {
@@ -1260,7 +1662,7 @@ pub(crate) fn judge_built<R>(
         }
         frames.extend(walked.iter());
     }
-    let alone = walk_frames(outside, own.proto.types());
+    let alone = walk_frames(outside, &own.proto);
     frames.extend(alone.iter());
     named.sort_by_key(|n| n.0);
     let at: Vec<usize> = named.iter().map(|n| n.1).collect();
@@ -1360,10 +1762,15 @@ pub(crate) fn judge_built<R>(
         }
     };
     let globals: Vec<&str> = program.globals.iter().map(|g| g.name.as_str()).collect();
-    let judged = judge(&frames, &globals, &mut resolve, &mut through);
+    let doors: Vec<usize> = (program.functions.iter())
+        .filter(|f| f.is_export_extern)
+        .filter_map(|f| by_name.get(f.name.as_str()))
+        .flat_map(|idx| idx.iter().copied())
+        .collect();
+    let judged = judge(&frames, &globals, &doors, &mut resolve, &mut through);
     let reach = hit.get().then(|| {
         skip.set(true);
-        judge(&frames, &globals, &mut resolve, &mut through)
+        judge(&frames, &globals, &doors, &mut resolve, &mut through)
     });
     let r = then(
         &judged,
@@ -1374,7 +1781,7 @@ pub(crate) fn judge_built<R>(
     );
     (
         r,
-        judged.into_state_uses(&refs, program.run_queue.as_deref()),
+        judged.into_state_uses(&refs, &program.instance_state),
         Ran(()),
     )
 }

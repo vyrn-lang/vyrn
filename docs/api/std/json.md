@@ -61,30 +61,6 @@ type Json = JNull | JBool | JNum | JStr | JArr | JObj
 A JSON value. `JNum` holds the raw, validated number text, never a float,
 so emit -> parse -> emit is byte-stable.
 
-## copyJson
-
-```vyrn
-fn copyJson(j: Json) -> Json
-```
-
-A `Json` that shares nothing with `j`; same as `j.copy()`.
-
-## copyJsonArray
-
-```vyrn
-fn copyJsonArray(xs: Array<Json>) -> Array<Json>
-```
-
-`copy` over a list of values; `xs.copy()` is refused for this element type.
-
-## copyJsonFields
-
-```vyrn
-fn copyJsonFields(fs: Array<JsonField>) -> Array<JsonField>
-```
-
-`copy` over a list of object fields, for the same reason.
-
 ## sortKeys
 
 ```vyrn
@@ -103,7 +79,7 @@ fn emit(j: Json) -> String
 
 Emit `j` as compact JSON, field order as stored.
 
-The writers, `copyJson` and `jsonEq` recurse at about two frames a level,
+The writers and `jsonEq` recurse at about two frames a level,
 so a tree nested past about 450 levels traps at the engine's call cap.
 `parseJson` refuses input past 128 levels, so only a tree a program builds
 that deep can reach the cap; bounding it is the program's job.
@@ -146,5 +122,5 @@ type JsonReader = { src: String, n: Int64, pos: Int64, depth: Int64, err: String
 
 A cursor over one document, which `std/jsonread`'s functions read. It is
 declared here so that `fromJson`'s generated decoders can name it. `depth`
-counts the arrays and objects open at `pos`; `err` is the refusal, `""`
-while there is none.
+counts the arrays and objects open at `pos`; `err` is the refusal, or `""` if nothing
+was refused.

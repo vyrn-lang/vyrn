@@ -2,7 +2,8 @@
 /// key once, and the theorems that prove a map's update clauses.
 ///
 /// A key's equality is decided (`K: Eq`). The clauses std/builtins and
-/// std/map state of `m[k] = v` and `m.remove(k)` are theorems here.
+/// std/map state of `m[k] = v`, `m.remove(k)`, `m[k]` and `m.keys()` are
+/// theorems here.
 
 import { List, Nil, Cons } from "std/logic"
 
@@ -41,6 +42,22 @@ export fn remove<K: Eq, V>(m: List<Entry<K, V>>, k: K) -> List<Entry<K, V>> {
     }
 }
 
+/// `m.keys()`: each entry's key, in insertion order.
+export fn keyList<K: Eq, V>(m: List<Entry<K, V>>) -> List<K> {
+    return match m {
+        Nil => Nil,
+        Cons(e, t) => Cons(e.key, keyList(t)),
+    }
+}
+
+/// Whether an element of `ks` is `k`.
+export fn inList<K: Eq>(ks: List<K>, k: K) -> Bool {
+    return match ks {
+        Nil => false,
+        Cons(e, t) => if e == k { true } else { inList(t, k) },
+    }
+}
+
 /// A read of the key just set is its value.
 theorem getSetSelf<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V) where get(set(m, k, v), k) == Some(v) {
     induction m {
@@ -75,7 +92,7 @@ theorem hasSetSelf<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V) where has(set(m, 
     }
 }
 
-/// ... and every other key exactly where it held it before.
+/// ... and every other key exactly if it held it before.
 theorem hasSetOther<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V) where forall j: K, j != k ==> has(set(m, k, v), j) == has(m, j) {
     induction m {
         Nil => intro(j, h) simp(set, has, h),
@@ -119,7 +136,7 @@ theorem hasRemoveSelf<K: Eq, V>(m: List<Entry<K, V>>, k: K) where has(remove(m, 
     }
 }
 
-/// ... and every other key exactly where it held it before.
+/// ... and every other key exactly if it held it before.
 theorem hasRemoveOther<K: Eq, V>(m: List<Entry<K, V>>, k: K) where forall j: K, j != k ==> has(remove(m, k), j) == has(m, j) {
     induction m {
         Nil => intro(j, h) simp(remove, has),
@@ -128,4 +145,37 @@ theorem hasRemoveOther<K: Eq, V>(m: List<Entry<K, V>>, k: K) where forall j: K, 
             false, a => simp(remove, has, a, ih, h),
         },
     }
+}
+
+/// `m[k]`'s clause in std/builtins (`Index for Map`'s `at`): a map that
+/// answers `None` at `k` does not hold it.
+theorem hasNotNone<K: Eq, V>(m: List<Entry<K, V>>, k: K) where get(m, k) == None ==> has(m, k) == false {
+    induction m {
+        Nil => simp(get, has),
+        Cons(e, t), ih => cases e.key == k {
+            true, a => simp(get, has, a),
+            false, a => simp(get, has, a) exact ih,
+        },
+    }
+}
+
+/// The keys of a map are the keys it holds.
+theorem inKeyList<K: Eq, V>(m: List<Entry<K, V>>, k: K) where inList(keyList(m), k) == has(m, k) {
+    induction m {
+        Nil => simp(keyList, inList, has),
+        Cons(e, t), ih => cases e.key == k {
+            true, a => simp(keyList, inList, has, a),
+            false, a => simp(keyList, inList, has, a, ih),
+        },
+    }
+}
+
+/// `m.keys()`'s clause in std/map: the map holds each of its keys ...
+theorem hasEachKey<K: Eq, V>(m: List<Entry<K, V>>) where forall j: K, inList(keyList(m), j) == true ==> has(m, j) == true {
+    intro(j) simp(inKeyList)
+}
+
+/// ... and no other.
+theorem eachKeyIsListed<K: Eq, V>(m: List<Entry<K, V>>) where forall j: K, has(m, j) == true ==> inList(keyList(m), j) == true {
+    intro(j) simp(inKeyList)
 }

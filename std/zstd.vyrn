@@ -171,7 +171,7 @@ fn sharesOf(counts: Array<Int64>, scale: Int64) -> Array<Int64> {
     return out
 }
 
-/// The scale for `n` symbols of `counts`: finer where there are many.
+/// The scale for `n` symbols of `counts`: finer if there are many.
 fn scaleOf(counts: Array<Int64>, n: Int64, most: Int64) -> Int64 {
     let mut kinds = 0
     for c in counts {
@@ -393,7 +393,7 @@ fn moved(recent: modify Array<Int64>, value: Int64, bare: Bool) -> Int64 {
     return distance
 }
 
-/// Writes the literals of a block: Huffman-coded where that is shorter.
+/// Writes the literals of a block: Huffman-coded if that is shorter.
 fn literalSection(b: modify BitWriter, literals: Array<UInt8>) {
     let n = literals.length
     let mut counts = filled(256, 0)
@@ -430,7 +430,7 @@ fn literalSection(b: modify BitWriter, literals: Array<UInt8>) {
 }
 
 /// Writes the code of the literals and then the literals in one stream or
-/// four, or nothing where the code cannot be stated.
+/// four, or nothing if the code cannot be stated.
 fn huffmanLiterals(b: modify BitWriter, literals: Array<UInt8>, counts: Array<Int64>, four: Bool) {
     let lengths = lengthsOf(counts, 11)
     let mut depth = 0
@@ -511,7 +511,7 @@ fn literalStream(b: modify BitWriter, literals: Array<UInt8>, from: Int64, to: I
 }
 
 /// Weights in the coding of section 4.2.1.2, which two states take turns to
-/// write, or no byte where it does not fit.
+/// write, or no byte if it does not fit.
 fn packedWeights(weights: Array<Int64>) -> Array<UInt8> {
     let n = weights.length
     let mut counts = filled(12, 0)
@@ -681,7 +681,7 @@ fn readerOf(shares: Array<Int64>, scale: Int64) -> Reader {
 /// read as zeros.
 type Backward = { at: Int64, low: Int64, held: Int64, count: Int64, over: Int64 }
 
-/// The stream of the bytes `low` to `high`, or `None` where it has no end
+/// The stream of the bytes `low` to `high`, or `None` if it has no end
 /// mark.
 fn backward(data: Array<UInt8>, low: Int64, high: Int64) -> Option<Backward> {
     if high <= low || high > data.length || data[high - 1] == 0 {
@@ -774,7 +774,7 @@ fn noReader() -> Reader {
     return Reader { scale: 0, cells: [] }
 }
 
-/// Decompresses `data` to at most `most` bytes, its frames joined where it
+/// Decompresses `data` to at most `most` bytes, its frames joined if it
 /// has several. A few compressed bytes can hold many thousand times as many,
 /// so choose `most` for data from outside. Data that needs a dictionary is
 /// `Damaged`.
@@ -876,7 +876,7 @@ fn frame(s: modify BitReader, data: Array<UInt8>, out: modify Array<UInt8>, most
 
 /// Adds the compressed block of the bytes `from` to `end`: whether it was
 /// whole. A match reaches back to `floor`, and `out` holds more than `limit`
-/// bytes only where the block has too many.
+/// bytes only if the block has too many.
 fn opened(data: Array<UInt8>, from: Int64, end: Int64, c: modify Carried, out: modify Array<UInt8>, floor: Int64, limit: Int64) -> Bool {
     let mut s = BitReader.from(from)
     let mut literals: Array<UInt8> = []
@@ -1184,7 +1184,7 @@ fn word(data: Array<UInt8>, at: Int64, n: Int64) -> UInt64 {
     return v
 }
 
-/// What `data` decompresses to, `None` where that fails.
+/// What `data` decompresses to, `None` if that fails.
 fn restored(data: Array<UInt8>) -> Option<Array<UInt8>> {
     return match unzstd(data, 1000000) {
         Ok(b) => Some(b),

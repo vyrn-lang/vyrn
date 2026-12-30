@@ -1,26 +1,32 @@
 ---
 title: "Call another server"
-description: "Get JSON, send JSON, and give up when the answer takes too long."
+description: "Send HTTP requests with JSON, and stop waiting after a time limit."
 group: "Files and network"
 order: 2
 ---
 
 ## Read, send, give up {#fetch}
 
-This program talks to [webnotes](/web/server.html#json), the server of another page.
+The program sends a note to a server and reads the list back:
 
 [howfetch](../../guide/howfetch.vyrn)
 
-Start the server, then run the program in a second terminal:
+1. `await fetchText(` Sends a GET request and returns the body as text.
+2. `let req = FetchRequest` A request with a method, headers and a body.
+3. `Ok(res) => res.status` Any response is an `Ok`, also one with status 404 or 500.
+4. `Err(_) => 0` No response arrived. The cases of [std/fetch](/docs/std/fetch.html) name the cause.
+5. `await timeout(2000` Cancels the request after two seconds and returns `None`.
 
-```
+Start [webnotes](/web/server.html#json), and run the program in a second terminal:
+
+```sh
 vyrn serve site/guide/webnotes.vyrn
 vyrn run site/guide/howfetch.vyrn
 ```
 
-It prints `added: 201` and `1 buy milk`.
+```text
+added: 201
+1 buy milk
+```
 
-- `fromJson` checks the answer against the type, so a server that changed its format gives `Invalid` and not a wrong value.
-- `timeout` ends the request where it waits, and gives `None`.
-- `fetch` does not treat a 404 as an error. Read `res.status`.
-- To send many requests at once, see [Many tasks](/guide/tasks.html#many).
+Up to twenty redirects are followed. `fetchOnce` returns the first response instead. To send many requests at once, see [Many tasks](/guide/tasks.html#many).

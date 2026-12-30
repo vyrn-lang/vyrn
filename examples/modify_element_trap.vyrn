@@ -1,0 +1,18 @@
+// A trap in a callee that is changing an element ends the program with the
+// element whole.
+
+import { print } from "std/io"
+
+fn share(label: modify String, of: Int64) {
+    label = label + ":"
+    let part = 12 / of
+    label = label + part.toString()
+}
+
+fn main() -> Int64 {
+    let mut labels = ["a", "b"]
+    share(labels[1], 3)
+    print(labels[1])
+    share(labels[0], 0)
+    return 0
+}

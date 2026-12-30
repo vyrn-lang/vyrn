@@ -1,0 +1,5 @@
+@app.route("/")
+async def f(self, x: int = 3) -> str:
+    """Doc
+    more"""
+    return f"hi {x['a']} {{no}} {self.y!r}" # c

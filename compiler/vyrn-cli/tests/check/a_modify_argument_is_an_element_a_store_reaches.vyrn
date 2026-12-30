@@ -1,0 +1,43 @@
+// A map's entry may be missing, a String's byte is part of a character, and
+// `Ring` gives no place to write.
+type Ring<T> = { xs: Array<T> }
+
+impl<T> Index for Ring<T> {
+    type Key = Int64
+    type Item = T
+
+    fn at(self, k: Int64) -> read T {
+        return self.xs[k % self.xs.length]
+    }
+}
+
+type Few = Array<Int64> where value.length == 2 && value[0] < 5
+
+fn set<T>(at: modify T, to: consume T) {
+    at = to
+}
+
+fn entry(m: modify Map<String, Int64>) {
+    set(m["a"], Some(1))
+}
+
+fn byte(s: modify String) {
+    set(s[0], 255)
+}
+
+fn ring(r: modify Ring<Int64>) {
+    set(r[0], 1)
+}
+
+fn ruled(f: modify Few) {
+    set(f[0], 9)
+}
+
+fn fixed() {
+    let xs = [1, 2]
+    set(xs[0], 5)
+}
+
+fn main() -> Int64 {
+    return 0
+}

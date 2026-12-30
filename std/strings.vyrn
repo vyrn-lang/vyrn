@@ -408,7 +408,7 @@ impl String {
     }
 
     /// `self` with leading and trailing ASCII whitespace removed: space, tab,
-    /// LF, form feed and CR, the set of WHATWG Infra. Use it where a format
+    /// LF, form feed and CR, the set of WHATWG Infra. Use it if a format
     /// names these bytes, as HTTP and HTML do; `trim` also takes `\u{a0}`.
     fn trimAscii(self) -> String {
         let mut a = 0
@@ -467,7 +467,7 @@ impl String {
         while pad.byteLength < len - self.byteLength {
             pad = pad + fill
         }
-        return (pad.slice(0, len - self.byteLength) ?? pad) + self
+        return (String.slice(pad, 0, len - self.byteLength) ?? pad) + self
     }
 
     /// `self` right-padded as `padStart` pads on the left.
@@ -479,7 +479,7 @@ impl String {
         while pad.byteLength < len - self.byteLength {
             pad = pad + fill
         }
-        return self + (pad.slice(0, len - self.byteLength) ?? pad)
+        return self + (String.slice(pad, 0, len - self.byteLength) ?? pad)
     }
 
     /// The optimal-string-alignment edit distance between `self` and `b`, in bytes:
@@ -683,8 +683,8 @@ fn spaceRun(s: String, a: Int64, b: Int64, back: Bool) -> Int64 {
 }
 
 /// The image of `c` under `toUpper` (`upper`) or `toLower`: a scalar, or,
-/// where a full record maps `c` to more than one, minus those scalars packed
-/// 21 bits each from the low end. A scalar has case where either direction
+/// if a full record maps `c` to more than one, minus those scalars packed
+/// 21 bits each from the low end. A scalar has case if either direction
 /// moves it.
 fn caseOf(c: Int64, upper: Bool) -> Int64 {
     // From here to "End of the case tables", scripts/ucd.py writes the tables.

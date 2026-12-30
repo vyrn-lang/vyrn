@@ -1,28 +1,39 @@
 ---
 title: "Streams"
-description: "A stream makes its elements one at a time, when the loop asks. It may be endless, and it must be used or closed."
+description: "Sequences whose elements are computed when a loop asks for them."
 group: "The memory model"
-order: 3
+order: 4
 ---
 
 ## Elements on demand {#streams}
 
-An array holds all its elements. A `Stream<T>` makes the next one when somebody asks for it.
+An `Array` holds all its elements in memory. A `Stream` computes the next element when it is requested, and it can be endless:
 
 [streams](../../guide/streams.vyrn)
 
-`unfold` takes a start value and a function that makes one element. The function reads and writes a cursor, and `None` ends the stream. `map`, `filter` and `take` add a step without running anything. The `for` loop does the work.
+1. `fn naturals` Produces one element. `None` would end the stream.
+2. `cursorGet(c)` The position in the stream.
+3. `cursorSet(c` The position for the next call.
+4. `unfold(1, naturals)` A stream that starts at 1. No element is computed yet.
+5. `take(odd, 3)` The loop requests three elements, and `naturals` runs for the numbers 1 to 5.
+
+[Each request pulls one element through the chain](../../pictures.von#stream-pull)
 
 ## Use it once {#once}
 
-A stream runs once. A loop over it ends it, also with a `break`. If you do not want it, call `close(s)`.
+A stream can be read one time:
 
-A stream that nothing uses is refused while the program compiles, because it may hold a connection or a file.
+- The loop that reads it closes it at the end, and also on a `break`.
+- `close(s)` drops a stream that no loop reads.
+- A stream that is neither read nor closed is a compile error, because it can hold an open file or connection.
 
 ## When to use one {#when}
 
-- The data is too large to hold, or has no end.
-- The reader may stop early.
-- A server sends text piece by piece. See [Routes, RPC and the dev server](/web/server.html).
+| Data | Use |
+| --- | --- |
+| a list that fits in memory | an array |
+| more than fits in memory | a stream |
+| a sequence whose reader may stop early | a stream |
+| a server response sent in parts | a stream, as in [Live updates](/web/live.html) |
 
-For a list that fits in memory, an array is simpler and faster.
+If in doubt, start with an array.

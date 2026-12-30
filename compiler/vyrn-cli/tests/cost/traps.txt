@@ -8,10 +8,10 @@ fn main() -> Int64
 summary: allocating rows 1 (0 in loops), growing rows 0 (0 in loops), copies 0 (0 in loops), checks kept 1 (0 in loops), checks proved 1 (1 in loops)
   depth: trap-free: yes; kernel: no, it is recursive
   total: trap-free: yes, the logic kernel proves its removed check; kernel: yes, emulated Int64
-  fails: trap-free: no, it calls `panic` at line 26; kernel: no, its effect set is trap
-  first: trap-free: no, it keeps an index check at line 32; kernel: no, it is not trap-free
-  apply: trap-free: no, it calls a function value at line 36; kernel: no, it is not trap-free
+  fails: trap-free: no, it calls `panic` at line 26; kernel: yes, emulated Int64
+  first: trap-free: no, it keeps an index check at line 32; kernel: yes, emulated Int64
+  apply: trap-free: no, it calls a function value at line 36; kernel: no, it calls a function value at line 36
   tick: trap-free: no, it calls the extern `hostTick` at line 40; kernel: no, its effect set is extern
-  viaFirst: trap-free: no, it calls `first` at line 44, which is not trap-free; kernel: no, it is not trap-free
-  doubled: trap-free: no, it matches a pattern that backtracks at line 48; kernel: no, it is not trap-free
+  viaFirst: trap-free: no, it calls `first` at line 44, which is not trap-free; kernel: yes, emulated Int64
+  doubled: trap-free: no, it matches a pattern that backtracks at line 48; kernel: no, it matches a pattern that backtracks at line 48
   main: trap-free: no, it calls `fails` at line 53, which is not trap-free; kernel: no, its effect set is alloc, write-output, extern, trap

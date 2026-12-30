@@ -1875,6 +1875,8 @@ fn wasm_engine() -> &'static wasmtime::Engine {
     static ENGINE: std::sync::OnceLock<wasmtime::Engine> = std::sync::OnceLock::new();
     ENGINE.get_or_init(|| {
         let mut cfg = wasmtime::Config::new();
+        // For a region with an `else` (`Fn_::core_attempt` in vyrn-codegen).
+        cfg.wasm_exceptions(true);
         // Fuel, not epochs: an epoch is wall-clock, and the same generator must
         // pass or fail on every machine.
         cfg.consume_fuel(true);
@@ -1965,11 +1967,16 @@ struct Prepared {
 fn no_workers(linker: &mut wasmtime::Linker<wasi::Guest<()>>) -> wasmtime::Result<()> {
     let [workers, ..] = vyrn_codegen::direct::PAR_HOST;
     linker.func_wrap(vyrn_codegen::direct::PAR_IMPORTS, workers, || 1i32)?;
-    let (from, lanes) = (
-        vyrn_codegen::direct::GPU_IMPORTS,
-        vyrn_codegen::direct::GPU_HOST,
-    );
-    linker.func_wrap(from, lanes, |_: i32, _: i32, _: i32, _: i32, _: i32| 0i32)?;
+    let from = vyrn_codegen::direct::GPU_IMPORTS;
+    let [lanes, send, home, drop] = vyrn_codegen::direct::GPU_HOST;
+    linker.func_wrap(
+        from,
+        lanes,
+        |_: i32, _: i32, _: i32, _: i32, _: i32, _: i32| 0i32,
+    )?;
+    linker.func_wrap(from, send, |_: i32, _: i32| 0i32)?;
+    linker.func_wrap(from, home, |_: i32, _: i32| 0i32)?;
+    linker.func_wrap(from, drop, |_: i32| 0i32)?;
     Ok(())
 }
 

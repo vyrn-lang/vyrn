@@ -27,7 +27,7 @@ answer and ends at the high half.
 fn workers() -> Int64
 ```
 
-How many jobs run at once: 1 where the host has no workers.
+How many jobs run at once: 1 if the host has no workers.
 
 ## parRuns
 
@@ -80,4 +80,4 @@ The two answers of `par`.
 fn par<A, B>(a: fn() -> A effects alloc + trap + unbounded, b: fn() -> B effects alloc + trap + unbounded) -> Pair<A, B>
 ```
 
-`a()` and `b()`, at the same time where the host has workers.
+`a()` and `b()`, at the same time if the host has workers.

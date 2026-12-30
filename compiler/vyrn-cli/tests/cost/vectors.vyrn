@@ -1,0 +1,26 @@
+// The operations of a vector that take several instructions, and three that take one.
+import { print } from "std/io"
+
+fn scale(a: Simd<UInt8, 16>, b: Simd<UInt8, 16>) -> Simd<UInt8, 16> {
+    return a * b + a
+}
+fn less(a: Simd<UInt64, 2>, b: Simd<UInt64, 2>) -> Bool {
+    return (a < b).anyTrue()
+}
+fn most(a: Simd<Int64, 4>, b: Simd<Int64, 4>) -> Int64 {
+    let m = Simd.max(a, b)
+    if (a < b).anyTrue() { return m.lane(3) }
+    return m.total()
+}
+fn sum(v: Simd<Float32, 4>) -> Float32 {
+    let mut s = v.lane(0)
+    for i in 1..4 { s += v.lane(i) }
+    return s
+}
+fn main() -> Int64 {
+    print(scale(Simd.splat(2), Simd.splat(3)).lane(0))
+    print(less(Simd.splat(2), Simd.splat(3)))
+    print(most(Simd.splat(2), Simd.splat(3)))
+    print(sum(Simd.splat(2.0)))
+    return 0
+}

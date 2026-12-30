@@ -143,6 +143,9 @@ pub struct Protocol {
     /// [`ProtocolDecl::is_ctor`] of the parsed protocol.
     pub ctor: bool,
     pub members: &'static [Member],
+    /// What each field owes an implied impl ([`crate::implied`]); `None`
+    /// where none is implied.
+    implied: Option<&'static [&'static str]>,
     line: usize,
 }
 
@@ -234,6 +237,12 @@ pub fn derives(name: &str) -> &'static [crate::ast::Derive] {
     parsed.first().map_or(&[], |p| &p.derives[..])
 }
 
+/// The protocols each field of a type implements where the prelude protocol
+/// `name` is implied for it; `None` where it never is.
+pub fn implied(name: &str) -> Option<&'static [&'static str]> {
+    PROTOCOLS.iter().find(|p| p.name == name)?.implied
+}
+
 /// Returns `PROTOCOLS[i]`'s declaration, built from the table on its first
 /// ask, so a compile builds only the protocols its program names and parses
 /// none.
@@ -275,6 +284,7 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
                 ret: m.ret.ty(),
                 result_cap: m.result_cap,
                 clause: None,
+                effects: Vec::new(),
                 line: m.line,
             })
             .collect();
@@ -433,12 +443,13 @@ pub enum Role {
     Bytes,
     FromNat,
     Contains,
+    Lanes,
 }
 
 /// The roles whose members the language calls where no body spells them: a
 /// release, a rendering, a hash, `?`, a copy, an index, a `for`, a length
 /// fact, a literal, a key probe. `MustUse` and `Scoped` have no members, and a program reaches `Bytes`'s members by name.
-const UNSPELLED: [Role; 12] = [
+const UNSPELLED: [Role; 13] = [
     Role::Owned,
     Role::Show,
     Role::Hashable,
@@ -451,6 +462,7 @@ const UNSPELLED: [Role; 12] = [
     Role::FromString,
     Role::FromNat,
     Role::Contains,
+    Role::Lanes,
 ];
 
 /// Whether `name` is the protocol of a role in [`UNSPELLED`] or of an
@@ -833,8 +845,10 @@ pub enum Indexes {
     /// The byte range from operand 1 to operand 2 of a `String`; the
     /// one-operand form copies the whole string and checks nothing.
     Bytes,
-    /// The span of this many lanes at operand 1 of the receiver.
-    Lanes(i64),
+    /// The lane at operand 1 of a vector.
+    Lane,
+    /// The span at operand 1 of the receiver that the call's vector fills.
+    Lanes,
 }
 
 /// The refusal of an operand found at another type than its parameter's.
@@ -861,22 +875,6 @@ pub struct Typed {
     /// a use of it can be refused too: `render`'s operand and `bytes`'
     /// offsets.
     pub stops: usize,
-}
-
-/// Splits a vector builtin's name into its type and operation as written:
-/// `@f32x4Nearest` is `F32x4` and `nearest`.
-pub fn simd_words(name: &str) -> (String, String) {
-    // Every vector name is `@`, a five-character type word, then the operation.
-    let (ty, op) = name[1..].split_at(5);
-    let first = |s: &str, f: fn(char) -> String| {
-        s.chars()
-            .next()
-            .map_or_else(String::new, |c| f(c) + &s[1..])
-    };
-    (
-        first(ty, |c| c.to_uppercase().to_string()),
-        first(op, |c| c.to_lowercase().to_string()),
-    )
 }
 
 fn panic_arity(_: &str, _: usize, got: usize) -> Rule {
@@ -1029,7 +1027,7 @@ fn table() -> Vec<Builtin> {
     use crate::effects::Effect::{Args, GenOnly, ReadInput, Trap, WriteOutput};
     use Capability::{Consume, Modify, Read};
     use Shape::*;
-    use Type::{Bool, Float, Int, Unit};
+    use Type::{Bool, Int, Unit};
     let str_ = Type::string;
     let t = || Type::Param("T".into());
     let k = || Type::Param("K".into());
@@ -1040,59 +1038,14 @@ fn table() -> Vec<Builtin> {
         bits: 8,
         signed: false,
     };
-    let i32_ = Type::IntN {
-        bits: 32,
-        signed: true,
-    };
     let step = || Type::Fn(vec![Int, Int, Bool], Box::new(opt(t())));
     let lists = &[Array, ArrayN, SmallArray];
     // A method on a number that is one instruction at each type its homes
     // declare it on. Narrower integers have none: they live in an `i32` that
     // `clz` would count from bit 31.
     let unary = |n| b(n).takes(&[1], takes_none);
-    let (f4, d2) = (Type::F32X4, Type::F64X2);
-    // A vector row the checker types alone, in the vector surface's words.
-    let ctor = |n, lane: Type, vec: Type, k: usize| {
-        let lanes: fn(&str, usize, usize) -> Rule =
-            |what, lanes, got| rule!(LaneCount, what, lanes, got);
-        b(n).spec(Spec::Lanes).takes(&[k], lanes).typed(
-            vec![lane; k],
-            vec,
-            Some(|what, _, lane, t| rule!(LaneType, what = format!("`{what}(..)`"), lane, t)),
-        )
-    };
-    let splat = |n, lane: &Type, vec: &Type| {
-        b(n).takes(&[1], |n, _, got| {
-            rule!(SplatArity, what = simd_words(n).0, got)
-        })
-        .typed(
-            vec![lane.clone()],
-            vec.clone(),
-            Some(|n, _, lane, t| {
-                let what = format!("`{}.splat(..)`", simd_words(n).0);
-                rule!(LaneType, what, lane, t)
-            }),
-        )
-    };
-    let vector_arity: fn(&str, usize, usize) -> Rule = |n, want, got| {
-        let (what, op) = simd_words(n);
-        rule!(VectorOpArity, what, op, want, got)
-    };
-    // `load` and `store` type their operands by hand: the receiver is an array
-    // binding of the lane type.
-    let mem = |n, k: usize, lanes| {
-        (b(n).spec(Spec::Lanes).takes(&[k], vector_arity)).indexes(Indexes::Lanes(lanes))
-    };
-    let op = |n, k: usize, vec: &Type| {
-        b(n).takes(&[k], vector_arity).typed(
-            vec![vec.clone(); k],
-            vec.clone(),
-            Some(|n, _, _, t| {
-                let (ty, what) = simd_words(n);
-                rule!(VectorOpType, ty, what, t)
-            }),
-        )
-    };
+    // A function of `Simd`, which the checker types from the vector's own type.
+    let vector = |n| b(n).spec(Spec::Lanes);
     let code = || Type::Named("Code".into());
     let level = |name| {
         b(name)
@@ -1255,7 +1208,7 @@ fn table() -> Vec<Builtin> {
             .on(&[Shape::Str, Array, ArrayN, SmallArray, Map, Record, Enum])
             .spec(Spec::OwnType)
             .fresh()
-            .hover("x.copy() -> T \u{2014} a value of the receiver's type that shares no heap with it; deep and structural. A handle copies as the value it is, so the copy names the same thing"),
+            .hover("x.copy() -> T \u{2014} a value of the receiver's type that shares no heap with it. The copy is deep, and calls the `impl Copy` of each part that has one. A handle copies as the value it is, so the copy names the same thing"),
         // Insert-or-add in one probe. The key is read: a miss copies it in.
         b("@tally")
             .sig(row(
@@ -1283,47 +1236,40 @@ fn table() -> Vec<Builtin> {
                 Type::map(str_(), Int),
                 &[],
             )),
-        // Value methods, not `F32x4.lane(v, k)`: a value-receiver method name is
+        // Value methods, not `Simd.lane(v, k)`: a value-receiver method name is
         // a global default, and `min`/`max`/`abs` are `std/math` exports, so the
         // rest of the vector surface is on the type name. `anyTrue` and
         // `allTrue` are the wasm instructions' names, which leave `any` and `all`
         // free.
         b("@lane")
+            .indexes(Indexes::Lane)
             .takes(&[2], |_, _, got| rule!(LaneArity, got)),
         b("@replaceLane")
+            .indexes(Indexes::Lane)
             .takes(&[3], |_, _, got| rule!(ReplaceLaneArity, got = got.saturating_sub(1))),
         b("@anyTrue")
             .takes(&[1], |n, _, got| rule!(MaskArity, what = &n[1..], got = got.saturating_sub(1))),
         b("@allTrue")
             .takes(&[1], |n, _, got| rule!(MaskArity, what = &n[1..], got = got.saturating_sub(1))),
-        ctor("F32x4", Type::Float32, f4.clone(), 4),
-        ctor("I32x4", i32_.clone(), Type::I32X4, 4),
-        ctor("F64x2", Float, d2.clone(), 2),
-        mem("@f32x4Load", 2, 4),
-        mem("@f32x4Store", 3, 4),
-        mem("@i32x4Load", 2, 4),
-        mem("@i32x4Store", 3, 4),
-        mem("@f64x2Load", 2, 2),
-        mem("@f64x2Store", 3, 2),
-        splat("@f32x4Splat", &Type::Float32, &f4),
-        splat("@i32x4Splat", &i32_, &Type::I32X4),
-        splat("@f64x2Splat", &Float, &d2),
+        b("@total")
+            .takes(&[1], |_, _, got| rule!(TotalArity, got = got.saturating_sub(1))),
+        b("@select")
+            .takes(&[3], |_, _, got| rule!(SelectArity, got = got.saturating_sub(1))),
+        vector("@simd_of"),
+        vector("@simd_load").indexes(Indexes::Lanes),
+        vector("@simd_store").indexes(Indexes::Lanes),
+        vector("@simd_splat"),
         // `min` and `max` follow IEEE-754-2019 `minimum` (wasm's rule): NaN
         // propagates and `-0.0 < +0.0`. Not `minNum` (`llvm.minnum`,
         // `f32::min`). `nearest` rounds ties to even, not away from zero.
-        // They sit on the type name so `ceil` stays free for `std/math`. By
-        // measurement: `I32x4` has none of these, `abs` is one line of
-        // `float64Bits`, and `F64x2` has no rounding.
-        op("@f32x4Min", 2, &f4),
-        op("@f32x4Max", 2, &f4),
-        op("@f32x4Sqrt", 1, &f4),
-        op("@f32x4Ceil", 1, &f4),
-        op("@f32x4Floor", 1, &f4),
-        op("@f32x4Trunc", 1, &f4),
-        op("@f32x4Nearest", 1, &f4),
-        op("@f64x2Min", 2, &d2),
-        op("@f64x2Max", 2, &d2),
-        op("@f64x2Sqrt", 1, &d2),
+        // They sit on the type name so `ceil` stays free for `std/math`.
+        vector("@simd_min"),
+        vector("@simd_max"),
+        vector("@simd_sqrt"),
+        vector("@simd_ceil"),
+        vector("@simd_floor"),
+        vector("@simd_trunc"),
+        vector("@simd_nearest"),
         unary("@clz"),
         unary("@ctz"),
         unary("@popcount"),
@@ -1442,6 +1388,20 @@ fn table() -> Vec<Builtin> {
             .hover("pullAt(address) -> Option<T> \u{2014} one element from the stream in that box, at the annotated type; only `std/stream` may call it"),
         b("@pull").spec(Spec::Pulls),
         b("@strAppend").spec(Spec::Rebuilds),
+        // The copy of a value that holds a type with an `impl Copy`, which the core
+        // writes for `@copy`. It states no clause, because that `impl` answers what it
+        // likes.
+        b("@copyParts").takes(&[1], takes_none).spec(Spec::OwnType).fresh(),
+        // `@copyFrom` as `@copyParts` is `@copy`.
+        b("@copyFromParts")
+            .spec(Spec::Rebuilds)
+            .sig(row(
+                "@copyFromParts",
+                &["T"],
+                &[("self", Read, arr(t())), ("xs", Read, arr(t()))],
+                arr(t()),
+                &[],
+            )),
         // String `a + b` keys its operands' releases at this row, and an
         // interpolation each of its pieces at `a`.
         b("@concat").fresh().spec(Spec::Joins).sig(row(
@@ -1652,19 +1612,29 @@ static METHOD_SOURCES: &[&str] = include!(concat!(env!("OUT_DIR"), "/method_sour
 /// the first call: `vyrn why --postulates`, the tests, and a checker or
 /// judgment that reads a clause calling a method ([`method_decl`]) ask.
 pub fn methods() -> impl Iterator<Item = &'static Function> {
-    home_methods().iter().chain(given_methods())
+    home_methods().chain(given_methods())
 }
 
-/// The methods the homes declare, each parsed once.
-fn home_methods() -> &'static [Function] {
-    static METHODS: OnceLock<Vec<Function>> = OnceLock::new();
-    METHODS.get_or_init(|| {
-        let parsed = METHOD_SOURCES.iter().flat_map(|src| {
-            let tokens = crate::lexer::lex(src).expect("a std home lexes");
-            crate::parser::parse_accum(tokens).0.functions
-        });
-        parsed.filter(declares_method).collect()
-    })
+/// The methods the homes declare.
+fn home_methods() -> impl Iterator<Item = &'static Function> {
+    homes_with("")
+}
+
+/// The methods of the homes whose text holds `text`, each home parsed once,
+/// on the first ask for it.
+fn homes_with(text: &str) -> impl Iterator<Item = &'static Function> + '_ {
+    static HOMES: OnceLock<Vec<OnceLock<Vec<Function>>>> = OnceLock::new();
+    let homes = HOMES.get_or_init(|| METHOD_SOURCES.iter().map(|_| OnceLock::new()).collect());
+    let homes = METHOD_SOURCES.iter().zip(homes);
+    homes
+        .filter(move |(src, _)| src.contains(text))
+        .flat_map(|(src, home)| {
+            home.get_or_init(|| {
+                let tokens = crate::lexer::lex(src).expect("a std home lexes");
+                let parsed = crate::parser::parse_accum(tokens).0.functions;
+                parsed.into_iter().filter(declares_method).collect()
+            })
+        })
 }
 
 /// [`built_in_methods`], built once, apart from [`home_methods`] so a
@@ -1724,7 +1694,8 @@ pub fn method_decl(internal: &str) -> Option<&'static Function> {
     match (rows.next(), rows.next()) {
         (Some(m), None) => {
             let name = crate::ast::owned_name(m.owner, m.name);
-            let home = home_methods().iter().find(|f| f.name == name);
+            let text = format!("intrinsic fn {}", m.name);
+            let home = homes_with(&text).find(|f| f.name == name);
             home.or_else(|| given_methods().iter().find(|f| f.name == name))
         }
         (None, _) => {
@@ -1738,6 +1709,9 @@ pub fn method_decl(internal: &str) -> Option<&'static Function> {
         _ => None,
     }
 }
+
+/// The module that declares the built-in types' impls.
+pub const BUILT_IN_HOME: &str = "std/builtins";
 
 /// The copy of std/builtins the compiler embeds.
 const BUILT_IN_SRC: &str = include_str!("../../../std/builtins.vyrn");
@@ -1982,8 +1956,17 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("blockFor", Spec::Blocks),
             op("blockPut", Spec::Blocks),
             op("blockMoved", Spec::Blocks),
+            op("runTurns", Spec::Blocks),
+            op("places$moveInto", Spec::Blocks),
             op("runLanes", Spec::Kernels(false)),
             op("runFloatLanes", Spec::Kernels(true)),
+            op("laneTurns", Spec::DeviceTurns(false)),
+            op("floatLaneTurns", Spec::DeviceTurns(true)),
+            op("claim", Spec::Claims),
+            op("arraySend", Spec::Away(Away::Send)),
+            op("arrayHome", Spec::Away(Away::Home)),
+            op("arrayCount", Spec::Away(Away::Count)),
+            op("arrayForget", Spec::Away(Away::Forget)),
             routed(
                 "fs$readFile",
                 "runtime$readFileV",
@@ -2171,6 +2154,20 @@ pub fn all<'a>() -> impl Iterator<Item = &'a Function> {
     builtins().iter().filter_map(|b| b.sig.as_ref())
 }
 
+/// What `std/kernels` asks of an array a device holds, whose elements may be there alone. In a
+/// kernel each array is on the device, so [`Away::Home`] holds and [`Away::Count`] is the length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Away {
+    /// The array itself, which the device also holds from here on.
+    Send,
+    /// Copies the elements back if they are away, and answers whether they are here.
+    Home,
+    /// How many elements there are, here or away.
+    Count,
+    /// Ends the device's hold.
+    Forget,
+}
+
 /// What a builtin's specification row states about its operands and its
 /// result. A builtin with such a row is a `call`, not a gap.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2263,10 +2260,19 @@ pub enum Spec {
     /// `std/par`'s blocks: `blockFor` and `blockPut` move a value of any type into
     /// one, and `blockMoved` reads one another instance made.
     Blocks,
-    /// `std/gpu`'s `runLanes(n, f)`: the results of a GPU's lanes of `f`, or
+    /// `std/gpu`'s `runLanes(n, keep, f)`: the results of a GPU's lanes of `f`, or
     /// an empty array with room for them where none ran it. Holds whether `f` may
     /// compute `Float32`.
     Kernels(bool),
+    /// `std/gpu`'s `laneTurns()`: the `jobs` of a loop whose turns are a GPU's lanes, a number
+    /// below 0. Holds whether a turn may compute `Float32`.
+    DeviceTurns(bool),
+    /// An operation of `std/kernels` on an array a device holds.
+    Away(Away),
+    /// `std/kernels`'s `claim(xs, i)`: a turn of a `parallel` loop may store element `i` of `xs`
+    /// with no proof that no other turn does, because the caller finds out after the loop. It
+    /// has no code.
+    Claims,
     /// An interpolation's join: two or more operands at `String`, read and
     /// copied in order into one fresh `String`, allocated once.
     Joins,
@@ -2376,15 +2382,18 @@ mod tests {
 
     #[test]
     fn the_method_resizes_are_fresh() {
-        // A frame is the fact judgment's (`Map.remove`), and states no length.
-        let framed = |f: &Function| {
+        // What holds at every key is the fact judgment's (`Map.remove`,
+        // `Map.keys`), and states no length.
+        let keyed = |f: &Function| {
+            use crate::core::check::{carries, frames};
             let (decls, orders) = (
                 std::collections::HashMap::new(),
                 crate::order::Names::default(),
             );
-            crate::core::check::frames(f, &decls, &orders).is_ok_and(|fs| !fs.is_empty())
+            frames(f, &decls, &orders).is_ok_and(|fs| !fs.is_empty())
+                || !carries(f, &decls, &orders).is_empty()
         };
-        let clauses = || methods().filter(|f| f.ret_clause.is_some() && !framed(f));
+        let clauses = || methods().filter(|f| f.ret_clause.is_some() && !keyed(f));
         let names: Vec<&str> = clauses().map(|f| f.name.as_str()).collect();
         assert_eq!(
             names,
@@ -2418,7 +2427,9 @@ mod tests {
                 ty.unwrap_or(Type::Param("Self".into())),
             )]
         };
+        // The language alone calls a member with no row, and reads its clause there.
         let members: Vec<Function> = (protocols.iter().flat_map(|p| &p.methods))
+            .filter(|m| declared_row(&m.name).is_some())
             .filter_map(|m| {
                 Some(Function {
                     ret_clause: Some(m.clause.clone()?),
@@ -2484,7 +2495,7 @@ mod tests {
     fn derived_spec(f: &Function, owners: &[Type]) -> Option<Spec> {
         let recv = f.params.first()?;
         Some(match (&recv.ty, recv.capability) {
-            (t, _) if t.lanes().is_some() => Spec::Lanes,
+            (t, _) if crate::vector::of(t).is_some() => Spec::Lanes,
             (Type::Logger, _) => Spec::Logs,
             (_, Capability::Consume) => Spec::Effect(f.ret.clone()),
             (t, _) if t.is_scalar() && f.params.len() == 1 && f.ret == *t => {
@@ -2679,7 +2690,7 @@ mod tests {
                         continue;
                     }
                     // A member without `self` is reached as `Array.wrap` alone.
-                    let rows = (imp.methods.iter())
+                    let rows = (imp.methods.iter().chain(&imp.places))
                         .filter(|m| m.params.first().is_some_and(|p| p.name == "self"))
                         .map(|m| (key.to_string(), m.name.to_string()));
                     match program.globals.is_empty() {
@@ -2953,6 +2964,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Bytes",
                 "FromNat",
                 "Contains",
+                "Lanes",
                 "Div",
                 "Rem",
                 "BitAnd",
@@ -3039,13 +3051,16 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                     None => format!("({a:?}, None)"),
                 })
                 .collect();
+            let shown = (crate::implied::of(&parsed, p))
+                .map_or("None".into(), |ns| format!("Some(&{ns:?})"));
             let requires: Vec<String> = p.requires.iter().map(|r| format!("{r:?}")).collect();
             rows += &format!(
-                "    Protocol {{ name: {:?}, requires: &[{}], assoc: &[{}], ctor: {}, line: {}, members: &[\n",
+                "    Protocol {{ name: {:?}, requires: &[{}], assoc: &[{}], ctor: {}, implied: {}, line: {}, members: &[\n",
                 p.name,
                 requires.join(", "),
                 assoc.join(", "),
                 p.is_ctor(),
+                shown,
                 p.line
             );
             for m in &p.methods {
@@ -3148,7 +3163,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         use Role::*;
         let roles = [
             Owned, MustUse, Scoped, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate,
-            Length, Eq, Ord, Add, Sub, Mul, FromString, Bytes, FromNat, Contains,
+            Length, Eq, Ord, Add, Sub, Mul, FromString, Bytes, FromNat, Contains, Lanes,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).take(roles.len()).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);
@@ -3172,10 +3187,12 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
 
     /// A pass that removes a bounds check reads the shape map; an array row
     /// that resizes and states none makes it forget every length. A copy
-    /// states that it keeps its receiver's positions.
+    /// states that it keeps its receiver's positions, but for one that runs an
+    /// `impl Copy`, which may answer anything.
     #[test]
     fn every_array_resizing_row_states_its_shape_map() {
-        for b in builtins() {
+        let answered = ["@copyParts", "@copyFromParts"];
+        for b in builtins().iter().filter(|b| !answered.contains(&b.name)) {
             let resizes = matches!(b.spec, Some(Spec::Rebuilds | Spec::Removes))
                 && b.sig
                     .as_ref()

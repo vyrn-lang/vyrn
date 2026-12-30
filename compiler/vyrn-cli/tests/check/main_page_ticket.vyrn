@@ -1,0 +1,14 @@
+import { print } from "std/io"
+
+type Ticket = { seat: String }
+
+fn redeem(t: consume Ticket) -> String {
+    return "seat \{t.seat} is taken"
+}
+
+fn main() -> Int64 {
+    let t = Ticket { seat: "12A" }
+    print(redeem(t))
+    print(t.seat)
+    return 0
+}

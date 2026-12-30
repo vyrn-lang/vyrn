@@ -19,6 +19,8 @@ use crate::types::Decls;
 pub struct Owned {
     /// Type key to its flattened `release`, one per `impl Owned for T`.
     impls: HashMap<String, String>,
+    /// Type key to its flattened `copy`, one per `impl Copy for T`.
+    copies: HashMap<String, String>,
     /// Type keys with `impl MustUse for T`, each with whether it copies
     /// ([`Linear::copies`]).
     linear: HashMap<String, bool>,
@@ -30,9 +32,16 @@ pub struct Owned {
     generic: std::collections::HashSet<String>,
 }
 
-/// What a binding of a type needs from its release: whether it owns heap,
-/// the row that makes it linear, and its [`Owned::declared_releases`].
-type NameFacts = (bool, Option<crate::own::Linear>, Vec<String>);
+/// The two walks of a value's parts that run what a type inside declares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Walk {
+    Release,
+    Copy,
+}
+
+/// What a binding of a type needs: whether it owns heap, the row that makes it
+/// linear, its [`Owned::declared_releases`] and its [`Owned::declared_copies`].
+type NameFacts = (bool, Option<crate::own::Linear>, Vec<String>, Vec<String>);
 
 /// [`Owned::name_facts`] of one program's tables by type, indexed by
 /// `params_own`. The caller owns it, so each thread that builds bodies keeps
@@ -41,21 +50,24 @@ pub type NameMemo = [HashMap<Type, NameFacts>; 2];
 
 impl Owned {
     pub fn new(program: &Program) -> Self {
-        let impls = program
-            .impls
-            .iter()
-            .filter(|i| i.protocol == Role::Owned.name())
-            // A generic head is keyed by its type constructor (`Slots`); each
-            // drop site solves the instance from the binding's type.
-            .filter_map(|i| crate::types::type_key(&i.ty))
-            .map(|k| {
-                let m =
-                    crate::types::impl_method_name(Role::Owned.name(), &k, Role::Owned.member(0));
-                (k.into_owned(), m)
-            })
-            .collect();
+        let rows = |role: Role| {
+            (program.impls.iter())
+                .filter(|i| i.protocol == role.name())
+                // The language copies a built-in type itself.
+                .filter(|i| role != Role::Copy || crate::types::built_in_key(&i.ty).is_none())
+                // A generic head is keyed by its type constructor (`Slots`); each
+                // drop or copy solves the instance from the value's type.
+                .filter_map(|i| crate::types::type_key(&i.ty))
+                .map(|k| {
+                    let m = crate::types::impl_method_name(role.name(), &k, role.member(0));
+                    (k.into_owned(), m)
+                })
+                .collect()
+        };
         Owned {
-            impls,
+            impls: rows(Role::Owned),
+            // A built-in type copies as the language says.
+            copies: rows(Role::Copy),
             // Keyed by constructor, so `impl<T> MustUse for Pool<T>` obliges
             // every instance.
             linear: (program.impls.iter())
@@ -86,14 +98,33 @@ impl Owned {
     /// the declarations in place and allocates nothing. A name already on the
     /// walk adds nothing; past sixteen nested names it answers true.
     pub fn may_hold_generic_release(&self, ty: &Type) -> bool {
-        fn go<'t>(o: &'t Owned, ty: &'t Type, up: &mut [&'t str; 16], n_up: usize) -> bool {
+        let generic = |t: &Type| match t {
+            Type::Named(n) | Type::App(Head::Decl(n), _) => self.generic.contains(n.as_str()),
+            _ => false,
+        };
+        !self.generic.is_empty() && self.may_hold(ty, &generic)
+    }
+
+    /// Whether a value of `ty` may hold a function value, as
+    /// [`Owned::may_hold_generic_release`] reads the declarations.
+    pub fn may_hold_function(&self, ty: &Type) -> bool {
+        self.may_hold(ty, &|t| matches!(t, Type::Fn(..)))
+    }
+
+    /// Whether `is` answers true of `ty` or a part of it.
+    fn may_hold(&self, ty: &Type, is: &dyn Fn(&Type) -> bool) -> bool {
+        type Is<'i> = &'i dyn Fn(&Type) -> bool;
+        fn go<'t>(o: &'t Owned, ty: &'t Type, is: Is, up: &mut [&'t str; 16], n_up: usize) -> bool {
             match ty {
-                Type::Named(n) | Type::App(Head::Decl(n), _) if o.generic.contains(n.as_str()) => {
-                    true
-                }
+                _ if is(ty) => true,
+                Type::Union(ms) => ms.iter().any(|t| go(o, t, is, up, n_up)),
                 Type::Named(n) | Type::App(Head::Decl(n), _) => {
                     if let Type::App(_, args) = ty {
-                        if args.iter().filter_map(Arg::ty).any(|a| go(o, a, up, n_up)) {
+                        if args
+                            .iter()
+                            .filter_map(Arg::ty)
+                            .any(|a| go(o, a, is, up, n_up))
+                        {
                             return true;
                         }
                     }
@@ -107,15 +138,17 @@ impl Owned {
                         return true;
                     }
                     up[n_up] = n;
-                    go(o, &d.base, up, n_up + 1)
+                    go(o, &d.base, is, up, n_up + 1)
                 }
-                Type::App(Head::Intrinsic(_), _) => ty.children().any(|t| go(o, t, up, n_up)),
-                Type::Record(fs) => fs.iter().any(|f| go(o, &f.ty, up, n_up)),
-                Type::Enum(vs) => (vs.iter().flat_map(|v| &v.payload)).any(|t| go(o, t, up, n_up)),
+                Type::App(Head::Intrinsic(_), _) => ty.children().any(|t| go(o, t, is, up, n_up)),
+                Type::Record(fs) => fs.iter().any(|f| go(o, &f.ty, is, up, n_up)),
+                Type::Enum(vs) => {
+                    (vs.iter().flat_map(|v| &v.payload)).any(|t| go(o, t, is, up, n_up))
+                }
                 _ => false,
             }
         }
-        !self.generic.is_empty() && go(self, ty, &mut [""; 16], 0)
+        go(self, ty, is, &mut [""; 16], 0)
     }
 
     /// Returns this table with every type parameter owning heap, for judging a
@@ -178,6 +211,22 @@ impl Owned {
             }
             _ => up,
         };
+        // A union holds a value of a case, so it answers the case's own row.
+        if !self.linear.is_empty() {
+            let own = |c: &Type| {
+                self.linear
+                    .contains_key(crate::types::decl_name(c)?)
+                    .then_some(())
+            };
+            let cases = crate::types::cases(ty, &*self.types);
+            if let Some(c) = cases
+                .iter()
+                .flat_map(|c| c.iter())
+                .find(|c| own(c).is_some())
+            {
+                return self.linear_within(c, up, fields);
+            }
+        }
         // A container answers what it holds, and its release releases that,
         // so `drop` discharges each part. A record answers only its own row: a
         // field never makes it must-use. A type parameter answers `None`, so a
@@ -217,8 +266,8 @@ impl Owned {
         &self.types
     }
 
-    /// [`Owned::owns_heap`], [`Owned::linear_kind`] and
-    /// [`Owned::declared_releases`] of `ty`, each walk made once per type and
+    /// [`Owned::owns_heap`], [`Owned::linear_kind`], [`Owned::declared_releases`]
+    /// and [`Owned::declared_copies`] of `ty`, each walk made once per type and
     /// `memo`. `memo` serves this program's tables only.
     pub fn name_facts(&self, ty: &Type, memo: &mut NameMemo) -> NameFacts {
         let memo = &mut memo[usize::from(self.params_own)];
@@ -229,6 +278,7 @@ impl Owned {
             self.owns_heap(ty),
             self.linear_kind(ty),
             self.declared_releases(ty),
+            self.declared_copies(ty),
         );
         memo.insert(ty.clone(), f.clone());
         f
@@ -241,9 +291,7 @@ impl Owned {
         owns_heap_as(ty, &*self.types, self.params_own)
     }
 
-    /// Whether `name` is a declared `release` body. A consume-match inside one
-    /// must not free its payload boxes: the caller of the release walks them
-    /// afterwards.
+    /// Whether `name` is a declared `release` body.
     pub fn is_release_fn(&self, name: &str) -> bool {
         self.impls.values().any(|f| f == name)
     }
@@ -253,46 +301,176 @@ impl Owned {
     /// function value, a lazy value or a stream may hold a value of any type, so
     /// each answers every row.
     pub fn declared_releases(&self, ty: &Type) -> Vec<String> {
-        fn go(o: &Owned, ty: &Type, seen: &mut Vec<String>, out: &mut Vec<String>) {
-            if let Some(f) = crate::types::type_key(ty).and_then(|k| o.impls.get(&*k)) {
-                out.push(f.clone());
-                return;
-            }
-            if let Type::Named(n) | Type::App(Head::Decl(n), _) = ty {
-                if !seen.iter().any(|s| n == s) && o.types.contains_key(n.as_str()) {
-                    seen.push(n.to_string());
-                    go(o, &crate::types::resolved(ty, &*o.types), seen, out);
-                }
-                return;
-            }
-            match ty {
-                Type::Fn(..) | Type::Lazy(_) | Type::App(Head::Intrinsic(Intrinsic::Stream), _) => {
-                    out.extend(o.impls.values().cloned())
-                }
-                Type::App(Head::Intrinsic(_), _) => ty.children().for_each(|t| go(o, t, seen, out)),
-                Type::Record(fs) => fs.iter().for_each(|f| go(o, &f.ty, seen, out)),
-                Type::Enum(vs) => vs
-                    .iter()
-                    .flat_map(|v| &v.payload)
-                    .for_each(|p| go(o, p, seen, out)),
-                _ => {}
-            }
-        }
+        self.bodies(Walk::Release, ty)
+    }
+
+    /// Returns the functions a copy of `ty` runs, sorted: the `copy` of every
+    /// type inside with an `impl Copy` of its own, where the walk stops, and the
+    /// constructor of a type with a rule over such a part, which checks the
+    /// copy. A function value may hold a value of any type, so it answers each.
+    pub fn declared_copies(&self, ty: &Type) -> Vec<String> {
+        self.bodies(Walk::Copy, ty)
+    }
+
+    fn bodies(&self, walk: Walk, ty: &Type) -> Vec<String> {
         let mut out = Vec::new();
-        if !self.impls.is_empty() {
-            go(self, ty, &mut Vec::new(), &mut out);
-        }
+        self.parts(walk, ty, &mut |f, _| out.push(f.to_string()));
         out.sort();
         out.dedup();
         out
     }
 
+    /// Returns the functions `walk` runs on a value of `ty` outside its function
+    /// values, sorted, and the type of each function value inside, whose captures
+    /// say what the walk runs there.
+    pub fn apart(&self, walk: Walk, ty: &Type) -> (Vec<String>, Vec<Type>) {
+        let (mut out, mut values) = (Vec::new(), Vec::new());
+        self.parts(walk, ty, &mut |f, at| match at {
+            Type::Fn(..) if values.contains(at) => {}
+            Type::Fn(..) => values.push(at.clone()),
+            _ => out.push(f.to_string()),
+        });
+        out.sort();
+        out.dedup();
+        (out, values)
+    }
+
+    /// Hands `part` each function `walk` runs on a value of `ty`, with the type
+    /// of the part it runs on.
+    pub fn parts(&self, walk: Walk, ty: &Type, part: &mut dyn FnMut(&str, &Type)) {
+        if !self.table(walk).is_empty() {
+            self.parts_in(walk, ty, &mut Vec::new(), part);
+        }
+    }
+
+    fn table(&self, walk: Walk) -> &HashMap<String, String> {
+        match walk {
+            Walk::Release => &self.impls,
+            Walk::Copy => &self.copies,
+        }
+    }
+
+    /// [`Owned::parts`] past the declared types `seen`, each at its arguments.
+    fn parts_in(
+        &self,
+        walk: Walk,
+        ty: &Type,
+        seen: &mut Vec<Type>,
+        part: &mut dyn FnMut(&str, &Type),
+    ) {
+        if let Some((f, at)) = self.row(walk, ty) {
+            return part(f, at);
+        }
+        if let Type::Named(n) | Type::App(Head::Decl(n), _) = ty {
+            let Some(d) = self.types.get(n.as_str()).filter(|_| !seen.contains(ty)) else {
+                return;
+            };
+            seen.push(ty.clone());
+            let mut found = false;
+            let mut part_of = |f: &str, t: &Type| {
+                found = true;
+                part(f, t)
+            };
+            // A union stores the fields of the case it holds, which each walk
+            // reads as a value of that case.
+            match crate::types::cases(ty, &*self.types) {
+                Some(cases) => {
+                    for c in cases.iter() {
+                        self.parts_in(walk, c, seen, &mut part_of);
+                    }
+                }
+                None => {
+                    let base = crate::types::resolved(ty, &*self.types);
+                    self.parts_in(walk, &base, seen, &mut part_of);
+                }
+            }
+            if found && walk == Walk::Copy && d.predicate.is_some() {
+                part(&crate::ctor::ctor_name(n), ty);
+            }
+            return;
+        }
+        // A copy of a lazy value names the same value.
+        let any = match ty {
+            Type::Fn(..) => true,
+            Type::Lazy(_) | Type::App(Head::Intrinsic(Intrinsic::Stream), _) => {
+                walk == Walk::Release
+            }
+            _ => false,
+        };
+        if any {
+            return self.table(walk).values().for_each(|f| part(f, ty));
+        }
+        let mut deeper = |t: &Type| self.parts_in(walk, t, seen, part);
+        match ty {
+            Type::App(Head::Intrinsic(_), _) => ty.children().for_each(deeper),
+            Type::Record(fs) => fs.iter().for_each(|f| deeper(&f.ty)),
+            Type::Enum(vs) => vs.iter().flat_map(|v| &v.payload).for_each(deeper),
+            _ => {}
+        }
+    }
+
+    /// Returns the function `ty` itself declares for `walk`, with the type that
+    /// declares it. `type A = B` names `B`'s values, so it answers with `B`'s.
+    pub fn row<'t>(&'t self, walk: Walk, ty: &'t Type) -> Option<(&'t str, &'t Type)> {
+        let table = self.table(walk);
+        if table.is_empty() {
+            return None;
+        }
+        let mut ty = ty;
+        for _ in 0..=self.types.len() {
+            if let Some(f) = crate::types::type_key(ty).and_then(|k| table.get(&*k)) {
+                return Some((f, ty));
+            }
+            let Type::Named(n) = ty else { return None };
+            ty = &self.types.get(n.as_str())?.base;
+        }
+        None
+    }
+
+    /// Whether the program declares a release at all.
+    pub fn releases_any(&self) -> bool {
+        !self.impls.is_empty()
+    }
+
+    /// [`uncopied`] by this table's impls.
+    pub fn uncopied(&self, ty: &Type) -> Option<Type> {
+        let declares = |r: Role, k: &str| match r {
+            Role::Copy => self.copies.contains_key(k),
+            _ => self.impls.contains_key(k),
+        };
+        uncopied(ty, &*self.types, &declares)
+    }
+
+    /// Whether a copy of `ty` runs a function the program declares
+    /// ([`Owned::declared_copies`]).
+    pub fn runs_copy(&self, ty: &Type) -> bool {
+        let mut any = false;
+        self.parts(Walk::Copy, ty, &mut |_, _| any = true);
+        any
+    }
+
     /// Returns `ty` when it declares its release in a module other than
-    /// `module`: a body of `module` cannot take a value of it apart.
+    /// `module`, or its first case that does: a body of `module` cannot take a
+    /// value of it apart.
     pub fn released_elsewhere(&self, ty: &Type, module: Option<&str>) -> Option<Type> {
-        let k = self.declares_release(ty)?;
-        let home = self.types.get(k).map(|d| d.module.as_deref());
-        (home != Some(module)).then(|| ty.clone())
+        self.released_whole(ty, &|t| {
+            let home = crate::types::decl_name(t).and_then(|k| self.types.get(k));
+            home.map(|d| d.module.as_deref()) != Some(module)
+        })
+    }
+
+    /// Returns `ty` when it declares its release, or the first case of the union
+    /// `ty` that does, among those `wanted`. A pattern on `ty` takes a value of
+    /// that type apart.
+    pub fn released_whole(&self, ty: &Type, wanted: &dyn Fn(&Type) -> bool) -> Option<Type> {
+        if self.impls.is_empty() {
+            return None;
+        }
+        let own = |t: &Type| {
+            let (_, at) = self.row(Walk::Release, t)?;
+            wanted(at).then(|| at.clone())
+        };
+        own(ty).or_else(|| crate::types::cases(ty, &*self.types)?.iter().find_map(own))
     }
 
     /// Returns the key of `ty` when it declares its release by `impl Owned`.
@@ -307,8 +485,8 @@ impl Owned {
     /// Returns the declared `release` row of `ty`, which [`Owned::release_kind`]
     /// tries first. It resolves nothing, so its cost does not grow with `ty`.
     fn declared_release(&self, ty: &Type) -> Option<DropKind> {
-        let f = crate::types::type_key(ty).and_then(|k| self.impls.get(&*k))?;
-        Some(DropKind::Release(f.clone(), ty.clone()))
+        let (f, at) = self.row(Walk::Release, ty)?;
+        Some(DropKind::Release(f.to_string(), at.clone()))
     }
 
     /// Returns how a value of `ty` is reclaimed, or `None` when it owns no heap.
@@ -326,6 +504,11 @@ impl Owned {
         if let Some(r) = self.declared_release(ty) {
             return Some(r);
         }
+        // The walk calls the release of the case a union holds, and only the
+        // union's name tells the case.
+        if self.released_whole(ty, &|_| true).is_some() {
+            return Some(DropKind::Deep(ty.clone()));
+        }
         let here;
         let up = match ty {
             Type::Named(n) | Type::App(Head::Decl(n), _) => {
@@ -338,40 +521,41 @@ impl Owned {
             _ => up,
         };
         let part = |e: &Type| self.kind_within(e, up).is_some();
-        let kind = match crate::types::represented(ty, &*self.types).into_owned() {
+        // Every value a function makes is asked, and most own no heap, so the type
+        // is copied only for a walk that keeps it.
+        let t = crate::types::represented(ty, &*self.types);
+        let deep = || Some(DropKind::Deep(t.clone().into_owned()));
+        match &*t {
             // An array owns its elements (every route into one is a store), so
             // an element with a row makes it `Deep`, the release walk. A
             // `Param` element is `Deep` too: the emitters substitute the
             // instance before walking.
-            t if t.array_of().is_some() => {
-                let e = t.array_of().expect("an array");
+            t if let Some(e) = t.array_of() => {
                 let param = matches!(
                     &*crate::types::resolved(e, &*self.types),
                     Type::Param(_) | Type::App(Head::Param(_), _)
                 );
-                Some(if part(e) || param {
-                    DropKind::Deep(t)
+                if part(e) || param {
+                    deep()
                 } else {
-                    DropKind::FreeArr
-                })
+                    Some(DropKind::FreeArr)
+                }
             }
             // The same recursion over a `SmallArray`'s slots and a `Map`'s keys
             // and values.
             t @ Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) => {
-                Some(if t.children().any(|e| part(e)) {
-                    DropKind::Deep(t)
+                if t.children().any(|e| part(e)) {
+                    deep()
                 } else {
-                    DropKind::FreeSmallArr
-                })
+                    Some(DropKind::FreeSmallArr)
+                }
             }
-            t if t.map_of().is_some() => {
-                let (k, v) = t.map_of().expect("a map");
-                let deep = part(k) || part(v);
-                Some(if deep {
-                    DropKind::Deep(t)
+            t if let Some((k, v)) = t.map_of() => {
+                if part(k) || part(v) {
+                    deep()
                 } else {
-                    DropKind::FreeMap
-                })
+                    Some(DropKind::FreeMap)
+                }
             }
             // A stream's `Owned` release is intrinsic: it closes the stream.
             Type::App(Head::Intrinsic(Intrinsic::Stream), _) => Some(DropKind::CloseStream),
@@ -388,12 +572,12 @@ impl Owned {
             | Type::Err => None,
             // A function value's capture block is one allocation, and its
             // release walks the captures the tag names (`lower_fnval_free`).
-            t @ Type::Fn(..) => Some(DropKind::Deep(t)),
+            Type::Fn(..) => deep(),
             // An aggregate owns its places (a store into one is a move), so
             // releasing it releases them. `Option` and `Result` resolve to
             // enums and take this arm.
             t @ (Type::Record(_) | Type::Enum(_) | Type::App(Head::Intrinsic(_), _)) => {
-                owns_heap(&t, &*self.types).then_some(DropKind::Deep(t))
+                owns_heap(t, &*self.types).then(deep).flatten()
             }
             // `resolve` answers `lazy T` as `fn() -> T`; this is its
             // depth-limited fallback.
@@ -410,45 +594,63 @@ impl Owned {
             | Type::Order(_)
             | Type::Named(_)
             | Type::App(Head::Decl(_) | Head::Param(_), _) => None,
-        };
-        kind
+        }
     }
 }
 
-/// Returns the name of a type `ty` reaches from itself, if any. A structural
-/// walk such as `copy` has no bottom there, so a caller refuses the type by name
-/// instead of overflowing the stack; the type declares its own `Copy`.
-pub fn self_referring(ty: &Type, types: &dyn Decls) -> Option<String> {
-    fn go(ty: &Type, types: &dyn Decls, seen: &mut Vec<String>) -> Option<String> {
-        if let Type::Named(n) | Type::App(Head::Decl(n), _) = ty {
-            if seen.iter().any(|s| s == n) {
-                return Some(n.to_string());
-            }
-            if types.decl(n).is_none() {
+/// The first type in `ty`, itself or a part, that has a release and no copy: it
+/// declares `impl Owned`, or its home does, without `impl Copy`. A copy of `ty`
+/// would release what it holds twice. A type with an `impl Copy` is copied by
+/// it, whatever it holds. `declares` answers whether the program's impl of a
+/// role is keyed by a type's key. Do not bound the depth; the refusal has no
+/// bound. A declared type answers its key as a named type, so a sentence spells
+/// it as its module wrote it.
+pub fn uncopied(
+    ty: &Type,
+    types: &dyn Decls,
+    declares: &dyn Fn(Role, &str) -> bool,
+) -> Option<Type> {
+    fn go(
+        ty: &Type,
+        types: &dyn Decls,
+        declares: &dyn Fn(Role, &str) -> bool,
+        seen: &mut Vec<Type>,
+    ) -> Option<Type> {
+        if let Some(k) = crate::types::type_key(ty) {
+            if declares(Role::Copy, &k) {
                 return None;
             }
-            // A name that resolves to itself (`String`) is a leaf.
-            let resolved = crate::types::resolved(ty, types);
-            if *resolved == *ty {
-                return None;
+            if declares(Role::Owned, &k) {
+                return Some(ty.clone());
             }
-            seen.push(n.to_string());
-            let r = go(&resolved, types, seen);
-            seen.pop();
-            return r;
         }
-        let mut deeper = |t: &Type| go(t, types, seen);
-        match ty {
-            Type::App(Head::Intrinsic(_), _) => ty.children().find_map(deeper),
+        // Only a declaration can close a cycle. It is met at its arguments: a
+        // bare constructor would let `Option<Int64>` mask `Option<Ring>`.
+        if matches!(ty, Type::Named(_) | Type::App(Head::Decl(_), _)) {
+            if seen.contains(ty) {
+                return None;
+            }
+            seen.push(ty.clone());
+        }
+        // A union's copy reads what it holds as a value of the case.
+        if let Some(cases) = crate::types::cases(ty, types) {
+            return cases.iter().find_map(|c| go(c, types, declares, seen));
+        }
+        let base = crate::types::resolved(ty, types);
+        let home = |r: Role| crate::prelude::built_in(r.name(), &base);
+        if home(Role::Owned) && !home(Role::Copy) {
+            return Some(ty.clone());
+        }
+        let mut deeper = |t: &Type| go(t, types, declares, seen);
+        match &*base {
             Type::Lazy(t) => deeper(t),
-            Type::Record(fs) => fs.iter().find_map(|f| go(&f.ty, types, seen)),
-            Type::Enum(vs) => vs
-                .iter()
-                .find_map(|v| v.payload.iter().find_map(|p| go(p, types, seen))),
+            Type::App(Head::Intrinsic(_), _) => base.children().find_map(deeper),
+            Type::Record(fs) => fs.iter().find_map(|f| deeper(&f.ty)),
+            Type::Enum(vs) => vs.iter().flat_map(|v| &v.payload).find_map(deeper),
             _ => None,
         }
     }
-    go(ty, types, &mut Vec::new())
+    go(ty, types, declares, &mut Vec::new())
 }
 
 /// Whether a value of `ty` transitively owns heap or a value whose type says
@@ -476,11 +678,25 @@ fn owns_heap_as(ty: &Type, types: &dyn Decls, params_own: bool) -> bool {
             };
             // What its `release` ends counts as heap: a file, a socket or a C
             // handle in a number.
-            if d.released {
+            let released = |m: &Type| {
+                let d = crate::types::decl_name(m).and_then(|n| types.decl(n));
+                d.is_some_and(|d| d.released)
+            };
+            if d.released
+                || types
+                    .joined(d)
+                    .is_some_and(|c| c.members.iter().any(released))
+            {
                 return true;
             }
             seen.push(n.to_string());
-            let r = go(&crate::types::resolved(ty, types), types, seen, params_own);
+            // `type A = B` names `B`'s values, which `B`'s own `release` ends.
+            let r = match (ty, &d.base) {
+                (Type::Named(_), b @ (Type::Named(_) | Type::App(Head::Decl(_), _))) => {
+                    go(b, types, seen, params_own)
+                }
+                _ => go(&crate::types::resolved(ty, types), types, seen, params_own),
+            };
             seen.pop();
             return r;
         }
@@ -541,6 +757,8 @@ pub fn hole_walk(
         if let Some(t) = proto.released_elsewhere(&cur, module) {
             return Err(Some(t));
         }
+        // The chain goes on under the case `seg` names, whose release
+        // [`Owned::released_elsewhere`] asked with the union's.
         let next = match &*crate::types::resolved(&cur, &*proto.types) {
             Type::Record(fields) => fields.iter().find(|f| f.name == seg).map(|f| f.ty.clone()),
             Type::Enum(vs) => segs.next().and_then(|i| {
@@ -553,6 +771,10 @@ pub fn hole_walk(
     }
     Ok(())
 }
+
+/// The hole of a value whose parts all live on in another, none of which has to
+/// own heap: its own release does not run.
+pub const APART: &str = "*";
 
 /// Returns the holes inside field `name`, with its hop removed: `head.err`
 /// becomes `err`, and a sibling's hole is dropped.
@@ -776,6 +998,7 @@ mod tests {
             "Tree".to_string(),
             TypeDecl {
                 proved: false,
+                type_bounds: Default::default(),
                 written: None,
                 sum: None,
                 released: false,

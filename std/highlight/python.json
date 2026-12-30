@@ -1,0 +1,78 @@
+{
+  "names": ["python", "py"],
+  "files": ["py", "pyi"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "numbers": true,
+      "called": "function",
+      "capital": "type",
+      "built": "type",
+      "member": "property",
+      "words": {
+        "keyword": "and as assert async await break case class continue def del elif else except finally for from global if import in is lambda match nonlocal not or pass raise return try while with yield",
+        "number": "True False None",
+        "parameter": "self cls",
+        "type": "bool bytes dict float int list object set str tuple"
+      },
+      "rules": [
+        { "text": "#", "to": "text/line" },
+        { "text": "\"", "to": "text/string" },
+        { "text": "'", "to": "text/quoted" },
+        { "text": "\"\"\"", "to": "text/triple" },
+        { "text": "'''", "to": "triple1" },
+        { "text": "@", "when": "first", "paint": "function", "name": "function" },
+        { "text": "{", "to": "braces" },
+        { "text": "f\"", "to": "formatted" },
+        { "text": "f'", "to": "formatted1" },
+        { "text": "f\"\"\"", "to": "formatted3" },
+        { "text": "f'''", "to": "formatted4" },
+        { "text": "F\"", "to": "formatted" },
+        { "text": "F'", "to": "formatted1" },
+        { "text": "F\"\"\"", "to": "formatted3" },
+        { "text": "F'''", "to": "formatted4" }
+      ]
+    },
+    "braces": { "like": "code", "rules": [{"text": "}", "back": true}] },
+    "hole": { "like": "code", "rules": [{"text": "}", "paint": "mark", "back": true}] },
+    "triple1": { "paint": "string", "escape": "\\", "rules": [{"text": "'''", "back": true}] },
+    "formatted": {
+      "paint": "string",
+      "escape": "\\",
+      "line": true,
+      "rules": [
+        { "text": "\"", "back": true },
+        { "text": "{{", "paint": "escape" },
+        { "text": "{", "paint": "mark", "to": "hole" }
+      ]
+    },
+    "formatted1": {
+      "paint": "string",
+      "escape": "\\",
+      "line": true,
+      "rules": [
+        { "text": "'", "back": true },
+        { "text": "{{", "paint": "escape" },
+        { "text": "{", "paint": "mark", "to": "hole" }
+      ]
+    },
+    "formatted3": {
+      "paint": "string",
+      "escape": "\\",
+      "rules": [
+        { "text": "\"\"\"", "back": true },
+        { "text": "{{", "paint": "escape" },
+        { "text": "{", "paint": "mark", "to": "hole" }
+      ]
+    },
+    "formatted4": {
+      "paint": "string",
+      "escape": "\\",
+      "rules": [
+        { "text": "'''", "back": true },
+        { "text": "{{", "paint": "escape" },
+        { "text": "{", "paint": "mark", "to": "hole" }
+      ]
+    }
+  }
+}

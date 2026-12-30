@@ -10,7 +10,7 @@ pre.code {
 }
 pre.code::-webkit-scrollbar { display: none; }
 .docs .band > div > pre.code { white-space: pre-wrap; overflow-wrap: anywhere; }
-.docs .band > div > :is(pre.code, .plate) + p { margin-top: var(--s2); }
+.docs .band > div > :is(pre.code, .plate, .scroller) + p { margin-top: var(--s2); }
 .plate pre.code { margin: 0; border: 0; background: transparent; }
 
 .k { color: var(--syn-kw); }
@@ -20,13 +20,20 @@ pre.code::-webkit-scrollbar { display: none; }
 .c { color: var(--syn-com); font-style: italic; }
 .t { color: var(--syn-type); font-weight: 600; }
 .n { color: var(--syn-num); }
-.f { font-weight: 600; }
+.f { color: var(--syn-fn); font-weight: 600; }
+/* What a name resolves to, which the playground's editor asks the compiler: a module, a parameter, a field, and a
+   binding that can change. */
+.vo { color: var(--syn-type); }
+.vp { color: var(--syn-param); }
+.vd { color: var(--syn-field); }
+.vm { text-decoration: underline 1px color-mix(in oklab, currentColor 45%, transparent); text-underline-offset: 3px; }
 
 .out {
   margin: var(--s2) 0 0;
   padding: var(--s2);
   border-left: 2px solid color-mix(in oklab, var(--accent) 45%, transparent);
   font: var(--t-code-s)/1.5 var(--mono);
+  font-variant-ligatures: none;
   color: var(--muted);
   white-space: pre-wrap;
   overflow-x: auto;

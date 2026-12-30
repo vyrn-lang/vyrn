@@ -1,0 +1,11 @@
+// A sum of floats depends on the order it is added in.
+
+import { Cpu, Kernels } from "std/kernels"
+
+fn main() -> Int64 {
+    let mut sum = 0.0
+    parallel i in Cpu.threads().lanes(3) {
+        sum += Float64(i)
+    }
+    return if sum > 1.0 { 1 } else { 0 }
+}

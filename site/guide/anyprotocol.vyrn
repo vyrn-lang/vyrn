@@ -1,0 +1,29 @@
+import { print } from "std/io"
+
+protocol Widget {
+    fn draw(self) -> String
+}
+
+type Button = { label: String }
+
+type Bar = { done: Int64 }
+
+impl Widget for Button {
+    fn draw(self) -> String {
+        return "[ \{self.label} ]"
+    }
+}
+
+impl Widget for Bar {
+    fn draw(self) -> String {
+        return "#".repeat(self.done)
+    }
+}
+
+fn main() -> Int64 {
+    let page: Array<any Widget> = [Button { label: "Save" }, Bar { done: 5 }]
+    for w in page {
+        print(w.draw())
+    }
+    return 0
+}

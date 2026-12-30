@@ -16,6 +16,7 @@ use crate::lexer::{Hole, Spelling, Tok, Token};
 use crate::patterns::{self, Pat, Written};
 use crate::recognizer::{self, Cx, Event, HoleRun, Kind, Run, View};
 use crate::rules::{rule, Rule};
+use crate::vector;
 use std::collections::HashSet;
 
 /// Whether `name` in a contract member's type is an implicit type parameter:
@@ -131,25 +132,35 @@ impl Skimmed {
     /// of a language type's `impl` ([`crate::prelude::TYPE_HOME_FNS`],
     /// [`crate::prelude::TYPE_HOME_BUILT_FNS`]) it calls after a `.`, as a
     /// dot call or a `T.f` call does. A field of its name (`bd.fold`) is no
-    /// call, so it is no `.f`.
+    /// call, so it is no `.f`. Where the receiver's spelling fixes its type `T`
+    /// and `T`'s own `impl` declares `f`, it is `T.f`: `T` itself, and `self`
+    /// in an `impl` of `T`.
     pub fn idents(&self) -> HashSet<String> {
-        let mut tokens = (self.bodies.iter())
-            .flat_map(|(_, _, range, _)| &self.tokens[range.clone()])
-            .peekable();
         let homes = crate::prelude::TYPE_HOME_FNS
             .iter()
             .chain(crate::prelude::TYPE_HOME_BUILT_FNS);
         let home_fn = |s: &str| homes.clone().any(|(_, f)| *f == s);
-        let mut dot = false;
         let mut out = HashSet::new();
         let mut buf = String::new();
-        while let Some(t) = tokens.next() {
-            if let Tok::Ident(s) = &t.tok {
-                let call = tokens
-                    .peek()
-                    .is_some_and(|n| matches!(n.tok, Tok::LParen | Tok::Lt));
-                if dot && call && home_fn(s) {
+        for (_, _, range, head) in &self.bodies {
+            let tokens = &self.tokens[range.clone()];
+            let of = std::cell::OnceCell::new();
+            for (i, t) in tokens.iter().enumerate() {
+                let Tok::Ident(s) = &t.tok else { continue };
+                let before = |n: usize| i.checked_sub(n).map(|j| &tokens[j].tok);
+                let call =
+                    (tokens.get(i + 1)).is_some_and(|n| matches!(n.tok, Tok::LParen | Tok::Lt));
+                if before(1) == Some(&Tok::Dot) && call && home_fn(s) {
+                    let ty = match before(2) {
+                        Some(Tok::Ident(r)) if before(3) != Some(&Tok::Dot) => match &**r {
+                            "self" => *of.get_or_init(|| self.impl_of((*head)?)),
+                            r => Some(r),
+                        },
+                        _ => None,
+                    };
+                    let rows = crate::prelude::TYPE_HOME_FNS;
                     buf.clear();
+                    buf.push_str(ty.filter(|t| rows.contains(&(*t, &**s))).unwrap_or(""));
                     buf.push('.');
                     buf.push_str(s);
                     if !out.contains(&buf) {
@@ -160,9 +171,26 @@ impl Skimmed {
                     out.insert(s.to_string());
                 }
             }
-            dot = t.tok == Tok::Dot;
         }
         out
+    }
+
+    /// The name of the type the impl block of `head` ([`Skimmed::head`]) is
+    /// for: the last name outside every `<..>` between its `impl` and its `{`.
+    fn impl_of(&self, head: ((usize, usize), (usize, usize))) -> Option<&str> {
+        let at = |p: (usize, usize)| self.tokens.partition_point(|t| (t.line, t.col) < p);
+        let mut depth = 0i32;
+        let mut of = None;
+        for t in &self.tokens[at(head.0)..at(head.1)] {
+            match &t.tok {
+                Tok::Lt => depth += 1,
+                Tok::Gt => depth -= 1,
+                Tok::Shr => depth -= 2,
+                Tok::Ident(s) if depth == 0 => of = Some(&**s),
+                _ => {}
+            }
+        }
+        of
     }
 
     /// The method-form names the module answers to, which [`body`] reads.
@@ -442,7 +470,7 @@ pub(crate) fn stored_op(tok: &Tok) -> Option<BinOp> {
 /// _ => { B } }`, which [`Expr::as_if_let`] reads back.
 /// `then` and `els` come with the cases each holds, and `cases` is
 /// the count [`patterns::Arms::finish`] adds to.
-fn if_let(
+pub(crate) fn if_let(
     pat: Written,
     scrutinee: Expr,
     (then, in_then): (Block, usize),
@@ -567,9 +595,14 @@ pub fn store_target(e: &Expr) -> Option<(Id, String, Vec<Step>, Step)> {
 pub fn place_steps(e: &Expr) -> Option<(Id, &str, Vec<At<'_>>)> {
     match e {
         Expr::Var { name, id, .. } => Some((Id::at(id.col()), name, Vec::new())),
-        Expr::Field { expr, field, .. } => {
+        Expr::Field {
+            expr,
+            field,
+            id: at,
+            ..
+        } => {
             let (id, name, mut path) = place_steps(expr)?;
-            path.push(At::Field(field));
+            path.push(At::Field(field, Id::at(at.col())));
             Some((id, name, path))
         }
         Expr::Call { name, args, .. }
@@ -581,6 +614,12 @@ pub fn place_steps(e: &Expr) -> Option<(Id, &str, Vec<At<'_>>)> {
         }
         _ => None,
     }
+}
+
+/// The place `a[k]` of `a[k] ?? d`, where a statement that reads the value and
+/// writes another stores it: `(a[k] ?? d) += v` is `a[k] = (a[k] ?? d) + v`.
+fn or_default(e: &Expr) -> Option<&Expr> {
+    (e.as_or_default()).filter(|e| matches!(store_target(e), Some((.., Step::Index(_)))))
 }
 
 /// What an expression before a `=` is to a statement.
@@ -598,8 +637,19 @@ pub(crate) enum StoreShape {
 /// Reads the expression at event `open` and returns its [`StoreShape`]. The shape
 /// is read before the value parses, so an unreachable target gets its own refusal,
 /// not an error from the right side.
-pub(crate) fn store_shape(view: View<'_>, open: usize, answers: &HashSet<String>) -> StoreShape {
+///
+/// `applies` says that the token is an operator's, `+=`, whose target may be
+/// `a[k] ?? d` ([`or_default`]).
+pub(crate) fn store_shape(
+    view: View<'_>,
+    open: usize,
+    applies: bool,
+    answers: &HashSet<String>,
+) -> StoreShape {
     let e = Build::read(view, open, answers).expr();
+    if applies && or_default(&e).is_some() {
+        return StoreShape::Place;
+    }
     let (mut under, mut fields) = (&e, 0);
     while let Expr::Field { expr, .. } = under {
         (under, fields) = (expr, fields + 1);
@@ -635,7 +685,8 @@ pub(crate) fn push_has_place(view: View<'_>, open: usize, answers: &HashSet<Stri
 /// is discarded, or the push lands on a copy. `sq.push(v)` is
 /// `sq = @push(sq, v)`, `r.f.push(v)` is `r.f = @push(r.f, v)`,
 /// `a[i].f.push(v)` is `a[i].f = @push(a[i].f, v)`; [`hoist_operands`] keeps an
-/// index that calls to one evaluation. `pop`, `swapRemove` and `remove` return
+/// index that calls to one evaluation. `(a[k] ?? d).push(v)` is
+/// `a[k] = @push(a[k] ?? d, v)` ([`or_default`]). `pop`, `swapRemove` and `remove` return
 /// a value and mutate, so they stay calls over their place. `None` where `e` is
 /// no rebuild call over a variable, a field or an element of one.
 fn write_back(e: &mut Expr) -> Option<&mut Expr> {
@@ -651,7 +702,11 @@ fn write_back(e: &mut Expr) -> Option<&mut Expr> {
     }
     match e {
         Expr::Call { name, args, .. } if crate::prelude::rebuilds(name) => {
-            args.first_mut().filter(|place| has_root(place))
+            let recv = args.first_mut()?;
+            if or_default(recv).is_some() {
+                return recv.as_or_default_mut();
+            }
+            Some(recv).filter(|place| has_root(place))
         }
         _ => None,
     }
@@ -708,24 +763,29 @@ fn applied(op: BinOp, place: Expr, value: Expr, line: usize) -> Expr {
 
 /// Binds each operand of an index in the place `e` that a second reading would
 /// evaluate again, root first, so `xs[next()] += 1` calls `next` once: `e`
-/// reads the name, which `once` binds. A name, a field of one and a constant
-/// stay as written.
-fn hoist_operands(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) {
+/// reads the name, which `once` binds. A constant stays as written, and so do a
+/// name and a field of one, unless an index after it is bound (`later`): in
+/// `g[k][next()] += 1`, `next` may change `k`.
+fn hoist_operands(e: &mut Expr, later: bool, line: usize, once: &mut Vec<Stmt>) {
+    fn constant(e: &Expr) -> bool {
+        matches!(e, Expr::Int(..) | Expr::Str(..) | Expr::Byte(..))
+    }
     fn still(e: &Expr) -> bool {
         match e {
-            Expr::Var { .. } | Expr::Int(..) | Expr::Str(..) | Expr::Byte(..) => true,
+            Expr::Var { .. } => true,
             Expr::Field { expr, .. } => still(expr),
-            _ => false,
+            _ => constant(e),
         }
     }
     match e {
-        Expr::Field { expr, .. } => hoist_operands(expr, line, once),
+        Expr::Field { expr, .. } => hoist_operands(expr, later, line, once),
         Expr::Call { args, .. } => {
             let [root, index] = &mut args[..] else { return };
-            hoist_operands(root, line, once);
-            if !still(index) {
+            let later_or_here = later || !still(index);
+            hoist_operands(root, later_or_here, line, once);
+            if later_or_here && !constant(index) {
                 // No name a source spells, and one per place, line and operand.
-                let name = format!("@at{line}_{}", once.len());
+                let name = format!("{}at{line}_{}", crate::project::OPERAND, once.len());
                 let read = Expr::var(&name, line);
                 once.push(Stmt::let_(name, std::mem::replace(index, read), line));
             }
@@ -739,12 +799,13 @@ fn hoist_operands(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) {
 /// untouched, where `e` is no such call.
 fn stored(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) -> Option<Stmt> {
     let place = write_back(e)?;
-    hoist_operands(place, line, once);
+    hoist_operands(place, false, line, once);
     let step = store_target(place);
     let root = match place {
         Expr::Var { name, id, .. } => Some((name.clone(), Id::at(id.col()))),
         _ => None,
     };
+    take_or_default(e);
     let value = std::mem::replace(e, Expr::Bool(false, Id::NEW));
     Some(match (step, root) {
         (Some((id, name, base, leaf)), _) => Stmt::Store {
@@ -765,6 +826,23 @@ fn stored(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) -> Option<Stmt> {
             }
         }
     })
+}
+
+/// Makes the receiver `a[k] ?? d` of the [`write_back`] call `e` take the entry
+/// out of its place, which the store of the call's result fills.
+fn take_or_default(e: &mut Expr) {
+    let Expr::Call { args, .. } = e else { return };
+    let Some(place) = args.first_mut().and_then(Expr::as_or_default_mut) else {
+        return;
+    };
+    let line = place.line();
+    let entry = Box::new(std::mem::replace(place, Expr::Bool(false, Id::NEW)));
+    let id = Id::NEW;
+    *place = Expr::Consume {
+        place: entry,
+        line,
+        id,
+    };
 }
 
 /// Whether `await` and the postfix chain at event `open` mark a call, under any
@@ -850,11 +928,13 @@ fn build(
         lemmas: Vec::new(),
         theorem_imports: Default::default(),
         logic: None,
-        run_queue: None,
+        instance_state: std::sync::Arc::default(),
         log_level: DEFAULT_LOG_LEVEL,
         log_sink: LogSink::Stderr,
         // The loader fills this once every module is linked.
         surface_shadows: std::collections::HashSet::new(),
+        keyed: false,
+        words: Vec::new(),
         host: Host::default(),
         module_hashes: std::collections::BTreeMap::new(),
         units: 0,
@@ -868,6 +948,7 @@ fn build(
         given: Default::default(),
         session: Default::default(),
         lazy: None,
+        entered: Box::default(),
         seen: Default::default(),
         unclosed: Default::default(),
         islands: Default::default(),
@@ -882,6 +963,8 @@ fn build(
         b.at += 1;
     }
     std::mem::take(&mut b.consts).release();
+    program.keyed = b.keyed;
+    program.words = b.words;
     (program, bodies)
 }
 
@@ -902,6 +985,15 @@ enum Src<'a> {
     Take(&'a mut [Token], &'a mut [HoleRun]),
 }
 
+/// [`vector::call`] where the first argument, which goes, is the type `Simd`.
+fn vector_fn(args: &mut Vec<Expr>, name: &str) -> Option<String> {
+    if !matches!(args.first(), Some(Expr::Var { name, .. }) if name == "Simd") {
+        return None;
+    }
+    args.remove(0);
+    Some(vector::call(args, name))
+}
+
 /// A read of [`Event`]s into the tree. The cursor is `at`.
 struct Build<'a> {
     src: Src<'a>,
@@ -916,6 +1008,8 @@ struct Build<'a> {
     /// record, drained into synthetic validated types named `Decl.field`. `None`
     /// outside a type declaration.
     field_preds: Option<Vec<(String, Expr)>>,
+    /// Whether the expression being read is a clause ([`Build::condition`]).
+    in_clause: bool,
     /// The annotations on a `type` declaration's fields and variants, in source
     /// order, drained into its [`TypeDecl::annotations`].
     member_anns: Vec<Annotation>,
@@ -938,6 +1032,10 @@ struct Build<'a> {
     /// member of a type one's bound. A declaration pushes its binder's and
     /// truncates them as it closes.
     consts: Params,
+    /// [`Program::keyed`].
+    keyed: bool,
+    /// [`Program::words`].
+    words: Vec<(usize, usize)>,
 }
 
 /// The parameters [`Build::consts`] holds: each name's span in one buffer, so
@@ -1002,6 +1100,7 @@ struct TypeParts {
     line: usize,
     name: String,
     type_params: Vec<TypeParam>,
+    type_bounds: crate::ast::Bounds,
     base: Type,
     predicate: Option<Expr>,
     preds: Vec<(String, Expr)>,
@@ -1062,6 +1161,7 @@ impl<'a> Build<'a> {
             answers,
             aliases: Default::default(),
             field_preds: None,
+            in_clause: false,
             member_anns: Vec::new(),
             defaults: Vec::new(),
             member_docs: Vec::new(),
@@ -1069,6 +1169,8 @@ impl<'a> Build<'a> {
             extra_stmts: Vec::new(),
             cases: 0,
             consts: Params::lease(),
+            keyed: false,
+            words: Vec::new(),
         }
     }
 
@@ -1081,6 +1183,7 @@ impl<'a> Build<'a> {
             answers,
             aliases: Default::default(),
             field_preds: None,
+            in_clause: false,
             member_anns: Vec::new(),
             defaults: Vec::new(),
             member_docs: Vec::new(),
@@ -1088,6 +1191,8 @@ impl<'a> Build<'a> {
             extra_stmts: Vec::new(),
             cases: 0,
             consts: Params::default(),
+            keyed: false,
+            words: Vec::new(),
         }
     }
 
@@ -1161,7 +1266,17 @@ impl<'a> Build<'a> {
             }
             self.eat(&Tok::FatArrow);
         }
-        (bounds, Some(self.expr()))
+        (bounds, Some(self.condition()))
+    }
+
+    /// The expression of a function's, a parameter's, a `let`'s or a loop's `where`.
+    /// Its words are calls no program can spell ([`crate::core::check::word`]), so no
+    /// pass takes one for a call of a declared function of that name.
+    fn condition(&mut self) -> Expr {
+        self.in_clause = true;
+        let e = self.expr();
+        self.in_clause = false;
+        e
     }
 
     /// The token the event after the next consumed, as [`Self::peek`].
@@ -1695,7 +1810,8 @@ impl<'a> Build<'a> {
             } else {
                 Type::Unit
             };
-            let clause = self.eat(&Tok::Where).then(|| self.expr());
+            let clause = self.eat(&Tok::Where).then(|| self.condition());
+            let effects = self.effects().unwrap_or_default();
             self.eat_semi();
             self.consts.close(mark);
             let mut sig = MethodSig {
@@ -1711,6 +1827,7 @@ impl<'a> Build<'a> {
                 ret,
                 result_cap,
                 clause,
+                effects,
                 line: mline,
             };
             // `Self<A>` applies the constructor an impl names.
@@ -2053,6 +2170,7 @@ impl<'a> Build<'a> {
             places,
             proofs,
             derived: false,
+            implied: false,
             module: None,
             line,
             col,
@@ -2160,6 +2278,7 @@ impl<'a> Build<'a> {
         } else {
             (Type::Unit, None, Default::default())
         };
+        let effects = self.effects().unwrap_or_default();
         let body = match intrinsic {
             true => {
                 self.eat_semi();
@@ -2194,7 +2313,7 @@ impl<'a> Build<'a> {
                 is_mut: false,
                 caller_line: false,
                 is_intrinsic: intrinsic,
-                effects: Vec::new(),
+                effects,
                 proof: Vec::new(),
                 annotations: Vec::new(),
                 rules: None,
@@ -2468,6 +2587,7 @@ impl<'a> Build<'a> {
                     name: synthetic.clone(),
                     doc: None,
                     type_params: Vec::new(),
+                    type_bounds: Default::default(),
                     base: std::mem::replace(&mut field.ty, Type::Named(synthetic.into())),
                     predicate: Some(pred),
                     members: Vec::new(),
@@ -2492,6 +2612,7 @@ impl<'a> Build<'a> {
                 module: None,
                 doc: None,
                 type_params: t.type_params,
+                type_bounds: t.type_bounds,
                 base,
                 predicate: t.predicate,
                 members: Vec::new(),
@@ -2509,14 +2630,7 @@ impl<'a> Build<'a> {
         let line = self.line();
         self.at += 1;
         let name = self.ident();
-        // A declaration's parameter bound by a name is a const parameter of
-        // that refined integer type ([`crate::ctor::refine_kinds`]).
-        let (mut type_params, bounds) = self.type_param_binder(true);
-        for tp in &mut type_params {
-            tp.refined = bounds
-                .get(&tp.name)
-                .and_then(|b| Some(b.last()?.protocol.clone()));
-        }
+        let (type_params, type_bounds) = self.type_param_binder(true);
         let mark = self.scope(&type_params);
         self.eat(&Tok::Eq);
         // The collector is what makes `where` legal in field position.
@@ -2530,6 +2644,7 @@ impl<'a> Build<'a> {
             line,
             name,
             type_params,
+            type_bounds,
             base,
             predicate,
             preds,
@@ -2678,15 +2793,8 @@ impl<'a> Build<'a> {
     fn scope(&mut self, type_params: &[TypeParam]) -> (usize, usize) {
         use crate::ast::Kind;
         let mark = self.consts.mark();
-        // A refined parameter's kind is `Type` until `ctor::refine_kinds` reads its
-        // refinement, and it is a constant.
-        let typed = |tp: &TypeParam| match tp.kind {
-            Kind::Ctor => true,
-            Kind::Type => tp.refined.is_none(),
-            _ => false,
-        };
-        let consts = (type_params.iter())
-            .filter(|tp| tp.kind.int_type().is_some() || tp.refined.is_some() || typed(tp));
+        let typed = |tp: &TypeParam| matches!(tp.kind, Kind::Ctor | Kind::Type);
+        let consts = (type_params.iter()).filter(|tp| tp.kind.int_type().is_some() || typed(tp));
         for tp in consts {
             self.consts.push(&tp.name, typed(tp));
         }
@@ -2709,6 +2817,17 @@ impl<'a> Build<'a> {
                 Arg::Type(self.type_())
             }
             Tok::Int(_) | Tok::LParen => Arg::Const(self.const_sum()),
+            // `(N)` and `(8)` are the constants they group.
+            _ if self.at_rule(Kind::TupleType) => match self.type_() {
+                Type::Param(n) if self.consts.has(&n, false) => {
+                    Arg::Const(Norm::param(n.to_string()))
+                }
+                Type::Literal(l) => match *l {
+                    Literal::Int(v) => Arg::Const(Norm::lit(i128::from(v))),
+                    l => Arg::Type(Type::Literal(Box::new(l))),
+                },
+                t => Arg::Type(t),
+            },
             Tok::True | Tok::False => {
                 let b = matches!(self.peek(), Tok::True);
                 self.at += 1;
@@ -2837,7 +2956,7 @@ impl<'a> Build<'a> {
             let capability = b.capability();
             let ty = b.type_();
             let effects = b.effects();
-            let clause = b.eat(&Tok::Where).then(|| b.expr());
+            let clause = b.eat(&Tok::Where).then(|| b.condition());
             let value = b.eat(&Tok::Eq).then(|| b.expr());
             let default = value.as_ref().map(crate::checker::pred_summary);
             b.defaults.extend(value);
@@ -2889,7 +3008,7 @@ impl<'a> Build<'a> {
         }
     }
 
-    /// `fn name<...>(params) -> Ret { body }`, of `impl owner { .. }` where
+    /// `fn name<...>(params) -> Ret effects a + b { body }`, of `impl owner { .. }` where
     /// `owner` is given with its home key, which names the function
     /// ([`owned_name`]). With `skipped`, the recognizer skimmed the body.
     fn function(
@@ -2917,6 +3036,7 @@ impl<'a> Build<'a> {
             false => Type::Unit,
         };
         let (clause_bounds, ret_clause) = self.where_clause();
+        let effects = self.effects().unwrap_or_default();
         let body = self.skimmable_block((line, col), start, skips, bodies);
         let proof = self.proof_block();
         self.consts.close(mark);
@@ -2943,7 +3063,7 @@ impl<'a> Build<'a> {
             is_mut: false,
             caller_line: false,
             is_intrinsic: false,
-            effects: Vec::new(),
+            effects,
             proof,
             annotations,
             rules: None,
@@ -3197,6 +3317,7 @@ impl<'a> Build<'a> {
             true => self.type_(),
             false => Type::Unit,
         };
+        let effects = self.effects().unwrap_or_default();
         let body = match exported {
             true => self.block(),
             false => {
@@ -3229,7 +3350,7 @@ impl<'a> Build<'a> {
             is_mut: false,
             caller_line: false,
             is_intrinsic: false,
-            effects: Vec::new(),
+            effects,
             proof: Vec::new(),
             annotations: Vec::new(),
             rules: None,
@@ -3275,7 +3396,7 @@ impl<'a> Build<'a> {
                     args.push(self.type_arg());
                     self.eat(&Tok::Comma);
                 }
-                return Type::App(Head::Param(name.into()), args);
+                return Type::App(Head::Param(name.into()), args.into());
             }
             return match self.aliases.get(&name) {
                 Some(bound) => bound.clone(),
@@ -3284,6 +3405,16 @@ impl<'a> Build<'a> {
         }
         if self.eat(&Tok::LBrace) {
             return self.record_type();
+        }
+        if self.at_rule(Kind::TupleType) {
+            self.at += 2;
+            let mut parts = Vec::new();
+            self.list_to(&Tok::RParen, |b| parts.push(b.type_()));
+            self.at += 1;
+            return match parts.len() {
+                1 => parts.remove(0),
+                _ => Type::tuple(parts),
+            };
         }
         if let Some(l) = self.literal() {
             return Type::Literal(Box::new(l));
@@ -3302,6 +3433,13 @@ impl<'a> Build<'a> {
         }
         if let Event::Word(_) = self.event() {
             let name = self.spelling();
+            if name == "any" {
+                let mut of = self.ident();
+                while self.eat(&Tok::Dot) {
+                    of = format!("{of}.{}", self.ident());
+                }
+                return Type::Named(crate::any::name(&of).into());
+            }
             return self.named_type(&name);
         }
         let name = self.ident();
@@ -3317,7 +3455,7 @@ impl<'a> Build<'a> {
                 args.push(self.type_arg());
                 self.eat(&Tok::Comma);
             }
-            return Type::App(Head::Decl(full.into()), args);
+            return Type::App(Head::Decl(full.into()), args.into());
         }
         Type::Named(full.into())
     }
@@ -3367,14 +3505,6 @@ impl<'a> Build<'a> {
             "UInt64" => int(64, false),
             "Float64" => Type::Float,
             "Float32" => Type::Float32,
-            // One `Bool` mask type for both four-lane widths: an `I32x4` and an `F32x4`
-            // comparison both yield `<4 x i32>` / `v128`.
-            "F32x4" => Type::F32X4,
-            "I32x4" => Type::I32X4,
-            "Mask32x4" => Type::MASK32X4,
-            // The second mask: two 64-bit lanes are a different count and width.
-            "F64x2" => Type::F64X2,
-            "Mask64x2" => Type::MASK64X2,
             "Bool" => Type::Bool,
             "Prop" => Type::PROP,
             "String" => Type::string(),
@@ -3391,28 +3521,31 @@ impl<'a> Build<'a> {
                 match size {
                     Some(n) => Type::App(
                         Head::Intrinsic(Intrinsic::ArrayN),
-                        vec![Arg::Type(inner), n],
+                        [Arg::Type(inner), n].into(),
                     ),
                     None => Type::array(inner),
                 }
             }
             // `SmallArray<T, N>`: `N` inline elements, spilling to the heap
             // past `N`. The checker enforces `1 <= N <= 64` and the kinds.
-            "SmallArray" => {
+            "SmallArray" | "Simd" => {
                 self.eat(&Tok::Lt);
                 let inner = self.type_();
                 self.eat(&Tok::Comma);
                 let n = self.type_arg();
                 self.eat_close();
-                Type::App(
-                    Head::Intrinsic(Intrinsic::SmallArray),
-                    vec![Arg::Type(inner), n],
-                )
+                let k = match name {
+                    "Simd" => Intrinsic::Simd,
+                    _ => Intrinsic::SmallArray,
+                };
+                Type::App(Head::Intrinsic(k), [Arg::Type(inner), n].into())
             }
             // `Map<K, V>`: insertion-ordered. The checker enforces the key
             // rule, because a validated string type resolves to `String` only there.
             "Map" => {
                 let (key, val) = two(self);
+                self.keyed |=
+                    !crate::prelude::built_in(crate::prelude::Role::Hashable.name(), &key);
                 Type::map(key, val)
             }
             // Compile-time transformers.
@@ -3500,6 +3633,7 @@ impl<'a> Build<'a> {
             doc: None,
             module: None,
             line,
+            held: None,
         }
     }
 
@@ -3573,7 +3707,10 @@ impl<'a> Build<'a> {
 
     fn ref_let_parts(&mut self) -> (Written, Expr, bool) {
         self.at += 1;
-        let pat = self.pattern();
+        let pat = match self.peek() {
+            Tok::LParen => Written::Nested(self.payloads()),
+            _ => self.pattern(),
+        };
         self.eat(&Tok::Eq);
         (pat, self.expr(), self.peek() == &Tok::Else)
     }
@@ -3594,10 +3731,33 @@ impl<'a> Build<'a> {
         });
         self.eat_semi();
         self.at += 1;
+        // `let (a) = e` groups a name.
+        if let Written::Nested(Pat::Bind(b)) = pat {
+            return Stmt::Let {
+                id: Id::NEW,
+                name: b.name,
+                mutable: false,
+                ty: None,
+                clause: None,
+                value: scrut,
+                line,
+                col: b.col,
+            };
+        }
         let (variant, _) = pat.variant().expect("a `let` pattern is a variant");
-        let msg = format!("let `{variant}(..)` did not match");
+        let shape = match &pat {
+            Written::Nested(Pat::Fields(..)) => format!("{variant} {{ .. }}"),
+            _ if variant == TUPLE => "(..)".to_string(),
+            _ => format!("{variant}(..)"),
+        };
+        let msg = format!("let `{shape}` did not match");
+        let twice = pat.twice().is_some();
         let (variant, binds) = match (pat, &scrut) {
-            (Written::Flat(v, binds, _), Expr::Var { .. }) if els.is_none() => (v, binds),
+            (Written::Flat(v, binds, _), Expr::Var { .. })
+                if els.is_none() && !twice && binds.iter().any(|b| b.name != "_") =>
+            {
+                (v, binds)
+            }
             (pat, _) => {
                 let fail = Expr::call(crate::ast::PANIC_AT, vec![Expr::str(msg)], line);
                 let fail = Block {
@@ -3617,7 +3777,7 @@ impl<'a> Build<'a> {
             }
         };
         let mut stmts = Vec::new();
-        for (j, b) in binds.iter().enumerate() {
+        for (j, b) in binds.iter().enumerate().filter(|(_, b)| b.name != "_") {
             let arm_binds: Vec<Binder> = binds
                 .iter()
                 .enumerate()
@@ -3625,7 +3785,7 @@ impl<'a> Build<'a> {
                     if k == j {
                         b.clone()
                     } else {
-                        Binder::synthetic(format!("@rl{k}"))
+                        Binder::synthetic("_")
                     }
                 })
                 .collect();
@@ -3681,7 +3841,7 @@ impl<'a> Build<'a> {
                 let col = self.binder_pos().1;
                 let name = self.ident();
                 let ty = self.eat(&Tok::Colon).then(|| self.type_());
-                let clause = (ty.is_some() && self.eat(&Tok::Where)).then(|| self.expr());
+                let clause = (ty.is_some() && self.eat(&Tok::Where)).then(|| self.condition());
                 self.eat(&Tok::Eq);
                 let value = self.expr();
                 self.eat_semi();
@@ -3744,7 +3904,7 @@ impl<'a> Build<'a> {
                     };
                 }
                 let cond = self.expr();
-                let invariant = self.eat(&Tok::Where).then(|| self.expr());
+                let invariant = self.eat(&Tok::Where).then(|| self.condition());
                 let body = self.block();
                 Stmt::While {
                     id: Id::NEW,
@@ -3756,12 +3916,15 @@ impl<'a> Build<'a> {
             }
             Tok::For => {
                 self.at += 1;
-                let col = self.binder_pos().1;
-                let var = self.ident();
+                let (bound, parts) = self.binding();
+                let (var, col) = (bound.name, bound.col);
                 self.eat(&Tok::In);
                 // `for x in consume xs`: `consume` counts only when an identifier
                 // follows, so `for x in consume(y)` stays a call.
-                let consuming = self.eat_word("consume");
+                let turns = match self.eat_word("consume") {
+                    true => Turns::Consume,
+                    false => Turns::Borrow,
+                };
                 let mut iter = self.expr();
                 if self.eat(&Tok::DotDot) {
                     let at = iter.start();
@@ -3775,24 +3938,56 @@ impl<'a> Build<'a> {
                     iter.starts(at);
                     iter.ends(self.last_end());
                 }
-                let body = self.block();
+                let body = self.counted(Self::block);
+                let body = match parts {
+                    None => body.0,
+                    Some(pat) => self.parted(&var, pat, body, line),
+                };
                 Stmt::ForIn {
                     id: Id::NEW,
                     var,
                     iter,
                     body,
                     line,
-                    consuming,
+                    turns,
+                    col,
+                }
+            }
+            _ if self.at_word("parallel") => {
+                self.at += 1;
+                let col = self.col();
+                let var = self.ident();
+                self.eat(&Tok::In);
+                let iter = self.expr();
+                let body = self.counted(Self::block).0;
+                Stmt::ForIn {
+                    id: Id::NEW,
+                    var,
+                    iter,
+                    body,
+                    line,
+                    turns: Turns::AtOnce,
                     col,
                 }
             }
             Tok::Region => {
                 self.at += 1;
+                let from = self.eat(&Tok::In).then(|| self.expr());
                 let body = self.block();
-                Stmt::Region {
-                    id: Id::NEW,
-                    body,
-                    line,
+                let opens = |f: &str, a: Expr| {
+                    Some(Box::new(Stmt::Expr(Expr::call(f, vec![a], line), Id::NEW)))
+                };
+                match from {
+                    Some(a) if self.eat(&Tok::Else) => {
+                        let open = opens(crate::loader::PLACES_OPEN_ELSE, a);
+                        crate::attempt::undone(open, body, self.block(), line, &mut self.cases)
+                    }
+                    from => Stmt::Region {
+                        id: Id::NEW,
+                        open: from.and_then(|a| opens(crate::loader::PLACES_OPEN, a)),
+                        body,
+                        line,
+                    },
                 }
             }
             // `drop name`: reclaim a heap value explicitly. It consumes `name`.
@@ -3844,9 +4039,14 @@ impl<'a> Build<'a> {
             let op = self.store_op();
             let mut once = Vec::new();
             if op.is_some() {
-                hoist_operands(&mut e, line, &mut once);
+                let place = match or_default(&e).is_some() {
+                    true => e.as_or_default_mut().expect("read just above"),
+                    false => &mut e,
+                };
+                hoist_operands(place, false, line, &mut once);
             }
-            let Some((id, name, base, leaf)) = store_target(&e) else {
+            let place = or_default(&e).unwrap_or(&e);
+            let Some((id, name, base, leaf)) = store_target(place) else {
                 unreachable!("the recognizer lets a store through after a place")
             };
             let value = self.expr();
@@ -3930,8 +4130,8 @@ impl<'a> Build<'a> {
             lhs,
             vec![
                 MatchArm::new(
-                    Pattern::Success(Binder::synthetic("@v")),
-                    ArmBody::Expr(Expr::var("@v", line)),
+                    Pattern::Success(Binder::synthetic(Expr::KEPT)),
+                    ArmBody::Expr(Expr::var(Expr::KEPT, line)),
                 ),
                 MatchArm::new(
                     Pattern::Failure(Binder::synthetic("@e")),
@@ -4053,6 +4253,15 @@ impl<'a> Build<'a> {
                     true => self.spelled(),
                     false => Id::NEW,
                 };
+                if let Tok::Int(n) = *self.peek() {
+                    self.at += 1;
+                    return Expr::Field {
+                        id,
+                        expr: Box::new(e),
+                        field: n.to_string(),
+                        line,
+                    };
+                }
                 let name = self.ident();
                 let type_args = self.type_args();
                 if !self.eat(&Tok::LParen) {
@@ -4072,40 +4281,18 @@ impl<'a> Build<'a> {
                 // is `@str`) is the builtin in every module.
                 //
                 // `wrote` keeps the written name for the type-name arm below, so
-                // `F32x4.anyTrue(m)` reports what the program wrote, not `@anyTrue`.
+                // `Simd<Bool, 4>.anyTrue(m)` reports what the program wrote, not `@anyTrue`.
                 let wrote = name.clone();
                 let name = match crate::prelude::method_builtin(&name) {
                     Some(internal) if !self.answers.contains(&name) => internal.to_string(),
                     _ => name,
                 };
-                // `F32x4.splat(x)`, `F32x4.load(xs, i)`, `F32x4.min(a, b)`: the receiver is a
-                // type name, dropped here, so no later pass sees a bare `F32x4` variable.
-                //
-                // These live on the type name because a value-receiver method name is a
+                // `Simd.min(a, b)`: the receiver is a type name, dropped here. The
+                // functions live on the type name because a value-receiver method name is a
                 // global rename in the table above, and `min`, `max` and `abs` are `std/math`
-                // exports: `math.min(a, b)` arrives here in the same shape. One arm covers
-                // every width.
+                // exports: `math.min(a, b)` arrives here in the same shape.
                 let n = args.len() - 1;
-                let name = match args.first() {
-                    // One internal prefix per width, assigned here.
-                    Some(Expr::Var { name: ty, .. })
-                        if ty == "F32x4" || ty == "I32x4" || ty == "F64x2" =>
-                    {
-                        let pre = match ty.as_str() {
-                            "F32x4" => "@f32x4",
-                            "I32x4" => "@i32x4",
-                            _ => "@f64x2",
-                        };
-                        let mut it = wrote.chars();
-                        let m = match it.next() {
-                            Some(c) => c.to_uppercase().collect::<String>() + it.as_str(),
-                            None => name.clone(),
-                        };
-                        args.remove(0);
-                        format!("{pre}{m}")
-                    }
-                    _ => name,
-                };
+                let name = vector_fn(&mut args, &wrote).unwrap_or(name);
                 // `T.unit()` calls the static member of a type or constructor parameter's
                 // bound.
                 let form = match args.first() {
@@ -4150,10 +4337,48 @@ impl<'a> Build<'a> {
         }
     }
 
-    fn lambda_param(&mut self) -> crate::ast::LambdaParam {
-        let binder = self.binder();
+    /// The name a `for` or a lambda binds. A pattern there is of a value with a name
+    /// of its own, which the body takes apart ([`Build::parted`]).
+    fn binding(&mut self) -> (Binder, Option<Pat>) {
+        let dotted = matches!(self.peek_next(), Tok::Dot | Tok::LBrace);
+        if self.peek() != &Tok::LParen && !dotted {
+            return (self.binder(), None);
+        }
+        let (line, col) = self.binder_pos();
+        match self.payload() {
+            Pat::Bind(b) => (b, None),
+            pat => {
+                let mut whole = Binder::synthetic(format!("@{line}_{col}"));
+                (whole.line, whole.col) = (line, col);
+                (whole, Some(pat))
+            }
+        }
+    }
+
+    /// The body `body` under the names `pat` binds in the value `whole`. The pattern
+    /// has no other arm, so one that may not match is refused.
+    fn parted(&mut self, whole: &str, pat: Pat, body: (Block, usize), line: usize) -> Block {
+        let mut arms = patterns::Arms::with_capacity(1);
+        arms.push(Written::Nested(pat), ArmBody::Block(body.0), body.1);
+        let (arms, nest) = arms.finish(None, line, &mut self.cases);
+        let m = Expr::Match {
+            id: Id::NEW,
+            scrutinee: Box::new(Expr::var(whole, line)),
+            arms,
+            stmt_pos: true,
+            nest,
+            line,
+        };
+        let mut stmts = Vec::new();
+        let taken = discarded(m, line, &mut stmts);
+        stmts.push(taken);
+        Block { id: Id::NEW, stmts }
+    }
+
+    fn lambda_param(&mut self) -> (crate::ast::LambdaParam, Option<Pat>) {
+        let (binder, parts) = self.binding();
         let ty = self.eat(&Tok::Colon).then(|| self.type_());
-        crate::ast::LambdaParam { binder, ty }
+        (crate::ast::LambdaParam { binder, ty }, parts)
     }
 
     fn lambda(&mut self, line: usize) -> Expr {
@@ -4168,11 +4393,31 @@ impl<'a> Build<'a> {
             false => vec![self.lambda_param()],
         };
         self.eat(&Tok::Arrow);
-        let body = match self.peek() {
-            Tok::LBrace => LambdaBody::Block(self.block()),
-            _ => LambdaBody::Expr(Box::new(self.expr())),
-        };
+        let (mut body, cases) = self.counted(|b| match b.peek() {
+            Tok::LBrace => LambdaBody::Block(b.block()),
+            _ => LambdaBody::Expr(Box::new(b.expr())),
+        });
         self.at += 1;
+        let (params, parts): (Vec<_>, Vec<_>) = params.into_iter().unzip();
+        for (p, pat) in params.iter().zip(parts).rev() {
+            let Some(pat) = pat else { continue };
+            body = match body {
+                LambdaBody::Block(b) => {
+                    LambdaBody::Block(self.parted(&p.name, pat, (b, cases), line))
+                }
+                LambdaBody::Expr(e) => {
+                    let mut arms = patterns::Arms::with_capacity(1);
+                    arms.push(Written::Nested(pat), ArmBody::Expr(*e), cases);
+                    let (arms, nest) = arms.finish(None, line, &mut self.cases);
+                    let whole = Expr::var(p.name.clone(), line);
+                    let mut m = Expr::matching(whole, arms, line);
+                    if let Expr::Match { nest: n, .. } = &mut m {
+                        *n = nest;
+                    }
+                    LambdaBody::Expr(Box::new(m))
+                }
+            };
+        }
         Expr::Lambda {
             id: Id::NEW,
             params,
@@ -4268,9 +4513,12 @@ impl<'a> Build<'a> {
             Tok::True => Expr::Bool(true, Id::NEW),
             Tok::False => Expr::Bool(false, Id::NEW),
             Tok::LParen => {
-                let e = self.expr();
-                self.at += 1;
-                e
+                let mut parts = Vec::new();
+                self.exprs_to_paren(&mut parts);
+                match parts.len() {
+                    1 => parts.remove(0),
+                    _ => Expr::tuple(parts, line),
+                }
             }
             Tok::LBracket => self.array_literal(line),
             Tok::Match => self.match_expr(line),
@@ -4303,6 +4551,7 @@ impl<'a> Build<'a> {
             let first = self.expr();
             if self.eat(&Tok::Colon) {
                 let first_val = self.expr();
+                self.keyed |= !matches!(first, Expr::Int(..) | Expr::Str(..));
                 let mut entries = vec![(first, first_val)];
                 while !self.eat(&Tok::RBracket) {
                     self.eat(&Tok::Comma);
@@ -4362,14 +4611,35 @@ impl<'a> Build<'a> {
             self.at += 3;
         }
         let type_args = self.type_args();
+        // `Box<Int64, 4>.of(xs)`: the type is the receiver, as in `Box.of(xs)`,
+        // and its arguments go first in the call's.
+        let of = (!type_args.is_empty() && self.at_rule(Kind::Folded)).then(|| {
+            self.at += 2;
+            let id = self.spelled();
+            let member = self.ident();
+            self.at += 1;
+            let ty = Expr::Var {
+                id: spelled,
+                name: std::mem::replace(&mut name, member),
+                line,
+            };
+            (id, ty)
+        });
         // `Index<xs>?(i)`: the arguments of a value type, then `?`.
         let fallible = fallible || self.at_rule(Kind::Fallible);
         if self.at_rule(Kind::Fallible) {
             self.at += 3;
         }
         if self.eat(&Tok::LParen) {
-            let mut args = Vec::new();
+            let (id, form, mut args) = match of {
+                Some((id, ty)) => (id, CallForm::Method, vec![ty]),
+                None => (spelled, CallForm::Plain, Vec::new()),
+            };
             self.exprs_to_paren(&mut args);
+            let (form, mut name) = match vector_fn(&mut args, &name) {
+                Some(name) => (CallForm::Plain, name),
+                None => (form, name),
+            };
             return if fallible {
                 Expr::TryConstruct {
                     id: Id::NEW,
@@ -4379,9 +4649,13 @@ impl<'a> Build<'a> {
                     line,
                 }
             } else {
+                if let (true, Some(w)) = (self.in_clause, crate::core::check::word(&name)) {
+                    name = w.to_string();
+                    self.words.push((line, spelled.col()));
+                }
                 Expr::Call {
-                    id: spelled,
-                    form: CallForm::Plain,
+                    id,
+                    form,
                     mark: Mark::Plain,
                     name,
                     args,
@@ -4430,6 +4704,7 @@ impl<'a> Build<'a> {
             answers: self.answers,
             aliases: std::mem::take(&mut self.aliases),
             field_preds: None,
+            in_clause: false,
             member_anns: Vec::new(),
             defaults: Vec::new(),
             member_docs: Vec::new(),
@@ -4437,8 +4712,11 @@ impl<'a> Build<'a> {
             extra_stmts: Vec::new(),
             cases: 0,
             consts: std::mem::take(&mut self.consts),
+            keyed: self.keyed,
+            words: Vec::new(),
         };
         let e = sub.expr();
+        self.keyed = sub.keyed;
         self.aliases = sub.aliases;
         self.consts = sub.consts;
         e
@@ -4681,6 +4959,13 @@ impl<'a> Build<'a> {
     fn pat_atom(&mut self) -> Written {
         let (line, col) = self.binder_pos();
         let at = Id::started((line, col));
+        if self.peek() == &Tok::LParen {
+            // A name alone in its parentheses is what it is without them.
+            return match self.payloads() {
+                Pat::Bind(b) if b.name != "_" => Written::Flat(b.name, Vec::new(), b.id),
+                p => Written::Nested(p),
+            };
+        }
         if let Some(l) = self.literal() {
             return Written::Nested(Pat::Literal(l, at));
         }
@@ -4695,6 +4980,11 @@ impl<'a> Build<'a> {
         }
         while self.eat(&Tok::Dot) {
             name = format!("{name}.{}", self.ident());
+        }
+        if self.eat(&Tok::LBrace) {
+            let mut fields = Vec::new();
+            self.list_to(&Tok::RBrace, |b| fields.push(b.pat_field()));
+            return Written::Nested(Pat::Fields(name, fields, at));
         }
         // The payloads up to the first that is no binder, then every one.
         let (mut binds, mut kids) = (Vec::new(), Vec::new());
@@ -4716,9 +5006,31 @@ impl<'a> Build<'a> {
         }
     }
 
+    /// A field of a pattern: `at: p`, or `at`, which binds the field's own name.
+    fn pat_field(&mut self) -> (String, Pat) {
+        let (line, col) = self.binder_pos();
+        let field = self.ident();
+        let p = match self.eat(&Tok::Colon) {
+            true => {
+                let first = self.payload();
+                self.others(first, Self::payload)
+            }
+            false => Pat::Bind(Binder {
+                name: field.clone(),
+                line,
+                col,
+                id: Id::started((line, col)),
+            }),
+        };
+        (field, p)
+    }
+
     /// A pattern on a payload, where a name alone binds it unless it starts with
     /// a capital, as a variant does. `red()` is a variant too.
     fn payload(&mut self) -> Pat {
+        if self.peek() == &Tok::LParen {
+            return self.payloads();
+        }
         let p = self.pat_atom();
         let called = self.last_token().is_some_and(|t| t.tok == Tok::RParen);
         match p {
@@ -4734,6 +5046,21 @@ impl<'a> Build<'a> {
                 })
             }
             p => p.into_pat(),
+        }
+    }
+
+    /// `(p, q)`: the pattern of a tuple, or the one pattern in the parentheses.
+    fn payloads(&mut self) -> Pat {
+        let at = Id::started(self.binder_pos());
+        self.at += 1;
+        let mut kids = Vec::new();
+        self.list_to(&Tok::RParen, |b| {
+            let first = b.payload();
+            kids.push(b.others(first, Self::payload));
+        });
+        match kids.len() {
+            1 => kids.remove(0),
+            _ => Pat::Variant(TUPLE.to_string(), kids, at),
         }
     }
 }
@@ -4927,10 +5254,10 @@ test \"t\" {{ assert(c(1) == 1) }}"
         (crate::prelude::METHODS.iter()).map(|m| (m.name, m.internal()))
     }
 
-    /// A member that a type or a protocol of the module declares takes the name of a
-    /// builtin that gives its receiver back, since the tree of `recv.m(..)` depends on
-    /// it. No other declaration takes a method-form builtin's name: the receiver's type
-    /// decides.
+    /// A member that a protocol of the module declares takes the name of a builtin
+    /// that gives its receiver back, since the tree of `recv.m(..)` depends on it. No
+    /// other declaration takes a method-form builtin's name: the receiver's type picks
+    /// the callee in the check.
     #[test]
     fn only_a_member_takes_a_rebuilding_builtins_name() {
         for (surface, internal) in methods() {
@@ -4953,7 +5280,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
                 ),
                 (
                     format!("impl T {{ fn {surface}(self) -> Int64 {{ return 1 }} }}"),
-                    member,
+                    internal,
                 ),
             ] {
                 let main = format!("\nfn main() -> Int64 {{ let y = 1\n return y.{surface}() }}");
@@ -5950,7 +6277,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
             panic!("expected one store and the return, got {body:?}");
         };
         let step = |s: &Step| match s {
-            Step::Field(f) => format!(".{f}"),
+            Step::Field(f, _) => format!(".{f}"),
             Step::Index(_) => "[]".to_string(),
         };
         (name.clone(), base.iter().map(step).collect(), step(leaf))
@@ -5995,7 +6322,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
         };
         let (_, name, base, leaf) = place("a.b[i].c").unwrap();
         assert_eq!((name.as_str(), base.len()), ("a", 2));
-        assert!(matches!(leaf, Step::Field(f) if f == "c"));
+        assert!(matches!(leaf, Step::Field(f, _) if f == "c"));
         assert!(place("a").is_none(), "a name is no store target");
         assert!(place("f()[0]").is_none(), "a call result has no address");
     }
@@ -6016,7 +6343,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
             }
         }
         let once = body("rows[f()][i + 1].x += g()");
-        for (name, times) in [("f", 1), ("g", 1), ("@at1_0", 3), ("@at1_1", 3)] {
+        for (name, times) in [("f", 1), ("g", 1), ("@pat1_0", 3), ("@pat1_1", 3)] {
             let found = once.matches(&format!("{name:?}")).count();
             assert_eq!(found, times, "{name}: {once}");
         }
@@ -6094,7 +6421,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
         match &stmts[1] {
             Stmt::Store {
                 name,
-                leaf: Step::Field(field),
+                leaf: Step::Field(field, _),
                 value: Expr::Call { name: c, .. },
                 ..
             } => {

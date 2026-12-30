@@ -354,6 +354,7 @@ fn a_moved_body_is_replayed_on_its_new_lines() {
         (text.clone(), false),
         (format!("\n{text}"), false),
         (refused.clone(), true),
+        (refused.clone(), true),
         (format!("\n\n{refused}"), true),
     ];
     let steps = steps.into_iter().map(|(root, refused)| Edit {
@@ -370,12 +371,14 @@ fn a_moved_body_is_replayed_on_its_new_lines() {
         "the moved program: {:?}",
         rechecked[2]
     );
-    // An analysis that ends in a refusal types the functions twice.
-    let twice = 2 * always + 1;
-    assert_eq!(
-        rechecked[4].0, twice,
-        "the moved refusal: {:?}",
-        rechecked[4]
+    // The move adds the refused body alone to what the same refusal checks. Each
+    // analysis types it once, or twice in a program that holds an `any P` or asks
+    // for implied impls.
+    let refusal = rechecked[5].0 - rechecked[4].0;
+    assert!(
+        (1..=2).contains(&refusal),
+        "the refusal and the moved refusal: {:?}",
+        &rechecked[4..]
     );
 }
 

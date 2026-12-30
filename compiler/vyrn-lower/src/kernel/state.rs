@@ -316,6 +316,11 @@ impl State {
         }
         let mut reads = ours.clone();
         reads.more.extend(new);
+        if reads.first.unnamed {
+            if let Some(named) = reads.more.iter_mut().find(|a| !a.unnamed) {
+                std::mem::swap(&mut reads.first, named);
+            }
+        }
         self.set_alias(n, Some(reads));
         true
     }

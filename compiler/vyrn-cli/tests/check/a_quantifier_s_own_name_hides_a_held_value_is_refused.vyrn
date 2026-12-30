@@ -1,0 +1,12 @@
+// `k` in the body is the quantifier's, not what `Some` holds, so it asks
+// that `xs[0] < 0`.
+fn first(xs: Array<Int64>) -> Option<Int64> where value == Some(k) ==> all(k in 0..1, xs[k] < k) {
+    if xs.length > 0 && xs[0] < 5 {
+        return Some(5)
+    }
+    return None
+}
+
+fn main() -> Int64 {
+    return 0
+}

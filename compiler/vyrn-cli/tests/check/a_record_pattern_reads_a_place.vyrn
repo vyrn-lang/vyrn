@@ -1,0 +1,19 @@
+// The binders of a pattern on a name read its fields: they are not given away, and
+// the field is not written while one is used.
+type P = { name: String, n: Int64 }
+
+fn give(p: P) -> String {
+    let P { name } = p
+    return name
+}
+
+fn write(n: Int64) -> Int64 {
+    let mut p = P { name: "a\{n}", n: n }
+    let P { name } = p
+    p.name = "b"
+    return name.byteLength
+}
+
+fn main() -> Int64 {
+    return 0
+}

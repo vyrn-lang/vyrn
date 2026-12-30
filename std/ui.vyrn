@@ -82,8 +82,8 @@ export fn stylesheet(href: String) -> Html {
     return el("link", [A("rel", "stylesheet"), A("href", href.copy())], [])
 }
 
-/// `h` with a link to the sheet `href` before its first stylesheet, so the rules
-/// of `h` win a tie; last when it has none.
+/// `h` with a link to the sheet `href` before its first stylesheet, so the rules of `h`
+/// win a tie. If `h` has no stylesheet, the link comes last.
 export to "./ui" fn sheetBefore(h: consume Head, href: String) -> Head {
     let mut nodes: Array<Html> = []
     let mut linked = false
@@ -159,7 +159,7 @@ export to "./ui", "./vyx" fn joinHeads(outer: consume Head, inner: consume Head)
     return Head { title: title, root: root, nodes: nodes }
 }
 
-/// The title of `h`, `dflt` when it declares none or an empty one.
+/// The title of `h`, or `dflt` if the title is missing or empty.
 export to "./ui", "./vyx" fn headTitleOf(h: Head, dflt: String) -> String {
     return match h.title {
         Some(t) => if t.byteLength > 0 { t.copy() } else { dflt.copy() },
@@ -233,7 +233,7 @@ export to "./ui", "./vyx" fn runParamLazy<P, T>(q: ParamLazy<P, T>, p: P) -> T {
     return f(p)
 }
 
-/// The default `data` for a page that declares none.
+/// The default for a page without `data`.
 export fn noQuery() -> Query<Unit> {
     return query(uiNoData)
 }
@@ -241,7 +241,7 @@ export fn noQuery() -> Query<Unit> {
 fn uiNoData() -> Unit {
 }
 
-/// The default `paths` for a page that declares none.
+/// The default for a page without `paths`.
 export fn noPaths() -> Array<Unit> {
     return []
 }
@@ -2305,7 +2305,7 @@ export gen fn pages(dir: String) -> Code {
     return uiRouter("pages(" + dir + ")", dir, None, false)
 }
 
-/// [`pages`], where a `.vyx` page, layout or error page may also call the components of
+/// [`pages`]. A `.vyx` page, layout or error page may also call the components of
 /// the folder `own`, then those of the folder `kit`, which the ones in `own` may call
 /// too. `own` is `""` for none. A `theme.json` in the kit checks the classes of them all.
 export gen fn pagesWith(dir: String, own: String, kit: String) -> Code {
@@ -2333,7 +2333,7 @@ gen fn uiClientRuntime() -> Code {
     return vyrn"""fn uiClientFieldIn(fs: Array<JsonField>, key: String) -> Json {
     for f in fs {
         if f.key == key {
-            return copyJson(f.value)
+            return f.value.copy()
         }
     }
     return JNull
@@ -2501,7 +2501,7 @@ gen fn uiBuildClientModule(pages: Array<UiPageInfo>, errors: Array<UiChrome>, ki
     let with = uiWith(kit)
     let errGen = name("vyxError" + with)
     let mut out = vyrn"""
-        import { emit, Json, JsonField, copyJson, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
+        import { emit, Json, JsonField, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
         import { parseJson } from "std/jsonread"
         import { stringFromBytes } from "std/text"
         import { \{name("vyxPageClient" + with)} } from "std/vyx"

@@ -1,0 +1,37 @@
+type Bag = { s: String, xs: Array<Int64> }
+
+let mut g: Bag = Bag { s: "g", xs: [1] }
+
+fn f(b: modify Bag) -> String {
+    b.s = b.s + "abcdefgh"
+    return g.s.copy()
+}
+
+fn size() -> Int64 {
+    return g.xs.length
+}
+
+fn deep(xs: modify Array<Int64>) -> Int64 {
+    xs.push(2)
+    return size()
+}
+
+fn with(b: modify Bag, k: fn() -> Int64) -> Int64 {
+    b.xs.push(3)
+    return k()
+}
+
+impl Bag {
+    fn grow(modify self) -> Int64 {
+        self.xs.push(4)
+        return g.xs.length
+    }
+}
+
+fn main() -> Int64 {
+    let s = f(g)
+    let a = deep(g.xs)
+    let b = with(g, () -> g.xs.length)
+    let c = g.grow()
+    return s.byteLength + a + b + c
+}

@@ -1,0 +1,12 @@
+a_call_that_uses_the_module_state_it_is_given_is_refused.vyrn:32:0: `f` is given `g` as `modify`, and `f` uses `g` during the call: a `modify` borrow is exclusive
+  fix: use the parameter of `f` in place of `g`
+  fix: or take the parameter away and write `g` by its name
+a_call_that_uses_the_module_state_it_is_given_is_refused.vyrn:33:0: `deep` is given `g` as `modify`, and `size` uses `g` during the call: a `modify` borrow is exclusive
+  fix: use the parameter of `deep` in place of `g`
+  fix: or take the parameter away and write `g` by its name
+a_call_that_uses_the_module_state_it_is_given_is_refused.vyrn:34:0: `with` is given `g` as `modify`, and the lambda of line 34 uses `g` during the call: a `modify` borrow is exclusive
+  fix: use the parameter of `with` in place of `g`
+  fix: or take the parameter away and write `g` by its name
+a_call_that_uses_the_module_state_it_is_given_is_refused.vyrn:35:0: `Bag.grow` is given `g` as `modify`, and `Bag.grow` uses `g` during the call: a `modify` borrow is exclusive
+  fix: use the parameter of `Bag.grow` in place of `g`
+  fix: or take the parameter away and write `g` by its name

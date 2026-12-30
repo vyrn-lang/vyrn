@@ -1,5 +1,5 @@
-/// The home of `Map<K, V>`, the hash map that keeps insertion order. What a
-/// map can do is in `std/builtins`.
+/// The home of `Map<K, V>`, the hash map that keeps insertion order: its keys,
+/// values and entries, and `tally`, which counts.
 
 // Two parallel columns sharing one length and capacity; `idx` is `cap * 2`
 // `Int64` hash buckets.
@@ -11,27 +11,56 @@ export intrinsic type Map<K, V> { keys: Int32, vals: Int32, len: Int64, cap: Int
 import { Key } from "std/keys"
 import { panic } from "std/assert"
 
+/// One entry of a map, as `entries` hands it out.
+export type MapEntry<K, V> = { export key: K, export value: V }
+
 // The map builtins. The machine supplies each body; a module that imports
 // this one skips the blocks unread.
 impl<K, V> Map<K, V> {
     /// Removes the entry for `k`, keeping the order of the rest, and returns
     /// whether it was present. Afterwards the map holds no `k`, and holds
-    /// every other key exactly where it held it before.
+    /// every other key exactly if it held it before.
     intrinsic fn remove(modify self, k: K) -> Bool where K: LawfulHash => !self.has(k) && forall j: K, j != k ==> self.has(j) == old(self).has(j)
 
-    /// Copies the keys, in insertion order.
-    intrinsic fn keys(self) -> Array<K>
+    /// Copies the keys, in insertion order. The map holds each of them, and
+    /// no other key.
+    intrinsic fn keys(self) -> Array<K> where K: LawfulHash => all(i in 0..value.length, self.has(value[i])) && forall j: K, self.has(j) ==> any(i in 0..value.length, value[i] == j)
 
 }
 
 impl<K: Hashable, V> Map<K, V> {
-    /// A copy of the value at `k`, a key the map holds, so no `None` to
-    /// handle; `m[k]` reads it in place.
+    /// A copy of the value at `k`, a key the map holds, so there is no `None` to handle;
+    /// `m[k]` reads it in place.
     fn get(read self, k: Key<self>) -> V {
         return match self[k] {
             Some(v) => v.copy(),
             None => panic("a Key of a map the map does not hold"),
         }
+    }
+
+    /// Copies the values, in insertion order.
+    fn values(self) -> Array<V> {
+        let mut out: Array<V> = []
+        out.reserve(self.length)
+        for k in self {
+            if let Some(v) = self[k] {
+                out.push(v.copy())
+            }
+        }
+        return out
+    }
+
+    /// Copies the entries, in insertion order, so `for e in m.entries()`
+    /// reads `e.key` and `e.value`.
+    fn entries(self) -> Array<MapEntry<K, V>> {
+        let mut out: Array<MapEntry<K, V>> = []
+        out.reserve(self.length)
+        for k in self {
+            if let Some(v) = self[k] {
+                out.push(MapEntry { key: k.copy(), value: v.copy() })
+            }
+        }
+        return out
     }
 }
 
@@ -49,7 +78,7 @@ impl Map<String, Int64> {
 
 impl<K: Hashable> Mappable for Map<K, _> {
     /// Applies `f` to every value, keeping each key and the map's order.
-    fn map<A, B>(self: Map<K, A>, f: fn(A) -> B) -> Map<K, B> {
+    fn map<A, B>(self: Map<K, A>, f: fn(A) -> B) -> Map<K, B> where K: LawfulHash => forall j: K, self.has(j) ==> value.has(j) {
         let mut out: Map<K, B> = [:]
         for k in self {
             if let Some(v) = self[k] {

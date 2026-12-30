@@ -2606,7 +2606,7 @@ impl<'a> Elab<'a> {
             Type::Enum(_) | Type::Record(_) => {
                 let (d, args) = self.declared(t)?;
                 let args: Vec<ast::Arg> = args.into_iter().map(ast::Arg::Type).collect();
-                let named = Type::App(ast::Head::Decl(d.name.as_str().into()), args);
+                let named = Type::App(ast::Head::Decl(d.name.as_str().into()), args.into());
                 return self.ty(&named, scope);
             }
             _ => return Err(format!("`{t}` has no meaning in the logic")),
@@ -2669,7 +2669,7 @@ impl<'a> Elab<'a> {
         };
         let list = Type::App(
             ast::Head::Decl(d.name.as_str().into()),
-            vec![ast::Arg::Type(byte)],
+            [ast::Arg::Type(byte)].into(),
         );
         self.ty(&list, &Scope::default())
     }
@@ -3410,11 +3410,14 @@ impl<'a> Elab<'a> {
         let rec = self.env.store.cnst(rec, &[&[level][..], &ils].concat());
         let motive = self.env.store.lam(ind_ty, target);
         let mut minors = Vec::new();
+        let decl = self.types.get(&ind).and_then(|key| self.named(key));
+        let record = decl.is_some_and(|d| matches!(d.base, Type::Record(_)));
         for (k, short) in ctors {
             // The arm of the constructor, else the arm of every other.
             let arm = (arms.iter())
                 .find(|a| match &a.pattern {
-                    ast::Pattern::Variant(v, ..) => *v == short,
+                    // The one arm of a `match` on a record names the record.
+                    ast::Pattern::Variant(v, ..) => record || *v == short,
                     ast::Pattern::Literals(ls, _) => ls.iter().any(|l| l.to_string() == short),
                     _ => false,
                 })
@@ -3453,6 +3456,9 @@ impl<'a> Elab<'a> {
                     inner.locals.push((b.name.clone(), x));
                 }
                 fields.push(x);
+            }
+            if record && fields.len() > binders.len() {
+                return Err("the logic matches no record with a field of one value".into());
             }
             if fields.len() < binders.len() {
                 return Err(format!("`{short}` has fewer fields than the arm binds"));

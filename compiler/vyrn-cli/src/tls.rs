@@ -1,9 +1,8 @@
-//! TLS for the embedded engine: the client every `https://` request shares
-//! ([`Clients`]), and the sessions a module opens through `vyrn_wait.tls`, which
-//! `std/tls` packs ([`crate::wire`]). A session turns bytes into bytes and
-//! touches no socket, so every operation is done when it starts; the module moves
-//! what it answers over a connection of `std/net`. `vyrn-codegen`'s `wasi_tls.c`
-//! does the same for a native binary.
+//! TLS for the embedded engine: the sessions a module opens through
+//! `vyrn_wait.tls`, which `std/tls` packs ([`crate::wire`]). A session turns
+//! bytes into bytes and touches no socket, so every operation is done when it
+//! starts; the module moves what it answers over a connection of `std/net`.
+//! `vyrn-codegen`'s `wasi_tls.c` does the same for a native binary.
 //!
 //! - `client` a name and the PEM roots to trust, none for the web's: `ok` and the
 //!   session's number.
@@ -18,11 +17,10 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use rustls::pki_types::{pem::PemObject, CertificateDer, ServerName};
 use rustls::{ClientConfig, ClientConnection};
-use vyrn_frontend::session::locked;
 
 use crate::sockets::{refusal, reply};
 
@@ -33,22 +31,21 @@ pub struct Clients {
     /// adds one ([`crate::wasmrun::Run::test_roots`]).
     extra: Vec<Vec<u8>>,
     /// By the PEM roots each trusts, "" for the web's.
-    built: Mutex<HashMap<String, Arc<ClientConfig>>>,
+    built: HashMap<String, Arc<ClientConfig>>,
 }
 
 impl Clients {
     pub fn new(extra: Vec<Vec<u8>>) -> Clients {
         Clients {
             extra,
-            built: Mutex::default(),
+            built: HashMap::new(),
         }
     }
 
     /// The client that trusts the certificates of `pem` and no others, or the
     /// web's roots where it is empty.
-    pub fn trusting(&self, pem: &str) -> Result<Arc<ClientConfig>, String> {
-        let mut built = locked(&self.built);
-        if let Some(c) = built.get(pem) {
+    pub fn trusting(&mut self, pem: &str) -> Result<Arc<ClientConfig>, String> {
+        if let Some(c) = self.built.get(pem) {
             return Ok(Arc::clone(c));
         }
         let mut roots = rustls::RootCertStore::empty();
@@ -78,7 +75,7 @@ impl Clients {
             .with_root_certificates(roots)
             .with_no_client_auth();
         let config = Arc::new(config);
-        built.insert(pem.to_string(), Arc::clone(&config));
+        self.built.insert(pem.to_string(), Arc::clone(&config));
         Ok(config)
     }
 }
@@ -138,7 +135,7 @@ pub struct Sessions {
 
 impl Sessions {
     /// Answers the operation that `packed` names, and the session it was on.
-    pub fn call(&mut self, clients: &Clients, packed: &[u8]) -> (Vec<u8>, u64) {
+    pub fn call(&mut self, clients: &mut Clients, packed: &[u8]) -> (Vec<u8>, u64) {
         let f = crate::wire::fields(packed).unwrap_or_default();
         let at = |k: usize| f.get(k).copied().unwrap_or_default();
         let text = |k: usize| String::from_utf8_lossy(at(k));
@@ -181,7 +178,7 @@ impl Sessions {
         (r, n)
     }
 
-    fn client(&mut self, clients: &Clients, name: &str, pem: &str) -> Vec<u8> {
+    fn client(&mut self, clients: &mut Clients, name: &str, pem: &str) -> Vec<u8> {
         let config = match clients.trusting(pem) {
             Ok(c) => c,
             Err(e) => return refusal("untrusted", &e),

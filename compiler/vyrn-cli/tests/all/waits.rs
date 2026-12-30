@@ -319,6 +319,7 @@ fn audited_build(from: &std::path::Path, name: &str, target: &[&str], out: &std:
 /// What the program `<from>/<name>` prints under `vyrn run`, with its exit code, once the native
 /// build printed the same. Both carry the free audit.
 pub fn on_both_engines(from: &std::path::Path, name: &str) -> String {
+    let _end = deadline("on_both_engines", 300);
     let dir = scratch(&format!("hosts-{}", name.trim_end_matches(".vyrn")));
     let engine = vyrn()
         .arg("run")
@@ -415,6 +416,13 @@ error: the released task trapped (trapped.vyrn:5)
             "exit Some(0)
 u
 joined u
+",
+        ),
+        (
+            "operands.vyrn",
+            "exit Some(0)
+s1b1a2
+main ends
 ",
         ),
     ] {
@@ -544,6 +552,16 @@ main ends
 ab 3 7
 shown ab
 "
+    );
+}
+
+/// A program that waits and links the workers and the GPU, whose host functions it never calls,
+/// builds and runs on every host.
+#[test]
+fn a_waiting_program_links_other_host_functions_on_every_host() {
+    assert_eq!(
+        on_every_host(&waits_dir(), "linked.vyrn"),
+        "exit Some(0)\n7\n"
     );
 }
 

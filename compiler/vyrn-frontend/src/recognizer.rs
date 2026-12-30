@@ -199,6 +199,44 @@ pub fn nodes(tokens: &[Token], start: Start) -> Vec<Spanned> {
     }
 }
 
+/// Splits a text that mixes declarations and statements, as one entry of `vyrn repl` may:
+/// each item's tokens, and whether it is a declaration. A `let` is a statement here.
+///
+/// # Errors
+///
+/// The refusal of the first item that does not read. One at the `Eof` token means that the
+/// text ends inside an item.
+pub fn pieces(tokens: &[Token]) -> Result<Vec<(std::ops::Range<usize>, bool)>, Diagnostic> {
+    let answers = HashSet::new();
+    let mut r = Recognizer::over(tokens, Cx::plain(&answers), &[]);
+    let mut out = Vec::new();
+    while !matches!(r.peek(), Tok::Eof) {
+        let from = r.cur.at as usize;
+        while matches!(r.peek(), Tok::Doc(_)) {
+            r.bump();
+        }
+        let start = r.save();
+        let declares = matches!(r._decl_start(), Ok(true));
+        r.back(start);
+        r.refusal = None;
+        let read = match declares {
+            true => r._item(),
+            false => r._stmt(),
+        };
+        // A block or a list of declarations keeps the refusals it recovered from.
+        if !matches!(read, Ok(true)) || !r.errors.is_empty() || !r.decl_errors.is_empty() {
+            if r.refusal.is_none() {
+                let at = (r.token().line, r.token().col);
+                let _ = r.refuse_past(at, |r| rule!(UnexpectedToken, found = r.found()));
+            }
+            let refusals = r.sorted_refusals();
+            return Err(refusals.into_iter().next().expect("a refusal was recorded"));
+        }
+        out.push((from..r.cur.at as usize, declares));
+    }
+    Ok(out)
+}
+
 /// Reads a file.
 pub(crate) fn file(tokens: &[Token], cx: Cx<'_>) -> Run {
     let mut r = Recognizer::over(tokens, cx, &[]);
@@ -685,6 +723,9 @@ impl<'t> Recognizer<'t> {
             Hook::PName | Hook::MName => {
                 self.method = name(start.at);
                 self.opened = (self.scope.len(), self.params);
+                if matches!(hook, Hook::PName) {
+                    self.answers_to(name(start.at));
+                }
             }
             Hook::PMethod => self.close_member(),
             Hook::Recv => {
@@ -711,8 +752,9 @@ impl<'t> Recognizer<'t> {
             }
             Hook::StmtExpr => {
                 self.flags.place = false;
-                if matches!(self.peek(), Tok::Eq) || parser::stored_op(self.peek()).is_some() {
-                    let shape = parser::store_shape(self.view(), open, self.cx.answers);
+                let applies = parser::stored_op(self.peek()).is_some();
+                if matches!(self.peek(), Tok::Eq) || applies {
+                    let shape = parser::store_shape(self.view(), open, applies, self.cx.answers);
                     let at = (first.line, self.here().1);
                     match shape {
                         StoreShape::Place => self.flags.place = true,
@@ -799,7 +841,6 @@ impl<'t> Recognizer<'t> {
                     self.refuse((first.line, first.col), |_| Rule::DuplicateLogging {})?;
                 }
             }
-            Hook::MemberName => self.answers_to(name(start.at)),
             Hook::DeclName | Hook::ImportName => {}
             Hook::SkimBody | Hook::TestBody | Hook::OwnBody => {}
             Hook::Module
@@ -835,11 +876,15 @@ impl<'t> Recognizer<'t> {
         }
     }
 
-    /// Records that a type or a protocol of the module declares the member `name`,
+    /// Records that a protocol of the module declares the member `name`,
     /// if it spells a builtin that gives its receiver back
     /// ([`crate::prelude::rebuilds`]): the tree of a statement `recv.m(..)` depends
-    /// on whose `m` it is, so with `m` among these it is the module's. The receiver's
-    /// type decides every other name (`Checker::call`).
+    /// on whose `m` it is, so with `m` among these it is the module's. Any other name
+    /// waits for the type of its receiver (`Checker::call`).
+    ///
+    /// A function, an import or a value of that name takes nothing: a dot call never
+    /// reaches it. A member of an `impl` takes nothing either: it answers its own
+    /// receivers alone, and the check finds it there.
     fn answers_to(&mut self, name: &str) {
         if crate::prelude::method_builtin(name).is_some_and(crate::prelude::rebuilds) {
             self.answered.push(name.to_string());

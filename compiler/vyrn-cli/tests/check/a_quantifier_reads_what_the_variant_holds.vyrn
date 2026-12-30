@@ -1,0 +1,43 @@
+// A quantifier under `value == N(y)` reads `y`: `first` gives the first
+// element past the key, and a caller uses it of the index it binds.
+fn first(xs: Array<Int64>, key: Int64) -> Option<Int64> where (value == Some(i) ==> i >= 0 && i < xs.length) && (value == Some(i) ==> all(k in 0..i, xs[k] < key)) && (value == None ==> all(k in 0..xs.length, xs[k] < key)) {
+    let mut i = 0
+    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, xs[k] < key) && decreases(xs.length - i) {
+        if xs[i] >= key {
+            return Some(i)
+        }
+        i = i + 1
+    }
+    return None
+}
+
+fn before(xs: Array<Int64>, key: Int64) -> Int64 where all(k in 0..value, xs[k] < key) {
+    return match first(xs, key) {
+        Some(i) => i,
+        None => xs.length,
+    }
+}
+
+// The index itself is read: nothing before it is as large.
+fn record(xs: Array<Int64>, key: Int64) -> Option<Int64> where value == Some(j) ==> all(k in 0..j, xs[k] < xs[j]) {
+    let mut i = 0
+    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, xs[k] < key) && decreases(xs.length - i) {
+        if xs[i] >= key {
+            return Some(i)
+        }
+        i = i + 1
+    }
+    return None
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [1, 5, 9]
+    let at = match record(xs, 6) {
+        Some(i) => i,
+        None => -1,
+    }
+    if before(xs, 6) == 2 && before(xs, 10) == 3 && at == 2 {
+        return 0
+    }
+    return 1
+}

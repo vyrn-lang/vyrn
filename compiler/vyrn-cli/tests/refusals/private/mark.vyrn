@@ -1,0 +1,15 @@
+// A union whose case keeps a field private, for the field-visibility refusal.
+
+/// A dot: `x` is public, `seed` is the module's own.
+export type Dot = { export x: Int64, seed: Int64 }
+
+/// A line, all public.
+export type Line = { export n: Int64 }
+
+/// Either mark.
+export type Mark = Dot | Line
+
+/// A dot at `x`.
+export fn dot(x: Int64) -> Mark {
+    return Dot { x: x, seed: 7 }
+}

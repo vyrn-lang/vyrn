@@ -1,0 +1,620 @@
+/// What the components in `std/codekit` share, and the folder itself: code, a diff, Markdown and
+/// a tree of files.
+///
+/// ```text
+/// import { componentsWith } from "std/vyx"
+/// import { review } from componentsWith("./components", "std/codekit")
+/// ```
+///
+/// Each component reads its colours from the palettes in `std/codekit/code.json`, through
+/// `std/theme`, which refuses a palette whose text is hard to read. An element with
+/// `data-palette="orchard"` gives that palette to all that stands in it.
+///
+/// `filesIn("std/codekit/files.json")` writes the icons of files and folders. The file names
+/// each icon's strokes, and which file names, endings and folders it stands for, so a project
+/// that wants others writes a file of its own.
+
+import { assert, assertEq } from "std/assert"
+import { join } from "std/code"
+import { urlEncode } from "std/codecs"
+import { Error, reportHere } from "std/diag"
+import { readFile } from "std/fs"
+import { Ink, Languages, inkHtmlBetween, inkHtml, inksOf, languageOf, languagesIn, readOn, reading, languageNames, ruleTexts } from "std/highlight"
+import { languages } from languagesIn("./highlight")
+import { Markup, TrustedMarkup, markupString } from "std/html"
+import { nextInRange, seededRng, Rng } from "std/random"
+import { MarkdownLook, markdownBlocks, plainLook } from "std/markdown"
+import { DiffRow, FileChange, FileDiff, Hunk, Mark, countOf, patchFiles, splitRows, wordMarks } from "std/textdiff"
+
+/// A stroke of an icon in a square of 16 by 16: its colour, one of the palette's such as `key`,
+/// and its path.
+export type Stroke = { export ink: String, export line: String }
+
+type IconFile = { icons: Map<String, Array<Stroke>>, names: Map<String, String>, endings: Map<String, String>, folders: Map<String, String> }
+
+/// Writes `iconOfFile(path)` and `iconOfFolder(path, open)` from the icons in the file at `path`.
+export gen fn filesIn(path: String) -> Code {
+    return match readFile(path) {
+        Ok(text) => match fromJson<IconFile>(text) {
+            Valid(file) => iconModule(path, file),
+            Invalid(issues) => reportHere(Error, "filesIn: \{path}: \{issues[0].path}: \{issues[0].message}"),
+        },
+        Err(e) => reportHere(Error, "filesIn: cannot read `\{path}`: \{e}"),
+    }
+}
+
+/// The names in `named` that the file has no icon for, and what is wrong with them.
+fn missingIcons(file: IconFile) -> Array<String> {
+    let mut out: Array<String> = []
+    for name in ["file", "folder", "folder-open"] {
+        if !file.icons.has(name) {
+            out.push("no icon `\{name}`, which stands for what has no other")
+        }
+    }
+    for name in file.names {
+        missingIcon(file, "names", name, file.names[name] ?? "", out)
+    }
+    for name in file.endings {
+        missingIcon(file, "endings", name, file.endings[name] ?? "", out)
+    }
+    for name in file.folders {
+        missingIcon(file, "folders", name, file.folders[name] ?? "", out)
+        missingIcon(file, "folders", name, (file.folders[name] ?? "") + "-open", out)
+    }
+    return out
+}
+
+fn missingIcon(file: IconFile, table: String, name: String, icon: String, out: modify Array<String>) {
+    if !file.icons.has(icon) {
+        out.push("\{table}.\{name}: no icon `\{icon}`")
+    } else if name.toLower() != name {
+        out.push("\{table}.\{name}: a name is in lower case, since the case of a file's does not matter")
+    }
+}
+
+gen fn iconModule(path: String, file: IconFile) -> Code {
+    let faults = missingIcons(file)
+    if faults.length > 0 {
+        let mut said: Array<Code> = []
+        for f in faults {
+            said.push(reportHere(Error, "filesIn: \{path}: \{f}"))
+        }
+        return join(said, vyrn"\n")
+    }
+    let mut icons: Array<Code> = []
+    for name in file.icons {
+        let mut strokes: Array<Code> = []
+        for s in file.icons[name].copy() ?? [] {
+            strokes.push(vyrn"Stroke { ink: \{s.ink}, line: \{s.line} }")
+        }
+        icons.push(vyrn"if icon == \{name} { return [\{join(strokes, vyrn", ")}] }")
+    }
+    return vyrn"""
+        import { Stroke, iconName } from "std/codekit"
+
+        fn strokesOf(icon: String) -> Array<Stroke> {
+            \{join(icons, vyrn"\n")}
+            return []
+        }
+
+        fn nameIcon(name: String) -> String {
+            \{namesOf(file.names, vyrn"name")}
+            return ""
+        }
+
+        fn endingIcon(ending: String) -> String {
+            \{namesOf(file.endings, vyrn"ending")}
+            return ""
+        }
+
+        fn folderName(name: String) -> String {
+            \{namesOf(file.folders, vyrn"name")}
+            return "folder"
+        }
+
+        /// The icon of the file at `path`, by its name or else its longest known ending.
+        export fn iconOfFile(path: String) -> Array<Stroke> {
+            return strokesOf(iconName(path, nameIcon, endingIcon))
+        }
+
+        /// The icon of the folder at `path`, shown open or not.
+        export fn iconOfFolder(path: String, open: Bool) -> Array<Stroke> {
+            let name = folderName(path.substring((path.lastIndexOf("/") ?? 0 - 1) + 1, path.byteLength).toLower())
+            return strokesOf(if open { name + "-open" } else { name })
+        }
+        """
+}
+
+gen fn namesOf(table: Map<String, String>, asked: Code) -> Code {
+    let mut out: Array<Code> = []
+    for name in table {
+        out.push(vyrn"if \{asked} == \{name} { return \{table[name] ?? ""} }")
+    }
+    return join(out, vyrn"\n")
+}
+
+/// The name of the icon of the file at `path`: the one `named` has for its name, the one `ended`
+/// has for its longest ending, or `file`. For generated code.
+export fn iconName(path: String, named: fn(String) -> String, ended: fn(String) -> String) -> String {
+    let mut rest = path.substring((path.lastIndexOf("/") ?? 0 - 1) + 1, path.byteLength).toLower()
+    let whole = named(rest)
+    if whole != "" {
+        return whole
+    }
+    while let Some(dot) = rest.indexOf(".") {
+        rest = rest.substring(dot + 1, rest.byteLength)
+        let icon = ended(rest)
+        if icon != "" {
+            return icon
+        }
+    }
+    return "file"
+}
+
+/// The address of the svg `text` as an image. A page that shows it runs no script of it and
+/// loads nothing it names, so the svg may be anyone's.
+export fn svgAddress(text: String) -> String {
+    return "data:image/svg+xml," + urlEncode(text)
+}
+
+/// Whether the svg `text` asks for the colour of the text around it, by `currentColor`. An image
+/// has no text around it, so such an icon is drawn as a mask.
+export fn inTextColour(text: String) -> Bool {
+    return text.toLower().contains("currentcolor")
+}
+
+// ---- code ----
+
+/// The languages of `std/highlight`, read once.
+let LANGUAGES = languages()
+
+/// `code` in the colours of the language `lang`, a name such as `rust`, or plain for one that is
+/// not known. Each line is a `<span class="line">`, so a sheet can number them.
+export fn codeMarkup(code: String, lang: String) -> Markup {
+    return TrustedMarkup(codeLines(code, lang))
+}
+
+fn codeLines(code: String, lang: String) -> String {
+    let inks = inksOf(LANGUAGES, lang, code)
+    let mut out: Array<UInt8> = []
+    let mut at = 0
+    let end = if code.endsWith("\n") { code.byteLength - 1 } else { code.byteLength }
+    while at <= end {
+        let mut stop = at
+        while stop < end && code[stop] != '\n' {
+            stop = stop + 1
+        }
+        put(out, "<span class=\"line\">")
+        put(out, inkHtmlBetween(code, inks, at, stop))
+        put(out, if stop < end { "\n</span>" } else { "</span>" })
+        at = stop + 1
+    }
+    return String.fromBytesOr(out, "")
+}
+
+fn put(out: modify Array<UInt8>, s: String) {
+    out.append(bytes(s))
+}
+
+/// `plainLook`, with code in the colours of its language.
+export fn codeLook() -> MarkdownLook {
+    let look = plainLook()
+    return MarkdownLook { address: look.address.copy(), code: (lang, text) -> fencedCode(lang, text), under: look.under }
+}
+
+fn fencedCode(lang: String, text: String) -> String {
+    return "<pre class=\"block\"><code>" + codeLines(text, lang) + "</code></pre>"
+}
+
+/// A block of a Markdown text, by its place in it.
+export type MarkdownPart = { export at: Int64, export html: Markup }
+
+/// The blocks of `text`. With `open`, more of it is still to come.
+export fn markdownParts(text: String, look: MarkdownLook, open: Bool) -> Array<MarkdownPart> {
+    let mut out: Array<MarkdownPart> = []
+    for block in markdownBlocks(text, look, open) {
+        out.push(MarkdownPart { at: out.length, html: TrustedMarkup(block.copy()) })
+    }
+    return out
+}
+
+// ---- diffs ----
+
+/// One side of a diff as one text, with where each line starts and its colours.
+type Side = { text: String, starts: Array<Int64>, inks: Array<Ink> }
+
+/// The side of `d` that holds its old lines, or its new ones. A patch leaves lines out between
+/// its hunks, so the colours start again there: what is open in one hunk says nothing of the next.
+fn sideOf(d: FileDiff, old: Bool, lang: String) -> Side {
+    let lines = if old { d.oldLines.copy() } else { d.newLines.copy() }
+    let mut cuts: Map<Int64, Bool> = [:]
+    let mut end = 0
+    for h in d.hunks {
+        if h.from == end && h.skipped > 0 && h.from < d.rows.length {
+            cuts[if old { d.rows[h.from].old } else { d.rows[h.from].new }] = true
+        }
+        end = h.to
+    }
+    let text = String.join(lines, "\n")
+    let mut side = Side { text: text, starts: [], inks: [] }
+    let mut state = reading(LANGUAGES, lang)
+    let mut at = 0
+    let mut i = 0
+    for line in lines {
+        side.starts.push(at)
+        if cuts.has(i) {
+            state = reading(LANGUAGES, lang)
+        }
+        let next = at + line.byteLength + 1
+        readOn(LANGUAGES, state, side.text, at, if next < side.text.byteLength { next } else { side.text.byteLength }, side.inks)
+        at = next
+        i = i + 1
+    }
+    side.starts.push(at)
+    return side
+}
+
+/// The line `n` of `side` with the parts in `marks` in a `<b>`.
+fn putLine(out: modify Array<UInt8>, side: Side, n: Int64, marks: Array<Mark>) {
+    let from = side.starts[n]
+    let stop = side.starts[n + 1] - 1
+    let mut at = from
+    for m in marks {
+        put(out, inkHtmlBetween(side.text, side.inks, at, from + m.start))
+        put(out, "<b>")
+        put(out, inkHtmlBetween(side.text, side.inks, from + m.start, from + m.stop))
+        put(out, "</b>")
+        at = from + m.stop
+    }
+    put(out, inkHtmlBetween(side.text, side.inks, at, stop))
+}
+
+/// Adds the cell of a line's number, or an empty one for -1. The number is an attribute that the
+/// sheet shows, so it is not part of a text that is copied.
+fn putNumber(out: modify Array<UInt8>, line: Int64) {
+    put(out, if line < 0 { "<span></span>" } else { "<span data-n=\"" + line.toString() + "\"></span>" })
+}
+
+/// The changed lines of `d` as rows for `<Diff>`, in one column or `split` in two. A file's
+/// colours come from its name. With `undo`, each hunk has a button of that label, whose
+/// `data-undo` is the hunk's place in the file.
+export fn diffMarkup(d: FileDiff, split: Bool, undo: String) -> Markup {
+    let old = sideOf(d, true, languageOf(LANGUAGES, d.was))
+    let new = sideOf(d, false, languageOf(LANGUAGES, d.name))
+    let mut out: Array<UInt8> = []
+    let mut end = 0
+    let mut n = 0
+    // What a hunk's line numbers are ahead of its rows by: a patch names them, a text counts them.
+    let mut oldAhead = 1
+    let mut newAhead = 1
+    for h in d.hunks {
+        if h.from > end {
+            putFold(out, d, old, new, end, h.from, split, oldAhead, newAhead)
+        } else if h.skipped > 0 {
+            put(out, "<p class=\"fold\">" + linesSaid(h.skipped) + " not shown" + headingSaid(h) + "</p>")
+        }
+        if h.from < d.rows.length {
+            oldAhead = h.oldFirst - d.rows[h.from].old
+            newAhead = h.newFirst - d.rows[h.from].new
+        }
+        put(out, "<div class=\"hunk\">")
+        putRows(out, d, old, new, h, split, oldAhead, newAhead)
+        if d.oldCut != d.newCut && h.to == d.rows.length {
+            put(out, "<p class=\"fold\">The " + if d.oldCut { "old" } else { "new" } + " text has no newline at its end</p>")
+        }
+        if undo != "" {
+            put(out, "<button type=\"button\" class=\"undo\" data-undo=\"" + n.toString() + "\">" + escaped(undo) + "</button>")
+        }
+        put(out, "</div>")
+        end = h.to
+        n = n + 1
+    }
+    if end < d.rows.length && n > 0 {
+        putFold(out, d, old, new, end, d.rows.length, split, oldAhead, newAhead)
+    }
+    return TrustedMarkup(String.fromBytesOr(out, ""))
+}
+
+fn escaped(text: String) -> String {
+    return inkHtmlBetween(text, [], 0, text.byteLength)
+}
+
+fn headingSaid(h: Hunk) -> String {
+    return if h.heading == "" { "" } else { "<span>" + escaped(h.heading) + "</span>" }
+}
+
+fn linesSaid(n: Int64) -> String {
+    return if n == 1 { "1 line" } else { "\{n} lines" }
+}
+
+/// Unchanged rows, which a reader opens.
+fn putFold(out: modify Array<UInt8>, d: FileDiff, old: Side, new: Side, from: Int64, to: Int64, split: Bool, oldAhead: Int64, newAhead: Int64) {
+    put(out, "<details class=\"fold\"><summary>" + linesSaid(to - from) + " unchanged</summary>")
+    putRows(out, d, old, new, Hunk { from: from, to: to, oldFirst: 0, newFirst: 0, skipped: 0, heading: "" }, split, oldAhead, newAhead)
+    put(out, "</details>")
+}
+
+/// The marks of a pair of rows, or none where one side is missing or the rows are one line.
+fn marksBetween(d: FileDiff, left: Int64, right: Int64) -> Array<Array<Mark>> {
+    if left < 0 || right < 0 || left == right {
+        return [[], []]
+    }
+    let m = wordMarks(d.oldLines[d.rows[left].old], d.newLines[d.rows[right].new])
+    return [m.old.copy(), m.new.copy()]
+}
+
+fn putRows(out: modify Array<UInt8>, d: FileDiff, old: Side, new: Side, h: Hunk, split: Bool, oldAhead: Int64, newAhead: Int64) {
+    // In one column, the rows of a change that add wait until those that remove are out.
+    let mut waits: Array<UInt8> = []
+    for pair in splitRows(d, h) {
+        let same = pair.left == pair.right
+        if same && waits.length > 0 {
+            out.append(waits)
+            waits = []
+        }
+        let marks = marksBetween(d, pair.left, pair.right)
+        if split {
+            put(out, "<div class=\"row two\">")
+        } else if same {
+            put(out, "<div class=\"row\">")
+            let r = d.rows[pair.left]
+            putNumber(out, r.old + oldAhead)
+            putNumber(out, r.new + newAhead)
+            put(out, "<span>")
+            putLine(out, new, r.new, [])
+            put(out, "</span></div>")
+            continue
+        }
+        if pair.left >= 0 {
+            let r = d.rows[pair.left]
+            put(out, if split { "" } else { "<div class=\"row\">" })
+            putNumber(out, r.old + oldAhead)
+            put(out, if split { "" } else { "<span></span>" })
+            put(out, if same { "<span>" } else { "<del>" })
+            putLine(out, old, r.old, marks[0])
+            put(out, if same { "</span>" } else { "</del>" })
+            put(out, if split { "" } else { "</div>" })
+        } else if split {
+            put(out, "<span></span><i></i>")
+        }
+        if pair.right >= 0 {
+            let r = d.rows[pair.right]
+            let mut row: Array<UInt8> = []
+            put(row, if split { "" } else { "<div class=\"row\"><span></span>" })
+            putNumber(row, r.new + newAhead)
+            put(row, if same { "<span>" } else { "<ins>" })
+            putLine(row, new, r.new, marks[1])
+            put(row, if same { "</span>" } else { "</ins>" })
+            if split {
+                out.append(row)
+            } else {
+                put(row, "</div>")
+                waits.append(row)
+            }
+        } else if split {
+            put(out, "<span></span><i></i>")
+        }
+        put(out, if split { "</div>" } else { "" })
+    }
+    out.append(waits)
+}
+
+/// The id of the diff of the file at `path`, for a link to it.
+export fn diffId(path: String) -> String {
+    let mut out: Array<UInt8> = bytes("file-")
+    for b in bytes(path) {
+        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '/' || b == '-'
+        if plain {
+            out.push(b)
+        } else {
+            put(out, "_" + b.toString() + "_")
+        }
+    }
+    return String.fromBytesOr(out, "")
+}
+
+/// How many lines of `files` have the sign `sign`.
+export fn countIn(files: Array<FileDiff>, sign: UInt8) -> Int64 {
+    let mut n = 0
+    for f in files {
+        n = n + countOf(f, sign)
+    }
+    return n
+}
+
+/// `n` things, such as `1 file` and `2 files`.
+export fn counted(n: Int64, one: String) -> String {
+    return if n == 1 { "1 " + one } else { "\{n} \{one}s" }
+}
+
+// ---- trees of files ----
+
+/// A row of a tree of files. A folder that holds one folder and nothing else is one row with
+/// it, as `app/routes`.
+export type FileNode = {
+    export path: String,
+    export label: String,
+    export folder: Bool,
+    export open: Bool,
+    /// What became of the file, or "" for a folder and a file that is as it was. A folder says
+    /// `modified` if a file in it is not.
+    export change: String,
+    export children: Array<FileNode>,
+}
+
+/// The tree over the paths `files` and over `folders`, which may be empty. The folders in `shut`
+/// start closed. `changes` says what became of a file.
+export fn fileTree(files: Array<String>, folders: Array<String> = [], shut: Array<String> = [], changes: Map<String, String> = [:]) -> Array<FileNode> {
+    let mut keyed: Array<KeyedPath> = []
+    for f in files {
+        keyed.push(KeyedPath { key: sortKey(f), path: f.copy() })
+    }
+    for f in folders {
+        keyed.push(KeyedPath { key: sortKey(f + "/"), path: f + "/" })
+    }
+    let mut paths: Array<String> = []
+    for k in keyed.sortWith((a, b) -> if a.key < b.key { 0 - 1 } else if a.key > b.key { 1 } else { 0 }) {
+        paths.push(k.path.copy())
+    }
+    return nodesIn(paths, 0, paths.length, 0, shut, changes)
+}
+
+type KeyedPath = { key: String, path: String }
+
+/// Folders before files at each level, and case does not matter: a folder's name is followed by
+/// a byte below every other.
+fn sortKey(path: String) -> String {
+    let parts = path.toLower().split("/")
+    let mut out = ""
+    let mut i = 0
+    for p in parts {
+        i = i + 1
+        out = out + if i < parts.length { "\u{1}" + p + "\u{1}" } else { "\u{2}" + p }
+    }
+    return out + "\u{0}" + path
+}
+
+/// The rows of `paths[from..to]`, which share their first `at` bytes.
+fn nodesIn(paths: Array<String>, from: Int64, to: Int64, at: Int64, shut: Array<String>, changes: Map<String, String>) -> Array<FileNode> {
+    let mut out: Array<FileNode> = []
+    let mut i = from
+    while i < to {
+        let rest = paths[i].substring(at, paths[i].byteLength)
+        if let Some(slash) = rest.indexOf("/") {
+            let name = paths[i].substring(0, at + slash)
+            let mut end = i
+            while end < to && paths[end].startsWith(name + "/") {
+                end = end + 1
+            }
+            let mut kids = nodesIn(paths, i, end, at + slash + 1, shut, changes)
+            let mut node = FileNode { path: name.copy(), label: rest.substring(0, slash), folder: true, open: true, change: "", children: [] }
+            if kids.length == 1 && kids[0].folder {
+                if let Some(only) = kids.pop() {
+                    node = FileNode { label: node.label + "/" + only.label, folder: true, open: only.open, path: consume only.path, change: consume only.change, children: consume only.children }
+                }
+            } else {
+                for k in kids {
+                    node.change = if k.change == "" { node.change.copy() } else { "modified" }
+                }
+                node.open = !shut.includes(name)
+                node.children = kids
+            }
+            out.push(node)
+            i = end
+        } else {
+            if rest != "" {
+                out.push(FileNode { path: paths[i].copy(), label: rest, folder: false, open: false, change: changes[paths[i]].copy() ?? "", children: [] })
+            }
+            i = i + 1
+        }
+    }
+    return out
+}
+
+/// The tree of the files of a patch.
+export fn patchTree(files: Array<FileDiff>) -> Array<FileNode> {
+    let mut paths: Array<String> = []
+    let mut changes: Map<String, String> = [:]
+    for f in files {
+        paths.push(f.name.copy())
+        changes[f.name.copy()] = f.change.copy()
+    }
+    return fileTree(paths, [], [], changes)
+}
+
+/// Where the row of the file at `path` leads: its diff on the page for "#", or `to` and the path.
+export fn fileHref(to: String, path: String) -> String {
+    return if to == "#" { "#" + diffId(path) } else { to + path }
+}
+
+test "a name beats an ending, and a long ending a short one" {
+    let named = (name: String) -> if name == "package.json" { "npm" } else { "" }
+    let ended = (ending: String) -> if ending == "json" { "json" } else if ending == "test.ts" { "test" } else { "" }
+    assertEq(iconName("app/Package.json", named, ended), "npm")
+    assertEq(iconName("a.b/x.json", named, ended), "json")
+    assertEq(iconName("shop.api.test.ts", named, ended), "test")
+    assertEq(iconName("a.json/x", named, ended), "file")
+    assertEq(iconName("", named, ended), "file")
+}
+
+test "an svg cannot leave the address it is written in" {
+    assertEq(svgAddress("<svg a=\"b\"/>')"), "data:image/svg+xml,%3Csvg%20a%3D%22b%22%2F%3E%27%29")
+    assert(inTextColour("<path fill=\"currentcolor\"/>"))
+    assert(!inTextColour("<path fill=\"red\"/>"))
+}
+
+fn said(nodes: Array<FileNode>, depth: Int64) -> String {
+    let mut out = ""
+    for n in nodes {
+        out = out + "\{depth}" + (if n.folder { if n.open { "-" } else { "+" } } else { " " }) + n.label + (if n.change == "" { "" } else { ":" + n.change }) + ";" + said(n.children, depth + 1)
+    }
+    return out
+}
+
+test "a tree has folders first, and one row for a chain of folders" {
+    assertEq(said(fileTree(["z.md", "lib/q.vyrn", "a/b/c/y.vyrn", "a/b/c/X.vyrn", "lib/A.vyrn"], ["empty"], ["lib"], ["a/b/c/X.vyrn": "added"]), 1), "1-a/b/c:modified;2 X.vyrn:added;2 y.vyrn;1-empty;1+lib;2 A.vyrn;2 q.vyrn;1 z.md;")
+    assertEq(said(fileTree([]), 1), "")
+    // A folder's name can start another's.
+    assertEq(said(fileTree(["ab/x", "a/x", "a-b/x", "a"]), 1), "1-a;2 x;1-a-b;2 x;1-ab;2 x;1 a;")
+}
+
+/// `count` of `parts` in a random order, joined.
+fn shuffled(rng: modify Rng, parts: Array<String>, count: Int64) -> String {
+    let mut out: Array<String> = []
+    while out.length < count {
+        let d = nextInRange(rng, 0, parts.length - 1)
+        rng = d.rng.copy()
+        out.push(parts[d.value].copy())
+    }
+    return String.join(out, "")
+}
+
+/// The text a reader sees of the HTML that `inkHtml` writes.
+fn seen(html: String) -> String {
+    let mut out: Array<String> = []
+    for part in html.split("<") {
+        // The text before the first tag has no `>`, since one in the source is `&gt;`.
+        out.push(part.substring((part.indexOf(">") ?? 0 - 1) + 1, part.byteLength))
+    }
+    return String.join(out, "").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+}
+
+test "random joins of the texts of every rule come back whole in each language" {
+    let mut parts = ruleTexts(LANGUAGES)
+    for more in ["\\", "\\", "\u{e9}", "\u{1f600}", "\n", "\n", " ", "a", "Name", "x(", "12.5e3", ":"] {
+        parts.push(more.copy())
+    }
+    let mut rng = seededRng(7)
+    for lang in languageNames(LANGUAGES) {
+        let mut round = 0
+        while round < 30 {
+            let text = shuffled(rng, parts, 40)
+            assertEq(seen(inkHtml(text, inksOf(LANGUAGES, lang, text))), text)
+            round = round + 1
+        }
+    }
+}
+
+test "random Markdown and random patches have an answer" {
+    let md = ["\\", "\u{e9}", "\u{1f600}", "\n", "\n", "\n\n", " ", "    ", "a", "www.", "http://", "&colon", "&#", "[", "](", ")", "![", "]: ", "<", ">", "*", "**", "_", "~~", "`", "```", "|", "-|-", "- ", "1. ", "# ", "---", "\"", "\t"]
+    let patch = ["diff --git ", "\"", "a/", " b/", "--- ", "+++ ", "@@ -1,3 +1,3 @@", "@@", " -1", " +2", "\n", "\n", "\n+", "\n-", "\n ", "\n\\ ", "\u{e9}", "x", " ", "\\303", "rename from ", "rename to ", "\r", "\t", "Binary files ", " and ", " differ"]
+    let mut rng = seededRng(11)
+    let mut round = 0
+    while round < 600 {
+        let text = shuffled(rng, md, 24)
+        let open = markdownParts(text, codeLook(), true)
+        let whole = markdownParts(text, codeLook(), false)
+        assert(open.length + whole.length >= 0)
+        for d in patchFiles(shuffled(rng, patch, 24)) {
+            assert(markupString(diffMarkup(d, round % 2 == 0, "")).byteLength >= 0)
+        }
+        round = round + 1
+    }
+}
+
+test "a command in a shell or a console has its program in colour" {
+    let sh = "cd a && make -j 4 > b.log 2>&1"
+    assertEq(inkHtml(sh, inksOf(LANGUAGES, "sh", sh)), "<span class=\"f\">cd</span> a <span class=\"i\">&amp;&amp;</span> <span class=\"f\">make</span><span class=\"n\"> -j</span> 4 &gt; b.log 2&gt;&amp;1")
+    let console = "$ vyrn run\nno `let` here"
+    assertEq(inkHtml(console, inksOf(LANGUAGES, "console", console)), "<span class=\"c\">$ </span><span class=\"f\">vyrn</span> run\nno `<span class=\"k\">let</span>` here")
+}

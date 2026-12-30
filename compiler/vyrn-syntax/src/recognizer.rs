@@ -35,7 +35,15 @@ const TERMINALS: &[(&str, &str)] = &[
 /// The rules with a node in the event log. The builder tells every other rule from
 /// the token or the node that comes next.
 const NODES: &[&str] = &[
-    "Expr", "Lambda", "NsStruct", "Tagged", "RefLet", "Folded", "Fallible", "TypeArgs",
+    "Expr",
+    "Lambda",
+    "NsStruct",
+    "Tagged",
+    "RefLet",
+    "Folded",
+    "Fallible",
+    "TypeArgs",
+    "TupleType",
 ];
 
 /// The rules whose close the host reads. From `Module` on, only a generator's reader
@@ -67,7 +75,6 @@ const HOOKS: &[&str] = &[
     "TestBody",
     "OwnBody",
     "DeclName",
-    "MemberName",
     "ImportName",
     "Module",
     "Item",
@@ -91,7 +98,7 @@ const SKIPPED: &[&str] = &["SkimBody", "TestBody", "OwnBody"];
 const ROOT: &str = "Module";
 
 /// The other rules the host starts a run with.
-const ENTRIES: &[&str] = &["Type", "Block", "Quote"];
+const ENTRIES: &[&str] = &["Type", "Block", "Quote", "Item", "Stmt", "DeclStart"];
 
 /// Returns the Rust source of `g`'s syntactic rules, or why they do not lower.
 pub fn recognizer(g: &Grammar) -> Result<String, String> {

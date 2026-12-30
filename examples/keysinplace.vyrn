@@ -1,0 +1,61 @@
+// `nth` reads an element or a map's key where it is, and the container keeps
+// it: a value that needs one of its own takes a `.copy()`.
+import { print } from "std/io"
+import { Set } from "std/set"
+
+type Rec = { name: String, n: Int64 }
+impl Eq for Rec {}
+impl Hashable for Rec {}
+
+type Shelf = { counts: Map<String, Int64>, names: Array<String> }
+
+fn made() -> Map<String, Int64> {
+    return ["key " + "a": 1, "key " + "b": 2]
+}
+
+fn quoted(s: String) -> String {
+    return "<" + s + ">"
+}
+
+fn first(key: Bool, s: Shelf) -> Int64 {
+    let k = if key { s.counts.nth(0) } else { s.names.nth(0) }
+    print(k)
+    return k.byteLength()
+}
+
+fn main() -> Int64 {
+    let mut m = made()
+    print("\{m.nth(1)} \{m.nth(1).byteLength()} \{m.nth(0) == m.nth(1)}")
+    print(quoted(m.nth(1)))
+    let kept: Array<String> = [m.nth(0).copy(), m.nth(1).copy()]
+    let k = m.nth(1).copy()
+    let _ = m.remove(k)
+    for i in 0..40 {
+        m["more \{i}"] = i
+    }
+    print("\{kept[0]} \{kept[1]} \{k} \{m.length}")
+
+    // A binding that is assigned again holds a copy from the start.
+    let mut last = m.nth(0)
+    last = "the " + last
+    print(last)
+
+    let mut s: Set<String> = Set.of(kept)
+    let gone = s.nth(0).copy()
+    let _ = s.remove(gone)
+    print("\{s.nth(0)} \{s.length}")
+
+    let shelf = Shelf { counts: made(), names: ["n" + "ame"] }
+    print("\{first(true, shelf) + first(false, shelf)}")
+
+    // An unnamed container is released, so its element is copied out.
+    let of: Array<String> = [made().nth(0), made().nth(1)]
+    print("\{of[0]} \{of[1]} \{made().nth(1)}")
+
+    let recs: Map<Rec, Bool> = [Rec { name: "r" + "1", n: 1 }: true]
+    print("\{recs.nth(0).name} \{recs.nth(0).n}")
+
+    let rows = [["q" + "r"], ["s" + "t"]]
+    print(rows.nth(1).nth(0))
+    return 0
+}

@@ -90,7 +90,7 @@ fn pushType(iss: modify Array<Issue>, path: String, expected: String, found: Str
 fn pushMissing(iss: modify Array<Issue>, path: String, field: String) -> Unit
 ```
 
-``json.missing``: ``missing required field `name` ``.
+``json.missing``: `` missing required field `name` ``.
 
 ## pushValidate
 
@@ -266,7 +266,7 @@ fn tagAt(p: modify JsonReader, key: String) -> String
 ```
 
 The value of the member `key` of the object at the cursor, a string's text or
-the number or keyword as written, and `""` where it has none. The cursor
+the number or keyword as written, and `""` if it has none. The cursor
 stays, and a document refused on the way is refused again by the decode.
 
 ## takeIssues

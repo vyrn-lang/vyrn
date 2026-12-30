@@ -1,1 +1,1 @@
-a_vector_does_not_mix_with_a_scalar_1.vyrn:4:42: `F32x4(..)` takes Float32 lanes, found Float64
+a_vector_does_not_mix_with_a_scalar_1.vyrn:4:42: `Simd<Float32, 4>.of(..)` takes Float32 lanes, found Float64

@@ -1,0 +1,12 @@
+// The search answers `None` at the first element past the key, so its clause
+// is not shown.
+fn find(xs: Array<Int64>, key: Int64) -> Option<Int64> where value == None ==> all(k in 0..xs.length, xs[k] < key) {
+    let mut i = 0
+    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, xs[k] < key) && decreases(xs.length - i) {
+        if xs[i] >= key { return None }
+        i = i + 1
+    }
+    return None
+}
+
+fn main() -> Int64 { return 0 }

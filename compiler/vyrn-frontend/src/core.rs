@@ -94,6 +94,8 @@ pub struct NameInfo {
     /// For a payload binder read out of its scrutinee ([`Arm::reads`]): what a
     /// `consume` handed the binder leaves in the scrutinee.
     pub payload: Option<Payload>,
+    /// The `match` that lent this payload binder, and its scrutinee.
+    pub lent: Option<(NodeId, Name)>,
     /// For a receiver ([`NameInfo::receiver`]): whether a callee allocated
     /// the block. A callee's block is malloc-side whatever `region` is open
     /// at the call site, so its free stands there; the `@`-spelled producers
@@ -174,9 +176,59 @@ pub struct NameInfo {
     /// row the placer has yet to write may release it; the kernel reads them
     /// where a row releases the name (`vyrn_lower::core::runs`).
     pub runs: Vec<String>,
+    /// The functions a copy of this name's value runs
+    /// ([`crate::declared::Owned::declared_copies`]). The rows that copy one
+    /// are `vyrn_lower::core::copied`'s.
+    pub copies: Vec<String>,
 }
 
 impl NameInfo {
+    /// A name of `ty` bound on `line` that owns nothing and of which nothing
+    /// else is known.
+    pub fn plain(source: String, ty: Type, line: usize) -> NameInfo {
+        NameInfo {
+            source,
+            ty,
+            line,
+            releases: false,
+            heap: false,
+            borrow: false,
+            linear: None,
+            runs: Vec::new(),
+            copies: Vec::new(),
+            hides: 0,
+            borrow_kind: None,
+            most: None,
+            binder: None,
+            value_col: 0,
+            value_span: Span::NONE,
+            stmt: NodeId::NONE,
+            binding: None,
+            receiver: None,
+            producer: None,
+            arg_drop: None,
+            read_from: ReadFrom::Unstated,
+            holes: Vec::new(),
+            payload: None,
+            lent: None,
+            receiver_malloc: false,
+            grows: false,
+            path: None,
+            for_consume: false,
+            owns_part: false,
+            unreached: None,
+            fields: Vec::new(),
+            loop_var: None,
+            walked: None,
+            bound_by_let: false,
+            annotation: None,
+            implicit_copy: false,
+            mutable: false,
+            closure_reads: None,
+            not_owned: None,
+        }
+    }
+
     /// Whether this name is a `modify` parameter itself: the caller keeps its
     /// slot, and a store into it replaces the value the caller sees.
     pub fn is_modify_param(&self) -> bool {
@@ -702,6 +754,29 @@ pub enum Old {
     Pending,
 }
 
+/// Where the allocations of a source block come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Memory {
+    /// Wherever those around the block come from.
+    Around,
+    /// `region { .. }`: an arena, whose mark an emitter takes on entry and
+    /// returns on exit.
+    Arena,
+    /// `region in a { .. }`: the allocator the statement before the block
+    /// opened, which the exit closes.
+    Placed,
+}
+
+/// A loop over a value that implements `Lanes`: the name of a turn's number, the counter it
+/// is read from, the count of turns, and how many threads may run them (`Lanes.jobs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lanes {
+    pub turn: Name,
+    pub counter: Name,
+    pub count: Name,
+    pub jobs: Name,
+}
+
 #[derive(Debug, Clone)]
 pub enum St {
     Let(Name, Rhs),
@@ -771,16 +846,17 @@ pub enum St {
         /// A `while`'s invariant; `vyrn_lower::check::state` states its proof
         /// rows.
         invariant: Option<Box<check::Invariant>>,
+        /// The loop's turns, where they may run at once (`vyrn_lower::lanes`).
+        lanes: Option<Lanes>,
     },
     /// A source block: its own scope, and the site the plan keys its
     /// fall-through release rows by.
     Block {
         site: NodeId,
         body: Vec<St>,
-        /// `region { .. }`: an arena scope whose values the exit
-        /// frees together. The kernel judges it as a plain block; an emitter
-        /// takes a mark on entry and returns it on exit.
-        region: bool,
+        /// The memory the block's allocations come from. The kernel judges every
+        /// kind as a plain block.
+        memory: Memory,
     },
     /// `site` is the statement's node and `line` its line; both 0 for a break
     /// this pass made up.
@@ -814,8 +890,6 @@ pub enum St {
         /// `consume`, a call's result, a literal, a taken name, a `Map`
         /// lookup), so the boxes the binders come out of are the construct's
         /// to free. `consuming` is about the name; this is about the boxes.
-        /// Never set on a declared release's receiver, whose caller frees
-        /// them (`vyrn_lower::core::Builder::owns_boxes`).
         owns: bool,
         /// The node the plan keys this switch and its [`Arm`]s by: the `if
         /// let` statement, or the `match` or `?` expression. `0` for a switch
@@ -1136,7 +1210,9 @@ impl Rhs {
             return None;
         };
         // `types::impl_method_name` spells an impl function `Protocol$Key$method`.
-        if callee == "@copy" || (callee.starts_with("Copy$") && callee.ends_with("$copy")) {
+        if matches!(callee.as_str(), "@copy" | "@copyParts")
+            || (callee.starts_with("Copy$") && callee.ends_with("$copy"))
+        {
             return Some(Copied::Value);
         }
         match args.as_slice() {
@@ -1165,7 +1241,7 @@ impl Rhs {
         let [(Arg::Val(Val::Name(c)), Capability::Read)] = args.as_slice() else {
             return None;
         };
-        (names[c.index()].ty == Type::Named(callee.clone().into())).then_some(*c)
+        (crate::types::decl_name(&names[c.index()].ty) == Some(callee)).then_some(*c)
     }
 
     fn operands(&self, f: &mut dyn FnMut(&Val, Use)) {
@@ -1197,6 +1273,15 @@ impl Place {
             Place::Name(n) => Some(*n),
             Place::Field(b, _) | Place::Elem(b, _) | Place::Key(b, _) => b.root(),
             Place::Global(_) => None,
+        }
+    }
+
+    /// The module state the place is rooted in; `None` for a name.
+    pub fn global(&self) -> Option<&str> {
+        match self {
+            Place::Global(g) => Some(g),
+            Place::Field(b, _) | Place::Elem(b, _) | Place::Key(b, _) => b.global(),
+            Place::Name(_) => None,
         }
     }
 
@@ -1358,6 +1443,16 @@ pub struct Law {
     pub params: Vec<String>,
 }
 
+/// What theorems show of a function `p(xs, ys)` of two lists to `Prop`, read
+/// off their statements.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Claims {
+    /// `p(xs, xs)`.
+    pub same: bool,
+    /// `p(xs, ys)` gives `p` of `xs` with two of its elements traded and `ys`.
+    pub trade: bool,
+}
+
 /// The one step of a [`Law`]'s body, by parameter index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -1407,11 +1502,10 @@ pub struct Body {
     /// What every entry guarantees besides the parameters' promises: a
     /// const parameter's refined kind and a proved record parameter's rule.
     pub assumes: Vec<check::Atom>,
-    /// The receiver of a declared release, `impl Owned`'s `self`. The body
-    /// owes it no release: the caller frees its payload boxes after the call.
-    /// So a new owner would release it again, and the kernel refuses every
-    /// whole take except a `match consume self`, a consuming [`St::Switch`]
-    /// that owns no boxes.
+    /// The receiver of a declared release, `impl Owned`'s `self`, under the
+    /// type its own stands for: the body owes what it holds. A new owner
+    /// would call the release again, so the kernel refuses every whole take
+    /// except a `match consume self`.
     pub released: Option<Name>,
     /// What every return guarantees: the result's `where` clause. A check
     /// row before each return states it, and a direct caller assumes it
@@ -1454,6 +1548,13 @@ pub struct Body {
     /// `vyrn_lower::vcgen` tries them as invariants.
     pub heads: Vec<(NodeId, Vec<HeadTerm>)>,
     pub implied_fns: Vec<(String, crate::ast::FnId, Vec<String>)>,
+    /// Each `modify` parameter a loop's rule reads as `old(xs)`, with the
+    /// name that stands for its value where the body starts. No row reads or
+    /// writes that name.
+    pub starts: Vec<(Name, Name)>,
+    /// Each function to `Prop` of two lists that an atom of the body calls,
+    /// with what its module's theorems show of it.
+    pub claims: Vec<(crate::ast::FnId, Claims)>,
     /// The name `std/order`'s `before` links under, where the program links
     /// it: `vyrn_lower::model` gives each relation of it an order's laws.
     pub before: Option<String>,
@@ -1531,6 +1632,10 @@ pub enum Cand {
     /// a literal, a store, a map key or a `return`), not only read: each turn
     /// owns its element and the container's release frees the buffer alone.
     Elem,
+    /// A join of an owned value and a payload the switch at this site lent:
+    /// the join takes the payload, unless something reads the scrutinee after
+    /// the switch.
+    Join(NodeId),
 }
 
 impl Body {
@@ -1548,7 +1653,7 @@ impl Body {
         fn walk(ss: &mut [St], which: &impl Fn(&check::Check) -> bool, kept: &mut usize) {
             for s in ss {
                 if let St::Check(c) = s {
-                    if c.verdict == check::Verdict::Proved && !c.rule.proof() && which(c) {
+                    if c.verdict == check::Verdict::Proved && c.rule.runs() && which(c) {
                         c.verdict = check::Verdict::Kept;
                         c.why = check::Why::NoProof;
                         *kept += 1;
@@ -1724,7 +1829,7 @@ impl Body {
             G::NoOverflow(n, d, bits) => {
                 format!("({}, {}) != (min{bits}, -1)", self.val(n), self.val(d))
             }
-            G::Shift(k, bits) => format!("{} in 0..{bits}", self.val(k)),
+            G::Below(k, bits) => format!("{} in 0..{bits}", self.val(k)),
             G::Rule(n) => format!("{} holds its rule", self.spell(*n)),
             G::Scalar(n, t) => format!("{} holds the rule of {t}", self.spell(*n)),
             G::Clause { atoms, or, .. } => {
@@ -1755,7 +1860,7 @@ impl Body {
         // A proof row runs nowhere, and a body is lowered only once every
         // one of them is proved, by the integer prover or the logic kernel.
         let word = match c.verdict {
-            _ if c.rule.proof() => "proof",
+            _ if !c.rule.runs() => "proof",
             // The fact walk shows it, and the logic kernel has no proof.
             check::Verdict::Kept if matches!(c.why, check::Why::NoProof) => "unproven",
             check::Verdict::Kept => "check",

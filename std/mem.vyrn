@@ -41,6 +41,14 @@ export intrinsic fn grow(delta: Int32) -> Int32 effects alloc
 /// The heap's first byte, `STATICS_LIMIT` in every module, above the data segment.
 export intrinsic fn heapBase() -> Int32
 
+/// Leaves every function up to the region with an `else` whose buffer is `r`, and
+/// goes on with that `else`: a wasm `throw`.
+export intrinsic fn fullRegion(r: Int32) -> Never effects trap
+
+/// The address of the region word: how many regions are open, and above its
+/// low byte the open buffer of `std/places`.
+export intrinsic fn regionWord() -> Int32
+
 /// The `SITE` global: the source row a profile build last entered, counted
 /// from 1, after counting a block of `size` bytes at the call path that
 /// allocates it. 0 in a build without the profile instrument, and before any

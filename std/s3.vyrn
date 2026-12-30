@@ -23,8 +23,8 @@
 import { assert, assertEq, panic } from "std/assert"
 import { hexEncodeBytes, urlDecode, urlEncode } from "std/codecs"
 import { Hmac, Sha256, hmac, sha256 } from "std/crypto"
-import { BadResponse, BadUrl, FetchError, FetchRequest, Unreachable, Untrusted, fetch } from "std/fetch"
-import { Header, Response, headerOf } from "std/message"
+import { BadResponse, BadUrl, FetchError, FetchRequest, TooManyRedirects, Unreachable, Untrusted, fetchOnce } from "std/fetch"
+import { Header, HeaderValue, Response, headerOf } from "std/message"
 import { Listener, NetError } from "std/net"
 import { join, sleep } from "std/task"
 import { stringFromBytes } from "std/text"
@@ -219,7 +219,7 @@ impl S3 {
             if turn > 0 {
                 await sleep(100 << turn)
             }
-            match await fetch(self.request(a, now())?) {
+            match await fetchOnce(self.request(a, now())?) {
                 Ok(r) => {
                     if !isBusy(r.status) || turn == 2 {
                         return Ok(r)
@@ -234,7 +234,7 @@ impl S3 {
                         Untrusted => {
                             return Err(S3Offline("the certificate of \{self.host} does not verify"))
                         }
-                        BadResponse => {
+                        BadResponse | TooManyRedirects => {
                             return Err(S3Offline("\{self.host} does not speak HTTP"))
                         }
                     }
@@ -409,10 +409,22 @@ fn plain(s: String) -> String {
     return s.replace("&quot;", "\"").replace("&apos;", "'").replace("&#34;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 }
 
+/// The region that the store names for the bucket, or "". A signature is valid for
+/// one host and one region, so a request is not sent on to another.
+fn regionIn(r: Response, xml: String) -> String {
+    let moved = r.status == 301 || r.status == 302 || r.status == 307 || r.status == 308
+    let named = if moved { headerIn(r, "x-amz-bucket-region") } else { "" }
+    return if named == "" { plain(inside(xml, "Region")) } else { named }
+}
+
 /// What the store says in a response that is no success.
 fn refusal(r: Response) -> S3Refused {
     let xml = String.fromBytesOr(r.body, "")
     let code = plain(inside(xml, "Code"))
+    let zone = regionIn(r, xml)
+    if zone != "" {
+        return S3Refused { status: r.status, code: code, why: "the bucket is in the region `\{zone}`, which `S3.at` takes after the keys" }
+    }
     let why = plain(inside(xml, "Message"))
     return S3Refused { status: r.status, code: code, why: if why == "" { "the store refuses the request" } else { why } }
 }
@@ -495,4 +507,12 @@ test "a listing and a refusal are read" {
     let r = Response.text(403, "application/xml", "<Error><Code>AccessDenied</Code><Message>No &lt;you&gt;</Message></Error>")
     let e: S3Error = refusal(r)
     assertEq(e.toString(), "No <you> (403 AccessDenied)")
+    let elsewhere = "the bucket is in the region `eu-west-1`, which `S3.at` takes after the keys"
+    let mut m = Response.text(301, "application/xml", "<Error><Code>PermanentRedirect</Code><Message>No</Message></Error>")
+    m = m.with("x-amz-bucket-region", HeaderValue("eu-west-1"))
+    let moved: S3Error = refusal(m)
+    assertEq(moved.toString(), "\{elsewhere} (301 PermanentRedirect)")
+    let w = Response.text(400, "application/xml", "<Error><Code>AuthorizationHeaderMalformed</Code><Message>No</Message><Region>eu-west-1</Region></Error>")
+    let wrong: S3Error = refusal(w)
+    assertEq(wrong.toString(), "\{elsewhere} (400 AuthorizationHeaderMalformed)")
 }

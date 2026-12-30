@@ -1,0 +1,2 @@
+a_pattern_binds_no_private_field_of_a_case.vyrn:6:12: `Dot`'s field `seed` is private to the module that declares `Dot`, so this module cannot match it: mark the field `export`, or call a function `Dot`'s module exports
+a_pattern_binds_no_private_field_of_a_case.vyrn:10:5: `Dot`'s field `seed` is private to the module that declares `Dot`, so this module cannot match it: mark the field `export`, or call a function `Dot`'s module exports

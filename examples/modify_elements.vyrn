@@ -1,0 +1,80 @@
+// A `modify` argument may be a field or an element, at any depth: the callee
+// writes it where it lies.
+
+import { print } from "std/io"
+
+type Card = { count: Int64, label: String }
+
+type Board = { cards: Array<Card>, rows: Array<Array<Int64>> }
+
+/// A list whose index wraps round.
+type Ring<T> = { items: Array<T> }
+
+impl<T> Index for Ring<T> {
+    type Key = Int64
+    type Item = T
+
+    fn at(self, k: Int64) -> read T {
+        return self.items[k % self.items.length]
+    }
+}
+
+impl<T> IndexStore for Ring<T> {
+    fn atSet(modify self, k: Int64) -> modify T {
+        return self.items[k % self.items.length]
+    }
+}
+
+protocol Grow {
+    fn grow(modify self, by: Int64) -> Int64
+}
+
+impl Grow for Card {
+    fn grow(modify self, by: Int64) -> Int64 {
+        self.count = self.count + by
+        self.label = self.label + "+"
+        return self.count
+    }
+}
+
+fn shout(label: modify String) {
+    label = label + "!"
+}
+
+fn put<T>(at: modify T, to: consume T) {
+    at = to
+}
+
+fn growAll<T: Grow>(xs: modify Array<T>) {
+    for i in 0..xs.length {
+        let _ = xs[i].grow(i)
+    }
+}
+
+fn next(n: modify Int64) -> Int64 {
+    n = n + 1
+    return n
+}
+
+let mut held: Array<Card> = []
+
+fn main() -> Int64 {
+    let mut b = Board { cards: [Card { count: 1, label: "a" }, Card { count: 5, label: "b" }], rows: [[1, 2], [3]] }
+    print(b.cards[1].grow(2)) // 7
+    growAll(b.cards)
+    shout(b.cards[0].label)
+    put(b.rows[0][1], 40)
+    b.rows[1].push(4)
+    print("\{b.cards[0].label} \{b.cards[1].count} \{b.rows[0][1]} \{b.rows[1].length}") // a+! 8 40 2
+
+    let mut ring = Ring { items: ["x", "y"] }
+    shout(ring[3])
+    let mut turn = 0
+    put(ring[next(turn)], ring.items[1] + "?") // `next` runs once
+    print("\{ring.items[0]} \{ring.items[1]} \{turn}") // x y!? 1
+
+    held.push(Card { count: 0, label: "held" })
+    shout(held[0].label)
+    print(held[0].label) // held!
+    return 0
+}

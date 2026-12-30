@@ -1,0 +1,44 @@
+// The arrays a kernel copies to a GPU on each run, at the call that runs it.
+
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Cpu, DeviceArray, Kernels } from "std/kernels"
+
+type Table = { rows: Array<Int64>, width: Int64 }
+
+/// The device is a type parameter, and only one of its instances copies.
+fn scaled<D: Kernels>(dev: D, xs: Array<Int64>, by: Int64) -> Array<Int64> {
+    return dev.fill(xs.length, i -> xs[i] * by)
+}
+
+/// A record's arrays are copied, a number is not.
+fn looked(dev: Gpu, t: Table, turns: Int64) -> Int64 {
+    let mut total = 0
+    for turn in 0..turns {
+        total = total + dev.fill(8, i -> t.rows[i % t.width] + turn)[0]
+    }
+    return total
+}
+
+/// The device holds each array these read.
+fn chained(dev: Gpu, xs: consume Array<Int64>) -> Int64 {
+    let n = xs.length
+    let a = dev.send(xs)
+    let b = dev.keep(n, i -> a[i] * 2)
+    return dev.reduceKept(b, 0, (x, y) -> x + y)
+}
+
+/// No kernel of a GPU runs here.
+fn threaded(xs: Array<Int64>) -> Int64 {
+    return Cpu.threads().reduce(xs, 0, (x, y) -> x + y)
+}
+
+fn main() -> Int64 {
+    let xs = [1, 2, 3]
+    print("\{threaded(xs)} \{scaled(Cpu.threads(), xs, 2).length}")
+    if let Some(dev) = Gpu.open() {
+        print("\{scaled(dev, xs, 2).length} \{dev.reduce(scaled(dev, xs, 3), 0, (x, y) -> x + y)}")
+        print("\{looked(dev, Table { rows: [4, 5], width: 2 }, 3)} \{chained(dev, xs)}")
+    }
+    return 0
+}

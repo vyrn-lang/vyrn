@@ -34,7 +34,7 @@ a swallowed fault would report rules on while they are off.
 `vyrn-ignore <code>` on the reported line, or on the line above it, drops
 that one report. The marker is plain text inside the input's own comment:
 
-```text
+```vyx
 <!-- vyrn-ignore a11y/tabindex-positive: the tour sets the order -->
 <div tabindex="2">Start here</div>
 ```
@@ -53,8 +53,8 @@ Per-code severity overrides, as parallel arrays (a code and its level word).
 type Finding = { code: String, dflt: Severity, line: Int64, col: Int64, message: String }
 ```
 
-One rule's finding in an input file: the rule's `code`, its severity when
-the project sets none, the 1-based `line` and `col` it anchors at, and what
+One rule's finding in an input file: the rule's `code`, its severity if the project
+does not set one, the 1-based `line` and `col` it anchors at, and what
 is wrong.
 
 ## noPolicy

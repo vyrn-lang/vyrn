@@ -1,0 +1,36 @@
+import { print } from "std/io"
+
+/// A valid position of `xs`.
+type Index<xs: Array<T>> = Int64 where value >= 0 && value < xs.length
+
+type User = { id: Int64, age: Int64, password: Int64 }
+type Public = { id: Int64, age: Int64 }
+type Seen = { id: Int64, age: Int64, seenBy: Int64 }
+
+fn hide(u: User) -> Public {
+    return Public { id: u.id, age: u.age }
+}
+
+/// The users without their passwords, in any container that maps.
+fn redact<F<_>: Mappable>(users: consume F<User>) -> F<Public> {
+    return users.map(hide)
+}
+
+/// The rows, each marked with who saw it.
+fn stamp<F<_>: Mappable>(rows: consume F<Public>, by: Int64) -> F<Seen> {
+    return rows.map((p) -> Seen { id: p.id, age: p.age, seenBy: by })
+}
+
+/// Neither function states a length. For an array each keeps it, as `map`
+/// does, so `seen` holds as many rows as `users` and `1` is a position of it:
+/// no check runs.
+fn main() -> Int64 {
+    let users: Array<User> = [
+        User { id: 1, age: 31, password: 1111 },
+        User { id: 2, age: 45, password: 2222 },
+    ]
+    let seen = stamp(redact(users), 7)
+    let i: Index<seen> = 1
+    print("\{seen[i].id} seen by \{seen[i].seenBy}")
+    return 0
+}

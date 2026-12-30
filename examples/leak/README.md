@@ -2,14 +2,14 @@
 
 A browser bundle that would read a file three imports away, and the check that refuses it.
 
-```
+```sh
 cd examples/leak
 vyrn check client/boot.vyrn
 ```
 
 The check fails, and its note names each import from `client/boot.vyrn` to `server/db.vyrn`:
 
-```
+```console
 server/db.vyrn:6:0: artifact `app` (browser) cannot include `server/db.vyrn`: it reaches the filesystem
 ```
 

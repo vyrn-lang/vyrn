@@ -1,0 +1,25 @@
+// `(a, b) -> ..` is a lambda of two parameters, whatever its slot passes.
+fn run(f: fn((Int64, Int64)) -> Int64) -> Int64 {
+    return f((1, 2))
+}
+
+fn passed() -> Int64 {
+    return run((a, b) -> a + b)
+}
+
+fn mapped() -> Int64 {
+    return [(1, 2)].map((a, b) -> a + b)[0]
+}
+
+fn stored() -> Int64 {
+    let f: fn((Int64, Int64)) -> Int64 = (a, b) -> a + b
+    return f((1, 2))
+}
+
+fn right() -> Int64 {
+    return run(((a, b)) -> a + b)
+}
+
+fn main() -> Int64 {
+    return 0
+}

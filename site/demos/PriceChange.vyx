@@ -1,0 +1,12 @@
+<script>
+import { components } from "std/vyx"
+import * as code from components("std/codekit")
+import { fileDiff } from "std/textdiff"
+
+let BEFORE = "def total(prices):\n    return sum(prices)\n"
+let AFTER = "def total(prices, discount=0):\n    return sum(prices) - discount\n"
+</script>
+
+<template>
+<code.Diff :diff='fileDiff("shop.py", BEFORE, AFTER)'/>
+</template>

@@ -3,7 +3,7 @@
    that waits for a socket is parked: the event loop polls every parked one at
    once, so it costs no thread. One that blocks runs on a thread. The threads are
    kept: an operation takes one that is idle, and a new one only when none is.
-   After a cancellation the operation's thread frees it. `vyrn-cli/src/fetch.rs`
+   After a cancellation the operation's thread frees it. `vyrn-cli/src/ops.rs`
    and `poll.rs` do the same for the embedded engine. */
 #ifdef _WIN32
 static SRWLOCK g_lock = SRWLOCK_INIT;
@@ -58,14 +58,6 @@ static int g_polling;
    wait for one. */
 static struct op *g_todo, **g_todo_end = &g_todo;
 static uint32_t g_idle, g_wanted;
-
-void vyrn_ops_lock(void) {
-    LOCK();
-}
-
-void vyrn_ops_unlock(void) {
-    UNLOCK();
-}
 
 int vyrn_op_blocks(struct op* q, void (*stop)(intptr_t), void (*end)(intptr_t), intptr_t on) {
     LOCK();
@@ -388,4 +380,15 @@ static void closed(intptr_t s) {
 
 int vyrn_op_on(struct op* q, sock_t s, int close) {
     return vyrn_op_blocks(q, shut, close ? closed : NULL, (intptr_t)s);
+}
+
+/* The operation of `vyrn_wait.fetch`, a page's request: no browser is here to
+   send it. */
+int vyrn_fetch_now(struct op* q) {
+    field(&q->reply, "unreachable", 11);
+    return OP_DONE;
+}
+
+void vyrn_fetch_run(struct op* q) {
+    (void)q;
 }

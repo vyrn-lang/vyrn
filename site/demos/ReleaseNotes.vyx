@@ -1,0 +1,10 @@
+<script>
+import { components } from "std/vyx"
+import * as code from components("std/codekit")
+
+let NOTES = "### Version 2\n\nPrices now hold **cents**. Update your code:\n\n```ts\nconst price = 1999;\n```\n\n- [x] Shop\n- [ ] Invoices\n"
+</script>
+
+<template>
+<code.Markdown :text="NOTES"/>
+</template>

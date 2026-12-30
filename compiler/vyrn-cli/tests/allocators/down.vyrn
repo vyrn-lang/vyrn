@@ -1,0 +1,34 @@
+import { print } from "std/io"
+import { Places } from "std/places"
+
+/// Places each block before the one before it.
+type Down = { size: Int64, low: Int64 }
+
+impl Places for Down {
+    fn room(self) -> Int64 {
+        return self.size
+    }
+
+    fn place(modify self, units: Int64) -> Option<Int64> {
+        if units > self.low {
+            return None
+        }
+        self.low = self.low - units
+        return Some(self.low)
+    }
+
+    fn free(modify self, at: Int64, units: Int64) {}
+
+    fn reset(modify self) {
+        self.low = self.size
+    }
+}
+
+fn main() -> Int64 {
+    let mut a = Down { size: 1000, low: 0 }
+    region in a {
+        let names = ["Ada", "Grace"]
+        print("\{names[0]} and \{names[1]}")
+    }
+    return 0
+}

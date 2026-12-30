@@ -1,64 +1,105 @@
 ---
 title: "Values and types"
-description: "Names, numbers, text and conversions, and types that carry the rule a value must pass."
+description: "Variables, numbers, text, and types that only accept valid values."
 group: "First steps"
 order: 3
 ---
 
-## Names {#names}
-
-`let` names a value once. `let mut` names a place you may assign again. Assigning to a plain `let` is an error, so a reader knows at the declaration whether a value can change.
+## Variables {#names}
 
 [bindings](../../guide/bindings.vyrn)
 
-A type comes from the value. Write one where you want another: `let small: Int8 = 100`.
+1. `let name` Cannot be assigned again. The type comes from the value.
+2. `let mut visits` Can be assigned again.
+
+To use another type than the one of the value, write it after the name:
+
+```vyrn
+let small: Int8 = 100
+```
 
 ## Numbers {#numbers}
 
-A number type states its width: `Int8` to `Int64`, `UInt8` to `UInt64`, `Float32` and `Float64`. A plain `42` is an `Int64`, and a plain `2.5` is a `Float64`.
+| Kind | Types |
+| --- | --- |
+| signed integers | `Int8`, `Int16`, `Int32`, `Int64` |
+| unsigned integers | `UInt8`, `UInt16`, `UInt32`, `UInt64` |
+| floats | `Float32`, `Float64` |
 
-Two numbers in one sum have the same type. A conversion is a call named after the target, so you can see each place where a value may change.
+`42` is an `Int64`. Two types cannot be mixed in one calculation:
 
 [numbers](../../guide/numbers.vyrn)
 
-Some results may surprise you:
+1. `Float64(apples)` The conversion is the name of the type.
 
-- Integers wrap at their width. There is no overflow error.
-- `/` on integers drops the fraction, and dividing by zero stops the program.
-- A conversion to a smaller type cuts the value.
-- `0.1 + 0.2` prints `0.30000000000000004`. That is what a `Float64` holds, in the fewest digits that read back the same. To print two decimals, call `toFixed(x, 2)` from [std/num](/docs/std/num.html).
+This program prints five results that often cause bugs:
 
 [integers](../../guide/integers.vyrn)
 
-When a value must not wrap or be cut, give it a type with a rule, as below, or see [Rules the compiler proves](/guide/rules.html).
+1. `7 / 2` Drops the fraction.
+2. `most + 1` Too large for an `Int8`, and wraps around to the other end of the range.
+3. `UInt8(300)` Wraps around too. The program continues.
+4. `Int64(2.9)` Drops the fraction, without rounding.
+5. `0.1 + 0.2` 64-bit float arithmetic, the same as in JavaScript or Python.
+
+Division of an integer by zero stops the program.
+
+## Prices {#decimals}
+
+`Decimal` stores decimal fractions exactly:
+
+[decimals](../../guide/decimals.vyrn)
+
+1. `price + price * rate` Addition, subtraction and multiplication do not round.
+2. `divide` A quotient can have endless digits. The call names the number of decimals and the way to round.
+
+| For | Use |
+| --- | --- |
+| a float with two decimals | `toFixed(x, 2)` from [std/num](/docs/std/num.html) |
+| whole numbers of any size | [std/bigint](/docs/std/bigint.html) |
+| `min`, `max`, `pow`, logarithms, trigonometry | [std/math](/docs/std/math.html) |
 
 ## True and false {#bool}
 
-A `Bool` is `true` or `false`. Combine them with `&&`, `||` and `!`. A number or a text is never a condition: write `n != 0`.
+A condition has the type `Bool`, and a number is not a condition. Write `if n != 0`.
+
+| Operator | True if |
+| --- | --- |
+| `a && b` | both are true |
+| `a \|\| b` | at least one is true |
+| `!a` | `a` is false |
 
 ## Text {#text}
 
-A `String` is UTF-8. `byteLength` counts bytes, and `charCount()` counts characters. They agree on plain English text and differ on the rest.
+A `String` is UTF-8, where a letter such as `ï` takes two bytes:
 
 [text](../../guide/text.vyrn)
 
-Every position in a string is a count of bytes. `slice` tells you when a cut would fall inside a character, and `substring` is for positions you got from a search.
+Positions in a string are counted in bytes, and a position can fall in the middle of a letter:
 
 [textparts](../../guide/textparts.vyrn)
 
-[std/strings](/docs/std/strings.html) lists the rest.
+1. `s.slice(from, to)` The bytes from `from` up to `to`, without the last.
+2. `Err(OutOfRange(at))` The string is shorter.
+3. `Err(SplitsCharacter(at))` The position is inside a letter.
+
+[std/strings](/docs/std/strings.html) lists the other functions, such as `split` and `trim`.
 
 ## Types with a rule {#validated}
 
-`where` gives a type a rule. `value` is the value being checked.
+An `Age` is an `Int64` of at least 18:
 
 [validated](../../guide/validated.vyrn)
 
-`Age(30)` is checked while the program compiles. `Age(5)` is refused then too:
+1. `fn admit` Needs no check of its own, because each `Age` has passed the rule.
+2. `Age(30)` Checked at compile time.
+3. `Age?(typed)` Checked at run time. The result is `None` if the rule fails.
 
-```
+A number in the source that breaks the rule does not compile:
+
+```console
 $ vyrn check site/refused/tooyoung.vyrn
 site/refused/tooyoung.vyrn:4:13: 5 does not satisfy `Age` (predicate `where value >= 18` is false)
 ```
 
-A value the program reads is not known yet, so ask with `Age?(n)`, which gives an `Option<Age>`. After that, no function that takes an `Age` checks it again.
+[Errors](/guide/errors.html) covers `Option`, and [Rules the compiler proves](/guide/rules.html) covers `where`.

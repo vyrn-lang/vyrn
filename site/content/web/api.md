@@ -1,44 +1,60 @@
 ---
 title: "APIs"
-description: "Write plain functions once, and offer them as typed calls, REST, GraphQL and OpenAPI."
+description: "One module of functions as an RPC, REST, GraphQL and OpenAPI interface."
 group: "The server"
 order: 2
 ---
 
 ## Procedures {#procedures}
 
-An API starts as a module of ordinary functions. Each takes one record or nothing.
+An API is a module of exported functions, each with one record as its parameter or with none:
 
 [booksapi](../../guide/booksapi.vyrn)
 
-The sections below make four kinds of API from this one file. In each, a request is checked against the types first, so a bad one never reaches your function.
+1. `type BookId = Int64 where` A request with the number 0 is refused before `byId` runs.
+2. `export fn list()` Reads. It takes no request.
+3. `export mut fn add(` `mut` marks a function that changes something.
+
+The sections below generate four kinds of API from this file. In all of them, a request is checked against the parameter's type before the function is called.
 
 ## Typed calls {#rpc}
 
-[std/rpc](/docs/std/rpc.html) writes both ends of a call. The browser calls a function, and the server runs it.
+[std/rpc](/docs/std/rpc.html) generates a client function for each function of the module. The browser calls `byId`, and the server runs it:
 
 [booksrpc](../../guide/booksrpc.vyrn)
 
-```
+1. `from rpcInProcess(` Generates `byId` for the caller.
+2. `Done(found)` The function ran, and this is its result.
+3. `Rejected(issues)` The request broke a rule of its type.
+4. `Failed(why)` No response arrived.
+
+```console
 $ vyrn run site/guide/booksrpc.vyrn
 book 1: Dune
 no such book
 ```
 
-An answer is one of three. `Done` holds the result, `Rejected` lists what was wrong with the request, and `Failed` says that no answer came.
+The example runs in one process, for tests. In a project, each side has its own import, and the functions are those of a directory:
 
-This program uses `rpcInProcess`, which calls the function directly and suits tests. In a project:
+```vyrn
+// The server.
+import { rpcHandle } from rpc("./server/api")
 
-- the server imports `rpcHandle` from `rpc("./server/api")`, which mounts every module of that directory.
-- the browser imports the functions from `client("../server/api")`. It gets the types and the calls, and none of the server's code.
+// The browser program. It contains no code of the server.
+import { byId } from client("../server/api")
+```
 
 ## REST {#rest}
 
-When other people call your API, you choose the addresses:
+For clients that expect ordinary HTTP addresses, `std/http` assigns a method and a path to each function:
 
 [booksrest](../../guide/booksrest.vyrn)
 
-```
+1. `GET(list("/")).cacheFor(10)` Paths start with the name of the module, here `/booksapi`. `cacheFor` sets a header.
+2. `GET(byId("/{id}"))` `{id}` fills the field `id` of the request. A name that is not a field is a compile error.
+3. `.createdAt(` Sets the status 201 and the address of the new book.
+
+```console
 $ vyrn run site/guide/booksrest.vyrn
 GET /booksapi -> 200 {"books":[{"id":1,"title":"Dune"},{"id":2,"title":"Emma"}]}
 GET /booksapi/2 -> 200 {"Ok":{"id":2,"title":"Emma"}}
@@ -48,13 +64,16 @@ POST /booksapi -> 201 /booksapi/3{"id":3,"title":"Ulysses"}
 POST /booksapi -> 422 {"issues":[{"key":"validate","path":"title","message":"validation failed for `Title`"}]}
 ```
 
-The start of the address is the file's name. `{id}` must be a field of the request, so a misspelled one does not compile. `cacheFor`, `etag`, `createdAt` and `notFoundWhen` set the headers and the status. [std/http](/docs/std/http.html) lists them all.
+[std/http](/docs/std/http.html) lists the other settings of a route.
 
 ## GraphQL {#graphql}
 
 [booksgraphql](../../guide/booksgraphql.vyrn)
 
-```
+1. `from graphqlServer(` Answers queries.
+2. `from sdl(` Returns the schema, which is generated from the same types.
+
+```console
 $ vyrn run site/guide/booksgraphql.vyrn
 {"data":{"list":{"books":[{"title":"Dune"},{"title":"Emma"}]}}}
 ...
@@ -68,10 +87,10 @@ type Mutation {
 ...
 ```
 
-A `mut fn` becomes a mutation and every other function a query. The server and the schema come from the same types, so they agree.
+A function declared with `mut` becomes a mutation, and the others become queries.
 
 ## OpenAPI {#openapi}
 
-`openapi("./booksapi")` from [std/openapi](/docs/std/openapi.html) writes an OpenAPI 3.1 document for the typed calls, with every rule of the types in its schemas. Tools for other languages can read it.
-
 [booksopenapi](../../guide/booksopenapi.vyrn)
+
+The program prints an OpenAPI 3.1 document for the typed calls, with the rules of the types in its schemas. Tools for other languages can generate clients from it.

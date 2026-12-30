@@ -135,7 +135,12 @@ impl LspClient {
         loop {
             let msg = self.read().expect("server closed before responding");
             if msg.json.get("id") == Some(id) {
-                return msg.json;
+                let mut json = msg.json;
+                // A completion answers a list or an object that holds one.
+                if json.pointer("/result/isIncomplete").is_some() {
+                    json["result"] = json["result"]["items"].take();
+                }
+                return json;
             }
         }
     }
@@ -874,6 +879,49 @@ import { print } from \"std/io\"\n";
     assert!(hover.contains("fn print"), "{hover}");
 }
 
+/// A type's own function is offered and shown where it is called on the type
+/// with its arguments, in a file and in a document that has none yet.
+#[test]
+fn a_function_of_an_applied_type_completes_and_hovers() {
+    let mut client = LspClient::spawn().expect("spawn vyrn-lsp");
+    let init_id = serde_json::json!(1);
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": init_id, "method": "initialize",
+        "params": { "capabilities": {}, "processId": null }
+    }));
+    let _ = client.read_response(&init_id);
+    client.send(&serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
+    let src = "\
+type Row<T, N: UInt32> = { items: Array<T, N> }
+impl<T, N: UInt32> Row<T, N> { fn width() -> Int64 { return Int64(N) } }
+fn main() -> Int64 {
+    return Row<Int64, 4>.width()
+}
+";
+    for uri in ["file:///hover/applied.vyrn", "untitled:applied.vyrn"] {
+        client.send(&serde_json::json!({
+            "jsonrpc": "2.0", "method": "textDocument/didOpen",
+            "params": { "textDocument": { "uri": uri, "languageId": "vyrn", "version": 1, "text": src } }
+        }));
+        let _ = client.read_notification("textDocument/publishDiagnostics");
+        let hover = hover_value(&mut client, uri, 3, 27);
+        let labels = completion_labels(&mut client, uri, 3, 25);
+        assert!(
+            hover.as_deref().is_some_and(|h| h.contains("width")),
+            "{uri}: {hover:?} {labels:?}"
+        );
+        assert!(labels.iter().any(|l| l == "width"), "{uri}: {labels:?}");
+        let id = serde_json::json!(format!("d{uri}"));
+        client.send(&serde_json::json!({
+            "jsonrpc": "2.0", "id": id, "method": "textDocument/definition",
+            "params": { "textDocument": { "uri": uri }, "position": { "line": 3, "character": 27 } }
+        }));
+        let at = client.read_response(&id);
+        assert_eq!(at["result"]["uri"], uri, "{at}");
+        assert_eq!(at["result"]["range"]["start"]["line"], 1, "{at}");
+    }
+}
+
 /// A memberless impl shows the members its protocol's derivation wrote.
 #[test]
 fn hover_on_a_derived_impl_shows_its_members() {
@@ -1018,7 +1066,7 @@ fn main() -> Int64 {
     let (hline, hch) = pos_after(src, "    fn r");
     let hover = hover_value(&mut client, uri, hline, hch).expect("hover on the declaration");
     assert!(
-        hover.contains("fn record(modify self: Tally, n: Int64)"),
+        hover.contains("fn record(modify self, n: Int64)"),
         "hover hides the receiver's capability: {hover}"
     );
 }
@@ -7135,6 +7183,7 @@ fn a_project_language_file_is_coloured_and_refused_through_its_grammar() {
         "calc.vyrn",
         "calc.syntax",
         "calc.errors/en.json",
+        "calc.svg",
         "orders.calc",
     ] {
         std::fs::copy(example.join(name), dir.join(name)).unwrap();
@@ -7403,6 +7452,7 @@ fn every_module_under_a_workspace_folder_registers_its_languages() {
         "calc.vyrn",
         "calc.syntax",
         "calc.errors/en.json",
+        "calc.svg",
     ] {
         std::fs::copy(example.join(name), dir.join(name)).unwrap();
     }
@@ -7480,6 +7530,7 @@ fn open_in_dsl(tag: &str, name: &str, text: Option<&str>) -> (String, String, Ls
         "calc.editor.vyrn",
         "calc.syntax",
         "calc.errors/en.json",
+        "calc.svg",
     ] {
         std::fs::copy(example.join(name), dir.join(name)).unwrap();
     }
@@ -7924,6 +7975,7 @@ fn a_language_companion_checks_past_the_grammar_and_hovers() {
         "calc.editor.vyrn",
         "calc.syntax",
         "calc.errors/en.json",
+        "calc.svg",
         "orders.calc",
     ];
     for name in files {
@@ -7988,6 +8040,7 @@ fn a_language_file_under_the_client_spelling_of_its_drive_is_claimed() {
         "calc.editor.vyrn",
         "calc.syntax",
         "calc.errors/en.json",
+        "calc.svg",
         "orders.calc",
     ] {
         std::fs::copy(example.join(name), dir.join(name)).unwrap();
@@ -8220,4 +8273,273 @@ fn no_goals_off_a_tactic() {
     let _ = read_diags_for(&mut client, "off");
     let (line, ch) = pos_after(ODD_SUM, "fn ma");
     assert_eq!(goals(&mut client, uri, line, ch), serde_json::Value::Null);
+}
+
+/// `textDocument/references` at the 0-based `at`: `file name:line:char` of each
+/// place, sorted, or the error message.
+fn references_at(
+    client: &mut LspClient,
+    uri: &str,
+    at: (u32, u32),
+    declaration: bool,
+) -> Result<Vec<String>, String> {
+    let id = serde_json::json!(format!("refs{}_{}_{declaration}", at.0, at.1));
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": id, "method": "textDocument/references",
+        "params": {
+            "textDocument": { "uri": uri },
+            "position": { "line": at.0, "character": at.1 },
+            "context": { "includeDeclaration": declaration }
+        }
+    }));
+    let resp = client.read_response(&id);
+    if let Some(msg) = resp.pointer("/error/message").and_then(|m| m.as_str()) {
+        return Err(msg.to_string());
+    }
+    let found = resp["result"].as_array().cloned().unwrap_or_default();
+    let mut out: Vec<String> = (found.iter())
+        .map(|r| {
+            let file = r["uri"].as_str().unwrap_or_default();
+            let start = &r["range"]["start"];
+            format!(
+                "{}:{}:{}",
+                file.rsplit('/').next().unwrap_or_default(),
+                start["line"],
+                start["character"]
+            )
+        })
+        .collect();
+    out.sort();
+    Ok(out)
+}
+
+/// `files` in a fresh project root, under a name no other test uses.
+fn project_of(files: &[(&str, &str)]) -> std::path::PathBuf {
+    let n = SCRATCH_COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("vyrn_lsp_refs_{}_{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("vyrn.json"), "{}").unwrap();
+    for (name, text) in files {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    dir
+}
+
+const REFS_SHAPES: &str = "export protocol Area {
+    fn area(read self) -> Int64
+}
+export type Square = { export side: Int64 }
+export type Circle = { export side: Int64 }
+impl Area for Square {
+    fn area(read self) -> Int64 { return self.side * self.side }
+}
+impl Area for Circle {
+    fn area(read self) -> Int64 { return 3 * self.side }
+}
+";
+
+const REFS_MAIN: &str = "import { Square, Circle } from \"./shapes\"
+fn area(n: Int64) -> Int64 { return n }
+fn main() -> Int64 {
+    let all = [Square { side: 1 }]
+    let c = Circle { side: 2 }
+    return all[0].area() + all[0].side + c.area() + c.side + area(3)
+}
+";
+
+/// A method is its protocol's member, whatever the receiver, and a field is its
+/// own record's. The free function `area` and `Circle`'s `side` are other names.
+#[test]
+fn references_follow_a_method_and_a_field_across_files() {
+    let other = "fn side() -> Int64 { return 1 }\n";
+    let files = [
+        ("shapes.vyrn", REFS_SHAPES),
+        ("main.vyrn", REFS_MAIN),
+        ("other.vyrn", other),
+    ];
+    let dir = project_of(&files);
+    let mut client = spawn_client();
+    let shapes = file_uri(&dir.join("shapes.vyrn"));
+    let main = file_uri(&dir.join("main.vyrn"));
+    did_open(&mut client, &shapes, "vyrn", REFS_SHAPES);
+    did_open(&mut client, &main, "vyrn", REFS_MAIN);
+
+    let method = [
+        "main.vyrn:5:18",
+        "main.vyrn:5:43",
+        "shapes.vyrn:1:7",
+        "shapes.vyrn:6:7",
+        "shapes.vyrn:9:7",
+    ];
+    let field = [
+        "main.vyrn:3:24",
+        "main.vyrn:5:34",
+        "shapes.vyrn:3:30",
+        "shapes.vyrn:6:46",
+        "shapes.vyrn:6:58",
+    ];
+    // The same list from the declaration, from an impl and from a call.
+    for (uri, at) in [(&shapes, (1, 8)), (&shapes, (9, 8)), (&main, (5, 19))] {
+        assert_eq!(
+            references_at(&mut client, uri, at, true).unwrap(),
+            method,
+            "{at:?}"
+        );
+    }
+    for (uri, at) in [(&shapes, (3, 31)), (&main, (5, 35)), (&main, (3, 25))] {
+        assert_eq!(
+            references_at(&mut client, uri, at, true).unwrap(),
+            field,
+            "{at:?}"
+        );
+    }
+    let uses = references_at(&mut client, &shapes, (3, 31), false).unwrap();
+    assert!(!uses.contains(&"shapes.vyrn:3:30".to_string()), "{uses:?}");
+    let free = references_at(&mut client, &main, (1, 4), true).unwrap();
+    assert_eq!(free, ["main.vyrn:1:3", "main.vyrn:5:61"]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = client.child.kill();
+}
+
+/// The outline names a type's own method `Square.twice`, and its source writes
+/// `twice`.
+#[test]
+fn renaming_a_types_own_method_reaches_its_call_in_another_file() {
+    let shapes = "export type Square = { export side: Int64 }\n\
+impl Square { fn twice(self) -> Int64 { return self.side * 2 } }\n";
+    let main = "import { Square } from \"./shapes\"\n\
+fn main() -> Int64 { return Square { side: 2 }.twice() }\n";
+    let dir = project_of(&[("shapes.vyrn", shapes), ("main.vyrn", main)]);
+    let mut client = spawn_client();
+    let uri = file_uri(&dir.join("shapes.vyrn"));
+    did_open(&mut client, &uri, "vyrn", shapes);
+    let (changes, err) = rename_at(&mut client, &uri, 1, 18, "double");
+    assert!(err.is_none(), "{err:?}");
+    assert_eq!(edits_for(&changes, "shapes.vyrn"), ["1:17=double"]);
+    assert_eq!(edits_for(&changes, "main.vyrn"), ["1:47=double"]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = client.child.kill();
+}
+
+/// A clause's `old` and `decreases` are its words, so a rename of a function of that
+/// name leaves them, and a cursor on one finds nothing.
+#[test]
+fn renaming_a_function_leaves_a_clauses_word_of_its_name() {
+    let main = "fn old(n: Int64) -> Int64 { return n }
+fn decreases(n: Int64) -> Int64 { return old(n) }
+fn add(xs: modify Array<Int64>) -> Unit where xs.length == old(xs.length) + 1 { xs.push(old(1)) }
+fn down(n: Int64 where value >= 0) -> Int64 {
+    let mut k = n
+    while k > 0 where k >= 0 && decreases(k) { k = k / 2 }
+    return decreases(k)
+}
+fn main() -> Int64 { return down(4) }
+";
+    let dir = project_of(&[("main.vyrn", main)]);
+    let mut client = spawn_client();
+    let uri = file_uri(&dir.join("main.vyrn"));
+    did_open(&mut client, &uri, "vyrn", main);
+    let (changes, err) = rename_at(&mut client, &uri, 0, 4, "was");
+    assert!(err.is_none(), "{err:?}");
+    assert_eq!(
+        edits_for(&changes, "main.vyrn"),
+        ["0:3=was", "1:41=was", "2:88=was"]
+    );
+    let (changes, err) = rename_at(&mut client, &uri, 1, 4, "falls");
+    assert!(err.is_none(), "{err:?}");
+    assert_eq!(
+        edits_for(&changes, "main.vyrn"),
+        ["1:3=falls", "6:11=falls"]
+    );
+    for at in [(2, 60), (5, 33)] {
+        let found = references_at(&mut client, &uri, at, true).unwrap();
+        assert!(found.is_empty(), "{at:?}: {found:?}");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = client.child.kill();
+}
+
+/// A file that names the declaration and does not load gives what it can, and a
+/// warning names it. A rename refuses, because it would leave that file behind.
+#[test]
+fn references_warn_of_the_file_that_does_not_load() {
+    let broken = "import { Square } from \"./shapes\"\nfn f( {\n";
+    let dir = project_of(&[("shapes.vyrn", REFS_SHAPES), ("broken.vyrn", broken)]);
+    let mut client = spawn_client();
+    let shapes = file_uri(&dir.join("shapes.vyrn"));
+    did_open(&mut client, &shapes, "vyrn", REFS_SHAPES);
+    let (_, err) = rename_at(&mut client, &shapes, 3, 13, "Box");
+    assert!(err.unwrap().contains("broken.vyrn` mentions `Square`"));
+
+    let id = serde_json::json!("warned");
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": id, "method": "textDocument/references",
+        "params": {
+            "textDocument": { "uri": shapes },
+            "position": { "line": 3, "character": 13 },
+            "context": { "includeDeclaration": true }
+        }
+    }));
+    let warned = client.read_notification("window/showMessage");
+    let said = warned["params"]["message"].as_str().unwrap_or_default();
+    assert!(said.contains("broken.vyrn` mentions `Square`"), "{said}");
+    let found = client.read_response(&id);
+    let found = found["result"].as_array().map_or(0, Vec::len);
+    assert!(found >= 2, "the declaration and its impl: {found}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = client.child.kill();
+}
+
+/// A page's script and the generated client call one procedure: both are found
+/// from the page, and a name the page's form supplies hides neither.
+#[test]
+fn references_reach_a_pages_script_and_a_generated_call() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bin");
+    let api = root.join("server/api/pastes.vyrn");
+    let text = std::fs::read_to_string(&api).expect("examples/bin/server/api/pastes.vyrn");
+    let uri = file_uri(&api);
+    let mut client = spawn_client();
+    did_open(&mut client, &uri, "vyrn", &text);
+    let (l, c) = pos_after(&text, "export fn recent");
+    let found = references_at(&mut client, &uri, (l, c - 1), false).unwrap();
+    let page: Vec<&String> = found.iter().filter(|f| f.contains("index.vyx")).collect();
+    assert_eq!(page, ["index.vyx:14:9", "index.vyx:30:28"], "{found:?}");
+    let _ = client.child.kill();
+}
+
+/// A name no import brings in is offered once two letters of it are typed,
+/// with the import it needs, and a refusal of it offers the same import.
+#[test]
+fn a_name_not_imported_yet_brings_its_import() {
+    let mut client = handshake(spawn_client());
+    let uri = "file:///c%3A/tmp/vyrn_import_me.vyrn";
+    let src = "import { print } from \"std/io\"\n\nfn main() -> Int64 {\n    printError(\"a\")\n    return 0\n}\n";
+    did_open(&mut client, uri, "vyrn", src);
+    let _ = read_diags_for(&mut client, "vyrn_import_me");
+    let want = "import { print, printError } from \"std/io\"";
+    let applied = |edit: &serde_json::Value| {
+        let at = edit["range"]["start"]["character"].as_u64().unwrap() as usize;
+        let mut line = src.lines().next().unwrap().to_string();
+        assert_eq!(edit["range"]["start"]["line"], 0, "{edit}");
+        line.insert_str(at, edit["newText"].as_str().unwrap());
+        line
+    };
+    let one = |items: Vec<serde_json::Value>| {
+        let found = items.into_iter().filter(|i| i["label"] == "printError");
+        found.collect::<Vec<_>>()
+    };
+    assert_eq!(one(completion_items(&mut client, uri, 3, 5)).len(), 0);
+    let items = one(completion_items(&mut client, uri, 3, 7));
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["labelDetails"]["description"], "std/io");
+    assert_eq!(applied(&items[0]["additionalTextEdits"][0]), want);
+    let actions = code_actions(&mut client, uri, 3, 6, 6);
+    assert_eq!(actions.len(), 1, "{actions:?}");
+    assert_eq!(actions[0]["title"], "Import `printError` from \"std/io\"");
+    assert_eq!(applied(&actions[0]["edit"]["changes"][uri][0]), want);
 }

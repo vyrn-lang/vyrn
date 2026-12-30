@@ -1,38 +1,42 @@
+// The playground: the projects, the tabs and the editors, and what the views beside them show.
 import { $, $$ } from "./dom.js";
-import { lineHtml, paintLines, scrollLayer } from "./play-paint.js";
+import { editorIn } from "./play-editor.js";
+import { lineHtml, paintLines } from "./play-paint.js";
 import { encodeSource, projectFromHash } from "./play-share.js";
 import { zipOf } from "./play-zip.js";
-import { editorKeys } from "./play-keys.js";
+import { EDITS, pairAt } from "./play-keys.js";
 import { openMenu } from "./play-menu.js";
-import { bindIntel } from "./play-intel.js";
-import { COMMANDS, edited, editorCommands, matches, reveal, setText } from "./play-edit.js";
+import { askName, edited, editorCommands, indexOf, lineCol, pick, reveal, setText } from "./play-edit.js";
+import { bindPalette, commandsIn, matches } from "./play-commands.js";
+import { bindFind } from "./play-find.js";
+import { bindChanges, bindTree, openParts } from "./play-parts.js";
+import { bindGit, bindSearch, drawOutline } from "./play-views.js";
+import { changesOf, commit, projectOf as newProjectOf, Store, treeOf, uncommit } from "./play-projects.js";
 
-const KEY_FILES = "vyrn.play.files.v1";
-const KEY_FOLDERS = "vyrn.play.folders.v1";
 const KEY_LAYOUT = "vyrn.play.layout.v1";
-const KEY_SESSION = "vyrn.play.session.v1";
-const WELCOME = "__welcome";
+// A tab that is no file: the start page, a file's changes, or a commit.
+const PAGE = "page:";
+const WELCOME = PAGE + "welcome";
+const DIFF = PAGE + "diff:";
+const COMMIT = PAGE + "commit:";
+const isPage = (name) => name.startsWith(PAGE);
+// The width of the bar of views.
+const RAIL = 48;
+const SAVE_DELAY_MS = 300;
 
-const makeGroup = (els) => Object.assign({ tabs: [], active: null }, els);
+const makeGroup = (els) => Object.assign({ tabs: [], active: null, docs: new Map(), symbols: [] }, els);
 // A name typed without an extension gets this one.
 const NEW_EXT = ".vyrn";
 const withExt = (name) => (/\.[^.]+$/.test(name) ? name : name + NEW_EXT);
 const isManifest = (name) => /(^|\/)vyrn\.json$/.test(name);
-const labelOf = (name) => (name === WELCOME ? "Welcome" : name.slice(name.lastIndexOf("/") + 1));
+const isMain = (name) => /(^|\/)main\.[^/]+$/.test(name);
 
-function read(k, fallback) {
+function readLayout() {
   try {
-    const v = JSON.parse(localStorage.getItem(k));
-    return v === null || v === undefined ? fallback : v;
+    return JSON.parse(localStorage.getItem(KEY_LAYOUT)) ?? {};
   } catch (err) {
-    return fallback;
+    return {};
   }
-}
-
-function write(k, v) {
-  try {
-    localStorage.setItem(k, JSON.stringify(v));
-  } catch (err) {}
 }
 
 function bindProblems(root, diagPane) {
@@ -42,7 +46,7 @@ function bindProblems(root, diagPane) {
   const errsEl = $("[data-play-errs]", root);
   const noprob = $("[data-play-noprob]", root);
   const showPane = (k) => {
-    for (const t of ptabs) t.classList.toggle("on", t.dataset.playPtab === k);
+    for (const t of ptabs) t.setAttribute("aria-selected", String(t.dataset.playPtab === k));
     for (const p of panes) p.hidden = p.dataset.playPane !== k;
   };
   for (const t of ptabs) t.addEventListener("click", () => showPane(t.dataset.playPtab));
@@ -55,9 +59,8 @@ function bindProblems(root, diagPane) {
     }
     if (errsEl) errsEl.textContent = n;
     if (noprob) noprob.hidden = n > 0;
-    const onProblems = ptabs.some((t) => t.dataset.playPtab === "problems" && t.classList.contains("on"));
-    if (n > 0) showPane("problems");
-    else if (onProblems) showPane("output");
+    const onProblems = ptabs.some((t) => t.dataset.playPtab === "problems" && t.getAttribute("aria-selected") === "true");
+    if (!n && onProblems) showPane("output");
   };
   new MutationObserver(syncProblems).observe(diagPane, { childList: true, attributes: true, attributeFilter: ["hidden"] });
   syncProblems();
@@ -65,65 +68,69 @@ function bindProblems(root, diagPane) {
 }
 
 export function mountIde(root, core) {
-  const { input, layer, editor, runBtn, stdin, examples, diagPane, paint, painterOf, scheduleCheck, ready, startCompiler, api, test, say } = core;
+  let parts = null;
+  const { input, intelOf, editor, runBtn, stdin, diagPane, paint, painterOf, scheduleCheck, ready, startCompiler, api, test, say } = core;
   const showPane = bindProblems(root, diagPane);
   const tabsBox = $("[data-play-tabs]", root);
   const filesBox = $("[data-play-files]", root);
   const wrapEl = $(".idewrap", root);
   if (!tabsBox || !filesBox || !wrapEl) return null;
-  const gutter = $("[data-play-gutter]", root);
   const lncol = $("[data-play-lncol]", root);
   const crumbs = $("[data-play-crumbs]", root);
   const kindEl = $("[data-play-kind]", root);
-  const curline = $("[data-play-curline]", root);
-  const minimap = $("[data-play-minimap]", root);
-  const mmtext = $("[data-play-mmtext]", root);
-  const mmview = $("[data-play-mmview]", root);
   const welcomeEl = $("[data-play-welcome]", root);
+  const homeBtn = $('.railbtn[data-play-cmd="start"]', root);
+  const diffEl = $("[data-play-diff]", root);
   const uploadInput = $("[data-play-uploadinput]", root);
+  const projectBtn = $("[data-play-project]", root);
+  const narrow = matchMedia("(max-width: 900px)");
 
-  const myFiles = new Map(read(KEY_FILES, []).map((f) => [f.name, f.text]));
-  let userFiles = myFiles;
-  const isShared = () => userFiles !== myFiles;
-  const scopeEl = $("[data-play-scope]", root);
-  function setFiles(map) {
-    if (isShared()) sharedFiles = map;
-    else myFiles.clear(), map.forEach((v, k) => myFiles.set(k, v));
-    userFiles = isShared() ? sharedFiles : myFiles;
-  }
-  let sharedFiles = null;
+  // The project that is open. One that came from an example or a link is stored once the reader changes it.
+  const store = new Store(localStorage);
+  let project = newProjectOf("");
+  let stored = false;
+  let head = new Map();
+  let saveTimer = 0;
   // The files of `std/` a jump opened, by name: read-only tabs, in no project.
   const library = new Map();
-  const folders = new Set(read(KEY_FOLDERS, []));
-  const layout = Object.assign({ side: 224, panel: 200, split: 0.5 }, read(KEY_LAYOUT, {}));
-  const collapsed = new Set();
-  let saveTimer = 0;
-  function persistFiles() {
-    if (isShared()) return;
+  const layout = Object.assign({ side: 248, panel: 200, split: 0.5, beside: false, palette: "", view: "files", sideOff: false, panelOff: false, hints: true, lenses: true, costs: false }, readLayout());
+
+  // The reader changed the project.
+  function touch() {
+    if (!stored) {
+      stored = true;
+      history.replaceState(null, "", location.pathname);
+    }
+    persist();
+  }
+  function persist() {
+    if (!stored) return;
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      write(KEY_FILES, [...userFiles].map(([name, text]) => ({ name, text })));
-      write(KEY_FOLDERS, [...folders]);
-    }, 150);
+    saveTimer = setTimeout(save, SAVE_DELAY_MS);
   }
-  function persistSession() {
-    if (isShared()) return;
-    write(KEY_SESSION, {
-      a: { tabs: gA.tabs, active: gA.active },
-      b: gB ? { tabs: gB.tabs, active: gB.active } : null,
-      focused: focusedG === gB ? "b" : "a",
-    });
+  function save() {
+    clearTimeout(saveTimer);
+    if (!stored) return;
+    project.session = { a: { tabs: gA.tabs, active: gA.active }, b: gB ? { tabs: gB.tabs, active: gB.active } : null, focused: focusedG === gB ? "b" : "a" };
+    if (!store.save(project)) say("Not saved: this browser has no room left for the project.");
+    else if (store.list.current !== project.id) store.open(project.id);
   }
+  addEventListener("pagehide", save);
+
   function applyLayout() {
     wrapEl.style.setProperty("--side-w", layout.side + "px");
     wrapEl.style.setProperty("--panel-h", layout.panel + "px");
     wrapEl.style.setProperty("--split-a", layout.split + "fr");
     wrapEl.style.setProperty("--split-b", 1 - layout.split + "fr");
-    write(KEY_LAYOUT, layout);
+    wrapEl.classList.toggle("noside", layout.sideOff);
+    wrapEl.classList.toggle("nopanel", layout.panelOff);
+    try {
+      localStorage.setItem(KEY_LAYOUT, JSON.stringify(layout));
+    } catch (err) {}
   }
 
-  function freshName(base, into) {
-    const map = into || userFiles;
+  function freshName(base) {
+    const map = project.files;
     if (!map.has(base)) return base;
     const m = base.match(/^(.*?)(\.[^./]*)?$/);
     const stem = m[1];
@@ -134,14 +141,14 @@ export function mountIde(root, core) {
     }
   }
 
-  function freshFolder(base) {
-    const taken = (dir) => folders.has(dir) || [...userFiles.keys()].some((name) => name.startsWith(dir + "/"));
-    let dir = base;
-    for (let i = 2; taken(dir); i++) dir = base + "-" + i;
-    return dir;
-  }
-
-  const gA = makeGroup({ paint, strip: tabsBox, input, layer, gutter, curline, editorEl: editor, main: $(".idemain", root), runBtn, minimap, mmtext, mmview });
+  const groupOf = (main) => ({
+    editorEl: $(".editor", main),
+    minimap: $(".minimap", main),
+    mmtext: $(".mmtext", main),
+    mmview: $(".mmview", main),
+    main,
+  });
+  const gA = makeGroup({ ...groupOf($(".idemain", root)), paint, strip: tabsBox, input, runBtn });
   let gB = null;
   let focusedG = gA;
 
@@ -151,7 +158,7 @@ export function mountIde(root, core) {
   let asked = { key: null, answer: null };
   function askRows() {
     if (!api()) return Promise.resolve(rows);
-    const files = Object.fromEntries([...library, ...userFiles].map(([name, text]) => [name, isManifest(name) ? text : ""]));
+    const files = Object.fromEntries([...library, ...project.files].map(([name, text]) => [name, isManifest(name) ? text : ""]));
     const key = JSON.stringify(files);
     if (asked.key === key) return asked.answer;
     const mine = { key, answer: null };
@@ -174,105 +181,268 @@ export function mountIde(root, core) {
     syncChrome();
   }
   const kindOf = (name) => rows[name]?.kind ?? "";
+  // The compiler names its own languages and those of a project, and the components the rest.
+  const languageOf = (name) => (!rows[name] ? "" : (rows[name].name ?? parts?.languageName(name) ?? ""));
+  const editingOf = (name) => rows[name]?.editing ?? null;
 
   function updateRunState() {
     const busy = runBtn.dataset.state === "busy";
     for (const g of groups()) {
       if (!g.runBtn) continue;
-      const want = !ready() || busy || !g.active || kindOf(g.active) !== "vyrn" || g.input.readOnly;
+      const want = !ready() || busy || !g.active || isPage(g.active) || kindOf(g.active) !== "vyrn" || g.input.readOnly;
       // Only on change: the observer below watches this button, so every write re-enters here.
       if (g.runBtn.disabled !== want) g.runBtn.disabled = want;
     }
   }
   new MutationObserver(updateRunState).observe(runBtn, { attributes: true, attributeFilter: ["disabled", "data-state"] });
   // The tab `name` and every file, as play.wasm reads a project.
-  const projectOf = (name) => ({ path: name === WELCOME ? "" : name || "", files: Object.fromEntries(userFiles) });
-  const contentOf = (name) => userFiles.get(name) ?? library.get(name) ?? "";
-  const isLibrary = (name) => !userFiles.has(name) && library.has(name);
+  const projectOf = (name) => ({ path: !name || isPage(name) ? "" : name, files: Object.fromEntries(project.files) });
+  const contentOf = (name) => project.files.get(name) ?? library.get(name) ?? "";
+  const isLibrary = (name) => !project.files.has(name) && library.has(name);
   const groups = () => (gB ? [gA, gB] : [gA]);
 
+  const crumbsOf = (name) => (!name || isPage(name) ? labelOf(name ?? WELCOME) : [project.name, ...name.split("/")].join(" \u203a "));
+  function labelOf(name) {
+    if (name === WELCOME) return "Welcome";
+    if (name.startsWith(DIFF)) return labelOf(name.slice(DIFF.length)) + " (changes)";
+    if (name.startsWith(COMMIT)) return commitOf(name)?.message ?? "Commit";
+    return name.slice(name.lastIndexOf("/") + 1);
+  }
+  const commitOf = (page) => project.commits.find((c) => COMMIT + c.id === page);
+
+  // What follows the text and the carets of an editor.
   function syncG(g) {
-    if (g.gutter) {
-      const n = g.input.value.split("\n").length;
-      while (g.gutter.childElementCount > n) g.gutter.lastElementChild.remove();
-      while (g.gutter.childElementCount < n) {
-        const d = document.createElement("span");
-        d.textContent = g.gutter.childElementCount + 1;
-        g.gutter.append(d);
-      }
-      g.gutter.scrollTop = g.input.scrollTop;
+    const ed = g.input;
+    const { value: text, selections } = ed;
+    const brackets = editingOf(g.active)?.brackets ?? [];
+    const pair = ed.selectionStart === ed.selectionEnd ? pairAt(text, ed.selectionStart, brackets, ed.spans) : null;
+    ed.mark("pair", (pair ?? []).map((at) => [at, at + 1, "pair"]));
+    if (g === focusedG && lncol) {
+      const { line, col } = lineCol(text, selections.at(-1).head);
+      const picked = ed.selectionEnd - ed.selectionStart;
+      lncol.textContent = selections.length > 1 ? `${selections.length} cursors` : `Ln ${line}, Col ${col}${picked ? ` (${picked} selected)` : ""}`;
     }
-    const before = g.input.value.slice(0, g.input.selectionStart).split("\n");
-    const line = before.length;
-    if (g.gutter) {
-      const on = g.gutter.children[line - 1];
-      if (g.onLine !== on) {
-        if (g.onLine) g.onLine.classList.remove("on");
-        on.classList.add("on");
-        g.onLine = on;
-      }
-    }
-    if (g.curline) {
-      const cs = getComputedStyle(g.input);
-      const lh = parseFloat(cs.lineHeight);
-      g.curline.style.top = parseFloat(cs.paddingTop) + (line - 1) * lh - g.input.scrollTop + "px";
-      g.curline.style.height = lh + "px";
-    }
-    if (g === focusedG && lncol) lncol.textContent = "Ln " + line + ", Col " + (before[before.length - 1].length + 1);
-    if (g.mmtext) {
-      if (g.mapped !== g.input.value) paintLines(g.mmtext, lineHtml((g.mapped = g.input.value), []));
-      if (g.mmview) {
-        const mapH = g.mmtext.scrollHeight;
-        g.mmview.style.top = (g.input.scrollTop / g.input.scrollHeight) * mapH + "px";
-        g.mmview.style.height = Math.max(12, (g.input.clientHeight / g.input.scrollHeight) * mapH) + "px";
-      }
-    }
+  }
+  function syncMap(g) {
+    if (g.mapped !== g.input.spans) paintLines(g.mmtext, lineHtml(g.input.value, (g.mapped = g.input.spans)));
+    const [all, seen, map] = [g.input.scrollHeight, g.input.clientHeight, g.mmtext.scrollHeight];
+    // The map of a long text slides as the text scrolls.
+    const slide = Math.max(0, map - g.minimap.clientHeight) * (g.input.scrollTop / Math.max(1, all - seen));
+    g.mmtext.style.transform = `translateY(${-slide}px)`;
+    g.mmview.style.top = (g.input.scrollTop / all) * map - slide + "px";
+    g.mmview.style.height = Math.max(12, (seen / all) * map) + "px";
   }
 
   function syncChrome() {
-    if (scopeEl) scopeEl.textContent = isShared() ? "Shared project" : "Explorer";
-    if (crumbs) crumbs.textContent = focusedG.active && focusedG.active !== WELCOME ? focusedG.active.split("/").join(" \u203a ") : "Welcome";
-    if (kindEl) kindEl.textContent = rows[focusedG.active]?.name ?? "";
+    projectBtn.querySelector("span").textContent = project.name;
+    projectBtn.title = stored ? "Stored in this browser" : "Stored in this browser once you change it";
+    drawCrumbs(crumbs, focusedG.active);
+    if (kindEl) named(kindEl, focusedG.active, languageOf(focusedG.active));
+    drawSymbols();
     renderFiles();
-    persistSession();
+    persist();
   }
 
-  const welcomeShown = () => gA.active === WELCOME;
-  function applyWelcome() {
-    const on = welcomeShown();
-    if (welcomeEl) welcomeEl.hidden = !on;
-    gA.editorEl.hidden = on;
+  // Shows `name` in the group: a file's text in its editor, or a page in its place.
+  function display(g, name) {
+    const page = isPage(name);
+    if (g === gA) {
+      welcomeEl.hidden = name !== WELCOME;
+      homeBtn.toggleAttribute("aria-current", name === WELCOME);
+      diffEl.hidden = !page || name === WELCOME;
+      g.editorEl.hidden = page;
+      if (name === WELCOME) drawRecent();
+    }
+    if (page) return drawPage();
+    const kept = g.docs.get(name);
+    if (kept?.text === contentOf(name)) g.input.state = kept;
+    else g.input.value = contentOf(name);
+    g.input.readOnly = isLibrary(name);
+    g.paint();
+    scheduleCheck();
   }
+
+  const pageShown = () => isPage(gA.active ?? WELCOME);
   runBtn.addEventListener(
     "click",
     (e) => {
-      if (focusedG === gA && welcomeShown()) e.stopImmediatePropagation();
+      if (focusedG === gA && pageShown()) e.stopImmediatePropagation();
     },
     { capture: true },
   );
 
   function activateIn(g, name) {
-    if (g === gB && name === WELCOME) return;
-    if (!userFiles.has(name) && !library.has(name) && name !== WELCOME) return;
+    if (isPage(name)) g = gA;
+    else if (!project.files.has(name) && !library.has(name)) return;
+    if (g.active && !isPage(g.active)) g.docs.set(g.active, g.input.state);
     if (!g.tabs.includes(name)) g.tabs.push(name);
     g.active = name;
     focusedG = g;
-    g.input.readOnly = isLibrary(name);
-    if (name !== WELCOME) {
-      g.input.value = contentOf(name);
-      g.paint(true);
-      scheduleCheck();
-    }
-    if (g === gA) applyWelcome();
+    g.symbols = [];
+    display(g, name);
     for (const grp of groups()) renderTabsG(grp);
+    $(".itab.on", g.strip)?.scrollIntoView({ block: "nearest", inline: "nearest" });
     syncG(g);
+    find.edited(g.input);
     syncChrome();
     updateRunState();
+    showEdits(g);
+    git.draw();
   }
+
+  // ----- What changed since the last commit.
+
+  let marks = new Map();
+  const changes = () => changesOf(head, project.files);
+
+  // The bars beside the lines a file added or changed.
+  function showEdits(g) {
+    const base = head.get(g.active);
+    const on = parts && base !== undefined && base !== g.input.value;
+    g.input.gutterMarks("edited", new Set(on ? parts.newLines(base, g.input.value).split(",").filter(Boolean).map(Number) : []));
+  }
+
+  const drawDiff = bindChanges(diffEl, () => parts, {
+    icon: (name) => ownIcon(name),
+    go(name, line) {
+      activateIn(gA, name);
+      reveal(gA.input, line, 1, 1);
+    },
+    restore(name, text) {
+      replaceText(name, text);
+      say(`Restored ${name}`);
+      listChanges();
+    },
+  });
+  let drawn = null;
+  function drawPage() {
+    const name = gA.active;
+    if (!parts || !name || !isPage(name) || name === WELCOME) return;
+    const made = commitOf(name);
+    const before = made && project.commits[project.commits.indexOf(made) - 1];
+    const rows = made ? changesOf(before ? treeOf(project, before) : new Map(), treeOf(project, made)) : changes().filter((c) => DIFF + c.name === name);
+    const state = JSON.stringify([name, layout.beside, rows]);
+    if (state === drawn) return;
+    drawn = state;
+    drawDiff(rows, layout.beside, !made);
+  }
+
+  // Counts what changed, and marks it in the gutters, the tabs, the tree and source control.
+  function listChanges() {
+    const rows = changes();
+    const badge = $("[data-play-changed]", root);
+    badge.textContent = rows.length;
+    badge.hidden = !rows.length;
+    for (const g of groups()) showEdits(g);
+    const next = new Map(rows.map(({ name, change }) => [name, change]));
+    if (JSON.stringify([...next]) !== JSON.stringify([...marks])) {
+      marks = next;
+      for (const g of groups()) renderTabsG(g);
+      renderFiles();
+      git.draw();
+    }
+    drawPage();
+    showPreview();
+  }
+
+  const git = bindGit($('[data-play-view="git"]', root), {
+    changes,
+    icon: fileIcon,
+    commits: () => project.commits,
+    shown: () => (gA.active?.startsWith(DIFF) ? gA.active.slice(DIFF.length) : commitOf(gA.active ?? "")?.id),
+    diff: (name) => (activateIn(gA, DIFF + name), drawer(false)),
+    show: (c) => (activateIn(gA, COMMIT + c.id), drawer(false)),
+    open: (name) => (activateIn(focusedG, name), drawer(false)),
+    commit(message) {
+      const names = changes().map((c) => c.name);
+      const made = commit(project, message || (names.length === 1 ? `Change ${names[0]}` : `Change ${names.length} files`), names);
+      headMoved();
+      say(`Committed ${made.id}`);
+    },
+    discard(name) {
+      const was = head.get(name);
+      if (was !== undefined) return project.files.has(name) ? (replaceText(name, was), listChanges()) : (project.files.set(name, was), touch(), listChanges());
+      const at = document.activeElement.getBoundingClientRect();
+      openMenu(at.left, at.bottom, [{ label: `Delete ${name}, which no commit holds`, act: () => removeEntry(name, false) }, { label: "Keep it", act: () => {} }]);
+    },
+    menu(e, c) {
+      e.preventDefault();
+      const items = [{ label: "Show its changes", act: () => activateIn(gA, COMMIT + c.id) }, { label: "Bring its files back", act: () => bringBack(c) }];
+      if (c === project.commits.at(-1)) items.push({ label: "Undo this commit, keep its changes", act: () => (uncommit(project), headMoved()) });
+      openMenu(e.clientX, e.clientY, items);
+    },
+  });
+  function headMoved() {
+    head = treeOf(project);
+    touch();
+    // A change or a commit that is gone has no page.
+    for (const name of [...gA.tabs]) if ((name.startsWith(DIFF) && !changes().some((c) => DIFF + c.name === name)) || (name.startsWith(COMMIT) && !commitOf(name))) closeIn(gA, name);
+    listChanges();
+    git.draw();
+  }
+  // The files as the commit `c` had them, as a change that is not committed yet.
+  function bringBack(c) {
+    const tree = treeOf(project, c);
+    for (const name of [...project.files.keys()]) if (!tree.has(name)) removeEntry(name, false);
+    for (const [name, text] of tree) replaceText(name, text);
+    listChanges();
+    say(`The files are as in ${c.id}`);
+  }
+
+  // The page a Markdown file writes, or the files of a patch, for the file that is open.
+  const previewTab = $('[data-play-ptab="preview"]', root);
+  const previewPane = $('[data-play-pane="preview"]', root);
+  let previewed = null;
+  function showPreview() {
+    if (!parts || !previewTab) return;
+    const name = focusedG.active ?? "";
+    const has = !isPage(name) && parts.previewHtml(name, "", false) !== "";
+    previewTab.hidden = !has;
+    if (!has && !previewPane.hidden) showPane("output");
+    if (!has || previewPane.hidden) return;
+    const html = parts.previewHtml(name, contentOf(name), layout.beside);
+    if (html === previewed) return;
+    previewed = html;
+    const next = document.createElement("template");
+    next.innerHTML = html;
+    settle(previewPane, next.content);
+  }
+
+  // Makes `box` hold what `next` does, and leaves each part that is equal as it stands.
+  function settle(box, next) {
+    const [old, fresh] = [[...box.children], [...next.children]];
+    if (old.length === 1 && fresh.length === 1 && old[0].cloneNode().isEqualNode(fresh[0].cloneNode()) && fresh[0].children.length) return settle(old[0], fresh[0]);
+    fresh.forEach((el, i) => {
+      if (!old[i]) box.append(el);
+      else if (!old[i].isEqualNode(el)) old[i].replaceWith(el);
+    });
+    for (const el of old.slice(fresh.length)) el.remove();
+  }
+
+  for (const b of $$("[data-play-beside]", root)) {
+    b.setAttribute("aria-pressed", String(layout.beside));
+    b.addEventListener("click", () => {
+      layout.beside = !layout.beside;
+      for (const each of $$("[data-play-beside]", root)) each.setAttribute("aria-pressed", String(layout.beside));
+      applyLayout();
+      listChanges();
+    });
+  }
+  const paletteBox = $("[data-play-palette-pick]", root);
+  function pickPalette(name) {
+    if (name) wrapEl.dataset.palette = name;
+    else delete wrapEl.dataset.palette;
+  }
+  paletteBox?.addEventListener("change", () => {
+    layout.palette = paletteBox.value;
+    pickPalette(layout.palette);
+    applyLayout();
+  });
 
   function closeIn(g, name) {
     const at = g.tabs.indexOf(name);
     if (at < 0) return;
+    g.docs.delete(name);
     g.tabs.splice(at, 1);
     if (g.active === name) {
       const next = g.tabs[at] || g.tabs[at - 1];
@@ -295,31 +465,14 @@ export function mountIde(root, core) {
     wrap.className = "idemain second";
     wrap.innerHTML =
       '<div class="idebar"><span class="idetabs"></span><span class="spacer"></span>' +
-      '<button type="button" class="btn ib primary" data-ico="play" disabled="disabled" aria-label="Run (Shift+F10)" title="Run (Shift+F10)"></button></div>' +
+      '<button type="button" class="btn ib primary" data-ico="play" disabled="disabled" aria-label="Run (Ctrl+Enter)" title="Run (Ctrl+Enter)"></button></div>' +
       '<div class="idecrumbs" aria-hidden="true"></div>' +
-      '<div class="editor"><div class="curline" aria-hidden="true"></div><div class="gutter" aria-hidden="true"></div>' +
-      '<pre class="code hl" aria-hidden="true"><code></code></pre>' +
-      '<textarea spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" wrap="off" aria-label="Vyrn source, second editor group"></textarea>' +
+      '<div class="editor"><pre hidden><code></code></pre><textarea aria-label="Vyrn source, second editor group"></textarea>' +
       '<div class="minimap" aria-hidden="true"><pre class="mmtext"></pre><div class="mmview"></div></div></div>';
     gA.main.after(sash, wrap);
     wrapEl.classList.add("splitview");
-    const second = { t: $("textarea", wrap), code: $("code", wrap) };
-    gB = makeGroup({
-      paint: painterOf(second.t, second.code),
-      strip: $(".idetabs", wrap),
-      input: second.t,
-      layer: second.code,
-      gutter: $(".gutter", wrap),
-      curline: $(".curline", wrap),
-      editorEl: $(".editor", wrap),
-      crumbs: $(".idecrumbs", wrap),
-      main: wrap,
-      sash,
-      runBtn: $(".btn.ib", wrap),
-      minimap: $(".minimap", wrap),
-      mmtext: $(".mmtext", wrap),
-      mmview: $(".mmview", wrap),
-    });
+    const second = editorIn($("textarea", wrap), $("code", wrap));
+    gB = makeGroup({ ...groupOf(wrap), paint: painterOf(second), strip: $(".idetabs", wrap), input: second, crumbs: $(".idecrumbs", wrap), sash, runBtn: $(".btn.ib", wrap) });
     bindGroup(gB);
     bindSash(sash);
     bindMinimap(gB);
@@ -335,112 +488,224 @@ export function mountIde(root, core) {
     gB.main.remove();
     gB.sash.remove();
     wrapEl.classList.remove("splitview");
+    gB.intel.commands.close();
     gB = null;
     focusedG = gA;
     if (!gA.active) activateIn(gA, WELCOME);
     else syncChrome();
   }
 
+  // Puts the caret on a step of a proof, whose goal the pane lists.
+  function goStep(ed, at) {
+    ed.focus();
+    pick(ed, at, at);
+    layout.panelOff = false;
+    applyLayout();
+    $('[data-play-ptab="why"]', root).click();
+  }
+
   function bindGroup(g) {
-    const intel = bindIntel(g.input, g.editorEl, api, () => kindOf(g.active), () => projectOf(g.active));
-    const language = editorCommands(g.input, api, () => kindOf(g.active) === "vyrn", () => projectOf(g.active), { open, edit, say });
-    g.commands = { ...language, ...intel };
-    g.input.addEventListener("focus", () => {
+    const ed = g.input;
+    g.intel = intelOf(ed, () => !isPage(g.active ?? WELCOME) && kindOf(g.active) === "vyrn", () => projectOf(g.active));
+    const language = editorCommands(ed, api, () => kindOf(g.active) === "vyrn", () => projectOf(g.active), { open, edit, say, listPlaces });
+    g.commands = { ...language, ...g.intel.commands };
+    ed.language = () => editingOf(g.active);
+    applyHints(ed);
+    ed.addEventListener("lens", ({ detail: { act, name, to } }) => {
+      focusedG = g;
+      if (act === "run") runBtn.click();
+      else if (act === "tests") test();
+      else if (act === "test") test(name);
+      else if (act === "theorem") goStep(ed, to);
+      else language.references(to);
+    });
+    ed.addEventListener("focus", () => {
       focusedG = g;
       syncG(g);
       syncChrome();
+      scheduleCheck();
     });
-    g.input.addEventListener("input", () => {
-      if (g.active && g.active !== WELCOME) {
-        userFiles.set(g.active, g.input.value);
-        persistFiles();
+    ed.addEventListener("input", () => {
+      if (g.active && !isPage(g.active) && project.files.get(g.active) !== ed.value) {
+        project.files.set(g.active, ed.value);
+        touch();
         if (isManifest(g.active)) askRows();
+        // The other editor may show the same file.
+        for (const other of groups()) if (other !== g && other.active === g.active) setText(other.input, ed.value);
       }
       if (g !== gA) {
         g.paint();
         scheduleCheck();
       }
       syncG(g);
+      find.edited(ed);
     });
-    ["keyup", "click"].forEach((ev) => g.input.addEventListener(ev, () => syncG(g)));
-    g.input.addEventListener("scroll", () => {
-      if (g.gutter) g.gutter.scrollTop = g.input.scrollTop;
-      scrollLayer(g.input, g.layer);
-      syncG(g);
-    });
-    g.input.addEventListener("keydown", (e) => {
-      if (!g.input.readOnly) editorKeys(g.input, e, g !== gA);
-    });
+    ed.addEventListener("select", () => syncG(g));
+    ed.addEventListener("draw", () => syncMap(g));
   }
 
   // Shows a declaration the compiler placed: a tab's, or one of `std/`, whose text comes with it.
   function open({ file, line, col, endCol, text }) {
-    if (text !== undefined && !userFiles.has(file)) library.set(file, text);
+    if (text !== undefined && !project.files.has(file)) library.set(file, text);
     if (focusedG.active !== file) activateIn(focusedG, file);
     reveal(focusedG.input, line, col, endCol);
-    syncG(focusedG);
+  }
+
+  // Gives the file `name` the text `text`, in the editors that show it too.
+  function replaceText(name, text) {
+    for (const g of groups()) if (g.active === name) setText(g.input, text);
+    project.files.set(name, text);
+    touch();
+    scheduleCheck();
   }
 
   // Applies `{name: [[line, col, endCol, new]]}` to the project, and answers the names it edited.
   function edit(edits) {
-    const home = focusedG;
-    for (const [name, spans] of Object.entries(edits)) {
-      const text = edited(contentOf(name), spans);
-      for (const g of groups()) if (g.active === name) setText(g.input, text);
-      userFiles.set(name, text);
-    }
-    home.input.focus();
-    persistFiles();
-    scheduleCheck();
+    for (const [name, spans] of Object.entries(edits)) replaceText(name, edited(contentOf(name), spans));
+    listChanges();
     return Object.keys(edits).join(", ");
   }
 
+  const find = bindFind($("[data-play-find]", root), () => ({ input: focusedG.input, box: focusedG.editorEl }), (from, to) => pick(focusedG.input, from, to));
+
+  // ----- The views of the side bar.
+
+  const goPlace = (name, from, to) => {
+    activateIn(focusedG, name);
+    pick(focusedG.input, from, to);
+    focusedG.input.focus();
+    drawer(false);
+  };
+  const search = bindSearch($('[data-play-view="search"]', root), { files: () => project.files, go: goPlace, icon: fileIcon });
+  // Lists `{file: [[line, col, endCol]]}` where a search lists what it found.
+  function listPlaces(files) {
+    showView("search");
+    search.list(Object.entries(files).map(([name, rows]) => {
+      const text = contentOf(name);
+      return { name, text, spans: rows.map(([line, col, end]) => [indexOf(text, line, col), indexOf(text, line, end)]) };
+    }));
+  }
+  const symbolsBox = $("[data-play-symbols]", root);
+  const goSymbol = (line, col) => (reveal(focusedG.input, line, col, col), drawer(false));
+  function drawSymbols() {
+    drawOutline(symbolsBox, focusedG.symbols, goSymbol);
+  }
+
+  const drawer = (on) => wrapEl.classList.toggle("drawer", on && narrow.matches);
+  function showView(id) {
+    layout.view = id;
+    layout.sideOff = false;
+    for (const v of $$("[data-play-view]", root)) v.hidden = v.dataset.playView !== id;
+    for (const b of $$("[data-play-rail]", root)) b.setAttribute("aria-pressed", String(b.dataset.playRail === id));
+    drawer(true);
+    applyLayout();
+    if (id === "git") git.draw();
+  }
+  function toggleSide(id) {
+    const shown = narrow.matches ? wrapEl.classList.contains("drawer") : !layout.sideOff;
+    if (!shown || layout.view !== id) return showView(id);
+    drawer(false);
+    layout.sideOff = !narrow.matches;
+    applyLayout();
+  }
+  for (const b of $$("[data-play-rail]", root)) b.addEventListener("click", () => toggleSide(b.dataset.playRail));
+
+  const goTab = (by) => {
+    const { tabs, active } = focusedG;
+    if (tabs.length > 1) activateIn(focusedG, tabs[(tabs.indexOf(active) + by + tabs.length) % tabs.length]);
+  };
+  function applyHints(ed) {
+    ed.without = new Set([...(layout.hints ? [] : ["type", "move"]), ...(layout.lenses ? [] : ["lens"]), ...(layout.costs ? [] : ["cost"])]);
+  }
+  function toggleHints(which) {
+    layout[which] = !layout[which];
+    applyLayout();
+    for (const g of groups()) applyHints(g.input);
+  }
+  const press = (sel) => () => $(sel, root)?.click();
+  // The next problem of the file after the caret, around its end.
+  function nextProblem() {
+    const at = lineCol(focusedG.input.value, focusedG.input.selectionStart);
+    const list = focusedG.intel.list();
+    const next = list.find((d) => d.line > at.line || (d.line === at.line && d.col > at.col)) ?? list[0];
+    if (!next) return say("No problems in this file");
+    reveal(focusedG.input, next.line, Math.max(1, next.col), Math.max(1, next.col));
+    focusedG.commands.hover();
+  }
   const run = {
     run: () => runBtn.click(),
     test,
-    format: () => focusedG.commands.format(),
-    definition: () => focusedG.commands.definition(),
-    rename: () => focusedG.commands.rename(),
-    complete: () => focusedG.commands.complete(),
+    git: () => (showView("git"), git.focus()),
+    search: () => {
+      const { value, selectionStart: a, selectionEnd: b } = focusedG.input;
+      showView("search");
+      search.focus(focusedG.input.focused && a < b && !value.slice(a, b).includes("\n") ? value.slice(a, b) : "");
+    },
+    files: () => (showView("files"), tree.focus()),
+    start: () => {
+      drawer(false);
+      activateIn(gA, WELCOME);
+      // A touch keyboard would cover the examples.
+      if (!narrow.matches) exampleField.focus();
+    },
+    sidebar: () => toggleSide(layout.view),
+    panel: () => {
+      layout.panelOff = !layout.panelOff;
+      applyLayout();
+    },
+    hints: () => toggleHints("hints"),
+    lenses: () => toggleHints("lenses"),
+    costs: () => toggleHints("costs"),
+    palette: () => palette(),
+    symbols: () => palette(focusedG.symbols.map(([name, , line, col]) => [name, () => goSymbol(line, col)])),
+    nextProblem,
+    ...find,
+    newFile: () => newEntryInline("file", ""),
+    newFolder: () => newEntryInline("folder", ""),
+    renameFile: () => project.files.has(focusedG.active) && renameInline(null, focusedG.active),
+    newProject: () => openNew(),
+    openProject: () => palette(store.rows().map((r) => [r.name, () => openStored(r.id)])),
+    upload: press("[data-play-uploadinput]"),
+    download: () => downloadZip(),
+    share: press("[data-play-share]"),
+    closeTab: () => focusedG.active && closeIn(focusedG, focusedG.active),
+    nextTab: () => goTab(1),
+    previousTab: () => goTab(-1),
   };
-  const spelled = ({ keys, label }) => `${label} (${keys})`;
-  for (const b of $$("[data-play-cmd]", root)) {
-    const command = COMMANDS.find((c) => c.id === b.dataset.playCmd);
-    b.title = spelled(command);
-    b.setAttribute("aria-label", b.title);
-    b.addEventListener("click", run[command.id]);
+  // What the compiler answers for the editor with the focus, then what edits its text.
+  for (const id of ["format", "definition", "references", "rename", "complete", "signature", "hover", "quickFix", "line"]) run[id] = () => {
+    focusedG.input.focus();
+    focusedG.commands[id]();
+  };
+  for (const id of ["comment", "copyUp", "copyDown", "deleteLines", "moveUp", "moveDown"]) run[id] = () => (focusedG.input.focus(), focusedG.input.each(EDITS[id]));
+  for (const id of ["undo", "redo", "addNext", "addAll", "addAbove", "addBelow", "selectLine"]) run[id] = () => (focusedG.input.focus(), focusedG.input[id]());
+  const commands = commandsIn(root);
+  const goTo = (name) => {
+    activateIn(focusedG, name);
+    focusedG.input.focus();
+  };
+  // A command of the editor has nothing to act on while a page is shown.
+  for (const { id, at } of commands) {
+    const act = run[id];
+    if (at === "editor") run[id] = () => (focusedG === gA && pageShown() ? undefined : act());
   }
-  const keysEl = $("[data-play-keys]", root);
-  if (keysEl) {
-    for (const c of COMMANDS) {
-      const row = document.createElement("span");
-      row.append(Object.assign(document.createElement("kbd"), { textContent: c.keys }), c.label);
-      keysEl.append(row);
-    }
+  const palette = bindPalette(root, run, () => [...project.files.keys()].map((name) => [name, () => goTo(name)]), fileIcon);
+  for (const b of $$("[data-play-cmd]", root)) {
+    const { id, label, keys } = commands.find((c) => c.id === b.dataset.playCmd);
+    b.title = label + (keys.length ? ` (${keys[0].replace("Arrow", "")})` : "");
+    b.setAttribute("aria-label", b.title);
+    b.addEventListener("click", () => run[id]());
   }
 
   addEventListener("keydown", (e) => {
-    if (!root.isConnected) return;
-    const ctrl = e.ctrlKey || e.metaKey;
-    const command = COMMANDS.find((c) => matches(c.keys, e));
-    if (command) {
-      e.preventDefault();
-      if (command.id === "run" || !welcomeShown() || focusedG !== gA) run[command.id]();
-    } else if (e.key === "F4" && ctrl) {
-      e.preventDefault();
-      if (focusedG.active) closeIn(focusedG, focusedG.active);
-    } else if (e.altKey && (e.key === "ArrowRight" || e.key === "ArrowLeft") && focusedG.tabs.length > 1) {
-      e.preventDefault();
-      const i = focusedG.tabs.indexOf(focusedG.active);
-      const n = focusedG.tabs.length;
-      activateIn(focusedG, focusedG.tabs[(i + (e.key === "ArrowRight" ? 1 : n - 1)) % n]);
-    } else if (e.altKey && e.key === "Insert") {
-      e.preventDefault();
-      newEntryInline("file", "");
-    } else if (e.key === "F6" && e.shiftKey) {
-      e.preventDefault();
-      if (userFiles.has(focusedG.active)) renameInline(null, focusedG.active);
-    }
+    if (!root.isConnected || e.defaultPrevented) return;
+    const command = commands.find((c) => c.keys.some((keys) => matches(keys, e)));
+    if (!command) return;
+    // F3 and the rest go on from the find bar as from the text.
+    const inEditor = focusedG.input.contains(e.target) || e.target.closest?.("[data-play-find]");
+    if (command.at === "editor" && !inEditor) return;
+    e.preventDefault();
+    run[command.id]();
   });
   bindGroup(gA);
 
@@ -472,10 +737,10 @@ export function mountIde(root, core) {
       drag.ghost.style.left = ev.clientX + 8 + "px";
       drag.ghost.style.top = ev.clientY + 8 + "px";
       const over = document.elementFromPoint(ev.clientX, ev.clientY);
-      const dirRow = over && over.closest ? over.closest(".idefile.dir") : null;
+      const dirRow = over && over.closest ? over.closest("[data-play-files] summary") : null;
       const rootDrop = !dirRow && over && over.closest && over.closest(".ideside");
       dropDir = dirRow ? dirRow.dataset.path : rootDrop ? "" : null;
-      for (const r of $$(".idefile.dir", root)) r.classList.toggle("dropinto", r === dirRow);
+      for (const r of $$("[data-play-files] summary", root)) r.classList.toggle("dropinto", r === dirRow);
       if (dropDir !== null) {
         for (const grp of groups()) grp.main.classList.remove("dropzone");
         wrapEl.classList.remove("splitzone");
@@ -511,7 +776,7 @@ export function mountIde(root, core) {
         }
         // The main box, not the editor: the Welcome view hides the editor, and its rectangle is empty.
         const er = g.main.getBoundingClientRect();
-        drag.split = !gB && g === gA && name !== WELCOME && ev.clientX > er.left + er.width * 0.6 && ev.clientY > er.top && ev.clientY < er.bottom;
+        drag.split = !gB && g === gA && !isPage(name) && ev.clientX > er.left + er.width * 0.6 && ev.clientY > er.top && ev.clientY < er.bottom;
       }
       wrapEl.classList.toggle("splitzone", drag.split);
     };
@@ -521,9 +786,9 @@ export function mountIde(root, core) {
       wrapEl.classList.remove("dragging", "splitzone");
       for (const grp of groups()) grp.main.classList.remove("dropzone");
       if (drag && drag.ghost) drag.ghost.remove();
-      for (const r of $$(".idefile.dir", root)) r.classList.remove("dropinto");
+      for (const r of $$("[data-play-files] summary", root)) r.classList.remove("dropinto");
       if (drag && drag.moved) {
-        if (dropDir !== null && name !== WELCOME) moveInto(name, dropDir);
+        if (dropDir !== null && !isPage(name)) moveInto(name, dropDir);
         else if (drag.split) sendTo(name, ensureSplit(), fromG);
         else if (drag.target) sendTo(name, drag.target, fromG, drag.index);
         else if (fromG) activateIn(fromG, name);
@@ -536,7 +801,7 @@ export function mountIde(root, core) {
     addEventListener("pointerup", up);
   }
   function sendTo(name, to, from, index) {
-    if (name === WELCOME && to !== gA) return;
+    if (isPage(name) && to !== gA) return;
     if (from && from !== to) {
       const at = from.tabs.indexOf(name);
       if (at >= 0) from.tabs.splice(at, 1);
@@ -544,18 +809,11 @@ export function mountIde(root, core) {
       if (from === gA && !gA.active) {
         gA.active = WELCOME;
         gA.tabs.push(WELCOME);
-        applyWelcome();
+        display(gA, WELCOME);
       }
       if (from === gB && !gB.tabs.length) unsplit();
       else if (from.active) {
-        if (from === gA) {
-          gA.input.value = contentOf(gA.active);
-          if (gA.active !== WELCOME) gA.paint(true);
-          applyWelcome();
-        } else {
-          gB.input.value = contentOf(gB.active);
-          gB.paint(true);
-        }
+        display(from, from.active);
       }
     }
     if (!to.tabs.includes(name)) {
@@ -566,9 +824,36 @@ export function mountIde(root, core) {
   }
   const sendRight = (name) => sendTo(name, ensureSplit(), groups().find((g) => g.tabs.includes(name)) || null);
 
+  // The svg that the project gives the file `name` for an icon, or "".
+  const ownIcon = (name) => project.files.get(rows[name]?.icon) ?? "";
+  const icons = new Map();
+  // The icon of the file `name` at the start of `el`.
   function paintIcon(el, name) {
-    const svg = userFiles.get(rows[name]?.icon);
-    if (svg) el.style.setProperty("--ico", `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);
+    if (!parts) return;
+    const own = ownIcon(name);
+    const key = JSON.stringify([name, own]);
+    if (!icons.has(key)) icons.set(key, parts.iconHtml(name, own));
+    delete el.dataset.ico;
+    el.querySelector(":scope > .icon")?.remove();
+    el.insertAdjacentHTML("afterbegin", icons.get(key));
+  }
+  // Puts the icon of the file `name` before what `el` says.
+  function fileIcon(el, name) {
+    el.classList.add("fileico");
+    paintIcon(el, name);
+  }
+  function named(el, name, text) {
+    el.textContent = text;
+    delete el.dataset.ico;
+    if (text && name && !isPage(name)) fileIcon(el, name);
+  }
+  // The icon stands before the file's own name, which is last.
+  function drawCrumbs(el, name) {
+    if (!el) return;
+    const path = crumbsOf(name).split(" \u203a ");
+    const last = document.createElement("span");
+    named(last, name, path.pop());
+    el.replaceChildren(path.map((dir) => dir + " \u203a ").join(""), last);
   }
   function renderTabsG(g) {
     g.strip.textContent = "";
@@ -576,11 +861,14 @@ export function mountIde(root, core) {
       const box = document.createElement("span");
       box.className = "itab" + (name === g.active ? " on" : "");
       box.dataset.name = name;
+      const change = marks.get(name);
+      if (change) box.dataset.change = change;
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "tname";
-      btn.dataset.ico = name === WELCOME ? "home" : "file";
-      paintIcon(btn, name);
+      const file = name.startsWith(DIFF) ? name.slice(DIFF.length) : name;
+      btn.dataset.ico = name === WELCOME ? "home" : isPage(file) ? "git" : "file";
+      if (!isPage(file)) fileIcon(btn, file);
       btn.append(document.createTextNode(labelOf(name)));
       btn.addEventListener("pointerdown", (e) => beginDrag(e, name, g));
       btn.addEventListener("click", () => {
@@ -592,7 +880,7 @@ export function mountIde(root, core) {
           { label: "Close", keys: "Ctrl+F4", act: () => closeIn(g, name) },
           { label: "Close others", act: () => { g.tabs = [name]; activateIn(g, name); } },
         ];
-        if (name !== WELCOME) {
+        if (!isPage(name)) {
           items.push("-");
           if (g === gA) items.push({ label: "Split right", act: () => sendRight(name) });
           else items.push({ label: "Move left", act: () => sendTo(name, gA, gB) });
@@ -612,141 +900,101 @@ export function mountIde(root, core) {
       box.append(btn, close);
       g.strip.append(box);
     }
-    if (g.crumbs) g.crumbs.textContent = g.active ? g.active.split("/").join(" \u203a ") : "";
+    drawCrumbs(g.crumbs, g.active);
   }
 
-  function treeOf() {
-    const dirs = new Set(folders);
-    for (const name of userFiles.keys()) {
-      const parts = name.split("/");
-      for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join("/"));
-    }
-    const childrenOf = (dir) => {
-      const out = [];
-      const prefix = dir ? dir + "/" : "";
-      for (const d of dirs) if (d.startsWith(prefix) && !d.slice(prefix.length).includes("/") && d !== dir) out.push({ dir: true, name: d });
-      for (const f of userFiles.keys()) if (f.startsWith(prefix) && !f.slice(prefix.length).includes("/")) out.push({ dir: false, name: f });
-      out.sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1));
-      return out;
-    };
-    return childrenOf;
-  }
+  const tree = bindTree(filesBox, () => parts, {
+    files: () => [...project.files.keys()],
+    folders: () => [...project.folders],
+    active: () => (project.files.has(focusedG.active) ? focusedG.active : null),
+    changes: () => Object.fromEntries(marks),
+    icons: () => Object.fromEntries([...project.files.keys()].map((name) => [name, ownIcon(name)]).filter(([, svg]) => svg)),
+    open: (name) => {
+      if (drag && drag.moved) return;
+      activateIn(focusedG, name);
+      drawer(false);
+    },
+    rename: renameInline,
+    drag: (e, path) => beginDrag(e, path, null),
+    menu(e, row, { path, dir }) {
+      e.preventDefault();
+      const items = dir
+        ? [
+            { label: "New file", act: () => newEntryInline("file", path + "/") },
+            { label: "New folder", act: () => newEntryInline("folder", path + "/") },
+            "-",
+          ]
+        : [
+            { label: "Open", act: () => activateIn(gA, path) },
+            { label: "Open to the side", act: () => sendRight(path) },
+            "-",
+          ];
+      items.push({ label: "Rename", keys: "F2", act: () => renameInline(row, path, dir) }, { label: "Delete", act: () => removeEntry(path, dir) });
+      if (!dir) items.push("-", { label: "Move to new window", act: () => openElsewhere(path) });
+      openMenu(e.clientX, e.clientY, items);
+    },
+  });
+  openParts().then(
+    (found) => {
+      parts = found;
+      const names = parts.paletteList().split("\n");
+      paletteBox?.append(...names.map((name) => new Option(name[0].toUpperCase() + name.slice(1), name)));
+      if (names.includes(layout.palette)) pickPalette((paletteBox.value = layout.palette));
+      for (const g of groups()) {
+        renderTabsG(g);
+        g.paint();
+      }
+      renderFiles();
+      syncChrome();
+      listChanges();
+    },
+    () => say("The files cannot be shown: parts.wasm did not load."),
+  );
   function renderFiles() {
     askRows();
-    filesBox.textContent = "";
-    const childrenOf = treeOf();
-    const emit = (dir, depth) => {
-      for (const node of childrenOf(dir)) {
-        const row = document.createElement("button");
-        row.type = "button";
-        row.className = "idefile" + (node.dir ? " dir" : "");
-        row.dataset.path = node.name;
-        row.style.setProperty("--depth", depth);
-        row.dataset.ico = node.dir ? (collapsed.has(node.name) ? "folder" : "folder-open") : "file";
-        if (!node.dir) paintIcon(row, node.name);
-        row.append(document.createTextNode(labelOf(node.name)));
-        if (!node.dir && focusedG.active === node.name) row.setAttribute("aria-current", "true");
-        if (node.dir) {
-          row.addEventListener("click", () => {
-            if (collapsed.has(node.name)) collapsed.delete(node.name);
-            else collapsed.add(node.name);
-            renderFiles();
-          });
-          row.addEventListener("contextmenu", (e) => {
-            e.preventDefault();
-            openMenu(e.clientX, e.clientY, [
-              { label: "New file", act: () => newEntryInline("file", node.name + "/") },
-              { label: "New folder", act: () => newEntryInline("folder", node.name + "/") },
-              "-",
-              { label: "Rename", act: () => renameInline(row, node.name, true) },
-              { label: "Delete", act: () => removeEntry(node.name, true) },
-            ]);
-          });
-        } else {
-          row.addEventListener("pointerdown", (e) => beginDrag(e, node.name, null));
-          row.addEventListener("click", () => {
-            if (!drag || !drag.moved) activateIn(focusedG === gB ? gB : gA, node.name);
-          });
-          row.addEventListener("contextmenu", (e) => {
-            e.preventDefault();
-            openMenu(e.clientX, e.clientY, [
-              { label: "Open", act: () => activateIn(gA, node.name) },
-              { label: "Open to the side", act: () => sendRight(node.name) },
-              "-",
-              { label: "Rename", keys: "Shift+F6", act: () => renameInline(row, node.name, false) },
-              { label: "Delete", act: () => removeEntry(node.name, false) },
-              "-",
-              { label: "Move to new window", act: () => openElsewhere(node.name) },
-            ]);
-          });
-        }
-        filesBox.append(row);
-        if (node.dir && !collapsed.has(node.name)) emit(node.name, depth + 1);
-      }
-    };
-    emit("", 0);
-    if (!filesBox.childElementCount) {
-      const empty = document.createElement("p");
-      empty.className = "cap dim";
-      empty.textContent = "No files yet.";
-      filesBox.append(empty);
-    }
+    tree.draw();
   }
   filesBox.addEventListener("contextmenu", (e) => {
-    if (e.target !== filesBox && !e.target.classList.contains("cap")) return;
+    if (e.target.closest("[data-path], input")) return;
     e.preventDefault();
     openMenu(e.clientX, e.clientY, [
       { label: "New file", keys: "Alt+Ins", act: () => newEntryInline("file", "") },
       { label: "New folder", act: () => newEntryInline("folder", "") },
       "-",
-      { label: "Upload files", act: () => uploadInput && uploadInput.click() },
+      { label: "Upload files", act: () => uploadInput.click() },
       { label: "Download project (zip)", act: downloadZip },
     ]);
   });
 
   function removeEntry(name, isDir) {
     if (isDir) {
-      for (const f of [...userFiles.keys()]) if (f.startsWith(name + "/")) removeEntry(f, false);
-      for (const d of [...folders]) if (d === name || d.startsWith(name + "/")) folders.delete(d);
+      for (const f of [...project.files.keys()]) if (f.startsWith(name + "/")) removeEntry(f, false);
+      for (const d of [...project.folders]) if (d === name || d.startsWith(name + "/")) project.folders.delete(d);
     } else {
-      userFiles.delete(name);
+      project.files.delete(name);
       for (const g of groups()) if (g.tabs.includes(name)) closeIn(g, name);
     }
-    persistFiles();
-    renderFiles();
+    touch();
+    listChanges();
   }
   function renamePath(from, to, isDir) {
-    if (isDir) {
-      const rebuilt = new Map();
-      for (const [k, v] of userFiles) rebuilt.set(k === from || k.startsWith(from + "/") ? to + k.slice(from.length) : k, v);
-      setFiles(rebuilt);
-      for (const d of [...folders]) if (d === from || d.startsWith(from + "/")) {
-        folders.delete(d);
-        folders.add(to + d.slice(from.length));
-      }
-      for (const g of groups()) {
-        g.tabs = g.tabs.map((t) => (t.startsWith(from + "/") ? to + t.slice(from.length) : t));
-        if (g.active && g.active.startsWith(from + "/")) g.active = to + g.active.slice(from.length);
-      }
-    } else {
-      const text = userFiles.get(from);
-      const rebuilt = new Map();
-      for (const [k, v] of userFiles) rebuilt.set(k === from ? to : k, k === from ? text : v);
-      setFiles(rebuilt);
-      for (const g of groups()) {
-        const i = g.tabs.indexOf(from);
-        if (i >= 0) g.tabs[i] = to;
-        if (g.active === from) g.active = to;
-      }
+    const next = (name) => (name === from || (isDir && name.startsWith(from + "/")) ? to + name.slice(from.length) : name);
+    project.files = new Map([...project.files].map(([name, text]) => [next(name), text]));
+    project.folders = new Set([...project.folders].map(next));
+    for (const g of groups()) {
+      g.tabs = g.tabs.map(next);
+      g.active = next(g.active);
+      g.docs = new Map([...g.docs].map(([name, doc]) => [next(name), doc]));
     }
-    persistFiles();
+    touch();
     for (const g of groups()) {
       renderTabsG(g);
-      g.paint(true);
+      g.paint();
     }
     scheduleCheck();
     updateRunState();
     syncChrome();
+    listChanges();
   }
   function inlineField(initial, selectTo, onDone) {
     const field = document.createElement("input");
@@ -761,7 +1009,11 @@ export function mountIde(root, core) {
       onDone(commit ? v : null);
     };
     field.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") done(true);
+      if (e.key === "Enter") {
+        // The editor has the focus next, and this key is not for it.
+        e.preventDefault();
+        done(true);
+      }
       if (e.key === "Escape") done(false);
     });
     field.addEventListener("blur", () => done(true));
@@ -787,73 +1039,182 @@ export function mountIde(root, core) {
     else filesBox.append(field);
   }
   function newEntryInline(kind, prefix) {
-    const field = inlineField(kind === "file" ? withExt("untitled") : "folder", kind === "file" ? "untitled".length : "folder".length, (v) => {
+    const field = inlineField("", 0, (v) => {
       if (!v || v.includes("/")) {
         renderFiles();
         return;
       }
       if (kind === "folder") {
-        folders.add(prefix + v);
-        persistFiles();
+        project.folders.add(prefix + v);
+        touch();
         renderFiles();
         return;
       }
       const name = freshName(withExt(prefix + v));
-      userFiles.set(name, "");
-      persistFiles();
-      activateIn(focusedG === gB ? gB : gA, name);
+      project.files.set(name, "");
+      touch();
+      const g = focusedG === gB ? gB : gA;
+      activateIn(g, name);
+      g.input.focus();
+      listChanges();
     });
-    if (prefix) collapsed.delete(prefix.slice(0, -1));
+    field.placeholder = kind === "file" ? withExt("name") : "folder";
+    showView("files");
+    if (prefix) tree.openFolder(prefix.slice(0, -1));
     filesBox.append(field);
   }
-  for (const b of $$("[data-play-newfile]", root)) b.addEventListener("click", () => newEntryInline("file", ""));
-  for (const b of $$("[data-play-newfolder]", root)) b.addEventListener("click", () => newEntryInline("folder", ""));
-  for (const b of $$("[data-play-upload]", root)) b.addEventListener("click", () => uploadInput && uploadInput.click());
-  for (const b of $$("[data-play-download]", root)) b.addEventListener("click", downloadZip);
-  if (uploadInput) {
-    uploadInput.addEventListener("change", async () => {
-      let last = null;
-      for (const f of uploadInput.files) {
-        const name = freshName(f.name);
-        userFiles.set(name, await f.text());
-        last = name;
-      }
-      uploadInput.value = "";
-      persistFiles();
-      if (last) activateIn(focusedG === gB ? gB : gA, last);
-      else renderFiles();
-    });
-  }
+  uploadInput.addEventListener("change", async () => {
+    await takeFiles(uploadInput.files, "");
+    uploadInput.value = "";
+  });
 
   function downloadZip() {
-    const entries = [...userFiles];
+    const entries = [...project.files];
     if (!entries.length) return;
     const url = URL.createObjectURL(zipOf(entries));
     const a = document.createElement("a");
     a.href = url;
-    a.download = "vyrn-project.zip";
+    a.download = `${project.name.replace(/[^\p{L}\p{N}]+/gu, "-").toLowerCase() || "vyrn-project"}.zip`;
     document.body.append(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
 
-  for (const b of $$("[data-play-tpl]", root)) {
-    b.addEventListener("click", () => {
-      const id = b.dataset.playTpl;
-      const e = examples.get(id);
-      if (!e) return;
-      // One file is named after its template; more are a folder of that name.
-      const one = e.files.length === 1;
-      const dir = one ? "" : freshFolder(id) + "/";
-      const names = e.files.map(([file]) => (one ? freshName(withExt(id)) : dir + file));
-      e.files.forEach(([, text], i) => userFiles.set(names[i], text));
-      const name = names.find((n) => /(^|\/)main\.[^/]+$/.test(n)) || names[0];
-      persistFiles();
-      if (stdin && e.stdin) stdin.value = e.stdin;
-      activateIn(gA, name);
-    });
+  // ----- Projects.
+
+  // Opens `next` in the place of the project that is open. `name` is the file to show, for one with no session.
+  function openProject(next, isStored, name) {
+    save();
+    if (gB) unsplit();
+    Object.assign(gA, { tabs: [], active: null, docs: new Map() });
+    [project, stored] = [next, isStored];
+    head = treeOf(project);
+    library.clear();
+    marks = new Map();
+    drawn = null;
+    if (stdin) stdin.value = project.stdin ?? "";
+    if (isStored) store.open(project.id);
+    const keep = (t) => t === WELCOME || project.files.has(t);
+    const session = project.session;
+    if (session?.b?.tabs.some(keep)) {
+      ensureSplit().tabs = session.b.tabs.filter(keep);
+      activateIn(gB, gB.tabs.includes(session.b.active) ? session.b.active : gB.tabs[0]);
+    }
+    gA.tabs = (session?.a?.tabs ?? []).filter(keep);
+    const first = name ?? session?.a?.active;
+    activateIn(gA, first && keep(first) ? first : gA.tabs[0] ?? [...project.files.keys()].find(isMain) ?? project.files.keys().next().value ?? WELCOME);
+    if (session?.focused === "b" && gB) focusedG = gB;
+    listChanges();
+    git.draw();
+    drawer(false);
   }
+  function openStored(id) {
+    const p = store.load(id);
+    if (!p) return say("That project is not in this browser any more.");
+    openProject(p, true);
+  }
+
+  // The examples' files, which the page fetches with the first one that is opened.
+  let examples = null;
+  const exampleOf = async (id) => {
+    examples ??= fetch(new URL("play-examples.json", import.meta.url)).then((r) => r.json());
+    return (await examples.catch((err) => ((examples = null), Promise.reject(err)))).find((e) => e.id === id);
+  };
+  // Opens an example as a project of its own, or the copy of it the reader changed.
+  async function openExample(id, again) {
+    const own = !again && store.rows().find((r) => r.from === id);
+    if (own) {
+      openStored(own.id);
+      return say(`Your copy of ${own.name}. Its first commit is the example.`);
+    }
+    const e = await exampleOf(id).catch(() => null);
+    if (!e) return say("The examples did not load.");
+    const p = newProjectOf(e.title, e.files.map((f) => [f.name, f.text]), { from: id, stdin: e.stdin });
+    commit(p, "The example as it came", [...p.files.keys()]);
+    openProject(p, false);
+    history.replaceState(null, "", "#example=" + id);
+  }
+  async function openNew() {
+    const taken = new Set(store.rows().map((r) => r.name));
+    let n = 1;
+    while (taken.has(`Project ${n}`)) n++;
+    const e = await exampleOf($("[data-play-starter]", root).dataset.playStarter).catch(() => null);
+    openProject(newProjectOf(`Project ${n}`, e?.files.map((f) => [f.name, f.text]) ?? [["main.vyrn", ""]]), false);
+    touch();
+    syncChrome();
+    if (!pageShown()) gA.input.focus();
+  }
+  root.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-play-tpl]");
+    if (b) openExample(b.dataset.playTpl);
+  });
+  const exampleField = $("[data-play-examplefilter]", root);
+  exampleField.addEventListener("input", () => {
+    const words = exampleField.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let found = false;
+    for (const group of $$("[data-play-examplegroup]", root)) {
+      let any = false;
+      for (const b of $$("[data-play-tpl]", group)) {
+        b.hidden = !words.every((w) => b.textContent.toLowerCase().includes(w));
+        any ||= !b.hidden;
+      }
+      group.hidden = !any;
+      found ||= any;
+    }
+    $("[data-play-noexample]", root).hidden = found;
+  });
+
+  function drawRecent() {
+    const box = $("[data-play-recent]", root);
+    const rows = store.rows().slice(0, 6);
+    box.parentElement.hidden = !rows.length;
+    box.textContent = "";
+    for (const r of rows) {
+      const b = Object.assign(document.createElement("button"), { type: "button", className: "recent", textContent: r.name });
+      b.addEventListener("click", () => (r.id === project.id ? run.files() : openStored(r.id)));
+      box.append(b);
+    }
+  }
+
+  function projectMenu() {
+    const at = projectBtn.getBoundingClientRect();
+    const others = store.rows().filter((r) => r.id !== project.id).slice(0, 12);
+    const items = others.map((r) => ({ label: r.name, act: () => openStored(r.id) }));
+    if (items.length) items.push("-");
+    items.push(
+      { label: "New project", act: openNew },
+      { label: "Start page and examples", act: run.start },
+      "-",
+      {
+        label: "Rename the project",
+        act: () =>
+          askName(at.left, at.bottom, project.name, "Name of the project", (name) => {
+            if (!name || name === project.name) return;
+            project.name = name;
+            touch();
+            syncChrome();
+          }),
+      },
+    );
+    if (project.from && stored) items.push({ label: "Open the example again, unchanged", act: () => openExample(project.from, true) });
+    items.push({ label: "Copy a link to it", act: press("[data-play-share]") }, { label: "Download it (zip)", act: downloadZip });
+    if (stored) items.push("-", { label: "Delete the project", act: () => openMenu(at.left, at.bottom, [{ label: `Delete ${project.name} and its ${project.commits.length} commits`, act: removeProject }, { label: "Keep it", act: () => {} }]) });
+    openMenu(at.left, at.bottom + 2, items);
+  }
+  projectBtn.addEventListener("click", projectMenu);
+  function removeProject() {
+    stored = false;
+    clearTimeout(saveTimer);
+    store.remove(project.id);
+    const next = store.rows()[0];
+    if (next) openStored(next.id);
+    else openProject(newProjectOf("No project"), false, WELCOME);
+  }
+  stdin?.addEventListener("input", () => {
+    project.stdin = stdin.value;
+    touch();
+  });
 
   function bindSash(el) {
     el.addEventListener("pointerdown", (e) => {
@@ -861,7 +1222,7 @@ export function mountIde(root, core) {
       const kind = el.dataset.playSash;
       const wr = wrapEl.getBoundingClientRect();
       const move = (ev) => {
-        if (kind === "side") layout.side = Math.max(140, Math.min(480, ev.clientX - wr.left));
+        if (kind === "side") layout.side = Math.max(160, Math.min(520, ev.clientX - wr.left - RAIL));
         else if (kind === "panel") layout.panel = Math.max(80, Math.min(wr.height - 200, wr.bottom - ev.clientY - 28));
         else if (kind === "split" && gB) {
           const a = gA.main.getBoundingClientRect();
@@ -869,7 +1230,6 @@ export function mountIde(root, core) {
           layout.split = Math.max(0.2, Math.min(0.8, (ev.clientX - a.left) / (b.right - a.left)));
         }
         applyLayout();
-        for (const g of groups()) syncG(g);
       };
       const up = () => {
         removeEventListener("pointermove", move);
@@ -882,62 +1242,26 @@ export function mountIde(root, core) {
     });
   }
   for (const el of $$("[data-play-sash]", root)) bindSash(el);
-  applyLayout();
+  showView(layout.view);
+  if (readLayout().sideOff) toggleSide(layout.view);
+  drawer(false);
+  root.addEventListener("click", (e) => {
+    if (!e.target.closest(".paneltabs .ptab[data-play-ptab]")) return;
+    layout.panelOff = false;
+    applyLayout();
+    listChanges();
+  });
 
   const shareHash = () => {
-    const payload = { v: 1, files: [...userFiles], open: focusedG.active === WELCOME ? null : focusedG.active };
+    const payload = { v: 1, name: project.name, files: [...project.files], open: isPage(focusedG.active) ? null : focusedG.active };
     return "p=" + encodeSource(JSON.stringify(payload));
   };
 
-  function openShared(files, open) {
-    sharedFiles = new Map(files);
-    userFiles = sharedFiles;
-    for (const g of groups()) {
-      g.tabs = [];
-      g.active = null;
-    }
-    if (gB) unsplit();
-    wrapEl.classList.add("shared");
-    const first = open && sharedFiles.has(open) ? open : sharedFiles.keys().next().value;
-    activateIn(gA, first || WELCOME);
-  }
-  function leaveShared(keep) {
-    if (!isShared()) {
-      wrapEl.classList.remove("shared");
-      syncChrome();
-      return;
-    }
-    const carried = keep ? [...sharedFiles] : [];
-    let landed = null;
-    const wasOpen = gA.active;
-    sharedFiles = null;
-    userFiles = myFiles;
-    for (const g of groups()) {
-      g.tabs = [];
-      g.active = null;
-    }
-    if (gB) unsplit();
-    for (const [name, text] of carried) {
-      const fresh = freshName(name, myFiles);
-      myFiles.set(fresh, text);
-      if (name === wasOpen) landed = fresh;
-    }
-    if (carried.length) persistFiles();
-    wrapEl.classList.remove("shared");
-    history.replaceState(null, "", location.pathname);
-    const fallback = myFiles.size ? myFiles.keys().next().value : WELCOME;
-    activateIn(gA, landed || fallback);
-  }
-  for (const b of $$("[data-play-keep]", root)) b.addEventListener("click", () => leaveShared(true));
-  for (const b of $$("[data-play-discard]", root)) b.addEventListener("click", () => leaveShared(false));
-
   function moveInto(name, dir) {
-    if (!userFiles.has(name)) return;
+    if (!project.files.has(name)) return;
     const base = labelOf(name);
     const to = freshName((dir ? dir + "/" : "") + base);
-    if (to === name) return;
-    renamePath(name, to, false);
-    renderFiles();
+    if (to !== name) renamePath(name, to, false);
   }
   let dropDir = null;
   async function takeFiles(list, dir) {
@@ -945,10 +1269,11 @@ export function mountIde(root, core) {
     for (const f of list) {
       if (!f.name) continue;
       const name = freshName((dir ? dir + "/" : "") + f.name);
-      userFiles.set(name, await f.text());
+      project.files.set(name, await f.text());
       last = name;
     }
-    persistFiles();
+    touch();
+    listChanges();
     if (last) activateIn(focusedG === gB ? gB : gA, last);
     else renderFiles();
   }
@@ -958,8 +1283,8 @@ export function mountIde(root, core) {
       if (!e.dataTransfer || ![...e.dataTransfer.types].includes("Files")) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = "copy";
-      const row = e.target.closest ? e.target.closest(".idefile.dir") : null;
-      for (const r of $$(".idefile.dir", root)) r.classList.toggle("dropinto", r === row);
+      const row = e.target.closest ? e.target.closest("[data-play-files] summary") : null;
+      for (const r of $$("[data-play-files] summary", root)) r.classList.toggle("dropinto", r === row);
       sideEl.classList.add("dropping");
     });
     sideEl.addEventListener("dragleave", (e) => {
@@ -969,8 +1294,8 @@ export function mountIde(root, core) {
       if (!e.dataTransfer || !e.dataTransfer.files.length) return;
       e.preventDefault();
       sideEl.classList.remove("dropping");
-      const row = e.target.closest ? e.target.closest(".idefile.dir") : null;
-      for (const r of $$(".idefile.dir", root)) r.classList.remove("dropinto");
+      const row = e.target.closest ? e.target.closest("[data-play-files] summary") : null;
+      for (const r of $$("[data-play-files] summary", root)) r.classList.remove("dropinto");
       takeFiles(e.dataTransfer.files, row ? row.dataset.path : "");
     });
   }
@@ -978,7 +1303,7 @@ export function mountIde(root, core) {
   const onPlayReady = () => {
     askRows();
     for (const g of groups()) {
-      g.paint(true);
+      g.paint();
       syncG(g);
     }
     updateRunState();
@@ -991,7 +1316,6 @@ export function mountIde(root, core) {
       const mapH = Math.min(rect.height, g.mmtext ? g.mmtext.scrollHeight : rect.height);
       const frac = Math.max(0, Math.min(1, (e.clientY - rect.top) / mapH));
       g.input.scrollTop = frac * g.input.scrollHeight - g.input.clientHeight / 2;
-      syncG(g);
     };
     g.minimap.addEventListener("pointerdown", (e) => {
       jump(e);
@@ -1004,45 +1328,50 @@ export function mountIde(root, core) {
   bindMinimap(gA);
 
   function firstLight() {
-    const session = read(KEY_SESSION, null);
-    const project = projectFromHash();
-    if (project) {
-      openShared(project.files, project.open);
-      return;
+    const linked = projectFromHash();
+    const example = /^#example=([\w-]+)$/.exec(location.hash)?.[1];
+    const given = linked ? newProjectOf(linked.name || "Shared project", linked.files) : location.hash.startsWith("#c=") && input.value ? newProjectOf("Shared program", [[withExt("shared"), input.value]]) : null;
+    if (given) {
+      commit(given, "The project as it was shared", [...given.files.keys()]);
+      return openProject(given, false, linked?.open);
     }
-    if (location.hash.startsWith("#c=") && input.value) {
-      openShared([[withExt("shared"), input.value]]);
-      return;
-    }
-    if (session && session.a) {
-      const keep = (t) => t === WELCOME || userFiles.has(t);
-      gA.tabs = (session.a.tabs || []).filter(keep);
-      if (session.b && session.b.tabs && session.b.tabs.some(keep)) {
-        ensureSplit();
-        gB.tabs = session.b.tabs.filter(keep);
-        const bActive = keep(session.b.active) && gB.tabs.includes(session.b.active) ? session.b.active : gB.tabs[0];
-        if (bActive) activateIn(gB, bActive);
-        else unsplit();
-      }
-      const aActive = keep(session.a.active) && gA.tabs.includes(session.a.active) ? session.a.active : gA.tabs[0];
-      activateIn(gA, aActive || WELCOME);
-      if (session.focused === "b" && gB) {
-        focusedG = gB;
-        gB.input.focus();
-      }
-      return;
-    }
-    if (userFiles.size) activateIn(gA, userFiles.keys().next().value);
-    else activateIn(gA, WELCOME);
+    const last = store.list.current && store.load(store.list.current);
+    if (last) openProject(last, true);
+    else openProject(newProjectOf("No project"), false, WELCOME);
+    if (example) openExample(example);
   }
   queueMicrotask(firstLight);
 
   addEventListener("pageshow", (e) => {
     // A mount that soft navigation detached keeps this listener; only the live one wakes.
     if (!e.persisted || !root.isConnected) return;
-    if (!focusedG.active) firstLight();
     startCompiler();
   });
 
-  return { srcHost: () => focusedG.input, project: () => projectOf(focusedG.active), kindOf: async (textarea) => (await askRows())[groups().find((g) => g.input === textarea)?.active]?.kind ?? "", onPlayReady, shareHash, showPane };
+  const groupIn = (ed) => groups().find((g) => g.input === ed);
+  return {
+    // The colours of a file the compiler does not read, or null while they cannot be known.
+    inksOf(ed, text) {
+      const name = groupIn(ed)?.active;
+      return parts && name ? JSON.parse(parts.inksJson(name, text)) : null;
+    },
+    srcHost: () => focusedG.input,
+    open,
+    contentOf,
+    intelAt: (ed) => groupIn(ed).intel,
+    outline(ed, symbols) {
+      groupIn(ed).symbols = symbols;
+      drawSymbols();
+    },
+    project: () => projectOf(focusedG.active),
+    // A page is of no kind, so nothing checks the text behind it.
+    async kindOf(ed) {
+      const name = groupIn(ed)?.active;
+      return !name || isPage(name) ? "" : ((await askRows())[name]?.kind ?? "");
+    },
+    onPlayReady,
+    shareHash,
+    showPane,
+    showChanges: listChanges,
+  };
 }

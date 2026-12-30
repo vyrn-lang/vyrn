@@ -1,0 +1,1 @@
+a_write_after_a_joined_test_ends_what_it_said.vyrn:17:0: `first` needs `sorted<Asc<Int64>>` of `xs`, and nothing shows it holds

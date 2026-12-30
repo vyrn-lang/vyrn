@@ -1,0 +1,1 @@
+a_let_mut_takes_no_tuple.vyrn:3:13: a pattern binds names that do not change: write `let (a, b) = ..`, then `let mut` for the one you change

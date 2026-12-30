@@ -1,0 +1,11 @@
+// `for` always runs its turns one after another; `parallel` runs them at once.
+
+import { Cpu, Kernels } from "std/kernels"
+
+fn main() -> Int64 {
+    let mut xs = [1, 2, 3]
+    for i in Cpu.threads().lanes(xs.length) {
+        xs[i] = 0
+    }
+    return xs[2]
+}

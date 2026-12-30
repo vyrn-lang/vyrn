@@ -1,0 +1,3 @@
+a_match_asks_no_type_of_an_any_protocol.vyrn:12:9: a pattern cannot ask which type a value of any Area holds: any type with an impl of `Area` may be in it
+  fix: add a member to `Area` that answers what the arms do
+  fix: declare a union of the types, `type U = A | B`, and match on it

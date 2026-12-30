@@ -1,0 +1,21 @@
+fn small(x: Int64) -> Bool { return x < 9 }
+
+fn low(n: Int64 where small(value)) -> Int64 { return n }
+
+fn set(b: modify Bool) { b = true }
+
+fn grow(n: modify Int64) { n = 99 }
+
+type R = { ok: Bool, n: Int64 }
+
+fn flip(r: modify R) { r.ok = true }
+
+/// `flip` writes the field that held the answer.
+fn go(n: Int64) -> Int64 {
+    let mut r = R { ok: small(n), n: n }
+    flip(r)
+    if r.ok { return low(n) }
+    return 0
+}
+
+fn main() -> Int64 { return go(20) }

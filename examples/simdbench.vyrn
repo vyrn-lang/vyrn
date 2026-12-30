@@ -1,5 +1,9 @@
 // `F32x4.min`, `max` and `abs` written in Vyrn.
 
+type F32x4 = Simd<Float32, 4>
+type F64x2 = Simd<Float64, 2>
+type Mask32x4 = Simd<Bool, 4>
+
 import { print } from "std/io"
 
 fn min1(a: Float32, b: Float32) -> Float32 {
@@ -142,55 +146,55 @@ fn max1w(a: Float64, b: Float64) -> Float64 {
 }
 
 fn minV(a: F32x4, b: F32x4) -> F32x4 {
-    return F32x4(
+    return F32x4.of([
         min1(a.lane(0), b.lane(0)),
         min1(a.lane(1), b.lane(1)),
         min1(a.lane(2), b.lane(2)),
         min1(a.lane(3), b.lane(3)),
-    )
+    ])
 }
 
 fn maxV(a: F32x4, b: F32x4) -> F32x4 {
-    return F32x4(
+    return F32x4.of([
         max1(a.lane(0), b.lane(0)),
         max1(a.lane(1), b.lane(1)),
         max1(a.lane(2), b.lane(2)),
         max1(a.lane(3), b.lane(3)),
-    )
+    ])
 }
 
 fn absV(v: F32x4) -> F32x4 {
-    return F32x4(abs1(v.lane(0)), abs1(v.lane(1)), abs1(v.lane(2)), abs1(v.lane(3)))
+    return F32x4.of([abs1(v.lane(0)), abs1(v.lane(1)), abs1(v.lane(2)), abs1(v.lane(3))])
 }
 
 fn ceilV(v: F32x4) -> F32x4 {
-    return F32x4(ceil1(v.lane(0)), ceil1(v.lane(1)), ceil1(v.lane(2)), ceil1(v.lane(3)))
+    return F32x4.of([ceil1(v.lane(0)), ceil1(v.lane(1)), ceil1(v.lane(2)), ceil1(v.lane(3))])
 }
 
 fn floorV(v: F32x4) -> F32x4 {
-    return F32x4(floor1(v.lane(0)), floor1(v.lane(1)), floor1(v.lane(2)), floor1(v.lane(3)))
+    return F32x4.of([floor1(v.lane(0)), floor1(v.lane(1)), floor1(v.lane(2)), floor1(v.lane(3))])
 }
 
 fn truncV(v: F32x4) -> F32x4 {
-    return F32x4(trunc1(v.lane(0)), trunc1(v.lane(1)), trunc1(v.lane(2)), trunc1(v.lane(3)))
+    return F32x4.of([trunc1(v.lane(0)), trunc1(v.lane(1)), trunc1(v.lane(2)), trunc1(v.lane(3))])
 }
 
 fn nearestV(v: F32x4) -> F32x4 {
-    return F32x4(
+    return F32x4.of([
         nearest1(v.lane(0)),
         nearest1(v.lane(1)),
         nearest1(v.lane(2)),
         nearest1(v.lane(3)),
-    )
+    ])
 }
 
 fn selectV(m: Mask32x4, a: F32x4, b: F32x4) -> F32x4 {
-    return F32x4(
+    return F32x4.of([
         if m.lane(0) { a.lane(0) } else { b.lane(0) },
         if m.lane(1) { a.lane(1) } else { b.lane(1) },
         if m.lane(2) { a.lane(2) } else { b.lane(2) },
         if m.lane(3) { a.lane(3) } else { b.lane(3) },
-    )
+    ])
 }
 
 fn anyV(m: Mask32x4) -> Bool {
@@ -206,11 +210,11 @@ fn sum(v: F32x4) -> Float32 {
 }
 
 fn minWv(a: F64x2, b: F64x2) -> F64x2 {
-    return F64x2(min1w(a.lane(0), b.lane(0)), min1w(a.lane(1), b.lane(1)))
+    return F64x2.of([min1w(a.lane(0), b.lane(0)), min1w(a.lane(1), b.lane(1))])
 }
 
 fn maxWv(a: F64x2, b: F64x2) -> F64x2 {
-    return F64x2(max1w(a.lane(0), b.lane(0)), max1w(a.lane(1), b.lane(1)))
+    return F64x2.of([max1w(a.lane(0), b.lane(0)), max1w(a.lane(1), b.lane(1))])
 }
 
 fn sumW(v: F64x2) -> Float64 {

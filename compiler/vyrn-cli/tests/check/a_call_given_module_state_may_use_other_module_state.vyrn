@@ -1,0 +1,13 @@
+let mut xs: Array<String> = []
+let mut turns: Int64 = 0
+
+fn grow(to: modify Array<String>) -> Int64 {
+    turns = turns + 1
+    to.push("a".copy())
+    return turns
+}
+
+fn main() -> Int64 {
+    let mut own: Array<String> = []
+    return grow(xs) + grow(own)
+}

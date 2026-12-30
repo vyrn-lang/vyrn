@@ -22,8 +22,9 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
-    Arg, BinOp, Block, Bound, ContractMemberKind, Expr, Function, Head, Id, ImplBlock, Kind,
-    Literal, Norm, Numbering, Param, Program, ProtocolDecl, Stmt, Type, TypeDecl, TypeParam, UnOp,
+    Arg, BinOp, Binder, Block, Bound, CallForm, ContractMemberKind, Expr, Function, Head, Id,
+    ImplBlock, Kind, Literal, Norm, Numbering, Param, Pattern, Program, ProtocolDecl, Stmt, Type,
+    TypeDecl, TypeParam, UnOp,
 };
 use crate::rules::{rule, Hole, Rule};
 use crate::types::Decls;
@@ -78,20 +79,37 @@ pub fn constructors(types: &[TypeDecl]) -> Vec<Function> {
         if decl.predicate.is_none() {
             continue;
         }
-        // A generic validated type has no single base: its predicate is written over
-        // type parameters. The backends check it at the boundary instead.
-        if !decl.type_params.is_empty() {
+        // A generic record's functions are generic too. A value type (`Key<m>`)
+        // is erased, so nothing constructs one.
+        if !decl.type_params.is_empty() && !matches!(decl.base, Type::Record(_)) {
             continue;
         }
         // Each states its declaration's lines, so it belongs to the declaration's module.
-        for f in [predicate_fn(decl), constructor_fn(decl)] {
+        let read = read_params(decl);
+        for (f, params) in [
+            (predicate_fn(decl), read),
+            (constructor_fn(decl), decl.type_params.clone()),
+        ] {
             out.push(Function {
                 module: decl.module.clone(),
+                type_params: params,
+                type_bounds: decl.type_bounds.clone(),
                 ..f
             });
         }
     }
     out
+}
+
+/// The type parameters of `decl` that its fields name, which a call of the
+/// predicate solves from the fields.
+fn read_params(decl: &TypeDecl) -> Vec<TypeParam> {
+    let mut solved = HashMap::new();
+    crate::types::solve_param(&decl.base, &decl.base, &mut solved);
+    (decl.type_params.iter())
+        .filter(|p| solved.contains_key(&p.name))
+        .cloned()
+        .collect()
 }
 
 /// `fn where$p<Name>(binds..) -> Bool { return <the where clause> }`, whose
@@ -115,10 +133,17 @@ fn predicate_fn(decl: &TypeDecl) -> Function {
 fn constructor_fn(decl: &TypeDecl) -> Function {
     let value = Expr::var("value", 0);
     let holds = Expr::call(pred_name(&decl.name), pred_args(decl, value), 0);
+    // A generic one at its name, so that the argument of a call fixes each
+    // parameter, read by a field or not.
+    let args = decl.type_params.iter().filter_map(|p| p.bound().arg());
+    let over = match decl.type_params.is_empty() {
+        true => decl.base.clone(),
+        false => Type::App(Head::Decl(decl.name.as_str().into()), args.collect()),
+    };
     let fail = failure(decl, 0);
     Function::synth(
         ctor_name(&decl.name),
-        vec![Param::synth("value", decl.base.clone())],
+        vec![Param::synth("value", over)],
         Type::Unit,
         vec![Stmt::If {
             id: Id::NEW,
@@ -140,15 +165,24 @@ fn constructor_fn(decl: &TypeDecl) -> Function {
 
 /// `panic(..)` with the sentence a failed rule of `decl` prints.
 fn failure(decl: &TypeDecl, line: usize) -> Stmt {
-    let says = Expr::str(crate::trap::validation_of(decl));
-    Stmt::expr(Expr::call("panic", vec![says], line))
+    panics(crate::trap::validation_of(decl), line)
+}
+
+fn panics(says: String, line: usize) -> Stmt {
+    Stmt::expr(Expr::call("panic", vec![Expr::str(says)], line))
 }
 
 /// A declaration the compiler writes: the values of `base` that `predicate`
 /// holds of.
-fn refinement(name: String, base: Type, predicate: Option<Expr>, members: Vec<Type>) -> TypeDecl {
+pub(crate) fn refinement(
+    name: String,
+    base: Type,
+    predicate: Option<Expr>,
+    members: Vec<Type>,
+) -> TypeDecl {
     TypeDecl {
         proved: false,
+        type_bounds: Default::default(),
         written: None,
         sum: None,
         released: false,
@@ -234,6 +268,37 @@ impl<'a> RecordForms<'a> {
         }
     }
 
+    /// Writes `Circle { r }` as `Circle(_, r)`: a pattern of each field a value
+    /// stores, in order. One that names another field, or one twice, stays for
+    /// the checker to refuse.
+    fn pattern(&mut self, p: &mut Pattern) {
+        let Pattern::Fields(f) = p else { return };
+        let Some(shape) = self.fields(&f.name) else {
+            return;
+        };
+        let mut named: HashMap<&str, &Binder> =
+            f.fields.iter().map(|n| n.as_str()).zip(&f.binds).collect();
+        if named.len() != f.fields.len() {
+            return;
+        }
+        let stored: Vec<_> = (shape.iter())
+            .filter(|s| self.literal(s).is_none())
+            .collect();
+        let binds = (stored.into_iter())
+            .map(|s| match named.remove(s.name.as_str()) {
+                Some(b) => b.clone(),
+                None => {
+                    let mut b = Binder::synthetic("_");
+                    self.fresh.binders(vec![&mut b]);
+                    b
+                }
+            })
+            .collect();
+        if named.is_empty() {
+            *p = Pattern::Variant(std::mem::take(&mut f.name), binds, f.at);
+        }
+    }
+
     fn function(&mut self, f: &mut Function) {
         let mut locals = (f.params.iter())
             .filter(|p| self.shadows(p.name.as_str()))
@@ -252,6 +317,10 @@ impl RecordVisit for RecordForms<'_> {
 
     fn expr(&mut self, e: &mut Expr, locals: &HashSet<String>) -> bool {
         let name = match e {
+            Expr::Match { arms, .. } => {
+                arms.iter_mut().for_each(|a| self.pattern(&mut a.pattern));
+                return true;
+            }
             Expr::Call {
                 form: crate::ast::CallForm::Plain,
                 mark: crate::ast::Mark::Plain,
@@ -316,7 +385,8 @@ impl RecordVisit for RecordForms<'_> {
 /// T }`, and each record built by its name alone, `None` for `type None = {}`,
 /// as the literal it stands for, and fills in each field whose type is a
 /// literal. A call whose count of values is another stays for the checker to
-/// refuse. It rewrites the functions from `at` on, and with them, where `at` is
+/// refuse. A pattern that names its fields is written by position too. It
+/// rewrites the functions from `at` on, and with them, where `at` is
 /// 0, everything else the program evaluates.
 pub fn record_forms(program: &mut Program, at: usize) {
     // The rules are taken out, so the pass rewrites them and reads the types.
@@ -359,6 +429,96 @@ pub fn record_forms(program: &mut Program, at: usize) {
     program.units += 1;
 }
 
+/// Writes out what an alias of an alias names and each alias with arguments:
+/// after `type A = Array<Int64>`, `type B = A` is `Array<Int64>`, and `Cb<Int64>`
+/// of `type Cb<T> = fn(T) -> T` is `fn(Int64) -> Int64`. An alias on a cycle
+/// keeps its name: a recursive type needs it, and the checker refuses one that
+/// names only itself.
+fn write_aliases_out(program: &mut Program) {
+    use crate::types::{based, chained, decl_index, decl_name, fits_kinds, names, names_type};
+    let decls = &program.type_decls;
+    let generic = |d: &TypeDecl| !d.type_params.is_empty() && d.type_bounds.is_empty();
+    let written = |d: &TypeDecl| {
+        decl_name(&d.base).is_some()
+            || names(d) && (generic(d) || crate::vector::of(&d.base).is_some())
+    };
+    if !decls.iter().any(written) {
+        return;
+    }
+    let types = decl_index(decls);
+    let chains: Vec<(usize, Type)> = (decls.iter().enumerate())
+        .filter_map(|(i, d)| Some((i, chained(&d.base, &types)?)))
+        .collect();
+    for (i, base) in chains {
+        program.type_decls[i].base = base;
+    }
+    let types = decl_index(&program.type_decls);
+    let whole: HashMap<String, TypeDecl> = (program.type_decls.iter())
+        .filter(|d| generic(d) && names(d) && !names_type(d, &d.name, &types))
+        .map(|d| (d.name.clone(), d.clone()))
+        .collect();
+    let vectors: HashMap<String, TypeDecl> = (program.type_decls.iter())
+        .filter(|d| names(d) && crate::vector::of(&d.base).is_some())
+        .map(|d| (d.name.clone(), d.clone()))
+        .collect();
+    if !vectors.is_empty() {
+        call_by_alias(program, &vectors);
+    }
+    if whole.is_empty() {
+        return;
+    }
+    let written = |t: &Type| {
+        let d = whole
+            .get(decl_name(t)?)
+            .filter(|d| fits_kinds(d, t, &whole))?;
+        based(t, &whole, |b| *b == d.base)
+    };
+    each_written_type(program, &mut |t, _| {
+        while let Some(base) = written(t) {
+            *t = base;
+        }
+    });
+}
+
+/// Makes `Vec4.splat(x)` the call `Simd<Float32, 4>.splat(x)`, for each alias of a
+/// vector: no other type of the compiler's has functions.
+fn call_by_alias(program: &mut Program, vectors: &HashMap<String, TypeDecl>) {
+    let mut call = |e: &mut Expr| {
+        let Expr::Call {
+            form,
+            name,
+            args,
+            type_args,
+            ..
+        } = e
+        else {
+            return;
+        };
+        let CallForm::Static(head) = &*form else {
+            return;
+        };
+        let Some(d) = vectors.get(head) else { return };
+        let of = if type_args.is_empty() {
+            d.type_params.is_empty().then(|| d.base.clone())
+        } else {
+            let ty = Type::App(
+                Head::Decl(head.as_str().into()),
+                type_args.as_slice().into(),
+            );
+            let fits = crate::types::fits_kinds(d, &ty, vectors);
+            crate::types::based(&ty, vectors, |_| fits)
+        };
+        if let Some(Type::App(_, of)) = of {
+            *form = CallForm::Plain;
+            // The parser wrote `sqrt` as the builtin method `@sqrt`.
+            let op = name.strip_prefix('@').unwrap_or(name);
+            *name = crate::vector::call(args, op);
+            *type_args = of.to_vec();
+        }
+    };
+    written_sites(program, &mut |_, _| {}, Some(&mut call), None);
+}
+
 /// Makes each literal type and each union `program` writes a validated type
 /// before the checker runs, so every pass checks it as one: `"GET"` becomes
 /// the name of a declaration [`literal_decl`] writes and `Port | Age` of one
@@ -370,6 +530,7 @@ pub fn record_forms(program: &mut Program, at: usize) {
 /// checker to refuse.
 /// Running it again names only what the last run did not.
 pub fn name_unions(program: &mut Program) {
+    write_aliases_out(program);
     let decls = &program.type_decls;
     let named = |d: &TypeDecl| {
         let mut of = (crate::types::decl_name(&d.base)).filter(|_| d.predicate.is_none());
@@ -509,19 +670,21 @@ pub fn declared_unions(ty: &mut Type, types: &dyn Decls) {
 
 /// Gives a parameter bounded by a refined integer type, as `N: Positive`
 /// with `type Positive = UInt32 where value >= 1`, the kind of that type.
-/// A function's or an impl's parser read each `N` as a type argument, so
-/// this writes it as the constant `N`; a declaration's parser read it as a
-/// constant. A function's or an impl's parameter with another bound keeps
-/// it as a protocol; a type declaration's keeps `Kind::Type`, for the
-/// check's `KindNotInteger`.
+/// The parser read each `N` as a type argument, so this writes it as the
+/// constant `N`. A parameter with another bound keeps it as a protocol.
 fn refine_kinds(program: &mut Program) {
     for i in 0..program.type_decls.len() {
-        for j in 0..program.type_decls[i].type_params.len() {
-            let tp = &program.type_decls[i].type_params[j];
-            let k = (tp.refined.as_deref()).and_then(|b| kind_of(&program.type_decls, b));
-            if let (Kind::Type, Some(k)) = (&tp.kind, k) {
-                program.type_decls[i].type_params[j].kind = k;
-            }
+        let t = &mut program.type_decls[i];
+        if t.type_bounds.is_empty() {
+            continue;
+        }
+        let mut tps = std::mem::take(&mut t.type_params);
+        let mut bounds = std::mem::take(&mut t.type_bounds);
+        let named = bounded(&mut tps, &mut bounds, &program.type_decls);
+        let t = &mut program.type_decls[i];
+        (t.type_params, t.type_bounds) = (tps, bounds);
+        if !named.is_empty() {
+            crate::types::walk_type_mut(&mut t.base, &mut |t| applied(t, &named));
         }
     }
     let decls = &program.type_decls;
@@ -656,7 +819,7 @@ pub(crate) fn kind_of(decls: &[TypeDecl], name: &str) -> Option<Kind> {
     }
 }
 
-/// Gives each parameter of a function or an impl whose one bound in
+/// Gives each parameter of a declaration whose one bound in
 /// `bounds` gives a const kind ([`kind_of`]) that kind, takes the bound out
 /// of `bounds`, and returns their names.
 fn bounded(
@@ -697,19 +860,21 @@ fn applied(t: &mut Type, named: &HashSet<String>) {
 }
 
 /// Runs the rewrites the checker reads the written program through, in
-/// order: kinds, module constants, defaults, value types, records by position,
-/// then unions.
+/// order: kinds, the positions projections return, module constants, defaults,
+/// value types, records by position, then unions.
 /// Returns the value types it refuses, by line, which the check reports
 /// before its own.
 pub fn before_check(program: &mut Program) -> Vec<crate::diagnostics::Diagnostic> {
     tag_holes(program);
     refine_kinds(program);
     assoc_params(program);
+    crate::project::positions(program);
     named_consts(program);
     fill_defaults(program);
     value_ctors(program);
-    let refused = erase_values(program);
+    let mut refused = erase_values(program);
     record_forms(program, 0);
+    refused.extend(crate::any::declare(program));
     name_unions(program);
     measures(program);
     derive_members(program);
@@ -781,9 +946,10 @@ fn tag_holes(program: &mut Program) {
 /// members ([`forwarded`]). The members join the impl and, flattened, the
 /// program, as the parser's do; any other impl is left for the checker to
 /// refuse.
-fn derive_members(program: &mut Program) {
+pub fn derive_members(program: &mut Program) {
     let at = program.functions.len();
     let mut made: Vec<(usize, usize, Vec<Function>)> = Vec::new();
+    let mut own_types = None;
     for (i, imp) in program.impls.iter().enumerate() {
         if !imp.methods.is_empty() || !imp.places.is_empty() || imp.is_built_in() {
             continue;
@@ -807,31 +973,47 @@ fn derive_members(program: &mut Program) {
         if decl.methods.is_empty() {
             continue;
         }
+        // A value of an `any P` is reached through `P`, whatever `P` derives.
+        let derives = match crate::any::of(&imp.ty) {
+            Some(_) => &[],
+            None => derives,
+        };
         let Some(key) = crate::types::type_key(&imp.ty) else {
             continue;
         };
-        let Some(td) = program.type_decls.iter().find(|d| d.name == *key) else {
+        // `Option` and `Result` are declared in their homes alone.
+        let declared = match crate::sums::named(&key) {
+            Some(sum) => sum.declared(),
+            None => &program.type_decls,
+        };
+        let tuple = matches!(imp.ty, Type::Record(_))
+            .then(|| refinement(String::new(), imp.ty.clone(), None, Vec::new()));
+        let own = || declared.iter().find(|d| d.name == *key);
+        let Some(td) = tuple.as_ref().or_else(own) else {
             continue;
         };
-        let types = matches!(td.base, Type::Union(_))
-            .then(|| crate::types::decl_index(&program.type_decls));
-        let sum = types.as_ref().and_then(|types| {
-            let ms = crate::types::written_cases(&td.base, types)?;
-            Some(crate::types::sum_of_cases(&ms, types))
-        });
-        let members: Option<Vec<Function>> = match (&types, derives) {
-            (Some(types), []) => forwarded(program, imp, decl, types).and_then(Result::ok),
-            _ => (decl.methods.iter())
-                .map(|sig| {
-                    let d = derives.iter().find(|d| d.member == sig.name)?;
-                    let base = sum.as_ref().unwrap_or(&td.base);
-                    derived_member(imp, &decl.assoc, sig, d, &td.name, base)
-                })
-                .collect(),
+        let ambient;
+        let types = match std::ptr::eq(declared, &program.type_decls[..]) {
+            true => own_types.get_or_insert_with(|| crate::types::decl_index(declared)),
+            false => {
+                ambient = crate::types::decl_index(declared);
+                &ambient
+            }
+        };
+        let members: Option<Vec<Function>> = match (&td.base, derives) {
+            (Type::Union(_), []) => forwarded(program, imp, decl, types).and_then(Result::ok),
+            _ => Shape::of(td, types).and_then(|shape| {
+                (decl.methods.iter())
+                    .map(|sig| {
+                        let d = derives.iter().find(|d| d.member == sig.name)?;
+                        derived_member(imp, &decl.assoc, sig, d, &shape)
+                    })
+                    .collect()
+            }),
         };
         let Some(members) = members else { continue };
-        let (members, unread) = match &types {
-            Some(types) if derives.is_empty() => {
+        let (members, unread) = match derives {
+            [] => {
                 let absent = unread_members(program, imp, &td.base, types);
                 (members.into_iter()).partition(|f| !absent.contains(&&*f.name))
             }
@@ -890,7 +1072,8 @@ fn unread_members<'p>(
             return false;
         }
         let key = crate::types::type_key(&i.ty);
-        cases.iter().any(|c| crate::types::type_key(c) == key)
+        let held = |c| crate::any::held(c, types).unwrap_or(c);
+        (cases.iter()).any(|c| crate::types::type_key(held(c)) == key)
     };
     (program.impls.iter().filter(of_a_case))
         .flat_map(|i| i.methods.iter().map(move |m| (i, m)))
@@ -912,10 +1095,15 @@ pub fn forwarded(
     types: &dyn crate::types::Decls,
 ) -> Option<Result<Vec<Function>, Hole>> {
     let cases = crate::types::written_cases(&imp.ty, types)?;
-    let derives = !decl.derives.is_empty() || !crate::prelude::derives(&imp.protocol).is_empty();
+    let derives = crate::any::of(&imp.ty).is_none()
+        && (!decl.derives.is_empty() || !crate::prelude::derives(&imp.protocol).is_empty());
     let written = !imp.methods.is_empty() || !imp.places.is_empty();
     (!derives && !written).then(|| forwarded_to(&cases, program, imp, decl, types))
 }
+
+/// How a given member names the fields of the case it takes apart, which it
+/// builds again before anything reads it.
+pub const REBUILT: &str = "@case";
 
 /// [`forwarded`] over the union's `cases`.
 fn forwarded_to(
@@ -935,48 +1123,27 @@ fn forwarded_to(
         ])
     };
     use crate::ast::{ArmBody, Binder, Capability, MatchArm, Pattern};
+    let open = crate::any::of(&imp.ty).is_some();
     let protocol = &imp.protocol;
-    let implements = |m: &Type| {
+    let of_role = |m: &Type, protocol: &str| {
         (program.impls.iter()).any(|i| {
             i.protocol == *protocol && crate::types::type_key(&i.ty) == crate::types::type_key(m)
         })
     };
-    if let Some(m) = cases.iter().find(|m| !implements(m)) {
+    let implements = |m: &Type| of_role(m, protocol);
+    if let Some(m) = cases.iter().find(|m| !open && !implements(m)) {
         return Err(of(m, format!(" has no impl of `{protocol}`")));
     }
-    if let Some((a, _)) = decl.assoc.first() {
-        return Err(Hole::Text(format!(
-            "each of its types fixes `{a}` for itself"
-        )));
-    }
-    if let Some((c, _)) = decl.consts.first() {
-        return Err(Hole::Text(format!(
-            "each of its types binds `{c}` for itself"
-        )));
-    }
+    forwards(decl)?;
     let line = imp.line;
     let own = |t: &Type| crate::types::with_self(t.clone(), &imp.ty);
     let block = |stmts| Block { id: Id::NEW, stmts };
     let member = |sig: &crate::ast::MethodSig| {
         let name = &sig.name;
-        let Some(recv) = &sig.recv else {
-            return Err(Hole::Text(format!(
-                "`{name}` takes no `self` to tell them apart"
-            )));
-        };
-        if sig.result_cap.is_some() {
-            return Err(Hole::Text(format!("`{name}` is a projection")));
-        }
-        if sig.clause.is_some() {
-            return Err(Hole::Text(format!("`{name}` states a `where` clause")));
-        }
-        let whole = matches!(&sig.ret, Type::Named(n) if n == crate::ast::SELF);
-        let names_self = |t: &Type| own(t) != *t;
-        if sig.params.iter().any(names_self) || (names_self(&sig.ret) && !whole) {
-            return Err(Hole::Text(format!(
-                "`{name}` names `Self` beside its receiver"
-            )));
-        }
+        let recv = sig
+            .recv
+            .as_ref()
+            .expect("a member that forwards has a receiver");
         let param = |name: String, capability, ty| Param {
             name: name.into(),
             capability,
@@ -1002,6 +1169,19 @@ fn forwarded_to(
         let this = Expr::var("self", line);
         let mut arms = Vec::new();
         for m in cases {
+            if crate::any::held(m, types).is_some() {
+                let held = crate::any::held(m, types).unwrap_or(m);
+                let waits = awaits(program, protocol, held, name);
+                if waits && recv.cap == Capability::Modify {
+                    let why = format!(
+                        "'s `{name}` changes `self` and waits, and a wait that is cancelled \
+                         would leave nothing in it"
+                    );
+                    return Err(of(held, why));
+                }
+                arms.push(any_arm(m, protocol, sig, &params, waits, line));
+                continue;
+            }
             let fields = crate::types::record_fields(m, types).unwrap_or_default();
             let stored = crate::types::case_fields(m, types);
             let held = stored
@@ -1012,12 +1192,16 @@ fn forwarded_to(
                 let why = format!(" owns memory in `{f}`, which a call of `{name}` would copy");
                 return Err(of(m, why));
             }
+            if recv.cap != Capability::Consume && of_role(m, crate::prelude::Role::Owned.name()) {
+                let why = format!(" has a release, which a call of `{name}` would run");
+                return Err(of(m, why));
+            }
             let mut kept = 0..stored.len();
             let fields = (fields.iter())
                 .map(|f| {
                     let value = match crate::types::only_value(&f.ty, types) {
                         Some(l) => l.expr(),
-                        None => Expr::var(format!("@case{}", kept.next()?), line),
+                        None => Expr::var(format!("{REBUILT}{}", kept.next()?), line),
                     };
                     Some((f.name.clone(), value))
                 })
@@ -1041,8 +1225,9 @@ fn forwarded_to(
                     .collect(),
                 line,
             );
-            if let Expr::Call { form, .. } = &mut call {
+            if let Expr::Call { form, mark, .. } = &mut call {
                 *form = crate::ast::CallForm::Protocol(protocol.clone());
+                *mark = marked(awaits(program, protocol, m, name));
             }
             let unit = sig.ret == Type::Unit;
             let mut stmts = vec![bound];
@@ -1067,50 +1252,288 @@ fn forwarded_to(
                 });
             }
             let binders = (0..stored.len())
-                .map(|k| Binder::synthetic(format!("@case{k}")))
+                .map(|k| Binder::synthetic(format!("{REBUILT}{k}")))
                 .collect();
             let case = crate::types::decl_name(m).unwrap_or_default();
             let pattern = Pattern::variant(case, binders);
             arms.push(MatchArm::new(pattern, ArmBody::Block(block(stmts))));
         }
         let scrutinee = match recv.cap {
-            Capability::Consume => Expr::Consume {
-                place: Box::new(this),
-                line,
-                id: Id::NEW,
-            },
+            Capability::Consume => consumed(this, line),
+            // A changed value goes back into its case.
+            Capability::Modify if open => consumed(this, line),
             _ => this,
         };
-        let body = Stmt::expr(Expr::Match {
-            scrutinee: Box::new(scrutinee),
-            arms,
-            stmt_pos: true,
-            nest: None,
-            line,
-            id: Id::NEW,
-        });
+        let body = match cases {
+            [] => panics(format!("no value enters `{}`", imp.ty), line),
+            _ => Stmt::expr(Expr::Match {
+                scrutinee: Box::new(scrutinee),
+                arms,
+                stmt_pos: true,
+                nest: None,
+                line,
+                id: Id::NEW,
+            }),
+        };
         let mut type_bounds = imp.type_bounds.clone();
         for (p, bs) in &sig.type_bounds {
             type_bounds.extend(p, bs.iter().cloned());
         }
-        Ok(Function {
+        let mut f = Function {
             type_params: [&imp.type_params[..], &sig.type_params].concat(),
             type_bounds,
             line,
             ..Function::synth(name.clone(), params, own(&sig.ret), vec![body])
-        })
+        };
+        // What each case's own member promises holds of the one that calls it.
+        let promised = sig
+            .clause
+            .clone()
+            .filter(|_| crate::prelude::protocol_named(&program.protocols, protocol).is_none());
+        f.ret_clause = promised.map(|c| crate::loader::member_clause(sig, c, &f));
+        Ok(f)
     };
     decl.methods.iter().map(member).collect()
 }
 
-/// The member `sig` of `imp` that `d` derives over the type `name` of `base`.
+/// What a derivation folds over: each record the type is, its name and its
+/// fields, leaving out a field whose type has one value, as the record's
+/// literal does.
+struct Shape {
+    /// Whether a value is matched to tell which case it is.
+    union: bool,
+    cases: Vec<(String, Vec<String>)>,
+}
+
+impl Shape {
+    /// The shape of `td`, a record or a union of records; `None` for any other
+    /// declaration.
+    fn of(td: &TypeDecl, types: &dyn crate::types::Decls) -> Option<Shape> {
+        let stored = |t: &Type| -> Vec<String> {
+            let fields = crate::types::case_fields(t, types);
+            fields.into_iter().map(|f| f.name).collect()
+        };
+        let cases = match &td.base {
+            t @ Type::Record(_) => vec![(td.name.clone(), stored(t))],
+            t => (crate::types::written_cases(t, types)?.iter())
+                .map(|m| {
+                    let name = crate::types::decl_name(m).unwrap_or_default();
+                    (name.to_string(), stored(m))
+                })
+                .collect(),
+        };
+        let union = !matches!(td.base, Type::Record(_));
+        Some(Shape { union, cases })
+    }
+}
+
+/// Whether the member `name` of `ty`'s impl of `protocol` awaits a call: a body
+/// that waits marks each call it waits for.
+fn awaits(program: &Program, protocol: &str, ty: &Type, name: &str) -> bool {
+    let key = crate::types::type_key(ty);
+    let body = (program.impls.iter())
+        .filter(|i| i.protocol == protocol && crate::types::type_key(&i.ty) == key)
+        .find_map(|i| i.methods.iter().find(|m| m.name == name));
+    body.and_then(|f| f.body.written()).is_some_and(|b| {
+        let mut found = false;
+        crate::ast::each_expr(b, &mut |e| {
+            found |= matches!(e, Expr::Call { mark, .. } if *mark == crate::ast::Mark::Await);
+            !found
+        });
+        found
+    })
+}
+
+fn marked(waits: bool) -> crate::ast::Mark {
+    match waits {
+        true => crate::ast::Mark::Await,
+        false => crate::ast::Mark::Plain,
+    }
+}
+
+fn consumed(place: Expr, line: usize) -> Expr {
+    Expr::Consume {
+        place: Box::new(place),
+        line,
+        id: Id::NEW,
+    }
+}
+
+/// The arm of the member `sig` for the case `m` of an `any P`: the value's own
+/// member, called on the value where the case holds it. A member that changes
+/// `self` takes the value out and puts it back.
+fn any_arm(
+    m: &Type,
+    protocol: &str,
+    sig: &crate::ast::MethodSig,
+    params: &[Param],
+    waits: bool,
+    line: usize,
+) -> crate::ast::MatchArm {
+    use crate::ast::{ArmBody, Binder, CallForm, Capability, MatchArm, Pattern};
+    let case = crate::types::decl_name(m).unwrap_or_default();
+    let modify = params[0].capability == Capability::Modify;
+    let on = |on: &str| {
+        let args = params[1..].iter().map(|p| Expr::var(&p.name, line));
+        let args = std::iter::once(Expr::var(on, line)).chain(args).collect();
+        let mut call = Expr::call(sig.name.clone(), args, line);
+        if let Expr::Call { form, mark, .. } = &mut call {
+            *form = CallForm::Protocol(protocol.to_string());
+            *mark = marked(waits);
+        }
+        call
+    };
+    let unit = sig.ret == Type::Unit;
+    let mut stmts = Vec::new();
+    if modify {
+        let mut one = Stmt::let_("@one", Expr::var("@case", line), line);
+        if let Stmt::Let { mutable, .. } = &mut one {
+            *mutable = true;
+        }
+        stmts.push(one);
+        stmts.push(match unit {
+            true => Stmt::expr(on("@one")),
+            false => Stmt::let_("@out", on("@one"), line),
+        });
+        let value = Expr::StructLit {
+            id: Id::NEW,
+            name: case.to_string(),
+            fields: vec![(crate::any::VALUE.to_string(), Expr::var("@one", line))],
+            line,
+        };
+        stmts.push(Stmt::Assign {
+            name: "self".into(),
+            value,
+            line,
+            id: Id::NEW,
+        });
+        if !unit {
+            stmts.push(Stmt::ret(Expr::var("@out", line), line));
+        }
+    } else {
+        stmts.push(match unit {
+            true => Stmt::expr(on("@case")),
+            false => Stmt::ret(on("@case"), line),
+        });
+    }
+    let pattern = Pattern::variant(case, vec![Binder::synthetic("@case")]);
+    let body = Block { id: Id::NEW, stmts };
+    MatchArm::new(pattern, ArmBody::Block(body))
+}
+
+/// Whether each member of `decl` can be called on a value whose type the call
+/// does not know, and why one cannot.
+pub(crate) fn forwards(decl: &crate::ast::ProtocolDecl) -> Result<(), Hole> {
+    let why = |s: String| Err(Hole::Text(s));
+    if let Some((a, _)) = decl.assoc.first() {
+        return why(format!("each of its types fixes `{a}` for itself"));
+    }
+    if let Some((c, _)) = decl.consts.first() {
+        return why(format!("each of its types binds `{c}` for itself"));
+    }
+    for sig in &decl.methods {
+        let name = &sig.name;
+        let Some(recv) = &sig.recv else {
+            return why(format!("`{name}` takes no `self` to tell them apart"));
+        };
+        if sig.result_cap.is_some() {
+            return why(format!("`{name}` is a projection"));
+        }
+        let mut of_self = false;
+        if let Some(c) = &sig.clause {
+            crate::ast::each_expr_in(c, &mut |e| {
+                of_self |= matches!(e, Expr::Var { name, .. } if name == "self");
+                true
+            });
+        }
+        if of_self {
+            return why(format!("`{name}` states a `where` clause about `self`"));
+        }
+        let whole = matches!(&sig.ret, Type::Named(n) if n == crate::ast::SELF);
+        let names_self = |t: &Type| crate::types::with_self(t.clone(), &Type::Unit) != *t;
+        if recv.ty.is_some()
+            || sig.params.iter().any(names_self)
+            || (names_self(&sig.ret) && !whole)
+        {
+            return why(format!("`{name}` names `Self` beside its receiver"));
+        }
+    }
+    Ok(())
+}
+
+/// Writes the members of each `any P`'s impls again, over the cases the type
+/// has. Each keeps its row in the program. Returns why a member of one cannot
+/// be called on a case it has, by line.
+pub(crate) fn forward_again(program: &mut Program) -> Vec<(usize, Rule)> {
+    loop {
+        // A member that calls one written later in the pass may wait by it.
+        let before = waiting_forwards(program);
+        let refused = forward_once(program);
+        if !refused.is_empty() || waiting_forwards(program) == before {
+            return refused;
+        }
+    }
+}
+
+/// How many members of the `any P`s' own impls await a call.
+fn waiting_forwards(program: &Program) -> usize {
+    let own = |i: &&ImplBlock| i.derived && crate::any::of(&i.ty).is_some();
+    (program.impls.iter().filter(own))
+        .flat_map(|i| i.methods.iter().map(move |m| (i, m)))
+        .filter(|(i, m)| awaits(program, &i.protocol, &i.ty, &m.name))
+        .count()
+}
+
+fn forward_once(program: &mut Program) -> Vec<(usize, Rule)> {
+    let mut refused = Vec::new();
+    let types = crate::types::decl_map(program);
+    let mut made: Vec<(usize, Vec<Function>)> = Vec::new();
+    for (i, imp) in program.impls.iter().enumerate() {
+        if crate::any::of(&imp.ty).is_none() || !imp.derived {
+            continue;
+        }
+        let decl = crate::prelude::declared_or(&program.protocols, &imp.protocol);
+        let cases = crate::types::written_cases(&imp.ty, &types);
+        let (Some(decl), Some(cases)) = (decl, cases) else {
+            continue;
+        };
+        let absent = unread_members(program, imp, &imp.ty, &types);
+        match forwarded_to(&cases, program, imp, decl, &types) {
+            Ok(mut fns) => {
+                fns.retain(|f| !absent.contains(&&*f.name));
+                made.push((i, fns));
+            }
+            Err(why) => {
+                let p = crate::any::of(&imp.ty).unwrap_or_default();
+                refused.push((imp.line, rule!(AnyHolds, p, why)));
+            }
+        }
+    }
+    for (i, fns) in made {
+        let imp = &mut program.impls[i];
+        for f in fns {
+            let linked = imp.member(&f.name);
+            let own = imp.methods.iter_mut().find(|m| m.name == f.name);
+            let flat = (program.functions.iter_mut()).find(|g| Some(&*g.name) == linked.as_deref());
+            let (Some(own), Some(flat)) = (own, flat) else {
+                continue;
+            };
+            own.body = f.body.clone();
+            flat.body = f.body;
+            Numbering::unit(program.units).function(flat);
+            program.units += 1;
+        }
+    }
+    refused
+}
+
+/// The member `sig` of `imp` that `d` derives over `shape`.
 fn derived_member(
     imp: &ImplBlock,
     assoc: &[(String, Option<Type>)],
     sig: &crate::ast::MethodSig,
     d: &crate::ast::Derive,
-    name: &str,
-    base: &Type,
+    shape: &Shape,
 ) -> Option<Function> {
     let recv = sig.recv.as_ref()?;
     let line = imp.line;
@@ -1179,6 +1602,21 @@ fn derived_member(
                 }
             }
         });
+        // `named` is known here, so an `if` on it is the branch it takes.
+        crate::project::walk_bare(&mut e, &mut |x| {
+            if let Expr::IfExpr {
+                cond,
+                then_branch,
+                else_branch: Some(other),
+                ..
+            } = x
+            {
+                if let Expr::Bool(holds, _) = **cond {
+                    let taken = if holds { then_branch } else { other };
+                    *x = std::mem::replace(&mut **taken, Expr::int(0));
+                }
+            }
+        });
         e
     };
     let block = |stmts| Block { id: Id::NEW, stmts };
@@ -1200,15 +1638,23 @@ fn derived_member(
     // Each is bound only where its clause names it.
     let named_tag = d.start.binders.len() > 1;
     let named_at = d.field.binders.len() > 3 + usize::from(other.is_some());
+    let named_count =
+        d.start.binders.len() > 2 || (d.finish.as_ref()).is_some_and(|f| f.binders.len() > 1);
     let fold = |name: &str, tag: usize, parts: Vec<(Expr, Option<Expr>, String)>| {
         let mut stmts = Vec::new();
+        let positional = |f: &String| f.starts_with(|c: char| c.is_ascii_digit());
+        let named = !parts.first().is_some_and(|(_, _, f)| positional(f));
+        let named = Expr::Bool(named, Id::NEW);
         if named_tag {
             stmts.push(index("@tag".into(), tag));
         }
-        let tag = Expr::var("@tag", line);
-        let start = at(&d.start.body, &d.start.binders, &[Expr::str(name), tag]);
-        stmts.push(bind(0, start));
         let n = parts.len();
+        if named_count {
+            stmts.push(index("@parts".into(), n));
+        }
+        let (tag, count) = (Expr::var("@tag", line), Expr::var("@parts", line));
+        let with = [Expr::str(name), tag, count.clone(), named.clone()];
+        stmts.push(bind(0, at(&d.start.body, &d.start.binders, &with)));
         for (k, (a, b, field)) in parts.into_iter().enumerate() {
             let mut with = vec![Expr::var(accs(k), line), a];
             with.extend(b);
@@ -1216,7 +1662,7 @@ fn derived_member(
                 stmts.push(index(format!("@at{k}"), k));
             }
             let position = Expr::var(format!("@at{k}"), line);
-            with.extend([Expr::str(field), position, Expr::str(name)]);
+            with.extend([Expr::str(field), position, Expr::str(name), named.clone()]);
             stmts.push(bind(k + 1, at(&d.field.body, &d.field.binders, &with)));
             // After the last field, a stop returns what the fold returns,
             // unless a finish shapes that.
@@ -1234,7 +1680,7 @@ fn derived_member(
         }
         let done = Expr::var(accs(n), line);
         let done = match &d.finish {
-            Some(f) => at(&f.body, &f.binders, &[done]),
+            Some(f) => at(&f.body, &f.binders, &[done, count, named]),
             None => done,
         };
         stmts.push(Stmt::ret(done, line));
@@ -1242,28 +1688,25 @@ fn derived_member(
     };
     let this = || Expr::var("self", line);
     let that = |o: &str| Expr::var(o, line);
-    let body = match base {
-        Type::Record(fields) => fold(
+    let body = match &shape.cases[..] {
+        [(name, fields)] if !shape.union => fold(
             name,
             0,
             (fields.iter())
                 .map(|f| {
-                    let a = Expr::field(this(), &f.name, line);
-                    let b = other
-                        .as_deref()
-                        .map(|o| Expr::field(that(o), &f.name, line));
-                    (a, b, f.name.clone())
+                    let a = Expr::field(this(), f, line);
+                    let b = other.as_deref().map(|o| Expr::field(that(o), f, line));
+                    (a, b, f.clone())
                 })
                 .collect(),
         ),
-        Type::Enum(variants) => {
-            let binders = |tag: &str, v: &crate::ast::EnumVariant| -> Vec<crate::ast::Binder> {
-                (0..v.payload.len())
+        variants => {
+            let binders = |tag: &str, fields: &[String]| -> Vec<crate::ast::Binder> {
+                (0..fields.len())
                     .map(|k| crate::ast::Binder::synthetic(format!("@{tag}{k}")))
                     .collect()
             };
-            let pattern =
-                |v: &crate::ast::EnumVariant, xs| crate::ast::Pattern::variant(v.name.clone(), xs);
+            let pattern = |name: &str, xs| crate::ast::Pattern::variant(name.to_string(), xs);
             let arm = |pattern, body| {
                 crate::ast::MatchArm::new(pattern, crate::ast::ArmBody::Block(block(body)))
             };
@@ -1275,11 +1718,13 @@ fn derived_member(
                 line,
                 id: Id::NEW,
             };
-            let payload = |xs: &[crate::ast::Binder], ys: Option<&[crate::ast::Binder]>| {
-                (xs.iter().enumerate())
-                    .map(|(k, x)| {
+            let payload = |fields: &[String],
+                           xs: &[crate::ast::Binder],
+                           ys: Option<&[crate::ast::Binder]>| {
+                (xs.iter().zip(fields).enumerate())
+                    .map(|(k, (x, field))| {
                         let y = ys.map(|ys| Expr::var(&ys[k].name, line));
-                        (Expr::var(&x.name, line), y, k.to_string())
+                        (Expr::var(&x.name, line), y, field.clone())
                     })
                     .collect::<Vec<_>>()
             };
@@ -1294,9 +1739,9 @@ fn derived_member(
             if let (Some(o), Some(c)) = (other.as_deref(), apart) {
                 if c.binders.len() > 1 {
                     let arms = (variants.iter().enumerate())
-                        .map(|(t, v)| {
+                        .map(|(t, (name, fields))| {
                             crate::ast::MatchArm::new(
-                                pattern(v, binders("z", v)),
+                                pattern(name, binders("z", fields)),
                                 crate::ast::ArmBody::Expr(Expr::int(t as i64)),
                             )
                         })
@@ -1309,14 +1754,14 @@ fn derived_member(
                 }
             }
             let arms = (variants.iter().enumerate())
-                .map(|(t, v)| {
-                    let xs = binders("x", v);
+                .map(|(t, (name, fields))| {
+                    let xs = binders("x", fields);
                     let body = match (other.as_deref(), apart) {
-                        (None, _) => fold(&v.name, t, payload(&xs, None)),
+                        (None, _) => fold(name, t, payload(fields, &xs, None)),
                         (Some(o), apart) => {
-                            let ys = binders("y", v);
-                            let same = fold(&v.name, t, payload(&xs, Some(&ys)));
-                            let mut inner = vec![arm(pattern(v, ys), same)];
+                            let ys = binders("y", fields);
+                            let same = fold(name, t, payload(fields, &xs, Some(&ys)));
+                            let mut inner = vec![arm(pattern(name, ys), same)];
                             if let Some(c) = apart {
                                 let tags = [Expr::int(t as i64), Expr::var(that_tag, line)];
                                 let give = at(&c.body, &c.binders, &tags);
@@ -1328,18 +1773,18 @@ fn derived_member(
                             vec![Stmt::expr(matching(that(o), inner, true))]
                         }
                     };
-                    arm(pattern(v, xs), body)
+                    arm(pattern(name, xs), body)
                 })
                 .collect();
             stmts.push(Stmt::expr(matching(this(), arms, true)));
             stmts
         }
-        _ => return None,
     };
     Some(Function {
         type_params: imp.type_params.clone(),
         type_bounds: imp.type_bounds.clone(),
         line,
+        module: imp.module.clone(),
         ..Function::synth(sig.name.clone(), params, ret, body)
     })
 }
@@ -1659,7 +2104,7 @@ fn value_ctor_fn(d: &TypeDecl, fallible: bool, declared: &HashSet<String>) -> Fu
         _ => {}
     });
     params[0].ty = base.clone();
-    let own = Type::App(Head::Decl(d.name.clone().into()), args);
+    let own = Type::App(Head::Decl(d.name.clone().into()), args.into());
     let holds = d.predicate.clone().expect("a value type with a rule");
     let value = || Expr::var("value", line);
     let (ret, stmts) = match fallible {
@@ -1804,7 +2249,7 @@ fn erase_values(program: &mut Program) -> Vec<(usize, Rule)> {
             *ty = None;
         }
     };
-    written_types(program, &mut |_, _| {}, Some(&mut lets));
+    written_sites(program, &mut |_, _| {}, None, Some(&mut lets));
     each_written_type(program, &mut |t, line| {
         let Type::App(Head::Decl(name), args) = &*t else {
             return;
@@ -2158,7 +2603,7 @@ fn value_site(
     kinds: &Kinds,
 ) -> Result<(Type, Option<Expr>), Rule> {
     let decls = &kinds.decls;
-    let ty = Type::App(Head::Decl(d.name.clone().into()), args.to_vec());
+    let ty = Type::App(Head::Decl(d.name.clone().into()), args.into());
     let name = crate::rules::DeclName(&d.name);
     if args.len() != d.type_params.len() {
         let (want, got) = (d.type_params.len(), args.len());
@@ -2264,7 +2709,9 @@ fn fieldless<'d>(decls: &'d [TypeDecl], d: &'d TypeDecl) -> Option<Vec<&'d str>>
 /// never a constant.
 fn named_consts(program: &mut Program) {
     let mut env = HashMap::new();
-    for g in program.globals.iter().filter(|g| !g.mutable) {
+    // The value of held state is not its initializer's.
+    let fixed = |g: &&crate::ast::GlobalDecl| !g.mutable && g.held.is_none();
+    for g in program.globals.iter().filter(fixed) {
         let int = g.ty.as_ref().is_none_or(|t| Kind::of_type(t) != Kind::Type);
         if let (true, Some(v @ crate::consteval::ConstVal::Int(_))) =
             (int, crate::consteval::eval(&g.init, &env))
@@ -2433,12 +2880,14 @@ fn fill_defaults(program: &mut Program) {
         let mut subst: HashMap<String, Bound> = (tps.iter().zip(args.iter()))
             .map(|(tp, a)| (tp.name.clone(), Bound::from(a.clone())))
             .collect();
+        let mut all = args.to_vec();
         for tp in missing {
             let Some(d) = &tp.default else { return };
             let a = crate::types::substitute_arg(d, &subst);
             subst.insert(tp.name.clone(), Bound::from(a.clone()));
-            args.push(a);
+            all.push(a);
         }
+        *args = all.into();
     });
 }
 
@@ -2549,20 +2998,21 @@ pub(crate) fn each_type_of(f: &mut Function, ty: &mut dyn FnMut(&mut Type, usize
 /// declaration's base, a signature, an annotation, and a call's type
 /// arguments in a body or a clause.
 pub(crate) fn each_written_type(program: &mut Program, f: &mut dyn FnMut(&mut Type, usize)) {
-    written_types(program, f, None);
+    written_sites(program, f, None, None);
 }
 
-/// [`each_written_type`], which also calls `lets` on each annotated `let`
-/// ([`Sites::lets`]).
-fn written_types<'f>(
+/// [`each_written_type`], which also calls `value` on each expression and `lets`
+/// on each annotated `let` ([`Sites`]).
+fn written_sites<'f>(
     program: &mut Program,
     f: &'f mut dyn FnMut(&mut Type, usize),
+    value: Option<&'f mut dyn FnMut(&mut Expr)>,
     lets: Option<&'f mut dyn FnMut(&mut Option<Type>, &mut Option<Expr>, usize)>,
 ) {
     let mut sites = Sites {
         ty: f,
         args: None,
-        value: None,
+        value,
         lets,
     };
     let walk = |t: &mut Type, line: usize, sites: &mut Sites| sites.walk(t, line);

@@ -1,0 +1,9 @@
+an_any_protocol_has_no_json.vyrn:14:15: `toJson` has no JSON for any Area: an `any Area` may hold a value of any type with an `impl Area`, and JSON cannot say which
+  fix: write a record of what `Area` answers
+  fix: declare a union of the types, `type U = A | B`, whose JSON names each
+an_any_protocol_has_no_json.vyrn:15:15: `toJson` has no JSON for Held: an `any Area` may hold a value of any type with an `impl Area`, and JSON cannot say which
+  fix: write a record of what `Area` answers
+  fix: declare a union of the types, `type U = A | B`, whose JSON names each
+an_any_protocol_has_no_json.vyrn:16:16: `fromJson` has no JSON for Held: an `any Area` may hold a value of any type with an `impl Area`, and JSON cannot say which
+  fix: write a record of what `Area` answers
+  fix: declare a union of the types, `type U = A | B`, whose JSON names each

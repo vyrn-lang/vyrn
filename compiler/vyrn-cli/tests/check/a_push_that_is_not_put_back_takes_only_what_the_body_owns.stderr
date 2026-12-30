@@ -1,0 +1,17 @@
+a_push_that_is_not_put_back_takes_only_what_the_body_owns.vyrn:8:13: `b` may not be stored into `push(..)`: it is a `read` parameter
+  fix: declare the parameter `b: consume ..` if this function should own it
+  fix: `b.copy()` if both sides need a value
+a_push_that_is_not_put_back_takes_only_what_the_body_owns.vyrn:13:13: `b.a` may not be stored into `push(..)`: it is a `modify` parameter
+  fix: declare the parameter `b: consume ..` if this function should own it
+  fix: `b.a.copy()` if both sides need a value
+a_push_that_is_not_put_back_takes_only_what_the_body_owns.vyrn:19:14: `l.m[1]` may not be stored into `push(..)`: it is read out of a place that owns it
+  fix: `l.m[1].copy()` if both sides need a value
+a_push_that_is_not_put_back_takes_only_what_the_body_owns.vyrn:20:16: `one.m[0]` may not be stored into `push(..)`: it is module state, which nothing may take
+  fix: `one.m[0].copy()`: the callee releases what it is handed
+a_push_that_is_not_put_back_takes_only_what_the_body_owns.vyrn:24:13: module state `xs` may not be passed to a `consume` parameter via `push(..)`: nothing may take ownership of module state (it lives for the whole module and is never dropped)
+a_push_that_is_not_put_back_takes_only_what_the_body_owns.vyrn:25:10: module state `ys` may not be passed to a `consume` parameter via `push(..)`: nothing may take ownership of module state (it lives for the whole module and is never dropped)
+a_push_that_is_not_put_back_takes_only_what_the_body_owns.vyrn:26:13: `one.b` may not be stored into `push(..)`: it is module state, which nothing may take
+  fix: `one.b.copy()`: the callee releases what it is handed
+a_push_that_is_not_put_back_takes_only_what_the_body_owns.vyrn:27:13: `one.b` may not be stored into `reserve(..)`: it is module state, which nothing may take
+  fix: `one.b.copy()`: the callee releases what it is handed
+a_push_that_is_not_put_back_takes_only_what_the_body_owns.vyrn:28:10: module state `xs` may not be passed to a `consume` parameter via `push(..)`: nothing may take ownership of module state (it lives for the whole module and is never dropped)

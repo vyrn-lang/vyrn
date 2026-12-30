@@ -1,13 +1,13 @@
-import { escapeHtml } from "./code"
 import { highlightSrc, lineStarts } from "./hl"
 import { quotedList, branch, lookup, vyrnStems, listed } from "./gensrc"
 import { join } from "std/code"
+import { markdownLine, plainLook } from "std/markdown"
 import { assertEq } from "std/assert"
 import { readFile } from "std/fs"
 
 type Entry = { name: String, kind: String, sig: String, doc: String, line: Int64 }
 
-type Mod = { name: String, doc: String, entries: Array<Entry>, tests: Array<String>, language: Bool }
+type Mod = { name: String, doc: String, entries: Array<Entry>, tests: Array<String>, internal: Bool }
 
 gen fn offsetOf(starts: Array<Int64>, t: Token) -> Int64 {
     return starts[t.line - 1] + t.col - 1
@@ -157,6 +157,19 @@ gen fn exportsOf(src: String, toks: Array<Token>) -> Array<Entry> {
     return out
 }
 
+/// Whether a module exports for the toolchain or std alone: it states a
+/// language, or an export of it names the modules that may import it.
+gen fn isInternal(toks: Array<Token>) -> Bool {
+    let mut i = 0
+    while i + 1 < toks.length {
+        if toks[i].text == "export" && toks[i].col == 1 && toks[i + 1].text == "to" {
+            return true
+        }
+        i = i + 1
+    }
+    return statesLanguage(toks)
+}
+
 /// Whether a module states a language: it imports the parser `syntax(...)` writes.
 gen fn statesLanguage(toks: Array<Token>) -> Bool {
     let mut i = 0
@@ -191,202 +204,68 @@ gen fn headerDoc(toks: Array<Token>) -> String {
     return String.join(out, "\n")
 }
 
-fn tickHtml(escaped: String) -> String {
-    let parts = escaped.split("`")
-    let mut markers = 0
-    let mut i = 0
-    while i < parts.length {
-        let code = i % 2 == 1 && i + 1 < parts.length
-        if !code {
-            markers = markers + parts[i].split("**").length - 1
-        }
-        i = i + 1
-    }
-    let mut out = ""
-    let mut seen = 0
-    i = 0
-    while i < parts.length {
-        if i % 2 == 1 && i + 1 < parts.length {
-            out = out + "<code>" + parts[i] + "</code>"
-        } else {
-            let piece = if i % 2 == 1 { "`" + parts[i] } else { parts[i].copy() }
-            let bits = piece.split("**")
-            let mut j = 0
-            while j < bits.length {
-                out = out + bits[j]
-                if j + 1 < bits.length {
-                    if seen == markers - 1 && markers % 2 == 1 {
-                        out = out + "**"
-                    } else {
-                        out = out + if seen % 2 == 0 { "<strong>" } else { "</strong>" }
-                    }
-                    seen = seen + 1
-                }
-                j = j + 1
-            }
-        }
-        i = i + 1
-    }
-    return out
-}
-
-fn inlineHtml(s: String) -> String {
-    let parts = escapeHtml(s).split("``")
-    let mut out = ""
-    let mut i = 0
-    while i < parts.length {
-        if i % 2 == 1 && i + 1 < parts.length {
-            out = out + "<code>" + parts[i].trim() + "</code>"
-        } else if i % 2 == 1 {
-            out = out + "``" + tickHtml(parts[i])
-        } else {
-            out = out + tickHtml(parts[i])
-        }
-        i = i + 1
-    }
-    return out
-}
-
-gen fn blockHtml(kind: String, rows: Array<String>) -> String {
-    if rows.length == 0 {
-        return ""
-    }
-    if kind == "code" {
-        // A backtick is not Vyrn, and `lex` would give up on the whole block.
-        let mut body = ""
-        for row in rows {
-            let mut inner = row.trimEnd()
-            let core = inner.trim()
-            if core.byteLength > 1 && core.startsWith("`") && core.endsWith("`") {
-                let lead = inner.substring(0, inner.byteLength - core.byteLength)
-                inner = lead + core.substring(1, core.byteLength - 1)
-            }
-            body = body + inner + "\n"
-        }
-        let src = body.trimEnd() + "\n"
-        return "<pre class=\"doccode\">" + highlightSrc(src) + "</pre>"
-    }
-    if kind == "list" {
-        let mut out = "<ul class=\"docprose\">"
-        for row in rows {
-            out = out + "<li>" + inlineHtml(row) + "</li>"
-        }
-        return out + "</ul>"
-    }
-    return "<p>" + inlineHtml(String.join(rows, " ")) + "</p>"
-}
-
 fn indentOf(line: String) -> Int64 {
-    let raw = bytes(line)
-    let mut i = 0
-    while i < raw.length && raw[i] == ' ' {
-        i = i + 1
-    }
-    return i
+    return line.byteLength - line.trimStart().byteLength
 }
 
-gen fn proseHtml(doc: String) -> String {
-    if doc.byteLength == 0 {
-        return ""
-    }
-    let mut out = ""
-    let mut kind = ""
-    let mut rows: Array<String> = []
+/// A doc comment as Markdown. Lines two blanks deep, after a blank line or a `:`, are a program.
+fn docMarkdown(doc: String, names: Array<String>) -> String {
+    let lines = doc.split("\n")
+    let mut out: Array<String> = []
     let mut fenced = false
+    let mut item = false
     let mut margin = 0
-    let ls = doc.split("\n")
     let mut i = 0
-    while i < ls.length {
-        let line = ls[i]
+    while i < lines.length {
+        let line = lines[i]
         let flat = line.trim()
-        if !fenced && isBanner(flat) && i + 2 < ls.length && ls[i + 1].trim().byteLength > 0 && isBanner(ls[i + 2].trim()) {
-            out = out + blockHtml(kind, rows)
-            rows = []
-            kind = ""
-            out = out + "<h3>" + inlineHtml(ls[i + 1].trim()) + "</h3>"
-            i = i + 3
-            continue
+        let depth = indentOf(line)
+        if margin > 0 && flat != "" && depth < 2 {
+            out.push("```")
+            out.push("")
+            margin = 0
         }
-        if flat.startsWith("```") {
-            if fenced {
-                out = out + blockHtml("code", rows)
-                rows = []
-                kind = ""
-            } else {
-                out = out + blockHtml(kind, rows)
-                rows = []
-                kind = "code"
-            }
+        if flat.startsWith("```") && margin == 0 {
+            out.push(if flat == "```" && !fenced { "```vyrn" } else { flat.copy() })
             fenced = !fenced
         } else if fenced {
-            rows.push(line.copy())
-        } else if flat.byteLength == 0 {
-            out = out + blockHtml(kind, rows)
-            rows = []
-            kind = ""
-        } else if flat.startsWith("- ") {
-            if kind != "list" {
-                out = out + blockHtml(kind, rows)
-                rows = []
-                kind = "list"
-            }
-            rows.push(flat.substring(2, flat.byteLength))
-        } else if kind == "list" {
-            rows[rows.length - 1] = rows[rows.length - 1] + " " + flat
-        } else if indentOf(line) >= 2 && (kind != "para" || rows[rows.length - 1].endsWith(":")) {
-            if kind != "code" {
-                out = out + blockHtml(kind, rows)
-                rows = []
-                kind = "code"
-                margin = indentOf(line)
-            }
-            let cut = if indentOf(line) < margin { indentOf(line) } else { margin }
-            rows.push(line.substring(cut, line.byteLength))
+            out.push(line.copy())
+        } else if margin > 0 {
+            out.push(line.substring(if depth < margin { depth } else { margin }, line.byteLength))
         } else {
-            if kind == "code" {
-                out = out + blockHtml(kind, rows)
-                rows = []
+            let last = if i > 0 { lines[i - 1].trim() } else { "" }
+            item = flat.startsWith("- ") || item && flat != ""
+            if depth > 1 && !item && (last == "" || last.endsWith(":")) {
+                out.push("")
+                out.push("```vyrn")
+                margin = depth
+                out.push(flat.copy())
+            } else {
+                out.push(linked(line, names))
             }
-            kind = "para"
-            rows.push(flat.copy())
         }
         i = i + 1
     }
-    return out + blockHtml(kind, rows)
+    if margin > 0 {
+        out.push("```")
+    }
+    return String.join(out, "\n")
 }
 
-fn isBanner(t: String) -> Bool {
-    if t.byteLength < 3 {
-        return false
-    }
-    for b in bytes(t) {
-        if b != '=' {
-            return false
-        }
-    }
-    return true
-}
-
-// Rewrites each `[<code>name</code>]` a doc link became: to a link to the
-// entry when the module exports `name`, else to the code span alone. A link
-// that names its own target, followed by `(`, stays as written.
-fn linked(html: String, names: Array<String>) -> String {
-    let parts = html.split("[<code>")
+/// Rewrites each ``[`name`]``: to a link to the entry if the module exports `name`, otherwise
+/// to the code span alone. A link that names its own target stays as written.
+fn linked(line: String, names: Array<String>) -> String {
+    let parts = line.split("[`")
     let mut out = parts[0].copy()
     let mut i = 1
     while i < parts.length {
         let p = parts[i]
-        let ends = match p.indexOf("</code>]") {
-            Some(e) => e,
-            None => 0 - 1,
-        }
-        if ends < 0 || p.substring(0, ends).contains("<") || p.substring(ends + 8, p.byteLength).startsWith("(") {
-            out = out + "[<code>" + p
+        let end = p.indexOf("`]") ?? 0 - 1
+        if end < 0 || p.substring(end + 2, p.byteLength).startsWith("(") {
+            out = out + "[`" + p
         } else {
-            let name = p.substring(0, ends)
-            let code = "<code>" + name + "</code>"
-            let link = if names.includes(name) { "<a href=\"#e-" + name + "\">" + code + "</a>" } else { code }
-            out = out + link + p.substring(ends + 8, p.byteLength)
+            let name = p.substring(0, end)
+            out = out + (if names.includes(name) { "[`" + name + "`](#e-" + name + ")" } else { "`" + name + "`" }) + p.substring(end + 2, p.byteLength)
         }
         i = i + 1
     }
@@ -415,7 +294,7 @@ fn summaryOf(doc: String) -> String {
         }
         i = i + 1
     }
-    return linked(inlineHtml(flat.substring(0, cut)), [])
+    return markdownLine(linked(flat.substring(0, cut), []), plainLook())
 }
 
 /// A `Markup` holding `html`, which this file rendered.
@@ -437,7 +316,7 @@ export gen fn apiDocs(stdDir: String) -> Code {
                 doc: headerDoc(toks),
                 entries: exportsOf(src, toks),
                 tests: testNames(toks),
-                language: statesLanguage(toks),
+                internal: isInternal(toks),
             })
         }
     }
@@ -448,10 +327,10 @@ export gen fn apiDocs(stdDir: String) -> Code {
     let mut entryLists: Array<Code> = []
     let mut testLists: Array<Code> = []
     let mut counts: Array<Code> = []
-    let mut languages: Array<String> = []
+    let mut internal: Array<String> = []
     for m in mods {
-        if m.language {
-            languages.push(m.name.copy())
+        if m.internal {
+            internal.push(m.name.copy())
         }
         let mut exported: Array<String> = []
         for e in m.entries {
@@ -460,12 +339,12 @@ export gen fn apiDocs(stdDir: String) -> Code {
         names.push(m.name.copy())
         let summary = summaryOf(m.doc)
         summaries.push(branch("m", m.name, vyrn"\{summary}"))
-        intros.push(branch("m", m.name, trusted(linked(proseHtml(m.doc), exported))))
+        intros.push(branch("m", m.name, vyrn"\{docMarkdown(m.doc, exported)}"))
         let mut es: Array<Code> = []
         for e in m.entries {
             let sig = trusted(highlightSrc(e.sig))
-            let prose = trusted(linked(proseHtml(e.doc), exported))
-            es.push(vyrn"DocEntry { name: \{e.name}, kind: \{e.kind}, sig: \{sig}, prose: \{prose}, line: \{e.line} }")
+            let doc = docMarkdown(e.doc, exported)
+            es.push(vyrn"DocEntry { name: \{e.name}, kind: \{e.kind}, sig: \{sig}, doc: \{doc}, line: \{e.line} }")
         }
         let entries = join(es, vyrn", ")
         entryLists.push(branch("m", m.name, vyrn"[\{entries}]"))
@@ -476,7 +355,7 @@ export gen fn apiDocs(stdDir: String) -> Code {
 
     let modules = quotedList(names)
     let summaryFn = lookup("docSummary", "m", vyrn"String", summaries, vyrn"\"\"")
-    let introFn = lookup("docIntro", "m", vyrn"Markup", intros, trusted(""))
+    let introFn = lookup("docIntro", "m", vyrn"String", intros, vyrn"\"\"")
     let entriesFn = lookup("docEntries", "m", vyrn"Array<DocEntry>", entryLists, vyrn"[]")
     let testsFn = lookup("docTests", "m", vyrn"Array<String>", testLists, vyrn"[]")
     let countFn = lookup("docCount", "m", vyrn"Int64", counts, vyrn"0")
@@ -484,14 +363,14 @@ export gen fn apiDocs(stdDir: String) -> Code {
         import { Markup, TrustedMarkup } from "std/html"
         /// Every documented module, sorted.
         export fn docModules() -> Array<String> { return \{modules} }
-        /// The modules that state a language, which a file is read through and which need export nothing.
-        export fn docLanguages() -> Array<String> { return \{quotedList(languages)} }
+        /// The modules that state a language, or export to modules they name: one may export nothing to a program.
+        export fn docInternal() -> Array<String> { return \{quotedList(internal)} }
         /// The first sentence of a module's header block.
         \{summaryFn}
-        /// A module's header block, as HTML.
+        /// A module's header block, as Markdown.
         \{introFn}
-        export type DocEntry = { name: String, kind: String, sig: Markup, prose: Markup, line: Int64 }
-        /// A module's exports in declaration order, each signature coloured by the compiler's classifier and its prose as HTML.
+        export type DocEntry = { name: String, kind: String, sig: Markup, doc: String, line: Int64 }
+        /// A module's exports in declaration order, each signature coloured by the compiler's classifier and its doc comment as Markdown.
         \{entriesFn}
         /// The name of every `test` block the module keeps, in source order.
         \{testsFn}
@@ -502,37 +381,16 @@ export gen fn apiDocs(stdDir: String) -> Code {
 }
 
 test "a doc link to an export links its entry, and any other reads as code" {
-    assertEq(linked("see [<code>b</code>].", ["b"]), "see <a href=\"#e-b\"><code>b</code></a>.")
-    assertEq(linked("see [<code>b</code>].", []), "see <code>b</code>.")
-    assertEq(linked("[<code>b</code>](x) and [a]", ["b"]), "[<code>b</code>](x) and [a]")
+    assertEq(linked("see [`b`].", ["b"]), "see [`b`](#e-b).")
+    assertEq(linked("see [`b`].", []), "see `b`.")
+    assertEq(linked("[`b`](x) and [a]", ["b"]), "[`b`](x) and [a]")
 }
 
-test "a code span becomes a code element and a stray tick stays text" {
-    assertEq(inlineHtml("call `min(a, b)` first"), "call <code>min(a, b)</code> first")
-    assertEq(inlineHtml("``field `name` `` is the key"), "<code>field `name`</code> is the key")
-    assertEq(inlineHtml("a ` b"), "a ` b")
-    assertEq(inlineHtml("2 < 3"), "2 &lt; 3")
-}
-
-test "the four prose shapes render" {
-    assertEq(proseHtml("one line"), "<p>one line</p>")
-    assertEq(proseHtml("one\ntwo"), "<p>one two</p>")
-    assertEq(proseHtml("- a\n- b"), "<ul class=\"docprose\"><li>a</li><li>b</li></ul>")
-    assertEq(proseHtml("    let a = 1"), "<pre class=\"doccode\"><span class=\"k\">let</span> a = <span class=\"n\">1</span>\n</pre>")
-    assertEq(proseHtml("one\n\ntwo"), "<p>one</p><p>two</p>")
-}
-
-test "a list item wraps onto the next line, however far it is indented" {
-    assertEq(proseHtml("- a\n  more"), "<ul class=\"docprose\"><li>a more</li></ul>")
-    assertEq(proseHtml(" - a\n     more"), "<ul class=\"docprose\"><li>a more</li></ul>")
-}
-
-test "an emphasised pair is emphasis and a lone marker is text" {
-    assertEq(inlineHtml("**loud** and `**quiet**`"), "<strong>loud</strong> and <code>**quiet**</code>")
-    assertEq(inlineHtml("a **`chars` and `colAt` are retired** now"), "a <strong><code>chars</code> and <code>colAt</code> are retired</strong> now")
-    assertEq(inlineHtml("**a `b`"), "**a <code>b</code>")
-    assertEq(inlineHtml("**one** and ** alone"), "<strong>one</strong> and ** alone")
-    assertEq(inlineHtml("2 ** 3"), "2 ** 3")
+test "the shapes of a doc comment are Markdown" {
+    assertEq(docMarkdown("one\ntwo", []), "one\ntwo")
+    assertEq(docMarkdown("so:\n    let a = 1\n\n      b\nend", []), "so:\n\n```vyrn\nlet a = 1\n\n  b\n```\n\nend")
+    assertEq(docMarkdown("- a\n    more", []), "- a\n    more")
+    assertEq(docMarkdown("```\n  [`x`]\n```", []), "```vyrn\n  [`x`]\n```")
 }
 
 test "the summary is the first sentence of the first paragraph" {

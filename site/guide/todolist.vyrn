@@ -1,4 +1,3 @@
-// The list itself: no files and no arguments, so a test needs neither.
 export type Title = String where value.byteLength > 0 && value.byteLength <= 80
 
 export type Item = { export title: Title, export done: Bool }

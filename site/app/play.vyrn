@@ -1,28 +1,105 @@
-/// The playground's templates: `site/play/templates.json` names them in order,
-/// and each one's folder holds its files, `main.vyrn` among them, and the lines
-/// of its standard input in `stdin.txt`.
+/// The playground's examples: `site/play/templates.json` names them in order by
+/// group, the first group being those the start page shows. The files of one are
+/// its folder, `main.vyrn` among them, with the lines of its standard input in
+/// `stdin.txt`, or the one program its `path` names. `site/play/commands.json`
+/// lists the commands, which the page's palette, help and keys read.
 import { assert, assertEq } from "std/assert"
 import { listDir, readFile } from "std/fs"
+import { isNone } from "std/option"
 
-type Row = { id: String, title: String }
+type Row = { id: String, title: String, about: String, group: String, path: Option<String> }
 
 export type ExampleFile = { export name: String, export text: String }
 
-export type Example = { export id: String, export title: String, export files: Array<ExampleFile>, export stdin: String }
+export type Example = { export id: String, export title: String, export about: String, export files: Array<ExampleFile>, export stdin: String }
 
-export fn playExamples() -> Array<Example> {
-    let mut out: Array<Example> = []
-    for row in rows() {
-        let dir = "site/play/" + row.id
-        let mut files: Array<ExampleFile> = []
-        for name in namesIn(dir) {
-            if name != "stdin.txt" {
-                files.push(ExampleFile { name: name.copy(), text: textOf(dir + "/" + name) })
+export type ExampleGroup = { export name: String, export examples: Array<Example> }
+
+/// A command of the playground: its id in `site/public/play-ide.js`, its group
+/// in the palette, the keys that run it, and `editor` in `at` when they do so
+/// only while the editor has the focus.
+export type Command = { export id: String, export group: String, export label: String, export keys: Array<String>, export at: String }
+
+export type CommandSet = { export name: String, export commands: Array<Command> }
+
+export fn playCommands() -> Array<Command> {
+    return match fromJson<Array<Command>>(textOf("site/play/commands.json")) {
+        Valid(found) => found.copy(),
+        Invalid(why) => [],
+    }
+}
+
+/// The commands by group, in the order the groups first appear.
+export fn commandSets() -> Array<CommandSet> {
+    let all = playCommands()
+    let mut names: Array<String> = []
+    for c in all {
+        if !names.includes(c.group) {
+            names.push(c.group.copy())
+        }
+    }
+    let mut out: Array<CommandSet> = []
+    for name in names {
+        let mut own: Array<Command> = []
+        for c in all {
+            if c.group == name {
+                own.push(c.copy())
             }
         }
-        out.push(Example { id: row.id.copy(), title: row.title.copy(), files: files, stdin: textOf(dir + "/stdin.txt") })
+        out.push(CommandSet { name: name.copy(), commands: own })
     }
     return out
+}
+
+/// How a key is written for a reader: `Alt+ArrowUp` is `Alt+Up`.
+export fn keyLabel(keys: String) -> String {
+    return keys.replace("Arrow", "")
+}
+
+/// The examples by group, in the order the groups first appear.
+export fn exampleGroups() -> Array<ExampleGroup> {
+    let mut names: Array<String> = []
+    for row in rows() {
+        if !names.includes(row.group) {
+            names.push(row.group.copy())
+        }
+    }
+    let mut out: Array<ExampleGroup> = []
+    for name in names {
+        let mut own: Array<Example> = []
+        for row in rows() {
+            if row.group == name {
+                own.push(exampleOf(row))
+            }
+        }
+        out.push(ExampleGroup { name: name.copy(), examples: own })
+    }
+    return out
+}
+
+/// What the page fetches when an example is opened.
+export fn examplesJson() -> String {
+    let mut all: Array<Example> = []
+    for row in rows() {
+        all.push(exampleOf(row))
+    }
+    return toJson(all)
+}
+
+fn exampleOf(row: Row) -> Example {
+    let mut files: Array<ExampleFile> = []
+    let dir = "site/play/" + row.id
+    match row.path {
+        Some(path) => files.push(ExampleFile { name: "main.vyrn", text: textOf(path) }),
+        None => {
+            for name in namesIn(dir) {
+                if name != "stdin.txt" {
+                    files.push(ExampleFile { name: name.copy(), text: textOf(dir + "/" + name) })
+                }
+            }
+        },
+    }
+    return Example { id: row.id.copy(), title: row.title.copy(), about: row.about.copy(), files: files, stdin: textOf(dir + "/stdin.txt") }
 }
 
 fn rows() -> Array<Row> {
@@ -46,13 +123,14 @@ fn textOf(path: String) -> String {
     }
 }
 
-test "every folder of site/play is a listed template with a main.vyrn" {
-    let all = playExamples()
-    assert(all.length > 0)
-    // The folders, and templates.json.
-    assertEq(namesIn("site/play").length, all.length + 1)
-    for e in all {
-        assert(e.title.byteLength > 0)
+test "every folder of site/play is a listed example, and each has one main.vyrn" {
+    let mut folders = 0
+    for row in rows() {
+        if isNone(row.path) {
+            folders = folders + 1
+        }
+        let e = exampleOf(row)
+        assert(e.title.byteLength > 0 && e.about.byteLength > 0)
         let mut mains = 0
         for f in e.files {
             assert(f.text.byteLength > 0)
@@ -61,5 +139,23 @@ test "every folder of site/play is a listed template with a main.vyrn" {
             }
         }
         assertEq(mains, 1)
+    }
+    assert(folders > 0)
+    // The folders, templates.json and commands.json.
+    assertEq(namesIn("site/play").length, folders + 2)
+}
+
+test "every command has an id and a key of its own" {
+    let all = playCommands()
+    assert(all.length > 0)
+    let mut ids: Array<String> = []
+    let mut keys: Array<String> = []
+    for c in all {
+        assert(!ids.includes(c.id))
+        ids.push(c.id.copy())
+        for k in c.keys {
+            assert(!keys.includes(k))
+            keys.push(k.copy())
+        }
     }
 }

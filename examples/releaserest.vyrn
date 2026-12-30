@@ -1,0 +1,132 @@
+// A release owns its value: what its body does not take is freed at its end,
+// on every path, and a part with a release of its own runs it then.
+import { print } from "std/io"
+
+type Lamp = { name: String }
+
+impl Owned for Lamp {
+    fn release(consume self) {
+        print("lamp \{self.name} off")
+    }
+}
+
+type Room = { name: String, lamps: Array<Lamp>, notes: Map<String, String> }
+
+impl Owned for Room {
+    fn release(consume self) {
+        print("room \{self.name}")
+        if self.lamps.length == 1 {
+            let lamps = consume self.lamps
+            print("took \{lamps.length}")
+        }
+        if self.name == "hall 3" {
+            return
+        }
+        let notes = consume self.notes
+        print("notes \{notes.length}")
+    }
+}
+
+type Word = { text: String }
+
+type Pair = { left: String, right: Array<String>, more: Int64 }
+
+type Quiet = {}
+
+type Said = Word | Pair | Quiet
+
+// A union: arms that use no part, and no `match` at all.
+impl Owned for Said {
+    fn release(consume self) {
+        match consume self {
+            Word(w) => print("word \{w}"),
+            Pair(left, right, more) => print("pair \{more}"),
+            Quiet => print("quiet"),
+        }
+    }
+}
+
+type Kept = Word | Pair
+
+impl Owned for Kept {
+    fn release(consume self) {
+        print("kept")
+    }
+}
+
+type Seen = Word | Pair
+
+// A `match` with no `consume` reads `self`, here as anywhere.
+impl Owned for Seen {
+    fn release(consume self) {
+        match self {
+            Word(w) => print("saw \{w}"),
+            Pair(left, right, more) => print("saw \{left} and \{right.length}"),
+        }
+    }
+}
+
+type Chain = { at: Int64, next: Option<Chain> }
+
+// The rest of the chain is a part, so its release runs after this one's body.
+impl Owned for Chain {
+    fn release(consume self) {
+        print("link \{self.at}")
+    }
+}
+
+type Shelf<T> = { items: Array<T>, label: String }
+
+impl<T> Owned for Shelf<T> {
+    fn release(consume self) {
+        print("shelf \{describe(self)}")
+    }
+}
+
+fn describe<T>(s: Shelf<T>) -> String {
+    return "\{s.label} of \{s.items.length}"
+}
+
+fn lamp(n: Int64) -> Lamp {
+    return Lamp { name: "l\{n}" }
+}
+
+fn room(n: Int64, lamps: Int64) -> Room {
+    let mut ls: Array<Lamp> = []
+    for i in 0..lamps {
+        ls.push(lamp(n * 10 + i))
+    }
+    return Room { name: "hall \{n}", lamps: ls, notes: ["k\{n}": "v\{n}"] }
+}
+
+fn rooms(n: Int64) {
+    let a = room(1, 2)
+    let b = room(n, 1)
+    let c = room(3, 0)
+}
+
+fn unions(n: Int64) {
+    let said: Array<Said> = [Word { text: "w\{n}" }, Pair { left: "l\{n}", right: ["r\{n}"], more: 4 }, Quiet {}]
+    let k: Kept = Pair { left: "l\{n}", right: ["r\{n}", "s\{n}"], more: 4 }
+    let w: Kept = Word { text: "w\{n}" }
+    let s: Seen = Word { text: "s\{n}" }
+    let t: Seen = Pair { left: "t\{n}", right: ["u\{n}"], more: 5 }
+}
+
+fn chain() {
+    let c = Chain { at: 1, next: Some(Chain { at: 2, next: Some(Chain { at: 3, next: None }) }) }
+}
+
+fn shelves(n: Int64) {
+    let texts = Shelf { items: ["a\{n}", "b\{n}"], label: "texts \{n}" }
+    let lamps = Shelf { items: [lamp(7), lamp(8)], label: "lamps \{n}" }
+}
+
+fn main() -> Int64 {
+    let n = 2
+    rooms(n)
+    unions(n)
+    chain()
+    shelves(n)
+    return 0
+}

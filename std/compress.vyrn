@@ -16,7 +16,7 @@ import { Request, Response } from "std/message"
 import { parseFloat64 } from "std/num"
 import { zstd } from "std/zstd"
 
-/// `r` with its body compressed where that helps: the client of `req` takes
+/// `r` with its body compressed if that helps: the client of `req` takes
 /// zstd or gzip, the body is text of at least 1 KiB, and no coding is stated yet.
 ///
 /// Leave a page alone that repeats what the request sent beside a secret, such
@@ -46,7 +46,7 @@ export fn compressed(req: Request, r: consume Response) -> Response {
 let codings: Array<String> = ["zstd", "gzip"]
 
 /// The coding an `Accept-Encoding` value prefers (RFC 9110, section 12.5.3),
-/// the first of `codings` where it prefers none, or "" where it takes none.
+/// the first of `codings` if it prefers none, or "" if it takes none.
 fn chosen(accept: String) -> String {
     let mut best = ""
     let mut most = 0.0

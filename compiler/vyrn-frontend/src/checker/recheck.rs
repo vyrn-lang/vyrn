@@ -239,10 +239,10 @@ impl<'a> Session<'a> {
                 let (name, module) = (&t.name, &t.module);
                 let (params, base, predicate) = (&t.type_params, &t.base, &t.predicate);
                 let (exported, predicate) = (t.exported, unplaced(predicate));
-                let measure = &t.measure;
+                let (measure, bounds) = (&t.measure, &t.type_bounds);
                 write!(
                     h,
-                    "{name}|{exported}|{module:?}|{params:?}|{base:?}|{predicate}|{measure:?}"
+                    "{name}|{exported}|{module:?}|{params:?}|{bounds:?}|{base:?}|{predicate}|{measure:?}"
                 )
             }
             Looked::Decl(DeclKind::Global, n) => {
@@ -455,6 +455,7 @@ impl Checker<'_> {
 fn in_unit(r: &Recorded, unit: u32) -> Recorded {
     let at = |k: &crate::ast::NodeId| k.in_unit(unit);
     Recorded {
+        asks: r.asks.clone(),
         node_types: (r.node_types.iter())
             .map(|(k, t)| (at(k), t.clone()))
             .collect(),
@@ -470,6 +471,7 @@ fn in_unit(r: &Recorded, unit: u32) -> Recorded {
         trapped: r.trapped.iter().map(at).collect(),
         owned: (r.owned.iter()).map(|(k, c)| (at(k), c.clone())).collect(),
         coercions: r.coercions.clone(),
+        entered: r.entered.clone(),
     }
 }
 
@@ -484,6 +486,7 @@ fn moved(t: &mut Typed, by: isize) {
     };
     t.binders = t.binders.drain().map(|(k, ty)| (at(k), ty)).collect();
     t.uses = t.uses.drain().map(|(k, to)| (at(k), to.map(at))).collect();
+    t.members = std::mem::take(&mut t.members).moved(at);
     let stored = (t.record.iter_mut().map(|r| &mut r.stored)).chain([&mut t.stored]);
     for s in stored {
         for l in (s.sources.iter_mut().chain(&mut s.arg_sources)).filter_map(|x| x.lambda.as_mut())

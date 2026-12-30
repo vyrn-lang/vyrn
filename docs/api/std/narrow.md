@@ -1,13 +1,13 @@
 # std/narrow
 
 Narrow number formats for storage: `Float16`, `BFloat16`, the two FP8
-formats, the OCP MX blocks, the NVFP4 block and packed Int4. A program
+formats, the OCP MX block, the NVFP4 block and packed Int4. A program
 widens a value to `Float32`, computes, and narrows the result; the narrow
 types have no arithmetic of their own.
 
 Every conversion is integer code over the `Float32` bit view, so every
 engine gives the same bits. `toFloat32` is exact. A narrowing rounds half to
-even and gives infinity past the largest finite value where the format has
+even and gives infinity past the largest finite value if the format has
 one, else NaN; its `Sat` form gives the largest finite value. A NaN narrows
 to the format's NaN code with the sign cleared. `BFloat16` is `Float32`
 rounded to its upper 16 bits, subnormals kept.
@@ -35,7 +35,7 @@ bits. Its largest finite value is 65504 and its NaN code 0x7E00.
 fn toFloat16(x: Float32) -> Float16
 ```
 
-The `Float16` nearest `x`: infinity where `x` rounds past 65504.
+The `Float16` nearest `x`: infinity if `x` rounds past 65504.
 
 ## toFloat16Sat
 
@@ -43,7 +43,7 @@ The `Float16` nearest `x`: infinity where `x` rounds past 65504.
 fn toFloat16Sat(x: Float32) -> Float16
 ```
 
-The `Float16` nearest `x`: 65504 where `x` rounds past it.
+The `Float16` nearest `x`: 65504 if `x` rounds past it.
 
 ## BFloat16
 
@@ -60,7 +60,7 @@ The upper 16 bits of a `Float32`: a sign, 8 exponent bits with bias 127 and
 fn toBFloat16(x: Float32) -> BFloat16
 ```
 
-The `BFloat16` nearest `x`: infinity where `x` rounds past the largest
+The `BFloat16` nearest `x`: infinity if `x` rounds past the largest
 finite value.
 
 ## toBFloat16Sat
@@ -69,7 +69,7 @@ finite value.
 fn toBFloat16Sat(x: Float32) -> BFloat16
 ```
 
-The `BFloat16` nearest `x`: the largest finite value where `x` rounds past
+The `BFloat16` nearest `x`: the largest finite value if `x` rounds past
 it.
 
 ## Float8E4M3
@@ -87,7 +87,7 @@ has no infinity; its largest finite value is 448 and its NaN code 0x7F.
 fn toFloat8E4M3(x: Float32) -> Float8E4M3
 ```
 
-The `Float8E4M3` nearest `x`: NaN where `x` rounds past 448, an infinity
+The `Float8E4M3` nearest `x`: NaN if `x` rounds past 448, an infinity
 included.
 
 ## toFloat8E4M3Sat
@@ -96,7 +96,7 @@ included.
 fn toFloat8E4M3Sat(x: Float32) -> Float8E4M3
 ```
 
-The `Float8E4M3` nearest `x`: 448 where `x` rounds past it.
+The `Float8E4M3` nearest `x`: 448 if `x` rounds past it.
 
 ## Float8E5M2
 
@@ -113,7 +113,7 @@ largest finite value is 57344 and its NaN code 0x7E.
 fn toFloat8E5M2(x: Float32) -> Float8E5M2
 ```
 
-The `Float8E5M2` nearest `x`: infinity where `x` rounds past 57344.
+The `Float8E5M2` nearest `x`: infinity if `x` rounds past 57344.
 
 ## toFloat8E5M2Sat
 
@@ -121,117 +121,111 @@ The `Float8E5M2` nearest `x`: infinity where `x` rounds past 57344.
 fn toFloat8E5M2Sat(x: Float32) -> Float8E5M2
 ```
 
-The `Float8E5M2` nearest `x`: 57344 where `x` rounds past it.
+The `Float8E5M2` nearest `x`: 57344 if `x` rounds past it.
 
 ## Block
 
 ```vyrn
-protocol Block { fn valueAt(self, Int64) -> Float32 }
+protocol Block { fn valueAt(self, i: Int64) -> Float32 }
 ```
 
 A block of elements that share one scale.
 
-### `fn valueAt(self, Int64) -> Float32`
+### `fn valueAt(self, i: Int64) -> Float32`
 
 The value of element `i`, or NaN in a block whose scale is NaN.
 
-## MxFp8E4M3Block
+## MxElements
 
 ```vyrn
-type MxFp8E4M3Block = { e8m0: UInt8, e4m3: Array<UInt8, 32> }
+protocol MxElements { fn format() -> Format; fn zeros() -> Self; fn element(self, i: Int64) -> Float32; fn setCode(modify self, i: Int64, c: Int64) -> Unit }
 ```
 
-MXFP8 with E4M3 elements.
+The 32 elements of an MX block, stored in one format.
 
-## toMxFp8E4M3
+### `fn format() -> Format`
+
+The format of an element.
+
+### `fn zeros() -> Self`
+
+32 elements of value 0.
+
+### `fn element(self, i: Int64) -> Float32`
+
+Element `i` before the scale.
+
+### `fn setCode(modify self, i: Int64, c: Int64) -> Unit`
+
+Stores the code `c`, a sign above a magnitude, as element `i`, which is
+still 0.
+
+## MxBlock
 
 ```vyrn
-fn toMxFp8E4M3(xs: Array<Float32, 32>) -> MxFp8E4M3Block
+type MxBlock<E> = { e8m0: UInt8, elements: E }
 ```
 
-The MXFP8 E4M3 block of `xs`.
+An MX block: 32 elements and the scale they share. `E` is their format, as
+in `MxBlock<E4M3>.of(xs)`.
 
-## MxFp8E5M2Block
+## MxBlock.of
 
 ```vyrn
-type MxFp8E5M2Block = { e8m0: UInt8, e5m2: Array<UInt8, 32> }
+fn MxBlock.of<E>(xs: Array<Float32, 32>) -> MxBlock<E>
 ```
 
-MXFP8 with E5M2 elements.
+The block of `xs`.
 
-## toMxFp8E5M2
+## E4M3
 
 ```vyrn
-fn toMxFp8E5M2(xs: Array<Float32, 32>) -> MxFp8E5M2Block
+type E4M3 = { codes: Array<UInt8, 32> }
 ```
 
-The MXFP8 E5M2 block of `xs`.
+MXFP8 elements with 4 exponent and 3 mantissa bits.
 
-## MxFp6E2M3Block
+## E5M2
 
 ```vyrn
-type MxFp6E2M3Block = { e8m0: UInt8, e2m3: Array<UInt8, 24> }
+type E5M2 = { codes: Array<UInt8, 32> }
 ```
 
-MXFP6 with E2M3 elements, which have no infinity or NaN and reach 7.5.
+MXFP8 elements with 5 exponent and 2 mantissa bits.
 
-## toMxFp6E2M3
+## E2M3
 
 ```vyrn
-fn toMxFp6E2M3(xs: Array<Float32, 32>) -> MxFp6E2M3Block
+type E2M3 = { codes: Array<UInt8, 24> }
 ```
 
-The MXFP6 E2M3 block of `xs`.
+MXFP6 elements that reach 7.5 and have no infinity or NaN.
 
-## MxFp6E3M2Block
+## E3M2
 
 ```vyrn
-type MxFp6E3M2Block = { e8m0: UInt8, e3m2: Array<UInt8, 24> }
+type E3M2 = { codes: Array<UInt8, 24> }
 ```
 
-MXFP6 with E3M2 elements, which have no infinity or NaN and reach 28.
+MXFP6 elements that reach 28 and have no infinity or NaN.
 
-## toMxFp6E3M2
+## E2M1
 
 ```vyrn
-fn toMxFp6E3M2(xs: Array<Float32, 32>) -> MxFp6E3M2Block
+type E2M1 = { codes: Array<UInt8, 16> }
 ```
 
-The MXFP6 E3M2 block of `xs`.
+MXFP4 elements, which reach 6 and have no infinity or NaN: two to a byte,
+with element `2i` in the low nibble of byte `i`.
 
-## MxFp4Block
+## Fixed8
 
 ```vyrn
-type MxFp4Block = { e8m0: UInt8, e2m1: Array<UInt8, 16> }
+type Fixed8 = { codes: Array<Int8, 32> }
 ```
 
-MXFP4: E2M1 elements, which have no infinity or NaN and reach 6, two to a
-byte with element `2i` in the low nibble of byte `i`.
-
-## toMxFp4
-
-```vyrn
-fn toMxFp4(xs: Array<Float32, 32>) -> MxFp4Block
-```
-
-The MXFP4 block of `xs`.
-
-## MxInt8Block
-
-```vyrn
-type MxInt8Block = { e8m0: UInt8, int8: Array<Int8, 32> }
-```
-
-MXINT8: two's complement elements with an implicit scale of 2^-6. A
+MXINT8 elements: two's complement with an implicit scale of 2^-6. A
 narrowing keeps them within -127 to 127.
-
-## toMxInt8
-
-```vyrn
-fn toMxInt8(xs: Array<Float32, 32>) -> MxInt8Block
-```
-
-The MXINT8 block of `xs`.
 
 ## NvFp4Block
 
@@ -239,7 +233,7 @@ The MXINT8 block of `xs`.
 type NvFp4Block = { ue4m3: UInt8, e2m1: Array<UInt8, 8> }
 ```
 
-NVFP4: 16 E2M1 elements, packed as in `MxFp4Block`, and a UE4M3 scale, an
+NVFP4: 16 E2M1 elements, packed as in `E2M1`, and a UE4M3 scale, an
 E4M3 code without a sign. A scale code of 127 is NaN; bit 7 is ignored.
 
 ## toNvFp4

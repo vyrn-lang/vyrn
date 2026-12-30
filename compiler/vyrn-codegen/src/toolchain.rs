@@ -158,13 +158,14 @@ pub fn wasm_opt_from(start: &Path) -> Result<Option<(PathBuf, &'static str)>, St
 
 /// The features `wasm-opt` validates the module against: the ones the emitter
 /// uses. Binaryen's default set is the MVP, which refuses every module.
-pub const WASM_OPT_FEATURES: [&str; 6] = [
+pub const WASM_OPT_FEATURES: [&str; 7] = [
     "--enable-bulk-memory",
     "--enable-sign-ext",
     "--enable-mutable-globals",
     "--enable-nontrapping-float-to-int",
     "--enable-simd",
     "--enable-multivalue",
+    "--enable-exception-handling",
 ];
 
 /// `wasm2c` from a wabt release, with the wasm-rt headers and runtime sources
@@ -256,27 +257,15 @@ pub fn simde_from(start: &Path) -> Option<(PathBuf, &'static str)> {
 /// doing what the embedded engine does in `vyrn-genwasm/src/wasi.rs`.
 const WASI_HOST_C: &str = include_str!("wasi_host.c");
 
-/// The threads that run the operations of [`WASI_NET_C`] and [`WASI_SOCKET_C`]: a module that
-/// links either links this beside the host. `wasi_ops.h` opens each of the three.
+/// The event loop and the threads of a module's host operations, which a module that starts
+/// one links beside the host. `wasi_ops.h` opens this and each operation's own source.
 pub const WASI_OPS_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_ops.c"));
 /// The line of [`WASI_HOST_C`] that the header wasm2c wrote replaces.
 const HEADER_MARKER: &str = "/* @VYRN_W2C_HEADER@ */";
 
-/// The outbound-request client a module that imports `vyrn_wait.fetch` links beside the
-/// host: HTTP/1.1 and TLS, the same requests `vyrn-cli/src/fetch.rs` sends.
-pub const WASI_NET_C: &str = concat!(
-    include_str!("wasi_ops.h"),
-    include_str!("wasi_tls.h"),
-    include_str!("wasi_net.c")
-);
-
-/// The TLS client, which a module that imports `vyrn_wait.tls` or `vyrn_wait.fetch` links
+/// The TLS client, which a module that imports `vyrn_wait.tls` links
 /// beside the host: the operations of `vyrn-cli/src/tls.rs`.
-pub const WASI_TLS_C: &str = concat!(
-    include_str!("wasi_ops.h"),
-    include_str!("wasi_tls.h"),
-    include_str!("wasi_tls.c")
-);
+pub const WASI_TLS_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_tls.c"));
 
 /// The GPU host, which a module that imports `vyrn_gpu` links beside the host, and which
 /// `vyrn` links for `vyrn run`: a Vulkan dispatch over the contract of [`crate::spirv`].
@@ -287,9 +276,15 @@ pub const GPU_C: &str = concat!(
 );
 
 /// Whether the module whose wasm2c header is `w2c_header` runs kernels: it imports
-/// `vyrn_gpu.hostLanes`, so its host defines `VYRN_GPU` and links [`GPU_C`].
+/// `vyrn_gpu`, so its host defines `VYRN_GPU` and links [`GPU_C`].
 pub fn runs_kernels(w2c_header: &str) -> bool {
-    w2c_header.contains("w2c_vyrn__gpu_hostLanes(")
+    w2c_header.contains("w2c_vyrn__gpu_host")
+}
+
+/// Whether the module whose wasm2c header is `w2c_header` throws: it holds a region with an
+/// `else`, and its program links wabt's `wasm-rt-exceptions-impl.c`.
+pub fn throws(w2c_header: &str) -> bool {
+    w2c_header.contains("wasm-rt-exceptions.h")
 }
 
 /// The sockets, which a module that imports `vyrn_wait.socket` links beside the host:
@@ -314,10 +309,10 @@ pub fn host_ops(w2c_header: &str) -> Vec<String> {
     ops
 }
 
-/// Whether the module whose wasm2c header is `w2c_header` starts jobs on worker instances: it
-/// imports `vyrn_par.hostStart`, so its host defines `VYRN_PAR`.
-fn starts_jobs(w2c_header: &str) -> bool {
-    w2c_header.contains("w2c_vyrn__par_hostStart(")
+/// Whether the module whose wasm2c header is `w2c_header` asks its host for threads: it imports
+/// a function of `vyrn_par`, so its host defines `VYRN_PAR`.
+fn threads(w2c_header: &str) -> bool {
+    w2c_header.contains("w2c_vyrn__par_host")
 }
 
 /// The marker [`wasi_host_c`] fills with the `vyrn` namespace's stubs.
@@ -425,9 +420,12 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
     if ops.iter().any(|x| x == "socket") {
         block.push_str("#define VYRN_SOCKET 1\n");
     }
-    if starts_jobs(w2c_header) {
+    if threads(w2c_header) {
         let stack = vyrn_frontend::trap::RUN_STACK_BYTES;
         block.push_str(&format!("#define VYRN_PAR 1\n#define VYRN_STACK {stack}\n"));
+        if w2c_header.contains("vyrn_turns(") {
+            block.push_str("#define VYRN_TURNS 1\n");
+        }
     }
     if runs_kernels(w2c_header) {
         block.push_str("#define VYRN_GPU 1\n");

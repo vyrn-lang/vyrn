@@ -1,39 +1,44 @@
 ---
 title: "A calculator"
-description: "Read a sum from text into a tree, and work it out. Three short modules."
+description: "Parse a formula such as `1 + 2 * 3` into a tree and compute it."
 group: "Projects"
 order: 1
 ---
 
 ## The tree {#tree}
 
-`1 + 2 * 3` is a sum whose right side is a product. A union that holds itself says so. An expression is a number, or a sign with an expression on each side.
+The formula `1 + 2 * 3` is an addition with a multiplication on its right side. The type follows that shape:
 
 [calctree](../../guide/calctree.vyrn)
 
-`match` covers both cases, and each `?` hands a division by zero to the caller.
+1. `export left: Expr` An operator has a formula on each side.
+2. `eval(left)?, eval(right)?` Both sides are computed first. The `?` passes on a division by zero from anywhere in the tree.
 
 ## The reader {#reader}
 
-One function for each level: a sum is made of products, and a product of single values. That is why `2 * 3` is read first.
+There is one function for each level of the grammar, and each calls the function of the level that binds tighter:
 
 [calcread](../../guide/calcread.vyrn)
 
-`modify Reader` lets every function move the same position on.
+1. `r: modify Reader` All functions share one reader. Each continues where the last one stopped.
+2. `left = Op(sign, left, product(r)?)` The right side of a `+` is a whole product. In `1 + 2 * 3`, the `2 * 3` is read here.
+3. `left = Op(sign, left, single(r)?)` The right side of a `*` is a single value.
+4. `let inner = sum(r)?` Brackets start again at the first level.
+5. `Err("unexpected` Text after the end of the formula is an error.
 
 ## The program {#program}
 
 [calc](../../guide/calc.vyrn)
 
-Give it lines on standard input:
+It reads formulas from standard input, one on each line:
 
-```
+```sh
 echo "1 + 2 * 3" | vyrn run site/guide/calc.vyrn
 ```
 
-`vyrn test` runs the two tests:
+The tests cover precedence, brackets and two errors:
 
-```
+```console
 $ vyrn test site/guide/calc.vyrn
 test "products come before sums" ... ok
 test "a mistake says where it is" ... ok
@@ -43,6 +48,6 @@ test "a mistake says where it is" ... ok
 
 ## Go on {#more}
 
-- Add `%`: one more sign in `product` and one more case in `apply`.
-- Add a minus before a number, such as `-3`.
-- Write the same grammar in one file with [std/syntax](/docs/std/syntax.html). [syntaxcalc](https://github.com/vyrn-lang/vyrn/blob/main/examples/syntaxcalc.vyrn) shows a larger one.
+- Add `%`. It needs one more operator in `product` and one more case in `apply`.
+- Add negative numbers such as `-3` in `single`.
+- Write the grammar as a grammar file with [std/syntax](/docs/std/syntax.html), as [syntaxcalc](https://github.com/vyrn-lang/vyrn/blob/main/examples/syntaxcalc.vyrn) does for a larger language.

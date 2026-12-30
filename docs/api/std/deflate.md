@@ -14,7 +14,7 @@ data need them.
 type Damaged = {  }
 ```
 
-The bytes are no compressed data, or were changed or cut.
+The bytes are not compressed data, or were changed or cut.
 
 ## TooLarge
 
@@ -216,5 +216,5 @@ Compresses `data` as `gzip` does, with no name and no time.
 fn gunzip(data: Array<UInt8>, most: Int64) -> Result<Array<UInt8>, InflateError>
 ```
 
-Decompresses a gzip file to at most `most` bytes, its parts joined where it
+Decompresses a gzip file to at most `most` bytes, its parts joined if it
 has several. See `inflate` for `most`.

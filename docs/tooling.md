@@ -43,15 +43,16 @@ wasmtime, the native host and `web/wasi-min.js` share this rule. The shim arms o
 `setTimeout` per timer, so a timer one task sets while another waits fires at its
 own deadline.
 
-A module that sends requests also imports `vyrn_wait.fetch(request, length) -> id`.
+A page's module that sends requests also imports `vyrn_wait.fetch(request, length) -> id`.
 The host copies the packed request ([compiler.md](compiler.md), Host waits),
 sends it, and wakes the id with the address of the packed reply, a String it
 wrote with the module's `__vyrn_malloc`, which the module owns. A cancelled
-request is aborted. The embedded wasmtime and the native host speak HTTP/1.1
-over sockets, one request per connection, each on a thread of its own; a native
-binary links that client (`wasi_net.c`) only when its module imports
-`vyrn_wait.fetch`, and sockets (`wasi_socket.c`) only when it
-imports `vyrn_wait.socket`. Both speak `https://` through rustls with the `ring`
+request is aborted. Outside a page `std/fetch` is `std/httpclient`, HTTP/1.1 in
+Vyrn over the operations of `std/net` and `std/tls`; `vyrn build --target wasm`
+builds that form for an artifact whose target is `wasi`. A native binary links
+sockets (`wasi_socket.c`) only when it imports `vyrn_wait.socket`, and TLS
+(`wasi_tls.c`) only when it imports `vyrn_wait.tls`. The embedded wasmtime and
+the native host both speak `https://` through rustls with the `ring`
 provider and trust the Mozilla roots of `webpki-root-certs` alone: the embedded
 wasmtime through the crate, a native binary through rustls-ffi's static
 library, which `vyrn` carries. On Windows that binary links the static C
@@ -67,19 +68,24 @@ thread with an instance of the module. The host copies the bytes from `at` to
 `end` to where the worker's `parRoom` says, and calls `parRun` with the
 distance they moved. The low half of `span` is where the result starts and the
 high half where it ends. `hostJoin` answers -1 for a job that trapped or that
-no worker took, and the program runs that job itself. `vyrn run`, `serve`,
+no worker took, and the program runs that job itself. A program with a
+`parallel` loop also imports `hostTurns(block, n, jobs, room, own) -> done` and `hostHalt() -> 0`,
+and exports `__vyrn_turns(block, from, to)`, which runs those turns of the loop in `block`.
+A host without threads answers 0 to `hostTurns`, and the loop runs in order. `vyrn run`, `serve`,
 `test` and a native binary start up to `VYRN_WORKERS` threads, by default as
 many as the machine runs at once. A run that counts (`--profile`, `VYRN_FUEL`)
 starts none, and neither do the shim and a generator, which answer 1 worker.
 `wasmtime run` lacks these imports and refuses such a module.
 
 A module that uses `std/gpu` imports `vyrn_gpu.hostLanes(code, size, spans,
-count, groups) -> ran` (compiler.md, "A kernel called from a program"). `vyrn
+count, groups, how) -> ran`, `hostSend(at, size) -> ran`, `hostHome(at, size) ->
+ran` and `hostDrop(at)` (compiler.md, "A kernel called from a program"). `vyrn
 run` and a native binary run the kernel through the machine's Vulkan driver, on
 a discrete GPU first. `VYRN_GPU=off` uses none, and `VYRN_GPU=<part of a name>`
 picks the device with that name, a software one included. `VYRN_GPU_LOG=1`
-prints a line per kernel on stderr: the device, and whether it ran. The first
-is the kernel `Gpu.open()` tries.
+prints a line per kernel on stderr: the device, whether it ran, and the bytes
+it copied to the device and back, and a line per array copied by itself. The
+first is the kernel `Gpu.open()` tries.
 
 The clock is logical. `sleep(ms)` is due `ms` after the deadline of the wake
 the program runs in: 0 at the start, and in `serve`, `dev` and a page's call
@@ -221,7 +227,90 @@ $ perf record --call-graph dwarf ./app && perf report
 A function `f` is `w2c_prog_f` there. Without `VYRN_DEBUG_SYMBOLS`, clang's
 inlining hides most functions in `_start`.
 
-### `vyrn check [file]`
+### `vyrn repl`
+
+Reads an entry, runs it and shows the value of its last expression, until
+`:quit` or Ctrl-D. An entry is any number of declarations and statements.
+
+```console
+$ vyrn repl
+1> let mut names = ["Ada", "Alan"]
+2> names.push("Grace")
+3> names.map(n -> n.byteLength)
+[3, 4, 5]
+4> it[2]
+5
+```
+
+A `let` stays for the entries after it, and `it` is the last value shown. A
+declaration replaces the one of its name, and the functions that call it call
+the new one; the entry is refused where one of them no longer fits. If a type
+or a protocol changes, the variables that hold one are forgotten, and the entry
+names them. An import is relative to the working directory.
+
+An entry continues on the next line while a bracket, a block or a `"""` string is
+open. An empty line ends it. A line that starts with `:` is a command, which its
+first letters also name:
+
+- `:type expression`: the type of an expression, which does not run.
+- `:list`: the declarations and the statements that ran, as a program.
+- `:variables`: each variable and its type.
+- `:load file.vyrn`: enters a file's declarations and statements, without its
+  `main`.
+- `:save file.vyrn`: writes what `:list` shows.
+- `:reset`: forgets everything.
+- `:help`: this list.
+- `:quit`: leaves.
+
+An entry runs with the access `vyrn run` gives a program. A refused entry runs
+nothing. An entry that fails, or that Ctrl-C stops, keeps what it wrote before
+that. Tab completes a name, and the arrow keys find earlier entries, which
+`~/.vyrn/repl-history` keeps.
+
+If standard input is not a terminal, there is no prompt, and the exit code is 1
+if an entry was refused or failed.
+
+A variable is module state, so what module state cannot hold is refused: a task
+or a stream lives inside one entry. A `let` with a pattern is refused. An array
+literal with no written type makes an array that grows.
+
+### `vyrn debug`
+
+Runs a program under a debugger that an editor drives, over the
+[Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/)
+on standard input and output. The VS Code extension starts it; another editor
+names `vyrn debug` as the adapter's command. The launch request takes:
+
+- `program`: the root file. If absent, the `main` of the project's `vyrn.json`.
+- `args`: the program's arguments. A file that declares `handle` serves, and
+  takes `--port` here.
+- `cwd`: the directory to run in.
+- `stopOnEntry`: whether to stop at the first line of `main`.
+
+It answers breakpoints, also with a condition or a log message, a step in, over
+and out, pause, the call stack, variables and watches. A breakpoint on a line
+with no code moves to the next line that has some. One in a function the
+program never calls stays unverified, because the module does not hold that
+function. A step enters the program's own files and passes over std. A step
+over `await` stops at the line after it, once the task runs on. The program
+also stops where it fails, such as at an index out of bounds; the editor can
+turn that off.
+
+A condition, a log message's `{..}` and a watch read names, fields, elements
+and operators. They call no function, so they change nothing.
+
+A value shows as the program would write it. A variable that was moved out or
+released is not listed. A field moved out of a record is still shown with the
+record, as `<unreadable>` or with what its storage holds now.
+
+The program is compiled as for `vyrn run`, except that `print` writes at once,
+each check calls its failure on its own line, and no two variables share a
+place. It writes the same output and exits with the same code, but runs slower,
+so measure with [`vyrn profile`](#vyrn-profile-file). The program's standard
+input is empty, because the editor's requests arrive there. The debugger does
+not run `test` blocks, native binaries or the browser client.
+
+### `vyrn check [file] [--json]`
 
 Loads the program, runs every generator, type-checks, move-checks and judges
 it, and prints `ok`. It also runs the instantiation bound, so a `check` that
@@ -234,6 +323,23 @@ functions is reported. The parser recovers per declaration and per statement,
 and while any parse error exists the later passes are skipped.
 [refusals.md](refusals.md) lists every rule a diagnostic can state.
 In the editor a diagnostic's code is the name of its rule there.
+
+`--json` prints every diagnostic as one JSON array on stdout instead, for a
+script or an agent. The array is `[]` for a program with none, and the exit
+code is the same as without the flag. An object has these fields:
+
+| Field | Value |
+|---|---|
+| `file`, `line`, `col`, `endCol` | where, counted from 1; `col` is 0 when a stage knows only the line, and `endCol` is 0 for a single character |
+| `severity` | `"error"` or `"warning"` |
+| `rule` | the name of its rule in refusals.md, or `null` |
+| `message` | the printed text, without its `fix:` lines |
+| `fixes` | the text of each `fix:` line, because an error may have several ways out; `[]` for none |
+| `note` | the printed note, or `null` |
+| `edits` | the edits `vyrn fix` would apply, each `{"line", "col", "delete", "insert"}`: at that place, delete that many characters and insert the text |
+
+A mistake before the check, such as a file that does not exist, prints to
+stderr and no array.
 
 `vyrn check --profile` reports the generation phases alone. It needs a cold
 generator cache to mean anything.
@@ -382,7 +488,7 @@ state keeps what the handler wrote, and heap blocks it held leak.
 `--workers N`, of `vyrn serve` and `vyrn dev` alone, runs `handle` on N threads, each with its own instance, which
 interleaves its own waiting requests as the one instance does; an idle worker
 takes the next connection. Startup refuses it, naming the call path, if `handle` reaches module
-state transitively, through a call or a function value. Printing and file I/O do not block workers; each output
+state transitively, through a call or a function value. The run queue and the connections `fetch` keeps are each instance's own and do not count. Printing and file I/O do not block workers; each output
 line stays atomic.
 
 ### `vyrn dev [--port N] [--workers N]`
@@ -484,7 +590,9 @@ compile, except `--contract`.
   A `=~` over a pattern with a backreference, an atomic group or a possessive
   repeat reads `` `=~` backtracks ``, with why its time has no linear bound.
   A call into a function of
-  another file counts that function's allocations at the calling line. A
+  another file counts that function's allocations at the calling line. A call
+  that runs a kernel names each array the kernel reads and no device holds, ``each
+  run on a GPU copies `xs` there``. A
   function with nothing to report is left out. The LSP's hover keeps the
   per-binding memory rows. After a `vyrn run --profile` of the same source and
   imports, each allocating, copying, growing or entering row also reads
@@ -515,10 +623,11 @@ compile, except `--contract`.
   caller shows it: `main` ``, or the body that does not, as ``unproved:
   caller `main` does not show it``, and a line per record type states its
   invariant. `kernel:` says
-  whether a GPU could run it, by these rules in this order: its effect set
-  is empty; it is trap-free; it is in no cycle of the call graph; every
+  whether a GPU could run it, by these rules in this order: it has
+  no effect but `trap`; it traps only by a kept check or a `panic`, which ends
+  the lane; it is in no cycle of the call graph; every
   parameter, local and result is an integer, `Float32` or `Bool`, or a `read`
-  array of one, so `Float64` is a named reason; it runs no `Float32` division
+  array or record of them, so `Float64` is a named reason; it runs no `Float32` division
   and no conversion from `Float32`, which a GPU rounds in its own way; every loop is a counter
   loop or states a measure; and every callee is a kernel, a call the emitter erases aside. Its `yes` names the form the kernel
   needs on a GPU and the first type that needs it: `native` for 32-bit
@@ -527,7 +636,7 @@ compile, except `--contract`.
   `kernel: yes, emulated Int64`. A callee's form counts, so the type may be a
   callee's. A counter loop opens with `while k < c`, where `c` is a literal
   or a value the loop does not write, and each turn steps `k` by a positive
-  literal, its only write. `vyrn build --target spirv` writes the kernels, with
+  literal, its only write. `vyrn build --target spirv` writes the trap-free kernels, with
   the device's own `Float32` and 8-, 16- and 64-bit integers in place of the packed and
   emulated forms.
 - `vyrn why --postulates <file>`: each clause on a declaration with no body,
@@ -638,7 +747,7 @@ policy.
 | `hints` | per-rule severity for the hint libraries (`std/hints`, `std/vyx-hints`) |
 | `stylesheets` | globs naming the app's own CSS that no layout links, whose classes the editor offers and whose rules it shows |
 | `inputs` | globs naming the generator inputs the editor sends the language server, beside the `.vyx` files the VS Code extension sends |
-| `languages` | an array of `{ "files": glob, "module": specifier }`, read in order: the last entry whose glob names a file decides which module reads it (`[{ "files": "*.calc", "module": "./calc" }]`). The toolchain's defaults, `**/*.syntax` to `std/grammar`, are entries before the project's, so a project's entry overrides one. `"module": null` leaves the files it matches plain text, served by no module. An entry may name `"icon"`, an svg the playground shows on the files it reads (see The playground). A relative module that does not exist is refused at its entry. `vyrn check` and the editor warn of an entry that reads no file because later entries take every file it matches, naming both by index and glob |
+| `languages` | an array of `{ "files": glob, "module": specifier }`, read in order: the last entry whose glob names a file decides which module reads it (`[{ "files": "*.calc", "module": "./calc" }]`). The toolchain's defaults, `**/*.syntax` to `std/grammar`, are entries before the project's, so a project's entry overrides one. `"module": null` leaves the files it matches plain text, served by no module. An entry may name `"icon"`, the path of an svg relative to the manifest, which the playground shows on the files it reads (see The playground). A relative module or an icon that does not exist is refused at its entry. `vyrn check` and the editor warn of an entry that reads no file because later entries take every file it matches, naming both by index and glob |
 | `proved` | globs naming the modules where every check must be proved (language.md, Proofs); `vyrn check`, `build`, `run`, `why` and the editor read it, and no flag replaces it |
 | `c` | the C libraries an `extern "name"` declaration may name (below) |
 
@@ -774,10 +883,16 @@ each change, as `vyrn check` reads them.
 It serves diagnostics, hover, go-to-definition (across files), completion
 (the names in scope, with the locals the enclosing function binds above the
 cursor, and `.member` completion from protocol impls and record fields),
-document symbols, document highlight, rename (including across a generator
-boundary, through the symbol maps), formatting (the same `fmt`), code actions,
+document symbols, document highlight, find all references and rename (both
+across the project and across a generator boundary), formatting (the same `fmt`), code actions,
 inlay hints and semantic tokens. Colour and hover use one resolution order, so
-they agree. Hover reads an imported declaration from its declaring module's own source, so it does not depend on what the link keeps. The hover of a function that waits says so (language.md, Waiting). A generator input, such as a `.vyx` file, is analysed through the
+they agree. Find all references and rename read one list
+(`references::in_project`): every `.vyrn` file and generator input under the
+project's root whose text holds the name and whose imports reach the
+declaration. A method is its protocol's member and a field is its record's, by
+the types the checker gave each receiver, so a like-named function or field of
+another type is not listed. A file that holds the name and does not load may lack
+references: the search shows a warning that names it, and the rename refuses. Hover reads an imported declaration from its declaring module's own source, so it does not depend on what the link keeps. The hover of a function that waits says so (language.md, Waiting). A generator input, such as a `.vyx` file, is analysed through the
 module that claims it (`audience::Claim`): of the `MAX_OWNER_CANDIDATES`
 `.vyrn` files nearest it, up to the nearest `vyrn.json`, the first in path
 order whose generator import names the file or a directory above it, and whose
@@ -945,7 +1060,9 @@ rewrites them.
 
 A file the server claims through a `languages` entry opens as the language
 `vyrn-dsl`, whose icon its tab shows; a generator input keeps its own language,
-and `.syntax` files have an icon of their own.
+and `.syntax` files have an icon of their own. An entry's `"icon"` does not show in
+VS Code, which reads the icon of a language from the extension's `package.json` at
+install and has no call to set one.
 The command "Vyrn: associate project languages" writes a `files.associations`
 entry naming `vyrn-dsl` for each `languages` glob with a module, from every
 `vyrn.json` of each workspace folder, into that folder's `.vscode/settings.json`,
@@ -958,11 +1075,12 @@ The command "Vyrn: Show Goals" opens a panel beside the editor, as Lean's
 infoview, that shows what `vyrn/goals` answers at the cursor and follows the
 cursor as it moves.
 
-CodeLenses: Run, Profile and Memory over `fn main`; Run test over each `test`
+CodeLenses: Run, Debug, Profile and Memory over `fn main`; Run test over each `test`
 block and Run all tests, Profile tests and Test memory over the first; the same
 run pair for `bench` blocks; Run dev
-server over a root module that imports `rpcServer`. Each runs `vyrn` in a shared
-terminal named `vyrn`. Profile samples the run's time and Memory records its
+server over a root module that imports `rpcServer`. Debug starts [`vyrn debug`](#vyrn-debug)
+on the file, as F5 does; each of the others runs `vyrn` in a shared terminal
+named `vyrn`. Profile samples the run's time and Memory records its
 blocks; each then opens the run in VS Code's own profile viewer, as a table
 whose rows open the source, and as a flame graph with the extension
 `ms-vscode.vscode-js-profile-flame`. The server adds a lens above each function that the
@@ -1024,7 +1142,9 @@ local is typed and no import is linked, so completion after a `.` analyses the
 line with a placeholder member name, and signature help on an open call
 analyses the line with the call closed. The editor underlines each diagnostic
 `play_check` returns, its own span or, without a column, its line's text, and
-shows its sentence on hover. `play_files` says what each tab of the project is:
+shows its sentence on hover. `play_lenses` says what stands above a line, and what a
+press acts on: `main` and each test run, a function or a type lists its references, and
+a theorem's verdict shows its first goal. `play_files` says what each tab of the project is:
 its kind, the name of its language and its icon. The last `languages` entry of
 the nearest `vyrn.json` that names the tab decides, as for the compiler, else
 the extensions `editor/vscode/package.json` registers. A `vyrn` tab is checked
@@ -1054,8 +1174,11 @@ generator whose module calls `moduleInterface`, `moduleCode`, `contractOf` or
 `codeAt` fails with a sentence naming the call, unless the lowering refuses its
 program, which is then what the page shows.
 A diagnostic in another tab names its file.
-A `languages` entry may name `"icon"`, a path to an svg relative to its manifest;
-the tab and its explorer row show it in the text colour.
+A `languages` entry may name `"icon"`, a path to an svg relative to its manifest,
+which stands wherever the page names a file that the entry reads. `FileIcon` draws
+it as an image, so a script in it does not run and an address in it does not load.
+It keeps its colours, and an svg that says `currentColor` takes the colour of the
+text around it.
 
 The templates are data: `site/play/templates.json` lists them in order, and each
 one's folder holds its files, `main.vyrn` among them, and the lines of its
@@ -1063,8 +1186,12 @@ standard input in `stdin.txt`. A template of one file opens as a file, a larger
 one as a folder. Every one is a corpus root, and
 `site/test/playtemplates.test.mjs` compiles each with `play.wasm`.
 
-The editor's commands are rows of `COMMANDS` in `site/public/play-edit.js`,
-which the keys, the toolbar buttons and the help panel read:
+The editor's commands are data too: `site/play/commands.json` holds each one's
+name, group, label, keys and where it applies. The page, the help panel and the
+command palette are rendered from it, and the keys are read from the rendered
+rows. A command's action is the function of the same name in
+`site/public/play-ide.js`, and a test fails for a row without one. These ask the
+compiler:
 
 | Command | Keys | What answers |
 | --- | --- | --- |
@@ -1074,6 +1201,22 @@ which the keys, the toolbar buttons and the help panel read:
 | Go to definition | F12, Ctrl+click | `play_definition`. A declaration of `std/` opens in a read-only tab, which the project does not hold |
 | Rename | F2 | `play_rename`, the edits `vyrn-lsp` makes, in every `.vyrn` tab |
 | Complete | Ctrl+Space | `play_complete` |
+
+`play_names` colours a name by what it resolves to: a function, a type, a
+parameter, a field or a `let mut` variable. It runs after a check, over the
+colours of `play_tokens`, and reads the semantic tokens `vyrn-lsp` serves. A
+file that does not lex keeps the colours of `play_tokens`.
+
+The row `play_files` returns for a tab carries `editing`, the VS Code language
+configuration of its language. The comment command, the bracket pairs, the
+closing bracket the editor types and the pair marked at the cursor all come from
+it, so a tab with no such file has none of them. Tab indents and Shift+Tab
+takes the indentation back. After Escape, the next Tab leaves the editor.
+
+The Changes pane compares each file with its text when it was opened from a
+template, a link or the disk, and takes back one change or a whole file.
+The explorer is a tree with the arrow keys, Home, End and a filter. A chain of
+folders that hold only one folder is one row.
 
 The Proof and cost pane shows `play_why`: the rows of `vyrn why --cost` for each
 function, the proof of each check the compiler removed, and at the cursor the
@@ -1130,9 +1273,9 @@ repository root and compares what it prints with the lines under it, where a lin
 refused. `site/site.von` holds the areas and their groups
 in order, the icons, the menu, the titles and descriptions of the pages written
 as components, the group of each `std` module, the address of the site, the
-install commands, and the addresses that moved. `site/editors.von`,
-`site/why.von` and `site/bench.von` hold the rows and the texts of those three
-pages. The sidebar, the pager, the search index, the page heads, the sitemap and the
+install commands, and the addresses that moved. `site/home.von`,
+`site/why.von` and `site/bench.von` hold the rows and the texts of those three pages. A
+refused program of the main page is `compiler/vyrn-cli/tests/check/main_page_<id>.vyrn`. The sidebar, the pager, the search index, the page heads, the sitemap and the
 Markdown copies are read from these files. `site/app/shape.vyrn` declares their
 types, so a missing field fails the build at its line.
 

@@ -1,27 +1,32 @@
 ---
 title: "A .vyx file"
-description: "One component in one file: a script of ordinary Vyrn, a template of markup, and styles that reach nothing else. The compiler checks all three while your program builds."
+description: "A component in one file: a script, a template and its styles, compiled to a function."
 group: "Writing components"
 order: 1
 ---
 
 ## Three sections {#sections}
 
-A `.vyx` file has a `<script>`, a `<template>` and a `<style>`, in this order. Only the template is required, and it has one root element.
-
 [PriceTag](../../demos/PriceTag.vyx)
 
-The script holds imports, types, constants and functions, and they stay private to the file. The `props` block says what a caller passes. The template becomes a function that returns a view, so calling a component costs what a function call costs.
+1. `props {` The values a caller passes. [Props, slots and events](/vyx/props.html) describes them.
+2. `fn shown(` Functions, types and imports are private to the file.
+3. `<template>` This section is required and has one root element. It is compiled to a function that returns the HTML tree.
+4. `<style>` Applies to the elements of this file.
+
+The script and the style can be left out. The order of the sections is fixed.
 
 ## Use it in a template {#use}
 
-A tag with a capital letter is a component. It names a `.vyx` file in the same folder, then one in the folders the page was given, such as a [kit](/vyx/using.html).
+A tag that starts with a capital letter is a component:
 
 [PriceList](../../demos/PriceList.vyx)
 
+`<PriceTag>` is the file `PriceTag.vyx` in the same folder. If there is none, the folders passed to the generator are searched, such as a [kit](/vyx/using.html).
+
 ## Use it from Vyrn {#call}
 
-[std/vyx](/docs/std/vyx.html) reads a folder while the program builds and writes one function per file. The name of the function is the name of the file with a small first letter.
+[std/vyx](/docs/std/vyx.html) generates one function for each file of a folder, named after the file with a lower-case first letter:
 
 ```vyrn
 import { components } from "std/vyx"
@@ -33,12 +38,12 @@ fn page() -> String {
 }
 ```
 
-A call from Vyrn passes every prop, in the order of the block.
+The arguments are the props in the order of the `props` block. All of them are required here, including those with a default.
 
 ## Pages and layouts {#pages}
 
-In a folder of routes each `.vyx` file is a page, `layout.vyx` wraps the pages beside and under it, and `error.vyx` is shown when a page fails. A page can export `head()` for its title and `data()` for what it needs before it renders. [Routes](/web/server.html) has the rest.
+In a folder of routes, each `.vyx` file is a page. [Pages and routes](/web/pages.html) describes the layout, the error page and the functions that a page can export.
 
 ## When something is wrong {#errors}
 
-A fault is reported at its line of the `.vyx` file: a tag that names no component, a missing prop, a value of the wrong type. `vyrn emit-gen` prints the module a program gets from its components.
+Errors are reported at their line in the `.vyx` file. Examples are a tag without a component, a missing prop and a value of the wrong type. `vyrn emit-gen` prints the Vyrn code generated from the components.

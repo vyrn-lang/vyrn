@@ -49,13 +49,13 @@ export type LinksToo = {}
 
 export type CrossSite = {}
 
-/// Which requests from another site send a cookie: none, a followed link
-/// alone, or all of them. A browser takes the last only where the cookie is
+/// Which requests from another site send a cookie: none, only a followed link, or all of
+/// them. A browser takes the last only if the cookie is
 /// `Secure`, so its line always says so.
 export type SameSite = SameSiteOnly | LinksToo | CrossSite
 
-/// A cookie a response sets. An empty `domain` is the host that sets it alone,
-/// and a `maxAge` of `None` ends it with the browser's session.
+/// A cookie a response sets. If `domain` is empty, only the host that set the cookie gets
+/// it, and a `maxAge` of `None` ends it with the browser's session.
 export type Cookie = {
     export name: HeaderName,
     export value: CookieValue,
@@ -68,8 +68,8 @@ export type Cookie = {
 }
 
 /// The cookie `name` for every path of this host, until the browser's session
-/// ends. No script reads it, only HTTPS and `localhost` carry it, and another
-/// site's request sends it where the user follows a link alone. Set a field
+/// ends. No script reads it, only HTTPS and `localhost` carry it, and a request from
+/// another site sends it only when the user follows a link. Set a field
 /// for anything else.
 export fn cookie(name: HeaderName, value: CookieValue) -> Cookie {
     return Cookie {
@@ -119,13 +119,13 @@ impl Cookie {
     }
 }
 
-/// The cookies `req` sends, each value as it was sent. Where a name repeats,
+/// The cookies `req` sends, each value as it was sent. If a name repeats,
 /// the first one stands: a browser sends the cookie of the longest path first.
 export fn cookies(req: Request) -> Map<String, String> {
     let mut out: Map<String, String> = [:]
     let sent = req.header("cookie") ?? ""
     for pair in sent.split(";") {
-        if let Some(at) = pair.indexOf("=") {
+        if let Some(at) = String.indexOf(pair, "=") {
             let name = pair.substring(0, at).trimAscii()
             if name != "" && !out.has(name) {
                 out[name] = pair.substring(at + 1, pair.byteLength).trimAscii()

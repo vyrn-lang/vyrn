@@ -52,9 +52,27 @@ a `consume` parameter always takes its argument, whatever the type.
 
 `x.copy()` makes an independent deep copy. It is the only copy of heap the
 language makes; no assignment, call or return copies heap on its own. A type
-can replace the structural copy with `impl Copy for T { fn copy(self) -> T }`.
+can say what its copy is with `impl Copy for T { fn copy(self) -> T }`.
+The copy of a value that holds a `T` calls it too, at any depth: in a field, an
+array, an `Option`, a map, a case of a union, or a value a closure keeps. A
+record that holds a `Slots` therefore copies to one whose `Slots` is a store of
+its own, and a handle of the original names nothing in it. A type that refers
+to itself, such as a tree, is copied like any other type, one call deeper at
+each level.
 A value that holds a type with a release and no `impl Copy`, such as a
-`Task<T>`, has no structural copy: the copy would release it twice.
+`Task<T>`, cannot be copied, because both copies would release it. The same
+holds where a copy is made for you: a closure that outlives its call, `m.keys()`
+and `for k in m`.
+
+Write an `impl Copy` that answers a value equal to its receiver. `parMap` and
+the other functions of `std/par` hand each job a copy where they run on workers
+and the value itself where they do not, so a copy that answers another value
+gives the two runs different results.
+
+The end of a value calls `release`, and the copy of a value calls the `copy` of
+its parts, with no call written. So neither may wait there: do what waits in a
+function that takes the value with `consume`, and write `await part.copy()` for
+a part whose copy waits.
 
 Every move diagnostic ends with a menu of `fix:` lines. `vyrn fix <file>`
 applies the one entry that is an edit, `.copy()`. It refuses the others,
@@ -87,13 +105,29 @@ A `modify` or `consume` argument is exclusive: no other argument of the same
 call may name it or a place overlapping it, because the callee could write or
 free the one and then read the other. Places compare by path. `f(p.a, p.b)`
 passes two fields apart; `f(p, p.a)`, `f(p.a, p.a)` and `f(p.a, p.a.b)` overlap.
-A `modify` argument is a `mut` binding or a field of one; an element is not a
-place it reaches. A `.copy()` is a fresh value, not a read: `f(x, x.copy())` is
+A `modify` argument is a `mut` binding, or a field or an element of one. Every
+element of an array is one path, so `f(xs[0], xs[1])` and `f(xs[0], xs)` overlap,
+whatever the indices are. A `.copy()` is a fresh value, not a read: `f(x, x.copy())` is
 accepted. So is a part that owns no heap, which the caller reads before the
 call: `f(xs, xs.length)`. The caller sees the callee's writes after the call
 returns. The receiver of a rebuilding builtin (`xs.copyFrom(xs)`) is put back,
 not consumed, and `xs.append(xs)` is refused, because `append` consumes its
 argument.
+
+A rebuilding builtin (`push`, `append`, `reserve`) hands its receiver's buffer
+to its result. `p.xs = p.xs.push(v)`, which `p.xs.push(v)` abbreviates, puts
+the result back into the place it came from, so the receiver may be any place,
+module state and a `modify` parameter included. Any other use of the result
+takes the receiver, as `consume` does: `let ys = xs.push(v)` and
+`p.a = p.b.push(v)` are refused where the body does not own the receiver or it
+is an element. Two index expressions name one element where they read alike and
+call nothing.
+
+Module state given to a `modify` parameter is exclusive for the whole call.
+With `let mut g`, `f(g)` and `f(g.xs)` are refused where `f`, or anything the
+call runs, reads or stores into `g` by its name. A host import may run any
+`export extern` function, so it counts as what those use. `g` counts whole:
+`f(g.a)` is refused where `f` reads `g.b`.
 
 A `consume` record parameter that the function returns on every path, changed
 only field by field, is the result. The function works in the caller's
@@ -112,6 +146,13 @@ holds: `take(consume p.name)` moves `p.name` and leaves `p` with a hole at
 is refused while the hole is open. A store into `p.name` fills the hole. An element is not a place a take reaches: `consume xs[0]` is
 refused. A part read as a statement, `p.name` or `xs[0].s`, takes nothing and
 leaves no hole.
+
+A `modify` parameter may be taken too, whole or in part, where a store gives
+its place a value again before the function ends: `let o = consume self`, then
+`self = grown(o)`. So a function can match on a value it changes and hand its
+parts on without a copy. Each way out needs the store: a `return`, a `?`, the
+end of the body, and an `await`, where a cancelled wait ends the function. A
+trap ends the program, and nothing reads the place after it.
 
 ## A result is owned, unless the signature lends it
 
@@ -160,11 +201,28 @@ consume s { .. }` takes `s`, and each binder is owned. A refutable `let`
 (`let Node(l, r) = t`) binds in the enclosing scope and traps when the
 variant does not match; its binders borrow as a `match` arm's do.
 
+An `if`, a `match` or a `??` may read a place on one side and make a value on
+the other: `(m[k] ?? []).length`, `for x in m[k] ?? []`, `if c { p } else {
+make() }`. The result is a borrow, as if both sides read a place. The function
+owns the made value: it releases the value where the block ends, or as soon as
+the expression is done if its result owns no memory, such as a number. Write
+`m[k].copy() ?? []` for a value to keep or change.
+
+`(m[k] ?? []).push(v)` copies nothing: the array leaves the map, or the default
+is made, and the grown array is stored back. The default runs only if the key
+is missing, so no code reads the entry while it is out.
+
 A value read out of a place is an alias of that place. `let a = b.xs[0]`
 followed by a store of `a`, or by `consume a.name`, is refused, because `b.xs`
 still owns the element. `let a = consume b.f` takes the field instead.
 So is `xs[0] = xs[1]`, even where the two indices are equal; the fix is
 `xs[1].copy()`.
+A change through such a name is refused too: after `let mut u = users[0]`, a
+store `u.age = 1`, or a call `birthday(u)` with a `modify` parameter, would
+change `users`. Write `let mut u = users[0].copy()` if the change is for `u`
+alone, and `users[0].age = 1` if it is for the array. A value that owns no
+memory, such as an `Int64` or a record of numbers, is copied by the `let`, so
+`u` may change.
 A `let mut` name that owns its value stays an owner: `s = xs[1]` stores a copy
 and releases the value `s` held.
 A store into a `modify` parameter name releases the value the slot held and
@@ -206,11 +264,22 @@ by one, without the declared release. Elsewhere both are refused: take the
 part out through a function of the type's module, or move the release onto the
 part.
 
+A union releases the value of the case it holds, by that case's own release if
+it has one. With `type Conn = Idle | Socket` and an `impl Owned for Socket`, a
+`Conn` that holds a `Socket` closes it wherever the `Conn` ends.
+
+A pattern on a value with its own release, or on a union with such a case,
+reads the value unless `consume` is written: `match open() { Socket(fd) => .. }`
+closes the socket after the `match`. `match consume s` and `let Socket { fd } =
+consume s` take it apart, so its release does not run, and only the module of
+`Socket` may write them.
+
 A release takes `self` apart: `consume self.field` takes a part, and one
 `match consume self` takes a union. Every other move of `self` is refused, and
 so is a closure that outlives its call and captures `self`, because a new owner
-would release it by calling this release. The caller frees the boxes of
-`self`'s payloads after the call.
+would release it by calling this release. The release owns `self`, so the end
+of its body releases every part it did not take, on every path. A part with a
+release of its own runs it then, after the body's own statements.
 
 `impl MustUse for T` gives `T` an obligation: its owner discharges it exactly
 once on every path, by passing it to a `consume` parameter, returning it, or
@@ -251,6 +320,152 @@ outside current again, and the resume swaps the region's back. Its closing
 brace, a `break`, a `continue` and a cancellation free its arena; a `return`
 hands its chunks to the arena outside, as a `return` out of any region carries
 its blocks out.
+
+## A region can use your own allocator
+
+`region in a { .. }` takes its memory from `a`. Everything allocated until the
+closing brace comes from there: strings, arrays, maps, and what called
+functions allocate.
+
+```vyrn
+import { print } from "std/io"
+import { Bump, Places, units } from "std/places"
+
+fn page(rows: Int64) -> String {
+    let mut out = ""
+    for i in 0..rows {
+        out = out + "<li>\{i}</li>"
+    }
+    return out
+}
+
+fn main() -> Int64 {
+    let mut memory = Bump.of(units(1000000))
+    for request in 1..4 {
+        region in memory {
+            print("\{page(request * 100).byteLength}")
+        }
+    }
+    return 0
+}
+```
+
+Each request has one million bytes at most. If one needs more, the program ends
+with `a region's allocator has no room for a block`.
+
+### Continue when a region is full
+
+Add an `else`, and the program goes on:
+
+```vyrn
+import { print } from "std/io"
+import { Bump, units } from "std/places"
+
+fn main() -> Int64 {
+    let mut memory = Bump.of(units(4000))
+    let mut names = ["Ada"]
+    region in memory {
+        let mut changed = names.copy()
+        for i in 0..1000 {
+            changed.push("guest \{i}")
+        }
+        names = changed
+    } else {
+        print("too many guests")
+    }
+    print("\{names.length}")
+    return 0
+}
+```
+
+This prints `too many guests` and `1`. If a block does not fit, the region stops
+where it is, its memory is freed, and the `else` runs. The `else` finds every
+variable from outside as it was before the region, so `names` has one name.
+
+To make that possible, the outside variable gets its new value only when the
+region ends. Such a region can do less than others:
+
+- It may assign an outside variable, but it may not change one in place, read
+  one after assigning it, pass one to a `modify` parameter or move one. Copy it
+  in the region, change the copy, and assign it at the end, as `changed` above.
+  The copy costs time and memory in proportion to its size, so the compiler
+  never makes it for you. Numbers and other values without heap memory have no
+  such limit.
+- It may not print, write files, use the network, wait, or store to module
+  state, because an `else` cannot undo that. It may read files, the clock and
+  module state. Do the rest after the region.
+- `return`, `?`, `break` and `continue` may not leave it. Set a variable, and
+  leave after the region.
+- Work given to `std/par` and `parallel` runs on one thread inside it.
+
+If a region without an `else` is full and stands inside one with an `else`, that
+outer `else` runs. Any other error, such as an index out of range, still ends the
+program.
+
+### Write your own allocator
+
+`std/places` has two allocators. `Bump` never reuses memory before the region
+ends. `FreeLists` uses freed blocks again. To write your own, implement
+`Places`:
+
+```vyrn
+import { print } from "std/io"
+import { Places } from "std/places"
+
+/// Places each block before the one before it.
+type Down = { size: Int64, low: Int64 }
+
+impl Places for Down {
+    fn room(self) -> Int64 {
+        return self.size
+    }
+
+    fn place(modify self, units: Int64) -> Option<Int64> {
+        if units > self.low {
+            return None
+        }
+        self.low = self.low - units
+        return Some(self.low)
+    }
+
+    fn free(modify self, at: Int64, units: Int64) {}
+
+    fn reset(modify self) {
+        self.low = self.size
+    }
+}
+
+fn main() -> Int64 {
+    let mut a = Down { size: 1000, low: 0 }
+    region in a {
+        let names = ["Ada", "Grace"]
+        print("\{names[0]} and \{names[1]}")
+    }
+    return 0
+}
+```
+
+An allocator chooses numbers, not addresses. The runtime owns the memory and
+checks each choice before it uses it. If a block would lie over one in use or
+outside the room, the program ends with a message, so a wrong allocator cannot
+damage another value.
+
+A value may leave its region. The region's memory is freed after the region has
+ended and the last value from it is freed. One small value you keep therefore
+holds all of that memory.
+
+- The allocator is a local variable or a `modify` parameter, and nothing inside
+  the region may use it.
+- The region may not hold an `await`.
+- The allocator's functions may not print, read files or have any other effect.
+  The error is at the function that does.
+- What an allocator allocates for itself comes from outside its own region. If
+  regions stand inside each other, that is the next region out, whose allocator
+  is asked too. If every `place` allocates, each region you add at least doubles
+  the work of the outermost one, so an allocator for nested regions should
+  allocate rarely or not at all, as `Bump` does.
+- A block costs more than one from the heap, because each asks your code. Use a
+  region to limit memory or to keep one job's memory apart, not for speed.
 
 ## The compiler places every release
 
@@ -336,6 +551,7 @@ one owner is not enough:
 | A `modify` argument read again in the same call | `` `a` is passed to `bump` as `modify` and read again in the same call `` |
 | A `consume` argument passed again in the same call | `` `x` is consumed by `g(..)`, and `x` is passed to the same call `` |
 | A whole use of a value with a hole | `` `p.name` was taken out of `p` here `` |
+| A `modify` parameter with no value where the function ends | `` `b.s` holds no value where the function ends `` |
 | A must-use value never disposed, or disposed twice | `` `s` is a `Stream<Int64>` and is never disposed `` |
 | A `break` out of a loop that owns must-use elements | `` `t` does not reach every element of `xs`: a `break` or a `return` leaves the rest undisposed `` |
 | A store over a held must-use value | `` `t` holds a must-use value, and a store over it would release it undisposed `` |
@@ -345,7 +561,10 @@ one owner is not enough:
 Each sentence is followed by `fix:` lines. `compiler/vyrn-cli/tests/all/refusals.rs`
 holds one minimal program per refusal and pins its whole sentence.
 
-Module state is not released at exit; it lives until the process ends.
+Module state is not released at exit; it lives until the process ends. An
+audited build releases it before its report: first the bindings whose release
+runs a declared `release`, then, once the tasks those releases forked have
+ended, the rest.
 
 ## The run-time layout
 
@@ -371,11 +590,11 @@ The target is wasm32. A pointer is 4 bytes.
 - A record's fields sit in descending alignment, then by name, whatever order
   its type declares (`in_layout_order` in `vyrn-codegen`). No field pads
   before another.
-- A `read` or `modify` aggregate argument is passed as its address. Only
-  module state that is an aggregate or owns heap can hold it during the call,
-  so the callee uses that address unless it may store into such state (`read`)
-  or read or store any module state (`modify`); then it copies the argument
-  in, and a `modify` one back out at return. A `consume` aggregate argument is
+- A `read` or `modify` aggregate argument is passed as its address, and the
+  callee uses it there. A `read` one is copied in where the callee may store
+  into module state that can hold it: an aggregate, or state that owns heap.
+  A `modify` argument of one word is loaded at entry and stored back at
+  return. A `consume` aggregate argument is
   used at its address: during the call only the callee touches it, because
   every call passes an out-pointer apart from it, and the caller never reads
   it after. An `export` or `gen` function with an aggregate result copies it.
@@ -411,6 +630,8 @@ Each rule has one home. The names below are the entry points.
   body; `kernel::placement` reports the releases it is missing.
   `Kernel::exclusive` states the exclusivity of a `modify` or `consume`
   argument, by path.
+- `vyrn-lower/src/effects.rs`: what a call may do. `Judged::lend_rules`
+  refuses a call that uses the module state it is given as `modify`.
 - `vyrn-lower/src/kernel/state.rs`: the linear judgment's `State` at one
   point of the walk, as layers over the state a branch forked from.
 - `vyrn-lower/src/typed.rs`: the typed judgment.

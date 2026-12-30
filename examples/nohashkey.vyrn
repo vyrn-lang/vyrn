@@ -1,5 +1,5 @@
-// Refused on purpose: a record key without `impl Hashable`.
-type Point = { x: Int64, y: Int64 }
+// Refused on purpose: a record key with a field that has no hash.
+type Point = { x: Int64, move: fn(Int64) -> Int64 }
 
 fn main() -> Int64 {
     let mut m: Map<Point, Int64> = [:]

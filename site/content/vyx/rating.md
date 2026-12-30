@@ -1,22 +1,22 @@
 ---
 title: "Rating"
-description: "A row of stars to answer with, which a form and a screen reader see as a group of radio buttons."
+description: "A row of stars to choose from, built from radio buttons."
 group: "Forms"
 order: 19
 ---
 
 ## Example {#example}
 
-The arrow keys move between the stars.
-
 [StayRating](../../demos/StayRating.vyx)
+
+The arrow keys move between the stars.
 
 ## What the stars mean {#labels}
 
-There is a star for each text in `labels`, and a screen reader says that text. Give your own, such as `["Poor", "Fair", "Good"]`, when the words say more than a number. The form sends the place of the star, counted from 1.
+There is one star for each text in `labels`, and a screen reader reads the text of the selected one. For words in place of numbers, pass a list such as `["Poor", "Fair", "Good"]`. The form sends the position of the star, starting at 1.
 
 ## Props {#props}
 
-A rating that starts at 0 has no answer yet.
+With `value` 0, no star is selected.
 
 [Rating](../../../std/uikit/Rating.vyx)

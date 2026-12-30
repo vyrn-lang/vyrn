@@ -335,6 +335,19 @@ rules! {
     UnionNotForwarded { protocol, ty, why }
         "`impl {protocol} for {ty}` writes no member, so each call would go to the \
         type `{ty}` holds, and {why}; write the members";
+    AnyNoProtocol { p } "`any {p}` names no protocol: `any` stands before a protocol, and there is no \
+        protocol `{p}`";
+    AnyInUnion { p }
+        "`any {p}` is no case of a union: a value of a type with an impl of `{p}` could be either"
+        fix "write `any {p}` alone, and `impl {p}` for the other types";
+    AnyUnfit { p, through, why }
+        "`any {p}` cannot be a type: {through}{why}, and a call on an `any {p}` does not \
+        know which type it holds"
+        fix "take a type parameter, `<T: {p}>`, where one type at a time is enough"
+        fix "declare a union of the types, `type U = A | B`, and match on it";
+    AnyHolds { p, why }
+        "`any {p}` cannot hold every value given to it: {why}"
+        fix "return what changes from a member that takes `self` or `consume self`";
     MethodMismatchesProtocol { head, protocol, want, got }
         "`{head}` does not match protocol `{protocol}`: it declares `{want}`, this \
         provides `{got}`";
@@ -345,6 +358,10 @@ rules! {
         "`{head}` takes a `{param}` in `{member}` that may do less than \
         `{protocol}.{member}` promises its caller: its `effects` clause lacks {less}"
         fix "add the missing effects, or leave the clause out to have the protocol's";
+    ImplStatesMore { head, protocol, member, more }
+        "`{head}` states effects of `{member}` that `{protocol}.{member}` rules out for its \
+        callers: {more}"
+        fix "take them out of the clause, or leave the clause out to have the protocol's";
     ImplMethodUndeclared { head, sig, protocol, fix }
         "`{head}` provides `{sig}`, which protocol `{protocol}` does not declare: \
         dispatch knows only a protocol's own method names, so this one is \
@@ -404,7 +421,8 @@ rules! {
         computes a new value is an ordinary `fn` returning `-> T`";
     OptionalProjectionSugarName { name }
         "`{name}` is dispatched by sugar that consumes a place unconditionally: \
-        an optional projection needs a name of its own";
+        an optional projection needs a name of its own. An index that may miss \
+        returns the entry of a map it holds: `return self.m[k]`";
     OptionalProjectionReadSelf { name }
         "optional projection `{name}` must take `read self`: the hit is a \
         borrow the `if let` arm reads, and nothing writes through a miss";
@@ -427,10 +445,6 @@ rules! {
         "`{key}` holds a float, and a `Map` key must hash and compare by equality: `NaN != NaN`, and `+0.0 == -0.0` would hash apart";
     MapKeyNeedsEq { key }
         "`{key}` owns heap or a payload, so a `Map` compares its keys through `impl Eq for {key}`, which it lacks";
-    ChainedProjectionUnresolved {}
-        "the inner projection's result is not a concrete named type \
-        here, so no engine can resolve the chain: bind the inner \
-        access with a `let`, then read through the binding";
     OptionalPlaceTested { name }
         "an optional place is tested for its hit: write \
         `if let Some(x) = ..{name}(..)`; the miss is the `else` arm";
@@ -478,7 +492,7 @@ rules! {
     DefaultNotTrailing { tp } "`{tp}` has no default, but an earlier parameter has one: defaults trail";
     ConstNotParam { name } "`{name}` in a constant is no constant parameter in scope";
     KindNotInteger { tp, kind }
-        "`{tp}` is bounded by `{kind}`, which is no integer type with a `where` clause";
+        "`{tp}` is bounded by `{kind}`, which is no protocol and no integer type with a `where` clause";
     ConstUnequal { want, got }
         "`{got}` is not `{want}`: their normal forms differ, and a type does not read facts";
     ConstOnlyUnderArithmetic { tp, name }
@@ -502,12 +516,22 @@ rules! {
     ValueConstructKind { name }
         "`{name}` takes a value of a protocol kind, whose associated type no signature names, so \
         it has no constructor: a `let` of the type checks a value";
+    FieldGrows { name, field, held, param }
+        "`{name}` has no end: field `{field}` holds `{held}`, so each `{name}` holds another one \
+        with a new argument in place of `{param}`";
+    TypeGrows { name, held, param }
+        "`{name}` has no end: it holds `{held}`, so each `{name}` holds another one with a new \
+        argument in place of `{param}`";
     TransformerBaseNotRecord {} "the transformer's base must be a record type";
     TransformerFieldMissing { k } "field `{k}` is not in the transformer's base record";
+    MergeTuple {}
+        "`Merge` joins two records by the names of their fields, and a tuple's parts have none";
     MergeNeedsRecords {} "`Merge` requires two record types";
     PartialNeedsRecord {} "`Partial` requires a record type";
     MapKeyNeedsHashable { key }
         "`{key}` can be a `Map` key once it declares the obligation: `impl Hashable for {key}`; equal values must return equal hashes";
+    MapKeyPart { key, part }
+        "`{key}` can be a `Map` key once every part of it can, and `{part}` inside it has no `Hashable`";
     MapKeyType { key }
         "a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or union with `impl Hashable`, found `{key}`";
     FnTypeTakesFn {} "a function type may not take another function value";
@@ -563,6 +587,10 @@ rules! {
         "`@{name}` writes `{other}`, which line {line} declares already";
     ValidatedBaseNotScalar { name }
         "`{name}` must have a scalar base (Int64, sized int, Float64, Bool, or String)";
+    AliasLoop { name } "`{name}` names itself, so it is no type: write the type it stands for";
+    AliasOfRule { name, base }
+        "`{name}` names `{base}`, which has a `where` of its own: use `{base}`, or write the \
+        base of `{base}` and a `where`";
     PredicateCalls { kind, name }
         "{kind} predicate for `{name}` may call only a `-> Bool` function of \
         its own module, passing its binds";
@@ -638,7 +666,7 @@ rules! {
         "`?` propagates a failure of `Unit`, which has no value to hand on, but \
         the function returns {ret}, whose failure carries one";
     MatchScrutinee { form, sty }
-        "`{form}` reads an Option, a Result, a union, an integer, a Bool or a String, found {sty}";
+        "`{form}` reads a union, a record, an integer, a Bool or a String, found {sty}";
     PatternLiteral { l, sty } "the literal {l} never matches a value of type {sty}";
     BlockArmAsValue {}
         "a `match` used as a value has single-expression arms; a block arm needs statement position";
@@ -647,6 +675,11 @@ rules! {
         "`??` works on an Option or a Result, not on {sty}: \
         `match` names the variant to fall back on";
     NotAVariant { vname, sty } "`{vname}` is not a variant of {sty}";
+    AnyMatched { ty, p }
+        "a pattern cannot ask which type a value of {ty} holds: any type with an impl of `{p}` \
+        may be in it"
+        fix "add a member to `{p}` that answers what the arms do"
+        fix "declare a union of the types, `type U = A | B`, and match on it";
     VariantNotImported { vname, ty, name, module }
         "`{vname}` is a variant of `{ty}`, which this module does not import: \
         add `import {{ {name} }} from \"{module}\"`";
@@ -656,6 +689,10 @@ rules! {
     PatternUnbound { name }
         "each side of `|` binds the same names: this one does not bind `{name}`, or the \
         first does not";
+    TupleRule { name }
+        "the parts of a tuple have no names for a rule to read: make `{name}` a record, \
+        `type {name} = {{ low: Int64, high: Int64 }} where low <= high`";
+    PatternNameTwice { name } "the pattern binds `{name}` twice, and a name holds one value";
     BinderIsVariant { name, ty }
         "`{name}` is a variant of {ty}, and a lone name here binds the payload: write \
         `{name}()` for the variant, or rename the binder";
@@ -668,13 +705,26 @@ rules! {
     PatternCases { count, limit }
         "these patterns stand for {count} cases, and the limit is {limit}: write an arm for \
         each variant and tell its payloads apart in a function of their own";
+    PatternOneValue { field, name, l }
+        "`{field}` is {l} in every `{name}`, so a pattern does not read it: leave it out";
+    PatternNoFields { name }
+        "`{name}`'s fields have no names here: write its patterns in order, `{name}(x)`";
+    PatternFieldTwice { field } "the pattern names the field `{field}` twice";
     PatternArity { vname, want, got }
         "variant `{vname}` has {want} payload(s), but the pattern binds {got}";
+    TupleArity { ty, want, got } "{ty} has {want} parts, and the pattern names {got}";
+    NotTuple { ty } "a pattern `(a, b)` takes a tuple apart, and this value is {ty}";
     IfNeedsElse {}
         "`if` used as an expression needs an `else` (every branch \
         must yield a value)";
     OtherCase { union, a, b }
         "write `{union}` as the type, which holds both {a} and {b}";
+    AnyOfParam { p, t }
+        "take `any {p}` here in place of `{t}`: only each call knows the type `{t}` stands for";
+    AnyByImpl { p, ty } "write `impl {p} for {ty}`: a type enters `any {p}` by its impl of `{p}`";
+    AnyInside { p, to }
+        "build the {to} from its values: a value enters `any {p}` by itself, never inside another";
+    AnyStays { p } "ask it through a member of `{p}`: an `any {p}` does not turn back into its type";
     ArmMismatch { form, rt, bty } "{form} have differing types: {rt} vs {bty}";
     ParamOperand { t, r } "cannot combine type parameter `{t}` with {r}";
     ParamTakes { t, sign, r, bound, assoc }
@@ -682,14 +732,18 @@ rules! {
     ParamNeedsBound { t, sign, bound } "`{sign}` on a `{t}` needs the bound `{t}: {bound}`";
     ParamLogic {} "`&&`/`||` need Bool operands";
     ParamMatch { t } "`=~` needs a String operand, not `{t}`";
-    SimdIntDivide {}
-        "`I32x4` has no `/`: no hardware has SIMD integer \
+    SimdIntDivide { ty }
+        "`{ty}` has no `/`: no hardware has SIMD integer \
         divide, so there is no instruction to emit. Read the lanes out \
-        and divide them, or use `F32x4`";
+        and divide them, or use float lanes";
     ConcatOperands { l, r } "`+` concatenates two Strings, found {l} and {r}";
     ArithOperands { l, r }
         "arithmetic needs matching numeric operands, \
         found {l} and {r}";
+    ArithMissing { l, r }
+        "arithmetic needs matching numeric operands, \
+        found {l} and {r}"
+        fix "give a value to use in place of `None`: `(a ?? 0) + b`, or `(m[k] ?? 0) += b` for an entry of a map";
     RangeEnds { l, r } "`a..b` counts between two integers of one type, found {l} and {r}";
     FloatRemainder { f } "no `%` on {f}; integer remainder only";
     RemainderOperands { l, r } "`%` needs matching integer operands, found {l} and {r}";
@@ -698,9 +752,18 @@ rules! {
         found {l} and {r}";
     EqualityOperands { l, r }
         "`==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found {l} and {r}";
+    EqualityPart { op, ty, part }
+        "`{op}` compares two values of {ty} by what they hold, and {part} inside them has no `Eq`";
     NeverEqual { cv, name, pred, verdict }
         "a `{name}` is never {cv} (predicate `where {pred}` is false), so this comparison is \
         always `{verdict}`";
+    AnyCompared { op, ty, p, role, member }
+        "`{op}` has no meaning for two values of {ty}: each may hold a value of another type, \
+        and `{p}` does not say how they compare"
+        fix "compare what `{p}` declares, `{member}`"
+        fix "write `impl {role} for {ty}`, whose member reads both values through `{p}`"
+        fix "declare a union of the types, `type U = A | B`, with an `impl {role}`, where you know \
+        them all";
     LogicOperands { l, r } "`&&`/`||` needs Bool operands, found {l} and {r}";
     BitwiseMismatch { l, r }
         "bitwise operators need matching integer operands, \
@@ -709,30 +772,42 @@ rules! {
     MatchOperands { l, r } "`=~` needs a String and a pattern, found {l} and {r}";
     LaneType { what, lane, t } "{what} takes {lane} lanes, found {t}";
     LaneCount { what, lanes, got } "`{what}(..)` takes {lanes} lanes, got {got}";
-    SplatArity { what, got } "`{what}.splat(..)` takes 1 argument, got {got}";
+    VectorShape { ty }
+        "`{ty}` is no vector: the lanes of a vector are numbers that fill 16, 32 or 64 bytes \
+        together, such as `Simd<Float32, 4>`, and a mask `Simd<Bool, N>` has 2, 4, 8, 16, 32 or \
+        64 lanes";
+    LaneRule { ty, lane }
+        "`{ty}` is no vector: `{lane}` has a `where`, and a lane has none, so use the number type \
+        that `{lane}` is based on";
+    VectorUnsized { op }
+        "nothing here gives the vector's type: write it, as in `Simd<Float32, 4>.{op}(..)`";
     LaneArity { got } "`lane` takes a vector and a lane index, got {got} argument(s)";
     LaneReceiver { other }
         "`lane` must be called on a vector or a mask \
         (e.g. `v.lane(0)`), found {other}";
-    LaneIndex { max }
-        "a lane index must be a compile-time constant in 0..{max} \
-        (that is what makes `lane` total: there is no bounds check to fall back on)";
+    LaneIndex { max } "a lane index must be in 0..={max}";
+    LaneIndexType { t } "a lane index must be an Int64, found {t}";
     ReplaceLaneArity { got }
         "`replaceLane` takes a lane index and a value \
         (it is `v.replaceLane(k, x)`), got {got} argument(s)";
     ReplaceLaneReceiver { v }
         "`replaceLane` must be called on a vector \
         (e.g. `v.replaceLane(0, x)`), found {v}";
-    ReplaceLaneIndex { max }
-        "a lane index must be a compile-time constant in 0..{max} \
-        (that is what makes `replaceLane` total: there is no bounds check \
-        to fall back on)";
     MaskArity { what, got }
         "`{what}` takes no arguments (it is `m.{what}()`), \
         got {got}";
     MaskReceiver { what, m }
         "`{what}` must be called on a mask \
         (e.g. `(a < b).{what}()`), found {m}";
+    TotalArity { got } "`total` takes no arguments (it is `v.total()`), got {got}";
+    TotalReceiver { v }
+        "`total` must be called on a vector of numbers (e.g. `v.total()`), found {v}";
+    SelectArity { got }
+        "`select` takes the two vectors it picks lanes from \
+        (it is `m.select(a, b)`), got {got} argument(s)";
+    SelectReceiver { m }
+        "`select` must be called on a mask (e.g. `(a < b).select(a, b)`), found {m}";
+    SelectOperand { n, t } "`select` on {n} lanes takes two vectors of {n} numbers, found {t}";
     VectorOpArity { what, op, want, got } "`{what}.{op}(..)` takes {want} arguments, got {got}";
     VectorStoreTarget { what }
         "`{what}.store` needs an array binding as its first \
@@ -776,6 +851,9 @@ rules! {
     UnaryOperand { what, admits, t } "`{what}` needs {admits}, found {t}";
     BytesOffsets { n } "`bytes` needs Int64 offsets, found {n}";
     PushReceiver { other } "`push` needs an Array as its first argument, found {other}";
+    PushMissing { place, other }
+        "`push` needs an Array, and `{place}[..]` is {other}, because the key may be missing"
+        fix "`({place}[..] ?? []).push(..)` adds the key with an empty array if it is missing";
     ArrayOpValue { op, v, elem } "`{op}` value is {v} but the array holds {elem}";
     MapKeyMismatch { key, k } "the map is keyed by {key}, but the key here is {k}";
     IndexReceiver { other } "indexing needs an Array or String, found {other}";
@@ -790,14 +868,10 @@ rules! {
     ArrayOpIndex { op, i } "`{op}` index must be an Int64, found {i}";
     ToArrayReceiver { other } "`toArray` needs a SmallArray, found {other}";
     CopyOwned { owned }
-        "`copy` cannot copy `{owned}`: it has a release and no `impl Copy`, so a \
-        field-by-field copy would release it twice"
+        "this copies a value of `{owned}`, which has a release and no `impl Copy`, so \
+        both copies would release it"
         fix "copy the parts you need; a type's own module may declare what a copy means \
         with `impl Copy`";
-    CopyRecursive { name }
-        "`copy` cannot copy `{name}`: it refers to itself, so a \
-        structural copy has no bottom to stop at. Write a recursive function that \
-        copies it one variant at a time, and declare it with `impl Copy for {name}`";
     MapOpReceiver { op, other } "`{op}` needs a Map as its receiver, found {other}";
     MapOpArity { op } "`{op}` takes 1 argument (a key)";
     MapRemoveReceiver {} "`remove` needs a plain map variable as its receiver";
@@ -866,6 +940,9 @@ rules! {
     ArgNotFn { callee, arg, vn }
         "`{callee}` argument {arg} expects a function; `{vn}` is \
         neither a lambda nor a known function";
+    LambdaTuple { got, ty, names }
+        "this lambda takes {got} parameters, and it is passed one tuple, {ty}: write \
+        `(({names})) -> ..` to name the parts";
     LambdaArity { got, exp, want }
         "this lambda takes {got} parameter(s), but the expected \
         function type `{exp}` takes {want}";
@@ -984,6 +1061,10 @@ rules! {
         "the result clause of `{name}` keeps every key of `{state}`, and a write \
         of `{state}` before this return may add or drop one: only a write \
         whose callee keeps every key, or one at a key `{state}` holds, keeps them";
+    CarryUnshown { name, says }
+        "the result clause of `{name}` states `{says}` for every `j`, and this \
+        return does not show it: a call whose clause states it, or a `for` over \
+        every key that ends each turn with it, does";
     FactUnproved { why }
         "the logic kernel accepts no proof of a fact the judgment derives here: {why}";
     ResultFactBroken { name, word, order, write, at }
@@ -1016,7 +1097,7 @@ rules! {
         over `Int64`, joined by `&&` and `||` and negated by `!`";
     OldOutside {}
         "`old(e)` is the value of `e` where a call starts, so only a result clause \
-        names it";
+        names it, and a loop's rule where a call takes `old(xs)` of a `modify` parameter";
     MeasureForm { line }
         "the loop on line {line} states at most one measure, `decreases(m)` with `m` an \
         `Int64` sum of its names and integer literals";
@@ -1054,6 +1135,14 @@ rules! {
     AwaitMissing { callee }
         "`{callee}` waits, and its call has no `await` or `fork`"
         fix "write `await` to wait for it here, or `fork` to run it in a task of its own";
+    ReleaseWaits { callee }
+        "`{callee}` waits, and the end of the value calls it, where no `await` can stand"
+        fix "do what waits in a function that takes the value with `consume`, `await` that \
+        call where the value ends, and keep in `release` only what does not wait";
+    CopyWaits { callee }
+        "`{callee}` waits, and the copy of a value that holds one calls it, where no \
+        `await` can stand"
+        fix "write `await part.copy()` for that part and build the value from the copies";
     AwaitMissingValue { callee }
         "`{callee}` waits, and its call has no `await`"
         fix "write `await` before the call";
@@ -1068,6 +1157,19 @@ rules! {
         fix "fork a function that takes no function value, or `await` the call here";
     ForkInRegion {}
         "`fork` cannot start a task inside a `region`: the task may outlive the region's arena";
+    RegionAllocator {}
+        "`region in` takes a local variable declared with `let mut`, or a `modify` parameter"
+        fix "store the allocator in a `let mut` before the region";
+    RegionAllocatorScalar { name, ty }
+        "`{name}` is the allocator of a `region`, and its type `{ty}` is no record or union"
+        fix "keep the value in a field of a record that implements `Places`";
+    RegionUsesAllocator { name }
+        "`{name}` is the allocator of the enclosing `region`, so nothing in the region may \
+        use it";
+    AwaitInRegion {}
+        "`await` may not stand inside a `region in`: another task would allocate from this \
+        region's allocator"
+        fix "wait before the region, or after it";
     ForkScopedResult { ty }
         "`fork` cannot start a call that answers `{ty}`, which holds a `Scoped` value"
         fix "discharge the scoped value inside the call, and return what it gave";
@@ -1084,6 +1186,55 @@ rules! {
         given here also has {over}{why}"
         fix "do that work before or after the call, or give a parameter passed on here an \
         `effects` clause of its own";
+    LaneApart { window, why }
+        "two turns of this loop may meet at one element: a turn has {window} to itself, and \
+        this index may be outside it: {why}"
+        fix "index by the loop's variable, read from an array the loop does not write, or only \
+        add to its elements";
+    LaneStore { name }
+        "a turn of this loop writes `{name}`, which every other turn shares: a turn may \
+        write only its own elements of an array from outside the loop, or an integer that \
+        the turns only add to, or only join by one of `&`, `|` and `^`, and do not read";
+    LaneClaimed { name }
+        "a turn of this loop replaces an element of `{name}` that owns memory, and another turn \
+        may replace the same one"
+        fix "store numbers or records of numbers, and make the rest from them after the loop";
+    LaneWhole { name }
+        "a turn of this loop reads `{name}` whole, and other turns write its elements"
+        fix "read its elements by the loop's variable, or copy the array before the loop";
+    LaneElement { name, array }
+        "a turn of this loop reads `{name}`, a name from before the loop for `{array}` or a part of \
+        it, and other turns write elements of `{array}`"
+        fix "copy what the turns read before the loop, or read it in the turn by the loop's variable";
+    LaneLeaves { what }
+        "`{what}` may not leave a loop whose turns run at once: the other turns run to their end";
+    LaneEffects { most, over, why }
+        "the turns of this `parallel` loop run at once, so their effects are at most {most}, and a turn \
+        also has {over}{why}"
+        fix "do that work before or after the loop";
+    ElseLeaves { what }
+        "`{what}` may not leave a region with an `else`: what the region changed is kept only where \
+        it ends"
+        fix "set a variable in the region, and leave after it";
+    ElseChanges { name }
+        "a region with an `else` may not change `{name}` in place, or read it after assigning it, \
+        because the `else` finds it as it was before the region"
+        fix "change a copy in the region, and assign it: `let mut changed = {name}.copy()`, and at \
+        the end `{name} = changed`";
+    ElseTakes { name }
+        "a region with an `else` may not take `{name}` from outside it, because the `else` finds it \
+        as it was before the region"
+        fix "take `{name}.copy()`, or move `{name}` after the region";
+    ElseEffects { over, why }
+        "a `region` with an `else` may only do what the `else` can undo, and this one has {over}{why}"
+        fix "do that work before or after the region";
+    EffectsOverClause { name, most, over, why }
+        "`{name}` states effects of at most {most}, and its body also has {over}{why}"
+        fix "move that work out of `{name}`, or add the missing effects to its clause";
+    EffectsOverMember { name, protocol, member, most, over, why }
+        "`{protocol}.{member}` has effects of at most {most} in every impl, and `{name}` also has \
+        {over}{why}"
+        fix "move that work out of `{name}`";
     EffectsOfNoFn { name, param }
         "the `effects` clause of parameter `{param}` of `{name}` bounds a function, and \
         its type is no `fn` type";
@@ -1096,6 +1247,10 @@ rules! {
     ModifyTemporary { fname, arg }
         "`{fname}` argument {arg} is `modify`; pass a mutable \
         variable, not a temporary";
+    ModifyEntry { root }
+        "a call cannot change an entry of the map in `{root}` where it lies, because the \
+        key may be missing"
+        fix "change a copy of the value, and store it with `[key] = ..`";
     RefinedHandoff { fname, arg, aty, pty }
         "`{fname}` argument {arg} takes {pty} to write, and a write could break the rule of \
         `{aty}`"
@@ -1142,6 +1297,9 @@ rules! {
     NeedsShowImpl { shown, found, key }
         "`{shown}` needs a number, Bool, or String, found {found}: say how it \
         renders with `impl Show for {key}`";
+    NeedsShowHidden { shown, found, key }
+        "`{shown}` needs a number, Bool, or String, found {found}: `{key}` has a private field, so \
+        write an `impl Show for {key} {{}}` in its own module, or one with a `toString` here";
     LambdaAssignsCapture { name, line }
         "a lambda captures by read; it cannot assign to the captured \
         binding `{name}` (line {line})";
@@ -1162,6 +1320,11 @@ rules! {
         same call: a `modify` borrow is exclusive"
         fix "`{root}.copy()` for the second argument"
         fix "or split the call so the two accesses do not overlap";
+    StateLent { state, callee, user }
+        "`{callee}` is given `{state}` as `modify`, and {user} uses `{state}` during the \
+        call: a `modify` borrow is exclusive"
+        fix "use the parameter of `{callee}` in place of `{state}`"
+        fix "or take the parameter away and write `{state}` by its name";
     UnterminatedString {} "unterminated string literal";
     UnterminatedEscape {} "unterminated escape in string";
     UnterminatedInterpString {} "unterminated string in interpolation";
@@ -1262,11 +1425,13 @@ rules! {
         "a `forall` stands only as a frame conjunct of a result clause: \
         `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or \
         `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a \
-        parameter and `s` a `modify` parameter";
+        parameter and `s` a `modify` parameter, or as what the result has at \
+        each key of an argument, `forall j: K, f(s, j) ==> g(value, j)`";
     BoundedForm {}
         "a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a \
         conjunct of a loop invariant or a result clause, guarded by `value ==>` or \
-        `!value ==>` where the result is a `Bool`, and `P` is a conjunction of \
+        `!value ==>` where the result is a `Bool`, or by `value == N ==>` where \
+        `N` is a variant of it, as `None` is of an `Option`, and `P` is a conjunction of \
         comparisons of `Int64` sums and of calls that answer `Bool`, negated or not, \
         whose arguments are names and elements `xs[k]`, `xs[k + 1]` or `xs[k - 1]`";
     FrameOfBody { name }
@@ -1294,6 +1459,7 @@ rules! {
         may state a theorem the logic takes with no proof"
         fix "prove `{name}`: `theorem {name}(..) where .. {{ tactics }}`";
     UnknownEffect { name, word } "`{word}` in the `effects` of `{name}` names no effect";
+    SimdNeedsCount {} "`Simd` needs its number of lanes: `Simd<Float32, 4>`";
     SmallArrayNeedsCapacity {}
         "`SmallArray<T, N>` needs an inline capacity, e.g. \
         `SmallArray<Int64, 16>`";
@@ -1308,6 +1474,9 @@ rules! {
     LetMutPattern { variant }
         "`let mut {variant}(..)`: a pattern binder is a borrow of the \
         scrutinee's payload; bind it, then `copy()` what you mutate";
+    LetMutTuple {}
+        "a pattern binds names that do not change: write `let (a, b) = ..`, then \
+        `let mut` for the one you change";
     LetAlternatives {}
         "a `let` pattern takes no `|`: the rest of the block is its one body, so ask with \
         `if let` or `match`";
@@ -1328,7 +1497,8 @@ rules! {
         would silently do nothing. Its receiver must be an \
         assignable place: a variable (`xs.push(v)`), or a \
         record field or an array element of one (`r.xs.push(v)`, \
-        `a[i].xs.push(v)`), not a temporary.";
+        `a[i].xs.push(v)`), not a temporary. \
+        An entry of a map takes a default: `(m[k] ?? []).push(v)`.";
     UnexpectedToken { found } "unexpected token in expression: {found}";
     InInterpolation { detail } "in interpolation: {detail}";
     InterpolationTrailing { src } "unexpected tokens after interpolation expression `{src}`";
@@ -1637,6 +1807,8 @@ rules! {
         "`{s}` may not be moved out of its `release`: a new owner would release it again"
         fix "`match consume {s}` or `consume {s}.field` takes it apart";
     CopyToOwn { s } "`{s}.copy()` if the value should own it";
+    CopyToChange { src, s } "`{src}.copy()` if the change is for `{s}` alone";
+    ChangePlace { src } "change `{src}` itself if the change is meant for it";
     CopyForCaller { s } "`{s}.copy()` if the caller needs its own value";
     CopyForJs { s } "`{s}.copy()`: an `export extern fn` owns its result";
     CopyFromJs { s }
@@ -1669,6 +1841,10 @@ rules! {
         "`{s}` is read out of `{src}` here: a place that owns it\nline {here}: ... and {by} \
         takes `{s}`, so `{s}` must be a value of its own"
         fix "`{src}.copy()` if `{s}` should own what {by} rebuilds";
+    // A name read out of a place, which a store or a `modify` call changes.
+    WrittenAlias { s, src, here, by }
+        "`{s}` is read out of `{src}` here: a place that owns it\nline {here}: ... and {by} \
+        changes `{s}`, so `{s}` must be a value of its own";
     DroppedBorrow { s, kind } "`{s}` may not be dropped: it is {kind}"
         fix "`consume` the place where `{s}` is bound, so `{s}` takes the value rather than \
             naming it"
@@ -1691,6 +1867,10 @@ rules! {
         place to leave a hole in"
         fix "drop the `consume`: the value is already owned";
     ConsumedBorrow { root, what } "`{root}` may not be consumed: it is {what}";
+    ModifyLeftEmpty { s, at }
+        "`{s}` holds no value where {at}: `consume` took it, and the caller reads the place \
+        of a `modify` parameter after the call"
+        fix "store a value into `{s}` first";
     // A declared release takes its value whole, so only the module that
     // declares the type takes one apart.
     TakenApart { what, t }
@@ -1773,6 +1953,7 @@ rules! {
         is lowered element by element into one call frame, so its length is a compile-time \
         cost on both backends\n  note: a table this long belongs in a file the program \
         reads, not in the program";
+    AtInstance { call, name } "`{call}` makes this type: give `{name}` another argument";
     InlineTooLarge { name, bytes, ty, max }
         "`{name}` needs {bytes} bytes of stack for one `{ty}`, past the frame limit of {max}\n  \
         note: a value this big belongs on the heap, as an `Array<T>`";
@@ -1809,6 +1990,11 @@ rules! {
     SchemaOfParam { name, t }
         "`{name}` reads the declaration of its type, and `{t}` is a type parameter; write the type \
         itself";
+    AnyUncoded { shown, p, ty }
+        "`{shown}` has no JSON for {ty}: an `any {p}` may hold a value of any type with an `impl \
+        {p}`, and JSON cannot say which"
+        fix "write a record of what `{p}` answers"
+        fix "declare a union of the types, `type U = A | B`, whose JSON names each";
     NotCodable { shown, off } "`{shown}` cannot decode into `{off}` (not a codable type)";
     LambdaArgArity { got, callee, n, want }
         "this lambda takes {got} parameter(s), but `{callee}` argument {n} expects {want}";
@@ -1836,6 +2022,13 @@ rules! {
     BindUnit { name } "cannot bind `{name}` to a Unit value";
     AssignMismatch { name, to, vty } "`{name}` is {to} but assigned {vty}";
     ReturnMismatch { ret, vty } "return type mismatch: expected {ret}, found {vty}";
+    ForOverLanes { t }
+        "`for` runs its turns one after another, and {t} gives turns that may run at once"
+        fix "write `parallel i in ..`";
+    ParallelNeedsLanes { t }
+        "`parallel` needs a type that implements `Lanes`, such as what `lanes(n)` of a device \
+        gives, found {t}"
+        fix "write `for` if the turns run one after another";
     ForNeedsIterable { t }
         "`for` needs an Array, a String, a Map, or a type that declares `impl Iterate` (a `size` \
         method and an `nth` projection, `fn nth(read self, ..) -> read T`), found {t}";

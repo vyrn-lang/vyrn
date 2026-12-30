@@ -1,0 +1,74 @@
+{
+  "names": ["vyx"],
+  "files": ["vyx"],
+  "start": "markup",
+  "contexts": {
+    "markup": {
+      "plain": true,
+      "rules": [
+        { "text": "<!--", "to": "comment" },
+        { "text": "<!", "paint": "keyword", "when": "letter", "to": "tag" },
+        { "text": "</", "when": "letter", "name": "tag", "to": "close" },
+        { "text": "<", "when": "letter", "name": "tag", "to": "tag" },
+        { "text": "<script", "paint": "tag", "when": "word", "to": "script" },
+        { "text": "<style", "paint": "tag", "when": "word", "to": "style" },
+        { "text": "{{", "paint": "mark", "to": "hole" }
+      ]
+    },
+    "comment": { "paint": "comment", "rules": [{"text": "-->", "back": true}] },
+    "tag": {
+      "named": "attribute",
+      "capital": "type",
+      "names": "-:.@#",
+      "rules": [
+        { "text": "/>", "back": true },
+        { "text": ">", "back": true },
+        { "text": "\"", "to": "value" },
+        { "text": "'", "to": "value1" },
+        { "text": ":", "when": "letter", "name": "keyword", "to": "bound", "paint": "keyword" },
+        { "text": "@", "when": "letter", "name": "keyword", "to": "bound", "paint": "keyword" },
+        { "text": "v-", "when": "letter", "name": "keyword", "to": "bound", "paint": "keyword" }
+      ]
+    },
+    "close": { "named": "tag", "capital": "type", "names": "-:.", "rules": [{"text": ">", "back": true}] },
+    "script": {
+      "like": "tag",
+      "rules": [
+        { "text": "/>", "back": true },
+        { "text": ">", "back": true, "to": "code" }
+      ]
+    },
+    "style": {
+      "like": "tag",
+      "rules": [
+        { "text": "/>", "back": true },
+        { "text": ">", "back": true, "to": "rules" }
+      ]
+    },
+    "code": {
+      "like": "vyrn/code",
+      "words": { "keyword": "props" },
+      "rules": [
+        { "text": "</script", "back": true, "through": true, "paint": "tag", "to": "close" }
+      ]
+    },
+    "rules": {
+      "like": "css/code",
+      "rules": [
+        { "text": "</style", "back": true, "through": true, "paint": "tag", "to": "close" }
+      ]
+    },
+    "value": { "paint": "string", "rules": [{"text": "\"", "back": true}] },
+    "value1": { "paint": "string", "rules": [{"text": "'", "back": true}] },
+    "hole": { "like": "vyrn/code", "rules": [{"text": "}}", "paint": "mark", "back": true}] },
+    "bound": {
+      "once": true,
+      "rules": [
+        { "text": "=\"", "back": true, "to": "live" },
+        { "text": "='", "back": true, "to": "live1" }
+      ]
+    },
+    "live": { "like": "vyrn/code", "rules": [{"text": "\"", "back": true}] },
+    "live1": { "like": "vyrn/code", "rules": [{"text": "'", "back": true}] }
+  }
+}

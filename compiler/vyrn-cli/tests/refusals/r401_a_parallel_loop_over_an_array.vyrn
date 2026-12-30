@@ -1,0 +1,9 @@
+// Only a device says which turns may run at once.
+
+fn main() -> Int64 {
+    let mut n = 0
+    parallel x in [1, 2, 3] {
+        n = x
+    }
+    return n
+}

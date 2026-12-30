@@ -679,12 +679,13 @@ fn a_handed_over_slot_keeps_what_the_call_reads_and_the_result() {
 }
 
 /// Module state that may hold an argument, and a callee for each way it can change under the
-/// argument: a store, a store two calls down, one through a function value, one in one generic
-/// instance, and a read of the module state a `modify` argument is.
+/// argument: a store, a store two calls down, one through a function value and one in one generic
+/// instance. `renamed` writes module state through its `modify` parameter.
 const ALIASED: &str = r#"type P = { a: Int64, b: Int64 }
 
 let mut g: P = P { a: 1, b: 2 }
-let mut xs: Array<Int64> = [1, 2, 3]
+let mut names: Array<String> = ["a".copy()]
+let mut turns: Int64 = 0
 
 protocol Note {
     fn note(read self)
@@ -712,8 +713,10 @@ fn mid() {
     bump()
 }
 
-fn peek() -> Int64 {
-    return g.a
+fn renamed(x: modify Array<String>) -> Int64 {
+    turns = turns + 1
+    x.push("b\{turns}")
+    return x.length
 }
 
 fn direct(x: P) -> Int64 {
@@ -736,27 +739,18 @@ fn noted<T: Note>(x: P, t: T) -> Int64 {
     return x.a
 }
 
-fn modified(x: modify P) -> Int64 {
-    x.a = x.a + 1000
-    return peek()
-}
-
-fn grown(x: modify Array<Int64>) -> Int64 {
-    x.push(9)
-    return xs.length
-}
-
 fn main() -> Int64 {
     print("\{direct(g)} \{twoDown(g)} \{through(g, calm)} \{through(g, bump)}")
-    print("\{noted(g, true)} \{noted(g, 100)} \{modified(g)} \{g.a}")
-    print("\{grown(xs)} \{xs.length}")
+    print("\{noted(g, true)} \{noted(g, 100)} \{g.a}")
+    print("\{renamed(names)} \{renamed(names)} \{names[2]}")
     return 0
 }
 import { print } from "std/io"
 "#;
 
-/// An argument module state may hold is copied in when the callee may store into that state, or,
-/// for `modify`, read it: each callee prints what the copy prints, under the free audit.
+/// An argument module state may hold is copied in when the callee may store into that state:
+/// each callee prints what the copy prints, under the free audit. A `modify` one is written where
+/// it lies, though the callee stores into other module state.
 #[test]
 fn an_argument_module_state_may_hold_keeps_its_entry_copy() {
     let dir = scratch("aliased");
@@ -773,10 +767,7 @@ fn an_argument_module_state_may_hold_keeps_its_entry_copy() {
             out.status.code(),
             String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
         ),
-        (
-            Some(0),
-            "1 101 201 201\n301 301 401 1401\n3 4\n".to_string()
-        ),
+        (Some(0), "1 101 201 201\n301 301 401\n2 3 b2\n".to_string()),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -1178,6 +1169,83 @@ fn main() -> Int64 {
     );
 }
 
+/// A record or tuple pattern over module state, an element of it and a field of
+/// an element reads the place: the same call reads the same values again, and
+/// the free audit finds nothing released twice.
+#[test]
+fn a_pattern_over_module_state_leaves_it_whole() {
+    let dir = scratch("pattern-state");
+    let file = dir.join("s.vyrn");
+    std::fs::write(
+        &file,
+        r#"import { print } from "std/io"
+
+type Pair = { a: String, b: Array<String> }
+type Row = { p: Pair, t: (String, Int64) }
+
+let mut one: Pair = Pair { a: "", b: [] }
+let mut rows: Array<Row> = []
+
+fn pair(s: String) -> Pair {
+    return Pair { a: "a\{s}", b: ["b\{s}"] }
+}
+
+fn row(s: String) -> Row {
+    return Row { p: pair(s), t: ("t\{s}", 7) }
+}
+
+fn show(i: Int64) {
+    let Pair { a, b } = one
+    let Row { p: Pair { a: c, b: d }, t: (s, n) } = rows[i]
+    let (u, _) = rows[i].t
+    print("\{a} \{b[0]} \{c} \{d[0]} \{s} \{n} \{u}")
+    match rows[i].p {
+        Pair { a: e, b: f } => print("\{e} \{f[0]}")
+    }
+}
+
+fn swap(i: Int64) {
+    let Pair { a, b } = rows[i].p.copy()
+    let (s, n) = rows[i].t.copy()
+    rows[i] = row("9")
+    one = Pair { a: a, b: b }
+    rows[0].t = (s, n + 1)
+}
+
+fn main() -> Int64 {
+    one = pair("1")
+    rows = [row("2"), row("3")]
+    show(1)
+    show(1)
+    swap(1)
+    show(0)
+    show(1)
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out = vyrn()
+        .arg("run")
+        .arg(&file)
+        .env("VYRN_LEAK_CHECK", "1")
+        .output()
+        .expect("vyrn run");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        (out.status.code(), text.as_ref(), err.as_ref()),
+        (
+            Some(0),
+            "a1 b1 a3 b3 t3 7 t3\na3 b3\n\
+             a1 b1 a3 b3 t3 7 t3\na3 b3\n\
+             a3 b3 a2 b2 t3 8 t3\na2 b2\n\
+             a3 b3 a9 b9 t9 7 t9\na9 b9\n",
+            ""
+        )
+    );
+}
+
 /// `?` on a binding hands on a record or a union the binding holds, before the
 /// binding's release frees it.
 #[test]
@@ -1444,6 +1512,144 @@ fn main() -> Int64 {
             Some(0),
             "ok 1!\no1+ 2\nsaw fine 1\nfine 1\nin fine 1\nfine 1,fine 1\n\
              2 r3 s3 v3\nnone\nsaw why 3\nno: why 3\nno: why 3\nno: why 3\n",
+            ""
+        )
+    );
+}
+
+/// A generic parameter of a record type written in place binds by the fields of
+/// the argument, whatever its name and its other fields, and so does a payload.
+#[test]
+fn a_generic_record_parameter_binds_by_the_fields_of_the_argument() {
+    let dir = scratch("record-parameter");
+    let file = dir.join("s.vyrn");
+    std::fs::write(
+        &file,
+        r##"import { print } from "std/io"
+type Box<T> = { value: T }
+type Two<T> = { tag: String, value: T }
+type Deep<T> = { box: Box<T>, value: Array<T> }
+type W<T> = { value: { v: T } }
+type Empty = {}
+type Wrap<T> = Empty | W<T>
+type Name = { n: Bool, v: String }
+fn said<T: Show>(x: Wrap<T>) -> String { return match x { Empty => "none", W(c) => "\{c.v}" } }
+fn both<T: Copy, U: Show>(b: { value: Array<T> }, c: { tag: U }) -> String { return "\{b.value.length} \{c.tag}" }
+fn main() -> Int64 {
+    print(both(Deep { box: Box { value: "q" }, value: ["a", "b"] }, Two { tag: "tt" + "x", value: 3 }))
+    let f: fn(Box<Int64>) -> Int64 = b -> b.value
+    print("\{f(Box { value: 9 })}")
+    print(said(W(Name { n: true, v: "a" + "b" })))
+    return 0
+}
+"##,
+    )
+    .unwrap();
+    let out = vyrn()
+        .arg("run")
+        .arg(&file)
+        .env("VYRN_LEAK_CHECK", "1")
+        .output()
+        .expect("vyrn run");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        (out.status.code(), text.as_ref(), err.as_ref()),
+        (Some(0), "2 ttx\n9\nab\n", "")
+    );
+}
+
+/// The result of a rebuilding call under a name of its own is freed once, and a later store into
+/// the receiver, or into the field it was taken from, does not reach it.
+#[test]
+fn a_rebuilt_value_with_its_own_name_is_freed_and_shares_no_storage() {
+    let dir = scratch("rebuilt");
+    let file = dir.join("rebuilt.vyrn");
+    std::fs::write(
+        &file,
+        r##"import { print } from "std/io"
+type R = { xs: Array<String>, s: SmallArray<String, 2>, m: Map<String, Int64> }
+
+fn returned(n: Int64) -> Array<String> {
+    let e: Array<String> = ["\{n}"]
+    let k = e.push("\{n}b").push("\{n}c")
+    return k
+}
+
+fn each(h: Array<String>, n: Int64) -> Int64 {
+    let a = h.copy().push("\{n}")
+    let b = h.copy().reserve(40)
+    let c = h.copy().append(["\{n}"])
+    let d = h.copy().clear()
+    let e = h.copy().copyFrom(h)
+    let m: Map<String, Int64> = ["\{n}": 1]
+    let t = m.tally("\{n}t", 2)
+    return a.length + b.length * 10 + c.length * 100 + d.length * 1000 + e.length * 10000 + t.length * 100000
+}
+
+fn looped(n: Int64) -> Int64 {
+    let mut t = 0
+    let mut i = 0
+    let mut acc: Array<String> = []
+    while true {
+        i += 1
+        let e: Array<String> = ["\{i}"]
+        let k = e.push("\{i}x")
+        let next = acc.push("\{i}")
+        acc = next.reserve(9)
+        if i == 2 { continue }
+        if i == n { break }
+        t += k.length
+    }
+    return t * 10 + acc.length
+}
+
+fn field(n: Int64) -> String {
+    let mut r = R { xs: ["\{n}a"], s: ["\{n}c"], m: ["\{n}": 1] }
+    let q = r.xs.push("\{n}b")
+    let s = r.s.push("\{n}d")
+    let m = r.m.tally("\{n}t", 2)
+    r.xs = ["\{n}z"]
+    r.s = ["\{n}z"]
+    r.m = [:]
+    return "\{q[0]} \{q.length} \{s[0]} \{s.length} \{m.length} \{r.xs[0]} \{r.s[0]} \{r.m.length}"
+}
+
+fn again(n: Int64) -> String {
+    let mut e: Array<String> = ["\{n}"]
+    let k = e.push("\{n}b")
+    e = ["\{n}z"]
+    e.push("\{n}y")
+    let mut s: SmallArray<String, 2> = ["\{n}"]
+    let t = s.push("\{n}b").push("\{n}c")
+    s = ["\{n}z"]
+    return "\{k[0]} \{k.length} \{e[0]} \{e.length} \{t[0]} \{t.length} \{s[0]} \{s.length}"
+}
+
+fn main() -> Int64 {
+    print(returned(1)[2])
+    print(each(["\{7}"], 3))
+    print(looped(4))
+    print(field(5))
+    print(again(6))
+    return 0
+}
+"##,
+    )
+    .unwrap();
+    let out = vyrn()
+        .arg("run")
+        .arg(&file)
+        .env("VYRN_LEAK_CHECK", "1")
+        .output()
+        .expect("vyrn run");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let text = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    assert_eq!(
+        (out.status.code(), text.as_str(), err.as_ref()),
+        (
+            Some(0),
+            "1c\n210212\n44\n5a 2 5c 2 2 5z 5z 0\n6 2 6z 2 6 3 6z 1\n",
             ""
         )
     );

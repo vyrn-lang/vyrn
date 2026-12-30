@@ -1,0 +1,14 @@
+// Each turn writes the element before its own too, so two turns write one element.
+
+import { Cpu, Kernels } from "std/kernels"
+
+fn main() -> Int64 {
+    let mut xs = [1, 2, 3]
+    parallel i in Cpu.threads().lanes(xs.length) {
+        xs[i] = i
+        if i > 0 {
+            xs[i - 1] = i
+        }
+    }
+    return xs[0]
+}

@@ -30,5 +30,9 @@ fine!
 42
 {"k!":"v!"}
 {"k!":"v!"}
+true
+Chapter { title: book!, parts: [Text { value: intro! }], index: [a!: Chapter { title: inner!, parts: [], index: [:] }] }
+Chapter { title: book!, parts: [Text { value: changed! }], index: [a!: Chapter { title: inner!, parts: [], index: [:] }, b!: Text { value: more! }] }
+Held { v: Held { v: deep! } }
 18
 word!|word!

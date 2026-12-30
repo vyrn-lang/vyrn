@@ -2,16 +2,12 @@ function	provenance	unknown because	hand label	verdict
 std/arrays Array.map	identity pointwise		identity pointwise	agrees
 std/arrays Array.filter	subsequence		subsequence	agrees
 std/arrays Array.sortWith	no core body		permutation	differs
-std/arrays Array.sortBy	unknown	a call may change it	permutation	differs
+std/arrays Array.sortBy	unknown	it returns an array the body did not build	permutation	differs
 std/bench sortedCopy	unknown	no order relates its indexes	permutation	differs
-std/graphql copyGqlErrs	identity pointwise		identity	differs
-std/graphql gqlStep	identity+fresh(end) pointwise		identity+fresh(end)	differs
-std/graphql gqlArgsBesides	subsequence field-update(value)		subsequence	differs
-std/html copyHtmlArray	identity pointwise		identity	differs
+std/graphql gqlStep	identity+fresh(end)		identity+fresh(end)	agrees
+std/graphql gqlArgsBesides	subsequence		subsequence	agrees
 std/html withKey	identity+fresh(end)		identity+fresh(end)	agrees
 std/http httpNamesOf	fresh		fresh	agrees
-std/json copyJsonArray	identity pointwise		identity	differs
-std/json copyJsonFields	identity field-update(value)		identity	differs
 std/json sortKeysArray	identity pointwise		identity pointwise	agrees
 std/json sortKeysFields	gather field-update(value)		gather	differs
 std/openapi oaSorted	unknown	two paths hold different arrays	unknown	agrees
@@ -20,7 +16,6 @@ std/ui uiAppendStr	identity+fresh(end)		identity+fresh(end)	agrees
 std/ui uiDynNamesOf	subsequence pointwise		subsequence pointwise	agrees
 std/ui uiDynArgs	fresh		fresh	agrees
 std/ui uiDispatchOrder	fresh		fresh	agrees
-std/von copyVonArray	identity pointwise		identity	differs
 std/vyx vyxAppend	identity+fresh(end)		identity+fresh(end)	agrees
 std/vyx vyxStripDirectives	subsequence		subsequence	agrees
 std/vyx vyxElementRoots	subsequence		subsequence	agrees

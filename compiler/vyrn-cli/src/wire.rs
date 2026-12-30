@@ -1,7 +1,7 @@
 //! The one encoding of a value that crosses the host boundary as a String: a
 //! list of fields, each its byte length in decimal ASCII, `:`, then its bytes.
-//! `vyrn serve`'s packed response and `std/fetch`'s request and reply use it;
-//! `std/fetch`, `wasi_net.c` and `web/wasi-min.js` write the same bytes.
+//! The requests and replies of the host operations use it: `std/packed`, the C
+//! hosts and `web/wasi-min.js` write the same bytes.
 
 /// Appends `field` to `out`.
 pub fn push(out: &mut Vec<u8>, field: &[u8]) {

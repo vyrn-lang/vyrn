@@ -608,6 +608,10 @@ fn push_node(
         ref map_ty if let Some((k, v)) = map_ty.map_of() => {
             ("map", "", vec![k.clone(), v.clone()], Vec::new())
         }
+        Type::Record(fs) if positional(fs) => {
+            let parts = fs.iter().map(|f| f.ty.clone()).collect();
+            ("tuple", "", parts, Vec::new())
+        }
         Type::Record(fs) => ("record", "", Vec::new(), fields(fs)),
         Type::Omit(..) | Type::Pick(..) | Type::Merge(..) | Type::Partial(..) => {
             let fs = crate::types::record_fields(ty, types).unwrap_or_default();
@@ -821,7 +825,7 @@ impl ArgWalk<'_> {
         self.nodes.push(none());
         self.at.insert(key.clone(), (i, ty.clone()));
         if let Some(decl) = self.refined(ty) {
-            let base = self.node(&decl.base)?;
+            let base = self.node(&crate::types::resolved(ty, self.types))?;
             // A union's value holds where one member's predicate does.
             if !decl.members.is_empty() {
                 let mut ms = Vec::new();
@@ -935,14 +939,8 @@ impl ArgWalk<'_> {
     /// The declaration of `ty` when it names a `where` type, which reflects as
     /// its own node over its base.
     fn refined(&self, ty: &Type) -> Option<TypeDecl> {
-        match ty {
-            Type::Named(n) => self
-                .types
-                .get(n.as_str())
-                .filter(|d| d.predicate.is_some())
-                .cloned(),
-            _ => None,
-        }
+        let decl = crate::types::decl_name(ty).and_then(|n| self.types.get(n));
+        decl.filter(|d| d.predicate.is_some()).cloned()
     }
 }
 
@@ -1056,7 +1054,7 @@ fn render_type_decl(t: &TypeDecl, types: &HashMap<String, TypeDecl>) -> String {
     }
     out.push_str(" = ");
     match &t.base {
-        Type::Record(fields) => {
+        Type::Record(fields) if !positional(fields) => {
             out.push_str("{ ");
             for (i, fld) in fields.iter().enumerate() {
                 if i > 0 {

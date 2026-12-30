@@ -35,7 +35,7 @@
 /// a `null` propagates.
 
 import { importBlock, procImports } from "std/imports"
-import { Json, JsonField, copyJson, copyJsonArray, emit, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
+import { Json, JsonField, emit, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 import { syntax } from "std/syntax"
 import { catalogue } from "std/i18n"
@@ -738,41 +738,16 @@ fn gqlOk(v: consume Json) -> GqlOut {
 /// A fault at one position: `null`, climbing when `tref` is non-null.
 /// `gqlProject` decides where a climb stops.
 fn gqlFaultAt(message: String, at: Array<Json>, tref: String) -> GqlOut {
-    let mut path: Array<Json> = []
-    for p in at {
-        path.push(copyJson(p))
-    }
     return GqlOut {
         value: JNull,
-        errs: [GqlErr { message: message.copy(), path: path }],
+        errs: [GqlErr { message: message.copy(), path: at.copy() }],
         failed: tref.endsWith("!"),
     }
 }
 
-/// A deep copy of `e`: `Json` refers to itself, so `copy` refuses it.
-fn gqlCopyErr(e: GqlErr) -> GqlErr {
-    let mut path: Array<Json> = []
-    for p in e.path {
-        path.push(copyJson(p))
-    }
-    return GqlErr { message: e.message.copy(), path: path }
-}
-
-/// `gqlCopyErr` over a list; `errs.copy()` refuses a `Json`.
-fn copyGqlErrs(es: Array<GqlErr>) -> Array<GqlErr> {
-    let mut out: Array<GqlErr> = []
-    for e in es {
-        out.push(gqlCopyErr(e))
-    }
-    return out
-}
-
 fn gqlStep(path: Array<Json>, step: Json) -> Array<Json> {
-    let mut out: Array<Json> = []
-    for p in path {
-        out.push(copyJson(p))
-    }
-    out.push(copyJson(step))
+    let mut out = path.copy()
+    out.push(step.copy())
     return out
 }
 
@@ -790,8 +765,8 @@ fn gqlElemRef(r: String) -> String {
 /// the value whole.
 ///
 /// This is a projection over a value the procedure already computed: a leaf is
-/// omitted, not avoided. A lazy field (`.lazy`) would be the one case
-/// where omission must also skip the work.
+/// omitted, not avoided. A lazy field (`.lazy`) would be the one case where omission must
+/// also skip the work.
 ///
 /// A fault becomes a `null` at its position and climbs through non-null (`!`)
 /// positions. This is the one place a climb stops: at a nullable
@@ -806,7 +781,7 @@ export fn gqlProject(
     let r = gqlProjectCore(v, sels, gqlStripBang(tref), path, schema)
     if r.failed && tref.endsWith("!") == false {
         // Nullable: the climb stops here and this position is the `null`.
-        return GqlOut { value: JNull, errs: copyGqlErrs(r.errs), failed: false }
+        return GqlOut { value: JNull, errs: r.errs.copy(), failed: false }
     }
     return r
 }
@@ -831,8 +806,8 @@ fn gqlProjectCore(
     schema: fn(String, String) -> String,
 ) -> GqlOut {
     if sels.length == 0 {
-        // `v` is the caller's, so the leaf answers a copy; `Json` has no `.copy()`.
-        return gqlOk(copyJson(v))
+        // `v` is the caller's, so the leaf answers a copy.
+        return gqlOk(v.copy())
     }
     return match v {
         JArr(items) => gqlProjectEach(items, sels, gqlElemRef(core), path, schema),
@@ -865,7 +840,7 @@ fn gqlProjectEach(
     for it in items {
         let r = gqlProject(it, sels, elem, gqlStep(path, JNum(i.toString())), schema)
         for e in r.errs {
-            errs.push(gqlCopyErr(e))
+            errs.push(e.copy())
         }
         if r.failed {
             failed = true
@@ -907,7 +882,7 @@ fn gqlPick(
         }
         for e in r.errs {
             // `r` owns its errors; this array needs its own copies.
-            errs.push(gqlCopyErr(e))
+            errs.push(e.copy())
         }
         if r.failed {
             failed = true
@@ -1000,7 +975,7 @@ fn gqlErrJson(errs: Array<GqlErr>) -> Json {
     for e in errs {
         out.push(JObj([
             JsonField { key: "message", value: JStr(e.message.copy()) },
-            JsonField { key: "path", value: JArr(copyJsonArray(e.path)) },
+            JsonField { key: "path", value: JArr(e.path.copy()) },
         ]))
     }
     return JArr(out)
@@ -1036,7 +1011,7 @@ fn gqlArgsBesides(args: Array<JsonField>, want: String) -> Array<JsonField> {
     let mut out: Array<JsonField> = []
     for a in args {
         if a.key != want {
-            out.push(JsonField { key: a.key.copy(), value: copyJson(a.value) })
+            out.push(JsonField { key: a.key.copy(), value: a.value.copy() })
         }
     }
     return out
@@ -1132,7 +1107,7 @@ export fn gqlAnswer(
         let key = sel.key
         let r = gqlAnswerOne(rootType, sel, resolve(q.root, sel.name, sel.args), schema)
         for e in r.errs {
-            errs.push(gqlCopyErr(e))
+            errs.push(e.copy())
         }
         if r.failed {
             dataNull = true

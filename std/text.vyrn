@@ -40,8 +40,8 @@ export fn decodeUtf8(b: Array<UInt8>) -> Option<Array<UInt32>> {
     return Some(out)
 }
 
-/// The width of the UTF-8 sequence that starts at `i` in `b`, or 0 when the
-/// bytes there start none.
+/// The width of the UTF-8 sequence that starts at `i` in `b`, or 0 if no valid sequence
+/// starts there.
 ///
 /// `lo`/`hi` bound the first continuation byte, and they carry every overlong and
 /// out-of-range rule: 0xE0 needs 0xA0+, 0xED stops at 0x9F (surrogates), 0xF0

@@ -140,7 +140,7 @@ jobs:
         run: compiler/target/release/vyrn run site/markup.vyrn
 
       - name: Formatting
-        run: compiler/target/release/vyrn fmt --check site/app/*.vyrn site/guide/*.vyrn site/export.vyrn site/markup.vyrn
+        run: compiler/target/release/vyrn fmt --check site/app/*.vyrn site/guide/*.vyrn site/export.vyrn site/markup.vyrn site/playparts.vyrn
 
       - name: The playground module
         # Built from its own directory: its `.cargo/config.toml` sets the stack size the compiler's recursion needs.
@@ -155,6 +155,11 @@ jobs:
       - name: The playground's own checks
         working-directory: compiler/vyrn-play
         run: cargo test --release
+
+      - name: The playground's components
+        run: |
+          compiler/target/release/vyrn build site/playparts.vyrn --target wasm -o out/parts.wasm
+          ls -l out/parts.wasm
 
       - name: Render every page
         # The fonts are binary, so the workflow copies them, with their licences.

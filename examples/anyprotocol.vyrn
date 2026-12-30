@@ -1,0 +1,98 @@
+// `any P` holds a value of any type with an `impl P`: in a list, a record, a
+// map and module state, changed in place, copied and consumed.
+import { print } from "std/io"
+
+/// Something a page shows.
+protocol Widget {
+    fn draw(self) -> String
+    fn resize(modify self, by: Int64) -> Int64
+    fn end(consume self) -> String
+}
+
+type Label = { text: String }
+type Bar = { done: Int64 }
+type Group = { name: String, parts: Array<any Widget> }
+
+impl Widget for Label {
+    fn draw(self) -> String { return self.text.copy() }
+    fn resize(modify self, by: Int64) -> Int64 {
+        for _ in 0..by { self.text += "." }
+        return self.text.byteLength
+    }
+    fn end(consume self) -> String { return consume self.text }
+}
+
+impl Widget for Bar {
+    fn draw(self) -> String { return "bar \{self.done}" }
+    fn resize(modify self, by: Int64) -> Int64 {
+        self.done += by
+        return self.done
+    }
+    fn end(consume self) -> String { return "bar" }
+}
+
+// A widget of widgets.
+impl Widget for Group {
+    fn draw(self) -> String {
+        let mut out = "\{self.name}("
+        for p in self.parts { out += "\{p.draw()};" }
+        return out + ")"
+    }
+    fn resize(modify self, by: Int64) -> Int64 {
+        let mut most = 0
+        for i in 0..self.parts.length {
+            let n = self.parts[i].resize(by)
+            if n > most { most = n }
+        }
+        return most
+    }
+    fn end(consume self) -> String { return consume self.name }
+}
+
+// A number is a widget too: a value of any type enters, not only a record.
+impl Widget for Int64 {
+    fn draw(self) -> String { return "\{self}" }
+    fn resize(modify self, by: Int64) -> Int64 {
+        self += by
+        return self
+    }
+    fn end(consume self) -> String { return "number" }
+}
+
+// Two values may hold different types, so `==` says what it compares.
+impl Eq for any Widget {
+    fn eq(self, other: any Widget) -> Bool { return self.draw() == other.draw() }
+}
+
+let mut open: Array<any Widget> = []
+let first: any Widget = Bar { done: 0 }
+
+fn made(n: Int64) -> Option<any Widget> {
+    if n > 1 { return Some(Label { text: "made \{n}" }) }
+    if n > 0 { return Some(n) }
+    return None
+}
+
+fn drawn<W: Widget>(w: W) -> String { return w.draw() }
+
+fn main() -> Int64 {
+    let group = Group { name: "g\{1}", parts: [Label { text: "in\{1}" }, Bar { done: 1 }] }
+    let mut page: Array<any Widget> = [Label { text: "l\{1}" }, Bar { done: 2 }, group, 7]
+    for i in 0..page.length { print("\{page[i].resize(i + 1)}") }
+    for w in page { print(w.draw()) }
+    print("\{page[0] == page[0]} \{page[0] == page[1]} \{page[3] == first}")
+
+    let mut byName: Map<String, any Widget> = [:]
+    byName["n"] = 3
+    byName["n"] = Label { text: "n\{3}" }
+    if let Some(w) = byName["n"] { print(drawn(w)) }
+
+    if let Some(w) = made(2) { open.push(w) }
+    if let Some(w) = made(1) { open.push(w) }
+    print("\{open.length} \{open[0].draw()} \{open[1].draw()} \{first.draw()}")
+
+    let show = (w: any Widget) -> w.draw()
+    print("\{show(4)} \{show(Bar { done: 9 })}")
+    for w in consume page { print(w.end()) }
+    return 0
+}

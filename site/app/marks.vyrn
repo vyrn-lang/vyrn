@@ -1,0 +1,130 @@
+/// What a page says about single lines of a program. A note is an item of an ordered list
+/// right after the program, and starts with a piece of its line, as code. An added line is
+/// one that the example before does not have.
+import { lineHtml } from "./markdown"
+import { siteLink } from "./say"
+import { diffRows } from "std/textdiff"
+import { max } from "std/math"
+import { assert, assertEq, panic } from "std/assert"
+
+/// `at` is the line, from 0. `said` is the piece of it that the note quotes. `text` is Markdown.
+export type Note = { export at: Int64, export said: String, export text: String }
+
+/// The notes `list` makes on the program `src`, and none if `list` is other text. Quoting
+/// what the program does not have is an error of the page.
+export fn notesOn(src: String, list: String) -> Array<Note> {
+    let mut out: Array<Note> = []
+    for item in list.trimEnd().split("\n") {
+        let start = "\{out.length + 1}. `"
+        if !item.startsWith(start) {
+            return []
+        }
+        let rest = item.substring(start.byteLength, item.byteLength)
+        let end = rest.indexOf("` ") ?? -1
+        if end < 0 {
+            return []
+        }
+        let quoted = rest.substring(0, end)
+        out.push(Note { at: lineWith(src, quoted), said: quoted.copy(), text: rest.substring(end + 2, rest.byteLength) })
+    }
+    return out
+}
+
+fn lineWith(src: String, quoted: String) -> Int64 {
+    let mut at = 0
+    for line in src.split("\n") {
+        if line.contains(quoted) {
+            return at
+        }
+        at = at + 1
+    }
+    panic("a note quotes `\{quoted}`, which its program does not have")
+}
+
+/// The lines of `src`, from 0, that `before` does not have. It is the example `src` builds on.
+/// Empty lines are left out.
+export fn addedLines(before: String, src: String) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    let lines = src.trimEnd().split("\n")
+    for row in diffRows(before.trimEnd().split("\n"), lines) {
+        if row.sign == '+' && lines[row.new].byteLength > 0 {
+            out.push(row.new)
+        }
+    }
+    return out
+}
+
+/// The characters of the longest line.
+export fn longest(lines: Array<String>) -> Int64 {
+    let mut most = 0
+    for line in lines {
+        most = max(most, line.charCount())
+    }
+    return most
+}
+
+/// The layer over a program: a colour under its `added` lines, a line under each piece a
+/// note quotes, and the number of the note after the last character of the line. It stands
+/// beside the code, which keeps the text that runs. `site/public/marks.js` places it again
+/// when the text is edited.
+export fn marksHtml(src: String, notes: Array<Note>, added: Array<Int64>) -> String {
+    if notes.length == 0 && added.length == 0 {
+        return ""
+    }
+    let lines = src.trimEnd().split("\n")
+    let mut out = "<span class=\"marks\" aria-hidden=\"true\" style=\"--cols:\{longest(lines)}\">"
+    for at in added {
+        out = out + "<i class=\"add\" style=\"--at:\{at}\"></i>"
+    }
+    let mut n = 1
+    for note in notes {
+        let line = lines[note.at]
+        let from = line.substring(0, line.indexOf(note.said) ?? 0).charCount()
+        let mut before = 0
+        for other in notes.slice(0, n - 1) {
+            if other.at == note.at {
+                before = before + 1
+            }
+        }
+        out = out + "<i class=\"said\" style=\"--at:\{note.at};--ch:\{from};--len:\{note.said.charCount()}\"></i>"
+        out = out + "<i class=\"mark\" data-n=\"\{n}\" style=\"--at:\{note.at};--ch:\{line.charCount() + 1 + 3 * before}\"></i>"
+        n = n + 1
+    }
+    return out + "</span>"
+}
+
+export fn notesHtml(notes: Array<Note>) -> String {
+    let mut out = "<ol class=\"notes\">"
+    let mut n = 1
+    for note in notes {
+        out = out + "<li><i class=\"mark\" data-n=\"\{n}\"></i><span><span class=\"sr-only\">Line \{note.at + 1}: </span>\{lineHtml(note.text, siteLink)}</span></li>"
+        n = n + 1
+    }
+    return out + "</ol>"
+}
+
+test "a list that quotes the program is its notes, and any other text is not" {
+    let src = "let a = 1\nlet b = a\n"
+    let notes = notesOn(src, "1. `b = a` Copies.\n2. `let a` Starts.")
+    assertEq(notes.length, 2)
+    assertEq(notes[0].at, 1)
+    assertEq(notes[1].text, "Starts.")
+    assertEq(notesOn(src, "`a` is a number.").length, 0)
+    assertEq(notesOn(src, "1. First\n2. Second").length, 0)
+}
+
+test "the added lines are those of the example before" {
+    let added = addedLines("a\nb\n", "a\nc\n\nb\nd\n")
+    assertEq(added.length, 2)
+    assertEq(added[0], 1)
+    assertEq(added[1], 4)
+}
+
+test "a number stands after its line, and two on one line stand in order" {
+    let src = "a b\nlong line\n"
+    let html = marksHtml(src, notesOn(src, "1. `a` One.\n2. `line` Two.\n3. `b` Three."), [])
+    assert(html.contains("data-n=\"1\" style=\"--at:0;--ch:4\""))
+    assert(html.contains("data-n=\"3\" style=\"--at:0;--ch:7\""))
+    assert(html.contains("class=\"said\" style=\"--at:1;--ch:5;--len:4\""))
+    assert(html.contains("--cols:9"))
+}

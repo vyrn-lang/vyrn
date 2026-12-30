@@ -22,7 +22,7 @@ fn main() -> Int64 {
 - A statement ends at the end of its line. `;` is an optional separator, so `let x = 1; let y = 2` is two statements.
 - `//` starts a comment. `///` is a documentation comment on the declaration that follows, or on a field of its outermost record; `vyrn doc`, editor hover, `jsonSchema` and `@cli` help read it. There are no block comments.
 - Names are lowerCamelCase for values and functions, UpperCamelCase for types and variants.
-- Keywords: `fn let mut if else while for in drop protocol import export impl self return true false type where match region break continue`. The words `gen`, `extern`, `test`, `bench`, `contract`, `logging`, `read`, `modify`, `consume`, `await`, `fork`, `lazy` and `as` are keywords only where the grammar expects them.
+- Keywords: `fn let mut if else while for in drop protocol import export impl self return true false type where match region break continue`. The words `gen`, `extern`, `test`, `bench`, `contract`, `logging`, `read`, `modify`, `consume`, `await`, `fork`, `lazy`, `parallel` and `as` are keywords only where the grammar expects them.
 
 Literals:
 
@@ -112,7 +112,7 @@ What Rust writes as an attribute, Vyrn writes as the construct that does the wor
 
 | Rust | Vyrn |
 |---|---|
-| `#[derive(PartialEq, Hash)]` | `impl Eq for T` and `impl Hashable for T` with no body ([Generics and protocols](#generics-and-protocols)) |
+| `#[derive(PartialEq, Hash)]` | Nothing: a type whose fields have `Eq` and `Hashable` has them too ([Implied impls](#implied-impls)) |
 | `#[derive(Serialize, Deserialize)]` | Nothing: `toJson(x)` and `fromJson<T>(s)` read the type |
 | `#[derive(Parser)]` of clap, any derive macro | A generator annotation, such as `@cli` |
 | `#[get("/users")]`, any helper attribute | A data annotation, such as `@Route { .. }` |
@@ -187,7 +187,7 @@ import { print } from "std/io"
 print("\{w} by \{h} is \{w * h}")
 ```
 
-A value renders if it is a number, a `Bool`, a `String`, or its type has `impl Show`. Anything else is refused, with a hint to add the impl.
+A value renders if it is a number, a `Bool`, a `String`, or its type has an `impl Show`, written or [implied](#implied-impls): `print(p)` writes `Point { x: 1, y: 2 }`, and an array writes `[1, 2]`. Anything else is refused, with a hint to add the impl.
 
 A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(["a ", " b"], [value(x)])`: the literal parts arrive as `Array<String>` and the holes as `Array<Value>`, where `Value = IntVal | StrVal | BoolVal`, each a record of one `value`. A literal with no hole gives one part and no value. A hole is always data and never structure, which is how a `sql` tag builds a parameterized query that no input can inject into.
 
@@ -217,7 +217,7 @@ export fn sql(parts: Array<String>, holes: consume Array<Query>) -> Query { .. }
 - `xs.length` is the element count.
 - `xs.push(v)` appends. `xs.pop()` answers `Option<T>`. `xs.swapRemove(i)` removes element `i` and moves the last one into its place. `xs.replace(i, v)` stores `v` at element `i` and answers the element it displaced, which the caller owns; an out-of-range `i` traps as `xs[i]` does.
 - `xs.reserve(n)` makes room for `n` more elements. `xs.append(ys)` consumes `ys` and moves its elements onto `xs`, so `ys` is dead afterwards; `xs.append(ys.copy())` keeps it, and `xs.append(xs)` is refused. `xs.copyFrom(ys)` releases the elements of `xs` and fills its buffer with copies of the elements of `ys`, so an element type `ys.copy()` refuses is refused. `xs.clear()` releases every element and keeps the buffer. Each works for every element type. `small.toArray()` copies a `SmallArray` out.
-- `for x in xs { .. }` visits each element. `for x in consume xs` takes each element as an owned value and leaves `xs` dead after the loop.
+- `for x in xs { .. }` visits each element. `for x in consume xs` takes each element as an owned value and leaves `xs` dead after the loop. Both hold for `Array<T>`, `Array<T, N>` and `SmallArray<T, N>`. A consuming loop that ends early releases the elements it did not reach.
 - `push` on a fixed `Array<T, N>` is refused, because its length is part of its type. `std/inline`'s `concat(a, b)` consumes two and answers an `Array<T, N + M>`, and `append(a, x)` an `Array<T, N + 1>`.
 
 A nested store writes through a field or an element: `r.a.b = v`, `xs[i] = v`, `xs[i].f = v` and `t.xs[k] = v` are legal, to any depth: `xs[i].f.g = v` and `xs[i].f.push(v)` too. An index runs once, also where the statement reads the place it stores to: `xs[next()].push(v)` and `xs[next()] += 1` call `next` once. The index runs first, then the argument, and then the push takes the array out of its place, so `ys[i].push(ys[0][0].copy())` reads the table it changes (`examples/pushorder.vyrn`). A user container's `atSet` answers its step wherever the step sits: `h.bag[0] = v`, `bs[0][0].f = v`.
@@ -233,12 +233,13 @@ scores["ada"] = 6          // an update keeps the key's slot
 let ada = scores["ada"]    // Option<Int64>
 ```
 
-- `m[k]` answers `Option<V>`, which reads the value in place. `m[k].copy() ?? []` is a value of its own, to change and store back with `m[k] = row`. `m[k] = v` inserts or updates. A remove and a later insert move the key to the end.
+- `m[k]` answers `Option<V>`, which reads the value in place, and so does `m[k] ?? []`: `(m[k] ?? []).length` copies nothing. `m[k].copy() ?? []` is a value of its own. `m[k] = v` inserts or updates. A remove and a later insert move the key to the end.
+- `(m[k] ?? []).push(v)` and `(n[k] ?? 0) += 1` change the entry where it lies. If the key is missing, they add it with the default first. The right side of `??` runs only then, and the pushed value is made before the entry is looked up. The key is stored if it is missing, so the map takes it, as in `m[k] = v`: write `(m[name.copy()] ?? []).push(v)` to keep `name`. `m[k].push(v)` and `n[k] += 1` are refused, because the key may be missing.
 - `m.has(k)`, `m.remove(k)` (answers whether a key was removed), `m.keys()` (an `Array<K>` in order) and `m.length`.
-- `type Key<m: Contains> = m.Key where m.has(value)` is a key `m` holds, with no run-time check, for a `Map` and for any type that implements `Contains`; `std/keys` declares it (`import { Key } from "std/keys"`), and a program may declare its own: a branch on `m.has(k)`, an insert `m[k] = v` and a parameter of the type prove it, and `m.remove(k)` drops it. A remove keeps a key that is another literal, or a name whose one `let` binds another literal: `Map.remove` states `!self.has(k)` and the frame over every other key (`examples/mapkeys.vyrn`). `m.get(k)` takes a `Key<m>` and hands back a copy of its value, with no `None` to handle; `m[k]` reads it in place as an `Option` (`compiler/vyrn-cli/tests/check/a_map_get_takes_a_key_the_map_holds.vyrn`).
-- `for k in m` walks a snapshot of the keys in order, the array `m.keys()` hands back, so the body may store into `m`.
+- `type Key<m: Contains> = m.Key where m.has(value)` is a key `m` holds, with no run-time check, for a `Map` and for any type that implements `Contains`; `std/keys` declares it (`import { Key } from "std/keys"`), and a program may declare its own: a branch on `m.has(k)`, an insert `m[k] = v`, a map literal that writes `k` and a parameter of the type prove it, and `m.remove(k)` drops it. A remove keeps a key that is another literal, or a name whose one `let` binds another literal: `Map.remove` states `!self.has(k)` and the frame over every other key (`examples/mapkeys.vyrn`). `m.get(k)` takes a `Key<m>` and hands back a copy of its value, with no `None` to handle; `m[k]` reads it in place as an `Option` (`compiler/vyrn-cli/tests/check/a_map_get_takes_a_key_the_map_holds.vyrn`).
+- `for k in m` walks a snapshot of the keys in order, the array `m.keys()` hands back, so the body may store into `m`. The map holds each of them while the body removes none, so `m.get(k)` in the loop needs no `Option`.
 - `m.tally(k, n)` adds `n` to a count map in one probe. `m.tallyBytes(w, n)` keys a `Map<String, Int64>` by raw bytes and builds the `String` only on a miss.
-- A key implements `Hashable`: a `String` or an `Int64` (`std/builtins`), a type parameter bounded by `Hashable`, or a user record or union that declares `impl Hashable`. The map hashes a record of scalars or a union of records with no fields by its bytes and never calls the impl. A key that owns heap or a payload also declares `impl Eq`, and the map calls both impls: `hash` once per lookup or insert, `eq` on each entry with an equal hash.
+- A key implements `Hashable`: a `String` or an `Int64` (`std/builtins`), a type parameter bounded by `Hashable`, or a user record or union with an `impl Hashable`, written or [implied](#implied-impls). The map hashes a record of scalars or a union of records with no fields by its bytes and never calls the impl. For a key that owns heap or a payload the map calls both impls: `hash` once per lookup or insert, `eq` on each entry with an equal hash.
 - A float key is refused, because `NaN != NaN` and `+0.0 == -0.0` break key equality. Any other key type is refused by name.
 
 On the wire a map is a JSON object.
@@ -259,8 +260,31 @@ next.age = next.age + 1
 - A type argument counts even where no field mentions it: a `Handle<Order>` is no `Handle<Person>`, at the top of a value or inside one, as in `Array<Handle<Order>>`. Two arguments with the same fields are interchangeable, so the brand is the argument's shape. A record type with the same fields and no argument fits in either direction, which is how `Handle { .. }` builds a handle of any brand.
 - A record is built by position too: `User("Ada", 36)` is `User { name: "Ada", age: 36 }`, and `Nil` alone builds `type Nil = {}`. A field whose type is one literal, as `kind` is in `type Circle = { kind: "circle", r: Int64 }`, has one value, so either form leaves it out: `Circle(2)`, `Circle { r: 2 }`. A variable of the type's name hides it.
 - A field of a `mut` binding is assigned in place.
+- A record or a union may hold itself, `type Tree<T> = { v: T, kids: Array<Tree<T>> }`. One that holds itself at an argument that is more than its own parameter, as `Tree<(T, T)>` or `Row<N + 1>`, has no end and is refused where it is declared, because each type is written out before the program runs. `Swap<B, A>` inside `Swap<A, B>` ends.
 - `Omit<T, f, ..>`, `Pick<T, f, ..>`, `Merge<A, B>` (B wins a conflict) and `Partial<T>` (every field an `Option`) derive record types at compile time.
-- `==` and `!=` work on scalars and `String` only. Comparing two records or two values of a union is refused; compare fields or `match`.
+- `==` and `!=` compare two records, two values of a union, two arrays or two maps by what they hold, through an `impl Eq` that is written or [implied](#implied-impls).
+
+### Tuples
+
+A tuple is a record whose fields are positions: `(Int64, String)` is the type, `(1, "one")` the value, and `t.0` its first part.
+
+```vyrn
+fn divmod(a: Int64, b: Int64) -> (Int64, Int64) where b != 0 {
+    return (a / b, a % b)
+}
+
+let (q, r) = divmod(17, 5)
+let squares = [1, 2, 3].map(n -> (n, n * n))
+for (n, square) in squares { print("\{n} \{square}") }
+```
+
+- A tuple has two parts or more. `(a)` is `a` in parentheses, in a type, a value and a pattern alike, and `()` is refused: `Unit` is the type with nothing in it.
+- A tuple is built, stored, copied and freed as a record is. A part of a `mut` binding is assigned in place, `t.0 = 5`, and `t.1.0` reads a part of a part.
+- A tuple fits only a tuple with the same number of parts, each fitting the one in its place: width drops a named field that nothing asks for, and `(1, 2, 3)` is refused for `(Int64, Int64)`.
+- `type Pair = (Int64, String)` names one. `(1, "one")` and `Pair(1, "one")` both build it, and a union may list `Pair`.
+- The parts have no names, so a tuple takes no `where` rule and no `Merge`, and it has no JSON form. Where a reader needs names, write a record.
+- A tuple compares, prints as `(1, one)` and keys a `Map` where its parts do ([Implied impls](#implied-impls)): `grid[(x, y)] = 1`. It takes no written impl: name it, `type Pair = (Int64, String)`, and implement the protocol for `Pair`.
+- Patterns take a tuple apart: see [Pattern matching](#pattern-matching).
 
 ### Unions of records
 
@@ -291,15 +315,67 @@ fn area(s: Shape) -> Int64 {
 ```
 
 - A value of a member is a value of the union, with nothing written: `area(Circle(2))`, `let s: Shape = Square(3)`. It fits by its name, so a record with the same fields under another name does not. A union fits a larger one that has each of its members.
-- A pattern names the member and binds its fields in order, leaving out a field whose type is one literal: `Circle(r)`. A `match` covers every member.
+- A pattern names the member and binds its fields in order, leaving out a field whose type is one literal, `Circle(r)`, or names the fields it reads, `Circle { r }`. A `match` covers every member.
 - Branches of an `if`, arms of a `match` and elements of an array join to the union a declaration names: `if ok { Cons(1, Nil) } else { Nil }` is a `List<Int64>`. Two records no declaration joins are refused there, unless the type is written.
 - A union is the set of its members: the order they are written in matters to a derived member alone, which counts them in it, and a union inside a union gives its own. Two members with one name, as in `Some<Int64> | Some<String>`, are refused, and so is a bare type parameter.
 - A record without its own method answers with the one union that lists it: `Circle(2).area()` calls the `area` of `impl Shape`. Two unions that both have the member leave the call refused, and so does a method that takes `modify self`, because it could write another member into the record's place.
 - A member is never read as another by its fields: with `let mut l = Debug`, a later `l = Info` is refused, and `let mut l: Level = Debug` takes both. Outside a union two records fit by shape. The union that counts is one declared in the module of either record or in the module that uses them.
 - `type Locale = En`, with `En` a record, is the union of that one member, so a list of cases may start with one.
-- `impl Run for Device {}` with no members gives the union `Device = Gpu | Cpu` each member type's own: a call matches on the value and calls the `run` of the record it holds (`examples/unionimpls.vyrn`). It is refused where a member type has no impl of the protocol, and where the protocol fixes an associated type or constant, states a `where` clause, declares a projection or a member without `self`, or names `Self` other than as the receiver or the whole result. The records' private fields stay private: no module that calls a given member needs them. A member that only reads or modifies `self` is given for records whose fields own no memory, because the call would copy them. A protocol that derives its members, such as `Eq`, derives them for the union as before.
+- `impl Run for Device {}` with no members gives the union `Device = Gpu | Cpu` each member type's own: a call matches on the value and calls the `run` of the record it holds (`examples/unionimpls.vyrn`). It is refused where a member type has no impl of the protocol, and where the protocol fixes an associated type or constant, states a `where` clause about `self`, declares a projection or a member without `self`, or names `Self` other than as the receiver or the whole result. The records' private fields stay private: no module that calls a given member needs them. A member that only reads or modifies `self` is given for records whose fields own no memory and that have no `impl Owned`, because the call would copy them and release the copy. A protocol that derives its members, such as `Eq`, derives them for the union as before.
+- A record in a union keeps its own release: a union that holds a `Socket` closes it ([Memory](memory.md)).
 - A union takes impls, derived ones too, and may be recursive and generic. `Array<Circle>` is no `Array<Shape>`, because the elements are stored differently.
 - Crossing into a union moves the record's fields beside a tag, so a value that is only read is refused where it would be kept, as in any other move: write `.copy()`. A `read` parameter takes it as it is.
+
+### Values of any type behind a protocol
+
+`any P` is a value of any type with an `impl P`. No declaration lists the types, so a list holds values of types from several modules, and a library takes a type its users write later.
+
+```vyrn
+protocol Area {
+    fn area(self) -> Int64
+}
+
+type Circle = { r: Int64 }
+type Square = { side: Int64 }
+
+impl Area for Circle {
+    fn area(self) -> Int64 { return 3 * self.r * self.r }
+}
+
+impl Area for Square {
+    fn area(self) -> Int64 { return self.side * self.side }
+}
+
+fn total(shapes: Array<any Area>) -> Int64 {
+    let mut sum = 0
+    for s in shapes {
+        sum += s.area()
+    }
+    return sum
+}
+
+fn main() -> Int64 {
+    return total([Circle { r: 1 }, Square { side: 2 }])
+}
+```
+
+- A value enters `any P` where that type is expected, with nothing written: an argument, a `let` with the type, a field, an element, a return. It moves in, as into a union.
+- It has the members of `P` and of each protocol `P` requires, and it satisfies the bound: `fn f<T: P>(x: T)` takes one. An `any P` enters `any Q` where `P` requires `Q`.
+- A call runs the member of the type the value holds. It reads, modifies or consumes `self` as `P` says.
+- The compiler builds it as a union of the types that enter it in the program (`vyrn-frontend/src/any.rs`), so there is no pointer to a function, and a program that writes no `any` pays nothing. A call costs one `match`. An `Int64` or a `String` lies in place, and a record is put in a heap block of its own when it enters (unless it is two `Int64`s), which a union of records does not need.
+- `any P` or a union: write a union where you know every type, because `match`, a derived `==` and JSON need the whole list. Write `any P` where you do not.
+
+Limits:
+
+- `==` and `!=` are refused, because two values may hold different types. Compare what `P` answers, `a.area() == b.area()`, or write `impl Eq for any Area`. The same holds for `print` and `impl Show for any Area`, unless `P` requires `Show`.
+- `match` cannot ask which type a value holds, and nothing turns it back into that type. Add a member to `P` that answers what the arms would do.
+- It has no JSON form: `toJson` and `fromJson` refuse it and each type that holds one.
+- A value enters by itself and not inside another: an `Array<Circle>` is no `Array<any Area>`. Build the array with a loop that pushes each.
+- A value whose type is a type parameter does not enter: `fn f<T: Area>(x: T)` cannot store `x` as an `any Area`. Take `any Area` there.
+- `any P` is no case of a union.
+- A protocol cannot be used where a call would need to know the type: one with an associated type or constant, a projection, a `where` clause, a member with no `self`, or `Self` other than as the receiver or the whole result. So there is no `any Eq`. The refusal names the member.
+- A member that takes `modify self` and waits is refused for a type that enters, because a cancelled wait would leave the value empty. Take `self` or `consume self` and answer what changes.
+- A call may wait where a member of one entering type does, so it is marked `await` as a call through a function value is ([Tasks](#waiting)), and the mark is never refused.
 
 ### Option and Result
 
@@ -324,11 +400,11 @@ type User = {
 - `Port?(n)` answers `Option<Port>`: `None` when the rule fails. Use it for input the program does not control.
 - Every boundary checks the rule without a call: a `let` annotation, an assignment, an argument, a return, a record field, an array element and a map insert.
 - A parameter may state a rule over its argument and the arguments before it: `fn at(b: Array<Int64>, i: Int64 where value >= 0 && value < b.length)`. A comparison's side is a sum of terms, each an integer literal, or `value` or an earlier `read` or `modify` parameter: the integer itself, its `.length`, `.byteLength` or integer field, or the `.length` of its field, times a literal factor. `.length` reads any type that implements `Length`: an array or a `Map` its header, and a user type the part its member's result clause names, so after `fn length(self) -> Int64 where value == self.data.length` a clause's `w.length` is `w.data.length`. A user type whose member states no such clause has no `.length` in a clause. So `i: Int64 where value >= 0 && value + 1 < b.length` bounds `b[i + 1]`, `skip: Array<UInt32> where value.length >= 256` states the parameter's own length, and `t: Tensor where value.shape.length >= 1` the length of its field `shape`. A sum or a multiple is over `Int64`, and a product of two values is refused: ``a `where` clause multiplies `value` by `n`, and only a conjunct of a result clause or a loop invariant of a function with a `proof` block multiplies two values``. A clause states a fact of mathematical integers, so its check fails where a side leaves `Int64`. `&&` joins the comparisons, and only a `read` parameter carries a clause. Every call checks the clause and the body assumes it. Clauses that contradict each other, or the types of their parameters, are warned of: ``no call of `pick` passes its `where` clauses: `n > 5` and `n < 3` never hold together``. A clause over a `modify` parameter is a promise of the body: each write of that parameter proves it again while the clause's parameter is read later, or the program is refused, as after a `let`'s write. The compiler drops the check where the caller's facts prove it; otherwise a failure traps at the call with ``validation failed for parameter `i` of `at` ``.
-- A function may state a rule over its result after the result type: `fn mid(lo: Int64, hi: Int64 where value > lo) -> Int64 where value >= lo && value < hi`. `value` is the result, and the clause may name every `read` or `modify` parameter, in the grammar of a parameter clause. A `modify` parameter is its value at the return, which is the argument's after the call, and `old(e)` is the value of `e` where the call starts: `fn add(xs: modify Array<Int64>, v: Int64) -> Unit where xs.length == old(xs.length) + 1`. `old` is a word only in a result clause, as `decreases` is only in a loop clause, and it takes a parameter or a part of one. Where the clause bounds a `modify` argument's length or value by its old one, the caller moves it by those bounds, so after `let n = xs.length` and `add(xs, 0)`, `xs[n]` runs no check. A result clause may join comparisons with `||` and negate them with `!`, as cases one of which holds, at most eight: `fn take(xs: modify Array<Int64>) -> Unit where xs.length == old(xs.length) - 1 || old(xs.length) == 0 && xs.length == 0`. A return's check passes where one case holds. A caller drops each case the facts at the call refute and assumes the one left, or moves the argument by the widest bounds the cases left state, so a loop `while xs.length > 0 where decreases(xs.length)` around `take(xs)` ends. Each `return` checks it, as does the end of a body that falls off it, and every direct caller assumes it, its arguments in place of the parameters. The compiler drops a check the body's facts prove; otherwise a failure traps at the return with ``validation failed for the result of `mid` ``. In a module the manifest names in `proved`, a kept check whose clause a sampled call breaks, in a body of the fragment `vcgen` reads, is refused with the call, which the logic kernel confirms: ``the result clause of `countUp`, `value == 2 * n`, is false: `countUp(1)` returns 3``. A clause on `-> Unit` that names only parameters (`-> Unit where i >= 0 && i < n`) is a lemma: a call proves it for the caller. Write the clause on the signature's line: `vyrn fmt` indents a line by its open brackets alone, so a `where` that starts a line sits in column 0.
+- A function may state a rule over its result after the result type: `fn mid(lo: Int64, hi: Int64 where value > lo) -> Int64 where value >= lo && value < hi`. `value` is the result, and the clause may name every `read` or `modify` parameter, in the grammar of a parameter clause. A `modify` parameter is its value at the return, which is the argument's after the call, and `old(e)` is the value of `e` where the call starts: `fn add(xs: modify Array<Int64>, v: Int64) -> Unit where xs.length == old(xs.length) + 1`. `old` is a word in a result clause, and in a loop's rule where a call takes `old(xs)` of a `modify` parameter, as `decreases` is only in a loop clause, and it takes a parameter or a part of one. Where the clause bounds a `modify` argument's length or value by its old one, the caller moves it by those bounds, so after `let n = xs.length` and `add(xs, 0)`, `xs[n]` runs no check. A result clause may join comparisons with `||` and negate them with `!`, as cases one of which holds, at most eight: `fn take(xs: modify Array<Int64>) -> Unit where xs.length == old(xs.length) - 1 || old(xs.length) == 0 && xs.length == 0`. A return's check passes where one case holds. A caller drops each case the facts at the call refute and assumes the one left, or moves the argument by the widest bounds the cases left state, so a loop `while xs.length > 0 where decreases(xs.length)` around `take(xs)` ends. Each `return` checks it, as does the end of a body that falls off it, and every direct caller assumes it, its arguments in place of the parameters. The compiler drops a check the body's facts prove; otherwise a failure traps at the return with ``validation failed for the result of `mid` ``. In a module the manifest names in `proved`, a kept check whose clause a sampled call breaks, in a body of the fragment `vcgen` reads, is refused with the call, which the logic kernel confirms: ``the result clause of `countUp`, `value == 2 * n`, is false: `countUp(1)` returns 3``. A clause on `-> Unit` that names only parameters (`-> Unit where i >= 0 && i < n`) is a lemma: a call proves it for the caller. Write the clause on the signature's line: `vyrn fmt` indents a line by its open brackets alone, so a `where` that starts a line sits in column 0.
 - A type declaration's lowerCamelCase parameter is a value of the type it is bounded by: `type Index<xs: Array<T>> = Int64 where value >= 0 && value < xs.length`, `type Sized<T, n: Int64> = Array<T> where value.length == n`. A name in that type that no declaration declares, `T` here, is fixed by the argument's type, and the base may name it: `type Key<m: Map<K, V>> = K where m.has(value)` is a key `m` holds, of `m`'s key type. A value parameter's kind may be a protocol, as a type parameter's bound is: `type Key<m: Contains> = m.Key where m.has(value)` takes a value of any type that implements `Contains`, and `m.Key` is the type its impl fixes `Key` to, the type its `has` takes. An argument of a type with no impl of the protocol is refused. On a `let` the compiler learns that type from the argument only in the check, so `let key: Key<rows> = k` binds `k`'s type, and the rule's call refuses a key of another type. The argument is a name: a `read` or, at a parameter, a `modify` parameter written before it, a field path of one, or its `.length`, as in `fn at<T>(xs: Array<T>, i: Index<xs>) -> T` and `fn doubled(a: Array<Int64>) -> Sized<Int64, a.length>`. A member's receiver is such a parameter: `fn slot(self, at: Key<self>) -> Int64` takes a key its receiver holds (`compiler/vyrn-cli/tests/check/a_member_takes_a_key_of_its_receiver.vyrn`). Such a value type is the whole type of a parameter, a result or a `let`. It is its base, and its rule, with the argument in place of the parameter, is that parameter's, the result's or the `let`'s clause: `i: Index<xs>` is `i: Int64 where value >= 0 && value < xs.length`. On a `let` the argument is a local name before it, and the clause is a promise every write of that name keeps. After `let ys = xs` the promise names `ys`, and after `consume xs` it is gone: `i` is an `Int64`. A record field's value type names another field: `type Cursor = { xs: Array<Int64>, at: Index<xs> }` has the rule `at >= 0 && at < xs.length`. Nothing checks that rule at run time: a literal and each group of field writes must prove it, or the program is refused, and only a literal of `Cursor` makes one, never a record of the same shape. A body assumes it of a `Cursor` parameter. So a call substitutes its arguments for the names, and where an argument is no name, as in `at(load(), 0)`, the call keeps the check. A result's `Option` of a value type over an integer base keeps the rule of the integer its `Some` holds: `fn find(xs: Array<Int64>, x: Int64) -> Option<Index<xs>>` returns `Option<Int64>`, every `Some` it returns must be proved in range, and the `Some` arm of a caller's `match` holds `i >= 0 && i < xs.length`, so `xs[i]` there has no check. Nothing checks that rule at run time, so a return the compiler cannot prove is refused. A construction writes each argument and is an expression: `Index<xs>(i)` is `i` as an `Index<xs>`, and traps with the type's sentence where the rule fails, and `Index<xs>?(i)` is an `Option<Index<xs>>`, `None` there. A value type whose value parameter's kind is a protocol has no constructor, because no signature names `m.Key`; a `let` of the type checks a value. A value type anywhere else, and a type argument that is no name or of another type, as `Index<3>`, are refused.
-- A clause may state a fact of an array with an order predicate: a function with one type parameter bound by `Order`, one array parameter and a `Bool` result, such as `std/order`'s `sorted<O>(value)`, no element before the one ahead of it under the order `O`, and `strict<O>(value)`, each element before the next. An order is a type from `std/order`: `Asc<Person, age>` orders people by age, `Desc<O>` reverses `O`, and `Then<A, B>` breaks `A`'s ties by `B`. A type parameter bound by `Order` is an order too, so a generic function may write `Desc<O>` or `Then<A, B>` over its own parameters; each call's type arguments must make such an order join orders of one type, and a generic caller that hands its parameters on writes the order itself. A generic alias of an order is an order of its parameters: `type Lex<A, B> = Then<A, B>` makes `Lex<Asc<Person, age>, Asc<Person, name>>` an order. A fact is a conjunct of its clause, never under `||` or `!`, and has no run-time check: every call proves a parameter's fact and every return the result's, or the program is refused. The proof follows the flow and knows a predicate only by its laws: proved functions whose result clause has one of five shapes, read at the orders their type parameters stand for. `xs.length <= 1 ==> p<O>(xs)` with an empty body says a short array holds `p`; `p<O>(old(xs)) && !before<O>(v, old(xs)[old(xs.length) - 1]) ==> p<O>(xs)` over `xs.push(v)` (or `before<O>(last, v)`) says a push keeps it where the flow shows the value in order; `p<O>(old(xs)) ==> p<O>(xs)` over `xs.pop()` says a pop keeps it; `p<O>(xs) && 1 <= k && k < xs.length ==> !before<O>(xs[k], xs[k - 1])` says what it tells of neighbours; and `p<X>(xs) ==> q<Y>(xs)` passes one fact to another, as `std/order` passes `sorted<Then<A, B>>` to `sorted<A>`. `std/order` proves these laws of `sorted` and `strict` from their bodies, and a program's own predicate with the same laws gets the same facts. A function whose every return the flow shows holding a fact gives it, so `lowerBound<ByAge>(sort<ByAge>(ps), p)` is accepted, and `lowerBound` on an array no row shows sorted is refused with ``` `lowerBound` needs `sorted<Asc<Int64>>` of `xs`, and nothing shows it holds ```.
-- A clause may call a declared function that takes `read` parameters, answers `Bool` and does no more than allocate and trap, as `small(value)` for `fn small(x: Int64) -> Bool`, or a builtin member that reads its receiver and answers `Bool`, `m.has(k)`, and may compare an element: `fn put(xs: modify Array<Int64>, v: Int64) -> Unit where xs[0] == v`. The integer prover decides neither, so each is an opaque atom: a conjunct of its clause, negated by `!` or not, never under `||`, and never checked at run time. Nothing runs the function, and the effect judgment's row for it decides the rule: ``a `where` clause calls `loud`, whose effects are `write-output` `` refuses a predicate that prints. Every call proves a parameter's atom, every return the result's, a `let`'s write its promise and a loop's head its invariant, or the program is refused with ``the call to `need` needs `small(value)`, and nothing shows it holds here``. An atom holds where a callee's result clause states it, its arguments in place of the parameters, where a parameter's clause states it at the body's entry, where a branch on a call of the function took that side, and, for `xs[i] == v`, after the store of `v` into `xs[i]`. After `m[k] = v`, `m.has(k)` holds, and so does every `has` atom of `m` that held before it: `Map`'s `atSet` in `std/builtins` states `self.has(k) && forall j: K, j != k ==> self.has(j) == old(self).has(j)`, a postulate no body proves. Any other write of a name the atom reads drops it, `m.remove(k)` included: an assignment, a store into a part, and a call that modifies or consumes the name. A result clause may also state `value == x` of a name `x` that is no integer or array, as `fn keep<T>(x: T) -> T where value == x`. It is an opaque atom, and a caller holds of the result every fact it holds of `x`; `return x.copy()` proves it.
-- A result clause may state an implication `P ==> Q`, where `P` and `Q` are conjunctions of opaque atoms: `fn step(x: Int64) -> Int64 where small(x) ==> small(value)`. It is a conjunct of its clause, never under `||` or `!`, and no other clause or expression takes `==>`. A caller holds every atom of `Q` where every atom of `P` holds at the call, its arguments in place of the parameters. A return proves it where each atom of `Q` holds or is an atom of `P`, or is refused; nothing checks `==>` at run time. In a function with a `proof` block, `vcgen` proves it instead, from the bodies: an atom that calls a function whose result clause states its value both ways by bounded quantifiers, or a relation such as `before<O>` over a name or an element, is read by that meaning, an atom over `old(..)` where the body starts and every other atom at each return, which may be a `Unit` body's end. So a theorem about an array's order is a function whose body makes the one change: `fn snoc(xs: modify Array<Int64>, v: Int64) -> Unit where mySorted(old(xs)) && !before<Asc<Int64>>(v, old(xs)[old(xs.length) - 1]) ==> mySorted(xs) { xs.push(v) } proof { case result => omega }` is kernel-checked, and a twin without the premise on the last element is refused at `result` (`examples/snocsorted.vyrn`). `P` and `Q` may also compare integers. Where the result's type is a union (`Option<T>`, or a type of the program's own), `P` may be `value == C(y1, .., yn)` alone, for a variant `C` holding `n` values, where each `y` is a distinct name no parameter takes, and `Q` reads each `y` as the value `C` holds at its position; or `value == N` alone, for a variant without one. The caller holds `Q` on the `match` arm that binds that variant, a `_` arm included where it is left one variant, with each `y` read as the arm's binder at its position; a comparison of integers in `Q` over a variant that holds only integers is the integer prover's, for any union: after `fn take(..) -> Option<Int64> where value == None ==> xs.length == 0`, the `None` arm knows `xs` is empty. A return of a literal `C(v)` or `N` holds an implication under the other variant, and what holds of `v` where `C(v)` is made holds of `y`. A clause compares two arrays element for element with a bounded quantifier, of any element type: `all(k in 0..n, xs[from + k] == ys[k])`, with an offset `from` on one side at most, and `k != i ==>` before the comparison to leave slot `i` out; `xs` and `ys` are arrays or `old(..)` of one, and `n`, `from` and `i` integer sums that do not read `k`. Any other shape is refused with `` `all(..)` compares two arrays element for element, which a clause writes `all(k in 0..n, xs[from + k] == ys[k])` ``. The fact judgment reads such a comparison as an atom, so the result of `xs.push(v)`, `xs.append(ys)`, `xs.reserve(n)` and `xs.copyFrom(ys)` holds the comparisons its declaration in `std/arrays` states: `all(k in 0..xs.length, value[k] == xs[k])` and, for `append`, `all(k in 0..ys.length, value[xs.length + k] == ys[k])`. The compiler reads a builtin's shape (`prelude::ShapeMap`) from those clauses by their shape alone, and names no function of `std/option`. A type parameter no parameter or result type names is fixed by no call: `fn id<O: Order>(x: Int64) -> Int64 where mark<O>(x) ==> mark<O>(value)`. Inside the clause it ranges over each instance the caller's atoms name, so after `if mark<Asc<Int64>>(a)` the call `id(a)` holds `mark<Asc<Int64>>` of its result. The instance takes it at `Never`, so only a clause may name it: a body that does is refused with `` `O` is fixed by no parameter, so only a clause may name it ``.
+- A clause may state a fact of an array with an order predicate: a function with one type parameter bound by `Order`, one array parameter and a `Bool` result, such as `std/order`'s `sorted<O>(value)`, no element before the one ahead of it under the order `O`, and `strict<O>(value)`, each element before the next. An order is a type from `std/order`: `Asc<Person, age>` orders people by age, `Desc<O>` reverses `O`, and `Then<A, B>` breaks `A`'s ties by `B`. A type parameter bound by `Order` is an order too, so a generic function may write `Desc<O>` or `Then<A, B>` over its own parameters; each call's type arguments must make such an order join orders of one type, and a generic caller that hands its parameters on writes the order itself. A generic alias of an order is an order of its parameters: `type Lex<A, B> = Then<A, B>` makes `Lex<Asc<Person, age>, Asc<Person, name>>` an order. A fact is a conjunct of its clause, never under `||` or `!`, and has no run-time check: every call proves a parameter's fact and every return the result's, or the program is refused. The proof follows the flow and knows a predicate only by its laws: proved functions whose result clause has one of five shapes, read at the orders their type parameters stand for. `xs.length <= 1 ==> p<O>(xs)` with an empty body says a short array holds `p`; `p<O>(old(xs)) && !before<O>(v, old(xs)[old(xs.length) - 1]) ==> p<O>(xs)` over `xs.push(v)` (or `before<O>(last, v)`) says a push keeps it where the flow shows the value in order; `p<O>(old(xs)) ==> p<O>(xs)` over `xs.pop()` says a pop keeps it; `p<O>(xs) && 1 <= k && k < xs.length ==> !before<O>(xs[k], xs[k - 1])` says what it tells of neighbours; and `p<X>(xs) ==> q<Y>(xs)` passes one fact to another, as `std/order` passes `sorted<Then<A, B>>` to `sorted<A>`. `std/order` proves these laws of `sorted` and `strict` from their bodies, and a program's own predicate with the same laws gets the same facts. A branch on a call of the predicate holds the fact on its true side: `if sorted<ByAge>(ps) { .. }`. A test joined by `&&` holds each part's fact where it is true, and one joined by `||` the denial of each part where it is false, as after `if n > 9 || !sorted<ByAge>(ps) { return }`. A `Bool` name says the same later, until a write of `ps`: `let ok = n > 0 && sorted<ByAge>(ps)`. A function whose every return the flow shows holding a fact gives it, so `lowerBound<ByAge>(sort<ByAge>(ps), p)` is accepted, and `lowerBound` on an array no row shows sorted is refused with ``` `lowerBound` needs `sorted<Asc<Int64>>` of `xs`, and nothing shows it holds ```.
+- A clause may call a declared function that takes `read` parameters, answers `Bool` and does no more than allocate and trap, as `small(value)` for `fn small(x: Int64) -> Bool`, or a builtin member that reads its receiver and answers `Bool`, `m.has(k)`, and may compare an element: `fn put(xs: modify Array<Int64>, v: Int64) -> Unit where xs[0] == v`. The integer prover decides neither, so each is an opaque atom: a conjunct of its clause, negated by `!` or not, never under `||`, and never checked at run time. Nothing runs the function, and the effect judgment's row for it decides the rule: ``a `where` clause calls `loud`, whose effects are `write-output` `` refuses a predicate that prints. Every call proves a parameter's atom, every return the result's, a `let`'s write its promise and a loop's head its invariant, or the program is refused with ``the call to `need` needs `small(value)`, and nothing shows it holds here``. An atom holds where a callee's result clause states it, its arguments in place of the parameters, where a parameter's clause states it at the body's entry, where a branch on a call of the function, or on its `!`, took that side, alone or as a part of `&&` or `||` as above, and, for `xs[i] == v`, after the store of `v` into `xs[i]`. After `m[k] = v`, `m.has(k)` holds, and so does every `has` atom of `m` that held before it: `Map`'s `atSet` in `std/builtins` states `self.has(k) && forall j: K, j != k ==> self.has(j) == old(self).has(j)`, a postulate no body proves. Any other write of a name the atom reads drops it, `m.remove(k)` included: an assignment, a store into a part, and a call that modifies or consumes the name. A result clause may also state `value == x` of a name `x` that is no integer or array, as `fn keep<T>(x: T) -> T where value == x`. It is an opaque atom, and a caller holds of the result every fact it holds of `x`; `return x.copy()` proves it.
+- A result clause may state an implication `P ==> Q`, where `P` and `Q` are conjunctions of opaque atoms: `fn step(x: Int64) -> Int64 where small(x) ==> small(value)`. It is a conjunct of its clause, never under `||` or `!`, and no other clause or expression takes `==>`. A caller holds every atom of `Q` where every atom of `P` holds at the call, its arguments in place of the parameters. A return proves it where each atom of `Q` holds or is an atom of `P`, or is refused; nothing checks `==>` at run time. In a function with a `proof` block, `vcgen` proves it instead, from the bodies, and a plain atom of the clause too, so a function that sorts its parameter in place states `where sorted<Asc<Int64>>(xs) && perm(xs, old(xs))` (`examples/sortinplace.vyrn`): an atom that calls a function whose result clause states its value both ways by bounded quantifiers, or a relation such as `before<O>` over a name or an element, is read by that meaning, an atom over `old(..)` where the body starts and every other atom at each return, which may be a `Unit` body's end. `std/perm`'s `perm(xs, ys)` says that two lists hold the same values, each as many times. A clause may call a function to `Prop` like it on a `modify` parameter and its `old(..)`, and a loop's rule may too in a body with a `proof` block. The proof knows such a function by two theorems of its module, read by their statement: one that a list relates to itself, and one that a list with two elements traded relates to what it did before. So two stores that trade two elements keep the atom, and any other write ends it. Two limits: an element is one word, as an integer, a float or a `Bool` is, and not a String or a record; and the two theorems are in the same file or in std, because no check proves the theorems of another module. So a theorem about an array's order is a function whose body makes the one change: `fn snoc(xs: modify Array<Int64>, v: Int64) -> Unit where mySorted(old(xs)) && !before<Asc<Int64>>(v, old(xs)[old(xs.length) - 1]) ==> mySorted(xs) { xs.push(v) } proof { case result => omega }` is kernel-checked, and a twin without the premise on the last element is refused at `result` (`examples/snocsorted.vyrn`). `P` and `Q` may also compare integers, on both sides too, as `value.length > 0 ==> xs.length > 3`: each return shows such a clause by the `proof` block or is refused (`compiler/vyrn-cli/tests/check/a_proof_shows_an_implication_of_comparisons.vyrn`), and a caller holds `Q` where it shows `P`, at the call or in the branch of a later test, so after `let p = pair(xs)` a test `p.n >= 5` proves `xs[3]` of a clause `value.n >= 5 ==> xs.length > 3`. A write to a name `P` reads ends that. Where the result's type is a union (`Option<T>`, or a type of the program's own), `P` may be `value == C(y1, .., yn)` alone, for a variant `C` holding `n` values, where each `y` is a distinct name no parameter takes, and `Q` reads each `y` as the value `C` holds at its position; or `value == N` alone, for a variant without one. The caller holds `Q` on the `match` arm that binds that variant, a `_` arm included where it is left one variant, with each `y` read as the arm's binder at its position; a comparison of integers in `Q` over a variant that holds only integers is the integer prover's, for any union: after `fn take(..) -> Option<Int64> where value == None ==> xs.length == 0`, the `None` arm knows `xs` is empty. A return of a literal `C(v)` or `N` holds an implication under the other variant, and what holds of `v` where `C(v)` is made holds of `y`. A clause compares two arrays element for element with a bounded quantifier, of any element type: `all(k in 0..n, xs[from + k] == ys[k])`, with an offset `from` on one side at most, and `k != i ==>` before the comparison to leave slot `i` out; `xs` and `ys` are arrays or `old(..)` of one, and `n`, `from` and `i` integer sums that do not read `k`. Any other shape is refused with `` `all(..)` compares two arrays element for element, which a clause writes `all(k in 0..n, xs[from + k] == ys[k])` ``. The fact judgment reads such a comparison as an atom, so the result of `xs.push(v)`, `xs.append(ys)`, `xs.reserve(n)` and `xs.copyFrom(ys)` holds the comparisons its declaration in `std/arrays` states: `all(k in 0..xs.length, value[k] == xs[k])` and, for `append`, `all(k in 0..ys.length, value[xs.length + k] == ys[k])`. The compiler reads a builtin's shape (`prelude::ShapeMap`) from those clauses by their shape alone, and names no function of `std/option`. A type parameter no parameter or result type names is fixed by no call: `fn id<O: Order>(x: Int64) -> Int64 where mark<O>(x) ==> mark<O>(value)`. Inside the clause it ranges over each instance the caller's atoms name, so after `if mark<Asc<Int64>>(a)` the call `id(a)` holds `mark<Asc<Int64>>` of its result. The instance takes it at `Never`, so only a clause may name it: a body that does is refused with `` `O` is fixed by no parameter, so only a clause may name it ``.
 
 ```vyrn
 fn step(x: Int64) -> Int64 where small(x) ==> small(value) {
@@ -336,17 +412,18 @@ fn step(x: Int64) -> Int64 where small(x) ==> small(value) {
 }
 ```
 
-- A result clause of an `intrinsic` or `extern` function may state a frame, `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, where `s` is a `modify` parameter, `k` a parameter and `f` a function of the opaque-atom grammar. It is a conjunct, never under `||` or `!`. A call keeps each atom `f(s, j)` the caller holds where `j` is a literal other than `k`, or where the clause states the atom at `k` with the same truth. A frame without the guard, `forall j: K, f(s, j) == f(old(s), j)`, keeps every key: a call keeps each atom `f(s, j)` the caller holds, whatever `j` is. A body may state that one, and the fact judgment shows it: each write of `s` is a call that keeps every key of it too, or one whose frame keeps each key but its own `k`, where the atom at `k` held before the call and its clause states it after with the same truth, as `m[k] = v` at a key `m` holds; any other write is refused (`compiler/vyrn-cli/tests/check/a_function_that_keeps_every_key_of_its_map.vyrn`). A body's guarded frame is refused, because the prover cannot show it and a `forall` is no run-time check. Any other `forall` is refused.
+- A result clause of an `intrinsic` or `extern` function may state a frame, `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, where `s` is a `modify` parameter, `k` a parameter and `f` a function of the opaque-atom grammar. It is a conjunct, never under `||` or `!`. A call keeps each atom `f(s, j)` the caller holds where `j` is a literal other than `k`, or where the clause states the atom at `k` with the same truth. A frame without the guard, `forall j: K, f(s, j) == f(old(s), j)`, keeps every key: a call keeps each atom `f(s, j)` the caller holds, whatever `j` is. A body may state that one, and the fact judgment shows it: each write of `s` is a call that keeps every key of it too, or one whose frame keeps each key but its own `k`, where the atom at `k` held before the call and its clause states it after with the same truth, as `m[k] = v` at a key `m` holds; any other write is refused (`compiler/vyrn-cli/tests/check/a_function_that_keeps_every_key_of_its_map.vyrn`). A body's guarded frame is refused, because the prover cannot show it and a `forall` is no run-time check. Any other `forall` is refused, but for the one below.
+- A result clause may state what the result has at each key an argument has, `forall j: K, f(s, j) ==> g(value, j)`, where `s` is a parameter the function does not write and `f` and `g` are functions of the opaque-atom grammar: `Map.map` states `forall j: K, self.has(j) ==> value.has(j)`. A caller that holds `f(s, j)` holds `g` of the result at `j`. A body shows it at each `return` by a call whose clause states it, or by a `for` over every key that ends each turn with `g` of its key; a `break`, a turn that may leave a key out or a later write that may drop one is refused (`compiler/vyrn-cli/tests/check/a_loop_over_every_key_keeps_the_keys.vyrn`). A private function needs no such clause: its callers read what each of its returns shows, and `vyrn why --cost` and the editor print it on the function. So `stamp(redact(users), 7)` has each key of `users` (`examples/keptkeys.vyrn`). `Map.keys` states that every key is an element, `forall j: K, self.has(j) ==> any(i in 0..value.length, value[i] == j)`, a form only an `intrinsic` or `extern` function may state.
 - A `let` with a type may state a clause in the same grammar over `value` and the local names before it: `let mut ys: Array<Person> where sorted<ByAge>(value) = sort<ByAge>(raw)`. It is a promise. Every write of the binding keeps it: the `let`'s value, an assignment, a store into a part, a `push` and a call that modifies it. A comparison is checked after each write unless the compiler proves it, and a failure traps with ``validation failed for the `where` clause of `i` ``. A fact is never checked, so a write that may break it is refused at the write: ``the push on line 8 may break the promise of `ys` on line 6, `sorted<ByAge>(value)` ``. `insertSorted` keeps the order. A comparison over another name, as `let i: Int64 where value < xs.length`, is proven after each write of that name while the binding is read later, and a write the compiler cannot prove it after is refused, because the check would sit on a value the write did not touch: `` `xs` may break the promise of `i` on line 6, which is read later ``. So `xs.push(v)` keeps it, `xs.pop()` is refused while `i` is read after it, and a `pop` after the last read of `i` is accepted.
 - A `while` may state an invariant after its condition: `while j < xs.length where i < j { .. }`. It is a rule over the locals in scope at the loop, in the grammar of a `let` clause, and it holds at every head. The state before the loop must prove it, and so must the end of each turn and each `continue`; then each turn assumes it, so `xs[i]` above runs no check. Nothing checks it at run time, so a proof that fails is refused: ``the invariant of the loop on line 5, `i < j`, does not hold where the loop starts``, or ``may not hold after a turn that ends on line 9``, each with what it needs. Where the integer prover leaves an invariant unshown, `vcgen` tries the body in the logic: if every local is an integer of any width, a `Bool`, an array parameter of integers or `Bool`s or a record or a sum whose fields and payloads are `Int64` and `Bool`, `Option<Int64>` included, and the body uses `+ - *`, comparisons, `&&`, `||`, `!`, `if`, loops, `return`, an array's `length` and its element at a local or a literal index, it states the body's goals by weakest precondition, adds each parameter clause and each starting bound of a local as candidate invariants, closes each goal with a linear certificate, and the logic kernel checks the whole proof (`examples/countinv.vyrn`). A `proof` block after the body names the goals it closes: `} proof { case loop.keeps => omega }`. A goal's name is `loop.entry`, `loop.keeps` or `loop.ends` for the first loop (`loop2.keeps` for the second), `result`, `fits` for an operation's value within `Int64` and within its own type's width, which the model wraps at as the wasm does (`examples/narrowfits.vyrn`); every name and every element keeps its type's bounds, so a byte read lies in `0..=255` (`examples/bytesfit.vyrn`), `index` for an element read within its array (`examples/countbelow.vyrn`), and `promise` for a `let` clause; a case's tactics are tried in order and the first that closes the goal proves it, and a goal no case names is closed by `omega; bounds`. `omega` closes a linear goal from the linear premises; `ring` reads each side in its polynomial normal form, each monomial an atom, so `s == i * i` gives `s + 2 * i + 1 == (i + 1) * (i + 1)`; `bounds` also reads each product of two linear premises, so `0 <= a` and `a < 1000` keep `a * a` within `Int64` (`examples/squarefits.vyrn`). A conjunct of a result clause or a loop invariant of a function with a `proof` block may multiply two values, `-> Int64 where value == n * n`: nothing checks it at run time and the integer prover never reads it, so only the proof shows it (`examples/sumoddloop.vyrn`), and in a module the manifest proves a call that breaks it is refused with the call. Any other clause that multiplies two values is refused: ``a `where` clause multiplies `i` by `i`, and only a conjunct of a result clause or a loop invariant of a function with a `proof` block multiplies two values``. `bounds` in a theorem is refused: ``theorem `twice` is not proved: `bounds` closes the goals of a body's `proof` block``. A body with a `proof` block is proved by `vcgen` or refused: ``the proof of `countUp` does not hold: `omega; bounds` finds no polynomial proof of `fits`, at the goal `...` ``, and a case that names no goal of the body is refused with the body's goals (`examples/countcases.vyrn`). An invariant that names a binding of the loop body is refused, because the name has no value at the head. `while let` takes none.
-- A loop invariant or a result clause may state a bounded quantifier as a conjunct: `all(k in a..b, P)` holds where `P` holds for each `Int64` `k` with `a <= k < b`, and `any(k in a..b, P)` where it holds for one. `P` is a conjunction of comparisons of `Int64` sums of names, literals, `k` and elements `xs[i]` of an `Array<Int64>` at `k`, a name or a literal, and of calls that answer `Bool`, negated or not, whose arguments are names, `k` and elements of an array of any type at an `Int64` sum of `k`, names, lengths and literals, as `k - 1` or `xs.length - 1`. A loop invariant may guard a quantifier by a conjunction of comparisons, `ys.length >= 1 ==> all(k in 0..above.length, !before<O>(above[k], ys[ys.length - 1]))` (`tests/check/a_loop_invariant_guards_a_quantifier.vyrn`). A result clause of a `Bool` function may guard a quantifier by `value ==>` or `!value ==>`, so std/order's `sorted` states both directions of its meaning: `(value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1]))) && (!value ==> any(k in 1..xs.length, before<O>(xs[k], xs[k - 1])))`. To the proof a call a quantifier makes is a relation that the body's calls of it compute: the proof holds for every relation, so for the one the function computes, and the checker refuses a clause that calls a function with an effect. `before<O>` is an order's relation, so the proof may also read that it never holds both ways, and that `before<O>` of an order whose keys start with those of `A` holds where `before<A>` does: std/logic's `Env.lawful` states both, and `toy_sound` holds for every state that keeps them. A value of a type parameter is a word the body only moves, compares for equality and hands to calls, so a generic function's body as written is proved once for every type. Nothing checks a quantifier at run time, so a body that states one is proved by `vcgen` with or without a `proof` block, or refused (`examples/maxof.vyrn`). A body may store an element of an `Array<Int64>` parameter, `push` onto it and `pop` from it, the popped value bound or dropped, and a quantifier reads the array as written (`examples/fill.vyrn`). A record's fields are names of their own to the proof: a body may build a record, copy it, read and store its fields, and a clause may read them, so an index read through `at.lo` is proved in range (`examples/span.vyrn`). A sum's tag and payloads are names of their own too: a body may build a variant, copy it, `match` on it, bind its payloads and return it (`examples/options.vyrn`). The model reads no tag or payload of a clause, so a premise `value == C(y)` stays out of a proof. A body may divide by a positive literal, and a proof shows each turn of a loop shrinks its measure, so a halving search proves its reads in range and its end (`examples/search.vyrn`); that the array is sorted is not yet a clause, since a parameter states no quantifier. `vcgen` proves a quantified goal by taking a fresh `k`, reading each quantified premise at it, splitting the last value off a range, and taking a witness from a premise, a name of the range or a small literal. A quantifier anywhere else is refused: ``a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a conjunct of a loop invariant or a result clause, guarded by `value ==>` or `!value ==>` where the result is a `Bool`, and `P` is a conjunction of comparisons of `Int64` sums and of calls that answer `Bool`, negated or not, whose arguments are names and elements `xs[k]`, `xs[k + 1]` or `xs[k - 1]` ``.
-- A `decreases(m)` conjunct of the clause is the loop's measure: `while k > 0 where k >= 0 && decreases(k) { k = k / 2 }`. `m` is an `Int64` sum of the loop's names. Where the guard holds, `m` is at least zero, and each turn ends with `m` below its value where the turn started, so the loop ends. Each is proved and never run, or the program is refused: ``the measure of the loop on line 4, `k`, may not fall on a turn that ends on line 5``. A loop that states a measure ends, as a counter loop does, so it passes the kernel and erasure rules. `decreases` is a word only in a loop clause, as `old` is only in a result clause.
+- A loop invariant or a result clause may state a bounded quantifier as a conjunct: `all(k in a..b, P)` holds where `P` holds for each `Int64` `k` with `a <= k < b`, and `any(k in a..b, P)` where it holds for one. `P` is a conjunction of comparisons of `Int64` sums of names, literals, `k` and elements `xs[i]` of an `Array<Int64>` at `k`, a name or a literal, and of calls that answer `Bool`, negated or not, whose arguments are names, `k` and elements of an array of any type at an `Int64` sum of `k`, names, lengths and literals, as `k - 1` or `xs.length - 1`. A comparison may be `!=` or stand under `!`, so `all(k in 0..xs.length, xs[k] != key)` says that no element is the key (`tests/check/a_search_that_misses_says_no_element_is_the_key.vyrn`). A loop invariant may guard a quantifier by a conjunction of comparisons, `ys.length >= 1 ==> all(k in 0..above.length, !before<O>(above[k], ys[ys.length - 1]))` (`tests/check/a_loop_invariant_guards_a_quantifier.vyrn`). A result clause of a `Bool` function may guard a quantifier by `value ==>` or `!value ==>`, so std/order's `sorted` states both directions of its meaning: `(value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1]))) && (!value ==> any(k in 1..xs.length, before<O>(xs[k], xs[k - 1])))`. Where the result is an `Option`, a `Result` or a union, `value == N ==>` guards one by the variant `N`, so a search states that nothing is there where it answers `None`: `value == None ==> all(k in 0..xs.length, xs[k] < key)`. The quantifier may read an integer the variant holds, by a name the guard gives it: `value == Some(i) ==> all(k in 0..i, xs[k] < key)` (`tests/check/a_quantifier_reads_what_the_variant_holds.vyrn`). A caller that matches on the answer uses it (`tests/check/a_result_that_finds_nothing_states_a_quantifier.vyrn`). To the proof a call a quantifier makes is a relation that the body's calls of it compute: the proof holds for every relation, so for the one the function computes, and the checker refuses a clause that calls a function with an effect. `before<O>` is an order's relation, so the proof may also read that it never holds both ways, and that `before<O>` of an order whose keys start with those of `A` holds where `before<A>` does, and that what an order does not put after chains: where `y` is not before `x` and `z` is not before `y`, `z` is not before `x`. std/bodymodel's `oneWay`, `inTurn` and `level` state them. A value of a type parameter is a word the body only moves and hands to calls, and its `==` may answer anything, so a generic function's body as written is proved once for every type, and its instances rest on that proof. Nothing checks a quantifier at run time, so a body that states one is proved by `vcgen` with or without a `proof` block, or refused (`examples/maxof.vyrn`). A body may store an element of an `Array<Int64>` parameter, `push` onto it and `pop` from it, the popped value bound or dropped, and a quantifier reads the array as written (`examples/fill.vyrn`). A record's fields are names of their own to the proof: a body may build a record, copy it, read and store its fields, and a clause may read them, so an index read through `at.lo` is proved in range (`examples/span.vyrn`). A sum's tag and payloads are names of their own too: a body may build a variant, copy it, `match` on it, bind its payloads and return it (`examples/options.vyrn`). A union of records is such a sum: a member is a variant and its fields are the payloads (`tests/check/a_union_is_a_sum_to_the_proof.vyrn`). A body may divide by a positive literal, and a proof shows each turn of a loop shrinks its measure, so a halving search proves its reads in range and its end (`examples/search.vyrn`). Where a premise says that an array of `Int64` rises at each step, `all(k in 1..xs.length, xs[k - 1] <= xs[k])`, or falls at each step, the proof compares any two of the elements it covers, so a binary search that first asks a function that states this proves that every element before its split is below the key and every element after it above (`tests/check/a_binary_search_splits_a_rising_array.vyrn`). The same holds of an array of any type in an order `O`, where a premise says that no element is before the one ahead of it, as std/order's `sorted<O>` does (`tests/check/a_search_splits_an_array_sorted_by_any_order.vyrn`). A parameter clause states no quantifier, but one that calls a function gives the body what that function's result clause states, so a parameter `where sorted<Asc<Int64>>(value)` is in order from the first row (`tests/check/a_sorted_parameter_orders_its_elements.vyrn`). `before<O>` of an order whose one key is an integer element is `<` to the proof, or `>` where the key falls. With both, `examples/search.vyrn` proves that `None` means no element is the key. `vcgen` proves a quantified goal by taking a fresh `k`, reading each quantified premise at it, splitting the last value off a range, and taking a witness from a premise, a name of the range or a small literal. A quantifier anywhere else is refused: ``a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a conjunct of a loop invariant or a result clause, guarded by `value ==>` or `!value ==>` where the result is a `Bool`, or by `value == N ==>` where `N` is a variant of it, as `None` is of an `Option`, and `P` is a conjunction of comparisons of `Int64` sums and of calls that answer `Bool`, negated or not, whose arguments are names and elements `xs[k]`, `xs[k + 1]` or `xs[k - 1]` ``.
+- A `decreases(m)` conjunct of the clause is the loop's measure: `while k > 0 where k >= 0 && decreases(k) { k = k / 2 }`. `m` is an `Int64` sum of the loop's names. Where the guard holds, `m` is at least zero, and each turn ends with `m` below its value where the turn started, so the loop ends. Each is proved and never run, or the program is refused: ``the measure of the loop on line 4, `k`, may not fall on a turn that ends on line 5``. A loop that states a measure ends, as a counter loop does, so it passes the kernel and erasure rules. `old` and `decreases` are no reserved names: a module may declare `fn old`, and call it anywhere but in the `where` of a function, a parameter, a `let` or a loop, where `old(..)` and `decreases(..)` are always the clause's words.
 - A looser `let` removes a promise and keeps its facts: after `let mut ys: Array<Person> = ps` the push is accepted, `ys` is sorted until the push, and a later `let` may promise the order again while it holds. A `let` without a clause promises nothing, so a write that breaks a fact is refused only where a fact is needed.
 - A parameter clause needs a call to check it, so a function with one is not a function value, takes no `fn` parameter, and is not a `gen fn` or an `export extern fn`, which the host enters by name.
 - A run of consecutive statements that store into (assign, push onto, or otherwise modify) the fields of one record with a trailing `where` is a group. The rule is checked once, after the group's last statement, with the trap of any boundary; the prover drops the check where it proves the rule, as when each column grows by one from equal lengths. Any other statement ends the group, so `c.a.push(1)` then `print(c.a.length)` checks `c` before the `print`. An `if` or a `match` whose branches store into a group open before it continues the group, which is checked at the end of each branch that falls through, so a path that leaves the rule false is refused; a loop body checks its own. A group whose check fails on every run that reaches it is refused: after that push, `c.a` is longer than `c.b`.
 - Between a group's first store and its check, nothing reads the record whole. When the record is a `modify` parameter, the group also calls no function the program declares and no function value, and has no `?`, because the caller would see the record with the rule unchecked. A `?` or a trap inside the group leaves a record the function owns unobserved, so both are allowed there. A `return` statement ends the group, so the check runs before it.
 - An element of an array field the rule reads only as `.length` is assigned in place with no check: `c.xs[i] = v` keeps every length. A store into a field of module state, or into a field of a nested record with its own rule, is refused; rebuild the record.
-- A refinement type takes no type parameter: `type Small<T> = Array<T> where value.length <= 3` is refused. A record with a `where` over its fields may take one.
+- A refinement type takes no type parameter: `type Small<T> = Array<T> where value.length <= 3` is refused. A record with a `where` over its fields may take one. Its rule is checked as a plain record's is, at each instance: where a value is made, where a store changes a field, and where another record is passed as one.
 - A value of a refinement type decays to its base type, so a `Port` is usable as an `Int64`. `let mut n: Int64 = port` holds an `Int64`, and with no type written `n` is a `Port`, whose rule each store checks. A refinement type over any base is a type of its own: `type Small = Array<Int64> where value.length <= 3` too.
 - A value of a refinement type is read through its base, never written through it. Handing it to a `modify` parameter of its base is refused unless the callee's result clause states each conjunct of the rule over that parameter, so each return proves it again: `` `grow` argument 1 takes Array<Int64> to write, and a write could break the rule of `Small` ``. A store into its elements and a removal such as `pop` are refused; an assignment of a whole value, which `s.push(v)` is, proves the rule. A `consume` parameter of the base takes it: the caller holds no value of the refinement type after the call.
 - In a generic body `v + v` over `v: T` is a `T`. An instance whose `T` is a refinement type checks the rule at the operator and traps where it fails: with `type Port = Int64 where value < 10`, `twice(Port(8))` traps in `fn twice<T: Num>(v: T) -> T { return v + v }`.
@@ -359,7 +436,7 @@ fn step(x: Int64) -> Int64 where small(x) ==> small(value) {
 - `==` and `!=` between a constant and a value whose rule the constant fails are refused, because the answer never changes: ``a `Method` is never "get" (predicate `where value == "GET" || value == "POST"` is false), so this comparison is always `false` ``. The rule holds for every refinement type: `0 != p` for a `Port` too.
 - A union has no name of its own, so it has no constructor and no `?` form. An alias of one is transparent: `Open` and `Port | Age` assign to each other. A `where` over a union is refused, as over any non-scalar base.
 - A join decays to its base in every pass after the checker. So where a join meets a written union the boundary check runs, and a `let mut` binding of a join holds its base.
-- An alias without `where` is transparent: `type Id = Int64` names `Int64`, and each value assigns to the other. An alias has no constructor. A distinct type is a refinement type, or a generic record applied to another argument (see Records). A record with one field is not distinct: it fits wherever a record with that one field is wanted.
+- An alias without `where` is transparent: `type Id = Int64` names `Int64`, and each value assigns to the other. It names a type with its arguments too, and may take its own: `type Row = Array<Float32, 4>`, `type Vec<N: UInt32> = Array<Float32, N>` (`examples/shortnames.vyrn`). It names another alias too, but not itself, and not a type with a `where`. An alias has no constructor. A distinct type is a refinement type, or a generic record applied to another argument (see Records). A record with one field is not distinct: it fits wherever a record with that one field is wanted.
 - A `String` type whose patterns no string matches, such as `"a^b"`, is refused at its declaration: no value of it exists.
 - A `String` type whose regular expression denotes a finite language is a finite string type. A pattern with an assertion is a regular language like any other, so it takes part in the proofs below. An interpolation whose holes are all finite types has a finite type too, and assigning it to a refinement type over `String` is proven by automaton containment at compile time, or refused with the key that escapes.
 
@@ -438,7 +515,7 @@ fn twice(ms: Int64) -> Result<Int64, String> {
 - `sleep(ms)` is due `ms` milliseconds after the deadline of the wake its task runs in, or after the start of the program or of the request: the time the task computes before it counts against the sleep. So a loop of work and `sleep` keeps its rate, and the order of wakes is the same on every host and machine.
 - `await` marks the call after it, as `consume` marks a place. `await f(x)?` is `(await f(x))?`. It takes no name from programs: `let await = 1` is a binding, and `await(x)` is a call of it.
 - A waiting call without `await` or `fork` is refused, and its fix says to write `await` to wait for it there or `fork` to run it in a task of its own. `await` before a call that does not wait is refused too, so the mark stands exactly where other code may run.
-- A call through a function value, or one that passes a function value into a body that calls through one, waits or not by the value. Its `await` is never refused: where the value does not wait, the call finishes at its start. So `twice(x, f)` with `await f(x)` takes a waiting function and a lambda alike.
+- A call through a function value, one that passes a function value into a body that calls through one, a call of a member on an `any P` and a call of a function that awaits any of these wait or not by the value. Its `await` is never refused: where the value does not wait, the call finishes at its start. So `twice(x, f)` with `await f(x)` takes a waiting function and a lambda alike.
 - A `gen fn`, a module-state initializer and a `where` predicate cannot wait: a build is deterministic, state is set before `main` runs, and a predicate calls only comptime-pure functions.
 - Other tasks may run while one waits, so an `await` may write every global. It ends every borrow of module state and every fact about it, as a call that writes the global does: a borrow of a module-state field held across an `await` and read after it is refused.
 - `vyrn why --cost` shows `waits` in a function's effect set, and the editor's hover of a function that waits says so.
@@ -446,8 +523,9 @@ fn twice(ms: Int64) -> Result<Int64, String> {
 Waiting code runs the same on every engine. A `main` that waits is the first task, and each call of an `export extern fn` that waits starts one more, whose result the host reads once the task ends; a call from Vyrn code is an ordinary awaited call. The host delivers each completion through the module's `__vyrn_wake`, and the module resumes the task that waited on it, in the order the completions arrive. So the same deliveries print the same bytes everywhere.
 
 - A cancelled wait ends its task where it waited. Each function on the task's path releases what a `return` there would release, its callers do the same, and a cancelled `main` exits 1 once every task that still runs has ended.
-- `fetch(req)` from `std/fetch` sends an HTTP request and waits for the whole response: `Ok` of a `std/message` `Response`, or `Err` of a `FetchError` (`BadUrl`, `Unreachable`, `Untrusted`, `BadResponse`). A fetch that a `race` or `timeout` cancels is aborted on the host and, as any cancelled wait, yields no value. `fetchText(url)` is the body of a `GET`.
+- `fetch(req)` from `std/fetch` sends an HTTP request and waits for the whole response: `Ok` of a `std/message` `Response`, or `Err` of a `FetchError` (`BadUrl`, `Unreachable`, `Untrusted`, `BadResponse`, `TooManyRedirects`). It follows up to twenty redirects, and `fetchOnce(req)` follows none. A connection stays open for the next request to its origin, for a minute at most. A fetch that a `race` or `timeout` cancels is aborted on the host and, as any cancelled wait, yields no value. `fetchText(url)` is the body of a `GET`.
 - `std/net` waits for sockets: `Connection.open(host, port)`, `c.read(most)`, `c.write(bytes)`, `Listener.open(host, port)` and `l.accept()` for TCP, `openPath(path)` for a Unix socket, `Datagrams` for UDP and `lookupHost(name)`. Each answers a `Result` whose error is a `NetError`. A read that a `timeout` cancels, or `c.readWithin(ms, most)`, leaves the connection and its bytes as they were. `c.directions()` gives the two directions to two tasks. The release of a connection, a listener or a `Datagrams` closes it.
+- `connectWebSocket(url, headers)` from `std/wsclient` opens a WebSocket and waits for its handshake: `Ok` of the `WebSocket` a server's `ws` function gets, or `Err` of a `FetchError`. An open socket is a task that runs, so the program does not end before `close`.
 - `runCommand(c)` from `std/process` starts a program and waits until it ends: `Ok` of a `CommandOutput` with its exit code and what it wrote, or `Err` of a `CommandError` (`CommandMissing`, `CommandDenied`, `CommandFailed`) where it did not start. No shell reads the arguments. A cancelled wait kills the program.
 - `stopSignal()` from `std/process` waits until the program is asked to stop, by Ctrl+C or SIGTERM. While a task waits there, the request does not end the program; the next one does, unless a task waits again.
 - What `print` wrote shows before the program waits, and after each wake.
@@ -561,6 +639,163 @@ fn squares(xs: Array<Int64>) -> Array<Int64> {
 - A trap is the one a sequential run reports: the first in the order of the elements.
 - `workers()` is the number of threads the host offers. `VYRN_WORKERS` sets it; the default is what the machine has. A browser page, a generator and a job itself have one, and then every call runs where it stands.
 
+#### Parallel loops
+
+`parallel i in dev.lanes(n) { .. }` runs its body once for each `i` from 0 up to
+`n`, several turns at once. `dev` is a device of `std/kernels`:
+
+```vyrn
+import { Cpu, Kernels } from "std/kernels"
+
+fn move(cpu: Cpu, x: modify Array<Int64>, v: Array<Int64>) {
+    parallel i in cpu.lanes(x.length) {
+        x[i] += v[i]
+    }
+}
+```
+
+The result is what the same loop gives with `for`, whatever the number of
+threads. For that, each turn may write only its own elements of an array from
+outside the loop, and the compiler must be able to prove it. The first write of
+an array says which elements are a turn's:
+
+| First write | Elements of turn `i` |
+|---|---|
+| `x[i + c]` | that one |
+| `x[4 * i]` | the 4 from `4 * i` |
+| `x[i * w + k]` | the row of `w` from `i * w` |
+
+A turn may read any array the loop does not write, and its own elements of one
+the loop writes. These are refused:
+
+- an access that may reach another turn's elements
+- a write of any other name from outside the loop, except to a total (below)
+- a read of a whole array the loop writes
+- `break`, `return` or `?` out of the loop
+- a turn that prints, reads module state or has another effect than to
+  allocate, trap or loop
+
+If a turn traps, the program stops with the trap of the first such turn in
+order.
+
+The turns may also share totals. A total is an integer, by itself or in an
+array or record, that the turns only add to:
+
+```vyrn
+import { Cpu, Kernels } from "std/kernels"
+
+fn count(cpu: Cpu, bytes: Array<UInt8>, counts: modify Array<Int64>) {
+    parallel i in cpu.lanes(bytes.length) {
+        counts[Int64(bytes[i])] += 1
+    }
+}
+```
+
+Any turn may update any element, because integers wrap and so their sum is the
+same in every order. `-=` works too. Instead of adding, all turns may join
+values by one of `&`, `|` and `^`, as in `bits[k] = bits[k] | x`. A total may
+not be a `Float32` or `Float64`, whose sum depends on the order, and no turn may
+read it. Read it after the loop.
+
+If the compiler cannot prove that two turns write different elements, `Claimed`
+checks it at run time:
+
+```vyrn
+import { Claimed, Cpu, Kernels } from "std/kernels"
+
+fn placed(cpu: Cpu, xs: Array<Int64>, to: Array<Int64>) -> Array<Int64> {
+    let mut out = Claimed.of(xs.length, 0)
+    parallel i in cpu.lanes(xs.length) {
+        out[to[i]] = xs[i]
+    }
+    return out.take()
+}
+```
+
+`Claimed.of(n, v)` makes `n` elements that each hold `v`. A turn may write any of
+them and read none. `take` gives the array. If an element was written twice, also
+by one turn, `take` stops the program:
+
+```
+error: 2 of 4 writes went to an element that was written before
+```
+
+An element may not own memory, as a `String` does. The check costs time: a
+`parallel` loop that only moves 4,000,000 numbers this way on 4 threads takes
+about as long as a plain `for` with no check. It gains when a turn computes more.
+
+A `parallel` loop may be inside another. Every turn of an inner loop ends before
+the next statement starts, so turns that work in groups can share what they
+wrote. Here `half` holds the results of the first inner loop:
+
+```vyrn
+import { Cpu, Kernels } from "std/kernels"
+
+fn mirrored(cpu: Cpu, xs: Array<Int64>, half: modify Array<Int64>, out: modify Array<Int64>) {
+    parallel g in cpu.lanes(xs.length / 16) {
+        parallel i in cpu.lanes(16) {
+            half[g * 16 + i] = xs[g * 16 + i] / 2
+        }
+        parallel i in cpu.lanes(16) {
+            out[g * 16 + i] = half[g * 16 + i] + half[g * 16 + 15 - i]
+        }
+    }
+}
+```
+
+A turn may not read a written array through a name from before the loop, as `row`
+after `let row = rows[0]`, because another turn may write what it reads. Copy the
+element first: `let row = rows[0].copy()`.
+
+A loop inside another runs on a CPU only: a `parallel` loop that a GPU may run
+and that holds another is refused.
+
+The threads read and write the arrays where they are. The loop runs its first
+turns on the thread that reached it, to see how long they take, and wakes other
+threads only if the rest is worth it. So a short loop costs about what it costs
+with `for`, and `x[i] += v[i]` over 4,000,000 numbers takes a third of the time
+on 4 threads. Each thread adds to totals of its own, which are joined after the
+loop.
+
+If a turn allocates memory or calls a function that calls itself, each run of
+turns is copied to a thread instead, and its elements are copied back. Of an
+array the loop only reads, a thread gets the part near its turns if every index
+is proved to be there, otherwise the whole array. Such a loop gains when a turn
+computes much more than it reads, as 1,000 turns that count the words of a page
+do.
+
+On a GPU each turn is a lane of a kernel:
+
+```vyrn
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+
+fn main() -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    let mut x = [1, 2, 3]
+    parallel i in dev.lanes(x.length) {
+        x[i] = x[i] * 10
+    }
+    return x[2]
+}
+```
+
+The arrays the loop reads and writes are copied to the GPU, and those it writes
+are copied back. A `DeviceArray` the loop reads is there already. A turn may do
+what a function passed to `dev.fill` may, so it allocates nothing, and the
+elements it reads and writes are integers, `Bool` or, on a `FloatGpu`,
+`Float32`. Any other loop that a GPU may run is refused, also if the machine has
+no GPU:
+
+```
+error: a GPU cannot run the `parallel` loop of line 7: it has `xs`, an array of `String`, which no kernel holds
+```
+
+If a turn traps, the GPU's results are dropped and the loop runs again in order
+on the CPU, up to that trap.
+
+`for` always runs its turns one after another, and takes no `dev.lanes(n)`.
+
 ### Lazy fields
 
 A record field typed `lazy T` holds a computation. The construction site passes a thunk; every read of the field runs it and yields a `T`. Nothing is cached, so two reads run it twice. `toJson` reads every lazy field.
@@ -598,7 +833,43 @@ fn total(s: consume Stream<Int64>) -> Int64 {
 
 ### SIMD
 
-`F32x4`, `F64x2` and `I32x4` are fixed-width vector values with no heap. `F32x4(a, b, c, d)` builds one and `F32x4.splat(x)` repeats a lane. Arithmetic is lane-wise; `v.lane(i)` reads and `v.replaceLane(i, x)` writes a lane. A lane-wise comparison yields `Mask32x4` or `Mask64x2`, read with `anyTrue()` and `allTrue()`. `I32x4` has bitwise operators and no division.
+`Simd<T, N>` holds `N` numbers of type `T` that are computed with together, and owns no heap. `T` is any integer or float type, and the `N` numbers fill 16, 32 or 64 bytes: `Simd<Float32, 4>`, `Simd<UInt8, 32>`, `Simd<Float64, 8>`. Any other size is refused where the type is written, or at the call that gives a generic function that size.
+
+An instruction computes with 16 bytes on every target. An operation on 32 bytes is two instructions and one on 64 bytes is four, and the vector stays in registers inside a function. A longer vector can still be faster, because the processor runs several of those instructions at once.
+
+```vyrn
+type Vec4 = Simd<Float32, 4>
+
+let v = Vec4.of([1.0, 2.0, 3.0, 4.0])
+let twice = v + v                 // each number with its partner
+let small = v < Simd.splat(2.5)   // Simd<Bool, 4>, one answer for each number
+print(small.anyTrue())
+let most = small.select(v, twice) // from v where small holds, from twice elsewhere
+print(most.total())               // the numbers added in order
+```
+
+The size can be a parameter of a function, and so can the type:
+
+```vyrn
+fn sum<T: Num, N: UInt32>(xs: Array<T>) -> T {
+    let mut all = Simd<T, N>.splat(xs[0] - xs[0])
+    let mut i = 0
+    while i + Int64(N) <= xs.length {
+        all += Simd<T, N>.load(xs, i)
+        i += Int64(N)
+    }
+    return all.total()
+}
+```
+
+- `splat(x)` repeats one number, `of([..])` takes them all, and `load(xs, i)` and `store(xs, i, v)` move `N` elements of an array behind one bounds check.
+- `v.lane(i)` reads one number and `v.replaceLane(i, x)` gives a vector with one changed. A constant `i` is one instruction. A variable `i` is checked as an array index is, and goes through memory.
+- `min` and `max` take every number type. `sqrt`, `ceil`, `floor`, `trunc` and `nearest` take floats.
+- Integers have `&`, `|` and `^`, and no `/`, because no target has an instruction for it.
+- A comparison gives a mask, `Simd<Bool, N>`, read with `anyTrue()`, `allTrue()` and `lane(i)`. `m.select(a, b)` takes each number from `a` if the mask holds there, otherwise from `b`.
+- `v.total()` adds the numbers in order from the first, so a float total has the bits a loop gives.
+
+These have no instruction of their own and take a few: `*` on 8-bit integers, `<` and its siblings on `UInt64`, and `min` and `max` on 64-bit integers. `vyrn why --cost` names each one it finds, and each `lane(i)` with a variable `i`.
 
 ## Functions
 
@@ -611,12 +882,37 @@ fn area(width: Int64, height: Int64) -> Int64 {
 
 - Every parameter states its type, and the result type follows `->`. Nothing is inferred across a function boundary but a private function's facts: what its result holds is inferred as a summary, while an exported function states its facts in `where` clauses. A function without `->` returns `Unit`.
 - `return` leaves the function. A function that returns a value must return on every path.
-- A type's own functions live in an `impl T { .. }` block in the module that declares `T`, or for a type the compiler supplies the std module that declares it `intrinsic type` (`ArrayN` and `SmallArray` have the home of `Array`). A function whose first parameter is `self` is a method, called `x.f(a)`; any other is static, called `T.f(a)`: `Int64.parse(s)`, `Point.origin()`. Neither needs an import. `T.f(x, a)` calls a method too, and `x::T.f(a)` names the block.
+- A type's own functions live in an `impl T { .. }` block in the module that declares `T`, or for a type the compiler supplies the std module that declares it `intrinsic type` (`ArrayN` and `SmallArray` have the home of `Array`). A function whose first parameter is `self` is a method, called `x.f(a)`; any other is static, called `T.f(a)`: `Int64.parse(s)`, `Point.origin()`. A generic type may write its arguments, `Row<Int64, 4>.width()`, for a function whose arguments do not fix them (`examples/typefunctions.vyrn`). Neither needs an import. `T.f(x, a)` calls a method too, and `x::T.f(a)` names the block.
 - `x.f(a)` reaches only a function of `x`'s type's blocks or a member of a protocol the calling module sees, never a plain function: write `f(x, a)`. A generic receiver reaches only its bounds' members.
 - Two functions of one name in the blocks of one type, an `impl T` outside the module that declares `T`, and a method named like a field of `T` are refused.
 - `f<T>(..)` passes type arguments explicitly. A partial list is legal; the rest are inferred. `x.f<T>(..)` writes the parameters that the type of `x` does not give, for a function of its `impl` block; a protocol's member and a built-in one take none.
 - A parameter may have a default, `fn connect(host: String, port: Int64 = 80)`, and a call may leave out its last arguments: `connect("a")`. The default is an expression of the function's own module. It runs at each call that leaves the argument out, after the arguments before it, and may read them: `path: String = "/\{port}"`. A `where` clause comes before it, `n: Int64 where value > 0 = 4`, and checks it. Every parameter after one with a default has a default, and a `modify` parameter has none. A type's own functions and std's take defaults too (`s.slice(3)`); an `extern fn`, an `intrinsic fn`, a protocol's member and an impl of one do not. A call that leaves an argument out has the clauses of the call that writes it, except that an implication or an `all(..)` in the result's clause is a fact of the caller only where each default left out is a number or a `Bool`. As a value the function takes every argument (`examples/defaults.vyrn`).
 - `mut fn` declares that a function changes state. Nothing checks it; `std/graphql` reads it to tell a mutation from a query.
+
+### Effects of a function
+
+A function may state the most its body does, after the result type and its `where` clause:
+
+```vyrn
+fn dot(a: Array<Float64>, b: Array<Float64>) -> Float64 effects pure {
+    let mut sum = 0.0
+    for i in 0..a.length {
+        sum = sum + a[i] * b[i]
+    }
+    return sum
+}
+```
+
+The words are the ones a `fn` parameter's bound uses ([Function types](#function-types)), and `effects pure` allows none. The clause counts everything the function runs: the functions it calls, the function values it calls and the values it releases. A function that lacks `alloc` therefore allocates no heap memory anywhere below it. If the body does more, the function is refused at its declaration: `` `hot` states effects of at most `trap`, and its body also has `alloc`; `hot` calls `grown` at line 29, which allocates at line 24 via `push` ``.
+
+- A function without the clause has the effects its body has, and nothing is checked.
+- A call of a `fn` parameter with no bound of its own counts what every function of that type in the program does. So `fn f(g: fn(Int64) -> Int64, n: Int64) -> Int64 effects trap { return g(n) }` is accepted in one program and refused in another. A bound on `g`, `g: fn(Int64) -> Int64 effects trap`, makes the clause hold in every program, and each call of `f` is then checked against it. A library should state the bound.
+- A generic function is checked at each type the program uses it with, and the first type that does more is reported.
+- A failed check, such as an index out of bounds, is no effect. `unbounded` is the effect of a loop with no bound and of recursion.
+- A method, an `export extern fn` and a protocol's member take the clause too. An `extern fn` does not.
+- A protocol's member with the clause, `fn score(self) -> Int64 effects pure`, limits the member of every impl. An impl needs no clause of its own, and one it writes may allow less, never more. An impl that does more is refused at its own function: `` `Places.place` has effects of at most `alloc`, `trap`, `unbounded` in every impl, and `Loud.place` also has `write-output` ``.
+- A default argument runs at the call, so its effects are the caller's.
+- The clause is a limit on the body, not a promise a caller reads: a call, and a function value made from the function, have the effects the body has, also where the clause allows more.
 
 ### Capabilities
 
@@ -625,7 +921,7 @@ A parameter states what the function does with its argument.
 | Word | Meaning |
 |---|---|
 | `read` (the default) | Observes the value. The caller keeps it. |
-| `modify` | Changes it in place. The argument must be a `mut` binding or a field of one, and the change is visible to the caller. |
+| `modify` | Changes it in place. The argument must be a `mut` binding, or a field or an element of one (`up(p.pos)`, `up(xs[i])`, `xs[i].grow(2)`), and the change is visible to the caller. |
 | `consume` | Takes ownership. The caller may not name the value again. |
 
 ```vyrn
@@ -639,10 +935,11 @@ fn redeem(t: consume Ticket) -> Int64 {
 
 - A method receiver takes the same words: `read self` (a bare `self`), `modify self`, `consume self`.
 - Using a consumed value is refused, naming the line that took it.
-- A `modify` or `consume` argument is exclusive: another argument of the same call that names it or an overlapping path is refused, because the callee could write or free it before it reads the other argument. Paths compare field by field: `f(p.a, p.b)` is accepted; `f(p, p.a)` and `f(p.a, p.a.b)` are refused.
+- A `modify` or `consume` argument is exclusive: another argument of the same call that names it or an overlapping path is refused, because the callee could write or free it before it reads the other argument. Paths compare field by field: `f(p.a, p.b)` is accepted; `f(p, p.a)` and `f(p.a, p.a.b)` are refused. All elements of an array are one path, so `f(xs[0], xs[1])` is refused too. Module state given as `modify`, whole or a part of it, is exclusive for the whole call: with `let mut g`, `f(g)` is refused where `f`, or anything it runs, reads or stores into `g` by its name.
+- An index in a `modify` argument runs once, before the call, and is checked as in `xs[i] = v`. An element of a user type is the place its `atSet` gives. An entry of a map is no place, because the key may be missing: change a copy and store it with `m[k] = v`, or write `(m[k] ?? []).push(v)`. Neither is a byte of a `String`.
 - The words are erased before the program runs.
 
-`consume place` in an expression moves a value out of a binding or a field chain; the place is dead afterwards. `drop x` releases a value and ends the binding. `region { .. }` frees every allocation made inside it at its closing brace; storing a heap value made inside into a binding that outlives the region is refused. [memory.md](memory.md) states when the compiler releases each value.
+`consume place` in an expression moves a value out of a binding or a field chain; the place is dead afterwards. `drop x` releases a value and ends the binding. `region { .. }` frees every allocation made inside it at its closing brace; storing a heap value made inside into a binding that outlives the region is refused. `region in a { .. }` takes every allocation made inside it from the allocator `a`, a value of a type that implements `std/places`' `Places`. In `region in a { .. } else { .. }` the `else` runs if the allocator has no room for a block, and finds every name from outside as it was before the region; the region may then assign an outside name, but not change one that owns heap in place, read it after that, pass one as a `modify` argument, move one, jump out, or have an effect other than allocating, trapping, looping and reading. [memory.md](memory.md) states when the compiler releases each value.
 
 ### Lambdas and closures
 
@@ -681,7 +978,9 @@ let text = match s {
 ```
 
 - A pattern is a case's name with one pattern per field it stores. A field's pattern is a binder, `_`, or another case, as in `Some(Circle(r))`. A lone name on a field binds it, unless it starts with a capital letter: then it is a record with no field, as in `Some(Red)`. A record spelled in lower case takes parentheses there, `Some(red())`, and a binder that spells a case of the field's own union is refused.
-- A literal is a pattern for the value it spells, on an integer, a `Bool` or a `String`, alone or in a payload: `0 =>`, `"GET" | "HEAD" =>`, `Some(true) =>`. A literal the type never holds is refused. A float, a record and an array have no literal patterns.
+- A pattern may name the fields it reads: `P { name, at: Some(n) }` binds `name` and matches `at`. The fields it leaves out are any value. A field it names twice, one the record does not have and one whose type is a single literal are refused. `Some`, `Ok` and `Err` take the form `Some(x)` alone.
+- A record is matched as a union of itself alone, so one arm covers it: `match p { P { n: 0 } => "zero", P { name } => name }`. A pattern binds no private field of another module's record.
+- A literal is a pattern for the value it spells, on an integer, a `Bool` or a `String`, alone or in a payload: `0 =>`, `"GET" | "HEAD" =>`, `Some(true) =>`. A literal the type never holds is refused. A float and an array have no literal patterns.
 - Where the values of a type can be listed, each has an arm: a `Bool`, and a type whose rule names its values, such as `type Method = "GET" | "POST"`. A missing one is refused by its value: `` `match` is missing `"POST"` ``. Any other integer or `String` ends in an arm `_`, which takes every value the arms above leave.
 - A literal arm is the branch of an `if` that compares: in `0 | 3 => xs[n]` a proof knows that `n` is 0 or 3, and after it `_` knows that `n` is neither. In the logic, `true` and `false` are the only literal patterns, because the others spell no constructor.
 - `|` separates alternatives, at any depth: `Some(Red | Green) => .., Some(Blue) | None => ..`. Each side binds the same names, to the same types. The body is compiled once per alternative, so a long body belongs in a function. Alternatives in several payloads multiply, and the patterns of one `match` may stand for at most 1024 cases, counted before any is compiled.
@@ -716,6 +1015,31 @@ fn widthOf(o: Option<Shape>) -> Int64 {
 ```
 
 With no `else` the `let` traps: `let Tagged(tag, n) = entry` stops with ``let `Tagged(..)` did not match (file:line)`` on another variant. The binders borrow the payload the value still owns. A `let` pattern binds something, or has an `else`, and holds no `|`.
+
+A tuple's pattern is its parts in parentheses, `(a, b)`, and stands wherever a pattern does. `match (x, y) { .. }` tells two values apart at once and builds no tuple: it reads `x` and `y` as a `match` on each alone does.
+
+```vyrn
+fn area(pair: (Shape, Shape)) -> Int64 {
+    return match pair {
+        (Circle(a), Circle(b)) => a + b,
+        (Circle(a), Square(b)) => a * b,
+        (Square(a), _) => a,
+    }
+}
+```
+
+A `for` and a lambda's parameter take such a pattern, or a record's: `for (key, n) in entries`, `for User { name } in users`, `entries.map(((key, n)) -> key)`. One that a value may not match is refused there. `(a, b) -> ..` is a lambda of two parameters, so a pattern has parentheses of its own, and a lambda of two parameters where one tuple is passed is refused with that advice. A pattern binds a name once.
+
+A record always matches its own name, so a `let` takes it apart. The binders read a place's fields, as `p.name` does, and take those of a value nothing else holds, a call's result or `consume p`. What the pattern leaves out is freed.
+
+```vyrn
+type User = { name: String, age: Int64 }
+
+fn nameOf(u: consume User) -> String {
+    let User { name } = consume u
+    return name
+}
+```
 
 ## Failure
 
@@ -757,7 +1081,7 @@ A parameter bounded by `Bool` or by a union of records with no fields is a const
 
 A refined integer type is a kind too, in a function's, a declaration's or an impl's binder: with `type Positive = UInt32 where value >= 1`, `type Pool<T, N: Positive>` takes `UInt32` constants that satisfy the clause. A type declaration's refined parameter may take a default, `N: Positive = 4`. Each instance's constant is checked against it at compile time, so `Pool<String, 0>` is refused, and so is a constant whose clause the compiler cannot evaluate. A generic body assumes the clause of `N`, so `let mut k = N` starts a loop whose invariant is `k >= 1`.
 
-A bound limits a parameter: `<T: Ord>`, `<T: Show + Eq>`. `Eq` (`==`), `Ord` (comparisons) and one protocol for each other operator are prelude protocols, and `Num` (arithmetic) is those a number has. A protocol may require others, written after a colon: `protocol Ord: Eq`, `protocol Num: Ord + Add + Sub + Mul + Div + Neg`, `protocol Pretty: Show + Eq`. An impl of it needs an impl of each protocol it requires, and a bound on it grants their members too, so `<T: Num>` may compare and test equality. `std/builtins` implements `Eq` for every scalar, `Ord` for every number and `String`, which orders by its bytes, and `Num` for every number. Any protocol is also a bound. A protocol may also state theorems, which each impl proves of its type by the theorem's name alone: `protocol Combine { fn combine(self, other: Self) -> Self  theorem assoc(a: Self, b: Self, c: Self) where a.combine(b).combine(c) == a.combine(b.combine(c)) }`, and `impl Combine for Nat { .. theorem assoc { simp(Nat.combine) ring } }`. The proof is the theorem `Nat.assoc`, its statement the protocol's with `Self` the impl's type; an impl that leaves one out, or proves one its protocol does not state, is refused (`compiler/vyrn-cli/tests/check/a_protocol_states_a_theorem_each_impl_proves.vyrn`). std/lawful's `LawfulEq: Eq` states that `==` is equality, `a.eq(a) == true` and `a.eq(b) == true ==> a == b`, and proves it for `Nat`, `Int` and every run-time integer width, which the logic reads as its value, an `Int` (`compiler/vyrn-cli/tests/check/a_run_time_integers_eq_is_lawful.vyrn`). A type with a `LawfulEq` impl has its `==` decided in the logic by its `eq`, so a theorem may branch on `a == b` of a record key whose impl proves the laws (`a_record_key_proves_its_eq_lawful.vyrn`). `Float64` has no meaning in the logic, since `NaN == NaN` is false, so no `==` that reads one is proved lawful. An impl that only proves theorems dispatches nothing, so it may name any type the logic reads, a sized integer included.
+A bound limits a parameter: `<T: Ord>`, `<T: Show + Eq>`. `Eq` (`==`), `Ord` (comparisons) and one protocol for each other operator are prelude protocols, and `Num` (arithmetic) is those a number has. A protocol may require others, written after a colon: `protocol Ord: Eq`, `protocol Num: Ord + Add + Sub + Mul + Div + Neg`, `protocol Pretty: Show + Eq`. An impl of it needs an impl of each protocol it requires, and a bound on it grants their members too, so `<T: Num>` may compare and test equality. `std/builtins` implements `Eq` for every scalar, `Ord` for every number and `String`, which orders by its bytes, and `Num` for every number. Any protocol is also a bound. A type declaration's parameter takes one too: `type Set<K: Hashable> = { items: Map<K, Bool> }`, and each use of the name shows it, so `Set<Float64>` is refused, and so is `Set<T>` where `T` has no such bound. A protocol may also state theorems, which each impl proves of its type by the theorem's name alone: `protocol Combine { fn combine(self, other: Self) -> Self  theorem assoc(a: Self, b: Self, c: Self) where a.combine(b).combine(c) == a.combine(b.combine(c)) }`, and `impl Combine for Nat { .. theorem assoc { simp(Nat.combine) ring } }`. The proof is the theorem `Nat.assoc`, its statement the protocol's with `Self` the impl's type; an impl that leaves one out, or proves one its protocol does not state, is refused (`compiler/vyrn-cli/tests/check/a_protocol_states_a_theorem_each_impl_proves.vyrn`). std/lawful's `LawfulEq: Eq` states that `==` is equality, `a.eq(a) == true` and `a.eq(b) == true ==> a == b`, and proves it for `Nat`, `Int` and every run-time integer width, which the logic reads as its value, an `Int` (`compiler/vyrn-cli/tests/check/a_run_time_integers_eq_is_lawful.vyrn`). A type with a `LawfulEq` impl has its `==` decided in the logic by its `eq`, so a theorem may branch on `a == b` of a record key whose impl proves the laws (`a_record_key_proves_its_eq_lawful.vyrn`). `Float64` has no meaning in the logic, since `NaN == NaN` is false, so no `==` that reads one is proved lawful. An impl that only proves theorems dispatches nothing, so it may name any type the logic reads, a sized integer included.
 
 A protocol names methods. `impl P for T` provides them for one type, a built-in type included.
 
@@ -827,8 +1151,8 @@ An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares 
 | Protocol | Members | Effect |
 |---|---|---|
 | `Show` | `fn toString(self) -> String` | Renders the type in `print`, `toString()` and interpolation. A scalar renders as the language renders it. |
-| `Copy` | `fn copy(self) -> Self where value == self` | Replaces the structural `x.copy()`. The built-in copy holds the clause, so it holds every fact its receiver holds; an impl is checked against the signature only. |
-| `Owned` | `fn release(consume self)` | Says how the type is released. A self-referring type must declare it. |
+| `Copy` | `fn copy(self) -> Self where value == self` | Says what `x.copy()` is, and what a copy of any value that holds one calls for it. The built-in copy holds the clause, so it holds every fact its receiver holds; an impl is checked against the signature only. `T: Copy` holds for every type `x.copy()` takes, with no impl: a scalar, a record, a function value. A type that holds a release with no `impl Copy` does not meet it. |
+| `Owned` | `fn release(consume self)` | Runs when a value of the type is released. The end of its body releases the parts it did not take. |
 | `MustUse` | none | A value must be disposed of by name, as a `Stream` must. |
 | `Index` | `fn at(read self, k: Key) -> read Item` | `x[k]` on a user type. Any other projection may sit beside `at`. |
 | `IndexStore` | `fn atSet(modify self, k: Key) -> modify Item` | `x[k] = v` on a user type. |
@@ -855,6 +1179,34 @@ An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares 
 | `Fallible` | `type Output`, `type Failure`, `isSuccess`, `success`, `failure`, `fn fail(f: consume Failure) -> Self` | `?` on a value of the type, and its failure returned in a function result of the type. `std/option` and `std/result` implement it. |
 | `Num` | none; it requires `Ord`, `Add`, `Sub`, `Mul`, `Div` and `Neg` | The operators every number has, on a parameter bounded by it. `%` is not one of them, since `Float64` has none: bound the parameter by `Rem`. `std/builtins` implements it for the numbers, and `impl Num for Ratio {}` makes a type with those operators one (`examples/numbertypes.vyrn`). |
 
+### Implied impls
+
+A type has `Eq`, `Show` and `Hashable` with no `impl` line where every field has them:
+
+```vyrn
+import { print } from "std/io"
+
+type Point = { x: Int64, name: String }
+
+fn main() -> Int64 {
+    let p = Point { x: 1, name: "a" }
+    print(p)
+    print(p == Point { x: 1, name: "a" })
+    return 0
+}
+```
+
+This prints `Point { x: 1, name: a }` and `true`. `examples/implied.vyrn` shows each form.
+
+- The rule is the protocol's, not the type's: a protocol that states a `derive` for each of its members is implied for every type whose fields have what the `derive` asks of them, and a program's own protocol may be one (`examples/derived.vyrn`). `impl Eq for Point {}` writes the same impl by hand.
+- A union compares and prints the case it is. A tuple, an array, a map, an `Option` and a `Result` compare and print when their elements do; a map is equal to one with the same entries in any order. An array and a map have no `Hashable`, so neither is part of a `Map` key.
+- An impl the program writes wins. A union with a case that writes its own impl has none implied, because the derived members would pass the case's own over: write the union's.
+- `Hashable` requires `Eq`, because equal values hash alike. A type that writes its own `Eq` has no implied `Hashable`: it writes the `hash` that agrees with it.
+- An implied impl reads every field, so a module asks for one only where it may read each, down through the fields of its fields: a record with a private field is compared and printed by its own module, and by others once that module writes the impl.
+- A protocol that states theorems is never implied: `impl LawfulEq for Point {}` asks for its proof.
+- `==` takes two values of one type. A `Circle` and a `Shape` are two: write the `let` with the union's type.
+- A field that is a function has no `Eq` and no `Show`, so a record that holds one is refused, and the message names the part. So is one that holds an `any P` with no `impl Eq for any P`. A C library's type (`extern "z" type z_stream`) has none of the three: what its pointer means is for the library.
+
 ## Projections
 
 A member whose result carries a capability, `-> read T` or `-> modify T`, is a projection. It returns a place inside its receiver, not a copy. It is never called: every access site inlines its body, so the borrow cannot outlive the access.
@@ -870,9 +1222,13 @@ impl Index for Window {
 // w[2] reads self.data[self.start + 2] in place
 ```
 
+- A projection may return `x.nth(i)`, the element of an array or the key of a `Map` in place, so a container that holds one is walked by `for` without a copy: `fn nth(self, i: Int64) -> read K { return self.items.nth(i) }`. An `nth` that computes its value is no place, and is refused there.
+- The inlined body reads as the module that wrote it: a projection may use private fields and functions of its module, and every module indexes and walks the container.
 - A projection may compute before its `return`; those statements run in the caller's frame, and the index expression runs once.
 - `at` answers `x[i]` for `Index`, `atSet` (`modify self` to `-> modify T`) answers `x[i] = v` for `IndexStore`, and `nth` serves `Iterate`. Any other name dispatches at a method call: `ledger.tag(i)`.
-- A result `-> read Option<T>` is optional. It is consumed only by `if let Some(v) = x.tryAt(h) { .. } else { .. }`, which reads the element in place on a hit and builds no `Option`.
+- An index that may miss returns the entry of a map its type holds: with `at` as `-> read Option<V> { return self.m[k] }` and `atSet` as `-> modify V { return self.m[k] }`, `c[k] ?? d`, `(c[k] ?? []).push(v)` and `c[k] = v` work on the container as on the map.
+- `atSet` may change `self` before its `return`, so a container may add a missing key when it is written, and `c[k].push(v)` works on it.
+- A result `-> read Option<T>` whose body tests for a miss is optional, and needs a name of its own. It is consumed only by `if let Some(v) = x.tryAt(h) { .. } else { .. }`, which reads the element in place on a hit and builds no `Option`.
 - A protocol may declare a projection requirement; the impl satisfies it with a projection of the same name, receiver and signature.
 
 ## Modules and imports
@@ -1127,7 +1483,7 @@ The declaration is what the program trusts, so it is never exported: one module 
 
 ### Logging
 
-`logger(name)` returns a logger, and `log.trace`, `log.debug`, `log.info`, `log.warn` and `log.error` write `[LEVEL] name: message` to standard error. The root module may configure the threshold and the sink:
+`logger(name)` returns a logger, and `log.trace`, `log.debug`, `log.info`, `log.warn` and `log.error` write `[LEVEL] name: message` to standard error. `log.with("user", id)` is a logger that ends each line with ` user=42`, and a value with a space, a quote or a control character is written in quotes with its escapes, so it cannot forge a field or a line. Fields add up: `let request = log.with("request", n)` serves a whole request. The root module may configure the threshold and the sink:
 
 ```vyrn
 logging { level: debug, sink: stderr }
@@ -1183,8 +1539,9 @@ Each line is a program the compiler refuses, and the reason.
 - `?` in a function whose result type does not implement `Fallible`, fails with a type the operand's failure is not assignable to, or must carry a `Unit` failure as a value.
 - A `Stream` or `MustUse` value that is not disposed on every path.
 - A heap value stored out of a `region`: it would dangle.
-- A float `Map` key, a user key type without `impl Hashable`, or one that owns heap or a payload without `impl Eq`.
-- `==` on records or unions: equality is defined for scalars and `String`.
+- A float `Map` key, or a user key type with no `Hashable`, written or implied, such as one that holds a float or a function.
+- `==` on a type with no `Eq`, written or implied, such as a record that holds a function: nothing says when two are equal.
+- `==`, `match` and JSON on an `any P`: which type it holds is for its members alone ([Values of any type behind a protocol](#values-of-any-type-behind-a-protocol)).
 - A `gen fn` that reaches an effect: a build must be deterministic.
 - A waiting call without `await`, and `await` before a call that does not wait: the mark shows where other code may run.
 - A module-state initializer that waits: state is set before `main` runs.

@@ -1,27 +1,12 @@
 import { highlightRows } from "./hl"
 import { quotedList, branch, lookup, vyrnStems } from "./gensrc"
 import { assertEq } from "std/assert"
-import { join } from "std/code"
 import { readFile } from "std/fs"
+import { isSome } from "std/option"
 
-type Block = { id: String, src: String, names: Array<String>, demo: Bool, playable: Bool }
+type Block = { id: String, src: String, names: Array<String>, recorded: Option<String>, playable: Bool }
 
 export type Imports = { export uses: Array<String>, names: Array<String>, standalone: Bool }
-
-fn mainTail() -> String {
-    return "\nimport { print } from \"std/io\"\n\nfn main() -> Int64 {\n    print(demo())\n    return 0\n}\n"
-}
-
-gen fn hasDemo(toks: Array<Token>) -> Bool {
-    let mut i = 0
-    while i + 2 < toks.length {
-        if toks[i].text == "export" && toks[i + 1].text == "fn" && toks[i + 2].text == "demo" {
-            return true
-        }
-        i = i + 1
-    }
-    return false
-}
 
 gen fn fromAfter(toks: Array<Token>, i: Int64) -> Int64 {
     let mut j = i + 1
@@ -130,6 +115,8 @@ gen fn callsIn(src: String, toks: Array<Token>) -> Array<String> {
     return out
 }
 
+/// The programs of the directory `dir`. The output of one is the file `<id>.stdout` beside
+/// it, which the test `pagesays` compares with a run.
 export gen fn guideCode(dir: String) -> Code {
     let mut blocks: Array<Block> = []
     for id in vyrnStems(dir) {
@@ -143,14 +130,17 @@ export gen fn guideCode(dir: String) -> Code {
         for c in callsIn(file, toks) {
             uses.push(c)
         }
-        let demo = hasDemo(toks)
-        let shown = if demo { file + mainTail() } else { file.copy() }
+        let recorded = match readFile(dir + "/" + id + ".stdout") {
+            Ok(text) => Some(text),
+            Err(why) => None,
+        }
+        let playable = found.standalone && isSome(recorded)
         blocks.push(Block {
             id: id.copy(),
-            src: shown,
+            src: file,
             names: uses,
-            demo: demo,
-            playable: found.standalone && demo,
+            recorded: recorded,
+            playable: playable,
         })
     }
 
@@ -159,7 +149,6 @@ export gen fn guideCode(dir: String) -> Code {
     let mut lines: Array<Code> = []
     let mut names: Array<Code> = []
     let mut playable: Array<Code> = []
-    let mut runs: Array<Code> = []
     let mut outputs: Array<Code> = []
     for b in blocks {
         ids.push(b.id.copy())
@@ -167,10 +156,8 @@ export gen fn guideCode(dir: String) -> Code {
         lines.push(branch("id", b.id, quotedList(highlightRows(b.src))))
         names.push(branch("id", b.id, quotedList(b.names)))
         playable.push(branch("id", b.id, vyrn"\{b.playable}"))
-        if b.demo {
-            let run = name("run_" + b.id)
-            runs.push(vyrn"import { demo as \{run} } from \{dir + "/" + b.id}")
-            outputs.push(branch("id", b.id, vyrn"\{run}()"))
+        if let Some(text) = b.recorded {
+            outputs.push(branch("id", b.id, vyrn"\{text.trimEnd()}"))
         }
     }
 
@@ -182,7 +169,6 @@ export gen fn guideCode(dir: String) -> Code {
     let playableFn = lookup("guidePlayable", "id", vyrn"Bool", playable, vyrn"false")
     let outputFn = lookup("guideOutput", "id", vyrn"String", outputs, vyrn"\"\"")
     return vyrn"""
-        \{join(runs, vyrn"\n")}
         /// Every block id, sorted.
         export fn guideBlocks() -> Array<String> { return \{blockIds} }
         /// A block's program, as it is shown and as the playground link carries it.
@@ -191,14 +177,10 @@ export gen fn guideCode(dir: String) -> Code {
         \{linesFn}
         /// The names a block imports, each as `<module>:<name>`, then the calls `callsIn` finds.
         \{usesFn}
-        /// Whether a block is a whole program, so the playground can run it.
+        /// Whether a block runs on its own, so the playground can run it.
         \{playableFn}
         /// What a block's program answers with when it runs.
         \{outputFn}
 
         """
-}
-
-test "the main every block is shown with prints what demo answered" {
-    assertEq(mainTail(), "\nimport { print } from \"std/io\"\n\nfn main() -> Int64 {\n    print(demo())\n    return 0\n}\n")
 }

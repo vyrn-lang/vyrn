@@ -1,0 +1,29 @@
+// A branch on `!c` is a branch on `c` with its sides exchanged, so an early
+// return leaves what the call answered.
+import { Key } from "std/keys"
+import { print } from "std/io"
+
+fn need(m: Map<Int64, Int64>, k: Key<m>) -> Int64 {
+    return m.get(k)
+}
+
+fn early(m: Map<Int64, Int64>, k: Int64) -> Int64 {
+    if !m.has(k) {
+        return -1
+    }
+    return need(m, k)
+}
+
+fn twice(m: Map<Int64, Int64>, k: Int64) -> Int64 {
+    let absent = !m.has(k)
+    if !absent {
+        return need(m, k)
+    }
+    return -1
+}
+
+fn main() -> Int64 {
+    let m: Map<Int64, Int64> = [1: 2]
+    print(early(m, 1) + early(m, 3) + twice(m, 1))
+    return 0
+}

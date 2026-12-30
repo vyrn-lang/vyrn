@@ -8,6 +8,16 @@ other body is refused with 501. Every response but a stream's announces its
 length, so the next request may follow on its connection. A stream's end is
 its connection's.
 
+## NoReply
+
+```vyrn
+type NoReply = "badUrl" | "unreachable" | "untrusted" | "badResponse"
+```
+
+Why a request has no response, for `std/fetch` to say: its URL is none,
+nothing answered or the answer broke off, the server is not who its
+certificate has to name, or what came is no HTTP response.
+
 ## headLimit
 
 ```vyrn
@@ -32,7 +42,7 @@ type Refused = { status: Int64, why: String, method: String, path: String }
 ```
 
 Why a request reaches no handler: the status and the text that answer it,
-and its method and path for the access line, `-` where it has none.
+and its method and path for the access line, `-` if it has none.
 
 ## malformed
 
@@ -40,7 +50,7 @@ and its method and path for the access line, `-` where it has none.
 fn malformed() -> Refused
 ```
 
-The refusal of bytes that are no request.
+The refusal of bytes that are not a request.
 
 ## headEnd
 
@@ -139,7 +149,7 @@ fn messageFrames(opcode: UInt8, whole: Array<UInt8>, limit: Int64) -> Array<UInt
 ```
 
 The message `whole` as one frame of `opcode`, 1 for text and 2 for bytes, or
-as frames of at most `limit` bytes where `limit` is above 0. A frame may
+as frames of at most `limit` bytes if `limit` is above 0. A frame may
 split a character: the whole message is what must be UTF-8.
 
 ## part
@@ -156,7 +166,7 @@ The bytes of `b` from `start` to the one before `end`.
 type Frame = { opcode: UInt8, last: Bool, payload: Array<UInt8>, end: Int64 }
 ```
 
-A frame a client sent on a WebSocket: its opcode, whether it ends its
+A frame that came on a WebSocket: its opcode, whether it ends its
 message, its payload unmasked, and the byte it ends before.
 
 ## messageLimit
@@ -165,17 +175,17 @@ message, its payload unmasked, and the byte it ends before.
 fn messageLimit() -> Int64
 ```
 
-The most bytes one message from a client may have.
+The most bytes one message that comes may have.
 
 ## inbound
 
 ```vyrn
-fn inbound(b: Array<UInt8>, from: Int64) -> Result<Option<Frame>, Int64>
+fn inbound(b: Array<UInt8>, from: Int64, masked: Bool) -> Result<Option<Frame>, Int64>
 ```
 
 The frame of `b` that starts at `from`, `None` while not all of it came, or
 the code that closes the socket after a frame RFC 6455 forbids: 1002, and
-1009 for one above `messageLimit`.
+1009 for one above `messageLimit`. `masked` says that a client sent it.
 
 ## foreign
 
@@ -187,5 +197,5 @@ Why a server that only this machine reaches refuses `head`, or `None`.
 
 A page of any site can make its reader's browser send requests to
 `localhost`: a form, a `fetch`, a WebSocket. So `Host` must name the
-loopback address, and an `Origin` must name the same authority. A client
-that sends no `Origin` is no page.
+loopback address, and an `Origin` must name the same authority. A client that sends no
+`Origin` is not a page.

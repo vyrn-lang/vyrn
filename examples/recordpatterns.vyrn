@@ -1,0 +1,100 @@
+/// Patterns that name a record's fields: in `let`, `match`, `if let`, and inside
+/// another pattern. A field a pattern leaves out is any value.
+import { print } from "std/io"
+
+type User = { name: String, mail: Option<String>, age: Int64 }
+
+type Point = { x: Int64, y: Int64 }
+
+type Line = { from: Point, to: Point, label: String }
+
+type Circle = { kind: "circle", r: Int64, label: String }
+
+type Square = { kind: "square", w: Int64 }
+
+type Shape = Circle | Square
+
+type Pair<A, B> = { first: A, second: B }
+
+fn user(i: Int64) -> User {
+    return User { name: "user\{i}", mail: if i > 1 { Some("u\{i}@x") } else { None }, age: 20 + i }
+}
+
+/// A record has one arm. Its patterns are tried in order.
+fn about(u: User) -> String {
+    return match u {
+        User { mail: Some(m), name } => "\{name} <\{m}>",
+        User { age: 20 | 21, name } => "\{name}, young",
+        User { mail: None, age } => "nobody of \{age}",
+    }
+}
+
+fn describe(s: Shape) -> String {
+    return match s {
+        Circle { r: 0 } => "dot",
+        Circle { label, r } => "\{label} of \{r}",
+        Square { w } => "square of \{w}",
+    }
+}
+
+/// A `consume` gives each part to its name, so both may be stored.
+fn swap<A, B>(p: consume Pair<A, B>) -> Pair<B, A> {
+    let Pair { first, second } = consume p
+    return Pair { first: second, second: first }
+}
+
+/// The name leaves with the return, and what the pattern leaves out is freed.
+fn nameOf(u: consume User) -> String {
+    let User { name } = consume u
+    return name
+}
+
+fn length(l: Line) -> Int64 {
+    let Line { from: Point { x, y }, to } = l
+    let Point(a, b) = to
+    return (a - x) * (a - x) + (b - y) * (b - y)
+}
+
+/// `x` is `p.x` to a proof, so the read runs no check.
+fn at(xs: Array<Int64>, p: Point) -> Int64 {
+    let Point { x } = p
+    if x >= 0 && x < xs.length {
+        return xs[x]
+    }
+    return -1
+}
+
+fn main() -> Int64 {
+    let u = user(1)
+    let User { name, age: years } = u
+    print("\{name} \{years} \{u.name}")
+    print("\{about(u)}, \{about(user(2))}, \{about(User { name: "z", mail: None, age: 3 })}")
+    print("\{describe(Circle { r: 0, label: "c" })}, \{describe(Circle { r: 2, label: "ring" })}, \{describe(Square { w: 4 })}")
+    let Pair { first, second } = swap(Pair { first: "l\{years}", second: 7 })
+    print("\{first} \{second}")
+    print(nameOf(user(5)))
+    print(length(Line { from: Point { x: 1, y: 1 }, to: Point { x: 4, y: 5 }, label: "l" }))
+    if let Some(User { name, age: 23 }) = Some(user(3)) {
+        print("\{name} is 23")
+    }
+    let users = [user(7), user(8)]
+    for i in 0..users.length {
+        let User { name, mail } = users[i]
+        if i == 0 {
+            continue
+        }
+        print("\{name} \{mail ?? "none"}")
+    }
+    let Point { x: 3 } = Point { x: 3, y: 0 } else {
+        return 1
+    }
+    let Circle { r } = shape(9) else {
+        return 1
+    }
+    print("\{r} \{at([5, 6], Point { x: 1, y: 0 })}")
+    return 0
+}
+
+fn shape(r: Int64) -> Shape {
+    return Circle { r: r, label: "s" }
+}

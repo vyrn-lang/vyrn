@@ -56,6 +56,8 @@ pub struct Uses {
     pub ops: Vec<String>,
     /// The module runs kernels ([`vyrn_codegen::toolchain::GPU_C`]).
     pub kernels: bool,
+    /// The module throws ([`vyrn_codegen::toolchain::throws`]).
+    pub throws: bool,
 }
 
 impl Uses {
@@ -219,7 +221,7 @@ impl Native {
         let mut paths = built.into_iter().collect::<Result<Vec<_>, ()>>()?;
         let stem = named("host", &[headers, host.as_bytes()]);
         paths.push(self.compiled(&stem, &host, &[])?);
-        let mut text = format!("{} {}\n", uses.kernels, uses.ops.join(" "));
+        let mut text = format!("{} {} {}\n", uses.kernels, uses.throws, uses.ops.join(" "));
         for p in &paths {
             text.push_str(&p.file_name().unwrap_or_default().to_string_lossy());
             text.push('\n');
@@ -235,10 +237,12 @@ impl Native {
         let path = self.dir.join(name);
         let text = std::fs::read_to_string(&path).ok()?;
         let mut lines = text.lines();
-        let (kernels, ops) = lines.next()?.split_once(' ')?;
+        let (kernels, rest) = lines.next()?.split_once(' ')?;
+        let (throws, ops) = rest.split_once(' ')?;
         let uses = Uses {
             ops: ops.split_whitespace().map(str::to_string).collect(),
             kernels: kernels.parse().ok()?,
+            throws: throws.parse().ok()?,
         };
         let paths = lines
             .map(|n| self.hit(n, &Sum::Hash))
@@ -264,6 +268,7 @@ impl Native {
         let uses = Uses {
             ops: vyrn_codegen::toolchain::host_ops(&c.header),
             kernels: vyrn_codegen::toolchain::runs_kernels(&c.header),
+            throws: vyrn_codegen::toolchain::throws(&c.header),
         };
         Ok((c.texts(), host, uses))
     }
@@ -277,7 +282,8 @@ impl Native {
         // `wasm2c_prog_instantiate`, `w2c_prog_0x5Fstart`). With two outputs
         // wasm2c gives every function external linkage.
         let st = Command::new(&self.wasm2c)
-            .args(["--enable-multi-memory", "-n", "prog"])
+            .args(["--enable-multi-memory", "--enable-exceptions"])
+            .args(["-n", "prog"])
             .args(split.then_some("--num-outputs=2"))
             .arg(&wasm)
             .arg("-o")
@@ -323,11 +329,10 @@ impl Native {
     }
 
     /// Returns what a module that speaks TLS links beside its host: the client
-    /// ([`vyrn_codegen::toolchain::WASI_TLS_C`]), the one of its requests where it
-    /// `fetches` ([`vyrn_codegen::toolchain::WASI_NET_C`]), rustls-ffi's static library,
-    /// and the roots' object. `extra` is a PEM certificate the roots end with: the test harness's
+    /// ([`vyrn_codegen::toolchain::WASI_TLS_C`]), rustls-ffi's static library, and the
+    /// roots' object. `extra` is a PEM certificate the roots end with: the test harness's
     /// (`VYRN_TEST_TLS_ROOT`), which names entries of its own.
-    pub fn tls(&self, extra: Option<&str>, fetches: bool) -> Result<Vec<PathBuf>, ()> {
+    pub fn tls(&self, extra: Option<&str>) -> Result<Vec<PathBuf>, ()> {
         use std::fmt::Write;
         let key = env!("VYRN_TLS_KEY");
         let lib = format!("rustls-{key}.{}", if cfg!(windows) { "lib" } else { "a" });
@@ -342,9 +347,6 @@ impl Native {
             self.compiled(&format!("{name}-{sum}"), text, &[&include])
         };
         let mut all = vec![part("tls", vyrn_codegen::toolchain::WASI_TLS_C)?];
-        if fetches {
-            all.push(part("net", vyrn_codegen::toolchain::WASI_NET_C)?);
-        }
         let pem = format!("{TLS_ROOTS}{}", extra.unwrap_or_default());
         let mut c = format!(
             "#include <stddef.h>\nconst size_t vyrn_roots_pem_len = {};\n\

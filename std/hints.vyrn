@@ -32,13 +32,13 @@
 /// `vyrn-ignore <code>` on the reported line, or on the line above it, drops
 /// that one report. The marker is plain text inside the input's own comment:
 ///
-/// ```text
+/// ```vyx
 /// <!-- vyrn-ignore a11y/tabindex-positive: the tour sets the order -->
 /// <div tabindex="2">Start here</div>
 /// ```
 
 import { report, Severity, Warning, Error } from "std/diag"
-import { Json, copyJson, emit, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
+import { Json, emit, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldsOf, tagOf } from "std/jsondec"
 import { assert, assertEq } from "std/assert"
@@ -46,8 +46,8 @@ import { assert, assertEq } from "std/assert"
 /// Per-code severity overrides, as parallel arrays (a code and its level word).
 export type HintPolicy = { codes: Array<String>, levels: Array<String> }
 
-/// One rule's finding in an input file: the rule's `code`, its severity when
-/// the project sets none, the 1-based `line` and `col` it anchors at, and what
+/// One rule's finding in an input file: the rule's `code`, its severity if the project
+/// does not set one, the 1-based `line` and `col` it anchors at, and what
 /// is wrong.
 export type Finding = { export code: String, export dflt: Severity, export line: Int64, export col: Int64, export message: String }
 
@@ -69,7 +69,7 @@ export fn policyOf(configText: String, key: String) -> Result<HintPolicy, String
     for f in top {
         if f.key == key {
             found = true
-            section = copyJson(f.value)
+            section = f.value.copy()
         }
     }
     if found == false {

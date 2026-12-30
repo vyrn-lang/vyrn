@@ -1,0 +1,20 @@
+<script>
+import { fileTree } from "std/codekit"
+import { fileDiff } from "std/textdiff"
+
+/// Icons as a stranger might write them: each tries to run a script and to leave its attribute.
+let ICONS: Map<String, String> = [
+    "red.calc": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" onload=\"parent.ran = 1\"><script>top.ran = 1</script><title>\"')&gt;</title><path fill=\"#f00\" d=\"M0 0h16v16H0z\"/></svg>",
+    "ink.calc": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" onload=\"parent.ran = 1\"><title>\"')&gt;</title><path fill=\"currentColor\" d=\"M0 0h16v16H0z\"/></svg>",
+]
+</script>
+<template>
+<div data-kit="codekit">
+<section data-of="Code Inks"><Code :code='"let a = \"b\" // one\n"' lang="js" name="a.js" numbers/></section>
+<section data-of="Diff"><Diff :diff='fileDiff("a.rs", "let a = 1;\nlet b = 2;\n", "let a = 1;\nlet b = 3;\n")' undo="Restore these lines"/><Diff :diff='fileDiff("a.rs", "let a = 1;\n", "")' split/></section>
+<section data-of="FileTree FileRows"><FileTree :nodes='fileTree(["src/web/app.ts", "src/main.rs", "docs/a.md", "README.md"], [], ["docs"], ["src/main.rs": "added"])' filter="Filter files" current="README.md" :icons='["src/main.rs": ICONS["red.calc"].copy() ?? ""]'/></section>
+<section data-of="FileIcon"><FileIcon path="main.rs"/><FileIcon path="red.calc" :icons="ICONS"/><FileIcon path="ink.calc" :icons="ICONS"/></section>
+<section data-of="Markdown"><Markdown :text='"A **bold** [link](#first).\n\n- [x] done\n\n```py\nx = 1\n```\n"'/></section>
+<section data-of="Patch"><Patch :files='[fileDiff("b/x.py", "a = 1\n", "a = 2\n")]' :icons='["b/x.py": ICONS["ink.calc"].copy() ?? ""]'/></section>
+</div>
+</template>

@@ -1,0 +1,9 @@
+// A `for` has no arm for an element its pattern does not match.
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    for (Some(n), m) in [(Some(1), 2), (None, 3)] {
+        print(n + m)
+    }
+    return 0
+}

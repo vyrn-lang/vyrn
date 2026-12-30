@@ -1,0 +1,4 @@
+a_type_that_grows_is_refused.vyrn:6:0: `Grow` has no end: field `b` holds `Grow<(T, T)>`, so each `Grow` holds another one with a new argument in place of `T`
+a_type_that_grows_is_refused.vyrn:8:0: `There` has no end: field `x` holds `Back<(T, T)>`, so each `There` holds another one with a new argument in place of `T`
+a_type_that_grows_is_refused.vyrn:12:0: `Step` has no end: field `next` holds `Step<N + 1>`, so each `Step` holds another one with a new argument in place of `N`
+a_type_that_grows_is_refused.vyrn:14:0: `Link` has no end: field `tail` holds `Chain<Array<T>>`, so each `Link` holds another one with a new argument in place of `T`

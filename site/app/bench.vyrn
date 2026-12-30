@@ -1,7 +1,7 @@
 /// Cuts the record with `indexOf` instead of parsing it: `std/jsonread` is too slow under the interpreter.
 import { von } from "std/content"
 import { document } from von("../bench.von")
-import { BenchProgram, Engine } from "./shape"
+import { Bar, BenchProgram, Engine, Line, Order } from "./shape"
 import { parseFloat64 } from "std/num"
 import { ghBlob } from "./github"
 import { assert, assertEq, panic } from "std/assert"
@@ -430,6 +430,23 @@ fn summed() -> Array<Measure> {
 /// The front page's lanes: every program, built and run once, per engine.
 export fn frontLanes() -> Array<Lane> {
     return lanesOf(summed(), false)
+}
+
+/// The run time of every program added up, as a bar for each engine that `keys` names.
+export fn runBars(keys: Array<Line>) -> Array<Bar> {
+    let mut out: Array<Bar> = []
+    for c in summed() {
+        if keys.any(k -> k == c.contestant) {
+            out.push(Bar { label: seriesOf(c.contestant).name.copy(), micros: Order?(c.p50Us) ?? panic("the record has no run of `\{c.contestant}`") })
+        }
+    }
+    return out.sortBy(b -> b.micros)
+}
+
+/// The least and the greatest of Vyrn native's run times over Rust's, a program at a time.
+export fn rustSpread() -> Array<String> {
+    let ratios = document().programs.map(p -> ratioOf(p.key, "vyrn-native", "rust")).sortBy(r -> r)
+    return [ratioText(ratios[0]), ratioText(ratios[ratios.length - 1])]
 }
 
 fn seriesOf(key: String) -> Engine {

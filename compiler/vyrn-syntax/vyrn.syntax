@@ -134,6 +134,7 @@ int = radix / digits !('.' digit / [eE])
 // An `int` past `Int64`'s maximum too, which a `UInt64` holds.
 whole = int
 exponent = [eE] [+\-]? digits
+// The host reads `0.1` right after a `.` as two numbers: `t.0.1`.
 number = q:(radix / digits ('.' digits)? exponent?) (!(alnum / '_') / ^NumberTail@q)
 
 string = q:'"""' (!'"""' strItem)* ('"""' / ^UnterminatedString@q)
@@ -206,7 +207,7 @@ PRule = doc* Ident Params? 'where' +nostruct(Expr)
 
 Global = 'let' 'mut'? n:DeclName (':' Type)? ('=' / ^GlobalNeedsInit(name=n)) Expr ';'?
 
-FnDecl = 'fn' name:DeclName TypeBinder? +annotated(+defaults(Params)) Ret? ('where' Guard? +nostruct(Expr))? SkimBody Proof?
+FnDecl = 'fn' name:DeclName TypeBinder? +annotated(+defaults(Params)) Ret? ('where' Guard? +nostruct(Expr))? Effects? SkimBody Proof?
 // The tactics that close the body's obligations, each named as `vcgen` names it:
 // `loop.keeps`, `loop2.entry`, `result`, `fits`, `pre(f)`, `promise(x)`.
 Proof = &('proof' '{') 'proof' '{' (&'}' ^ProofEmpty / many PCase until '}') '}'
@@ -243,18 +244,18 @@ Bound = Ident ':' Ident ('+' Ident)*
 Param = (?annotated Annotation* / &'@' ^AnnotationTarget)? Ident ':' Cap? Type Effects? ('where' Expr)? Default?
 Default = ?defaults '=' Expr / &'=' ^ParamDefault
 CapWord = 'read' / 'modify' / 'consume'
-Cap = &(CapWord (ident / 'fn')) CapWord
+Cap = &(CapWord (ident / '(' / 'fn')) CapWord
 Ret = '->' ( &('consume' (ident / '(' / 'fn')) ^ConsumeResult
            / &(('read' / 'modify') (ident / '(' / 'fn')) ^FreeFnCapability(name=name)!
            / Type )
 
 Extern = &('extern' 'fn') 'extern' 'fn' DeclName Params ('->' Type)?
-         ( ?exported (&'{' Block / ^ExportedExternBody) / &'{' ^ExternBody / ';'? )
+         ( ?exported (Effects? &'{' Block / ^ExportedExternBody) / &'{' ^ExternBody / ';'? )
 // A function or an opaque type of the C library `vyrn.json` names so.
 Foreign = &('extern' plainStr ('fn' / 'type')) 'extern' plainStr
           ( 'type' DeclName ';'? / 'fn' DeclName Params ('->' Type)? ( &'{' ^ExternBody / ';'? ) )
 // A function the machine supplies: a signature, a doc, the clause a call assumes and the
-// effects a call has. Its name is no MemberName, so it answers to no method spelling: the
+// effects a call has. Its name is no PName, so it answers to no method spelling: the
 // module that declares a builtin's method (std/arrays) still calls the builtin.
 Intrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? Params Ret? ('where' Expr)? Effects? ';'?
 // A type the compiler supplies: its spelling and operations are the compiler's, and the
@@ -316,11 +317,10 @@ DBinders = '(' Ident (',' Ident)* ')'
 POperator = &('operator' (ident / '-' / '~')) 'operator' Expr '=>' Expr ';'?
 // An associated constant: each impl binds it with a value.
 PLet = 'let' Ident ':' Type ';'?
-PMethod = 'fn' PName TypeBinder? '(' MParams ')' ('->' RCap? Type)? ('where' Expr)? ';'?
-// A member's name: its binder's names are in scope until the member closes.
-PName = MemberName
-// The host reads the members a module's types and protocols answer to as these close.
-MemberName = DeclName
+PMethod = 'fn' PName TypeBinder? '(' MParams ')' ('->' RCap? Type)? ('where' Expr)? Effects? ';'?
+// A member's name, which the host reads as a method spelling of the module. Its binder's
+// names are in scope until the member closes.
+PName = DeclName
 MName = Ident
 // A member's parameters: `self`, typed or not, first, or none for a static.
 MParams = &(SelfCap? 'self') Recv 'self' (':' Type)? (',' MParam)* / list MParam sep ',' until ')'
@@ -350,42 +350,48 @@ IItem = doc* ( &'}' / &'@' ^AnnotationTarget / ?methods t:'type' n:Ident ^ImplAs
 // The proof of a theorem the protocol states, by its name.
 ITheorem = &('theorem' ident) 'theorem' Ident Tactics
 ILet = 'let' Ident ':' Type '=' Expr ';'?
-IMethod = &('intrinsic' 'fn') 'intrinsic' ISig ';'? / ISig SkimBody
+IMethod = &('intrinsic' 'fn') 'intrinsic' ISig ';'? / ISig Effects? SkimBody
 ISig = 'fn' MName TypeBinder? '(' MParams ')' ('->' RCap? Type ('where' Guard? +nostruct(Expr))?)?
 // A type's own function: a method takes `self` first, a static takes none.
 OItem = doc* (&'}' / &'@' ^AnnotationTarget / OIntrinsic / OFn)
-// A builtin's declaration: as an Intrinsic's, its name is no MemberName.
+// A builtin's declaration. No name in an `impl` is a PName: a method answers its own
+// receivers alone, so it takes the builtin's spelling from no other type.
 OIntrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' Param)* / list Param sep ',' until ')') ')'
              Ret? ('where' Guard? Expr)? ';'?
-OFn = 'fn' name:MemberName TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' +defaults(Param))* / list +defaults(Param) sep ',' until ')') ')'
-      Ret? ('where' Guard? +nostruct(Expr))? SkimBody
+OFn = 'fn' name:Ident TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' +defaults(Param))* / list +defaults(Param) sep ',' until ')') ')'
+      Ret? ('where' Guard? +nostruct(Expr))? Effects? SkimBody
 
 // ------------------------------------------------------------------ types
 
 Type = Inter ('|' Inter)*
 Inter = TypeAtom ('&' TypeAtom)*
-nest TypeAtom = RecordType / FnType / Literal / DottedType / NamedType
+nest TypeAtom = RecordType / FnType / Literal / TupleType / AnyType / DottedType / NamedType
+// `(A, B)` is the record of two fields known by position; `(A)` groups.
+TupleType = '(' Type (',' Type)* ')'
+// A value of any type with an impl of the protocol.
+AnyType = &('any' ident) 'any' (&(ident '.') ident ('.' Ident)+ / TypeName)
 // The one value a literal type holds, and what a literal arm compares with.
 Literal = plainStr / '-'? whole / 'true' / 'false'
 // A declaration's type argument: a type, a constant, `true` or `false`, which the checker
 // holds to the parameter's kind. Arithmetic over constants is a constant.
-TypeArg = &(int !'|' / '(' / ('min' / 'max') '(' / ident ('.' ident)? ('+' / '-' / '*' / '/' / '%')) Const / ('true' / 'false') !'|' / 'self' / Type
+TypeArg = &'(' @(TupleType !('+' / '-' / '*' / '/' / '%')) / &(int !'|' / '(' / ('min' / 'max') '(' / ident ('.' ident)? ('+' / '-' / '*' / '/' / '%')) Const / ('true' / 'false') !'|' / 'self' / Type
 Const = CTerm (('+' / '-') CTerm)*
 CTerm = CAtom (('*' / '/' / '%') CAtom)*
 CAtom = int / '(' Const ')' / ('min' / 'max') '(' Const (',' Const)* ')' / Ident ('.' Ident)?
 FnType = 'fn' '(' list Type sep ',' until ')' ')' ('->' Type)?
 DottedType = &(ident '.') ident ('.' Ident)+ ('<' list TypeArg sep ',' until '>' Close)?
 NamedType = Primitive
-          / &('Stream' / 'Task' / 'Array' / 'SmallArray' / 'Map' / 'Option' / 'Result' / 'Omit' / 'Pick' / 'Merge' / 'Partial' / 'Readonly') Constructor
+          / &('Stream' / 'Task' / 'Array' / 'SmallArray' / 'Simd' / 'Map' / 'Option' / 'Result' / 'Omit' / 'Pick' / 'Merge' / 'Partial' / 'Readonly') Constructor
           / TypeName (?scoped / '<' list TypeArg sep ',' until '>' Close)?
 Primitive = 'Int64' / 'Int8' / 'Int16' / 'Int32' / 'UInt8' / 'UInt16' / 'UInt32' / 'UInt64'
-          / 'Float64' / 'Float32' / 'F32x4' / 'I32x4' / 'Mask32x4' / 'F64x2' / 'Mask64x2'
+          / 'Float64' / 'Float32'
           / 'Prop'
           / 'Bool' / 'String' / 'Unit' / 'Logger'
 Constructor = 'Stream' '<' Type Close
             / 'Task' '<' Type Close
             / 'Array' '<' Type (',' TypeArg)? Close
             / 'SmallArray' '<' Type (',' / ^SmallArrayNeedsCapacity) TypeArg Close
+            / 'Simd' '<' Type (',' / ^SimdNeedsCount) TypeArg Close
             / 'Map' '<' Type ',' Type Close
             / 'Option' '<' Type Close
             / 'Result' '<' Type ',' Type Close
@@ -409,9 +415,10 @@ nest Block = '{' many BItem until ('}' / eof) recover stmt '}'
 // A bracket on the line after a hole reads as a call or an index of a name, or, where
 // that reading fails, as a statement after the hole's.
 BItem = doc / ';' / ?quote &(splice !nonl ('(' / '[')) (@Stmt / splice) / Stmt
-Stmt = Let / Return / Break / Continue / If / While / For / Region / Drop / Assign / ExprStmt
-Let = l:'let' ( &('mut' ident '(') 'mut' v:ident ^LetMutPattern(variant=v)@(l,v)
-              / &(ident '(') RefLet
+Stmt = Let / Return / Break / Continue / If / While / For / Parallel / Region / Drop / Assign / ExprStmt
+Let = l:'let' ( &('mut' ident ('(' / '{')) 'mut' v:ident ^LetMutPattern(variant=v)@(l,v)
+              / &('mut' '(') 'mut' p:'(' ^LetMutTuple@(l,p)
+              / &('(' / ident ('.' ident)* ('(' / '{')) RefLet
               / 'mut'? Ident (':' Type ('where' Expr)?)? '=' Expr ';'? )
 RefLet = Pattern '=' Expr ('else' Block)? ';'?
 Return = 'return' (&(';' / '}' / eof) / Expr) ';'?
@@ -421,8 +428,12 @@ If = 'if' ('let' Pattern '=' +nostruct(Expr) Block Else? / +nostruct(Expr) Block
 Else = 'else' ('if' ('let' Pattern '=' +nostruct(Expr) Block Else? / +nostruct(Expr) Block Else?) / Block)
 While = 'while' ('let' Pattern '=' +nostruct(Expr) Block / +nostruct(Expr) ('where' +nostruct(Expr))? Block)
 // `for i in a..b` counts from `a` to the value before `b`.
-For = 'for' Ident 'in' (&('consume' ident) 'consume' +nostruct(Expr) / +nostruct(Expr ('..' Expr)?)) Block
-Region = 'region' Block
+For = 'for' Binding 'in' (&('consume' ident) 'consume' +nostruct(Expr) / +nostruct(Expr ('..' Expr)?)) Block
+// The turns of a loop that may run at once.
+Parallel = &('parallel' ident 'in') 'parallel' Ident 'in' +nostruct(Expr) Block
+// A name, or the parts of a tuple or a record by name.
+Binding = &('(' / ident ('.' ident)* '{') PatAtom / Ident
+Region = 'region' ('in' +nostruct(Expr) Block ('else' Block)? / Block)
 Drop = 'drop' Ident ';'?
 Assign = &((ident / 'self') Store) (Ident / 'self') Store Expr ';'?
 Store = '=' / '+=' / '-=' / '*=' / '/=' / '%=' / '&=' / '|=' / '^=' / '<<=' / '>>='
@@ -462,7 +473,8 @@ ForkTail = 'fork' Postfix
 // and its refusal spells the receiver as written.
 Postfix = r:(Primary many Link until !('?' / '.' / '[' / &('::' ident '.' ident '(')) recover nest)
           (c:'::' p:Ident ^ProtocolCallNoValue(receiver=r, protocol=p)@c)?
-Link = '?' / '.' Ident (&'<' @(TypeArgs &'('))? Args? / '[' -nostruct(Expr) ']' / '::' Ident '.' Ident Args
+// `t.0` is the first part of a tuple.
+Link = '?' / '.' (int / Ident (&'<' @(TypeArgs &'('))? Args?) / '[' -nostruct(Expr) ']' / '::' Ident '.' Ident Args
 Args = '(' -nostruct(list Expr sep ',' until ')') ')'
 
 Primary = &(ident '->') Lambda
@@ -480,7 +492,7 @@ Primary = &(ident '->') Lambda
         / !?nostruct &('self' '.' ident '{') NsStruct
         / 'self'
         / !?nostruct &'(' &(VarHead '.' ident '{') NsStruct
-        / '(' -nostruct(Expr) ')'
+        / '(' -nostruct(Expr (',' Expr)*) ')'
         fail ^UnexpectedToken(found=found)!
 // `forall j: K, P` binds `j` over `K` to the end of the clause.
 Forall = 'forall' Ident ':' Type ',' Expr
@@ -489,21 +501,26 @@ Bounded = ('all' / 'any') '(' Ident 'in' Expr '..' Expr ',' Expr ')'
 NsStruct = VarHead '.' ident StructBody
 VarHead = ident / 'self' / '(' VarHead ')'
 Tagged = ident tagged
-IdentExpr = ident (&('.' ident '?' '(') Folded)* (&('?' '(') Fallible)? (&'<' @(TypeArgs (&('?' '(') Fallible)? &'('))? (Args / !?nostruct StructBody / )
+// `Box<Int64, 4>.of(..)` calls a function of the applied type.
+IdentExpr = ident (&('.' ident '?' '(') Folded)* (&('?' '(') Fallible)? (&'<' @(TypeArgs (&('.' ident '(') Folded / &('?' '(') Fallible)? &'('))? (Args / !?nostruct StructBody / )
 Folded = '.' ident
 Fallible = '?'
 TypeArgs = '<' TypeArg (',' TypeArg)* '>'
 StructBody = '{' -nostruct(Alone / list SField sep ',' until '}') '}'
 SField = Ident ':' Expr
-LambdaHead = '(' ')' '->' / '(' ident (',' ident)* (':' / ')' '->')
+LambdaHead = '(' ')' '->' / '(' HeadPart (',' HeadPart)* (':' / ')' '->')
+// A parameter as the lookahead reads it: a name or a pattern that is no variant.
+nest HeadPart = '(' HeadPart (',' HeadPart)* ')' / ident (('.' ident)* '{' list HeadField sep ',' until '}' '}')?
+HeadField = ident (':' HeadPart)?
 Lambda = (ident / '(' list LambdaParam sep ',' until ')' ')') '->' (Block / -nostruct(Expr))
-LambdaParam = Ident (':' Type)?
+LambdaParam = Binding (':' Type)?
 ArrayLit = '[' -nostruct( ':' ']' / ']'
                         / Expr ( ':' Expr (',' (&']' / Expr ':' Expr))* ']' / (',' (&']' / Expr))* ']' ) )
 Match = 'match' +nostruct(Expr) '{' (Alone / many Arm until ('}' / eof)) '}'
 Arm = Pattern '=>' (Block ','? / Expr (',' / ?quote &eof / &'}'))
 Pattern = PatAtom ('|' PatAtom)*
-nest PatAtom = Literal / Ident ('.' Ident)* ('(' list Pattern sep ',' until ')' ')')?
+nest PatAtom = '(' Pattern (',' Pattern)* ')' / Literal / Ident ('.' Ident)* ('(' list Pattern sep ',' until ')' ')' / '{' list PatField sep ',' until '}' '}')?
+PatField = Ident (':' Pattern)?
 IfExpr = i:'if' IfTail
 IfTail = &'let' ^IfLetExpr@(i,here) / +nostruct(Expr) IfBranch ('else' (i:'if' IfTail / IfBranch))?
 IfBranch = b:'{' ( &('let' / 'return' / 'while' / 'for' / 'region' / 'drop' / 'break' / 'continue') ^IfExprStatements

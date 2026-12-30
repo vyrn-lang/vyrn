@@ -1,0 +1,8 @@
+two_values_of_an_any_protocol_have_no_equality.vyrn:11:12: `==` has no meaning for two values of any Area: each may hold a value of another type, and `Area` does not say how they compare
+  fix: compare what `Area` declares, `a.area() == b.area()`
+  fix: write `impl Eq for any Area`, whose member reads both values through `Area`
+  fix: declare a union of the types, `type U = A | B`, with an `impl Eq`, where you know them all
+two_values_of_an_any_protocol_have_no_equality.vyrn:15:12: `!=` has no meaning for two values of any Area: each may hold a value of another type, and `Area` does not say how they compare
+  fix: compare what `Area` declares, `a.area() != b.area()`
+  fix: write `impl Eq for any Area`, whose member reads both values through `Area`
+  fix: declare a union of the types, `type U = A | B`, with an `impl Eq`, where you know them all

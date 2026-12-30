@@ -89,6 +89,11 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
     if is_validation(ty) {
         return Err(ty.clone());
     }
+    // Which type an `any P` holds is for its members alone, and text that names
+    // one could name any.
+    if crate::any::of(ty).is_some() {
+        return Err(ty.clone());
+    }
     // A `lazy T` field encodes as `T`: the read forces the thunk. It does not
     // decode: decoded data has no computation to defer.
     if let Type::Lazy(inner) = ty {
@@ -148,8 +153,8 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
                 _ => Err(r),
             }
         }
-        Type::Record(fields) => Ok(Wire::Record(fields)),
-        // Everything else has no wire form: the vectors, `Ref`, `Task`, `Stream`,
+        Type::Record(fields) if !crate::ast::positional(&fields) => Ok(Wire::Record(fields)),
+        // Everything else has no wire form: a tuple, the vectors, `Ref`, `Task`, `Stream`,
         // `SmallArray`, `Template`, `Logger`, `Fn`, `Param`, `Unit`, `Never`,
         // `Err`, and an unresolved name. An `Array<T, N>` decodes to none.
         other => match other.as_inline() {
@@ -440,11 +445,11 @@ mod tests {
             },
             Type::Float,
             Type::Float32,
-            Type::F32X4,
-            Type::I32X4,
-            Type::F64X2,
-            Type::MASK32X4,
-            Type::MASK64X2,
+            Type::simd(Type::Float32, 4),
+            Type::simd(crate::types::INT32, 4),
+            Type::simd(Type::Float, 2),
+            Type::simd(Type::Bool, 4),
+            Type::simd(Type::Bool, 2),
             Type::Bool,
             Type::string(),
             Type::Unit,
@@ -487,6 +492,7 @@ mod tests {
     fn seed_types() -> HashMap<String, TypeDecl> {
         let d = |name: &str, base: Type, params: Vec<String>| TypeDecl {
             proved: false,
+            type_bounds: Default::default(),
             written: None,
             sum: None,
             released: false,
@@ -637,6 +643,7 @@ mod tests {
             "MaybeInt".to_string(),
             TypeDecl {
                 proved: false,
+                type_bounds: Default::default(),
                 written: None,
                 sum: None,
                 released: false,
@@ -676,6 +683,7 @@ mod tests {
             "L".to_string(),
             TypeDecl {
                 proved: false,
+                type_bounds: Default::default(),
                 written: None,
                 sum: None,
                 released: false,

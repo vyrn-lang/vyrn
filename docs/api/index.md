@@ -7,11 +7,13 @@
 - [std/assert](std/assert.md) — `panic`, which ends the program, and the checks a `test` block runs.
 - [std/attr](std/attr.md) — What a bound `.vyx` attribute may hold, and how it lands on an element.
 - [std/bench](std/bench.md) — The runtime the `vyrn bench` transform links against.
+- [std/bigint](std/bigint.md) — `BigInt`, an integer of any size: its arithmetic never wraps, traps on
 - [std/bodymodel](std/bodymodel.md) — The model of a function body: what a run of its statements does, what must
 - [std/c](std/c.md) — Text and pointers a C library hands back, for the code the compiler writes.
 - [std/cli](std/cli.md) — The command line is a record type, and `@cli` writes its parser and help.
 - [std/code](std/code.md) — The `Code` helpers a generator writes in Vyrn: list forms over code quotes.
 - [std/codecs](std/codecs.md) — Hex, base64 and percent encoding over UTF-8 bytes. These are the
+- [std/codekit](std/codekit.md) — What the components in `std/codekit` share, and the folder itself: code, a diff, Markdown and
 - [std/columns](std/columns.md) — A record type laid out as one array per field.
 - [std/components](std/components.md) — The records that the components in `std/components` take, and the folder itself.
 - [std/compress](std/compress.md) — Compressed answers: `compressed` gives a response the coding its client
@@ -21,7 +23,9 @@
 - [std/cookies](std/cookies.md) — Cookies: the ones a request sends, and the `Set-Cookie` line of a response.
 - [std/crypto](std/crypto.md) — Hashes, signatures and random bytes for keys, tokens and other secrets.
 - [std/csrf](std/csrf.md) — CSRF tokens: proof that a form or a request came from a page this server
+- [std/decimal](std/decimal.md) — `Decimal`, a decimal number held exactly: `0.1 + 0.2 == 0.3`, for prices
 - [std/deflate](std/deflate.md) — Compression: DEFLATE (RFC 1951) and its gzip form (RFC 1952), which
+- [std/deque](std/deque.md) — `Deque<T>`, a queue with two ends: values go in and come out at the front or at the back.
 - [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.
 - [std/dom](std/dom.md) — The program's side of a mounted view: what `web/vyrn-dom.js` calls after each
 - [std/dotenv](std/dotenv.md) — `.env` files: the settings of a development machine, one `NAME=value` a
@@ -38,6 +42,8 @@
 - [std/grammar.editor](std/grammar.editor.md) — Editor support for the `.syntax` files `std/grammar` reads.
 - [std/graphql](std/graphql.md) — The contract as a GraphQL SDL document, built on
 - [std/hash](std/hash.md) — Non-cryptographic byte hashing, and SHA-1 for the
+- [std/heap](std/heap.md) — `Heap<T>`, a priority queue: the smallest value is always the next one out.
+- [std/highlight](std/highlight.md) — Colours source code by a data file for each language, in the program or while it compiles.
 - [std/hints](std/hints.md) — Policy for checking libraries: per-project rule levels and per-line waivers.
 - [std/html](std/html.md) — The view tree and its string renderer. A view is a pure function
 - [std/htmldiff](std/htmldiff.md) — The edits that turn one view tree into another: what `std/dom` sends the browser after
@@ -46,6 +52,8 @@
 - [std/http](std/http.md) — The REST projection: hand-written routes over the same
 - [std/http.editor](std/http.editor.md) — Editor support for the generators `std/http` exports.
 - [std/http1](std/http1.md) — HTTP/1.1 and WebSocket messages as bytes: what `std/serve` reads off a
+- [std/httpclient](std/httpclient.md) — HTTP/1.1 requests over the sockets of `std/net` and `std/tls`: how
+- [std/httpwire](std/httpwire.md) — The connection an HTTP/1.1 client sends its request over: what
 - [std/i18n](std/i18n.md) — Typed translations as a generator library.
 - [std/icons](std/icons.md) — Inline SVG icons generated from a pinned Iconify collection, one function
 - [std/imports](std/imports.md) — The import block of a generated module.
@@ -63,11 +71,12 @@
 - [std/live](std/live.md) — Streams at a URL: `sse` mounts a feed as server-sent events, `ws` a function
 - [std/log](std/log.md) — The home of `Logger`, the handle `logger(name)` gives: its levels, which the
 - [std/logic](std/logic.md) — The logic's own types and the definitions theorems read: a value of a
+- [std/map](std/map.md) — The home of `Map<K, V>`, the hash map that keeps insertion order: its keys,
 - [std/mapmodel](std/mapmodel.md) — The logic's model of a `Map<K, V>`: its entries in insertion order, each
-- [std/math](std/math.md) — Integer helpers (min, max, abs, clamp) and `Float64` functions (pi,
+- [std/markdown](std/markdown.md) — Markdown to HTML, whole or while it is still being written.
+- [std/math](std/math.md) — Numbers: `min`, `max` and `clamp` of any ordered type, whole-number helpers
 - [std/message](std/message.md) — An HTTP request and response: what `vyrn serve` hands `handle`, what
 - [std/metrics](std/metrics.md) — Numbers a running program keeps about itself, in the text form Prometheus
-- [std/mysql](std/mysql.md) — MySQL and MariaDB databases, over TCP, TLS or a Unix socket.
 - [std/narrow](std/narrow.md) — Narrow number formats for storage: `Float16`, `BFloat16`, the two FP8
 - [std/net](std/net.md) — Sockets: TCP connections, listeners, Unix sockets, UDP datagrams and name
 - [std/num](std/num.md) — Text to number, correctly rounded, and a float to the shortest text that
@@ -77,24 +86,20 @@
 - [std/packed](std/packed.md) — Packed fields: how a request to the host and its reply cross the boundary.
 - [std/par](std/par.md) — Runs pure functions on several CPU threads, with the results a sequential run gives.
 - [std/password](std/password.md) — Password storage: a slow, salted hash that a stolen database does not give
-- [std/permit](std/permit.md) — Permits: a limit on how many tasks do one thing at the same time, such as
-- [std/postgres](std/postgres.md) — PostgreSQL databases, over TCP, TLS or a Unix socket.
+- [std/perm](std/perm.md) — Permutations: `perm(xs, ys)` states in a clause that two arrays hold the
+- [std/places](std/places.md) — Memory allocators written in Vyrn, and the regions that use them.
 - [std/process](std/process.md) — Other programs, and the end of this one: `runCommand` starts a program and
 - [std/random](std/random.md) — Deterministic pseudo-randomness with a host-seeded escape.
-- [std/redis](std/redis.md) — Redis and Valkey, over TCP, TLS or a Unix socket.
 - [std/regex](std/regex.md) — A regular expression that searches, counts and replaces.
 - [std/result](std/result.md) — Failure as a value: `Result<T, E>` is `Ok(T)` or `Err(E)`, and nothing
 - [std/rpc](std/rpc.md) — Typed RPC as a library, built on generator imports.
 - [std/rpc.editor](std/rpc.editor.md) — Editor support for the generators `std/rpc` exports.
-- [std/s3](std/s3.md) — Files in S3 and in every store that speaks its protocol, such as R2, MinIO
 - [std/scan](std/scan.md) — One comment- and string-aware cursor over foreign text (CSS, ICU
 - [std/seqmodel](std/seqmodel.md) — The logic's model of an array: a list of its elements, and the
 - [std/serve](std/serve.md) — An HTTP/1.1 server: `serve` listens and answers every request with a
-- [std/simd](std/simd.md) — The home of the SIMD vector types and the comparison masks: their builtin
+- [std/set](std/set.md) — `Set<K>`, a collection that holds each value once and keeps the order in
+- [std/simd](std/simd.md) — `Simd<T, N>`, `N` numbers of type `T` that one instruction computes with,
 - [std/slots](std/slots.md) — A generational slab over `Array`, in Vyrn.
-- [std/sql](std/sql.md) — SQL queries whose values never become SQL text, and typed rows from what
-- [std/sqlite](std/sqlite.md) — SQLite databases: a file, or memory, that the program reads and writes with
-- [std/sqlpool](std/sqlpool.md) — Queries and transactions over the pool of a database server. `std/postgres`
 - [std/static](std/static.md)
 - [std/storage](std/storage.md)
 - [std/stream](std/stream.md) — The linear `Stream<T>` combinators, written in Vyrn.
@@ -105,10 +110,12 @@
 - [std/syntaxreport](std/syntaxreport.md) — A refusal's sentence, for the modules `syntaxReport` (`std/syntax`) writes.
 - [std/task](std/task.md) — Waiting for the host: `sleep`, the host's timer, and the run queue.
 - [std/text](std/text.md) — UTF-8 decoding and byte-offset line and column, in Vyrn.
+- [std/textdiff](std/textdiff.md) — What changed between two texts: lines, words, and patches as git writes them.
 - [std/theme](std/theme.md) — A design system as data: tokens, and the values each variant may take.
 - [std/tile](std/tile.md) — Integer matrix tiles: `mmaInt8` and `mmaUInt8`, the CPU oracle a GPU tile
-- [std/time](std/time.md) — Wall-clock time at the host boundary, and a pure calendar breakdown.
+- [std/time](std/time.md) — Wall-clock time at the host boundary, the calendar, and dates as text.
 - [std/tls](std/tls.md) — TLS on a connection of `std/net`: what a client says and hears is encrypted,
+- [std/turns](std/turns.md) — Runs of a loop's turns on several CPU threads.
 - [std/tw](std/tw.md) — Theme-derived utility classes as a checked type. `tw(theme)` reads
 - [std/tw.editor](std/tw.editor.md) — Editor support for the theme modules `std/tw` writes.
 - [std/ui](std/ui.md) — File-based routing as a generator: `pages(dir)` scans a
@@ -123,5 +130,7 @@
 - [std/vyx-hints](std/vyx-hints.md) — Accessibility, security and performance rules for `.vyx` components.
 - [std/vyx.editor](std/vyx.editor.md) — Editor support for the `.vyx` files `std/vyx` claims.
 - [std/websocket](std/websocket.md) — Two-way WebSockets: a function that talks with one client, and topics that
-- [std/wire](std/wire.md) — What the drivers of network databases share: an address, a connection that
+- [std/wsaccept](std/wsaccept.md) — How a server proves in its handshake that it speaks WebSocket: `std/http`
+- [std/wsclient](std/wsclient.md) — A WebSocket client: `connectWebSocket` opens one, and what it answers is the
+- [std/zone](std/zone.md) — Time zones: the clock a place shows at an instant, and the instant a clock
 - [std/zstd](std/zstd.md) — Zstandard compression (RFC 8878), which browsers, servers and the `zstd`

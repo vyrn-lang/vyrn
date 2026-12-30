@@ -1,0 +1,4 @@
+{"name":"Ada","email":"ada@example.com"}
+Ada signed up
+name: validation failed for `Signup.name`
+email: validation failed for `Email`

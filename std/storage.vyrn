@@ -1,5 +1,4 @@
-/// Crash-safe persistence, where a save replaces the whole file or
-/// leaves the old one.
+/// Crash-safe persistence: a save replaces the whole file or leaves the old one.
 ///
 /// `writeAtomic` writes a sibling temp file and renames it over the target, so
 /// a crash leaves the whole old file or the whole new one; `writeFile` truncates
@@ -36,7 +35,7 @@ export fn loadFile<T>(path: String, decode: fn(String) -> Validation<T>) -> Load
     }
 }
 
-/// The value `loadFile` finds, or `other` where the file is missing or corrupt.
+/// The value `loadFile` finds, or `other` if the file is missing or corrupt.
 export fn loadFileOr<T>(path: String, decode: fn(String) -> Validation<T>, other: consume T) -> T {
     return match loadFile(path, decode) {
         Loaded(value) => value,

@@ -1,0 +1,36 @@
+// `(a, b)` takes a tuple of two parts apart, each name once.
+type P = { x: Int64, y: Int64 }
+
+fn more() -> Int64 {
+    let (a, b, c) = (1, 2)
+    return a
+}
+
+fn scalar() -> Int64 {
+    let (a, b) = 5
+    return a
+}
+
+fn record(p: P) -> Int64 {
+    let (a, b) = p
+    return a
+}
+
+fn twice() -> Int64 {
+    let (a, a) = (1, 2)
+    return a
+}
+
+fn deep() -> Int64 {
+    let ((a, b), b) = ((1, 2), 3)
+    return a
+}
+
+fn field(p: P) -> Int64 {
+    let P { x: n, y: n } = p
+    return n
+}
+
+fn main() -> Int64 {
+    return 0
+}

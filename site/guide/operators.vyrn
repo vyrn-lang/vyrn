@@ -1,5 +1,5 @@
-// An operator on your type is a protocol it implements. `Money + Money` calls
-// `add`, and `Money * Int64` calls the `mul` whose operand is an `Int64`.
+import { print } from "std/io"
+
 type Money = { cents: Int64 }
 
 impl Add for Money {
@@ -14,8 +14,6 @@ impl Mul for Money {
     }
 }
 
-impl Eq for Money {}
-
 impl Ord for Money {
     fn less(self, other: Money) -> Bool {
         return self.cents < other.cents
@@ -28,8 +26,10 @@ impl Show for Money {
     }
 }
 
-export fn demo() -> String {
+fn main() -> Int64 {
     let coffee = Money(350)
     let total = coffee * 3 + Money(125)
-    return String.join(["total \{total}", "over $10: \{total > Money(1000)}"], "\n")
+    print("total \{total}")
+    print("over $10: \{total > Money(1000)}")
+    return 0
 }

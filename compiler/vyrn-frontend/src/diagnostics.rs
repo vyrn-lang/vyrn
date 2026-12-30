@@ -122,13 +122,18 @@ impl Diagnostic {
     }
 
     /// Where the rule names two types and they are cases of one union
-    /// ([`crate::types::other_case`]), adds the fix that names the union.
+    /// ([`crate::types::other_case`]), adds the fix that names the union, and
+    /// where one holds an `any P`, the way into or out of it.
     /// [`Diagnostic::speak`] spells it.
     pub fn name_union(&mut self, decls: &Vec<crate::ast::TypeDecl>) {
         let types = self.rule.as_ref().map(Rule::types).unwrap_or_default();
         let [a, b] = types[..] else {
             return;
         };
+        if let Some(way) = crate::any::way(a, b) {
+            self.more.push(way);
+            return;
+        }
         if let Some(u) = crate::types::other_case(
             a,
             b,
@@ -186,6 +191,13 @@ impl Diagnostic {
             note: Some(note),
             ..self
         }
+    }
+
+    /// The message as its sentence and the ways out [`menu`] put under it.
+    pub fn sentence_and_ways(&self) -> (&str, Vec<&str>) {
+        let line = format!("\n  {FIX}");
+        let mut parts = self.message.split(line.as_str());
+        (parts.next().unwrap_or_default(), parts.collect())
     }
 
     /// Renders `"line {N}: {message}"`, independent of the columns so the CLI

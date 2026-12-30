@@ -22,10 +22,11 @@ use vyrn_codegen::toolchain::find_clang;
 mod nativec;
 mod profile;
 mod remote;
+mod repl;
 mod w2csplit;
 // In the library target because `vyrn-frontend`'s tests run their programs
 // through it too.
-use vyrn_cli::{fetch, sockets, wasmrun};
+use vyrn_cli::{debugger, ops, sockets, wasmrun};
 
 /// Whether `--version` / `-V` names this program: only among the leading
 /// options. After the subcommand or file it belongs to the program being run.
@@ -201,8 +202,8 @@ impl NativeTarget {
     }
 }
 
-/// v2, not v1: without SSE4.1, `F32x4.trunc` scalarizes to four `truncf`
-/// calls (0.43x of C); SSE4.1's `roundps` makes the loop 2.1x faster.
+/// v2, not v1: without SSE4.1, `trunc` of four Float32 lanes is four calls of
+/// `truncf` (0.43x of C); SSE4.1's `roundps` makes the loop 2.1x faster.
 const DEFAULT_NATIVE_TARGET: NativeTarget = NativeTarget::V2;
 
 /// Every flag a native clang compile needs. `bench_native` and `build` both
@@ -259,7 +260,7 @@ fn native_link_flags(cmd: &mut Command, uses: &nativec::Uses) {
     };
     let tls = TLS_SYSTEM_LIBS
         .iter()
-        .filter(|_| uses.op("fetch") || uses.op("tls"))
+        .filter(|_| uses.op("tls"))
         .map(|f| f.to_string());
     let sockets = (!uses.ops.is_empty() && cfg!(windows)).then(|| "-lws2_32".to_string());
     let loads = (uses.kernels && cfg!(target_os = "linux")).then(|| "-ldl".to_string());
@@ -454,7 +455,11 @@ impl Cmd {
 #[rustfmt::skip]
 const COMMANDS: &[Cmd] = &[
     cmd("run", Host::Emit, Pos::Program, run_cmd, "compiles and runs; trailing args reach the program's args()", &[]).profiled(),
-    cmd("check", Host::Check, Pos::File, check_cmd, "loads, checks and judges the program, runs every generator, and prints ok", &[]),
+    cmd("check", Host::Check, Pos::File, check_cmd, "loads, checks and judges the program, runs every generator, and prints ok", &[
+        Flag("--json", None, "every diagnostic as one JSON array on stdout, empty for a program with none"),
+    ]),
+    cmd("repl", Host::Emit, Pos::None, repl::repl_cmd, "a prompt: runs each declaration, statement and expression as it is entered, and shows the value", &[]),
+    cmd("debug", Host::Emit, Pos::None, debug_cmd, "a debugger an editor drives, over the Debug Adapter Protocol on stdin and stdout: breakpoints, steps, the call stack and variables", &[]),
     cmd("fix", Host::Report, Pos::File, fix_cmd, "applies the `.copy()` a move diagnostic names, in the file given; every other fix on the menu is a decision and is refused", &[]),
     cmd("build", Host::Emit, Pos::File, build, "a native executable: the module through wasm2c and clang (needs wabt and simde under tools/, or $VYRN_WASM2C and $VYRN_SIMDE)", &[
         Flag("-o", Some("out"), ""),
@@ -719,19 +724,49 @@ impl Call {
 /// `vyrn check [file]`. It must predict the one thing `build` can fail to
 /// finish: unbounded monomorphization, visible only while emitting (audit
 /// A5.2), and a function handed to a GPU that is no kernel.
+///
+/// `--json` prints every diagnostic as one JSON array on stdout.
 fn check_cmd(call: &Call) -> Outcome {
-    let (p, path) = call.root()?;
+    let (mut p, path) = call.root()?;
     let source = read_source(&path)?;
-    let (program, world) = p.checked(&path, &source)?;
-    failed(vyrn_codegen::check_instantiations(&program, &world))?;
+    if !call.has("--json") {
+        checks(&p, &path, &source)?;
+        println!("ok");
+        return Ok(ExitCode::SUCCESS);
+    }
+    p.json = Some(Default::default());
+    let code = checks(&p, &path, &source).map_or_else(|code| code, |()| ExitCode::SUCCESS);
+    let rows = p.json.take().unwrap_or_default().into_inner();
+    match rows.is_empty() {
+        true => println!("[]"),
+        false => println!("[\n  {}\n]", rows.join(",\n  ")),
+    }
+    Ok(code)
+}
+
+/// What `vyrn check` asks of the program at `path`, each refusal said through `p`.
+fn checks(p: &Project, path: &str, source: &str) -> Result<(), ExitCode> {
+    // A pass after the load refuses in text, with no line of its own.
+    let passed = |r: Result<(), String>| match (r, &p.json) {
+        (Err(e), Some(_)) => {
+            p.say(
+                &[Diagnostic::error(0, 0, "check", e)],
+                &dos_to_slash(path),
+                "",
+            );
+            Err(ExitCode::FAILURE)
+        }
+        (r, _) => failed(r),
+    };
+    let (program, world) = p.checked(path, source)?;
+    passed(vyrn_codegen::check_instantiations(&program, &world))?;
     if vyrn_codegen::spirv::calls(&program) {
         vyrn_frontend::movecheck::hosted(Host::Emit, || {
-            let (program, world) = p.checked(&path, &source)?;
-            failed(vyrn_codegen::direct::compile(&program, world))
+            let (program, world) = p.checked(path, source)?;
+            passed(vyrn_codegen::direct::compile(&program, world).map(drop))
         })?;
     }
-    println!("ok");
-    Ok(ExitCode::SUCCESS)
+    Ok(())
 }
 
 /// A pass's `Err` printed as `error: ..`, exit 1.
@@ -838,7 +873,7 @@ fn generated(graph: &loader::ModuleGraph) -> Vec<(&str, &str)> {
         .collect()
 }
 
-use vyrn_frontend::diagnostics::{Diagnostic, Fix};
+use vyrn_frontend::diagnostics::{Diagnostic, Fix, Severity};
 use vyrn_frontend::loader;
 
 use vyrn_frontend::manifest::{
@@ -855,6 +890,9 @@ struct Project {
     /// Files, plus remotes through the lock, the cache and the network.
     resolver: remote::RemoteResolver,
     flags: GlobalFlags,
+    /// The diagnostics of each load as JSON objects, for `check --json`; `None`
+    /// prints them to stderr instead.
+    json: Option<std::cell::RefCell<Vec<String>>>,
 }
 
 impl Project {
@@ -909,6 +947,7 @@ impl Project {
             opts,
             resolver,
             flags,
+            json: None,
         })
     }
 
@@ -948,6 +987,21 @@ impl Project {
         self.reported(root, loaded).map_err(|_| ExitCode::FAILURE)
     }
 
+    /// Hands a load's diagnostics to the reader: as [`print_diagnostics`] does, or
+    /// as the objects `check --json` prints, each once.
+    fn say(&self, diags: &[Diagnostic], root_key: &str, marker: &str) -> String {
+        let Some(json) = &self.json else {
+            return print_diagnostics(diags, root_key, &self.opts, marker);
+        };
+        let mut rows = json.borrow_mut();
+        for row in (diags.iter()).map(|d| diagnostic_json(d, root_key, &self.opts)) {
+            if !rows.contains(&row) {
+                rows.push(row);
+            }
+        }
+        String::new()
+    }
+
     /// [`Project::report`], with the failure as the text it printed.
     fn reported<T>(
         &self,
@@ -957,11 +1011,11 @@ impl Project {
         // Pins are saved even when the load failed.
         self.save_lock().map_err(|_| SEE_TERMINAL.to_string())?;
         let root_key = dos_to_slash(root);
-        let t = result.map_err(|diags| print_diagnostics(&diags, &root_key, &self.opts, ""))?;
+        let t = result.map_err(|diags| self.say(&diags, &root_key, ""))?;
         let manifest = self.manifest.iter().flat_map(|m| m.language_warnings());
         let warnings: Vec<Diagnostic> = manifest.chain(warnings).collect();
         if !warnings.is_empty() {
-            let text = print_diagnostics(&warnings, &root_key, &self.opts, "warning: ");
+            let text = self.say(&warnings, &root_key, "warning: ");
             if self.flags.deny_warnings {
                 let n = warnings.len();
                 return Err(text
@@ -3382,6 +3436,38 @@ fn print_diagnostics(
     text
 }
 
+/// One diagnostic as `check --json` prints it: the fields of its printed line, its
+/// end column, the name of its rule in `docs/refusals.md`, each way out in words, and
+/// the edits a program can apply.
+fn diagnostic_json(d: &Diagnostic, root_key: &str, opts: &loader::LoadOptions) -> String {
+    let severity = match d.severity {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+    };
+    let (message, ways) = d.sentence_and_ways();
+    let ways: Vec<String> = ways.into_iter().map(json_str).collect();
+    let or_null = |s: Option<&str>| s.map_or_else(|| "null".to_string(), json_str);
+    let edits: Vec<String> = (d.fixes.iter())
+        .map(|f| {
+            let (line, col, delete, insert) = f.edit();
+            let insert = json_str(insert);
+            format!(r#"{{"line": {line}, "col": {col}, "delete": {delete}, "insert": {insert}}}"#)
+        })
+        .collect();
+    format!(
+        r#"{{"file": {}, "line": {}, "col": {}, "endCol": {}, "severity": "{severity}", "rule": {}, "message": {}, "fixes": [{}], "note": {}, "edits": [{}]}}"#,
+        json_str(&d.shown_file(root_key, opts.std_root.as_deref())),
+        d.line,
+        d.col,
+        d.end_col,
+        or_null(d.rule.as_ref().map(|r| r.name())),
+        json_str(message),
+        ways.join(", "),
+        or_null(d.note.as_deref()),
+        edits.join(", ")
+    )
+}
+
 /// What a failure the page cannot be told in full says there: its own lines
 /// went to stderr where they arose.
 const SEE_TERMINAL: &str = "error: the build failed; the terminal shows why\n";
@@ -4920,7 +5006,7 @@ struct DevState {
     /// The pages' open event streams.
     pages: Vec<std::net::TcpStream>,
     /// Wakes each instance that serves, to take a newer build.
-    bells: Vec<fetch::Bell>,
+    bells: Vec<ops::Bell>,
 }
 
 impl DevLive {
@@ -4943,7 +5029,7 @@ impl DevLive {
 
     /// Rings `bell` once at the next good build, and now for one that came
     /// already.
-    fn ring(&self, bell: fetch::Bell) {
+    fn ring(&self, bell: ops::Bell) {
         let mut s = vyrn_frontend::session::locked(&self.state);
         bell.ring();
         s.bells.push(bell);
@@ -5164,6 +5250,46 @@ fn run_cmd(call: &Call) -> Outcome {
         }
     };
     Ok(run_wasm(&path, &program, world, &call.pos, profile))
+}
+
+/// `vyrn debug`: a session of [`debugger`], whose editor says what to run.
+fn debug_cmd(call: &Call) -> Outcome {
+    let flags = call.flags;
+    let code = debugger::serve(|launch| debugged(launch, flags));
+    Ok(ExitCode::from(code as u8))
+}
+
+/// Compiles what `launch` names as `vyrn run` does, with what a debugger reads. The error is
+/// the text a run prints.
+fn debugged(launch: &debugger::Launch, flags: GlobalFlags) -> Result<debugger::Loaded, String> {
+    let read = |what: &str, e: std::io::Error| format!("error: cannot read {what}: {e}\n");
+    if let Some(dir) = &launch.cwd {
+        std::env::set_current_dir(dir).map_err(|e| read(dir, e))?;
+    }
+    let dir = (launch.program.as_deref()).and_then(|f| Path::new(f).parent());
+    let dir = dir.filter(|d| !d.as_os_str().is_empty());
+    let p = Project::read_at(dir.unwrap_or(Path::new(".")), flags).map_err(said)?;
+    let path = (launch.program.clone())
+        .or_else(|| p.main())
+        .ok_or_else(|| {
+            said("the launch names no `program`, and there is no vyrn.json with a `main`")
+        })?;
+    let source = std::fs::read_to_string(&path).map_err(|e| read(&path, e))?;
+    let (program, world) = p.checked_said(&path, &with_server_main(source), &[])?;
+    let types = world.ownership.proto.types().clone();
+    let (bytes, info) = vyrn_codegen::direct::compile_debug(&program, world).map_err(said)?;
+    let file = |f: &vyrn_frontend::ast::Function| f.module.as_ref().map(|m| m.to_string());
+    Ok(debugger::Loaded {
+        bytes,
+        info,
+        types,
+        declared: (program.functions.iter())
+            .map(|f| (file(f), f.line as u32))
+            .collect(),
+        spellings: (*program.spellings).clone(),
+        root: path,
+        std_root: p.opts.std_root.clone(),
+    })
 }
 
 /// Compiles the program and runs it in the embedded wasmtime; the exit code is
@@ -5508,7 +5634,11 @@ fn build(call: &Call) -> Outcome {
             )))
         }
     };
-    let (p, path) = call.root()?;
+    let (mut p, path) = call.root()?;
+    // A wasm module runs in a page unless its artifact says where else.
+    let artifact = (p.opts.artifacts.as_ref()).and_then(|m| m.artifact_for(&dos_to_slash(&path)));
+    p.opts.page =
+        wasm && artifact.is_none_or(|a| a.target == vyrn_frontend::artifacts::Target::Browser);
     build_to(
         &p,
         &path,
@@ -5739,21 +5869,24 @@ fn build_wasm2c(
     cmd.args(&paths)
         .arg(native.runtime("wasm-rt-impl")?)
         .arg(native.runtime("wasm-rt-mem-impl")?);
+    if uses.throws {
+        cmd.arg(native.runtime("wasm-rt-exceptions-impl")?);
+    }
     // Only a module that starts a host operation links its source.
     if !uses.ops.is_empty() {
         cmd.arg(native.host_part("ops", vyrn_codegen::toolchain::WASI_OPS_C)?);
     }
     for x in &uses.ops {
         match x.as_str() {
-            // Linked once for the two.
+            // `fetch` is answered beside the event loop, and `tls` links more than a source.
             "fetch" | "tls" => continue,
             "socket" => cmd.arg(native.host_part(x, vyrn_codegen::toolchain::WASI_SOCKET_C)?),
             "process" => cmd.arg(native.host_part(x, vyrn_codegen::toolchain::WASI_PROCESS_C)?),
             _ => unreachable!("the host operation `{x}` has no native source"),
         };
     }
-    if uses.op("fetch") || uses.op("tls") {
-        cmd.args(native.tls(trusted_test_root()?.as_deref(), uses.op("fetch"))?);
+    if uses.op("tls") {
+        cmd.args(native.tls(trusted_test_root()?.as_deref())?);
     }
     if uses.kernels {
         cmd.arg(native.host_part("gpu", vyrn_codegen::toolchain::GPU_C)?);
@@ -5776,7 +5909,7 @@ fn build_wasm2c(
 }
 
 /// The system libraries rustls-ffi's static library needs, as rustls-ffi's
-/// `tests/static_libs.rs` lists them per platform, and the sockets of `wasi_net.c`.
+/// `tests/static_libs.rs` lists them per platform, and the sockets of `wasi_socket.c`.
 /// Each entry is one argument, so [`native_link_flags`] can drop a repeat.
 /// On Windows the library asks for the DLL C runtime; a native binary links the static
 /// one, so it runs without the Visual C++ redistributable, fetching or not. On macOS

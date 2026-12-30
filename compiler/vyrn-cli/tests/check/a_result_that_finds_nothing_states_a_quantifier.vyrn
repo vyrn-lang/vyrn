@@ -1,0 +1,56 @@
+// A result clause guards a quantifier by the variant returned: a search that
+// answers `None` states that no element is what it looks for, the loop proves
+// it, and a caller that matches on the answer uses it.
+fn find(xs: Array<Int64>, key: Int64) -> Option<Int64> where value == None ==> all(k in 0..xs.length, xs[k] < key) {
+    let mut i = 0
+    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, xs[k] < key) && decreases(xs.length - i) {
+        if xs[i] >= key { return Some(i) }
+        i = i + 1
+    }
+    return None
+}
+
+fn below(xs: Array<Int64>, key: Int64) -> Bool where value ==> all(k in 0..xs.length, xs[k] < key) {
+    return match find(xs, key) {
+        Some(i) => false,
+        None => true,
+    }
+}
+
+// "No element is the key", through a function that says so.
+fn same(a: Int64, b: Int64) -> Bool { return a == b }
+
+fn where_is(xs: Array<Int64>, key: Int64) -> Option<Int64> where value == None ==> all(k in 0..xs.length, !same(xs[k], key)) {
+    let mut i = 0
+    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, !same(xs[k], key)) && decreases(xs.length - i) {
+        if same(xs[i], key) { return Some(i) }
+        i = i + 1
+    }
+    return None
+}
+
+// A variant that holds a value guards one too.
+fn low(xs: Array<Int64>, key: Int64) -> Result<Int64, Int64> where value == Err(e) ==> all(k in 0..xs.length, xs[k] < key) {
+    let mut i = 0
+    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, xs[k] < key) && decreases(xs.length - i) {
+        if xs[i] >= key { return Ok(i) }
+        i = i + 1
+    }
+    return Err(key)
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, 5, 7]
+    let at = match where_is(xs, 5) {
+        Some(i) => i,
+        None => -1,
+    }
+    let past = match low(xs, 9) {
+        Ok(i) => i,
+        Err(e) => e,
+    }
+    if below(xs, 9) && !below(xs, 6) && at == 1 && past == 9 {
+        return 0
+    }
+    return 1
+}

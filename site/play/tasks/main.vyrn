@@ -1,0 +1,33 @@
+// `fork` starts a call and gives back its task. A task that waits lets the others run.
+import { print } from "std/io"
+import { joinAll, sleep, timeout } from "std/task"
+
+fn fetch(name: String, ms: Int64) -> String {
+    print("ask  \{name}")
+    await sleep(ms)
+    print("got  \{name} after \{ms} ms")
+    return "\{name} page"
+}
+
+fn slow() -> String {
+    await sleep(500)
+    return "an answer that comes too late"
+}
+
+fn main() -> Int64 {
+    let mut pages: Array<Task<String>> = []
+    pages.push(fork fetch("news", 60))
+    pages.push(fork fetch("weather", 20))
+    pages.push(fork fetch("sport", 40))
+
+    // The three wait at the same time, and the results keep the order of the calls.
+    for page in await joinAll(pages) {
+        print("read \{page}")
+    }
+
+    match await timeout(50, fork slow()) {
+        Some(answer) => print(answer),
+        None => print("gave up after 50 ms, and the task was cancelled"),
+    }
+    return 0
+}

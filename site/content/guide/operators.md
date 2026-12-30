@@ -1,6 +1,6 @@
 ---
 title: "Operators on your types"
-description: "`+`, `*`, `<` and the others work on your own types. Each is a method, and the operand's type picks which one runs."
+description: "Define `+`, `*`, `<`, `[]` and other operators for your own types."
 group: "Abstractions"
 order: 2
 ---
@@ -9,29 +9,46 @@ order: 2
 
 [operators](../../guide/operators.vyrn)
 
-`a + b` calls `a.add(b)`. The operand and the result may each have another type, as in `coffee * 3`.
-
-With `Ord` you write `less`, and `<`, `>`, `<=` and `>=` all follow from it.
+1. `impl Add for Money` Called for `a + b`.
+2. `fn mul(self, times: Int64)` The right side can have a different type from the left.
+3. `impl Ord for Money` Requires `less`. The operators `>`, `<=` and `>=` are derived from it.
+4. `coffee * 3` Calls `coffee.mul(3)`.
 
 ## Which protocol for which operator {#list}
 
-- `+ - * / %` are `Add`, `Sub`, `Mul`, `Div` and `Rem`, and `-a` is `Neg`.
-- `== !=` are `Eq`, and `< > <= >=` are `Ord`.
-- `& | ^ << >>` are `BitAnd`, `BitOr`, `BitXor`, `Shl` and `Shr`, and `~a` is `BitNot`.
-- `x[i]` is `Index`, and `x[i] = v` is `IndexStore`.
+| Operator | Protocol |
+| --- | --- |
+| `+` `-` `*` `/` `%` | `Add`, `Sub`, `Mul`, `Div`, `Rem` |
+| `-a` | `Neg` |
+| `==` `!=` | `Eq` |
+| `<` `>` `<=` `>=` | `Ord` |
+| `&` `\|` `^` `<<` `>>` | `BitAnd`, `BitOr`, `BitXor`, `Shl`, `Shr` |
+| `~a` | `BitNot` |
+| `x[i]` | `Index` |
+| `x[i] = v` | `IndexStore` |
 
-`&&`, `||` and `??` cannot be changed, because they do not always run their right side.
+The logical operators and `??` have no protocol. They skip their right side in some cases, and a method call evaluates all its arguments.
 
 ## Several operands {#several}
 
-A type may have several `impl`s of one operator, each for another operand: a matrix times a matrix, and a matrix times a vector. `2.0 * v` works too, with `impl Mul for Float64` beside your vector type.
+One type can have several `impl`s of an operator with different right sides:
 
-If two of them fit a literal equally well, the call is refused, and the message names both.
+| Expression | Write |
+| --- | --- |
+| `matrix * matrix` | `impl Mul for Matrix` with `other: Matrix` |
+| `matrix * vector` | `impl Mul for Matrix` with `other: Vector` |
+| `2.0 * vector` | `impl Mul for Float64`, in the module of the vector type |
+
+If a literal fits two of them, the call is a compile error that names both.
 
 ## Large values {#assign}
 
-`a + b` makes a new value. For a type with a big buffer, add `AddAssign`. The compiler then adds in place wherever nobody needs the old value, and `total = total + x` allocates nothing. Your code does not change.
+`a + b` creates a new value. For a type that owns a large buffer, also implement `AddAssign`, which adds into the existing buffer. It is used when the left side is not needed afterwards:
+
+```vyrn
+total = total + x
+```
 
 ## Keep it honest {#honest}
 
-Readers expect `+` to act like addition. For anything else, a method with a name is clearer.
+A reader who sees `a + b` assumes an addition. Use a named method for an operation that is something else.
