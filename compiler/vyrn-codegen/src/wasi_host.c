@@ -1200,7 +1200,7 @@ uint32_t w2c_vyrn__par_hostWorkers(struct w2c_vyrn__par* w) {
 /* The least time of some turns that says what others take. */
 #define PROBE_NS 2000
 
-uint32_t w2c_vyrn__par_hostTurns(struct w2c_vyrn__par* w, uint32_t block, uint64_t turns, uint64_t jobs, uint32_t room) {
+uint32_t w2c_vyrn__par_hostTurns(struct w2c_vyrn__par* w, uint32_t block, uint64_t turns, uint64_t jobs, uint32_t room, uint32_t own) {
     if (t_worker || t_said || (int64_t)turns < 2) return 0;
 #ifdef VYRN_SOCKET
     /* A trap ends one task of a program that serves, and what the later turns
@@ -1234,7 +1234,9 @@ uint32_t w2c_vyrn__par_hostTurns(struct w2c_vyrn__par* w, uint32_t block, uint64
         rest = (uint64_t)((double)took * (double)(n - some) / (double)more);
         if (took >= PROBE_NS) break;
     }
-    if (rest / WAKE_NS + 1 < most) most = rest / WAKE_NS + 1;
+    /* A thread also fills `own` bytes, and the program adds them up. */
+    const uint64_t cost = WAKE_NS + own / 4;
+    if (rest / cost + 1 < most) most = rest / cost + 1;
     g_turns.next = some;
     g_turns.size = (n - some) / (int64_t)(most * 4) + 1;
     if (most > 1 && g_turns.failed == INT64_MAX) {

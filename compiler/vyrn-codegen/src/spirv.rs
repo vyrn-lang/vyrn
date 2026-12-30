@@ -161,7 +161,8 @@ pub fn called(
 /// Returns the module whose lane `i` runs turn `i` of the loop `body` holds alone, and what it
 /// takes: the slots hold each capture, then the first lane, the count of lanes and whether one
 /// failed, and each array is bound after them, in order. `given` tells the parameters of
-/// `body` apart, and the lanes write the arrays at `writes`.
+/// `body` apart, and the lanes write the arrays at `writes`: the elements of those in `totals`
+/// any lane may update.
 ///
 /// # Errors
 ///
@@ -174,6 +175,7 @@ pub fn turns(
     body: &Body,
     given: &[Given],
     writes: &[lanes::Path],
+    totals: &[(lanes::Path, BinOp)],
     floats: bool,
     line: usize,
 ) -> Result<(Vec<u8>, Vec<Capture>), String> {
@@ -181,7 +183,7 @@ pub fn turns(
     m.fails = true;
     m.floats = floats;
     m.returns.extend(body.id.map(|id| (id, Type::Unit)));
-    let made = m.turns(body, given, writes);
+    let made = m.turns(body, given, writes, totals);
     let what = format!("the `parallel` loop of line {line}");
     let captures = made.map_err(|why| m.refused(&what, body, &why))?;
     Ok((m.out.bytes(program.host.native_float), captures))
@@ -273,7 +275,13 @@ mod spv {
     pub const BIT_XOR: u16 = 198;
     pub const BIT_AND: u16 = 199;
     pub const BIT_NOT: u16 = 200;
+    pub const ATOMIC_LOAD: u16 = 227;
     pub const ATOMIC_STORE: u16 = 228;
+    pub const ATOMIC_COMPARE_EXCHANGE: u16 = 230;
+    pub const ATOMIC_I_ADD: u16 = 234;
+    pub const ATOMIC_AND: u16 = 240;
+    pub const ATOMIC_OR: u16 = 241;
+    pub const ATOMIC_XOR: u16 = 242;
     pub const LOOP_MERGE: u16 = 246;
     pub const SELECTION_MERGE: u16 = 247;
     pub const LABEL: u16 = 248;
@@ -382,6 +390,19 @@ struct Buffer {
     slot: u32,
     /// Whether a lane may write it.
     written: bool,
+    /// How lanes join a value to an element any of them may update. The buffer is then one of
+    /// 32-bit words, which every device has atomic operations of.
+    total: Option<BinOp>,
+}
+
+/// An array an entry point binds: its element, the slot of its length, and what the lanes do
+/// to it.
+#[derive(Clone, Copy)]
+struct Bound {
+    element: Scalar,
+    slot: u32,
+    written: bool,
+    total: Option<BinOp>,
 }
 
 /// How an entry point gets a parameter of its body, or a leaf of one.
@@ -901,7 +922,12 @@ impl<'p> Emitter<'p> {
         for (slot, ty) in (0..).zip(captures) {
             held.push(match self.element(ty)? {
                 Some(element) => {
-                    arrays.push((element, slot, false));
+                    arrays.push(Bound {
+                        element,
+                        slot,
+                        written: false,
+                        total: None,
+                    });
                     Scalar::Int(INDEX)
                 }
                 None => {
@@ -931,6 +957,7 @@ impl<'p> Emitter<'p> {
         body: &Body,
         given: &[Given],
         writes: &[lanes::Path],
+        totals: &[(lanes::Path, BinOp)],
     ) -> Result<Vec<Capture>, String> {
         let mut captures: Vec<Capture> = Vec::new();
         let mut known: Vec<lanes::Path> = Vec::new();
@@ -972,8 +999,14 @@ impl<'p> Emitter<'p> {
                     }
                     written = writes.contains(&whole);
                     bound.push(known.len());
+                    let total = totals.iter().find(|(p, _)| *p == whole).map(|t| t.1);
                     known.push(whole);
-                    arrays.push((element, slot, written));
+                    arrays.push(Bound {
+                        element,
+                        slot,
+                        written,
+                        total,
+                    });
                     held.push(Scalar::Int(INDEX));
                 } else {
                     let s = self.scalar(&ty)?;
@@ -1005,21 +1038,24 @@ impl<'p> Emitter<'p> {
         Ok(captures)
     }
 
-    /// The buffers of `arrays`, each an element, the slot of its length and whether a lane
-    /// writes it, bound from `first` on.
-    fn arrays(&mut self, arrays: Vec<(Scalar, u32, bool)>, first: u32) -> Vec<usize> {
+    /// The buffers of `arrays`, bound from `first` on.
+    fn arrays(&mut self, arrays: Vec<Bound>, first: u32) -> Vec<usize> {
         let slots = self.out.slots_var;
         (first..)
             .zip(arrays)
-            .map(|(binding, (element, slot, written))| {
-                let block = self.out.array(element);
-                let var = self.out.buffer(block, binding, written);
+            .map(|(binding, b)| {
+                let block = self.out.array(match b.total {
+                    Some(_) => Scalar::Int(INDEX),
+                    None => b.element,
+                });
+                let var = self.out.buffer(block, binding, b.written);
                 self.out.buffers.push(Buffer {
                     var,
-                    element,
+                    element: b.element,
                     slots,
-                    slot,
-                    written,
+                    slot: b.slot,
+                    written: b.written,
+                    total: b.total,
                 });
                 self.out.buffers.len() - 1
             })
@@ -1037,9 +1073,9 @@ impl<'p> Emitter<'p> {
         targets: &[Target],
         (mut held, lane): (Vec<Scalar>, Scalar),
         takes: Vec<Take>,
-        arrays: Vec<(Scalar, u32, bool)>,
+        arrays: Vec<Bound>,
         result: Option<Scalar>,
-        bind: &dyn Fn(&mut Self, Vec<(Scalar, u32, bool)>) -> Vec<usize>,
+        bind: &dyn Fn(&mut Self, Vec<Bound>) -> Vec<usize>,
     ) -> Result<(), String> {
         let first = held.len() as u32;
         held.push(lane);
@@ -1703,15 +1739,117 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
 
     /// Element `at` of `b`.
     fn element_at(&mut self, b: Buffer, at: u32) -> u32 {
+        // The turn only joins a value to a total, so it does that to what joins to nothing.
+        if let (Some(op), Scalar::Int(n)) = (b.total, b.element) {
+            return self.m.out.number(
+                n,
+                match op {
+                    BinOp::BitAnd if n.signed || n.bits >= 32 => -1,
+                    BinOp::BitAnd => (1 << n.bits) - 1,
+                    _ => 0,
+                },
+            );
+        }
         let from = self.element(b.var, b.element, at);
         let of = (self.m.out).memory(b.element, b.element.element_bits());
         let v = self.value(spv::LOAD, of, &[from]);
         self.loaded(v, b.element)
     }
 
+    /// Joins `v`, an `n`, to element `at` of the total `b` by `op`, in one step no lane sees
+    /// between.
+    fn join_at(&mut self, b: Buffer, op: BinOp, n: Num, at: u32, v: u32) {
+        let int = self.m.out.held(Scalar::Int(INDEX));
+        let num = |f: &mut Self, v: i64| f.m.out.number(INDEX, v);
+        let atomic = match op {
+            BinOp::BitAnd => spv::ATOMIC_AND,
+            BinOp::BitOr => spv::ATOMIC_OR,
+            BinOp::BitXor => spv::ATOMIC_XOR,
+            _ => spv::ATOMIC_I_ADD,
+        };
+        let (scope, relaxed) = (num(self, spv::DEVICE_SCOPE.into()), num(self, 0));
+        let word = |f: &mut Self, at: u32| f.element(b.var, Scalar::Int(INDEX), at);
+        let bits = i64::from(n.bits);
+        if n.wide() {
+            // Two words, each joined alone: no lane reads the total, so only the last value
+            // counts. The low word's sum tells what it carries to the high one.
+            let (one, by) = (num(self, 1), self.m.out.number(n, 32));
+            let low = self.value(spv::SHIFT_LEFT, int, &[at, one]);
+            let high = self.value(spv::BIT_OR, int, &[low, one]);
+            let lo = self.resized(v, false, 32);
+            let held = self.m.out.held(Scalar::Int(n));
+            let up = self.value(spv::SHIFT_RIGHT_LOGICAL, held, &[v, by]);
+            let mut hi = self.resized(up, false, 32);
+            let to = word(self, low);
+            let was = self.value(atomic, int, &[to, scope, relaxed, lo]);
+            if atomic == spv::ATOMIC_I_ADD {
+                let (bool, zero) = (self.m.out.held(Scalar::Bool), num(self, 0));
+                let sum = self.value(spv::I_ADD, int, &[was, lo]);
+                let over = self.value(spv::U_LESS, bool, &[sum, lo]);
+                let carry = self.value(spv::SELECT, int, &[over, one, zero]);
+                hi = self.value(spv::I_ADD, int, &[hi, carry]);
+            }
+            let to = word(self, high);
+            self.value(atomic, int, &[to, scope, relaxed, hi]);
+            return;
+        }
+        let v = match n.signed {
+            true => self.value(spv::BITCAST, int, &[v]),
+            false => v,
+        };
+        if bits == 32 {
+            let to = word(self, at);
+            self.value(atomic, int, &[to, scope, relaxed, v]);
+            return;
+        }
+        // One of the elements in a word.
+        let (per, mask) = (num(self, 32 / bits - 1), num(self, (1 << bits) - 1));
+        let by = num(self, i64::from((32 / n.bits).trailing_zeros()));
+        let wide = num(self, i64::from(n.bits.trailing_zeros()));
+        let place = self.value(spv::SHIFT_RIGHT_LOGICAL, int, &[at, by]);
+        let nth = self.value(spv::BIT_AND, int, &[at, per]);
+        let shift = self.value(spv::SHIFT_LEFT, int, &[nth, wide]);
+        let to = word(self, place);
+        let own = self.value(spv::SHIFT_LEFT, int, &[mask, shift]);
+        let rest = self.value(spv::BIT_NOT, int, &[own]);
+        if atomic != spv::ATOMIC_I_ADD {
+            let v = self.value(spv::BIT_AND, int, &[v, mask]);
+            let mut v = self.value(spv::SHIFT_LEFT, int, &[v, shift]);
+            if atomic == spv::ATOMIC_AND {
+                v = self.value(spv::BIT_OR, int, &[v, rest]);
+            }
+            self.value(atomic, int, &[to, scope, relaxed, v]);
+            return;
+        }
+        // A sum may carry into the next element, so the word is replaced, if no lane did
+        // since it was read.
+        let up = self.value(spv::SHIFT_LEFT, int, &[v, shift]);
+        let (head, again, end) = (self.m.out.id(), self.m.out.id(), self.m.out.id());
+        self.ins(spv::BRANCH, &[head]);
+        self.ins(spv::LABEL, &[head]);
+        let was = self.value(spv::ATOMIC_LOAD, int, &[to, scope, relaxed]);
+        let sum = self.value(spv::I_ADD, int, &[was, up]);
+        let sum = self.value(spv::BIT_AND, int, &[sum, own]);
+        let kept = self.value(spv::BIT_AND, int, &[was, rest]);
+        let new = self.value(spv::BIT_OR, int, &[kept, sum]);
+        let args = [to, scope, relaxed, relaxed, new, was];
+        let met = self.value(spv::ATOMIC_COMPARE_EXCHANGE, int, &args);
+        let bool = self.m.out.held(Scalar::Bool);
+        let done = self.value(spv::I_EQUAL, bool, &[met, was]);
+        self.ins(spv::LOOP_MERGE, &[end, again, 0]);
+        self.ins(spv::BRANCH_CONDITIONAL, &[done, end, again]);
+        self.ins(spv::LABEL, &[again]);
+        self.ins(spv::BRANCH, &[head]);
+        self.ins(spv::LABEL, &[end]);
+    }
+
     /// Stores `v`, an `s`, as element `at` of `b`.
     fn store_at(&mut self, b: Buffer, at: u32, v: u32, s: Scalar) -> Result<(), String> {
         let v = self.converted(v, s, b.element)?;
+        if let (Some(op), Scalar::Int(n)) = (b.total, b.element) {
+            self.join_at(b, op, n, at, v);
+            return Ok(());
+        }
         let v = self.stored(v, b.element);
         let to = self.element(b.var, b.element, at);
         self.ins(spv::STORE, &[to, v]);

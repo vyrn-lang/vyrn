@@ -2091,13 +2091,13 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 
 two turns of this loop may meet at one element: a turn has {window} to itself, and this index may be outside it: {why}
 
-- Fix: index by the loop's variable, or read from an array the loop does not write
+- Fix: index by the loop's variable, read from an array the loop does not write, or only add to its elements
 
 [Example](../compiler/vyrn-cli/tests/refusals/r395_two_turns_may_meet_at_one_element.vyrn)
 
 ## LaneStore
 
-a turn of this loop writes `{name}`, which every other turn shares: a turn may write only its own elements of an array from outside the loop
+a turn of this loop writes `{name}`, which every other turn shares: a turn may write only its own elements of an array from outside the loop, or an integer that the turns only add to, or only join by one of `&`, `|` and `^`, and do not read
 
 [Example](../compiler/vyrn-cli/tests/refusals/r396_a_turn_writes_a_shared_name.vyrn)
 

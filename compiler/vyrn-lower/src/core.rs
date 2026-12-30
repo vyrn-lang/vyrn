@@ -35,6 +35,7 @@ use vyrn_frontend::project::is_place_read;
 
 use crate::fact_flow::Built;
 use crate::kernel::{MissingKind, Root};
+use crate::totals::Cell;
 use crate::world::{Fns, Stated};
 use crate::{Instance, NodeTypes, OutsideBody, World};
 use vyrn_frontend::core::check::{Ensures, Guard, Invariant, Promise, Raises, Verdict};
@@ -6132,7 +6133,12 @@ impl<'a> Builder<'a> {
         self.frame.loop_marks.pop();
         self.frame.scope.truncate(mark);
         r?;
+        let before = out.len();
         self.hoist_headers(&mut l, line, out);
+        let held = match jobs {
+            Some(_) => self.totals(&mut l, line, before, out),
+            None => Vec::new(),
+        };
         out.push(St::Loop {
             body: l,
             site: sid,
@@ -6144,7 +6150,52 @@ impl<'a> Builder<'a> {
                 jobs,
             }),
         });
+        for c in held {
+            let v = self.temp(c.ty.clone(), line);
+            out.push(St::Let(v, Rhs::Read(crate::totals::element(&c))));
+            out.push(St::Store {
+                place: c.place,
+                value: Val::Name(v),
+                old: Old::Nothing,
+                line,
+                col: 0,
+                site: Site::None,
+                releases: false,
+                holes: Vec::new(),
+            });
+        }
         self.drops_at(Exit::Scrutinee, sid, out)
+    }
+
+    /// Puts each total of the loop over `l` that is no element into an array of its own
+    /// ([`crate::totals::cells`]), which rows at `at` of `out` make: the borrows of what the
+    /// loop walks stay next to it.
+    fn totals(&mut self, l: &mut Vec<St>, line: usize, at: usize, out: &mut Vec<St>) -> Vec<Cell> {
+        let mut reads = crate::lanes::reads_of(out);
+        reads.extend(crate::lanes::reads_of(l));
+        let mut names = std::mem::take(&mut self.body.names);
+        let held = crate::totals::cells(
+            &mut names,
+            &reads,
+            &self.body.params,
+            l,
+            &mut |names, said, ty| {
+                names.push(NameInfo {
+                    mutable: true,
+                    ..NameInfo::plain(said, ty, line)
+                });
+                Name((names.len() - 1) as u32)
+            },
+        );
+        self.body.names = names;
+        let mut made = Vec::new();
+        for c in &held {
+            let v = self.temp(c.ty.clone(), line);
+            made.push(St::Let(v, Rhs::Read(c.place.clone())));
+            made.push(St::Let(c.array, Rhs::Make(Ctor::Array, vec![Val::Name(v)])));
+        }
+        out.splice(at..at, made);
+        held
     }
 
     /// `i = i + 1`, for the counter of a `for`.

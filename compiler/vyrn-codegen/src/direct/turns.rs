@@ -30,8 +30,11 @@ pub(super) struct Turns {
     device: Option<bool>,
     /// The arrays they write.
     writes: Vec<Path>,
-    /// Whether threads can run them. If not, only a device does.
-    threads: bool,
+    /// Those of them whose elements are totals, with the operator that joins two.
+    totals: Vec<(Path, BinOp)>,
+    /// Whether a worker can run them on copies, and a thread in the program's memory.
+    copies: bool,
+    place: bool,
 }
 
 /// A parameter of the loop, and how a job gets it.
@@ -211,7 +214,12 @@ impl<'p> Fn_<'_, 'p> {
         let writes = (parts.iter().filter(|p| p.written))
             .map(|p| p.array.clone())
             .collect();
-        let mut threads = true;
+        // Where it goes on if a worker cannot have a copy of what it writes, or a thread not
+        // even the program's own.
+        let (mut copies, mut place) = (true, self.cx.turns_host(0).is_some());
+        let totals: Vec<(Path, BinOp)> = (parts.iter())
+            .filter_map(|p| Some((p.array.clone(), p.total?)))
+            .collect();
         for p in parts {
             let whole = (out.body.params.iter()).any(|n| {
                 (out.paths.iter())
@@ -232,13 +240,26 @@ impl<'p> Fn_<'_, 'p> {
             });
             match (whole && there && moves, p.written) {
                 (true, _) => out.parts.push(p),
-                (false, true) => threads = false,
+                (false, true) => {
+                    copies = false;
+                    let ty = self.core_place_ty(&place_of(&p.array));
+                    let small = ty.is_none_or(|t| {
+                        matches!(
+                            &*self.cx.resolved(&t),
+                            Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
+                        )
+                    });
+                    // A thread's copy of a record that holds its totals has none of the
+                    // elements that other threads write in it.
+                    let beside = p.total.is_none() && totals.iter().any(|(t, _)| t.0 == p.array.0);
+                    place &= !small && !beside && there;
+                }
                 // Read whole.
                 (false, false) => {}
             }
         }
-        if !threads {
-            if device.is_none() {
+        if !copies {
+            if device.is_none() && (!place || self.cx.profile) {
                 return Ok(false);
             }
             out.parts.clear();
@@ -295,7 +316,9 @@ impl<'p> Fn_<'_, 'p> {
             line,
             device,
             writes,
-            threads,
+            totals,
+            copies,
+            place,
         });
         b.ins(&Instruction::Call(index)).ins(&Instruction::Else);
         Ok(true)
@@ -626,23 +649,28 @@ pub(super) fn lower_turns(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Resu
         .expect("a count") as u32;
     if let Some(floats) = t.device {
         f.on_device(m, &mut b, t, &given, floats, (end, most), run.index)?;
-        if !t.threads {
-            for i in 0..first_part {
-                b.ins(&Instruction::LocalGet(i));
-            }
-            b.ins(&Instruction::Call(run.index)).ins(&Instruction::End);
-            return Ok(b);
-        }
     }
-    let shared = cx.turns_host(0).filter(|_| !cx.profile);
+    let shared = cx.turns_host(0).filter(|_| !cx.profile && t.place);
     if let Some(host) = shared {
         let said = b.local(ValType::I32);
         b.ins(&Instruction::I32Const(COPIES))
             .ins(&Instruction::LocalSet(said));
-        let block = b.alloc(WORD * (given.len() as u32 + 1), WORD);
+        let words = WORD * (given.len() as u32 + 1);
+        let block = b.alloc(words + WORD * u32::from(!t.totals.is_empty()), WORD);
         let room = b.local(ValType::I32);
-        b.room_of(run.index)
-            .ins(&Instruction::LocalTee(room))
+        b.room_of(run.index).ins(&Instruction::LocalSet(room));
+        let (bytes, slots) = (b.local(ValType::I32), b.local(ValType::I32));
+        if !t.totals.is_empty() {
+            f.slots(
+                &mut b,
+                t,
+                &given,
+                (end, most),
+                (room, bytes, slots),
+                block + words,
+            )?;
+        }
+        b.ins(&Instruction::LocalGet(room))
             .ins(&Instruction::If(BlockType::Empty));
         // What the program printed comes before what a trap says, and the threads leave the
         // buffer alone.
@@ -664,12 +692,20 @@ pub(super) fn lower_turns(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Resu
             .ins(&Instruction::LocalGet(end))
             .ins(&Instruction::LocalGet(most))
             .ins(&Instruction::LocalGet(room))
+            .ins(&Instruction::LocalGet(bytes))
             .ins(&Instruction::Call(host))
             .ins(&Instruction::LocalSet(said))
-            .ins(&Instruction::End)
-            .ins(&Instruction::LocalGet(said))
-            .ins(&Instruction::I32Eqz)
-            .ins(&Instruction::If(BlockType::Empty));
+            .ins(&Instruction::End);
+        if !t.totals.is_empty() {
+            f.gather(&mut b, t, &given, (most, bytes, slots))?;
+        }
+        b.ins(&Instruction::LocalGet(said));
+        // Turns whose elements no worker can have run here instead.
+        match t.copies {
+            true => b.ins(&Instruction::I32Eqz),
+            false => b.ins(&Instruction::I32Const(1)).ins(&Instruction::I32Ne),
+        };
+        b.ins(&Instruction::If(BlockType::Empty));
         for i in 0..first_part {
             b.ins(&Instruction::LocalGet(i));
         }
@@ -680,6 +716,17 @@ pub(super) fn lower_turns(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Resu
             .ins(&Instruction::I32Eq)
             .ins(&Instruction::If(BlockType::Empty));
         f.depth += 1;
+    } else if !t.copies {
+        for i in 0..first_part {
+            b.ins(&Instruction::LocalGet(i));
+        }
+        b.ins(&Instruction::Call(run.index));
+    }
+    if !t.copies {
+        for _ in 0..u32::from(shared.is_some()) + u32::from(t.device.is_some()) {
+            b.ins(&Instruction::End);
+        }
+        return Ok(b);
     }
     for (p, o) in t.out.parts.iter().zip(&own) {
         let holds = |i: &usize| {
@@ -778,6 +825,13 @@ pub(super) fn lower_turns(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Resu
                 }
                 q += 2;
             }
+            // Any turn may update a total.
+            if p.spans.is_empty() {
+                b.ins(&Instruction::I64Const(0))
+                    .ins(&Instruction::LocalSet(o.from))
+                    .ins(&Instruction::LocalGet(o.len))
+                    .ins(&Instruction::LocalSet(o.to));
+            }
             let from = |b: &mut Frame| {
                 b.ins(&Instruction::LocalGet(o.from));
             };
@@ -864,10 +918,14 @@ pub(super) fn lower_turns(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Resu
             b.ins(&Instruction::LocalGet(saved))
                 .ins(&Instruction::Call(cx.turns(CLOSE)?));
         }
-        for (src, (_, o)) in arrived.into_iter().zip(written()) {
+        for (src, (p, o)) in arrived.into_iter().zip(written()) {
             let dst = b.local(ValType::I32);
             elements(b, o, |b| arr_data(b, o.array));
             b.ins(&Instruction::LocalSet(dst));
+            if let Some(op) = p.total {
+                f.join(b, op, (dst, src, o.len), &o.elem, o.stride);
+                continue;
+            }
             f.each_of(m, b, ShapeWalk::Rel, dst, o, line)?;
             move_elements(b, dst, src, o);
             f.each_of(m, b, ShapeWalk::Copy, dst, o, line)?;
@@ -929,7 +987,7 @@ impl Fn_<'_, '_> {
             })
             .collect();
         let (code, captures) = crate::spirv::turns(
-            cx.program, &cx.world, &cx.erased, &body, &to, &t.writes, floats, t.line,
+            cx.program, &cx.world, &cx.erased, &body, &to, &t.writes, &t.totals, floats, t.line,
         )?;
         let types: Vec<Type> = captures.iter().map(|c| c.ty.clone()).collect();
         // The arrays are bound after the slots.
@@ -1090,6 +1148,16 @@ pub(super) fn lower_job(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Result
         };
     }
     let out = b.local(ValType::I32);
+    // The run's own totals start from nothing, and the program adds what it made of them.
+    for (p, o) in t.out.parts.iter().zip(&own) {
+        let Some(op) = p.total else { continue };
+        elements(&mut b, o, |b| arr_data(b, o.array));
+        b.ins(&Instruction::I32Const(nothing(op)));
+        count(&mut b, o);
+        b.ins(&Instruction::I32Const(o.stride as i32))
+            .ins(&Instruction::I32Mul)
+            .ins(&Instruction::MemoryFill(0));
+    }
     b.ins(&Instruction::Call(run.index))
         .ins(&Instruction::Call(cx.turns(OPEN)?))
         .ins(&Instruction::Drop)
@@ -1144,22 +1212,426 @@ fn word_load(v: ValType) -> Instruction<'static> {
 /// `(block, lo, hi)`: the turns `lo` up to `hi` of loop `k`, whose parameters are in `block`.
 pub(super) fn lower_here(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Result<Frame, String> {
     let mut b = Frame::new(&HERE, &[], &[], 0);
+    let mut f = top_level(cx);
     let run = t.run(cx, m, k)?;
-    for (i, g) in (1..).zip(&t.given()) {
-        match g.from {
-            From::First => b.ins(&Instruction::LocalGet(1)),
-            From::End => b.ins(&Instruction::LocalGet(2)),
+    let given = t.given();
+    let mut vals = Vec::new();
+    for (i, g) in (1..).zip(&given) {
+        vals.push(match g.from {
+            From::First => 1,
+            From::End => 2,
             _ => {
                 let v = cx.repr(&g.ty, t.line)?.val().unwrap_or(ValType::I32);
+                let l = b.local(v);
                 b.ins(&Instruction::LocalGet(0))
                     .ins(&Instruction::I32Const(WORD as i32 * i))
                     .ins(&Instruction::I32Add)
                     .ins(&word_load(v))
+                    .ins(&Instruction::LocalSet(l));
+                l
             }
-        };
+        });
+    }
+    if t.place && !t.totals.is_empty() {
+        f.apart(&mut b, t, &given, &vals)?;
+    }
+    for l in vals {
+        b.ins(&Instruction::LocalGet(l));
     }
     b.ins(&Instruction::Call(run.index));
     Ok(b)
+}
+
+/// The word after a loop's parameters in its block, if threads share totals: the slots of the
+/// threads, the bytes of one, the program's stack pointer, and what each thread takes below it.
+const SLOTS: [u32; 4] = [0, 4, 8, 12];
+
+/// The bytes between two slots, so that no two threads write one cache line.
+const LINE: u32 = 128;
+
+/// The most bytes the threads' own totals take together.
+const APART: i64 = 1 << 26;
+
+/// The byte that each byte of a total holds before any update.
+fn nothing(op: BinOp) -> i32 {
+    match op {
+        BinOp::BitAnd => 0xff,
+        _ => 0,
+    }
+}
+
+/// What [`Fn_::slot`] writes for one thread's slot.
+enum Slot<'a> {
+    /// Adds its size to a local.
+    Size,
+    /// Copies the program's records to it, before any thread updates a total in one.
+    Copy,
+    /// Fills its totals.
+    Fill,
+    /// Sets the locals to the thread's own values.
+    Bind(&'a [u32]),
+    /// Joins its totals to the program's.
+    Join,
+}
+
+/// A thread's own copy of the totals that `t` updates: a word that says it was filled, then
+/// for each parameter that holds a total the record it is, and each array.
+impl Fn_<'_, '_> {
+    /// Walks a slot from local `at` on, which it moves past it. `vals` are the program's values
+    /// of the parameters.
+    fn slot(
+        &mut self,
+        b: &mut Frame,
+        t: &Turns,
+        given: &[Given],
+        vals: &[u32],
+        at: u32,
+        act: &Slot<'_>,
+    ) -> Result<(), String> {
+        let line = t.line;
+        let past = |b: &mut Frame, bytes: &dyn Fn(&mut Frame)| {
+            b.ins(&Instruction::LocalGet(at));
+            bytes(b);
+            b.ins(&Instruction::I32Add).ins(&Instruction::LocalSet(at));
+        };
+        for (i, g) in given.iter().enumerate() {
+            let here = t.path(i);
+            let held: Vec<&(Path, BinOp)> = (t.totals.iter())
+                .filter(|(p, _)| p.0 == here.0 && p.1.starts_with(&here.1))
+                .collect();
+            if held.is_empty() || !matches!(g.from, From::Image) {
+                continue;
+            }
+            // The thread's own value: a copy of the record, or the array.
+            let own = b.local(ValType::I32);
+            b.ins(&Instruction::LocalGet(at))
+                .ins(&Instruction::LocalSet(own));
+            if let Repr::Agg(l) = self.cx.repr(&g.ty, line)? {
+                if let Slot::Copy = act {
+                    b.ins(&Instruction::LocalGet(own))
+                        .ins(&Instruction::LocalGet(vals[i]));
+                    b.copy(l.size);
+                }
+                let size = crate::wasm::round_up(l.size, WORD) as i32;
+                past(b, &|b| _ = b.ins(&Instruction::I32Const(size)));
+            }
+            if let Slot::Bind(locals) = act {
+                b.ins(&Instruction::LocalGet(own))
+                    .ins(&Instruction::LocalSet(locals[i]));
+            }
+            for (path, op) in held {
+                let rest = &path.1[here.1.len()..];
+                let (mut ty, mut off) = (g.ty.clone(), 0);
+                for f in rest {
+                    let (to, fty) = self.field_of(&ty, f, line)?;
+                    (ty, off) = (fty, off + to);
+                }
+                self.project(b, vals[i], &g.ty, rest, line)?;
+                let w = self.walk(b, &ty, line)?;
+                // Where the elements are in the slot.
+                let to = b.local(ValType::I32);
+                if self.cx.resolve(&ty).array_of().is_some() {
+                    b.ins(&Instruction::LocalGet(at))
+                        .ins(&Instruction::I32Const(w.skip as i32))
+                        .ins(&Instruction::I32Add)
+                        .ins(&Instruction::LocalSet(to));
+                    if let Slot::Fill = act {
+                        b.ins(&Instruction::LocalGet(at))
+                            .ins(&Instruction::LocalGet(w.data));
+                        b.copy(w.skip);
+                        if !rest.is_empty() {
+                            b.ins(&Instruction::LocalGet(own))
+                                .ins(&Instruction::LocalGet(at))
+                                .ins(&Instruction::I32Store(word_at(off)));
+                        }
+                    }
+                    past(b, &|b| {
+                        b.ins(&Instruction::LocalGet(w.len))
+                            .ins(&Instruction::I32WrapI64)
+                            .ins(&Instruction::I32Const(w.stride as i32))
+                            .ins(&Instruction::I32Mul)
+                            .ins(&Instruction::I32Const((w.skip + WORD - 1) as i32))
+                            .ins(&Instruction::I32Add)
+                            .ins(&Instruction::I32Const(-(WORD as i32)))
+                            .ins(&Instruction::I32And);
+                    });
+                } else {
+                    b.ins(&Instruction::LocalGet(own))
+                        .ins(&Instruction::I32Const(off as i32))
+                        .ins(&Instruction::I32Add)
+                        .ins(&Instruction::LocalSet(to));
+                }
+                match act {
+                    Slot::Fill => {
+                        b.ins(&Instruction::LocalGet(to))
+                            .ins(&Instruction::I32Const(nothing(*op)))
+                            .ins(&Instruction::LocalGet(w.len))
+                            .ins(&Instruction::I32WrapI64)
+                            .ins(&Instruction::I32Const(w.stride as i32))
+                            .ins(&Instruction::I32Mul)
+                            .ins(&Instruction::MemoryFill(0));
+                    }
+                    Slot::Join => {
+                        let dst = b.local(ValType::I32);
+                        b.ins(&Instruction::LocalGet(w.data))
+                            .ins(&Instruction::I32Const(w.skip as i32))
+                            .ins(&Instruction::I32Add)
+                            .ins(&Instruction::LocalSet(dst));
+                        self.join(b, *op, (dst, to, w.len), &w.elem, w.stride);
+                    }
+                    Slot::Size | Slot::Copy | Slot::Bind(_) => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes room for the threads' slots, and writes at `word` of the frame where they are. Where
+    /// they take too much, sets `room` to 0: no thread then runs the turns.
+    fn slots(
+        &mut self,
+        b: &mut Frame,
+        t: &Turns,
+        given: &[Given],
+        (end, most): (u32, u32),
+        (room, bytes, slots): (u32, u32, u32),
+        word: u32,
+    ) -> Result<(), String> {
+        let vals: Vec<u32> = (0..given.len() as u32).collect();
+        // More threads than turns take none.
+        clamp(b, most, |b| _ = b.ins(&Instruction::I64Const(0)), end);
+        b.ins(&Instruction::I32Const((WORD + LINE) as i32))
+            .ins(&Instruction::LocalSet(bytes));
+        self.slot(b, t, given, &vals, bytes, &Slot::Size)?;
+        b.ins(&Instruction::LocalGet(bytes))
+            .ins(&Instruction::I64ExtendI32U)
+            .ins(&Instruction::LocalGet(most))
+            .ins(&Instruction::I64Mul)
+            .ins(&Instruction::I64Const(APART))
+            .ins(&Instruction::I64GtU)
+            .ins(&Instruction::If(BlockType::Empty))
+            .ins(&Instruction::I32Const(0))
+            .ins(&Instruction::LocalSet(room))
+            .ins(&Instruction::End)
+            .ins(&Instruction::LocalGet(room))
+            .ins(&Instruction::If(BlockType::Empty))
+            .ins(&Instruction::LocalGet(bytes))
+            .ins(&Instruction::I64ExtendI32U)
+            .ins(&Instruction::LocalGet(most))
+            .ins(&Instruction::I64Mul)
+            .ins(&Instruction::Call(self.cx.turns(BLOCK)?))
+            .ins(&Instruction::LocalSet(slots));
+        self.each_slot(b, (most, bytes, slots), |f, b, at| {
+            b.ins(&Instruction::LocalGet(at))
+                .ins(&Instruction::I32Const(0))
+                .ins(&Instruction::I32Store(word_at(0)));
+            let in_ = b.local(ValType::I32);
+            b.ins(&Instruction::LocalGet(at))
+                .ins(&Instruction::I32Const(WORD as i32))
+                .ins(&Instruction::I32Add)
+                .ins(&Instruction::LocalSet(in_));
+            f.slot(b, t, given, &vals, in_, &Slot::Copy)
+        })?;
+        let sp = b.local(ValType::I32);
+        let below = b.local(ValType::I32);
+        b.ins(&Instruction::GlobalGet(crate::wasm::SP))
+            .ins(&Instruction::LocalSet(sp))
+            .ins(&Instruction::LocalGet(room))
+            .ins(&Instruction::I32Const(-2))
+            .ins(&Instruction::I32And)
+            .ins(&Instruction::LocalSet(below));
+        for (l, off) in [slots, bytes, sp, below].into_iter().zip(SLOTS) {
+            b.slot(word)
+                .ins(&Instruction::LocalGet(l))
+                .ins(&Instruction::I32Store(word_at(off)));
+        }
+        b.ins(&Instruction::End);
+        Ok(())
+    }
+
+    /// Repeats `each` over the slots, with one's address in the local it gets.
+    fn each_slot(
+        &mut self,
+        b: &mut Frame,
+        (most, bytes, slots): (u32, u32, u32),
+        each: impl FnOnce(&mut Self, &mut Frame, u32) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let (at, left) = (b.local(ValType::I32), b.local(ValType::I64));
+        b.ins(&Instruction::LocalGet(slots))
+            .ins(&Instruction::LocalSet(at))
+            .ins(&Instruction::LocalGet(most))
+            .ins(&Instruction::LocalSet(left))
+            .ins(&Instruction::Block(BlockType::Empty))
+            .ins(&Instruction::Loop(BlockType::Empty))
+            .ins(&Instruction::LocalGet(left))
+            .ins(&Instruction::I64Eqz)
+            .ins(&Instruction::BrIf(1));
+        each(self, b, at)?;
+        b.ins(&Instruction::LocalGet(at))
+            .ins(&Instruction::LocalGet(bytes))
+            .ins(&Instruction::I32Add)
+            .ins(&Instruction::LocalSet(at))
+            .ins(&Instruction::LocalGet(left))
+            .ins(&Instruction::I64Const(1))
+            .ins(&Instruction::I64Sub)
+            .ins(&Instruction::LocalSet(left))
+            .ins(&Instruction::Br(0))
+            .ins(&Instruction::End)
+            .ins(&Instruction::End);
+        Ok(())
+    }
+
+    /// Joins the totals of each slot a thread filled to the program's, and frees the slots.
+    fn gather(
+        &mut self,
+        b: &mut Frame,
+        t: &Turns,
+        given: &[Given],
+        of: (u32, u32, u32),
+    ) -> Result<(), String> {
+        let vals: Vec<u32> = (0..given.len() as u32).collect();
+        b.ins(&Instruction::LocalGet(of.2))
+            .ins(&Instruction::If(BlockType::Empty));
+        self.each_slot(b, of, |f, b, at| {
+            b.ins(&Instruction::LocalGet(at))
+                .ins(&Instruction::I32Load(word_at(0)))
+                .ins(&Instruction::If(BlockType::Empty));
+            let in_ = b.local(ValType::I32);
+            b.ins(&Instruction::LocalGet(at))
+                .ins(&Instruction::I32Const(WORD as i32))
+                .ins(&Instruction::I32Add)
+                .ins(&Instruction::LocalSet(in_));
+            f.slot(b, t, given, &vals, in_, &Slot::Join)?;
+            b.ins(&Instruction::End);
+            Ok(())
+        })?;
+        b.ins(&Instruction::LocalGet(of.2))
+            .ins(&Instruction::Call(self.cx.rt.free))
+            .ins(&Instruction::End);
+        Ok(())
+    }
+
+    /// Gives a thread other than the program's own totals: sets the locals `vals`, which hold
+    /// the parameters of the block in local 0, to the values of its slot. Which thread this is,
+    /// its stack pointer says.
+    fn apart(
+        &mut self,
+        b: &mut Frame,
+        t: &Turns,
+        given: &[Given],
+        vals: &[u32],
+    ) -> Result<(), String> {
+        let word = WORD * (given.len() as u32 + 1);
+        let (k, at) = (b.local(ValType::I32), b.local(ValType::I32));
+        let load = |b: &mut Frame, i: usize| {
+            b.ins(&Instruction::LocalGet(0))
+                .ins(&Instruction::I32Load(word_at(word + SLOTS[i])));
+        };
+        load(b, 2);
+        b.ins(&Instruction::GlobalGet(crate::wasm::SP))
+            .ins(&Instruction::I32Sub);
+        load(b, 3);
+        b.ins(&Instruction::I32DivU)
+            .ins(&Instruction::LocalTee(k))
+            .ins(&Instruction::If(BlockType::Empty));
+        load(b, 0);
+        load(b, 1);
+        b.ins(&Instruction::LocalGet(k))
+            .ins(&Instruction::I32Const(1))
+            .ins(&Instruction::I32Sub)
+            .ins(&Instruction::I32Mul)
+            .ins(&Instruction::I32Add)
+            .ins(&Instruction::LocalTee(at))
+            .ins(&Instruction::I32Load(word_at(0)))
+            .ins(&Instruction::I32Eqz)
+            .ins(&Instruction::If(BlockType::Empty))
+            .ins(&Instruction::LocalGet(at))
+            .ins(&Instruction::I32Const(1))
+            .ins(&Instruction::I32Store(word_at(0)));
+        let in_ = b.local(ValType::I32);
+        let enter = |b: &mut Frame| {
+            b.ins(&Instruction::LocalGet(at))
+                .ins(&Instruction::I32Const(WORD as i32))
+                .ins(&Instruction::I32Add)
+                .ins(&Instruction::LocalSet(in_));
+        };
+        enter(b);
+        self.slot(b, t, given, vals, in_, &Slot::Fill)?;
+        b.ins(&Instruction::End);
+        enter(b);
+        self.slot(b, t, given, vals, in_, &Slot::Bind(vals))?;
+        for (i, g) in given.iter().enumerate() {
+            let From::Part(j, rest) = &g.from else {
+                continue;
+            };
+            let here = t.path(i);
+            let meets = |(p, _): &(Path, BinOp)| {
+                p.0 == here.0 && p.1.iter().zip(&here.1).all(|(a, b)| a == b)
+            };
+            if t.totals.iter().any(meets) {
+                self.project(b, vals[*j], &given[*j].ty, rest, t.line)?;
+                b.ins(&Instruction::LocalSet(vals[i]));
+            }
+        }
+        b.ins(&Instruction::End);
+        Ok(())
+    }
+
+    /// `dst[i] = dst[i] op src[i]` for the `n` elements of type `elem` at the two addresses.
+    fn join(
+        &mut self,
+        b: &mut Frame,
+        op: BinOp,
+        (dst, src, n): (u32, u32, u32),
+        elem: &Type,
+        stride: u32,
+    ) {
+        let (to, from) = (b.local(ValType::I32), b.local(ValType::I32));
+        let end = b.local(ValType::I32);
+        let (load, store) = (self.cx.load(elem, 0), self.cx.store(elem, 0));
+        let wide = stride == 8;
+        b.ins(&Instruction::LocalGet(dst))
+            .ins(&Instruction::LocalSet(to))
+            .ins(&Instruction::LocalGet(src))
+            .ins(&Instruction::LocalTee(from))
+            .ins(&Instruction::LocalGet(n))
+            .ins(&Instruction::I32WrapI64)
+            .ins(&Instruction::I32Const(stride as i32))
+            .ins(&Instruction::I32Mul)
+            .ins(&Instruction::I32Add)
+            .ins(&Instruction::LocalSet(end))
+            .ins(&Instruction::Block(BlockType::Empty))
+            .ins(&Instruction::Loop(BlockType::Empty))
+            .ins(&Instruction::LocalGet(from))
+            .ins(&Instruction::LocalGet(end))
+            .ins(&Instruction::I32GeU)
+            .ins(&Instruction::BrIf(1))
+            .ins(&Instruction::LocalGet(to))
+            .ins(&Instruction::LocalGet(to))
+            .ins(&load)
+            .ins(&Instruction::LocalGet(from))
+            .ins(&load)
+            .ins(&match (op, wide) {
+                (BinOp::BitAnd, true) => Instruction::I64And,
+                (BinOp::BitAnd, false) => Instruction::I32And,
+                (BinOp::BitOr, true) => Instruction::I64Or,
+                (BinOp::BitOr, false) => Instruction::I32Or,
+                (BinOp::BitXor, true) => Instruction::I64Xor,
+                (BinOp::BitXor, false) => Instruction::I32Xor,
+                (_, true) => Instruction::I64Add,
+                (_, false) => Instruction::I32Add,
+            })
+            .ins(&store);
+        for l in [to, from] {
+            b.ins(&Instruction::LocalGet(l))
+                .ins(&Instruction::I32Const(stride as i32))
+                .ins(&Instruction::I32Add)
+                .ins(&Instruction::LocalSet(l));
+        }
+        b.ins(&Instruction::Br(0))
+            .ins(&Instruction::End)
+            .ins(&Instruction::End);
+    }
 }
 
 /// [`TURNS_EXPORT`] over the functions [`lower_here`] writes.

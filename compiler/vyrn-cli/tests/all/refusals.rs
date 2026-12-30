@@ -1294,7 +1294,7 @@ fn census() -> Vec<Row> {
         row(
             "r396_a_turn_writes_a_shared_name.vyrn",
             "a turn of a `parallel` loop writes no name that the turns share",
-            "a turn of this loop writes `last`, which every other turn shares: a turn may write only its own elements of an array from outside the loop",
+            "a turn of this loop writes `last`, which every other turn shares: a turn may write only its own elements of an array from outside the loop, or an integer that the turns only add to, or only join by one of `&`, `|` and `^`, and do not read",
             Kernel::Elsewhere,
         ),
         row(
@@ -1325,6 +1325,24 @@ fn census() -> Vec<Row> {
             "r401_a_parallel_loop_over_an_array.vyrn",
             "`parallel` takes only a value that implements `Lanes`",
             "`parallel` needs a type that implements `Lanes`, such as what `lanes(n)` of a device gives, found Array<Int64, 3>",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r402_a_float_total.vyrn",
+            "a total of a `parallel` loop is an integer, because a sum of floats depends on its order",
+            "a turn of this loop writes `sum`, which every other turn shares: a turn may write only its own elements of an array from outside the loop, or an integer that the turns only add to, or only join by one of `&`, `|` and `^`, and do not read",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r403_a_total_a_turn_reads.vyrn",
+            "no turn of a `parallel` loop reads a total",
+            "a turn of this loop writes `seen`, which every other turn shares: a turn may write only its own elements of an array from outside the loop, or an integer that the turns only add to, or only join by one of `&`, `|` and `^`, and do not read",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r404_a_total_of_two_operators.vyrn",
+            "the turns of a `parallel` loop update a total by one operator",
+            "a turn of this loop writes `bits`, which every other turn shares: a turn may write only its own elements of an array from outside the loop, or an integer that the turns only add to, or only join by one of `&`, `|` and `^`, and do not read",
             Kernel::Elsewhere,
         ),
     ]

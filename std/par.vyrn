@@ -42,8 +42,9 @@ intrinsic fn hostTake(id: Int32, at: Int32) -> Int32
 /// Runs the `n` turns of the loop `block` holds in the program's memory, on at most `jobs`
 /// threads, and returns 1. Otherwise it ran none, and returns 0 for the caller to run them in
 /// order or 2 to send copies to the workers. `room` is what a thread needs of the stack, plus 1
-/// where a turn may trap. The first trap in the order of the turns ends the program.
-intrinsic fn hostTurns(block: Int32, n: Int64, jobs: Int64, room: Int32) -> Int32
+/// where a turn may trap. `own` is the bytes a thread has of its own, for totals that the program
+/// adds up. The first trap in the order of the turns ends the program.
+intrinsic fn hostTurns(block: Int32, n: Int64, jobs: Int64, room: Int32, own: Int32) -> Int32
 
 /// Says that this thread traps. A thread of `hostTurns` waits here for any other that does:
 /// a trap is written through the runtime's own bytes. Returns 0.

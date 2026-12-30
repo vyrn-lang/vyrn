@@ -1,0 +1,12 @@
+// Adding and then masking gives another value than masking and then adding.
+
+import { Cpu, Kernels } from "std/kernels"
+
+fn main() -> Int64 {
+    let mut bits = 0
+    parallel i in Cpu.threads().lanes(3) {
+        bits += i
+        bits = bits & 2
+    }
+    return bits
+}

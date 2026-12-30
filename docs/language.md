@@ -654,7 +654,7 @@ A turn may read any array the loop does not write, and its own elements of one
 the loop writes. These are refused:
 
 - an access that may reach another turn's elements
-- a write of any other name from outside the loop
+- a write of any other name from outside the loop, except to a total (below)
 - a read of a whole array the loop writes
 - `break`, `return` or `?` out of the loop
 - a turn that prints, reads module state or has another effect than to
@@ -663,11 +663,31 @@ the loop writes. These are refused:
 If a turn traps, the program stops with the trap of the first such turn in
 order.
 
+The turns may also share totals. A total is an integer, by itself or in an
+array or record, that the turns only add to:
+
+```vyrn
+import { Cpu, Kernels } from "std/kernels"
+
+fn count(cpu: Cpu, bytes: Array<UInt8>, counts: modify Array<Int64>) {
+    parallel i in cpu.lanes(bytes.length) {
+        counts[Int64(bytes[i])] += 1
+    }
+}
+```
+
+Any turn may update any element, because integers wrap and so their sum is the
+same in every order. `-=` works too. Instead of adding, all turns may join
+values by one of `&`, `|` and `^`, as in `bits[k] = bits[k] | x`. A total may
+not be a `Float32` or `Float64`, whose sum depends on the order, and no turn may
+read it. Read it after the loop.
+
 The threads read and write the arrays where they are. The loop runs its first
 turns on the thread that reached it, to see how long they take, and wakes other
 threads only if the rest is worth it. So a short loop costs about what it costs
 with `for`, and `x[i] += v[i]` over 4,000,000 numbers takes a third of the time
-on 4 threads.
+on 4 threads. Each thread adds to totals of its own, which are joined after the
+loop.
 
 If a turn allocates memory or calls a function that calls itself, each run of
 turns is copied to a thread instead, and its elements are copied back. Of an

@@ -32,6 +32,7 @@ pub mod rules;
 pub mod sends;
 pub mod stdrows;
 pub mod theorem;
+pub mod totals;
 pub mod typed;
 pub mod vcgen;
 pub mod verdict;

@@ -1020,6 +1020,7 @@ fn run_turns(
     n: i64,
     jobs: i64,
     room: i32,
+    own: i32,
 ) -> wasmtime::Result<i32> {
     /// Nanoseconds of work that are worth waking a thread, and making its instance.
     const WAKE: f64 = 50_000.0;
@@ -1070,7 +1071,8 @@ fn run_turns(
             }
             more *= 4;
         }
-        let threads = (rest / WAKE) as i64;
+        // A thread also fills `own` bytes, and the program adds them up.
+        let threads = (rest / (WAKE + f64::from(own) / 4.0)) as i64;
         if threads < 2 || (hired == 0 && rest < HIRE) {
             turns.call(&mut c, (block, some, n))?;
             return Ok(1);

@@ -436,7 +436,7 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
     };
     let devices = gpu::devices();
     assert!(!devices.is_empty(), "no Vulkan device");
-    // Each with its fills. `records`, `kept`, `checks`, `lanes`, `maps` and `rules` end at the check their last kernel fails.
+    // Each with its fills. `records`, `kept`, `checks`, `lanes`, `totals`, `maps` and `rules` end at the check their last kernel fails.
     let programs = [
         ("fills.vyrn", 6, false, ""),
         ("floats.vyrn", 2, true, ""),
@@ -450,6 +450,12 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         ),
         ("kept.vyrn", 51, false, "error: division by zero"),
         ("lanes.vyrn", 43, false, "error: division by zero"),
+        (
+            "totals.vyrn",
+            49,
+            false,
+            "error: array index 9 out of bounds",
+        ),
         ("maps.vyrn", 16, false, "error: division by zero"),
         ("checks.vyrn", 2, false, "error: "),
         (

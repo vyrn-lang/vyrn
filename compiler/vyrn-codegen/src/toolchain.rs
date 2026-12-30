@@ -302,10 +302,10 @@ pub fn host_ops(w2c_header: &str) -> Vec<String> {
     ops
 }
 
-/// Whether the module whose wasm2c header is `w2c_header` starts jobs on worker instances: it
-/// imports `vyrn_par.hostStart`, so its host defines `VYRN_PAR`.
-fn starts_jobs(w2c_header: &str) -> bool {
-    w2c_header.contains("w2c_vyrn__par_hostStart(")
+/// Whether the module whose wasm2c header is `w2c_header` asks its host for threads: it imports
+/// a function of `vyrn_par`, so its host defines `VYRN_PAR`.
+fn threads(w2c_header: &str) -> bool {
+    w2c_header.contains("w2c_vyrn__par_host")
 }
 
 /// The marker [`wasi_host_c`] fills with the `vyrn` namespace's stubs.
@@ -413,7 +413,7 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
     if ops.iter().any(|x| x == "socket") {
         block.push_str("#define VYRN_SOCKET 1\n");
     }
-    if starts_jobs(w2c_header) {
+    if threads(w2c_header) {
         let stack = vyrn_frontend::trap::RUN_STACK_BYTES;
         block.push_str(&format!("#define VYRN_PAR 1\n#define VYRN_STACK {stack}\n"));
         if w2c_header.contains("vyrn_turns(") {

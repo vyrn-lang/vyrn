@@ -1335,6 +1335,15 @@ first, which lets one through at a time, and the host keeps the text of the
 earliest turn. The host takes the images' way instead where the instance outlives a trap
 and a turn may trap, because later turns' writes would stay.
 
+`vyrn_lower::totals` finds the places that turns only update. A single integer
+moves into an array of one element before the loop and back after it, so every
+later step sees only arrays. If the rows of a total's array are all proved, it is
+an ordinary written array. Otherwise its `lanes::Part` names the operator. The
+thread that reached the loop updates the array itself, and each other thread
+updates a slot on the program's heap that starts at the operator's neutral
+value: 0, or all ones for `&`. The slots are joined to the array after
+`hostTurns`, and so are the answers of worker images.
+
 ## Switches for diagnosis
 
 | Variable | Effect |

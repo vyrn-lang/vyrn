@@ -5,14 +5,16 @@
 //! the loop, and [`Windows`] gives each such array a window per turn: with the turn's number
 //! `i`, the elements from `c * i + d` up to `c * i + d + c`. The windows of two turns share no
 //! element. A proof row before each access of a written array states that it is in its turn's
-//! window ([`Raises::Lane`]), and the typed judgment refuses a program that keeps one.
+//! window ([`Raises::Lane`]), and the typed judgment refuses a program that keeps one. Turns
+//! may also share a [`Total`].
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 
+use crate::totals::{totals, Total};
 use crate::World;
 use vyrn_frontend::ast::{BinOp, Capability, FnId, Type};
-use vyrn_frontend::core::check::{Atom, Guard, Operand, Raises, Side, Verdict};
+use vyrn_frontend::core::check::{Atom, Check, Guard, Operand, Raises, Side, Verdict};
 use vyrn_frontend::core::{rows, Arg, Body, Lanes, Lit, Name, Op, Place, Rhs, Said, St, Use, Val};
 use vyrn_frontend::prelude::{Spec, LENGTH};
 use vyrn_frontend::rule;
@@ -30,6 +32,9 @@ pub struct Windows<'a> {
     /// The names a turn writes or binds.
     changes: BTreeSet<Name>,
     of: Vec<Window>,
+    /// The arrays whose elements are totals. A turn may have the ones it updates to itself, which
+    /// a proof then says ([`Raises::Near`]).
+    totals: Vec<Total>,
     /// The place each name reads: an access through a borrow is one of the place.
     reads: &'a Reads,
 }
@@ -73,7 +78,12 @@ impl<'a> Nest<'a> {
 /// The place each name of `b` reads. A name of a value with heap is a borrow of it, as a
 /// copy of one is a call.
 pub fn reads(b: &Body) -> Reads {
-    (rows(&b.stmts))
+    reads_of(&b.stmts)
+}
+
+/// [`reads`] of some rows.
+pub(crate) fn reads_of(ss: &[St]) -> Reads {
+    rows(ss)
         .filter_map(|(s, _)| match s {
             St::Let(n, Rhs::Read(p)) => Some((*n, p.clone())),
             _ => None,
@@ -83,7 +93,7 @@ pub fn reads(b: &Body) -> Reads {
 
 /// The path of `p` up to its first element, and that element's index where it has one.
 /// `None` where `p` is module state.
-fn path<'p>(reads: &'p Reads, p: &'p Place) -> Option<(Path, Option<&'p Val>)> {
+pub(crate) fn path<'p>(reads: &'p Reads, p: &'p Place) -> Option<(Path, Option<&'p Val>)> {
     match p {
         // A name is bound by one row and reads a place of names bound before it, so this ends.
         Place::Name(n) => match reads.get(n) {
@@ -106,7 +116,7 @@ fn path<'p>(reads: &'p Reads, p: &'p Place) -> Option<(Path, Option<&'p Val>)> {
 }
 
 /// Whether one of the two paths leads through the other.
-fn meet(a: &Path, b: &Path) -> bool {
+pub(crate) fn meet(a: &Path, b: &Path) -> bool {
     a.0 == b.0 && a.1.iter().zip(&b.1).all(|(x, y)| x == y)
 }
 
@@ -126,24 +136,23 @@ pub(crate) fn bound(ss: &[St]) -> BTreeSet<Name> {
     out
 }
 
-/// Each place the row `s` writes, with its line.
-fn written(s: &St, b: &Body, f: &mut dyn FnMut(&Place, usize)) {
+/// Each place the row `s` writes.
+pub(crate) fn written(s: &St, f: &mut dyn FnMut(&Place)) {
     let rhs = match s {
-        St::Store { place, line, .. } => return f(place, *line),
+        St::Store { place, .. } => return f(place),
         St::Let(_, rhs) | St::Do { rhs, .. } => rhs,
         _ => return,
     };
-    let line = crate::verdict::line_of(s, b).unwrap_or(0);
     let args = match rhs {
-        Rhs::Take(p) => return f(p, line),
+        Rhs::Take(p) => return f(p),
         Rhs::Call { args, .. } => args,
         _ => return,
     };
     for (a, c) in args {
         match a {
             _ if *c != Capability::Modify => {}
-            Arg::Place(p) => f(p, line),
-            Arg::Val(Val::Name(n)) => f(&Place::Name(*n), line),
+            Arg::Place(p) => f(p),
+            Arg::Val(Val::Name(n)) => f(&Place::Name(*n)),
             Arg::Val(_) => {}
         }
     }
@@ -194,7 +203,7 @@ impl<'a> Windows<'a> {
     pub fn of(b: &Body, reads: &'a Reads, lanes: Lanes, body: &[St]) -> Windows<'a> {
         let mut changes = BTreeSet::new();
         for (s, _) in rows(body) {
-            written(s, b, &mut |p, _| changes.extend(p.root()));
+            written(s, &mut |p| changes.extend(p.root()));
         }
         let lets: HashMap<Name, Rhs> = (rows(body))
             .filter_map(|(s, _)| match s {
@@ -211,10 +220,11 @@ impl<'a> Windows<'a> {
             inner,
             changes,
             of: Vec::new(),
+            totals: totals(&b.names, reads, body),
             reads,
         };
         for (s, _) in rows(body) {
-            written(s, b, &mut |p, _| {
+            written(s, &mut |p| {
                 let Some((array, Some(i))) = path(reads, p) else {
                     return;
                 };
@@ -226,6 +236,11 @@ impl<'a> Windows<'a> {
             });
         }
         out
+    }
+
+    /// The total each element of the array `at` is.
+    fn total(&self, at: &Path) -> Option<&Total> {
+        self.totals.iter().find(|t| t.at == *at)
     }
 
     /// The window of `array` that element `i` of it says.
@@ -289,6 +304,7 @@ impl<'a> Windows<'a> {
         };
         let own;
         let (raises, w) = match self.of.iter().find(|w| w.array == at) {
+            Some(w) if self.total(&at).is_some() => (Raises::Near, w),
             Some(w) => (Raises::Lane, w),
             None if self.inner.contains(&at.0) || self.of.iter().any(|w| meet(&w.array, &at)) => {
                 return None
@@ -447,8 +463,10 @@ pub struct Outline {
 /// An array of which each turn touches only the elements of its spans.
 pub struct Part {
     pub array: Path,
-    /// Whether the turns write it. It then has one span.
+    /// Whether the turns write it. It then has one span, or none where its elements are totals
+    /// that more than one turn updates, by this operator.
     pub written: bool,
+    pub total: Option<BinOp>,
     pub spans: Vec<Stretch>,
 }
 
@@ -506,12 +524,37 @@ pub fn outline(b: &Body, lanes: Lanes) -> Option<Outline> {
         let from = w.from.clone();
         Some(Stretch { times, by, from })
     };
+    let apart = |at: &Path, c: &Check, run: &[St]| match &c.guard {
+        Guard::Index(base, i) if path(&reads, base).is_some_and(|(p, _)| p == *at) => {
+            let want = windows.guard(b, base, i);
+            run.iter().filter_map(check).any(|c| {
+                c.verdict == Verdict::Proved
+                    && want
+                        .as_ref()
+                        .is_some_and(|(r, g)| (*r, g) == (c.rule, &c.guard))
+            })
+        }
+        _ => true,
+    };
+    let mut met = Vec::new();
+    checked(body, &mut |run| {
+        for t in &windows.totals {
+            if !run.iter().filter_map(check).all(|c| apart(&t.at, c, run)) {
+                met.push(t.at.clone());
+            }
+        }
+    });
     let parts: Option<Vec<Part>> = (windows.of.iter())
         .map(|w| {
+            let total = windows.total(&w.array).filter(|_| met.contains(&w.array));
             Some(Part {
                 array: w.array.clone(),
                 written: true,
-                spans: vec![stretch(w)?],
+                total: total.map(|t| t.op),
+                spans: match total {
+                    Some(_) => Vec::new(),
+                    None => vec![stretch(w)?],
+                },
             })
         })
         .collect();
@@ -519,41 +562,34 @@ pub fn outline(b: &Body, lanes: Lanes) -> Option<Outline> {
     // The arrays only read, each with the stretch of every read, or none where a read may be
     // anywhere.
     let mut near: Vec<(Path, Option<Vec<Stretch>>)> = Vec::new();
-    let mut lists: Vec<&[St]> = vec![body];
-    while let Some(ss) = lists.pop() {
-        lists.extend(ss.iter().flat_map(St::lists).map(Vec::as_slice));
-        for run in ss.chunk_by(|a, b| matches!((a, b), (St::Check(_), St::Check(_)))) {
-            let checks = || {
-                run.iter().filter_map(|s| match s {
-                    St::Check(c) => Some(c),
-                    _ => None,
-                })
+    checked(body, &mut |run| {
+        let checks = || run.iter().filter_map(check);
+        for c in checks() {
+            let Guard::Index(base, i) = &c.guard else {
+                continue;
             };
-            for c in checks() {
-                let Guard::Index(base, i) = &c.guard else {
-                    continue;
-                };
-                let Some((Raises::Near, want)) = windows.guard(b, base, i) else {
-                    continue;
-                };
-                let Some((at, None)) = path(&reads, base) else {
-                    continue;
-                };
-                let proved = checks().any(|c| {
-                    c.rule == Raises::Near && c.verdict == Verdict::Proved && c.guard == want
-                });
-                let new = stretch(&windows.window(at.clone(), i)).filter(|_| proved);
-                match near.iter_mut().find(|(p, _)| *p == at) {
-                    Some((_, held)) => match (&mut *held, new) {
-                        (Some(all), Some(s)) if all.contains(&s) => {}
-                        (Some(all), Some(s)) if all.len() < MOST => all.push(s),
-                        _ => *held = None,
-                    },
-                    None => near.push((at, new.map(|s| vec![s]))),
-                }
+            let Some((Raises::Near, want)) = windows.guard(b, base, i) else {
+                continue;
+            };
+            let Some((at, None)) = path(&reads, base) else {
+                continue;
+            };
+            if windows.total(&at).is_some() {
+                continue;
+            }
+            let proved = checks()
+                .any(|c| c.rule == Raises::Near && c.verdict == Verdict::Proved && c.guard == want);
+            let new = stretch(&windows.window(at.clone(), i)).filter(|_| proved);
+            match near.iter_mut().find(|(p, _)| *p == at) {
+                Some((_, held)) => match (&mut *held, new) {
+                    (Some(all), Some(s)) if all.contains(&s) => {}
+                    (Some(all), Some(s)) if all.len() < MOST => all.push(s),
+                    _ => *held = None,
+                },
+                None => near.push((at, new.map(|s| vec![s]))),
             }
         }
-    }
+    });
     whole(b, &reads, body, &mut |at, length, _| {
         if !length || !near.iter().any(|(p, _)| *p == at) {
             near.retain(|(p, _)| !meet(p, &at));
@@ -570,6 +606,7 @@ pub fn outline(b: &Body, lanes: Lanes) -> Option<Outline> {
         Some(Part {
             array,
             written: false,
+            total: None,
             spans,
         })
     }));
@@ -607,6 +644,23 @@ fn alone(ss: &[St], b: &Body, lanes: Lanes) -> Option<Vec<St>> {
         }
     }
     None
+}
+
+/// Calls `f` with each run of rows of `ss` that are all checks, or with one row that is none.
+fn checked(ss: &[St], f: &mut dyn FnMut(&[St])) {
+    for run in ss.chunk_by(|a, b| matches!((a, b), (St::Check(_), St::Check(_)))) {
+        f(run);
+    }
+    for l in ss.iter().flat_map(St::lists) {
+        checked(l, f);
+    }
+}
+
+fn check(s: &St) -> Option<&Check> {
+    match s {
+        St::Check(c) => Some(c),
+        _ => None,
+    }
 }
 
 /// The most stretches a [`Part`] has.
@@ -657,7 +711,7 @@ fn whole(b: &Body, reads: &Reads, body: &[St], f: &mut dyn FnMut(Path, bool, usi
 }
 
 /// Calls `f` with each place the row `s` itself names.
-fn each_place(s: &St, f: &mut dyn FnMut(&Place)) {
+pub(crate) fn each_place(s: &St, f: &mut dyn FnMut(&Place)) {
     let rhs = match s {
         St::Store { place, .. } => return f(place),
         St::Let(_, rhs) | St::Do { rhs, .. } => rhs,
@@ -748,7 +802,11 @@ fn turn(b: &Body, body: &[St], lanes: Lanes, out: &mut Vec<Said>) {
     let joins = joins(b, body);
     let own = |n: Name| n == lanes.counter || inner.contains(&n) || joins.contains(&n);
     for (s, _) in rows(body) {
-        written(s, b, &mut |p, line| match path(reads, p) {
+        let line = match s {
+            St::Store { line, .. } => *line,
+            _ => crate::verdict::line_of(s, b).unwrap_or(0),
+        };
+        written(s, &mut |p| match path(reads, p) {
             Some((at, Some(_))) if !matches!(p, Place::Key(..)) || own(at.0) => {}
             Some((at, _)) if own(at.0) => {}
             Some((at, _)) => say(line, rule!(LaneStore, name = source(at.0))),

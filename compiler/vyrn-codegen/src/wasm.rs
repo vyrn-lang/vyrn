@@ -1599,7 +1599,7 @@ impl Frame {
     }
 }
 
-fn round_up(n: u32, align: u32) -> u32 {
+pub(crate) fn round_up(n: u32, align: u32) -> u32 {
     n.saturating_add(align - 1) & !(align - 1)
 }
 

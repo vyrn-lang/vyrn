@@ -198,8 +198,12 @@ compiler/vyrn-cli/tests/check/a_generic_parameter_does_not_launder_an_obligation
 compiler/vyrn-cli/tests/check/a_generic_result_fact_is_judged_per_instance.vyrn	0	cbf29ce484222325	20	19	2d6a09e27da06ebb
 compiler/vyrn-cli/tests/check/a_generic_validated_type_is_no_member_of_a_union.vyrn	0	cbf29ce484222325	20	18	dbf702b5738906b8
 compiler/vyrn-cli/tests/check/a_global_read_in_a_sibling_arm_is_still_impure.vyrn	0	cbf29ce484222325	20	17	3ad3b46d3c593600
+compiler/vyrn-cli/tests/check/a_gpu_for_integers_runs_no_turn_of_float32.vyrn	0	cbf29ce484222325	20	17	a4f602ca7ceaa4a3
 compiler/vyrn-cli/tests/check/a_gpu_for_integers_takes_no_float32.vyrn	0	cbf29ce484222325	20	18	53c5c08932a20773
 compiler/vyrn-cli/tests/check/a_gpu_names_the_function_a_map_cannot_run.vyrn	0	cbf29ce484222325	20	15	07007c61661f6959
+compiler/vyrn-cli/tests/check/a_gpu_runs_no_turn_that_calls_a_function_it_was_given.vyrn	0	cbf29ce484222325	20	17	349697a8afab3c7b
+compiler/vyrn-cli/tests/check/a_gpu_runs_no_turn_that_makes_a_string.vyrn	0	cbf29ce484222325	20	17	274fa9b63a293087
+compiler/vyrn-cli/tests/check/a_gpu_runs_no_turn_that_reads_a_borrowed_element.vyrn	0	cbf29ce484222325	20	17	4dfdb15b6dfa2996
 compiler/vyrn-cli/tests/check/a_gpu_takes_no_division_of_floats.vyrn	0	cbf29ce484222325	20	15	153de0e29fcefdad
 compiler/vyrn-cli/tests/check/a_gpu_takes_no_function_that_wraps_itself.vyrn	0	cbf29ce484222325	20	18	e6aa15f04e6270a5
 compiler/vyrn-cli/tests/check/a_gpu_takes_no_record.vyrn	0	cbf29ce484222325	20	19	61fc3a7a7d3e1235
@@ -1346,14 +1350,16 @@ compiler/vyrn-cli/tests/fetch/socketclient.vyrn	0	cbf29ce484222325	20	16	ea0c926
 compiler/vyrn-cli/tests/fetch/tls.vyrn	0	cbf29ce484222325	20	16	bdb937e7fd3cada4
 compiler/vyrn-cli/tests/gpu/arrays.vyrn	0	cbf29ce484222325	20	17	fbcd6ee1f3fd657c
 compiler/vyrn-cli/tests/gpu/checks.vyrn	0	cbf29ce484222325	20	17	774f5fb38924e3e8
-compiler/vyrn-cli/tests/gpu/fills.vyrn	0	cbf29ce484222325	20	19	2ff52beefcb063ed
+compiler/vyrn-cli/tests/gpu/fills.vyrn	0	cbf29ce484222325	20	18	5a66d803a379c13f
 compiler/vyrn-cli/tests/gpu/floats.vyrn	0	cbf29ce484222325	20	18	a890ba444fca27b7
 compiler/vyrn-cli/tests/gpu/kept.vyrn	0	cbf29ce484222325	20	15	e7f06ce250cf4f0c
+compiler/vyrn-cli/tests/gpu/lanes.vyrn	0	cbf29ce484222325	20	15	9d63e93077d4f50c
 compiler/vyrn-cli/tests/gpu/maps.vyrn	0	cbf29ce484222325	20	18	2d5e69822e5e7df2
 compiler/vyrn-cli/tests/gpu/records.vyrn	0	cbf29ce484222325	20	19	8db810a0a1e3e2b2
 compiler/vyrn-cli/tests/gpu/rules.vyrn	0	cbf29ce484222325	20	17	098244e54988a3d0
 compiler/vyrn-cli/tests/gpu/speed.vyrn	0	cbf29ce484222325	20	19	3c0d5905b66868ca
 compiler/vyrn-cli/tests/gpu/sums.vyrn	0	cbf29ce484222325	20	18	43896ed49da1568d
+compiler/vyrn-cli/tests/gpu/totals.vyrn	0	cbf29ce484222325	20	15	c1a0b8921b993395
 compiler/vyrn-cli/tests/net/lost.vyrn	0	cbf29ce484222325	20	20	d601ce3896e53fcc
 compiler/vyrn-cli/tests/net/sockets.vyrn	0	cbf29ce484222325	20	19	a71807189f767c33
 compiler/vyrn-cli/tests/net/tls.vyrn	0	cbf29ce484222325	20	16	f198f0d1b918a80b
@@ -1529,6 +1535,9 @@ compiler/vyrn-cli/tests/refusals/r399_a_turn_that_prints.vyrn	0	cbf29ce484222325
 compiler/vyrn-cli/tests/refusals/r39_join_of_a_borrowed_then_an_owned_match_arm.vyrn	0	cbf29ce484222325	20	18	7077ab084d0b5dea
 compiler/vyrn-cli/tests/refusals/r400_a_for_over_turns_at_once.vyrn	0	cbf29ce484222325	20	18	2377755473307c66
 compiler/vyrn-cli/tests/refusals/r401_a_parallel_loop_over_an_array.vyrn	0	cbf29ce484222325	20	15	fdb91a4a30c7f75a
+compiler/vyrn-cli/tests/refusals/r402_a_float_total.vyrn	0	cbf29ce484222325	20	19	3e85e9efffd4f83a
+compiler/vyrn-cli/tests/refusals/r403_a_total_a_turn_reads.vyrn	0	cbf29ce484222325	20	19	e0b7faa8a03b96e3
+compiler/vyrn-cli/tests/refusals/r404_a_total_of_two_operators.vyrn	0	cbf29ce484222325	20	14	b0de92ae4959270b
 compiler/vyrn-cli/tests/refusals/r40_join_of_an_owned_then_a_borrowed_match_arm.vyrn	0	cbf29ce484222325	20	17	b6239f75c2624b3e
 compiler/vyrn-cli/tests/refusals/r41_read_parameter_of_a_type_parameter_into_consume_self.vyrn	0	cbf29ce484222325	20	19	9e4b26b12773ebce
 compiler/vyrn-cli/tests/refusals/r42_fn_value_used_after_a_move_into_a_literal.vyrn	0	cbf29ce484222325	20	19	76ebb4ef257ae405
@@ -1793,6 +1802,7 @@ compiler/vyrn-cli/tests/workers/forms.vyrn	0	cbf29ce484222325	20	17	fe769f5f497a
 compiler/vyrn-cli/tests/workers/lane_long.vyrn	0	cbf29ce484222325	20	18	8f0ed65ef7f4338e
 compiler/vyrn-cli/tests/workers/lane_long_trap.vyrn	0	cbf29ce484222325	20	17	c446f2a9e319f103
 compiler/vyrn-cli/tests/workers/lane_shapes.vyrn	0	cbf29ce484222325	20	15	90748fd11da368a9
+compiler/vyrn-cli/tests/workers/lane_totals.vyrn	0	cbf29ce484222325	20	15	ea33c0dda2015012
 compiler/vyrn-cli/tests/workers/lane_trap.vyrn	0	cbf29ce484222325	20	18	ff5bc0d75dde46af
 compiler/vyrn-cli/tests/workers/lanes.vyrn	0	cbf29ce484222325	20	19	72c802fdf167a19f
 compiler/vyrn-cli/tests/workers/nested.vyrn	0	cbf29ce484222325	20	18	48ca2ba5c5c7fdb8
@@ -2470,7 +2480,7 @@ std/float32.vyrn	0	cbf29ce484222325	20	15	41acdaf63955738c
 std/float64.vyrn	0	cbf29ce484222325	20	15	8dd91d2ac335f46d
 std/forms.vyrn	0	cbf29ce484222325	20	15	19ef3d573ed046a7
 std/fs.vyrn	0	cbf29ce484222325	20	20	0de837a3d4042724
-std/gpu.vyrn	0	cbf29ce484222325	20	19	7382a75c48d3075a
+std/gpu.vyrn	0	cbf29ce484222325	20	20	2164600fbeff6e61
 std/grammar.editor.vyrn	0	cbf29ce484222325	20	15	1fc7cdbde72cbae8
 std/grammar.vyrn	0	cbf29ce484222325	20	17	0b6f35d745873db9
 std/graphql.vyrn	0	cbf29ce484222325	20	14	edaa809dd1e1700f
@@ -2516,7 +2526,7 @@ std/openapi.vyrn	0	cbf29ce484222325	20	18	c38ddba68db3e531
 std/option.vyrn	0	cbf29ce484222325	20	17	7b5293f9a9a7ae63
 std/order.vyrn	0	cbf29ce484222325	20	18	14626df48e6d4341
 std/packed.vyrn	0	cbf29ce484222325	20	17	9364fbe7ccead96e
-std/par.vyrn	0	cbf29ce484222325	20	19	01ac676f78750e84
+std/par.vyrn	0	cbf29ce484222325	20	16	1c5a9746317b4835
 std/password.vyrn	0	cbf29ce484222325	20	16	8af7946ae1dd1ca5
 std/places.vyrn	0	cbf29ce484222325	20	19	f8c3cb8854e35585
 std/process.vyrn	0	cbf29ce484222325	20	17	a7f4445559d3d261
@@ -2546,7 +2556,7 @@ std/theme.vyrn	0	cbf29ce484222325	20	18	4a55cb0d67a5d786
 std/tile.vyrn	0	cbf29ce484222325	20	14	f4007d623b9b364d
 std/time.vyrn	0	cbf29ce484222325	20	16	aa9cc58bdd8cda43
 std/tls.vyrn	0	cbf29ce484222325	20	17	54781f892dc82896
-std/turns.vyrn	0	cbf29ce484222325	20	18	5b9366de9487b0f6
+std/turns.vyrn	0	cbf29ce484222325	20	15	1eb19195e7d4439c
 std/tw.editor.vyrn	0	cbf29ce484222325	20	15	cd03084d14a3c131
 std/tw.vyrn	0	cbf29ce484222325	20	15	befbd3b7de44ddf5
 std/ui.editor.vyrn	0	cbf29ce484222325	20	14	2e9a6a0cfcd0a738

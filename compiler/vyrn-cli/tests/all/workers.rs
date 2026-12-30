@@ -114,7 +114,11 @@ fn the_first_trap_in_order_is_the_programs() {
 fn turns_at_once_give_what_they_give_in_order() {
     // `lane_shapes.vyrn` hands two workers up to eight runs of each loop that has two turns. A
     // run that failed on its worker would run again in the program, and count for less.
-    for (name, jobs) in [("lanes.vyrn", None), ("lane_shapes.vyrn", Some(417))] {
+    for (name, jobs) in [
+        ("lanes.vyrn", None),
+        ("lane_shapes.vyrn", Some(417)),
+        ("lane_totals.vyrn", Some(138)),
+    ] {
         let (one, ran) = the_same_at_any_count(name);
         assert_eq!((one.code, norm(&one.stderr)), (0, String::new()), "{name}");
         assert!(
@@ -156,6 +160,7 @@ fn turns_in_place_give_what_they_give_in_order() {
     for (name, code, loops) in [
         ("lanes.vyrn", 0, 4),
         ("lane_shapes.vyrn", 0, 44),
+        ("lane_totals.vyrn", 0, 36),
         ("lane_long.vyrn", 0, 15),
         ("lane_trap.vyrn", 1, 0),
         ("lane_long_trap.vyrn", 1, 0),
