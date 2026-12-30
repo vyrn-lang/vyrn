@@ -83,7 +83,6 @@ fn sections() -> Vec<Section> {
         sec("struct Recorded", Judgment),
         sec("struct Checker", Shared),
         sec("fn base", Judgment),
-        sec("fn refuse_chained_projection", Desugar),
         sec("fn optional_scrutinee", Desugar),
         sec("fn place_result", Desugar),
         sec("fn implements", Judgment),

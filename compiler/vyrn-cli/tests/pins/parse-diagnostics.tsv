@@ -194,7 +194,6 @@ compiler/vyrn-cli/tests/check/a_generator_annotation_writes_beside_its_declarati
 compiler/vyrn-cli/tests/check/a_generator_annotations_output_is_checked.vyrn	0	cbf29ce484222325	20	20	7f1e0e065288e476
 compiler/vyrn-cli/tests/check/a_generator_calling_a_local_fn_value_reaches_no_function.vyrn	0	cbf29ce484222325	20	20	e68545f24522cf30
 compiler/vyrn-cli/tests/check/a_generator_names_a_path_of_its_own.vyrn	0	cbf29ce484222325	20	18	e31fefe0d6ebb76d
-compiler/vyrn-cli/tests/check/a_generic_chain_is_still_refused.vyrn	0	cbf29ce484222325	20	18	4a533c9e4ea1a11f
 compiler/vyrn-cli/tests/check/a_generic_clause_over_unasked_elements_is_refused.vyrn	0	cbf29ce484222325	20	19	b233bbf93f9c5fd2
 compiler/vyrn-cli/tests/check/a_generic_function_is_not_a_function_value.vyrn	0	cbf29ce484222325	20	15	e865e701c5e11ef6
 compiler/vyrn-cli/tests/check/a_generic_function_takes_a_map_key.vyrn	0	cbf29ce484222325	20	17	a0086ab9ccf14958
@@ -1415,7 +1414,7 @@ compiler/vyrn-cli/tests/fetch/socketclient.vyrn	0	cbf29ce484222325	20	16	ea0c926
 compiler/vyrn-cli/tests/fetch/tls.vyrn	0	cbf29ce484222325	20	16	bdb937e7fd3cada4
 compiler/vyrn-cli/tests/gpu/arrays.vyrn	0	cbf29ce484222325	20	17	fbcd6ee1f3fd657c
 compiler/vyrn-cli/tests/gpu/checks.vyrn	0	cbf29ce484222325	20	17	774f5fb38924e3e8
-compiler/vyrn-cli/tests/gpu/fills.vyrn	0	cbf29ce484222325	20	19	2ff52beefcb063ed
+compiler/vyrn-cli/tests/gpu/fills.vyrn	0	cbf29ce484222325	20	18	5a66d803a379c13f
 compiler/vyrn-cli/tests/gpu/floats.vyrn	0	cbf29ce484222325	20	18	a890ba444fca27b7
 compiler/vyrn-cli/tests/gpu/maps.vyrn	0	cbf29ce484222325	20	18	2d5e69822e5e7df2
 compiler/vyrn-cli/tests/gpu/rules.vyrn	0	cbf29ce484222325	20	17	098244e54988a3d0
@@ -1835,6 +1834,7 @@ compiler/vyrn-cli/tests/waits/holder.vyrn	0	cbf29ce484222325	20	16	c277d403aee2e
 compiler/vyrn-cli/tests/waits/lambda.vyrn	0	cbf29ce484222325	20	13	9b0cc9f279d872d9
 compiler/vyrn-cli/tests/waits/linked.vyrn	0	cbf29ce484222325	20	17	2381a0cba090ea24
 compiler/vyrn-cli/tests/waits/longsleep.vyrn	0	cbf29ce484222325	20	17	e34f3c641d90ca11
+compiler/vyrn-cli/tests/waits/operands.vyrn	0	cbf29ce484222325	20	15	88845b60e61d10e6
 compiler/vyrn-cli/tests/waits/outlived.vyrn	0	cbf29ce484222325	20	19	76d2b1d10e2abefe
 compiler/vyrn-cli/tests/waits/race.vyrn	0	cbf29ce484222325	20	19	f9e18ee8b4e92f60
 compiler/vyrn-cli/tests/waits/released.vyrn	0	cbf29ce484222325	20	12	20e032dffed1c257

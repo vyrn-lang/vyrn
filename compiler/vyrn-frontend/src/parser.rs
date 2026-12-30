@@ -740,24 +740,29 @@ fn applied(op: BinOp, place: Expr, value: Expr, line: usize) -> Expr {
 
 /// Binds each operand of an index in the place `e` that a second reading would
 /// evaluate again, root first, so `xs[next()] += 1` calls `next` once: `e`
-/// reads the name, which `once` binds. A name, a field of one and a constant
-/// stay as written.
-fn hoist_operands(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) {
+/// reads the name, which `once` binds. A constant stays as written, and so do a
+/// name and a field of one, unless an index after it is bound (`later`): in
+/// `g[k][next()] += 1`, `next` may change `k`.
+fn hoist_operands(e: &mut Expr, later: bool, line: usize, once: &mut Vec<Stmt>) {
+    fn constant(e: &Expr) -> bool {
+        matches!(e, Expr::Int(..) | Expr::Str(..) | Expr::Byte(..))
+    }
     fn still(e: &Expr) -> bool {
         match e {
-            Expr::Var { .. } | Expr::Int(..) | Expr::Str(..) | Expr::Byte(..) => true,
+            Expr::Var { .. } => true,
             Expr::Field { expr, .. } => still(expr),
-            _ => false,
+            _ => constant(e),
         }
     }
     match e {
-        Expr::Field { expr, .. } => hoist_operands(expr, line, once),
+        Expr::Field { expr, .. } => hoist_operands(expr, later, line, once),
         Expr::Call { args, .. } => {
             let [root, index] = &mut args[..] else { return };
-            hoist_operands(root, line, once);
-            if !still(index) {
+            let later_or_here = later || !still(index);
+            hoist_operands(root, later_or_here, line, once);
+            if later_or_here && !constant(index) {
                 // No name a source spells, and one per place, line and operand.
-                let name = format!("@at{line}_{}", once.len());
+                let name = format!("{}at{line}_{}", crate::project::OPERAND, once.len());
                 let read = Expr::var(&name, line);
                 once.push(Stmt::let_(name, std::mem::replace(index, read), line));
             }
@@ -771,7 +776,7 @@ fn hoist_operands(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) {
 /// untouched, where `e` is no such call.
 fn stored(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) -> Option<Stmt> {
     let place = write_back(e)?;
-    hoist_operands(place, line, once);
+    hoist_operands(place, false, line, once);
     let step = store_target(place);
     let root = match place {
         Expr::Var { name, id, .. } => Some((name.clone(), Id::at(id.col()))),
@@ -3935,7 +3940,7 @@ impl<'a> Build<'a> {
             let op = self.store_op();
             let mut once = Vec::new();
             if op.is_some() {
-                hoist_operands(&mut e, line, &mut once);
+                hoist_operands(&mut e, false, line, &mut once);
             }
             let Some((id, name, base, leaf)) = store_target(&e) else {
                 unreachable!("the recognizer lets a store through after a place")
@@ -6214,7 +6219,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
             }
         }
         let once = body("rows[f()][i + 1].x += g()");
-        for (name, times) in [("f", 1), ("g", 1), ("@at1_0", 3), ("@at1_1", 3)] {
+        for (name, times) in [("f", 1), ("g", 1), ("@pat1_0", 3), ("@pat1_1", 3)] {
             let found = once.matches(&format!("{name:?}")).count();
             assert_eq!(found, times, "{name}: {once}");
         }
