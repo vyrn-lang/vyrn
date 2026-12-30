@@ -739,7 +739,7 @@ policy.
 | `hints` | per-rule severity for the hint libraries (`std/hints`, `std/vyx-hints`) |
 | `stylesheets` | globs naming the app's own CSS that no layout links, whose classes the editor offers and whose rules it shows |
 | `inputs` | globs naming the generator inputs the editor sends the language server, beside the `.vyx` files the VS Code extension sends |
-| `languages` | an array of `{ "files": glob, "module": specifier }`, read in order: the last entry whose glob names a file decides which module reads it (`[{ "files": "*.calc", "module": "./calc" }]`). The toolchain's defaults, `**/*.syntax` to `std/grammar`, are entries before the project's, so a project's entry overrides one. `"module": null` leaves the files it matches plain text, served by no module. An entry may name `"icon"`, an svg the playground shows on the files it reads (see The playground). A relative module that does not exist is refused at its entry. `vyrn check` and the editor warn of an entry that reads no file because later entries take every file it matches, naming both by index and glob |
+| `languages` | an array of `{ "files": glob, "module": specifier }`, read in order: the last entry whose glob names a file decides which module reads it (`[{ "files": "*.calc", "module": "./calc" }]`). The toolchain's defaults, `**/*.syntax` to `std/grammar`, are entries before the project's, so a project's entry overrides one. `"module": null` leaves the files it matches plain text, served by no module. An entry may name `"icon"`, the path of an svg relative to the manifest, which the playground shows on the files it reads (see The playground). A relative module or an icon that does not exist is refused at its entry. `vyrn check` and the editor warn of an entry that reads no file because later entries take every file it matches, naming both by index and glob |
 | `proved` | globs naming the modules where every check must be proved (language.md, Proofs); `vyrn check`, `build`, `run`, `why` and the editor read it, and no flag replaces it |
 | `c` | the C libraries an `extern "name"` declaration may name (below) |
 
@@ -1052,7 +1052,9 @@ rewrites them.
 
 A file the server claims through a `languages` entry opens as the language
 `vyrn-dsl`, whose icon its tab shows; a generator input keeps its own language,
-and `.syntax` files have an icon of their own.
+and `.syntax` files have an icon of their own. An entry's `"icon"` does not show in
+VS Code, which reads the icon of a language from the extension's `package.json` at
+install and has no call to set one.
 The command "Vyrn: associate project languages" writes a `files.associations`
 entry naming `vyrn-dsl` for each `languages` glob with a module, from every
 `vyrn.json` of each workspace folder, into that folder's `.vscode/settings.json`,
@@ -1162,8 +1164,11 @@ generator whose module calls `moduleInterface`, `moduleCode`, `contractOf` or
 `codeAt` fails with a sentence naming the call, unless the lowering refuses its
 program, which is then what the page shows.
 A diagnostic in another tab names its file.
-A `languages` entry may name `"icon"`, a path to an svg relative to its manifest;
-the tab and its explorer row show it in the text colour.
+A `languages` entry may name `"icon"`, a path to an svg relative to its manifest,
+which stands wherever the page names a file that the entry reads. `FileIcon` draws
+it as an image, so a script in it does not run and an address in it does not load.
+It keeps its colours, and an svg that says `currentColor` takes the colour of the
+text around it.
 
 The templates are data: `site/play/templates.json` lists them in order, and each
 one's folder holds its files, `main.vyrn` among them, and the lines of its
