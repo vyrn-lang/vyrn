@@ -1,0 +1,1 @@
+a_hole_its_tags_type_does_not_take.vyrn:39:12: `Part.hole` requires `X: Shown`, but Bool does not satisfy `Shown`

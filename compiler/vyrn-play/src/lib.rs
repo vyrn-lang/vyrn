@@ -24,14 +24,21 @@
 //! every call.
 
 use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use vyrn_frontend::ast::Program;
 use vyrn_frontend::classify::{code_runs, Class};
 use vyrn_frontend::diagnostics::{Diagnostic, Severity};
+use vyrn_frontend::glyphs;
+use vyrn_frontend::hash::sha256_hex;
 use vyrn_frontend::imports::{self, Export};
 use vyrn_frontend::lexer::{self, Tok};
-use vyrn_frontend::loader::{import_specifier, normalize, LoadOptions, MapResolver};
-use vyrn_frontend::manifest::{language_entry, language_of, languages_of, Language};
+use vyrn_frontend::loader::{
+    import_specifier, is_remote, normalize, LoadOptions, MapResolver, ModuleResolver,
+};
+use vyrn_frontend::manifest::{
+    dependencies_of, language_entry, language_of, languages_of, Language, Lock,
+};
 use vyrn_frontend::rules::{IntoHole, Rule};
 use vyrn_frontend::schema::Json;
 use vyrn_frontend::symbols::{After, ShownGoal};
@@ -91,11 +98,93 @@ pub extern "C" fn play_check(kind_len: usize, src_len: usize, project_len: usize
 /// tab's text by its path, which a relative import or a generator's read
 /// resolves to. The page sends it as JSON, `{"path": "a/main.vyrn", "files":
 /// {"a/x.syntax": "..."}}`; an empty or malformed one is the one tab
-/// `play.vyrn`.
+/// `play.vyrn`. `absent` lists the files of a repository whose text the page has
+/// not loaded: a call that reads one answers `{"needs": [path]}`, and the page
+/// asks again with those texts ([`with_input`]). `packages` holds the remote
+/// modules the page fetched, by the sha256 their `vyrn.lock` pins: the text,
+/// whose hash the page checked, or `{"error"}`. A call that reads another
+/// answers it under `"packages"`, beside `"needs"`; a page that sends no
+/// `packages` is not asked.
 #[derive(Default, Clone)]
 struct Project {
     path: String,
     files: Vec<(String, String)>,
+    absent: Vec<String>,
+    packages: Option<HashMap<String, Result<String, String>>>,
+}
+
+thread_local! {
+    /// The absent files this call has read.
+    static NEEDS: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
+    /// The packages this call has read and the page has not sent: the URL and
+    /// the sha256 of each.
+    static UNFETCHED: RefCell<BTreeSet<(String, String)>> = const { RefCell::new(BTreeSet::new()) };
+}
+
+/// The project's tabs and `std/`, where an absent file has no text, and the
+/// remote modules the lock pins.
+struct Files {
+    texts: MapResolver,
+    absent: HashSet<String>,
+    packages: Option<HashMap<String, Result<String, String>>>,
+    /// The directory of the root's `vyrn.json`, if it has one.
+    project_dir: Option<String>,
+}
+
+impl Files {
+    /// The text of the remote module `spec`, found as the command line finds it:
+    /// the pin, then the vendored copy, then the network, which is the page.
+    fn read_remote(&self, spec: &str) -> Result<String, String> {
+        let dir = (self.project_dir.as_deref())
+            .ok_or_else(|| "remote import outside a vyrn.json project".to_string())?;
+        let holds = |path: &str| self.absent.contains(path) || self.texts.0.contains_key(path);
+        let path = in_dir(dir, "vyrn.lock");
+        let text = match holds(&path) {
+            true => self.read(&path)?,
+            false => String::new(),
+        };
+        let lock = Lock::parse(path.into(), &text)?;
+        let (url, sha) = lock.pin(spec)?;
+        let vendored = in_dir(dir, &format!("vyrn_vendor/sha256/{sha}"));
+        if holds(&vendored) {
+            let text = self.read(&vendored)?;
+            return match sha256_hex(text.as_bytes()) == *sha {
+                true => Ok(text),
+                false => Err(format!("`{vendored}` does not match its sha256")),
+            };
+        }
+        let Some(packages) = &self.packages else {
+            return Err(format!("not loaded: {spec}"));
+        };
+        packages.get(sha).cloned().unwrap_or_else(|| {
+            UNFETCHED.with(|u| u.borrow_mut().insert((url.clone(), sha.clone())));
+            Err(format!("not loaded: {spec}"))
+        })
+    }
+}
+
+/// The key of `name` in the project's directory `dir`, empty for its root.
+fn in_dir(dir: &str, name: &str) -> String {
+    match dir.is_empty() {
+        true => name.to_string(),
+        false => format!("{dir}/{name}"),
+    }
+}
+
+impl ModuleResolver for Files {
+    fn read(&self, resolved: &str) -> Result<String, String> {
+        if self.absent.contains(resolved) {
+            NEEDS.with(|n| n.borrow_mut().insert(resolved.to_string()));
+            return Err(format!("not loaded: {resolved}"));
+        }
+        if is_remote(resolved) {
+            return self.read_remote(resolved);
+        }
+        self.texts.read(resolved)
+    }
+    fn list_kinds(&self, resolved: &str) -> Result<Vec<String>, String> {
+        self.texts.list_kinds(resolved)
+    }
 }
 
 impl Project {
@@ -116,7 +205,25 @@ impl Project {
                 .collect(),
             _ => Vec::new(),
         };
-        Project { path, files }
+        let absent = strings(&doc, "absent");
+        let packages = match doc.get("packages") {
+            Some(Json::Obj(ps)) => Some(
+                (ps.iter())
+                    .filter_map(|(sha, p)| match (p, p.get("error")) {
+                        (Json::Str(text), _) => Some((sha.clone(), Ok(text.clone()))),
+                        (_, Some(Json::Str(why))) => Some((sha.clone(), Err(why.clone()))),
+                        _ => None,
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        };
+        Project {
+            path,
+            files,
+            absent,
+            packages,
+        }
     }
 
     /// The resolver key of the tab being read.
@@ -128,12 +235,81 @@ impl Project {
     }
 
     /// `std/` and the project's tabs; a tab never shadows a std module.
-    fn resolver(&self) -> MapResolver {
-        let tabs = self.files.iter().filter(|(k, _)| !k.starts_with("std/"));
+    fn resolver(&self) -> Files {
+        let own = |path: &str| !path.starts_with("std/");
+        let absent: HashSet<String> = (self.absent.iter()).filter(|k| own(k)).cloned().collect();
+        let tabs = self.files.iter().filter(|(k, _)| own(k));
         let std = std_modules::STD
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()));
-        MapResolver(tabs.cloned().chain(std).collect())
+        let unread = absent.iter().map(|k| (k.clone(), String::new()));
+        let texts = MapResolver(unread.chain(tabs.cloned()).chain(std).collect());
+        Files {
+            texts,
+            absent,
+            packages: self.packages.clone(),
+            project_dir: self.manifest().map(|(dir, _)| dir),
+        }
+    }
+
+    /// The `vyrn.json` nearest the root: its directory and its text.
+    fn manifest(&self) -> Option<(String, &str)> {
+        nearest_manifest(
+            self.root(),
+            |path| self.absent.iter().any(|a| a == path),
+            |path| (self.files.iter().find(|(k, _)| k == path)).map(|(_, text)| text.as_str()),
+        )
+    }
+
+    /// What a load of the project reads: `std/` and the manifest's
+    /// dependencies. A manifest that cannot be read declares none.
+    fn options(
+        &self,
+        expansions: std::sync::Arc<vyrn_frontend::project::Expansions>,
+    ) -> LoadOptions {
+        let mut opts = options(expansions);
+        if let Some((dir, json)) = self.manifest() {
+            opts.aliases = (dependencies_of(json).unwrap_or_default().into_iter()).collect();
+            opts.alias_base = Some(dir);
+        }
+        opts
+    }
+}
+
+/// The nearest `vyrn.json` above `path`, its directory and what `text` gives
+/// for it. One that is `absent` has none, and the call needs it.
+fn nearest_manifest<'a>(
+    path: &str,
+    absent: impl Fn(&str) -> bool,
+    text: impl Fn(&str) -> Option<&'a str>,
+) -> Option<(String, &'a str)> {
+    let mut dir = path;
+    loop {
+        dir = dir.rfind('/').map_or("", |i| &dir[..i]);
+        let manifest = in_dir(dir, "vyrn.json");
+        if absent(&manifest) {
+            NEEDS.with(|n| n.borrow_mut().insert(manifest));
+            return None;
+        }
+        if let Some(json) = text(&manifest) {
+            return Some((dir.to_string(), json));
+        }
+        if dir.is_empty() {
+            return None;
+        }
+    }
+}
+
+/// The strings of the array `key` of `doc`.
+fn strings(doc: &Json, key: &str) -> Vec<String> {
+    match doc.get(key) {
+        Some(Json::Arr(items)) => (items.iter())
+            .filter_map(|v| match v {
+                Json::Str(s) => Some(s.clone()),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -172,8 +348,12 @@ pub extern "C" fn play_files(project_len: usize) -> usize {
 
 fn files_json(project: &Project) -> String {
     let editor = vyrn_frontend::schema::parse_json(EDITOR).unwrap_or(Json::Null);
+    let texts: HashMap<&str, &str> = (project.files.iter())
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let absent: HashSet<&str> = project.absent.iter().map(String::as_str).collect();
     let rows = project.files.iter().map(|(path, _)| {
-        let own = own_language(project, path);
+        let own = own_language(&texts, &absent, path);
         let id = match &own {
             Some((_, l)) if l.module.is_none() => None,
             Some((_, l)) if !is_default(path, l) => Some(CUSTOM.to_string()),
@@ -209,23 +389,21 @@ const CUSTOM: &str = "vyrn-dsl";
 
 /// The `languages` entry of the nearest `vyrn.json` above `path` that names
 /// it, with that manifest's directory. A manifest that cannot be read has none.
-fn own_language(project: &Project, path: &str) -> Option<(String, Language)> {
-    let text = |file: &str| project.files.iter().find(|(p, _)| p == file);
-    let mut dir = path;
-    loop {
-        dir = dir.rfind('/').map_or("", |i| &dir[..i]);
-        let manifest = normalize(&format!("{dir}/vyrn.json"));
-        if let Some((_, json)) = text(manifest.trim_start_matches('/')) {
-            let exists = |f: &str| text(normalize(f).trim_start_matches('/')).is_some();
-            let languages = languages_of(json, dir, &exists).ok()?;
-            let rel = path[dir.len()..].trim_start_matches('/');
-            let entry = language_entry(&languages, rel)?.clone();
-            return Some((dir.to_string(), entry));
-        }
-        if dir.is_empty() {
-            return None;
-        }
-    }
+fn own_language(
+    texts: &HashMap<&str, &str>,
+    absent: &HashSet<&str>,
+    path: &str,
+) -> Option<(String, Language)> {
+    let (dir, json) = nearest_manifest(path, |m| absent.contains(m), |m| texts.get(m).copied())?;
+    let exists = |f: &str| {
+        let f = normalize(f);
+        let f = f.trim_start_matches('/');
+        texts.contains_key(f) || absent.contains(f)
+    };
+    let languages = languages_of(json, &dir, &exists).ok()?;
+    let rel = path[dir.len()..].trim_start_matches('/');
+    let entry = language_entry(&languages, rel)?.clone();
+    Some((dir, entry))
 }
 
 /// Whether `entry` reads `path` with the module the toolchain itself would.
@@ -324,7 +502,9 @@ fn with_project(
 /// Decodes the input as UTF-8, hands it to `f`, and publishes the result.
 ///
 /// Invalid UTF-8 and a `src_len` past the reserved buffer answer a diagnostic,
-/// because a panic on this target aborts the instance silently.
+/// because a panic on this target aborts the instance silently. A call that read
+/// an absent file or a package that is not fetched answers `{"needs","packages"}`
+/// in place of the result.
 fn with_input(src_len: usize, f: impl FnOnce(&str) -> Vec<u8>) -> usize {
     let too_long = INPUT.with(|i| src_len > i.borrow().len());
     if too_long {
@@ -339,6 +519,8 @@ fn with_input(src_len: usize, f: impl FnOnce(&str) -> Vec<u8>) -> usize {
         return publish_json(format!("{{\"diagnostics\":[{}]}}", diag_json(&d, "[]")));
     }
     let bytes = INPUT.with(|i| i.borrow()[..src_len].to_vec());
+    NEEDS.with(|n| n.borrow_mut().clear());
+    UNFETCHED.with(|u| u.borrow_mut().clear());
     let result = match std::str::from_utf8(&bytes) {
         Ok(src) => f(src),
         Err(_) => {
@@ -346,7 +528,20 @@ fn with_input(src_len: usize, f: impl FnOnce(&str) -> Vec<u8>) -> usize {
             format!("{{\"diagnostics\":[{}]}}", diag_json(&d, "[]")).into_bytes()
         }
     };
-    publish(result)
+    let needs = NEEDS.with(|n| std::mem::take(&mut *n.borrow_mut()));
+    let unfetched = UNFETCHED.with(|u| std::mem::take(&mut *u.borrow_mut()));
+    if needs.is_empty() && unfetched.is_empty() {
+        return publish(result);
+    }
+    let needs: Vec<String> = needs.iter().map(|path| json_str(path)).collect();
+    let unfetched: Vec<String> = (unfetched.iter())
+        .map(|(url, sha)| format!("{{\"url\":{},\"sha256\":{}}}", json_str(url), json_str(sha)))
+        .collect();
+    publish_json(format!(
+        "{{\"needs\":[{}],\"packages\":[{}]}}",
+        needs.join(","),
+        unfetched.join(",")
+    ))
 }
 
 fn publish(bytes: Vec<u8>) -> usize {
@@ -639,7 +834,7 @@ fn gen_request(module: &[u8], argv: &[String], atoms: &[vyrn_genwasm::Atom]) -> 
 
 /// The playground's generation engine: each generator runs in the page and
 /// reads the files `files` holds, the project's tabs and `std/`.
-fn engine(files: std::sync::Arc<MapResolver>) -> Box<vyrn_frontend::gen::GenEngine> {
+fn engine(files: std::sync::Arc<Files>) -> Box<vyrn_frontend::gen::GenEngine> {
     vyrn_lower::gen_engine(move |p, f, a, i| {
         vyrn_genwasm::run_pure(p, f, a, i, files.clone(), run_generator)
     })
@@ -669,7 +864,7 @@ fn load(
     vyrn_lower::load_warned(
         src,
         project.root(),
-        &options(expansions),
+        &project.options(expansions),
         &*files,
         Some(&*engine),
     )
@@ -845,7 +1040,22 @@ fn main_tab<'a>(src: &str, project: &'a Project) -> Option<&'a str> {
 
 fn compile_result(src: &str, project: &Project) -> Vec<u8> {
     module_or_diags(src, project, |program, world| {
-        vyrn_codegen::direct::compile(program, world)
+        compiled(program, world, project)
+    })
+}
+
+/// The module of `program`, whose translators run in the page as its generators do.
+fn compiled(
+    program: &Program,
+    world: std::sync::Arc<vyrn_lower::World>,
+    project: &Project,
+) -> Result<Vec<u8>, String> {
+    let files = std::sync::Arc::new(project.resolver());
+    let engine = engine(files.clone());
+    let opts = options(Default::default());
+    vyrn_codegen::direct::compile(program, world, &|with, fns| {
+        let linker = (project.root(), &opts, &*files as _);
+        vyrn_frontend::gen::translate(program, with, fns, &[], Some(&*engine), Some(linker))
     })
 }
 
@@ -893,6 +1103,12 @@ pub extern "C" fn play_tests(src_len: usize) -> usize {
 pub extern "C" fn play_test(src_len: usize, project_len: usize) -> usize {
     with_project(src_len, project_len, |src, project| {
         module_or_diags(src, project, |program, _| {
+            if let Some(t) = program.tests.iter().find(|t| t.marked) {
+                return Err(format!(
+                    "the test {:?} carries a mark, which only `vyrn test` reads",
+                    t.name
+                ));
+            }
             let lifted = bodies::lift(program, &program.tests);
             let world = vyrn_lower::analyze(&lifted);
             let reach = vyrn_codegen::direct::gen_reach(&lifted, &world);
@@ -901,7 +1117,7 @@ pub extern "C" fn play_test(src_len: usize, project_len: usize) -> usize {
                     "the test {:?} calls a generator, which runs only under `vyrn test`",
                     program.tests[k].name
                 )),
-                None => vyrn_codegen::direct::compile(&lifted, world),
+                None => compiled(&lifted, world, project),
             }
         })
     })
@@ -961,6 +1177,7 @@ fn definition_json(r: &Resolution, project: &Project) -> Option<String> {
         (.., Some(f)) if f == prelude::FILE => (PRELUDE, at, Some(prelude::source().to_string())),
         (.., Some(f)) => match std_modules::STD.iter().find(|(key, _)| key == f) {
             Some((key, text)) => (*key, at, Some(text.to_string())),
+            None if is_remote(f) => (f.as_str(), at, project.resolver().read(f).ok()),
             None => (f.as_str(), at, None),
         },
     };
@@ -1211,9 +1428,12 @@ fn lenses_of(src: &str, project: &Project) -> Vec<Lens> {
 
 /// What the compiler decided about a text, as `vyrn why` prints it:
 ///
-/// - `"functions"`: `{"name","line","rows":[{"line","verb","label","text"}]}`, each row
-///   a copy, an allocation, or a check with why it stays or goes, in a few words and in full.
+/// - `"functions"`: `{"name","line","rows":[{"line","verb","text"}]}`, each row
+///   a copy, an allocation, or a check with why it stays or goes.
 /// - `"moves"`: `[line, col, label]`, where a value goes at the use that moves it.
+/// - `"marks"`: `[line, col, label, hover, more]`, the glyphs an editor draws after the code
+///   they are about ([`glyphs::groups`]), what each says in Markdown, where a line number links
+///   to `#line=N`, and the words of its link to the rest ([`glyphs::More::title`]).
 /// - `"proofs"`: `[line, text]`, the proof of each check it removed.
 /// - `"goals"`: `{"case","from","to","before","after"}` per tactic and `case` arm
 ///   of a theorem, each goal `{"hyps","target"}`; `after` is null for an arm and
@@ -1231,7 +1451,7 @@ pub extern "C" fn play_why(src_len: usize, project_len: usize) -> usize {
 fn judged(src: &str, project: &Project, judge: &vyrn_frontend::symbols::Judge) -> Analysis {
     let files = std::sync::Arc::new(project.resolver());
     let engine = engine(files.clone());
-    let opts = options(Default::default());
+    let opts = project.options(Default::default());
     let linked = Some((project.root(), &opts, &*files as _));
     analyze_judged(src, linked, Some(&*engine), judge)
 }
@@ -1242,10 +1462,9 @@ fn why_json(src: &str, project: &Project) -> String {
     let functions = a.cost.iter().map(|f| {
         let rows = f.lines.iter().map(|r| {
             format!(
-                "{{\"line\":{},\"verb\":\"{}\",\"label\":{},\"text\":{}}}",
+                "{{\"line\":{},\"verb\":\"{}\",\"text\":{}}}",
                 r.line,
                 r.verb,
-                json_str(&r.label),
                 json_str(&r.text)
             )
         });
@@ -1257,7 +1476,13 @@ fn why_json(src: &str, project: &Project) -> String {
         )
     });
     let moves = (inlay_hints(&a).into_iter()).map(|h| hint_json(h.line, h.col, &h.label));
-    let proofs = (a.proofs.iter()).map(|(line, text)| format!("[{line},{}]", json_str(text)));
+    let link = |n: usize| format!("[line {n}](#line={n})");
+    let marks = (glyphs::groups(&glyphs::rows(&a), src, &a.proofs, &link).into_iter()).map(|g| {
+        let (line, col) = g.at;
+        let (label, hover) = (json_str(&g.label), json_str(&g.hover));
+        format!("[{line},{col},{label},{hover},\"{}\"]", g.more.title())
+    });
+    let proofs = (a.proofs.iter()).map(|p| format!("[{},{}]", p.line, json_str(&p.text)));
     let shown = |goals: &[ShownGoal]| {
         list(
             (goals.iter())
@@ -1287,9 +1512,10 @@ fn why_json(src: &str, project: &Project) -> String {
         )
     });
     format!(
-        "{{\"functions\":{},\"moves\":{},\"proofs\":{},\"goals\":{}}}",
+        "{{\"functions\":{},\"moves\":{},\"marks\":{},\"proofs\":{},\"goals\":{}}}",
         list(functions.collect()),
         list(moves.collect()),
+        list(marks.collect()),
         list(proofs.collect()),
         list(goals.collect())
     )
@@ -1435,7 +1661,7 @@ fn analysis(src: &str, project: &Project) -> Analysis {
     analyze_linked(
         src,
         project.root(),
-        &options(Default::default()),
+        &project.options(Default::default()),
         &*files,
         Some(&*engine),
     )
@@ -2004,6 +2230,7 @@ mod tests {
         let project = Project {
             path: String::new(),
             files: files.iter().map(owned).collect(),
+            ..Project::default()
         };
         let json = files_json(&project);
         let at = json.find(&json_str(path)).expect("the file has a row");
@@ -2046,6 +2273,7 @@ mod tests {
         let mut project = Project {
             path: "a.vyrn".into(),
             files: vec![("a.vyrn".into(), src.into()), ("b.vyrn".into(), b.into())],
+            ..Project::default()
         };
         let said = |src: &str, project: &Project| -> Vec<String> {
             (lenses_of(src, project).into_iter())
@@ -2130,6 +2358,7 @@ mod tests {
             files: (tabs.iter())
                 .map(|(p, t)| (p.to_string(), t.to_string()))
                 .collect(),
+            ..Project::default()
         }
     }
 
@@ -2187,7 +2416,11 @@ mod tests {
         let bytes = module_or_diags(src, &Project::default(), |p, _| {
             assert_eq!(p.tests.len(), 2);
             let lifted = bodies::lift(p, &p.tests);
-            vyrn_codegen::direct::compile(&lifted, vyrn_lower::analyze(&lifted))
+            vyrn_codegen::direct::compile(
+                &lifted,
+                vyrn_lower::analyze(&lifted),
+                &vyrn_codegen::direct::no_translator,
+            )
         });
         assert!(
             bytes.starts_with(b"\0asm"),
@@ -2221,6 +2454,7 @@ mod tests {
                 "lib/shape.vyrn".into(),
                 "export fn area(x: Int64) -> Int64 { return x }\n".into(),
             )],
+            ..Project::default()
         };
         let got = check_json(src, &project);
         assert!(
@@ -2249,6 +2483,7 @@ mod tests {
         let project = Project {
             path: "main.vyrn".into(),
             files: vec![("shape.vyrn".into(), shape.into())],
+            ..Project::default()
         };
         let got = references_in(src, &project, 2, 30).unwrap();
         assert_eq!(got.len(), 2, "{got:?}");
@@ -2263,5 +2498,94 @@ mod tests {
             .iter()
             .any(|e| e.name == "print" && e.module == "std/io"));
         assert!(all.iter().all(|e| !e.module.contains(".")));
+    }
+
+    /// What a call that takes a text and a project answers for `src` in `project`.
+    fn answered(call: extern "C" fn(usize, usize) -> usize, src: &str, project: &str) -> String {
+        let input = format!("{src}{project}");
+        let at = input_ptr(input.len());
+        // SAFETY: `input_ptr` reserved `input.len()` bytes at `at`.
+        unsafe { std::ptr::copy_nonoverlapping(input.as_ptr(), at, input.len()) };
+        call(src.len(), project.len());
+        RESULT.with(|r| String::from_utf8_lossy(&r.borrow()).into_owned())
+    }
+
+    #[test]
+    fn a_call_names_the_absent_files_it_read_until_it_has_them() {
+        let src = "import { one } from \"./a\"\n\nfn main() -> Int64 {\n    return one()\n}\n";
+        let a = r#""lib/a.vyrn":"import { two } from \"../b\"\n\nexport fn one() -> Int64 {\n    return two()\n}\n""#;
+        let b = r#""b.vyrn":"export fn two() -> Int64 {\n    return 2\n}\n""#;
+        let names = |files: &str, absent: &str| {
+            let project =
+                format!(r#"{{"path":"lib/main.vyrn","files":{{{files}}},"absent":[{absent}]}}"#);
+            answered(play_names, src, &project)
+        };
+        let other = r#""other.vyrn""#;
+        let first = names("", &format!(r#""lib/a.vyrn","b.vyrn",{other}"#));
+        assert_eq!(first, r#"{"needs":["lib/a.vyrn"],"packages":[]}"#);
+        assert_eq!(
+            names(a, &format!(r#""b.vyrn",{other}"#)),
+            r#"{"needs":["b.vyrn"],"packages":[]}"#
+        );
+        assert!(names(&format!("{a},{b}"), other).starts_with("{\"spans\""));
+    }
+
+    #[test]
+    fn a_file_whose_manifest_is_absent_needs_it() {
+        let project = r#"{"path":"","files":{"a/x.vyrn":""},"absent":["a/vyrn.json"]}"#;
+        let at = input_ptr(project.len());
+        // SAFETY: `input_ptr` reserved `project.len()` bytes at `at`.
+        unsafe { std::ptr::copy_nonoverlapping(project.as_ptr(), at, project.len()) };
+        play_files(project.len());
+        let said = RESULT.with(|r| String::from_utf8_lossy(&r.borrow()).into_owned());
+        assert_eq!(said, r#"{"needs":["a/vyrn.json"],"packages":[]}"#);
+    }
+
+    #[test]
+    fn a_dependency_is_read_by_the_pin_of_the_projects_lock() {
+        let src = "import { one } from \"pad\"\n\nfn main() -> Int64 {\n    return one()\n}\n";
+        let pad =
+            "import { two } from \"./two\"\n\nexport fn one() -> Int64 {\n    return two()\n}\n";
+        let two = "export fn two() -> Int64 {\n    return 2\n}\n";
+        let base = "github:o/r@v1";
+        let manifest = format!(r#"{{"dependencies":{{"pad":"{base}/pad"}}}}"#);
+        let row = |name: &str, sha: &str| format!("{base}/{name}.vyrn\thttps://h/{name}\t{sha}\n");
+        let lock = row("pad", "s1") + &row("two", "s2");
+        let ask = |lock: &str, more: &str, packages: &str| {
+            let manifest = json_str(&manifest);
+            let lock = json_str(lock);
+            let project = format!(
+                r#"{{"path":"a/main.vyrn","files":{{"a/vyrn.json":{manifest},"a/vyrn.lock":{lock}{more}}}{packages}}}"#
+            );
+            answered(check_vyrn, src, &project)
+        };
+        let has = |sha: &str, text: &str| format!(r#""{sha}":{}"#, json_str(text));
+        let sent = |rows: &str| format!(r#","packages":{{{rows}}}"#);
+        let wants = |name: &str, sha: &str| {
+            format!(r#"{{"needs":[],"packages":[{{"url":"https://h/{name}","sha256":"{sha}"}}]}}"#)
+        };
+        assert_eq!(ask(&lock, "", &sent("")), wants("pad", "s1"));
+        assert_eq!(ask(&lock, "", &sent(&has("s1", pad))), wants("two", "s2"));
+        let both = format!("{},{}", has("s1", pad), has("s2", two));
+        assert_eq!(ask(&lock, "", &sent(&both)), r#"{"diagnostics":[]}"#);
+        // Why one did not come is the import's error, and so is a missing pin.
+        let failed = sent(r#""s1":{"error":"the host is down"}"#);
+        assert!(ask(&lock, "", &failed).contains("the host is down"));
+        assert!(ask("", "", &sent("")).contains("is not pinned in vyrn.lock"));
+        // A page that fetches nothing is not asked to.
+        assert!(ask(&lock, "", "").contains("not loaded: github:o/r@v1/pad.vyrn"));
+        // A vendored copy serves once its hash is the pin's.
+        let sha = sha256_hex(two.as_bytes());
+        let lock = row("pad", "s1") + &row("two", &sha);
+        let vendored = |text: &str| format!(r#","a/vyrn_vendor/sha256/{sha}":{}"#, json_str(text));
+        let first = sent(&has("s1", pad));
+        assert_eq!(ask(&lock, &vendored(two), &first), r#"{"diagnostics":[]}"#);
+        assert!(ask(&lock, &vendored("other"), &first).contains("does not match its sha256"));
+    }
+
+    extern "C" fn check_vyrn(src_len: usize, project_len: usize) -> usize {
+        with_project(src_len, project_len, |src, project| {
+            check_json(src, project).into_bytes()
+        })
     }
 }

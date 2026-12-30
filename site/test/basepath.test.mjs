@@ -4,13 +4,13 @@ import { readFile, readdir, access } from "node:fs/promises";
 import { createServer } from "node:http";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
+import { ASSETS, OUT, TYPES } from "./out.mjs";
+import { linkOf } from "../public/play-repo.js";
 
-const OUT = fileURLToPath(new URL("../../out/", import.meta.url));
+const hosts = JSON.parse(await readFile(new URL("../play/hosts.json", import.meta.url), "utf8"));
 const PUBLIC = fileURLToPath(new URL("../public/", import.meta.url));
 
 const PREFIXES = ["", "/vyrn", "/a/b"];
-
-const TYPES = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".json": "application/json", ".wasm": "application/wasm", ".svg": "image/svg+xml", ".md": "text/markdown", ".xml": "application/rss+xml", ".txt": "text/plain", ".sh": "application/x-sh", ".ps1": "application/octet-stream" };
 
 async function tree(dir, base = "") {
   const out = [];
@@ -29,7 +29,7 @@ test("the export is there to check", () => {
   assert.ok(pages.length >= 70, `expected the exported tree in out/, found ${pages.length} page(s) — run: vyrn run site/export.vyrn out`);
   assert.ok(!pages.includes("backstage.html"), "the backstage was removed and should not be exported");
   for (const f of ["style.css", "widgets.js", "vyrn-nav.js", "favicon.svg", "play.wasm", "play-worker.js", "play-runner.js"])
-    assert.ok(files.includes(f), `out/${f} is missing`);
+    assert.ok(files.includes(ASSETS + f), `out/${ASSETS}${f} is missing`);
 });
 
 const attr = (html, name) => [...html.matchAll(new RegExp(` ${name}="([^"]*)"`, "g"))].map((m) => m[1]);
@@ -87,13 +87,14 @@ for (const prefix of PREFIXES) {
               const ids = idsOf.get(target || "index.html");
               assert.ok(ids, `${page}: ${name}="${value}" names a page this export did not write`);
               if (target === "play.html" && frag.startsWith("c=")) assert.match(frag, /^c=[A-Za-z0-9_-]+$/, `${page}: a playground link that is not base64url`);
+              else if (target === "play.html" && frag.startsWith("open=")) assert.ok(linkOf(hosts, frag.slice(5))?.host, `${page}: the playground opens no repository at ${frag}`);
               else assert.ok(ids.has(frag), `${page}: ${name}="${value}" points at an element that is not there`);
             }
           }
         }
       }
 
-      for (const asset of ["play.wasm", "play-worker.js", "play-runner.js"]) wanted.set(`${base}/${asset}`, "the site's scripts");
+      for (const asset of ["play.wasm", "play-worker.js", "play-runner.js"]) wanted.set(`${base}/${ASSETS}${asset}`, "the site's scripts");
 
       for (const [url, named] of wanted) {
         const res = await fetch(url);

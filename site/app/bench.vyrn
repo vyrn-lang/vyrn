@@ -3,7 +3,7 @@ import { von } from "std/content"
 import { document } from von("../bench.von")
 import { Bar, BenchGroup, BenchProgram, Engine, Line, Order } from "./shape"
 import { parseFloat64 } from "std/num"
-import { ghBlob } from "./github"
+import { ghBlob, openHref } from "./github"
 import { assert, assertEq, panic } from "std/assert"
 import { readFile } from "std/fs"
 
@@ -554,7 +554,7 @@ fn srcHref(program: String, engine: String) -> String {
     if engine == "js" || engine == "bun" {
         return ghBlob("bench/harness/js/" + program + ".js")
     }
-    return ghBlob("examples/" + program + ".vyrn")
+    return openHref(ghBlob("examples/" + program + ".vyrn"))
 }
 
 /// The engine Vyrn native is held against: Rust, or the fastest engine that is not Vyrn if Rust does not run the program.
@@ -1023,7 +1023,7 @@ test "every row points at the program behind it" {
         assertEq(srcHref(p.key, "bun"), srcHref(p.key, "js"))
         assertEq(srcHref(p.key, "vyrn-native"), srcHref(p.key, "vyrn-wasm"))
         assertEq(srcHref(p.key, "vyrn-wasm-opt"), srcHref(p.key, "vyrn-wasm"))
-        assertEq(srcHref(p.key, "vyrn-native"), "https://github.com/vyrn-lang/vyrn/blob/main/examples/" + p.key + ".vyrn")
+        assertEq(srcHref(p.key, "vyrn-native"), "/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/" + p.key + ".vyrn")
     }
 }
 

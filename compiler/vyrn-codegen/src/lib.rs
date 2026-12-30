@@ -6,9 +6,9 @@
 pub mod cglue;
 pub mod debug;
 pub mod direct;
+pub mod fncode;
 pub mod paths;
 pub mod session;
-pub mod spirv;
 pub mod toolchain;
 mod vector;
 pub mod wasm;

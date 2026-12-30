@@ -2,7 +2,8 @@
 /// group, the first group being those the start page shows. The files of one are
 /// its folder, `main.vyrn` among them, with the lines of its standard input in
 /// `stdin.txt`, or the one program its `path` names. `site/play/commands.json`
-/// lists the commands, which the page's palette, help and keys read.
+/// lists the commands, which the page's palette, help and keys read, and
+/// `site/play/hosts.json` the hosts whose repositories the page opens.
 import { assert, assertEq } from "std/assert"
 import { listDir, readFile } from "std/fs"
 import { isNone } from "std/option"
@@ -141,8 +142,8 @@ test "every folder of site/play is a listed example, and each has one main.vyrn"
         assertEq(mains, 1)
     }
     assert(folders > 0)
-    // The folders, templates.json and commands.json.
-    assertEq(namesIn("site/play").length, folders + 2)
+    // The folders, templates.json, commands.json and hosts.json.
+    assertEq(namesIn("site/play").length, folders + 3)
 }
 
 test "every command has an id and a key of its own" {

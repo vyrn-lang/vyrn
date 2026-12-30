@@ -535,7 +535,6 @@ rules! {
     MapKeyType { key }
         "a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or union with `impl Hashable`, found `{key}`";
     FnTypeTakesFn {} "a function type may not take another function value";
-    FnTypeReturnsFn {} "a function type may not return another function value";
     DefaultMismatch { where_, vty, ty } "{where_} defaults to {vty}, but is declared `{ty}`";
     FnTypeWhere {} "a function type cannot carry a `where` predicate";
     DuplicateField { field, record } "duplicate field `{field}` in record `{record}`";
@@ -1500,9 +1499,6 @@ rules! {
         record field or an array element of one (`r.xs.push(v)`, \
         `a[i].xs.push(v)`), not a temporary. \
         An entry of a map takes a default: `(m[k] ?? []).push(v)`.";
-    TemplateNoHole { name }
-        "a tagged template `{name}\"..\"` needs at least one `\\{{ }}` \
-        interpolation; use a plain string otherwise";
     UnexpectedToken { found } "unexpected token in expression: {found}";
     InInterpolation { detail } "in interpolation: {detail}";
     InterpolationTrailing { src } "unexpected tokens after interpolation expression `{src}`";
@@ -1604,8 +1600,8 @@ rules! {
         "no C library `{library}`: name it under `c` in vyrn.json, with the headers that \
         declare it";
     AnnotationTarget {}
-        "an annotation sits on a `type` declaration, a field, a variant, a function \
-        or a parameter of one";
+        "an annotation sits on a `type` declaration, a field, a variant, a function, \
+        a parameter of one or a `test`";
     ParamDefault {}
         "only a function with a body gives a parameter a default: an `extern fn`, an \
         `intrinsic fn`, a protocol's member and an impl of one take every argument";
@@ -1682,6 +1678,21 @@ rules! {
     NotImportedList { what, name, list }
         "{what} `{name}` is defined in `{list}` but not imported here: add \
         it to an `import {{ .. }} from` list";
+    MockOutsideTest { verb, name }
+        "`{verb}` is only available inside a `test` block, and `{name}` calls it";
+    MockNoFunction { verb }
+        "`{verb}` takes the name of a declared function first";
+    MockGen { verb, name }
+        "`{verb}` cannot stand for `{name}`, a `gen fn`: it runs in the compiler, before \
+        any test";
+    MockManyBodies { verb, name }
+        "`{verb}` cannot stand for `{name}`: it is generic or takes a function, so the \
+        program holds a body of it for each use"
+        fix "`{verb}` a function that calls `{name}`";
+    MockTakesFn { verb, name, param }
+        "`{verb}` cannot stand for `{name}`: its `{param}` holds a function, and a \
+        function type may not take one"
+        fix "`{verb}` a function that calls `{name}`";
 
     // The ownership and typed judgments' rules, which `vyrn-lower` states.
     // A hole there is text the site renders: a type as its body speaks it,

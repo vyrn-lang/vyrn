@@ -1339,7 +1339,7 @@ uint32_t w2c_vyrn__par_hostTake(struct w2c_vyrn__par* w, uint32_t id, uint32_t t
 
 /* Runs a kernel through `gpu.c`, which one thread at a time may call: a worker's kernel
    runs on the CPU. */
-uint32_t w2c_vyrn__gpu_hostLanes(struct w2c_vyrn__gpu* w, uint32_t code, uint32_t size, uint32_t spans, uint32_t count, uint32_t groups, uint32_t how) {
+uint32_t w2c_vyrn__gpu_hostLanes(struct w2c_vyrn__gpu* w, uint32_t code, uint32_t size, uint32_t spans, uint32_t count, uint32_t lanes, uint32_t how) {
     (void)w;
     struct vyrn_gpu_span bound[VYRN_MOST_SPANS];
     if (t_worker || count > VYRN_MOST_SPANS) return 0;
@@ -1352,7 +1352,7 @@ uint32_t w2c_vyrn__gpu_hostLanes(struct w2c_vyrn__gpu* w, uint32_t code, uint32_
         bound[i].key = GPU_KEY(pairs[2 * i]);
         if (!bound[i].at) return 0;
     }
-    return (uint32_t)vyrn_gpu_run(module, size, bound, count, groups, how);
+    return (uint32_t)vyrn_gpu_run(module, size, bound, count, lanes, how);
 }
 
 /* The span of `len` bytes at `at`; one at NULL outside the memory. */
