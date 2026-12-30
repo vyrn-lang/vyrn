@@ -4552,6 +4552,63 @@ fn the_indices_of_a_place_run_in_order() {
     }
 }
 
+/// `blackBox` of a name is that name: a statement, an operand or an arm of it
+/// frees nothing, and `blackBox` of a new value frees that value once.
+const HANDED_BACK: &str = r#"type Row = { s: String, xs: Array<String> }
+
+fn text(i: Int64) -> String { return "s\{i}" }
+fn size(s: String) -> Int64 { return s.byteLength }
+fn grow(xs: modify Array<Int64>) { xs.push(1) }
+
+test "a name" {
+    let mut xs: Array<Int64> = [0, 2]
+    grow(xs)
+    blackBox(xs)
+    grow(xs)
+    if xs.length > 1 { blackBox(blackBox(xs)) }
+    let same = blackBox(xs)
+    assert(same.length == 4)
+}
+
+test "a part" {
+    let row = Row(text(1), [text(2)])
+    blackBox(row.s)
+    blackBox(row.xs[0])
+    blackBox(row)
+    for x in row.xs { blackBox(x) }
+    assert(size(blackBox(row.s)) == 2)
+}
+
+test "a new value" {
+    blackBox(text(1))
+    blackBox(blackBox(text(1)))
+    assert(size(blackBox(text(1))) == 2)
+}
+
+test "an arm" {
+    let row: Option<String> = Some(text(1))
+    match row { Some(s) => blackBox(s), None => {} }
+    match row { Some(s) => s, None => "" }
+}
+"#;
+
+/// Neither an unnamed result that is its argument nor a borrowed arm is freed.
+#[test]
+fn a_call_that_hands_its_argument_back_frees_nothing() {
+    let dir = common::scratch("handed-back");
+    let file = dir.join("s.vyrn");
+    std::fs::write(&file, HANDED_BACK).unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_vyrn"))
+        .env("VYRN_LEAK_CHECK", "1")
+        .arg("test")
+        .arg(&file)
+        .output()
+        .expect("vyrn test");
+    let out = String::from_utf8_lossy(&run.stdout);
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert!(out.contains("4 passed, 0 failed"), "{out}{err}");
+}
+
 const CHANGE_HEAD: &str = r#"import { print } from "std/io"
 
 type User = { name: String, age: Int64 }

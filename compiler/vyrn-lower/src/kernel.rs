@@ -2671,6 +2671,19 @@ impl<'b> Kernel<'b> {
                         st.set_alias(*n, Some(self.srcs_of(st, &Place::Name(*m))));
                         return Ok(());
                     }
+                    // A call that hands its argument back names that argument.
+                    Rhs::Call { callee, args, .. }
+                        if self.borrowed(*n) && vyrn_frontend::movecheck::hands_back(callee) =>
+                    {
+                        let of = match args.first() {
+                            Some((Arg::Place(p), _)) => Some(self.srcs_of(st, p)),
+                            Some((Arg::Val(Val::Name(m)), _)) => {
+                                Some(self.srcs_of(st, &Place::Name(*m)))
+                            }
+                            _ => None,
+                        };
+                        st.set_alias(*n, of);
+                    }
                     _ => {}
                 }
                 self.rhs(st, rhs)?;
