@@ -507,8 +507,14 @@ fn languages(
             }
         }
         let icon = match v.get("icon") {
-            Some(Json::Str(i)) => Some(i.clone()),
-            _ => None,
+            None => None,
+            Some(Json::Str(i)) => {
+                if !exists(&format!("{}/{i}", slash_dir.trim_end_matches('/'))) {
+                    return Err(format!("{at} ({files}): no icon {i}"));
+                }
+                Some(i.clone())
+            }
+            _ => return Err(format!("{at} ({files}): `icon` is no string")),
         };
         let files = files.clone();
         Ok(Language {
@@ -1759,7 +1765,8 @@ mod tests {
     }
 
     /// The last entry naming a file reads it, a project's after the defaults;
-    /// a null module leaves the file to none; a missing module is refused.
+    /// a null module leaves the file to none; a missing module or icon is
+    /// refused.
     #[test]
     fn the_last_languages_entry_naming_a_file_reads_it() {
         let d = tmp("languages");
@@ -1786,6 +1793,17 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(e, "`languages[0]` (*.calc): no module ./none.vyrn");
+        let icon = |icon: &str| {
+            let entry = format!(r#"{{"files":"*.calc","module":"./calc","icon":{icon}}}"#);
+            read(&format!(r#"{{"languages":[{entry}]}}"#))
+        };
+        let e = icon(r#""calc.svg""#).err().unwrap();
+        assert_eq!(e, "`languages[0]` (*.calc): no icon calc.svg");
+        let e = icon("7").err().unwrap();
+        assert_eq!(e, "`languages[0]` (*.calc): `icon` is no string");
+        std::fs::write(d.join("calc.svg"), "").unwrap();
+        let m = icon(r#""calc.svg""#).unwrap().unwrap();
+        assert_eq!(m.languages[0].icon.as_deref(), Some("calc.svg"));
         let e = read(r#"{"languages":{"*.calc":"./calc"}}"#).err().unwrap();
         assert!(e.starts_with("`languages` must be an array of"), "{e}");
     }

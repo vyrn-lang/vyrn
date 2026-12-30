@@ -187,14 +187,8 @@ fn files_json(project: &Project) -> String {
         let editing = id.as_deref().and_then(|id| configuration(&editor, id));
         let name = id.and_then(|id| language_name(&editor, &id));
         let icon = own.and_then(|(dir, l)| {
-            let icon = normalize(&format!("{dir}/{}", l.icon?))
-                .trim_start_matches('/')
-                .to_string();
-            project
-                .files
-                .iter()
-                .any(|(p, _)| *p == icon)
-                .then_some(icon)
+            let icon = normalize(&format!("{dir}/{}", l.icon?));
+            Some(icon.trim_start_matches('/').to_string())
         });
         format!(
             "{}:{{\"kind\":\"{kind}\",\"name\":{},\"icon\":{},\"editing\":{}}}",
