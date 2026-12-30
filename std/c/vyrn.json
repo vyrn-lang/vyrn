@@ -1,5 +1,8 @@
 {
     "c": {
-        "sqlite": { "headers": ["sqlite.h"], "include": ["."], "sources": ["sqlite.c"], "link": ["sqlite3"] }
+        "sqlite": {
+            "headers": ["sqlite.h"], "include": ["."], "sources": ["sqlite.c"], "link": ["sqlite3"],
+            "on": { "windows": { "link": ["winsqlite3"] } }
+        }
     }
 }

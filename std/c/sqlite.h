@@ -3,7 +3,12 @@
 #ifndef VYRN_SQLITE_H
 #define VYRN_SQLITE_H
 
+#ifdef _WIN32
+/* The SQLite that Windows itself holds. */
+#include <winsqlite/winsqlite3.h>
+#else
 #include <sqlite3.h>
+#endif
 #include <stdint.h>
 
 /* Opens the database at `path` with SQLite's OPEN `flags`. */
