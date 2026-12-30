@@ -1,0 +1,2 @@
+an_integer_of_a_known_size_has_its_name.vyrn:2:31: return type mismatch: expected Int64, found String
+an_integer_of_a_known_size_has_its_name.vyrn:3:33: `y` declared Int32 but initializer is UInt8

@@ -1,5 +1,5 @@
-/// The `impl Int64` block: `Int64.parse(s)` calls its functions with no
-/// import.
+/// The home of `Int64` and of the methods of every `Int<N>`. `Int64.parse(s)`
+/// needs no import.
 
 import { assertEq } from "std/assert"
 
@@ -45,15 +45,16 @@ test "parse reads an optional minus and digits, and nothing else" {
 /// A signed 64-bit integer, whose operations are the compiler's.
 export intrinsic type Int64
 
-impl Int64 {
+/// The methods of every signed integer, each at the operand's size.
+impl<N: UInt32> Int<N> {
     /// The count of zero bits above the highest set bit; the width when `self`
     /// is 0.
-    intrinsic fn clz(self) -> Int64
+    intrinsic fn clz(self) -> Int<N>
 
     /// The count of zero bits below the lowest set bit; the width when `self`
     /// is 0.
-    intrinsic fn ctz(self) -> Int64
+    intrinsic fn ctz(self) -> Int<N>
 
     /// The count of set bits.
-    intrinsic fn popcount(self) -> Int64
+    intrinsic fn popcount(self) -> Int<N>
 }

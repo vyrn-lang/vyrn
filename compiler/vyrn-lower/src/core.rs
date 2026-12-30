@@ -1173,23 +1173,19 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
     // `vyrn check` refuses what the build would.
     let constant = |e: &Expr| -> Option<Rule> {
         use vyrn_frontend::checker::{int_literal_value, literal_value, misfit};
-        let sized = |e: &Expr| match resolved(e)? {
-            Type::IntN { bits, signed } => Some((bits, signed)),
-            _ => None,
+        let fault = |kind, v, e: &Expr| match resolved(e)? {
+            Type::IntN { bits, signed } => misfit(kind, v, bits, signed),
+            // Every size holds what 8 bits do.
+            ty => misfit(kind, v, 8, ty.open_int()?).map(|_| rule!(LiteralOpenMisfit, kind, v, ty)),
         };
         match e {
-            Expr::Int(n, _) => {
-                sized(e).and_then(|(b, s)| misfit("integer", literal_value(*n), b, s))
-            }
+            Expr::Int(n, _) => fault("integer", literal_value(*n), e),
             Expr::Unary {
                 op: vyrn_frontend::ast::UnOp::Neg,
                 expr,
                 ..
-            } if matches!(**expr, Expr::Int(_, _)) => {
-                let v = int_literal_value(e)?;
-                sized(e).and_then(|(b, s)| misfit("integer", v, b, s))
-            }
-            Expr::Byte(v, _) => sized(e).and_then(|(b, s)| misfit("byte", i128::from(*v), b, s)),
+            } if matches!(**expr, Expr::Int(_, _)) => fault("integer", int_literal_value(e)?, e),
+            Expr::Byte(v, _) => fault("byte", i128::from(*v), e),
             Expr::Binary {
                 op: BinOp::Match,
                 rhs,
@@ -1212,7 +1208,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
             Expr::Binary { lhs, rhs, .. } => {
                 [(lhs, rhs), (rhs, lhs)].into_iter().find_map(|(l, o)| {
                     let v = int_literal_value(l).filter(|_| resolved(l) == Some(Type::Int))?;
-                    sized(o).and_then(|(b, s)| misfit("integer", v, b, s))
+                    fault("integer", v, o)
                 })
             }
             Expr::ArrayLit { elems, .. } => {
@@ -1809,7 +1805,13 @@ fn seeded<'a>(
             let mut promises = Vec::new();
             for (k, p) in f.params.iter().enumerate() {
                 let atoms: Vec<_> = match atoms.next_if(|(j, _)| *j == k) {
-                    Some((_, atoms)) => atoms.into_iter().filter_map(|a| a.with(&param)).collect(),
+                    Some((_, atoms)) => (atoms.into_iter())
+                        .filter_map(|a| a.with(&param))
+                        .map(|mut a| {
+                            a.instance(&subst);
+                            a
+                        })
+                        .collect(),
                     None => Vec::new(),
                 };
                 let facts: Vec<_> = (facts.iter().filter(|r| r.param == k))
@@ -1871,6 +1873,9 @@ fn seeded<'a>(
                     &func,
                 )
                 .unwrap_or(None);
+                if let Some(e) = &mut b.body.ensures {
+                    e.instance(&subst);
+                }
                 let mut post = quantified(program, b.proto.types(), f);
                 b.instance(&mut post);
                 b.body.post = post;
@@ -11155,10 +11160,11 @@ impl<'a> Builder<'a> {
         self.frame.after.extend(temps_to_drop);
         // `Int32(n)` and its siblings convert between scalars. The operand is
         // read above like any argument, so the keying and drains stay.
-        if let (Some(to), [(Arg::Val(v), _)]) = (
-            vyrn_frontend::types::numeric_conv_target(name),
-            vs.as_slice(),
-        ) {
+        let to = match vyrn_frontend::types::converts_open(name) {
+            true => ret.clone(),
+            false => vyrn_frontend::types::numeric_conv_target(name),
+        };
+        if let (Some(to), [(Arg::Val(v), _)]) = (to, vs.as_slice()) {
             return Ok(Rhs::Prim(Op::Conv(to), vec![v.clone()], ret));
         }
         // A method is a call after dispatch, and so is a role's row on a type

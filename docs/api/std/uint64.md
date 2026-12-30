@@ -1,29 +1,30 @@
 # std/uint64
 
-The home of `UInt64`: its builtin methods, which the machine supplies.
+The home of `UInt64` and of the methods of every `UInt<N>`, which the machine
+supplies.
 
-## UInt64.clz
+## UIntN.clz
 
 ```vyrn
-fn UInt64.clz(self: UInt64) -> UInt64
+fn UInt<N>.clz<N: UInt32>(self: UInt<N>) -> UInt<N>
 ```
 
 The count of zero bits above the highest set bit; the width when `self`
 is 0.
 
-## UInt64.ctz
+## UIntN.ctz
 
 ```vyrn
-fn UInt64.ctz(self: UInt64) -> UInt64
+fn UInt<N>.ctz<N: UInt32>(self: UInt<N>) -> UInt<N>
 ```
 
 The count of zero bits below the lowest set bit; the width when `self`
 is 0.
 
-## UInt64.popcount
+## UIntN.popcount
 
 ```vyrn
-fn UInt64.popcount(self: UInt64) -> UInt64
+fn UInt<N>.popcount<N: UInt32>(self: UInt<N>) -> UInt<N>
 ```
 
 The count of set bits.

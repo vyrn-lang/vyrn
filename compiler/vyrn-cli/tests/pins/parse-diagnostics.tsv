@@ -506,6 +506,7 @@ compiler/vyrn-cli/tests/check/a_quantifier_s_own_name_hides_a_held_value_is_refu
 compiler/vyrn-cli/tests/check/a_quantifier_states_what_no_element_is.vyrn	0	cbf29ce484222325	20	20	5b7ee80c6029db8a
 compiler/vyrn-cli/tests/check/a_read_after_a_pop_breaks_a_parameter_index.vyrn	0	cbf29ce484222325	20	18	af9265a10c2e7103
 compiler/vyrn-cli/tests/check/a_rebuilt_receiver_keeps_its_alias.vyrn	0	cbf29ce484222325	20	17	d33dde3d55c9fd79
+compiler/vyrn-cli/tests/check/a_record_built_from_values_takes_no_type_arguments.vyrn	0	cbf29ce484222325	20	17	064c8bac512be36b
 compiler/vyrn-cli/tests/check/a_record_by_position_takes_each_open_field.vyrn	0	cbf29ce484222325	20	20	0fd6bafb4dea2d93
 compiler/vyrn-cli/tests/check/a_record_field_is_declared_once.vyrn	0	cbf29ce484222325	20	20	5cf6880cdae0bcb6
 compiler/vyrn-cli/tests/check/a_record_field_of_a_string_or_an_array_proves_its_reads.vyrn	0	cbf29ce484222325	20	19	bec727f76380e476
@@ -653,6 +654,7 @@ compiler/vyrn-cli/tests/check/a_turn_replaces_no_claimed_string.vyrn	0	cbf29ce48
 compiler/vyrn-cli/tests/check/a_type_cannot_take_the_name_of_a_built_in_type.vyrn	0	cbf29ce484222325	20	19	690ce0086def4bbd
 compiler/vyrn-cli/tests/check/a_type_cannot_take_the_name_of_option.vyrn	0	cbf29ce484222325	20	19	d2cfd41390794dc9
 compiler/vyrn-cli/tests/check/a_type_may_follow_a_projection_in_an_impl.vyrn	0	cbf29ce484222325	20	20	14f43931a02a19d0
+compiler/vyrn-cli/tests/check/a_type_named_int_is_the_programs_own.vyrn	0	cbf29ce484222325	20	16	42a1042af326dfd8
 compiler/vyrn-cli/tests/check/a_type_over_a_nat_exists_only_in_proofs.vyrn	0	cbf29ce484222325	20	18	2648fe5d245fe3ce
 compiler/vyrn-cli/tests/check/a_type_parameter_calls_its_bounds_members.vyrn	0	cbf29ce484222325	20	14	8752e5a20bcdb28a
 compiler/vyrn-cli/tests/check/a_type_parameter_takes_no_type_arguments.vyrn	1	9388477c56da98fc	20	20	2f1c8731f9375f13
@@ -856,6 +858,9 @@ compiler/vyrn-cli/tests/check/an_insert_proves_a_map_key_and_keeps_the_others.vy
 compiler/vyrn-cli/tests/check/an_insertion_sort_that_drops_a_value_is_no_permutation.vyrn	0	cbf29ce484222325	20	16	b41ea40dd442ffa3
 compiler/vyrn-cli/tests/check/an_insertion_sort_with_its_comparison_swapped_is_not_sorted.vyrn	0	cbf29ce484222325	20	17	d6ee6c8858c98b3b
 compiler/vyrn-cli/tests/check/an_int64s_hash_respects_its_eq.vyrn	0	cbf29ce484222325	20	18	c359afe355b3dad9
+compiler/vyrn-cli/tests/check/an_integer_has_8_16_32_or_64_bits.vyrn	0	cbf29ce484222325	20	17	ccdc7ea346c12ea5
+compiler/vyrn-cli/tests/check/an_integer_literal_fits_every_size.vyrn	0	cbf29ce484222325	20	12	73718b6a59a67b5a
+compiler/vyrn-cli/tests/check/an_integer_of_a_known_size_has_its_name.vyrn	0	cbf29ce484222325	20	15	2c7a2c4f4512bb1c
 compiler/vyrn-cli/tests/check/an_interpolated_island_is_checked_at_run_time.vyrn	0	cbf29ce484222325	20	15	29cf8cff8a03b3bb
 compiler/vyrn-cli/tests/check/an_interpolation_into_a_lookaround_type_has_a_witness.vyrn	0	cbf29ce484222325	20	19	375ab438bd5f6be0
 compiler/vyrn-cli/tests/check/an_intrinsic_outside_std_is_refused.vyrn	0	cbf29ce484222325	20	16	29f191a0ff603275
@@ -2124,6 +2129,7 @@ examples/inlinewhere.vyrn	0	cbf29ce484222325	20	17	cf14568dbcb19bc1
 examples/inplace.vyrn	0	cbf29ce484222325	20	17	508bdd8b577db53d
 examples/input.vyrn	0	cbf29ce484222325	20	18	395a3f52a1152a36
 examples/intkeys.vyrn	0	cbf29ce484222325	20	17	ff2da1ccdf46b1d6
+examples/intsizes.vyrn	0	cbf29ce484222325	20	16	f4f2f58516352b59
 examples/isort.vyrn	0	cbf29ce484222325	20	19	8ee4b4d8895b0750
 examples/jchain.vyrn	0	cbf29ce484222325	20	19	bf810375c8d85dac
 examples/jsonbytes.vyrn	0	cbf29ce484222325	20	18	0b335cbe1fc685c3
@@ -2615,7 +2621,7 @@ std/attr.vyrn	0	cbf29ce484222325	20	18	35ad145efe89ff57
 std/bench.vyrn	0	cbf29ce484222325	20	17	3c663da38e8df484
 std/bigint.vyrn	0	cbf29ce484222325	20	17	9493ce91d3e2573b
 std/bodymodel.vyrn	0	cbf29ce484222325	20	19	cd42ca653624716c
-std/builtins.vyrn	0	cbf29ce484222325	20	20	95bcbad80d16ba80
+std/builtins.vyrn	0	cbf29ce484222325	20	19	6b657973e4359101
 std/c.vyrn	0	cbf29ce484222325	20	16	bb16666a4ef82b10
 std/cli.vyrn	0	cbf29ce484222325	20	18	061094aef0d0619f
 std/code.vyrn	0	cbf29ce484222325	20	17	986b0b90fcea1b34
@@ -2666,8 +2672,8 @@ std/i18n.vyrn	0	cbf29ce484222325	20	17	279d0aa4538c1862
 std/icons.vyrn	0	cbf29ce484222325	20	16	f0aabade1c077faf
 std/imports.vyrn	0	cbf29ce484222325	20	19	9d5653c44237b700
 std/inline.vyrn	0	cbf29ce484222325	20	19	ce4da29b5aed3d89
-std/int32.vyrn	0	cbf29ce484222325	20	16	d9f4da5b7dfeb7d7
-std/int64.vyrn	0	cbf29ce484222325	20	19	438a55860f5a5056
+std/int32.vyrn	0	cbf29ce484222325	20	15	894e8bd6ead50a0c
+std/int64.vyrn	0	cbf29ce484222325	20	17	d61fbc0ad9bc9830
 std/io.vyrn	0	cbf29ce484222325	20	13	b9e2a7cd37b255ab
 std/json.vyrn	0	cbf29ce484222325	20	18	1a71b7dbe29a117c
 std/json5.vyrn	0	cbf29ce484222325	20	16	855bedf31ee28470
@@ -2731,8 +2737,8 @@ std/tw.vyrn	0	cbf29ce484222325	20	15	befbd3b7de44ddf5
 std/ui.editor.vyrn	0	cbf29ce484222325	20	14	2e9a6a0cfcd0a738
 std/ui.vyrn	0	cbf29ce484222325	20	19	d212db7f9b19f4b8
 std/uikit.vyrn	0	cbf29ce484222325	20	18	42801476796dfc37
-std/uint32.vyrn	0	cbf29ce484222325	20	16	222440e8aa692d75
-std/uint64.vyrn	0	cbf29ce484222325	20	16	e41e5cb8a72265bb
+std/uint32.vyrn	0	cbf29ce484222325	20	15	2ee2dd4d054cfa03
+std/uint64.vyrn	0	cbf29ce484222325	20	14	bb84b6594927b2b5
 std/uuid.vyrn	0	cbf29ce484222325	20	15	d527814f289f831e
 std/viewstate.vyrn	0	cbf29ce484222325	20	19	3609487e4ba5a629
 std/von.vyrn	0	cbf29ce484222325	20	16	65a5f48a0962d6ae

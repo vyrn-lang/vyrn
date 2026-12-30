@@ -1,0 +1,2 @@
+a_type_named_int_is_the_programs_own.vyrn:18:9: `wrong` declared Int<3> but initializer is Int<2>
+a_type_named_int_is_the_programs_own.vyrn:19:9: `machine` declared Int<8> but initializer is Int64

@@ -392,10 +392,10 @@ rules! {
         "`{ty}`'s field `{field}` is private to the module that declares \
         `{ty}`, so this module cannot {verb} it: mark the field `export`, or \
         call a function `{ty}`'s module exports";
-    ImplHeadCollides { head, prev, prev_line, key, protocol }
+    ImplHeadCollides { head, prev, prev_line, whole, protocol }
         "`{head}` collides with `{prev}` (line {prev_line}): a call picks an impl of `{protocol}` \
         by the type constructor, and by the operand where the protocol lets it differ, \
-        and the two answer one call; write one generic impl (`impl<T> {protocol} for {key}<T>`) to \
+        and the two answer one call; write one generic impl (`{whole}`) to \
         cover every instantiation";
     ImplUnsupported { protocol, ty, why } "`impl {protocol} for {ty}` is not supported: {why}";
     NoMain {} "no `main` function found";
@@ -772,6 +772,7 @@ rules! {
     MatchOperands { l, r } "`=~` needs a String and a pattern, found {l} and {r}";
     LaneType { what, lane, t } "{what} takes {lane} lanes, found {t}";
     LaneCount { what, lanes, got } "`{what}(..)` takes {lanes} lanes, got {got}";
+    IntSize { ty } "`{ty}` is no integer type: an integer has 8, 16, 32 or 64 bits";
     VectorShape { ty }
         "`{ty}` is no vector: the lanes of a vector are numbers that fill 16, 32 or 64 bytes \
         together, such as `Simd<Float32, 4>`, and a mask `Simd<Bool, N>` has 2, 4, 8, 16, 32 or \
@@ -1944,6 +1945,9 @@ rules! {
     LambdaFallsThrough { owes } "this lambda must return {owes} on all paths";
     LiteralMisfit { kind, v, ty, range }
         "{kind} literal {v} does not fit {ty} (its range is {range})";
+    LiteralOpenMisfit { kind, v, ty }
+        "{kind} literal {v} does not fit {ty} at every size: it must fit 8 bits, the smallest"
+        fix "write `{ty}({v})`, which keeps the low bits";
     ShiftOutOfRange { amt, bits }
         "shift amount {amt} is out of range for a {bits}-bit value (valid range is 0..{bits})";
     InvalidRegex { pat, err } "invalid regex `{pat}`: {err}";
@@ -1978,6 +1982,9 @@ rules! {
     FieldSetTwice { field } "field `{field}` set twice";
     MissingField { field, name } "missing field `{field}` for `{name}`";
     CallArity { shown, want, got } "`{shown}` expects {want} argument(s), got {got}";
+    RecordTypeArgs { name }
+        "a record built from its values takes no type arguments, and `{name}` has some"
+        fix "write the type where the value goes: `let x: {name}<..> = {name}(..)`";
     DefaultBeforeRequired { name, later }
         "`{name}` has a default and `{later}` after it has none: a call leaves out its last \
         arguments, so a parameter after one with a default has a default too";

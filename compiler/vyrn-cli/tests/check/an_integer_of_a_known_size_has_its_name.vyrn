@@ -1,0 +1,5 @@
+// `Int<64>` is `Int64`, and a message says the name.
+fn said() -> Int<64> { return "a" }
+fn b(x: UInt<8>) -> Int64 { let y: Int<32> = x
+    return 0 }
+fn main() -> Int64 { return 0 }

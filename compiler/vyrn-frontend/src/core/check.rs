@@ -1363,6 +1363,14 @@ impl Atom {
         })
     }
 
+    /// The atom in an instance of its function: an `Int<N>` at the size `subst`
+    /// gives.
+    pub fn instance(&mut self, subst: &std::collections::HashMap<String, crate::ast::Bound>) {
+        if self.ty.open_int().is_some() {
+            self.ty = crate::types::substitute(&self.ty, subst);
+        }
+    }
+
     /// Whether an operand of the atom reads the name `n`.
     pub fn reads(&self, n: Name) -> bool {
         [&self.l, &self.r]
@@ -2538,7 +2546,7 @@ fn same(of: Of, e: &Expr, neg: bool, decls: &dyn Decls) -> Option<Opaque> {
         };
         let (j, ty) = sibling(of, name, old).ok()?;
         let t = crate::types::resolve(ty, decls);
-        let scalar = crate::validate::width(&t).is_some() || t.is_seq();
+        let scalar = t.is_integral() || t.is_seq();
         (!scalar).then(|| Term::Side(one(j)))
     };
     Some(eq(whole(lhs)?, whole(rhs)?))
@@ -2635,6 +2643,17 @@ impl Ensures {
             says,
             line,
         }))
+    }
+
+    /// The clause in an instance of its function ([`Atom::instance`]).
+    pub fn instance(&mut self, subst: &std::collections::HashMap<String, crate::ast::Bound>) {
+        let guarded =
+            (self.guarded.iter_mut()).flat_map(|(when, then)| when.iter_mut().chain(then));
+        (self.atoms.iter_mut())
+            .chain(self.or.iter_mut().flatten())
+            .chain(&mut self.payload)
+            .chain(guarded)
+            .for_each(|a| a.instance(subst));
     }
 
     /// The bounded quantifiers of `f`'s result clause, numbered as its
@@ -4000,7 +4019,7 @@ fn payload(
     let at = (vs.iter().find(|v| v.name == *c))
         .and_then(|v| v.payload.get(usize::try_from(*i).ok()?))
         .map(|p| crate::types::resolve(p, decls));
-    match at.filter(|p| name == "value" && crate::validate::width(p).is_some()) {
+    match at.filter(|p| name == "value" && p.is_integral()) {
         Some(p) => Ok((
             Operand {
                 of: Val::Name(Name(0)),
@@ -4025,9 +4044,9 @@ fn read(
         let of = Val::Lit(Lit::Int(n.filter(|_| !old).ok_or_else(form)?));
         Ok((Operand { of, part: None }, None))
     };
-    let integer = |t: Type| match crate::validate::width(&t) {
-        Some(_) => Ok(t),
-        None => Err(form()),
+    let integer = |t: Type| match t.is_integral() {
+        true => Ok(t),
+        false => Err(form()),
     };
     let (name, part) = match e {
         Expr::Int(n, _) => return lit(Some(*n)),
