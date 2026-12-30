@@ -47,7 +47,7 @@
     "body": [
       "impl ${1:Protocol} for ${2:Type} {",
       "    fn ${3:method}(self) -> ${4:String} {",
-      "        ${0:return str(self)}",
+      "        ${0:return \"${2:Type}\"}",
       "    }",
       "}"
     ],
@@ -84,7 +84,7 @@
     "prefix": "bench",
     "body": [
       "bench \"${1:name}\" {",
-      "    ${0:blackBox($2)}",
+      "    let ${2:result} = blackBox(${0:work()})",
       "}"
     ],
     "description": "A bench block: blackBox the work, run with `vyrn bench`"
