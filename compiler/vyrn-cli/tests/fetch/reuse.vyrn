@@ -20,6 +20,8 @@ fn main() -> Int64 {
     print(await ask("GET", "/b c?d#e"))
     print(await ask("HEAD", "/head"))
     print(await ask("GET", "/chunks"))
+    // A connection that waited a while is still open.
+    await sleep(20)
     print(await ask("GET", "/lines"))
     print(await ask("GET", "/early"))
     // The server closes after this one, and the next request finds that out.
