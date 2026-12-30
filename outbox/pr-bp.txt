@@ -1,0 +1,25 @@
+kind: pr
+head: breakpoint-before-its-answer
+base: main
+title: fix(debugger): a breakpoint holds before the editor hears that it is set
+
+## What changed
+
+`vyrn debug` answered `setBreakpoints` and then told the engine to look. A request that reached the line in between ran past the breakpoint. The engine is now told first.
+
+CI lost this race once, on PR 599: `a_server_stops_in_the_request_a_breakpoint_is_set_for` saw the server answer 200 with no stop.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| the test, with 300 ms between the two calls | fails with CI's message | the order is gone |
+| the test as written, 25 runs here | 25 passed | not repeated |
+
+No pin, wasm or std changes.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] the debugger tests and the source pins, 35 passed
+- [ ] the workspace suite: left to this PR's CI
