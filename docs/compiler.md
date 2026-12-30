@@ -930,13 +930,15 @@ no run. The bodies are emitted on many threads, and a translation waits for the
 merge: the emitter leaves a hole for the bytes and their size
 (`Const::Translated`), and `Made::translation` fills it once per translator and
 code. `--set name,..` gives a build names a translator reads in
-`CheckedCode.settings`.
+`CheckedCode.settings`. Its answer states each it reads (`Translation.reading`), and the
+build refuses any other name.
 
 Two sides refuse. The compiler refuses what no `CheckedCode` holds: a value that is no
 integer, `Bool`, `Float32` or `read` array or record of them, a call it cannot
 resolve, and allocation. The translator refuses what its target cannot do, as
 `refused(at, line, has)`, and the compiler prints that at the user's line with the
-calls that lead there. Only the emitter knows which function a call hands on, so
+calls that lead there. A translator that fails itself is named with the function it was
+given. Only the emitter knows which function a call hands on, so
 `vyrn check` emits a program with a `main` that calls `translated`. A library with
 none and the editor show no such refusal.
 

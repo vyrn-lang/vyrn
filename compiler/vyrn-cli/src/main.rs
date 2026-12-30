@@ -900,6 +900,8 @@ struct Project {
     json: Option<std::cell::RefCell<Vec<String>>>,
     /// The names `--set` gives this build, which a translator reads.
     settings: Vec<String>,
+    /// The settings the translators this project ran say they read.
+    read: std::cell::RefCell<std::collections::BTreeSet<String>>,
 }
 
 impl Project {
@@ -914,15 +916,16 @@ impl Project {
         let (engine, root) = (engine(), dos_to_slash(root));
         compile(&|with, fns| {
             let linker = (root.as_str(), &self.opts, &self.resolver as _);
-            let settings = &self.settings;
-            vyrn_frontend::gen::translate(
+            let made = vyrn_frontend::gen::translate(
                 program,
                 with,
                 fns,
-                settings,
+                &self.settings,
                 Some(&*engine),
                 Some(linker),
-            )
+            )?;
+            (self.read.borrow_mut()).extend(made.reads.iter().cloned());
+            Ok(made)
         })
     }
 
@@ -933,9 +936,21 @@ impl Project {
         program: &vyrn_frontend::ast::Program,
         world: std::sync::Arc<vyrn_lower::World>,
     ) -> Result<Vec<u8>, String> {
-        self.translating(root, program, |t| {
+        let made = self.translating(root, program, |t| {
             vyrn_codegen::direct::compile(program, world, t)
-        })
+        })?;
+        let read = self.read.borrow();
+        let Some(unread) = self.settings.iter().find(|s| !read.contains(*s)) else {
+            return Ok(made);
+        };
+        let known: Vec<String> = read.iter().map(|s| format!("`{s}`")).collect();
+        let known = match known.is_empty() {
+            true => String::new(),
+            false => format!(", only {}", known.join(", ")),
+        };
+        Err(format!(
+            "the program's translators read no setting `{unread}`{known}"
+        ))
     }
 
     /// The project that governs `file`'s directory, or the working directory's
@@ -991,6 +1006,7 @@ impl Project {
             flags,
             json: None,
             settings: Vec::new(),
+            read: Default::default(),
         })
     }
 

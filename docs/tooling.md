@@ -359,7 +359,8 @@ imported file. A round is kept only if the diagnostic count falls.
 With `--target wasm` (or `wasm32-wasi`), writes the module (default
 `<stem>.wasm`). It needs no LLVM, clang or sysroot.
 
-`--set name,..` gives the build names that a translator of `std/fncode` reads.
+`--set name,..` gives the build names that a translator of `std/fncode` reads. A name
+no translator of the program states with `reading` is refused.
 `std/spirv` reads `native-float`. A kernel of `Float32` gives the CPU's bits, NaN
 payloads aside, and runs only where the driver promises to keep subnormals, to
 round to nearest even and to keep signed zeros, infinities and NaN. NVIDIA's 610.88

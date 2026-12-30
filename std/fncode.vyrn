@@ -128,6 +128,14 @@ export type CheckedCode = { export fns: Array<Func>, export settings: Array<Stri
 /// What a translator answers.
 export type Translation = { export text: String }
 
+impl Translation {
+    /// The answer, and that the translator reads `setting`. `vyrn build --set` refuses a name no
+    /// translator of the program states.
+    fn reading(self, setting: String) -> Translation {
+        return Translation { text: "\{self.text} \{setting}" }
+    }
+}
+
 /// The bytes the translator `with` makes of `f`'s checked code while the program compiles.
 /// `with` is an exported `gen fn`, given by its name. If it refuses `f`, or `f` is a function no
 /// `CheckedCode` holds, the program does not compile.

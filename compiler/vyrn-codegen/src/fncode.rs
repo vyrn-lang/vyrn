@@ -1463,7 +1463,9 @@ impl Code {
     /// The sentence of a translator that does not answer.
     pub fn refused(&self, why: Untranslated) -> String {
         let (to, line, has) = match why {
-            Untranslated::Failed(why) => return why,
+            Untranslated::Failed { with, why } => {
+                return format!("the translator `{with}` failed on {}: {why}", self.what)
+            }
             Untranslated::Has { at, line, has } => (at, line, has),
         };
         let mut path = Vec::new();

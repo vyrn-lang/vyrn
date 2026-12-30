@@ -1371,8 +1371,16 @@ fn answer(
 pub enum Untranslated {
     /// It refuses what function `at` of the code has at `line`, or as a whole if that is 0.
     Has { at: usize, line: usize, has: String },
-    /// It did not run.
-    Failed(String),
+    /// The translator `with` ended with no answer.
+    Failed { with: String, why: String },
+}
+
+/// What a translator of `std/fncode` answers.
+#[derive(Debug, Clone, Default)]
+pub struct Translated {
+    pub bytes: Vec<u8>,
+    /// The settings the translator says it reads.
+    pub reads: Vec<String>,
 }
 
 /// The bytes the translator `program` links as `with` makes of the functions `fns`, an array
@@ -1389,11 +1397,15 @@ pub fn translate(
     settings: &[String],
     engine: Option<&GenEngine>,
     linker: Option<crate::symbols::Linker<'_>>,
-) -> Result<Vec<u8>, Untranslated> {
+) -> Result<Translated, Untranslated> {
     let list = |elems| Expr::ArrayLit {
         id: crate::ast::Id::NEW,
         elems,
         line: 0,
+    };
+    let failed = |why| Untranslated::Failed {
+        with: declared(program, with).1.to_string(),
+        why,
     };
     let set = list(settings.iter().map(|s| Expr::str(s.clone())).collect());
     let code = Expr::StructLit {
@@ -1403,10 +1415,10 @@ pub fn translate(
         line: 0,
     };
     let text = answer(program, with, &code, true, engine, linker).map_err(|f| match f {
-        Unanswered::Refused(d) => Untranslated::Failed(d.render()),
-        Unanswered::Failed(why) => Untranslated::Failed(why),
+        Unanswered::Refused(d) => failed(d.render()),
+        Unanswered::Failed(why) => failed(why),
     })?;
-    let bad = || Untranslated::Failed(format!("the translator `{with}` answered `{text}`"));
+    let bad = || failed(format!("it answered `{text}`"));
     let number = |s: Option<&str>| s.and_then(|s| s.parse().ok()).ok_or_else(bad);
     if let Some(refusal) = text.strip_prefix('-') {
         let mut parts = refusal.splitn(3, ' ');
@@ -1414,11 +1426,14 @@ pub fn translate(
         let has = parts.next().ok_or_else(bad)?.to_string();
         return Err(Untranslated::Has { at, line, has });
     }
-    let hex = text.strip_prefix('+').ok_or_else(bad)?.as_bytes();
+    let mut words = text.strip_prefix('+').ok_or_else(bad)?.split(' ');
+    let hex = words.next().unwrap_or_default().as_bytes();
     let digit = |b: u8| char::from(b).to_digit(16).ok_or_else(bad);
-    hex.chunks(2)
-        .map(|c| Ok((digit(c[0])? << 4 | digit(*c.get(1).ok_or_else(bad)?)?) as u8))
-        .collect()
+    let byte = |c: &[u8]| Ok((digit(c[0])? << 4 | digit(*c.get(1).ok_or_else(bad)?)?) as u8);
+    Ok(Translated {
+        bytes: hex.chunks(2).map(byte).collect::<Result<_, _>>()?,
+        reads: words.map(str::to_string).collect(),
+    })
 }
 
 /// The module key and the declared name of the generator `program` links as

@@ -203,6 +203,27 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
 }
 
 #[test]
+fn a_setting_no_translator_reads_is_refused() {
+    let dir = scratch("gpu-settings");
+    let out = dir.join("fills.wasm");
+    for (set, says) in [
+        ("native-float", ""),
+        (
+            "native-float,native-flot",
+            "error: the program's translators read no setting `native-flot`, only `native-float`\n",
+        ),
+    ] {
+        let _ = std::fs::remove_file(&out);
+        let built = (vyrn().args(["build", "--target", "wasm", "--set", set, "-o"]))
+            .args([&out, &program("fills.vyrn")])
+            .output()
+            .expect("vyrn build");
+        assert_eq!(norm(&built.stderr), says, "{set}");
+        assert_eq!(out.exists(), says.is_empty(), "{set}");
+    }
+}
+
+#[test]
 fn only_a_native_module_takes_a_device_that_lacks_a_float_control() {
     let dir = scratch("gpu-native");
     let lacks = [

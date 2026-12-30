@@ -2589,7 +2589,8 @@ impl Made<'_> {
         if let Some(made) = self.translated.get(&key) {
             return Ok(made.clone());
         }
-        let made = Arc::new((self.translate)(with, &lit).map_err(|e| code.refused(e))?);
+        let made = (self.translate)(with, &lit).map_err(|e| code.refused(e))?;
+        let made = Arc::new(made.bytes);
         self.translated.insert(key, made.clone());
         Ok(made)
     }
@@ -2598,17 +2599,24 @@ impl Made<'_> {
 /// Runs the translator a program names over the functions of a [`crate::fncode::Code`], while the
 /// program compiles, and returns the bytes it answers ([`vyrn_frontend::gen::translate`]).
 pub type Translate<'a> =
-    &'a dyn Fn(&str, &Expr) -> Result<Vec<u8>, vyrn_frontend::gen::Untranslated>;
+    &'a dyn Fn(
+        &str,
+        &Expr,
+    ) -> Result<vyrn_frontend::gen::Translated, vyrn_frontend::gen::Untranslated>;
 
 /// The [`Translate`] of a compile that runs no generator.
 ///
 /// # Errors
 ///
 /// Always.
-pub fn no_translator(with: &str, _: &Expr) -> Result<Vec<u8>, vyrn_frontend::gen::Untranslated> {
-    Err(vyrn_frontend::gen::Untranslated::Failed(format!(
-        "nothing here runs the translator `{with}`"
-    )))
+pub fn no_translator(
+    with: &str,
+    _: &Expr,
+) -> Result<vyrn_frontend::gen::Translated, vyrn_frontend::gen::Untranslated> {
+    Err(vyrn_frontend::gen::Untranslated::Failed {
+        with: with.to_string(),
+        why: "nothing here runs it".to_string(),
+    })
 }
 
 impl<'a> Cx<'a> {

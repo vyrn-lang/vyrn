@@ -1180,7 +1180,7 @@ fn module(code: CheckedCode, floats: Bool) -> Translation {
             out.push(UInt8(w >> i * 8 & 255))
         }
     }
-    return translation(out)
+    return translation(out).reading(NATIVE())
 }
 
 /// The module of a kernel of integers and `Bool`. One with a `Float32` is refused.
