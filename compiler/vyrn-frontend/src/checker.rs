@@ -4135,16 +4135,19 @@ impl<'a> Checker<'a> {
             let name = DeclName(&t.name);
             self.ensure_type_exists(&t.base, t.line)?;
             // `ctor::name_unions` wrote every other alias of an alias out.
-            let base = crate::types::decl_name(&t.base).and_then(|n| self.decl(n));
-            return Err(match base {
-                Some(d) if d.predicate.is_some() && d.members.is_empty() => {
-                    cerr!(t.line, AliasOfRule, name, base = DeclName(&d.name))
+            let mut chain = vec![t];
+            while let Some(d) =
+                crate::types::decl_name(&chain[chain.len() - 1].base).and_then(|n| self.decl(n))
+            {
+                if chain.iter().any(|c| c.name == d.name) {
+                    return Err(cerr!(t.line, AliasLoop, name));
                 }
-                Some(d) if crate::types::decl_name(&d.base).is_some() => {
-                    cerr!(t.line, AliasLoop, name)
+                if d.predicate.is_some() && d.members.is_empty() {
+                    return Err(cerr!(t.line, AliasOfRule, name, base = DeclName(&d.name)));
                 }
-                _ => cerr!(t.line, ValidatedBaseNotScalar, name),
-            });
+                chain.push(d);
+            }
+            return Err(cerr!(t.line, ValidatedBaseNotScalar, name));
         }
         // A refinement sees `value` at the base type.
         self.check_predicate(
