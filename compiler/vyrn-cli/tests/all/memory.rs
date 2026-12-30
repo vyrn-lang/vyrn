@@ -534,6 +534,14 @@ const ROWS: &[Row] = &[
               19.48 MB peak before, 3.26 MB after",
     },
     Row {
+        export: "mapChurn",
+        today: Shape::Steady,
+        why: "A removal leaves a hole in the map's columns. The one that makes the holes \
+              outnumber the entries closes them, and so does an insert that finds no free \
+              position. If neither did, a map of 20 entries would double for as long as keys \
+              come and go",
+    },
+    Row {
         export: "argsBlock",
         today: Shape::Steady,
         why: "`args()` handed back an array whose data pointer was `ptrs + 4` — an address \
@@ -1017,6 +1025,20 @@ export extern fn mapRemoveEntry() {{
     }}
     seen = seen + m.length
     drop m
+}}
+
+/// A map that outlives the call and takes a new key for each one it gives up, so
+/// it holds 20 entries after 100 removals a call.
+let mut churned: Map<String, String> = [:]
+let mut turns = 0
+
+export extern fn mapChurn() {{
+    for i in 0..100 {{
+        churned["key \{{turns}}"] = "value \{{turns}}"
+        churned.remove("key \{{turns - 20}}")
+        turns = turns + 1
+    }}
+    seen = seen + churned.length
 }}
 
 /// `args()` gives back a block a `drop` can reach. The array is empty here — a
