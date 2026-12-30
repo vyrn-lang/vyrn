@@ -9002,15 +9002,6 @@ impl<'p> Fn_<'_, 'p> {
             _ => {}
         }
         if verb == "push" {
-            // The block `push` left, freed after the element is stored ([`Fn_::push_elem`]).
-            let stale = b.local(ValType::I32);
-            b.ins(&Instruction::LocalGet(src));
-            b.ins(&Instruction::I32Const(0));
-            b.ins(&Instruction::LocalGet(src));
-            b.ins(&Instruction::LocalGet(to));
-            b.ins(&Instruction::I32Ne);
-            b.ins(&Instruction::Select);
-            b.ins(&Instruction::LocalSet(stale));
             let (data, last) = (b.local(ValType::I32), b.local(ValType::I64));
             arr_length(b, to);
             b.ins(&Instruction::I64Const(1));
@@ -9018,7 +9009,15 @@ impl<'p> Fn_<'_, 'p> {
             b.ins(&Instruction::LocalSet(last));
             arr_data(b, to);
             b.ins(&Instruction::LocalSet(data));
-            self.push_elem(m, b, data, last, stride, &elem, stale, operand()?, line)?;
+            self.store_elem(m, b, data, 0, last, stride as u32, &elem, operand()?, line)?;
+            // After the store, nothing reads the block the array left through the caller's
+            // header.
+            self.moved_if(b, src, to, |c, b| {
+                b.ins(&Instruction::LocalGet(src));
+                b.ins(&Instruction::Call(c.cx.rt.free));
+                Ok(())
+            })?;
+            self.core_w.pushed = Some((src, to));
         }
         b.ins(&Instruction::LocalGet(to));
         Ok(Type::array(elem))
@@ -9071,25 +9070,22 @@ impl<'p> Fn_<'_, 'p> {
         Ok(())
     }
 
-    /// Stores `push`'s element at index `last` of the grown buffer `data`, then frees
-    /// `stale`, the old buffer ([`Fn_::arr_rebuild`] says why in that order).
-    #[allow(clippy::too_many_arguments)]
-    fn push_elem(
+    /// Emits `then` for the array whose block `to` is not the block `from` it had.
+    fn moved_if(
         &mut self,
-        m: &mut Log,
         b: &mut Frame,
-        data: u32,
-        last: u32,
-        stride: i32,
-        elem: &Type,
-        stale: u32,
-        v: &Val,
-        line: usize,
+        from: u32,
+        to: u32,
+        then: impl FnOnce(&mut Self, &mut Frame) -> Result<(), String>,
     ) -> Result<(), String> {
-        self.store_elem(m, b, data, 0, last, stride as u32, elem, v, line)?;
-        // After the store, nothing reads the old buffer through the caller's header.
-        b.ins(&Instruction::LocalGet(stale));
-        b.ins(&Instruction::Call(self.cx.rt.free));
+        b.ins(&Instruction::LocalGet(from));
+        b.ins(&Instruction::LocalGet(to));
+        b.ins(&Instruction::I32Ne);
+        b.ins(&Instruction::If(BlockType::Empty));
+        self.depth += 1;
+        then(self, b)?;
+        b.ins(&Instruction::End);
+        self.depth -= 1;
         Ok(())
     }
 
@@ -12823,6 +12819,9 @@ struct Walked {
     flat: Vec<bool>,
     /// The name built in the caller's storage ([`Fn_::core_home`]).
     home: Option<Name>,
+    /// The blocks the last `push` found and left its array in, for the store that puts the
+    /// array back in the field it was taken from ([`Fn_::core_puts_back`]).
+    pushed: Option<(u32, u32)>,
 }
 
 mod slots {
@@ -13139,6 +13138,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             checks: Vec::new(),
             flat: Vec::new(),
             home: None,
+            pushed: None,
         };
         self.core_w.flat = self.core_flats();
         self.core_w.home = self.core_home();
@@ -14052,6 +14052,19 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     ..
                 } if (self.core_place(*x))
                     .is_some_and(|p| Some(p.0) == self.core_place(*t).map(|q| q.0)) => {}
+                // The array a push took out of this field: a push that did not move it leaves
+                // the field's word as it is.
+                St::Store { place, line, .. } if self.core_puts_back(ss, i) => {
+                    let Some((from, to)) = self.core_w.pushed.take() else {
+                        return internal("a push with no blocks", *line);
+                    };
+                    self.moved_if(b, from, to, |c, b| {
+                        let (_, off) = c.core_addr(m, b, place, *line)?;
+                        b.ins(&Instruction::LocalGet(to));
+                        b.ins(&Instruction::I32Store(word_at(off.unwrap_or(0))));
+                        Ok(())
+                    })?;
+                }
                 // A place with an address, for `x = v`, `r.f = v` and `a[i] = v`: the address,
                 // the old value kept aside where the row releases it, the value landed, the old
                 // value freed. A layout lands as a byte copy. A module-state String has its
@@ -19034,6 +19047,35 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
         };
         (t == v && back && self.core_rebuild(rhs)).then_some((*r, *t))
+    }
+
+    /// Whether `ss[i]` puts an `Array` back in the field a `take` left it from, right after a
+    /// push into it.
+    fn core_puts_back(&self, ss: &[St], i: usize) -> bool {
+        let body = self.body();
+        let St::Store {
+            place: place @ vyrn_frontend::core::Place::Field(..),
+            value: Val::Name(v),
+            releases: false,
+            ..
+        } = &ss[i]
+        else {
+            return false;
+        };
+        let Some(k) = i.checked_sub(drops_ahead(ss[..i].iter().rev()) + 1) else {
+            return false;
+        };
+        let St::Let(t, Rhs::Call { callee, args, .. }) = &ss[k] else {
+            return false;
+        };
+        let Some((Arg::Val(Val::Name(r)), _)) = args.first() else {
+            return false;
+        };
+        t == v
+            && callee == "@push"
+            && fixed(place)
+            && core_taken(self.one_let(*r)) == Some(place)
+            && (self.cx.resolve(&body.names[r.index()].ty).array_of()).is_some()
     }
 
     /// Whether some store writes `x` whole other than the one that puts a
