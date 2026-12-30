@@ -3398,6 +3398,18 @@ a `{ty}` a call returns must fill a position that takes it: a `let`, a `consume`
 
 [Example](../compiler/vyrn-cli/tests/check/borrow_put_into_a_constructor.vyrn)
 
+## CopyToChange
+
+`{src}.copy()` if the change is for `{s}` alone
+
+[Example](../compiler/vyrn-cli/tests/check/a_change_through_a_second_name_is_refused.vyrn)
+
+## ChangePlace
+
+change `{src}` itself if the change is meant for it
+
+[Example](../compiler/vyrn-cli/tests/check/a_change_through_a_second_name_is_refused.vyrn)
+
 ## CopyForCaller
 
 `{s}.copy()` if the caller needs its own value
@@ -3486,6 +3498,13 @@ line {here}: ... and {by} takes `{s}`, so `{s}` must be a value of its own
 - Fix: `{src}.copy()` if `{s}` should own what {by} rebuilds
 
 [Example](../compiler/vyrn-cli/tests/refusals/r26_rebuild_a_borrowed_receiver.vyrn)
+
+## WrittenAlias
+
+`{s}` is read out of `{src}` here: a place that owns it
+line {here}: ... and {by} changes `{s}`, so `{s}` must be a value of its own
+
+[Example](../compiler/vyrn-cli/tests/check/a_change_through_a_second_name_is_refused.vyrn)
 
 ## DroppedBorrow
 

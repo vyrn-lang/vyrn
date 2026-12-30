@@ -4382,6 +4382,83 @@ fn the_indices_of_a_place_run_in_order() {
     }
 }
 
+const CHANGE_HEAD: &str = r#"import { print } from "std/io"
+
+type User = { name: String, age: Int64 }
+type Team = { lead: User, rows: Array<User>, days: Array<Int64>, best: Option<User> }
+
+fn text(i: Int64) -> String { return "s\{i}" }
+fn user(i: Int64) -> User { return User(text(i), i) }
+fn team() -> Team { return Team(user(1), [user(2)], [3], Some(user(4))) }
+fn change(u: modify User) { u.name = text(9) }
+fn grow(xs: modify Array<Int64>) { let mut i = 0 while i < 50 { xs.push(i) i += 1 } }
+"#;
+
+/// Each way to change a value got out of a place: its name, the statements of
+/// `main` and what they print.
+const CHANGES: &[(&str, &str, &str)] = &[
+    (
+        "copied",
+        r#"let t = team()
+    let mut u = t.rows[0].copy()
+    u.age = 7
+    change(u)
+    let mut lead = t.lead.copy()
+    lead.name = text(8)
+    print("\{t.rows[0].name} \{t.rows[0].age} \{u.name} \{u.age} \{t.lead.name} \{lead.name}")
+    let mut days = t.days.copy()
+    grow(days)
+    days[0] = 5
+    print("\{t.days[0]} \{t.days.length} \{days[0]} \{days.length}")
+    if let Some(v) = t.best {
+        let mut u = v.copy()
+        change(u)
+        print("\{v.name} \{u.name}")
+    }"#,
+        "s2 2 s9 7 s1 s8\n3 1 5 51\ns4 s9\n",
+    ),
+    (
+        "taken",
+        r#"let mut t = team()
+    let mut u = consume t.lead
+    change(u)
+    let mut days = consume t.days
+    grow(days)
+    print("\{u.name} \{days.length} \{t.rows[0].name}")"#,
+        "s9 51 s2\n",
+    ),
+    (
+        "in place",
+        r#"let mut t = team()
+    t.rows[0].age = 7
+    change(t.rows[0])
+    grow(t.days)
+    print("\{t.rows[0].name} \{t.rows[0].age} \{t.days.length}")"#,
+        "s9 7 51\n",
+    ),
+    (
+        "numbers alone",
+        r#"let rows = [(1, 2)]
+    let mut u = rows[0]
+    u.0 = 7
+    print("\{rows[0].0} \{u.0}")"#,
+        "1 7\n",
+    ),
+];
+
+/// A change of a copy, or of a value taken out of its place, stays there, and
+/// each buffer is freed once. A change through a second name of the place is
+/// refused (`a_change_through_a_second_name_is_refused`).
+#[test]
+fn a_change_reaches_one_owner() {
+    let dir = common::scratch("one-owner");
+    for (shape, body, want) in CHANGES {
+        let source =
+            format!("{CHANGE_HEAD}\nfn main() -> Int64 {{\n    {body}\n    return 0\n}}\n");
+        prints(&dir.join("s.vyrn"), &source, shape, want);
+    }
+}
+
 /// Each value is built by a call whose closure reads the value it replaces.
 const REPLACED: &str = r#"import { print } from "std/io"
 
