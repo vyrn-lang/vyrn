@@ -1,0 +1,91 @@
+/// The main page's data, `site/home.von`, with the programs it names.
+import { von } from "std/content"
+import { document } from von("../home.von")
+import { refusedCode } from "./refusedcode"
+import { refusedLines, refusedSays } from refusedCode("../../compiler/vyrn-cli/tests/check", "main_page_")
+import { Booked, Door, HomePage, Refused, Shown } from "./shape"
+import { runBars, rustSpread } from "./bench"
+import { barsOf } from "./pictures"
+import { blockCode, blockOf, blockSource, chapterAt } from "./guide"
+import { terminalHtml } from "./code"
+import { metaOf } from "./meta"
+import { staticHref } from "std/static"
+import { Markup, TrustedMarkup } from "std/html"
+import { isSome } from "std/option"
+import { assert } from "std/assert"
+
+export fn home() -> HomePage {
+    return document()
+}
+
+/// A program as the page shows it. `says` is what the compiler prints for a refused
+/// program, otherwise what a run prints, or empty.
+export type Panel = { export file: String, export code: Markup, export says: Markup, export refused: Bool }
+
+export fn panelOf(shown: Shown) -> Panel {
+    return match shown {
+        Refused(id) => Panel {
+            file: id + ".vyrn",
+            code: TrustedMarkup(String.join(refusedLines(id), "\n")),
+            says: TrustedMarkup(terminalHtml(refusedSays(id))),
+            refused: true,
+        },
+        Booked(id) => Panel {
+            file: id + ".vyrn",
+            code: blockCode(id),
+            says: TrustedMarkup(if blockOf(id).output == "" { "" } else { terminalHtml(blockOf(id).output) }),
+            refused: false,
+        },
+    }
+}
+
+export fn doorHref(d: Door) -> String {
+    let path: String = d.path.copy()
+    let at = path.split("#")
+    return staticHref(at[0]) + (if at.length > 1 { "#" + at[1] } else { "" })
+}
+
+export fn speedBars() -> Markup {
+    return TrustedMarkup(barsOf(runBars(document().engines)))
+}
+
+/// How far one program stands from the sum.
+export fn speedSpread() -> String {
+    let spread = rustSpread()
+    return "Program by program, Vyrn takes between \{spread[0]} and \{spread[1]} the time of Rust."
+}
+
+test "every program of the main page is there, and a refused one says why" {
+    let mut all: Array<Shown> = [document().opening.copy()]
+    for p in document().points {
+        all.push(p.code.copy())
+    }
+    for s in all {
+        match s {
+            Refused(id) => {
+                assert(refusedLines(id).length > 3)
+                assert(refusedSays(id).startsWith(id + ".vyrn:"))
+            },
+            Booked(id) => {
+                assert(blockSource(id).byteLength > 0)
+            },
+        }
+    }
+}
+
+test "every door of the main page opens a page" {
+    let mut doors = document().doors.copy()
+    for p in document().points {
+        doors.push(p.more.copy())
+    }
+    for r in document().racks {
+        for d in r.items {
+            doors.push(d.copy())
+        }
+    }
+    for d in doors {
+        let path: String = d.path.copy()
+        let page = path.split("#")[0].copy()
+        assert(isSome(metaOf(page)) || isSome(chapterAt(page)))
+    }
+}
