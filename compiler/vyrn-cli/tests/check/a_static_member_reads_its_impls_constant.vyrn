@@ -1,0 +1,39 @@
+import { print } from "std/io"
+
+// `T.name()` has no argument that says which `N` or `E` the impl runs at: the
+// type `T` stands for does.
+protocol Named {
+    fn name() -> String
+}
+
+type Grid<T, N: UInt32> = { cells: Array<T> }
+
+impl Named for String {
+    fn name() -> String {
+        return "text"
+    }
+}
+
+impl<N: UInt32> Named for Int<N> {
+    fn name() -> String {
+        return "Int\{N}"
+    }
+}
+
+impl<T: Named, N: UInt32> Named for Grid<T, N> {
+    fn name() -> String {
+        return "\{N} of " + T.name()
+    }
+}
+
+fn of<T: Named>() -> String {
+    return T.name()
+}
+
+fn main() -> Int64 {
+    print(of<Int8>())
+    print(of<Int64>())
+    print(of<Grid<String, 3>>())
+    print(of<Grid<Grid<Int16, 2>, 9>>())
+    return 0
+}

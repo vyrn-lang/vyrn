@@ -4001,6 +4001,22 @@ fn a_type_parameter_calls_its_bounds_members() {
     assert_eq!((out.status.code(), err.as_ref()), (Some(14), ""));
 }
 
+/// A static member of a generic impl has no argument to solve the impl's
+/// parameters from: the type it is called on does, a constant only the body
+/// reads included.
+#[test]
+fn a_static_member_reads_its_impls_constant() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/check/a_static_member_reads_its_impls_constant.vyrn");
+    let out = vyrn().arg("run").arg(&root).output().expect("vyrn");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        said, "Int8\nInt64\n3 of text\n9 of 2 of Int16\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 /// `vyrn run root` over a std copy that holds `module` as `lib`: its exit code
 /// and standard error.
 fn std_module_run(tag: &str, module: &str, lib: &str, root: &str) -> (i32, String) {

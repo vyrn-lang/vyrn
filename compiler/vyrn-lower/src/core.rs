@@ -6692,11 +6692,29 @@ impl<'a> Builder<'a> {
         ret: Option<&Type>,
         checked: &[(String, Bound)],
     ) -> Option<Vec<(String, Bound)>> {
+        self.member_args(f, args, ret, checked, None)
+    }
+
+    /// [`Builder::impl_args`] of a static member, whose call has no receiver:
+    /// `on` is what the type it is called on fixes.
+    fn member_args<'t>(
+        &self,
+        f: &str,
+        args: impl IntoIterator<Item = Option<Cow<'t, Type>>>,
+        ret: Option<&Type>,
+        checked: &[(String, Bound)],
+        on: Option<&HashMap<String, Bound>>,
+    ) -> Option<Vec<(String, Bound)>> {
         let (_, g) = self.declared(f)?;
         if g.type_params.is_empty() {
             return Some(Vec::new());
         }
-        let subst = crate::member_args(g, args, ret, checked);
+        let mut subst = crate::member_args(g, args, ret, checked);
+        subst.extend(
+            on.into_iter()
+                .flatten()
+                .map(|(p, b)| (p.clone(), b.clone())),
+        );
         (g.type_params.iter())
             .map(|p| Some((p.name.clone(), subst.get(&p.name)?.clone())))
             .collect()
@@ -9825,10 +9843,10 @@ impl<'a> Builder<'a> {
                     }
                     let consts = solved.iter().any(|(_, a)| a.norm().is_some());
                     let fns = &self.program.functions;
-                    let callee = consts
-                        .then(|| fns.iter().find(|f| f.name == *name))
+                    let target = consts
+                        .then(|| fns.iter().find(|f| f.name == *callee))
                         .flatten();
-                    if let Some(f) = callee {
+                    if let Some(f) = target {
                         let at = |n: &String| solved.iter().find(|(p, _)| p == n);
                         let mut targs: Vec<Bound> = (f.type_params.iter())
                             .filter_map(|p| Some(at(&p.name)?.1.clone()))
@@ -10659,7 +10677,7 @@ impl<'a> Builder<'a> {
             _ => None,
         };
         let named = stat.and_then(|f| self.static_member(f, name));
-        let name = named.as_deref().unwrap_or(name);
+        let name = named.as_ref().map_or(name, |(f, _)| f.as_str());
         let decls = self.proto.types();
         let via = match dest {
             Some(Expr::Call {
@@ -11181,8 +11199,9 @@ impl<'a> Builder<'a> {
             // `impl Show` has no node, so its arguments solve it here.
             None if named.is_some() || (dest.is_none() && matches!(kind, Callee::Fn(_))) => {
                 let tys = args.iter().map(|a| self.ty_of(a).ok());
+                let on = named.as_ref().map(|(_, on)| on);
                 let solved = self
-                    .impl_args(name, tys, ret.as_ref(), &[])
+                    .member_args(name, tys, ret.as_ref(), &[], on)
                     .unwrap_or_default();
                 (name.to_string(), kind, solved)
             }
@@ -11311,7 +11330,7 @@ impl<'a> Builder<'a> {
 
     /// The impl member `f.name(..)` calls in this instance: the static
     /// member `name` of the impl of the constructor `f` is bound to.
-    fn static_member(&self, f: &str, name: &str) -> Option<String> {
+    fn static_member(&self, f: &str, name: &str) -> Option<(String, HashMap<String, Bound>)> {
         self.program
             .impls
             .static_member(self.statics?.get(f)?, name)

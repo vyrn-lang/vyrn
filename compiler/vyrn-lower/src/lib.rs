@@ -828,19 +828,20 @@ impl<'a, 'r> Walk<'a, 'r> {
             }
             _ => apply_arg(&Bound::Type(Type::Param(f.into())), &self.chain),
         };
-        let Some(callee) = self.impls.static_member(&fixed, name) else {
+        let Some((callee, on)) = self.impls.static_member(&fixed, name) else {
             return;
         };
         let Some(target) = self.functions.iter().find(|g| g.name == callee) else {
             return;
         };
         let tys = args.iter().map(|a| self.recorded(a).map(Cow::Owned));
-        let solved = member_args(
+        let mut solved = member_args(
             target,
             tys.collect::<Vec<_>>(),
             self.recorded(e).as_ref(),
             &[],
         );
+        solved.extend(on);
         self.calls.push((callee, solved));
     }
 

@@ -466,8 +466,9 @@ impl Impls {
     /// the projection. A builtin container has none: it indexes through the
     /// seeded row.
     /// The linked name of the static member `name`, one with no `self`, of
-    /// the impl of the type `b`, or of the constructor `b`'s head.
-    pub fn static_member(&self, b: &Bound, name: &str) -> Option<String> {
+    /// the impl of the type `b`, or of the constructor `b`'s head, and what
+    /// `b` fixes of that impl's own parameters: `N` of `Int<N>` for `Int8`.
+    pub fn static_member(&self, b: &Bound, name: &str) -> Option<(String, HashMap<String, Bound>)> {
         let key = match b {
             Bound::Type(ty) => type_key(ty)?,
             Bound::Ctor(c) => type_key(&Type::App(c.head.clone(), crate::ast::Args::NONE))?
@@ -475,7 +476,12 @@ impl Impls {
                 .into(),
             _ => return None,
         };
-        self.statics(&key, name).next()?.member(name)
+        let imp = self.statics(&key, name).next()?;
+        let mut fixed = HashMap::new();
+        if let Bound::Type(ty) = b {
+            solve_param(&imp.ty, ty, &mut fixed);
+        }
+        Some((imp.member(name)?, fixed))
     }
 
     /// The impls of the type keyed `key` with a static member `name`, one
