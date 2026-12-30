@@ -1,0 +1,34 @@
+kind: pr
+head: playground-code-lenses
+base: main
+title: feat(site): code lenses in the playground
+
+The playground shows what VS Code shows above the code.
+
+## What changed
+
+- **Run** stands above `main`, **Run test** above each test, and **Run all tests** above the first. A press on Run test runs that test alone.
+- The number of references stands above each function and type, and counts the other files of the project. A press lists them.
+- The verdict stands above a theorem. A press puts the caret on the first step of its proof and shows the goal there. The text is one function that the editor server reads too (`TheoremNote::title`).
+- A command turns the lenses off. The programs you can edit in the docs draw none.
+- `>=` in the panes and in the hover cards is drawn as typed. Each refusal in Output has a line of its own.
+
+There is no lens for a contract, because its proof takes 13 s in a browser.
+
+This is on #607 and lands after it.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| node tests of the site | 139 | 140 |
+| lines of `symbols.rs` | base | +23, moved from the editor server |
+
+No program compiles to other bytes, and nothing in std changes. The time that the lenses add to a check was not measured.
+
+## Gates
+
+- On this head: the census, surface, std names and parse pins, the editor server (197), vyrn-play (35), and 140 node tests of the site. A new one checks in Chrome that each lens stands right above its line.
+- With debug assertions, before the merge of #605: 2,360 workspace tests passed.
+
+Not run on this head: the workspace in release and the ignored suites. Firefox, desktop Safari and Windows were not tried.
