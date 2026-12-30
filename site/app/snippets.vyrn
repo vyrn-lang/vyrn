@@ -10,11 +10,6 @@ export fn vyrnHtml(id: String) -> Markup {
     return TrustedMarkup(String.join(hlLines(id), "\n"))
 }
 
-/// Line `n` of a snippet, coloured, 0-based.
-export fn vyrnLine(id: String, n: Int64) -> Markup {
-    return TrustedMarkup(hlLines(id)[n].copy())
-}
-
 export fn vyrnSource(id: String) -> String {
     return hlSource(id)
 }

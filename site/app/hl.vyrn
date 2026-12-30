@@ -55,16 +55,6 @@ fn main() -> Int64 {
 ",
         },
         Piece {
-            id: "cardEffects",
-            src: "fn table() -> Array<Int64> {
-    let xs = build()
-    print(xs.length)
-    count = count + 1
-    return xs
-}
-",
-        },
-        Piece {
             id: "cardOwn",
             src: "fn readAges() -> Array<Int64> {
     return [41, 17, 30]
