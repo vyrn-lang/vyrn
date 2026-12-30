@@ -3462,6 +3462,8 @@ std/fs.vyrn	exists	no, it calls `fileInfo`, which is not trap-free	no, its effec
 std/gpu.vyrn	Gpu.open	yes	no, its effect set is alloc
 std/gpu.vyrn	FloatGpu.open	yes	no, its effect set is alloc
 std/gpu.vyrn	sized	no, it calls `panic`	no, its effect set is module-state, trap
+std/gpu.vyrn	Gpu.lanes	no, it calls `turnsOf`, which is not trap-free	no, the value of line 136 is Turns, not an integer, Float32, Bool or a read array or record of them
+std/gpu.vyrn	FloatGpu.lanes	no, it calls `turnsOf`, which is not trap-free	no, the value of line 182 is Turns, not an integer, Float32, Bool or a read array or record of them
 std/grammar.editor.vyrn	grammarLines	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, fs-read, trap
 std/grammar.editor.vyrn	grammarItem	yes	no, its effect set is alloc
 std/grammar.editor.vyrn	vyrnCheckGrammar	yes	no, its effect set is gen-only
@@ -4107,9 +4109,15 @@ std/jsonread.vyrn	parseJson	no, it calls `parseValue`, which is not trap-free	no
 std/jsonread.vyrn	parseOr	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc
 std/jsonread.vyrn	parseErr	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc
 std/jsonread.vyrn	nest	yes	no, its effect set is alloc
+std/kernels.vyrn	turnsOf	no, it calls `panic`	no, the value of line 55 is Turns, not an integer, Float32, Bool or a read array or record of them
 std/kernels.vyrn	lost	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
 std/kernels.vyrn	reduceSize	yes	yes, emulated Int64
-std/kernels.vyrn	Cpu.threads	yes	no, the value of line 146 is Cpu, not an integer, Float32, Bool or a read array or record of them
+std/kernels.vyrn	Cpu.threads	yes	no, the value of line 221 is Cpu, not an integer, Float32, Bool or a read array or record of them
+std/kernels.vyrn	Turns.turns	yes	yes, emulated Int64
+std/kernels.vyrn	Turns.jobs	yes	yes, emulated Int64
+std/kernels.vyrn	Cpu.lanes	no, it calls `turnsOf`, which is not trap-free	no, the value of line 256 is Turns, not an integer, Float32, Bool or a read array or record of them
+std/kernels.vyrn	where$pTurns.count	yes	yes, emulated Int64
+std/kernels.vyrn	where$cTurns.count	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
 std/live.vyrn	sse	no, it calls `httpEvents`, which is not trap-free	no, its effect set is alloc, module-state, trap
 std/live.vyrn	ws	no, it calls `httpSocket`, which is not trap-free	no, its effect set is alloc, module-state, trap
 std/live.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
@@ -4355,11 +4363,14 @@ std/packed.vyrn	fieldBytes	no, it keeps an index check	no, its effect set is all
 std/packed.vyrn	fieldText	no, it calls `fieldBytes`, which is not trap-free	no, its effect set is alloc
 std/par.vyrn	setAside	no, it calls `copy`	no, its effect set is alloc, trap
 std/par.vyrn	putBack	no, it calls `load32`	no, it calls `load32`
-std/par.vyrn	heapEnd	no, it calls `load32`	no, it calls `load32`
+std/par.vyrn	blockEnd	no, it calls `load32`	no, it calls `load32`
 std/par.vyrn	span	no, it calls `store32`	no, its effect set is alloc, trap
 std/par.vyrn	parRoom	no, it calls `fill`	no, its effect set is alloc, trap
-std/par.vyrn	parRun	no, it calls a function value	no, its effect set is alloc
-std/par.vyrn	send	no, it calls `heapEnd`, which is not trap-free	no, `job` is fn() -> Int64, not an integer, Float32, Bool or a read array or record of them
+std/par.vyrn	parRun	no, it calls `load32`	no, its effect set is alloc, trap
+std/par.vyrn	send	no, it calls `sendImage`, which is not trap-free	no, `job` is fn() -> Int64, not an integer, Float32, Bool or a read array or record of them
+std/par.vyrn	sendImage	no, it calls `blockEnd`, which is not trap-free	no, it calls `blockEnd`, which is not a kernel
+std/par.vyrn	waitFor	yes	yes, native
+std/par.vyrn	landing	no, it calls `span`, which is not trap-free	no, its effect set is alloc, trap
 std/par.vyrn	workers	yes	yes, emulated Int64
 std/par.vyrn	share	no, it keeps a division check	yes, emulated Int64
 std/par.vyrn	min	yes	yes, emulated Int64
@@ -5072,6 +5083,14 @@ std/tls.vyrn	TlsOutput.write	no, it calls `writeTls`, which is not trap-free	no,
 std/tls.vyrn	Channel.release	no, it calls `ending`, which has no body to judge	no, its effect set is alloc, socket, module-state, trap
 std/tls.vyrn	where$pTlsSide	yes	yes, emulated Int64
 std/tls.vyrn	where$cTlsSide	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
+std/turns.vyrn	runOf	no, it keeps a division check	yes, emulated Int64
+std/turns.vyrn	runOpen	no, it calls `setAside`, which is not trap-free	no, its effect set is alloc, trap
+std/turns.vyrn	runBlock	no, it calls `malloc`, which is not trap-free	no, its effect set is alloc
+std/turns.vyrn	runSend	no, it calls `store32`	no, it calls `store32`
+std/turns.vyrn	runLand	no, it calls `store32`	no, its effect set is alloc, trap
+std/turns.vyrn	runAnswer	no, it calls `blockEnd`, which is not trap-free	no, it calls `blockEnd`, which is not a kernel
+std/turns.vyrn	runClose	no, it calls `putBack`, which is not trap-free	no, it calls `putBack`, which is not a kernel
+std/turns.vyrn	unrun	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
 std/tw.editor.vyrn	vyrnClassCallTw	yes	no, the result is String, not an integer, Float32, Bool or a read array or record of them
 std/tw.editor.vyrn	vyrnStylesheetTw	yes	no, the result is String, not an integer, Float32, Bool or a read array or record of them
 std/tw.vyrn	twClassSafe	yes	no, its effect set is alloc

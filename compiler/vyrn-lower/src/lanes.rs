@@ -15,7 +15,9 @@ use crate::totals::{totals, Total};
 use crate::World;
 use vyrn_frontend::ast::{BinOp, Capability, FnId, Type};
 use vyrn_frontend::core::check::{Atom, Check, Guard, Operand, Raises, Side, Verdict};
-use vyrn_frontend::core::{rows, Arg, Body, Lanes, Lit, Name, Op, Place, Rhs, Said, St, Use, Val};
+use vyrn_frontend::core::{
+    rows, Arg, Body, Lanes, Lit, Name, Old, Op, Place, Rhs, Said, St, Use, Val,
+};
 use vyrn_frontend::prelude::{Spec, LENGTH};
 use vyrn_frontend::rule;
 
@@ -35,6 +37,9 @@ pub struct Windows<'a> {
     /// The arrays whose elements are totals. A turn may have the ones it updates to itself, which
     /// a proof then says ([`Raises::Near`]).
     totals: Vec<Total>,
+    /// The arrays whose elements a turn stores with no proof that they are its own
+    /// ([`Spec::Claims`]).
+    claimed: Vec<Path>,
     /// The place each name reads: an access through a borrow is one of the place.
     reads: &'a Reads,
 }
@@ -221,6 +226,7 @@ impl<'a> Windows<'a> {
             changes,
             of: Vec::new(),
             totals: totals(&b.names, reads, body),
+            claimed: rows(body).filter_map(|(s, _)| claim(reads, s)).collect(),
             reads,
         };
         for (s, _) in rows(body) {
@@ -228,7 +234,11 @@ impl<'a> Windows<'a> {
                 let Some((array, Some(i))) = path(reads, p) else {
                     return;
                 };
-                if out.inner.contains(&array.0) || out.of.iter().any(|w| w.array == array) {
+                let known = |w: &Window| w.array == array;
+                if out.inner.contains(&array.0)
+                    || out.claimed.contains(&array)
+                    || out.of.iter().any(known)
+                {
                     return;
                 }
                 let w = out.window(array, i);
@@ -302,6 +312,9 @@ impl<'a> Windows<'a> {
         let (at, None) = path(self.reads, base)? else {
             return None;
         };
+        if self.claimed.contains(&at) {
+            return None;
+        }
         let own;
         let (raises, w) = match self.of.iter().find(|w| w.array == at) {
             Some(w) if self.total(&at).is_some() => (Raises::Near, w),
@@ -467,6 +480,9 @@ pub struct Part {
     /// that more than one turn updates, by this operator.
     pub written: bool,
     pub total: Option<BinOp>,
+    /// Whether two threads may write one element at once: each update of the total gives it
+    /// one value, or the program drops what such threads wrote ([`Spec::Claims`]).
+    pub open: bool,
     pub spans: Vec<Stretch>,
 }
 
@@ -551,6 +567,7 @@ pub fn outline(b: &Body, lanes: Lanes) -> Option<Outline> {
                 array: w.array.clone(),
                 written: true,
                 total: total.map(|t| t.op),
+                open: total.is_some_and(Total::steady),
                 spans: match total {
                     Some(_) => Vec::new(),
                     None => vec![stretch(w)?],
@@ -559,6 +576,17 @@ pub fn outline(b: &Body, lanes: Lanes) -> Option<Outline> {
         })
         .collect();
     let (paths, mut parts) = (paths.filter(|_| !state)?, parts?);
+    for array in &windows.claimed {
+        if !parts.iter().any(|p| p.array == *array) {
+            parts.push(Part {
+                array: array.clone(),
+                written: true,
+                total: None,
+                open: true,
+                spans: Vec::new(),
+            });
+        }
+    }
     // The arrays only read, each with the stretch of every read, or none where a read may be
     // anywhere.
     let mut near: Vec<(Path, Option<Vec<Stretch>>)> = Vec::new();
@@ -607,6 +635,7 @@ pub fn outline(b: &Body, lanes: Lanes) -> Option<Outline> {
             array,
             written: false,
             total: None,
+            open: false,
             spans,
         })
     }));
@@ -646,6 +675,34 @@ fn alone(ss: &[St], b: &Body, lanes: Lanes) -> Option<Vec<St>> {
     None
 }
 
+/// Whether `callee` is [`Spec::Claims`].
+pub fn claims(callee: &str) -> bool {
+    let op = vyrn_frontend::prelude::intrinsic_op(callee);
+    op.is_some_and(|o| matches!(o.spec, Spec::Claims))
+}
+
+/// The array the row `s` claims an element of.
+fn claim(reads: &Reads, s: &St) -> Option<Path> {
+    let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
+        return None;
+    };
+    let Rhs::Call { callee, args, .. } = rhs else {
+        return None;
+    };
+    let (a, _) = args.first().filter(|_| claims(callee))?;
+    let named;
+    let p = match a {
+        Arg::Place(p) => p,
+        Arg::Val(Val::Name(n)) => {
+            named = Place::Name(*n);
+            &named
+        }
+        Arg::Val(_) => return None,
+    };
+    let (at, _) = path(reads, p)?;
+    Some(at)
+}
+
 /// Calls `f` with each run of rows of `ss` that are all checks, or with one row that is none.
 fn checked(ss: &[St], f: &mut dyn FnMut(&[St])) {
     for run in ss.chunk_by(|a, b| matches!((a, b), (St::Check(_), St::Check(_)))) {
@@ -672,6 +729,9 @@ const MOST: usize = 8;
 fn whole(b: &Body, reads: &Reads, body: &[St], f: &mut dyn FnMut(Path, bool, usize)) {
     let borrows = |n: Name| b.names[n.index()].borrow || b.names[n.index()].heap;
     for (s, _) in rows(body) {
+        if claim(reads, s).is_some() {
+            continue;
+        }
         let line = crate::verdict::line_of(s, b).unwrap_or(0);
         let mut read = |p: &Place| match (path(reads, p), p) {
             (Some((mut at, None)), Place::Field(_, name)) if name == LENGTH => {
@@ -815,14 +875,33 @@ fn turn(b: &Body, body: &[St], lanes: Lanes, out: &mut Vec<Said>) {
                 say(line, rule!(LaneStore, name))
             }
         });
+        if !windows.claimed.is_empty() && claim(reads, s).is_none() {
+            each_place(s, &mut |p| {
+                let Some((at, Some(_))) = path(reads, p) else {
+                    return;
+                };
+                if !windows.claimed.contains(&at) {
+                    return;
+                }
+                let name = source(at.0);
+                match s {
+                    St::Store {
+                        old: Old::Nothing, ..
+                    } => {}
+                    St::Store { .. } => say(line, rule!(LaneClaimed, name)),
+                    _ => say(line, rule!(LaneWhole, name)),
+                }
+            });
+        }
         if let St::Return { line, is_try, .. } = s {
             let what = if *is_try { "?" } else { "return" };
             say(*line, rule!(LaneLeaves, what));
         }
     }
     whole(b, reads, body, &mut |at, length, line| {
-        let own = length && windows.of.iter().any(|w| w.array == at);
-        if !own && windows.of.iter().any(|w| meet(&w.array, &at)) {
+        let mut written = windows.of.iter().map(|w| &w.array).chain(&windows.claimed);
+        let own = length && written.clone().any(|w| *w == at);
+        if !own && written.any(|w| meet(w, &at)) {
             say(line, rule!(LaneWhole, name = source(at.0)));
         }
     });

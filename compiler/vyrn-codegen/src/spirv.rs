@@ -37,7 +37,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use vyrn_frontend::ast::{BinOp, Capability, FnId, Function, Program, Type, UnOp};
 use vyrn_frontend::core::check::{Atom, Guard, Side};
-use vyrn_frontend::core::{Arg, Body, Callee, Lit, Name, Op, Place, Rhs, St, Target, Val};
+use vyrn_frontend::core::{rows, Arg, Body, Callee, Lit, Name, Op, Place, Rhs, St, Target, Val};
 use vyrn_frontend::prelude::{Away, Spec};
 use vyrn_frontend::validate;
 use vyrn_lower::verdict::{self, Erased};
@@ -183,7 +183,11 @@ pub fn turns(
     m.fails = true;
     m.floats = floats;
     m.returns.extend(body.id.map(|id| (id, Type::Unit)));
-    let made = m.turns(body, given, writes, totals);
+    let turns = |s: &St| matches!(s, St::Loop { lanes: Some(_), .. });
+    let made = match rows(&body.stmts).any(|(s, _)| turns(s)) {
+        false => m.turns(body, given, writes, totals),
+        true => Err("another `parallel` loop, which only a CPU runs inside a turn".into()),
+    };
     let what = format!("the `parallel` loop of line {line}");
     let captures = made.map_err(|why| m.refused(&what, body, &why))?;
     Ok((m.out.bytes(program.host.native_float), captures))
@@ -2289,7 +2293,7 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
             St::Do {
                 rhs: Rhs::Call { callee, .. },
                 ..
-            } if vyrn_frontend::ast::is_panic(callee) => {}
+            } if vyrn_frontend::ast::is_panic(callee) || lanes::claims(callee) => {}
             St::Do { rhs, .. } => {
                 if !self.m.erased.erases(self.m.world, s) {
                     match rhs {

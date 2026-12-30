@@ -1990,6 +1990,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("runFloatLanes", Spec::Kernels(true)),
             op("laneTurns", Spec::DeviceTurns(false)),
             op("floatLaneTurns", Spec::DeviceTurns(true)),
+            op("claim", Spec::Claims),
             op("arraySend", Spec::Away(Away::Send)),
             op("arrayHome", Spec::Away(Away::Home)),
             op("arrayCount", Spec::Away(Away::Count)),
@@ -2290,6 +2291,10 @@ pub enum Spec {
     DeviceTurns(bool),
     /// An operation of `std/kernels` on an array a device holds.
     Away(Away),
+    /// `std/kernels`'s `claim(xs, i)`: a turn of a `parallel` loop may store element `i` of `xs`
+    /// with no proof that no other turn does, because the caller finds out after the loop. It
+    /// has no code.
+    Claims,
     /// An interpolation's join: two or more operands at `String`, read and
     /// copied in order into one fresh `String`, allocated once.
     Joins,

@@ -70,6 +70,32 @@ fn DeviceArray.toArray<T>(consume self: DeviceArray<T>) -> Array<T>
 
 The elements as an array of the program's, and the end of the device's hold.
 
+## Claimed
+
+```vyrn
+type Claimed<T> = { xs: Array<T>, marks: Array<UInt8>, writes: Int64 }
+```
+
+An array for a `parallel` loop whose turns write elements the compiler cannot prove to
+be different ones: `out[to[i]] = x`. `take` then checks that no element was written
+twice. A turn may not read it.
+
+## Claimed.of
+
+```vyrn
+fn Claimed.of<T>(n: Int64, v: T) -> Claimed<T>
+```
+
+`n` elements, each `v` until one is written.
+
+## Claimed.take
+
+```vyrn
+fn Claimed.take<T>(consume self: Claimed<T>) -> Array<T>
+```
+
+The elements, if none was written twice. Otherwise the program stops.
+
 ## reduceSize
 
 ```vyrn

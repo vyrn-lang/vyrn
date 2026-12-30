@@ -13940,6 +13940,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(Spec::HostWait(ret)) => Ok(ret.clone()),
                 Some(Spec::Resumes) => Ok(INT32),
                 Some(Spec::DeviceTurns(_)) => Ok(Type::Int),
+                Some(Spec::Claims) => Ok(Type::Unit),
                 Some(Spec::Joins) => Ok(Type::string()),
                 Some(Spec::Tasks | Spec::Blocks | Spec::Kernels(_) | Spec::Away(_)) => at
                     .clone()
@@ -14891,6 +14892,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 return Ok(Type::Int);
             }
             Some(Spec::Away(op)) => return self.away_op(m, b, *op, args, line),
+            Some(Spec::Claims) => return Ok(Type::Unit),
             Some(Spec::Joins) => return self.str_join(m, b, args, line),
             // The step of a task the run queue resumes: a call of the root dispatcher.
             Some(Spec::Resumes) => {
@@ -18108,6 +18110,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 | Spec::Kernels(_)
                 | Spec::DeviceTurns(_)
                 | Spec::Away(_)
+                | Spec::Claims
                 | Spec::Logs
                 | Spec::Traps(_),
             ) => true,

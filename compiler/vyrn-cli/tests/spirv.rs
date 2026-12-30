@@ -456,6 +456,12 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
             false,
             "error: array index 9 out of bounds",
         ),
+        (
+            "claims.vyrn",
+            10,
+            false,
+            "error: 2 of 4 writes went to an element that was written before",
+        ),
         ("maps.vyrn", 16, false, "error: division by zero"),
         ("checks.vyrn", 2, false, "error: "),
         (

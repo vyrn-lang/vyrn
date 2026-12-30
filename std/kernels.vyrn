@@ -131,6 +131,53 @@ export to "std/gpu" fn sentArray<T>(xs: consume Array<T>) -> DeviceArray<T> {
     return DeviceArray { xs: arraySend(xs) }
 }
 
+/// Lets a turn of a `parallel` loop store element `i` of `xs` with no proof that no other
+/// turn does. The caller must find out after the loop, and drop `xs` if two did.
+intrinsic fn claim<T>(xs: Array<T>, i: Int64)
+
+/// An array for a `parallel` loop whose turns write elements the compiler cannot prove to
+/// be different ones: `out[to[i]] = x`. `take` then checks that no element was written
+/// twice. A turn may not read it.
+export type Claimed<T> = { xs: Array<T>, marks: Array<UInt8>, writes: Int64 }
+
+impl<T> Claimed<T> {
+    /// `n` elements, each `v` until one is written.
+    fn of(n: Int64, v: T) -> Claimed<T> {
+        let mut xs: Array<T> = []
+        let mut marks: Array<UInt8> = []
+        for i in 0..n {
+            xs.push(v.copy())
+            marks.push(0)
+        }
+        return Claimed { xs: xs, marks: marks, writes: 0 }
+    }
+
+    /// The elements, if none was written twice. Otherwise the program stops.
+    fn take(consume self) -> Array<T> {
+        // Each write marks its element, so with as many marks as writes each had its own.
+        let mut marked = 0
+        for m in self.marks {
+            marked += Int64(m)
+        }
+        if marked != self.writes {
+            panic("\{self.writes - marked} of \{self.writes} writes went to an element that was written before")
+        }
+        let mut rest = self
+        let xs = consume rest.xs
+        rest.xs = []
+        return xs
+    }
+}
+
+impl<T> IndexStore for Claimed<T> {
+    fn atSet(modify self, i: Int64) -> modify T {
+        self.marks[i] = self.marks[i] | 1
+        self.writes += 1
+        claim(self.xs, i)
+        return self.xs[i]
+    }
+}
+
 /// How many elements a device folds in one run of `reduce`. The answer depends on
 /// it if `f` rounds.
 export fn reduceSize() -> Int64 {

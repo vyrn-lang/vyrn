@@ -682,6 +682,55 @@ values by one of `&`, `|` and `^`, as in `bits[k] = bits[k] | x`. A total may
 not be a `Float32` or `Float64`, whose sum depends on the order, and no turn may
 read it. Read it after the loop.
 
+If the compiler cannot prove that two turns write different elements, `Claimed`
+checks it at run time:
+
+```vyrn
+import { Claimed, Cpu, Kernels } from "std/kernels"
+
+fn placed(cpu: Cpu, xs: Array<Int64>, to: Array<Int64>) -> Array<Int64> {
+    let mut out = Claimed.of(xs.length, 0)
+    parallel i in cpu.lanes(xs.length) {
+        out[to[i]] = xs[i]
+    }
+    return out.take()
+}
+```
+
+`Claimed.of(n, v)` makes `n` elements that each hold `v`. A turn may write any of
+them and read none. `take` gives the array. If an element was written twice, also
+by one turn, `take` stops the program:
+
+```
+error: 2 of 4 writes went to an element that was written before
+```
+
+An element may not own memory, as a `String` does. The check costs time: a
+`parallel` loop that only moves 4,000,000 numbers this way on 4 threads takes
+about as long as a plain `for` with no check. It gains when a turn computes more.
+
+A `parallel` loop may be inside another. Every turn of an inner loop ends before
+the next statement starts, so turns that work in groups can share what they
+wrote. Here `half` holds the results of the first inner loop:
+
+```vyrn
+import { Cpu, Kernels } from "std/kernels"
+
+fn mirrored(cpu: Cpu, xs: Array<Int64>, half: modify Array<Int64>, out: modify Array<Int64>) {
+    parallel g in cpu.lanes(xs.length / 16) {
+        parallel i in cpu.lanes(16) {
+            half[g * 16 + i] = xs[g * 16 + i] / 2
+        }
+        parallel i in cpu.lanes(16) {
+            out[g * 16 + i] = half[g * 16 + i] + half[g * 16 + 15 - i]
+        }
+    }
+}
+```
+
+A loop inside another runs on a CPU only: a `parallel` loop that a GPU may run
+and that holds another is refused.
+
 The threads read and write the arrays where they are. The loop runs its first
 turns on the thread that reached it, to see how long they take, and wakes other
 threads only if the rest is worth it. So a short loop costs about what it costs

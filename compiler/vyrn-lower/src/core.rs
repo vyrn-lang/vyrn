@@ -2058,6 +2058,8 @@ struct Frame {
     /// name below the innermost entry is bound outside the loop, so handing
     /// it out of a join arm frees it once per turn ([`Builder::alias_out`]).
     loop_marks: Vec<usize>,
+    /// Whether the statement being built is in a `parallel` loop.
+    at_once: bool,
     /// The record names whose groups an enclosing statement list holds open
     /// across the statement being built. A nested list leaves their check to
     /// the list that holds them ([`Builder::stmt_list`]).
@@ -6128,7 +6130,10 @@ impl<'a> Builder<'a> {
         let mark = self.frame.scope.len();
         self.enter(var.to_string(), x);
         self.frame.walks.push(None);
+        let around = self.frame.at_once;
+        self.frame.at_once |= jobs.is_some();
         let r = self.block_with(body, head, &mut l);
+        self.frame.at_once = around;
         self.frame.walks.pop();
         self.frame.loop_marks.pop();
         self.frame.scope.truncate(mark);
@@ -6136,8 +6141,9 @@ impl<'a> Builder<'a> {
         let before = out.len();
         self.hoist_headers(&mut l, line, out);
         let held = match jobs {
-            Some(_) => self.totals(&mut l, line, before, out),
-            None => Vec::new(),
+            // The loop around this one holds the totals of both.
+            Some(_) if !self.frame.at_once => self.totals(&mut l, line, before, out),
+            _ => Vec::new(),
         };
         out.push(St::Loop {
             body: l,

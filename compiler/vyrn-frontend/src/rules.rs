@@ -1153,6 +1153,10 @@ rules! {
         "a turn of this loop writes `{name}`, which every other turn shares: a turn may \
         write only its own elements of an array from outside the loop, or an integer that \
         the turns only add to, or only join by one of `&`, `|` and `^`, and do not read";
+    LaneClaimed { name }
+        "a turn of this loop replaces an element of `{name}` that owns memory, and another turn \
+        may replace the same one"
+        fix "store numbers or records of numbers, and make the rest from them after the loop";
     LaneWhole { name }
         "a turn of this loop reads `{name}` whole, and other turns write its elements"
         fix "read its elements by the loop's variable, or copy the array before the loop";

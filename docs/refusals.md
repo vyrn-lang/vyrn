@@ -2101,6 +2101,14 @@ a turn of this loop writes `{name}`, which every other turn shares: a turn may w
 
 [Example](../compiler/vyrn-cli/tests/refusals/r396_a_turn_writes_a_shared_name.vyrn)
 
+## LaneClaimed
+
+a turn of this loop replaces an element of `{name}` that owns memory, and another turn may replace the same one
+
+- Fix: store numbers or records of numbers, and make the rest from them after the loop
+
+[Example](../compiler/vyrn-cli/tests/check/a_turn_replaces_no_claimed_string.vyrn)
+
 ## LaneWhole
 
 a turn of this loop reads `{name}` whole, and other turns write its elements

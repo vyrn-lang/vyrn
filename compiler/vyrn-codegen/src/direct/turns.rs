@@ -32,6 +32,8 @@ pub(super) struct Turns {
     writes: Vec<Path>,
     /// Those of them whose elements are totals, with the operator that joins two.
     totals: Vec<(Path, BinOp)>,
+    /// The totals a thread needs its own copy of.
+    apart: Vec<(Path, BinOp)>,
     /// Whether a worker can run them on copies, and a thread in the program's memory.
     copies: bool,
     place: bool,
@@ -220,6 +222,9 @@ impl<'p> Fn_<'_, 'p> {
         let totals: Vec<(Path, BinOp)> = (parts.iter())
             .filter_map(|p| Some((p.array.clone(), p.total?)))
             .collect();
+        let apart: Vec<(Path, BinOp)> = (parts.iter().filter(|p| !p.open))
+            .filter_map(|p| Some((p.array.clone(), p.total?)))
+            .collect();
         for p in parts {
             let whole = (out.body.params.iter()).any(|n| {
                 (out.paths.iter())
@@ -238,7 +243,8 @@ impl<'p> Fn_<'_, 'p> {
             let moves = elem.is_some_and(|e| {
                 self.crosses(&e, &mut Vec::new()) && !(p.written && self.ends(&e))
             });
-            match (whole && there && moves, p.written) {
+            let claimed = p.open && p.total.is_none();
+            match (whole && there && moves && !claimed, p.written) {
                 (true, _) => out.parts.push(p),
                 (false, true) => {
                     copies = false;
@@ -251,7 +257,8 @@ impl<'p> Fn_<'_, 'p> {
                     });
                     // A thread's copy of a record that holds its totals has none of the
                     // elements that other threads write in it.
-                    let beside = p.total.is_none() && totals.iter().any(|(t, _)| t.0 == p.array.0);
+                    let own = p.total.is_some() && !p.open;
+                    let beside = !own && apart.iter().any(|(t, _)| t.0 == p.array.0);
                     place &= !small && !beside && there;
                 }
                 // Read whole.
@@ -317,6 +324,7 @@ impl<'p> Fn_<'_, 'p> {
             device,
             writes,
             totals,
+            apart,
             copies,
             place,
         });
@@ -656,11 +664,11 @@ pub(super) fn lower_turns(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Resu
         b.ins(&Instruction::I32Const(COPIES))
             .ins(&Instruction::LocalSet(said));
         let words = WORD * (given.len() as u32 + 1);
-        let block = b.alloc(words + WORD * u32::from(!t.totals.is_empty()), WORD);
+        let block = b.alloc(words + WORD * u32::from(!t.apart.is_empty()), WORD);
         let room = b.local(ValType::I32);
         b.room_of(run.index).ins(&Instruction::LocalSet(room));
         let (bytes, slots) = (b.local(ValType::I32), b.local(ValType::I32));
-        if !t.totals.is_empty() {
+        if !t.apart.is_empty() {
             f.slots(
                 &mut b,
                 t,
@@ -696,7 +704,7 @@ pub(super) fn lower_turns(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Resu
             .ins(&Instruction::Call(host))
             .ins(&Instruction::LocalSet(said))
             .ins(&Instruction::End);
-        if !t.totals.is_empty() {
+        if !t.apart.is_empty() {
             f.gather(&mut b, t, &given, (most, bytes, slots))?;
         }
         b.ins(&Instruction::LocalGet(said));
@@ -1232,7 +1240,7 @@ pub(super) fn lower_here(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Resul
             }
         });
     }
-    if t.place && !t.totals.is_empty() {
+    if t.place && !t.apart.is_empty() {
         f.apart(&mut b, t, &given, &vals)?;
     }
     for l in vals {
@@ -1296,7 +1304,7 @@ impl Fn_<'_, '_> {
         };
         for (i, g) in given.iter().enumerate() {
             let here = t.path(i);
-            let held: Vec<&(Path, BinOp)> = (t.totals.iter())
+            let held: Vec<&(Path, BinOp)> = (t.apart.iter())
                 .filter(|(p, _)| p.0 == here.0 && p.1.starts_with(&here.1))
                 .collect();
             if held.is_empty() || !matches!(g.from, From::Image) {
@@ -1568,7 +1576,7 @@ impl Fn_<'_, '_> {
             let meets = |(p, _): &(Path, BinOp)| {
                 p.0 == here.0 && p.1.iter().zip(&here.1).all(|(a, b)| a == b)
             };
-            if t.totals.iter().any(meets) {
+            if t.apart.iter().any(meets) {
                 self.project(b, vals[*j], &given[*j].ty, rest, t.line)?;
                 b.ins(&Instruction::LocalSet(vals[i]));
             }

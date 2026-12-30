@@ -19,6 +19,16 @@ pub struct Total {
     pub op: BinOp,
     /// Whether the integers are the elements of the array at the path.
     pub elements: bool,
+    /// The number every update joins, if it is one.
+    with: Option<i64>,
+}
+
+impl Total {
+    /// Whether each update gives an integer one value, as `x | 1` does. Threads may then
+    /// update it at once: each reads the value from before or that one, and stores that one.
+    pub fn steady(&self) -> bool {
+        self.with.is_some() && matches!(self.op, BinOp::BitAnd | BinOp::BitOr)
+    }
 }
 
 /// The rows that update a total once.
@@ -178,10 +188,22 @@ impl<'a> Turn<'a> {
         });
         let Some(old) = old else { return };
         let elements = index.is_some();
+        let with = vs.iter().find_map(|v| match v {
+            Val::Lit(Lit::Int(n)) => Some(*n),
+            _ => None,
+        });
         let of = found.iter().position(|t| t.at == at).unwrap_or_else(|| {
-            found.push(Total { at, op, elements });
+            found.push(Total {
+                at,
+                op,
+                elements,
+                with,
+            });
             found.len() - 1
         });
+        if found[of].with != with {
+            found[of].with = None;
+        }
         if (found[of].op, found[of].elements) == (op, elements) {
             let stored = *v;
             updates.push(Update { of, stored, old });

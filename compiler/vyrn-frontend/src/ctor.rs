@@ -1087,12 +1087,19 @@ fn forwarded_to(
         for (p, bs) in &sig.type_bounds {
             type_bounds.extend(p, bs.iter().cloned());
         }
-        Ok(Function {
+        let mut f = Function {
             type_params: [&imp.type_params[..], &sig.type_params].concat(),
             type_bounds,
             line,
             ..Function::synth(name.clone(), params, own(&sig.ret), vec![body])
-        })
+        };
+        // What each case's own member promises holds of the one that calls it.
+        let promised = sig
+            .clause
+            .clone()
+            .filter(|_| crate::prelude::protocol_named(&program.protocols, protocol).is_none());
+        f.ret_clause = promised.map(|c| crate::loader::member_clause(sig, c, &f));
+        Ok(f)
     };
     decl.methods.iter().map(member).collect()
 }

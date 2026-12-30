@@ -1342,7 +1342,12 @@ an ordinary written array. Otherwise its `lanes::Part` names the operator. The
 thread that reached the loop updates the array itself, and each other thread
 updates a slot on the program's heap that starts at the operator's neutral
 value: 0, or all ones for `&`. The slots are joined to the array after
-`hostTurns`, and so are the answers of worker images.
+`hostTurns`, and so are the answers of worker images. A total that every update
+joins one literal to (`Total::steady`) needs no slot.
+
+`claim(xs, i)` of `std/kernels` (`Spec::Claims`) names an array whose elements a
+turn stores with no `Raises::Lane` row. Its `lanes::Part` is `open` and has no
+span, so such a loop runs in place or in order, never on worker images.
 
 ## Switches for diagnosis
 

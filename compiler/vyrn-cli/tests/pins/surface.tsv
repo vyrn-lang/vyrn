@@ -4,7 +4,7 @@ Type::IntN	9	4	10	20	3	1	47
 Type::Float	8	2	16	6	0	1	33
 Type::Float32	11	2	15	6	2	0	36
 Type::Bool	22	2	32	8	0	1	65
-Type::Unit	25	2	20	8	1	0	56
+Type::Unit	25	2	22	8	1	0	58
 Type::Named	51	4	12	36	12	6	121
 Type::Literal	2	2	0	3	0	0	7
 Type::Union	7	2	0	23	0	0	32
@@ -23,4 +23,4 @@ Type::Fn	29	4	20	10	2	0	65
 Type::Lazy	5	2	2	6	0	0	15
 Type::Never	3	3	3	1	1	0	11
 Type::Err	98	1	0	4	2	0	105
-all	427	64	265	259	44	22	1081
+all	427	64	267	259	44	22	1083

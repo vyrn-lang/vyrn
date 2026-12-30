@@ -373,6 +373,7 @@ kernels	arrayCount
 kernels	arrayForget
 kernels	deviceArray
 kernels	sentArray
+kernels	claim
 kernels	reduceSize
 kernels	reduceRuns
 kernels	reduceEnd

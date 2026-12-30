@@ -1,0 +1,12 @@
+// Two turns that replace one element would both release the string it held.
+
+import { Claimed, Cpu, Kernels } from "std/kernels"
+
+fn main() -> Int64 {
+    let to = [2, 0, 1]
+    let mut out = Claimed.of(3, "")
+    parallel i in Cpu.threads().lanes(3) {
+        out[to[i]] = "new"
+    }
+    return out.take().length
+}
