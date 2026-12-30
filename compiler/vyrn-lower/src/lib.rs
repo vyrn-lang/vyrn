@@ -1689,8 +1689,8 @@ fn released<'f>(
 }
 
 /// The generic `copy` instances the program's copies run
-/// ([`vyrn_frontend::own::Ownership::copied`]). A function value names none: the
-/// row that made it copied its captures.
+/// ([`vyrn_frontend::own::Ownership::copied`]). A function value names none: what
+/// it captures is listed where the lambda is written.
 fn copies<'f>(
     own: &vyrn_frontend::own::Ownership,
     by_name: &HashMap<&str, (FnId, &'f Function)>,

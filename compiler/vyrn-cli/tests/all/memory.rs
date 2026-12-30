@@ -3260,6 +3260,11 @@ fn keep(h: consume Hall) -> fn() -> Int64 { return () -> width(h) }
 
 fn twice<T>(x: T) -> T { return x.copy() }
 
+fn again(f: fn() -> Int64) -> Int64 {
+    let g = f.copy()
+    return g()
+}
+
 fn parts() {
     let h = Hall { r: made(1, "a"), t: "t" }
     let g = h.copy()
@@ -3293,6 +3298,8 @@ fn parts() {
     let gs = fs.copy()
     let k = gs[0]
     print(k())
+    let words = Held { v: Id { n: 40 } }
+    print(again(() -> words.v.n))
 }
 
 fn main() -> Int64 {
@@ -3303,7 +3310,7 @@ fn main() -> Int64 {
 import { print } from "std/io"
 "#;
     let want = "101 a+ t 1\n102 c+\n2 103\n104\n105\n101\nheld\nheld\n7 s 2\n\
-                hall 106 u\nid 2\nwall w 107 true\n30 32\n208\n0\n";
+                hall 106 u\nid 2\nwall w 107 true\n30 32\n208\nheld\nheld\n42\n0\n";
     assert_eq!(audited_run("copyparts", src), (Some(0), want.to_string()));
 }
 

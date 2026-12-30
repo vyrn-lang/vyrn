@@ -13430,8 +13430,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     (w.refusals, w.typed) = (r.kernel, r.typed);
 }
 
-/// The type of each value a row of `top` copies ([`copied`]) whose copy runs an
-/// `impl Copy`.
+/// The type of each value a row of `top` copies ([`copied`]), or a lambda of it
+/// captures, whose copy runs an `impl Copy`. A copy of the lambda's function value
+/// copies what it captures.
 fn copied_types(top: &Body) -> Vec<Type> {
     fn frame(b: &Body, out: &mut Vec<Type>) {
         each_copied(b, &mut |i| {
@@ -13439,6 +13440,9 @@ fn copied_types(top: &Body) -> Vec<Type> {
                 out.push(i.ty.clone());
             }
         });
+        let captured = |i: &&NameInfo| i.borrow_kind == Some(BorrowKind::Capture);
+        let held = b.names.iter().filter(captured);
+        out.extend((held.filter(|i| !i.copies.is_empty())).map(|i| i.ty.clone()));
         b.lambdas.iter().for_each(|l| frame(l, out));
     }
     let mut out = Vec::new();

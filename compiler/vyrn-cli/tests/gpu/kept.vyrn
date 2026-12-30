@@ -30,6 +30,21 @@ fn handed<D: Kernels>(dev: D, n: Int64) -> Int64 {
     return total
 }
 
+type Pair = { a: DeviceArray<Int64>, n: Int64 }
+
+/// A copy of what holds a device's array holds an array of the program's.
+fn held<D: Kernels>(dev: D, n: Int64) {
+    let pair = Pair { a: dev.keep(n, i -> i * 5), n: n }
+    let list = [dev.keep(n, i -> i + 1), dev.keep(n, i -> i + 2)]
+    let some = Some(dev.keep(n, i -> i + 3))
+    let mut map: Map<Int64, DeviceArray<Int64>> = [:]
+    map[7] = dev.keep(n, i -> i + 4)
+    let (p, l, s, m) = (pair.copy(), list.copy(), some.copy(), map.copy())
+    let last = n - 1
+    print("\{p.a[last]} \{l[1][last]} \{match s { Some(x) => x[last], None => 0 }} \{match m[7] { Some(x) => x[last], None => 0 }}")
+    print("\{Cpu.threads().fill(n, i -> pair.a[i] + list[0][i])[last]}")
+}
+
 fn main() -> Int64 {
     let dev = Gpu.open() ?? Cpu.threads()
     // Both sides of a run of 256, whose folds and tail are kernels of their own.
@@ -41,6 +56,7 @@ fn main() -> Int64 {
     let empty: Array<Int64> = []
     print("\{dev.send(empty).toArray().length}")
     print("\{handed(dev, 5000)}")
+    held(dev, 300)
     // The last lane divides by zero.
     let xs = [5, 2, 0]
     let last = dev.keep(3, i -> 10 / xs[i])
