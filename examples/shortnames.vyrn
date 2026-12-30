@@ -24,7 +24,7 @@ fn main() -> Int64 {
     print((n + v).lane(1))
     let r: Row = [1.0, 2.0, 3.0, 4.0]
     print(total(r))
-    let w: Vec < 3 > = [1.0, 2.0, 3.0]
+    let w: Vec<3> = [1.0, 2.0, 3.0]
     print(total(w))
     print(w[2])
     let mut f: Few<String> = ["a", "b"]

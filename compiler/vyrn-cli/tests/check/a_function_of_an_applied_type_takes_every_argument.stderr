@@ -1,0 +1,1 @@
+a_function_of_an_applied_type_takes_every_argument.vyrn:3:40: cannot infer type parameter `N` of `Row.width`

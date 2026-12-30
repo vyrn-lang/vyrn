@@ -499,7 +499,8 @@ Bounded = ('all' / 'any') '(' Ident 'in' Expr '..' Expr ',' Expr ')'
 NsStruct = VarHead '.' ident StructBody
 VarHead = ident / 'self' / '(' VarHead ')'
 Tagged = ident tagged
-IdentExpr = ident (&('.' ident '?' '(') Folded)* (&('?' '(') Fallible)? (&'<' @(TypeArgs (&('?' '(') Fallible)? &'('))? (Args / !?nostruct StructBody / )
+// `Box<Int64, 4>.of(..)` calls a function of the applied type.
+IdentExpr = ident (&('.' ident '?' '(') Folded)* (&('?' '(') Fallible)? (&'<' @(TypeArgs (&('.' ident '(') Folded / &('?' '(') Fallible)? &'('))? (Args / !?nostruct StructBody / )
 Folded = '.' ident
 Fallible = '?'
 TypeArgs = '<' TypeArg (',' TypeArg)* '>'
