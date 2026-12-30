@@ -52,9 +52,9 @@ props {
 .lines :global(:is(.hunk, .fold):has(> .two)) { width: auto; }
 .lines :global(.two) { grid-template-columns: 5ch minmax(0, 1fr) 5ch minmax(0, 1fr); }
 .lines :global(.two > *) { white-space: pre-wrap; overflow-wrap: anywhere; }
-/* The stripes of the missing lines are one surface under the rows, so that they join from line to line. */
+/* The stripes of the missing lines are one surface under the rows, so that they join from line to line. A cell also covers the pixel after it, which a zoomed page leaves open. */
 .lines :global(:is(.hunk, .fold):has(> .two)) { background: repeating-linear-gradient(-45deg, transparent 0 4px, var(--code-line) 4px 5px); }
-.lines :global(.two > :not(i)) { background: linear-gradient(var(--fill, transparent) 0 0) var(--code-page); }
+.lines :global(.two > :not(i)) { background: linear-gradient(var(--fill, transparent) 0 0) var(--code-page); box-shadow: 1px 1px var(--code-page); }
 .lines :global(p.fold), .lines :global(.fold > summary) { margin: 0; padding: 0.25rem 0.75rem; border-block: 1px solid var(--code-line); background: var(--code-page); color: var(--code-muted); font-family: ui-sans-serif, system-ui, sans-serif; }
 .lines > :global(:first-child:is(p)), .lines > :global(:first-child > summary) { border-block-start: 0; }
 .lines > :global(:last-child:not([open]) > summary) { border-block-end: 0; }
