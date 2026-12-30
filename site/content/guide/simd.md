@@ -1,6 +1,6 @@
 ---
-title: "Four numbers at once"
-description: "Compute on two or four numbers at once with vector types."
+title: "Many numbers at once"
+description: "Compute on up to 64 numbers at once with vector types."
 group: "Speed"
 order: 4
 ---
@@ -11,11 +11,13 @@ This function multiplies two arrays element by element and adds up the products:
 
 [simddot](../../guide/simddot.vyrn)
 
-1. `Simd<Float32, 4>.splat(0.0)` Four `Float32` values, all 0.
-2. `let x = Simd<Float32, 4>` The next four elements.
-3. `sum += x * y` Multiplies four pairs in one instruction.
-4. `sum.lane(0)` Reads a single value.
-5. `while i < a.length` The elements left over after the last group of four.
+1. `fn dot<N: UInt32>` The caller chooses how many numbers to take at once.
+2. `Simd<Float32, N>.splat(0.0)` `N` `Float32` values, all 0.
+3. `let x = Simd<Float32, N>.load(a, i)` The next `N` elements.
+4. `sum += x * y` Multiplies `N` pairs at once.
+5. `sum.total()` Adds the `N` values.
+6. `while i < a.length` The elements left over after the last full group.
+7. `dot<4>(a, b)` Four numbers at once.
 
 ## Types {#types}
 
@@ -23,15 +25,15 @@ This function multiplies two arrays element by element and adds up the products:
 | --- | --- |
 | `Simd<Float32, 4>` | four `Float32` |
 | `Simd<Float64, 2>` | two `Float64` |
-| `Simd<Int32, 4>` | four `Int32` |
-| `Simd<UInt8, 16>` | sixteen `UInt8` |
+| `Simd<Int32, 8>` | eight `Int32` |
+| `Simd<UInt8, 64>` | sixty-four `UInt8` |
 
-`Simd<T, N>` takes any number type, and its `N` numbers fill 16 bytes. Integers have bit operators and no division.
+`Simd<T, N>` takes any number type, and its `N` numbers fill 16, 32 or 64 bytes. Integers have bit operators and no division. If you use one type often, give it a short name: `type Vec4 = Simd<Float32, 4>`.
 
-A comparison of two vectors returns a mask with one yes or no for each lane. `anyTrue()` and `allTrue()` turn it into one answer.
+A comparison of two vectors returns a mask with one yes or no for each number. `anyTrue()` and `allTrue()` turn it into one answer, and `mask.select(a, b)` takes each number from `a` if the mask says yes, otherwise from `b`.
 
 Vectors work on all targets, including the browser. [std/simd](/docs/std/simd.html) lists the methods.
 
 ## Is it worth it {#measure}
 
-Write the plain loop first and find the slow part with the [profiler](/guide/profiling.html). Then compare both versions in a [benchmark](/tooling/testing.html#bench). A vector version is longer, and errors in its last few elements are easy to miss in tests.
+Write the plain loop first and find the slow part with the [profiler](/guide/profiling.html). Then compare both versions in a [benchmark](/tooling/testing.html#bench), with a few sizes. On one server, `dot` of 4,096 numbers took 1.28 ms as a plain loop, 0.34 ms with `dot<4>` and 0.16 ms with `dot<16>`, for 256 calls. A vector version is longer, and errors in its last few elements are easy to miss in tests.

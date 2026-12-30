@@ -6,19 +6,30 @@ use crate::ast::{Arg, Expr, Head, Intrinsic, Norm, Type};
 use crate::rules::{rule, Rule};
 use crate::types::{self, Decls};
 
-/// The bytes of every vector.
+/// The bytes one instruction computes with. A vector is one, two or four parts of
+/// this size.
 pub const BYTES: u32 = 16;
+
+/// The parts of the largest vector.
+pub const PARTS: u32 = 4;
 
 /// The prefix of the internal name of a function of `Simd`: `Simd.splat(x)` is
 /// the call `@simd_splat`.
 pub const CALL: &str = "@simd_";
 
-/// Whether `Simd<lane, n>` is a vector: its lanes fill [`BYTES`], and a mask's
-/// are as wide as those of the vector it compares.
+/// Whether `Simd<lane, n>` is a vector: a number's lanes fill its parts, and a
+/// mask has as many lanes as a vector it compares.
 pub fn exists(lane: &Type, n: usize) -> bool {
-    match lane {
-        Type::Bool => [2, 4, 8, 16].contains(&n),
-        _ => width(lane).is_some_and(|w| w as usize * n == BYTES as usize),
+    n >= 2 && n <= (BYTES * PARTS) as usize && n.is_power_of_two() && parts(lane, n as u32) > 0
+}
+
+/// The parts of `Simd<lane, n>`, or 0 where its lanes fill none. A mask of at most
+/// 16 lanes is one part, whatever it compared, and a longer one has 16 in each.
+pub fn parts(lane: &Type, n: u32) -> u32 {
+    match (lane, width(lane)) {
+        (Type::Bool, _) => n.div_ceil(BYTES),
+        (_, Some(w)) if (w * n).is_multiple_of(BYTES) && w * n <= BYTES * PARTS => w * n / BYTES,
+        _ => 0,
     }
 }
 
@@ -42,8 +53,29 @@ pub fn op(name: &str) -> Option<&str> {
 pub fn lane_wise(op: &str, lane: &Type) -> Option<usize> {
     let float = matches!(lane, Type::Float | Type::Float32);
     match op {
-        "min" | "max" if width(lane).is_some() => Some(2),
+        "min" | "max" if width(lane).is_some() || matches!(lane, Type::Param(_)) => Some(2),
         "sqrt" | "ceil" | "floor" | "trunc" | "nearest" if float => Some(1),
+        _ => None,
+    }
+}
+
+/// Why the operation `op` on 16 bytes of lanes `lane` takes several instructions, or
+/// `None` where one does it or `op` is no vector's. `known` says that a lane index is
+/// a constant.
+pub fn several(op: &str, lane: &Type, known: bool) -> Option<&'static str> {
+    let wide = matches!(lane, Type::Int | Type::IntN { bits: 64, .. });
+    match op {
+        "*" if width(lane) == Some(1) => Some("wasm multiplies no 8-bit lanes"),
+        "<" | "<=" | ">" | ">="
+            if wide && !matches!(lane, Type::Int | Type::IntN { signed: true, .. }) =>
+        {
+            Some("wasm compares 64-bit lanes as signed only")
+        }
+        "min" | "max" if wide => Some("wasm has no `min` or `max` of 64-bit integers"),
+        "lane" | "replaceLane" if !known => {
+            Some("the program computes the index, so the lane is reached through memory")
+        }
+        "total" => Some("it adds the lanes one after another"),
         _ => None,
     }
 }

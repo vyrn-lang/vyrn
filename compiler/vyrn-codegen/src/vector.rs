@@ -21,12 +21,15 @@ pub enum Lane {
 }
 use Lane::*;
 
-/// A vector's lane, whether it is signed, and how many it has.
+/// A vector's lane, whether it is signed, how many it has, and the `v128` values
+/// that hold them, `per` lanes in each.
 #[derive(Clone)]
 pub struct Vector {
     pub ty: Type,
     pub lane: Type,
     pub n: u32,
+    pub parts: u32,
+    pub per: u32,
     at: Lane,
     signed: bool,
 }
@@ -44,17 +47,20 @@ impl Vector {
         let at = match lane {
             Type::Float32 => F32,
             Type::Float => F64,
-            _ => match vector::width(&lane).unwrap_or(vector::BYTES / n) {
+            _ => match vector::width(&lane).unwrap_or(vector::BYTES / n.min(vector::BYTES)) {
                 1 => I8,
                 2 => I16,
                 4 => I32,
                 _ => I64,
             },
         };
+        let parts = vector::parts(&lane, n);
         Some(Vector {
             ty: ty.clone(),
             lane: lane.clone(),
             n,
+            parts,
+            per: n / parts.max(1),
             at,
             signed: !matches!(lane, Type::IntN { signed: false, .. }),
         })
@@ -66,6 +72,11 @@ impl Vector {
 
     fn float(&self) -> bool {
         matches!(self.at, F32 | F64)
+    }
+
+    /// The bytes of a lane.
+    pub fn width(&self) -> u32 {
+        vector::BYTES / self.per
     }
 
     pub fn splat(&self) -> Instruction<'static> {
@@ -255,5 +266,64 @@ impl Vector {
         };
         b.ins(&ins);
         true
+    }
+
+    /// The parts of the mask that comparing this vector's parts `from` gave, on the
+    /// stack: two masks join into one of lanes half as wide until the mask has as
+    /// many parts as its type.
+    pub fn narrow(&self, b: &mut Frame, mut from: Vec<u32>) {
+        let mut at = self.at;
+        while from.len() as u32 > vector::parts(&Type::Bool, self.n) {
+            from = (from.chunks(2))
+                .map(|two| {
+                    b.ins(&LocalGet(two[0])).ins(&LocalGet(two[1]));
+                    // A lane of ones is -1, which a signed narrowing keeps.
+                    b.ins(&match at {
+                        I8 | I16 => I8x16NarrowI16x8S,
+                        I32 | F32 => I16x8NarrowI32x4S,
+                        I64 | F64 => {
+                            I8x16Shuffle([0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27])
+                        }
+                    });
+                    let l = b.local(ValType::V128);
+                    b.ins(&LocalSet(l));
+                    l
+                })
+                .collect();
+            at = match at {
+                I64 | F64 => I32,
+                I32 | F32 => I16,
+                _ => I8,
+            };
+        }
+        for l in from {
+            b.ins(&LocalGet(l));
+        }
+    }
+
+    /// The parts of a mask as wide as this vector's lanes, from the parts `from` of a
+    /// mask of its lane count: [`Self::narrow`] undone.
+    pub fn widen(&self, b: &mut Frame, mut from: Vec<u32>) -> Vec<u32> {
+        while (from.len() as u32) < self.parts {
+            let lane = vector::BYTES * from.len() as u32 / self.n;
+            from = (from.iter())
+                .flat_map(|l| [(l, false), (l, true)])
+                .map(|(l, high)| {
+                    b.ins(&LocalGet(*l));
+                    b.ins(match (lane, high) {
+                        (1, false) => &I16x8ExtendLowI8x16S,
+                        (1, true) => &I16x8ExtendHighI8x16S,
+                        (2, false) => &I32x4ExtendLowI16x8S,
+                        (2, true) => &I32x4ExtendHighI16x8S,
+                        (_, false) => &I64x2ExtendLowI32x4S,
+                        (_, true) => &I64x2ExtendHighI32x4S,
+                    });
+                    let l = b.local(ValType::V128);
+                    b.ins(&LocalSet(l));
+                    l
+                })
+                .collect();
+        }
+        from
     }
 }

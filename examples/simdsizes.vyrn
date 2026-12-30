@@ -1,0 +1,132 @@
+// One generic function serves every lane type and every size of a vector: each
+// operation is compared with the same one on plain numbers, lane by lane.
+
+import { print } from "std/io"
+
+fn ops<T: Num, N: UInt32>(a: Simd<T, N>, b: Simd<T, N>, x: T) -> Int64 {
+    let mut bad = 0
+    let add = a + b
+    let sub = a - b
+    let mul = a * b
+    let neg = -a
+    let low = Simd<T, N>.min(a, b)
+    let high = Simd<T, N>.max(a, b)
+    let less = a < b
+    let same = a == b
+    let either = less | same
+    let pick = less.select(a, b)
+    let put = a.replaceLane(1, x)
+    let mut sum = a.lane(0)
+    let mut any = false
+    let mut all = true
+    for i in 0..Int64(N) {
+        let p = a.lane(i)
+        let q = b.lane(i)
+        if add.lane(i) != p + q { bad += 1 }
+        if sub.lane(i) != p - q { bad += 1 }
+        if mul.lane(i) != p * q { bad += 1 }
+        if neg.lane(i) + p != p - p { bad += 1 }
+        if p < q {
+            if low.lane(i) != p || high.lane(i) != q || pick.lane(i) != p { bad += 1 }
+        } else {
+            if low.lane(i) != q || high.lane(i) != p || pick.lane(i) != q { bad += 1 }
+        }
+        if less.lane(i) != (p < q) { bad += 1 }
+        if either.lane(i) != (p <= q) { bad += 1 }
+        if i == 1 && put.lane(i) != x || i != 1 && put.lane(i) != p { bad += 1 }
+        if a.replaceLane(i, x).lane(i) != x { bad += 1 }
+        if i > 0 { sum = sum + p }
+        any = any || p < q
+        all = all && p < q
+    }
+    if a.total() != sum { bad += 1 }
+    if less.anyTrue() != any || less.allTrue() != all { bad += 1 }
+    if !(a == a).allTrue() || (a < a).anyTrue() { bad += 1 }
+    if !(~(a < a)).allTrue() { bad += 1 }
+    return bad
+}
+
+fn memory<T: Num, N: UInt32>(xs: Array<T>, at: Int64) -> Int64 {
+    let mut out = xs.copy()
+    let mut acc = Simd<T, N>.load(xs, at)
+    for i in 0..3 { acc += Simd<T, N>.load(xs, i) }
+    Simd<T, N>.store(out, 1, acc)
+    let mut bad = 0
+    for i in 0..xs.length {
+        let k = i - 1
+        if k >= 0 && k < Int64(N) {
+            if out[i] != xs[at + k] + xs[k] + xs[k + 1] + xs[k + 2] { bad += 1 }
+        } else {
+            if out[i] != xs[i] { bad += 1 }
+        }
+    }
+    return bad
+}
+
+fn both<T: Num, N: UInt32>(xs: Array<T>) -> Int64 {
+    let a = Simd<T, N>.load(xs, 0)
+    let b = Simd<T, N>.load(xs, 7)
+    return ops(a, b, xs[3]) + ops(b, a, xs[5]) + ops(a, Simd.splat(xs[4]), xs[9]) + memory<T, N>(xs, 5)
+}
+
+type Held = { v: Simd<Float32, 8>, n: Int64 }
+
+fn twice(v: Simd<Float32, 8>) -> Simd<Float32, 8> { return v + v }
+fn held(v: Simd<Float32, 8>) -> Held { return Held { v: v * v, n: 2 } }
+fn grow(v: modify Simd<Float32, 8>) { v = v + v }
+
+fn main() -> Int64 {
+    let mut b1: Array<Int8> = []
+    let mut b2: Array<UInt8> = []
+    let mut h1: Array<Int16> = []
+    let mut h2: Array<UInt16> = []
+    let mut w1: Array<Int32> = []
+    let mut w2: Array<UInt32> = []
+    let mut d1: Array<Int64> = []
+    let mut d2: Array<UInt64> = []
+    let mut f1: Array<Float32> = []
+    let mut f2: Array<Float64> = []
+    for i in 0..80 {
+        let x = (i * 37 + 11) % 101 - 50
+        b1.push(Int8(x))
+        b2.push(UInt8(x + 100))
+        h1.push(Int16(x * 300))
+        h2.push(UInt16(x * 300 + 20000))
+        w1.push(Int32(x * 40000000))
+        w2.push(UInt32(x * 40000000 + 2100000000))
+        d1.push(x * 100000000000000000)
+        d2.push(UInt64(x + 60) * 170000000000000000)
+        f1.push(Float32(x) / 4.0)
+        f2.push(Float64(x) / 8.0)
+    }
+    print(both<Int8, 16>(b1) + both<Int8, 32>(b1) + both<Int8, 64>(b1))
+    print(both<UInt8, 16>(b2) + both<UInt8, 32>(b2) + both<UInt8, 64>(b2))
+    print(both<Int16, 8>(h1) + both<Int16, 16>(h1) + both<Int16, 32>(h1))
+    print(both<UInt16, 8>(h2) + both<UInt16, 16>(h2) + both<UInt16, 32>(h2))
+    print(both<Int32, 4>(w1) + both<Int32, 8>(w1) + both<Int32, 16>(w1))
+    print(both<UInt32, 4>(w2) + both<UInt32, 8>(w2) + both<UInt32, 16>(w2))
+    print(both<Int64, 2>(d1) + both<Int64, 4>(d1) + both<Int64, 8>(d1))
+    print(both<UInt64, 2>(d2) + both<UInt64, 4>(d2) + both<UInt64, 8>(d2))
+    print(both<Float32, 4>(f1) + both<Float32, 8>(f1) + both<Float32, 16>(f1))
+    print(both<Float64, 2>(f2) + both<Float64, 4>(f2) + both<Float64, 8>(f2))
+
+    // Crossing calls, fields, arrays and a union.
+    let v = Simd.of([Float32(1.0), 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0])
+    let h = held(twice(v))
+    print(h.v.total())
+    let mut vs = [v, h.v]
+    vs[0] = vs[1] - vs[0]
+    print(vs[0].total())
+    let mut g = v
+    grow(g)
+    print(g.lane(7) + v.lane(7))
+    let some: Option<Simd<Float32, 8>> = Some(v)
+    print(match some { Some(s) => s.total(), None => 0.0 })
+    print(Simd<Float32, 8>.sqrt(v * v).total())
+    let f: fn(Simd<Float32, 8>) -> Simd<Float32, 8> = (x) -> x + v
+    print(f(v).total())
+    let mut m: Map<String, Simd<Float32, 8>> = [:]
+    m["a"] = v
+    print((m["a"] ?? g).lane(2))
+    return 0
+}

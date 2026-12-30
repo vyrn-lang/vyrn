@@ -6082,7 +6082,8 @@ impl<'a> Checker<'a> {
                     // `0.0 - v`, which loses the sign of a zero. On integer
                     // lanes it wraps, as the scalar does.
                     UnOp::Neg
-                        if t.is_numeric() || vector::of(&t).is_some_and(|v| v.0.is_numeric()) =>
+                        if t.is_numeric()
+                            || vector::of(&t).is_some_and(|v| self.lane_number(v.0)) =>
                     {
                         Ok(t)
                     }
@@ -7642,11 +7643,22 @@ impl<'a> Checker<'a> {
             // vector's comparison yields a mask, never a `Bool`.
             _ if l == r && vector::of(&l).is_some() => {
                 let (lane, n) = vector::of(&l).expect("the guard found it");
+                // A type parameter takes the operators its bounds grant.
+                let number = match (lane, crate::prelude::operator(Sign::Bin(op))) {
+                    (Type::Param(t), Some(o)) if self.param_has_bound(t, o.protocol) => true,
+                    (Type::Param(t), Some(o)) if op != Div => {
+                        let (sign, bound) = (crate::parser::binop_text(op), o.protocol);
+                        return Err(cerr!(line, ParamNeedsBound, t, sign, bound));
+                    }
+                    _ => lane.is_numeric(),
+                };
                 match op {
-                    Lt | LtEq | Gt | GtEq | Eq | NotEq if lane.is_numeric() => Ok(vector::mask(n)),
-                    Add | Sub | Mul if lane.is_numeric() => Ok(l),
+                    Lt | LtEq | Gt | GtEq | Eq | NotEq if number => Ok(vector::mask(n)),
+                    Add | Sub | Mul if number => Ok(l),
                     // Neither wasm nor the hardware has a vector integer divide.
-                    Div if lane.is_integral() => Err(cerr!(line, SimdIntDivide, ty = l)),
+                    Div if lane.is_integral() || matches!(lane, Type::Param(_)) => {
+                        Err(cerr!(line, SimdIntDivide, ty = l))
+                    }
                     Div if lane.is_numeric() => Ok(l),
                     // Masks combine with `&`, `|` and `^`, not `&&` and `||`, which
                     // short-circuit. No vector `<<` or `>>`: wasm masks the count,
@@ -7860,7 +7872,53 @@ impl<'a> Checker<'a> {
                 }
                 Ok(Type::Bool)
             }
+            // The lanes added in order from the first, as a loop adds them.
+            "@total" => {
+                let v = self.base(&self.expr(&args[0], scope, None, fn_ret)?);
+                match vector::of(&v) {
+                    _ if v == Type::Err => Ok(v),
+                    Some((lane, _)) if self.lane_number(lane) => Ok(lane.clone()),
+                    _ => Err(cerr!(line, TotalReceiver, v)),
+                }
+            }
+            // `m.select(a, b)`: the lane of `a` where `m` is set, else that of `b`.
+            "@select" => {
+                let m = self.base(&self.expr(&args[0], scope, None, fn_ret)?);
+                if m == Type::Err {
+                    return Ok(m);
+                }
+                let Some((_, n)) = vector::of(&m).filter(|v| *v.0 == Type::Bool) else {
+                    return Err(cerr!(line, SelectReceiver, m));
+                };
+                let (i, k) = match vector::unsized_call(&args[1]) {
+                    true => (2, 1),
+                    false => (1, 2),
+                };
+                let a = self.base(&self.expr(&args[i], scope, expected, fn_ret)?);
+                let b = self.base(&self.expr(&args[k], scope, Some(&a), fn_ret)?);
+                if a == Type::Err || b == Type::Err {
+                    return Ok(Type::Err);
+                }
+                let fits =
+                    |t: &Type| vector::of(t).is_some_and(|v| self.lane_number(v.0) && v.1 == n);
+                match (fits(&a), a == b) {
+                    (true, true) => Ok(a),
+                    (true, false) => Err(cerr!(line, SelectOperand, n, t = b)),
+                    _ => Err(cerr!(line, SelectOperand, n, t = a)),
+                }
+            }
             _ => self.vector_static(name, args, written, line, scope, expected, fn_ret),
+        }
+    }
+
+    /// Whether `lane` is a number, or a type parameter that is one. The instance a
+    /// call builds has a vector of numbers or is refused.
+    fn lane_number(&self, lane: &Type) -> bool {
+        match lane {
+            Type::Param(t) => [Role::Add, Role::Sub, Role::Mul, Role::Ord]
+                .iter()
+                .all(|r| self.param_has_bound(t, r.name())),
+            _ => lane.is_numeric(),
         }
     }
 
@@ -7934,7 +7992,7 @@ impl<'a> Checker<'a> {
         let Some((lane, n)) = vector::of(&vec) else {
             return Err(cerr!(line, VectorOpType, ty = "Simd", what = op, t = vec));
         };
-        if !lane.is_numeric() {
+        if !self.lane_number(lane) {
             return Err(cerr!(line, VectorNoMethod, ty = what(), m = op));
         }
         let count = |want: usize| match args.len() == want {
@@ -9236,8 +9294,10 @@ impl<'a> Checker<'a> {
         }
         // Vector builtins. The methods arrive under internal names
         // the parser assigns, so a user `fn min` or `fn lane` is untouched.
-        if matches!(name, "@lane" | "@replaceLane" | "@anyTrue" | "@allTrue")
-            || name.starts_with(vector::CALL)
+        if matches!(
+            name,
+            "@lane" | "@replaceLane" | "@anyTrue" | "@allTrue" | "@total" | "@select"
+        ) || name.starts_with(vector::CALL)
         {
             return self.vector_call(name, args, written, line, scope, expected, fn_ret);
         }

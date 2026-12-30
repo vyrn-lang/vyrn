@@ -1248,6 +1248,10 @@ fn table() -> Vec<Builtin> {
             .takes(&[1], |n, _, got| rule!(MaskArity, what = &n[1..], got = got.saturating_sub(1))),
         b("@allTrue")
             .takes(&[1], |n, _, got| rule!(MaskArity, what = &n[1..], got = got.saturating_sub(1))),
+        b("@total")
+            .takes(&[1], |_, _, got| rule!(TotalArity, got = got.saturating_sub(1))),
+        b("@select")
+            .takes(&[3], |_, _, got| rule!(SelectArity, got = got.saturating_sub(1))),
         vector("@simd_of"),
         vector("@simd_load").indexes(Indexes::Lanes),
         vector("@simd_store").indexes(Indexes::Lanes),

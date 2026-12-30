@@ -6,8 +6,10 @@
 /// `sqrt`, `ceil`, `floor`, `trunc` and `nearest`. A constant lane index past
 /// `N` is refused, and any other is checked as an array index is.
 
-/// `N` lanes of `T`, which fill 16 bytes: `Simd<Float32, 4>`, `Simd<UInt8, 16>`.
-/// `Simd<Bool, N>` has 2, 4, 8 or 16 lanes.
+/// `N` lanes of `T`, which fill 16, 32 or 64 bytes: `Simd<Float32, 4>`,
+/// `Simd<UInt8, 32>`, `Simd<Float64, 8>`. An instruction computes with 16 bytes,
+/// so an operation on 32 is two and one on 64 is four. `Simd<Bool, N>` has 2, 4, 8,
+/// 16, 32 or 64 lanes.
 export intrinsic type Simd<T, N: UInt32>
 
 impl<T, N: UInt32> Simd<T, N> {
@@ -16,6 +18,9 @@ impl<T, N: UInt32> Simd<T, N> {
 
     /// The same vector with lane `k` set to `x`.
     intrinsic fn replaceLane(self, k: Int64, x: T) -> Simd<T, N>
+
+    /// The lanes added in order, lane 0 first.
+    intrinsic fn total(self) -> T
 }
 
 impl<N: UInt32> Simd<Bool, N> {
@@ -24,4 +29,7 @@ impl<N: UInt32> Simd<Bool, N> {
 
     /// Whether every lane is set.
     intrinsic fn allTrue(self) -> Bool
+
+    /// The lane of `a` where this lane is set, and the lane of `b` elsewhere.
+    intrinsic fn select<T>(self, a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
 }

@@ -298,6 +298,7 @@ fn a_lane_of_any_position_may_be_computed() {
     let dir = scratch("simd-of");
     let src = r#"import { print } from "std/io"
 type Whole = Int64
+fn n32(n: Int32) -> Int32 { return n }
 fn ints(n: Int32) {
     let a = Simd.of([n * 2, 1, 2, 3])
     let b = Simd<Int32, 4>.of([4, -n, 5, 6])
@@ -313,6 +314,8 @@ fn floats(x: Float64) {
 fn main() -> Int64 {
     ints(3)
     floats(1.5)
+    let wide = Simd<Int32, 8>.of([-n32(1), 1, 2, 3, n32(4), 5, 6, n32(7)])
+    print("\{wide.lane(0)} \{wide.lane(3)} \{wide.lane(4)} \{wide.lane(7)}")
     let w = Simd<Whole, 2>.of([-9, 5]) + Simd<Int64, 2>.splat(1)
     print("\{w.lane(0)} \{w.lane(1)}")
     return 0
@@ -322,7 +325,7 @@ fn main() -> Int64 {
     let out = vyrn().arg("run").arg(dir.join("of.vyrn")).output().unwrap();
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
-        "6 1 2 3\n4 -3 5 6\n-3 4 9 -6\n-1.5 5.0\n5.0 3.0\n2.5 0.5\n-8 6\n",
+        "6 1 2 3\n4 -3 5 6\n-3 4 9 -6\n-1.5 5.0\n5.0 3.0\n2.5 0.5\n-1 3 4 7\n-8 6\n",
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );

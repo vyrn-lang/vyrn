@@ -167,7 +167,12 @@ pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
         }),
         Type::Float => leaf(Leaf::F64),
         Type::Float32 => leaf(Leaf::F32),
-        Type::App(Head::Intrinsic(Intrinsic::Simd), _) => leaf(Leaf::V128),
+        ref v if let Some((n, lane)) = v.lanes() => {
+            match crate::vector::parts(&lane, u32::from(n)) {
+                1 => leaf(Leaf::V128),
+                parts => st(vec![leaf(Leaf::V128); parts as usize]),
+            }
+        }
         Type::Bool => leaf(Leaf::I1),
         // A logger handle is a pointer to its name string, a task one to its block.
         Type::Logger | Type::App(Head::Intrinsic(Intrinsic::Task), _) => leaf(Leaf::Ptr),

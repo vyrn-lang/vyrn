@@ -1475,13 +1475,14 @@ impl Repr {
     }
 }
 
-/// A small aggregate that owns no heap: a record of one or two scalar fields, or a sum of one
-/// or two words ([`Cx::flat`]). A name of it may live in wasm locals, one per part
+/// A small aggregate that owns no heap: a record of one or two scalar fields, a sum of one or
+/// two words, or a vector of more than one `v128` ([`Cx::flat`]). A name of it may live in wasm locals, one per part
 /// ([`Place::Words`]); in memory it has its [`Layout`].
 #[derive(Debug, PartialEq, Eq)]
 struct Flat {
     layout: Arc<Layout>,
-    /// Each part's offset in the layout and type: a record's fields, or a sum's `Int64` words.
+    /// Each part's offset in the layout and type: a record's fields, a sum's `Int64` words, or a
+    /// vector's `v128`s.
     parts: Vec<(u32, Type, ValType)>,
 }
 
@@ -2666,13 +2667,18 @@ impl<'a> Cx<'a> {
         Ok(r)
     }
 
-    /// How a result of type `ty` crosses a call: a [`Flat`] aggregate as its parts, any other
-    /// through an out-pointer.
+    /// How a result of type `ty` crosses a call: a [`Flat`] record or sum as its parts, any
+    /// other aggregate through an out-pointer.
     fn ret(&self, ty: &Type, line: usize) -> Result<Ret, String> {
         Ok(match self.repr(ty, line)? {
             Repr::Unit => Ret::Unit,
             Repr::Scalar(v) => Ret::Scalar(v),
-            Repr::Agg(l) => match self.flat(ty) {
+            // wasm2c writes the C struct of a multi-value result before the include that
+            // declares `v128`, so a vector's parts cross in memory.
+            Repr::Agg(l) => match self
+                .flat(ty)
+                .filter(|_| self.resolved(ty).lanes().is_none())
+            {
                 Some(f) => Ret::Words(f),
                 None => Ret::Out(l),
             },
@@ -2680,7 +2686,8 @@ impl<'a> Cx<'a> {
     }
 
     /// The parts of `ty` when it is [`Flat`]: an aggregate of one or two parts, each a scalar
-    /// other than a vector, with no heap, no declared release and no `where` rule.
+    /// other than a vector, with no heap, no declared release and no `where` rule, or a vector
+    /// of several parts.
     fn flat(&self, ty: &Type) -> Option<Arc<Flat>> {
         let key = self.sub(ty);
         if let Some(f) = self.cached(&key, |c| &c.flats) {
@@ -2689,7 +2696,9 @@ impl<'a> Cx<'a> {
         // Most aggregates are wider than two words: answer them from the layout, uncached.
         match self.repr(ty, 0) {
             Ok(Repr::Unit | Repr::Scalar(_)) => return None,
-            Ok(Repr::Agg(l)) if l.fields.len() > 2 => return None,
+            Ok(Repr::Agg(l)) if l.fields.len() > 2 && !matches!(*key, Type::App(..)) => {
+                return None
+            }
             _ => {}
         }
         let f = self.flat_of(&key).map(Arc::new);
@@ -2710,6 +2719,13 @@ impl<'a> Cx<'a> {
         let resolved = self.resolve(ty);
         if proto.release_kind(ty).is_some() || proto.release_kind(&resolved).is_some() {
             return None;
+        }
+        if resolved.lanes().is_some() {
+            let part = Type::simd(Type::Float32, 4);
+            let parts = (layout.fields.iter())
+                .map(|off| (*off, part.clone(), ValType::V128))
+                .collect();
+            return Some(Flat { layout, parts });
         }
         let tys: Vec<Type> = match resolved {
             Type::Record(_) => self.fields(ty)?.iter().map(|f| f.ty.clone()).collect(),
@@ -11323,13 +11339,22 @@ impl<'p> Fn_<'_, 'p> {
         ret: Option<&Type>,
         line: usize,
     ) -> Result<Type, String> {
+        let gives = ret.and_then(|t| Vector::of(&self.cx.resolve(t)));
+        if matches!(name, "@total" | "@select")
+            || gives.is_some_and(|v| v.parts > 1)
+            || args.iter().any(|(v, _)| self.wide(v).is_some())
+        {
+            return self.wide_lanes(m, b, name, args, span, ret, line);
+        }
         match name {
             // A constant index in range is an immediate with no check. Any other goes
             // through memory, where a lane has an address.
             "@lane" | "@replaceLane" if args.len() == 2 + usize::from(name != "@lane") => {
                 let v = self.vector_arg(m, b, name, args, 0, line)?;
                 let Some(k) = core_lane(args, 1, v.n.into()) else {
-                    return self.lane_at(m, b, name, v, args, line);
+                    let vec = b.local(ValType::V128);
+                    b.ins(&Instruction::LocalSet(vec));
+                    return self.lane_at(m, b, name, v, &[vec], args, line);
                 };
                 if name == "@lane" {
                     v.extract(b, k);
@@ -11400,14 +11425,15 @@ impl<'p> Fn_<'_, 'p> {
         Ok(v.ty)
     }
 
-    /// Lane `args[1]` of the vector on the stack, or that vector with the lane set
-    /// to `args[2]`, at an index the program computes.
+    /// Lane `args[1]` of the vector `v` in the locals `vec`, or that vector with the lane
+    /// set to `args[2]`, at an index the program computes.
     fn lane_at(
         &mut self,
         m: &mut Log,
         b: &mut Frame,
         name: &str,
         v: Vector,
+        vec: &[u32],
         args: &[(Val, Capability)],
         line: usize,
     ) -> Result<Type, String> {
@@ -11417,8 +11443,6 @@ impl<'p> Fn_<'_, 'p> {
             |g| matches!(g, Guard::Below(k, _) if *k == args[1].0),
         )?;
         let row = self.row(m, b, row);
-        let vec = b.local(ValType::V128);
-        b.ins(&Instruction::LocalSet(vec));
         self.core_arg(m, b, name, args, 1, Some(&Type::Int), line)?;
         let idx = b.local(ValType::I64);
         b.ins(&Instruction::LocalSet(idx));
@@ -11432,23 +11456,25 @@ impl<'p> Fn_<'_, 'p> {
             self.depth -= 1;
             b.ins(&Instruction::End);
         }
-        let slot = b.alloc(16, 16);
-        b.slot(slot);
-        b.ins(&Instruction::LocalGet(vec));
-        b.ins(&Instruction::V128Store(mem_arg(0, 0)));
+        let slot = b.alloc(16 * v.parts, 16);
+        for (p, l) in vec.iter().enumerate() {
+            b.slot(slot);
+            b.ins(&Instruction::LocalGet(*l));
+            b.ins(&Instruction::V128Store(mem_arg(16 * p as u32, 0)));
+        }
         b.slot(slot);
         b.ins(&Instruction::LocalGet(idx));
         b.ins(&Instruction::I32WrapI64);
-        b.ins(&Instruction::I32Const(
-            (vyrn_frontend::vector::BYTES / v.n) as i32,
-        ));
+        b.ins(&Instruction::I32Const(v.width() as i32));
         b.ins(&Instruction::I32Mul);
         b.ins(&Instruction::I32Add);
         if name == "@replaceLane" {
             self.core_arg(m, b, name, args, 2, Some(&v.lane), line)?;
             b.ins(&self.cx.store(&v.lane, 0));
-            b.slot(slot);
-            b.ins(&Instruction::V128Load(mem_arg(0, 0)));
+            for p in 0..v.parts {
+                b.slot(slot);
+                b.ins(&Instruction::V128Load(mem_arg(16 * p, 0)));
+            }
             return Ok(v.ty);
         }
         // Every byte of a mask's lane is all ones or all zeros.
@@ -11461,6 +11487,266 @@ impl<'p> Fn_<'_, 'p> {
             _ => _ = b.ins(&self.cx.load(&v.lane, 0)),
         }
         Ok(v.lane)
+    }
+
+    /// The vector `v` holds, where it has more than one part.
+    fn wide(&self, v: &Val) -> Option<Vector> {
+        match v {
+            Val::Name(_) => self.wide_ty(&self.core_ty(v, &Type::Int)),
+            _ => None,
+        }
+    }
+
+    /// The vector `ty` is, where it has more than one part.
+    fn wide_ty(&self, ty: &Type) -> Option<Vector> {
+        Vector::of(&self.cx.resolved(ty)).filter(|v| v.parts > 1)
+    }
+
+    /// The locals that hold the parts of the vector `v` names.
+    fn vector_parts(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        v: &Val,
+        line: usize,
+    ) -> Result<(Vector, Vec<u32>), String> {
+        let ty = self.core_ty(v, &Type::Int);
+        let Some(of) = Vector::of(&self.cx.resolve(&ty)) else {
+            return internal("the parts of no vector", line);
+        };
+        if let Val::Name(n) = v {
+            if let Some((Place::Words(first), _)) = self.core_place(*n) {
+                let parts = (first..first + of.parts).collect();
+                return Ok((of, parts));
+            }
+        }
+        self.core_val(m, b, v, &ty, line)?;
+        if of.parts == 1 {
+            let l = b.local(ValType::V128);
+            b.ins(&Instruction::LocalSet(l));
+            return Ok((of, vec![l]));
+        }
+        let a = self.scratch(b, ValType::I32, 1);
+        b.ins(&Instruction::LocalSet(a));
+        let parts = (0..of.parts)
+            .map(|p| {
+                b.ins(&Instruction::LocalGet(a));
+                b.ins(&Instruction::V128Load(mem_arg(16 * p, 4)));
+                let l = b.local(ValType::V128);
+                b.ins(&Instruction::LocalSet(l));
+                l
+            })
+            .collect();
+        Ok((of, parts))
+    }
+
+    /// Leaves a vector whose parts are on the stack as its type crosses rows: one part
+    /// as a value, more where [`Fn_::words_wanted`] asks for them, and otherwise the
+    /// address of a slot that holds them.
+    fn vector_out(&mut self, b: &mut Frame, ty: Type) -> Type {
+        let parts = Vector::of(&self.cx.resolved(&ty)).map_or(1, |v| v.parts);
+        if parts == 1 || std::mem::take(&mut self.words_wanted) {
+            return ty;
+        }
+        let first = b.local(ValType::V128);
+        for _ in 1..parts {
+            b.local(ValType::V128);
+        }
+        for p in (0..parts).rev() {
+            b.ins(&Instruction::LocalSet(first + p));
+        }
+        let slot = b.alloc(16 * parts, 16);
+        for p in 0..parts {
+            b.slot(slot);
+            b.ins(&Instruction::LocalGet(first + p));
+            b.ins(&Instruction::V128Store(mem_arg(16 * p, 4)));
+        }
+        b.slot(slot);
+        ty
+    }
+
+    /// The operator `op` on a vector `of` of more than one part: once per part.
+    fn wide_prim(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        op: &Op,
+        vs: &[Val],
+        of: Vector,
+        line: usize,
+    ) -> Result<Type, String> {
+        let mut operands = Vec::new();
+        for v in vs {
+            operands.push(self.vector_parts(m, b, v, line)?.1);
+        }
+        let mut masks = Vec::new();
+        for p in 0..of.parts as usize {
+            for parts in &operands {
+                b.ins(&Instruction::LocalGet(parts[p]));
+            }
+            match op {
+                Op::Un(UnOp::Neg) => _ = b.ins(&of.neg()),
+                Op::Un(UnOp::BitNot) => _ = b.ins(&Instruction::V128Not),
+                Op::Bin(o) if of.binary(b, *o) => {
+                    if o.compare().is_some() {
+                        let l = b.local(ValType::V128);
+                        b.ins(&Instruction::LocalSet(l));
+                        masks.push(l);
+                    }
+                }
+                _ => return unsupported(&format!("`{op:?}` on `{}`", of.ty), line),
+            }
+        }
+        if masks.is_empty() {
+            return Ok(self.vector_out(b, of.ty));
+        }
+        of.narrow(b, masks);
+        Ok(self.vector_out(b, Type::simd(Type::Bool, of.n as usize)))
+    }
+
+    /// [`Fn_::lanes`] where a vector has more than one part, and `total` and `select` on any.
+    fn wide_lanes(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        name: &str,
+        args: &[(Val, Capability)],
+        span: Result<Option<Check>, String>,
+        ret: Option<&Type>,
+        line: usize,
+    ) -> Result<Type, String> {
+        let Some((first, _)) = args.first() else {
+            return internal(&format!("`{name}` with no operand"), line);
+        };
+        match name {
+            "@lane" | "@replaceLane" => {
+                let (v, parts) = self.vector_parts(m, b, first, line)?;
+                let Some(k) = core_lane(args, 1, v.n.into()) else {
+                    let t = self.lane_at(m, b, name, v, &parts, args, line)?;
+                    return Ok(match name {
+                        "@lane" => t,
+                        _ => self.vector_out(b, t),
+                    });
+                };
+                let (at, k) = (u32::from(k) / v.per, (u32::from(k) % v.per) as u8);
+                if name == "@lane" {
+                    b.ins(&Instruction::LocalGet(parts[at as usize]));
+                    v.extract(b, k);
+                    return Ok(v.lane);
+                }
+                for (p, l) in parts.iter().enumerate() {
+                    b.ins(&Instruction::LocalGet(*l));
+                    if p as u32 == at {
+                        self.core_arg(m, b, name, args, 2, Some(&v.lane), line)?;
+                        b.ins(&v.replace(k));
+                    }
+                }
+                Ok(self.vector_out(b, v.ty))
+            }
+            "@anyTrue" | "@allTrue" => {
+                let (v, parts) = self.vector_parts(m, b, first, line)?;
+                b.ins(&Instruction::LocalGet(parts[0]));
+                for l in &parts[1..] {
+                    b.ins(&Instruction::LocalGet(*l));
+                    b.ins(&match name {
+                        "@anyTrue" => Instruction::V128Or,
+                        _ => Instruction::V128And,
+                    });
+                }
+                b.ins(&match name {
+                    "@anyTrue" => Instruction::V128AnyTrue,
+                    _ => v.all_true(),
+                });
+                Ok(Type::Bool)
+            }
+            "@total" => {
+                let (v, parts) = self.vector_parts(m, b, first, line)?;
+                for k in 0..v.n {
+                    b.ins(&Instruction::LocalGet(parts[(k / v.per) as usize]));
+                    v.extract(b, (k % v.per) as u8);
+                    if k > 0 {
+                        let rows = [None, None];
+                        self.bin_ins(m, b, BinOp::Add, &v.lane, &v.lane, rows, line)?;
+                    }
+                }
+                Ok(v.lane)
+            }
+            "@select" if args.len() == 3 => {
+                let (_, mask) = self.vector_parts(m, b, first, line)?;
+                let (v, yes) = self.vector_parts(m, b, &args[1].0, line)?;
+                let (_, no) = self.vector_parts(m, b, &args[2].0, line)?;
+                let mask = v.widen(b, mask);
+                for p in 0..v.parts as usize {
+                    b.ins(&Instruction::LocalGet(yes[p]));
+                    b.ins(&Instruction::LocalGet(no[p]));
+                    b.ins(&Instruction::LocalGet(mask[p]));
+                    b.ins(&Instruction::V128Bitselect);
+                }
+                Ok(self.vector_out(b, v.ty))
+            }
+            "@simd_store" if args.len() == 3 => {
+                let (_, parts) = self.vector_parts(m, b, &args[2].0, line)?;
+                self.vector_at(m, b, name, args, span?, line)?;
+                let a = b.local(ValType::I32);
+                b.ins(&Instruction::LocalSet(a));
+                for (p, l) in parts.iter().enumerate() {
+                    b.ins(&Instruction::LocalGet(a));
+                    b.ins(&Instruction::LocalGet(*l));
+                    b.ins(&Instruction::V128Store(mem_arg(16 * p as u32, 0)));
+                }
+                Ok(Type::Unit)
+            }
+            _ => {
+                let Some(v) = ret.and_then(|t| Vector::of(&self.cx.resolve(t))) else {
+                    return internal(&format!("`{name}` of no vector"), line);
+                };
+                match name {
+                    "@simd_of" => {
+                        for i in 0..args.len() {
+                            self.core_arg(m, b, name, args, i, Some(&v.lane), line)?;
+                            b.ins(&match i as u32 % v.per {
+                                0 => v.splat(),
+                                at => v.replace(at as u8),
+                            });
+                        }
+                    }
+                    "@simd_splat" => {
+                        self.core_arg(m, b, name, args, 0, Some(&v.lane), line)?;
+                        b.ins(&v.splat());
+                        let l = b.local(ValType::V128);
+                        b.ins(&Instruction::LocalSet(l));
+                        for _ in 0..v.parts {
+                            b.ins(&Instruction::LocalGet(l));
+                        }
+                    }
+                    "@simd_load" => {
+                        self.vector_at(m, b, name, args, span?, line)?;
+                        let a = b.local(ValType::I32);
+                        b.ins(&Instruction::LocalSet(a));
+                        for p in 0..v.parts {
+                            b.ins(&Instruction::LocalGet(a));
+                            b.ins(&Instruction::V128Load(mem_arg(16 * p, 0)));
+                        }
+                    }
+                    _ => {
+                        let op = vyrn_frontend::vector::op(name).unwrap_or_default();
+                        let mut operands = Vec::new();
+                        for (a, _) in args {
+                            operands.push(self.vector_parts(m, b, a, line)?.1);
+                        }
+                        for p in 0..v.parts as usize {
+                            for parts in &operands {
+                                b.ins(&Instruction::LocalGet(parts[p]));
+                            }
+                            if !v.lane_wise(b, &op) {
+                                return internal(&format!("`{name}` on `{}`", v.ty), line);
+                            }
+                        }
+                    }
+                }
+                Ok(self.vector_out(b, v.ty))
+            }
+        }
     }
 
     /// Argument `i`, a vector, on the stack.
@@ -13151,6 +13437,28 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 // A module-state receiver is read at its address by the
                 // append, and by nothing else.
                 St::Let(n, _) if core_global(body, *n).is_some() => {}
+                St::Let(n, rhs @ Rhs::Val(_)) if self.core_flat(n) => {
+                    self.core_call_words(m, b, *n, rhs, body.names[n.index()].line)?;
+                }
+                St::Store {
+                    place: vyrn_frontend::core::Place::Name(n),
+                    value: value @ Val::Name(v),
+                    line,
+                    ..
+                } if self.wide(value).is_some() && (self.core_flat(n) || self.core_flat(v)) => {
+                    let (_, parts) = self.vector_parts(m, b, value, *line)?;
+                    if let Some((Place::Words(first), _)) = self.core_place(*n) {
+                        for (p, l) in parts.iter().enumerate() {
+                            b.ins(&Instruction::LocalGet(*l));
+                            b.ins(&Instruction::LocalSet(first + p as u32));
+                        }
+                        continue;
+                    }
+                    self.core_addr_of(b, *n, *line)?;
+                    let a = self.scratch(b, ValType::I32, 1);
+                    b.ins(&Instruction::LocalSet(a));
+                    self.core_words_into(b, *v, a, *line)?;
+                }
                 // A layout made, built into the binding's own slot. The slot must exist before
                 // the parts are written, and a record or array is never on the operand stack.
                 St::Let(n, rhs) if self.core_flat(n) && self.core_ctor_or_record(rhs) => {
@@ -13311,7 +13619,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 // to the reader or to the `match` or `for` the plan keys it by.
                 St::Let(
                     n,
-                    rhs @ (Rhs::Call { .. } | Rhs::Read(vyrn_frontend::core::Place::Key(..))),
+                    rhs @ (Rhs::Call { .. }
+                    | Rhs::Prim(..)
+                    | Rhs::Read(vyrn_frontend::core::Place::Key(..))),
                 ) if self.core_agg_call(rhs) => {
                     let line = body.names[n.index()].line;
                     if self.core_flat(n) {
@@ -13391,6 +13701,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                             let val = val.clone();
                             self.map_at(m, b, &mty, &val, k, line)?;
                         }
+                        Rhs::Prim(op, vs, _) => _ = self.core_prim(m, b, op, vs, line)?,
                         _ => return internal("an aggregate row that is no call", line),
                     }
                     let used = std::mem::take(&mut self.dest_used);
@@ -15772,15 +16083,30 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
             }
         });
+        // A vector copied into another, which reads it from locals only if it lives there too.
+        let mut copied = Vec::new();
         each_list(&body.stmts, &mut |ss| {
             for (i, s) in ss.iter().enumerate() {
                 if heads.contains(&(s as *const St)) {
                     continue;
                 }
                 let mut admitted = self.core_flat_uses(ss, i, &ok);
+                let of_vector = match s {
+                    St::Let(n, Rhs::Val(Val::Name(v))) if self.wide(&Val::Name(*v)).is_some() => {
+                        copied.push((*n, *v));
+                        true
+                    }
+                    St::Let(_, rhs) => self.core_vector_row(rhs).is_some(),
+                    St::Store {
+                        place: vyrn_frontend::core::Place::Name(_),
+                        value: v,
+                        ..
+                    } => self.wide(v).is_some(),
+                    _ => false,
+                };
                 s.operands(&mut |v, u| {
                     let Val::Name(n) = v else { return };
-                    if !ok[n.index()] {
+                    if !ok[n.index()] || (of_vector && u != Use::Bind && self.wide(v).is_some()) {
                         return;
                     }
                     if admitted == Some((*n, u)) {
@@ -15793,6 +16119,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
         });
         for (n, k) in lets.iter().enumerate() {
             ok[n] &= *k == 1;
+        }
+        while let Some((_, v)) = copied.iter().find(|(n, v)| ok[v.index()] && !ok[n.index()]) {
+            ok[v.index()] = false;
         }
         ok
     }
@@ -15876,10 +16205,30 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             _ => false,
         };
-        (made || handed)
+        let vector = match rhs {
+            Rhs::Val(Val::Name(v)) => self.wide(&Val::Name(*v)).is_some(),
+            _ => self.core_vector_row(rhs) == Some(true),
+        };
+        (made || handed || vector)
             && core_global(body, *n).is_none()
             && !self.core_lists().iter().any(|(l, a)| l == n || a == n)
             && self.core_part_at(ss, i).is_none()
+    }
+
+    /// Whether `rhs` is an operator or a function of a vector, and then whether what it gives
+    /// is a vector of more than one part. Such a row takes its vectors from locals or memory.
+    fn core_vector_row(&self, rhs: &Rhs) -> Option<bool> {
+        let (ret, on) = match rhs {
+            Rhs::Prim(Op::Un(_) | Op::Bin(_), vs, ret) => (ret, vs.first()),
+            Rhs::Call {
+                callee, kind, ret, ..
+            } if matches!(core_builtin(self.cx, callee, *kind), Some(Spec::Lanes)) => (ret, None),
+            _ => return None,
+        };
+        if on.is_some_and(|v| self.wide(v).is_none()) {
+            return None;
+        }
+        Some(ret.as_ref().is_some_and(|t| self.wide_ty(t).is_some()))
     }
 
     /// Whether a row makes a variant or a record literal.
@@ -15962,8 +16311,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
         line: usize,
     ) -> Result<(), String> {
         let ty = self.body().names[n.index()].ty.clone();
-        let (
-            Some(fl),
+        let Some(fl) = self.cx.flat(&ty) else {
+            return internal("a call in locals of no flat type", line);
+        };
+        self.words_wanted = true;
+        match rhs {
             Rhs::Call {
                 callee,
                 kind,
@@ -15972,14 +16324,20 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 targets,
                 ret,
                 ..
-            },
-        ) = (self.cx.flat(&ty), rhs)
-        else {
-            return internal("a call in locals of no flat type", line);
-        };
-        self.words_wanted = true;
-        let (sv, tg, rt) = (solved, targets, ret.as_ref());
-        self.core_call(m, b, callee, *kind, sv, tg, args, rt, None, line)?;
+            } => {
+                let (sv, tg, rt) = (solved, targets, ret.as_ref());
+                self.core_call(m, b, callee, *kind, sv, tg, args, rt, None, line)?;
+            }
+            Rhs::Prim(op, vs, _) => _ = self.core_prim(m, b, op, vs, line)?,
+            // A copy of a vector.
+            Rhs::Val(v) => {
+                self.words_wanted = false;
+                for l in self.vector_parts(m, b, v, line)?.1 {
+                    b.ins(&Instruction::LocalGet(l));
+                }
+            }
+            _ => return internal("a row in locals that is no call", line),
+        }
         if std::mem::take(&mut self.words_wanted) {
             return internal("a call in locals whose callee hands no parts over", line);
         }
@@ -17223,6 +17581,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
         line: usize,
     ) -> Result<Type, String> {
         match (op, vs) {
+            (Op::Un(_) | Op::Bin(_), [v, ..]) if let Some(of) = self.wide(v) => {
+                self.wide_prim(m, b, op, vs, of, line)
+            }
             (Op::Un(u), [v]) => {
                 let t = self.cx.resolve(&self.core_ty(v, &Type::Int));
                 self.core_val(m, b, v, &t, line)?;
@@ -17757,6 +18118,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     fn core_agg_call(&self, rhs: &Rhs) -> bool {
         let body = self.body();
         match rhs {
+            _ if self.core_vector_row(rhs) == Some(true) => true,
             Rhs::Call {
                 callee,
                 args,

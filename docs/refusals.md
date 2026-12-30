@@ -1209,7 +1209,7 @@ bitwise operators need integer operands, found {l} and {r}
 
 ## VectorShape
 
-`{ty}` is no vector: the lanes of a vector are numbers that fill 16 bytes together, such as `Simd<Float32, 4>`, and a mask `Simd<Bool, N>` has 2, 4, 8 or 16 lanes
+`{ty}` is no vector: the lanes of a vector are numbers that fill 16, 32 or 64 bytes together, such as `Simd<Float32, 4>`, and a mask `Simd<Bool, N>` has 2, 4, 8, 16, 32 or 64 lanes
 
 [Example](../compiler/vyrn-cli/tests/check/a_call_that_makes_no_vector_is_refused.vyrn)
 
@@ -1256,6 +1256,36 @@ a lane index must be an Int64, found {t}
 ## MaskReceiver
 
 `{what}` must be called on a mask (e.g. `(a < b).{what}()`), found {m}
+
+## TotalArity
+
+`total` takes no arguments (it is `v.total()`), got {got}
+
+[Example](../compiler/vyrn-cli/tests/check/total_and_select_take_vectors_of_numbers.vyrn)
+
+## TotalReceiver
+
+`total` must be called on a vector of numbers (e.g. `v.total()`), found {v}
+
+[Example](../compiler/vyrn-cli/tests/check/total_and_select_take_vectors_of_numbers.vyrn)
+
+## SelectArity
+
+`select` takes the two vectors it picks lanes from (it is `m.select(a, b)`), got {got} argument(s)
+
+[Example](../compiler/vyrn-cli/tests/check/total_and_select_take_vectors_of_numbers.vyrn)
+
+## SelectReceiver
+
+`select` must be called on a mask (e.g. `(a < b).select(a, b)`), found {m}
+
+[Example](../compiler/vyrn-cli/tests/check/total_and_select_take_vectors_of_numbers.vyrn)
+
+## SelectOperand
+
+`select` on {n} lanes takes two vectors of {n} numbers, found {t}
+
+[Example](../compiler/vyrn-cli/tests/check/total_and_select_take_vectors_of_numbers.vyrn)
 
 ## VectorOpArity
 

@@ -99,6 +99,8 @@ const CENSUS: &[(&str, Why, &str)] = &[
     ("@simd_splat", View, "one value into every lane"),
     ("@lane", View, "a lane back out: one instruction at a constant index"),
     ("@replaceLane", View, "one lane written back"),
+    ("@total", View, "the lanes added in order; a Vyrn loop reaches each through memory"),
+    ("@select", View, "v128.bitselect, one instruction for each 16 bytes"),
     ("panic", Control, "the abort itself, and the only irreducible row here"),
     // `@panicAt` is `panic` with the file and line the loader stamped. `@` does
     // not lex, so no source can write it and `panic` stays one-argument.

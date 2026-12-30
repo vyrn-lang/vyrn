@@ -764,8 +764,9 @@ rules! {
     LaneType { what, lane, t } "{what} takes {lane} lanes, found {t}";
     LaneCount { what, lanes, got } "`{what}(..)` takes {lanes} lanes, got {got}";
     VectorShape { ty }
-        "`{ty}` is no vector: the lanes of a vector are numbers that fill 16 bytes together, \
-        such as `Simd<Float32, 4>`, and a mask `Simd<Bool, N>` has 2, 4, 8 or 16 lanes";
+        "`{ty}` is no vector: the lanes of a vector are numbers that fill 16, 32 or 64 bytes \
+        together, such as `Simd<Float32, 4>`, and a mask `Simd<Bool, N>` has 2, 4, 8, 16, 32 or \
+        64 lanes";
     LaneRule { ty, lane }
         "`{ty}` is no vector: `{lane}` has a `where`, and a lane has none, so use the number type \
         that `{lane}` is based on";
@@ -789,6 +790,15 @@ rules! {
     MaskReceiver { what, m }
         "`{what}` must be called on a mask \
         (e.g. `(a < b).{what}()`), found {m}";
+    TotalArity { got } "`total` takes no arguments (it is `v.total()`), got {got}";
+    TotalReceiver { v }
+        "`total` must be called on a vector of numbers (e.g. `v.total()`), found {v}";
+    SelectArity { got }
+        "`select` takes the two vectors it picks lanes from \
+        (it is `m.select(a, b)`), got {got} argument(s)";
+    SelectReceiver { m }
+        "`select` must be called on a mask (e.g. `(a < b).select(a, b)`), found {m}";
+    SelectOperand { n, t } "`select` on {n} lanes takes two vectors of {n} numbers, found {t}";
     VectorOpArity { what, op, want, got } "`{what}.{op}(..)` takes {want} arguments, got {got}";
     VectorStoreTarget { what }
         "`{what}.store` needs an array binding as its first \

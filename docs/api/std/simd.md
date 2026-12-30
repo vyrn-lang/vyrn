@@ -24,6 +24,14 @@ fn Simd.replaceLane<T, N: UInt32>(self: Simd<T, N>, k: Int64, x: T) -> Simd<T, N
 
 The same vector with lane `k` set to `x`.
 
+## Simd.total
+
+```vyrn
+fn Simd.total<T, N: UInt32>(self: Simd<T, N>) -> T
+```
+
+The lanes added in order, lane 0 first.
+
 ## Simd.anyTrue
 
 ```vyrn
@@ -39,3 +47,11 @@ fn Simd.allTrue<N: UInt32>(self: Simd<Bool, N>) -> Bool
 ```
 
 Whether every lane is set.
+
+## Simd.select
+
+```vyrn
+fn Simd.select<N: UInt32, T>(self: Simd<Bool, N>, a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
+```
+
+The lane of `a` where this lane is set, and the lane of `b` elsewhere.
