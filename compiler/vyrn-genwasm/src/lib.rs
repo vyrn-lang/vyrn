@@ -86,7 +86,8 @@ enum EngineError {
 /// The first call anywhere in the program that `unserved` names.
 fn reaches_unserved(program: &Program, unserved: &[&str]) -> Option<String> {
     program.functions.iter().find_map(|f| {
-        let calls = vyrn_frontend::checker::fn_calls(f.block(), &Default::default(), &Default::default());
+        let calls =
+            vyrn_frontend::checker::fn_calls(f.block(), &Default::default(), &Default::default());
         (calls.iter())
             .filter(|c| unserved.contains(&c.as_str()))
             .min()
@@ -290,15 +291,16 @@ fn argv_of(
     inputs: &GenInputs<'_>,
 ) -> Result<Vec<String>, String> {
     let target = match program.functions.iter().find(|f| f.name == fn_name) {
-        Some(f) if dispatchable(f) && f.params.len() == args.len() + reflected(f) => f,
+        Some(f)
+            if dispatchable(f, program) && f.params.len() == args.len() + reflected(f, program) =>
+        {
+            f
+        }
         _ => return Err("the generator is not one this path serves".to_string()),
     };
-    let n = reflected(target);
-    let given = inputs
-        .reflected
-        .iter()
-        .map(|lit| Some(Type::Named(lit_type(lit)?.into())));
-    if !given.eq(target.params[..n].iter().map(|p| Some(p.ty.clone()))) {
+    let n = reflected(target, program);
+    let given = inputs.reflected.iter().map(lit_type);
+    if !given.eq(target.params[..n].iter().map(|p| named(&p.ty, program))) {
         return Err("its reflected parameters are not the values the call reflects".to_string());
     }
     let mut argv: Vec<String> = vec![fn_name.to_string()];
@@ -400,13 +402,13 @@ pub fn run_pure(
 /// Whether the engine can serve this function: an exported `gen fn` returning
 /// `Code`, a module, or `String`, an editor companion's answer, and taking
 /// its reflected parameters ([`reflected`]) and then `String` or `Int64`
-/// parameters (written to argv and read back, `Int64` by `parse`). The loader
-/// links only a `Code` result.
-fn dispatchable(f: &Function) -> bool {
+/// parameters (written to argv and read back, `Int64` by `parse`). A translator
+/// answers a `Translation`. The loader links only a `Code` result.
+fn dispatchable(f: &Function, p: &Program) -> bool {
     f.is_gen
         && f.exported
-        && (returns_code(f) || f.ret.is_string())
-        && f.params[reflected(f)..]
+        && (returns_code(f) || f.ret.is_string() || translates(f, p))
+        && f.params[reflected(f, p)..]
             .iter()
             .all(|par| par.ty.is_string() || par.ty == Type::Int)
 }
@@ -415,15 +417,32 @@ fn returns_code(f: &Function) -> bool {
     f.ret == Type::Named("Code".into())
 }
 
+/// Whether `f` is a translator of `std/fncode`.
+fn translates(f: &Function, p: &Program) -> bool {
+    named(&f.ret, p) == Some("Translation")
+}
+
+/// The name the source gives the named type `ty`, which the link may have renamed.
+fn named<'a>(ty: &'a Type, p: &'a Program) -> Option<&'a str> {
+    match ty {
+        Type::Named(n) => Some(
+            (p.type_decls.iter())
+                .find(|d| d.name == *n)
+                .map_or(n.as_str(), |d| d.written()),
+        ),
+        _ => None,
+    }
+}
+
 /// The types a gen fn's leading parameters take from the call's reflected
 /// values (`GenInputs::reflected`), as `moduleInterface` answers one: a
 /// `toJson` generator's `TypeArg`, an annotation's `TypeCode` and
-/// `ModuleInterface`.
-const REFLECTED: [&str; 3] = ["TypeArg", "TypeCode", "ModuleInterface"];
+/// `ModuleInterface`, and a translator's `CheckedCode`.
+const REFLECTED: [&str; 4] = ["TypeArg", "TypeCode", "ModuleInterface", "CheckedCode"];
 
 /// How many leading parameters of `f` take a reflected value.
-fn reflected(f: &Function) -> usize {
-    let is = |p: &&Param| matches!(&p.ty, Type::Named(n) if REFLECTED.contains(&n.as_str()));
+fn reflected(f: &Function, program: &Program) -> usize {
+    let is = |p: &&Param| named(&p.ty, program).is_some_and(|n| REFLECTED.contains(&n));
     f.params.iter().take_while(is).count()
 }
 
@@ -478,20 +497,31 @@ fn wrapper_program(program: &Program) -> Option<Program> {
     ];
     let (ty, name) = GEN_HOST.parse;
     let parse = p.home_member(ty, name).map(str::to_string);
-    for f in p.functions.iter().filter(|f| dispatchable(f)) {
+    for f in p.functions.iter().filter(|f| dispatchable(f, program)) {
         let args = (f.params.iter().enumerate())
-            .map(|(i, par)| match i < reflected(f) {
+            .map(|(i, par)| match i < reflected(f, program) {
                 true => Some(Expr::var(format!("@reflected{i}"), 0)),
-                false => at_type(argv(i + 1 - reflected(f)), &par.ty, parse.as_deref()),
+                false => at_type(
+                    argv(i + 1 - reflected(f, program)),
+                    &par.ty,
+                    parse.as_deref(),
+                ),
             })
             .collect::<Option<Vec<_>>>();
         // The load links `Int64.parse` where the root's own generators need it, and a
         // call names one of those: an imported generator without it is not the target.
         let Some(args) = args else { continue };
         let call = Expr::call(&f.name, args, 0);
+        let text = |e| Expr::call(vyrn_codegen::GEN_CODE, vec![e], 0);
         let code = match returns_code(f) {
             true => call,
-            false => Expr::call(vyrn_codegen::GEN_CODE, vec![call], 0),
+            false if translates(f, program) => text(Expr::Field {
+                id: Id::NEW,
+                expr: Box::new(call),
+                field: "text".into(),
+                line: 0,
+            }),
+            false => text(call),
         };
         let hand_over = Stmt::expr(Expr::call(vyrn_codegen::GEN_RESULT, vec![code], 0));
         body.push(Stmt::If {
@@ -507,7 +537,7 @@ fn wrapper_program(program: &Program) -> Option<Program> {
                 id: Id::NEW,
                 // Bound, not passed inline: the release of an argument
                 // temporary is refused.
-                stmts: (f.params.iter().take(reflected(f)).enumerate())
+                stmts: (f.params.iter().take(reflected(f, program)).enumerate())
                     .map(|(i, par)| {
                         let entry = Expr::call(reflected_entry(i, &par.ty), vec![], 0);
                         Stmt::let_(format!("@reflected{i}"), entry, 0)
@@ -591,7 +621,8 @@ fn at_type(e: Expr, ty: &Type, parse: Option<&str>) -> Option<Expr> {
 fn reflect_entries(p: &mut Program) -> Option<()> {
     let reaches = |what: &str| {
         p.functions.iter().any(|f| {
-            vyrn_frontend::checker::fn_calls(f.block(), &Default::default(), &Default::default()).contains(what)
+            vyrn_frontend::checker::fn_calls(f.block(), &Default::default(), &Default::default())
+                .contains(what)
         })
     };
     let named = |n: &str| Type::Named(n.into());
@@ -642,7 +673,7 @@ fn reflect_entries(p: &mut Program) -> Option<()> {
     // `is_gen`, so `dispatchable` no longer answers.
     let mut wanted: Vec<(usize, Type)> = Vec::new();
     for f in p.functions.iter().filter(|f| f.exported) {
-        for (i, par) in f.params.iter().take(reflected(f)).enumerate() {
+        for (i, par) in f.params.iter().take(reflected(f, p)).enumerate() {
             if !wanted.contains(&(i, par.ty.clone())) {
                 wanted.push((i, par.ty.clone()));
             }
@@ -924,13 +955,31 @@ impl Decoders {
                 for (i, v) in variants.iter().enumerate() {
                     let args = (v.payload.iter()).map(|p| self.decode(p));
                     let args = args.collect::<Option<Vec<_>>>()?;
-                    let ret = Stmt::ret(
-                        match args.is_empty() {
-                            true => Expr::var(&v.name, 0),
-                            false => Expr::call(&v.name, args, 0),
-                        },
-                        0,
-                    );
+                    // A case that is a record type stores each field that has more than
+                    // one value.
+                    let of = Type::Named(v.name.as_str().into());
+                    let record = vyrn_frontend::types::record_fields(&of, &self.types);
+                    let made = match (record, args.is_empty()) {
+                        (Some(fields), _) => {
+                            let mut args = args.into_iter();
+                            let mut value = |f: &vyrn_frontend::ast::Field| {
+                                let only = vyrn_frontend::types::only_value(&f.ty, &self.types);
+                                Some((
+                                    f.name.clone(),
+                                    only.map(|l| l.expr()).or_else(|| args.next())?,
+                                ))
+                            };
+                            Expr::StructLit {
+                                id: Id::NEW,
+                                name: v.name.to_string(),
+                                fields: fields.iter().map(&mut value).collect::<Option<_>>()?,
+                                line: 0,
+                            }
+                        }
+                        (None, true) => Expr::var(&v.name, 0),
+                        (None, false) => Expr::call(&v.name, args, 0),
+                    };
+                    let ret = Stmt::ret(made, 0);
                     body.push(match i == last {
                         true => ret,
                         false => Stmt::If {
@@ -1381,12 +1430,29 @@ pub fn encode(
         },
         // As in `Decoders::materialize`: the variant's index, then its payloads.
         Type::Enum(variants) => {
-            let (name, args) = match lit {
-                Expr::Call { name, args, .. } => (name, args.as_slice()),
-                Expr::Var { name, .. } => (name, &[][..]),
+            let name = match lit {
+                Expr::Call { name, .. } | Expr::Var { name, .. } => name.as_str(),
+                Expr::StructLit { name, .. } => name,
                 _ => return Err(wrong()),
             };
-            let i = (variants.iter().position(|v| v.name == *name)).ok_or_else(wrong)?;
+            // A case of a union is a type, which the link may have renamed.
+            let written = |n| types.get(n).map_or(n, |d| d.written());
+            let i = (variants
+                .iter()
+                .position(|v| written(v.name.as_str()) == name))
+            .ok_or_else(wrong)?;
+            let args: Vec<&Expr> = match lit {
+                Expr::Call { args, .. } => args.iter().collect(),
+                Expr::StructLit { fields, .. } => {
+                    let of = Type::Named(variants[i].name.as_str().into());
+                    let stored = vyrn_frontend::types::case_fields(&of, types);
+                    let field = |f: &vyrn_frontend::ast::Field| {
+                        Some(&fields.iter().find(|(k, _)| *k == f.name)?.1)
+                    };
+                    (stored.iter().map(field).collect::<Option<_>>()).ok_or_else(wrong)?
+                }
+                _ => Vec::new(),
+            };
             if variants[i].payload.len() != args.len() {
                 return Err(wrong());
             }

@@ -1,8 +1,8 @@
 kind	lines	wasm
-the mapping §2.3 names	10845	947
+the mapping §2.3 names	10901	957
 a decision §2.3 says it must not make	931	205
 the runtime it emits by hand	242	8
 one block per builtin name	3382	748
 the wasm format	323	15
-shared machinery	3973	439
+shared machinery	4067	441
 tests	326	0

@@ -1,0 +1,154 @@
+/// A checked function as data, for a library that turns it into code of another machine.
+///
+/// The compiler hands a `CheckedCode` to a translator, a `gen fn` a library exports, while the
+/// program compiles:
+///
+///   import { CheckedCode, Translation, translation } from "std/fncode"
+///   export gen fn count(code: CheckedCode) -> Translation { return translation([UInt8(code.fns.length)]) }
+///
+/// Each check of the function is spelled out as a comparison and a `Fail`, each generic
+/// function is one per type, and a record is a value or an array per field. No row
+/// allocates, does I/O or calls its own function again.
+
+/// An integer of 8, 16, 32 or 64 bits.
+export type IntKind = { export bits: Int64, export signed: Bool }
+
+export type Float32Kind = {}
+
+/// A `Bool`, which an array holds as a byte that is 0 or 1.
+export type BoolKind = {}
+
+export type Kind = IntKind | Float32Kind | BoolKind
+
+/// What a function computes in: a number per value. One that is `once` is made by one row,
+/// and read only by later rows of the same block or of a block inside it.
+export type Value = { export kind: Kind, export once: Bool }
+
+/// A parameter that is a copy in value `value`.
+export type ByValue = { export value: Int64 }
+
+/// A parameter that is the caller's value, in `value`: what the function sets, the caller reads.
+export type ByPlace = { export value: Int64 }
+
+/// A parameter that is an array. The rows of a function name its arrays by number, in the
+/// order of its parameters. Two parameters may be one array.
+export type ByArray = { export kind: Kind, export written: Bool }
+
+export type Param = ByValue | ByPlace | ByArray
+
+export type Plus = {}
+export type Minus = {}
+export type Times = {}
+
+/// The quotient, rounded toward zero. The divisor is not 0, and the quotient fits.
+export type Quotient = {}
+
+/// The remainder, with the sign of the dividend. The divisor is not 0, and by -1 it is 0.
+export type Remainder = {}
+export type And = {}
+export type Or = {}
+export type Xor = {}
+
+/// A shift by 0 up to the bits of the kind, that number excluded. `ShiftRight` of a signed integer
+/// repeats its sign.
+export type ShiftLeft = {}
+export type ShiftRight = {}
+export type Equal = {}
+export type Unequal = {}
+export type Less = {}
+export type LessEqual = {}
+export type Greater = {}
+export type GreaterEqual = {}
+
+/// An operation on two values of one kind. An integer result wraps to its kind, a `Float32`
+/// one is rounded to nearest even, and each from `Equal` on makes a `Bool`. A comparison with a
+/// NaN is false, and `Unequal` is true.
+export type BinaryOp = Plus | Minus | Times | Quotient | Remainder | And | Or | Xor | ShiftLeft | ShiftRight | Equal | Unequal | Less | LessEqual | Greater | GreaterEqual
+
+export type Negate = {}
+
+/// The other `Bool`, or an integer with each bit flipped.
+export type Not = {}
+
+export type UnaryOp = Negate | Not
+
+/// Makes `to` from the low bits `bits`: an integer, a `Bool` as 0 or 1, or a `Float32`'s bits.
+export type Const = { export to: Int64, export bits: Int64 }
+
+export type Unary = { export op: UnaryOp, export to: Int64, export a: Int64 }
+
+export type Binary = { export op: BinaryOp, export to: Int64, export a: Int64, export b: Int64 }
+
+/// Makes `to` from `a`: an integer wraps to the kind of `to`, or is rounded to a `Float32`.
+export type Convert = { export to: Int64, export a: Int64 }
+
+/// Makes `to`, an `Int64`, the length of `array`.
+export type Count = { export to: Int64, export array: Int64 }
+
+/// Makes `to` element `at`, an `Int64` inside the array.
+export type Load = { export to: Int64, export array: Int64, export at: Int64 }
+
+/// Stores `value` as element `at`, which no other run of the entry reads or stores.
+export type Store = { export array: Int64, export at: Int64, export value: Int64 }
+
+/// Stores element `at` joined with `value` by `op`, in one step: other runs of the entry may
+/// join a value to it at the same time.
+export type Join = { export op: BinaryOp, export array: Int64, export at: Int64, export value: Int64 }
+
+/// Sets `to`, which is not `once`, to what `a` holds.
+export type Set = { export to: Int64, export a: Int64 }
+
+/// Calls function `callee` and makes `to` of its result, if it has one. `args` holds a value
+/// or an array per parameter.
+export type Call = { export callee: Int64, export to: Option<Int64>, export args: Array<Int64> }
+
+export type If = { export holds: Int64, export then: Array<Row>, export other: Array<Row> }
+
+/// Repeats `body` until a `Leave` or a `Return` leaves it.
+export type Repeat = { export body: Array<Row> }
+export type Leave = {}
+export type Again = {}
+export type Return = { export value: Option<Int64> }
+
+/// Ends this run of the entry: a check failed. The program finds out which.
+export type Fail = {}
+
+export type Action = Const | Unary | Binary | Convert | Count | Load | Store | Join | Set | Call | If | Repeat | Leave | Again | Return | Fail
+
+/// One step and the source line it comes from. A `Leave`, an `Again`, a `Return` and a `Fail`
+/// are the last row of their block, and so is an `If` or a `Repeat` no path leaves at its end.
+export type Row = { export line: Int64, export does: Action }
+
+export type Func = { export name: String, export file: String, export result: Option<Kind>, export params: Array<Param>, export values: Array<Value>, export rows: Array<Row> }
+
+/// The functions a function calls and itself, the entry, at 0. The entry's parameters are what
+/// it captures and then its own. `settings` are the names `vyrn build --set` gives the build.
+export type CheckedCode = { export fns: Array<Func>, export settings: Array<String> }
+
+/// What a translator answers.
+export type Translation = { export text: String }
+
+/// The bytes the translator `with` makes of `f`'s checked code while the program compiles.
+/// `with` is an exported `gen fn`, given by its name. If it refuses `f`, or `f` is a function no
+/// `CheckedCode` holds, the program does not compile.
+export intrinsic fn translated<A, R>(f: fn(A) -> R effects trap, with: fn(CheckedCode) -> Translation) -> Array<UInt8> effects alloc
+
+fn digit(n: UInt8) -> UInt8 {
+    return if n > 9 { n + 87 } else { n + '0' }
+}
+
+/// The bytes the program holds.
+export fn translation(bytes: Array<UInt8>) -> Translation {
+    let mut hex: Array<UInt8> = ['+']
+    for b in bytes {
+        hex.push(digit(b >> 4))
+        hex.push(digit(b & 15))
+    }
+    return Translation { text: String.fromBytesOr(hex, "") }
+}
+
+/// Refuses the program for what function `at` has at `line`, or for the whole function if
+/// `line` is 0. `has` follows "it has", as in `a division of Float32`.
+export fn refused(at: Int64, line: Int64, has: String) -> Translation {
+    return Translation { text: "-\{at} \{line} \{has}" }
+}

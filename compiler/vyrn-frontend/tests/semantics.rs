@@ -163,7 +163,8 @@ import {{ print }} from \"std/io\"\n",
 ",
         )
     })?;
-    let bytes = vyrn_codegen::direct::compile(&program, world)?;
+    let bytes =
+        vyrn_codegen::direct::compile(&program, world, &vyrn_codegen::direct::no_translator)?;
     let out = vyrn_cli::wasmrun::run(
         &bytes,
         vyrn_cli::wasmrun::Run {

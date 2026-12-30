@@ -1,0 +1,1533 @@
+//! A checked function as data: what `translated` and the loops of `laneTurns` hand to a library's
+//! translator, as `std/fncode` declares it. No word of a machine or of a target stands here.
+//!
+//! The entry is a function the program hands over, or the turns of a `parallel` loop. Each value
+//! is the one `direct` computes, bit for bit. A check is a comparison and a [`Step::Fail`]: the
+//! program then runs the function itself, and the first check that fails prints what it prints
+//! there.
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+
+use vyrn_frontend::ast::{BinOp, Capability, Expr, FnId, Function, Id, Program, Type, UnOp};
+use vyrn_frontend::core::check::{Atom, Guard, Side};
+use vyrn_frontend::core::{rows, Arg, Body, Callee, Lit, Name, Op, Place, Rhs, St, Target, Val};
+use vyrn_frontend::gen::Untranslated;
+use vyrn_frontend::prelude::{Away, Spec};
+use vyrn_frontend::validate;
+use vyrn_lower::verdict::{self, Erased};
+use vyrn_lower::{lanes, World};
+
+use crate::direct::Num;
+
+/// What a value is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Kind {
+    Int(Num),
+    Float32,
+    Bool,
+}
+
+/// `Int64`, which counts elements and turns.
+const PLAIN: Kind = Kind::Int(Num::PLAIN);
+
+/// A parameter of a function.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Param {
+    Value(usize),
+    Place(usize),
+    Array { kind: Kind, written: bool },
+}
+
+/// What a row does; `std/fncode` says what each means.
+#[derive(Debug, Clone)]
+pub enum Step {
+    Const(usize, i64),
+    Unary(UnOp, usize, usize),
+    Binary(BinOp, usize, usize, usize),
+    Convert(usize, usize),
+    Length(usize, usize),
+    Load(usize, usize, usize),
+    Store(usize, usize, usize),
+    Join(BinOp, usize, usize, usize),
+    Set(usize, usize),
+    Call(usize, Option<usize>, Vec<usize>),
+    If(usize, Vec<Row>, Vec<Row>),
+    Loop(Vec<Row>),
+    Break,
+    Continue,
+    Return(Option<usize>),
+    Fail,
+}
+
+/// A step and its source line.
+#[derive(Debug, Clone)]
+pub struct Row {
+    pub line: usize,
+    pub does: Step,
+}
+
+/// One function: `values` holds each value's kind and whether one row makes it.
+#[derive(Debug, Clone, Default)]
+pub struct Func {
+    pub name: String,
+    pub file: Option<String>,
+    pub result: Option<Kind>,
+    pub params: Vec<Param>,
+    pub values: Vec<(Kind, bool)>,
+    pub rows: Vec<Row>,
+}
+
+/// The entry, at 0, and the functions it reaches.
+#[derive(Debug, Clone)]
+pub struct Code {
+    pub fns: Vec<Func>,
+    /// How a sentence names the entry.
+    what: String,
+}
+
+/// A value the program holds and a kernel of a loop takes.
+pub struct Capture {
+    /// The parameter of the loop's body, and the fields from it to this one.
+    pub param: usize,
+    pub path: Vec<String>,
+    pub ty: Type,
+    /// Whether it is an array, which is bound, and whether the lanes write it.
+    pub array: bool,
+    pub written: bool,
+}
+
+/// A parameter of a loop's body.
+pub enum Given {
+    /// The first turn, and the one past the last.
+    First,
+    End,
+    /// What is at a place outside the loop.
+    At(lanes::Path),
+}
+
+/// Returns the code of `target`, a function the program hands over, or a lambda whose captures
+/// come before its own parameters. It answers `returns`. Each capture is a value the program holds, so its type's
+/// `where` clause holds.
+///
+/// # Errors
+///
+/// The refusal of a function no data holds: what it has, and the calls that reach it.
+pub fn called(
+    program: &Program,
+    world: &World,
+    erased: &Erased,
+    target: &Target,
+    returns: &Type,
+) -> Result<Code, String> {
+    let Some(body) = target_body(world, target) else {
+        return Err("a device cannot run a function the compiler does not know at the call".into());
+    };
+    let body = &*body;
+    let mut w = Writer::new(program, world, erased);
+    w.returns.extend(body.id.map(|id| (id, returns.clone())));
+    let declared =
+        (body.id.and_then(|id| program.functions.get(id.index()))).filter(|f| f.name == *body.name);
+    let made = match w.precondition(declared, body) {
+        Some(why) => Err(why),
+        None => w.entry(body, std::slice::from_ref(target)),
+    };
+    made.map_err(|why| w.refusal(body, &why))?;
+    let what = said(body, &body.name);
+    Ok(Code { fns: w.out, what })
+}
+
+/// Returns the code whose run `i` is turn `i` of the loop `body` holds alone, and what it takes:
+/// its parameters are each capture, an array once, and then the turn. `given` tells the parameters
+/// of `body` apart, and the turns write the arrays at `writes`: the elements of those in `totals`
+/// any turn may update.
+///
+/// # Errors
+///
+/// The refusal of a loop no data holds.
+#[allow(clippy::too_many_arguments)]
+pub fn turns(
+    program: &Program,
+    world: &World,
+    erased: &Erased,
+    body: &Body,
+    given: &[Given],
+    writes: &[lanes::Path],
+    totals: &[(lanes::Path, BinOp)],
+    line: usize,
+) -> Result<(Code, Vec<Capture>), String> {
+    let mut w = Writer::new(program, world, erased);
+    w.returns.extend(body.id.map(|id| (id, Type::Unit)));
+    let turns = |s: &St| matches!(s, St::Loop { lanes: Some(_), .. });
+    let made = match rows(&body.stmts).any(|(s, _)| turns(s)) {
+        false => w.turns(body, given, writes, totals),
+        true => Err("another `parallel` loop, which only a CPU runs inside a turn".into()),
+    };
+    let what = format!("the `parallel` loop of line {line}");
+    let captures = made.map_err(|why| w.refused(&what, body, &why))?;
+    Ok((Code { fns: w.out, what }, captures))
+}
+
+/// Whether `program` runs and may hand a function to a translator. Only the emitter knows which,
+/// so a check of such a program emits it.
+pub fn calls(program: &Program) -> bool {
+    let runs = program.functions.iter().any(|f| f.name == *"main");
+    let hands = |f: &Function| {
+        matches!(
+            vyrn_frontend::prelude::intrinsic_op(&f.name).map(|o| &o.spec),
+            Some(Spec::Translated | Spec::DeviceTurns)
+        )
+    };
+    runs && program.intrinsics().iter().any(hands)
+}
+
+/// The body `target` runs, specialized over the functions it captures.
+fn target_body<'w>(world: &'w World, target: &Target) -> Option<Cow<'w, Body>> {
+    match target {
+        Target::Fn(name) => world.body_of(name).map(Cow::Borrowed),
+        Target::Lambda(name, _, _, fns) if fns.is_empty() => world.body_of(name).map(Cow::Borrowed),
+        Target::Lambda(name, _, _, fns) => {
+            let body = world.body_of(name)?;
+            let known = |n: &Name| {
+                let source = &body.names[n.index()].source;
+                Some((*n, fns.iter().find(|(s, _)| s == source)?.1.clone()))
+            };
+            let bound: Vec<_> = body.params.iter().filter_map(known).collect();
+            vyrn_lower::core::specialize(body, &bound).map(Cow::Owned)
+        }
+        Target::Param(..) | Target::Value(_) => None,
+    }
+}
+
+/// A function being read.
+struct Reading {
+    of: FnId,
+    /// The functions it takes.
+    targets: Vec<Target>,
+    name: String,
+    /// `None` for the program's root file.
+    file: Option<String>,
+    /// The line being read.
+    line: usize,
+}
+
+/// What a name of a body is.
+#[derive(Clone)]
+enum Held {
+    Value(usize),
+    /// The array it borrows, by its number in the function.
+    Array(usize),
+    /// The record it borrows: what each of its [`verdict::leaves`] is.
+    Record(Vec<(Vec<String>, Held)>),
+}
+
+impl Held {
+    /// What the field `f` of it is; `None` where it has none.
+    fn field(&self, f: &str) -> Option<Held> {
+        let Held::Record(leaves) = self else {
+            return None;
+        };
+        let inside: Vec<_> = (leaves.iter())
+            .filter(|(path, _)| path.first().is_some_and(|p| p == f))
+            .map(|(path, held)| (path[1..].to_vec(), held.clone()))
+            .collect();
+        match inside.as_slice() {
+            [] => None,
+            [(path, held)] if path.is_empty() => Some(held.clone()),
+            _ => Some(Held::Record(inside)),
+        }
+    }
+}
+
+/// An array parameter: its element, whether a run stores into it, and how runs join a value to an
+/// element any of them may update.
+#[derive(Clone, Copy, PartialEq)]
+struct Array {
+    kind: Kind,
+    written: bool,
+    total: Option<BinOp>,
+}
+
+/// A function of the code: its row, the functions it takes, what its array parameters are and
+/// which parameters it modifies.
+type Made = (FnId, Vec<Target>, Vec<Array>, Vec<bool>);
+
+struct Writer<'p> {
+    program: &'p Program,
+    world: &'p World,
+    erased: &'p Erased,
+    /// The result of each lambda, which no declaration states.
+    returns: HashMap<FnId, Type>,
+    /// The functions being read, the outermost first.
+    path: Vec<Reading>,
+    made: Vec<(Made, usize)>,
+    out: Vec<Func>,
+}
+
+/// How a sentence names the function `name`, which `body` spells.
+fn said(body: &Body, name: &str) -> String {
+    match name.rsplit_once("@lambda:") {
+        Some((_, at)) => format!("the lambda of line {}", at.split(':').next().unwrap_or(at)),
+        None => format!("`{}`", body.speech().name(name)),
+    }
+}
+
+impl<'p> Writer<'p> {
+    fn new(program: &'p Program, world: &'p World, erased: &'p Erased) -> Self {
+        Writer {
+            program,
+            world,
+            erased,
+            returns: HashMap::new(),
+            path: Vec::new(),
+            made: Vec::new(),
+            out: Vec::new(),
+        }
+    }
+
+    fn kind(&self, written: &Type) -> Result<Kind, String> {
+        let ty = vyrn_frontend::types::resolve(written, self.world.ownership.proto.types());
+        match Num::of(&ty) {
+            Some(n) => Ok(Kind::Int(n)),
+            None if ty == Type::Bool => Ok(Kind::Bool),
+            None if ty == Type::Float32 => Ok(Kind::Float32),
+            None if matches!(ty, Type::Fn(..)) => Err(format!(
+                "a `{written}` it calls as a value, and a kernel calls a function known at the call"
+            )),
+            None => Err(format!("a `{written}`, which no kernel holds")),
+        }
+    }
+
+    /// The sentence that refuses `body` for `why`, met where [`Writer::path`] stands.
+    fn refusal(&self, body: &Body, why: &str) -> String {
+        let speech = body.speech();
+        let said = |name: &str| match name.rsplit_once("@lambda:") {
+            Some((_, at)) => format!("the lambda of line {}", at.split(':').next().unwrap_or(at)),
+            None => format!("`{}`", speech.name(name)),
+        };
+        self.refused(&said(&body.name), body, why)
+    }
+
+    /// [`Writer::refusal`] of `what`, a part of `body`.
+    fn refused(&self, what: &str, body: &Body, why: &str) -> String {
+        let speech = body.speech();
+        let said = |name: &str| match name.rsplit_once("@lambda:") {
+            Some((_, at)) => format!("the lambda of line {}", at.split(':').next().unwrap_or(at)),
+            None => format!("`{}`", speech.name(name)),
+        };
+        let std = vyrn_frontend::manifest::std_root();
+        let shown = |file: &str| vyrn_frontend::loader::shown_key(file, std.as_deref());
+        let mut out = format!("a device cannot run {what}: ");
+        if let Some(file) = body.file.as_deref() {
+            out = format!("{}: {out}", shown(file));
+        }
+        for (i, calls) in self.path.windows(2).enumerate() {
+            let who = if i == 0 { "it" } else { "which" };
+            let (at, to) = (calls[0].line, said(&calls[1].name));
+            let of = match &calls[1].file {
+                file if *file == calls[0].file => String::new(),
+                Some(file) => format!(" of {}", shown(file)),
+                None => " of the program".into(),
+            };
+            out += &format!("{who} calls {to}{of} at line {at}, ");
+        }
+        let has = match self.path.len() {
+            0 | 1 => "it has",
+            _ => "which has",
+        };
+        let line = self.path.last().map_or(0, |p| p.line);
+        out += &format!("{has} {why}");
+        if line > 0 {
+            out += &format!(", at line {line}");
+        }
+        out
+    }
+
+    /// Whether `ty` is a `String`.
+    fn text(&self, ty: &Type) -> bool {
+        vyrn_frontend::types::resolve(ty, self.world.ownership.proto.types()).is_string()
+    }
+
+    /// The element of an array type.
+    fn element(&self, ty: &Type) -> Result<Option<Kind>, String> {
+        let ty = vyrn_frontend::types::resolve(ty, self.world.ownership.proto.types());
+        (ty.elem().filter(|_| ty.is_seq()))
+            .map(|e| self.kind(e))
+            .transpose()
+    }
+
+    /// [`verdict::leaves`] of `ty`.
+    fn leaves(&self, ty: &Type) -> Vec<(Vec<String>, Type)> {
+        verdict::leaves(ty, self.world.ownership.proto.types())
+    }
+
+    /// The result of `body`; `None` for a function that answers nothing.
+    fn result(&self, body: &Body) -> Result<Option<Kind>, String> {
+        let id = body.id.ok_or("a frame with no row")?;
+        let ty = match self.returns.get(&id) {
+            Some(ty) => ty.clone(),
+            None => verdict::result(self.program, self.world, id).ok_or("a result with no type")?,
+        };
+        match ty {
+            Type::Unit => Ok(None),
+            ty => (self.kind(&ty).map(Some)).map_err(|why| why.replacen("a ", "a result of ", 1)),
+        }
+    }
+
+    /// What `body` assumes of its arguments, which a caller proves or a check row at the call
+    /// holds. A host does neither, so an index the assumption proves would leave its buffer.
+    fn precondition(&self, f: Option<&Function>, body: &Body) -> Option<String> {
+        for (p, n) in f.iter().flat_map(|f| &f.params).zip(&body.params) {
+            if p.clause.is_some() {
+                let name = &p.name;
+                return Some(format!(
+                    "a `where` clause on `{name}`, which nothing checks for a lane"
+                ));
+            }
+            if let Some(ty) = self.refined(&body.names[n.index()].ty) {
+                let name = &p.name;
+                return Some(format!(
+                    "a `where` clause on `{ty}`, the type of `{name}`, which nothing checks for a \
+                     lane"
+                ));
+            }
+        }
+        None
+    }
+
+    /// The type with a `where` clause that `ty` or its element is.
+    fn refined<'t>(&'t self, mut ty: &'t Type) -> Option<&'t str> {
+        let types = self.world.ownership.proto.types();
+        while let Type::Named(n) = ty {
+            let d = types.get(n.as_str())?;
+            if d.predicate.is_some() {
+                return Some(n.as_str());
+            }
+            ty = &d.base;
+        }
+        self.refined(ty.elem()?)
+    }
+
+    /// The entry that runs `body`.
+    fn entry(&mut self, body: &Body, targets: &[Target]) -> Result<(), String> {
+        self.result(body)?.ok_or("no result")?;
+        let mut arrays = Vec::new();
+        for p in &body.params {
+            for (_, ty) in self.leaves(&body.names[p.index()].ty) {
+                arrays.extend(self.element(&ty)?.map(|kind| Array {
+                    kind,
+                    written: false,
+                    total: None,
+                }));
+            }
+        }
+        self.function(body, targets, &arrays, &[]).map(drop)
+    }
+
+    /// Reads the loop `body` as [`turns`] says.
+    fn turns(
+        &mut self,
+        body: &Body,
+        given: &[Given],
+        writes: &[lanes::Path],
+        totals: &[(lanes::Path, BinOp)],
+    ) -> Result<Vec<Capture>, String> {
+        let mut captures: Vec<Capture> = Vec::new();
+        let mut known: Vec<lanes::Path> = Vec::new();
+        let mut entry = Func::default();
+        let value = |f: &mut Func, kind, once| {
+            f.values.push((kind, once));
+            f.values.len() - 1
+        };
+        let turn = value(&mut entry, PLAIN, false);
+        // What the body gets for each parameter, and what each array of its is.
+        let (mut args, mut arrays, mut bound) = (Vec::new(), Vec::new(), Vec::new());
+        for (param, (n, given)) in body.params.iter().zip(given).enumerate() {
+            let at = match given {
+                Given::First => {
+                    args.push(turn);
+                    continue;
+                }
+                Given::End => {
+                    let (one, past) = (
+                        value(&mut entry, PLAIN, true),
+                        value(&mut entry, PLAIN, true),
+                    );
+                    let made = [
+                        Step::Const(one, 1),
+                        Step::Binary(BinOp::Add, past, turn, one),
+                    ];
+                    entry.rows.extend(made.map(|does| Row { line: 0, does }));
+                    args.push(past);
+                    continue;
+                }
+                Given::At(at) => at,
+            };
+            let info = &body.names[n.index()];
+            if self.text(&info.ty) {
+                continue;
+            }
+            for (path, ty) in self.leaves(&info.ty) {
+                let mut whole = at.clone();
+                whole.1.extend(path.iter().cloned());
+                let element = self.element(&ty).map_err(|why| {
+                    format!(
+                        "`{}`, an array of {}",
+                        info.source,
+                        why.trim_start_matches("a ")
+                    )
+                })?;
+                let mut written = false;
+                if let Some(kind) = element {
+                    if let Some(i) = known.iter().position(|k| *k == whole) {
+                        args.push(i);
+                        arrays.push(bound[i]);
+                        continue;
+                    }
+                    written = writes.contains(&whole);
+                    let total = totals.iter().find(|(p, _)| *p == whole).map(|t| t.1);
+                    args.push(known.len());
+                    known.push(whole);
+                    let array = Array {
+                        kind,
+                        written,
+                        total,
+                    };
+                    bound.push(array);
+                    arrays.push(array);
+                    entry.params.push(Param::Array { kind, written });
+                } else {
+                    let v = value(&mut entry, self.kind(&ty)?, false);
+                    args.push(v);
+                    entry.params.push(Param::Value(v));
+                }
+                captures.push(Capture {
+                    param,
+                    path,
+                    ty,
+                    array: element.is_some(),
+                    written,
+                });
+            }
+        }
+        entry.params.push(Param::Value(turn));
+        self.out.push(entry);
+        let callee = self.function(body, &[], &arrays, &[])?;
+        self.out[0].rows.push(Row {
+            line: 0,
+            does: Step::Call(callee, None, args),
+        });
+        Ok(captures)
+    }
+
+    /// The function of `body` whose array parameters are `arrays`, in order. Each parameter
+    /// `modified` marks is the caller's value.
+    fn function(
+        &mut self,
+        body: &Body,
+        targets: &[Target],
+        arrays: &[Array],
+        modified: &[bool],
+    ) -> Result<usize, String> {
+        let of = body.id.ok_or("a frame with no row")?;
+        if (self.path.iter()).any(|p| p.of == of && p.targets == targets) {
+            return Err("a call of itself".into());
+        }
+        let key = (of, targets.to_vec(), arrays.to_vec(), modified.to_vec());
+        if let Some((_, at)) = self.made.iter().find(|(k, _)| *k == key) {
+            return Ok(*at);
+        }
+        self.path.push(Reading {
+            of,
+            targets: targets.to_vec(),
+            name: body.name.to_string(),
+            file: body.file.as_deref().map(str::to_string),
+            line: 0,
+        });
+        let at = self.out.len();
+        self.out.push(Func {
+            name: said(body, &body.name),
+            file: body.file.as_deref().map(str::to_string),
+            result: self.result(body)?,
+            ..Func::default()
+        });
+        self.made.push((key, at));
+        let mut f = Frame {
+            f: self.out[at].clone(),
+            held: vec![None; body.names.len()],
+            arrays: arrays.to_vec(),
+            loops: Vec::new(),
+            body,
+            w: self,
+        };
+        let mut next = 0..arrays.len();
+        for (i, p) in body.params.iter().enumerate() {
+            // Only a `panic` reads a text, and the program prints it.
+            if f.w.text(&body.names[p.index()].ty) {
+                continue;
+            }
+            let mut held = Vec::new();
+            for (path, ty) in f.w.leaves(&body.names[p.index()].ty) {
+                if f.w.element(&ty)?.is_some() {
+                    let n = next.next().ok_or("an array parameter with no array")?;
+                    let Array { kind, written, .. } = f.arrays[n];
+                    f.f.params.push(Param::Array { kind, written });
+                    held.push((path, Held::Array(n)));
+                    continue;
+                }
+                let v = f.value(f.w.kind(&ty)?, false);
+                f.f.params.push(match modified.get(i) == Some(&true) {
+                    true => Param::Place(v),
+                    false => Param::Value(v),
+                });
+                held.push((path, Held::Value(v)));
+            }
+            f.held[p.index()] = Some(match held.as_slice() {
+                [(path, one)] if path.is_empty() => one.clone(),
+                _ => Held::Record(held),
+            });
+        }
+        let goes = f.stmts(&body.stmts)?;
+        if goes && f.f.result.is_some() {
+            return Err("a path returns nothing".into());
+        }
+        let made = f.f;
+        self.out[at] = made;
+        self.path.pop();
+        Ok(at)
+    }
+}
+
+/// One function while its rows are read. The rows of the innermost open block are `f.rows`.
+struct Frame<'w, 'p, 'b> {
+    w: &'w mut Writer<'p>,
+    body: &'b Body,
+    f: Func,
+    /// What each name of the body is, once a row binds it.
+    held: Vec<Option<Held>>,
+    arrays: Vec<Array>,
+    /// Per open loop, whether a row leaves it.
+    loops: Vec<bool>,
+}
+
+type Bin = BinOp;
+
+impl<'b> Frame<'_, '_, 'b> {
+    fn value(&mut self, kind: Kind, once: bool) -> usize {
+        self.f.values.push((kind, once));
+        self.f.values.len() - 1
+    }
+
+    fn row(&mut self, does: Step) {
+        let line = self.w.path.last().map_or(0, |p| p.line);
+        self.f.rows.push(Row { line, does });
+    }
+
+    /// The new value of `kind` that `does` makes.
+    fn make(&mut self, kind: Kind, does: impl FnOnce(usize) -> Step) -> usize {
+        let to = self.value(kind, true);
+        self.row(does(to));
+        to
+    }
+
+    fn number(&mut self, kind: Kind, bits: i64) -> usize {
+        self.make(kind, |to| Step::Const(to, bits))
+    }
+
+    fn two(&mut self, op: Bin, kind: Kind, a: usize, b: usize) -> usize {
+        self.make(kind, |to| Step::Binary(op, to, a, b))
+    }
+
+    fn both(&mut self, a: usize, b: usize) -> usize {
+        self.two(BinOp::BitAnd, Kind::Bool, a, b)
+    }
+
+    fn either(&mut self, a: usize, b: usize) -> usize {
+        self.two(BinOp::BitOr, Kind::Bool, a, b)
+    }
+
+    /// The rows `f` writes, as a block of their own.
+    fn block<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<(Vec<Row>, T), String> {
+        let outer = std::mem::take(&mut self.f.rows);
+        let made = f(self);
+        let rows = std::mem::replace(&mut self.f.rows, outer);
+        Ok((rows, made?))
+    }
+
+    /// Goes on only where `holds` does.
+    fn require(&mut self, holds: usize) {
+        let line = self.w.path.last().map_or(0, |p| p.line);
+        let fail = Row {
+            line,
+            does: Step::Fail,
+        };
+        self.row(Step::If(holds, Vec::new(), vec![fail]));
+    }
+
+    /// The check a row runs, as `direct` runs it.
+    fn check(&mut self, guard: &Guard) -> Result<(), String> {
+        let zero = Val::Lit(Lit::Int(0));
+        let holds = match guard {
+            Guard::Index(base, at) => {
+                let length = self.length(base)?;
+                let v = self.val(at, PLAIN)?;
+                let zero = self.number(PLAIN, 0);
+                let from = self.two(BinOp::GtEq, Kind::Bool, v, zero);
+                let to = self.two(BinOp::Lt, Kind::Bool, v, length);
+                self.both(from, to)
+            }
+            Guard::NonZero(v) => self.binary(BinOp::NotEq, v, &zero)?,
+            Guard::NoOverflow(a, b, bits) => {
+                let least = Val::Lit(Lit::Int(i64::MIN >> (64 - u32::from(*bits))));
+                let a = self.binary(BinOp::NotEq, a, &least)?;
+                let b = self.binary(BinOp::NotEq, b, &Val::Lit(Lit::Int(-1)))?;
+                self.either(a, b)
+            }
+            Guard::Below(v, bits) => {
+                let bits = Val::Lit(Lit::Int((*bits).into()));
+                let from = self.binary(BinOp::GtEq, v, &zero)?;
+                let to = self.binary(BinOp::Lt, v, &bits)?;
+                self.both(from, to)
+            }
+            Guard::Clause { atoms, or, .. } => {
+                let mut holds = self.all(atoms)?;
+                let mut one = None;
+                for case in or {
+                    let case = self.all(case)?;
+                    one = Some(match one {
+                        Some(v) => self.either(v, case),
+                        None => case,
+                    });
+                }
+                if let Some(one) = one {
+                    holds = self.both(holds, one);
+                }
+                holds
+            }
+            Guard::Span(..) | Guard::Range(..) => return Err("a run of elements".into()),
+            Guard::Scalar(n, ty) => self.ruled(ty, &Val::Name(*n))?,
+            Guard::Rule(_) => return Err("a record its type's `where` rule checks".into()),
+        };
+        self.require(holds);
+        Ok(())
+    }
+
+    /// Whether the `where` rule of the type `ty` holds of `v`: its predicate, which runs as any
+    /// function does.
+    fn ruled(&mut self, ty: &str, v: &Val) -> Result<usize, String> {
+        let pred = (self.w.world).body_of(&vyrn_frontend::ctor::pred_name(ty));
+        let args = [(Arg::Val(v.clone()), Capability::Read)];
+        let holds = self.run(pred.ok_or("a `where` rule with no body")?, &[], &args)?;
+        holds.ok_or_else(|| "a `where` rule that answers nothing".into())
+    }
+
+    /// The value `rhs` makes of a type with a `where` rule from one of its base, `None` where it
+    /// makes none. A row states the check of an integer named ([`Guard::Scalar`]).
+    fn refines(&mut self, rhs: &Rhs) -> Result<Option<usize>, String> {
+        let Rhs::Call {
+            callee, args, kind, ..
+        } = rhs
+        else {
+            return Ok(None);
+        };
+        let types = self.w.world.ownership.proto.types();
+        let (Callee::Named | Callee::Proven, [(Arg::Val(v), _)]) = (kind, args.as_slice()) else {
+            return Ok(None);
+        };
+        if types
+            .get(callee.as_str())
+            .is_none_or(|d| d.predicate.is_none())
+        {
+            return Ok(None);
+        }
+        let kind_of = self.w.kind(&Type::Named(callee.clone().into()))?;
+        let stated = vyrn_frontend::core::check::scalar_arg(rhs, types).is_some();
+        if matches!(kind, Callee::Named) && !stated {
+            let holds = self.ruled(callee, v)?;
+            self.require(holds);
+        }
+        self.val(v, kind_of).map(Some)
+    }
+
+    /// Whether each of `atoms` holds.
+    fn all(&mut self, atoms: &[Atom]) -> Result<usize, String> {
+        let mut all = None;
+        for a in atoms {
+            let kind = self.w.kind(&a.ty)?;
+            let (l, r) = (self.side(&a.l, kind)?, self.side(&a.r, kind)?);
+            let holds = self.two(a.op, Kind::Bool, l, r);
+            all = Some(match all {
+                Some(v) => self.both(v, holds),
+                None => holds,
+            });
+        }
+        Ok(match all {
+            Some(v) => v,
+            None => self.number(Kind::Bool, 1),
+        })
+    }
+
+    /// One side of a clause's comparison, as a `want`.
+    fn side(&mut self, side: &Side, want: Kind) -> Result<usize, String> {
+        let one = side.alone().ok_or("a `where` clause that adds")?;
+        match (&one.of, one.part.as_deref()) {
+            (v, None) => self.val(v, want),
+            (Val::Name(n), Some(part)) if vyrn_frontend::prelude::is_length(part) => {
+                let v = self.length(&Place::Name(*n))?;
+                self.converted(v, want)
+            }
+            _ => Err("a `where` clause over a part of a value".into()),
+        }
+    }
+
+    /// The length of the array `base`.
+    fn length(&mut self, base: &Place) -> Result<usize, String> {
+        let a = self.array(base).ok_or("a length of no `read` array")?;
+        Ok(self.make(PLAIN, |to| Step::Length(to, a)))
+    }
+
+    /// `v` as a `to`.
+    fn converted(&mut self, v: usize, to: Kind) -> Result<usize, String> {
+        match (self.f.values[v].0, to) {
+            (from, to) if from == to => Ok(v),
+            (Kind::Int(_), Kind::Int(_) | Kind::Float32) => {
+                Ok(self.make(to, |t| Step::Convert(t, v)))
+            }
+            _ => Err("a conversion no kernel makes".into()),
+        }
+    }
+
+    /// The value of the scalar name `n`, made where the first row names it.
+    fn var(&mut self, n: Name) -> Result<usize, String> {
+        match self.held[n.index()] {
+            Some(Held::Value(v)) => return Ok(v),
+            Some(Held::Array(_)) => return Err("an array read as a scalar".into()),
+            Some(Held::Record(_)) => return Err("a record read as a scalar".into()),
+            None => {}
+        }
+        let kind = self.w.kind(&self.body.names[n.index()].ty)?;
+        let v = self.value(kind, false);
+        self.held[n.index()] = Some(Held::Value(v));
+        Ok(v)
+    }
+
+    /// The kind of `v`; a literal integer has none of its own.
+    fn kind_of(&self, v: &Val) -> Result<Option<Kind>, String> {
+        match v {
+            Val::Name(n) => self.w.kind(&self.body.names[n.index()].ty).map(Some),
+            Val::Lit(Lit::Bool(_)) => Ok(Some(Kind::Bool)),
+            // No kernel holds a `Float64`.
+            Val::Lit(Lit::Float(_)) => Ok(Some(Kind::Float32)),
+            Val::Lit(Lit::Int(_) | Lit::Byte(_)) => Ok(None),
+            Val::Lit(_) => Err("a literal no kernel holds".into()),
+        }
+    }
+
+    /// `v` as a `want`.
+    fn val(&mut self, v: &Val, want: Kind) -> Result<usize, String> {
+        let float = |v: f32| i64::from(v.to_bits());
+        let lit = match v {
+            Val::Name(n) => {
+                let v = self.var(*n)?;
+                return self.converted(v, want);
+            }
+            Val::Lit(Lit::Bool(b)) if want == Kind::Bool => {
+                return Ok(self.number(want, i64::from(*b)))
+            }
+            Val::Lit(Lit::Float(v)) if want == Kind::Float32 => {
+                return Ok(self.number(want, float(*v as f32)))
+            }
+            Val::Lit(Lit::Int(v)) => *v,
+            Val::Lit(Lit::Byte(v)) => i64::from(*v),
+            Val::Lit(_) => return Err("a literal no kernel holds".into()),
+        };
+        match want {
+            Kind::Int(n) => Ok(self.number(want, validate::wrap(lit, n.bits, n.signed))),
+            Kind::Float32 => Ok(self.number(want, float(lit as f32))),
+            Kind::Bool => Err("an integer literal as a `Bool`".into()),
+        }
+    }
+
+    /// What `place` is, where a row bound it whole.
+    fn whole(&self, place: &Place) -> Option<Held> {
+        match place {
+            Place::Name(n) => self.held[n.index()].clone(),
+            Place::Field(base, f) => self.whole(base)?.field(f),
+            _ => None,
+        }
+    }
+
+    /// The array `place` names, if it names one.
+    fn array(&self, place: &Place) -> Option<usize> {
+        match self.whole(place) {
+            Some(Held::Array(a)) => Some(a),
+            _ => None,
+        }
+    }
+
+    fn read(&mut self, place: &Place) -> Result<usize, String> {
+        match place {
+            Place::Name(n) => self.var(*n),
+            Place::Elem(base, at) => {
+                let a = self.array(base).ok_or("an element of no `read` array")?;
+                let at = self.val(at, PLAIN)?;
+                Ok(self.element_at(a, at))
+            }
+            Place::Field(base, _) => match self.whole(place) {
+                Some(Held::Value(v)) => Ok(v),
+                Some(_) => Err("a part of a record read as a scalar".into()),
+                // An array's one field is its length.
+                None => self.length(base),
+            },
+            Place::Global(_) => Err("a read of module state".into()),
+            Place::Key(..) => Err("a read of a map".into()),
+        }
+    }
+
+    /// Element `at` of array `a`.
+    fn element_at(&mut self, a: usize, at: usize) -> usize {
+        let Array { kind, total, .. } = self.arrays[a];
+        // The turn only joins a value to a total, so it does that to what joins to nothing.
+        if let (Some(op), Kind::Int(n)) = (total, kind) {
+            let none = if op == BinOp::BitAnd { -1 } else { 0 };
+            return self.number(kind, validate::wrap(none, n.bits, n.signed));
+        }
+        self.make(kind, |to| Step::Load(to, a, at))
+    }
+
+    /// Stores `v` as element `at` of array `a`.
+    fn store_at(&mut self, a: usize, at: usize, v: usize) -> Result<(), String> {
+        let Array { kind, total, .. } = self.arrays[a];
+        let v = self.converted(v, kind)?;
+        self.row(match total {
+            Some(op) => Step::Join(op, a, at, v),
+            None => Step::Store(a, at, v),
+        });
+        Ok(())
+    }
+
+    /// The array `base`, which the runs write.
+    fn written(&self, base: &Place) -> Result<usize, String> {
+        let a = self.array(base).ok_or("a store into no array it holds")?;
+        match self.arrays[a].written {
+            true => Ok(a),
+            false => Err("a store into an array it only reads".into()),
+        }
+    }
+
+    /// Stores `value` in the element or field `place`.
+    fn write(&mut self, place: &Place, value: &Val) -> Result<(), String> {
+        if let Some(Held::Value(to)) = self.whole(place) {
+            let v = self.val(value, self.f.values[to].0)?;
+            self.row(Step::Set(to, v));
+            return Ok(());
+        }
+        let Place::Elem(base, at) = place else {
+            return Err("a store into a part of a value".into());
+        };
+        let a = self.written(base)?;
+        let v = self.val(value, self.arrays[a].kind)?;
+        let at = self.val(at, PLAIN)?;
+        self.store_at(a, at, v)
+    }
+
+    fn rhs(&mut self, rhs: &Rhs) -> Result<usize, String> {
+        match rhs {
+            Rhs::Val(v) => {
+                let kind = self.kind_of(v)?.unwrap_or(PLAIN);
+                self.val(v, kind)
+            }
+            Rhs::Read(p) => self.read(p),
+            Rhs::Prim(Op::Un(op), vs, _) if vs.len() == 1 => self.unary(*op, &vs[0]),
+            Rhs::Prim(Op::Bin(op), vs, _) if vs.len() == 2 => self.binary(*op, &vs[0], &vs[1]),
+            Rhs::Prim(Op::Conv(to), vs, _) if vs.len() == 1 => {
+                let to = self.w.kind(to)?;
+                self.val(&vs[0], to)
+            }
+            Rhs::Call { .. } => self
+                .call(rhs)?
+                .ok_or_else(|| "a call that answers nothing".into()),
+            Rhs::Prim(..) | Rhs::Take(_) | Rhs::Make(..) => Err("a value no kernel makes".into()),
+        }
+    }
+
+    /// The value a call answers, `None` where it answers nothing.
+    fn call(&mut self, rhs: &Rhs) -> Result<Option<usize>, String> {
+        if let Some(made) = self.refines(rhs)? {
+            return Ok(Some(made));
+        }
+        let Rhs::Call {
+            callee,
+            kind,
+            args,
+            solved,
+            targets,
+            ..
+        } = rhs
+        else {
+            return Err("no call".into());
+        };
+        if let (vyrn_lower::core::COPY, [(arg, _)]) = (callee.as_str(), args.as_slice()) {
+            return self.copied(arg).map(Some);
+        }
+        if let Some(Spec::Away(op)) = vyrn_frontend::prelude::intrinsic_op(callee).map(|o| &o.spec)
+        {
+            return self.on_device(*op, callee, args).map(Some);
+        }
+        let world = self.w.world;
+        let body = match (kind, Target::called(callee, targets)) {
+            (Callee::Bound, Some(t)) => target_body(world, t),
+            (Callee::Bound, None) => world.body_of(callee).map(Cow::Borrowed),
+            (Callee::Fn(id), _) => {
+                let f = &self.w.program.functions[id.index()];
+                let args = f.type_params.iter().map(|p| {
+                    let solved = solved.iter().find(|(n, _)| *n == p.name);
+                    solved.map(|(_, b)| b.clone())
+                });
+                let args = args.collect::<Option<Vec<_>>>();
+                match args.as_deref() {
+                    Some([]) => world.body_at(*id),
+                    Some(args) => world.body_of(&vyrn_lower::spell(&f.name, args)),
+                    None => None,
+                }
+                .map(Cow::Borrowed)
+            }
+            _ => return Err(format!("a call to `{callee}`")),
+        };
+        let body = body.ok_or("a call to a function with no body")?;
+        if targets.is_empty() || matches!(kind, Callee::Bound) {
+            if let (Some(id), Some(Target::Lambda(_, _, Type::Fn(_, ret), _))) =
+                (body.id, targets.first())
+            {
+                self.w.returns.insert(id, (**ret).clone());
+            }
+            return self.run(&body, targets, args);
+        }
+        let unknown = "a call that passes on a function the compiler does not know";
+        let types = body.params.iter().map(|n| &body.names[n.index()].ty);
+        let args = vyrn_lower::core::in_order(types, targets, args).ok_or(unknown)?;
+        let takes = |n: &Name| matches!(body.names[n.index()].ty, Type::Fn(..));
+        let taken = body.params.iter().copied().filter(takes);
+        let bound: Vec<_> = taken.zip(targets.iter().cloned()).collect();
+        let body = vyrn_lower::core::specialize(&body, &bound).ok_or(unknown)?;
+        self.run(&body, targets, &args)
+    }
+
+    /// What an operation on an array a device holds answers in a run, where each array is.
+    fn on_device(
+        &mut self,
+        op: Away,
+        callee: &str,
+        args: &[(Arg, Capability)],
+    ) -> Result<usize, String> {
+        match (op, args) {
+            (Away::Home, _) => Ok(self.number(Kind::Bool, 1)),
+            (Away::Count, [(Arg::Val(Val::Name(n)), _)]) => self.length(&Place::Name(*n)),
+            (Away::Count, [(Arg::Place(p), _)]) => self.length(p),
+            _ => Err(format!("a call to `{callee}`")),
+        }
+    }
+
+    /// The value a copy of `arg` is: a kernel holds each value by itself.
+    fn copied(&mut self, arg: &Arg) -> Result<usize, String> {
+        match arg {
+            Arg::Val(v) => {
+                let kind = self.kind_of(v)?.ok_or("a copy of an untyped value")?;
+                self.val(v, kind)
+            }
+            Arg::Place(p) => self.read(p),
+        }
+    }
+
+    /// The value `body` answers for `args`, `None` where it answers nothing.
+    fn run(
+        &mut self,
+        body: &Body,
+        targets: &[Target],
+        args: &[(Arg, Capability)],
+    ) -> Result<Option<usize>, String> {
+        let (mut given, mut arrays, mut through) = (Vec::new(), Vec::new(), Vec::new());
+        let modified: Vec<bool> = (args.iter())
+            .map(|(_, c)| *c == Capability::Modify)
+            .collect();
+        for ((arg, c), p) in args.iter().zip(&body.params) {
+            let ty = &body.names[p.index()].ty;
+            if self.w.text(ty) {
+                continue;
+            }
+            let whole = match arg {
+                Arg::Val(Val::Name(n)) => self.whole(&Place::Name(*n)),
+                Arg::Val(_) => None,
+                Arg::Place(p) => self.whole(p),
+            };
+            match &whole {
+                Some(Held::Array(a)) => {
+                    arrays.push(self.arrays[*a]);
+                    given.push(*a);
+                    continue;
+                }
+                Some(Held::Record(leaves)) => {
+                    for (_, leaf) in leaves {
+                        match leaf {
+                            Held::Array(a) => {
+                                arrays.push(self.arrays[*a]);
+                                given.push(*a);
+                            }
+                            Held::Value(v) => given.push(*v),
+                            Held::Record(_) => return Err("a record in a leaf".into()),
+                        }
+                    }
+                    continue;
+                }
+                Some(Held::Value(_)) | None => {}
+            }
+            let want = self.w.kind(ty)?;
+            if *c == Capability::Modify {
+                let place = match arg {
+                    Arg::Val(Val::Name(n)) | Arg::Place(Place::Name(n)) => {
+                        given.push(self.var(*n)?);
+                        continue;
+                    }
+                    Arg::Place(p) => p,
+                    Arg::Val(_) => return Err("a call that modifies no place".into()),
+                };
+                if let Some(Held::Value(v)) = whole {
+                    given.push(v);
+                    continue;
+                }
+                // A call takes a value of the function, so an element goes through one.
+                let Place::Elem(base, at) = place else {
+                    return Err("a call that modifies a part of a value".into());
+                };
+                let at = self.val(at, PLAIN)?;
+                let a = self.written(base)?;
+                let v = self.element_at(a, at);
+                let v = self.converted(v, want)?;
+                let var = self.value(want, false);
+                self.row(Step::Set(var, v));
+                given.push(var);
+                through.push((a, at, var));
+                continue;
+            }
+            given.push(match arg {
+                Arg::Val(v) => self.val(v, want)?,
+                Arg::Place(p) => {
+                    let v = self.read(p)?;
+                    self.converted(v, want)?
+                }
+            });
+        }
+        let callee = self.w.function(body, targets, &arrays, &modified)?;
+        let result = self.w.result(body)?;
+        let to = result.map(|kind| self.value(kind, true));
+        self.row(Step::Call(callee, to, given));
+        for (a, at, var) in through {
+            self.store_at(a, at, var)?;
+        }
+        Ok(to)
+    }
+
+    fn unary(&mut self, op: UnOp, v: &Val) -> Result<usize, String> {
+        let kind = self.kind_of(v)?.unwrap_or(PLAIN);
+        let v = self.val(v, kind)?;
+        match (op, kind) {
+            (UnOp::Not, Kind::Bool)
+            | (UnOp::BitNot, Kind::Int(_))
+            | (UnOp::Neg, Kind::Int(_) | Kind::Float32) => {
+                Ok(self.make(kind, |to| Step::Unary(op, to, v)))
+            }
+            _ => Err(format!("`{op:?}` on its operand")),
+        }
+    }
+
+    /// The kind `l op r` runs at, as `direct` picks it: a plain `Int` on the left takes the
+    /// width of a sized name on the right.
+    fn width(&self, l: &Val, r: &Val) -> Result<Kind, String> {
+        let left = self.kind_of(l)?.unwrap_or(PLAIN);
+        Ok(match self.kind_of(r)? {
+            Some(right) if left == PLAIN => right,
+            _ => left,
+        })
+    }
+
+    fn binary(&mut self, op: BinOp, l: &Val, r: &Val) -> Result<usize, String> {
+        let kind = self.width(l, r)?;
+        let (a, b) = (self.val(l, kind)?, self.val(r, kind)?);
+        if op.compare().is_some() {
+            return Ok(self.two(op, Kind::Bool, a, b));
+        }
+        use BinOp::*;
+        match (kind, op) {
+            (Kind::Bool, And) => Ok(self.both(a, b)),
+            (Kind::Bool, Or) => Ok(self.either(a, b)),
+            (Kind::Bool, Implies) => {
+                let not = self.make(kind, |to| Step::Unary(UnOp::Not, to, a));
+                Ok(self.either(not, b))
+            }
+            (Kind::Float32, Add | Sub | Mul | Div)
+            | (Kind::Int(_), Add | Sub | Mul | Div | Rem | BitAnd | BitOr | BitXor | Shl | Shr) => {
+                Ok(self.two(op, kind, a, b))
+            }
+            (Kind::Bool, _) => Err(format!("`{op:?}` on `Bool`")),
+            (Kind::Float32, _) => Err(format!("`{op:?}` on a `Float32`")),
+            (Kind::Int(_), _) => Err(format!("`{op:?}` on an integer")),
+        }
+    }
+
+    /// Reads `ss` and returns whether control leaves their end.
+    fn stmts(&mut self, ss: &'b [St]) -> Result<bool, String> {
+        for s in ss {
+            if !self.stmt(s)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn stmt(&mut self, s: &'b St) -> Result<bool, String> {
+        if let (Some(at), Some(line)) = (self.w.path.last_mut(), verdict::line_of(s, self.body)) {
+            at.line = line;
+        }
+        match s {
+            St::Let(n, rhs) => {
+                let borrowed = match rhs {
+                    Rhs::Val(Val::Name(from)) => self.whole(&Place::Name(*from)),
+                    Rhs::Read(p) => self.whole(p),
+                    _ => None,
+                };
+                if let Some(whole @ (Held::Array(_) | Held::Record(_))) = borrowed {
+                    self.held[n.index()] = Some(whole);
+                    return Ok(true);
+                }
+                let v = self.rhs(rhs)?;
+                let to = self.var(*n)?;
+                let v = self.converted(v, self.f.values[to].0)?;
+                self.row(Step::Set(to, v));
+            }
+            St::Store {
+                place: Place::Name(n),
+                value,
+                ..
+            } => {
+                let to = self.var(*n)?;
+                let v = self.val(value, self.f.values[to].0)?;
+                self.row(Step::Set(to, v));
+            }
+            St::Store { place, value, .. } => self.write(place, value)?,
+            St::Check(c) if c.runs() => self.check(&c.guard)?,
+            // A kernel's names own no heap.
+            St::Drop(..) | St::Row { .. } | St::Check(_) => {}
+            // The trap after it fails the run, and the program prints the message.
+            St::Do {
+                rhs: Rhs::Call { callee, .. },
+                ..
+            } if vyrn_frontend::ast::is_panic(callee) || lanes::claims(callee) => {}
+            St::Do { rhs, .. } => {
+                if !self.w.erased.erases(self.w.world, s) {
+                    match rhs {
+                        Rhs::Call { .. } => _ = self.call(rhs)?,
+                        rhs => _ = self.rhs(rhs)?,
+                    }
+                }
+            }
+            St::Block { body, .. } => return self.stmts(body),
+            St::If {
+                cond, then, els, ..
+            } => {
+                let holds = self.val(cond, Kind::Bool)?;
+                let (then, a) = self.block(|f| f.stmts(then))?;
+                let (other, b) = self.block(|f| f.stmts(els))?;
+                self.row(Step::If(holds, then, other));
+                return Ok(a || b);
+            }
+            St::Loop { body, .. } => {
+                self.loops.push(false);
+                let (rows, _) = self.block(|f| f.stmts(body))?;
+                self.row(Step::Loop(rows));
+                return Ok(self.loops.pop() == Some(true));
+            }
+            St::Break { .. } => {
+                *self.loops.last_mut().ok_or("a `break` outside a loop")? = true;
+                self.row(Step::Break);
+                return Ok(false);
+            }
+            St::Continue { .. } => {
+                self.row(Step::Continue);
+                return Ok(false);
+            }
+            St::Return { value: Some(v), .. } => {
+                let result = self.f.result.ok_or("a value nothing returns")?;
+                let v = self.val(v, result)?;
+                self.row(Step::Return(Some(v)));
+                return Ok(false);
+            }
+            St::Return { value: None, .. } => {
+                self.row(Step::Return(None));
+                return Ok(false);
+            }
+            St::Switch { .. } => return Err("a `match`".into()),
+            St::Trap => {
+                self.row(Step::Fail);
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// The record `name` of `fields`.
+fn record(name: &str, fields: Vec<(&str, Expr)>) -> Expr {
+    Expr::StructLit {
+        id: Id::NEW,
+        name: name.to_string(),
+        fields: (fields.into_iter())
+            .map(|(n, e)| (n.to_string(), e))
+            .collect(),
+        line: 0,
+    }
+}
+
+fn list(elems: impl Iterator<Item = Expr>) -> Expr {
+    Expr::ArrayLit {
+        id: Id::NEW,
+        elems: elems.collect(),
+        line: 0,
+    }
+}
+
+fn at(n: usize) -> Expr {
+    Expr::int(n as i64)
+}
+
+fn maybe(v: Option<Expr>) -> Expr {
+    let option = vyrn_frontend::sums::option();
+    match v {
+        Some(v) => Expr::call(option.success(), vec![v], 0),
+        None => Expr::var(option.failure(), 0),
+    }
+}
+
+impl Kind {
+    fn lit(self) -> Expr {
+        match self {
+            Kind::Int(n) => record(
+                "IntKind",
+                vec![
+                    ("bits", Expr::int(n.bits.into())),
+                    ("signed", Expr::Bool(n.signed, Id::NEW)),
+                ],
+            ),
+            Kind::Float32 => record("Float32Kind", vec![]),
+            Kind::Bool => record("BoolKind", vec![]),
+        }
+    }
+}
+
+/// The operation `op` as `std/fncode` names it.
+fn operation(op: BinOp) -> Expr {
+    let name = match op {
+        BinOp::Add => "Plus",
+        BinOp::Sub => "Minus",
+        BinOp::Mul => "Times",
+        BinOp::Div => "Quotient",
+        BinOp::Rem => "Remainder",
+        BinOp::BitAnd | BinOp::And => "And",
+        BinOp::BitOr | BinOp::Or => "Or",
+        BinOp::BitXor => "Xor",
+        BinOp::Shl => "ShiftLeft",
+        BinOp::Shr => "ShiftRight",
+        BinOp::Eq => "Equal",
+        BinOp::NotEq => "Unequal",
+        BinOp::Lt => "Less",
+        BinOp::LtEq => "LessEqual",
+        BinOp::Gt => "Greater",
+        BinOp::GtEq => "GreaterEqual",
+        op => unreachable!("[`Frame::binary`] writes no `{op:?}`"),
+    };
+    record(name, vec![])
+}
+
+fn block(rows: &[Row]) -> Expr {
+    list(rows.iter().map(|r| {
+        let does = r.does.lit();
+        record("Row", vec![("line", at(r.line)), ("does", does)])
+    }))
+}
+
+impl Step {
+    fn lit(&self) -> Expr {
+        match self {
+            Step::Const(to, bits) => {
+                record("Const", vec![("to", at(*to)), ("bits", Expr::int(*bits))])
+            }
+            Step::Unary(op, to, a) => {
+                let op = record(if *op == UnOp::Neg { "Negate" } else { "Not" }, vec![]);
+                record("Unary", vec![("op", op), ("to", at(*to)), ("a", at(*a))])
+            }
+            Step::Binary(op, to, a, b) => record(
+                "Binary",
+                vec![
+                    ("op", operation(*op)),
+                    ("to", at(*to)),
+                    ("a", at(*a)),
+                    ("b", at(*b)),
+                ],
+            ),
+            Step::Convert(to, a) => record("Convert", vec![("to", at(*to)), ("a", at(*a))]),
+            Step::Length(to, a) => record("Count", vec![("to", at(*to)), ("array", at(*a))]),
+            Step::Load(to, a, i) => record(
+                "Load",
+                vec![("to", at(*to)), ("array", at(*a)), ("at", at(*i))],
+            ),
+            Step::Store(a, i, v) => record(
+                "Store",
+                vec![("array", at(*a)), ("at", at(*i)), ("value", at(*v))],
+            ),
+            Step::Join(op, a, i, v) => record(
+                "Join",
+                vec![
+                    ("op", operation(*op)),
+                    ("array", at(*a)),
+                    ("at", at(*i)),
+                    ("value", at(*v)),
+                ],
+            ),
+            Step::Set(to, a) => record("Set", vec![("to", at(*to)), ("a", at(*a))]),
+            Step::Call(callee, to, args) => record(
+                "Call",
+                vec![
+                    ("callee", at(*callee)),
+                    ("to", maybe(to.map(at))),
+                    ("args", list(args.iter().map(|a| at(*a)))),
+                ],
+            ),
+            Step::If(holds, then, other) => record(
+                "If",
+                vec![
+                    ("holds", at(*holds)),
+                    ("then", block(then)),
+                    ("other", block(other)),
+                ],
+            ),
+            Step::Loop(body) => record("Repeat", vec![("body", block(body))]),
+            Step::Break => record("Leave", vec![]),
+            Step::Continue => record("Again", vec![]),
+            Step::Return(v) => record("Return", vec![("value", maybe(v.map(at)))]),
+            Step::Fail => record("Fail", vec![]),
+        }
+    }
+}
+
+impl Func {
+    fn lit(&self) -> Expr {
+        let param = |p: &Param| match p {
+            Param::Value(v) => record("ByValue", vec![("value", at(*v))]),
+            Param::Place(v) => record("ByPlace", vec![("value", at(*v))]),
+            Param::Array { kind, written } => record(
+                "ByArray",
+                vec![
+                    ("kind", kind.lit()),
+                    ("written", Expr::Bool(*written, Id::NEW)),
+                ],
+            ),
+        };
+        let value = |(kind, once): &(Kind, bool)| {
+            record(
+                "Value",
+                vec![("kind", kind.lit()), ("once", Expr::Bool(*once, Id::NEW))],
+            )
+        };
+        record(
+            "Func",
+            vec![
+                ("name", Expr::str(self.name.clone())),
+                ("file", Expr::str(self.file.clone().unwrap_or_default())),
+                ("result", maybe(self.result.map(Kind::lit))),
+                ("params", list(self.params.iter().map(param))),
+                ("values", list(self.values.iter().map(value))),
+                ("rows", block(&self.rows)),
+            ],
+        )
+    }
+}
+
+impl Code {
+    /// The functions as the literal of an `Array<Func>`.
+    pub fn lit(&self) -> Expr {
+        list(self.fns.iter().map(Func::lit))
+    }
+
+    /// The sentence of a translator that does not answer.
+    pub fn refused(&self, why: Untranslated) -> String {
+        let (to, line, has) = match why {
+            Untranslated::Failed(why) => return why,
+            Untranslated::Has { at, line, has } => (at, line, has),
+        };
+        let mut path = Vec::new();
+        if to >= self.fns.len() || !self.reaches(0, to, &mut path) {
+            return format!("a device cannot run {}: it has {has}", self.what);
+        }
+        // The entry of a loop only calls the loop.
+        if self.fns[0].name.is_empty() && !path.is_empty() {
+            path.remove(0);
+        }
+        let std = vyrn_frontend::manifest::std_root();
+        let shown = |file: &str| vyrn_frontend::loader::shown_key(file, std.as_deref());
+        let from = path.first().map_or(to, |p| p.0);
+        let mut out = match &self.fns[from].file {
+            Some(file) => format!("{}: ", shown(file)),
+            None => String::new(),
+        };
+        out += &format!("a device cannot run {}: ", self.what);
+        for (i, (from, line, callee)) in path.iter().enumerate() {
+            let (who, f) = (if i == 0 { "it" } else { "which" }, &self.fns[*callee]);
+            let of = match &f.file {
+                file if *file == self.fns[*from].file => String::new(),
+                Some(file) => format!(" of {}", shown(file)),
+                None => " of the program".into(),
+            };
+            out += &format!("{who} calls {}{of} at line {line}, ", f.name);
+        }
+        out += if path.is_empty() {
+            "it has "
+        } else {
+            "which has "
+        };
+        out += &has;
+        if line > 0 {
+            out += &format!(", at line {line}");
+        }
+        out
+    }
+
+    /// The calls from the entry to function `at`, the first that reach it: each caller, the
+    /// line of its call, and the callee.
+    fn reaches(&self, from: usize, to: usize, path: &mut Vec<(usize, usize, usize)>) -> bool {
+        fn calls(rows: &[Row], out: &mut Vec<(usize, usize)>) {
+            for r in rows {
+                match &r.does {
+                    Step::Call(callee, ..) => out.push((r.line, *callee)),
+                    Step::If(_, a, b) => {
+                        calls(a, out);
+                        calls(b, out);
+                    }
+                    Step::Loop(body) => calls(body, out),
+                    _ => {}
+                }
+            }
+        }
+        if from == to {
+            return true;
+        }
+        let mut out = Vec::new();
+        calls(&self.fns[from].rows, &mut out);
+        // No function calls itself, so the walk ends.
+        out.into_iter().any(|(line, callee)| {
+            path.push((from, line, callee));
+            self.reaches(callee, to, path) || path.pop().is_none()
+        })
+    }
+}

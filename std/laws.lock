@@ -155,6 +155,9 @@ fetch	errorOf
 fetch	fetchText
 float32	Float32.sqrt
 float64	Float64.sqrt
+fncode	translated
+fncode	translation
+fncode	refused
 forms	formOf
 forms	formWithin
 fs	readFile
@@ -180,9 +183,7 @@ gpu	hostSend
 gpu	hostHome
 gpu	hostDrop
 gpu	runLanes
-gpu	runFloatLanes
 gpu	laneTurns
-gpu	floatLaneTurns
 grammar.editor	vyrnCheckGrammar
 grammar.editor	vyrnDefinitionGrammar
 grammar.editor	vyrnHoverGrammar
@@ -400,6 +401,9 @@ kernels	claim
 kernels	reduceSize
 kernels	reduceRuns
 kernels	reduceEnd
+kerneltests	integerKernels
+kerneltests	floatKernels
+kerneltests	subnormalKernels
 live	sse
 live	ws
 log	Logger.trace
@@ -758,6 +762,8 @@ slots	remove
 slots	count
 slots	capacity
 slots	handles
+spirv	spirv
+spirv	floatSpirv
 static	staticName
 static	staticHref
 static	staticRoot

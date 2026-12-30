@@ -35,6 +35,7 @@
 - [std/fetch](std/fetch.md) — Outbound HTTP: `fetch` sends a request and waits for its response while the
 - [std/float32](std/float32.md) — The home of `Float32`: its builtin methods, which the machine supplies.
 - [std/float64](std/float64.md) — The home of `Float64`: its builtin methods, which the machine supplies.
+- [std/fncode](std/fncode.md) — A checked function as data, for a library that turns it into code of another machine.
 - [std/forms](std/forms.md) — The form a request sends: its text fields and its uploaded files.
 - [std/fs](std/fs.md) — Files and directories: read, write, append to, copy, rename and remove a
 - [std/gpu](std/gpu.md) — The machine's GPU as a device, with the results the CPU gives.
@@ -66,6 +67,7 @@
 - [std/jsondec](std/jsondec.md) — The untyped half of `fromJson`, and the generator of the
 - [std/jsonread](std/jsonread.md) — The strict JSON reader: `parseJson`, and the cursor `fromJson` reads with.
 - [std/kernels](std/kernels.md) — A device that runs one function over many indexes, and the CPU's threads as one.
+- [std/kerneltests](std/kerneltests.md) — Shared kernels that test a device: each gives what the CPU gives, or its name is returned.
 - [std/keys](std/keys.md) — Keys a container is known to hold, which the compiler proves present, so a
 - [std/lawful](std/lawful.md) — Lawful equality and hashing: the protocols whose impls prove `==` is
 - [std/live](std/live.md) — Streams at a URL: `sse` mounts a feed as server-sent events, `ws` a function
@@ -100,6 +102,7 @@
 - [std/set](std/set.md) — `Set<K>`, a collection that holds each value once and keeps the order in
 - [std/simd](std/simd.md) — `Simd<T, N>`, `N` numbers of type `T` that one instruction computes with,
 - [std/slots](std/slots.md) — A generational slab over `Array`, in Vyrn.
+- [std/spirv](std/spirv.md) — A translator to SPIR-V, the form a Vulkan device takes a kernel in.
 - [std/static](std/static.md)
 - [std/storage](std/storage.md)
 - [std/stream](std/stream.md) — The linear `Stream<T>` combinators, written in Vyrn.

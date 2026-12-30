@@ -687,9 +687,6 @@ pub struct Host {
     /// functions are lifted `test` and `bench` bodies. It enables test-only
     /// names such as `assert`.
     pub test: bool,
-    /// `--native-float`: a kernel runs on a GPU whose driver does not promise
-    /// the CPU's `Float32` results.
-    pub native_float: bool,
 }
 
 /// A `test "name" { body }` or `bench "name" { body }` declaration.

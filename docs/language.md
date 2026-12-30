@@ -777,7 +777,7 @@ elements it reads and writes are integers, `Bool` or, on a `FloatGpu`,
 no GPU:
 
 ```
-error: a GPU cannot run the `parallel` loop of line 7: it has `xs`, an array of `String`, which no kernel holds
+error: a device cannot run the `parallel` loop of line 7: it has `xs`, an array of `String`, which no kernel holds
 ```
 
 If a turn traps, the GPU's results are dropped and the loop runs again in order

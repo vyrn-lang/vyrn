@@ -1958,10 +1958,9 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("blockMoved", Spec::Blocks),
             op("runTurns", Spec::Blocks),
             op("places$moveInto", Spec::Blocks),
-            op("runLanes", Spec::Kernels(false)),
-            op("runFloatLanes", Spec::Kernels(true)),
-            op("laneTurns", Spec::DeviceTurns(false)),
-            op("floatLaneTurns", Spec::DeviceTurns(true)),
+            op("translated", Spec::Translated),
+            op("runLanes", Spec::Kernels),
+            op("laneTurns", Spec::DeviceTurns),
             op("claim", Spec::Claims),
             op("arraySend", Spec::Away(Away::Send)),
             op("arrayHome", Spec::Away(Away::Home)),
@@ -2254,13 +2253,15 @@ pub enum Spec {
     /// `std/par`'s blocks: `blockFor` and `blockPut` move a value of any type into
     /// one, and `blockMoved` reads one another instance made.
     Blocks,
-    /// `std/gpu`'s `runLanes(n, keep, f)`: the results of a GPU's lanes of `f`, or
-    /// an empty array with room for them where none ran it. Holds whether `f` may
-    /// compute `Float32`.
-    Kernels(bool),
-    /// `std/gpu`'s `laneTurns()`: the `jobs` of a loop whose turns are a GPU's lanes, a number
-    /// below 0. Holds whether a turn may compute `Float32`.
-    DeviceTurns(bool),
+    /// `std/fncode`'s `translated(f, with)`: the bytes the translator `with` makes of `f`'s
+    /// checked code while the program compiles.
+    Translated,
+    /// `std/kernels`'s `runLanes(n, keep, f, code)`: the results of a device's lanes of `f`,
+    /// which `code` computes, or an empty array with room for them where none ran it.
+    Kernels,
+    /// `std/kernels`'s `laneTurns(with)`: the `jobs` of a loop whose turns are a device's lanes,
+    /// a number below 0 that says which translator writes them.
+    DeviceTurns,
     /// An operation of `std/kernels` on an array a device holds.
     Away(Away),
     /// `std/kernels`'s `claim(xs, i)`: a turn of a `parallel` loop may store element `i` of `xs`
