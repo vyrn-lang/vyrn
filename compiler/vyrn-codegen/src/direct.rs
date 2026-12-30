@@ -540,7 +540,7 @@ fn compile_linked(
         log_fd: matches!(program.log_sink, LogSink::File(_)).then(|| m.reserve(4, 4)),
         audit,
         profile,
-        named: debug || vyrn_frontend::loader::named_build(),
+        named: debug || vyrn_frontend::loader::named_build() || program.host.cover,
         debug,
         entry: link.map_or(0, |l| l.entry),
         waits,
@@ -549,6 +549,9 @@ fn compile_linked(
     if profile {
         m.profile();
         m.count_paths();
+    }
+    if program.host.cover {
+        m.count_lines();
     }
 
     // The first `body_of` of a function decides its checks, about a fifth of this compile. The
@@ -3597,7 +3600,8 @@ fn lower_fn(m: &mut Log, f: &Function, cx: &Cx<'_>) -> Result<Frame, String> {
 }
 
 /// Fills function `index` with `body` and, in a named build
-/// ([`vyrn_frontend::loader::named_build`]), names it for the `name` section.
+/// ([`vyrn_frontend::loader::named_build`]) or one that counts lines, names it for the `name`
+/// section.
 fn fill_named(
     m: &mut Module,
     index: u32,
@@ -3605,7 +3609,7 @@ fn fill_named(
     name: impl std::fmt::Display,
 ) -> Result<(), String> {
     m.fill(index, body)?;
-    if vyrn_frontend::loader::named_build() {
+    if vyrn_frontend::loader::named_build() || m.counts_lines() {
         m.name(index, &name.to_string());
     }
     Ok(())

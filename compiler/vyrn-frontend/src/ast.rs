@@ -687,6 +687,8 @@ pub struct Host {
     /// functions are lifted `test` and `bench` bodies. It enables test-only
     /// names such as `assert`.
     pub test: bool,
+    /// Whether the module counts how often each line runs (`vyrn test --coverage`).
+    pub cover: bool,
     /// `--native-float`: a kernel runs on a GPU whose driver does not promise
     /// the CPU's `Float32` results.
     pub native_float: bool,
@@ -707,6 +709,9 @@ pub struct NamedBlock {
     pub body: Block,
     pub doc: Option<String>,
     pub line: usize,
+    /// Whether annotations mark it, so its body states its plan where
+    /// `std/test`'s `planning` asks for it.
+    pub marked: bool,
 }
 
 /// `theorem name<T>(params) where claim { tactics }`: a statement over the

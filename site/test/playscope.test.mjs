@@ -31,7 +31,7 @@ test("no rule of the editor or of the playground reaches another page", () => {
   for (const list of [...selectorsOf(editor), ...selectorsOf("/**/" + play)]) {
     for (const one of list.split(/,(?![^(]*\))/)) {
       // A program in the docs is a `.play`, so its rules are meant for them.
-      if (/^(\.play\b|\.plate\.block\.play|#root:has\(\.page\.play)/.test(one.trim())) continue;
+      if (/^(\.play\b|\.plate\.block\.play|(#root|body):has\(\.page\.play)/.test(one.trim())) continue;
       const names = (text) => (text.match(/\.[\w-]+|\[[\w-]+/g) ?? []).map((n) => used.has(n[0] === "[" ? n + "]" : n));
       const own = names(one.replace(/:[\w-]+\([^)]*\)/g, ""));
       // `:is(a, b)` needs one of its names.

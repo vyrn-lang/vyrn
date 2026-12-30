@@ -1,16 +1,15 @@
 .page.play.ide > * { grid-column: 1 / 13; }
 .idecompact { --mast: 40px; }
 #root:has(.page.play.ide) .masthead { transition: min-height 260ms var(--expo), padding-block 260ms var(--expo); }
-.idewrap { transition: height 260ms var(--expo); }
 @media (prefers-reduced-motion: reduce) {
-  #root:has(.page.play.ide) .masthead, .idewrap { transition: none; }
+  #root:has(.page.play.ide) .masthead { transition: none; }
 }
 .idecompact .masthead { min-height: var(--mast); padding-block: 2px; }
 .idecompact .masthead a,
 .idecompact .masthead button,
 .idecompact .masthead summary,
 .idecompact .masthead .wordmark { min-height: 30px; }
-.idewrap { --chrome: color-mix(in oklab, var(--ink) 6%, var(--paper)); --chromeline: color-mix(in oklab, var(--ink) 12%, var(--paper)); --side-w: 248px; --panel-h: 200px; --split-a: 1fr; --split-b: 1fr; display: grid; gap: 0; align-items: stretch; grid-template-columns: 42px var(--side-w) 6px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 6px var(--panel-h) auto; padding: 6px; background: var(--chrome); height: calc(100dvh - var(--mast, 64px)); min-height: 30rem; box-sizing: border-box; }
+.idewrap { --chrome: color-mix(in oklab, var(--ink) 6%, var(--paper)); --chromeline: color-mix(in oklab, var(--ink) 12%, var(--paper)); --side-w: 248px; --panel-h: 200px; --split-a: 1fr; --split-b: 1fr; display: grid; gap: 0; align-items: stretch; grid-template-columns: 42px var(--side-w) 6px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 6px var(--panel-h) auto; padding: 6px; background: var(--chrome); height: 100%; min-height: 20rem; box-sizing: border-box; }
 .idewrap.splitview { grid-template-columns: 42px var(--side-w) 6px minmax(0, var(--split-a)) 6px minmax(0, var(--split-b)); }
 .idewrap.noside { --side-w: 0px; }
 .idewrap.noside > .ideside { display: none; }
@@ -29,7 +28,9 @@
 .sash[data-play-sash="side"] { grid-row: 1 / 4; grid-column: 3; }
 .sash[data-play-sash="split"] { grid-row: 1; grid-column: 5; }
 .sash[data-play-sash="panel"] { grid-row: 2; grid-column: 4 / -1; }
-#root:has(.page.play.ide) { max-width: none; padding: 0; }
+/* The header and the playground fill the window, so each pane scrolls and the page does not. */
+body:has(.page.play.ide) { display: flex; flex-direction: column; height: 100dvh; }
+#root:has(.page.play.ide) { flex: 1 1 0; width: 100%; min-height: 20rem; max-width: none; padding: 0; grid-template-rows: minmax(0, 1fr); }
 #root:has(.page.play.ide) .foot { display: none; }
 .page.play.ide .idewrap { border-inline: 0; }
 .iderail { grid-row: 1 / 4; grid-column: 1; display: flex; flex-direction: column; gap: 4px; padding: 2px 6px 0 0; }
@@ -158,7 +159,7 @@
 .ide .minimap { position: absolute; inset: 0 0 0 auto; width: 92px; overflow: hidden; cursor: pointer; user-select: none; }
 .ide .mmtext { margin: 0; padding: 2px 4px; font: var(--t-minimap)/1 var(--mono); letter-spacing: 0; color: color-mix(in oklab, var(--muted) 80%, transparent); white-space: pre; overflow: hidden; }
 .ide .mmview { position: absolute; left: 0; right: 0; background: color-mix(in oklab, var(--accent) 14%, transparent); pointer-events: none; }
-.idepanel { grid-row: 3; grid-column: 4 / -1; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
+.idepanel { grid-row: 3; grid-column: 4 / -1; display: flex; flex-direction: column; min-height: 0; }
 .paneltabs { display: flex; padding-right: var(--s1); border-bottom: 1px solid var(--chromeline); background: var(--chrome); }
 .ptab { flex: none; border: 0; border-right: 1px solid var(--chromeline); border-radius: 0; background: none; cursor: pointer; padding: 10px 14px; font: 500 var(--t-meta)/1 var(--sans); color: var(--muted); display: inline-flex; align-items: center; gap: 7px; }
 .ptab:hover { color: var(--ink); background: color-mix(in oklab, var(--ink) 6%, transparent); }
@@ -166,7 +167,8 @@
 .ptab[aria-selected="true"]::before { color: var(--accent); }
 .ptab .badge { font: var(--t-key)/1 var(--mono); color: var(--paper); background: var(--danger, var(--accent)); border-radius: 8px; padding: 2px 6px; }
 .paneltabs .sideact { align-self: center; }
-.idepanel .pane { min-height: 96px; }
+.idepanel .pane { flex: 1 1 0; min-height: 0; overflow: auto; }
+:is(.idepanel .pane, .view, .outline, .diffpage, .welcome, .ide code-editor) { overscroll-behavior: contain; }
 .ide .diags { margin: var(--s1) var(--s2) 0; }
 .ide .out .diags { margin: var(--s1) 0 0; }
 .ide .out { margin: 0; border-left: 0; background: none; min-height: 72px; }

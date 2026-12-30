@@ -409,15 +409,24 @@ fn panic_locals(program: &Program) -> HashSet<String> {
 ///   `@panicAt(msg)`. The lowering appends the call's line, which a body's
 ///   recheck key counts from the body's first. None in the runtime module:
 ///   its `panic` is a fixed `trap.rs` wording (`malloc`'s `out of memory`),
-///   printed without a site. None in [`ASSERT_SPEC`] either: its message names the caller's line. An
-///   unimported `panic` stays, an unknown name to the checker.
+///   printed without a site. None in std where the message spells
+///   [`crate::ast::CALLER_LINE`]: it names the caller's line. An unimported
+///   `panic` stays, an unknown name to the checker.
 /// - a quote ([`crate::ast::QUOTE`]) gains the module key, its parts' author.
 fn site_stamp<'a>(
     file: &'a str,
     key: &'a str,
     locals: &'a HashSet<String>,
 ) -> impl FnMut(&mut Expr) + 'a {
-    let unsited = matches!(file.strip_suffix(".vyrn"), Some(RUNTIME_SPEC | ASSERT_SPEC));
+    let unsited = file.strip_suffix(".vyrn") == Some(RUNTIME_SPEC);
+    let std = file.starts_with("std/");
+    let names_caller = move |message: &Expr| {
+        let mut names = Vec::new();
+        if std {
+            crate::ast::expr_spelled(message, &mut names);
+        }
+        names.contains(&crate::ast::CALLER_LINE)
+    };
     move |e: &mut Expr| {
         if let Expr::Call {
             form: _,
@@ -430,7 +439,7 @@ fn site_stamp<'a>(
         } = e
         {
             let panic = locals.contains(name.as_str()) || name == PANIC_AT;
-            if panic && args.len() == 1 && !unsited {
+            if panic && args.len() == 1 && !unsited && !names_caller(&args[0]) {
                 *name = PANIC_AT.to_string();
                 args.push(Expr::str(file));
             } else if name == crate::ast::QUOTE
@@ -1568,9 +1577,6 @@ runtime_calls! {
     audit_arrive = "auditArrive" (I32) -> ();
 }
 
-/// The module of `panic`, `assert` and `assertEq`.
-pub const ASSERT_SPEC: &str = "std/assert";
-
 /// The module of the host's waits and the run queue.
 pub const TASK_SPEC: &str = "std/task";
 
@@ -1823,6 +1829,15 @@ pub const RT_MODULES: &[RtModule] = &[
         global: false,
         entries: Entries::Named(&[crate::regex::BACKTRACK_MATCH]),
     },
+    // What a marked `test` block calls first. `vyrn test` calls the entries.
+    RtModule {
+        spec: "std/test",
+        prefix: "test$",
+        desugared: &[PLANNING, PLAN_WITH],
+        always: false,
+        global: true,
+        entries: Entries::Named(&[PLANNING, PLAN_WITH, PLAN_BEGIN, PLAN_TEXT]),
+    },
     // The file system, in a program that imports it.
     RtModule {
         spec: "std/fs",
@@ -1881,6 +1896,13 @@ impl RtModule {
             .filter(|(_, f)| f.starts_with(self.prefix))
     }
 }
+
+/// The reserved spellings of the functions of `std/test` that a marked `test`
+/// block and `vyrn test` call.
+pub const PLANNING: &str = "test$planning";
+pub const PLAN_WITH: &str = "test$planWith";
+pub const PLAN_BEGIN: &str = "test$planBegin";
+pub const PLAN_TEXT: &str = "test$planText";
 
 /// The reserved spellings of `std/num`'s float formatters, one a width, reached from
 /// `@str` and `print`. `the_float_formatter_is_std_nums` checks them against the table.
@@ -8153,7 +8175,7 @@ fn link(
     let alias_span = crate::prof::phase("link: resolve_aliases");
     let homes = linked_homes(&modules, root_key, opts);
     let theorem_imports = theorem_imports(&mut modules, &mut errors, root_key, opts);
-    let spellings = resolve_aliases(
+    let mut spellings = resolve_aliases(
         &mut modules,
         &mut errors,
         root_key,
@@ -8927,6 +8949,7 @@ fn link(
     program.imports.clear(); // consumed
     program.module_hashes = module_hashes;
     program.unclosed = unclosed;
+    crate::mock::weave(&mut program, &mut spellings)?;
     program.spellings = std::sync::Arc::new(spellings);
     program.homes = (homes.into_iter())
         .map(|(t, k)| (t.to_string(), k))

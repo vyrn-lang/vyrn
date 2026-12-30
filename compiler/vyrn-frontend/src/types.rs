@@ -2415,6 +2415,18 @@ pub fn reaches(ty: &Type, types: &dyn Decls, at: &dyn Fn(&Type) -> Reach) -> boo
     go(ty, types, at, &mut Vec::new())
 }
 
+/// Whether `ty` holds a function value anywhere, for the positions one may not take.
+pub fn contains_fn(ty: &Type, types: &dyn Decls) -> bool {
+    reaches(ty, types, &|t| match t {
+        // A `lazy T` field is a function value.
+        Type::Fn(..) | Type::Lazy(_) => Reach::Yes,
+        // A `Stream<T>`'s element is not looked at, unlike the other
+        // walks. Looking would refuse programs that check today.
+        Type::App(Head::Intrinsic(Intrinsic::Stream), _) => Reach::No,
+        _ => Reach::Parts,
+    })
+}
+
 /// Whether `ty` contains a `Task<T>` anywhere, through named types and type
 /// arguments. A `fn` type holds none.
 pub fn contains_task(ty: &Type, types: &dyn Decls) -> bool {
