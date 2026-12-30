@@ -1,0 +1,40 @@
+// JSON is read into a type, and every rule the type states is checked on the way in.
+import { print } from "std/io"
+
+type Email = String where value =~ "[a-z0-9_.]+@[a-z0-9]+\\.[a-z]+"
+type Quantity = Int64 where value >= 1 && value <= 100
+type Line = { product: String, quantity: Quantity, cents: Int64 where value >= 0 }
+type Order = { customer: Email, lines: Array<Line>, note: Option<String> }
+
+fn total(order: read Order) -> Int64 {
+    let mut sum = 0
+    for line in order.lines {
+        sum += line.quantity * line.cents
+    }
+    return sum
+}
+
+fn receive(text: String) {
+    match fromJson<Order>(text) {
+        Valid(order) => {
+            print("\{order.customer} pays \{total(order)} cents")
+            print("sent back: \{toJson(order)}")
+        },
+        // Every problem is reported, each with the path of its value.
+        Invalid(issues) => {
+            for issue in issues {
+                print("refused \{issue.path}: \{issue.message}")
+            }
+        },
+    }
+    print("")
+}
+
+fn main() -> Int64 {
+    while let Some(line) = readLine() {
+        receive(line)
+    }
+    // The same type writes the schema that a client can check against.
+    print(jsonSchema<Order>())
+    return 0
+}

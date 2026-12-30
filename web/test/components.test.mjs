@@ -250,6 +250,28 @@ try {
       }
     }
 
+    await test("a file's own icon is an image that runs nothing", async () => {
+      assert.deepEqual(await run(`(() => {
+        const inside = (of) => [...document.querySelectorAll('[data-of="' + of + '"] :is(img, .own).icon')].map((el) => el.localName);
+        return [inside("FileIcon"), inside("FileTree FileRows"), inside("Patch")];
+      })()`), [["img", "span"], ["img"], ["span", "span"]]);
+      const { data } = await send("Page.captureScreenshot", { format: "png", clip: await run(`(() => {
+        const at = document.querySelector('[data-of="FileIcon"] img').getBoundingClientRect();
+        return { x: at.x + scrollX, y: at.y + scrollY, width: 2 * at.width + 8, height: at.height, scale: 1 };
+      })()`), captureBeyondViewport: true });
+      const [red, ink, text] = await run(`(async () => {
+        const image = await createImageBitmap(await (await fetch("data:image/png;base64,${data}")).blob());
+        const paint = new OffscreenCanvas(image.width, image.height).getContext("2d");
+        paint.drawImage(image, 0, 0);
+        const [img, own] = [...document.querySelectorAll('[data-of="FileIcon"] :is(img, .own)')].map((el) => el.getBoundingClientRect());
+        const at = (el) => [...paint.getImageData(el.x - img.x + 8, 8, 1, 1).data.slice(0, 3)].join();
+        return [at(img), at(own), getComputedStyle(document.querySelector('[data-of="FileIcon"]')).color];
+      })()`);
+      assert.equal(red, "255,0,0");
+      assert.equal(ink, text.match(/\d+/g).join());
+      assert.equal(await run("window.ran"), undefined);
+    });
+
     await test("the current page and the current step are marked", async () => {
       assert.deepEqual(await run(`[...document.querySelectorAll("[data-of] [aria-current]:not([data-day])")].map((el) => [el.closest("[data-of]").dataset.of, el.textContent.trim(), el.getAttribute("aria-current")].join())`), [
         "Breadcrumb,Install,page", "NavTree NavLabel,Install,page", "Toc,First,location",
