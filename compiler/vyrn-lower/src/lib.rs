@@ -1081,13 +1081,14 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
                 self.argument_member(role, a);
             }
             // A named projection is the same site as `x[i]` under
-            // its own method name.
+            // its own method name, where no function has the name.
             if name == vyrn_frontend::project::AT {
                 self.site(e, "at", args);
             } else if self
                 .impls
                 .iter()
                 .any(|i| i.places.iter().any(|p| p.name == *name))
+                && !self.functions.iter().any(|f| f.name == *name)
             {
                 self.site(e, name, args);
             }
