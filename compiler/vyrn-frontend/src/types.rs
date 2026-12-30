@@ -3324,6 +3324,30 @@ pub fn chained(ty: &Type, types: &dyn Decls) -> Option<Type> {
     None
 }
 
+/// Whether `a` and `b` are one type, an alias being the type it names at any
+/// depth.
+pub fn same(a: &Type, b: &Type, types: &dyn Decls) -> bool {
+    same_in(a, b, types, &mut Vec::new())
+}
+
+/// [`same`] where `open` holds the pairs being compared: a recursive type meets
+/// its own pair again, and the parts beside it answer.
+fn same_in(a: &Type, b: &Type, types: &dyn Decls, open: &mut Vec<(Type, Type)>) -> bool {
+    if a == b || open.iter().any(|(x, y)| x == a && y == b) {
+        return true;
+    }
+    open.push((a.clone(), b.clone()));
+    let named = |t: &Type| chained(t, types).unwrap_or_else(|| t.clone());
+    let (a, b) = (named(a), named(b));
+    let shell = |t: &Type| {
+        let mut t = t.clone();
+        t.children_mut().for_each(|c| *c = Type::Err);
+        t
+    };
+    shell(&a) == shell(&b)
+        && (a.children().zip(b.children())).all(|(x, y)| same_in(x, y, types, open))
+}
+
 /// Whether each argument `ty` writes has the kind of the parameter of `d` it is
 /// for, a constant in the range of its type.
 pub fn fits_kinds(d: &TypeDecl, ty: &Type, types: &dyn Decls) -> bool {

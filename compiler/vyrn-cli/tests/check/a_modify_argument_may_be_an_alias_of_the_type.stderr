@@ -1,0 +1,2 @@
+a_modify_argument_may_be_an_alias_of_the_type.vyrn:21:5: `p` argument 1 is `modify` and needs exactly P, found Q (width subtyping is read-only: a wider record could lose fields on write-back)
+a_modify_argument_may_be_an_alias_of_the_type.vyrn:23:5: `n` argument 1 is `modify` and needs exactly Array<Int64>, found Array<Small> (width subtyping is read-only: a wider record could lose fields on write-back)

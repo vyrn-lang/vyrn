@@ -10624,7 +10624,8 @@ impl<'a> Checker<'a> {
         if self.refinement_over(aty, pty).is_some() {
             return self.check_refined_handoff((key, fname.0), i, aty, pty, line);
         }
-        if !matches!(aty, Type::Err) && !matches!(pty, Type::Err) && aty != pty {
+        let known = !matches!(aty, Type::Err) && !matches!(pty, Type::Err);
+        if known && !crate::types::same(aty, pty, self) {
             return Err(cerr!(line, ModifyExactType, fname, arg = i + 1, pty, aty));
         }
         Ok(())
