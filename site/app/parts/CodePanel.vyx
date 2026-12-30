@@ -1,0 +1,14 @@
+<script>
+import { Panel } from "../home"
+import { markupString } from "std/html"
+
+props { panel: Panel }
+</script>
+
+<template>
+<div class="plate">
+    <div class="plate-head"><span class="eyebrow">{{ panel.file }}</span><span class="spacer"></span><span v-if="panel.refused" class="no">does not compile</span></div>
+    <pre class="code" tabindex="0" v-html="panel.code"></pre>
+    <div v-if="markupString(panel.says).byteLength > 0" class="out" v-html="panel.says"></div>
+</div>
+</template>
