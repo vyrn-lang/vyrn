@@ -107,10 +107,42 @@ fn all(rounds: Int64, span: Int64, stores: Int64, seed: Int64) -> Int64 {
     return b
 }
 
+/// How many entries `nth` finds elsewhere than a walk does.
+fn astray(m: Map<Int64, Int64>) -> Int64 {
+    let mut bad = 0
+    let mut i = 0
+    for k in m {
+        if m.nth(i) != k {
+            bad += 1
+        }
+        i += 1
+    }
+    return bad
+}
+
+/// Reads by position before removals that free the positions new entries take.
+fn reused() -> Int64 {
+    let mut m: Map<Int64, Int64> = [:]
+    for i in 0..10 {
+        m[i] = i
+    }
+    m.remove(1)
+    m.remove(5)
+    let bad = astray(m)
+    for i in 6..10 {
+        m.remove(i)
+    }
+    for i in 20..24 {
+        m[i] = i
+    }
+    return bad + astray(m)
+}
+
 fn main() -> Int64 {
     print("mismatches \{all(600, 5, 50, 11)}")
     print("mismatches \{all(600, 40, 55, 12)}")
     print("mismatches \{all(600, 200, 70, 13)}")
     print("mismatches \{all(600, 200, 40, 14)}")
+    print("mismatches \{reused()}")
     return 0
 }

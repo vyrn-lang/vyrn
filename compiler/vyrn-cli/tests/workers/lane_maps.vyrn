@@ -1,0 +1,81 @@
+// Turns that read one map by position. Its removals left holes, so the first reads find the
+// entries for the later ones, and the turns do that at once.
+
+import { print } from "std/io"
+import { Cpu, Kernels } from "std/kernels"
+import { Set } from "std/set"
+
+fn numbers(cpu: Cpu, m: Map<Int64, Int64>, out: modify Array<Int64>) {
+    parallel i in cpu.lanes(out.length) {
+        let mut t = 0
+        for q in 0..40 {
+            t += m.nth((i + q * 7) % out.length)
+        }
+        out[i] = t
+    }
+}
+
+/// A number that differs for the texts of two neighbours.
+fn mark(s: String) -> Int64 {
+    let mut t = 0
+    for i in 0..s.byteLength {
+        t = t * 31 + Int64(s[i])
+    }
+    return t
+}
+
+fn texts(cpu: Cpu, s: Set<String>, out: modify Array<Int64>) {
+    parallel i in cpu.lanes(out.length) {
+        out[i] = mark(s.nth((i * 7919) % out.length))
+    }
+}
+
+fn zeros(n: Int64) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    for i in 0..n {
+        out.push(0)
+    }
+    return out
+}
+
+fn main() -> Int64 {
+    let cpu = Cpu.threads()
+    let mut bad = 0
+    for r in 0..20 {
+        let mut m: Map<Int64, Int64> = [:]
+        let mut s: Set<String> = Set.of([])
+        for i in 0..20000 {
+            m[i * 3 + r] = i
+            s.add("\{i * i}")
+        }
+        for i in 0..20000 {
+            if i % 5 == 1 {
+                m.remove(i * 3 + r)
+                s.remove("\{i * i}")
+            }
+        }
+        let mut out = zeros(m.length)
+        let mut marks = zeros(s.length)
+        numbers(cpu, m, out)
+        texts(cpu, s, marks)
+        let mut kept: Array<Int64> = []
+        for i in 0..20000 {
+            if i % 5 != 1 {
+                kept.push(i)
+            }
+        }
+        for i in 0..kept.length {
+            let mut t = 0
+            for q in 0..40 {
+                t += kept[(i + q * 7) % kept.length] * 3 + r
+            }
+            let k = kept[(i * 7919) % kept.length]
+            let text = "\{k * k}"
+            if out[i] != t || marks[i] != mark(text) {
+                bad += 1
+            }
+        }
+    }
+    print("\{bad} wrong")
+    return 0
+}

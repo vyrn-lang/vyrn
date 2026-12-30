@@ -608,7 +608,7 @@ export fn strFromBytes(data: Int32, len: Int32, fault: Int32, butf8: Int32) -> R
     return Ok(Int64(UInt32(buf)))
 }
 
-// Maps. A `Map` header is `{ keys, vals, len, cap, idx, used, known }`: buffer
+// Maps. A `Map` header is `{ keys, vals, len, cap, idx, used }`: buffer
 // addresses, the count of entries, the capacity, the index's address, how many
 // positions of the columns are taken, and how many of `order` are. `keys` and
 // `vals` are columns in insertion order. `idx` is one block of `UInt32`: `cap * 2`
@@ -623,9 +623,15 @@ export fn strFromBytes(data: Int32, len: Int32, fault: Int32, butf8: Int32) -> R
 // closes them; only a map its caller owns is settled, because an address into a
 // column stays good while the map is read.
 //
-// `mapNth` finds entry `i` of a map with holes. `order[i]` is its position for
-// each `i < known`, and `order[known]` is where the search for the next goes on.
-// Without holes entry `i` is at position `i`, and neither is read.
+// `mapNth` finds entry `i` of a map with holes. `order[i]` is its position plus
+// one where a read found it, and those cells stand first. A cell without an
+// answer is zero, or has its top bit set over the position where the search for
+// that entry may start, which a removal knew. `mapNth` fills cells while it
+// only reads the map, and the turns of a `parallel` loop may read one map at
+// once: a cell gets the same answer from each of them, so a turn sees none or
+// the right one. All other writes are of a map its caller holds alone, those of
+// `mapForget` among them, so no read meets a hash or an answer that changes.
+// Without holes entry `i` is at position `i`, and `order` is not read.
 //
 // `kind` names a key's layout for a lookup, `klen` is its byte count, and the
 // key travels as an `Int64`: the value for an `Int64` key, else an address.
@@ -855,6 +861,7 @@ fn mapReserve(hdr: Int32, ks: Int32, esz: Int32) {
     let oi = Int32(load32At(hdr, "Map.idx"))
     fill(ni, 0, nc * 8)
     let hashes = ni + nc * 8
+    fill(hashes + nc * 4, 0, nc * 4)
     copy(hashes, oi + cap * 8, len * 4)
     free(oi)
     store32At(hdr, "Map.idx", UInt32(ni))
@@ -890,45 +897,57 @@ export fn mapRemoveAt(hdr: Int32, ks: Int32, esz: Int32, i: Int32) {
     store32(hashes + i * 4, 0)
     let len = Int32(load64At(hdr, "Map.len")) - 1
     let mut used = Int32(load32At(hdr, "Map.used"))
-    let first = used == len + 1
     store64At(hdr, "Map.len", UInt64(Int64(len)))
     while used > 0 && load32(hashes + used * 4 - 4) == 0 {
         used = used - 1
     }
     store32At(hdr, "Map.used", UInt32(used))
-    mapForget(hdr, hashes + nb * 2, first, i, used)
+    mapForget(hashes + nb * 2, len + 1, i)
     if used - len > len {
         mapSettle(hdr, ks, esz)
     }
 }
 
-/// Keeps of the map's `order` what stands before position `i`, which became a
-/// hole: nothing when it is the first. The search goes on from `i`, or from
-/// `used` when the positions before `i` are free again too.
-fn mapForget(hdr: Int32, order: Int32, first: Bool, i: Int32, used: Int32) {
-    if first {
-        store32At(hdr, "Map.known", 0)
-        store32(order, 0)
-        return
-    }
-    let known = Int32(load32At(hdr, "Map.known"))
+/// How many of the first `n` cells of `order` hold an answer.
+fn mapSeen(order: Int32, n: Int32) -> Int32 {
     let mut lo: Int32 = 0
-    let mut hi = known
+    let mut hi = n
+    // The last cell first: a walk asks for the entry after the one it had.
+    let mut mid = n - 1
     while lo < hi {
-        let mid = (lo + hi) / 2
-        if Int32(load32(order + mid * 4)) < i {
+        if Int32(load32(order + mid * 4)) > 0 {
             lo = mid + 1
         } else {
             hi = mid
         }
+        mid = (lo + hi) / 2
     }
-    if lo < known {
-        store32At(hdr, "Map.known", UInt32(lo))
-        let mut from = i
-        if used < i {
-            from = used
-        }
-        store32(order + lo * 4, UInt32(from))
+    return lo
+}
+
+/// Empties the cells of `order` that name position `i` or a later one, in a map
+/// of `len` entries, the one at `i` included. A read filled each cell, so it paid
+/// for this.
+fn mapForget(order: Int32, len: Int32, i: Int32) {
+    let mut n = mapSeen(order, len)
+    let mut from: Int32 = 0
+    if n < len {
+        from = Int32(load32(order + n * 4)) & 0x7fff_ffff
+        store32(order + n * 4, 0)
+    }
+    while n > 0 && Int32(load32(order + n * 4 - 4)) > i {
+        n = n - 1
+        store32(order + n * 4, 0)
+        from = i
+    }
+    // `mapSettle` moves the entries before a start that is already there.
+    if i < from {
+        from = i
+    }
+    // Only an entry that is there starts its search here: a later one may take a
+    // position before `from` that is free again.
+    if n < len - 1 {
+        store32(order + n * 4, UInt32(from) | 0x8000_0000)
     }
 }
 
@@ -938,20 +957,24 @@ fn mapForget(hdr: Int32, order: Int32, first: Bool, i: Int32, used: Int32) {
 export fn mapNth(hdr: Int32, i: Int32) -> Int32 {
     let hashes = Int32(load32At(hdr, "Map.idx")) + Int32(load32At(hdr, "Map.cap")) * 8
     let order = hashes + Int32(load32At(hdr, "Map.cap")) * 4
-    let mut known = Int32(load32At(hdr, "Map.known"))
-    if i >= known {
-        let mut at = Int32(load32(order + known * 4))
-        while known <= i {
-            at = mapRun(hashes, at)
-            store32(order + known * 4, UInt32(at))
-            at = at + 1
-            known = known + 1
+    let mut next = Int32(load32(order + i * 4))
+    if next <= 0 {
+        let mut n = mapSeen(order, i)
+        let start = Int32(load32(order + n * 4))
+        next = 0
+        if start < 0 {
+            next = start & 0x7fff_ffff
         }
-        // In the block: a hole keeps the entries under the capacity.
-        store32(order + known * 4, UInt32(at))
-        store32At(hdr, "Map.known", UInt32(known))
+        if n > 0 && Int32(load32(order + n * 4 - 4)) > next {
+            next = Int32(load32(order + n * 4 - 4))
+        }
+        while n <= i {
+            next = mapRun(hashes, next) + 1
+            store32(order + n * 4, UInt32(next))
+            n = n + 1
+        }
     }
-    return Int32(load32(order + i * 4))
+    return next - 1
 }
 
 /// `map_settle`: closes the holes of the map at `hdr`, moving each run of entries
@@ -967,6 +990,7 @@ export fn mapSettle(hdr: Int32, ks: Int32, esz: Int32) {
     let vals = Int32(load32At(hdr, "Map.vals"))
     let idx = Int32(load32At(hdr, "Map.idx"))
     let hashes = idx + nb * 4
+    mapForget(hashes + nb * 2, len, 0)
     let mut to: Int32 = 0
     let mut from: Int32 = 0
     while to < len {
