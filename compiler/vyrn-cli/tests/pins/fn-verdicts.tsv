@@ -2543,7 +2543,7 @@ site/app/github.vyrn	ghRelease	yes	no, its effect set is alloc
 site/app/guide.vyrn	playHref	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	blockSource	yes	no, `id` is String, not an integer, Float32, Bool or a read array of one
 site/app/guide.vyrn	blockOf	no, it calls `playHref`, which is not trap-free	no, its effect set is alloc, trap
-site/app/guide.vyrn	lineCount	no, it calls `String.trimEnd`, which is not trap-free	no, its effect set is alloc, trap
+site/app/guide.vyrn	sizeOf	no, it calls `String.trimEnd`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	blockHtml	no, it calls `String.trimEnd`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	blockCode	yes	no, its effect set is alloc
 site/app/guide.vyrn	programOf	no, it keeps an index check	no, its effect set is alloc, trap
@@ -2661,7 +2661,8 @@ site/app/markdown.vyrn	where$cLevels	no, it calls `panic`	no, its effect set is 
 site/app/marks.vyrn	notesOn	no, it calls `String.trimEnd`, which is not trap-free	no, its effect set is alloc, trap
 site/app/marks.vyrn	lineWith	no, it calls `panic`	no, its effect set is alloc, trap
 site/app/marks.vyrn	addedLines	no, it keeps an index check	no, its effect set is alloc, trap
-site/app/marks.vyrn	marksHtml	no, it keeps a where clause check	no, its effect set is alloc, trap
+site/app/marks.vyrn	longest	yes	no, `lines` is Array<String>, not an integer, Float32, Bool or a read array of one
+site/app/marks.vyrn	marksHtml	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/marks.vyrn	notesHtml	no, it calls `lineHtml`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/marks.vyrn	where$p"added"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
 site/app/marks.vyrn	where$c"added"	no, it calls `panic`	no, its effect set is trap
