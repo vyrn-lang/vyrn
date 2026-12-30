@@ -141,6 +141,25 @@ the RTX passed it, at 4,000,000 elements. A `reduce` with one addition belongs
 on one thread, which took a twenty-sixth of the threads' time and a forty-fifth
 of the RTX's. A program chooses its device by that: no `open` measures it.
 
+`parallel` loops on 2026-12-30 at ba13d1c4, on a Tesla T4 (Vulkan) against 4
+threads of a 2.0 GHz Xeon, best of 11 interleaved runs, in microseconds. The one
+thread runs the same turns by `for`:
+
+| Loop | Turns | GPU | 4 threads | 1 thread |
+|---|---|---|---|---|
+| `xs[i] += vs[i]` | 4,000 | 1,324 | 13 | 6 |
+| `xs[i] += vs[i]` | 256,000 | 5,404 | 246 | 410 |
+| `xs[i] += vs[i]` | 4,000,000 | 37,863 | 2,991 | 7,532 |
+| 256 counters and a sum | 256,000 | 7,497 | 371 | 402 |
+| 256 counters and a sum | 4,000,000 | 45,435 | 4,690 | 7,062 |
+| up to 200 steps of collatz | 16,000 | 1,557 | 1,005 | 2,391 |
+| up to 200 steps of collatz | 64,000 | 2,343 | 3,824 | 9,363 |
+| up to 200 steps of collatz | 4,000,000 | 60,434 | 242,987 | 597,359 |
+
+A turn of a few operations belongs on the threads at every size, because they
+work in the program's memory and the arrays have to cross to the GPU and back.
+A long turn wins on the T4 from about 64,000 turns.
+
 ## What the language has, and lacks
 
 Tried on 2026-12-25 with a `Kernels` protocol whose `fill` is generic and takes
