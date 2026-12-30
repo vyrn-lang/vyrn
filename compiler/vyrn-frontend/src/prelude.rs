@@ -155,9 +155,9 @@ pub struct Member {
     /// The receiver's capability and, where the member writes one, its type
     /// (`self: Self<A>`); `None` for a static member.
     recv: Option<(Capability, Option<Ty>)>,
-    /// The member's own type parameters, `map<A, B>`: each name, whether it
-    /// is a constructor (`G<_>`), and its bounds.
-    binder: &'static [(&'static str, bool, &'static [&'static str])],
+    /// The member's own type parameters, `map<A, B>`: each name, its kind (a
+    /// constructor `G<_>`, a constant `N: UInt32`), and its bounds.
+    binder: &'static [(&'static str, crate::ast::Kind, &'static [&'static str])],
     params: &'static [(Ty, Capability)],
     ret: Ty,
     /// `Some` for a projection.
@@ -167,8 +167,8 @@ pub struct Member {
 
 /// A type a prelude signature spells: one with no name in it, a declared
 /// type by its name, a type parameter or an associated type, a constructor
-/// parameter applied (`Self<A>`), a function type, the implementer or an
-/// array.
+/// parameter applied (`Self<A>`), a function type, the implementer, an array
+/// or an array of a constant length.
 pub enum Ty {
     Of(Type),
     Named(&'static str),
@@ -185,6 +185,11 @@ pub enum Ty {
     Implementer,
     /// `Array<T>` of a type with no name in it.
     Array(Type),
+    /// `Array<elem, len>`, where `len` is a constant of the member's binder.
+    Inline {
+        elem: &'static Ty,
+        len: &'static str,
+    },
 }
 
 impl Ty {
@@ -202,6 +207,11 @@ impl Ty {
             }
             Ty::Implementer => Type::Named(crate::ast::SELF.into()),
             Ty::Array(e) => Type::array(e.clone()),
+            Ty::Inline { elem, len } => {
+                let len = crate::ast::Arg::Const(crate::ast::Norm::param(*len));
+                let elem = crate::ast::Arg::Type(elem.ty());
+                Type::App(Head::Intrinsic(Intrinsic::ArrayN), [elem, len].into())
+            }
         }
     }
 
@@ -260,12 +270,9 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
                     ty: ty.as_ref().map(Ty::ty),
                 }),
                 type_params: (m.binder.iter())
-                    .map(|&(n, ctor, _)| TypeParam {
-                        kind: match ctor {
-                            true => crate::ast::Kind::Ctor,
-                            false => crate::ast::Kind::Type,
-                        },
-                        ..TypeParam::ty(n)
+                    .map(|(n, kind, _)| TypeParam {
+                        kind: kind.clone(),
+                        ..TypeParam::ty(*n)
                     })
                     .collect(),
                 type_bounds: (m.binder.iter())
@@ -443,12 +450,13 @@ pub enum Role {
     FromNat,
     Contains,
     Lanes,
+    FromItems,
 }
 
 /// The roles whose members the language calls where no body spells them: a
 /// release, a rendering, a hash, `?`, a copy, an index, a `for`, a length
 /// fact, a literal, a key probe. `MustUse` and `Scoped` have no members, and a program reaches `Bytes`'s members by name.
-const UNSPELLED: [Role; 13] = [
+const UNSPELLED: [Role; 14] = [
     Role::Owned,
     Role::Show,
     Role::Hashable,
@@ -462,6 +470,7 @@ const UNSPELLED: [Role; 13] = [
     Role::FromNat,
     Role::Contains,
     Role::Lanes,
+    Role::FromItems,
 ];
 
 /// Whether `name` is the protocol of a role in [`UNSPELLED`] or of an
@@ -2954,6 +2963,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "FromNat",
                 "Contains",
                 "Lanes",
+                "FromItems",
                 "Div",
                 "Rem",
                 "BitAnd",
@@ -3023,6 +3033,14 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 t if t.array_of().is_some() => {
                     format!("Ty::Array(Type::{:?})", t.array_of().unwrap())
                 }
+                Type::App(Head::Intrinsic(Intrinsic::ArrayN), args) => {
+                    let len = args[1]
+                        .norm()
+                        .and_then(|n| n.as_param().map(|n| n.to_string()));
+                    let len = len.expect("a length that is a constant parameter");
+                    let elem = ty(args[0].ty().expect("an element type"));
+                    format!("Ty::Inline {{ elem: &{elem}, len: {len:?} }}")
+                }
                 t => {
                     assert!(
                         t.children().next().is_none(),
@@ -3071,8 +3089,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                             })
                             .map(|b| format!("{:?}", b.protocol))
                             .collect();
-                        let ctor = tp.kind == crate::ast::Kind::Ctor;
-                        format!("({:?}, {ctor}, &[{}])", tp.name, bounds.join(", "))
+                        let bounds = bounds.join(", ");
+                        format!("({:?}, Kind::{:?}, &[{bounds}])", tp.name, tp.kind)
                     })
                     .collect();
                 let params: Vec<String> = std::iter::zip(&m.params, &m.param_caps)
@@ -3152,13 +3170,13 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         use Role::*;
         let roles = [
             Owned, MustUse, Scoped, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate,
-            Length, Eq, Ord, Add, Sub, Mul, FromString, Bytes, FromNat, Contains, Lanes,
+            Length, Eq, Ord, Add, Sub, Mul, FromString, Bytes, FromNat, Contains, Lanes, FromItems,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).take(roles.len()).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);
     }
 
-    const PROTOCOLS_HEADER: &str = "// Written by prelude::tests::the_protocol_table_is_fresh from prelude.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse super::{Member, Operator, Protocol, Ty};\nuse crate::ast::{BinOp, Capability, Sign, Type, UnOp};\n\n/// The byte offset of the prelude's first protocol: a compile parses the text\n/// before it.\n#[rustfmt::skip]\n";
+    const PROTOCOLS_HEADER: &str = "// Written by prelude::tests::the_protocol_table_is_fresh from prelude.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse super::{Member, Operator, Protocol, Ty};\nuse crate::ast::{BinOp, Capability, Kind, Sign, Type, UnOp};\n\n/// The byte offset of the prelude's first protocol: a compile parses the text\n/// before it.\n#[rustfmt::skip]\n";
 
     /// A row is matched by call name, so a user function with that name would
     /// inherit its contract.

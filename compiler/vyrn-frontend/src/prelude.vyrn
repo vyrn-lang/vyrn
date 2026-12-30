@@ -389,6 +389,11 @@ protocol Lanes {
     fn jobs(self) -> Int64
 }
 
+protocol FromItems {
+    type Item
+    fn fromItems<N: UInt32>(items: consume Array<Item, N>) -> Self
+}
+
 protocol Div {
     type Other = Self
     type Output = Self

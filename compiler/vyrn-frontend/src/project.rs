@@ -7,8 +7,8 @@
 //! ownership passes and the lowering key side tables by node.
 
 use crate::ast::{
-    At, Block, Expr, Function, Id, ImplBlock, Name, NodeId, Numbering, Program, Step, Stmt, Type,
-    TypeDecl,
+    Arg, At, Block, Expr, Function, Id, ImplBlock, Name, NodeId, Numbering, Program, Step, Stmt,
+    Type, TypeDecl,
 };
 use crate::types::Impls;
 use std::collections::{HashMap, HashSet};
@@ -179,6 +179,9 @@ struct Tables {
     /// The `Schema` literal each `schemaOf<T>()` node stands for, keyed by
     /// the call node. See [`Expansions::schema`].
     schemas: HashMap<NodeId, &'static Expr>,
+    /// The calls each array literal of a type with a `FromItems` impl stands
+    /// for, one per type it was expected as. See [`Expansions::from_items`].
+    arrays: HashMap<NodeId, Vec<(Type, &'static Expr)>>,
     /// How many nodes each expansion unit holds.
     used: HashMap<u32, u32>,
     /// Whether [`Expansions::seal`] holds the table: no tree may be made.
@@ -370,6 +373,57 @@ impl Expansions {
     /// Returns the literal [`Expansions::schema`] expanded for `call`.
     pub fn schema_at(&self, call: &Expr) -> Option<&'static Expr> {
         self.read().schemas.get(&call.id()).copied()
+    }
+
+    /// Returns the call that builds the array literal `lit` as a value of the
+    /// type `ty`: `fromItems([1, 2])` of its impl, `callee`, expanded once.
+    /// Its argument is the literal as an `Array<Item, N>`, which owns no
+    /// buffer. `args` are the type arguments of the impl that `ty` fixes.
+    pub fn from_items(
+        &self,
+        lit: &Expr,
+        ty: &Type,
+        callee: String,
+        args: Vec<Arg>,
+    ) -> &'static Expr {
+        let known = |t: &Tables| {
+            let made = t.arrays.get(&lit.id())?;
+            made.iter().find(|(of, _)| of == ty).map(|(_, e)| *e)
+        };
+        if let Some(e) = known(&self.read()) {
+            return e;
+        }
+        let build = |_: &str| {
+            Ok(Expr::Call {
+                id: Id::of(lit.id()),
+                form: crate::ast::CallForm::Plain,
+                mark: crate::ast::Mark::Plain,
+                name: callee.into(),
+                args: vec![lit.clone()],
+                type_args: args,
+                line: lit.line(),
+            })
+        };
+        let mut t = self.write();
+        let e = t
+            .expand(lit.id(), lit.line(), build, |e, n| n.expr(e))
+            .expect("a call is built from its literal alone");
+        if self.shared {
+            t.arrays.entry(lit.id()).or_default().push((ty.clone(), e));
+        }
+        e
+    }
+
+    /// Returns the call [`Expansions::from_items`] expanded for `lit` as `ty`.
+    /// An instance of a generic body has `ty` at its own arguments, so the
+    /// last call of that head answers where none has the type itself.
+    pub fn from_items_at(&self, lit: &Expr, ty: &Type) -> Option<&'static Expr> {
+        let t = self.read();
+        let made = t.arrays.get(&lit.id())?;
+        let head = |t: &Type| crate::types::decl_name(t).map(str::to_string);
+        (made.iter().find(|(of, _)| of == ty))
+            .or_else(|| made.iter().rev().find(|(of, _)| head(of) == head(ty)))
+            .map(|(_, e)| *e)
     }
 
     /// Returns the statements a store through a user `place atSet` lowers as:

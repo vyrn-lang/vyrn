@@ -8411,6 +8411,13 @@ impl<'a> Builder<'a> {
         impls.method(name, &ty, member)
     }
 
+    /// The call that builds the array literal `e`, where its type has a
+    /// `FromItems` impl.
+    fn array_call(&self, e: &Expr) -> Option<&'a Expr> {
+        let ty = self.ty_of(e).ok()?;
+        self.program.expansions.from_items_at(e, &ty)
+    }
+
     /// The call of the impl member `f` at the type arguments `solved`, on the
     /// operands the caller has read.
     fn member_call(
@@ -10065,6 +10072,9 @@ impl<'a> Builder<'a> {
                 Ok(Rhs::Make(Ctor::Try(name.clone()), vs))
             }
             // A part crosses into its slot's type as a stored value does.
+            // The literal of a type with a `FromItems` impl is the call the
+            // checker typed (`project::from_items`).
+            Expr::ArrayLit { .. } if let Some(call) = self.array_call(e) => self.rhs(call, out),
             Expr::ArrayLit { elems, line, id: _ } => {
                 let ety = self
                     .ty_of(e)

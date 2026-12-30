@@ -1018,6 +1018,19 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
                 self.close(e);
                 return false;
             }
+            // The literal of a type with a `FromItems` impl is a call.
+            Expr::ArrayLit { .. }
+                if self
+                    .impls
+                    .any_of(vyrn_frontend::prelude::Role::FromItems.name()) =>
+            {
+                let ty = self.recorded(e);
+                if let Some(call) = ty.and_then(|t| self.expansions.from_items_at(e, &t)) {
+                    facts_expr(call, locals, self);
+                    self.close(e);
+                    return false;
+                }
+            }
             _ => {}
         }
         true

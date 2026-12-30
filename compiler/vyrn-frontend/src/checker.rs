@@ -5156,6 +5156,26 @@ impl<'a> Checker<'a> {
         Some(ty.clone())
     }
 
+    /// The `fromItems` of the impl through which an array literal expected as
+    /// `ty` builds it, and the impl's type arguments, up to the first that
+    /// `ty` leaves open. `None` where no impl is for `ty`.
+    fn from_items(&self, ty: &Type) -> Option<(String, Vec<Arg>)> {
+        let role = crate::prelude::Role::FromItems;
+        if !self.impls.has_member(role.name(), ty, role.member(0)) {
+            return None;
+        }
+        let key = crate::types::type_key(ty)?;
+        let imp = (self.impls.of_key(&key)).find(|i| i.protocol == role.name())?;
+        let mut solved = HashMap::new();
+        crate::types::solve_param(&imp.ty, ty, &mut solved);
+        let given = |tp: &TypeParam| match solved.remove(&tp.name)? {
+            Bound::Type(t) if !self.open_params(&t).is_empty() => None,
+            b => b.arg(),
+        };
+        let args = imp.type_params.iter().map_while(given).collect();
+        Some((imp.member(role.member(0))?, args))
+    }
+
     /// Whether an integer literal expected as `ty` builds it through its
     /// `FromNat` impl.
     fn from_nat(&self, ty: &Type) -> bool {
@@ -6533,6 +6553,12 @@ impl<'a> Checker<'a> {
                 Ok(Type::option(Type::Named(name.clone().into())))
             }
             Expr::ArrayLit { elems, line, id: _ } => {
+                if let Some((ty, (callee, args))) =
+                    expected.and_then(|t| Some((t, self.from_items(t)?)))
+                {
+                    let call = self.expansions.from_items(expr, ty, callee, args);
+                    return self.expr(call, scope, Some(ty), fn_ret);
+                }
                 // Match the resolved expectation: it may be an alias.
                 let written = expected;
                 let expected = expected.map(|t| self.base(t));
@@ -7545,7 +7571,9 @@ impl<'a> Checker<'a> {
         let takes = match e {
             Expr::Int(..) => matches!(self.base(other), Type::IntN { .. }) || self.from_nat(other),
             Expr::StructLit { name, .. } => crate::types::case_named(other, name, self).is_some(),
-            Expr::ArrayLit { .. } => self.base(other).elem().is_some(),
+            Expr::ArrayLit { .. } => {
+                self.base(other).elem().is_some() || self.from_items(other).is_some()
+            }
             Expr::MapLit { .. } => self.base(other).map_of().is_some(),
             e if vector::unsized_call(e) => vector::of(&self.base(other)).is_some(),
             e if is_none(e) => crate::types::option_payload(&self.base(other)).is_some(),
