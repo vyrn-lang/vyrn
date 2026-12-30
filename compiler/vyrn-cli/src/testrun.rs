@@ -1096,7 +1096,7 @@ fn many(call: &Call, asked: &Asked, paths: &[String]) -> Outcome {
     };
     let exe = failed(std::env::current_exe())?;
     let base = match paths {
-        [dir] if Path::new(dir).is_dir() => format!("{}/", dir.trim_end_matches('/')),
+        [dir] if Path::new(dir).is_dir() => format!("{}/", dos_to_slash(dir).trim_end_matches('/')),
         _ => String::new(),
     };
     let size = |k: &usize| std::fs::metadata(&files[*k]).map_or(0, |m| m.len());
