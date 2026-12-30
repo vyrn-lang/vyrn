@@ -5,7 +5,9 @@ import { createServer } from "node:http";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import { ASSETS, OUT, TYPES } from "./out.mjs";
+import { linkOf } from "../public/play-repo.js";
 
+const hosts = JSON.parse(await readFile(new URL("../play/hosts.json", import.meta.url), "utf8"));
 const PUBLIC = fileURLToPath(new URL("../public/", import.meta.url));
 
 const PREFIXES = ["", "/vyrn", "/a/b"];
@@ -85,6 +87,7 @@ for (const prefix of PREFIXES) {
               const ids = idsOf.get(target || "index.html");
               assert.ok(ids, `${page}: ${name}="${value}" names a page this export did not write`);
               if (target === "play.html" && frag.startsWith("c=")) assert.match(frag, /^c=[A-Za-z0-9_-]+$/, `${page}: a playground link that is not base64url`);
+              else if (target === "play.html" && frag.startsWith("open=")) assert.ok(linkOf(hosts, frag.slice(5))?.host, `${page}: the playground opens no repository at ${frag}`);
               else assert.ok(ids.has(frag), `${page}: ${name}="${value}" points at an element that is not there`);
             }
           }

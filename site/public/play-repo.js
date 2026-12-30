@@ -3,6 +3,7 @@
 //
 // In an address, `{name}` is a value with every sign encoded and `{+name}` one that keeps its slashes. In `links`,
 // `{rest}` is a branch, a tag or a commit, and after it a path. A branch can hold a slash, so the host says where it ends.
+// `raw` lists the origins whose addresses are texts the page may read as they are.
 
 const AT_ONCE = 8;
 // A branch with more parts than this is not looked for.
@@ -107,6 +108,57 @@ async function listing(host, repo, ref) {
   }
   const [key, value] = list.file;
   return { commit, files: rows.filter((r) => r[key] === value).map((r) => r.path), cut: list.size ? last === list.size : first[list.cut] === true };
+}
+
+// Where the page can read the text at `url`, an address a `vyrn.lock` pins: `{host, url}`, or null for no host of `hosts`.
+export function textAt(hosts, url) {
+  const origin = URL.canParse(url) ? new URL(url).origin : "";
+  const raw = hosts.find((h) => h.raw?.includes(origin));
+  if (raw) return { host: raw, url };
+  const link = linkOf(hosts, url);
+  // A pin names a commit, so its first part is the whole of it.
+  const [, commit, path] = /^([0-9a-f]{40,64})\/(.+)$/.exec(link?.rest ?? "") ?? [];
+  return commit ? { host: link.host, url: fill(link.host.text, { repo: link.repo, commit, path }) } : null;
+}
+
+const hex = (bytes) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
+
+// The packages of the projects on the page, by the sha256 their lock pins, as play.wasm reads them: the text, or `{error}`
+// for one that did not come. A text is given only if its bytes have that hash.
+export class Packages {
+  #asked = new Map();
+  get({ url, sha256 }, hosts) {
+    const key = `${sha256} ${url}`;
+    if (!this.#asked.has(key)) {
+      const answer = this.#load(url, sha256, hosts).catch((err) => {
+        if (!(err instanceof RepoError)) throw err;
+        this.#asked.delete(key);
+        return { error: err.message };
+      });
+      this.#asked.set(key, answer);
+    }
+    return this.#asked.get(key);
+  }
+  async #load(url, sha256, hosts) {
+    const at = textAt(hosts, url);
+    if (!at) return { error: `the playground loads packages from ${hosts.map((h) => h.name).join(", ")}, not from ${url}` };
+    const keep = await keeperOf("packages");
+    // Kept by its hash and not by its address, since the text at an address with a branch can change under a new pin.
+    const name = `https://packages.invalid/${encodeURIComponent(sha256)}`;
+    const kept = await keep.match(name);
+    const got = kept ?? (await ask(at.host, at.url));
+    if (!got) return { error: `${at.host.name} has no ${url}` };
+    const bytes = await got.arrayBuffer();
+    const hash = hex(await crypto.subtle.digest("SHA-256", bytes));
+    if (hash !== sha256) return { error: `${url} hashes ${hash}, but vyrn.lock pins ${sha256}: the text there changed` };
+    if (bytes.byteLength > TEXT_LIMIT) return { error: `${url} is larger than the ${TEXT_LIMIT / 1e6} MB the playground loads` };
+    if (!kept) await keep.put(name, new Response(bytes));
+    try {
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch (err) {
+      return { error: `${url} is not UTF-8 text` };
+    }
+  }
 }
 
 export class Repo {

@@ -38,14 +38,15 @@ function compilerOf(module) {
   return api;
 }
 
-// A call that read files of a repository that are not loaded answers their names. It is asked again with the project
-// that `bring` answers, which has them. One that did not come is absent no more, so each turn has fewer to ask for.
+// A call that read files of a repository or packages that are not loaded answers which, as `{needs, packages}`. It is
+// asked again with the project that `bring` answers, which has them. One that did not come is absent no more, and a
+// package has its error, so each turn has fewer to ask for.
 export async function answered(ask, call, args) {
   for (;;) {
     const result = await ask(call, args.map((a) => (a?.bring ? { ...a, bring: undefined } : a)));
     const at = result?.needs ? args.findIndex((a) => a?.bring) : -1;
     if (at < 0) return result;
-    args = args.with(at, await args[at].bring(result.needs));
+    args = args.with(at, await args[at].bring(result));
   }
 }
 
