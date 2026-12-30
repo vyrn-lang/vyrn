@@ -243,8 +243,9 @@ impl Session {
             "setBreakpoints" => match self.0.program.get() {
                 Some(p) => {
                     let set = self.set_breaks(p, &r);
-                    wire.reply(&r, obj([("breakpoints", list(set))]));
+                    // Before the answer: what the editor does next may reach the line.
                     wasmrun::interrupt();
+                    wire.reply(&r, obj([("breakpoints", list(set))]));
                 }
                 None => wire.refuse(&r, "no program is launched"),
             },
