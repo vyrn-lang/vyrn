@@ -69,6 +69,11 @@ pub fn numeric_conv_target(name: &str) -> Option<Type> {
 /// The internal names of a conversion to `Int<N>` and to `UInt<N>`.
 const SIZED: [&str; 2] = ["@int", "@uint"];
 
+/// Whether `name` takes a size and then names an integer: `Int<N>`.
+pub fn is_sized(name: &str) -> bool {
+    matches!(name, "Int" | "UInt")
+}
+
 /// The call `Int<n>(x)` or `UInt<n>(x)` makes: `Int8(x)` at a size the machine
 /// has, and else an internal name with the size as its argument.
 pub fn sized_name(name: &str, args: &[Arg]) -> Option<(String, Vec<Arg>)> {

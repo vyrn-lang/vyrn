@@ -234,8 +234,9 @@ fn parse_with(
         skim,
     };
     let mut run = recognizer::file(&tokens, cx);
-    if !run.answered.is_empty() {
-        answers = std::mem::take(&mut run.answered).into_iter().collect();
+    answers.extend(std::mem::take(&mut run.answered));
+    // A type of the module named `Int` changes no event.
+    if (answers.iter()).any(|n| crate::prelude::method_builtin(n).is_some()) {
         let cx = Cx {
             answers: &answers,
             imported,
@@ -3395,13 +3396,19 @@ impl<'a> Build<'a> {
                 args.push(self.type_arg());
                 self.eat(&Tok::Comma);
             }
-            // No grammar word: std/arith declares an `Int` of its own.
-            if let ("Int" | "UInt", [Arg::Const(n)]) = (full.as_str(), args.as_slice()) {
+            // No grammar word: a module's own `Int` wins, as std/arith's does.
+            if let ([Arg::Const(n)], true) = (args.as_slice(), self.sizes(&full)) {
                 return Type::sized(full == "Int", n.clone());
             }
             return Type::App(Head::Decl(full.into()), args.into());
         }
         Type::Named(full.into())
+    }
+
+    /// Whether `name` is `Int` or `UInt` with no declaration or import of the module
+    /// under that name.
+    fn sizes(&self, name: &str) -> bool {
+        crate::types::is_sized(name) && !self.answers.contains(name)
     }
 
     /// The grammar's `Literal`, where one is next.
@@ -4539,7 +4546,7 @@ impl<'a> Build<'a> {
                 Some(name) => (CallForm::Plain, name),
                 None => (form, name),
             };
-            let sized = (form == CallForm::Plain && !fallible)
+            let sized = (form == CallForm::Plain && !fallible && self.sizes(&name))
                 .then(|| crate::types::sized_name(&name, &type_args));
             let (name, type_args) = sized.flatten().unwrap_or((name, type_args));
             return if fallible {

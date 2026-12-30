@@ -106,7 +106,7 @@ pub(crate) struct Run {
 /// What a run reads from the module around its tokens.
 #[derive(Clone, Copy)]
 pub struct Cx<'a> {
-    /// The method-form builtin spellings the module answers to ([`Run::answered`]).
+    /// The method-form builtin spellings the module answers to, and an `Int` or `UInt` it binds ([`Run::answered`]).
     pub answers: &'a HashSet<String>,
     /// An imported module's parse: each `test` and `bench` block is skipped.
     pub imported: bool,
@@ -840,7 +840,13 @@ impl<'t> Recognizer<'t> {
                     self.refuse((first.line, first.col), |_| Rule::DuplicateLogging {})?;
                 }
             }
-            Hook::DeclName | Hook::ImportName => {}
+            Hook::DeclName | Hook::ImportName => {
+                // `{ Int as Whole }` binds the second name.
+                let bound = name(self.cur.at - 1);
+                if crate::types::is_sized(&bound) {
+                    self.answered.push(bound.to_string());
+                }
+            }
             Hook::SkimBody | Hook::TestBody | Hook::OwnBody => {}
             Hook::Module
             | Hook::Item
