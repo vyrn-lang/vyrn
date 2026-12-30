@@ -206,6 +206,12 @@ followed by a store of `a`, or by `consume a.name`, is refused, because `b.xs`
 still owns the element. `let a = consume b.f` takes the field instead.
 So is `xs[0] = xs[1]`, even where the two indices are equal; the fix is
 `xs[1].copy()`.
+A change through such a name is refused too: after `let mut u = users[0]`, a
+store `u.age = 1`, or a call `birthday(u)` with a `modify` parameter, would
+change `users`. Write `let mut u = users[0].copy()` if the change is for `u`
+alone, and `users[0].age = 1` if it is for the array. A value that owns no
+memory, such as an `Int64` or a record of numbers, is copied by the `let`, so
+`u` may change.
 A `let mut` name that owns its value stays an owner: `s = xs[1]` stores a copy
 and releases the value `s` held.
 A store into a `modify` parameter name releases the value the slot held and

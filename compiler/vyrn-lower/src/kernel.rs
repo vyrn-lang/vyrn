@@ -2085,19 +2085,55 @@ impl<'b> Kernel<'b> {
         i.borrow_kind.as_ref().filter(|_| self.borrowed(n))
     }
 
-    /// Refuses, as a take, a write into a part of a second name for a
-    /// parameter, or a `modify` argument of one: it would replace or release
-    /// the caller's heap (#501). A name bound to a place this frame owns
-    /// writes that buffer, which is defined
-    /// (`an-alias-of-a-field-written-through`).
-    fn write(&self, n: Name) -> Result<(), Refusal> {
+    /// Refuses, as a take, a write into a part of a borrow, or a `modify`
+    /// argument of one. Through a second name for a parameter it would replace
+    /// or release the caller's heap (#501). Through a name read out of a place
+    /// it would change the owner, which may be immutable, and a callee that
+    /// grows the buffer frees it under the owner.
+    fn write(&self, st: &State, n: Name) -> Result<(), Refusal> {
+        if self.body.params.contains(&n) {
+            return Ok(());
+        }
         match self.kind_of_borrow(n) {
-            Some(b @ BorrowKind::Param { .. })
-                if guard!(TakenBorrowWrite, !self.body.params.contains(&n)) =>
-            {
+            Some(b @ BorrowKind::Param { .. }) if guard!(TakenBorrowWrite, true) => {
                 Err(self.param_take(n, b))
             }
+            _ if guard!(WrittenAlias, st.alias(n).is_some()) => Err(self.alias_write(st, n)),
             _ => Ok(()),
+        }
+    }
+
+    /// The refusal of a write into the alias `n`, at the `let` that binds it,
+    /// where the `.copy()` goes.
+    fn alias_write(&self, st: &State, n: Name) -> Refusal {
+        let (s, here) = (self.src(n), self.here);
+        // A name bound to all of another (`let mut u = x` in `for x in xs`) is
+        // copied by that name.
+        let whole = st.alias(n).and_then(|a| {
+            let of = st.alias(a.via?)?;
+            let same = of.root == a.root && of.path == a.path;
+            let via = self.src(a.via?);
+            (same && !via.starts_with('@')).then(|| via.to_string())
+        });
+        // Such a name takes no change itself, so only the copy is offered.
+        let place = whole.is_none();
+        let src = whole.unwrap_or_else(|| self.src_text(st, n));
+        let info = &self.body.names[n.index()];
+        let by = match &self.by {
+            By::Call(_) => self.by.to_string(),
+            _ => "a store".to_string(),
+        };
+        let copy = (info.copies()).then(|| rule!(CopyToChange, src = src, s));
+        let more = copy
+            .into_iter()
+            .chain(place.then(|| rule!(ChangePlace, src = src)));
+        let rule = rule!(WrittenAlias, s, src, here, by);
+        let r = self.refuse_with(info.line, rule, more.collect());
+        let r = self.on(info.stmt, n, r);
+        if info.copies() {
+            Self::fixed(r, self.copy_at_binding(n))
+        } else {
+            r
         }
     }
 
@@ -2330,7 +2366,7 @@ impl<'b> Kernel<'b> {
                         };
                         if let Some(n) = root {
                             let takes = self.takes.replace(Taker::Modifies);
-                            let r = self.write(n);
+                            let r = self.write(st, n);
                             self.takes.set(takes);
                             r?;
                         }
@@ -2635,6 +2671,19 @@ impl<'b> Kernel<'b> {
                         st.set_alias(*n, Some(self.srcs_of(st, &Place::Name(*m))));
                         return Ok(());
                     }
+                    // A call that hands its argument back names that argument.
+                    Rhs::Call { callee, args, .. }
+                        if self.borrowed(*n) && vyrn_frontend::movecheck::hands_back(callee) =>
+                    {
+                        let of = match args.first() {
+                            Some((Arg::Place(p), _)) => Some(self.srcs_of(st, p)),
+                            Some((Arg::Val(Val::Name(m)), _)) => {
+                                Some(self.srcs_of(st, &Place::Name(*m)))
+                            }
+                            _ => None,
+                        };
+                        st.set_alias(*n, of);
+                    }
                     _ => {}
                 }
                 self.rhs(st, rhs)?;
@@ -2697,7 +2746,7 @@ impl<'b> Kernel<'b> {
                 if let Some((n, path)) = root_of(place) {
                     if !path.is_empty() {
                         let takes = self.takes.replace(Taker::Writes);
-                        let r = self.write(n);
+                        let r = self.write(st, n);
                         self.takes.set(takes);
                         r?;
                     }

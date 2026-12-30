@@ -4788,6 +4788,140 @@ fn the_indices_of_a_place_run_in_order() {
     }
 }
 
+/// `blackBox` of a name is that name: a statement, an operand or an arm of it
+/// frees nothing, and `blackBox` of a new value frees that value once.
+const HANDED_BACK: &str = r#"type Row = { s: String, xs: Array<String> }
+
+fn text(i: Int64) -> String { return "s\{i}" }
+fn size(s: String) -> Int64 { return s.byteLength }
+fn grow(xs: modify Array<Int64>) { xs.push(1) }
+
+test "a name" {
+    let mut xs: Array<Int64> = [0, 2]
+    grow(xs)
+    blackBox(xs)
+    grow(xs)
+    if xs.length > 1 { blackBox(blackBox(xs)) }
+    let same = blackBox(xs)
+    assert(same.length == 4)
+}
+
+test "a part" {
+    let row = Row(text(1), [text(2)])
+    blackBox(row.s)
+    blackBox(row.xs[0])
+    blackBox(row)
+    for x in row.xs { blackBox(x) }
+    assert(size(blackBox(row.s)) == 2)
+}
+
+test "a new value" {
+    blackBox(text(1))
+    blackBox(blackBox(text(1)))
+    assert(size(blackBox(text(1))) == 2)
+}
+
+test "an arm" {
+    let row: Option<String> = Some(text(1))
+    match row { Some(s) => blackBox(s), None => {} }
+    match row { Some(s) => s, None => "" }
+}
+"#;
+
+/// Neither an unnamed result that is its argument nor a borrowed arm is freed.
+#[test]
+fn a_call_that_hands_its_argument_back_frees_nothing() {
+    let dir = common::scratch("handed-back");
+    let file = dir.join("s.vyrn");
+    std::fs::write(&file, HANDED_BACK).unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_vyrn"))
+        .env("VYRN_LEAK_CHECK", "1")
+        .arg("test")
+        .arg(&file)
+        .output()
+        .expect("vyrn test");
+    let out = String::from_utf8_lossy(&run.stdout);
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert!(out.contains("4 passed, 0 failed"), "{out}{err}");
+}
+
+const CHANGE_HEAD: &str = r#"import { print } from "std/io"
+
+type User = { name: String, age: Int64 }
+type Team = { lead: User, rows: Array<User>, days: Array<Int64>, best: Option<User> }
+
+fn text(i: Int64) -> String { return "s\{i}" }
+fn user(i: Int64) -> User { return User(text(i), i) }
+fn team() -> Team { return Team(user(1), [user(2)], [3], Some(user(4))) }
+fn change(u: modify User) { u.name = text(9) }
+fn grow(xs: modify Array<Int64>) { let mut i = 0 while i < 50 { xs.push(i) i += 1 } }
+"#;
+
+/// Each way to change a value got out of a place: its name, the statements of
+/// `main` and what they print.
+const CHANGES: &[(&str, &str, &str)] = &[
+    (
+        "copied",
+        r#"let t = team()
+    let mut u = t.rows[0].copy()
+    u.age = 7
+    change(u)
+    let mut lead = t.lead.copy()
+    lead.name = text(8)
+    print("\{t.rows[0].name} \{t.rows[0].age} \{u.name} \{u.age} \{t.lead.name} \{lead.name}")
+    let mut days = t.days.copy()
+    grow(days)
+    days[0] = 5
+    print("\{t.days[0]} \{t.days.length} \{days[0]} \{days.length}")
+    if let Some(v) = t.best {
+        let mut u = v.copy()
+        change(u)
+        print("\{v.name} \{u.name}")
+    }"#,
+        "s2 2 s9 7 s1 s8\n3 1 5 51\ns4 s9\n",
+    ),
+    (
+        "taken",
+        r#"let mut t = team()
+    let mut u = consume t.lead
+    change(u)
+    let mut days = consume t.days
+    grow(days)
+    print("\{u.name} \{days.length} \{t.rows[0].name}")"#,
+        "s9 51 s2\n",
+    ),
+    (
+        "in place",
+        r#"let mut t = team()
+    t.rows[0].age = 7
+    change(t.rows[0])
+    grow(t.days)
+    print("\{t.rows[0].name} \{t.rows[0].age} \{t.days.length}")"#,
+        "s9 7 51\n",
+    ),
+    (
+        "numbers alone",
+        r#"let rows = [(1, 2)]
+    let mut u = rows[0]
+    u.0 = 7
+    print("\{rows[0].0} \{u.0}")"#,
+        "1 7\n",
+    ),
+];
+
+/// A change of a copy, or of a value taken out of its place, stays there, and
+/// each buffer is freed once. A change through a second name of the place is
+/// refused (`a_change_through_a_second_name_is_refused`).
+#[test]
+fn a_change_reaches_one_owner() {
+    let dir = common::scratch("one-owner");
+    for (shape, body, want) in CHANGES {
+        let source =
+            format!("{CHANGE_HEAD}\nfn main() -> Int64 {{\n    {body}\n    return 0\n}}\n");
+        prints(&dir.join("s.vyrn"), &source, shape, want);
+    }
+}
+
 /// Each value is built by a call whose closure reads the value it replaces.
 const REPLACED: &str = r#"import { print } from "std/io"
 

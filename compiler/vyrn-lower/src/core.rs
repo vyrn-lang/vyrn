@@ -5253,8 +5253,16 @@ impl<'a> Builder<'a> {
                     self.quote(t, e);
                     self.body.names[t.index()].value_col = start_col(e);
                     self.body.names[t.index()].value_span = Span::of(e);
+                    // A result that is part of an argument, or of what an arm
+                    // reads, stays its owner's.
+                    let lent = self.lends(e) || matches!(&rhs, Rhs::Val(v) if self.borrows(v));
+                    if lent {
+                        let info = &mut self.body.names[t.index()];
+                        (info.releases, info.borrow) = (false, info.heap);
+                    }
                     self.bind(t, rhs, out);
-                    if owns && self.discards(e) {
+                    let ends = !matches!(e, Expr::Call { name, .. } if self.never_returns(name));
+                    if owns && !lent && ends {
                         out.push(St::Drop(t, Site::Node(sid), 0, None));
                     }
                 } else {
@@ -5295,13 +5303,6 @@ impl<'a> Builder<'a> {
     fn never_returns(&self, name: &str) -> bool {
         name == vyrn_frontend::ast::PANIC_AT
             || (self.program.intrinsics().iter()).any(|f| f.ret == Type::Never && f.name == name)
-    }
-
-    /// Whether a statement's unbound value is this frame's to release right
-    /// after the statement. The caller has checked that the type owns heap.
-    /// Excluded: a lending call, and one that never returns.
-    fn discards(&self, e: &Expr) -> bool {
-        !matches!(e, Expr::Call { name, .. } if self.never_returns(name)) && !self.lends(e)
     }
 
     /// Marks `n`, bound by a `let` of `name`, as a String accumulator where
@@ -14064,7 +14065,7 @@ fn place_frames(
                 continue;
             }
             // An owed release of a temporary has no row to key: the builder
-            // states it (`Builder::discards`, `Builder::drop_receiver`,
+            // states it (`Builder::stmt_rows`, `Builder::drop_receiver`,
             // `Builder::drop_since`, `Builder::leave_try`), so one found here
             // is a defect.
             let Some(binding) = info.binding else {
