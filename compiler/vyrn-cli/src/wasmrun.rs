@@ -1059,7 +1059,7 @@ fn link_gpu(linker: &mut wasmtime::Linker<Host>) -> wasmtime::Result<()> {
          size: i32,
          spans: i32,
          count: i32,
-         groups: i32,
+         n: i32,
          how: i32|
          -> i32 {
             let Some(mem) = c.data().wasi.mem else {
@@ -1070,12 +1070,7 @@ fn link_gpu(linker: &mut wasmtime::Linker<Host>) -> wasmtime::Result<()> {
             let (bytes, host) = mem.data_and_store_mut(&mut c);
             let gpu = &host.x.gpu;
             i32::from(crate::gpu::run(
-                gpu,
-                bytes,
-                code,
-                spans,
-                groups as u32,
-                how as u32,
+                gpu, bytes, code, spans, n as u32, how as u32,
             ))
         },
     )?;
@@ -2208,7 +2203,8 @@ fn main() -> Int64 {
         let diags = vyrn_lower::check_and_synthesize(&mut program, None);
         assert!(diags.is_empty(), "the probe checks: {diags:?}");
         let world = vyrn_lower::analyze(&program);
-        vyrn_codegen::direct::compile(&program, world).expect("the probe compiles")
+        vyrn_codegen::direct::compile(&program, world, &vyrn_codegen::direct::no_translator)
+            .expect("the probe compiles")
     }
 
     fn quiet() -> Run {

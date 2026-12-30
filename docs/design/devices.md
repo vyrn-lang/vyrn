@@ -40,7 +40,7 @@ time holds a function to the rules of every device it may be.
 A type gives one result on every device. `Int64` and narrower integers do so on
 Vulkan. `Float32` does where the driver promises to keep subnormals and signed
 zeros and to round to nearest even, and only such a GPU runs a kernel of it.
-`--native-float` gives that up for a build. A GPU may run integers exactly and
+`--set native-float` gives that up for a build. A GPU may run integers exactly and
 not `Float32`, so there are two to open: `FloatGpu.open()` is `None` where the
 driver does not promise it, and a `Float32` kernel on a `Gpu` is refused by
 `vyrn check`. `reduce` has one fixed order on every device: each run of 256
@@ -109,9 +109,9 @@ threads of a 2.0 GHz Xeon, best of 11 interleaved runs, in microseconds:
 | collatz | 4,000 | 1,035 | 545 | 681 |
 | collatz | 16,000 | 1,163 | 1,683 | 2,940 |
 | collatz | 4,000,000 | 44,367 | 407,634 | 902,386 |
-| mandelbrot, `--native-float` | 16,000 | 1,995 | 1,357 | 1,861 |
-| mandelbrot, `--native-float` | 64,000 | 2,424 | 5,014 | 7,385 |
-| mandelbrot, `--native-float` | 4,000,000 | 17,168 | 363,089 | 1,000,376 |
+| mandelbrot, `--set native-float` | 16,000 | 1,995 | 1,357 | 1,861 |
+| mandelbrot, `--set native-float` | 64,000 | 2,424 | 5,014 | 7,385 |
+| mandelbrot, `--set native-float` | 4,000,000 | 17,168 | 363,089 | 1,000,376 |
 | `i * k + 1` | 256,000 | 1,918 | 2,615 | 1,176 |
 | `i * k + 1` | 4,000,000 | 29,587 | 42,756 | 20,062 |
 
@@ -125,9 +125,9 @@ those of the RTX runs:
 | collatz | 16,000 | 553 | 1,677 | 392 | 1,221 |
 | collatz | 64,000 | 566 | 4,989 | 828 | 5,136 |
 | collatz | 4,000,000 | 4,028 | 293,844 | 49,435 | 371,431 |
-| mandelbrot, `--native-float` | 256,000 | 2,193 | 2,661 | 1,963 | 8,066 |
-| mandelbrot, `--native-float` | 1,000,000 | 4,874 | 8,450 | 9,350 | 51,938 |
-| mandelbrot, `--native-float` | 4,000,000 | 16,117 | 31,926 | 48,615 | 361,199 |
+| mandelbrot, `--set native-float` | 256,000 | 2,193 | 2,661 | 1,963 | 8,066 |
+| mandelbrot, `--set native-float` | 1,000,000 | 4,874 | 8,450 | 9,350 | 51,938 |
+| mandelbrot, `--set native-float` | 4,000,000 | 16,117 | 31,926 | 48,615 | 361,199 |
 | `i * k + 1` | 1,000,000 | 1,495 | 1,904 | 2,359 | 1,245 |
 | `i * k + 1` | 4,000,000 | 4,302 | 5,109 | 10,706 | 5,085 |
 | `reduce` of `a + b` | 64,000 | 1,099 | 1,042 | 374 | 5 |

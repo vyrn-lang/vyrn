@@ -1,0 +1,1189 @@
+/// A translator to SPIR-V, the form a Vulkan device takes a kernel in.
+///
+/// The module has one entry point, `main`. Lane `i` runs the function with the first lane plus
+/// `i` as its last parameter. Descriptor set 0 holds the slots at binding 0, the results at
+/// binding 1 if the function answers a value, and then each array. A slot is 8 bytes: one per
+/// parameter, where an array's is its length and the last is the first lane, then the number of
+/// lanes, then a word a lane makes 1 where it fails a check. `Gpu` of `std/gpu` runs it.
+
+import { Plus, And, BinaryOp, BoolKind, Leave, ByArray, ByPlace, ByValue, Call, Const, Again, Convert, Quotient, Equal, Fail, Float32Kind, CheckedCode, If, IntKind, Join, Kind, LessEqual, Count, Load, Cycle, Less, Times, Unequal, Negate, Not, Or, Remainder, Return, Row, Set, ShiftLeft, ShiftRight, Action, Store, Minus, Translation, Unary, UnaryOp, Value, Xor, Binary, refused, translation } from "std/fncode"
+
+/// The lanes of one group, the groups in one row of a dispatch, and the buffers one kernel
+/// binds: the most each device allows.
+fn GROUP() -> Int64 { return 64 }
+fn ROW() -> Int64 { return 65535 }
+fn MOST_BUFFERS() -> Int64 { return 16 }
+
+/// The setting that lets a device compute `Float32` in its own way. It is also what the module
+/// then says of itself.
+fn NATIVE() -> String { return "native-float" }
+
+fn FLOATS() -> String { return "a `Float32`, which only a GPU that promises the CPU's results computes" }
+
+// The numbers of the SPIR-V specification.
+fn MAGIC() -> Int64 { return 0x07230203 }
+fn VERSION_1_3() -> Int64 { return 0x00010300 }
+fn EXTENSION() -> Int64 { return 10 }
+fn MEMORY_MODEL() -> Int64 { return 14 }
+fn ENTRY_POINT() -> Int64 { return 15 }
+fn EXECUTION_MODE() -> Int64 { return 16 }
+fn CAPABILITY() -> Int64 { return 17 }
+fn TYPE_VOID() -> Int64 { return 19 }
+fn TYPE_BOOL() -> Int64 { return 20 }
+fn TYPE_INT() -> Int64 { return 21 }
+fn TYPE_FLOAT() -> Int64 { return 22 }
+fn TYPE_VECTOR() -> Int64 { return 23 }
+fn TYPE_RUNTIME_ARRAY() -> Int64 { return 29 }
+fn TYPE_STRUCT() -> Int64 { return 30 }
+fn TYPE_POINTER() -> Int64 { return 32 }
+fn TYPE_FUNCTION() -> Int64 { return 33 }
+fn CONSTANT_TRUE() -> Int64 { return 41 }
+fn CONSTANT_FALSE() -> Int64 { return 42 }
+fn CONSTANT() -> Int64 { return 43 }
+fn CONSTANT_NULL() -> Int64 { return 46 }
+fn FUNCTION() -> Int64 { return 54 }
+fn FUNCTION_PARAMETER() -> Int64 { return 55 }
+fn FUNCTION_END() -> Int64 { return 56 }
+fn FUNCTION_CALL() -> Int64 { return 57 }
+fn VARIABLE() -> Int64 { return 59 }
+fn LOAD() -> Int64 { return 61 }
+fn STORE() -> Int64 { return 62 }
+fn ACCESS_CHAIN() -> Int64 { return 65 }
+fn DECORATE() -> Int64 { return 71 }
+fn MEMBER_DECORATE() -> Int64 { return 72 }
+fn COMPOSITE_EXTRACT() -> Int64 { return 81 }
+fn S_TO_F() -> Int64 { return 111 }
+fn U_TO_F() -> Int64 { return 112 }
+fn U_CONVERT() -> Int64 { return 113 }
+fn S_CONVERT() -> Int64 { return 114 }
+fn BITCAST() -> Int64 { return 124 }
+fn F_NEGATE() -> Int64 { return 127 }
+fn I_ADD() -> Int64 { return 128 }
+fn F_ADD() -> Int64 { return 129 }
+fn I_SUB() -> Int64 { return 130 }
+fn F_SUB() -> Int64 { return 131 }
+fn I_MUL() -> Int64 { return 132 }
+fn F_MUL() -> Int64 { return 133 }
+fn U_DIV() -> Int64 { return 134 }
+fn S_DIV() -> Int64 { return 135 }
+fn U_MOD() -> Int64 { return 137 }
+fn LOGICAL_EQUAL() -> Int64 { return 164 }
+fn LOGICAL_NOT_EQUAL() -> Int64 { return 165 }
+fn LOGICAL_OR() -> Int64 { return 166 }
+fn LOGICAL_AND() -> Int64 { return 167 }
+fn LOGICAL_NOT() -> Int64 { return 168 }
+fn SELECT() -> Int64 { return 169 }
+fn I_EQUAL() -> Int64 { return 170 }
+fn I_NOT_EQUAL() -> Int64 { return 171 }
+fn U_LESS() -> Int64 { return 176 }
+fn S_LESS() -> Int64 { return 177 }
+fn U_LESS_EQUAL() -> Int64 { return 178 }
+fn S_LESS_EQUAL() -> Int64 { return 179 }
+fn SHIFT_RIGHT_LOGICAL() -> Int64 { return 194 }
+fn SHIFT_RIGHT_ARITHMETIC() -> Int64 { return 195 }
+fn SHIFT_LEFT() -> Int64 { return 196 }
+fn BIT_OR() -> Int64 { return 197 }
+fn BIT_XOR() -> Int64 { return 198 }
+fn BIT_AND() -> Int64 { return 199 }
+fn BIT_NOT() -> Int64 { return 200 }
+fn ATOMIC_LOAD() -> Int64 { return 227 }
+fn ATOMIC_STORE() -> Int64 { return 228 }
+fn ATOMIC_COMPARE_EXCHANGE() -> Int64 { return 230 }
+fn ATOMIC_I_ADD() -> Int64 { return 234 }
+fn ATOMIC_AND() -> Int64 { return 240 }
+fn ATOMIC_OR() -> Int64 { return 241 }
+fn ATOMIC_XOR() -> Int64 { return 242 }
+fn LOOP_MERGE() -> Int64 { return 246 }
+fn SELECTION_MERGE() -> Int64 { return 247 }
+fn LABEL() -> Int64 { return 248 }
+fn BRANCH() -> Int64 { return 249 }
+fn BRANCH_CONDITIONAL() -> Int64 { return 250 }
+fn RETURN() -> Int64 { return 253 }
+fn RETURN_VALUE() -> Int64 { return 254 }
+fn UNREACHABLE() -> Int64 { return 255 }
+fn MODULE_PROCESSED() -> Int64 { return 330 }
+fn LOGICAL() -> Int64 { return 0 }
+fn GLSL450() -> Int64 { return 1 }
+fn GL_COMPUTE() -> Int64 { return 5 }
+fn LOCAL_SIZE() -> Int64 { return 17 }
+fn SHADER() -> Int64 { return 1 }
+fn INT64() -> Int64 { return 11 }
+fn STORAGE_16() -> Int64 { return 4433 }
+fn STORAGE_8() -> Int64 { return 4448 }
+fn DENORM_PRESERVE() -> Int64 { return 4464 }
+fn SIGNED_ZERO_INF_NAN() -> Int64 { return 4466 }
+fn ROUND_TO_EVEN() -> Int64 { return 4467 }
+fn MODE_DENORM_PRESERVE() -> Int64 { return 4459 }
+fn MODE_SIGNED_ZERO_INF_NAN() -> Int64 { return 4461 }
+fn MODE_ROUND_TO_EVEN() -> Int64 { return 4462 }
+fn DEVICE_SCOPE() -> Int64 { return 1 }
+fn INPUT() -> Int64 { return 1 }
+fn PRIVATE() -> Int64 { return 6 }
+fn LOCAL() -> Int64 { return 7 }
+fn STORAGE_BUFFER() -> Int64 { return 12 }
+fn BLOCK() -> Int64 { return 2 }
+fn ARRAY_STRIDE() -> Int64 { return 6 }
+fn BUILT_IN() -> Int64 { return 11 }
+fn NON_WRITABLE() -> Int64 { return 24 }
+fn BINDING() -> Int64 { return 33 }
+fn DESCRIPTOR_SET() -> Int64 { return 34 }
+fn OFFSET() -> Int64 { return 35 }
+fn NO_CONTRACTION() -> Int64 { return 42 }
+fn GLOBAL_INVOCATION_ID() -> Int64 { return 28 }
+
+type Buffer = { var: Int64, kind: Kind, slot: Int64, total: Bool }
+
+type Module = {
+    ids: Int64, floats: Bool, refusal: Option<Translation>,
+    capabilities: Map<Int64, Bool>, known: Map<String, Int64>, made: Map<String, Int64>, failing: Map<Int64, Bool>,
+    decorations: Array<Int64>, globals: Array<Int64>, functions: Array<Int64>,
+    buffers: Array<Buffer>, slots: Int64, failed: Int64
+}
+
+type Open = { again: Int64, end: Int64, goes: Bool }
+
+/// A function being written. `at` is its number in the code, and `line` the row's.
+type Frame = {
+    at: Int64, line: Int64, result: Option<Kind>, values: Array<Value>, held: Array<Int64>, arrays: Array<Int64>,
+    vars: Array<Int64>, code: Array<Int64>, loops: Array<Open>, fails: Bool
+}
+
+fn put(out: modify Array<Int64>, op: Int64, operands: Array<Int64>) {
+    out.push((operands.length + 1) << 16 | op)
+    for x in operands {
+        out.push(x)
+    }
+}
+
+/// `s` as words: UTF-8, ended by a zero byte.
+fn text(s: String) -> Array<Int64> {
+    let bytes = s.bytes()
+    let mut out: Array<Int64> = []
+    for w in 0..bytes.length / 4 + 1 {
+        let mut word = 0
+        for i in 0..4 {
+            if w * 4 + i < bytes.length {
+                word = word | Int64(bytes[w * 4 + i]) << i * 8
+            }
+        }
+        out.push(word)
+    }
+    return out
+}
+
+fn joined(a: Array<Int64>, b: Array<Int64>) -> Array<Int64> {
+    let mut out = a.copy()
+    for x in b {
+        out.push(x)
+    }
+    return out
+}
+
+fn unsigned(bits: Int64) -> Kind {
+    return IntKind { bits: bits, signed: false }
+}
+
+fn int64() -> Kind {
+    return IntKind { bits: 64, signed: true }
+}
+
+/// The bits of a value in an array.
+fn bitsOf(kind: Kind) -> Int64 {
+    return match kind {
+        IntKind(bits, _) => bits,
+        Float32Kind => 32,
+        BoolKind => 8,
+    }
+}
+
+/// The bits of a value in a slot or a function: a narrow integer rides 32.
+fn heldBits(kind: Kind) -> Int64 {
+    return if bitsOf(kind) == 64 { 64 } else { 32 }
+}
+
+fn signed(kind: Kind) -> Bool {
+    return match kind {
+        IntKind(_, sign) => sign,
+        Float32Kind => false,
+        BoolKind => false,
+    }
+}
+
+fn isBool(kind: Kind) -> Bool {
+    return match kind {
+        IntKind(_, _) => false,
+        Float32Kind => false,
+        BoolKind => true,
+    }
+}
+
+fn isFloat(kind: Kind) -> Bool {
+    return match kind {
+        IntKind(_, _) => false,
+        Float32Kind => true,
+        BoolKind => false,
+    }
+}
+
+/// What an operation is on an unsigned integer, a signed one, a `Bool` and a `Float32`; 0 where
+/// no function has it. `atomic` joins a value to an element. A comparison of `Float32` is one of
+/// integers ([`Frame::order`]).
+type Codes = { plain: Int64, sign: Int64, bool: Int64, float: Int64, atomic: Int64, compares: Bool }
+
+fn codes(plain: Int64, sign: Int64, bool: Int64, float: Int64, atomic: Int64) -> Codes {
+    return Codes { plain: plain, sign: sign, bool: bool, float: float, atomic: atomic, compares: false }
+}
+
+fn compares(plain: Int64, sign: Int64, bool: Int64) -> Codes {
+    return Codes { plain: plain, sign: sign, bool: bool, float: sign, atomic: 0, compares: true }
+}
+
+fn codesOf(op: BinaryOp) -> Codes {
+    return match op {
+        Plus => codes(I_ADD(), I_ADD(), 0, F_ADD(), ATOMIC_I_ADD()),
+        Minus => codes(I_SUB(), I_SUB(), 0, F_SUB(), 0),
+        Times => codes(I_MUL(), I_MUL(), 0, F_MUL(), 0),
+        Quotient => codes(U_DIV(), S_DIV(), 0, 0, 0),
+        Remainder => codes(U_MOD(), 0, 0, 0, 0),
+        And => codes(BIT_AND(), BIT_AND(), LOGICAL_AND(), 0, ATOMIC_AND()),
+        Or => codes(BIT_OR(), BIT_OR(), LOGICAL_OR(), 0, ATOMIC_OR()),
+        Xor => codes(BIT_XOR(), BIT_XOR(), LOGICAL_NOT_EQUAL(), 0, ATOMIC_XOR()),
+        ShiftLeft => codes(SHIFT_LEFT(), SHIFT_LEFT(), 0, 0, 0),
+        ShiftRight => codes(SHIFT_RIGHT_LOGICAL(), SHIFT_RIGHT_ARITHMETIC(), 0, 0, 0),
+        Equal => compares(I_EQUAL(), I_EQUAL(), LOGICAL_EQUAL()),
+        Unequal => compares(I_NOT_EQUAL(), I_NOT_EQUAL(), LOGICAL_NOT_EQUAL()),
+        Less => compares(U_LESS(), S_LESS(), 0),
+        LessEqual => compares(U_LESS_EQUAL(), S_LESS_EQUAL(), 0),
+    }
+}
+
+impl Module {
+    fn id(modify self) -> Int64 {
+        self.ids = self.ids + 1
+        return self.ids
+    }
+
+    /// Keeps the first reason not to translate the code.
+    fn refuse(modify self, why: Translation) {
+        match self.refusal {
+            None => { self.refusal = Some(why.copy()) }
+            Some(_) => {}
+        }
+    }
+
+    /// The type or constant `op`, whose id comes after its first `before` operands.
+    fn shared(modify self, op: Int64, before: Array<Int64>, after: Array<Int64>) -> Int64 {
+        let mut key = "\{op}"
+        for x in before {
+            key = key + " \{x}"
+        }
+        for x in after {
+            key = key + " \{x}"
+        }
+        let had = self.known[key] ?? 0
+        if had > 0 {
+            return had
+        }
+        let id = self.id()
+        put(self.globals, op, joined(joined(before, [id]), after))
+        self.known[key] = id
+        return id
+    }
+
+    fn ty(modify self, op: Int64, operands: Array<Int64>) -> Int64 {
+        return self.shared(op, [], operands)
+    }
+
+    fn int(modify self, bits: Int64, sign: Bool) -> Int64 {
+        if bits == 8 {
+            self.capabilities[STORAGE_8()] = true
+        }
+        if bits == 16 {
+            self.capabilities[STORAGE_16()] = true
+        }
+        if bits == 64 {
+            self.capabilities[INT64()] = true
+        }
+        return self.ty(TYPE_INT(), [bits, if sign { 1 } else { 0 }])
+    }
+
+    /// The type of `bits` a buffer holds `kind` in: no buffer holds a `Bool`.
+    fn stored(modify self, kind: Kind, bits: Int64) -> Int64 {
+        if isFloat(kind) {
+            self.floats = true
+            return self.ty(TYPE_FLOAT(), [32])
+        }
+        return self.int(bits, signed(kind))
+    }
+
+    /// The type a function holds `kind` in.
+    fn held(modify self, kind: Kind) -> Int64 {
+        return if isBool(kind) { self.ty(TYPE_BOOL(), []) } else { self.stored(kind, heldBits(kind)) }
+    }
+
+    /// The type a function of `result` answers.
+    fn answers(modify self, result: Option<Kind>) -> Int64 {
+        return match result {
+            Some(kind) => self.held(kind),
+            None => self.ty(TYPE_VOID(), []),
+        }
+    }
+
+    fn bool(modify self) -> Int64 {
+        return self.held(BoolKind {})
+    }
+
+    fn pointer(modify self, class: Int64, to: Int64) -> Int64 {
+        return self.ty(TYPE_POINTER(), [class, to])
+    }
+
+    /// The constant of `kind` with the low bits of `n`.
+    fn constant(modify self, kind: Kind, n: Int64) -> Int64 {
+        let ty = self.held(kind)
+        if isBool(kind) {
+            return self.shared(if n == 1 { CONSTANT_TRUE() } else { CONSTANT_FALSE() }, [ty], [])
+        }
+        let low = n & 0xffffffff
+        return self.shared(CONSTANT(), [ty], if heldBits(kind) == 64 { [low, n >> 32 & 0xffffffff] } else { [low] })
+    }
+
+    /// The constant `n` of what counts lanes, elements and slots.
+    fn index(modify self, n: Int64) -> Int64 {
+        return self.constant(unsigned(32), n)
+    }
+
+    fn buffer(modify self, block: Int64, binding: Int64, writes: Bool) -> Int64 {
+        let ty = self.pointer(STORAGE_BUFFER(), block)
+        let var = self.id()
+        put(self.globals, VARIABLE(), [ty, var, STORAGE_BUFFER()])
+        put(self.decorations, DECORATE(), [var, DESCRIPTOR_SET(), 0])
+        put(self.decorations, DECORATE(), [var, BINDING(), binding])
+        if !writes {
+            put(self.decorations, DECORATE(), [var, NON_WRITABLE()])
+        }
+        return var
+    }
+
+    /// The block of `members`, 8 bytes each, decorated once.
+    fn block(modify self, members: Array<Int64>) -> Int64 {
+        let ids = self.ids
+        let block = self.ty(TYPE_STRUCT(), members)
+        if self.ids > ids {
+            put(self.decorations, DECORATE(), [block, BLOCK()])
+            for i in 0..members.length {
+                put(self.decorations, MEMBER_DECORATE(), [block, i, OFFSET(), 8 * i])
+            }
+        }
+        return block
+    }
+
+    fn array(modify self, kind: Kind) -> Int64 {
+        let element = self.stored(kind, bitsOf(kind))
+        let ids = self.ids
+        let array = self.ty(TYPE_RUNTIME_ARRAY(), [element])
+        if self.ids > ids {
+            put(self.decorations, DECORATE(), [array, ARRAY_STRIDE(), bitsOf(kind) / 8])
+        }
+        return self.block([array])
+    }
+
+    /// The `Bool` of an invocation that a failed check makes true.
+    fn failure(modify self) -> Int64 {
+        if self.failed == 0 {
+            let no = self.constant(BoolKind {}, 0)
+            let bool = self.bool()
+            let ty = self.pointer(PRIVATE(), bool)
+            self.failed = self.id()
+            put(self.globals, VARIABLE(), [ty, self.failed, PRIVATE(), no])
+        }
+        return self.failed
+    }
+
+    /// Writes a function of `types` whose first block is `f`.
+    fn close(modify self, f: Frame, result: Int64, types: Array<Int64>, params: Array<Int64>) -> Int64 {
+        let ty = self.ty(TYPE_FUNCTION(), joined([result], types))
+        let id = self.id()
+        put(self.functions, FUNCTION(), [result, id, 0, ty])
+        for i in 0..types.length {
+            put(self.functions, FUNCTION_PARAMETER(), [types[i], params[i]])
+        }
+        put(self.functions, LABEL(), [self.id()])
+        self.functions.append(f.vars.copy())
+        self.functions.append(f.code.copy())
+        put(self.functions, FUNCTION_END(), [])
+        return id
+    }
+}
+
+fn frame(at: Int64, result: Option<Kind>, values: Array<Value>, arrays: Array<Int64>) -> Frame {
+    let mut held: Array<Int64> = []
+    for i in 0..values.length {
+        held.push(0)
+    }
+    return Frame { at: at, line: 0, result: result.copy(), values: values.copy(), held: held, arrays: arrays.copy(), vars: [], code: [], loops: [], fails: false }
+}
+
+impl Frame {
+    fn ins(modify self, op: Int64, operands: Array<Int64>) {
+        put(self.code, op, operands)
+    }
+
+    fn value(modify self, m: modify Module, op: Int64, ty: Int64, operands: Array<Int64>) -> Int64 {
+        let id = m.id()
+        self.ins(op, joined([ty, id], operands))
+        return id
+    }
+
+    /// What `slot` of the slots holds.
+    fn slot(modify self, m: modify Module, slot: Int64, kind: Kind) -> Int64 {
+        let ty = m.stored(kind, heldBits(kind))
+        let at = self.value(m, ACCESS_CHAIN(), m.pointer(STORAGE_BUFFER(), ty), [m.slots, m.index(slot)])
+        return self.value(m, LOAD(), ty, [at])
+    }
+
+    /// The address of element `at` of the array block `var`.
+    fn element(modify self, m: modify Module, var: Int64, kind: Kind, at: Int64) -> Int64 {
+        let of = m.stored(kind, bitsOf(kind))
+        return self.value(m, ACCESS_CHAIN(), m.pointer(STORAGE_BUFFER(), of), [var, m.index(0), at])
+    }
+
+    fn truth(modify self, m: modify Module, v: Int64) -> Int64 {
+        return self.value(m, I_NOT_EQUAL(), m.bool(), [v, m.index(0)])
+    }
+
+    /// `v` put back in the range of a narrow `kind`.
+    fn narrowed(modify self, m: modify Module, v: Int64, kind: Kind) -> Int64 {
+        let bits = bitsOf(kind)
+        if bits >= 32 || isBool(kind) {
+            return v
+        }
+        let ty = m.held(kind)
+        if !signed(kind) {
+            return self.value(m, BIT_AND(), ty, [v, m.index((1 << bits) - 1)])
+        }
+        let by = m.index(32 - bits)
+        return self.value(m, SHIFT_RIGHT_ARITHMETIC(), ty, [self.value(m, SHIFT_LEFT(), ty, [v, by]), by])
+    }
+
+    fn resized(modify self, m: modify Module, v: Int64, sign: Bool, bits: Int64) -> Int64 {
+        return self.value(m, if sign { S_CONVERT() } else { U_CONVERT() }, m.int(bits, sign), [v])
+    }
+
+    fn converted(modify self, m: modify Module, v: Int64, from: Kind, to: Kind) -> Int64 {
+        if isFloat(to) {
+            return if isFloat(from) { v } else { self.value(m, if signed(from) { S_TO_F() } else { U_TO_F() }, m.held(to), [v]) }
+        }
+        let mut out = v
+        if heldBits(from) != heldBits(to) {
+            out = self.resized(m, out, signed(from), heldBits(to))
+        }
+        if signed(from) != signed(to) {
+            out = self.value(m, BITCAST(), m.held(to), [out])
+        }
+        return self.narrowed(m, out, to)
+    }
+
+    fn local(modify self, m: modify Module, kind: Kind) -> Int64 {
+        let ty = m.pointer(LOCAL(), m.held(kind))
+        let id = m.id()
+        put(self.vars, VARIABLE(), [ty, id, LOCAL()])
+        return id
+    }
+
+    /// The variable of value `v`, which more than one row makes.
+    fn variable(modify self, m: modify Module, v: Int64) -> Int64 {
+        if self.held[v] == 0 {
+            self.held[v] = self.local(m, self.values[v].kind)
+        }
+        return self.held[v]
+    }
+
+    /// What value `v` is here.
+    fn read(modify self, m: modify Module, v: Int64) -> Int64 {
+        if self.values[v].once {
+            return self.held[v]
+        }
+        let var = self.variable(m, v)
+        return self.value(m, LOAD(), m.held(self.values[v].kind), [var])
+    }
+
+    /// Element number `v`, an `Int64`, as an index.
+    fn place(modify self, m: modify Module, v: Int64) -> Int64 {
+        let at = self.read(m, v)
+        return self.resized(m, at, false, 32)
+    }
+
+    /// Makes value `to` of `id`.
+    fn make(modify self, m: modify Module, to: Int64, id: Int64) {
+        if self.values[to].once {
+            self.held[to] = id
+        } else {
+            self.ins(STORE(), [self.variable(m, to), id])
+        }
+    }
+
+    /// Leaves the function after a failed check.
+    fn leave(modify self, m: modify Module) {
+        self.fails = true
+        let none: Array<Int64> = match self.result {
+            None => [],
+            Some(kind) => [m.shared(CONSTANT_NULL(), [m.held(kind)], [])]
+        }
+        self.ins(if none.length == 0 { RETURN() } else { RETURN_VALUE() }, none)
+    }
+
+    /// Opens a block that only an invocation whose check failed runs, and answers the one after it.
+    fn failed(modify self, m: modify Module) -> Int64 {
+        let failed = self.value(m, LOAD(), m.bool(), [m.failure()])
+        let fail = m.id()
+        let pass = m.id()
+        self.ins(SELECTION_MERGE(), [pass, 0])
+        self.ins(BRANCH_CONDITIONAL(), [failed, fail, pass])
+        self.ins(LABEL(), [fail])
+        return pass
+    }
+
+    /// `v` as an integer that orders as the float does, and whether it is a number: a device may
+    /// take a subnormal operand of a float comparison as zero.
+    fn order(modify self, m: modify Module, v: Int64) -> (Int64, Int64) {
+        let kind: Kind = IntKind { bits: 32, signed: true }
+        let int = m.held(kind)
+        let word = self.value(m, BITCAST(), int, [v])
+        let magnitude = self.value(m, BIT_AND(), int, [word, m.constant(kind, 0x7fffffff)])
+        let sign = self.value(m, SHIFT_RIGHT_ARITHMETIC(), int, [word, m.constant(kind, 31)])
+        let flipped = self.value(m, BIT_XOR(), int, [magnitude, sign])
+        let order = self.value(m, I_SUB(), int, [flipped, sign])
+        return (order, self.value(m, S_LESS_EQUAL(), m.bool(), [magnitude, m.constant(kind, 0x7f800000)]))
+    }
+
+    /// `v`, negated where the mask `by` is all ones.
+    fn flipped(modify self, m: modify Module, ty: Int64, v: Int64, by: Int64) -> Int64 {
+        return self.value(m, I_SUB(), ty, [self.value(m, BIT_XOR(), ty, [v, by]), by])
+    }
+
+    /// `a % b` with the sign of `a`, over the magnitudes: Vulkan leaves a remainder undefined
+    /// where an operand is negative.
+    fn remainder(modify self, m: modify Module, a: Int64, b: Int64, kind: Kind) -> Int64 {
+        let ty = m.held(kind)
+        let plain = m.int(heldBits(kind), false)
+        let top = m.index(heldBits(kind) - 1)
+        let of = self.value(m, SHIFT_RIGHT_ARITHMETIC(), ty, [a, top])
+        let by = self.value(m, SHIFT_RIGHT_ARITHMETIC(), ty, [b, top])
+        let x = self.value(m, BITCAST(), plain, [self.flipped(m, ty, a, of)])
+        let y = self.value(m, BITCAST(), plain, [self.flipped(m, ty, b, by)])
+        let v = self.value(m, BITCAST(), ty, [self.value(m, U_MOD(), plain, [x, y])])
+        return self.flipped(m, ty, v, of)
+    }
+
+    fn compared(modify self, m: modify Module, op: Codes, kind: Kind, a: Int64, b: Int64) -> Int64 {
+        let bool = m.bool()
+        if isBool(kind) {
+            return self.value(m, op.bool, bool, [a, b])
+        }
+        if !isFloat(kind) {
+            return self.value(m, if signed(kind) { op.sign } else { op.plain }, bool, [a, b])
+        }
+        let (x, isX) = self.order(m, a)
+        let (y, isY) = self.order(m, b)
+        // Two values differ where they are not equal, so a NaN differs from each.
+        let differs = op.float == I_NOT_EQUAL()
+        let holds = self.value(m, if differs { I_EQUAL() } else { op.float }, bool, [x, y])
+        let v = self.value(m, LOGICAL_AND(), bool, [holds, self.value(m, LOGICAL_AND(), bool, [isX, isY])])
+        return if differs { self.value(m, LOGICAL_NOT(), bool, [v]) } else { v }
+    }
+
+    fn binary(modify self, m: modify Module, op: Codes, kind: Kind, a: Int64, b: Int64) -> Int64 {
+        if op.compares {
+            return self.compared(m, op, kind, a, b)
+        }
+        let ty = m.held(kind)
+        if isBool(kind) {
+            return self.value(m, op.bool, ty, [a, b])
+        }
+        if isFloat(kind) {
+            if op.float == 0 {
+                m.refuse(refused(self.at, self.line, "a division of `Float32`, which a GPU rounds in its own way"))
+            }
+            let v = self.value(m, op.float, ty, [a, b])
+            put(m.decorations, DECORATE(), [v, NO_CONTRACTION()])
+            return v
+        }
+        if signed(kind) && op.sign == 0 {
+            return self.remainder(m, a, b, kind)
+        }
+        return self.narrowed(m, self.value(m, if signed(kind) { op.sign } else { op.plain }, ty, [a, b]), kind)
+    }
+
+    fn unary(modify self, m: modify Module, op: UnaryOp, kind: Kind, a: Int64) -> Int64 {
+        let ty = m.held(kind)
+        return match op {
+            Not => self.narrowed(m, self.value(m, if isBool(kind) { LOGICAL_NOT() } else { BIT_NOT() }, ty, [a]), kind),
+            Negate => if isFloat(kind) {
+                self.value(m, F_NEGATE(), ty, [a])
+            } else {
+                self.narrowed(m, self.value(m, I_SUB(), ty, [m.constant(kind, 0), a]), kind)
+            },
+        }
+    }
+
+    fn load(modify self, m: modify Module, b: Buffer, at: Int64) -> Int64 {
+        let from = self.element(m, b.var, b.kind, at)
+        let mut v = self.value(m, LOAD(), m.stored(b.kind, bitsOf(b.kind)), [from])
+        if bitsOf(b.kind) < 32 {
+            v = self.resized(m, v, signed(b.kind), 32)
+        }
+        return if isBool(b.kind) { self.truth(m, v) } else { v }
+    }
+
+    fn store(modify self, m: modify Module, var: Int64, kind: Kind, at: Int64, value: Int64) {
+        let mut v = value
+        if isBool(kind) {
+            v = self.value(m, SELECT(), m.held(unsigned(32)), [v, m.index(1), m.index(0)])
+        }
+        if bitsOf(kind) < 32 {
+            v = self.resized(m, v, signed(kind), bitsOf(kind))
+        }
+        self.ins(STORE(), [self.element(m, var, kind, at), v])
+    }
+
+    /// Word `at` of the total `b` joined with `v` by the atomic `op`, and what it was.
+    fn word(modify self, m: modify Module, b: Buffer, op: Int64, at: Int64, v: Int64) -> Int64 {
+        let to = self.element(m, b.var, unsigned(32), at)
+        return self.value(m, op, m.held(unsigned(32)), [to, m.index(DEVICE_SCOPE()), m.index(0), v])
+    }
+
+    /// Joins `v` to element `at` of the total `b` by the atomic `op`, in one step no lane sees
+    /// between.
+    fn join(modify self, m: modify Module, b: Buffer, op: Int64, at: Int64, v: Int64) {
+        let int = m.held(unsigned(32))
+        let bits = bitsOf(b.kind)
+        if bits == 64 {
+            // Two words, each joined alone: no lane reads the total, so only the last value
+            // counts. The low word's sum tells what it carries to the high one.
+            let low = self.value(m, SHIFT_LEFT(), int, [at, m.index(1)])
+            let high = self.value(m, BIT_OR(), int, [low, m.index(1)])
+            let lo = self.resized(m, v, false, 32)
+            let up = self.value(m, SHIFT_RIGHT_LOGICAL(), m.held(b.kind), [v, m.index(32)])
+            let mut hi = self.resized(m, up, false, 32)
+            let was = self.word(m, b, op, low, lo)
+            if op == ATOMIC_I_ADD() {
+                let sum = self.value(m, I_ADD(), int, [was, lo])
+                let over = self.value(m, U_LESS(), m.bool(), [sum, lo])
+                hi = self.value(m, I_ADD(), int, [hi, self.value(m, SELECT(), int, [over, m.index(1), m.index(0)])])
+            }
+            self.word(m, b, op, high, hi)
+            return
+        }
+        let value = if signed(b.kind) { self.value(m, BITCAST(), int, [v]) } else { v }
+        if bits == 32 {
+            self.word(m, b, op, at, value)
+            return
+        }
+        // One of the elements in a word.
+        let mask = m.index((1 << bits) - 1)
+        let place = self.value(m, SHIFT_RIGHT_LOGICAL(), int, [at, m.index(if bits == 8 { 2 } else { 1 })])
+        let nth = self.value(m, BIT_AND(), int, [at, m.index(32 / bits - 1)])
+        let shift = self.value(m, SHIFT_LEFT(), int, [nth, m.index(if bits == 8 { 3 } else { 4 })])
+        let own = self.value(m, SHIFT_LEFT(), int, [mask, shift])
+        let rest = self.value(m, BIT_NOT(), int, [own])
+        if op != ATOMIC_I_ADD() {
+            let mut up = self.value(m, SHIFT_LEFT(), int, [self.value(m, BIT_AND(), int, [value, mask]), shift])
+            if op == ATOMIC_AND() {
+                up = self.value(m, BIT_OR(), int, [up, rest])
+            }
+            self.word(m, b, op, place, up)
+            return
+        }
+        // A sum may carry into the next element, so the word is replaced, if no lane did since
+        // it was read.
+        let up = self.value(m, SHIFT_LEFT(), int, [value, shift])
+        let to = self.element(m, b.var, unsigned(32), place)
+        let head = m.id()
+        let again = m.id()
+        let end = m.id()
+        self.ins(BRANCH(), [head])
+        self.ins(LABEL(), [head])
+        let was = self.value(m, ATOMIC_LOAD(), int, [to, m.index(DEVICE_SCOPE()), m.index(0)])
+        let sum = self.value(m, BIT_AND(), int, [self.value(m, I_ADD(), int, [was, up]), own])
+        let new = self.value(m, BIT_OR(), int, [self.value(m, BIT_AND(), int, [was, rest]), sum])
+        let met = self.value(m, ATOMIC_COMPARE_EXCHANGE(), int, [to, m.index(DEVICE_SCOPE()), m.index(0), m.index(0), new, was])
+        let done = self.value(m, I_EQUAL(), m.bool(), [met, was])
+        self.ins(LOOP_MERGE(), [end, again, 0])
+        self.ins(BRANCH_CONDITIONAL(), [done, end, again])
+        self.ins(LABEL(), [again])
+        self.ins(BRANCH(), [head])
+        self.ins(LABEL(), [end])
+    }
+
+    /// Calls the function `callee` of `code` with `given`, a value or an array per parameter.
+    fn call(modify self, m: modify Module, code: CheckedCode, callee: Int64, given: Array<Int64>) -> Int64 {
+        let mut buffers: Array<Int64> = []
+        let mut args: Array<Int64> = []
+        for i in 0..given.length {
+            match code.fns[callee].params[i] {
+                ByArray(_, _) => { buffers.push(self.arrays[given[i]]) }
+                ByPlace(_) => { args.push(self.variable(m, given[i])) }
+                ByValue(_) => { args.push(self.read(m, given[i])) }
+            }
+        }
+        let f = written(m, code, callee, buffers)
+        let v = self.value(m, FUNCTION_CALL(), m.answers(code.fns[callee].result), joined([f], args))
+        if m.failing[f] ?? false {
+            let pass = self.failed(m)
+            self.leave(m)
+            self.ins(LABEL(), [pass])
+        }
+        return v
+    }
+
+    /// Opens `end`, where the paths of a block meet, if one goes there, and says so.
+    fn meet(modify self, end: Int64, goes: Bool) -> Bool {
+        self.ins(LABEL(), [end])
+        if !goes {
+            self.ins(UNREACHABLE(), [])
+        }
+        return goes
+    }
+
+    /// Writes `does` and says whether control goes past it.
+    fn step(modify self, m: modify Module, code: CheckedCode, does: Action) -> Bool {
+        match does {
+            Const(to, bits) => { self.make(m, to, m.constant(self.values[to].kind, bits)) }
+            Unary(op, to, a) => { self.make(m, to, self.unary(m, op, self.values[a].kind.copy(), self.read(m, a))) }
+            Binary(op, to, a, b) => {
+                let x = self.read(m, a)
+                let y = self.read(m, b)
+                self.make(m, to, self.binary(m, codesOf(op), self.values[a].kind.copy(), x, y))
+            }
+            Convert(to, a) => {
+                let v = self.read(m, a)
+                self.make(m, to, self.converted(m, v, self.values[a].kind.copy(), self.values[to].kind.copy()))
+            }
+            Count(to, array) => {
+                let slot = self.slot(m, m.buffers[self.arrays[array]].slot, unsigned(32))
+                self.make(m, to, self.converted(m, slot, unsigned(32), int64()))
+            }
+            Load(to, array, at) => {
+                let i = self.place(m, at)
+                self.make(m, to, self.load(m, m.buffers[self.arrays[array]].copy(), i))
+            }
+            Store(array, at, value) => {
+                let i = self.place(m, at)
+                let v = self.read(m, value)
+                let b = m.buffers[self.arrays[array]].copy()
+                self.store(m, b.var, b.kind, i, v)
+            }
+            Join(op, array, at, value) => {
+                let i = self.place(m, at)
+                let v = self.read(m, value)
+                self.join(m, m.buffers[self.arrays[array]].copy(), codesOf(op).atomic, i, v)
+            }
+            Set(to, a) => { self.ins(STORE(), [self.variable(m, to), self.read(m, a)]) }
+            Call(callee, to, args) => {
+                let v = self.call(m, code, callee, args)
+                match to {
+                    Some(at) => { self.make(m, at, v) }
+                    None => {}
+                }
+            }
+            If(holds, then, other) => {
+                let v = self.read(m, holds)
+                let yes = m.id()
+                let no = m.id()
+                let end = m.id()
+                self.ins(SELECTION_MERGE(), [end, 0])
+                self.ins(BRANCH_CONDITIONAL(), [v, yes, no])
+                self.ins(LABEL(), [yes])
+                let first = self.rows(m, code, then)
+                if first {
+                    self.ins(BRANCH(), [end])
+                }
+                self.ins(LABEL(), [no])
+                let second = self.rows(m, code, other)
+                if second {
+                    self.ins(BRANCH(), [end])
+                }
+                return self.meet(end, first || second)
+            }
+            Cycle(body) => {
+                let head = m.id()
+                let first = m.id()
+                let again = m.id()
+                let end = m.id()
+                self.ins(BRANCH(), [head])
+                self.ins(LABEL(), [head])
+                self.ins(LOOP_MERGE(), [end, again, 0])
+                self.ins(BRANCH(), [first])
+                self.ins(LABEL(), [first])
+                self.loops.push(Open { again: again, end: end, goes: false })
+                if self.rows(m, code, body) {
+                    self.ins(BRANCH(), [again])
+                }
+                self.ins(LABEL(), [again])
+                self.ins(BRANCH(), [head])
+                let open = self.loops.pop()
+                return self.meet(end, match open {
+                    Some(o) => o.goes,
+                    None => false,
+                })
+            }
+            Leave => {
+                let i = self.loops.length - 1
+                self.loops[i].goes = true
+                self.ins(BRANCH(), [self.loops[i].end])
+                return false
+            }
+            Again => {
+                self.ins(BRANCH(), [self.loops[self.loops.length - 1].again])
+                return false
+            }
+            Return(value) => {
+                match value {
+                    Some(v) => { self.ins(RETURN_VALUE(), [self.read(m, v)]) }
+                    None => { self.ins(RETURN(), []) }
+                }
+                return false
+            }
+            Fail => {
+                self.ins(STORE(), [m.failure(), m.constant(BoolKind {}, 1)])
+                self.leave(m)
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Writes `rows` and says whether control leaves their end.
+    fn rows(modify self, m: modify Module, code: CheckedCode, rows: Array<Row>) -> Bool {
+        let mut goes = true
+        for r in rows {
+            if goes {
+                self.line = r.line
+                goes = self.step(m, code, r.does)
+            }
+        }
+        return goes
+    }
+}
+
+/// The function `at` of `code` whose array parameters are `buffers`: a buffer is no value a
+/// SPIR-V function takes, so each set of them has a function.
+fn written(m: modify Module, code: CheckedCode, at: Int64, buffers: Array<Int64>) -> Int64 {
+    let mut key = "\{at}"
+    for b in buffers {
+        key = key + " \{b}"
+    }
+    let had = m.made[key] ?? 0
+    if had > 0 {
+        return had
+    }
+    let mut f = frame(at, code.fns[at].result, code.fns[at].values, buffers)
+    let mut types: Array<Int64> = []
+    let mut params: Array<Int64> = []
+    for p in code.fns[at].params {
+        match p {
+            ByArray(_, _) => {}
+            ByPlace(v) => {
+                f.held[v] = m.id()
+                types.push(m.pointer(LOCAL(), m.held(f.values[v].kind)))
+                params.push(f.held[v])
+            }
+            ByValue(v) => {
+                let id = m.id()
+                types.push(m.held(f.values[v].kind))
+                params.push(id)
+                f.make(m, v, id)
+            }
+        }
+    }
+    if f.rows(m, code, code.fns[at].rows) {
+        f.ins(RETURN(), [])
+    }
+    let id = m.close(f, m.answers(code.fns[at].result), types, params)
+    if f.fails {
+        m.failing[id] = true
+    }
+    m.made[key] = id
+    return id
+}
+
+/// The value `does` makes, or -1.
+fn madeBy(does: Action) -> Int64 {
+    return match does {
+        Const(to, _) => to,
+        Unary(_, to, _) => to,
+        Binary(_, to, _, _) => to,
+        Convert(to, _) => to,
+        Count(to, _) => to,
+        Load(to, _, _) => to,
+        Set(to, _) => to,
+        Call(_, to, _) => to ?? -1,
+        Store(_, _, _) => -1,
+        Join(_, _, _, _) => -1,
+        If(_, _, _) => -1,
+        Cycle(_) => -1,
+        Leave => -1,
+        Again => -1,
+        Return(_) => -1,
+        Fail => -1,
+    }
+}
+
+/// Refuses the first `Float32` that `rows` of function `at` of `code` make.
+fn refuseFloats(m: modify Module, code: CheckedCode, at: Int64, rows: Array<Row>) {
+    for r in rows {
+        let made = madeBy(r.does)
+        if made >= 0 && isFloat(code.fns[at].values[made].kind) {
+            m.refuse(refused(at, r.line, FLOATS()))
+        }
+        match r.does {
+            If(_, then, other) => {
+                refuseFloats(m, code, at, then)
+                refuseFloats(m, code, at, other)
+            }
+            Cycle(body) => { refuseFloats(m, code, at, body) }
+            Const(_, _) => {}
+            Unary(_, _, _) => {}
+            Binary(_, _, _, _) => {}
+            Convert(_, _) => {}
+            Count(_, _) => {}
+            Load(_, _, _) => {}
+            Store(_, _, _) => {}
+            Join(_, _, _, _) => {}
+            Set(_, _) => {}
+            Call(_, _, _) => {}
+            Leave => {}
+            Again => {}
+            Return(_) => {}
+            Fail => {}
+        }
+    }
+}
+
+/// Writes the entry point: each lane runs the entry of `code` once, with the slots and the
+/// lane, its last parameter, and stores what it answers. Answers the entry point and its input.
+fn enter(m: modify Module, code: CheckedCode) -> (Int64, Int64) {
+    let count = code.fns[0].params.length - 1
+    let int = m.held(unsigned(32))
+    let mut members: Array<Int64> = []
+    let mut kinds: Array<Kind> = []
+    for p in code.fns[0].params {
+        let kind = match p {
+            ByArray(_, _) => unsigned(32),
+            ByValue(v) => code.fns[0].values[v].kind.copy(),
+            ByPlace(v) => code.fns[0].values[v].kind.copy(),
+        }
+        members.push(m.stored(kind, heldBits(kind)))
+        kinds.push(kind)
+    }
+    // How many lanes run, and whether one failed.
+    members.push(int)
+    members.push(int)
+    m.slots = m.buffer(m.block(members), 0, true)
+    let mut bound = 1
+    let mut results = 0
+    match code.fns[0].result {
+        Some(kind) => {
+            results = m.buffer(m.array(kind), bound, true)
+            bound = 2
+        }
+        None => {}
+    }
+    let totals = totalsOf(code)
+    let mut buffers: Array<Int64> = []
+    for i in 0..count + 1 {
+        match code.fns[0].params[i] {
+            ByArray(kind, written) => {
+                let total = totals[buffers.length] ?? false
+                let var = m.buffer(m.array(if total { unsigned(32) } else { kind.copy() }), bound, written)
+                bound = bound + 1
+                buffers.push(m.buffers.length)
+                m.buffers.push(Buffer { var: var, kind: kind.copy(), slot: i, total: total })
+            }
+            ByValue(_) => {}
+            ByPlace(_) => {}
+        }
+    }
+    if bound > MOST_BUFFERS() {
+        m.refuse(refused(0, 0, "\{buffers.length} arrays, and a kernel binds at most \{MOST_BUFFERS() - bound + buffers.length}"))
+    }
+    let callee = written(m, code, 0, buffers)
+    let mut f = frame(0, None, [], [])
+    let vector = m.ty(TYPE_VECTOR(), [int, 3])
+    let pointer = m.pointer(INPUT(), vector)
+    let input = m.id()
+    put(m.globals, VARIABLE(), [pointer, input, INPUT()])
+    put(m.decorations, DECORATE(), [input, BUILT_IN(), GLOBAL_INVOCATION_ID()])
+    let id = f.value(m, LOAD(), vector, [input])
+    let x = f.value(m, COMPOSITE_EXTRACT(), int, [id, 0])
+    let row = f.value(m, I_MUL(), int, [f.value(m, COMPOSITE_EXTRACT(), int, [id, 1]), m.index(ROW() * GROUP())])
+    let lane = f.value(m, I_ADD(), int, [row, x])
+    let runs = f.value(m, U_LESS(), m.bool(), [lane, f.slot(m, count + 1, unsigned(32))])
+    let then = m.id()
+    let end = m.id()
+    f.ins(SELECTION_MERGE(), [end, 0])
+    f.ins(BRANCH_CONDITIONAL(), [runs, then, end])
+    f.ins(LABEL(), [then])
+    let mut args = [callee]
+    for i in 0..count + 1 {
+        let isArray = match code.fns[0].params[i] {
+            ByArray(_, _) => true,
+            ByValue(_) => false,
+            ByPlace(_) => false,
+        }
+        if !isArray {
+            let kind = kinds[i].copy()
+            let mut v = f.slot(m, i, kind)
+            if i == count {
+                v = f.value(m, I_ADD(), m.held(kind), [v, f.converted(m, lane, unsigned(32), kind)])
+            }
+            args.push(if isBool(kind) { f.truth(m, v) } else { f.narrowed(m, v, kind) })
+        }
+    }
+    let v = f.value(m, FUNCTION_CALL(), m.answers(code.fns[0].result), args)
+    if m.failing[callee] ?? false {
+        let pass = f.failed(m)
+        let to = f.value(m, ACCESS_CHAIN(), m.pointer(STORAGE_BUFFER(), int), [m.slots, m.index(count + 2)])
+        f.ins(ATOMIC_STORE(), [to, m.index(DEVICE_SCOPE()), m.index(0), m.index(1)])
+        f.ins(RETURN(), [])
+        f.ins(LABEL(), [pass])
+    }
+    match code.fns[0].result {
+        Some(kind) => { f.store(m, results, kind, lane, v) }
+        None => {}
+    }
+    f.ins(BRANCH(), [end])
+    f.ins(LABEL(), [end])
+    f.ins(RETURN(), [])
+    return (m.close(f, m.answers(None), [], []), input)
+}
+
+/// Marks in `totals` each array of the entry that function `at` joins a value to. `arrays` says
+/// which the function's own are.
+fn findTotals(code: CheckedCode, at: Int64, arrays: Array<Int64>, rows: Array<Row>, totals: modify Map<Int64, Bool>) {
+    for r in rows {
+        match r.does {
+            Join(_, array, _, _) => { totals[arrays[array]] = true }
+            If(_, then, other) => {
+                findTotals(code, at, arrays, then, totals)
+                findTotals(code, at, arrays, other, totals)
+            }
+            Cycle(body) => { findTotals(code, at, arrays, body, totals) }
+            Call(callee, _, args) => {
+                let mut given: Array<Int64> = []
+                for i in 0..args.length {
+                    match code.fns[callee].params[i] {
+                        ByArray(_, _) => { given.push(arrays[args[i]]) }
+                        ByValue(_) => {}
+                        ByPlace(_) => {}
+                    }
+                }
+                findTotals(code, callee, given, code.fns[callee].rows, totals)
+            }
+            Const(_, _) => {}
+            Unary(_, _, _) => {}
+            Binary(_, _, _, _) => {}
+            Convert(_, _) => {}
+            Count(_, _) => {}
+            Load(_, _, _) => {}
+            Store(_, _, _) => {}
+            Set(_, _) => {}
+            Leave => {}
+            Again => {}
+            Return(_) => {}
+            Fail => {}
+        }
+    }
+}
+
+fn totalsOf(code: CheckedCode) -> Map<Int64, Bool> {
+    let mut arrays: Array<Int64> = []
+    for p in code.fns[0].params {
+        match p {
+            ByArray(_, _) => { arrays.push(arrays.length) }
+            ByValue(_) => {}
+            ByPlace(_) => {}
+        }
+    }
+    let mut totals: Map<Int64, Bool> = [:]
+    findTotals(code, 0, arrays, code.fns[0].rows, totals)
+    return totals
+}
+
+fn module(code: CheckedCode, floats: Bool) -> Translation {
+    let mut m = Module {
+        ids: 0, floats: false, refusal: None,
+        capabilities: [:], known: [:], made: [:], failing: [:],
+        decorations: [], globals: [], functions: [],
+        buffers: [], slots: 0, failed: 0
+    }
+    if !floats {
+        for i in 0..code.fns.length {
+            for p in code.fns[i].params {
+                let takes = match p {
+                    ByArray(kind, _) => isFloat(kind),
+                    ByValue(v) => isFloat(code.fns[i].values[v].kind),
+                    ByPlace(v) => isFloat(code.fns[i].values[v].kind),
+                }
+                if takes {
+                    m.refuse(refused(i, 0, FLOATS()))
+                }
+            }
+            refuseFloats(m, code, i, code.fns[i].rows)
+        }
+    }
+    let (main, input) = enter(m, code)
+    match m.refusal {
+        Some(why) => { return why.copy() }
+        None => {}
+    }
+    let mut words = [MAGIC(), VERSION_1_3(), 0, m.ids + 1, 0]
+    let mut modes: Array<Int64> = []
+    put(modes, EXECUTION_MODE(), [main, LOCAL_SIZE(), GROUP(), 1, 1])
+    if m.floats {
+        for (capability, mode) in [(DENORM_PRESERVE(), MODE_DENORM_PRESERVE()), (ROUND_TO_EVEN(), MODE_ROUND_TO_EVEN()), (SIGNED_ZERO_INF_NAN(), MODE_SIGNED_ZERO_INF_NAN())] {
+            m.capabilities[capability] = true
+            put(modes, EXECUTION_MODE(), [main, mode, 32])
+        }
+        for s in code.settings {
+            if s == NATIVE() {
+                put(modes, MODULE_PROCESSED(), text(NATIVE()))
+            }
+        }
+    }
+    put(words, CAPABILITY(), [SHADER()])
+    for c in m.capabilities {
+        put(words, CAPABILITY(), [c])
+    }
+    if m.capabilities.has(STORAGE_8()) {
+        put(words, EXTENSION(), text("SPV_KHR_8bit_storage"))
+    }
+    if m.floats {
+        put(words, EXTENSION(), text("SPV_KHR_float_controls"))
+    }
+    put(words, MEMORY_MODEL(), [LOGICAL(), GLSL450()])
+    put(words, ENTRY_POINT(), joined(joined([GL_COMPUTE(), main], text("main")), [input]))
+    words.append(modes)
+    words.append(m.decorations.copy())
+    words.append(m.globals.copy())
+    words.append(m.functions.copy())
+    let mut out: Array<UInt8> = []
+    out.reserve(words.length * 4)
+    for w in words {
+        for i in 0..4 {
+            out.push(UInt8(w >> i * 8 & 255))
+        }
+    }
+    return translation(out).reading(NATIVE())
+}
+
+/// The module of a kernel of integers and `Bool`. One with a `Float32` is refused.
+export gen fn spirv(code: CheckedCode) -> Translation {
+    return module(code, false)
+}
+
+/// The module of a kernel that may compute `Float32`. A device runs it if it keeps subnormals
+/// and signed zeros and rounds to nearest even. Under `--set native-float` any device may.
+export gen fn floatSpirv(code: CheckedCode) -> Translation {
+    return module(code, true)
+}

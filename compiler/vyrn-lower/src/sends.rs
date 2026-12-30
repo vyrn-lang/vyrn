@@ -42,6 +42,23 @@ fn intrinsic(callee: &str, is: fn(&Spec) -> bool) -> bool {
     intrinsic_op(callee).is_some_and(|o| is(&o.spec))
 }
 
+/// The translators `b` names for the turns of a loop ([`Spec::DeviceTurns`]).
+pub fn translators(b: &Body) -> impl Iterator<Item = &str> {
+    vyrn_frontend::core::rows(&b.stmts)
+        .filter_map(|(s, _)| call(s))
+        .filter_map(|r| match r {
+            Rhs::Call {
+                callee, targets, ..
+            } if intrinsic(callee, |s| matches!(s, Spec::DeviceTurns)) => {
+                match targets.as_slice() {
+                    [Target::Fn(with)] => Some(with.as_str()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+}
+
 /// The name an argument reads, or reads a part of.
 fn named(a: &Arg) -> Option<Name> {
     match a {
@@ -72,7 +89,7 @@ impl Sends {
             .map(FnId::nth)
             .filter_map(|id| Some((id, world.body_at(id)?)))
             .collect();
-        if !(bodies.iter()).any(|(_, b)| calls_intrinsic(b, |s| matches!(s, Spec::Kernels(_)))) {
+        if !(bodies.iter()).any(|(_, b)| calls_intrinsic(b, |s| matches!(s, Spec::Kernels))) {
             return out;
         }
         let mut more = true;
@@ -106,7 +123,7 @@ impl Sends {
     /// Whether the call `r` runs a function it passes as a kernel.
     fn runs(&self, world: &World, r: &Rhs) -> bool {
         matches!(r, Rhs::Call { callee, .. }
-            if intrinsic(callee, |s| matches!(s, Spec::Kernels(_)))
+            if intrinsic(callee, |s| matches!(s, Spec::Kernels))
                 || world.summaries().runs(r).is_some_and(|f| self.run.contains(&f)))
     }
 

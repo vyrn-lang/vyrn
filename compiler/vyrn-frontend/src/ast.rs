@@ -680,9 +680,6 @@ pub struct Host {
     pub test: bool,
     /// Whether the module counts how often each line runs (`vyrn test --coverage`).
     pub cover: bool,
-    /// `--native-float`: a kernel runs on a GPU whose driver does not promise
-    /// the CPU's `Float32` results.
-    pub native_float: bool,
 }
 
 /// A `test "name" { body }` or `bench "name" { body }` declaration.
