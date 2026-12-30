@@ -8903,9 +8903,8 @@ impl<'p> Fn_<'_, 'p> {
     /// no call operand is on the stack while user code runs.
     ///
     /// `push` stores the element here, because the runtime knows the stride but not the type.
-    /// The old buffer is freed only after the element is stored: the element expression may
-    /// read the array through the caller's header, which still names the old buffer
-    /// (`std/hash`'s SHA-1 `w.push(rot1(w[t - 3] ^ ...))` does).
+    /// `field` says that the receiver was taken out of a field, which the next store fills.
+    #[allow(clippy::too_many_arguments)]
     fn arr_rebuild(
         &mut self,
         m: &mut Log,
@@ -8913,6 +8912,7 @@ impl<'p> Fn_<'_, 'p> {
         name: &str,
         aty: &Type,
         rest: &[(Val, Capability)],
+        field: bool,
         line: usize,
     ) -> Result<Type, String> {
         // `@copyFromParts` is `@copyFrom` of elements whose copy the walk below runs.
@@ -8941,7 +8941,7 @@ impl<'p> Fn_<'_, 'p> {
             "reserve" => (rt.arr_reserve, Some((ValType::I64, Type::Int))),
             "append" => (rt.arr_append, Some((ValType::I32, aty.clone()))),
             "copyFrom" => (rt.arr_copy_from, Some((ValType::I32, aty.clone()))),
-            "push" => (rt.arr_push, None),
+            "push" => return self.arr_push(m, b, &elem, stride, src, operand()?, field, line),
             _ => return unsupported(&format!("`{name}` rebuilds no array"), line),
         };
         let arg = match arg {
@@ -9002,26 +9002,69 @@ impl<'p> Fn_<'_, 'p> {
             }
             _ => {}
         }
-        if verb == "push" {
-            let (data, last) = (b.local(ValType::I32), b.local(ValType::I64));
-            arr_length(b, to);
-            b.ins(&Instruction::I64Const(1));
-            b.ins(&Instruction::I64Sub);
-            b.ins(&Instruction::LocalSet(last));
-            arr_data(b, to);
-            b.ins(&Instruction::LocalSet(data));
-            self.store_elem(m, b, data, 0, last, stride as u32, &elem, operand()?, line)?;
-            // After the store, nothing reads the block the array left through the caller's
-            // header.
+        b.ins(&Instruction::LocalGet(to));
+        Ok(Type::array(elem))
+    }
+
+    /// `push` of `v` on the array whose block is in local `src`: the test for room and the new
+    /// length here, and a call only for the growth. Leaves the block that holds the array.
+    /// A layout may lie in the block the growth leaves, so that is freed after the store.
+    /// `field` keeps both blocks for the store that puts the array back.
+    #[allow(clippy::too_many_arguments)]
+    fn arr_push(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        elem: &Type,
+        stride: i32,
+        src: u32,
+        v: &Val,
+        field: bool,
+        line: usize,
+    ) -> Result<Type, String> {
+        let inside = matches!(self.cx.repr(elem, line)?, Repr::Agg(_));
+        let last = b.local(ValType::I64);
+        let to = match field || inside {
+            true => {
+                let to = b.local(ValType::I32);
+                b.ins(&Instruction::LocalGet(src));
+                b.ins(&Instruction::LocalSet(to));
+                to
+            }
+            false => src,
+        };
+        arr_length(b, src);
+        b.ins(&Instruction::LocalTee(last));
+        arr_capacity(b, src);
+        b.ins(&Instruction::I64GeU);
+        b.ins(&Instruction::If(BlockType::Empty));
+        b.ins(&Instruction::LocalGet(src));
+        if !inside {
+            b.ins(&Instruction::LocalGet(src));
+        }
+        b.ins(&Instruction::I32Const(stride));
+        b.ins(&Instruction::Call(self.cx.rt.arr_grow));
+        b.ins(&Instruction::LocalSet(to));
+        if !inside {
+            b.ins(&Instruction::Call(self.cx.rt.free));
+        }
+        b.ins(&Instruction::End);
+        b.ins(&Instruction::LocalGet(to));
+        b.ins(&Instruction::LocalGet(last));
+        b.ins(&Instruction::I64Const(1));
+        b.ins(&Instruction::I64Add);
+        b.ins(&Instruction::I64Store(at(arr_len())));
+        self.store_elem(m, b, to, arr_data_at(), last, stride as u32, elem, v, line)?;
+        if inside {
             self.moved_if(b, src, to, |c, b| {
                 b.ins(&Instruction::LocalGet(src));
                 b.ins(&Instruction::Call(c.cx.rt.free));
                 Ok(())
             })?;
-            self.core_w.pushed = Some((src, to));
         }
+        self.core_w.pushed = field.then_some((src, to));
         b.ins(&Instruction::LocalGet(to));
-        Ok(Type::array(elem))
+        Ok(Type::array(elem.clone()))
     }
 
     /// Releases (`rel`) or copies each element of the `Array<elem>` in local `a`, as [`Fn_::each`] walks a buffer.
@@ -15551,7 +15594,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         _ => self.map_tally_bytes(m, b, hdr, &aty, k, n, line),
                     };
                 }
-                return self.arr_rebuild(m, b, callee, &aty, rest, line);
+                let field = matches!(
+                    core_taken(self.one_let(*x)),
+                    Some(vyrn_frontend::core::Place::Field(..))
+                );
+                return self.arr_rebuild(m, b, callee, &aty, rest, field, line);
             }
             Some(Spec::Lanes) => {
                 let span = match args {

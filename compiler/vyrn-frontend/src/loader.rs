@@ -1522,10 +1522,10 @@ runtime_calls! {
     // start from.
     map_probe = "mapProbe" (I32, I32, I32, I32, I64, I32) -> (I32);
     map_put_hashed = "mapPutHashed" (I32; 5) -> ();
-    // The arrays: `dst` and `src` are header addresses and `stride` the element size. `arrPush`
-    // takes the one header it grows and returns the buffer a growth left behind; the emitter
-    // frees it after storing the element. `a[i]` stays inline, by measurement.
-    arr_push = "arrPush" (I32; 2) -> (I32);
+    // The arrays: `dst` and `src` are header addresses and `stride` the element size. `arrGrow`
+    // takes a full block and returns the greater one; the emitter frees the old block after it
+    // stores the element. `a[i]` and a `push` with room stay inline, by measurement.
+    arr_grow = "arrGrow" (I32; 2) -> (I32);
     // `BoundedArray` `push`: the address and `N`, for the index of the new element.
     bounded_push = "boundedPush" (I32, I64) -> (I64);
     arr_reserve = "arrReserve" (I32, I32, I64) -> (I32);

@@ -943,24 +943,18 @@ fn arrBlock(cap: Int64, stride: Int32) -> Int32 {
     return h
 }
 
-/// `push` without the element: `len + 1` in the block `h`, which moves to a
-/// block of twice the capacity, or four, when full. Returns the block that
-/// holds the array; the emitter stores the element, then frees `h` if it
-/// moved: the element expression may read the old block through the caller's
-/// word (`std/hash` reads `w[t - 3]` inside `w.push(..)`).
-export fn arrPush(h: Int32, stride: Int32) -> Int32 {
+/// The growth of a `push` into the full block `h`: its elements in a fresh
+/// block of twice the capacity, or four. The emitter tests for room, stores the
+/// length and the element, and frees `h`: after the store where the element is
+/// read from memory, which may be `h` itself (`xs.push(xs[0])` of a record).
+export fn arrGrow(h: Int32, stride: Int32) -> Int32 {
     let len = load64At(h, "Array.len")
-    if len < load64At(h, "Array.cap") {
-        store64At(h, "Array.len", len + 1)
-        return h
-    }
     let mut cap: UInt64 = 4
     if len != 0 {
         cap = len * 2
     }
     let grown = arrBlock(Int64(cap), stride)
     copy(grown + 16, h + 16, Int32(len) * stride)
-    store64At(grown, "Array.len", len + 1)
     return grown
 }
 
