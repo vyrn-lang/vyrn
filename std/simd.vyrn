@@ -1,9 +1,10 @@
-/// The home of `Simd<T, N>`, `N` lanes of the number type `T` that the machine
-/// computes with at once, and `Simd<Bool, N>`, the mask a comparison of two
-/// vectors gives: their builtin methods, which the machine supplies. The rest of
-/// the vector surface is on the type name (`Simd<Float32, 4>.splat(x)`), because
-/// `min`, `max` and `abs` are `std/math` exports. A lane index `k` is a
-/// compile-time constant below `N`, which the checker refuses otherwise.
+/// `Simd<T, N>`, `N` numbers of type `T` that one instruction computes with,
+/// and `Simd<Bool, N>`, the mask that comparing two vectors gives.
+///
+/// Here are the methods of a vector. Its functions are on the type name, as in
+/// `Simd<Float32, 4>.splat(x)`: `of`, `splat`, `load`, `store`, `min`, `max`,
+/// `sqrt`, `ceil`, `floor`, `trunc` and `nearest`. A constant lane index past
+/// `N` is refused, and any other is checked as an array index is.
 
 /// `N` lanes of `T`, which fill 16 bytes: `Simd<Float32, 4>`, `Simd<UInt8, 16>`.
 /// `Simd<Bool, N>` has 2, 4, 8 or 16 lanes.

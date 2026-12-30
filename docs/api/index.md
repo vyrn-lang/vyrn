@@ -95,7 +95,7 @@
 - [std/seqmodel](std/seqmodel.md) — The logic's model of an array: a list of its elements, and the
 - [std/serve](std/serve.md) — An HTTP/1.1 server: `serve` listens and answers every request with a
 - [std/set](std/set.md) — `Set<K>`, a collection that holds each value once and keeps the order in
-- [std/simd](std/simd.md) — The home of the SIMD vector types and the comparison masks: their builtin
+- [std/simd](std/simd.md) — `Simd<T, N>`, `N` numbers of type `T` that one instruction computes with,
 - [std/slots](std/slots.md) — A generational slab over `Array`, in Vyrn.
 - [std/static](std/static.md)
 - [std/storage](std/storage.md)

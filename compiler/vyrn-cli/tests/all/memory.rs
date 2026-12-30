@@ -2886,8 +2886,8 @@ fn a_map_key_read_allocates_no_box() {
             print(x)
         }
     }
-    let mut v: Map<String, F32x4> = [:]
-    v["a"] = F32x4.splat(1.0)
+    let mut v: Map<String, Simd<Float32, 4>> = [:]
+    v["a"] = Simd<Float32, 4>.splat(1.0)
     if let Some(x) = v["a"] {
         print(x.lane(3))
     }

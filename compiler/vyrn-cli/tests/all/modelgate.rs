@@ -2423,11 +2423,11 @@ fn head(s: String, n: Int64) -> Array<UInt8> {
     return bytes(s, 0, n)
 }
 
-fn lanes(xs: Array<Float32>) -> F32x4 {
-    let mut s = F32x4.splat(0.0)
+fn lanes(xs: Array<Float32>) -> Simd<Float32, 4> {
+    let mut s = Simd<Float32, 4>.splat(0.0)
     let mut i = 0
     while i + LANES <= xs.length {
-        s = s + F32x4.load(xs, i)
+        s = s + Simd<Float32, 4>.load(xs, i)
         i = i + 4
     }
     return s

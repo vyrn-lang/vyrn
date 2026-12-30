@@ -1,1 +1,1 @@
-a_constant_lane_is_below_the_count_3.vyrn:1:55: a lane index must be in 0..=3
+a_constant_lane_is_below_the_count_3.vyrn:1:66: a lane index must be in 0..=3

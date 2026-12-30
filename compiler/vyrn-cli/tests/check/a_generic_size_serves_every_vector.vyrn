@@ -13,7 +13,7 @@ fn below<N: UInt32>(v: Simd<Int32, N>, x: Int32) -> Bool {
 
 fn main() -> Int64 {
     print(total(Simd<UInt8, 16>.splat(2)))
-    print(below(I32x4.splat(3), 4))
+    print(below(Simd<Int32, 4>.splat(3), 4))
     print((Vec4.splat(1.0) + Simd.splat(2.0)).lane(1))
     return 0
 }

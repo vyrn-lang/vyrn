@@ -36,7 +36,7 @@ fn a_vector_load_is_bounds_checked_once_and_not_per_lane() {
     let body = wat_func_containing(
         &format!(
             "fn read(xs: Array<Float32>, i: Int64) -> Float32 {{\n\
-             let v = F32x4.load(xs, i)\n\
+             let v = Simd<Float32, 4>.load(xs, i)\n\
              return v.lane(0) + v.lane(1) + v.lane(2) + v.lane(3)\n\
              }}\n{PROLOGUE}"
         ),
@@ -102,7 +102,7 @@ fn the_same_four_elements_read_scalarly_cost_four_checks() {
 fn a_vector_store_is_bounds_checked_once_and_not_per_lane() {
     let body = wat_func_containing(
         "fn write(xs: Array<Float32>, i: Int64) {\n\
-         F32x4.store(xs, i, F32x4.splat(1.0))\n\
+         Simd<Float32, 4>.store(xs, i, Simd<Float32, 4>.splat(1.0))\n\
          }\n\
          fn main() -> Int64 {\n\
          let xs: Array<Float32> = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]\n\
@@ -135,11 +135,11 @@ fn a_vector_store_is_bounds_checked_once_and_not_per_lane() {
 #[test]
 fn min_and_max_lower_to_the_nan_propagating_opcode() {
     let body = wat_func_containing(
-        "fn both(a: F32x4, b: F32x4) -> Float32 {\n\
-         return F32x4.min(a, b).lane(0) + F32x4.max(a, b).lane(0)\n\
+        "fn both(a: Simd<Float32, 4>, b: Simd<Float32, 4>) -> Float32 {\n\
+         return Simd<Float32, 4>.min(a, b).lane(0) + Simd<Float32, 4>.max(a, b).lane(0)\n\
          }\n\
          fn main() -> Int64 {\n\
-         print(both(F32x4.splat(1.0), F32x4.splat(2.0)))\n\
+         print(both(Simd<Float32, 4>.splat(1.0), Simd<Float32, 4>.splat(2.0)))\n\
          return 0\n\
          }\nimport { print } from \"std/io\"\n",
         "f32x4.min",
@@ -159,12 +159,12 @@ fn min_and_max_lower_to_the_nan_propagating_opcode() {
 #[test]
 fn nearest_lowers_to_ties_to_even_and_not_to_ties_away() {
     let body = wat_func_containing(
-        "fn four(v: F32x4) -> Float32 {\n\
-         return F32x4.ceil(v).lane(0) + F32x4.floor(v).lane(1)\n\
-         + F32x4.trunc(v).lane(2) + F32x4.nearest(v).lane(3)\n\
+        "fn four(v: Simd<Float32, 4>) -> Float32 {\n\
+         return Simd<Float32, 4>.ceil(v).lane(0) + Simd<Float32, 4>.floor(v).lane(1)\n\
+         + Simd<Float32, 4>.trunc(v).lane(2) + Simd<Float32, 4>.nearest(v).lane(3)\n\
          }\n\
          fn main() -> Int64 {\n\
-         print(four(F32x4.splat(2.5)))\n\
+         print(four(Simd<Float32, 4>.splat(2.5)))\n\
          return 0\n\
          }\nimport { print } from \"std/io\"\n",
         "f32x4.nearest",
@@ -184,19 +184,19 @@ fn nearest_lowers_to_ties_to_even_and_not_to_ties_away() {
     );
 }
 
-/// An `I32x4` comparison is signed: signed and unsigned agree except across the
+/// An `Simd<Int32, 4>` comparison is signed: signed and unsigned agree except across the
 /// sign bit, so `min(Int32.min, 1)` is the only place a wrong opcode shows.
 /// The add wraps (`Int32.max + 1` is `Int32.min`), the overflow rule at every
 /// other width.
 #[test]
 fn integer_lane_compare_is_signed_and_the_add_wraps() {
     let body = wat_func_containing(
-        "fn both(a: I32x4, b: I32x4) -> Int32 {\n\
+        "fn both(a: Simd<Int32, 4>, b: Simd<Int32, 4>) -> Int32 {\n\
          if (a < b).anyTrue() { return (a + b).lane(0) }\n\
          return (a - b).lane(0)\n\
          }\n\
          fn main() -> Int64 {\n\
-         print(both(I32x4.splat(1), I32x4.splat(2)))\n\
+         print(both(Simd<Int32, 4>.splat(1), Simd<Int32, 4>.splat(2)))\n\
          return 0\n\
          }\nimport { print } from \"std/io\"\n",
         "i32x4.lt_s",
@@ -222,8 +222,8 @@ fn integer_lane_compare_is_signed_and_the_add_wraps() {
 fn the_wide_load_spans_two_elements_and_is_still_checked_once() {
     let body = wat_func_containing(
         "fn read(xs: Array<Float64>, i: Int64) -> Float64 {\n\
-         let v = F64x2.min(F64x2.load(xs, i), F64x2.splat(1.0))\n\
-         return F64x2.max(v, F64x2.sqrt(v)).lane(0) + v.lane(1)\n\
+         let v = Simd<Float64, 2>.min(Simd<Float64, 2>.load(xs, i), Simd<Float64, 2>.splat(1.0))\n\
+         return Simd<Float64, 2>.max(v, Simd<Float64, 2>.sqrt(v)).lane(0) + v.lane(1)\n\
          }\n\
          fn main() -> Int64 {\n\
          let xs: Array<Float64> = [1.0, 2.0, 3.0, 4.0]\n\
@@ -266,11 +266,11 @@ fn the_wide_load_spans_two_elements_and_is_still_checked_once() {
 #[test]
 fn the_mask_reductions_are_one_reduce_and_not_four_lane_reads() {
     let body = wat_func_containing(
-        "fn both(a: F32x4, b: F32x4) -> Bool {\n\
+        "fn both(a: Simd<Float32, 4>, b: Simd<Float32, 4>) -> Bool {\n\
          return (a < b).anyTrue() && (a > b).allTrue()\n\
          }\n\
          fn main() -> Int64 {\n\
-         print(both(F32x4.splat(1.0), F32x4.splat(2.0)))\n\
+         print(both(Simd<Float32, 4>.splat(1.0), Simd<Float32, 4>.splat(2.0)))\n\
          return 0\n\
          }\nimport { print } from \"std/io\"\n",
         "v128.any_true",

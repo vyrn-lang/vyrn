@@ -740,6 +740,18 @@ no generator reads `@{name}`: a reflection lists a module's exports, and `{decl}
 
 [Example](../compiler/vyrn-cli/tests/check/a_refinement_alias_needs_a_scalar_base.vyrn)
 
+## AliasLoop
+
+`{name}` names itself, so it is no type: write the type it stands for
+
+[Example](../compiler/vyrn-cli/tests/check/an_alias_may_not_name_itself.vyrn)
+
+## AliasOfRule
+
+`{name}` names `{base}`, which has a `where` of its own: use `{base}`, or write the base of `{base}` and a `where`
+
+[Example](../compiler/vyrn-cli/tests/check/an_alias_may_not_name_itself.vyrn)
+
 ## PredicateCalls
 
 {kind} predicate for `{name}` may call only a `-> Bool` function of its own module, passing its binds
@@ -1103,7 +1115,9 @@ cannot combine type parameter `{t}` with {r}
 
 ## SimdIntDivide
 
-`I32x4` has no `/`: no hardware has SIMD integer divide, so there is no instruction to emit. Read the lanes out and divide them, or use `F32x4`
+`{ty}` has no `/`: no hardware has SIMD integer divide, so there is no instruction to emit. Read the lanes out and divide them, or use float lanes
+
+[Example](../compiler/vyrn-cli/tests/check/a_vector_fills_its_bytes_with_numbers.vyrn)
 
 ## ConcatOperands
 
@@ -1193,9 +1207,15 @@ bitwise operators need integer operands, found {l} and {r}
 
 `{what}(..)` takes {lanes} lanes, got {got}
 
-## SplatArity
+## VectorShape
 
-`{what}.splat(..)` takes 1 argument, got {got}
+`{ty}` is no vector: the lanes of a vector are numbers that fill 16 bytes together, such as `Simd<Float32, 4>`, and a mask `Simd<Bool, N>` has 2, 4, 8 or 16 lanes
+
+[Example](../compiler/vyrn-cli/tests/check/a_call_that_makes_no_vector_is_refused.vyrn)
+
+## VectorUnsized
+
+nothing here gives the vector's type: write it, as in `Simd<Float32, 4>.{op}(..)`
 
 ## LaneArity
 
@@ -1207,9 +1227,13 @@ bitwise operators need integer operands, found {l} and {r}
 
 ## LaneIndex
 
-a lane index must be a compile-time constant in 0..{max} (that is what makes `lane` total: there is no bounds check to fall back on)
+a lane index must be in 0..={max}
 
-[Example](../compiler/vyrn-cli/tests/check/a_lane_index_must_be_a_constant_in_range_2.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_constant_lane_is_below_the_count_2.vyrn)
+
+## LaneIndexType
+
+a lane index must be an Int64, found {t}
 
 ## ReplaceLaneArity
 
@@ -1218,10 +1242,6 @@ a lane index must be a compile-time constant in 0..{max} (that is what makes `la
 ## ReplaceLaneReceiver
 
 `replaceLane` must be called on a vector (e.g. `v.replaceLane(0, x)`), found {v}
-
-## ReplaceLaneIndex
-
-a lane index must be a compile-time constant in 0..{max} (that is what makes `replaceLane` total: there is no bounds check to fall back on)
 
 ## MaskArity
 
@@ -1258,6 +1278,8 @@ a vector load/store index must be an Int64, found {i}
 ## VectorNoMethod
 
 `{ty}` has no `{m}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_vector_fills_its_bytes_with_numbers.vyrn)
 
 ## FnValueArity
 
@@ -1526,6 +1548,8 @@ cannot infer the type of `{name}(..)`; add an annotation (e.g. `-> Result<Int64,
 ## InferParam
 
 cannot infer type parameter `{tp}` of `{name}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_function_of_an_applied_type_takes_every_argument.vyrn)
 
 ## NeedsReceiver
 
@@ -2623,6 +2647,10 @@ an `extern fn` has no body
 
 [Example](../compiler/vyrn-cli/tests/check/an_unknown_effect_word_on_a_parameter_is_refused.vyrn)
 
+## SimdNeedsCount
+
+`Simd` needs its number of lanes: `Simd<Float32, 4>`
+
 ## SmallArrayNeedsCapacity
 
 `SmallArray<T, N>` needs an inline capacity, e.g. `SmallArray<Int64, 16>`
@@ -3109,7 +3137,7 @@ namespace `{ns}` (module `{target}`) has no exported member `{member}`: namespac
 
 `{ty}.{name}` takes no `self`, so a dot call cannot call it; write `{ty}.{name}(..)`
 
-[Example](../compiler/vyrn-cli/tests/check/a_static_function_called_by_dot_is_refused.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_value_takes_no_type_arguments.vyrn)
 
 ## AmbiguousOwned
 
@@ -3324,7 +3352,7 @@ line {here}: ... and `{s}{path}` is written here, under the hole
 
 `{s}` is {a} `{ty}` and is never disposed
 
-[Example](../compiler/vyrn-cli/tests/refusals/r30_stream_never_disposed.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_stream_under_an_alias_is_still_disposed.vyrn)
 
 ## DisposedTwice
 
@@ -3738,6 +3766,12 @@ this array literal has {len} elements, past the limit of {limit}
   note: a table this long belongs in a file the program reads, not in the program
 
 [Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## AtInstance
+
+`{call}` makes this type: give `{name}` another argument
+
+[Example](../compiler/vyrn-cli/tests/check/a_constant_only_a_generic_body_builds_is_checked.vyrn)
 
 ## InlineTooLarge
 

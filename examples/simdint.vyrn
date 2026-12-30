@@ -1,6 +1,9 @@
-// `I32x4`.
+// Vectors of four `Int32`.
 
 import { print } from "std/io"
+
+type F32x4 = Simd<Float32, 4>
+type I32x4 = Simd<Int32, 4>
 
 fn lanes(v: I32x4) {
     print(v.lane(0))
@@ -14,21 +17,21 @@ fn opaque(x: Int32) -> Int32 {
 }
 
 fn minLanes(a: I32x4, b: I32x4) -> I32x4 {
-    return I32x4(
+    return I32x4.of([
         if a.lane(0) < b.lane(0) { a.lane(0) } else { b.lane(0) },
         if a.lane(1) < b.lane(1) { a.lane(1) } else { b.lane(1) },
         if a.lane(2) < b.lane(2) { a.lane(2) } else { b.lane(2) },
         if a.lane(3) < b.lane(3) { a.lane(3) } else { b.lane(3) },
-    )
+    ])
 }
 
 fn maxLanes(a: I32x4, b: I32x4) -> I32x4 {
-    return I32x4(
+    return I32x4.of([
         if a.lane(0) > b.lane(0) { a.lane(0) } else { b.lane(0) },
         if a.lane(1) > b.lane(1) { a.lane(1) } else { b.lane(1) },
         if a.lane(2) > b.lane(2) { a.lane(2) } else { b.lane(2) },
         if a.lane(3) > b.lane(3) { a.lane(3) } else { b.lane(3) },
-    )
+    ])
 }
 
 fn main() -> Int64 {
@@ -37,7 +40,7 @@ fn main() -> Int64 {
     let one = opaque(1)
     let zero = opaque(0)
 
-    let a = I32x4(1, 2, 3, 4)
+    let a = I32x4.of([1, 2, 3, 4])
     let b = I32x4.splat(10)
     lanes(a) // 1 2 3 4
     lanes(b) // 10 x4
@@ -60,7 +63,7 @@ fn main() -> Int64 {
     print(-opaque(lo))
     lanes(-I32x4.splat(lo)) // -2147483648 x4
 
-    let edge = I32x4(lo, hi, zero, -one)
+    let edge = I32x4.of([lo, hi, zero, -one])
     let ones = I32x4.splat(one)
     let m = edge < ones
     print(m.lane(0)) // true   (`lo < 1`)
@@ -76,7 +79,7 @@ fn main() -> Int64 {
     lanes(minLanes(edge, ones)) // -2147483648 1 0 -1
     lanes(maxLanes(edge, ones)) // 1 2147483647 1 1
 
-    let f = F32x4(1.0, 2.0, 3.0, 4.0)
+    let f = F32x4.of([1.0, 2.0, 3.0, 4.0])
     print(((edge < ones) & (f < F32x4.splat(2.5))).lane(0)) // true
     print(((edge < ones) & (f < F32x4.splat(2.5))).lane(3)) // false
 

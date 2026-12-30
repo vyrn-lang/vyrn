@@ -943,47 +943,13 @@ enum Src<'a> {
     Take(&'a mut [Token], &'a mut [HoleRun]),
 }
 
-/// The vector a short name stands for.
-fn vector_word(name: &str) -> Option<(Type, usize)> {
-    let int32 = Type::IntN {
-        bits: 32,
-        signed: true,
-    };
-    Some(match name {
-        "F32x4" => (Type::Float32, 4),
-        "I32x4" => (int32, 4),
-        "F64x2" => (Type::Float, 2),
-        "Mask32x4" => (Type::Bool, 4),
-        "Mask64x2" => (Type::Bool, 2),
-        _ => return None,
-    })
-}
-
-/// The arguments of the vector type `head` names, `written` where it is `Simd`
-/// itself, or `written` back where `head` names no vector.
-fn vector_args(head: &str, written: Vec<Arg>) -> Result<Vec<Arg>, Vec<Arg>> {
-    match vector_word(head) {
-        Some((lane, n)) if written.is_empty() => match Type::simd(lane, n) {
-            Type::App(_, args) => Ok(args),
-            _ => Err(written),
-        },
-        None if head == "Simd" => Ok(written),
-        _ => Err(written),
+/// [`vector::call`] where the first argument, which goes, is the type `Simd`.
+fn vector_fn(args: &mut Vec<Expr>, name: &str) -> Option<String> {
+    if !matches!(args.first(), Some(Expr::Var { name, .. }) if name == "Simd") {
+        return None;
     }
-}
-
-/// [`vector::call`] where the first argument, which goes, names a vector.
-fn vector_fn(
-    args: &mut Vec<Expr>,
-    written: Vec<Arg>,
-    name: &str,
-) -> Result<(String, Vec<Arg>), Vec<Arg>> {
-    let Some(Expr::Var { name: head, .. }) = args.first() else {
-        return Err(written);
-    };
-    let of = vector_args(head, written)?;
     args.remove(0);
-    Ok((vector::call(args, name), of))
+    Some(vector::call(args, name))
 }
 
 /// A read of [`Event`]s into the tree. The cursor is `at`.
@@ -3474,7 +3440,6 @@ impl<'a> Build<'a> {
             "UInt64" => int(64, false),
             "Float64" => Type::Float,
             "Float32" => Type::Float32,
-            _ if let Some((lane, n)) = vector_word(name) => Type::simd(lane, n),
             "Bool" => Type::Bool,
             "Prop" => Type::PROP,
             "String" => Type::string(),
@@ -4225,10 +4190,7 @@ impl<'a> Build<'a> {
                 // global rename in the table above, and `min`, `max` and `abs` are `std/math`
                 // exports: `math.min(a, b)` arrives here in the same shape.
                 let n = args.len() - 1;
-                let (name, type_args) = match vector_fn(&mut args, Vec::new(), &wrote) {
-                    Ok(call) => call,
-                    Err(none) => (name, none),
-                };
+                let name = vector_fn(&mut args, &wrote).unwrap_or(name);
                 // `T.unit()` calls the static member of a type or constructor parameter's
                 // bound.
                 let form = match args.first() {
@@ -4247,7 +4209,7 @@ impl<'a> Build<'a> {
                     mark: Mark::Plain,
                     name,
                     args,
-                    type_args,
+                    type_args: Vec::new(),
                     line,
                 }
             }
@@ -4564,17 +4526,9 @@ impl<'a> Build<'a> {
                 None => (spelled, CallForm::Plain, Vec::new()),
             };
             self.exprs_to_paren(&mut args);
-            let (id, form, name, type_args) = match form {
-                CallForm::Method => match vector_fn(&mut args, type_args, &name) {
-                    Ok((name, type_args)) => (id, CallForm::Plain, name, type_args),
-                    Err(type_args) => (id, form, name, type_args),
-                },
-                _ => match vector_args(&name, type_args) {
-                    Ok(type_args) if name != "Simd" => {
-                        (id, form, format!("{}Of", vector::CALL), type_args)
-                    }
-                    Ok(type_args) | Err(type_args) => (id, form, name, type_args),
-                },
+            let (form, name) = match vector_fn(&mut args, &name) {
+                Some(name) => (CallForm::Plain, name),
+                None => (form, name),
             };
             return if fallible {
                 Expr::TryConstruct {

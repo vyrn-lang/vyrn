@@ -1,11 +1,11 @@
 import { print } from "std/io"
 
 fn dot(a: Array<Float32>, b: Array<Float32>) -> Float32 {
-    let mut sum = F32x4.splat(0.0)
+    let mut sum = Simd<Float32, 4>.splat(0.0)
     let mut i = 0
     while i + 4 <= a.length && i + 4 <= b.length {
-        let x = F32x4(a[i], a[i + 1], a[i + 2], a[i + 3])
-        let y = F32x4(b[i], b[i + 1], b[i + 2], b[i + 3])
+        let x = Simd<Float32, 4>.of([a[i], a[i + 1], a[i + 2], a[i + 3]])
+        let y = Simd<Float32, 4>.of([b[i], b[i + 1], b[i + 2], b[i + 3]])
         sum += x * y
         i += 4
     }

@@ -1,5 +1,7 @@
 import { print } from "std/io"
 
+type F32x4 = Simd<Float32, 4>
+
 // A vector in a record field, an array element and a map value.
 type Slot = { tag: UInt8, v: F32x4 }
 
@@ -11,7 +13,7 @@ fn lanes(v: F32x4) {
 }
 
 fn main() -> Int64 {
-    let s = Slot { tag: 7, v: F32x4(1.0, 2.0, 3.0, 4.0) }
+    let s = Slot { tag: 7, v: F32x4.of([1.0, 2.0, 3.0, 4.0]) }
     print(s.tag)
     lanes(s.v)
 
@@ -21,7 +23,7 @@ fn main() -> Int64 {
 
     let mut vs: Array<F32x4> = []
     vs.push(F32x4.splat(1.5))
-    vs.push(F32x4(10.0, 20.0, 30.0, 40.0))
+    vs.push(F32x4.of([10.0, 20.0, 30.0, 40.0]))
     vs.push(F32x4.splat(-2.5))
     print(vs.length)
     lanes(vs[1])
@@ -33,7 +35,7 @@ fn main() -> Int64 {
 
     let mut m: Map<String, F32x4> = [:]
     m["one"] = F32x4.splat(1.0)
-    m["two"] = F32x4(2.0, 4.0, 6.0, 8.0)
+    m["two"] = F32x4.of([2.0, 4.0, 6.0, 8.0])
     print(m.length)
     if let Some(v) = m["two"] {
         lanes(v)
