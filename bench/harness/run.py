@@ -35,19 +35,21 @@ methodology:
   brings to one of those pages:
 
   - **cpu secs** — user plus kernel time of the child process, from
-    `GetProcessTimes` on Windows and `getrusage(RUSAGE_CHILDREN)` elsewhere.
+    `GetProcessTimes` on Windows and `wait4` elsewhere.
     Every program here is single-threaded, so cpu under wall is idle time
     and cpu over wall is the runtime's own threads, as node and bun show;
     neither is hidden.
   - **mem** — peak working set of the child, from
-    `GetProcessMemoryInfo(PeakWorkingSetSize)` on Windows and `ru_maxrss`
-    elsewhere; the largest of the timed runs, because a peak is a peak.
+    `GetProcessMemoryInfo(PeakWorkingSetSize)` on Windows, the largest of the
+    timed runs, because a peak is a peak. Elsewhere it is `ru_maxrss` from
+    one more run, not timed, under `peak.c`, which says why.
   - **make secs** — wall time to build that contestant's timed artifact, the
     median of three builds. Zero for node and bun, which have no build step.
     Beside it, the build's peak memory, the median of the same three builds.
     A build is a process tree, so on Windows this is the most memory the
     whole tree committed at once, from a job object, not one process's
-    working set as in **mem**.
+    working set as in **mem**. Elsewhere it is the largest process of the
+    tree, by `peak.c`.
   - **artifact**: the bytes the contestant ships: the executable for C, Rust
     and Vyrn native, the `.wasm` module for the two wasm legs, and the source
     file itself for node and bun, which ship their source.
@@ -139,12 +141,12 @@ class Program:
     stdin_fasta_n: int | None = None
     # When set, stdin is this committed file under examples/, at every N.
     stdin_file: str | None = None
-    # A program with no C, Rust or JavaScript entry times the Vyrn legs alone.
-    vyrn_only: bool = False
+    # The contestants with no entry for this program.
+    without: tuple[str, ...] = ()
     note: str = ""
 
     def legs(self, want: list[str]) -> list[str]:
-        return [c for c in want if c.startswith("vyrn")] if self.vyrn_only else want
+        return [c for c in want if c not in self.without]
 
     def stdin(self, fixture: bool) -> Path | None:
         if self.stdin_file:
@@ -229,7 +231,7 @@ PROGRAMS: list[Program] = [
         60,
         n_let="rounds",
         stdin_file="jsondecode.stdin",
-        vyrn_only=True,
+        without=("c", "rust", "js", "bun"),
         note=(
             "N is the number of passes of `fromJson` over the 344 KB of orders in "
             "examples/jsondecode.stdin, which bench/jsondecode.py writes; one "
@@ -501,13 +503,10 @@ def build_once(cmd: list, **kw) -> tuple[float, int | None]:
     clang. On Windows the build starts suspended inside its own job object, so
     every process it starts is counted from its first instruction; the peak is
     the job's `PeakJobMemoryUsed`, the most memory the tree committed at once.
-    Elsewhere it is `ru_maxrss` over the reaped children, as for a run.
+    Elsewhere it is the largest process of the tree, by `peak.c`.
     """
-    before = None
     if os.name != "nt":
-        import resource
-
-        before = resource.getrusage(resource.RUSAGE_CHILDREN)
+        cmd = under_peak(cmd)
     else:
         job = _K32.CreateJobObjectW(None, None)
         kw["creationflags"] = 0x4  # CREATE_SUSPENDED
@@ -521,7 +520,7 @@ def build_once(cmd: list, **kw) -> tuple[float, int | None]:
     if proc.returncode != 0:
         die(f"failed: {' '.join(str(c) for c in cmd)}\n{out}\n{err}")
     if os.name != "nt":
-        return wall, usage_of(proc, before)[1]
+        return wall, peak_written()
     info = _JobInfo()
     ok = _K32.QueryInformationJobObject(wintypes.HANDLE(job), 9, ctypes.byref(info), ctypes.sizeof(info), None)
     _K32.CloseHandle(wintypes.HANDLE(job))
@@ -787,42 +786,43 @@ if os.name == "nt":
     _K32.CreateJobObjectW.restype = wintypes.HANDLE
 
 
-def usage_of(proc: subprocess.Popen, before) -> tuple[float | None, int | None]:
-    """The cpu time and peak resident memory of one FINISHED child.
+def under_peak(cmd: list) -> list:
+    """`cmd` run by `peak.c`, which leaves its peak memory for `peak_written`."""
+    tool = exe("peak")
+    source = HARNESS / "peak.c"
+    if not tool.is_file() or tool.stat().st_mtime < source.stat().st_mtime:
+        BUILD.mkdir(parents=True, exist_ok=True)
+        sh(["clang", *CFLAGS, "-o", tool, source])
+    return [tool, BUILD / "peak.txt", *cmd]
 
-    Windows: `GetProcessTimes` and `GetProcessMemoryInfo` on the handle
+
+def peak_written() -> int:
+    return int((BUILD / "peak.txt").read_text())
+
+
+def usage_of(proc: subprocess.Popen) -> tuple[float | None, int | None]:
+    """The cpu time and peak resident memory of one FINISHED child on Windows.
+
+    `GetProcessTimes` and `GetProcessMemoryInfo` on the handle
     `Popen` still holds — both stay readable after the process exits, for as
     long as a handle to it is open, which is what makes this exact per child
-    rather than a sampled guess.
-
-    Elsewhere: `getrusage(RUSAGE_CHILDREN)`, differenced across the run for
-    the cpu time and read directly for `ru_maxrss`, which is already a
-    high-water mark over all reaped children. Stdlib and ctypes only; the
-    harness takes no pip dependency.
+    rather than a sampled guess. Stdlib and ctypes only; the harness takes no
+    pip dependency.
     """
-    if os.name == "nt":
-        h = wintypes.HANDLE(int(proc._handle))
-        created, exited, kernel, user = _FileTime(), _FileTime(), _FileTime(), _FileTime()
-        cpu = None
-        if ctypes.windll.kernel32.GetProcessTimes(
-            h, ctypes.byref(created), ctypes.byref(exited), ctypes.byref(kernel), ctypes.byref(user)
-        ):
-            ticks = ((kernel.hi << 32) | kernel.lo) + ((user.hi << 32) | user.lo)
-            cpu = ticks / 1e7  # FILETIME counts 100-nanosecond intervals
-        mem = _MemCounters()
-        mem.cb = ctypes.sizeof(_MemCounters)
-        peak = None
-        if ctypes.WinDLL("psapi").GetProcessMemoryInfo(h, ctypes.byref(mem), mem.cb):
-            peak = int(mem.PeakWorkingSetSize)
-        return cpu, peak
-    if before is None:
-        return None, None
-    import resource
-
-    now = resource.getrusage(resource.RUSAGE_CHILDREN)
-    cpu = (now.ru_utime - before.ru_utime) + (now.ru_stime - before.ru_stime)
-    scale = 1 if sys.platform == "darwin" else 1024  # ru_maxrss is bytes on macOS, KiB on Linux
-    return cpu, int(now.ru_maxrss) * scale
+    h = wintypes.HANDLE(int(proc._handle))
+    created, exited, kernel, user = _FileTime(), _FileTime(), _FileTime(), _FileTime()
+    cpu = None
+    if ctypes.windll.kernel32.GetProcessTimes(
+        h, ctypes.byref(created), ctypes.byref(exited), ctypes.byref(kernel), ctypes.byref(user)
+    ):
+        ticks = ((kernel.hi << 32) | kernel.lo) + ((user.hi << 32) | user.lo)
+        cpu = ticks / 1e7  # FILETIME counts 100-nanosecond intervals
+    mem = _MemCounters()
+    mem.cb = ctypes.sizeof(_MemCounters)
+    peak = None
+    if ctypes.WinDLL("psapi").GetProcessMemoryInfo(h, ctypes.byref(mem), mem.cb):
+        peak = int(mem.PeakWorkingSetSize)
+    return cpu, peak
 
 
 PIPE_BYTES = 1 << 20
@@ -853,11 +853,6 @@ def measure(cmd: list, stdin_path: Path | None, runs: int) -> tuple[list[float],
     cpus: list[float] = []
     peaks: list[int] = []
     for _ in range(runs):
-        before = None
-        if os.name != "nt":
-            import resource
-
-            before = resource.getrusage(resource.RUSAGE_CHILDREN)
         r, w = big_pipe()
         with open(stdin_path, "rb") if stdin_path else open(os.devnull, "rb") as fh:
             t0 = time.perf_counter()
@@ -865,10 +860,16 @@ def measure(cmd: list, stdin_path: Path | None, runs: int) -> tuple[list[float],
             os.close(w)
             while os.read(r, PIPE_BYTES):
                 pass
-            rc = proc.wait()
-            walls.append(time.perf_counter() - t0)
+            if os.name == "nt":
+                rc = proc.wait()
+                walls.append(time.perf_counter() - t0)
+                cpu, peak = usage_of(proc)
+            else:
+                _, status, used = os.wait4(proc.pid, 0)
+                walls.append(time.perf_counter() - t0)
+                rc = proc.returncode = os.waitstatus_to_exitcode(status)
+                cpu, peak = used.ru_utime + used.ru_stime, None
             os.close(r)
-            cpu, peak = usage_of(proc, before)
         if rc != 0:
             die(f"nonzero exit while timing {' '.join(str(c) for c in cmd)}: {rc}")
         if cpu is not None:
@@ -878,6 +879,15 @@ def measure(cmd: list, stdin_path: Path | None, runs: int) -> tuple[list[float],
     return walls, cpus, peaks
 
 
+def peak_run(cmd: list, stdin_path: Path | None) -> int:
+    """The peak memory of one more run, for a system where `measure` has none."""
+    with open(stdin_path, "rb") if stdin_path else open(os.devnull, "rb") as fh:
+        rc = subprocess.run([str(c) for c in under_peak(cmd)], stdin=fh, stdout=subprocess.DEVNULL).returncode
+    if rc != 0:
+        die(f"nonzero exit while measuring the memory of {' '.join(str(c) for c in cmd)}: {rc}")
+    return peak_written()
+
+
 def nearest_rank(xs: list[float], p: int) -> float:
     """The value at position ceil(p/100 * n) of the n sorted `xs`; `xs` is not empty."""
     return sorted(xs)[max(1, -(-p * len(xs) // 100)) - 1]
@@ -885,7 +895,9 @@ def nearest_rank(xs: list[float], p: int) -> float:
 
 def startup(want: list[str], runs: int) -> dict:
     """What an empty program costs each contestant, run the way that contestant runs."""
-    tmp = Path(tempfile.mkdtemp(prefix="vyrn-startup-"))
+    # Under BUILD, because `vyrn build` finds the tools vyrn.von pins by walking
+    # up from the source.
+    tmp = Path(tempfile.mkdtemp(prefix="startup-", dir=BUILD))
     out = {}
     try:
         (tmp / "e.c").write_text("int main(void){return 0;}\n")
@@ -992,7 +1004,9 @@ def main() -> int:
         stdin_path = p.stdin(False)
         row = {}
         for c in p.legs(want):
-            ts, cpus, peaks = measure(command(c, p, p.timing_n, "timing"), stdin_path, args.runs)
+            cmd = command(c, p, p.timing_n, "timing")
+            ts, cpus, peaks = measure(cmd, stdin_path, args.runs)
+            peaks = peaks or [peak_run(cmd, stdin_path)]
             row[c] = summarize(ts, cpus, peaks, (p.name, c), gz_bytes(source_of(c, p)), artifact_of(c, p).stat().st_size)
             cell = row[c]
             print(f"  {p.name:<14} {c:<12} p50 {cell['p50_s'] * 1000:9.1f} ms"
@@ -1017,9 +1031,9 @@ def main() -> int:
             "p50_s": "wall clock of the whole process, 50th percentile of the runs by nearest rank",
             "p99_s": "wall clock of the whole process, 99th percentile of the runs by nearest rank",
             "cpu_median_s": "user plus kernel time of the child, median of the runs",
-            "peak_bytes": "peak working set of the child, the largest of the runs",
+            "peak_bytes": "peak working set of the child: on Windows the largest of the runs, elsewhere one more run under peak.c",
             "make_s": "wall clock of the one command that builds the timed artifact, median of 3 builds, 0 for node and bun",
-            "make_peak_bytes": "the most memory the build's process tree committed at once, median of the 3 builds, null for node and bun",
+            "make_peak_bytes": "the most memory the build's process tree committed at once, elsewhere than Windows its largest process, median of the 3 builds, null for node and bun",
             "gz_bytes": "the contestant's single source file, gzipped at level 9",
             "artifact_bytes": "the file the contestant ships: the executable, the .wasm module, or for node and bun the source",
             "startup": "per contestant, an empty program run as that contestant runs: p50_s by nearest rank, and runs_s",
