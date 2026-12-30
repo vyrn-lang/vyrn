@@ -18,6 +18,7 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 use vyrn_codegen::paths;
+use vyrn_codegen::wasm::LINES_EXPORT;
 use vyrn_frontend::prelude::{host_op_import, HOST_OPS};
 use vyrn_frontend::trap;
 use vyrn_genwasm::wasi;
@@ -79,6 +80,12 @@ pub struct Run {
     pub meter: bool,
     /// Samples the guest's wall time into [`Outcome::profile`].
     pub sampled: bool,
+    /// Variables the environment holds before this process's own.
+    pub env: Vec<(String, String)>,
+    /// Keeps each file the guest opens, for [`Resident::opened`].
+    pub log_opens: bool,
+    /// Lets [`Resident::limit`] end a call that runs too long.
+    pub limited: bool,
     /// Takes what a module that serves measured so far, again and again while it waits
     /// ([`Record`]).
     pub record: Option<Keep>,
@@ -124,10 +131,11 @@ impl Record {
 
 impl Run {
     fn gauge(&self) -> Gauge {
-        match (&self.debugger, self.sampled) {
-            (Some(_), _) => Gauge::Debug,
-            (None, true) => Gauge::Time,
-            (None, false) => Gauge::None,
+        match (&self.debugger, self.sampled, self.limited) {
+            (Some(_), ..) => Gauge::Debug,
+            (None, true, _) => Gauge::Time,
+            (None, false, true) => Gauge::Limit,
+            (None, false, false) => Gauge::None,
         }
     }
 }
@@ -152,6 +160,8 @@ pub struct Extra {
     gpu: crate::gpu::Held,
     /// The samples of a guest under [`Gauge::Time`], and what makes them come.
     sampler: Option<(Sampler, Ticker)>,
+    /// What moves the epoch of a guest under [`Gauge::Limit`].
+    limiter: Option<Ticker>,
     record: Option<Record>,
     info: Arc<Info>,
     /// The worker instances `std/par` starts jobs on; none in a worker, and none in a measured
@@ -204,6 +214,24 @@ struct Waits {
     delivered: Vec<Wake>,
     /// Each end of a task this host started, as `vyrn_wait.done` reported it, until read.
     ended: Vec<Ended>,
+    limit: Option<Limit>,
+}
+
+/// How long the call that runs may take, in real time.
+#[derive(Clone, Copy)]
+struct Limit {
+    until: std::time::Instant,
+    of: std::time::Duration,
+}
+
+impl Limit {
+    /// What is left, or the error that ends the call.
+    fn left(&self) -> Result<std::time::Duration, String> {
+        match self.until.checked_duration_since(std::time::Instant::now()) {
+            Some(left) if !left.is_zero() => Ok(left),
+            _ => Err(format!("timed out after {} ms", self.of.as_millis())),
+        }
+    }
 }
 
 /// The end of a task the host started by calling a waiting export: the host's id for the task,
@@ -231,6 +259,7 @@ impl Waits {
             }),
             delivered: Vec::new(),
             ended: Vec::new(),
+            limit: None,
         }
     }
 
@@ -275,6 +304,14 @@ impl Waits {
         self.net.cancel(id);
     }
 
+    /// Cancels every pending operation.
+    fn abandon(&mut self) {
+        self.due.clear();
+        for id in std::mem::take(&mut self.fetches) {
+            self.net.cancel(id);
+        }
+    }
+
     /// The next completion to deliver: the next one to replay, or else the earliest pending
     /// timer, ties by id, its deadline waited out on the wall clock. `now` moves to the
     /// deadline. Past a replay's end the
@@ -282,6 +319,8 @@ impl Waits {
     ///
     /// It waits at most `limit`, where one is given, in real time.
     fn fire(&mut self, limit: Option<std::time::Duration>) -> Result<Next, String> {
+        let left = self.limit.map(|l| l.left()).transpose()?;
+        let limit = limit.into_iter().chain(left).min();
         if let Some(w) = self.replay.as_mut().and_then(|r| r.pop()) {
             if let Some(i) = self.due.iter().position(|d| d.1 == w.id) {
                 self.now = self.due.remove(i).0;
@@ -313,6 +352,7 @@ impl Waits {
                 return Ok(Next::Wake(self.deliver(id, 0, Some(reply))));
             }
             if self.net.rang() || short.is_some() {
+                self.limit.map(|l| l.left()).transpose()?;
                 return Ok(Next::Paused);
             }
         }
@@ -561,6 +601,8 @@ pub enum Gauge {
     Fuel,
     /// The epoch counter a [`Sampler`] samples at.
     Time,
+    /// The epoch counter a [`Limit`] is checked at.
+    Limit,
     /// The instructions a [`Session`] stops at, and the epoch counter that makes it look
     /// at what the editor asked.
     Debug,
@@ -575,7 +617,7 @@ pub fn interrupt() {
 
 /// One engine per process and gauge.
 fn engine(gauge: Gauge) -> &'static Engine {
-    static ENGINES: [std::sync::OnceLock<Engine>; 5] = [const { std::sync::OnceLock::new() }; 5];
+    static ENGINES: [std::sync::OnceLock<Engine>; 6] = [const { std::sync::OnceLock::new() }; 6];
     ENGINES[gauge as usize].get_or_init(|| {
         Engine::new(&config(gauge)).expect("the engine's configuration is fixed and valid")
     })
@@ -586,7 +628,7 @@ fn config(gauge: Gauge) -> wasmtime::Config {
     // For a region with an `else` (`Fn_::core_attempt` in vyrn-codegen).
     cfg.wasm_exceptions(true);
     cfg.consume_fuel(gauge == Gauge::Fuel);
-    cfg.epoch_interruption(matches!(gauge, Gauge::Debug | Gauge::Stop));
+    cfg.epoch_interruption(matches!(gauge, Gauge::Debug | Gauge::Stop | Gauge::Limit));
     cfg.guest_debug(gauge == Gauge::Debug);
     if gauge == Gauge::Time {
         Sampler::engine(&mut cfg);
@@ -604,12 +646,12 @@ pub fn engine_trap(e: &wasmtime::Error) -> Option<String> {
 }
 
 /// The wording of a trap the program did not spell: a stack overflow as
-/// [`vyrn_frontend::trap::STACK_EXHAUSTED`], anything else as the engine's
-/// first line.
+/// [`vyrn_frontend::trap::STACK_EXHAUSTED`], anything else as the first line of
+/// its cause, which the engine wraps in a backtrace.
 pub fn host_trap(e: &wasmtime::Error) -> String {
     match e.downcast_ref::<wasmtime::Trap>() {
         Some(wasmtime::Trap::StackOverflow) => vyrn_frontend::trap::STACK_EXHAUSTED.to_string(),
-        _ => first_line(&format!("{e:?}")).to_string(),
+        _ => first_line(&e.root_cause().to_string()).to_string(),
     }
 }
 
@@ -736,6 +778,7 @@ fn open(
         waits: Waits::new(run),
         gpu: Default::default(),
         sampler: None,
+        limiter: None,
         record: run.record.clone().map(|keep| Record {
             keep,
             ran: false,
@@ -751,7 +794,7 @@ fn open(
         entries: Vec::new(),
     };
     let gen = gen.unwrap_or_default();
-    let mut ticker = None;
+    let (mut ticker, mut limiter) = (None, None);
     let (mut store, inst) = wasi::instantiate(
         &module.module,
         &policy,
@@ -763,12 +806,24 @@ fn open(
             if module.gauge == Gauge::Time {
                 ticker = Some(sampler::arm(store, sampled));
             }
+            if module.gauge == Gauge::Limit {
+                store.set_epoch_deadline(1);
+                store.epoch_deadline_callback(|c| match c.data().x.waits.limit {
+                    Some(limit) => match limit.left() {
+                        Ok(_) => Ok(wasmtime::UpdateDeadline::Continue(1)),
+                        Err(why) => Err(wasmtime::Error::msg(why)),
+                    },
+                    None => Ok(wasmtime::UpdateDeadline::Continue(1)),
+                });
+                limiter = Some(Ticker::start(store.engine().clone()));
+            }
             if module.gauge == Gauge::Debug {
                 // Nothing stops the module before it runs.
                 store.set_epoch_deadline(u64::MAX / 2);
             }
         },
     )?;
+    store.data_mut().x.limiter = limiter;
     if let Some(session) = &run.debugger {
         store.set_debug_handler(session.clone());
         store.epoch_deadline_async_yield_and_update(1);
@@ -791,6 +846,8 @@ fn policy(run: &Run, gauge: Gauge) -> Result<wasi::Policy, String> {
         console: run.debugger.clone().map(|session| -> wasi::Console {
             Arc::new(move |stream, bytes| session.wrote(stream, bytes))
         }),
+        env: run.env.clone(),
+        log_opens: run.log_opens,
     })
 }
 
@@ -1409,6 +1466,25 @@ impl Resident {
         self.info.so_far(&self.inst, &mut self.store)
     }
 
+    /// How often each line of `rows`, the module's [`vyrn_codegen::wasm::LINES_SECTION`], ran: per function its
+    /// name, then a line and its count. A function comes once for each instance of it.
+    pub fn line_counts(&mut self, rows: &str) -> Vec<(String, Vec<(u32, u64)>)> {
+        let mem = self.inst.get_memory(&mut self.store, LINES_EXPORT);
+        let data = mem.map_or(&[][..], |m| m.data(&self.store));
+        let mut counts = data.chunks_exact(8).map(|b| {
+            let mut word = [0; 8];
+            word.copy_from_slice(b);
+            u64::from_le_bytes(word)
+        });
+        let row = |row: &str| {
+            let mut fields = row.split('\t');
+            let name = fields.next().unwrap_or_default().to_string();
+            let line = |l: &str| (l.parse().unwrap_or(0), counts.next().unwrap_or(0));
+            (name, fields.map(line).collect())
+        };
+        rows.lines().map(row).collect()
+    }
+
     /// One call of `f` into the instance ([`guarded`]), and each end the module
     /// reported during it. The tasks a trap left ready run before this returns.
     fn enter(
@@ -1625,12 +1701,30 @@ impl Resident {
         out.map(|_| ()).map_err(|e| self.trapped(door, e))
     }
 
+    /// Each file the guest opened under [`Run::log_opens`], and whether to write.
+    pub fn opened(&mut self) -> Vec<(std::path::PathBuf, bool)> {
+        (self.store.data_mut().wasi.opened.as_mut()).map_or_else(Vec::new, std::mem::take)
+    }
+
+    /// Ends each later call that takes longer than `most` in real time, a wait for a reply
+    /// included; `None` ends none. The run needs [`Run::limited`].
+    pub fn limit(&mut self, most: Option<std::time::Duration>) {
+        self.store.data_mut().x.waits.limit = most.map(|of| Limit {
+            until: std::time::Instant::now() + of,
+            of,
+        });
+    }
+
     /// Calls a nullary door and returns what the guest wrote to standard error
     /// before its last `error: ..` line, and that line if it refused. A test
     /// body's output passes through whether the body passed or failed.
     pub fn call_body(&mut self, door: &str) -> (String, Option<String>) {
         let outcome = match self.call(door, &[]) {
-            Err(e) => Err(e),
+            Err(e) => {
+                // The call ended and its task waits on: nothing wakes it.
+                self.store.data_mut().x.waits.abandon();
+                Err(e)
+            }
             Ok(r) => match wasi::exit_code(r.map(|_| ())) {
                 Ok(0) => Ok(()),
                 Ok(code) => Err(format!("exit {code}")),

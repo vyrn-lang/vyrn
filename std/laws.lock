@@ -556,6 +556,7 @@ packed	noFields
 packed	fieldCount
 packed	fieldBytes
 packed	fieldText
+packed	zeros
 par	hostWorkers
 par	hostStart
 par	hostJoin
@@ -587,6 +588,7 @@ password	hashPasswordAt
 password	verifyPassword
 password	needsRehash
 perm	perm
+permit	permits	n: value >= 1
 places	units
 places	moveInto
 places	open
@@ -710,6 +712,22 @@ scan	quotedString
 scan	until
 scan	untilStr
 scan	balanced
+screen	showView
+screen	renderAgain
+screen	screenHtml
+screen	findAll
+screen	findOne
+screen	countAll
+screen	textOf
+screen	textsOf
+screen	attributeOf
+screen	valueOf
+screen	isChecked
+screen	clickOn
+screen	typeInto
+screen	pressKey
+screen	sendForm
+screen	fireOn
 seqmodel	lengthOf
 seqmodel	elementAt
 seqmodel	snoc
@@ -755,6 +773,17 @@ slots	remove
 slots	count
 slots	capacity
 slots	handles
+snapshot	assertSnapshot
+sql	sql
+sql	listed
+sql	sqlName
+sql	answered
+sql	misplaced
+sql	row
+sqlpool	seatOf
+sqlpool	faultOf
+sqlpool	queried
+sqlpool	changed
 static	staticName
 static	staticHref
 static	staticRoot
@@ -809,6 +838,12 @@ task	room
 task	add
 task	joinGroup
 task	cancelGroup
+test	planning
+test	planWith
+test	planBegin
+test	planText
+test	mock
+test	calls
 text	decodeUtf8
 text	utf8Width	i: value >= 0	i: value < b.length
 text	stringFault
@@ -996,6 +1031,16 @@ websocket	socketSays
 websocket	socketHears
 websocket	socketsBeat
 websocket	closeSockets
+wire	textOf
+wire	isLocal
+wire	encryptedBy
+wire	parseAddress
+wire	newPool	most: value >= 1
+wire	seatIn
+wire	lineOf
+wire	enterApart
+wire	keep
+wire	closePool
 wsaccept	acceptOf
 wsclient	connectWebSocket
 zone	zone

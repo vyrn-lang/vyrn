@@ -86,7 +86,7 @@ export fn findUsers(@Query { name: "q" } text: String) -> Array<String> {
 - An annotation never changes the declaration it sits on, and no judgment of the program reads it.
 - Reflection carries it: `TypeInfo.annotations` and `FnInfo.annotations` list each one as an `AnnotationInfo`, with its declaration's written name and the import specifier of that declaration's module, the field, variant or parameter it sits on (`""` for the declaration), its value as JSON and the `Origin` of its `@`. A generator gets the record back typed: `fromJson<Route>(a.value)`.
 - It needs a reader, because a mark nothing reads does nothing. The module that declares `Name` reads it in one of two ways: a generator annotation of that module sits on the same type, or the module exports a `gen fn` and reflects a module with `moduleInterface` or `moduleCode`. A reflection lists a module's exports, so the second way reads no annotation on a private declaration. Any other annotation is refused.
-- An annotation on a protocol, an impl, a method, a theorem, a statement or a field of an anonymous record is refused.
+- An annotation on a protocol, an impl, a method, a theorem, a `bench` block, a statement or a field of an anonymous record is refused. On a `test` block it is a mark, which `vyrn test` reads ([Tests and benchmarks](#tests-and-benchmarks)).
 
 An annotation whose name is an imported `gen fn g(t: TypeCode, iface: ModuleInterface, ..)` is a generator. It sits on a `type` declaration, takes constants for the parameters after the second, and runs once while its module loads:
 
@@ -200,7 +200,18 @@ print("\{w} by \{h} is \{w * h}")
 
 A value renders if it is a number, a `Bool`, a `String`, or its type has an `impl Show`, written or [implied](#implied-impls): `print(p)` writes `Point { x: 1, y: 2 }`, and an array writes `[1, 2]`. Anything else is refused, with a hint to add the impl.
 
-A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(["a ", " b"], [value(x)])`: the literal parts arrive as `Array<String>` and the holes as `Array<Value>`, where `Value = IntVal | StrVal | BoolVal`, each a record of one `value`. A hole is always data and never structure, which is how a `sql` tag builds a parameterized query that no input can inject into.
+A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(["a ", " b"], [value(x)])`: the literal parts arrive as `Array<String>` and the holes as `Array<Value>`, where `Value = IntVal | StrVal | BoolVal`, each a record of one `value`. A literal with no hole gives one part and no value. A hole is always data and never structure, which is how a `sql` tag builds a parameterized query that no input can inject into.
+
+A tag may take its holes as a type of its own. Where its second parameter is an `Array<T>` and the module of `T` declares `hole` in `impl T`, each hole is `T.hole(x)`, so its signature says what a hole holds. `std/sql` takes every type that implements `ToSql`:
+
+```vyrn
+impl Query {
+    fn hole<T: ToSql>(x: T) -> Query {
+        return x.toSql()
+    }
+}
+export fn sql(parts: Array<String>, holes: consume Array<Query>) -> Query { .. }
+```
 
 `template"..."` builds the `Template` record `{ parts: Array<String>, values: Array<Value> }` without calling anything. `vyrn"..."` is a code quote; see [Generators](#generators).
 
@@ -591,7 +602,7 @@ fn page(id: Int64) -> String {
 
 ### Function types
 
-`fn(A, B) -> R` is a type. A function value can be a named function or a lambda, and it can be stored in a binding, a field, an array, a map, an `Option` or module state. A function value reads every argument, so a function with a `consume` or `modify` parameter is not a value of any `fn` type.
+`fn(A, B) -> R` is a type. A function value can be a named function or a lambda, and it can be stored in a binding, a field, an array, a map, an `Option` or module state. A function value reads every argument, so a function with a `consume` or `modify` parameter is not a value of any `fn` type. A `fn` type may return a function value, as `fn(Int64) -> fn(Int64) -> Int64` does, or a type that holds one. It may not take one.
 
 A `fn` type waits when a function of its signature that the program stores as a value waits; nothing spells it, because the compiler infers it as it infers every effect. Each call through a value of a waiting type is marked `await`, and a call without the mark is refused, naming the value: `` `f` waits, and its call has no `await` ``. A function that does not wait is a value of a waiting type too: its call finishes where it starts.
 
@@ -885,7 +896,7 @@ fn area(width: Int64, height: Int64) -> Int64 {
 - A type's own functions live in an `impl T { .. }` block in the module that declares `T`, or for a type the compiler supplies the std module that declares it `intrinsic type` (`ArrayN` and `SmallArray` have the home of `Array`). A function whose first parameter is `self` is a method, called `x.f(a)`; any other is static, called `T.f(a)`: `Int64.parse(s)`, `Point.origin()`. A generic type may write its arguments, `Row<Int64, 4>.width()`, for a function whose arguments do not fix them (`examples/typefunctions.vyrn`). Neither needs an import. `T.f(x, a)` calls a method too, and `x::T.f(a)` names the block.
 - `x.f(a)` reaches only a function of `x`'s type's blocks or a member of a protocol the calling module sees, never a plain function: write `f(x, a)`. A generic receiver reaches only its bounds' members.
 - Two functions of one name in the blocks of one type, an `impl T` outside the module that declares `T`, and a method named like a field of `T` are refused.
-- `f<T>(..)` passes type arguments explicitly. A partial list is legal; the rest are inferred.
+- `f<T>(..)` passes type arguments explicitly. A partial list is legal; the rest are inferred. `x.f<T>(..)` writes the parameters that the type of `x` does not give, for a function of its `impl` block; a protocol's member and a built-in one take none.
 - A parameter may have a default, `fn connect(host: String, port: Int64 = 80)`, and a call may leave out its last arguments: `connect("a")`. The default is an expression of the function's own module. It runs at each call that leaves the argument out, after the arguments before it, and may read them: `path: String = "/\{port}"`. A `where` clause comes before it, `n: Int64 where value > 0 = 4`, and checks it. Every parameter after one with a default has a default, and a `modify` parameter has none. A type's own functions and std's take defaults too (`s.slice(3)`); an `extern fn`, an `intrinsic fn`, a protocol's member and an impl of one do not. A call that leaves an argument out has the clauses of the call that writes it, except that an implication or an `all(..)` in the result's clause is a fact of the caller only where each default left out is a number or a `Bool`. As a value the function takes every argument (`examples/defaults.vyrn`).
 - `mut fn` declares that a function changes state. Nothing checks it; `std/graphql` reads it to tell a mutation from a query.
 
@@ -1506,6 +1517,8 @@ test "clamp holds the bounds" {
 
 - `assert` and `assertEq` are `std/assert`'s and exist only inside a `test` block.
 - A test name is unique within its file. `vyrn test --name <substring>` selects tests.
+- `mock(f, with)` and `calls(f)` of `std/test` are legal only inside a `test` block. `f` is the name of a declared function or of a method, `Users.find`, and not a value. A function that is generic or takes a function has a body for each use, so neither takes one.
+- An annotation before a `test` block is a mark: an expression whose type implements `std/test`'s `TestMark`. `vyrn test` asks each marked block for its plan before any test runs, and the plan says whether, when and how often the block runs. `@Skip`, `@Retry`, `@Timeout` and the hooks `@BeforeAll`, `@BeforeEach`, `@AfterEach` and `@AfterAll` are records of `std/test`; a type of your own is a mark by one member, `mark`. Its fields may be computed, unlike those of other annotations: `@SkipIf { when: appOs() == "windows", reason: ".." }`.
 - Only the root module's `test` and `bench` blocks are parsed and checked. An importer pays nothing for another module's tests, and a broken test fails only its own module.
 
 A `bench` block is a body the timer runs. `vyrn bench` compiles it natively and reports the minimum, median and mean over many samples; `--check` runs each body once. `blackBox(x)` hides a value from the optimizer, so the measured work is not folded away.

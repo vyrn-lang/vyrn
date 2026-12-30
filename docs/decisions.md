@@ -91,6 +91,7 @@ pull request.
 - An interpolation with two or more pieces allocates its result once (decided on 2026-11-27): one `@concat` row reads every piece, sums the lengths and copies each piece in. A `String` hole is read, not copied; any other hole still renders into a String of its own.
 - A tagged template `tag"..."` calls `tag(parts, values)`. The parts are compile-time literals and `Value` is the closed union `IntVal | StrVal | BoolVal`, so a value can never become structure.
 - A user type in a template hole renders through its `impl Show` and is boxed as `StrVal`. `Value` stays closed, so a tag's `match` covers every kind of value.
+- A tag that needs more than `Value` says so by its own type: the holes of `tag(parts, holes: Array<T>)` are `T.hole(x)` where `T` declares it (`ctor::tag_holes`). The language names no protocol for it, so `std/sql` bounds a hole by `ToSql` and another tag by what it needs.
 
 ### Functions and protocols
 
@@ -158,7 +159,11 @@ pull request.
 - Once-only work at run time is module state. No `once` keyword, because grammar is the most expensive thing to add.
 - `extern fn` is the only way into the wasm host, under the import namespace `vyrn`. On a target with no host, a call traps with `extern \`name\` is not available on this target`; it is never stubbed.
 - A C library is called by `extern "library" fn` and held by `extern "library" type`, an opaque pointer. The word `extern "library"` is the whole mark of trust, so such a declaration is never exported and there is no `unsafe` block. clang holds it to the library's own header, so no binding is generated and none is written twice (measured 2026-12-26: wrong counts, pointer types and lossy integers are refused at the Vyrn line). Callbacks and structs by value go through the project's own C, because each would need a second calling convention.
-- Only the root project's `vyrn.json` names C libraries: a dependency that calls C must be granted it by name.
+- Only the root project's `vyrn.json` names C libraries: a dependency that calls C must be granted it by name. std is no dependency: `std/c/vyrn.json` names the ones it calls, so a program that imports `std/sqlite` writes nothing.
+- The drivers of network databases are Vyrn code over `std/net` and `std/tls`. One pool (`std/wire`) and one way to run a query or a transaction (`std/sqlpool`) serve them, and a driver adds only its protocol, as an impl of `Speaks` and `SpeaksSql`.
+- The Redis commands of all tasks share one connection, taken to the server by a task of their own (`carried` in `std/redis`), not by the first task that asked: a cancelled task would cut off the answers of the others. A command the server may answer late, and more than 64 KiB of commands, get a connection of their own.
+- A driver sends values beside the SQL, as a prepared statement takes them, and never writes one into the text. A connection whose answer was cut off, by a cancelled task or a fault, is closed and not used again.
+- A driver encrypts and verifies unless the host is this machine or the address says otherwise. No address turns off only the verification: a server with its own authority is given by `roots`.
 - A socket is a host wait, not a C call: a C call holds the thread that runs every task.
 - Every wasm export and `vyrn.*` import declares its signature in the `vyrn:exports` custom section. A host reads types from it and never infers them from the ABI.
 - An artifact is an entry plus a target (`native`, `wasi`, `browser`). The target is a capability set; `wasi` and `browser` are the same bytes.
@@ -183,6 +188,12 @@ pull request.
 
 - `assert` and `assertEq` are legal only in a `test` body; tests and benches are checked and then stripped from `run` and `build`.
 - `blackBox` is legal only in a `bench` or `test` body.
+- A mark on a `test` block is an expression of a type that implements `std/test`'s `TestMark`, not constant data: the parser writes the marks into the body, behind `planning()`, so the checker's rule for an argument is the only rule, and a mark may read the machine. The compiler and the runner name no mark. A hook is a marked block, so hooks need no syntax.
+- A snapshot is a file of its own holding the text as it is, not an entry in one file of escaped strings: a diff shows the change, an editor opens it in its own language, and two branches that add snapshots do not conflict. `std/snapshot` reads and writes it as any program would; the runner says where the files are and records which ones a run opened, so it knows the ones nobody reads.
+- A mock is a rewrite of the linked program, before it is checked, not a hook in the runtime: the mocked function starts by calling its replacement where one is set. Every caller meets it, no caller needs a parameter for it, and the checker types it as the code it is. Only a test host's program holds it. A replacement still answers to the function's result clause, because callers assume that clause.
+- `std/screen` tests a view through `std/dom`'s own `patchView` and `fireEvent`, so a test runs the handlers and the components' state the browser build runs. It imitates only what a browser does between the click and the handler: a submit button sends its form, a checkbox turns over, a disabled control stays still. A second DOM would be a second implementation to keep alike.
+- Coverage counts in the emitted module, one counter where each source line's code begins, in a second memory the program cannot address. So a line is one the program has code for, and the program's own heap and addresses are unchanged. The profiler's counters stay apart: they count per call path and only what allocates or runs, not every line.
+- Files run in processes of their own, not threads: a process start costs 3 ms against 70 ms or more to check a small file, and no state, output or crash crosses from one file to another.
 - Logging is `logger(name)` with five levels, and the level and sink are set in one static `logging { level, sink }` block. Logs go to stderr.
 
 ## Memory

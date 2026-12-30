@@ -540,7 +540,7 @@ fn compile_linked(
         log_fd: matches!(program.log_sink, LogSink::File(_)).then(|| m.reserve(4, 4)),
         audit,
         profile,
-        named: debug || vyrn_frontend::loader::named_build(),
+        named: debug || vyrn_frontend::loader::named_build() || program.host.cover,
         debug,
         entry: link.map_or(0, |l| l.entry),
         waits,
@@ -549,6 +549,9 @@ fn compile_linked(
     if profile {
         m.profile();
         m.count_paths();
+    }
+    if program.host.cover {
+        m.count_lines();
     }
 
     // The first `body_of` of a function decides its checks, about a fifth of this compile. The
@@ -3602,7 +3605,8 @@ fn lower_fn(m: &mut Log, f: &Function, cx: &Cx<'_>) -> Result<Frame, String> {
 }
 
 /// Fills function `index` with `body` and, in a named build
-/// ([`vyrn_frontend::loader::named_build`]), names it for the `name` section.
+/// ([`vyrn_frontend::loader::named_build`]) or one that counts lines, names it for the `name`
+/// section.
 fn fill_named(
     m: &mut Module,
     index: u32,
@@ -3610,7 +3614,7 @@ fn fill_named(
     name: impl std::fmt::Display,
 ) -> Result<(), String> {
     m.fill(index, body)?;
-    if vyrn_frontend::loader::named_build() {
+    if vyrn_frontend::loader::named_build() || m.counts_lines() {
         m.name(index, &name.to_string());
     }
     Ok(())
@@ -16196,7 +16200,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     ///
     /// `None` where the body stores into the binding or hands it to `modify`, where a store
     /// into an Array element writes the buffer ([`core_written`]), or where a row of the
-    /// extent hands a root on the chain to `consume` or `modify`
+    /// extent hands a root on the chain to `consume`, or the place under it to `modify`
     /// ([`vyrn_lower::kernel::modifies`]) or rebuilds it as a receiver (`out.push(v)`).
     fn core_alias(&self, n: Name) -> Option<&'a vyrn_frontend::core::Place> {
         let body = self.body();
@@ -16247,7 +16251,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let mut rebuilt = Vec::new();
         extent
             .iter()
-            .for_each(|s| core_written(&body.names, s, &mut rebuilt));
+            .for_each(|s| core_written(&body.names, s, false, &mut rebuilt));
         if (self.written_of(n).iter()).any(|(_, c)| !(owned && *c == Some(Capability::Consume)))
             || matches!(place, vyrn_frontend::core::Place::Key(..))
             || (owned && !matches!(place, vyrn_frontend::core::Place::Elem(..)))
@@ -16261,7 +16265,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         // the walk ends within `body.names.len()` steps.
         let mut on = place;
         for _ in 0..body.names.len() {
-            let Some((root, _)) = vyrn_lower::kernel::root_of(on) else {
+            let Some((root, path)) = vyrn_lower::kernel::root_of(on) else {
                 return Some(place);
             };
             // A heapless name is a value to the kernel, so nothing refuses a read of it after
@@ -16274,6 +16278,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 || vyrn_lower::kernel::modifies(
                     extent,
                     vyrn_lower::kernel::Root::N(root),
+                    &path,
                     &body.names,
                 )
             {
@@ -16335,8 +16340,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
         match core_after(&body.stmts, n) {
             Some(after) => after
                 .into_iter()
-                .for_each(|s| core_written(&body.names, s, &mut written)),
-            None => (body.stmts.iter()).for_each(|s| core_written(&body.names, s, &mut written)),
+                .for_each(|s| core_written(&body.names, s, true, &mut written)),
+            None => {
+                (body.stmts.iter()).for_each(|s| core_written(&body.names, s, true, &mut written))
+            }
         }
         let from = &body.names[x.index()];
         let unwritten = |m: Name| !written.iter().any(|(w, _)| *w == m);
@@ -17268,7 +17275,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             let (mut lets, mut written, mut binders) = (Vec::new(), Vec::new(), Vec::new());
             for s in &body.stmts {
                 core_lets(s, &mut lets);
-                core_written(&body.names, s, &mut written);
+                core_written(&body.names, s, true, &mut written);
                 core_switched(s, true, &mut binders);
             }
             let names = body.names.len();
@@ -19401,12 +19408,18 @@ fn core_header(w: &Walked, base: &vyrn_frontend::core::Place) -> Option<Walk> {
 }
 
 /// The names a statement writes, with the capability: a store's root with `None`, and a
-/// `modify` or `consume` argument. [`Fn_::core_alias`] reads it.
+/// `modify` or `consume` argument. [`Fn_::core_alias`] reads it, without the arguments
+/// that are places (`places`): [`vyrn_lower::kernel::modifies`] tells those apart by field.
 ///
 /// A store into an element of an Array writes none: it lands in the buffer,
 /// which a name and a copy of its header share, and it moves no header
 /// ([`vyrn_lower::kernel::in_element`]).
-fn core_written(names: &[NameInfo], s: &St, out: &mut Vec<(Name, Option<Capability>)>) {
+fn core_written(
+    names: &[NameInfo],
+    s: &St,
+    places: bool,
+    out: &mut Vec<(Name, Option<Capability>)>,
+) {
     let args = |r: &Rhs, out: &mut Vec<(Name, Option<Capability>)>| {
         if let Rhs::Call {
             args, write_back, ..
@@ -19422,7 +19435,7 @@ fn core_written(names: &[NameInfo], s: &St, out: &mut Vec<(Name, Option<Capabili
                     (Arg::Val(Val::Name(n)), Capability::Modify | Capability::Consume) => {
                         out.push((*n, Some(*c)))
                     }
-                    (Arg::Place(p), _) => out.extend(
+                    (Arg::Place(p), _) if places => out.extend(
                         vyrn_lower::kernel::root_of(p).map(|(n, _)| (n, Some(Capability::Modify))),
                     ),
                     _ => {}
