@@ -1,0 +1,11 @@
+// A literal of an open size fits 8 bits; a conversion keeps its low bits.
+fn lit<N: UInt32>(x: UInt<N>, y: Int<N>) -> Bool {
+    let small = x + 255 > 0 && y > -128
+    let big = x + 300 > 0
+    let low = y > -129
+    return UInt<N>(300) == x
+}
+
+fn main() -> Int64 {
+    return 0
+}

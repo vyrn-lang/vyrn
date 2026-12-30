@@ -1,0 +1,8 @@
+an_integer_has_8_16_32_or_64_bits.vyrn:3:0: `Int<12>` is no integer type: an integer has 8, 16, 32 or 64 bits
+an_integer_has_8_16_32_or_64_bits.vyrn:5:60: arithmetic needs matching numeric operands, found UInt<N> and Int<N>
+an_integer_has_8_16_32_or_64_bits.vyrn:6:69: `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found UInt<N> and UInt<M>
+an_integer_has_8_16_32_or_64_bits.vyrn:9:60: the literal 300 never matches a value of type UInt<N>
+an_integer_has_8_16_32_or_64_bits.vyrn:13:5: expected UInt<N>, found Int64
+an_integer_has_8_16_32_or_64_bits.vyrn:14:5: expected UInt<N>, found Int8
+an_integer_has_8_16_32_or_64_bits.vyrn:15:5: `UInt<12>` is no integer type: an integer has 8, 16, 32 or 64 bits
+an_integer_has_8_16_32_or_64_bits.vyrn:16:0: `Int<7>` is no integer type: an integer has 8, 16, 32 or 64 bits

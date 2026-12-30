@@ -930,7 +930,7 @@ cannot infer type parameter `{tp}` of `{name}`; no field value determines it, so
 
 the literal {l} never matches a value of type {sty}
 
-[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/an_integer_has_8_16_32_or_64_bits.vyrn)
 
 ## BlockArmAsValue
 
@@ -1206,6 +1206,12 @@ bitwise operators need integer operands, found {l} and {r}
 ## LaneCount
 
 `{what}(..)` takes {lanes} lanes, got {got}
+
+## IntSize
+
+`{ty}` is no integer type: an integer has 8, 16, 32 or 64 bits
+
+[Example](../compiler/vyrn-cli/tests/check/an_integer_has_8_16_32_or_64_bits.vyrn)
 
 ## VectorShape
 
@@ -3776,6 +3782,14 @@ this lambda must return {owes} on all paths
 {kind} literal {v} does not fit {ty} (its range is {range})
 
 [Example](../compiler/vyrn-cli/tests/check/literal_a_negated_literal_in_an_unsigned_slot.vyrn)
+
+## LiteralOpenMisfit
+
+{kind} literal {v} does not fit {ty} at every size: it must fit 8 bits, the smallest
+
+- Fix: write `{ty}({v})`, which keeps the low bits
+
+[Example](../compiler/vyrn-cli/tests/check/an_integer_literal_fits_every_size.vyrn)
 
 ## ShiftOutOfRange
 

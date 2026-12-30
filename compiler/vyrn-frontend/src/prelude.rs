@@ -1799,7 +1799,7 @@ pub fn built_in_member_of(
     member: &str,
 ) -> Option<(&'static crate::ast::ImplBlock, &'static Function)> {
     let imp = (built_in_impls_of(protocol).iter())
-        .find(|i| i.protocol == protocol && crate::types::built_in_key(&i.ty) == Some(key))?;
+        .find(|i| i.protocol == protocol && crate::types::serves(&i.ty, key))?;
     let f = (imp.methods.iter().chain(&imp.places)).find(|f| f.name == member)?;
     Some((imp, f))
 }
@@ -2710,7 +2710,10 @@ mod tests {
                     imp.protocol, imp.ty
                 );
                 let key = crate::types::home_key(&imp.ty).expect("a built-in type has a home key");
-                rows.push(format!("(\"{}\", \"{key}\")", imp.protocol));
+                let sizes = crate::types::served_keys(&imp.ty).skip(1);
+                for key in std::iter::once(key.clone()).chain(sizes) {
+                    rows.push(format!("(\"{}\", \"{key}\")", imp.protocol));
+                }
                 let Some(member) = [Role::Index, Role::IndexStore]
                     .into_iter()
                     .find(|r| r.name() == imp.protocol)

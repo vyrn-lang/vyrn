@@ -1,0 +1,4 @@
+an_integer_literal_fits_every_size.vyrn:4:19: integer literal 300 does not fit UInt<N> at every size: it must fit 8 bits, the smallest
+  fix: write `UInt<N>(300)`, which keeps the low bits
+an_integer_literal_fits_every_size.vyrn:5:15: integer literal -129 does not fit Int<N> at every size: it must fit 8 bits, the smallest
+  fix: write `Int<N>(-129)`, which keeps the low bits

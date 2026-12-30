@@ -3390,6 +3390,10 @@ impl<'a> Build<'a> {
                 args.push(self.type_arg());
                 self.eat(&Tok::Comma);
             }
+            // No grammar word: std/arith declares an `Int` of its own.
+            if let ("Int" | "UInt", [Arg::Const(n)]) = (full.as_str(), args.as_slice()) {
+                return Type::sized(full == "Int", n.clone());
+            }
             return Type::App(Head::Decl(full.into()), args.into());
         }
         Type::Named(full.into())
@@ -4530,6 +4534,9 @@ impl<'a> Build<'a> {
                 Some(name) => (CallForm::Plain, name),
                 None => (form, name),
             };
+            let sized = (form == CallForm::Plain && !fallible)
+                .then(|| crate::types::sized_name(&name, &type_args));
+            let (name, type_args) = sized.flatten().unwrap_or((name, type_args));
             return if fallible {
                 Expr::TryConstruct {
                     id: Id::NEW,

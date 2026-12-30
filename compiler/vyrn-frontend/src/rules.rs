@@ -763,6 +763,7 @@ rules! {
     MatchOperands { l, r } "`=~` needs a String and a pattern, found {l} and {r}";
     LaneType { what, lane, t } "{what} takes {lane} lanes, found {t}";
     LaneCount { what, lanes, got } "`{what}(..)` takes {lanes} lanes, got {got}";
+    IntSize { ty } "`{ty}` is no integer type: an integer has 8, 16, 32 or 64 bits";
     VectorShape { ty }
         "`{ty}` is no vector: the lanes of a vector are numbers that fill 16, 32 or 64 bytes \
         together, such as `Simd<Float32, 4>`, and a mask `Simd<Bool, N>` has 2, 4, 8, 16, 32 or \
@@ -1861,6 +1862,9 @@ rules! {
     LambdaFallsThrough { owes } "this lambda must return {owes} on all paths";
     LiteralMisfit { kind, v, ty, range }
         "{kind} literal {v} does not fit {ty} (its range is {range})";
+    LiteralOpenMisfit { kind, v, ty }
+        "{kind} literal {v} does not fit {ty} at every size: it must fit 8 bits, the smallest"
+        fix "write `{ty}({v})`, which keeps the low bits";
     ShiftOutOfRange { amt, bits }
         "shift amount {amt} is out of range for a {bits}-bit value (valid range is 0..{bits})";
     InvalidRegex { pat, err } "invalid regex `{pat}`: {err}";

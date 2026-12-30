@@ -147,8 +147,19 @@ Every number type states its width. There is no unsized `Int`.
 |---|---|
 | `Int8`, `Int16`, `Int32`, `Int64` | Signed two's complement. |
 | `UInt8`, `UInt16`, `UInt32`, `UInt64` | Unsigned. |
+| `Int<N>`, `UInt<N>` | The integer of `N` bits, where `N` is 8, 16, 32 or 64. `Int<64>` is `Int64`: one type with two spellings, and every message says `Int64`. |
 | `Float32`, `Float64` | IEEE-754. `Float32` rounds to single precision at every step. |
 | `Bool` | `true`, `false`. |
+
+A function takes an integer of any size with the size as its parameter (`examples/intsizes.vyrn`):
+
+```vyrn
+fn highBit<N: UInt32>(x: UInt<N>) -> Bool {
+    return x >> UInt<N>(N - 1) == 1
+}
+```
+
+`UInt<N>(x)` converts as `UInt8(x)` does. An `impl` for `UInt<N>` serves all four unsigned types. A literal of the type `UInt<N>` must fit 8 bits, the smallest size; `UInt<N>(300)` keeps the low bits.
 
 - Integer arithmetic wraps at the type's width, `Int64` included: `Int64` max plus one is `Int64` min.
 - A literal must fit its type, its sign included: `let x: Int8 = -128` is accepted, and `let b: UInt8 = -1` is refused.

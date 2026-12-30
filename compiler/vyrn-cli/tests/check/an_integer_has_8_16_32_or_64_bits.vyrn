@@ -1,0 +1,18 @@
+// `Int<12>` is no type, wherever a size is written or solved. `Int<N>` is no
+// `UInt<N>`, and two sizes do not mix.
+type W = Int<12>
+
+fn u<N: UInt32>(x: UInt<N>, y: Int<N>) -> UInt<N> { return x + y }
+fn h<M: UInt32, N: UInt32>(x: UInt<N>, y: UInt<M>) -> Bool { return x == y }
+fn g<N: UInt32>(x: UInt<N>) -> UInt<N> { return x }
+fn make<N: UInt32>() -> UInt<N> { return UInt<N>(1) }
+fn far<N: UInt32>(x: UInt<N>) -> String { return match x { 300 => "a", _ => "b" } }
+
+fn main() -> Int64 {
+    let b: Int8 = 1
+    g(5)
+    g(b)
+    make<12>()
+    let t: Int<7> = 3
+    return 0
+}
