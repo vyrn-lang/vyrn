@@ -1783,6 +1783,7 @@ impl Recognizer<'_> {
                     && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
                 || { me.back(p0); false }
             }); true })
+                && ({ let _ = me._effects()?; true })
                 && ({ let _ = me.eat(&Tok::Semi); true }))
             || { me.back(p0); false }
         });
@@ -3398,13 +3399,22 @@ impl Recognizer<'_> {
         let hit = ({
             let p0 = me.save();
             (me.eat(&Tok::Region)
-                && ({ let _ = ({
-                let p0 = me.save();
-                (me.eat(&Tok::In)
-                    && (({ let old = std::mem::replace(&mut me.flags.nostruct, true); let hit = me._expr()?; me.flags.nostruct = old; hit }) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
-                || { me.back(p0); false }
-            }); true })
-                && (me._block()? || (me.committed(p0) && me.expected("LBrace")?)))
+                && ((
+                ({
+                    let p0 = me.save();
+                    (me.eat(&Tok::In)
+                        && (({ let old = std::mem::replace(&mut me.flags.nostruct, true); let hit = me._expr()?; me.flags.nostruct = old; hit }) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
+                        && (me._block()? || (me.committed(p0) && me.expected("LBrace")?))
+                        && ({ let _ = ({
+                        let p0 = me.save();
+                        (me.eat(&Tok::Else)
+                            && (me._block()? || (me.committed(p0) && me.expected("LBrace")?)))
+                        || { me.back(p0); false }
+                    }); true }))
+                    || { me.back(p0); false }
+                })
+                || me._block()?
+            ) || (me.committed(p0) && me.expected("LBrace")?)))
             || { me.back(p0); false }
         });
         Ok(hit)

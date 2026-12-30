@@ -2,7 +2,7 @@
 
 import { free as heapFree, malloc as heapMalloc } from "std/runtime"
 import {
-    addr, adopt, load32, load64, regionWord, store32, store64,
+    addr, adopt, fullRegion, load32, load64, regionWord, store32, store64,
 } from "std/mem"
 import { panic } from "std/assert"
 
@@ -19,17 +19,17 @@ export fn units(bytes: Int64) -> Int64 {
 /// the program with a message and never breaks another value.
 export protocol Places {
     /// The size of the buffer, in units. A region reads it once, as it opens.
-    fn room(self) -> Int64
+    fn room(self) -> Int64 effects alloc + trap + unbounded
 
     /// The first unit of `units` units in a row that no block holds, or `None`
     /// where there is no room.
-    fn place(modify self, units: Int64) -> Option<Int64>
+    fn place(modify self, units: Int64) -> Option<Int64> effects alloc + trap + unbounded
 
     /// The block of `units` units at `at` is no longer in use.
-    fn free(modify self, at: Int64, units: Int64)
+    fn free(modify self, at: Int64, units: Int64) effects alloc + trap + unbounded
 
     /// Every unit is free. A region calls it as it opens.
-    fn reset(modify self)
+    fn reset(modify self) effects alloc + trap + unbounded
 }
 
 /// Places each block after the one before it, and reuses none until the region
@@ -120,7 +120,8 @@ impl Places for FreeLists {
     }
 }
 
-// A region's buffer is one heap block, aligned to 256 bytes:
+// A region's buffer is one block, aligned to 256 bytes. It comes from the region
+// outside it, or from the heap:
 //
 //    0  the region word outside this region
 //    4  the allocator's address
@@ -130,7 +131,9 @@ impl Places for FreeLists {
 //   40  how many blocks are in use
 //   44  1 while the region is open
 //   48  the address of unit 0
-//   52  the heap block's own address
+//   52  the address of the block it lies in
+//   56  1 where the region has an `else`, 2 where only one outside it has
+//   60  the address the buffer ends at
 //   64  a bit per unit under the high mark, set where the unit is free
 //
 // A block's first unit is its header: the buffer's address, the block's units,
@@ -142,7 +145,7 @@ impl Places for FreeLists {
 // so a trap also closes the regions it left.
 //
 // A block may outlive its region: a value returned, or kept in module state.
-// The buffer goes back to the heap once the region has ended and its last block
+// The buffer is freed once the region has ended and its last block
 // is freed, so no value ever loses its memory.
 
 /// Moves `x` into the block at `at`.
@@ -171,6 +174,31 @@ export fn open<A: Places>(a: modify A) {
     })
 }
 
+/// Opens a region with an `else` over `a`.
+export fn openElse<A: Places>(a: modify A) {
+    open(a)
+    store32((Int32(load32(regionWord())) & -256) + 56, 1)
+}
+
+/// Whether a region with an `else` ends with room to spare. Nobody knows before it
+/// has run, so the compiler proves both sides. The emitter runs the first, and the
+/// second where [`allocate`] finds no room.
+export fn attempt() -> Bool {
+    return load32(regionWord()) != 4294967295
+}
+
+/// The empty `Option` for a value like `like`.
+export fn unset<T>(like: T) -> Option<T> {
+    return None
+}
+
+/// Ends the region of the buffer `r` and every one inside it, with all that was
+/// allocated in it: nothing outside has any of it yet.
+export fn abandon(r: Int32) {
+    store32(regionWord(), load32(r))
+    release(Int32(load32(r + 52)))
+}
+
 /// `ask` may only allocate, trap and loop: an allocation has no other effect a caller
 /// could see.
 fn start(a: Int32, room: Int64, ask: consume fn(Int32, Int32, Int64, Int64) -> Int64 effects alloc + trap + unbounded) {
@@ -182,7 +210,7 @@ fn start(a: Int32, room: Int64, ask: consume fn(Int32, Int32, Int64, Int64) -> I
         panic("a region's allocator has between 0 and 134217727 units of room")
     }
     let bits = ((room + 63) / 64) * 8
-    let block = heapMalloc(bits + room * 16 + 256 + 64 + 16)
+    let block = allocate(bits + room * 16 + 256 + 64 + 16)
     let r = (block + 255) & -256
     store32(r, was)
     store32(r + 4, UInt32(a))
@@ -193,6 +221,8 @@ fn start(a: Int32, room: Int64, ask: consume fn(Int32, Int32, Int64, Int64) -> I
     store32(r + 44, 1)
     store32(r + 48, UInt32((r + 64 + Int32(bits) + 15) & -16))
     store32(r + 52, UInt32(block))
+    store32(r + 56, if was < 256 || load32(Int32(was & 4294967040) + 56) == 0 { 0 } else { 2 })
+    store32(r + 60, UInt32(block + Int32(bits + room * 16) + 336))
     store32(regionWord(), UInt32(r) | ((was & 255) + 1))
 }
 
@@ -206,7 +236,7 @@ export fn close(word: Int32) {
     store32(regionWord(), load32(r))
     store32(r + 44, 0)
     if load32(r + 40) == 0 {
-        heapFree(Int32(load32(r + 52)))
+        release(Int32(load32(r + 52)))
     }
 }
 
@@ -303,6 +333,9 @@ export fn allocate(n: Int64) -> Int32 {
 fn settle(r: Int32, at: Int64, count: Int64, high: Int64) {
     let room = Int64(load64(r + 24))
     if at == -1 {
+        if load32(r + 56) == 1 {
+            fullRegion(r)
+        }
         panic("a region's allocator has no room for a block")
     }
     if at < 0 || at > room || count > room - at {
@@ -339,7 +372,7 @@ export fn release(p: Int32) {
     store32(r + 40, live)
     if load32(r + 44) == 0 {
         if live == 0 {
-            heapFree(Int32(load32(r + 52)))
+            release(Int32(load32(r + 52)))
         }
         return
     }

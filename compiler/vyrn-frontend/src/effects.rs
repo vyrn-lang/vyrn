@@ -385,17 +385,48 @@ pub struct Walked {
     pub lambdas: Vec<usize>,
     /// The functions it gives parameters with an `effects` clause.
     pub bounds: Vec<Bound>,
-    /// Its loops over a value that implements `Lanes`.
-    pub lanes: Vec<LaneLoop>,
+    /// Its rows with rules of their own.
+    pub bounded: Vec<Bounded>,
 }
 
-/// What one turn of a loop does whose turns may run at once.
+/// Which rows a [`Bounded`] is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rows {
+    /// One turn of a loop whose turns may run at once.
+    Turn,
+    /// A region with an `else`.
+    Else,
+}
+
+impl Rows {
+    /// The most the rows may do. A region with an `else` may also read what reading leaves as
+    /// it is.
+    pub fn most(self) -> Effects {
+        let turn = [Effect::Alloc, Effect::Trap, Effect::Unbounded];
+        let reads = [
+            Effect::FsRead,
+            Effect::FsList,
+            Effect::FsInfo,
+            Effect::Args,
+            Effect::Env,
+            Effect::Clock,
+            Effect::Random,
+        ];
+        let reads = reads.into_iter().filter(|_| self == Rows::Else);
+        turn.into_iter()
+            .chain(reads)
+            .fold(Effects::PURE, Effects::with)
+    }
+}
+
+/// What some rows of a frame do that may do less than the frame.
 #[derive(Debug, Clone, PartialEq)]
-pub struct LaneLoop {
+pub struct Bounded {
+    pub rows: Rows,
     pub line: usize,
-    /// The atoms of the turn's own statements, calls left out.
+    /// The atoms of the rows' own statements, calls left out.
     pub own: Effects,
-    /// The calls the turn makes, as places in [`Walked::calls`].
+    /// The calls the rows make, as places in [`Walked::calls`].
     pub calls: Vec<usize>,
 }
 

@@ -1,0 +1,5 @@
+a_record_built_from_values_takes_no_type_arguments.vyrn:7:15: a record built from its values takes no type arguments, and `Box` has some
+  fix: write the type where the value goes: `let x: Box<..> = Box(..)`
+a_record_built_from_values_takes_no_type_arguments.vyrn:8:17: a record built from its values takes no type arguments, and `Pair` has some
+  fix: write the type where the value goes: `let x: Pair<..> = Pair(..)`
+a_record_built_from_values_takes_no_type_arguments.vyrn:9:16: `Pair` expects 2 argument(s), got 1

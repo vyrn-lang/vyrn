@@ -234,8 +234,9 @@ fn parse_with(
         skim,
     };
     let mut run = recognizer::file(&tokens, cx);
-    if !run.answered.is_empty() {
-        answers = std::mem::take(&mut run.answered).into_iter().collect();
+    answers.extend(std::mem::take(&mut run.answered));
+    // A type of the module named `Int` changes no event.
+    if (answers.iter()).any(|n| crate::prelude::method_builtin(n).is_some()) {
         let cx = Cx {
             answers: &answers,
             imported,
@@ -470,7 +471,7 @@ pub(crate) fn stored_op(tok: &Tok) -> Option<BinOp> {
 /// _ => { B } }`, which [`Expr::as_if_let`] reads back.
 /// `then` and `els` come with the cases each holds, and `cases` is
 /// the count [`patterns::Arms::finish`] adds to.
-fn if_let(
+pub(crate) fn if_let(
     pat: Written,
     scrutinee: Expr,
     (then, in_then): (Block, usize),
@@ -1811,6 +1812,7 @@ impl<'a> Build<'a> {
                 Type::Unit
             };
             let clause = self.eat(&Tok::Where).then(|| self.condition());
+            let effects = self.effects().unwrap_or_default();
             self.eat_semi();
             self.consts.close(mark);
             let mut sig = MethodSig {
@@ -1826,6 +1828,7 @@ impl<'a> Build<'a> {
                 ret,
                 result_cap,
                 clause,
+                effects,
                 line: mline,
             };
             // `Self<A>` applies the constructor an impl names.
@@ -2025,6 +2028,16 @@ impl<'a> Build<'a> {
     ) {
         let (line, col) = (self.line(), self.col());
         self.at += 1;
+        // An imported module's block of intrinsic members is skipped, its head too.
+        let head = self.events[self.at..].iter().position(|e| match *e {
+            Event::Token(t) => matches!(self.toks()[t as usize].tok, Tok::LBrace | Tok::For),
+            Event::Skipped(_) => true,
+            _ => false,
+        });
+        if let Some(n) = head.filter(|n| matches!(self.events[self.at + n], Event::Skipped(_))) {
+            self.at += n + 1;
+            return;
+        }
         let (type_params, type_bounds) = self.type_param_binder(false);
         let mark = self.scope(&type_params);
         self.impl_members(
@@ -2050,11 +2063,6 @@ impl<'a> Build<'a> {
     ) {
         if !matches!(self.peek_next(), Tok::For) {
             let ty = self.type_();
-            // An imported module's block of intrinsic members, skipped unread.
-            if let Event::Skipped(_) = self.event() {
-                self.at += 1;
-                return;
-            }
             let key = crate::types::owner_key(&ty)
                 .map_or_else(|| ty.to_string(), std::borrow::Cow::into_owned);
             let head = Some(((line, col), (self.line(), self.col())));
@@ -3450,9 +3458,19 @@ impl<'a> Build<'a> {
                 args.push(self.type_arg());
                 self.eat(&Tok::Comma);
             }
+            // No grammar word: a module's own `Int` wins, as std/arith's does.
+            if let ([Arg::Const(n)], true) = (args.as_slice(), self.sizes(&full)) {
+                return Type::sized(full == "Int", n.clone());
+            }
             return Type::App(Head::Decl(full.into()), args.into());
         }
         Type::Named(full.into())
+    }
+
+    /// Whether `name` is `Int` or `UInt` with no declaration or import of the module
+    /// under that name.
+    fn sizes(&self, name: &str) -> bool {
+        crate::types::is_sized(name) && !self.answers.contains(name)
     }
 
     /// The grammar's `Literal`, where one is next.
@@ -3966,16 +3984,22 @@ impl<'a> Build<'a> {
             }
             Tok::Region => {
                 self.at += 1;
-                let open = self.eat(&Tok::In).then(|| {
-                    let call = Expr::call(crate::loader::PLACES_OPEN, vec![self.expr()], line);
-                    Box::new(Stmt::Expr(call, Id::NEW))
-                });
+                let from = self.eat(&Tok::In).then(|| self.expr());
                 let body = self.block();
-                Stmt::Region {
-                    id: Id::NEW,
-                    open,
-                    body,
-                    line,
+                let opens = |f: &str, a: Expr| {
+                    Some(Box::new(Stmt::Expr(Expr::call(f, vec![a], line), Id::NEW)))
+                };
+                match from {
+                    Some(a) if self.eat(&Tok::Else) => {
+                        let open = opens(crate::loader::PLACES_OPEN_ELSE, a);
+                        crate::attempt::undone(open, body, self.block(), line, &mut self.cases)
+                    }
+                    from => Stmt::Region {
+                        id: Id::NEW,
+                        open: from.and_then(|a| opens(crate::loader::PLACES_OPEN, a)),
+                        body,
+                        line,
+                    },
                 }
             }
             // `drop name`: reclaim a heap value explicitly. It consumes `name`.
@@ -4615,10 +4639,13 @@ impl<'a> Build<'a> {
                 None => (spelled, CallForm::Plain, Vec::new()),
             };
             self.exprs_to_paren(&mut args);
-            let (form, mut name) = match vector_fn(&mut args, &name) {
+            let (form, name) = match vector_fn(&mut args, &name) {
                 Some(name) => (CallForm::Plain, name),
                 None => (form, name),
             };
+            let sized = (form == CallForm::Plain && !fallible && self.sizes(&name))
+                .then(|| crate::types::sized_name(&name, &type_args));
+            let (mut name, type_args) = sized.flatten().unwrap_or((name, type_args));
             return if fallible {
                 Expr::TryConstruct {
                     id: Id::NEW,

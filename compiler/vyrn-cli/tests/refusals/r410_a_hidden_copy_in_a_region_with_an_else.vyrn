@@ -1,0 +1,16 @@
+// The region reads a list once it has assigned it, so it would need a copy that nobody wrote.
+
+import { Bump, units } from "std/places"
+
+fn main() -> Int64 {
+    let mut memory = Bump.of(units(1000))
+    let mut names = ["Ada"]
+    let mut n = 0
+    region in memory {
+        names = ["Grace", "Edsger"]
+        n = names.length
+    } else {
+        n = 1
+    }
+    return n + names.length
+}

@@ -358,6 +358,10 @@ rules! {
         "`{head}` takes a `{param}` in `{member}` that may do less than \
         `{protocol}.{member}` promises its caller: its `effects` clause lacks {less}"
         fix "add the missing effects, or leave the clause out to have the protocol's";
+    ImplStatesMore { head, protocol, member, more }
+        "`{head}` states effects of `{member}` that `{protocol}.{member}` rules out for its \
+        callers: {more}"
+        fix "take them out of the clause, or leave the clause out to have the protocol's";
     ImplMethodUndeclared { head, sig, protocol, fix }
         "`{head}` provides `{sig}`, which protocol `{protocol}` does not declare: \
         dispatch knows only a protocol's own method names, so this one is \
@@ -388,10 +392,10 @@ rules! {
         "`{ty}`'s field `{field}` is private to the module that declares \
         `{ty}`, so this module cannot {verb} it: mark the field `export`, or \
         call a function `{ty}`'s module exports";
-    ImplHeadCollides { head, prev, prev_line, key, protocol }
+    ImplHeadCollides { head, prev, prev_line, whole, protocol }
         "`{head}` collides with `{prev}` (line {prev_line}): a call picks an impl of `{protocol}` \
         by the type constructor, and by the operand where the protocol lets it differ, \
-        and the two answer one call; write one generic impl (`impl<T> {protocol} for {key}<T>`) to \
+        and the two answer one call; write one generic impl (`{whole}`) to \
         cover every instantiation";
     ImplUnsupported { protocol, ty, why } "`impl {protocol} for {ty}` is not supported: {why}";
     NoMain {} "no `main` function found";
@@ -771,6 +775,7 @@ rules! {
     MatchOperands { l, r } "`=~` needs a String and a pattern, found {l} and {r}";
     LaneType { what, lane, t } "{what} takes {lane} lanes, found {t}";
     LaneCount { what, lanes, got } "`{what}(..)` takes {lanes} lanes, got {got}";
+    IntSize { ty } "`{ty}` is no integer type: an integer has 8, 16, 32 or 64 bits";
     VectorShape { ty }
         "`{ty}` is no vector: the lanes of a vector are numbers that fill 16, 32 or 64 bytes \
         together, such as `Simd<Float32, 4>`, and a mask `Simd<Bool, N>` has 2, 4, 8, 16, 32 or \
@@ -1210,9 +1215,29 @@ rules! {
         "the turns of this `parallel` loop run at once, so their effects are at most {most}, and a turn \
         also has {over}{why}"
         fix "do that work before or after the loop";
+    ElseLeaves { what }
+        "`{what}` may not leave a region with an `else`: what the region changed is kept only where \
+        it ends"
+        fix "set a variable in the region, and leave after it";
+    ElseChanges { name }
+        "a region with an `else` may not change `{name}` in place, or read it after assigning it, \
+        because the `else` finds it as it was before the region"
+        fix "change a copy in the region, and assign it: `let mut changed = {name}.copy()`, and at \
+        the end `{name} = changed`";
+    ElseTakes { name }
+        "a region with an `else` may not take `{name}` from outside it, because the `else` finds it \
+        as it was before the region"
+        fix "take `{name}.copy()`, or move `{name}` after the region";
+    ElseEffects { over, why }
+        "a `region` with an `else` may only do what the `else` can undo, and this one has {over}{why}"
+        fix "do that work before or after the region";
     EffectsOverClause { name, most, over, why }
         "`{name}` states effects of at most {most}, and its body also has {over}{why}"
         fix "move that work out of `{name}`, or add the missing effects to its clause";
+    EffectsOverMember { name, protocol, member, most, over, why }
+        "`{protocol}.{member}` has effects of at most {most} in every impl, and `{name}` also has \
+        {over}{why}"
+        fix "move that work out of `{name}`";
     EffectsOfNoFn { name, param }
         "the `effects` clause of parameter `{param}` of `{name}` bounds a function, and \
         its type is no `fn` type";
@@ -1925,6 +1950,9 @@ rules! {
     LambdaFallsThrough { owes } "this lambda must return {owes} on all paths";
     LiteralMisfit { kind, v, ty, range }
         "{kind} literal {v} does not fit {ty} (its range is {range})";
+    LiteralOpenMisfit { kind, v, ty }
+        "{kind} literal {v} does not fit {ty} at every size: it must fit 8 bits, the smallest"
+        fix "write `{ty}({v})`, which keeps the low bits";
     ShiftOutOfRange { amt, bits }
         "shift amount {amt} is out of range for a {bits}-bit value (valid range is 0..{bits})";
     InvalidRegex { pat, err } "invalid regex `{pat}`: {err}";
@@ -1959,6 +1987,9 @@ rules! {
     FieldSetTwice { field } "field `{field}` set twice";
     MissingField { field, name } "missing field `{field}` for `{name}`";
     CallArity { shown, want, got } "`{shown}` expects {want} argument(s), got {got}";
+    RecordTypeArgs { name }
+        "a record built from its values takes no type arguments, and `{name}` has some"
+        fix "write the type where the value goes: `let x: {name}<..> = {name}(..)`";
     DefaultBeforeRequired { name, later }
         "`{name}` has a default and `{later}` after it has none: a call leaves out its last \
         arguments, so a parameter after one with a default has a default too";

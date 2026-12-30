@@ -33,6 +33,10 @@ wasmtime = { version = "51", default-features = false, features = [
     "cranelift",
     "runtime",
     "std",
+    # A region with an `else` leaves its functions by a wasm exception, whose object a
+    # collector holds.
+    "gc",
+    "gc-drc",
     "parallel-compilation",
     # The sampler's view of a host call (`src/sampler.rs`).
     "call-hook",

@@ -1357,6 +1357,60 @@ fn census() -> Vec<Row> {
             "a turn of this loop reads `row`, a name from before the loop for `rows` or a part of it, and other turns write elements of `rows`",
             Kernel::Elsewhere,
         ),
+        row(
+            "r406_a_change_in_place_in_a_region_with_an_else.vyrn",
+            "a region with an `else` changes no outside value in place",
+            "a region with an `else` may not change `names` in place, or read it after assigning it, because the `else` finds it as it was before the region",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r407_an_outside_value_taken_in_a_region_with_an_else.vyrn",
+            "a region with an `else` takes no value from outside it",
+            "a region with an `else` may not take `names` from outside it, because the `else` finds it as it was before the region",
+            Kernel::Its,
+        ),
+        row(
+            "r408_a_way_out_of_a_region_with_an_else.vyrn",
+            "a region with an `else` is left only at its end",
+            "`break` may not leave a region with an `else`: what the region changed is kept only where it ends",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r409_an_effect_of_a_region_with_an_else.vyrn",
+            "a region with an `else` has no effect that its `else` cannot undo",
+            "a `region` with an `else` may only do what the `else` can undo, and this one has `write-output`",
+            Kernel::Its,
+        ),
+        row(
+            "r410_a_hidden_copy_in_a_region_with_an_else.vyrn",
+            "a region with an `else` copies no value that owns heap",
+            "a region with an `else` may not change `names` in place, or read it after assigning it, because the `else` finds it as it was before the region",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r411_an_allocator_that_prints.vyrn",
+            "an impl's member does at most what the clause of its protocol's member allows",
+            "`Places.place` has effects of at most `alloc`, `trap`, `unbounded` in every impl, and `Loud.place` also has `write-output`; `Loud.place` writes output at line 15 via `print`",
+            Kernel::Its,
+        ),
+        row(
+            "r412_an_impl_that_states_more_effects.vyrn",
+            "an impl states no effect that its protocol's member rules out",
+            "`impl Score for Player` states effects of `score` that `Score.score` rules out for its callers: `trap`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r413_an_outside_value_renamed_in_a_region_with_an_else.vyrn",
+            "a region with an `else` gives no value from outside it another owner",
+            "a region with an `else` may not take `names` from outside it, because the `else` finds it as it was before the region",
+            Kernel::Its,
+        ),
+        row(
+            "r414_an_outside_payload_taken_in_a_region_with_an_else.vyrn",
+            "a region with an `else` takes no payload of a value from outside it",
+            "a region with an `else` may not take `text` from outside it, because the `else` finds it as it was before the region",
+            Kernel::Its,
+        ),
     ]
 }
 

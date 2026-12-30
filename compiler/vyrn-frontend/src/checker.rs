@@ -559,6 +559,17 @@ fn is_literal(e: &Expr) -> bool {
     matches!(e, Expr::ArrayLit { .. })
 }
 
+/// The name `e` copies, where it is `x.copy()`.
+fn copied_name(e: &Expr) -> Option<&str> {
+    match e {
+        Expr::Call { name, args, .. } if name == "@copy" => match &args[..] {
+            [Expr::Var { name, .. }] => Some(name),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Whether a `let` in `b` binds an array literal and states no type.
 fn binds_literal(b: &Block) -> bool {
     b.stmts.iter().any(|s| match s {
@@ -1219,6 +1230,21 @@ fn check_accum_inner(
                         member = f.name
                     ));
                 }
+                if !sig.effects.is_empty() {
+                    let most = crate::effects::clause(&sig.effects);
+                    let more = crate::effects::clause(&f.effects).minus(most);
+                    if !more.is_pure() {
+                        out.push(cerr_at!(
+                            f.line,
+                            f.name_span(&program.spellings),
+                            ImplStatesMore,
+                            head = render_impl_head(imp),
+                            protocol = imp.protocol,
+                            member = sig.name,
+                            more = more.quoted()
+                        ));
+                    }
+                }
                 let (_, own) = self_split(f);
                 for (p, most) in own.iter().zip(&sig.param_effects) {
                     let promised = most.as_deref().map(crate::effects::clause);
@@ -1392,6 +1418,15 @@ fn check_accum_inner(
                     .take_while(|f| !std::ptr::eq(*f, imp))
                     .find(|f| !decl.is_some_and(|p| told_apart(p, f, imp)));
                 if let Some(first) = first {
+                    let open = [first, imp].into_iter().find(|i| i.ty.open_int().is_some());
+                    let whole = match open {
+                        Some(sizes) => render_impl_head(sizes),
+                        None => Hole::Parts(vec![
+                            Hole::Text(format!("impl<T> {} for ", imp.protocol)),
+                            Hole::Decl(key.to_string()),
+                            Hole::Text("<T>".into()),
+                        ]),
+                    };
                     out.push(cerr_at!(
                         imp.line,
                         imp.head_span(),
@@ -1399,7 +1434,7 @@ fn check_accum_inner(
                         head = render_impl_head(imp),
                         prev = render_impl_head(first),
                         prev_line = first.line,
-                        key = DeclName(&key),
+                        whole = whole,
                         protocol = imp.protocol
                     ));
                 }
@@ -2369,6 +2404,10 @@ struct Checker<'a> {
     /// The body's `let`s that bind an array literal and state no type
     /// ([`Checker::grow`]).
     array_lets: RefCell<Vec<ArrayLet>>,
+    /// Per name and place of a `let` that copies one of those names, the place of the `let`
+    /// that binds the literal: `let ys = xs.copy()` has the type of `xs`, so what grows `ys`
+    /// grows `xs`.
+    array_copies: RefCell<HashMap<(String, (usize, usize)), (usize, usize)>>,
     /// Module state, filled in declaration order before any body is checked.
     /// [`Scope`] reads it when its frames run out
     /// ([`Checker::resolve_global`]).
@@ -2721,6 +2760,7 @@ impl<'a> Checker<'a> {
             acc: RefCell::new(Typed::empty(recording)),
             errors: Default::default(),
             array_lets: Default::default(),
+            array_copies: Default::default(),
             globals: Default::default(),
             in_test: Default::default(),
             in_bench: Default::default(),
@@ -3167,11 +3207,20 @@ impl<'a> Checker<'a> {
         out
     }
 
-    /// Whether `ty` is itself an open type parameter. A compound that only
+    /// Whether `ty` is itself an open type parameter, or an integer whose size
+    /// is one. A compound that only
     /// mentions one (`Array<T>`) is not: a backend builds a literal inside
     /// out, so a nested element's type must be known first.
     fn is_open_param(&self, ty: &Type) -> bool {
-        matches!(ty, Type::Param(_)) && !self.open_params(ty).is_empty()
+        (matches!(ty, Type::Param(_)) || ty.open_int().is_some())
+            && !self.open_params(ty).is_empty()
+    }
+
+    /// The integer type an integer literal takes where a `want` is expected; `None`
+    /// where it keeps its own.
+    fn literal_int(&self, want: &Type) -> Option<Type> {
+        let base = self.base(want);
+        (base.is_integral() && !self.is_open_param(&base)).then_some(base)
     }
 
     /// Refuses a call of a `let`'s clause that takes `value`, of type `vty`,
@@ -3505,7 +3554,8 @@ impl<'a> Checker<'a> {
                 for c in ty.children() {
                     self.ensure_type_exists(c, line)?;
                 }
-                if let Some(rule) = vector::fault(ty, self) {
+                let fault = crate::types::size_fault(ty).or_else(|| vector::fault(ty, self));
+                if let Some(rule) = fault {
                     return Err(cerr!(line; rule));
                 }
             }
@@ -4372,11 +4422,10 @@ impl<'a> Checker<'a> {
                     .map(|i| read(i, t)),
             );
         }
-        let of = |i: &&ImplBlock| {
-            i.protocol == protocol
-                && crate::types::built_in_key(&i.ty) == crate::types::built_in_key(&base)
-        };
-        if crate::prelude::built_in(protocol, &base) {
+        let key =
+            crate::types::built_in_key(&base).filter(|_| crate::prelude::built_in(protocol, &base));
+        if let Some(key) = key {
+            let of = |i: &&ImplBlock| i.protocol == protocol && crate::types::serves(&i.ty, key);
             let impls = crate::prelude::built_in_impls_of(protocol).iter();
             out.extend(impls.filter(of).map(|i| read(i, &base)));
         }
@@ -5017,6 +5066,7 @@ impl<'a> Checker<'a> {
             by_rules(f, rules, body)?;
         }
         self.array_lets.borrow_mut().clear();
+        self.array_copies.borrow_mut().clear();
         if !binds_literal(body) || !may_grow(body) {
             return self.typed_body(f, body);
         }
@@ -5086,11 +5136,18 @@ impl<'a> Checker<'a> {
             let (line, want) = (*self.stmt_line.borrow(), Type::array(elem.clone()));
             return Err(cerr!(line, StateLiteralInline, name, found, want));
         }
+        let at = self.literal_at(name, b.at);
         let mut lets = self.array_lets.borrow_mut();
-        if let Some(l) = lets.iter_mut().find(|l| l.at == b.at) {
+        if let Some(l) = lets.iter_mut().find(|l| l.at == at) {
             l.grown.get_or_insert_with(|| Type::array(elem.clone()));
         }
         Ok(())
+    }
+
+    /// The place of the `let` that binds the literal the name bound at `at` holds or copies.
+    fn literal_at(&self, name: &str, at: (usize, usize)) -> (usize, usize) {
+        let copies = self.array_copies.borrow();
+        copies.get(&(name.to_string(), at)).copied().unwrap_or(at)
     }
 
     /// The type a use gave the `let` at `at` that binds the literal `value`:
@@ -5370,6 +5427,16 @@ impl<'a> Checker<'a> {
                 let at = (*line, *col);
                 let literal = ty.is_none() && clause.is_none() && is_literal(value);
                 let grown = literal.then(|| self.array_let(at, value)).flatten();
+                if ty.is_none() && !self.array_lets.borrow().is_empty() {
+                    if let Some(b) =
+                        copied_name(value).and_then(|n| Some((n, self.lookup(scope, n)?)))
+                    {
+                        let from = self.literal_at(b.0, b.1.at);
+                        self.array_copies
+                            .borrow_mut()
+                            .insert((name.clone(), at), from);
+                    }
+                }
                 let vty = match typed {
                     Some(t) => t,
                     None => self.expr(value, scope, ty.as_ref().or(grown.as_ref()), Some(ret))?,
@@ -6122,10 +6189,10 @@ impl<'a> Checker<'a> {
             // valid only as a `UInt64`.
             Expr::Int(n, _) => match (
                 expected.filter(|t| *n >= 0 && self.from_nat(t)),
-                expected.map(|t| self.base(t)),
+                expected.and_then(|t| self.literal_int(t)),
             ) {
                 (Some(t), _) => Ok(t.clone()),
-                (_, Some(t @ Type::IntN { .. })) => Ok(t),
+                (_, Some(t)) if t != Type::Int => Ok(t),
                 _ => {
                     if *n < 0 {
                         Err(cerr!(
@@ -6140,9 +6207,8 @@ impl<'a> Checker<'a> {
             },
             // A byte literal takes the expected integer type, else
             // `UInt8`.
-            Expr::Byte(_, _) => match expected.map(|t| self.base(t)) {
-                Some(Type::Int) => Ok(Type::Int),
-                Some(t @ Type::IntN { .. }) => Ok(t),
+            Expr::Byte(_, _) => match expected.and_then(|t| self.literal_int(t)) {
+                Some(t) => Ok(t),
                 _ => Ok(Type::IntN {
                     bits: 8,
                     signed: false,
@@ -6211,10 +6277,9 @@ impl<'a> Checker<'a> {
                 // takes the expected sized type, and the typed judgment checks
                 // its value whole (`checker::misfit`).
                 if *op == UnOp::Neg && matches!(**expr, Expr::Int(_, _)) {
-                    return Ok(match expected.map(|t| self.base(t)) {
-                        Some(t @ Type::IntN { .. }) => t,
-                        _ => Type::Int,
-                    });
+                    return Ok(expected
+                        .and_then(|t| self.literal_int(t))
+                        .unwrap_or(Type::Int));
                 }
                 // Every unary operator preserves its type, so the expectation
                 // flows through: `let a: Float32 = -0.5`.
@@ -7017,7 +7082,7 @@ impl<'a> Checker<'a> {
         };
         // `base` answers `Enum` for `Option` and `Result` too.
         let base = self.base(&sty);
-        if matches!(base, Type::Int | Type::IntN { .. } | Type::Bool) || base.is_string() {
+        if base.is_integral() || base == Type::Bool || base.is_string() {
             let of = |arm: &MatchArm| self.check_literals(&arm.pattern, &sty, &base, line);
             return self.check_arms(arms, line, scope, expected, fn_ret, stmt_pos, &of);
         }
@@ -7561,14 +7626,18 @@ impl<'a> Checker<'a> {
 
     /// The refusal of `name(..)` with `got` values, where no function has the
     /// name. A record is built from a value for each field whose type is no
-    /// literal; a call with that many is [`crate::ctor`]'s to rewrite.
+    /// literal; a call with that many is [`crate::ctor`]'s to rewrite, but
+    /// where it writes type arguments.
     fn built_from(&self, name: &str, got: usize, line: usize) -> Diagnostic {
         let Some(Type::Record(fields)) = self.decl(name).map(|d| &d.base) else {
             return cerr!(line, UnknownFunction, name = DeclName(name));
         };
         let one_value = |t: &Type| crate::types::one_value(t, self);
         let want = fields.iter().filter(|f| !one_value(&f.ty)).count();
-        cerr!(line, CallArity, shown = DeclName(name), want, got)
+        match want == got {
+            true => cerr!(line, RecordTypeArgs, name = DeclName(name)),
+            false => cerr!(line, CallArity, shown = DeclName(name), want, got),
+        }
     }
 
     /// The type of the operand `e` beside one of type `other`: a literal
@@ -7584,7 +7653,9 @@ impl<'a> Checker<'a> {
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
         let takes = match e {
-            Expr::Int(..) => matches!(self.base(other), Type::IntN { .. }) || self.from_nat(other),
+            Expr::Int(..) => {
+                (self.literal_int(other)).is_some_and(|t| t != Type::Int) || self.from_nat(other)
+            }
             Expr::StructLit { name, .. } => crate::types::case_named(other, name, self).is_some(),
             Expr::ArrayLit { .. } => {
                 self.base(other).elem().is_some() || self.from_items(other).is_some()
@@ -7961,9 +8032,10 @@ impl<'a> Checker<'a> {
         expected: Option<&Type>,
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
-        let want = expected.filter(|t| admits.contains(&self.base(t)));
+        let admitted = |t: &Type| admits.iter().any(|a| crate::types::admits(a, t));
+        let want = expected.filter(|t| admitted(&self.base(t)));
         let t = self.base(&self.expr(&args[0], scope, want, fn_ret)?);
-        if t == Type::Err || admits.contains(&t) {
+        if t == Type::Err || admitted(&t) {
             return Ok(t);
         }
         use crate::rules::Hole;
@@ -9460,7 +9532,15 @@ impl<'a> Checker<'a> {
             self.prove_coercion(&args[1], &key_ty, line)?;
             return Ok(Type::Bool);
         }
-        if let Some(target) = crate::types::numeric_conv_target(name) {
+        let target = match crate::types::sized_call(name, written) {
+            Some(open) => {
+                self.ensure_type_exists(&open, line)?;
+                Some(open)
+            }
+            None => crate::types::numeric_conv_target(name),
+        };
+        if let Some(target) = target {
+            let name = &target.to_string();
             if args.len() != 1 {
                 return Err(cerr!(line, ConversionArity, name, got = args.len()));
             }
@@ -11026,6 +11106,23 @@ impl<'a> Checker<'a> {
                     _ => Err(cerr!(line, CtorArity, tp)),
                 }
             }
+            // `Int64` is an `Int<N>` whose `N` is 64.
+            _ if let Some(signed) = pty.open_int() => {
+                let given = self.base(aty).int_size().filter(|(s, _)| *s == signed);
+                let (Some((_, want)), Some((_, got))) = (pty.int_size(), given) else {
+                    return Err(expected(subst));
+                };
+                let open =
+                    (want.as_param()).filter(|p| self.open_const(&want) && !subst.contains_key(*p));
+                if let Some(p) = open {
+                    subst.insert(p.clone(), Bound::Const(got));
+                    return Ok(());
+                }
+                match crate::types::substitute(pty, subst) {
+                    t if t.int_size().is_some_and(|(_, n)| n == got) => Ok(()),
+                    _ => Err(expected(subst)),
+                }
+            }
             // A const parameter binds from the argument's constant; two
             // constants must be equal.
             Type::App(pn, pargs) if !pargs.is_empty() => {
@@ -11501,9 +11598,9 @@ fn int_value_fits(v: i128, bits: u8, signed: bool) -> bool {
 /// when the sibling is not sized. The value must still fit ([`misfit`]), or
 /// `x < 300` on a `UInt8` would compare against 44.
 fn adapt_int_literal(lit: &Expr, sibling: &Type) -> Option<Type> {
-    let Type::IntN { .. } = sibling else {
+    if !sibling.is_integral() || *sibling == Type::Int {
         return None;
-    };
+    }
     int_literal_value(lit)?;
     Some(sibling.clone())
 }
@@ -11515,7 +11612,7 @@ fn adapt_byte_literal(lit: &Expr, sibling: &Type) -> Option<Type> {
         return None;
     };
     match sibling {
-        Type::Int => Some(Type::Int),
+        _ if *sibling == Type::Int || sibling.open_int().is_some() => Some(sibling.clone()),
         Type::IntN { bits, signed } if int_value_fits(i128::from(*b), *bits, *signed) => {
             Some(sibling.clone())
         }

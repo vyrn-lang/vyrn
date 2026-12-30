@@ -147,8 +147,19 @@ Every number type states its width. There is no unsized `Int`.
 |---|---|
 | `Int8`, `Int16`, `Int32`, `Int64` | Signed two's complement. |
 | `UInt8`, `UInt16`, `UInt32`, `UInt64` | Unsigned. |
+| `Int<N>`, `UInt<N>` | The integer of `N` bits, where `N` is 8, 16, 32 or 64. `Int<64>` is `Int64`: one type with two spellings, and every message says `Int64`. |
 | `Float32`, `Float64` | IEEE-754. `Float32` rounds to single precision at every step. |
 | `Bool` | `true`, `false`. |
+
+A function takes an integer of any size with the size as its parameter (`examples/intsizes.vyrn`):
+
+```vyrn
+fn highBit<N: UInt32>(x: UInt<N>) -> Bool {
+    return x >> UInt<N>(N - 1) == 1
+}
+```
+
+`UInt<N>(x)` converts as `UInt8(x)` does. An `impl` for `UInt<N>` serves all four unsigned types. A literal of the type `UInt<N>` must fit 8 bits, the smallest size; `UInt<N>(300)` keeps the low bits.
 
 - Integer arithmetic wraps at the type's width, `Int64` included: `Int64` max plus one is `Int64` min.
 - A literal must fit its type, its sign included: `let x: Int8 = -128` is accepted, and `let b: UInt8 = -1` is refused.
@@ -156,7 +167,7 @@ Every number type states its width. There is no unsized `Int`.
 - Operands of `+ - * / %`, comparisons and bitwise operators share one type. Nothing widens by itself: `Int32 + Int64` is refused.
 - A conversion is a call named after the target type: `Int64(x)` widens or sign-extends, `UInt8(300)` wraps to `44`, `Int64(2.9)` truncates to `2`, `Float64(n)` converts.
 - Bitwise operators are `& | ^ ~ << >>` on integers. `>>` is arithmetic on a signed operand and logical on an unsigned one. `~` stays within the width. A shift amount outside `0` to width minus one traps, and a constant one is refused.
-- `x.clz()`, `x.ctz()` and `x.popcount()` count leading zeros, trailing zeros and set bits of an `Int32`, `UInt32`, `Int64` or `UInt64`, at the operand's type. Each is one wasm instruction. On zero, `clz` and `ctz` answer the width.
+- `x.clz()`, `x.ctz()` and `x.popcount()` count leading zeros, trailing zeros and set bits of an integer of any size, at the operand's type. Each is one wasm instruction at 32 and 64 bits, and two to four at 8 and 16. On zero, `clz` and `ctz` answer the width.
 - `x.sqrt()` is the correctly rounded square root of a `Float64` or `Float32`, one wasm instruction. [std/math](std.md#numbers) holds the other float functions.
 - `std/num`'s `float32Bits(x)` and `float64Bits(x)` give a float's IEEE-754 bits as the `UInt32` or `UInt64` of its width, and `float32FromBits(b)` and `float64FromBits(b)` read them back. Each is one wasm instruction and keeps every bit: a NaN's sign and payload, `-0.0` and the subnormals. `Float64(x)` of a `Float32` NaN gives a NaN whose payload is the engine's.
 - `print` and interpolation write the shortest text that reads back as the same float of its width: `0.1 + 0.2` prints `0.30000000000000004`, `1.0` prints `1.0`. From 10^16 up and below 10^-4 the text has an exponent, `1.0e-9`. `std/num`'s `toFixed(x, 2)` writes a chosen number of decimals.
@@ -206,7 +217,7 @@ A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(
 - `xs.length` is the element count.
 - `xs.push(v)` appends. `xs.pop()` answers `Option<T>`. `xs.swapRemove(i)` removes element `i` and moves the last one into its place. `xs.replace(i, v)` stores `v` at element `i` and answers the element it displaced, which the caller owns; an out-of-range `i` traps as `xs[i]` does.
 - `xs.reserve(n)` makes room for `n` more elements. `xs.append(ys)` consumes `ys` and moves its elements onto `xs`, so `ys` is dead afterwards; `xs.append(ys.copy())` keeps it, and `xs.append(xs)` is refused. `xs.copyFrom(ys)` releases the elements of `xs` and fills its buffer with copies of the elements of `ys`, so an element type `ys.copy()` refuses is refused. `xs.clear()` releases every element and keeps the buffer. Each works for every element type. `small.toArray()` copies a `SmallArray` out.
-- `for x in xs { .. }` visits each element. `for x in consume xs` takes each element as an owned value and leaves `xs` dead after the loop.
+- `for x in xs { .. }` visits each element. `for x in consume xs` takes each element as an owned value and leaves `xs` dead after the loop. Both hold for `Array<T>`, `Array<T, N>` and `SmallArray<T, N>`. A consuming loop that ends early releases the elements it did not reach.
 - `push` on a fixed `Array<T, N>` is refused, because its length is part of its type. `std/inline`'s `concat(a, b)` consumes two and answers an `Array<T, N + M>`, and `append(a, x)` an `Array<T, N + 1>`.
 
 A nested store writes through a field or an element: `r.a.b = v`, `xs[i] = v`, `xs[i].f = v` and `t.xs[k] = v` are legal, to any depth: `xs[i].f.g = v` and `xs[i].f.push(v)` too. An index runs once, also where the statement reads the place it stores to: `xs[next()].push(v)` and `xs[next()] += 1` call `next` once. The index runs first, then the argument, and then the push takes the array out of its place, so `ys[i].push(ys[0][0].copy())` reads the table it changes (`examples/pushorder.vyrn`). A user container's `atSet` answers its step wherever the step sits: `h.bag[0] = v`, `bs[0][0].f = v`.
@@ -898,7 +909,8 @@ The words are the ones a `fn` parameter's bound uses ([Function types](#function
 - A call of a `fn` parameter with no bound of its own counts what every function of that type in the program does. So `fn f(g: fn(Int64) -> Int64, n: Int64) -> Int64 effects trap { return g(n) }` is accepted in one program and refused in another. A bound on `g`, `g: fn(Int64) -> Int64 effects trap`, makes the clause hold in every program, and each call of `f` is then checked against it. A library should state the bound.
 - A generic function is checked at each type the program uses it with, and the first type that does more is reported.
 - A failed check, such as an index out of bounds, is no effect. `unbounded` is the effect of a loop with no bound and of recursion.
-- A method and an `export extern fn` take the clause too. A protocol's member and an `extern fn` do not.
+- A method, an `export extern fn` and a protocol's member take the clause too. An `extern fn` does not.
+- A protocol's member with the clause, `fn score(self) -> Int64 effects pure`, limits the member of every impl. An impl needs no clause of its own, and one it writes may allow less, never more. An impl that does more is refused at its own function: `` `Places.place` has effects of at most `alloc`, `trap`, `unbounded` in every impl, and `Loud.place` also has `write-output` ``.
 - A default argument runs at the call, so its effects are the caller's.
 - The clause is a limit on the body, not a promise a caller reads: a call, and a function value made from the function, have the effects the body has, also where the clause allows more.
 
@@ -927,7 +939,7 @@ fn redeem(t: consume Ticket) -> Int64 {
 - An index in a `modify` argument runs once, before the call, and is checked as in `xs[i] = v`. An element of a user type is the place its `atSet` gives. An entry of a map is no place, because the key may be missing: change a copy and store it with `m[k] = v`, or write `(m[k] ?? []).push(v)`. Neither is a byte of a `String`.
 - The words are erased before the program runs.
 
-`consume place` in an expression moves a value out of a binding or a field chain; the place is dead afterwards. `drop x` releases a value and ends the binding. `region { .. }` frees every allocation made inside it at its closing brace; storing a heap value made inside into a binding that outlives the region is refused. `region in a { .. }` takes every allocation made inside it from the allocator `a`, a value of a type that implements `std/places`' `Places`. [memory.md](memory.md) states when the compiler releases each value.
+`consume place` in an expression moves a value out of a binding or a field chain; the place is dead afterwards. `drop x` releases a value and ends the binding. `region { .. }` frees every allocation made inside it at its closing brace; storing a heap value made inside into a binding that outlives the region is refused. `region in a { .. }` takes every allocation made inside it from the allocator `a`, a value of a type that implements `std/places`' `Places`. In `region in a { .. } else { .. }` the `else` runs if the allocator has no room for a block, and finds every name from outside as it was before the region; the region may then assign an outside name, but not change one that owns heap in place, read it after that, pass one as a `modify` argument, move one, jump out, or have an effect other than allocating, trapping, looping and reading. [memory.md](memory.md) states when the compiler releases each value.
 
 ### Lambdas and closures
 

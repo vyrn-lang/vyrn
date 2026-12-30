@@ -322,25 +322,81 @@ static struct kernel* kernel(struct gpu* g, const uint8_t* code, size_t len, con
     return k->pipeline ? k : NULL;
 }
 
+/* What a buffer is for: the host writes it, the host reads it, or only the device uses it. */
+enum use { SENT, BACK, KEPT };
+
 struct room {
     VkBuffer buffer;
     VkDeviceMemory memory;
     uint8_t* at;
+    /* The bytes of a buffer that is ready, else 0. */
+    VkDeviceSize size;
+    enum use use;
 };
 
-/* What a buffer is for: the host writes it, the host reads it, or only the device uses it. */
-enum use { SENT, BACK, KEPT };
+/* Released buffers, the oldest first. A driver takes longer to make a buffer and to destroy
+   it than to run a small kernel, so the next run that needs one like it takes it over. */
+#define MOST_IDLE 32
+#define MOST_IDLE_BYTES ((VkDeviceSize)256 << 20)
+static struct idle {
+    struct gpu* on;
+    struct room room;
+} g_idle[MOST_IDLE];
+static uint32_t g_idle_count;
+static VkDeviceSize g_idle_bytes;
 
-/* A buffer of `len` bytes in the memory that serves `use` best. The caller releases what `r`
-   holds, also after a 0. */
-static int make_room(struct gpu* g, struct room* r, uint32_t len, enum use use) {
+static void destroy_room(struct gpu* g, struct room* r) {
+    /* A lost device may still use it. */
+    if (g->state > 0) {
+        g->vkDestroyBuffer(g->device, r->buffer, NULL);
+        g->vkFreeMemory(g->device, r->memory, NULL);
+    }
+    memset(r, 0, sizeof *r);
+}
+
+/* Takes row `i` of the released buffers out. */
+static struct idle unlist(uint32_t i) {
+    struct idle was = g_idle[i];
+    g_idle_bytes -= was.room.size;
+    memmove(&g_idle[i], &g_idle[i + 1], (--g_idle_count - i) * sizeof *g_idle);
+    return was;
+}
+
+static void destroy_oldest(void) {
+    struct idle old = unlist(0);
+    destroy_room(old.on, &old.room);
+}
+
+/* Releases what `r` holds, for a later run to take over. */
+static void free_room(struct gpu* g, struct room* r) {
+    if (g->state <= 0 || !r->size || r->size > MOST_IDLE_BYTES) {
+        destroy_room(g, r);
+        return;
+    }
+    while (g_idle_count == MOST_IDLE || g_idle_bytes + r->size > MOST_IDLE_BYTES) destroy_oldest();
+    g_idle_bytes += r->size;
+    g_idle[g_idle_count++] = (struct idle){g, *r};
+    memset(r, 0, sizeof *r);
+}
+
+/* Gives `r` a released buffer for `use` with at least `size` bytes and at most twice as
+   many; 0 where there is none. */
+static int take_over(struct gpu* g, struct room* r, VkDeviceSize size, enum use use) {
+    for (uint32_t i = g_idle_count; i-- > 0;) {
+        const struct room* old = &g_idle[i].room;
+        if (g_idle[i].on != g || old->use != use || old->size < size || old->size / 2 > size) continue;
+        *r = unlist(i).room;
+        return 1;
+    }
+    return 0;
+}
+
+/* A new buffer, as `make_room` gives it. */
+static int new_room(struct gpu* g, struct room* r, VkDeviceSize size, enum use use) {
     VkBufferCreateInfo info = {0};
     info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-    /* Vulkan has no empty buffer; the slots carry each array's length. A storage buffer's
-       size is whole words. */
-    info.size = ((VkDeviceSize)(len ? len : 4) + 3) & ~(VkDeviceSize)3;
+    info.size = size;
     info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    if (info.size > g->of.limits.maxStorageBufferRange) return 0;
     if (g->vkCreateBuffer(g->device, &info, NULL, &r->buffer) != VK_SUCCESS) return 0;
     VkMemoryRequirements needs;
     g->vkGetBufferMemoryRequirements(g->device, r->buffer, &needs);
@@ -360,23 +416,30 @@ static int make_room(struct gpu* g, struct room* r, uint32_t len, enum use use) 
                 continue;
             }
             if (g->vkBindBufferMemory(g->device, r->buffer, r->memory, 0) != VK_SUCCESS) return 0;
-            if (use == KEPT) return 1;
-            void* at;
-            if (g->vkMapMemory(g->device, r->memory, 0, VK_WHOLE_SIZE, 0, &at) != VK_SUCCESS) return 0;
+            void* at = NULL;
+            if (use != KEPT && g->vkMapMemory(g->device, r->memory, 0, VK_WHOLE_SIZE, 0, &at) != VK_SUCCESS) return 0;
             r->at = at;
+            r->size = size;
+            r->use = use;
             return 1;
         }
     }
     return 0;
 }
 
-/* Releases what `r` holds. A lost device may still use it. */
-static void free_room(struct gpu* g, struct room* r) {
-    if (g->state > 0) {
-        g->vkDestroyBuffer(g->device, r->buffer, NULL);
-        g->vkFreeMemory(g->device, r->memory, NULL);
-    }
-    memset(r, 0, sizeof *r);
+/* A buffer of at least `len` bytes in the memory that serves `use` best. Its bytes are
+   whatever was there. The caller releases what `r` holds, also after a 0. */
+static int make_room(struct gpu* g, struct room* r, uint32_t len, enum use use) {
+    /* Vulkan has no empty buffer; the slots carry each array's length. A storage buffer's
+       size is whole words. */
+    const VkDeviceSize size = ((VkDeviceSize)(len ? len : 4) + 3) & ~(VkDeviceSize)3;
+    if (size > g->of.limits.maxStorageBufferRange) return 0;
+    if (take_over(g, r, size, use) || new_room(g, r, size, use)) return 1;
+    /* The device may be full of released buffers. */
+    if (!g_idle_count) return 0;
+    while (g_idle_count) destroy_oldest();
+    destroy_room(g, r);
+    return new_room(g, r, size, use);
 }
 
 /* Starts recording what `submit` runs. */
@@ -630,9 +693,9 @@ int vyrn_gpu_home(const struct vyrn_gpu_span* span) {
     return back;
 }
 
-void vyrn_gpu_drop(uint64_t key) {
-    struct held* h = held(key);
-    if (h) forget(h);
+void vyrn_gpu_drop(uint64_t from, uint64_t end) {
+    for (uint32_t i = g_held_count; i-- > 0;)
+        if (g_held[i].key >= from && g_held[i].key < end) forget(&g_held[i]);
 }
 
 void vyrn_gpu_leave(uint32_t memory) {

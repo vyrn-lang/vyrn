@@ -28,12 +28,26 @@ This function multiplies two arrays element by element and adds up the products:
 | `Simd<Int32, 8>` | eight `Int32` |
 | `Simd<UInt8, 64>` | sixty-four `UInt8` |
 
-`Simd<T, N>` takes any number type, and its `N` numbers fill 16, 32 or 64 bytes. Integers have bit operators and no division. If you use one type often, give it a short name: `type Vec4 = Simd<Float32, 4>`.
+`Simd<T, N>` takes any number type, and its `N` numbers fill 16, 32 or 64 bytes. Integers have bit operators and no division.
 
-A comparison of two vectors returns a mask with one yes or no for each number. `anyTrue()` and `allTrue()` turn it into one answer, and `mask.select(a, b)` takes each number from `a` if the mask says yes, otherwise from `b`.
+If you use one type often, give it a short name: `type Vec4 = Simd<Float32, 4>`.
+
+A comparison of two vectors returns a mask with one yes or no for each number. `anyTrue()` and `allTrue()` turn it into one answer.
+
+`mask.select(a, b)` takes each number from the first vector if the mask says yes, otherwise from the second.
 
 Vectors work on all targets, including the browser. [std/simd](/docs/std/simd.html) lists the methods.
 
 ## Is it worth it {#measure}
 
-Write the plain loop first and find the slow part with the [profiler](/guide/profiling.html). Then compare both versions in a [benchmark](/tooling/testing.html#bench), with a few sizes. On one server, `dot` of 4,096 numbers took 1.28 ms as a plain loop, 0.34 ms with `dot<4>` and 0.16 ms with `dot<16>`, for 256 calls. A vector version is longer, and errors in its last few elements are easy to miss in tests.
+Write the plain loop first and find the slow part with the [profiler](/guide/profiling.html). Then compare both versions in a [benchmark](/tooling/testing.html#bench), with a few sizes.
+
+On one server, 256 calls of `dot` with 4,096 numbers took:
+
+| Version | Time |
+| --- | --- |
+| plain loop | 1.28 ms |
+| `dot<4>` | 0.34 ms |
+| `dot<16>` | 0.16 ms |
+
+A vector version is longer, and errors in its last few elements are easy to miss in tests.

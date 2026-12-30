@@ -1,0 +1,134 @@
+// A region with an `else`: where its memory runs out, what it changed is as before, and the
+// `else` runs.
+import { print } from "std/io"
+import { Bump, FreeLists, Places, units } from "std/places"
+
+type Row = { name: String, xs: Array<Int64> }
+
+fn page(n: Int64) -> String {
+    let mut out = ""
+    for i in 0..n { out = out + "<li>\{i}</li>" }
+    return out
+}
+
+/// The memory runs out many calls below the region.
+fn deep(n: Int64) -> Array<String> {
+    if n == 0 { return [page(3)] }
+    let mut rest = deep(n - 1)
+    rest.push("level \{n}")
+    return rest
+}
+
+fn changed(size: Int64) {
+    let mut m = Bump.of(units(20000))
+    let mut html = "old"
+    let mut n = 5
+    let mut some: Option<Int64> = None
+    let mut row = Row { name: "x" + "y", xs: [1] }
+    let mut list = [Row { name: "a" + "b", xs: [7, 8] }]
+    region in m {
+        html = page(size)
+        n += 1
+        some = Some(n)
+        let mut longer = list.copy()
+        longer.push(Row { name: "new \{n}", xs: [n] })
+        longer[0].name = "first"
+        list = longer
+        row = Row { name: "r\{n}", xs: [3, 4] }
+    } else {
+        html = "too many"
+    }
+    print("\{html.byteLength} \{n} \{some ?? 9} \{row.name} \{row.xs.length} \{list.length} \{list[0].name}")
+}
+
+/// One allocator, a new try on each turn.
+fn turns<A: Places>(m: consume A) {
+    let mut a = m
+    let mut done = 0
+    let mut total = 0
+    for i in 0..60 {
+        region in a {
+            let d = deep(i)
+            total += d.length
+            done += 1
+        } else { total += 1000 }
+    }
+    print("\{done} \{total}")
+}
+
+/// The inner region gives up alone; the outer one takes the inner one with it.
+fn nested(outer: Int64, inner: Int64, size: Int64, after: Int64) {
+    let mut a = Bump.of(units(outer))
+    let mut b = Bump.of(units(inner))
+    let mut said = "-"
+    region in a {
+        let mut within = "?"
+        let mut c = Bump.of(units(inner))
+        region in c { within = page(size) } else { within = "inner full" }
+        said = "\{within.byteLength} \{page(after).byteLength}"
+    } else { said = "outer full" }
+    region in b { said = said + "." } else { said = "none" }
+    print(said)
+}
+
+/// Each side of an `if`, and an inner `else`, reads a text no way there has assigned.
+fn sides(room: Int64, n: Int64) -> String {
+    let mut a = Bump.of(units(100000))
+    let mut text = "text"
+    region in a {
+        if n > 1 { text = text + " big" } else { text = text + " small" }
+    } else { text = "outer full" }
+    region in a {
+        let mut b = Bump.of(units(room))
+        region in b { text = text + page(n) } else { text = text + " and full" }
+    } else { text = "outer full" }
+    return text
+}
+
+/// A plain region inside one with an `else`, and a string of its arena.
+fn plain(n: Int64) -> Int64 {
+    let mut a = Bump.of(units(12000))
+    let mut size = 0
+    region in a {
+        for i in 0..4 {
+            region { size += "\{i} \{page(n)}".byteLength }
+        }
+    } else { size = -1 }
+    return size
+}
+
+/// Every way to read a value from outside the region, which the `else` reads again.
+fn read(name: consume Option<String>, list: consume Option<Array<String>>, n: Int64) -> String {
+    let mut a = Bump.of(units(4000))
+    let mut size = 0
+    region in a {
+        match name {
+            Some(text) => { size = text.byteLength },
+            None => {}
+        }
+        if let Some(texts) = list { size += texts.length }
+        let text = name ?? "none"
+        size += text.byteLength + page(n).byteLength
+    } else {
+        size = match list { Some(texts) => 0 - texts.length, None => 0 }
+    }
+    return "\{size} \{name ?? "none"}"
+}
+
+fn main() -> Int64 {
+    changed(10)
+    changed(1000)
+    changed(12)
+    turns(Bump.of(units(1500)))
+    turns(FreeLists.of(units(1500)))
+    nested(100000, 2000, 10, 10)
+    nested(100000, 2000, 200, 10)
+    nested(100000, 2000, 10, 3000)
+    nested(1000, 2000, 10, 10)
+    print("\{sides(1000, 1)}, \{sides(200, 9)}")
+    print("\{plain(5)} \{plain(300)} \{plain(6)}")
+    print(read(Some(page(1)), Some([page(1), page(2)]), 10))
+    print(read(Some(page(1)), Some([page(1), page(2)]), 3000))
+    print(read(None, None, 3000))
+    return 0
+}

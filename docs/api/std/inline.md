@@ -12,6 +12,15 @@ fn concat<T, N: UInt32, M: UInt32>(a: consume Array<T, N>, b: consume Array<T, M
 Moves the elements of `a`, then those of `b`, into one inline array.
 Neither is released: their elements live on in the result.
 
+## bounded
+
+```vyrn
+fn bounded<T, M: UInt32, N: UInt32>(items: consume Array<T, M>) -> BoundedArray<T, N>
+```
+
+Moves the elements of `items` into an array with room for `N`. More than `N` of them
+stop the program, as a push into a full one does.
+
 ## append
 
 ```vyrn

@@ -33,7 +33,7 @@ extern "C" {
     ) -> c_int;
     fn vyrn_gpu_send(span: *const Span) -> c_int;
     fn vyrn_gpu_home(span: *const Span) -> c_int;
-    fn vyrn_gpu_drop(key: u64);
+    fn vyrn_gpu_drop(from: u64, end: u64);
     fn vyrn_gpu_leave(memory: u32);
     fn vyrn_gpu_run_on(
         device: u32,
@@ -106,11 +106,11 @@ impl Held {
         span.is_some_and(|s| unsafe { vyrn_gpu_home(&s) != 0 })
     }
 
-    /// Forgets what the GPU holds of the bytes at `at`.
-    pub fn drop_at(&self, at: u32) {
+    /// Forgets each array the GPU holds whose bytes begin at `at` or above, and below `end`.
+    pub fn drop_from(&self, at: u32, end: u32) {
         let _one = one();
         // SAFETY: no pointer crosses.
-        unsafe { vyrn_gpu_drop(self.key(at)) }
+        unsafe { vyrn_gpu_drop(self.key(at), self.key(end)) }
     }
 }
 

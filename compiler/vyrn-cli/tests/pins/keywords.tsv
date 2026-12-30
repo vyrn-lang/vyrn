@@ -3,9 +3,9 @@ fn	Tok::Fn	1	3	2	6
 let	Tok::Let	1	7	0	8
 mut	Tok::Mut	1	3	0	4
 if	Tok::If	1	4	0	5
-else	Tok::Else	1	3	0	4
+else	Tok::Else	1	4	0	5
 while	Tok::While	1	1	0	2
-for	Tok::For	1	3	0	4
+for	Tok::For	1	4	0	5
 in	Tok::In	1	4	0	5
 drop	Tok::Drop	1	1	0	2
 protocol	Tok::Protocol	1	1	0	2
@@ -22,4 +22,4 @@ match	Tok::Match	1	1	0	2
 region	Tok::Region	1	1	0	2
 break	Tok::Break	1	1	0	2
 continue	Tok::Continue	1	1	0	2
-all		23	80	8	111
+all		23	82	8	113

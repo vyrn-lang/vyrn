@@ -1173,23 +1173,19 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
     // `vyrn check` refuses what the build would.
     let constant = |e: &Expr| -> Option<Rule> {
         use vyrn_frontend::checker::{int_literal_value, literal_value, misfit};
-        let sized = |e: &Expr| match resolved(e)? {
-            Type::IntN { bits, signed } => Some((bits, signed)),
-            _ => None,
+        let fault = |kind, v, e: &Expr| match resolved(e)? {
+            Type::IntN { bits, signed } => misfit(kind, v, bits, signed),
+            // Every size holds what 8 bits do.
+            ty => misfit(kind, v, 8, ty.open_int()?).map(|_| rule!(LiteralOpenMisfit, kind, v, ty)),
         };
         match e {
-            Expr::Int(n, _) => {
-                sized(e).and_then(|(b, s)| misfit("integer", literal_value(*n), b, s))
-            }
+            Expr::Int(n, _) => fault("integer", literal_value(*n), e),
             Expr::Unary {
                 op: vyrn_frontend::ast::UnOp::Neg,
                 expr,
                 ..
-            } if matches!(**expr, Expr::Int(_, _)) => {
-                let v = int_literal_value(e)?;
-                sized(e).and_then(|(b, s)| misfit("integer", v, b, s))
-            }
-            Expr::Byte(v, _) => sized(e).and_then(|(b, s)| misfit("byte", i128::from(*v), b, s)),
+            } if matches!(**expr, Expr::Int(_, _)) => fault("integer", int_literal_value(e)?, e),
+            Expr::Byte(v, _) => fault("byte", i128::from(*v), e),
             Expr::Binary {
                 op: BinOp::Match,
                 rhs,
@@ -1212,7 +1208,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
             Expr::Binary { lhs, rhs, .. } => {
                 [(lhs, rhs), (rhs, lhs)].into_iter().find_map(|(l, o)| {
                     let v = int_literal_value(l).filter(|_| resolved(l) == Some(Type::Int))?;
-                    sized(o).and_then(|(b, s)| misfit("integer", v, b, s))
+                    fault("integer", v, o)
                 })
             }
             Expr::ArrayLit { elems, .. } => {
@@ -1809,7 +1805,13 @@ fn seeded<'a>(
             let mut promises = Vec::new();
             for (k, p) in f.params.iter().enumerate() {
                 let atoms: Vec<_> = match atoms.next_if(|(j, _)| *j == k) {
-                    Some((_, atoms)) => atoms.into_iter().filter_map(|a| a.with(&param)).collect(),
+                    Some((_, atoms)) => (atoms.into_iter())
+                        .filter_map(|a| a.with(&param))
+                        .map(|mut a| {
+                            a.instance(&subst);
+                            a
+                        })
+                        .collect(),
                     None => Vec::new(),
                 };
                 let facts: Vec<_> = (facts.iter().filter(|r| r.param == k))
@@ -1871,6 +1873,9 @@ fn seeded<'a>(
                     &func,
                 )
                 .unwrap_or(None);
+                if let Some(e) = &mut b.body.ensures {
+                    e.instance(&subst);
+                }
                 let mut post = quantified(program, b.proto.types(), f);
                 b.instance(&mut post);
                 b.body.post = post;
@@ -2249,6 +2254,9 @@ struct Frame<'a> {
     /// projection declares `read self`, so no construct of its body is its
     /// receiver's last owner ([`Builder::takes_scrutinee`]).
     reading: Vec<Name>,
+    /// How many names there were where the innermost open region with an `else` began. The
+    /// `else` reads each of them, so no `match` in the region is its last owner.
+    outside: usize,
     /// How many `region`s enclose the statement. An arena buffer cannot
     /// grow, so an append inside one is the `concat` call.
     region: u32,
@@ -5679,9 +5687,18 @@ impl<'a> Builder<'a> {
                     self.stmt(open, out)?;
                 }
                 let arena = u32::from(open.is_none());
+                let undone = out
+                    .last()
+                    .is_some_and(|s| crate::attempts::opens(s).is_some());
+                let outside = match undone {
+                    true => self.body.names.len(),
+                    false => self.frame.outside,
+                };
+                let around = std::mem::replace(&mut self.frame.outside, outside);
                 self.frame.region += arena;
                 let r = self.block(body, out);
                 self.frame.region -= arena;
+                self.frame.outside = around;
                 r?;
                 if let Some(St::Block { memory, .. }) = out.last_mut() {
                     *memory = match open {
@@ -7179,7 +7196,8 @@ impl<'a> Builder<'a> {
             Takes::Last => info.releases && !info.borrow && !info.is_modify_param(),
             Takes::Part => self.owns(&info.ty),
         };
-        owned && info.heap && !self.frame.reading.contains(&n) && !self.kept_whole(&info.ty)
+        let read = self.frame.reading.contains(&n) || n.index() < self.frame.outside;
+        owned && info.heap && !read && !self.kept_whole(&info.ty)
     }
 
     /// Whether the construct took the temporary `t` it owns: the payloads
@@ -11708,10 +11726,11 @@ impl<'a> Builder<'a> {
         self.frame.after.extend(temps_to_drop);
         // `Int32(n)` and its siblings convert between scalars. The operand is
         // read above like any argument, so the keying and drains stay.
-        if let (Some(to), [(Arg::Val(v), _)]) = (
-            vyrn_frontend::types::numeric_conv_target(name),
-            vs.as_slice(),
-        ) {
+        let to = match vyrn_frontend::types::converts_open(name) {
+            true => ret.clone(),
+            false => vyrn_frontend::types::numeric_conv_target(name),
+        };
+        if let (Some(to), [(Arg::Val(v), _)]) = (to, vs.as_slice()) {
             return Ok(Rhs::Prim(Op::Conv(to), vec![v.clone()], ret));
         }
         // A method is a call after dispatch, and so is a role's row on a type
@@ -13630,6 +13649,7 @@ fn typed(
     let mut found = crate::typed::stores(top, &rules, seen);
     found.extend(crate::typed::loops(top, seen));
     found.extend(crate::lanes::refused(top));
+    found.extend(crate::attempts::refused(top));
     found.extend(crate::typed::copies(top, &own.proto));
     found.extend(crate::typed::logic_values(top, &|t| program.logic_type(t)));
     // One sentence per line: a declaration's predicate is also the body
@@ -14206,7 +14226,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     for (line, rule) in judged.bound_rules(i, &sources) {
                         say(&mut bounds, file(f, body), line, rule);
                     }
-                    for (line, rule) in judged.lane_rules(i, &sources) {
+                    for (line, rule) in judged.row_rules(i, &sources) {
                         say(&mut bounds, file(f, body), line, rule);
                     }
                 };
@@ -14225,6 +14245,17 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             // Each function that states its own effects, at its declaration: a generic
             // one once, by its first instance that does more.
             let mut told: HashSet<&str> = HashSet::new();
+            // The protocol's member whose clause `f` has.
+            let member = |f: &Function| {
+                program.impls.iter().find_map(|i| {
+                    let decl = program.protocols.iter().rfind(|d| d.name == i.protocol)?;
+                    let of = |m: &&vyrn_frontend::ast::MethodSig| {
+                        m.effects == f.effects && i.member(&m.name).is_some_and(|n| n == f.name)
+                    };
+                    let sig = decl.methods.iter().find(of)?;
+                    Some((decl.name.as_str(), sig.name.as_str()))
+                })
+            };
             let built = (states.iter().filter(|s| s.built().is_some())).zip(top);
             let served = (states.iter().filter(|s| s.answered().is_some())).zip(served_at);
             for (s, at) in built.chain(served) {
@@ -14234,7 +14265,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     continue;
                 }
                 let most = vyrn_frontend::effects::clause(&f.effects);
-                if let Some(rule) = judged.clause_rule(*at, &f.name, most, &sources) {
+                if let Some(rule) = judged.clause_rule(*at, &f.name, most, member(f), &sources) {
                     told.insert(&f.name);
                     say(&mut bounds, file(&f.module, &f.name), f.line, rule);
                 }
