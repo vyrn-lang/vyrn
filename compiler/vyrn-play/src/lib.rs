@@ -39,7 +39,7 @@ use vyrn_frontend::{analyze_judged, bodies, fmt, parser, prelude, prelude_docume
 use vyrn_frontend::{
     analyze_linked, inlay_hints, member_completions, member_context, resolve, scope_completions,
     semantic_tokens, string_context, string_literal_completions, type_hint_label, Analysis,
-    Completion, Resolution, SemKind, SemToken, SymbolKind,
+    Completion, Resolution, SemKind, SemToken, Symbol, SymbolKind,
 };
 
 thread_local! {
@@ -1116,6 +1116,105 @@ fn references_in(src: &str, project: &Project, line: usize, col: usize) -> Optio
     Some(out)
 }
 
+/// What stands above the lines of a text, in the order it is shown:
+/// `{"lenses":[[line, title, act, name, [line, col]]]}`. `act` is what a press does: `run`, `tests`,
+/// `test` of that name, `theorem`, or `references` of the name declared there. The place at
+/// the end is what it acts on: a theorem's first step, a declared name. Empty for a text
+/// that does not lex.
+#[no_mangle]
+pub extern "C" fn play_lenses(src_len: usize, project_len: usize) -> usize {
+    with_project(src_len, project_len, |src, project| {
+        let lenses: Vec<String> = (lenses_of(src, project).iter())
+            .map(|l| {
+                let [title, name] = [&l.title, &l.name].map(|s| json_str(s));
+                let (line, act, (to, col)) = (l.line, l.act, l.to);
+                format!("[{line},{title},\"{act}\",{name},[{to},{col}]]")
+            })
+            .collect();
+        format!("{{\"lenses\":[{}]}}", lenses.join(",")).into_bytes()
+    })
+}
+
+struct Lens {
+    line: usize,
+    title: String,
+    act: &'static str,
+    name: String,
+    to: (usize, usize),
+}
+
+fn lenses_of(src: &str, project: &Project) -> Vec<Lens> {
+    let Ok(tokens) = lexer::lex(src) else {
+        return Vec::new();
+    };
+    let program = parser::parse_accum(tokens).0;
+    let mut out = Vec::new();
+    let mut lens = |line, title: String, act, name: &str, to| {
+        let name = name.to_string();
+        out.push(Lens {
+            line,
+            title,
+            act,
+            name,
+            to,
+        });
+    };
+    if let Some(f) = program.functions.iter().find(|f| f.name == "main") {
+        lens(f.line, "\u{25b6} Run".into(), "run", "", (f.line, 1));
+    }
+    if let Some(first) = program.tests.first() {
+        let all = "\u{25b6} Run all tests".into();
+        lens(first.line, all, "tests", "", (first.line, 1));
+    }
+    for t in &program.tests {
+        let one = "\u{25b6} Run test".into();
+        lens(t.line, one, "test", &t.name, (t.line, 1));
+    }
+    let found = judged(src, project, &vyrn_lower::JUDGE);
+    for t in &found.theorems {
+        let own = found.goals.iter().filter(|g| g.case.starts_with(&t.name));
+        let steps = own.map(|g| (g.from.line, g.from.col));
+        let step = steps.filter(|at| at.0 >= t.line).min();
+        let to = step.unwrap_or((t.line, 1));
+        lens(t.line, t.title(src), "theorem", &t.name, to);
+    }
+    let own = |s: &&Symbol| {
+        let kind = matches!(s.kind, SymbolKind::Function | SymbolKind::Type);
+        kind && s.file.is_none() && s.col > 0 && s.name != "main"
+    };
+    let named: Vec<&Symbol> = found.symbols.iter().filter(own).collect();
+    let root = project.root();
+    let others: Vec<(&str, Analysis)> = (project.files.iter())
+        .filter(|(path, text)| {
+            let names = || named.iter().any(|s| text.contains(&s.name));
+            path != root && path.ends_with(".vyrn") && names()
+        })
+        .map(|(path, text)| {
+            let mut there = project.clone();
+            there.path = path.clone();
+            (path.as_str(), analysis(text, &there))
+        })
+        .collect();
+    for s in named {
+        let Some(target) = vyrn_frontend::target_at(&found, s.line, s.col) else {
+            continue;
+        };
+        let (target, names) = (target.from(root), [s.name.as_str()]);
+        let uses = std::iter::once((root, &found))
+            .chain(others.iter().map(|(path, a)| (*path, a)))
+            .flat_map(|(path, a)| vyrn_frontend::references_to(a, path, &target, &names))
+            .filter(|r| !r.write)
+            .count();
+        let title = match uses {
+            1 => "1 reference".to_string(),
+            n => format!("{n} references"),
+        };
+        lens(s.line, title, "references", &s.name, (s.line, s.col));
+    }
+    out.sort_by_key(|l| l.line);
+    out
+}
+
 /// What the compiler decided about a text, as `vyrn why` prints it:
 ///
 /// - `"functions"`: `{"name","line","rows":[{"line","verb","label","text"}]}`, each row
@@ -1134,16 +1233,17 @@ pub extern "C" fn play_why(src_len: usize, project_len: usize) -> usize {
     })
 }
 
-fn why_json(src: &str, project: &Project) -> String {
+/// The analysis of `src` with what `judge` says of it: its theorems, and what each line costs.
+fn judged(src: &str, project: &Project, judge: &vyrn_frontend::symbols::Judge) -> Analysis {
     let files = std::sync::Arc::new(project.resolver());
     let engine = engine(files.clone());
     let opts = options(Default::default());
-    let a = analyze_judged(
-        src,
-        Some((project.root(), &opts, &*files)),
-        Some(&*engine),
-        &vyrn_lower::JUDGE_ROWS,
-    );
+    let linked = Some((project.root(), &opts, &*files as _));
+    analyze_judged(src, linked, Some(&*engine), judge)
+}
+
+fn why_json(src: &str, project: &Project) -> String {
+    let a = judged(src, project, &vyrn_lower::JUDGE_ROWS);
     let list = |rows: Vec<String>| format!("[{}]", rows.join(","));
     let functions = a.cost.iter().map(|f| {
         let rows = f.lines.iter().map(|r| {
@@ -1942,6 +2042,38 @@ mod tests {
         assert_eq!(
             row("notes.md"),
             r#"{"kind":"","name":null,"icon":null,"editing":false"#
+        );
+    }
+
+    #[test]
+    fn a_lens_says_what_stands_on_its_line_and_what_a_press_does() {
+        let src = "import { twice } from \"./b\"\nimport { List, append, Nil, Cons } from \"std/logic\"\nfn one() -> Int64 {\n    return 1\n}\n\nfn main() -> Int64 {\n    return twice(one()) + one()\n}\n\ntheorem same<T>(xs: List<T>) where append(xs, Nil) == xs {\n    induction xs {\n        Nil => simp(append),\n        Cons(h, t), ih => simp(append, ih),\n    }\n}\n\ntest \"a\" {\n}\n\ntest \"b\" {\n}\n";
+        let b = "export fn twice(n: Int64) -> Int64 {\n    return n + 1\n}\n";
+        let mut project = Project {
+            path: "a.vyrn".into(),
+            files: vec![("a.vyrn".into(), src.into()), ("b.vyrn".into(), b.into())],
+        };
+        let said = |src: &str, project: &Project| -> Vec<String> {
+            (lenses_of(src, project).into_iter())
+                .map(|l| format!("{} {} [{} {}] {:?}", l.line, l.title, l.act, l.name, l.to))
+                .collect()
+        };
+        assert_eq!(
+            said(src, &project),
+            [
+                "3 2 references [references one] (3, 4)",
+                "7 \u{25b6} Run [run ] (7, 1)",
+                "11 \u{2713} proved [theorem same] (12, 5)",
+                "18 \u{25b6} Run all tests [tests ] (18, 1)",
+                "18 \u{25b6} Run test [test a] (18, 1)",
+                "21 \u{25b6} Run test [test b] (21, 1)",
+            ]
+        );
+        // The import and the call of the other tab.
+        project.path = "b.vyrn".into();
+        assert_eq!(
+            said(b, &project),
+            ["1 2 references [references twice] (1, 11)"]
         );
     }
 

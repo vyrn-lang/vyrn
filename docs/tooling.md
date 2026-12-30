@@ -1132,7 +1132,9 @@ local is typed and no import is linked, so completion after a `.` analyses the
 line with a placeholder member name, and signature help on an open call
 analyses the line with the call closed. The editor underlines each diagnostic
 `play_check` returns, its own span or, without a column, its line's text, and
-shows its sentence on hover. `play_files` says what each tab of the project is:
+shows its sentence on hover. `play_lenses` says what stands above a line, and what a
+press acts on: `main` and each test run, a function or a type lists its references, and
+a theorem's verdict shows its first goal. `play_files` says what each tab of the project is:
 its kind, the name of its language and its icon. The last `languages` entry of
 the nearest `vyrn.json` that names the tab decides, as for the compiler, else
 the extensions `editor/vscode/package.json` registers. A `vyrn` tab is checked

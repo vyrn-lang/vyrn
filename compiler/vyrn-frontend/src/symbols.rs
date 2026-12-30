@@ -234,6 +234,29 @@ pub struct TheoremNote {
     pub cited: usize,
 }
 
+impl TheoremNote {
+    /// What a lens above it says: proved or not, or an axiom, and how many later
+    /// theorems cite it. A law an impl's protocol proves for it stands at the
+    /// impl of `src`, by name.
+    pub fn title(&self, src: &str) -> String {
+        let state = match self.state {
+            TheoremState::Proved => "\u{2713} proved",
+            TheoremState::Refused => "\u{2717} not proved",
+            TheoremState::Axiom => "axiom, taken with no proof",
+        };
+        let line = src.lines().nth(self.line - 1).unwrap_or_default();
+        let of = match line.split_whitespace().any(|w| w == "theorem") {
+            true => String::new(),
+            false => format!(": {}", self.name.rsplit('.').next().unwrap_or_default()),
+        };
+        let cited = match self.cited {
+            0 => String::new(),
+            n => format!(" \u{b7} cited by {n}"),
+        };
+        format!("{state}{of}{cited}")
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TheoremState {
     Proved,

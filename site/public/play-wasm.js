@@ -266,6 +266,10 @@ function api(instance) {
       return take(wasm.play_rename(n, p, m, line, col));
     },
     // Every place that names what the cursor is on, by tab: `[line, col, endCol]`.
+    lenses(src, project) {
+      const [n, p] = put([src, JSON.stringify(project || {})]);
+      return take(wasm.play_lenses(n, p));
+    },
     main(src, project) {
       const [n, p] = put([src, JSON.stringify(project || {})]);
       return take(wasm.play_main(n, p));

@@ -9,6 +9,7 @@
     { "id": "sidebar", "group": "View", "label": "Show or hide the side bar", "keys": ["Ctrl+B"], "at": "" },
     { "id": "panel", "group": "View", "label": "Show or hide the panel", "keys": ["Ctrl+J"], "at": "" },
     { "id": "hints", "group": "View", "label": "Show or hide the types in the text", "keys": [], "at": "" },
+    { "id": "lenses", "group": "View", "label": "Show or hide the actions above the code", "keys": [], "at": "" },
     { "id": "costs", "group": "View", "label": "Show or hide what each line costs", "keys": [], "at": "" },
     { "id": "symbols", "group": "Go to", "label": "Go to a declaration of the file", "keys": ["Ctrl+Shift+O"], "at": "editor" },
     { "id": "definition", "group": "Go to", "label": "Go to the definition, also Ctrl+click", "keys": ["F12"], "at": "editor" },

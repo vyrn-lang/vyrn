@@ -959,11 +959,10 @@ fn handle_cost_lenses(server: &Server, params: serde_json::Value) -> Vec<serde_j
 }
 
 /// `vyrn/theoremLenses`: one `{ line, title, name }` per theorem of the document, `line`
-/// 0-based and `name` as `vyrn why --axioms` takes it: proved or not, or an axiom, and how many
-/// later theorems cite it. A law an impl's protocol proves for it stands at the impl, by name.
-/// Empty for a document another error refuses, whose theorems no check read.
+/// 0-based and `name` as `vyrn why --axioms` takes it
+/// ([`vyrn_frontend::symbols::TheoremNote::title`]). Empty for a document another error
+/// refuses, whose theorems no check read.
 fn handle_theorem_lenses(server: &Server, params: serde_json::Value) -> Vec<serde_json::Value> {
-    use vyrn_frontend::symbols::TheoremState;
     let uri = (params.pointer("/textDocument/uri"))
         .and_then(|v| v.as_str())
         .and_then(|u| Url::parse(u).ok());
@@ -974,30 +973,7 @@ fn handle_theorem_lenses(server: &Server, params: serde_json::Value) -> Vec<serd
         return Vec::new();
     };
     (analysis.theorems.iter())
-        .map(|t| {
-            let state = match t.state {
-                TheoremState::Proved => "\u{2713} proved",
-                TheoremState::Refused => "\u{2717} not proved",
-                TheoremState::Axiom => "axiom, taken with no proof",
-            };
-            let member = t.name.rsplit('.').next().unwrap_or_default();
-            let written =
-                (line_of_text(&src, t.line - 1).split_whitespace()).any(|w| w == "theorem");
-            let of = if written {
-                String::new()
-            } else {
-                format!(": {member}")
-            };
-            let cited = match t.cited {
-                0 => String::new(),
-                n => format!(" \u{b7} cited by {n}"),
-            };
-            serde_json::json!({
-                "line": t.line - 1,
-                "title": format!("{state}{of}{cited}"),
-                "name": t.name,
-            })
-        })
+        .map(|t| serde_json::json!({ "line": t.line - 1, "title": t.title(&src), "name": t.name }))
         .collect()
 }
 

@@ -115,6 +115,12 @@
 .idecrumbs { padding: 3px var(--s2); font: var(--t-key)/1.4 var(--mono); color: var(--muted); background: var(--paper); }
 .ide .editor { flex: 1 1 auto; min-height: 0; margin: 0; border: 0; }
 .ide .editor[hidden], .welcome[hidden], .diffpage[hidden] { display: none; }
+/* A line with lenses has a row above its text for them. */
+:is(.ed-lines, .ed-gutter) > .tall { padding-top: 1lh; }
+.ed-lenses > div { position: absolute; display: flex; height: 1lh; align-items: end; white-space: pre; }
+.ed-lenses button { min-height: 0; padding: 0 0 1px; border: 0; background: none; color: color-mix(in oklab, var(--muted) 85%, transparent); font: var(--t-key)/1.3 var(--sans); cursor: pointer; }
+.ed-lenses button:hover { color: var(--accent); }
+.ed-lenses button + button::before { content: "|"; margin: 0 7px; color: var(--rule); }
 .ide code-editor { position: absolute; inset: 0; padding: 6px 92px 40vh 0; }
 .ide .ed-gutter { display: block; min-width: 3rem; margin-right: 12px; padding-inline: 6px 10px; background: var(--paper); color: color-mix(in oklab, var(--muted) 65%, transparent); text-align: right; cursor: default; user-select: none; }
 .ide .ed-gutter span { position: relative; display: block; }

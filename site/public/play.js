@@ -141,6 +141,10 @@ export function mountPlay(root, opts = {}) {
     const types = hints.map(hint("type"));
     if (ide) ide.outline(host, symbols);
     host.show(src, { names: spans, hints: inOrder([...types, ...host.hints.filter((h) => h.cls !== "type" && h.cls !== "note")]) });
+    if (ide) {
+      const { lenses = [] } = await play.lenses(src, project()).catch(() => ({}));
+      host.show(src, { lenses: lenses.map(([line, title, act, name, to]) => ({ at: indexOf(src, line, 1), title, act, name, to: indexOf(src, ...to) })) });
+    }
     const said = host.value === src ? await whyOf(src) : null;
     if (!said) return;
     const lines = src.split("\n");
@@ -227,12 +231,14 @@ export function mountPlay(root, opts = {}) {
     return true;
   }
 
-  async function test() {
+  // Runs the tests of the file, or with `only`, the one of that name.
+  async function test(only) {
     if (!(await starts())) return;
     const src = srcHost().value;
     await refreshTests();
     const { tests } = tested;
     const states = [];
+    const one = tests.findIndex((t) => t.name === only);
     const show = () => {
       if (tested.src !== src) return;
       tested.states = states;
@@ -240,7 +246,7 @@ export function mountPlay(root, opts = {}) {
     };
     ide.showPane("tests");
     show();
-    runTests(src, project(), play, {
+    runTests(src, project(), play, one < 0 ? null : one, {
       tested: (k, failed) => {
         states[k] = failed;
         show();

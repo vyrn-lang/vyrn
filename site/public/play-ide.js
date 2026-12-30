@@ -93,7 +93,7 @@ export function mountIde(root, core) {
   let saveTimer = 0;
   // The files of `std/` a jump opened, by name: read-only tabs, in no project.
   const library = new Map();
-  const layout = Object.assign({ side: 248, panel: 200, split: 0.5, beside: false, palette: "", view: "files", sideOff: false, panelOff: false, hints: true, costs: false }, readLayout());
+  const layout = Object.assign({ side: 248, panel: 200, split: 0.5, beside: false, palette: "", view: "files", sideOff: false, panelOff: false, hints: true, lenses: true, costs: false }, readLayout());
 
   // The reader changed the project.
   function touch() {
@@ -494,6 +494,15 @@ export function mountIde(root, core) {
     else syncChrome();
   }
 
+  // Puts the caret on a step of a proof, whose goal the pane lists.
+  function goStep(ed, at) {
+    ed.focus();
+    pick(ed, at, at);
+    layout.panelOff = false;
+    applyLayout();
+    $('[data-play-ptab="why"]', root).click();
+  }
+
   function bindGroup(g) {
     const ed = g.input;
     g.intel = intelOf(ed, () => !isPage(g.active ?? WELCOME) && kindOf(g.active) === "vyrn", () => projectOf(g.active));
@@ -501,6 +510,14 @@ export function mountIde(root, core) {
     g.commands = { ...language, ...g.intel.commands };
     ed.language = () => editingOf(g.active);
     applyHints(ed);
+    ed.addEventListener("lens", ({ detail: { act, name, to } }) => {
+      focusedG = g;
+      if (act === "run") runBtn.click();
+      else if (act === "tests") test();
+      else if (act === "test") test(name);
+      else if (act === "theorem") goStep(ed, to);
+      else language.references(to);
+    });
     ed.addEventListener("focus", () => {
       focusedG = g;
       syncG(g);
@@ -597,7 +614,7 @@ export function mountIde(root, core) {
     if (tabs.length > 1) activateIn(focusedG, tabs[(tabs.indexOf(active) + by + tabs.length) % tabs.length]);
   };
   function applyHints(ed) {
-    ed.without = new Set([...(layout.hints ? [] : ["type", "move"]), ...(layout.costs ? [] : ["cost"])]);
+    ed.without = new Set([...(layout.hints ? [] : ["type", "move"]), ...(layout.lenses ? [] : ["lens"]), ...(layout.costs ? [] : ["cost"])]);
   }
   function toggleHints(which) {
     layout[which] = !layout[which];
@@ -636,6 +653,7 @@ export function mountIde(root, core) {
       applyLayout();
     },
     hints: () => toggleHints("hints"),
+    lenses: () => toggleHints("lenses"),
     costs: () => toggleHints("costs"),
     palette: () => palette(),
     symbols: () => palette(focusedG.symbols.map(([name, , line, col]) => [name, () => goSymbol(line, col)])),
