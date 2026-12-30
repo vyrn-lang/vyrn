@@ -58,7 +58,7 @@ int vyrn_gpu_send(const struct vyrn_gpu_span* span);
 int vyrn_gpu_home(const struct vyrn_gpu_span* span);
 
 /* Forgets what the device holds under `key`, if anything. */
-void vyrn_gpu_drop(uint64_t key);
+void vyrn_gpu_drop(uint64_t from, uint64_t end);
 
 /* Forgets what the device holds of the memory `memory`, the high half of its keys. */
 void vyrn_gpu_leave(uint32_t memory);

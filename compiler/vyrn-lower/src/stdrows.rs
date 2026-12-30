@@ -1041,7 +1041,8 @@ impl<'a> Enc<'a> {
                     }
                 }
             });
-            e.list(f.lanes.iter(), |e, l| {
+            e.list(f.bounded.iter(), |e, l| {
+                e.u(usize::from(l.rows == effects::Rows::Else));
                 e.u(l.line);
                 e.u(mask_of(l.own));
                 e.list(l.calls.iter(), |e, c| e.u(*c));
@@ -1279,8 +1280,12 @@ impl<'t> Dec<'t> {
             lambdas: self.list(Dec::u)?,
             calls: self.list(Dec::call)?,
             bounds: self.list(Dec::bound_fn)?,
-            lanes: self.list(|d| {
-                Some(effects::LaneLoop {
+            bounded: self.list(|d| {
+                Some(effects::Bounded {
+                    rows: match d.u()? {
+                        0 => effects::Rows::Turn,
+                        _ => effects::Rows::Else,
+                    },
                     line: d.u()?,
                     own: set_of(d.u()?),
                     calls: d.list(Dec::u)?,

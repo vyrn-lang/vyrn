@@ -5070,8 +5070,12 @@ impl<'a> Checker<'a> {
             let (line, want) = (*self.stmt_line.borrow(), Type::array(elem.clone()));
             return Err(cerr!(line, StateLiteralInline, name, found, want));
         }
+        // The copy a region with an `else` makes of a name of its own ([`crate::attempt`]) has
+        // no column, and the type of the name it copies.
+        let mut held = scope.iter().rev().filter_map(|f| f.get(name));
+        let at = held.find(|b| b.at.1 != 0).map_or(b.at, |b| b.at);
         let mut lets = self.array_lets.borrow_mut();
-        if let Some(l) = lets.iter_mut().find(|l| l.at == b.at) {
+        if let Some(l) = lets.iter_mut().find(|l| l.at == at) {
             l.grown.get_or_insert_with(|| Type::array(elem.clone()));
         }
         Ok(())

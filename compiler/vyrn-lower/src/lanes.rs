@@ -817,7 +817,7 @@ pub fn refused(b: &Body) -> Vec<Said> {
 
 /// The names no row binds and only rows of `body` use: the value an `if` or a `match` in it
 /// leaves, which its arms store.
-fn joins(b: &Body, body: &[St]) -> BTreeSet<Name> {
+pub(crate) fn joins(b: &Body, body: &[St]) -> BTreeSet<Name> {
     let uses = |ss: &[St]| {
         let mut out = HashMap::new();
         for (s, _) in rows(ss) {

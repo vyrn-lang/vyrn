@@ -208,6 +208,17 @@ export fn workers() -> Int64 {
     return n
 }
 
+/// `workers`, or 1 inside a region with an `else`: a full region leaves the functions here
+/// with their jobs still running.
+export to "std/turns" fn hands() -> Int64 {
+    let r = Int32(load32(regionWord()) & 4294967040)
+    // `std/places` lays out the block.
+    if r != 0 && load32(r + 56) != 0 {
+        return 1
+    }
+    return workers()
+}
+
 /// The elements of `xs` from `lo` up to `hi`.
 fn part<T>(xs: Array<T>, lo: Int64, hi: Int64) -> Array<T> {
     let mut out: Array<T> = []
@@ -231,7 +242,7 @@ export fn parRuns<T, B>(xs: Array<T>, size: Int64, work: fn(Array<T>) -> B effec
     out.reserve(runs)
     let mut ids: Array<Int32> = []
     let mut lo: Int64 = 0
-    while lo < xs.length && workers() > 1 && runs > 1 {
+    while lo < xs.length && hands() > 1 && runs > 1 {
         let saved = setAside()
         let id = start(xs, lo, min(lo + size, xs.length), work)
         putBack(saved, false)
@@ -256,7 +267,7 @@ export fn parRuns<T, B>(xs: Array<T>, size: Int64, work: fn(Array<T>) -> B effec
 /// The run length that gives each worker about four runs of `n` elements, so a
 /// slow run leaves the others work.
 fn share(n: Int64) -> Int64 {
-    return n / (workers() * 4) + 1
+    return n / (hands() * 4) + 1
 }
 
 fn min(a: Int64, b: Int64) -> Int64 {
@@ -278,7 +289,7 @@ fn each<T, R>(xs: Array<T>, f: fn(T) -> R effects alloc + trap + unbounded) -> A
 
 /// `f` of each element of `xs`, in order.
 export fn parMap<T, R>(xs: Array<T>, f: fn(T) -> R effects alloc + trap + unbounded) -> Array<R> {
-    if workers() == 1 {
+    if hands() == 1 {
         return each(xs, f)
     }
     let runs = parRuns(xs, share(xs.length), some -> each(some, f))
@@ -330,7 +341,7 @@ export type Pair<A, B> = { export first: A, export second: B }
 /// `a()` and `b()`, at the same time if the host has workers.
 export fn par<A, B>(a: fn() -> A effects alloc + trap + unbounded, b: fn() -> B effects alloc + trap + unbounded) -> Pair<A, B> {
     let mut id: Int32 = 0
-    if workers() > 1 {
+    if hands() > 1 {
         let saved = setAside()
         id = startJob(b)
         putBack(saved, false)

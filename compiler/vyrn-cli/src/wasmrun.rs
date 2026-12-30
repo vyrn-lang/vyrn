@@ -583,6 +583,8 @@ fn engine(gauge: Gauge) -> &'static Engine {
 
 fn config(gauge: Gauge) -> wasmtime::Config {
     let mut cfg = wasmtime::Config::new();
+    // For a region with an `else` (`Fn_::core_attempt` in vyrn-codegen).
+    cfg.wasm_exceptions(true);
     cfg.consume_fuel(gauge == Gauge::Fuel);
     cfg.epoch_interruption(matches!(gauge, Gauge::Debug | Gauge::Stop));
     cfg.guest_debug(gauge == Gauge::Debug);
@@ -1038,10 +1040,14 @@ fn link_gpu(linker: &mut wasmtime::Linker<Host>) -> wasmtime::Result<()> {
             },
         )?;
     }
-    linker.func_wrap(module, drop, |c: Caller<'_, Host>, at: i32| -> i32 {
-        c.data().x.gpu.drop_at(at as u32);
-        0
-    })?;
+    linker.func_wrap(
+        module,
+        drop,
+        |c: Caller<'_, Host>, at: i32, end: i32| -> i32 {
+            c.data().x.gpu.drop_from(at as u32, end as u32);
+            0
+        },
+    )?;
     Ok(())
 }
 

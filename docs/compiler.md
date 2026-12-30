@@ -865,6 +865,14 @@ The module's shape:
   `allocate` and `release` in a program that links the module. Each exit edge
   calls `close` with the word the region opened with. A `return` that releases
   the allocator closes the region first (`Fn_::core_drop`).
+- An `else` of such a region is a rewrite of the source tree
+  (`vyrn-frontend/src/attempt.rs`): the region changes copies of the outside
+  names, and stores them back at its end. `vyrn-lower/src/attempts.rs` and
+  `Judged::row_rules` refuse what the copies do not cover. A full buffer throws
+  the one wasm tag; `Fn_::core_attempt` catches it, restores the stack pointer
+  and the region word, ends the plain regions opened inside, tells the GPU host
+  to forget the arrays in the buffer, and frees the buffer. A module has the tag
+  and `try_table` only if it has such a region.
 - Function values: a waiting type's dispatcher (`World::waits_through`) takes
   and returns a frame as a waiting body does, and holds a block of its own
   with the tag and its target's frame while the target waits

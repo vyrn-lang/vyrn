@@ -12420,6 +12420,7 @@ fn typed(
     let mut found = crate::typed::stores(top, &rules, seen);
     found.extend(crate::typed::loops(top, seen));
     found.extend(crate::lanes::refused(top));
+    found.extend(crate::attempts::refused(top));
     found.extend(crate::typed::copies(top, &own.proto));
     found.extend(crate::typed::logic_values(top, &|t| program.logic_type(t)));
     // One sentence per line: a declaration's predicate is also the body
@@ -12994,7 +12995,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     for (line, rule) in judged.bound_rules(i, &sources) {
                         say(&mut bounds, file(f, body), line, rule);
                     }
-                    for (line, rule) in judged.lane_rules(i, &sources) {
+                    for (line, rule) in judged.row_rules(i, &sources) {
                         say(&mut bounds, file(f, body), line, rule);
                     }
                 };

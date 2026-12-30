@@ -1,0 +1,73 @@
+// Regions with an `else` in tasks that wait, inside each other, and full many calls deep.
+import { print } from "std/io"
+import { sleep, join } from "std/task"
+import { Bump, FreeLists, units } from "std/places"
+
+fn row(n: Int64) -> String {
+    let mut out = "row"
+    for i in 0..n {
+        out = out + " \{i}"
+    }
+    return out
+}
+
+fn waits(room: Int64) -> String {
+    let mut a = Bump.of(units(room))
+    let mut out = "before"
+    await sleep(1)
+    region in a {
+        out = out + row(20)
+    } else {
+        await sleep(1)
+        out = out + " full"
+    }
+    await sleep(1)
+    return out
+}
+
+fn nested(room: Int64) -> Int64 {
+    let mut outer = Bump.of(units(room))
+    let mut n = 0
+    let mut kept = ["a"]
+    region in outer {
+        let mut inner = FreeLists.of(units(100000))
+        region in inner {
+            for i in 0..200 {
+                let s = row(i % 9)
+                n += s.byteLength
+                kept.push(s)
+            }
+        }
+        region {
+            n += row(300).byteLength
+        }
+    } else {
+        n = -1
+    }
+    return n + kept.length
+}
+
+fn deep(n: Int64) -> String {
+    if n == 0 { return "" }
+    let s = row(n)
+    return deep(n - 1) + s
+}
+
+fn stack() -> Int64 {
+    let mut a = Bump.of(units(200000))
+    let mut n = 0
+    for i in 0..2000 {
+        region in a { n += deep(100).byteLength } else { n += 1 }
+    }
+    return n
+}
+
+fn main() -> Int64 {
+    let a = fork waits(100000)
+    let b = fork waits(300)
+    print(await join(a))
+    print(await join(b))
+    for r in [100, 2000, 5000, 20000, 110000, 1000000] { print(nested(r)) }
+    print(stack())
+    return 0
+}

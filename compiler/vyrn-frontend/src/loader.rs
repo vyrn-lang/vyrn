@@ -1605,6 +1605,14 @@ pub const PLACES_SPEC: &str = "std/places";
 /// `malloc` and `free` are in a program that links the module.
 pub const PLACES_PREFIX: &str = "places$";
 pub const PLACES_OPEN: &str = "places$open";
+/// [`PLACES_OPEN`] for a region with an `else`.
+pub const PLACES_OPEN_ELSE: &str = "places$openElse";
+/// The condition of the `if` that a region with an `else` is ([`crate::attempt`]).
+pub const PLACES_ATTEMPT: &str = "places$attempt";
+/// The empty `Option` of the type of its argument.
+pub const PLACES_UNSET: &str = "places$unset";
+/// Ends the region whose buffer it takes, with all that was allocated in it.
+pub const PLACES_ABANDON: &str = "places$abandon";
 pub const PLACES_CLOSE: &str = "places$close";
 pub const PLACES_ALLOCATE: &str = "places$allocate";
 pub const PLACES_RELEASE: &str = "places$release";
@@ -1791,10 +1799,19 @@ pub const RT_MODULES: &[RtModule] = &[
     RtModule {
         spec: PLACES_SPEC,
         prefix: PLACES_PREFIX,
-        desugared: &[PLACES_OPEN],
+        desugared: &[PLACES_OPEN, PLACES_OPEN_ELSE, PLACES_ATTEMPT, PLACES_UNSET],
         always: false,
         global: true,
-        entries: Entries::Named(&[PLACES_OPEN, PLACES_CLOSE, PLACES_ALLOCATE, PLACES_RELEASE]),
+        entries: Entries::Named(&[
+            PLACES_OPEN,
+            PLACES_OPEN_ELSE,
+            PLACES_ATTEMPT,
+            PLACES_UNSET,
+            PLACES_ABANDON,
+            PLACES_CLOSE,
+            PLACES_ALLOCATE,
+            PLACES_RELEASE,
+        ]),
     },
     // The backtracking search, in every program that holds a `=~` over a pattern no
     // DFA matches: the emitter calls its whole match by the reserved spelling.

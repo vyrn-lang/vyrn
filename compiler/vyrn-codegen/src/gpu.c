@@ -630,9 +630,9 @@ int vyrn_gpu_home(const struct vyrn_gpu_span* span) {
     return back;
 }
 
-void vyrn_gpu_drop(uint64_t key) {
-    struct held* h = held(key);
-    if (h) forget(h);
+void vyrn_gpu_drop(uint64_t from, uint64_t end) {
+    for (uint32_t i = g_held_count; i-- > 0;)
+        if (g_held[i].key >= from && g_held[i].key < end) forget(&g_held[i]);
 }
 
 void vyrn_gpu_leave(uint32_t memory) {

@@ -1,0 +1,64 @@
+// Threads and a device's arrays in a region with an `else`: a region that gives up leaves no job
+// running, and no array of its on the device.
+import { print } from "std/io"
+import { Bump, units } from "std/places"
+import { Cpu, Kernels } from "std/kernels"
+import { Gpu } from "std/gpu"
+import { parMap, parReduce } from "std/par"
+
+fn row(n: Int64) -> String {
+    let mut out = "row"
+    for i in 0..n { out = out + " \{i}" }
+    return out
+}
+
+fn mapped(room: Int64) -> Int64 {
+    let mut a = Bump.of(units(room))
+    let xs = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8]
+    let mut total = 0
+    region in a {
+        for s in parMap(xs, row) { total += s.byteLength }
+        total += parReduce(xs, 4, 0, (x, y) -> x + y)
+    } else { total = -1 }
+    // The jobs of this call are its own.
+    for s in parMap(xs, row) { total += s.byteLength }
+    return total
+}
+
+/// The second region's arrays lie where the first one's lay, and hold other numbers.
+fn kept<D: Kernels>(dev: D, room: Int64) -> Int64 {
+    let mut a = Bump.of(units(room))
+    let mut total = 0
+    for turn in 0..4 {
+        region in a {
+            let b = dev.keep(1000, i -> i + turn)
+            let c = dev.keep(1000, i -> b[i] * 2)
+            let d = dev.keep(1000 + turn % 2 * 20000, i -> i)
+            total += c[999] + d[10]
+        } else { total += 1000000 }
+    }
+    return total
+}
+
+fn lanes(room: Int64) -> Int64 {
+    let mut a = Bump.of(units(room))
+    let mut sum = 0
+    region in a {
+        let mut xs = [1, 2, 3, 4, 5, 6, 7, 8]
+        let mut names = ["", "", "", "", "", "", "", ""]
+        parallel i in Cpu.threads().lanes(xs.length) {
+            xs[i] = xs[i] * 10
+            names[i] = row(i)
+        }
+        for i in 0..8 { sum += xs[i] + names[i].byteLength }
+    } else { sum = -1 }
+    return sum
+}
+
+fn main() -> Int64 {
+    print("\{mapped(100000)} \{mapped(3000)} \{mapped(1000)}")
+    print("\{kept(Gpu.open() ?? Cpu.threads(), 60000)}")
+    print("\{kept(Cpu.threads(), 60000)}")
+    print("\{lanes(100000)} \{lanes(1000)}")
+    return 0
+}

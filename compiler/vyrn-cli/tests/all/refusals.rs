@@ -1353,6 +1353,30 @@ fn census() -> Vec<Row> {
             "a turn of this loop reads `row`, a name from before the loop for `rows` or a part of it, and other turns write elements of `rows`",
             Kernel::Elsewhere,
         ),
+        row(
+            "r406_a_change_in_place_in_a_region_with_an_else.vyrn",
+            "a region with an `else` changes no outside value in place through a call",
+            "a region with an `else` may not change `names` in place, because the `else` finds it as it was before the region",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r407_an_outside_value_taken_in_a_region_with_an_else.vyrn",
+            "a region with an `else` takes no value from outside it",
+            "a region with an `else` may not take `names` from outside it, because the `else` finds it as it was before the region",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r408_a_way_out_of_a_region_with_an_else.vyrn",
+            "a region with an `else` is left only at its end",
+            "`break` may not leave a region with an `else`: what the region changed is kept only where it ends",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r409_an_effect_of_a_region_with_an_else.vyrn",
+            "a region with an `else` has no effect that its `else` cannot undo",
+            "a `region` with an `else` may only do what the `else` can undo, and this one has `write-output`",
+            Kernel::Its,
+        ),
     ]
 }
 

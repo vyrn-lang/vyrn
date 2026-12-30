@@ -319,8 +319,55 @@ fn main() -> Int64 {
 }
 ```
 
-Each request has one million bytes at most. A request that needs more ends the
-program with `a region's allocator has no room for a block`.
+Each request has one million bytes at most. If one needs more, the program ends
+with `a region's allocator has no room for a block`.
+
+### Continue when a region is full
+
+Add an `else`, and the program goes on:
+
+```vyrn
+import { print } from "std/io"
+import { Bump, units } from "std/places"
+
+fn main() -> Int64 {
+    let mut memory = Bump.of(units(4000))
+    let mut names = ["Ada"]
+    region in memory {
+        for i in 0..1000 {
+            names.push("guest \{i}")
+        }
+    } else {
+        print("too many guests")
+    }
+    print("\{names.length}")
+    return 0
+}
+```
+
+This prints `too many guests` and `1`. If a block does not fit, the region stops
+where it is, its memory is freed, and the `else` runs. The `else` finds every
+variable from outside as it was before the region, so `names` has one name.
+
+To make that possible, the region works on a copy of each outside variable that
+it changes and also reads, and stores the copy back when it ends. Such a region
+can do less than others:
+
+- It may not print, write files, use the network, wait, or store to module
+  state, because an `else` cannot undo that. It may read files, the clock and
+  module state. Do the rest after the region.
+- It may not pass an outside variable to a `modify` parameter or move one. Copy
+  it in the region, change the copy, and assign it at the end:
+  `let mut changed = names.copy()`, then `names = changed`.
+- `return`, `?`, `break` and `continue` may not leave it. Set a variable, and
+  leave after the region.
+- Work given to `std/par` and `parallel` runs on one thread inside it.
+
+If a region without an `else` is full and stands inside one with an `else`, that
+outer `else` runs. Any other error, such as an index out of range, still ends the
+program.
+
+### Write your own allocator
 
 `std/places` has two allocators. `Bump` never reuses memory before the region
 ends. `FreeLists` uses freed blocks again. To write your own, implement
@@ -376,6 +423,11 @@ holds all of that memory.
   the region may use it.
 - The region may not hold an `await`.
 - The allocator's functions may not print, read files or have any other effect.
+- What an allocator allocates for itself comes from outside its own region. If
+  regions stand inside each other, that is the next region out, whose allocator
+  is asked too. If every `place` allocates, each region you add at least doubles
+  the work of the outermost one, so an allocator for nested regions should
+  allocate rarely or not at all, as `Bump` does.
 - A block costs more than one from the heap, because each asks your code. Use a
   region to limit memory or to keep one job's memory apart, not for speed.
 

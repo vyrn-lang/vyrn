@@ -1,0 +1,19 @@
+// The region takes a value from outside, which its `else` still has.
+
+import { Bump, units } from "std/places"
+
+fn count(names: consume Array<String>) -> Int64 {
+    return names.length
+}
+
+fn main() -> Int64 {
+    let mut memory = Bump.of(units(1000))
+    let mut names = ["Ada"]
+    let mut n = 0
+    region in memory {
+        n = count(names)
+    } else {
+        n = 1
+    }
+    return n + names.length
+}

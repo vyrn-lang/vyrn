@@ -1875,6 +1875,8 @@ fn wasm_engine() -> &'static wasmtime::Engine {
     static ENGINE: std::sync::OnceLock<wasmtime::Engine> = std::sync::OnceLock::new();
     ENGINE.get_or_init(|| {
         let mut cfg = wasmtime::Config::new();
+        // For a region with an `else` (`Fn_::core_attempt` in vyrn-codegen).
+        cfg.wasm_exceptions(true);
         // Fuel, not epochs: an epoch is wall-clock, and the same generator must
         // pass or fail on every machine.
         cfg.consume_fuel(true);

@@ -432,7 +432,7 @@ For = 'for' Binding 'in' (&('consume' ident) 'consume' +nostruct(Expr) / +nostru
 Parallel = &('parallel' ident 'in') 'parallel' Ident 'in' +nostruct(Expr) Block
 // A name, or the parts of a tuple or a record by name.
 Binding = &('(' / ident ('.' ident)* '{') PatAtom / Ident
-Region = 'region' ('in' +nostruct(Expr))? Block
+Region = 'region' ('in' +nostruct(Expr) Block ('else' Block)? / Block)
 Drop = 'drop' Ident ';'?
 Assign = &((ident / 'self') Store) (Ident / 'self') Store Expr ';'?
 Store = '=' / '+=' / '-=' / '*=' / '/=' / '%=' / '&=' / '|=' / '^=' / '<<=' / '>>='
