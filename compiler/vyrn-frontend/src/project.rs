@@ -892,6 +892,55 @@ fn subst_block(b: &mut Block, map: &HashMap<String, Expr>) {
         }
     };
     walk_block(b, &mut f);
+    crate::body_scope_descent!(StoreVisit, into_block, into_stmt, into_expr, mut);
+
+    /// A store's root is a name of the statement, not an expression.
+    struct Into<'a>(&'a HashMap<String, Expr>);
+
+    impl StoreVisit for Into<'_> {
+        const SCOPED: bool = false;
+        fn stmt(&mut self, s: &mut Stmt, _: &std::collections::HashSet<String>) {
+            if let Stmt::Assign { name, .. } | Stmt::Store { name, .. } = s {
+                if let Some((_, root, steps)) =
+                    (self.0.get(name)).and_then(crate::parser::place_steps)
+                {
+                    reroot(s, root, steps.into_iter().map(At::to_step));
+                }
+            }
+        }
+    }
+
+    into_block(b, &mut std::collections::HashSet::new(), &mut Into(map));
+}
+
+/// Makes the store `s` write below the place `steps` name from `root`.
+fn reroot(s: &mut Stmt, root: &str, steps: impl Iterator<Item = Step>) {
+    match s {
+        Stmt::Store { name, base, .. } => {
+            *name = root.to_string();
+            base.splice(..0, steps);
+        }
+        Stmt::Assign { name, .. } => {
+            *name = root.to_string();
+            let mut base: Vec<Step> = steps.collect();
+            let Some(leaf) = base.pop() else { return };
+            let Stmt::Assign {
+                name, value, line, ..
+            } = std::mem::replace(s, Stmt::expr(Expr::int(0)))
+            else {
+                unreachable!("matched just above")
+            };
+            *s = Stmt::Store {
+                id: Id::NEW,
+                name,
+                base,
+                leaf,
+                value,
+                line,
+            };
+        }
+        _ => {}
+    }
 }
 
 /// Applies `f` to every expression in `b`, each after its children, so a

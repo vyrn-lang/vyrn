@@ -605,6 +605,47 @@ fn main() -> Int64 { return 0 }
     }
 }
 
+/// A projection may write `self` before its `return`, whatever place the access site
+/// gives it: a container adds a missing key when it is written.
+#[test]
+fn a_projection_writes_self_before_its_return() {
+    let src = r#"import { print } from "std/io"
+type Bag = { keys: Array<String>, vals: Array<Array<String>>, writes: Int64 }
+fn find(b: Bag, k: String) -> Int64 { let mut i = 0
+    while i < b.keys.length && b.keys[i] != k { i += 1 }
+    return i }
+impl Index for Bag {
+    fn at(read self, k: String) -> read Array<String> { let i = find(self, k)
+        return self.vals[i] }
+}
+impl IndexStore for Bag {
+    fn atSet(modify self, k: String) -> modify Array<String> {
+        let i = find(self, k)
+        self.writes += 1
+        if i == self.keys.length { self.keys.push(k.copy())
+            self.vals.push([]) }
+        return self.vals[i]
+    }
+}
+type Shelf = { bags: Array<Bag> }
+fn grow(xs: modify Array<String>) -> Unit { xs.push("g".copy()) }
+fn main() -> Int64 {
+    let mut b = Bag { keys: [], vals: [], writes: 0 }
+    b["a"].push("1".copy())
+    grow(b["a"])
+    print("\{b["a"].length} \{b.writes}")
+    let mut s = Shelf { bags: [Bag { keys: [], vals: [], writes: 0 }] }
+    let i = 0
+    s.bags[i + 0]["q"].push("1".copy())
+    s.bags[i]["q"].push("2".copy())
+    s.bags[i]["r"] = []
+    print("\{s.bags[0]["q"].length} \{s.bags[0].writes} \{s.bags[0].keys.length}")
+    return 0
+}
+"#;
+    assert_eq!(leak_free("bag", src).join(" | "), "2 2 | 2 3 2");
+}
+
 /// A join that borrows is refused where a value is taken or its place written.
 #[test]
 fn a_default_that_reads_an_entry_is_not_taken() {
