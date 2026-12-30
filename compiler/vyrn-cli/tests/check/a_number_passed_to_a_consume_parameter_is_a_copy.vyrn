@@ -1,0 +1,10 @@
+fn keep<T>(v: consume T, w: consume T) -> Array<T> {
+    return [v, w]
+}
+fn main() -> Int64 {
+    let n = 7
+    let on = true
+    let xs = keep(n, n)
+    let ys = keep(on, on)
+    return n + xs.length + ys.length
+}

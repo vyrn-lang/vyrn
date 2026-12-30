@@ -45,8 +45,9 @@ not yield `st` releases it at the join. `xs = if c { xs.push(1) } else { xs }`
 hands `xs` back to itself and stays legal.
 
 A value that owns no heap (a number, a `Bool`, a record or union of them)
-copies on `let` and on assignment. It still moves into a `consume` parameter:
-a `consume` parameter always takes its argument, whatever the type.
+copies on `let` and on assignment. A record or a union still moves into a
+`consume` parameter, because a type may stand for a right that is used once. A
+number or a `Bool` is copied there, and `f(consume n)` gives it up.
 
 ## `.copy()` is the only way to have two
 

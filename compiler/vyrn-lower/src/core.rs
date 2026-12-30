@@ -6313,6 +6313,18 @@ impl<'a> Builder<'a> {
         self.read_val(cond, out)
     }
 
+    /// Whether the argument `a`, read as `v`, is a number or a `Bool`: a copy of one
+    /// is as good as the one it copies, so a `consume` parameter leaves the caller's,
+    /// as an element of a literal does. A written `consume n` gives it up.
+    fn copied_in(&self, a: &Expr, v: &Val) -> bool {
+        let Val::Name(n) = v else { return false };
+        let ty = &self.body.names[n.index()].ty;
+        let of = vyrn_frontend::types::represented(ty, self.proto.types());
+        (of.is_numeric() || *of == Type::Bool)
+            && !matches!(a, Expr::Consume { .. })
+            && self.proto.linear_kind(ty).is_none()
+    }
+
     /// The constant a read of a const parameter no binding shadows is.
     fn const_of(&self, e: &Expr) -> Option<Lit> {
         let Expr::Var { name, .. } = e else {
@@ -11541,9 +11553,14 @@ impl<'a> Builder<'a> {
                     temps_to_drop.push(t);
                 }
             }
+            let taken = *cap == Capability::Consume && kind.declared();
+            let cap = match taken && self.copied_in(a, &v) {
+                true => Capability::Read,
+                false => *cap,
+            };
             match forwards {
-                true => forwarded.push((Arg::Val(v), *cap)),
-                false => vs.push((Arg::Val(v), *cap)),
+                true => forwarded.push((Arg::Val(v), cap)),
+                false => vs.push((Arg::Val(v), cap)),
             }
         }
         if let (Some((mut place, at)), Some(a)) = (left, args.first()) {
