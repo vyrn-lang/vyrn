@@ -303,6 +303,7 @@ export function mountIde(root, core) {
   }
 
   const drawDiff = bindChanges(diffEl, () => parts, {
+    icon: (name) => ownIcon(name),
     go(name, line) {
       activateIn(gA, name);
       reveal(gA.input, line, 1, 1);
@@ -805,19 +806,18 @@ export function mountIde(root, core) {
   }
   const sendRight = (name) => sendTo(name, ensureSplit(), groups().find((g) => g.tabs.includes(name)) || null);
 
+  // The svg that the project gives the file `name` for an icon, or "".
+  const ownIcon = (name) => project.files.get(rows[name]?.icon) ?? "";
   const icons = new Map();
-  // The icon of the file `name` at the start of `el`: the one its package gives it, or the one its name has.
+  // The icon of the file `name` at the start of `el`.
   function paintIcon(el, name) {
-    const svg = project.files.get(rows[name]?.icon);
-    if (svg) {
-      el.dataset.ico = "file";
-      el.style.setProperty("--ico", `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);
-      el.querySelector("svg")?.remove();
-    } else if (parts && !el.querySelector("svg")) {
-      delete el.dataset.ico;
-      if (!icons.has(name)) icons.set(name, parts.iconHtml(name));
-      el.insertAdjacentHTML("afterbegin", icons.get(name));
-    }
+    if (!parts) return;
+    const own = ownIcon(name);
+    const key = JSON.stringify([name, own]);
+    if (!icons.has(key)) icons.set(key, parts.iconHtml(name, own));
+    delete el.dataset.ico;
+    el.querySelector(":scope > .icon")?.remove();
+    el.insertAdjacentHTML("afterbegin", icons.get(key));
   }
   // Puts the icon of the file `name` before what `el` says.
   function fileIcon(el, name) {
@@ -890,7 +890,7 @@ export function mountIde(root, core) {
     folders: () => [...project.folders],
     active: () => (project.files.has(focusedG.active) ? focusedG.active : null),
     changes: () => Object.fromEntries(marks),
-    icon: (row, name) => project.files.has(rows[name]?.icon) && paintIcon(row, name),
+    icons: () => Object.fromEntries([...project.files.keys()].map((name) => [name, ownIcon(name)]).filter(([, svg]) => svg)),
     open: (name) => {
       if (drag && drag.moved) return;
       activateIn(focusedG, name);

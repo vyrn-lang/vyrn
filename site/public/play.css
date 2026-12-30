@@ -263,7 +263,7 @@ button.whyrow:hover { background: color-mix(in oklab, var(--accent) 8%, transpar
 .filetree .files > [type="search"] { box-sizing: border-box; margin: 0 var(--s2) 6px; width: calc(100% - 2 * var(--s2)); }
 .filetree .files:not(:has([data-path])) > [type="search"] { display: none; }
 .filetree summary.dropinto { background: color-mix(in oklab, var(--accent) 18%, transparent); }
-.fileico > svg { width: 13px; height: 13px; margin-right: 6px; vertical-align: -2px; }
+.fileico > .icon { margin-right: 6px; vertical-align: -3px; }
 [data-play-pane="preview"] { padding: var(--s2); }
 .paneltabs .spacer { flex: 1 1 auto; }
 .ptab[hidden] { display: none; }

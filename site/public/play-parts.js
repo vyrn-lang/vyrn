@@ -44,8 +44,7 @@ export function bindTree(box, parts, ide) {
     const asked = field()?.value ?? "";
     const had = document.activeElement;
     const focus = had === field() ? "" : box.contains(had) ? had.closest("[data-path]")?.dataset.path : undefined;
-    box.innerHTML = parts().treeHtml(JSON.stringify({ files: ide.files(), folders: ide.folders(), shut: [...shut], changes: ide.changes(), current }));
-    for (const row of $$("button[data-path]", box)) ide.icon(row, row.dataset.path);
+    box.innerHTML = parts().treeHtml(JSON.stringify({ files: ide.files(), folders: ide.folders(), shut: [...shut], changes: ide.changes(), icons: ide.icons(), current }));
     field().value = asked;
     filterTree(field().parentElement, asked);
     if (focus !== undefined) (focus === "" ? field() : (rowOf(focus) ?? rowOf(current)))?.focus();
@@ -94,7 +93,8 @@ export function bindTree(box, parts, ide) {
   };
 }
 
-// Shows the changes of each of `files`, `{name, was, now}`, in `pane`. `ide.go(name, line)` opens a line, and
+// Shows the changes of each of `files`, `{name, was, now}`, in `pane`. `ide.icon(name)` is the svg of its own icon, or "".
+// `ide.go(name, line)` opens a line, and
 // `ide.restore(name, text)` gives a file another text. Those that are not `live` are a commit's, which nothing takes back.
 export function bindChanges(pane, parts, ide) {
   let files = [];
@@ -120,7 +120,7 @@ export function bindChanges(pane, parts, ide) {
     for (const { name, was = "", now = "" } of files) {
       const box = document.createElement("div");
       box.dataset.name = name;
-      box.innerHTML = parts().changesHtml(name, was, now, split, live);
+      box.innerHTML = parts().changesHtml(name, was, now, split, live, ide.icon(name));
       list.append(box);
     }
     if (!files.length) list.innerHTML = '<p class="cap dim">Nothing has changed here.</p>';
