@@ -369,7 +369,8 @@ pub(crate) fn add_callees(top: &Body, fns: &HashMap<&str, (FnId, &Function)>, ou
 /// `w`'s calls ([`World::callees`]). An entry is a function of a module
 /// [`Program::lazy`] does not name, an `extern` or `export extern` function,
 /// a function the emitter, a desugar or dispatch enters by its reserved
-/// spelling ([`vyrn_frontend::loader::called_by_name`], and every one of
+/// spelling ([`vyrn_frontend::loader::called_by_name`] but an impl method of a
+/// protocol the program declares, and every one of
 /// `std/runtime`; the run queue's only where the program [`World::waits`]), a
 /// function a `fn` value may be ([`checker::StoredFnEffects::every_source`]),
 /// and every row that is no function: a projection, a test, a bench, a
@@ -396,8 +397,20 @@ fn unreached_from(
     };
     let fns = program.functions.len();
     let queued = w.waits(program);
+    // A member of a protocol the program declares runs from a call alone: only a
+    // prelude protocol's is entered with no call that names it.
+    let declared: Vec<&str> = (program.protocols.iter())
+        .map(|p| p.name.as_str())
+        .filter(|p| {
+            vyrn_frontend::prelude::PROTOCOLS
+                .iter()
+                .all(|of| of.name != *p)
+        })
+        .collect();
+    let called =
+        |n: &str| (declared.iter()).any(|p| n.strip_prefix(p).is_some_and(|m| m.starts_with('$')));
     let reserved = |n: &str| {
-        (n.starts_with(RUNTIME_PREFIX) || vyrn_frontend::loader::called_by_name(n))
+        (n.starts_with(RUNTIME_PREFIX) || (vyrn_frontend::loader::called_by_name(n) && !called(n)))
             && (queued || !n.starts_with(TASK_PREFIX))
     };
     let gen = |f: &Function| f.is_gen && program.lazy.is_some();
