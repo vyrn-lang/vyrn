@@ -524,3 +524,29 @@ fn a_default_that_reads_an_entry_is_not_taken() {
         "a value one edge takes and the other reads: {text}"
     );
 }
+
+/// The hint of a write under a borrow names a place the program can write: a value
+/// with cases has no field, so a part of a payload is spelled through its binder.
+#[test]
+fn a_hint_spells_a_payload_through_its_binder() {
+    let hint = |arm: &str| {
+        let src = format!(
+            "type P = {{ a: String, b: Array<String> }}\ntype Box = {{ p: P, s: String }}\n\
+             type Nope = {{ z: Int64 }}\ntype W = Box | Nope\n\n\
+             fn mk(n: Int64) -> W {{\n    return Nope {{ z: n }}\n}}\n\n\
+             fn main() -> Int64 {{\n    let mut w = mk(1)\n    let r = match w {{\n        \
+             Box(p, s) => {arm},\n        Nope(_) => \"lit\",\n    }}\n    w = mk(2)\n    \
+             return r.byteLength\n}}\n"
+        );
+        let (_dir, path) = write("hint", &src);
+        let out = vyrn().arg("check").arg(&path).output().expect("vyrn check");
+        norm(&out.stderr) + &norm(&out.stdout)
+    };
+    for (arm, says) in [("p.a", "p.a"), ("p.b[0]", "p.b[0]"), ("s", "s")] {
+        let text = hint(arm);
+        assert!(
+            text.contains(&format!("fix: `{says}.copy()` on line ")),
+            "{text}"
+        );
+    }
+}
