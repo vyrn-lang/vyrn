@@ -1913,7 +1913,6 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             routed("env$env", "runtime$envV", None),
             routed("crypto$randomBytes", "runtime$randomBytesV", None),
             routed("printError", "runtime$printErrorV", None),
-            routed("logText", "runtime$logTextV", None),
             routed("fs$writeFile", "runtime$writeFileV", None),
             routed("fs$writeFileBytes", "runtime$writeFileBytesV", None),
             routed("fs$appendFile", "runtime$appendFileV", None),

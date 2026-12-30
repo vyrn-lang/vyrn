@@ -571,10 +571,6 @@ pub struct Program {
     /// Where the clauses write a word ([`crate::core::check::word`]), by `(line, col)`:
     /// an editor takes none of them for a declared function's name.
     pub words: Vec<(usize, usize)>,
-    /// The logging threshold ordinal; a log call below it is dropped at compile
-    /// time. [`DEFAULT_LOG_LEVEL`] without a `logging` block.
-    pub log_level: usize,
-    pub log_sink: LogSink,
     /// Kept out of `functions`, so a shipped binary contains no tests and the
     /// string pool and regex collection skip them. See [`NamedBlock`].
     pub tests: Vec<NamedBlock>,
@@ -802,19 +798,6 @@ pub struct TacticArm {
     pub to: crate::gen::Pos,
 }
 
-/// A logging destination.
-#[derive(Debug, Clone, PartialEq)]
-pub enum LogSink {
-    /// The default: keeps logs off the program's stdout.
-    Stderr,
-    Stdout,
-    /// Truncated and opened for writing at program start.
-    File(String),
-}
-
-/// `Info`: `trace` and `debug` are dropped unless a `logging` block lowers it.
-pub const DEFAULT_LOG_LEVEL: usize = 2;
-
 /// The call a tagged template's hole desugars to: it boxes a scalar as a `Value`, and
 /// any other type as what its `Show` renders.
 pub const TAG_VALUE: &str = "@value";
@@ -880,15 +863,6 @@ impl Quote {
 /// makes. The link renames a user's own type of the name apart.
 pub fn is_gen_handle(name: &str) -> bool {
     matches!(name, "Code" | "Name")
-}
-
-/// The five words a `logging` block's `level` takes, lowest first. The index is the
-/// number `std/log`'s `logLevel()` gives.
-pub const LOG_LEVELS: [&str; 5] = ["trace", "debug", "info", "warn", "error"];
-
-/// Returns the ordinal of a log-level name, or `None` for an unknown name.
-pub fn log_level_ordinal(name: &str) -> Option<usize> {
-    LOG_LEVELS.iter().position(|l| *l == name)
 }
 
 /// A top-level module-state binding: `let [mut] name [: Type] = init`. It lives
@@ -1801,7 +1775,7 @@ pub struct Function {
     /// `gen fn`: an ordinary function that may also be an `import .. from
     /// gen(args)` target, run by the loader at compile time. The checker holds
     /// it and its transitive callees to comptime purity: no `extern`, module
-    /// state, `writeFile`, `readLine`, `args` or logging sinks.
+    /// state, `writeFile`, `readLine`, or `args`.
     pub is_gen: bool,
     /// `mut fn`: declares that the function changes state. Nothing checks it.
     /// Reflected as `FnInfo.mutates`, which `std/graphql` reads as Query versus

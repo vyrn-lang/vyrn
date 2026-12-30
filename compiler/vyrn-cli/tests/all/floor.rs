@@ -450,39 +450,28 @@ fn a_library_function_nothing_calls_is_no_capability() {
     assert!(err.contains("it reaches the filesystem"), "{err}");
 }
 
-/// The sink is a declaration and no effect set holds it, so the pass decides it
-/// inside the load, before the check, with every declaration row.
+/// A sink is a value, so a page that logs is refused a file only where it makes
+/// a `LogFile`.
 #[test]
-fn the_log_sink_is_a_declaration_the_judgment_does_not_clear() {
+fn a_page_logs_to_any_sink_but_a_file() {
+    const MANIFEST: &str = "{ \"name\": \"p\", \"artifacts\": { \
+         \"app\": { \"entry\": \"boot.vyrn\", \"target\": \"browser\" } } }\n";
+    let page = |sink: &str| {
+        format!(
+            "import {{ logger, setLogging, Info, Stdout, LogFile }} from \"std/log\"\n\n\
+             fn main() -> Int64 {{\n    setLogging(Info, {sink})\n    \
+             logger(\"page\").info(\"up\")\n    return 0\n}}\n"
+        )
+    };
     let dir = scratch("logsink");
-    write(
-        &dir,
-        "client/boot.vyrn",
-        "logging { sink: file(\"app.log\") }\n\nfn main() -> Int64 {\n    \
-         info(\"up\")\n    return 0\n}\n",
-    );
-    write(
-        &dir,
-        "vyrn.json",
-        "{ \"name\": \"p\", \"artifacts\": {           \"app\": { \"entry\": \"client/boot.vyrn\", \"target\": \"browser\" } } }\n",
-    );
-    let entry = dir.join("client/boot.vyrn");
-    let (ok, judged) = check(&entry);
-    assert!(!ok, "a page cannot write a log file:\n{judged}");
-    assert!(
-        judged.contains("logging { sink: file(\"app.log\") }"),
-        "{judged}"
-    );
-    let out = vyrn()
-        .env("VYRN_NO_JUDGE", "1")
-        .arg("check")
-        .arg(&entry)
-        .output()
-        .expect("run check");
-    let pass =
-        String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
-    assert!(!out.status.success(), "{pass}");
-    assert_eq!(judged, pass, "the judgment touched a declaration");
+    write(&dir, "vyrn.json", MANIFEST);
+    write(&dir, "boot.vyrn", &page("Stdout"));
+    let (ok, err) = check(&dir.join("boot.vyrn"));
+    assert!(ok, "the page makes no `LogFile`:\n{err}");
+    write(&dir, "boot.vyrn", &page("LogFile { path: \"app.log\" }"));
+    let (ok, err) = check(&dir.join("boot.vyrn"));
+    assert!(!ok, "a page has no files:\n{err}");
+    assert!(err.contains("it reaches the filesystem"), "{err}");
 }
 
 /// The fence reads only the `gen` column of `effects.rs`, so `VYRN_NO_JUDGE=1`

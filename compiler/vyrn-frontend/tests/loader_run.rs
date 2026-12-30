@@ -881,17 +881,6 @@ fn main() -> Int64 {
     }
 
     #[test]
-    fn non_root_logging_config_is_an_error() {
-        let lib = "logging { level: trace } export fn f() -> Int64 { return 1 }";
-        let root = "import { f } from \"./lib\" fn main() -> Int64 { return f() }";
-        let e = load_err(root, &[("lib.vyrn", lib)]);
-        assert!(
-            e.contains("only the root module may configure `logging"),
-            "{e}"
-        );
-    }
-
-    #[test]
     fn non_root_module_state_is_legal_via_accessors() {
         // Any module may have a top-level `let`; other modules reach it through exported
         // accessors.

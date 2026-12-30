@@ -967,8 +967,6 @@ fn build(
         theorem_imports: Default::default(),
         logic: None,
         instance_state: std::sync::Arc::default(),
-        log_level: DEFAULT_LOG_LEVEL,
-        log_sink: LogSink::Stderr,
         // The loader fills this once every module is linked.
         keyed: false,
         words: Vec::new(),
@@ -1654,7 +1652,6 @@ impl<'a> Build<'a> {
                 f.export_to = export_to;
                 program.functions.push(f);
             }
-            _ if self.at_word("logging") => self.logging_config(program),
             _ if self.at_word("theorem") => {
                 let mut t = self.theorem(doc);
                 t.exported = exported;
@@ -2370,25 +2367,6 @@ impl<'a> Build<'a> {
         )
     }
 
-    /// `logging { level: <name>, sink: <dest> }`, each field optional.
-    fn logging_config(&mut self, program: &mut Program) {
-        self.at += 1;
-        self.eat(&Tok::LBrace);
-        while !self.eat(&Tok::RBrace) {
-            let key = self.ident();
-            self.eat(&Tok::Colon);
-            match key.as_str() {
-                "level" => {
-                    let name = self.ident();
-                    program.log_level = log_level_ordinal(&name)
-                        .unwrap_or_else(|| unreachable!("the grammar names each level"));
-                }
-                _ => program.log_sink = self.log_sink(),
-            }
-            self.eat(&Tok::Comma);
-        }
-    }
-
     /// `theorem name<T>(params) where claim { tactics }`.
     fn theorem(&mut self, doc: Option<String>) -> Theorem {
         let line = self.line();
@@ -2535,20 +2513,6 @@ impl<'a> Build<'a> {
             }
         }
         out
-    }
-
-    fn log_sink(&mut self) -> LogSink {
-        let name = self.ident();
-        match name.as_str() {
-            "stderr" => LogSink::Stderr,
-            "stdout" => LogSink::Stdout,
-            _ => {
-                self.eat(&Tok::LParen);
-                let path = self.plain_str();
-                self.eat(&Tok::RParen);
-                LogSink::File(path)
-            }
-        }
     }
 
     /// `import { a, b } from "path"`; `from` is contextual. `import type { .. }`
@@ -5206,7 +5170,6 @@ mod tests {
             &["protocol P { ", " }"],
             &["contract C { ", " }"],
             &["contract C { fn m(", ") }"],
-            &["logging { ", " }"],
             &["import { ", " } from \"x\""],
             &["import { a } from ", ""],
             &["import * as a from ", "(1)"],

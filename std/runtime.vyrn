@@ -11,7 +11,7 @@
 
 import {
     load8, load32, load64, store8, store32, store64, copy, fill, memorySize, grow, heapBase, trap,
-    addr, adopt, load32At, load64At, store32At, store64At, ioTable, logFd, utf8Table, site,
+    addr, adopt, load32At, load64At, store32At, store64At, ioTable, utf8Table, site,
     procExit,
     fdWrite, fdRead, fdClose, pathOpen, pathRename, pathCreateDirectory, pathRemoveDirectory,
     pathUnlinkFile, pathFilestatGet, fdSync, fdPrestatGet, argsSizesGet, argsGet,
@@ -1195,12 +1195,6 @@ export fn printErrorV(line: String) {
     store8(out + 16 + n, '\n')
     writeAll(2, out + 16, n + 1)
     free(out)
-}
-
-/// `logText` of `std/log`: the bytes of `text` in one write to the log's sink.
-export fn logTextV(text: String) {
-    let s = addr(text)
-    writeAll(logFd(), s + 16, Int32(load64At(s, "Array.len")))
 }
 
 /// `env_get`: the value of the entry `key` names (`key` ends in its own `=`),

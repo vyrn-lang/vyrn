@@ -1,5 +1,5 @@
 // a logger and a level below the threshold
-// A level below the build's threshold evaluates both operands and writes
-// nothing; one above it writes the line.
+// A call below the lowest level evaluates both operands and writes nothing;
+// one above it writes the line.
 import { logger } from "std/log"
 fn vyrnTestMain() -> Int64 { let log = logger("shape") let n = 3 log.debug("n is \{n}") log.warn("n is \{n}") return 0 }

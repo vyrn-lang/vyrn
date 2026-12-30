@@ -390,8 +390,6 @@ struct Recognizer<'t> {
     /// The contract running and its members so far.
     contract: &'t str,
     members: Vec<Member<'t>>,
-    /// Whether the file has a `logging` block already.
-    saw_logging: bool,
 }
 
 /// The token a split `>>` leaves.
@@ -438,7 +436,6 @@ impl<'t> Recognizer<'t> {
             whole: false,
             contract: "",
             members: Vec::new(),
-            saw_logging: false,
         }
     }
 
@@ -832,13 +829,6 @@ impl<'t> Recognizer<'t> {
                         let at = (first.line, first.col);
                         self.refuse(at, |_| rule!(InlineWhereBase, name))?;
                     }
-                }
-            }
-            Hook::LogHead => {
-                if std::mem::replace(&mut self.saw_logging, true) {
-                    // The refused word is the declaration's first token: recovery skips it.
-                    self.cur = start;
-                    self.refuse((first.line, first.col), |_| Rule::DuplicateLogging {})?;
                 }
             }
             Hook::DeclName | Hook::ImportName => {

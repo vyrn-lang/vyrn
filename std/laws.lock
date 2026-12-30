@@ -401,8 +401,7 @@ kerneltests	floatKernels
 kerneltests	subnormalKernels
 live	sse
 live	ws
-log	logLevel
-log	logText
+log	setLogging
 log	logger
 logic	append
 logic	reverse
@@ -476,7 +475,6 @@ mem	load64At
 mem	store32At
 mem	store64At
 mem	ioTable
-mem	logFd
 mem	utf8Table
 mem	trap
 mem	fdWrite
@@ -665,7 +663,6 @@ runtime	strOf
 runtime	writeAll
 runtime	printStr
 runtime	printErrorV
-runtime	logTextV
 runtime	envGet
 runtime	exitV
 runtime	exited

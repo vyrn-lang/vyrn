@@ -48,7 +48,6 @@ pub enum Hook {
     CLet,
     CFn,
     TypeDecl,
-    LogHead,
     SkimBody,
     TestBody,
     OwnBody,
@@ -143,7 +142,6 @@ impl Recognizer<'_> {
             || me.eat(&Tok::Import)
             || me.eat(&Tok::Export)
             || me.eat(&Tok::Let)
-            || me.word("logging")
             || ({
                 let p0 = me.save();
                 (me.eat(&Tok::Mut)
@@ -460,7 +458,6 @@ impl Recognizer<'_> {
             || me._test()?
             || me._bench()?
             || me._theorem()?
-            || me._logging()?
             || ({ me.skip((me.here().0, me.here().1), |me| rule!(TopLevelExpected, found = me.found())); true });
         Ok(hit)
     }
@@ -1470,99 +1467,6 @@ impl Recognizer<'_> {
                 && (({ loop { if (matches!(me.peek(), Tok::Comma) || matches!(me.peek(), Tok::RBrace)) { break; } let p = me.cur; if !me._tac_item()? { me.refuse((me.here().0, me.here().1), |me| rule!(TacticExpected, found = me.found()))?; } if me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?)))
             || { me.back(p0); false }
         });
-        Ok(hit)
-    }
-
-    fn _log_head(&mut self) -> R {
-        let me = self;
-        let open = me.mark();
-        let start = me.cur;
-        let hit = me.word("logging");
-        if hit {
-            me.closed(Hook::LogHead, open, start)?;
-        }
-        Ok(hit)
-    }
-
-    fn _logging(&mut self) -> R {
-        let me = self;
-        let hit = ({
-            let p0 = me.save();
-            (me._log_head()?
-                && (me.eat(&Tok::LBrace) || (me.committed(p0) && me.expected("LBrace")?))
-                && ((
-                me._alone()?
-                || ({ loop { let p = me.cur; if matches!(me.peek(), Tok::RBrace) { break; } if !me._log_field()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true })
-            ) || (me.committed(p0) && me.expected("\"\"")?))
-                && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?)))
-            || { me.back(p0); false }
-        });
-        Ok(hit)
-    }
-
-    fn _log_field(&mut self) -> R {
-        let me = self;
-        let hit = ({
-                let p0 = me.save();
-                (({ let from = me.cur; me.word("level") && ({ let l_k = Capture { from, to: me.cur };
-                    (me.eat(&Tok::Colon) || (me.committed(p0) && me.expected("Colon")?))
-                    && (me._log_level(l_k)? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)) }) }))
-                || { me.back(p0); false }
-            })
-            || ({
-                let p0 = me.save();
-                (({ let from = me.cur; me.word("sink") && ({ let l_k = Capture { from, to: me.cur };
-                    (me.eat(&Tok::Colon) || (me.committed(p0) && me.expected("Colon")?))
-                    && (me._sink()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)) }) }))
-                || { me.back(p0); false }
-            })
-            || ({
-                let p0 = me.save();
-                (({ let from = me.cur; me._ident()? && ({ let l_k = Capture { from, to: me.cur };
-                    (me.eat(&Tok::Colon) || (me.committed(p0) && me.expected("Colon")?))
-                    && (me.refuse((me.line_of(l_k), me.col_of(l_k)), |me| rule!(UnknownLoggingField, other = me.text(l_k)))? || (me.committed(p0) && me.refuse((me.line_of(l_k), me.col_of(l_k)), |me| rule!(UnknownLoggingField, other = me.text(l_k)))?)) }) }))
-                || { me.back(p0); false }
-            });
-        Ok(hit)
-    }
-
-    fn _log_level(&mut self, l_k: Capture) -> R {
-        let me = self;
-        let hit = me.word("trace")
-            || me.word("debug")
-            || me.word("info")
-            || me.word("warn")
-            || me.word("error")
-            || ({
-                let p0 = me.save();
-                (({ let from = me.cur; me._ident()? && ({ let l_n = Capture { from, to: me.cur };
-                    (me.refuse((me.line_of(l_k), me.col_of(l_k)), |me| rule!(UnknownLogLevel, name = me.text(l_n)))? || (me.committed(p0) && me.refuse((me.line_of(l_k), me.col_of(l_k)), |me| rule!(UnknownLogLevel, name = me.text(l_n)))?)) }) }))
-                || { me.back(p0); false }
-            });
-        Ok(hit)
-    }
-
-    fn _sink(&mut self) -> R {
-        let me = self;
-        let hit = me.word("stderr")
-            || me.word("stdout")
-            || ({
-                let p0 = me.save();
-                (({ let from = me.cur; me.word("file") && ({ let l_s = Capture { from, to: me.cur };
-                    (me.eat(&Tok::LParen) || (me.committed(p0) && me.expected("LParen")?))
-                    && ((
-                    me.eat_if(matches!(me.peek(), Tok::Str(_)))
-                    || me.refuse_past((me.line_of(l_s), me.col_of(l_s)), |me| rule!(FileSinkPath, found = me.found()))?
-                ) || (me.committed(p0) && me.refuse_past((me.line_of(l_s), me.col_of(l_s)), |me| rule!(FileSinkPath, found = me.found()))?))
-                    && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)) }) }))
-                || { me.back(p0); false }
-            })
-            || ({
-                let p0 = me.save();
-                (({ let from = me.cur; me._ident()? && ({ let l_n = Capture { from, to: me.cur };
-                    (me.refuse((me.line_of(l_n), me.col_of(l_n)), |me| rule!(UnknownSink, other = me.text(l_n)))? || (me.committed(p0) && me.refuse((me.line_of(l_n), me.col_of(l_n)), |me| rule!(UnknownSink, other = me.text(l_n)))?)) }) }))
-                || { me.back(p0); false }
-            });
         Ok(hit)
     }
 
@@ -4541,7 +4445,6 @@ impl Recognizer<'_> {
             let p0 = me.save();
             (!matches!(me.peek(), Tok::Let)
                 && (!(matches!(me.peek(), Tok::Fn) && matches!(me.ahead(1), Tok::LParen)) || (me.committed(p0) && me.expected("\"\"")?))
-                && (!(matches!(me.peek(), Tok::Ident(w) if w == "logging") && !matches!(me.ahead(1), Tok::LBrace)) || (me.committed(p0) && me.expected("\"\"")?))
                 && (me._item_start()? || (me.committed(p0) && me.expected("At")?)))
             || { me.back(p0); false }
         });

@@ -10,7 +10,7 @@ use crate::diagnostics::menu;
 
 const HINT: &str = "generators run at compile time: they may not use `extern`, \
                     module state, `print`, `writeFile`, `readLine`, `args`, \
-                    the clock, entropy, or logging sinks";
+                    the clock, or entropy";
 
 /// A row as it is written: its sentence and its fixes name each hole as
 /// `{hole}`.
@@ -1334,7 +1334,6 @@ rules! {
         two digits";
     UnexpectedChar { c } "unexpected character {c}";
     ExpectedIdent { found } "expected identifier, found {found}";
-    DuplicateLogging {} "duplicate `logging` config block";
     TheoremUnproved { name, why } "theorem `{name}` is not proved: {why}";
     PropByRules { name, why } "`{name}` is no proposition by its rules: {why}";
     ProofUnproved { name, why } "the proof of `{name}` does not hold: {why}";
@@ -1347,8 +1346,8 @@ rules! {
         "expected a tactic (`intro`, `exact`, `apply`, `rw`, `simp`, `ring`, `rfl`, `omega`, \
         `decide`, `induction` or `cases`), found {found}";
     TopLevelExpected { found }
-        "expected `fn`, `type`, `protocol`, `contract`, `impl`, `let`, or \
-        `logging` at top level, found {found}";
+        "expected `fn`, `type`, `protocol`, `contract`, `impl`, or `let` at top level, \
+        found {found}";
     AssocTypeAfterMethods { aname, name }
         "`type {aname}` must be declared before the methods of `{name}`: an \
         associated type is resolved where it is named, so a signature above \
@@ -1392,11 +1391,6 @@ rules! {
         cannot share a name";
     ConsumeResult {}
         "a result is owned by its caller already: `-> consume T` is spelled `-> T`";
-    UnknownLogLevel { name } "unknown log level `{name}` (trace/debug/info/warn/error)";
-    UnknownLoggingField { other }
-        "unknown `logging` field `{other}` (expected `level` or `sink`)";
-    FileSinkPath { found } "`file(..)` sink needs a string path, found {found}";
-    UnknownSink { other } "unknown sink `{other}` (expected stderr, stdout, or file(\"..\"))";
     ImportStarAs { found } "expected `as` after `import *`, found {found}";
     ImportStarFrom { ns, found } "expected `from` after `import * as {ns}`, found {found}";
     ImportEmpty {} "an import must name at least one binding: `import {{ name }} from \"..\"`";
@@ -1533,7 +1527,6 @@ rules! {
         likely imports itself with a growing argument";
     ImportCycle { cycle, key } "import cycle: {cycle} -> {key}";
     CannotLoad { key, why } "cannot load `{key}`: {why}";
-    LoggingRootOnly { key } "`{key}`: only the root module may configure `logging {{ .. }}`";
     LawLost { name, clause, lock }
         "`{name}` no longer promises `{clause}`, which `{lock}` records and a caller \
         outside the build may rest on"

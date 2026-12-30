@@ -80,7 +80,6 @@ const CENSUS: &[(&str, Why, &str)] = &[
     ("task$taskLeave", Compiler, "the hand-off of a running task's block to its root, which frees it"),
     ("task$taskWait", Compiler, "a wait on one of the run queue's own operations, which no host starts"),
     ("print", Syscall, "fd_write on stdout"),
-    ("logText", Syscall, "fd_write on the configured sink"),
     ("bytes", View, "String -> Array<UInt8>, whole or a byte range: what all four runtime modules stand on"),
     ("text$stringFromBytes", View, "the only Array<UInt8> -> String construction there is"),
     ("stringOf", View, "String -> Option<String>, a byte range of a String copied with no UTF-8 check, which no Vyrn body can spell"),

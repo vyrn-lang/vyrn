@@ -12,23 +12,20 @@
 //! The scan here finds every carrier and writes every refusal, quoting the
 //! carrier and its line. The effect judgment decides a call: it
 //! can clear a carrier no instance reaches, never add one, because the direct
-//! backend emits an `extern` import only for a call it reaches. The one
-//! carrier no effect holds is the `logging { sink: file(..) }` declaration,
-//! which [`carried`] decides alone.
+//! backend emits an `extern` import only for a call it reaches.
 //!
 //! The vocabulary is the lattice's rows read through [`Capability::of`].
 //! Reaches every target has (stdout, the clock, entropy) are not tracked.
 
 use crate::artifacts::{Artifact, ArtifactMap, Target};
-use crate::ast::{LogSink, Program};
+use crate::ast::Program;
 use crate::diagnostics::Diagnostic;
 use crate::rules::refuse;
 
 /// A way out of the program that some target lacks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Capability {
-    /// The filesystem: the calls of `std/fs`, and the
-    /// `logging { sink: file(..) }` declaration.
+    /// The filesystem: the calls of `std/fs`.
     Fs,
     /// Standard input: `readLine`.
     Stdin,
@@ -170,17 +167,12 @@ pub fn capabilities(target: Target) -> &'static [Capability] {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Carried {
     pub cap: Capability,
-    /// The builtin, the `extern fn`'s name, or the declaration, as the diagnostic
-    /// quotes it.
+    /// The builtin or the `extern fn`'s name, as the diagnostic quotes it.
     pub carrier: String,
-    /// 1-based line of the carrier, or `0` for the `logging` declaration, which
-    /// the AST keeps no line for.
+    /// 1-based line of the carrier.
     pub line: usize,
-    /// 1-based column of the carrier's name, or `0` where `line` is `0`.
+    /// 1-based column of the carrier's name.
     pub col: usize,
-    /// Whether the effect judgment answers for this carrier: true for a call,
-    /// false for a declaration. Only the scan knows which it found.
-    pub judged: bool,
 }
 
 /// Returns the capability each bodiless declaration of `program` carries: a
@@ -235,24 +227,11 @@ pub fn carried(
                 carrier: crate::foreign::spoken(name).into(),
                 line: *line,
                 col,
-                judged: true,
             });
         }
     };
 
     let mut out: Vec<Carried> = Vec::new();
-
-    // The one capability a declaration carries. It degrades silently in a page:
-    // the line vanishes and the exit code is 0.
-    if let LogSink::File(path) = &program.log_sink {
-        out.push(Carried {
-            cap: Capability::Fs,
-            carrier: format!("logging {{ sink: file(\"{path}\") }}"),
-            line: 0,
-            col: 0,
-            judged: false,
-        });
-    }
 
     for f in &mut program.functions {
         if f.is_gen {
@@ -298,15 +277,15 @@ pub fn objection(modules: &Graph, root: &str, map: &ArtifactMap) -> Option<Diagn
     Some(refusal(artifact, key, c, &parent, map))
 }
 
-/// Returns what the floor would object to, without the diagnostic. The loader
-/// asks first: the judgment needs a checked program, so an objection on a
-/// judged row is deferred to [`decide`].
-pub fn objected(modules: &Graph, root: &str, map: &ArtifactMap) -> Option<Carried> {
-    locate(modules, root, map).map(|(_, _, c, _)| c.clone())
+/// Returns whether the floor objects to a carrier the scan found. The loader
+/// asks first: the judgment needs a checked program, so an objection is
+/// deferred to [`decide`].
+pub fn objects(modules: &Graph, root: &str, map: &ArtifactMap) -> bool {
+    locate(modules, root, map).is_some()
 }
 
 /// Returns the artifact, the module, the carrier and each module's first
-/// parent, for [`objection`] and [`objected`].
+/// parent, for [`objection`] and [`objects`].
 #[allow(clippy::type_complexity)]
 fn locate<'a>(
     modules: &'a Graph,
@@ -367,13 +346,9 @@ fn no_judge() -> bool {
     *OFF.get_or_init(|| std::env::var("VYRN_NO_JUDGE").is_ok_and(|v| v == "1"))
 }
 
-/// Returns whether the load defers this carrier's refusal to [`decide`].
-///
-/// It asks per carrier, not per capability: `fs` has calls the judgment
-/// decides and the `logging` declaration, which it does not. Judging by
-/// capability would defer the declaration's refusal for no gain.
-pub fn is_judged(c: &Carried) -> bool {
-    c.judged && !no_judge()
+/// Returns whether the load defers its refusals to [`decide`].
+pub fn defers() -> bool {
+    !no_judge()
 }
 
 /// A floor decision the load could not make: the scan of the linked program,
@@ -390,17 +365,16 @@ pub struct Pending {
 ///
 /// `reached` is the effect judgment's answer for the program: which capability
 /// each module reaches, by the load's module key, `""` for the root. It only
-/// clears a row: a module keeps a judged carrier when some instance of it
+/// clears a row: a module keeps a carrier when some instance of it
 /// reaches the capability. With no judgment, `None`, every scanned carrier
 /// stands. The refusal quotes the scan's carrier and line.
 pub fn decide(mut p: Pending, reached: Option<&[(String, Capability)]>) -> Option<Diagnostic> {
     if let Some(reached) = reached {
         for (key, _, carried) in &mut p.graph {
             carried.retain(|c| {
-                !c.judged
-                    || reached.iter().any(|(m, rc)| {
-                        *rc == c.cap && (m == key || (m.is_empty() && *key == p.root))
-                    })
+                reached
+                    .iter()
+                    .any(|(m, rc)| *rc == c.cap && (m == key || (m.is_empty() && *key == p.root)))
             });
         }
     }
@@ -554,17 +528,6 @@ mod tests {
         }
     }
 
-    /// The one capability a declaration carries.
-    #[test]
-    fn the_logging_file_sink_is_a_carrier() {
-        let c = caps("logging { sink: file(\"app.log\") }\nfn main() -> Int64 {\n    return 0\n}");
-        assert_eq!(c.len(), 1);
-        assert_eq!(c[0].0, Capability::Fs);
-        assert!(c[0].1.contains("app.log"), "{:?}", c[0].1);
-        // A sink that is not a file reaches nothing.
-        assert!(caps("logging { sink: stdout }\nfn main() -> Int64 {\n    return 0\n}").is_empty());
-    }
-
     /// The call carries `extern`, not the declaration: the direct backend imports
     /// only what a reached call needs. An `export extern fn` carries nothing.
     #[test]
@@ -629,7 +592,6 @@ mod tests {
                             carrier: carrier.to_string(),
                             line: 7,
                             col: 0,
-                            judged: true,
                         })
                         .collect(),
                 )

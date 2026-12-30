@@ -2573,12 +2573,6 @@ expected identifier, found {found}
 
 [Example](../compiler/vyrn-cli/tests/check/a_struct_literal_after_self_names_a_namespace.vyrn)
 
-## DuplicateLogging
-
-duplicate `logging` config block
-
-[Example](../compiler/vyrn-cli/tests/check/row_duplicate_logging.vyrn)
-
 ## TheoremUnproved
 
 theorem `{name}` is not proved: {why}
@@ -2617,7 +2611,7 @@ expected a tactic (`intro`, `exact`, `apply`, `rw`, `simp`, `ring`, `rfl`, `omeg
 
 ## TopLevelExpected
 
-expected `fn`, `type`, `protocol`, `contract`, `impl`, `let`, or `logging` at top level, found {found}
+expected `fn`, `type`, `protocol`, `contract`, `impl`, or `let` at top level, found {found}
 
 [Example](../compiler/vyrn-cli/tests/check/a_test_word_before_no_string_is_no_declaration.vyrn)
 
@@ -2692,30 +2686,6 @@ a contract's open rule cannot have a default: it describes the shape of exports 
 a result is owned by its caller already: `-> consume T` is spelled `-> T`
 
 [Example](../compiler/vyrn-cli/tests/check/a_consume_result_is_spelled_arrow_t.vyrn)
-
-## UnknownLogLevel
-
-unknown log level `{name}` (trace/debug/info/warn/error)
-
-[Example](../compiler/vyrn-cli/tests/check/row_unknown_log_level.vyrn)
-
-## UnknownLoggingField
-
-unknown `logging` field `{other}` (expected `level` or `sink`)
-
-[Example](../compiler/vyrn-cli/tests/check/row_unknown_logging_field.vyrn)
-
-## FileSinkPath
-
-`file(..)` sink needs a string path, found {found}
-
-[Example](../compiler/vyrn-cli/tests/check/row_file_sink_path.vyrn)
-
-## UnknownSink
-
-unknown sink `{other}` (expected stderr, stdout, or file(".."))
-
-[Example](../compiler/vyrn-cli/tests/check/row_unknown_sink.vyrn)
 
 ## ImportStarAs
 
@@ -3028,10 +2998,6 @@ import cycle: {cycle} -> {key}
 ## CannotLoad
 
 cannot load `{key}`: {why}
-
-## LoggingRootOnly
-
-`{key}`: only the root module may configure `logging {{ .. }}`
 
 ## LawLost
 
@@ -3447,7 +3413,7 @@ line {here}: ... and `{s}` is {what} again here
 
 - Fix: `{s}.copy()` if both sides need a value
 
-[Example](../compiler/vyrn-cli/tests/check/moved_a_stream_producer.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/moved_a_builtins_sink.vyrn)
 
 ## Released
 

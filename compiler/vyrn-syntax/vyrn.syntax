@@ -96,7 +96,6 @@ expect ^Expected(pty=token, aty=found)
 row IntOutOfRange
 row UnicodeEscapeDigits
 row UnicodeEscapeScalar
-row DuplicateLogging
 row ContractOpenRuleTwice
 row ContractMemberFormChange
 row ContractMemberTwice
@@ -170,7 +169,7 @@ Ident = ident fail ^ExpectedIdent(found=found)!
 Close = split '>'
 
 Module = many Item until eof recover decl ItemStart
-ItemStart = 'fn' / 'type' / 'protocol' / 'impl' / 'import' / 'export' / 'let' / 'logging'
+ItemStart = 'fn' / 'type' / 'protocol' / 'impl' / 'import' / 'export' / 'let'
           / 'mut' 'fn' / 'extern' 'fn' / 'extern' plainStr ('fn' / 'type') / 'intrinsic' ('fn' / 'type' / 'theorem')
           / 'gen' 'fn' / 'test' plainStr / 'bench' plainStr
           / 'theorem' ident
@@ -191,7 +190,7 @@ ExportTarget = &('fn' / 'type' / 'protocol' / 'extern' 'fn' / 'intrinsic' ('fn' 
              / ^ExportNeedsDecl
 
 Decl = Import / PropDecl / TypeDecl / FnDecl / GenFn / MutFn / Protocol / Contract / Impl / Global
-     / Extern / Foreign / Intrinsic / IntrinsicType / Axiom / Test / Bench / Theorem / Logging / ~^TopLevelExpected(found=found)
+     / Extern / Foreign / Intrinsic / IntrinsicType / Axiom / Test / Bench / Theorem / ~^TopLevelExpected(found=found)
 
 Import = i:'import' ( '*' ('as' / ^ImportStarAs(found=found)@(i,here)!) ns:Ident ('from' / ^ImportStarFrom(ns=ns, found=found)@(i,here)!) Source
                     / 'type'? '{' ('}' ^ImportEmpty@(i,here) / list ImportName sep ',' until '}' '}')
@@ -283,13 +282,6 @@ TacArms = '{' list TacArm sep ',' until '}' '}'
 // An arm names a constructor, its fields and then its induction hypotheses. A split
 // on a proposition or a Bool names `true` or `false`.
 TacArm = (Ident / 'true' / 'false') ('(' list Ident sep ',' until ')' ')')? (',' Ident)* '=>' many TacItem until (',' / '}')
-
-// The host refuses a second block as this closes.
-LogHead = 'logging'
-Logging = LogHead '{' (Alone / list LogField sep ',' until '}') '}'
-LogField = k:'level' ':' LogLevel / k:'sink' ':' Sink / k:Ident ':' ^UnknownLoggingField(other=k)@k
-LogLevel = 'trace' / 'debug' / 'info' / 'warn' / 'error' / n:Ident ^UnknownLogLevel(name=n)@k
-Sink = 'stderr' / 'stdout' / s:'file' '(' (plainStr / ^FileSinkPath(found=found)@s!) ')' / n:Ident ^UnknownSink(other=n)@n
 
 Protocol = 'protocol' pname:DeclName (':' Ident ('+' Ident)*)? '{' (Alone / many PAssoc until (doc* !'type') many PItem until '}') '}'
 PAssoc = doc* 'type' TName ('=' Type)? ';'?
@@ -538,7 +530,7 @@ Quote = +quote( @(Type eof) / @(Expr eof)
 // item past them says which list the text is.
 Lead = doc / Let / splice
 LeadStart = doc / 'let' / splice (doc / 'let' / splice / eof / DeclStart)
-// `fn (` starts a type, and a `logging` that opens no block is a name.
-DeclStart = !'let' !('fn' '(') !('logging' !'{') ItemStart
+// `fn (` starts a type.
+DeclStart = !'let' !('fn' '(') ItemStart
 // A hole alone in its brackets stands for the whole list there, possibly empty.
 Alone = ?quote &(splice (')' / '}')) splice

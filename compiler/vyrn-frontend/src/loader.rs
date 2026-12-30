@@ -3,9 +3,8 @@
 //! after it never see modules. All I/O goes through [`ModuleResolver`]. The
 //! loader refuses import cycles, an imported name that is missing or not
 //! exported, a top-level name defined twice, a foreign name used without an
-//! import (importing a protocol brings its methods), a
-//! `logging` block outside the root, two impls of one `(protocol, type)`, and an
-//! impl of `MustUse`, `Owned` or `Copy` outside its type's module.
+//! import (importing a protocol brings its methods), two impls of one
+//! `(protocol, type)`, and an impl of `MustUse`, `Owned` or `Copy` outside its type's module.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -2380,10 +2379,8 @@ fn load_modules(
                     theorem_imports: Default::default(),
                     logic: None,
                     instance_state: std::sync::Arc::default(),
-                    log_level: DEFAULT_LOG_LEVEL,
                     keyed: false,
                     words: Vec::new(),
-                    log_sink: LogSink::Stderr,
                     units: 0,
                     host: Host::default(),
                     module_hashes: BTreeMap::new(),
@@ -2428,14 +2425,6 @@ fn load_modules(
         };
         if opts.nest.depth == 0 {
             breaks_laws(key, root_key, &program, opts, resolver)?;
-        }
-
-        // Only the root configures logging. A default is indistinguishable from
-        // unset, and both behave the same.
-        if !is_root
-            && (program.log_level != DEFAULT_LOG_LEVEL || program.log_sink != LogSink::Stderr)
-        {
-            return Err(vec![refuse!("load", 0, 0, LoggingRootOnly, key)]);
         }
 
         // Module state is legal in any module: module-private, one
@@ -2813,10 +2802,10 @@ fn load_modules(
         // named core, which needs the checker's types. The load returns that
         // decision for its host to make after the check; every other row is
         // refused here.
-        match crate::floor::objected(&graph, &root_key, map) {
+        match crate::floor::objects(&graph, &root_key, map) {
             // A nested generator load is not the artifact; only the outermost
             // load may return a decision for the check that follows it.
-            Some(c) if crate::floor::is_judged(&c) && opts.nest.depth == 0 => {
+            true if crate::floor::defers() && opts.nest.depth == 0 => {
                 pending = Some(crate::floor::Pending {
                     graph,
                     root: root_key.clone(),

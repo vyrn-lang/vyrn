@@ -1,0 +1,30 @@
+import { print } from "std/io"
+import { logger, setLogging, Info, LogSink, LogLine, LogData, LogText, LogNumber, LogFlag, LogNone } from "std/log"
+import { Json, JsonField, JObj, JStr, JNum, JBool, JNull, emit } from "std/json"
+
+type JsonLines = {}
+
+impl LogSink for JsonLines {
+    fn write(self, line: LogLine) {
+        let mut fields = [JsonField { key: "message", value: JStr { value: line.message.copy() } }]
+        for f in line.fields {
+            fields.push(JsonField { key: f.key.copy(), value: json(f.value) })
+        }
+        print(emit(JObj { value: fields }))
+    }
+}
+
+fn json(value: LogData) -> Json {
+    return match value {
+        LogText { value } => JStr { value: value.copy() },
+        LogNumber { digits } => JNum { value: digits.copy() },
+        LogFlag { value } => JBool { value: value },
+        LogNone => JNull,
+    }
+}
+
+fn main() -> Int64 {
+    setLogging(Info, JsonLines)
+    logger("api").with("user", 42).with("file", "my notes.txt").info("uploaded")
+    return 0
+}

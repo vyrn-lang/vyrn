@@ -551,10 +551,6 @@ fn compile_linked(
         externs,
         world,
         erased: Default::default(),
-        log_level: program.log_level,
-        log_sink: program.log_sink.clone(),
-        // Reserved only for a file sink, so a console-sink module reserves nothing.
-        log_fd: matches!(program.log_sink, LogSink::File(_)).then(|| m.reserve(4, 4)),
         audit,
         profile,
         named: debug || vyrn_frontend::loader::named_build() || program.host.cover,
@@ -931,17 +927,6 @@ fn compile_linked(
         return internal("a `main` that does not return Int64", 0);
     }
     let (main, main_waits) = (main.index, main.waits);
-    // The log `file(..)` sink: one descriptor opened once and held for the run. `path_open`
-    // with CREAT|TRUNC is `fopen(path, "w")`.
-    //
-    // On failure the slot holds -1 and `write_all`'s errno test swallows every write, as the
-    // interpreter does. A browser has no preopens, so its file sink is silent rather than trapping.
-    let log_open = cx.log_fd.map(|at| {
-        let LogSink::File(path) = &cx.log_sink else {
-            unreachable!("log_fd implies a file sink")
-        };
-        (at, cx.rt.intern(&mut m, path), cx.rt.open_at)
-    });
     // The leak instrument, in an audited build: the four wordings are interned here
     // and passed to `auditInit`. Nothing else reaches the two functions, so an unaudited build
     // sweeps them.
@@ -1031,12 +1016,6 @@ fn compile_linked(
                 .ins(&Instruction::End)
                 .ins(&Instruction::LocalGet(code));
         }
-        if let Some((at, ..)) = log_open {
-            b.ins(&Instruction::I32Const(at as i32))
-                .ins(&Instruction::I32Load(word()))
-                .ins(&Instruction::Call(wasi.at("fd_close")))
-                .ins(&Instruction::Drop);
-        }
         // After the flush, so a leaking program's output precedes the report, and before the
         // exit, because the report replaces the exit code with 135.
         if let Some(ti) = teardown_index {
@@ -1089,16 +1068,6 @@ fn compile_linked(
             b.ins(&Instruction::I32Const(table as i32));
             b.ins(&Instruction::Call(init));
             b.instrument_since(at);
-        }
-        // Before the initializers, because a top-level `let` may log.
-        if let Some((at, path, open_at)) = log_open {
-            b.ins(&Instruction::I32Const(at as i32))
-                .ins(&Instruction::I32Const(path as i32))
-                .ins(&Instruction::I32Const(OFLAGS_CREAT_TRUNC))
-                .ins(&Instruction::I64Const(RIGHT_FD_WRITE))
-                .ins(&Instruction::I32Const(0))
-                .ins(&Instruction::Call(open_at))
-                .ins(&Instruction::I32Store(word()));
         }
         if has_globals {
             b.ins(&Instruction::Call(init_index));
@@ -2322,14 +2291,6 @@ struct Base<'a> {
     world: Arc<vyrn_lower::World>,
     /// The call rows the World's judgment removes ([`vyrn_lower::verdict::erased`]).
     erased: vyrn_lower::verdict::Erased,
-    /// The log threshold, as an ordinal. Compile-time, so a disabled log site emits no write.
-    log_level: usize,
-    /// Where a log line goes. Compile-time-known, so the write names its
-    /// descriptor directly rather than looking one up.
-    log_sink: LogSink,
-    /// The four bytes holding the file sink's descriptor. `None` for a console sink, which
-    /// reserves nothing.
-    log_fd: Option<u32>,
     /// The [`Caches`] the signatures filled, which every [`Cx`] reads before its own.
     seed: Caches,
     /// Whether this is a profile build: the `SITE` global, the audit's rows and the operation
@@ -3295,15 +3256,6 @@ fn mem_ins(
         "fullRegion" => I::Throw(0),
         "site" if cx.profile => return Some(crate::paths::made(SITE)),
         "site" => return Some((vec![], vec![I::Drop, I::I32Const(0)])),
-        "logLevel" => I::I64Const(cx.log_level as i64),
-        // WASI's stdout (1) or stderr (2), or the descriptor `_start` opened for a file sink.
-        "logFd" => match (cx.log_fd, &cx.log_sink) {
-            (Some(at), _) => {
-                return Some((vec![I::I32Const(at as i32)], vec![I::I32Load(word())]));
-            }
-            (None, LogSink::Stdout) => I::I32Const(1),
-            (None, _) => I::I32Const(2),
-        },
         "ioTable" => I::I32Const(rt.io as i32),
         "utf8Table" => I::I32Const(rt.utf8d as i32),
         // The runtime reads WASI's clock and random calls and honours `VYRN_FIXED_TIME` and
@@ -12838,12 +12790,6 @@ fn runtime(m: &mut Module, wasi: &Wasi, v: &VyrnRt) -> Rt {
     rt
 }
 
-/// The `path_open` right and flags `_start` opens a `file(..)` log sink with, from the
-/// `wasi_snapshot_preview1` witx: `oflags::creat | trunc` is `fopen(path, "w")`, and
-/// `right::fd_write` is the one right the sink needs.
-const RIGHT_FD_WRITE: i64 = 1 << 6;
-const OFLAGS_CREAT_TRUNC: i32 = 1 | 8;
-
 /// The type of `.length` or `.byteLength` on `base`, or `None`. `base` is already resolved.
 ///
 /// Neither name is a field, so every site that reads one asks this list.
@@ -19934,9 +19880,6 @@ mod tests {
             gappend: HashMap::new(),
             externs: HashMap::new(),
             // `Program`'s defaults: nothing here logs.
-            log_level: DEFAULT_LOG_LEVEL,
-            log_sink: LogSink::Stderr,
-            log_fd: None,
             audit: false,
             profile: false,
             named: false,

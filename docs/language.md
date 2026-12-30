@@ -22,7 +22,7 @@ fn main() -> Int64 {
 - A statement ends at the end of its line. `;` is an optional separator, so `let x = 1; let y = 2` is two statements.
 - `//` starts a comment. `///` is a documentation comment on the declaration that follows, or on a field of its outermost record; `vyrn doc`, editor hover, `jsonSchema` and `@cli` help read it. There are no block comments.
 - Names are lowerCamelCase for values and functions, UpperCamelCase for types and variants.
-- Keywords: `fn let mut if else while for in drop protocol import export impl self return true false type where match region break continue`. The words `gen`, `extern`, `test`, `bench`, `contract`, `logging`, `read`, `modify`, `consume`, `await`, `fork`, `lazy`, `parallel` and `as` are keywords only where the grammar expects them.
+- Keywords: `fn let mut if else while for in drop protocol import export impl self return true false type where match region break continue`. The words `gen`, `extern`, `test`, `bench`, `contract`, `read`, `modify`, `consume`, `await`, `fork`, `lazy`, `parallel` and `as` are keywords only where the grammar expects them.
 
 Literals:
 
@@ -53,7 +53,6 @@ A file holds these top-level forms, in any order:
 | `protocol`, `impl` | Named method sets and their implementations. |
 | `contract` | The exports a module may have, read by generators. |
 | `let`, `let mut` | Module state. |
-| `logging { .. }` | The log threshold and sink (root module only). |
 | `test "name" { .. }`, `bench "name" { .. }` | Tests and benchmarks. |
 
 `export` before a `fn`, `type`, `protocol`, `contract` or `theorem` makes it visible to importers. Declaration order does not matter, except that a module-state initializer may read only earlier state.
@@ -1259,7 +1258,7 @@ import type { User, Port } from "./user.schema.json"
 - Every module links into one program. Two modules may export one name; a module that imports both under the same name is refused. Rename one with `as`, or import it as a namespace. A private name stays private to its module.
 - An `impl` applies program-wide, wherever it is written.
 - `print` comes from `std/io`, and `panic`, `assert` and `assertEq` from `std/assert`. A module that calls one without the import is refused with the import line to add.
-- `main` and `logging` are root-module only. Module state exists in every module and is private to it; `export let` is refused, so export accessor functions.
+- `main` is root-module only. Module state exists in every module and is private to it; `export let` is refused, so export accessor functions.
 
 `import type { .. } from "x.schema.json"` synthesizes refinement types from a JSON Schema document. Bounds, lengths and patterns become `where` clauses, `required` decides `Option`, `$defs` entries are importable, a `const` becomes a literal type, and an `enum` of strings, integers or booleans a union of literal types. A `oneOf` of `$ref`s is the union of the records they name, and one of tagged members, as `jsonSchema` writes a union, is the union of a record per tag, which the import may name. `Ok` and `Err` together are a `Result`. A case that holds no object is refused, because a case is a record. A root `title` that is also a `$defs` key is refused. A schema keyword Vyrn cannot express is refused, never weakened.
 
@@ -1306,7 +1305,7 @@ import { squareOf } from squares()
 
 - The loader runs the call with constant arguments, caches the result by content, and links the returned code as an ordinary module. An imported generator that does not return `Code` is refused. `vyrn emit-gen file.vyrn` prints what each generator wrote.
 - Only a `gen fn`, a test, a bench or the `from` of an import calls a `gen fn`, because no run reaches one. A lambda inside one of them counts as inside it.
-- A generator is comptime-pure, and so is everything it calls: no `extern`, module state, `print`, `writeFile`, `readLine`, `args`, clock, entropy, logging sink or wait. A call to one is refused, naming it. So a generator gives the same answer on every machine.
+- A generator is comptime-pure, and so is everything it calls: no `extern`, module state, `print`, `writeFile`, `readLine`, `args`, clock, entropy or wait. A call to one is refused, naming it. So a generator gives the same answer on every machine.
 - A generator may read with `std/fs`'s `readFile`, `readFileBytes`, `listDir` and `listDirKinds`, limited to the paths its caller passed. `fileInfo` and `exists` are refused: a modification time changes where the bytes a cached result depends on do not.
 - `appPath(p)` answers an input path, limited like a read, as the project root spells it: the directory of `vyrn.json`, or without one the entry file's directory. Two importers that spell one input differently get one answer. A path outside the project answers as spelled under `std/` or a dependency's name, and any other stops the generation.
 - `moduleInterface(path)` reflects a module's exported functions and types as a `ModuleInterface` record. `moduleCode(path)` answers the same record inside a `ModuleCode`, with each type a generator writes paired with itself as `Code`. `contractOf(Name)` reflects a contract. All three work only during generation.
@@ -1493,13 +1492,22 @@ The declaration is what the program trusts, so it is never exported: one module 
 
 ### Logging
 
-`logger(name)` of `std/log` returns a logger, and `log.trace`, `log.debug`, `log.info`, `log.warn` and `log.error` write `[LEVEL] name: message` to standard error. `log.with("user", id)` is a logger that ends each line with ` user=42`, and a value with a space, a quote or a control character is written in quotes with its escapes, so it cannot forge a field or a line. Fields add up: `let request = log.with("request", n)` serves a whole request. The root module may configure the threshold and the sink:
+`logger(name)` of `std/log` returns a logger, and `log.trace`, `log.debug`, `log.info`, `log.warn` and `log.error` write `[LEVEL] name: message` to standard error. `setLogging(level, sink)` chooses the lowest level that is written and the sink the lines go to:
 
 ```vyrn
-logging { level: debug, sink: stderr }
+import { setLogging, Debug, Stdout } from "std/log"
+
+fn main() -> Int64 {
+    setLogging(Debug, Stdout)
+    return 0
+}
 ```
 
-A call below the threshold is removed at compile time. The default threshold is `info`. The sink is `stderr`, `stdout` or `file("path")`.
+The setting is one for the program and starts as `Info` and `Stderr`. The last call wins, so the program makes it and a library does not. A server without a `main` makes it in a top-level `let`: `let logging = setLogging(Info, Stdout)`. A call below the lowest level writes nothing, but its text is built.
+
+A sink is `Stderr`, `Stdout`, `LogFile { path: "app.log" }`, or a value of any type with `impl LogSink`, whose `write` gets each line as a `LogLine`: its level, logger, message and fields.
+
+`log.with("user", 42)` is a logger that has a field on each line. A field's value is a number, a `Bool`, a `String`, an `Option` of one, or a value of any type with `impl LogValue`, and a sink reads it as `LogData`. The sinks of `std/log` write ` user=42`. They put a value with a space, a quote or a control character in quotes with its escapes, so it cannot forge a field or a line. Fields add up: `let request = log.with("request", n)` serves a whole request.
 
 ## Tests and benchmarks
 

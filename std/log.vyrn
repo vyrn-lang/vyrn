@@ -1,116 +1,290 @@
 /// Log lines with a name and a level: `logger("api").info("ready")` writes
-/// `[INFO] api: ready`, or nothing if the program's `logging` block asks for a
-/// higher level. Both operands are evaluated either way.
+/// `[INFO] api: ready` to standard error. `setLogging` chooses the lowest
+/// level that is written and the sink it goes to. The text of a line is built
+/// either way.
 
+import { print, printError } from "std/io"
+import { appendFile } from "std/fs"
 import { stringFromBytes } from "std/text"
+import { assert, assertEq } from "std/assert"
 
-/// The level of the program's `logging` block, from 0 for trace to 4 for error.
-/// A constant of the build.
-intrinsic fn logLevel() -> Int64
+/// The level of a detail only a debugging session needs.
+export type Trace = {}
 
-/// Writes `text` to the sink of the program's `logging` block.
-intrinsic fn logText(text: String) effects writeOutput
+/// The level of what the program is doing.
+export type Debug = {}
 
-/// A named source of log lines.
-export type Logger = { name: String }
+/// The level of an ordinary event.
+export type Info = {}
+
+/// The level of something that may go wrong.
+export type Warn = {}
+
+/// The level of something that went wrong.
+export type Error = {}
+
+/// How much a line matters, from `Trace` up to `Error`.
+export type Level = Trace | Debug | Info | Warn | Error
+
+fn rank(level: Level) -> Int64 {
+    return match level {
+        Trace => 0,
+        Debug => 1,
+        Info => 2,
+        Warn => 3,
+        Error => 4,
+    }
+}
+
+/// A text as it is, without quotes or escapes.
+export type LogText = { export value: String }
+
+/// A finite number, in decimal.
+export type LogNumber = { export digits: String }
+
+/// A `Bool`.
+export type LogFlag = { export value: Bool }
+
+/// A `None`.
+export type LogNone = {}
+
+/// The value of a field, as a sink reads it.
+export type LogData = LogText | LogNumber | LogFlag | LogNone
+
+/// A type whose values `with` takes: a number, a `Bool`, a `String`, an
+/// `Option` of one, and each type of yours that says what it is in a log.
+export protocol LogValue {
+    fn logValue(self) -> LogData
+}
+
+impl<N: UInt32> LogValue for Int<N> {
+    fn logValue(self) -> LogData {
+        return LogNumber { digits: self.toString() }
+    }
+}
+
+impl<N: UInt32> LogValue for UInt<N> {
+    fn logValue(self) -> LogData {
+        return LogNumber { digits: self.toString() }
+    }
+}
+
+impl LogValue for Float64 {
+    fn logValue(self) -> LogData {
+        return number(self.toString())
+    }
+}
+
+impl LogValue for Float32 {
+    fn logValue(self) -> LogData {
+        return number(self.toString())
+    }
+}
+
+impl LogValue for Bool {
+    fn logValue(self) -> LogData {
+        return LogFlag { value: self }
+    }
+}
+
+impl LogValue for String {
+    fn logValue(self) -> LogData {
+        return LogText { value: self.copy() }
+    }
+}
+
+impl<T: LogValue> LogValue for Option<T> {
+    fn logValue(self) -> LogData {
+        return match self {
+            Some(v) => v.logValue(),
+            None => LogNone,
+        }
+    }
+}
+
+/// A float's text: `inf` and `nan` are no `LogNumber`, since formats such as JSON
+/// have none for them.
+fn number(text: consume String) -> LogData {
+    let last = text[text.byteLength - 1]
+    if last >= '0' && last <= '9' {
+        return LogNumber { digits: text }
+    }
+    return LogText { value: text }
+}
+
+/// A name and a value that `with` adds to each line.
+export type LogField = {
+    export key: String,
+    export value: LogData,
+    /// ` key=value`, made once for all the lines that have it.
+    text: String,
+}
+
+/// One line of the log.
+export type LogLine = {
+    export level: Level,
+    /// The name its logger was made with.
+    export logger: String,
+    export message: String,
+    /// What `with` added, in order.
+    export fields: Array<LogField>,
+}
+
+impl LogLine {
+    /// The line as `Stderr` writes it: `[INFO] api: signed in user=42`. A text
+    /// that is empty or holds a space, a quote, `=` or a control character
+    /// stands in quotes, so no value adds a line or a field of its own.
+    fn text(self) -> String {
+        let level = match self.level {
+            Trace => "TRACE",
+            Debug => "DEBUG",
+            Info => "INFO",
+            Warn => "WARN",
+            Error => "ERROR",
+        }
+        let mut out = "[\{level}] \{self.logger}: \{self.message}"
+        for f in self.fields {
+            out = out + f.text
+        }
+        return out
+    }
+}
+
+/// Where log lines go. `write` gets each line that is not below the lowest
+/// level. It must not log a line itself, because that line comes back to it.
+export protocol LogSink {
+    fn write(self, line: LogLine)
+}
+
+/// Standard error, the default.
+export type Stderr = {}
+
+impl LogSink for Stderr {
+    fn write(self, line: LogLine) {
+        printError(line.text())
+    }
+}
+
+/// Standard output.
+export type Stdout = {}
+
+impl LogSink for Stdout {
+    fn write(self, line: LogLine) {
+        print(line.text())
+    }
+}
+
+/// The end of a file, which the first line creates. A line that cannot be
+/// written is lost.
+export type LogFile = { export path: String }
+
+impl LogSink for LogFile {
+    fn write(self, line: LogLine) {
+        let written = appendFile(self.path, line.text() + "\n")
+    }
+}
+
+/// What `setLogging` sets.
+export type Logging = { export lowest: Level, export sink: any LogSink }
+
+let mut lowest: Level = Info
+/// The rank of `lowest`, which each call compares: 0 for `Trace`, 4 for `Error`.
+let mut lowestRank = 2
+/// The one sink, in an array because `replace` gives the old one back.
+let mut sinks: Array<any LogSink> = [Stderr]
+
+/// Writes the lines of `level` and above to `to`, for every module of the
+/// program, and returns what was set before. The last call wins, so the
+/// program makes it and a library does not.
+export fn setLogging(level: Level, to: consume any LogSink) -> Logging {
+    let before = Logging { lowest: lowest, sink: sinks.replace(0, to) }
+    lowest = level
+    lowestRank = rank(level)
+    return before
+}
+
+/// A named source of log lines, and the fields each of them has.
+export type Logger = { name: String, fields: Array<LogField> }
 
 /// The source of log lines `name` names.
 export fn logger(name: consume String) -> Logger {
-    return Logger { name: name }
+    return Logger { name: name, fields: [] }
 }
 
 impl Logger {
     /// Writes `m` at the trace level.
     fn trace(self, m: String) {
-        if logLevel() <= 0 {
-            line("[TRACE] ", self.name, m)
+        if lowestRank <= 0 {
+            line(self, Trace, m)
         }
     }
 
     /// Writes `m` at the debug level.
     fn debug(self, m: String) {
-        if logLevel() <= 1 {
-            line("[DEBUG] ", self.name, m)
+        if lowestRank <= 1 {
+            line(self, Debug, m)
         }
     }
 
     /// Writes `m` at the info level.
     fn info(self, m: String) {
-        if logLevel() <= 2 {
-            line("[INFO] ", self.name, m)
+        if lowestRank <= 2 {
+            line(self, Info, m)
         }
     }
 
     /// Writes `m` at the warn level.
     fn warn(self, m: String) {
-        if logLevel() <= 3 {
-            line("[WARN] ", self.name, m)
+        if lowestRank <= 3 {
+            line(self, Warn, m)
         }
     }
 
     /// Writes `m` at the error level.
     fn error(self, m: String) {
-        if logLevel() <= 4 {
-            line("[ERROR] ", self.name, m)
+        if lowestRank <= 4 {
+            line(self, Error, m)
         }
     }
 
-    /// A logger that ends each line with ` key=value`:
+    /// This logger with one more field on each line:
     /// `log.with("user", 42).info("signed in")` writes
     /// `[INFO] api: signed in user=42`.
-    fn with<V: Show>(self, key: String, value: V) -> FieldLogger {
-        return FieldLogger { to: self.copy(), fields: fieldText(key, value.toString()) }
+    fn with<V: LogValue>(self, key: consume String, value: V) -> Logger {
+        let data = value.logValue()
+        let text = " \{key}=\{fieldText(data)}"
+        let mut fields = self.fields.copy()
+        fields.push(LogField { key: key, value: data, text: text })
+        return Logger { name: self.name.copy(), fields: fields }
     }
 }
 
-/// One line, in parts: a joined string would be an allocation for each line.
-fn line(level: String, name: String, m: String) {
-    logText(level)
-    logText(name)
-    logText(": ")
-    logText(m)
-    logText("\n")
+fn line(log: Logger, level: Level, m: String) {
+    sinks[0].write(LogLine {
+        level: level,
+        logger: log.name.copy(),
+        message: m.copy(),
+        fields: log.fields.copy(),
+    })
 }
 
-/// A logger and the fields its lines end with, as logfmt writes them: a value
-/// stands in quotes if it is empty or holds a space, a quote, `=` or a
-/// control character, so no value adds a line or a field of its own.
-export type FieldLogger = { to: Logger, fields: String }
-
-impl FieldLogger {
-    /// This logger with one more field after those it has.
-    fn with<V: Show>(self, key: String, value: V) -> FieldLogger {
-        return FieldLogger { to: self.to.copy(), fields: self.fields + fieldText(key, value.toString()) }
-    }
-
-    fn trace(self, m: String) {
-        self.to.trace(m + self.fields)
-    }
-
-    fn debug(self, m: String) {
-        self.to.debug(m + self.fields)
-    }
-
-    fn info(self, m: String) {
-        self.to.info(m + self.fields)
-    }
-
-    fn warn(self, m: String) {
-        self.to.warn(m + self.fields)
-    }
-
-    fn error(self, m: String) {
-        self.to.error(m + self.fields)
+/// `value` in a line of text.
+fn fieldText(value: LogData) -> String {
+    return match value {
+        LogText { value } => bareOrQuoted(value),
+        LogNumber { digits } => digits.copy(),
+        LogFlag { value } => value.toString(),
+        LogNone => "none",
     }
 }
 
-/// ` key=value`, the value in quotes if it needs them: `"` and `\` after a
-/// backslash, a line break as `\n`, and any other control character as `\x1b`.
-fn fieldText(key: String, value: String) -> String {
+/// `text`, in quotes if it needs them: `"` and `\` after a backslash, a line
+/// break as `\n`, and any other control character as `\x1b`.
+fn bareOrQuoted(text: String) -> String {
     let hex = "0123456789abcdef"
-    let mut bare = value != ""
+    let mut bare = text != ""
     let mut out: Array<UInt8> = []
-    for b in value.bytes() {
+    for b in text.bytes() {
         let control = b < ' ' || b == 127
         bare = bare && !control && b != ' ' && b != '"' && b != '='
         if control || b == '"' || b == '\\' {
@@ -127,11 +301,52 @@ fn fieldText(key: String, value: String) -> String {
         }
     }
     if bare {
-        return " \{key}=\{value}"
+        return text.copy()
     }
     // A String's bytes with ASCII written between them stay UTF-8.
     return match stringFromBytes(out) {
-        Ok(text) => " \{key}=\"\{text}\"",
-        Err(_) => " \{key}=",
+        Ok(quoted) => "\"\{quoted}\"",
+        Err(_) => "",
     }
+}
+
+let mut kept = ""
+
+type Keeping = {}
+
+impl LogSink for Keeping {
+    fn write(self, line: LogLine) {
+        kept = kept + line.text() + ";"
+    }
+}
+
+test "setLogging drops the lines below its level and gives back what was set" {
+    kept = ""
+    let first = setLogging(Warn, Keeping)
+    assert(first.lowest == Info)
+    let log = logger("api")
+    log.info("no")
+    log.warn("yes")
+    let second = setLogging(Trace, Keeping)
+    assert(second.lowest == Warn)
+    log.trace("now")
+    let last = setLogging(first.lowest, consume first.sink)
+    assertEq(kept, "[WARN] api: yes;[TRACE] api: now;")
+}
+
+test "a field keeps its kind, and its text cannot forge a field or a line" {
+    let nothing: Option<Int64> = None
+    let log = logger("api").with("user", -42).with("ok", true)
+    .with("ratio", 1.5).with("far", 1.0 / 0.0).with("none", nothing)
+    .with("empty", "").with("name", "a b=\"c\\\"\n\u{1b}é")
+    let line = LogLine {
+        level: Info,
+        logger: "api",
+        message: "in",
+        fields: log.fields.copy(),
+    }
+    assertEq(line.text(), "[INFO] api: in user=-42 ok=true ratio=1.5 far=inf none=none empty=\"\" name=\"a b=\\\"c\\\\\\\"\\n\\x1bé\"")
+    assert(line.fields[0].value == LogNumber { digits: "-42" })
+    assert(line.fields[1].value == LogFlag { value: true })
+    assert(line.fields[3].value == LogText { value: "inf" })
 }

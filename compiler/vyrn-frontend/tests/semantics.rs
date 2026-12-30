@@ -906,31 +906,6 @@ fn a_tag_boxes_string_and_int_distinctly() {
     assert_eq!(run(src).unwrap(), 10);
 }
 
-#[test]
-fn invalid_log_level_is_rejected() {
-    let src = "logging { level: loud } fn main() -> Int64 { return 0; }";
-    assert!(run(src).unwrap_err().contains("log level"));
-}
-
-#[test]
-fn duplicate_logging_block_is_rejected() {
-    let src = "logging { level: info } logging { level: warn } \
-                   fn main() -> Int64 { return 0; }";
-    assert!(run(src).unwrap_err().contains("duplicate"));
-}
-
-#[test]
-fn unknown_sink_is_rejected() {
-    let src = "logging { sink: syslog } fn main() -> Int64 { return 0; }";
-    assert!(run(src).unwrap_err().contains("sink"));
-}
-
-#[test]
-fn file_sink_needs_a_string_path() {
-    let src = "logging { sink: file(main) } fn main() -> Int64 { return 0; }";
-    assert!(run(src).is_err());
-}
-
 /// The native arena runtime has a fixed 64-slot region stack and traps on a 65th nested
 /// region; depth accumulates across calls.
 #[test]

@@ -1,6 +1,6 @@
 ---
 title: "Logging"
-description: "Log messages with a level and a name, and remove the low levels at compile time."
+description: "Log messages with a level, a name and fields, to the terminal, a file or a sink of your own."
 group: "Programs"
 order: 6
 ---
@@ -10,9 +10,9 @@ order: 6
 [logging](../../guide/logging.vyrn)
 
 1. `import { logger }` The function that names a source of log lines.
-2. `logging {` Sets the lowest level that is written, and where. It belongs in the file that is run or built, and applies to all modules.
-3. `logger("billing")` The name appears in each line.
-4. `log.debug` Below `info`, so nothing is written.
+2. `logger("billing")` The name appears in each line.
+3. `log.debug` Below `Info`, so nothing is written.
+4. `setLogging(Info, Stdout)` Sets the lowest level that is written, and where. It applies to all modules.
 
 ```console
 $ vyrn run site/guide/logging.vyrn
@@ -25,10 +25,12 @@ false
 The levels, from the lowest to the highest, are:
 
 ```text
-trace  debug  info  warn  error
+Trace  Debug  Info  Warn  Error
 ```
 
-Without this block, messages from `info` up go to standard error. To write to a file, use the sink `file("app.log")`.
+Without `setLogging`, messages from `Info` up go to standard error.
+
+The setting can change while the program runs, and the last call wins. A library should leave the call to the program that uses it.
 
 ## Add fields {#fields}
 
@@ -46,3 +48,36 @@ $ vyrn run site/guide/logfields.vyrn
 ```
 
 A value with a space, a quote, `=` or a line break is written in quotes, so text from a user cannot add a field or a line to the log.
+
+A type of yours can be a field if it has `impl LogValue`.
+
+## Choose where lines go {#sinks}
+
+| Sink | Lines go to |
+| --- | --- |
+| `Stderr` | standard error |
+| `Stdout` | standard output |
+| `LogFile { path: "app.log" }` | the end of a file |
+
+Any type with `impl LogSink` is a sink too. This one writes JSON:
+
+[logsink](../../guide/logsink.vyrn)
+
+1. `impl LogSink` Gets each line that is not below the lowest level.
+2. `line.fields` The fields as values, in the order they were added.
+3. `LogNumber { digits }` A number stays a number in the JSON.
+
+```console
+$ vyrn run site/guide/logsink.vyrn
+{"message":"uploaded","user":42,"file":"my notes.txt"}
+```
+
+A sink must not log a line itself, because that line would come back to it.
+
+## Log from a server {#server}
+
+A program with only a `handle` function has no `main` to call `setLogging` in. Call it in a `let` at the top of the file:
+
+```vyrn
+let logging = setLogging(Info, Stdout)
+```

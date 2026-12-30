@@ -12267,19 +12267,6 @@ fn by_rules(f: &Function, rules: &[crate::ast::PropRule], body: &Block) -> Resul
 #[cfg(test)]
 mod tests {
 
-    /// `logging { level: .. }` compares against the ordinal, so reordering the
-    /// table would change which calls a threshold suppresses.
-    #[test]
-    fn the_log_level_ordinals_are_the_table_order() {
-        use crate::ast::{log_level_ordinal, DEFAULT_LOG_LEVEL};
-        assert_eq!(log_level_ordinal("trace"), Some(0));
-        assert_eq!(log_level_ordinal("debug"), Some(1));
-        assert_eq!(log_level_ordinal("info"), Some(2));
-        assert_eq!(log_level_ordinal("warn"), Some(3));
-        assert_eq!(log_level_ordinal("error"), Some(4));
-        assert_eq!(log_level_ordinal("shout"), None);
-        assert_eq!(log_level_ordinal("info"), Some(DEFAULT_LOG_LEVEL));
-    }
     use super::*;
     use crate::{lexer::lex, parser::parse};
 

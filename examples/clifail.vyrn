@@ -3,11 +3,10 @@
 import { wantsHelp } from "std/cli"
 import { parseServe, helpServe } from "./lib/serve"
 import { print } from "std/io"
-import { logger } from "std/log"
-
-logging { level: error, sink: stderr }
+import { logger, setLogging, Error, Stderr } from "std/log"
 
 fn main() -> Int64 {
+    setLogging(Error, Stderr)
     let argv = args()
     if wantsHelp(argv) {
         print(helpServe())

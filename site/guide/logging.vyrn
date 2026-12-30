@@ -1,7 +1,5 @@
 import { print } from "std/io"
-import { logger } from "std/log"
-
-logging { level: info, sink: stdout }
+import { logger, setLogging, Info, Stdout } from "std/log"
 
 fn charge(cents: Int64) -> Bool {
     let log = logger("billing")
@@ -15,6 +13,7 @@ fn charge(cents: Int64) -> Bool {
 }
 
 fn main() -> Int64 {
+    setLogging(Info, Stdout)
     print(charge(500))
     print(charge(0))
     return 0
