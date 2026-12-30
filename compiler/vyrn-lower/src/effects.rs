@@ -12,7 +12,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use vyrn_frontend::ast::{Capability, FnId, Type, TypeDecl};
-use vyrn_frontend::declared::Owned;
+use vyrn_frontend::declared::{Owned, Walk as Kind};
 use vyrn_frontend::floor;
 use vyrn_frontend::own::StateCallees;
 
@@ -24,7 +24,7 @@ use vyrn_frontend::rules::{rule, DeclName, Hole, IntoHole, Rule};
 /// The lattice's table lives in `vyrn_frontend::effects` because the
 /// generation fence reads it mid-check and cannot see this crate.
 pub use vyrn_frontend::effects::{
-    atom, atoms, declared, gen_allows, gen_refusal, Call, Effect, Effects, Given, Mark, Release,
+    atom, atoms, declared, gen_allows, gen_refusal, Call, Effect, Effects, Given, Mark, Part,
     Walked,
 };
 
@@ -725,7 +725,7 @@ pub fn judge<'a>(
     let mut callees: Vec<Callee<'a>> = Vec::new();
     let mut named: HashMap<&str, usize> = HashMap::new();
     let mut typed: HashMap<&Type, usize> = HashMap::new();
-    let mut holds: HashMap<&Type, Option<Held<'a>>> = HashMap::new();
+    let mut holds: HashMap<(Kind, &Type), Option<Held<'a>>> = HashMap::new();
     // The frame (plus one) whose edges last took a callee's bodies: many calls
     // to one callee add them once.
     let mut taken: Vec<usize> = Vec::new();
@@ -755,14 +755,21 @@ pub fn judge<'a>(
         for c in &f.calls {
             // A call through a value reaches what the value's type may hold;
             // any other callee is resolved by name.
-            let value = c.release.as_ref().and_then(|r| r.value.as_ref());
+            let part = c.part.as_ref();
             let most = c.most.or_else(|| {
+                let p = part?;
                 let held = holds
-                    .entry(value?)
-                    .or_insert_with_key(|ty| held(ty, frames, through));
+                    .entry((p.walk, p.value.as_ref()?))
+                    .or_insert_with_key(|(k, ty)| held(*k, ty, frames, through));
                 let (rows, most) = held.as_ref()?;
                 (!rows.contains(c.callee.as_str())).then_some(*most)
             });
+            // A lambda's frame copies no capture: the copy of its value does.
+            if part.is_some_and(|p| p.captured && p.walk == Kind::Copy) {
+                callees.push(Callee::Pure);
+                ids.push(callees.len() - 1);
+                continue;
+            }
             anywhere |= stores_any(most);
             let k = match (&c.through, most) {
                 // The clause on the value's parameter answers for it.
@@ -948,7 +955,8 @@ fn walk<'a>(b: &'a Body, own: &'a Owned) -> Walk<'a> {
     }
     // A closure owns its captures where it outlives the frame that built it, and then
     // releases them.
-    let owned = |i: &&NameInfo| !i.borrow || i.borrow_kind == Some(BorrowKind::Capture);
+    let captured = |i: &NameInfo| i.borrow_kind == Some(BorrowKind::Capture);
+    let owned = |i: &&NameInfo| !i.borrow || captured(i);
     // Two names of one type run the same releases, so the first says it for both.
     let mut said: Vec<&NameInfo> = Vec::new();
     for info in (b.names.iter()).filter(|i| owned(i) && !i.runs.is_empty()) {
@@ -957,8 +965,14 @@ fn walk<'a>(b: &'a Body, own: &'a Owned) -> Walk<'a> {
         };
         if !said.iter().any(same) {
             said.push(info);
-            w.releases(info, own);
+            w.runs(info, Kind::Release, captured(info), own);
         }
+    }
+    crate::core::each_copied(b, &mut |i| {
+        w.runs(i, Kind::Copy, false, own);
+    });
+    for i in (b.names.iter()).filter(|i| captured(i) && !i.copies.is_empty()) {
+        w.runs(i, Kind::Copy, true, own);
     }
     w
 }
@@ -1123,48 +1137,56 @@ impl<'a> Walk<'a> {
             passes,
             mark,
             lends,
-            release: None,
+            part: None,
         });
     }
 
-    /// Records the declared releases a release of `info` may call.
-    fn releases(&mut self, info: &NameInfo, own: &Owned) {
-        let captured = info.borrow_kind == Some(BorrowKind::Capture);
+    /// Records the declared functions the release or the copy of `info` may call.
+    fn runs(&mut self, info: &NameInfo, walk: Kind, captured: bool, own: &Owned) {
+        let all = match walk {
+            Kind::Release => &info.runs,
+            Kind::Copy => &info.copies,
+        };
         let mut call = |callee: &str, value: Option<Type>| {
             self.out.calls.push(Call {
                 callee: callee.into(),
                 through: None,
-                // A clause covers the releases of what a function given for it captures.
+                // A clause covers what a function given for it captures.
                 most: info.most,
                 line: info.line,
                 born: false,
                 passes: false,
                 mark: Mark::None,
                 lends: Vec::new(),
-                release: Some(Release { captured, value }),
+                part: Some(Part {
+                    walk,
+                    captured,
+                    value,
+                }),
             })
         };
         if info.most.is_some() || !own.may_hold_function(&info.ty) {
-            return info.runs.iter().for_each(|r| call(r, None));
+            return all.iter().for_each(|r| call(r, None));
         }
-        let (rows, values) = own.releases_apart(&info.ty);
+        let (rows, values) = own.apart(walk, &info.ty);
         rows.iter().for_each(|r| call(r, None));
         for v in &values {
-            let held = info.runs.iter().filter(|r| !rows.contains(r));
+            let held = all.iter().filter(|r| !rows.contains(r));
             held.for_each(|r| call(r, Some(v.clone())));
         }
     }
 }
 
-/// What the release of a function value calls: the declared releases of what
-/// the functions of its type capture, by name, and the most a clause lets the
-/// captured parameters' own releases do.
+/// What the release or the copy of a function value calls: the declared ones of
+/// what the functions of its type capture, by name, and the most a clause lets
+/// those of the captured parameters do.
 type Held<'a> = (HashSet<&'a str>, Effects);
 
-/// Returns what the release of a value of the function type `ty` calls, by the
+/// Returns what `walk` calls on a value of the function type `ty`, by the
 /// captures of every function `through` says the type may hold, and of those
 /// that they capture. `None` where `through` cannot say.
 fn held<'a>(
+    walk: Kind,
     ty: &'a Type,
     frames: &'a [&'a Walked],
     through: &mut dyn FnMut(&Type) -> Callee<'a>,
@@ -1181,8 +1203,8 @@ fn held<'a>(
             _ => return None,
         };
         for c in idx.iter().flat_map(|i| &frames[*i].calls) {
-            match &c.release {
-                Some(r) if r.captured => match (c.most, &r.value) {
+            match &c.part {
+                Some(r) if r.captured && r.walk == walk => match (c.most, &r.value) {
                     (Some(most), _) => out.1 = out.1.join(most),
                     (None, None) => {
                         out.0.insert(&c.callee);

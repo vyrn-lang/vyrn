@@ -599,12 +599,8 @@ const ROWS: &[Row] = &[
         today: Shape::Steady,
         why: "the type is in an INJECTED module. `std/json` is linked by \
               the `toJson` desugar rather than by an import, and the linker renames its every \
-              declaration by prefix — so the type key this row's bindings carry is \
-              `json$Json`, and its declared `Copy` has to be keyed by the renamed spelling too. \
-              It is: the impl \
-              method follows its TYPE's rename, and `rewrite_module_refs` rewrites the impl \
-              HEAD, so one link has one key. The row also runs the composition of the \
-              structural release and a declared copy: a copy \
+              declaration by prefix. `Json` refers to itself, so its release and its copy are \
+              each a walk that calls itself: a copy \
               shares nothing, so the tree and its copy are released once each. It builds one \
               object of two ~900-byte Strings a turn, copies it, and emits both — a leak \
               grows it, and a double free traps rather than reading steady, which is why \
@@ -3190,6 +3186,180 @@ import { print } from "std/io"
         audited_run("copypart", src),
         (Some(0), "102\n101\n101\n101\n".to_string())
     );
+}
+
+// A copy calls the `impl Copy` of each part of the value that has one (here it
+// adds 100 to `id`), at any depth, and each value it makes is released once.
+#[test]
+fn a_copy_calls_the_impl_of_each_part() {
+    let src = r#"type R = { id: Int64, s: String }
+
+impl Owned for R {
+    fn release(consume self) {
+        live = live - 1
+    }
+}
+
+impl Copy for R {
+    fn copy(self) -> R {
+        return made(self.id + 100, "\{self.s}+")
+    }
+}
+
+let mut live = 0
+
+fn made(id: Int64, s: String) -> R {
+    live = live + 1
+    return R { id: id, s: s.copy() }
+}
+
+type Id = { n: Int64 }
+
+impl Copy for Id {
+    fn copy(self) -> Id { return Id { n: self.n + 1 } }
+}
+
+type Held<T> = { v: T }
+
+impl<T> Copy for Held<T> {
+    fn copy(self) -> Held<T> {
+        print("held")
+        return Held { v: self.v.copy() }
+    }
+}
+
+type Deep = { h: Held<Int64>, t: Held<String>, id: Id }
+type Hall = { r: R, t: String }
+type Wall = { kind: "wall", w: String, r: R, o: Option<Id> }
+type Side = Hall | Id | Wall
+type Tree<A> = Nil | Node<A>
+type Nil = {}
+type Node<A> = { v: A, l: Tree<A>, r: Tree<A> }
+
+impl Copy for Wall {
+    fn copy(self) -> Wall {
+        return Wall { kind: "wall", w: "\{self.kind} \{self.w}", r: self.r.copy(), o: None }
+    }
+}
+
+fn sum(t: Tree<Id>) -> Int64 {
+    return match t { Nil => 0, Node { v, l, r } => v.n + sum(l) + sum(r) }
+}
+
+fn say(s: Side) {
+    match s {
+        Hall { r, t } => print("hall \{r.id} \{t}"),
+        Id { n } => print("id \{n}"),
+        Wall { w, r, o } => print("\{w} \{r.id} \{o == None}"),
+    }
+}
+
+fn width(h: Hall) -> Int64 { return h.r.id }
+
+fn keep(h: consume Hall) -> fn() -> Int64 { return () -> width(h) }
+
+fn twice<T>(x: T) -> T { return x.copy() }
+
+fn parts() {
+    let h = Hall { r: made(1, "a"), t: "t" }
+    let g = h.copy()
+    print("\{g.r.id} \{g.r.s} \{g.t} \{h.r.id}")
+    let xs = [made(2, "b"), made(3, "c")]
+    let ys = xs.copy()
+    print("\{ys[0].id} \{ys[1].s}")
+    let mut zs: Array<R> = [made(9, "z")]
+    zs.copyFrom(xs)
+    print("\{zs.length} \{zs[1].id}")
+    let some = Some(made(4, "d")).copy()
+    print(match some { Some(r) => r.id, None => 0 })
+    let mut m: Map<String, R> = [:]
+    m["k"] = made(5, "e")
+    let n = m.copy()
+    print(match n["k"] { Some(r) => r.id, None => 0 })
+    print(twice(h).r.id)
+    let deep = Deep { h: Held { v: 7 }, t: Held { v: "s" }, id: Id { n: 1 } }.copy()
+    print("\{deep.h.v} \{deep.t.v} \{deep.id.n}")
+    let sides: Array<Side> = [
+        Hall { r: made(6, "f"), t: "u" },
+        Id { n: 1 },
+        Wall { kind: "wall", w: "w", r: made(7, "g"), o: Some(Id { n: 1 }) },
+    ]
+    for s in sides.copy() { say(s) }
+    let nil: Tree<Id> = Nil {}
+    let t: Tree<Id> = Node { v: Id { n: 10 }, l: Node { v: Id { n: 20 }, l: Nil {}, r: Nil {} }, r: nil }
+    print("\{sum(t)} \{sum(t.copy())}")
+    let f = keep(Hall { r: made(8, "h"), t: "" })
+    let fs = [f]
+    let gs = fs.copy()
+    let k = gs[0]
+    print(k())
+}
+
+fn main() -> Int64 {
+    parts()
+    print(live)
+    return 0
+}
+import { print } from "std/io"
+"#;
+    let want = "101 a+ t 1\n102 c+\n2 103\n104\n105\n101\nheld\nheld\n7 s 2\n\
+                hall 106 u\nid 2\nwall w 107 true\n30 32\n208\n0\n";
+    assert_eq!(audited_run("copyparts", src), (Some(0), want.to_string()));
+}
+
+// The keys a map hands out, and the one a tally inserts, are copies too.
+#[test]
+fn a_maps_keys_are_copied_by_their_impl() {
+    let src = r#"type Tag = { n: Int64, s: String }
+
+impl Copy for Tag {
+    fn copy(self) -> Tag { return Tag { n: self.n + 1, s: "\{self.s}+" } }
+}
+
+type Key = { tag: Tag }
+
+fn main() -> Int64 {
+    let mut m: Map<Key, Int64> = [:]
+    m[Key { tag: Tag { n: 1, s: "a" } }] = 5
+    for k in m { print("\{k.tag.n} \{k.tag.s} \{m.has(k)}") }
+    let mut t: Map<Key, Int64> = [:]
+    let key = Key { tag: Tag { n: 1, s: "b" } }
+    t.tally(key, 1)
+    print(t.has(key))
+    return 0
+}
+import { print } from "std/io"
+"#;
+    assert_eq!(
+        audited_run("copykeys", src),
+        (Some(0), "2 a+ false\nfalse\n".to_string())
+    );
+}
+
+// The check a fact would have removed runs where an `impl Copy` answers another
+// value: a copy, and what a closure keeps.
+#[test]
+fn a_copied_part_keeps_the_checks_of_its_receiver() {
+    let head = r#"import { print } from "std/io"
+type S = { xs: Array<Int64> }
+impl Copy for S { fn copy(self) -> S { return S { xs: [] } } }
+type H = { s: S, k: String }
+fn size(h: H) -> Int64 { return h.s.xs.length }
+fn keep(h: consume H, i: Int64) -> fn() -> Int64 {
+    if 0 <= i && i < h.s.xs.length { return () -> size(h) + h.s.xs[i] }
+    return () -> 0
+}
+fn main() -> Int64 {
+    let h = H { s: S { xs: [1, 2, 3] }, k: "k" }
+"#;
+    for tail in [
+        "    let i = 2\n    if i < h.s.xs.length { print(h.copy().s.xs[i]) }\n    return 0\n}\n",
+        "    let f = keep(h, 2)\n    print(f())\n    return 0\n}\n",
+    ] {
+        let (code, out) = audited_run("copychecks", &format!("{head}{tail}"));
+        assert_eq!(code, Some(1), "{tail}");
+        assert_eq!(out, "error: array index 2 out of bounds\n", "{tail}");
+    }
 }
 
 // A `?` in a later operand leaves before the consumer of the earlier ones runs,

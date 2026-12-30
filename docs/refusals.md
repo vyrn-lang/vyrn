@@ -1427,15 +1427,11 @@ indexing needs an Array or String, found {other}
 
 ## CopyOwned
 
-`copy` cannot copy `{owned}`: it has a release and no `impl Copy`, so a field-by-field copy would release it twice
+this copies a value of `{owned}`, which has a release and no `impl Copy`, so both copies would release it
 
 - Fix: copy the parts you need; a type's own module may declare what a copy means with `impl Copy`
 
 [Example](../compiler/vyrn-cli/tests/check/copy_refuses_a_stream.vyrn)
-
-## CopyRecursive
-
-`copy` cannot copy `{name}`: it refers to itself, so a structural copy has no bottom to stop at. Write a recursive function that copies it one variant at a time, and declare it with `impl Copy for {name}`
 
 ## MapOpReceiver
 

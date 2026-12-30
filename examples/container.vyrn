@@ -49,15 +49,6 @@ impl Copy for Pool {
 
 type Chain = { next: Option<Chain>, tag: Int64 }
 
-impl Copy for Chain {
-    fn copy(self) -> Chain {
-        if let Some(rest) = self.next {
-            return Chain { next: Some(rest.copy()), tag: self.tag }
-        }
-        return Chain { next: None, tag: self.tag }
-    }
-}
-
 fn build(n: Int64) -> Array<Int64> {
     let mut out: Array<Int64> = []
     let mut i = 0

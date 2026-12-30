@@ -52,9 +52,17 @@ a `consume` parameter always takes its argument, whatever the type.
 
 `x.copy()` makes an independent deep copy. It is the only copy of heap the
 language makes; no assignment, call or return copies heap on its own. A type
-can replace the structural copy with `impl Copy for T { fn copy(self) -> T }`.
+can say what its copy is with `impl Copy for T { fn copy(self) -> T }`.
+The copy of a value that holds a `T` calls it too, at any depth: in a field, an
+array, an `Option`, a map, a case of a union, or a value a closure keeps. A
+record that holds a `Slots` therefore copies to one whose `Slots` is a store of
+its own, and a handle of the original names nothing in it. A type that refers
+to itself, such as a tree, is copied like any other type, one call deeper at
+each level.
 A value that holds a type with a release and no `impl Copy`, such as a
-`Task<T>`, has no structural copy: the copy would release it twice.
+`Task<T>`, cannot be copied, because both copies would release it. The same
+holds where a copy is made for you: a closure that outlives its call, `m.keys()`
+and `for k in m`.
 
 Every move diagnostic ends with a menu of `fix:` lines. `vyrn fix <file>`
 applies the one entry that is an edit, `.copy()`. It refuses the others,

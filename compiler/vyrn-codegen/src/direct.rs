@@ -3992,7 +3992,7 @@ fn fnval_captures(
     rel: bool,
 ) -> Result<(), String> {
     for (ci, ct) in cap_tys.iter().enumerate() {
-        if !f.owns_heap(ct) {
+        if !(f.owns_heap(ct) || !rel && f.dups(ct)) {
             continue;
         }
         let a = b.local(ValType::I32);
@@ -4652,6 +4652,29 @@ impl<'p> Fn_<'_, 'p> {
         }
     }
 
+    /// The signature of the one-parameter function `f` that `ty` declares,
+    /// instantiated at `ty` where the impl is generic.
+    fn declared_sig(
+        &mut self,
+        m: &mut Log,
+        f: &str,
+        ty: &Type,
+        line: usize,
+    ) -> Result<Sig, String> {
+        // Inside a monomorphized instance `ty` names the instance's parameters.
+        let sig = match self.cx.generics.get(f).copied() {
+            Some(g) => self.generic_sig(m, g, &[self.cx.sub(ty).into_owned()], line)?,
+            None => match self.cx.sigs.get(f) {
+                Some(sig) => sig.clone(),
+                None => return unsupported(&format!("the declared `{f}`"), line),
+            },
+        };
+        match (sig.params.as_slice(), sig.modify.as_slice()) {
+            ([_], [false]) => Ok(sig),
+            _ => unsupported(&format!("the declared `{f}` at this signature"), line),
+        }
+    }
+
     /// Call the `release` a type declares (`impl Owned`) on the value at `p`, instantiated at
     /// `ty` where the impl is generic.
     fn release_call(
@@ -4663,18 +4686,8 @@ impl<'p> Fn_<'_, 'p> {
         p: Place,
         line: usize,
     ) -> Result<(), String> {
-        // Inside a monomorphized instance `ty` names the instance's parameters.
-        let sig = match self.cx.generics.get(f).copied() {
-            Some(g) => self.generic_sig(m, g, &[self.cx.sub(ty).into_owned()], line)?,
-            None => match self.cx.sigs.get(f) {
-                Some(sig) => sig.clone(),
-                None => return unsupported(&format!("the release `{f}`"), line),
-            },
-        };
-        let ([param], [false]) = (sig.params.as_slice(), sig.modify.as_slice()) else {
-            return unsupported(&format!("the release `{f}` at this signature"), line);
-        };
-        let param = param.clone();
+        let sig = self.declared_sig(m, f, ty, line)?;
+        let param = sig.params[0].clone();
         self.push_place(b, p, ty, line)?;
         self.coerce(m, b, ty, &param, line)?;
         b.ins(&Instruction::Call(sig.index));
@@ -4860,12 +4873,17 @@ impl<'p> Fn_<'_, 'p> {
 
     /// The fields of the record `ty` that own heap, with their offsets: what
     /// [`Fn_::copy_body`] copies and [`Fn_::rel_body`] frees.
-    fn owning_fields(&self, ty: &Type, line: usize) -> Result<Vec<(u32, Field)>, String> {
+    fn owning_fields(
+        &self,
+        rel: bool,
+        ty: &Type,
+        line: usize,
+    ) -> Result<Vec<(u32, Field)>, String> {
         let l = self.cx.layout(ty, line)?;
         let fields =
             (self.cx.fields(ty)).ok_or_else(|| gap(&format!("the fields of `{ty}`"), line))?;
         Ok((fields.iter().enumerate())
-            .filter(|(_, f)| self.owns_heap(&f.ty))
+            .filter(|(_, f)| self.owns_heap(&f.ty) || !rel && self.dups(&f.ty))
             .map(|(i, f)| (l.fields[i], f.clone()))
             .collect())
     }
@@ -4873,10 +4891,12 @@ impl<'p> Fn_<'_, 'p> {
     /// Per variant of the sum `ty` that has any, its tag, its name, and the payloads that own
     /// heap or ride in a box, as `(index, offset, type, word)`. A boxed payload is listed even
     /// when it owns nothing (`Option<Handle<Node>>`), so this and `own::owns_heap` must agree.
-    /// [`Fn_::copy_body`] copies exactly these and [`Fn_::rel_body`] frees them.
+    /// [`Fn_::copy_body`] copies exactly these and, with `rel`, [`Fn_::rel_body`] frees them.
+    /// A copy also visits a payload whose `impl Copy` it runs.
     #[allow(clippy::type_complexity)]
     fn owning_payloads(
         &self,
+        rel: bool,
         ty: &Type,
         line: usize,
     ) -> Result<Vec<(i64, String, Vec<(usize, u32, Type, Word)>)>, String> {
@@ -4892,7 +4912,7 @@ impl<'p> Fn_<'_, 'p> {
             let mut slots = Vec::new();
             for (j, pty) in var.payload.iter().enumerate() {
                 let w = self.word2(pty)?;
-                if self.owns_heap(pty) || w == Word::Boxed {
+                if self.owns_heap(pty) || w == Word::Boxed || !rel && self.dups(pty) {
                     let off = l.fields[self.cx.payload_slot(&var.payload, j)];
                     slots.push((j, off, pty.clone(), w));
                 }
@@ -4997,7 +5017,7 @@ impl<'p> Fn_<'_, 'p> {
                 Ok(())
             }
             Type::Record(_) => {
-                for (off, f) in self.owning_fields(ty, line)? {
+                for (off, f) in self.owning_fields(true, ty, line)? {
                     // A `consume` took this field, so another owner frees it.
                     if holes.iter().any(|h| *h == f.name) {
                         continue;
@@ -5022,7 +5042,7 @@ impl<'p> Fn_<'_, 'p> {
                 self.each(m, b, ShapeWalk::Rel, a, count, stride, inner, line)
             }
             Type::Enum(_) => {
-                for (tag, name, slots) in self.owning_payloads(ty, line)? {
+                for (tag, name, slots) in self.owning_payloads(true, ty, line)? {
                     tag_eq(b, a, tag);
                     b.ins(&Instruction::If(BlockType::Empty));
                     self.depth += 1;
@@ -7243,7 +7263,7 @@ impl<'p> Fn_<'_, 'p> {
                 // binding still releases its own value at block exit. A capture the
                 // source mints is already the block's, and duplicating it orphans it:
                 // a `fn`-typed parameter in a specialization ([`Fn_::fnval_binding`]).
-                let dup = self.owns_heap(ty);
+                let dup = self.dups(ty);
                 let at = Dest::Addr(p, bl.fields[i]);
                 match self.cx.repr(ty, line)? {
                     Repr::Scalar(_) => {
@@ -8749,7 +8769,8 @@ impl<'p> Fn_<'_, 'p> {
         rest: &[(Val, Capability)],
         line: usize,
     ) -> Result<Type, String> {
-        let verb = name.trim_start_matches('@');
+        // `@copyFromParts` is `@copyFrom` of elements whose copy the walk below runs.
+        let verb = name.trim_start_matches('@').trim_end_matches("Parts");
         let operand = || match rest {
             [(v, _)] => Ok(v),
             _ => internal(&format!("`{name}` with no operand"), line),
@@ -9214,6 +9235,13 @@ impl<'p> Fn_<'_, 'p> {
         vyrn_frontend::declared::owns_heap(&self.cx.sub(ty), &self.cx.types)
     }
 
+    /// Whether a copy of a `ty` value does more than copy its bytes: it owns heap, or holds
+    /// a type with an `impl Copy`. A moved value runs no `impl Copy`.
+    fn dups(&self, ty: &Type) -> bool {
+        self.owns_heap(ty)
+            || self.dup == Dup::Fresh && self.cx.world.ownership.proto.runs_copy(&self.cx.sub(ty))
+    }
+
     /// Emits `x.copy()`: replaces the value on the stack with one that shares no heap.
     /// A `String` is duplicated in place; an `Array` and an aggregate are copied as bytes
     /// and then by [`Fn_::copy_at`].
@@ -9224,9 +9252,10 @@ impl<'p> Fn_<'_, 'p> {
         ty: &Type,
         line: usize,
     ) -> Result<(), String> {
-        if !self.owns_heap(ty) {
+        if !self.dups(ty) {
             return Ok(());
         }
+        let own = self.own_copy(ty).is_some();
         match self.cx.repr(ty, line)? {
             Repr::Agg(l) => {
                 let src = b.local(ValType::I32);
@@ -9243,18 +9272,21 @@ impl<'p> Fn_<'_, 'p> {
                 Ok(())
             }
             // An `Array`'s block, copied from the word on the stack.
-            Repr::Scalar(ValType::I32) if let Some(inner) = self.cx.represented(ty).array_of() => {
+            Repr::Scalar(ValType::I32)
+                if !own && let Some(inner) = self.cx.represented(ty).array_of() =>
+            {
                 let stride = self.stride(&inner, line)?;
                 let (nb, n) = self.arr_dup(b, stride);
                 self.arr_walk(m, b, nb, n, stride, &inner, line)?;
                 b.ins(&Instruction::LocalGet(nb));
                 Ok(())
             }
-            // Any other block: the copy walk writes the fresh block over the word it reads.
-            Repr::Scalar(_) => {
-                let v = b.local(ValType::I32);
+            // Any other word: the copy walk writes the copy over the word it reads.
+            Repr::Scalar(t) => {
+                let v = b.local(t);
                 b.ins(&Instruction::LocalSet(v));
-                let off = b.alloc(4, 4);
+                let l = self.cx.layout(ty, line)?;
+                let off = b.alloc(l.size, l.align);
                 b.slot(off);
                 b.ins(&Instruction::LocalGet(v));
                 b.ins(&self.cx.store(ty, 0));
@@ -9345,7 +9377,7 @@ impl<'p> Fn_<'_, 'p> {
     fn walks(&self, rel: bool, elem: &Type) -> bool {
         match rel {
             true => self.cx.world.ownership.proto.release_kind(elem).is_some(),
-            false => self.owns_heap(elem),
+            false => self.dups(elem),
         }
     }
 
@@ -9420,7 +9452,7 @@ impl<'p> Fn_<'_, 'p> {
         ty: &Type,
         line: usize,
     ) -> Result<(), String> {
-        if !self.owns_heap(ty) {
+        if !self.dups(ty) {
             return Ok(());
         }
         let walk = match self.dup {
@@ -9637,7 +9669,8 @@ impl<'p> Fn_<'_, 'p> {
         self.each(m, b, ShapeWalk::Copy, data, n, stride, inner, line)
     }
 
-    /// Emits the walk that duplicates the storage a `ty` value at `a` owns.
+    /// Emits the copy walk of the `ty` value at `a`, whose bytes are the original's: a type
+    /// with an `impl Copy` is copied by it, and any other part by part.
     fn copy_body(
         &mut self,
         m: &mut Log,
@@ -9646,6 +9679,92 @@ impl<'p> Fn_<'_, 'p> {
         ty: &Type,
         line: usize,
     ) -> Result<(), String> {
+        if let Some((f, at)) = self.own_copy(ty) {
+            return self.copy_call(m, b, a, (&f, &at), line);
+        }
+        self.copy_parts(m, b, a, ty, line)?;
+        // The part an `impl Copy` answered may break the rule of the type around it.
+        let decl = match ty {
+            Type::Named(n) => self.cx.types.get(n.as_str()),
+            _ => None,
+        };
+        if let Some(d) = decl.filter(|d| {
+            let proto = &self.cx.world.ownership.proto;
+            d.predicate.is_some() && self.dup == Dup::Fresh && proto.runs_copy(ty)
+        }) {
+            let d = d.clone();
+            self.push_at(b, a, ty, line)?;
+            self.emit_validation(b, &d, line)?;
+            b.ins(&Instruction::Drop);
+        }
+        Ok(())
+    }
+
+    /// The `copy` that `ty`'s own `impl Copy` declares, with the type that declares it, where
+    /// this walk makes a copy.
+    fn own_copy(&self, ty: &Type) -> Option<(String, Type)> {
+        let ty = self.cx.sub(ty);
+        let proto = &self.cx.world.ownership.proto;
+        (proto.row(vyrn_frontend::declared::Walk::Copy, &ty))
+            .filter(|_| self.dup == Dup::Fresh)
+            .map(|(f, at)| (f.to_string(), at.clone()))
+    }
+
+    /// Pushes the `ty` value at the address in `a`: a scalar loaded, an aggregate as `a`.
+    fn push_at(&self, b: &mut Frame, a: u32, ty: &Type, line: usize) -> Result<(), String> {
+        b.ins(&Instruction::LocalGet(a));
+        if let Repr::Scalar(_) = self.cx.repr(ty, line)? {
+            b.ins(&self.cx.load(ty, 0));
+        }
+        Ok(())
+    }
+
+    /// Writes over the value at `a` what the declared `copy` answers for it. The bytes at `a`
+    /// name the original's heap, so nothing there is released.
+    fn copy_call(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        a: u32,
+        (f, ty): (&str, &Type),
+        line: usize,
+    ) -> Result<(), String> {
+        let sig = self.declared_sig(m, f, ty, line)?;
+        let dest = self.out_ptr(b, &sig, None);
+        self.push_at(b, a, ty, line)?;
+        self.coerce(m, b, ty, &sig.params[0], line)?;
+        b.ins(&Instruction::Call(sig.index));
+        self.out_ptr_back(b, &sig, dest);
+        match self.cx.repr(ty, line)? {
+            Repr::Scalar(v) => {
+                let got = b.local(v);
+                b.ins(&Instruction::LocalSet(got))
+                    .ins(&Instruction::LocalGet(a))
+                    .ins(&Instruction::LocalGet(got))
+                    .ins(&self.cx.store(ty, 0));
+            }
+            Repr::Agg(l) => {
+                let got = b.local(ValType::I32);
+                b.ins(&Instruction::LocalSet(got))
+                    .ins(&Instruction::LocalGet(a))
+                    .ins(&Instruction::LocalGet(got));
+                b.copy(l.size);
+            }
+            Repr::Unit => {}
+        }
+        Ok(())
+    }
+
+    /// Duplicates the storage of each part of the `ty` value at `a`.
+    fn copy_parts(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        a: u32,
+        ty: &Type,
+        line: usize,
+    ) -> Result<(), String> {
+        let named = ty;
         let ty = &self.cx.represented(ty);
         match self.cx.resolve(ty) {
             ref arr_ty if let Some(inner) = arr_ty.array_of() => {
@@ -9757,7 +9876,7 @@ impl<'p> Fn_<'_, 'p> {
                 Ok(())
             }
             Type::Record(_) => {
-                for (off, f) in self.owning_fields(ty, line)? {
+                for (off, f) in self.owning_fields(false, ty, line)? {
                     let p = b.local(ValType::I32);
                     b.ins(&Instruction::LocalGet(a));
                     b.ins(&Instruction::I32Const(off as i32));
@@ -9778,7 +9897,19 @@ impl<'p> Fn_<'_, 'p> {
             // A copy that skipped a boxed payload would share the box, and both copies would
             // release it.
             Type::Enum(_) => {
-                for (tag, _, slots) in self.owning_payloads(ty, line)? {
+                let cases = self.copied_cases(named);
+                for (tag, case) in &cases {
+                    tag_eq(b, a, *tag as i64);
+                    b.ins(&Instruction::If(BlockType::Empty));
+                    self.depth += 1;
+                    self.copy_case(m, b, a, ty, *tag, case, line)?;
+                    self.depth -= 1;
+                    b.ins(&Instruction::End);
+                }
+                for (tag, _, slots) in self.owning_payloads(false, ty, line)? {
+                    if cases.iter().any(|(t, _)| *t as i64 == tag) {
+                        continue;
+                    }
                     tag_eq(b, a, tag);
                     b.ins(&Instruction::If(BlockType::Empty));
                     self.depth += 1;
@@ -9812,6 +9943,109 @@ impl<'p> Fn_<'_, 'p> {
         }
     }
 
+    /// The cases of the union `ty` that a copy hands to the case's own `impl Copy`, each with
+    /// its tag.
+    fn copied_cases(&self, ty: &Type) -> Vec<(usize, Type)> {
+        let ty = self.cx.sub(ty);
+        let (Some(cases), Some(vs)) = (ftypes::cases(&ty, &self.cx.types), self.cx.sum_vs(&ty))
+        else {
+            return Vec::new();
+        };
+        (cases.iter())
+            .filter(|c| self.own_copy(c).is_some())
+            .filter_map(|c| {
+                let n = ftypes::decl_name(c)?;
+                Some((vs.iter().position(|v| v.name == n)?, c.clone()))
+            })
+            .collect()
+    }
+
+    /// Copies the union at `a`, which holds the case `case` at `tag`, by the `impl Copy` of
+    /// `case`: a record of the fields the union stores goes in, and the fields of the answer
+    /// are stored back.
+    #[allow(clippy::too_many_arguments)]
+    fn copy_case(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        a: u32,
+        ty: &Type,
+        tag: usize,
+        case: &Type,
+        line: usize,
+    ) -> Result<(), String> {
+        let Some((f, home)) = self.own_copy(case) else {
+            return internal("a case copied by no `impl Copy`", line);
+        };
+        let sum = self.cx.layout(ty, line)?;
+        let payload = (self.cx.sum_vs(ty).unwrap_or_default())
+            .swap_remove(tag)
+            .payload;
+        let l = self.cx.layout(case, line)?;
+        let off = b.alloc(l.size, l.align);
+        let rec = b.local(ValType::I32);
+        b.slot(off);
+        b.ins(&Instruction::LocalSet(rec));
+        let stored = ftypes::case_fields(case, &self.cx.types);
+        let fields = self.cx.fields(case).unwrap_or_default();
+        let mut kept = Vec::new();
+        for (k, field) in fields.iter().enumerate() {
+            let to = l.fields[k];
+            let Some(i) = stored.iter().position(|s| s.name == field.name) else {
+                // The union stores no field that has one value.
+                let only = ftypes::only_value(&field.ty, &self.cx.types)
+                    .ok_or_else(|| gap(&format!("the field `{}` of a case", field.name), line))?;
+                b.ins(&Instruction::LocalGet(rec));
+                match &only {
+                    Literal::Int(n) => b.ins(&Instruction::I64Const(*n as i64)),
+                    Literal::Bool(v) => b.ins(&Instruction::I32Const(i32::from(*v))),
+                    Literal::Str(s) => {
+                        let at = m.intern(s);
+                        b.hole(at.0)
+                    }
+                };
+                self.coerce(m, b, &only.ty(), &field.ty, line)?;
+                b.ins(&self.cx.store(&field.ty, to));
+                continue;
+            };
+            if self.word2(&field.ty)? == Word::Void {
+                continue;
+            }
+            let held = self.bind_payload(b, a, &sum, &payload, i, &field.ty, line, false)?;
+            b.ins(&Instruction::LocalGet(rec));
+            match self.cx.repr(&field.ty, line)? {
+                Repr::Agg(fl) => {
+                    b.ins(&Instruction::I32Const(to as i32))
+                        .ins(&Instruction::I32Add);
+                    self.push_place(b, held, &field.ty, line)?;
+                    b.copy(fl.size);
+                }
+                _ => {
+                    self.push_place(b, held, &field.ty, line)?;
+                    b.ins(&self.cx.store(&field.ty, to));
+                }
+            }
+            kept.push((i, to, field.ty.clone()));
+        }
+        self.copy_call(m, b, rec, (&f, &home), line)?;
+        for (i, from, t) in kept {
+            let word = sum.fields[self.cx.payload_slot(&payload, i)];
+            b.ins(&Instruction::LocalGet(a));
+            let p = self.offset_local(b, rec, from as i32);
+            if self.word2(&t)? == Word::Inline2 {
+                b.ins(&Instruction::I32Const(word as i32))
+                    .ins(&Instruction::I32Add)
+                    .ins(&Instruction::LocalGet(p));
+                b.copy(self.cx.layout(&t, line)?.size);
+                continue;
+            }
+            self.push_at(b, p, &t, line)?;
+            self.encode_word2(b, &t, line)?;
+            b.ins(&Instruction::I64Store(at(word)));
+        }
+        Ok(())
+    }
+
     /// Gives the sum payload word at `a + off` its own heap: a `String` in the word, or a
     /// boxed block, copied then walked.
     fn copy_word(
@@ -9840,13 +10074,12 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::I64Store(at(off)));
                 Ok(())
             }
-            // An `Array` is the word's low half, and a `fn` value is two words: each is
-            // copied where it lies.
-            Word::Ext(ValType::I32) | Word::Inline2 => {
+            // Any other payload lies in its words: an `Array` is the low half of one, and a
+            // `fn` value is two.
+            _ => {
                 let p = self.addr_local(b, Place::Local(a), off);
                 self.copy_at(m, b, p, pty, line)
             }
-            _ => Ok(()),
         }
     }
 
@@ -14496,8 +14729,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 b.ins(&ins);
                 return Ok(ty);
             }
-            // `x.copy()`: the operand at its own type, then the duplication it asks for. A
-            // type with `impl Copy for T` never reaches here; the core calls its declaration.
+            // `x.copy()`: the operand at its own type, then the duplication it asks for. The
+            // core calls the `impl Copy` of `x`'s own type itself.
             Some(Spec::OwnType) => {
                 let [(v, _)] = args else {
                     return internal("`copy` of other than one value", line);
@@ -18170,7 +18403,7 @@ fn core_lets<'r>(s: &'r St, out: &mut Vec<(Name, &'r Rhs)>) {
 /// address of `x`, whose slot ends with `x` and whose bytes a later row may write, so
 /// the copy's name takes a slot of its own.
 fn core_copy(rhs: &Rhs) -> bool {
-    matches!(rhs, Rhs::Call { callee, .. } if callee == vyrn_lower::core::COPY)
+    matches!(rhs, Rhs::Call { callee, .. } if matches!(callee.as_str(), vyrn_lower::core::COPY | vyrn_lower::core::COPY_PARTS))
 }
 
 /// `ss` and every list of rows inside it, each before the lists inside it.

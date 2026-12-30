@@ -1,0 +1,44 @@
+// A closure that outlives its call, a map's keys, a tally and a generic body
+// each copy a value, and both copies would release what it holds.
+import { print } from "std/io"
+
+type Door = { id: Int64, name: String }
+
+impl Owned for Door {
+    fn release(consume self) {
+        print("closed")
+    }
+}
+
+type Hall = { door: Option<Door> }
+
+fn twice<T>(x: T) -> T {
+    return x.copy()
+}
+
+fn keep(h: consume Hall) -> fn() -> Int64 {
+    return () -> width(h)
+}
+
+fn width(h: Hall) -> Int64 {
+    return 1
+}
+
+fn keys(m: Map<Door, Int64>) -> Int64 {
+    let mut n = m.keys().length
+    for d in m {
+        n = n + d.id
+    }
+    return n
+}
+
+fn count(d: Door) -> Int64 {
+    let mut m: Map<Door, Int64> = [:]
+    m.tally(d, 1)
+    return 0
+}
+
+fn main() -> Int64 {
+    let d = twice(Door { id: 1, name: "front" })
+    return count(d)
+}
