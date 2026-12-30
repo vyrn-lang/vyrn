@@ -68,6 +68,16 @@ Two uses of a second name such as `first` are compile errors, and `.copy()` fixe
 - storing it in another array
 - using it after the element has been replaced
 
+## What a copy contains {#copy}
+
+`.copy()` copies a value with everything it owns, at any depth:
+
+- the text of each field and each element of an array
+- each node of a tree or a list
+- a part with an `impl Copy` of its own, by calling that `impl`
+
+A type with a [release](/guide/ownership.html#release) and no `impl Copy` cannot be copied, because both copies would release the same thing. The compiler refuses `.copy()` on every value that contains one.
+
 ## Functions that capture {#captures}
 
 A lambda stores a copy of each variable it reads, made where the lambda is written:
