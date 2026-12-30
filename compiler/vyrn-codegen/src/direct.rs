@@ -8903,8 +8903,6 @@ impl<'p> Fn_<'_, 'p> {
     /// no call operand is on the stack while user code runs.
     ///
     /// `push` stores the element here, because the runtime knows the stride but not the type.
-    /// `field` says that the receiver was taken out of a field, which the next store fills.
-    #[allow(clippy::too_many_arguments)]
     fn arr_rebuild(
         &mut self,
         m: &mut Log,
@@ -8912,7 +8910,6 @@ impl<'p> Fn_<'_, 'p> {
         name: &str,
         aty: &Type,
         rest: &[(Val, Capability)],
-        field: bool,
         line: usize,
     ) -> Result<Type, String> {
         // `@copyFromParts` is `@copyFrom` of elements whose copy the walk below runs.
@@ -8941,7 +8938,7 @@ impl<'p> Fn_<'_, 'p> {
             "reserve" => (rt.arr_reserve, Some((ValType::I64, Type::Int))),
             "append" => (rt.arr_append, Some((ValType::I32, aty.clone()))),
             "copyFrom" => (rt.arr_copy_from, Some((ValType::I32, aty.clone()))),
-            "push" => return self.arr_push(m, b, &elem, stride, src, operand()?, field, line),
+            "push" => return self.arr_push(m, b, &elem, stride, src, operand()?, line),
             _ => return unsupported(&format!("`{name}` rebuilds no array"), line),
         };
         let arg = match arg {
@@ -9009,7 +9006,7 @@ impl<'p> Fn_<'_, 'p> {
     /// `push` of `v` on the array whose block is in local `src`: the test for room and the new
     /// length here, and a call only for the growth. Leaves the block that holds the array.
     /// A layout may lie in the block the growth leaves, so that is freed after the store.
-    /// `field` keeps both blocks for the store that puts the array back.
+    /// A growth also writes the field the array was taken from.
     #[allow(clippy::too_many_arguments)]
     fn arr_push(
         &mut self,
@@ -9019,12 +9016,11 @@ impl<'p> Fn_<'_, 'p> {
         stride: i32,
         src: u32,
         v: &Val,
-        field: bool,
         line: usize,
     ) -> Result<Type, String> {
         let inside = matches!(self.cx.repr(elem, line)?, Repr::Agg(_));
         let last = b.local(ValType::I64);
-        let to = match field || inside {
+        let to = match inside {
             true => {
                 let to = b.local(ValType::I32);
                 b.ins(&Instruction::LocalGet(src));
@@ -9048,6 +9044,14 @@ impl<'p> Fn_<'_, 'p> {
         if !inside {
             b.ins(&Instruction::Call(self.cx.rt.free));
         }
+        if let Some(field) = self.core_w.back.take() {
+            self.depth += 1;
+            let (_, off) = self.core_addr(m, b, &field, line)?;
+            b.ins(&Instruction::LocalGet(to));
+            b.ins(&Instruction::I32Store(word_at(off.unwrap_or(0))));
+            self.depth -= 1;
+            self.core_w.pushed = true;
+        }
         b.ins(&Instruction::End);
         b.ins(&Instruction::LocalGet(to));
         b.ins(&Instruction::LocalGet(last));
@@ -9062,7 +9066,6 @@ impl<'p> Fn_<'_, 'p> {
                 Ok(())
             })?;
         }
-        self.core_w.pushed = field.then_some((src, to));
         b.ins(&Instruction::LocalGet(to));
         Ok(Type::array(elem.clone()))
     }
@@ -13000,9 +13003,11 @@ struct Walked {
     flat: Vec<bool>,
     /// The name built in the caller's storage ([`Fn_::core_home`]).
     home: Option<Name>,
-    /// The blocks the last `push` found and left its array in, for the store that puts the
-    /// array back in the field it was taken from ([`Fn_::core_puts_back`]).
-    pushed: Option<(u32, u32)>,
+    /// The field the next `push` takes its array from and a store puts it back in
+    /// ([`Fn_::core_puts_back`]).
+    back: Option<vyrn_frontend::core::Place>,
+    /// Whether a push wrote its field, for the store after it.
+    pushed: bool,
 }
 
 mod slots {
@@ -13319,7 +13324,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
             checks: Vec::new(),
             flat: Vec::new(),
             home: None,
-            pushed: None,
+            back: None,
+            pushed: false,
         };
         self.core_w.flat = self.core_flats();
         self.core_w.home = self.core_home();
@@ -13667,6 +13673,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     },
                 ) if self.core_rebuild(rhs) => {
                     let line = body.names[n.index()].line;
+                    self.core_w.back = self.core_back_field(ss, i);
                     let Some(((Arg::Val(Val::Name(x)), _), rest)) = args.split_first() else {
                         return internal("a rebuild of no named receiver", line);
                     };
@@ -14246,18 +14253,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     .is_some_and(|p| Some(p.0) == self.core_place(*t).map(|q| q.0)) => {}
                 // The value the row before made in this place.
                 St::Store { .. } if i > 0 && self.core_made_in(ss, i - 1) => {}
-                // The array a push took out of this field: a push that did not move it leaves
-                // the field's word as it is.
-                St::Store { place, line, .. } if self.core_puts_back(ss, i) => {
-                    let Some((from, to)) = self.core_w.pushed.take() else {
-                        return internal("a push with no blocks", *line);
-                    };
-                    self.moved_if(b, from, to, |c, b| {
-                        let (_, off) = c.core_addr(m, b, place, *line)?;
-                        b.ins(&Instruction::LocalGet(to));
-                        b.ins(&Instruction::I32Store(word_at(off.unwrap_or(0))));
-                        Ok(())
-                    })?;
+                // The array a push took out of this field: the push wrote the field's word where
+                // it moved the array.
+                St::Store { line, .. } if self.core_puts_back(ss, i) => {
+                    if !std::mem::take(&mut self.core_w.pushed) {
+                        return internal("a push that wrote no field", *line);
+                    }
                 }
                 // A place with an address, for `x = v`, `r.f = v` and `a[i] = v`: the address,
                 // the old value kept aside where the row releases it, the value landed, the old
@@ -15691,11 +15692,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         _ => self.map_tally_bytes(m, b, hdr, &aty, k, n, line),
                     };
                 }
-                let field = matches!(
-                    core_taken(self.one_let(*x)),
-                    Some(vyrn_frontend::core::Place::Field(..))
-                );
-                return self.arr_rebuild(m, b, callee, &aty, rest, field, line);
+                return self.arr_rebuild(m, b, callee, &aty, rest, line);
             }
             Some(Spec::Lanes) => {
                 let span = match args {
@@ -19422,6 +19419,21 @@ impl<'a, 'p> Fn_<'a, 'p> {
             && fixed(place)
             && core_taken(self.one_let(*r)) == Some(place)
             && (self.cx.resolve(&body.names[r.index()].ty).array_of()).is_some()
+    }
+
+    /// The field the row after the push `ss[i]` puts its array back in.
+    fn core_back_field(&self, ss: &[St], i: usize) -> Option<vyrn_frontend::core::Place> {
+        let St::Let(_, Rhs::Call { callee, .. }) = &ss[i] else {
+            return None;
+        };
+        let after = &ss[i + 1..];
+        let j = i + 1 + drops_ahead(after.iter());
+        match ss.get(j) {
+            Some(St::Store { place, .. }) if callee == "@push" && self.core_puts_back(ss, j) => {
+                Some(place.clone())
+            }
+            _ => None,
+        }
     }
 
     /// Whether some store writes `x` whole other than the one that puts a
