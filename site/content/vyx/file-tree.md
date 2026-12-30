@@ -36,7 +36,7 @@ The Tab key moves to the tree and then past it. Inside:
 <FileIcon path="src/main.rs"/>
 ```
 
-If a file has an icon of its own, pass the text of its svg in `icons`, by the path of the file. `<FileTree>`, `<Diff>` and `<Patch>` take the same map:
+If a file has an icon of its own, pass its svg text in `icons`, by the path of the file. The diff components take the same map.
 
 ```vyx
 <FileTree :nodes='fileTree(["orders.calc"])' :icons='["orders.calc": svg]'/>
