@@ -483,40 +483,41 @@ impl Owned {
             _ => up,
         };
         let part = |e: &Type| self.kind_within(e, up).is_some();
-        let kind = match crate::types::represented(ty, &*self.types).into_owned() {
+        // Every value a function makes is asked, and most own no heap, so the type
+        // is copied only for a walk that keeps it.
+        let t = crate::types::represented(ty, &*self.types);
+        let deep = || Some(DropKind::Deep(t.clone().into_owned()));
+        match &*t {
             // An array owns its elements (every route into one is a store), so
             // an element with a row makes it `Deep`, the release walk. A
             // `Param` element is `Deep` too: the emitters substitute the
             // instance before walking.
-            t if t.array_of().is_some() => {
-                let e = t.array_of().expect("an array");
+            t if let Some(e) = t.array_of() => {
                 let param = matches!(
                     &*crate::types::resolved(e, &*self.types),
                     Type::Param(_) | Type::App(Head::Param(_), _)
                 );
-                Some(if part(e) || param {
-                    DropKind::Deep(t)
+                if part(e) || param {
+                    deep()
                 } else {
-                    DropKind::FreeArr
-                })
+                    Some(DropKind::FreeArr)
+                }
             }
             // The same recursion over a `SmallArray`'s slots and a `Map`'s keys
             // and values.
             t @ Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) => {
-                Some(if t.children().any(|e| part(e)) {
-                    DropKind::Deep(t)
+                if t.children().any(|e| part(e)) {
+                    deep()
                 } else {
-                    DropKind::FreeSmallArr
-                })
+                    Some(DropKind::FreeSmallArr)
+                }
             }
-            t if t.map_of().is_some() => {
-                let (k, v) = t.map_of().expect("a map");
-                let deep = part(k) || part(v);
-                Some(if deep {
-                    DropKind::Deep(t)
+            t if let Some((k, v)) = t.map_of() => {
+                if part(k) || part(v) {
+                    deep()
                 } else {
-                    DropKind::FreeMap
-                })
+                    Some(DropKind::FreeMap)
+                }
             }
             // A stream's `Owned` release is intrinsic: it closes the stream.
             Type::App(Head::Intrinsic(Intrinsic::Stream), _) => Some(DropKind::CloseStream),
@@ -533,12 +534,12 @@ impl Owned {
             | Type::Err => None,
             // A function value's capture block is one allocation, and its
             // release walks the captures the tag names (`lower_fnval_free`).
-            t @ Type::Fn(..) => Some(DropKind::Deep(t)),
+            Type::Fn(..) => deep(),
             // An aggregate owns its places (a store into one is a move), so
             // releasing it releases them. `Option` and `Result` resolve to
             // enums and take this arm.
             t @ (Type::Record(_) | Type::Enum(_) | Type::App(Head::Intrinsic(_), _)) => {
-                owns_heap(&t, &*self.types).then_some(DropKind::Deep(t))
+                owns_heap(t, &*self.types).then(deep).flatten()
             }
             // `resolve` answers `lazy T` as `fn() -> T`; this is its
             // depth-limited fallback.
@@ -555,8 +556,7 @@ impl Owned {
             | Type::Order(_)
             | Type::Named(_)
             | Type::App(Head::Decl(_) | Head::Param(_), _) => None,
-        };
-        kind
+        }
     }
 }
 

@@ -35,8 +35,11 @@ pub fn width(lane: &Type) -> Option<u32> {
 /// The operation of an internal name: `@simdSplat` is `splat`.
 pub fn op(name: &str) -> Option<String> {
     let op = name.strip_prefix(CALL)?;
-    let first = op.chars().next()?;
-    Some(first.to_lowercase().to_string() + &op[1..])
+    let mut rest = op.chars();
+    let mut said = String::with_capacity(op.len());
+    said.extend(rest.next()?.to_lowercase());
+    said.push_str(rest.as_str());
+    Some(said)
 }
 
 /// The operands of the lane-wise operation `op` on lanes of `lane`, or `None`
@@ -61,8 +64,8 @@ pub fn of(ty: &Type) -> Option<(&Type, &Norm)> {
 
 /// The vector of `n` lanes of `lane`.
 pub fn with(lane: Type, n: Norm) -> Type {
-    let args = vec![Arg::Type(lane), Arg::Const(n)];
-    Type::App(Head::Intrinsic(Intrinsic::Simd), args)
+    let args = [Arg::Type(lane), Arg::Const(n)];
+    Type::App(Head::Intrinsic(Intrinsic::Simd), args.into())
 }
 
 /// The mask a comparison of two vectors of `n` lanes gives.
@@ -99,6 +102,10 @@ pub fn call(args: &mut Vec<Expr>, name: &str) -> String {
     if let ("of", [Expr::ArrayLit { elems, .. }]) = (name, args.as_mut_slice()) {
         *args = std::mem::take(elems);
     }
-    let (first, rest) = name.split_at(name.chars().next().map_or(0, char::len_utf8));
-    format!("{CALL}{}{rest}", first.to_uppercase())
+    let mut called = String::with_capacity(CALL.len() + name.len());
+    called.push_str(CALL);
+    let mut rest = name.chars();
+    called.extend(rest.next().into_iter().flat_map(char::to_uppercase));
+    called.push_str(rest.as_str());
+    called
 }

@@ -404,7 +404,7 @@ impl Impls {
     pub fn static_member(&self, b: &Bound, name: &str) -> Option<String> {
         let key = match b {
             Bound::Type(ty) => type_key(ty)?,
-            Bound::Ctor(c) => type_key(&Type::App(c.head.clone(), Vec::new()))?
+            Bound::Ctor(c) => type_key(&Type::App(c.head.clone(), crate::ast::Args::NONE))?
                 .into_owned()
                 .into(),
             _ => return None,
@@ -1786,9 +1786,9 @@ impl Ctor {
                         _ => None,
                     }))
                 }
-                _ => Type::App(self.head.clone(), all),
+                _ => Type::App(self.head.clone(), all.into()),
             },
-            _ => Type::App(self.head.clone(), all),
+            _ => Type::App(self.head.clone(), all.into()),
         }
     }
 }
@@ -1829,13 +1829,13 @@ impl std::fmt::Display for Ctor {
     /// Writes the constructor with its hole: `Result<_, E>`, or `F`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Head::Param(_) = self.head {
-            return Type::App(self.head.clone(), Vec::new()).fmt(f);
+            return Type::App(self.head.clone(), crate::ast::Args::NONE).fmt(f);
         }
         let hole = Arg::Type(Type::Named("_".into()));
         let mut all = self.before.clone();
         all.push(hole);
         all.extend(self.after.iter().cloned());
-        Type::App(self.head.clone(), all).fmt(f)
+        Type::App(self.head.clone(), all.into()).fmt(f)
     }
 }
 
@@ -1880,9 +1880,9 @@ pub fn substitute(ty: &Type, subst: &(impl Solution + ?Sized)) -> Type {
             match head {
                 Head::Param(f) => match subst.bound(f).as_deref() {
                     Some(Bound::Ctor(c)) => c.apply(args),
-                    _ => Type::App(head.clone(), args),
+                    _ => Type::App(head.clone(), args.into()),
                 },
-                _ => Type::App(head.clone(), args),
+                _ => Type::App(head.clone(), args.into()),
             }
         }
         Type::Record(fields) => Type::Record(
@@ -2213,7 +2213,7 @@ impl Decls for Read<'_> {
 /// other type.
 pub fn applied(ty: &Type) -> Option<(Head, Vec<Arg>)> {
     match ty {
-        Type::App(h, args) => Some((h.clone(), args.clone())),
+        Type::App(h, args) => Some((h.clone(), args.to_vec())),
         Type::Enum(vs) => {
             let s = crate::sums::of_variants(vs)?;
             let args = s.args(vs).map(|t| Arg::Type(t.clone()));
@@ -2582,7 +2582,7 @@ pub fn one_union<'t>(
                 .collect();
             match args.is_empty() {
                 true => Type::Named(d.name.as_str().into()),
-                false => Type::App(Head::Decl(d.name.as_str().into()), args),
+                false => Type::App(Head::Decl(d.name.as_str().into()), args.into()),
             }
         });
         let u = whole.as_ref().unwrap_or(u);
@@ -2744,6 +2744,12 @@ pub fn canonical_union(ms: &[Type], types: &dyn Decls) -> Result<Type, UnionFaul
 /// `ty` with each union inside it replaced by its base, so no pass after the
 /// checker meets a type no declaration names.
 pub fn decay_unions(ty: &mut Type, types: &dyn Decls) {
+    // Most types hold none, and a walk that may write copies what a type shares.
+    let mut any = false;
+    walk_type(ty, &mut |t| any |= matches!(t, Type::Union(_)));
+    if !any {
+        return;
+    }
     walk_type_mut(ty, &mut |t| {
         if matches!(t, Type::Union(_)) && cases(t, types).is_none() {
             *t = resolve(t, types);

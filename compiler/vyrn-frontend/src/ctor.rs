@@ -477,7 +477,7 @@ fn call_by_alias(program: &mut Program, vectors: &HashMap<String, TypeDecl>) {
         let head = Name::from(head.as_str());
         let ty = match type_args.is_empty() {
             true => Type::Named(head),
-            false => Type::App(Head::Decl(head), type_args.clone()),
+            false => Type::App(Head::Decl(head), type_args.as_slice().into()),
         };
         let fits = crate::types::fits_kinds(d, &ty, vectors);
         let of = crate::types::based(&ty, vectors, |_| fits);
@@ -486,7 +486,7 @@ fn call_by_alias(program: &mut Program, vectors: &HashMap<String, TypeDecl>) {
             // The parser wrote `sqrt` as the builtin method `@sqrt`.
             let op = name.strip_prefix('@').unwrap_or(name);
             *name = crate::vector::call(args, op);
-            *type_args = of;
+            *type_args = of.to_vec();
         }
     };
     written_sites(program, &mut |_, _| {}, Some(&mut call), None);
@@ -1998,7 +1998,7 @@ fn value_ctor_fn(d: &TypeDecl, fallible: bool, declared: &HashSet<String>) -> Fu
         _ => {}
     });
     params[0].ty = base.clone();
-    let own = Type::App(Head::Decl(d.name.clone().into()), args);
+    let own = Type::App(Head::Decl(d.name.clone().into()), args.into());
     let holds = d.predicate.clone().expect("a value type with a rule");
     let value = || Expr::var("value", line);
     let (ret, stmts) = match fallible {
@@ -2497,7 +2497,7 @@ fn value_site(
     kinds: &Kinds,
 ) -> Result<(Type, Option<Expr>), Rule> {
     let decls = &kinds.decls;
-    let ty = Type::App(Head::Decl(d.name.clone().into()), args.to_vec());
+    let ty = Type::App(Head::Decl(d.name.clone().into()), args.into());
     let name = crate::rules::DeclName(&d.name);
     if args.len() != d.type_params.len() {
         let (want, got) = (d.type_params.len(), args.len());
@@ -2774,12 +2774,14 @@ fn fill_defaults(program: &mut Program) {
         let mut subst: HashMap<String, Bound> = (tps.iter().zip(args.iter()))
             .map(|(tp, a)| (tp.name.clone(), Bound::from(a.clone())))
             .collect();
+        let mut all = args.to_vec();
         for tp in missing {
             let Some(d) = &tp.default else { return };
             let a = crate::types::substitute_arg(d, &subst);
             subst.insert(tp.name.clone(), Bound::from(a.clone()));
-            args.push(a);
+            all.push(a);
         }
+        *args = all.into();
     });
 }
 

@@ -4381,7 +4381,7 @@ impl<'a> Checker<'a> {
     fn ctor_satisfies(&self, c: &Ctor, bound: &str) -> bool {
         match &c.head {
             Head::Param(f) => self.param_has_bound(f, bound),
-            h => crate::types::type_key(&Type::App(h.clone(), Vec::new()))
+            h => crate::types::type_key(&Type::App(h.clone(), Args::NONE))
                 .is_some_and(|k| self.implements(bound, &k)),
         }
     }
@@ -6754,7 +6754,7 @@ impl<'a> Checker<'a> {
         if self.recording() {
             self.note_subst(name, &subst, &pairs);
         }
-        Ok(Type::App(Head::Decl(name.into()), args))
+        Ok(Type::App(Head::Decl(name.into()), args.into()))
     }
 
     /// Checks `expr?` and returns the payload type. `expr`'s type implements
@@ -7383,7 +7383,7 @@ impl<'a> Checker<'a> {
             if let Some(args) = args.filter(|_| cs.len() == ms.len()) {
                 return Some(match args.is_empty() {
                     true => Type::Named(d.name.as_str().into()),
-                    false => Type::App(Head::Decl(d.name.as_str().into()), args),
+                    false => Type::App(Head::Decl(d.name.as_str().into()), args.into()),
                 });
             }
         }
@@ -7906,7 +7906,7 @@ impl<'a> Checker<'a> {
         let mut vec = match written {
             [] => (expected.map(|t| self.base(t))).filter(|t| vector::of(t).is_some()),
             _ => {
-                let ty = Type::App(Head::Intrinsic(Intrinsic::Simd), written.to_vec());
+                let ty = Type::App(Head::Intrinsic(Intrinsic::Simd), written.into());
                 self.ensure_type_exists(&ty, line)?;
                 Some(self.base(&ty))
             }
@@ -7930,41 +7930,35 @@ impl<'a> Checker<'a> {
             vec = Some(t);
         }
         let vec = vec.expect("found above");
-        let what = vec.to_string();
-        let Some((lane, n)) = vector::of(&vec).map(|(l, n)| (l.clone(), n.clone())) else {
+        let what = || vec.to_string();
+        let Some((lane, n)) = vector::of(&vec) else {
             return Err(cerr!(line, VectorOpType, ty = "Simd", what = op, t = vec));
         };
         if !lane.is_numeric() {
-            return Err(cerr!(line, VectorNoMethod, ty = what, m = op));
+            return Err(cerr!(line, VectorNoMethod, ty = what(), m = op));
         }
         let count = |want: usize| match args.len() == want {
             true => Ok(()),
             false => {
-                let (what, got) = (&what, args.len());
+                let (what, got) = (what(), args.len());
                 Err(cerr!(line, VectorOpArity, what, op, want, got))
             }
         };
         match op.as_str() {
             "of" | "splat" => {
-                let said = match op.as_str() {
-                    "splat" => {
-                        count(1)?;
-                        format!("`{what}.splat(..)`")
-                    }
-                    _ => {
-                        let got = args.len();
-                        if n.size() != Some(got) {
-                            return Err(cerr!(line, LaneCount, what, lanes = n, got));
-                        }
-                        format!("`{what}.of(..)`")
-                    }
-                };
+                let got = args.len();
+                if op == "splat" {
+                    count(1)?;
+                } else if n.size() != Some(got) {
+                    return Err(cerr!(line, LaneCount, what = what(), lanes = n, got));
+                }
                 for i in 0..args.len() {
-                    let t = operand(i, Some(&lane))?;
+                    let t = operand(i, Some(lane))?;
                     if t == Type::Err {
                         return Ok(t);
                     }
-                    if t != lane {
+                    if t != *lane {
+                        let said = format!("`{vec}.{op}(..)`");
                         return Err(cerr!(line, LaneType, what = said, lane, t));
                     }
                 }
@@ -7976,19 +7970,19 @@ impl<'a> Checker<'a> {
                 // `store` writes through a binding; into a temporary it would
                 // be lost, as for `xs.pop()`.
                 if store && !matches!(&args[0], Expr::Var { .. }) {
-                    return Err(cerr!(line, VectorStoreTarget, what));
+                    return Err(cerr!(line, VectorStoreTarget, what = what()));
                 }
                 let a = self.base(&self.expr(&args[0], scope, None, fn_ret)?);
                 if matches!(a, Type::Err) {
                     return Ok(Type::Err);
                 }
                 match &a {
-                    t if t.array_of().is_some_and(|inner| self.base(inner) == lane) => {}
+                    t if t.array_of().is_some_and(|inner| self.base(inner) == *lane) => {}
                     other => {
                         return Err(cerr!(
                             line,
                             VectorArrayType,
-                            what,
+                            what = what(),
                             op = if store { "store" } else { "load" },
                             lane,
                             other
@@ -8010,13 +8004,13 @@ impl<'a> Checker<'a> {
                     return Ok(Type::Err);
                 }
                 if v != vec {
-                    return Err(cerr!(line, VectorStoreValue, what, v));
+                    return Err(cerr!(line, VectorStoreValue, what = what(), v));
                 }
                 Ok(Type::Unit)
             }
             _ => {
-                let Some(want) = vector::lane_wise(&op, &lane) else {
-                    return Err(cerr!(line, VectorNoMethod, ty = what, m = op));
+                let Some(want) = vector::lane_wise(&op, lane) else {
+                    return Err(cerr!(line, VectorNoMethod, ty = what(), m = op));
                 };
                 count(want)?;
                 for i in 0..want {
@@ -8025,7 +8019,7 @@ impl<'a> Checker<'a> {
                         return Ok(t);
                     }
                     if t != vec {
-                        return Err(cerr!(line, VectorOpType, ty = what, what = op, t));
+                        return Err(cerr!(line, VectorOpType, ty = what(), what = op, t));
                     }
                 }
                 Ok(vec)
@@ -8996,7 +8990,9 @@ impl<'a> Checker<'a> {
                     let head = Head::Intrinsic(k);
                     (
                         inner.clone(),
-                        Box::new(move |e| Type::App(head.clone(), vec![Arg::Type(e), n.clone()])),
+                        Box::new(move |e| {
+                            Type::App(head.clone(), [Arg::Type(e), n.clone()].into())
+                        }),
                     )
                 }
                 (other, _) => {
@@ -10912,7 +10908,7 @@ impl<'a> Checker<'a> {
     fn ctor_of(&self, ty: &Type, f: &str) -> Option<(Ctor, Arg)> {
         let (head, args) = crate::types::head_of(ty, self)?;
         let last = args.len().checked_sub(1)?;
-        let bare = Type::App(head.clone(), Vec::new());
+        let bare = Type::App(head.clone(), Args::NONE);
         let key = crate::types::type_key(&bare);
         let bounds = self.ctor_bounds.borrow();
         let bound = |p: &str| bounds.get(f).is_some_and(|bs| bs.iter().any(|b| b == p));

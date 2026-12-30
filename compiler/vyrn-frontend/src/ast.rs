@@ -2295,7 +2295,7 @@ pub enum Type {
     /// A constructor applied to arguments, such as `Box<Int64>` or
     /// `SmallArray<Int64, 8>`. The parser builds an intrinsic head with its
     /// arguments' kinds; the checker refuses a const argument to a declaration.
-    App(Head, Vec<Arg>),
+    App(Head, Args),
     /// An order of `std/order` in its normal form (`crate::order::name`). A
     /// type argument only: no value has it.
     Order(Box<crate::order::Order>),
@@ -2385,6 +2385,70 @@ pub enum Arg {
     Bool(bool),
     /// A fieldless variant: its enum, then its name.
     Variant(String, String),
+}
+
+/// The arguments of a [`Type::App`]. Every pass copies types and few change
+/// one, so a copy shares them, and a change to shared ones copies them first.
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
+pub struct Args(Option<std::sync::Arc<[Arg]>>);
+
+impl Args {
+    pub const NONE: Args = Args(None);
+
+    pub fn as_slice(&self) -> &[Arg] {
+        self
+    }
+}
+
+impl std::ops::Deref for Args {
+    type Target = [Arg];
+    fn deref(&self) -> &[Arg] {
+        self.0.as_deref().unwrap_or_default()
+    }
+}
+
+impl std::ops::DerefMut for Args {
+    fn deref_mut(&mut self) -> &mut [Arg] {
+        (self.0.as_mut()).map_or(&mut [], std::sync::Arc::make_mut)
+    }
+}
+
+impl<'a> IntoIterator for &'a Args {
+    type Item = &'a Arg;
+    type IntoIter = std::slice::Iter<'a, Arg>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl From<Vec<Arg>> for Args {
+    fn from(args: Vec<Arg>) -> Args {
+        Args((!args.is_empty()).then(|| args.into()))
+    }
+}
+
+impl From<&[Arg]> for Args {
+    fn from(args: &[Arg]) -> Args {
+        Args((!args.is_empty()).then(|| args.into()))
+    }
+}
+
+impl<const N: usize> From<[Arg; N]> for Args {
+    fn from(args: [Arg; N]) -> Args {
+        Args((N > 0).then(|| args.into()))
+    }
+}
+
+impl FromIterator<Arg> for Args {
+    fn from_iter<I: IntoIterator<Item = Arg>>(args: I) -> Args {
+        args.into_iter().collect::<Vec<_>>().into()
+    }
+}
+
+impl std::fmt::Debug for Args {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.as_slice().fmt(f)
+    }
 }
 
 pub use crate::norm::Norm;
@@ -2800,7 +2864,7 @@ impl std::fmt::Display for Intrinsic {
 }
 
 impl Type {
-    pub const PROP: Type = Type::App(Head::Intrinsic(Intrinsic::Prop), Vec::new());
+    pub const PROP: Type = Type::App(Head::Intrinsic(Intrinsic::Prop), Args::NONE);
 }
 
 /// The body of [`Type::children`] and [`Type::children_mut`], which differ
@@ -2909,7 +2973,7 @@ impl Type {
     pub fn inline(k: Intrinsic, elem: Type, n: usize) -> Type {
         Type::App(
             Head::Intrinsic(k),
-            vec![Arg::Type(elem), Arg::Const(Norm::lit(n as i128))],
+            [Arg::Type(elem), Arg::Const(Norm::lit(n as i128))].into(),
         )
     }
 
@@ -2988,7 +3052,7 @@ impl Type {
 
     /// Returns `Array<t>`.
     pub fn array(t: Type) -> Type {
-        Type::App(Head::Intrinsic(Intrinsic::Array), vec![Arg::Type(t)])
+        Type::App(Head::Intrinsic(Intrinsic::Array), [Arg::Type(t)].into())
     }
 
     /// Returns the element type of `Array<T>`, the heap array.
@@ -3001,20 +3065,14 @@ impl Type {
 
     /// [`Type::array_of`], taking the type out.
     pub fn into_array(self) -> Option<Type> {
-        match self {
-            Type::App(Head::Intrinsic(Intrinsic::Array), args) => match args.into_iter().next()? {
-                Arg::Type(t) => Some(t),
-                _ => None,
-            },
-            _ => None,
-        }
+        self.array_of().cloned()
     }
 
     /// Returns `Map<k, v>`.
     pub fn map(k: Type, v: Type) -> Type {
         Type::App(
             Head::Intrinsic(Intrinsic::Map),
-            vec![Arg::Type(k), Arg::Type(v)],
+            [Arg::Type(k), Arg::Type(v)].into(),
         )
     }
 
@@ -3031,18 +3089,12 @@ impl Type {
 
     /// [`Type::map_of`], taking the types out.
     pub fn into_map(self) -> Option<(Type, Type)> {
-        match self {
-            Type::App(Head::Intrinsic(Intrinsic::Map), args) => match <[Arg; 2]>::try_from(args) {
-                Ok([Arg::Type(k), Arg::Type(v)]) => Some((k, v)),
-                _ => None,
-            },
-            _ => None,
-        }
+        self.map_of().map(|(k, v)| (k.clone(), v.clone()))
     }
 
     /// Returns `Stream<t>`.
     pub fn stream(t: Type) -> Type {
-        Type::App(Head::Intrinsic(Intrinsic::Stream), vec![Arg::Type(t)])
+        Type::App(Head::Intrinsic(Intrinsic::Stream), [Arg::Type(t)].into())
     }
 
     /// Returns the element type of `Stream<T>`.
@@ -3055,7 +3107,7 @@ impl Type {
 
     /// Returns `Task<t>`.
     pub fn task(t: Type) -> Type {
-        Type::App(Head::Intrinsic(Intrinsic::Task), vec![Arg::Type(t)])
+        Type::App(Head::Intrinsic(Intrinsic::Task), [Arg::Type(t)].into())
     }
 
     /// Returns the result type of `Task<T>`.

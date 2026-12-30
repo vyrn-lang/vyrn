@@ -3331,7 +3331,7 @@ impl<'a> Build<'a> {
                     args.push(self.type_arg());
                     self.eat(&Tok::Comma);
                 }
-                return Type::App(Head::Param(name.into()), args);
+                return Type::App(Head::Param(name.into()), args.into());
             }
             return match self.aliases.get(&name) {
                 Some(bound) => bound.clone(),
@@ -3390,7 +3390,7 @@ impl<'a> Build<'a> {
                 args.push(self.type_arg());
                 self.eat(&Tok::Comma);
             }
-            return Type::App(Head::Decl(full.into()), args);
+            return Type::App(Head::Decl(full.into()), args.into());
         }
         Type::Named(full.into())
     }
@@ -3456,7 +3456,7 @@ impl<'a> Build<'a> {
                 match size {
                     Some(n) => Type::App(
                         Head::Intrinsic(Intrinsic::ArrayN),
-                        vec![Arg::Type(inner), n],
+                        [Arg::Type(inner), n].into(),
                     ),
                     None => Type::array(inner),
                 }
@@ -3473,7 +3473,7 @@ impl<'a> Build<'a> {
                     "Simd" => Intrinsic::Simd,
                     _ => Intrinsic::SmallArray,
                 };
-                Type::App(Head::Intrinsic(k), vec![Arg::Type(inner), n])
+                Type::App(Head::Intrinsic(k), [Arg::Type(inner), n].into())
             }
             // `Map<K, V>`: insertion-ordered. The checker enforces the key
             // rule, because a validated string type resolves to `String` only there.
