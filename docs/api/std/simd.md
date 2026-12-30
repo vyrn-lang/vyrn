@@ -11,7 +11,7 @@ Here are the methods of a vector. Its functions are on the type name, as in
 ## Simd
 
 ```vyrn
-intrinsic type Simd<T, N: UInt32> where sizeOf<T>() * N == 16 || sizeOf<T>() * N == 32 || sizeOf<T>() * N == 64
+type Simd<T, N: UInt32> where sizeOf<T>() * N == 16 || sizeOf<T>() * N == 32 || sizeOf<T>() * N == 64
 ```
 
 `N` lanes of `T`, which fill 16, 32 or 64 bytes: `Simd<Float32, 4>`,
@@ -21,7 +21,7 @@ so an operation on 32 is two and one on 64 is four.
 ## SimdMask
 
 ```vyrn
-intrinsic type SimdMask<N: UInt32> where N == 2 || N == 4 || N == 8 || N == 16 || N == 32 || N == 64
+type SimdMask<N: UInt32> where N == 2 || N == 4 || N == 8 || N == 16 || N == 32 || N == 64
 ```
 
 What comparing two vectors of `N` lanes gives: one answer for each lane.
@@ -32,7 +32,7 @@ What comparing two vectors of `N` lanes gives: one answer for each lane.
 fn Simd.lane<T, N: UInt32>(self: Simd<T, N>, k: Int64) -> T
 ```
 
-Lane `k`.
+Lane `k`, counted from 0.
 
 ## Simd.replaceLane
 

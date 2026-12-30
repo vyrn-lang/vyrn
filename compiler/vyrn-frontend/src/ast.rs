@@ -1214,6 +1214,9 @@ impl TypeDecl {
 #[derive(Debug, Clone, PartialEq)]
 pub struct IntrinsicType {
     pub name: String,
+    pub type_params: Vec<TypeParam>,
+    /// The `where` on its parameters, as [`TypeDecl::limit`] is.
+    pub limit: Option<Expr>,
     pub exported: bool,
     pub doc: Option<String>,
     pub line: usize,

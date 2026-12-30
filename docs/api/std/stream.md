@@ -134,4 +134,4 @@ Closes the kept stream. No copy of `k` may be read after it.
 fn Stream.close<T>(consume self: Stream<T>) -> Unit
 ```
 
-Discharges the stream's disposal obligation without pulling it.
+Closes the stream without reading the rest of it.

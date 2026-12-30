@@ -6,7 +6,7 @@ supplies.
 ## UInt
 
 ```vyrn
-intrinsic type UInt<N: UInt32> where N == 8 || N == 16 || N == 32 || N == 64
+type UInt<N: UInt32> where N == 8 || N == 16 || N == 32 || N == 64
 ```
 
 An unsigned integer of `N` bits: `UInt<64>` is `UInt64`.
@@ -17,8 +17,8 @@ An unsigned integer of `N` bits: `UInt<64>` is `UInt64`.
 fn UInt<N>.clz<N: UInt32>(self: UInt<N>) -> UInt<N>
 ```
 
-The count of zero bits above the highest set bit; the width when `self`
-is 0.
+How many zero bits come before the highest bit that is 1. For 0 it is all
+the bits: 64 for a 64-bit integer.
 
 ## UIntN.ctz
 
@@ -26,8 +26,8 @@ is 0.
 fn UInt<N>.ctz<N: UInt32>(self: UInt<N>) -> UInt<N>
 ```
 
-The count of zero bits below the lowest set bit; the width when `self`
-is 0.
+How many zero bits come after the lowest bit that is 1. For 0 it is all
+the bits: 64 for a 64-bit integer.
 
 ## UIntN.popcount
 
@@ -35,4 +35,4 @@ is 0.
 fn UInt<N>.popcount<N: UInt32>(self: UInt<N>) -> UInt<N>
 ```
 
-The count of set bits.
+How many of the bits are 1.

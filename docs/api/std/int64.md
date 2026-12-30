@@ -9,14 +9,14 @@ needs no import.
 fn Int64.parse(s: String) -> Option<Int64>
 ```
 
-`s` as a decimal `Int64`: an optional `-`, then digits, all consumed;
-anything else is `None`. `acc * 10 + d` wraps, so `"9223372036854775808"`
-is `Int64.min` (`examples/numbytes.vyrn`). It reads no `+`.
+The whole number that `s` writes: digits, with an optional `-` before them.
+The result is `None` for any other text. A number too large for an `Int64`
+wraps around: `"9223372036854775808"` gives `Int64.min`.
 
 ## Int
 
 ```vyrn
-intrinsic type Int<N: UInt32> where N == 8 || N == 16 || N == 32 || N == 64
+type Int<N: UInt32> where N == 8 || N == 16 || N == 32 || N == 64
 ```
 
 A signed integer of `N` bits: `Int<64>` is `Int64`.
@@ -27,8 +27,8 @@ A signed integer of `N` bits: `Int<64>` is `Int64`.
 fn Int<N>.clz<N: UInt32>(self: Int<N>) -> Int<N>
 ```
 
-The count of zero bits above the highest set bit; the width when `self`
-is 0.
+How many zero bits come before the highest bit that is 1. For 0 it is all
+the bits: 64 for a 64-bit integer.
 
 ## IntN.ctz
 
@@ -36,8 +36,8 @@ is 0.
 fn Int<N>.ctz<N: UInt32>(self: Int<N>) -> Int<N>
 ```
 
-The count of zero bits below the lowest set bit; the width when `self`
-is 0.
+How many zero bits come after the lowest bit that is 1. For 0 it is all
+the bits: 64 for a 64-bit integer.
 
 ## IntN.popcount
 
@@ -45,4 +45,4 @@ is 0.
 fn Int<N>.popcount<N: UInt32>(self: Int<N>) -> Int<N>
 ```
 
-The count of set bits.
+How many of the bits are 1.

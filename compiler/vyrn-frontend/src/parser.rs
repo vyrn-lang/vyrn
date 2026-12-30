@@ -1648,7 +1648,7 @@ impl<'a> Build<'a> {
                 let line = self.line();
                 self.at += 2;
                 let name = self.ident();
-                let (type_params, _) = self.type_param_binder(true);
+                let type_params = self.type_param_binder(true).0;
                 let mark = self.scope(&type_params);
                 // The fields are read from source by `prelude::layouts`'s test, so
                 // a load allocates nothing for them.
@@ -1658,14 +1658,13 @@ impl<'a> Build<'a> {
                     }
                     self.eat(&Tok::RBrace);
                 }
-                // Read from source by `prelude::limits`'s test, as the fields are.
-                if self.eat(&Tok::Where) {
-                    self.expr();
-                }
+                let limit = self.eat(&Tok::Where).then(|| self.expr());
                 self.consts.close(mark);
                 self.eat_semi();
                 program.intrinsic_types.push(IntrinsicType {
                     name,
+                    type_params,
+                    limit,
                     exported,
                     doc,
                     line,

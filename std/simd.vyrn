@@ -17,7 +17,7 @@ export intrinsic type SimdMask<N: UInt32>
 where N == 2 || N == 4 || N == 8 || N == 16 || N == 32 || N == 64
 
 impl<T, N: UInt32> Simd<T, N> {
-    /// Lane `k`.
+    /// Lane `k`, counted from 0.
     intrinsic fn lane(self, k: Int64) -> T
 
     /// The same vector with lane `k` set to `x`.
