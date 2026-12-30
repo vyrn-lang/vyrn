@@ -6594,12 +6594,7 @@ impl<'a> Checker<'a> {
                         let (want, got) = (d.type_params.len(), type_args.len());
                         return Err(cerr!(*line, TypeArity, name = DeclName(&d.name), want, got));
                     }
-                    Some(d)
-                        if d.members.is_empty()
-                            && (matches!(d.base, Type::Int | Type::Bool) || d.base.is_string()) =>
-                    {
-                        d.base.clone()
-                    }
+                    Some(d) if d.members.is_empty() && d.base.is_scalar() => d.base.clone(),
                     _ => return self.judged(),
                 };
                 if args.len() != 1 {

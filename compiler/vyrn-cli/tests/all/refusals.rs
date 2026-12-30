@@ -4011,7 +4011,22 @@ fn a_static_member_reads_its_impls_constant() {
     let out = vyrn().arg("run").arg(&root).output().expect("vyrn");
     let said = String::from_utf8_lossy(&out.stdout);
     assert_eq!(
-        said, "Int8\nInt64\n3 of text\n9 of 2 of Int16\n",
+        said,
+        "Int8\nInt64\n3 of text\n9 of 2 of Int16\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// `Name?(v)` takes a type over any number, not over `Int64` alone.
+#[test]
+fn a_try_construction_takes_every_scalar_base() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/check/a_try_construction_takes_every_scalar_base.vyrn");
+    let out = vyrn().arg("run").arg(&root).output().expect("vyrn");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        said, "no port 80\nport 8080\nshare 0.25\nno share\nlow -128\nnot low\nhalf 0.75\n",
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );

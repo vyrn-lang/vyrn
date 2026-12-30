@@ -1286,7 +1286,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                 if union {
                     return Some(rule!(UnionConstruct, name));
                 }
-                if tries && !(matches!(base, Type::Int | Type::Bool) || base.is_string()) {
+                if tries && !base.is_scalar() {
                     return Some(rule!(TryConstructNotScalar, name));
                 }
                 let [arg] = &args[..] else {
