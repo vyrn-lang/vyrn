@@ -14135,6 +14135,21 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     let parts = &kv;
                     self.map_set(m, b, hdr, &l, parts, 0, &key_t, &val, *releases, *line)?;
                 }
+                // A branch of a join that picks a place ([`Fn_::core_picks`]): the address.
+                St::Store {
+                    place: vyrn_frontend::core::Place::Name(n),
+                    value: Val::Name(x),
+                    line,
+                    ..
+                } if self.core_joins(*n)
+                    && matches!(self.core_place(*n), Some((Place::Local(_), _))) =>
+                {
+                    let Some((Place::Local(l), _)) = self.core_place(*n) else {
+                        return internal("a pick with no local", *line);
+                    };
+                    self.core_addr_of(b, *x, *line)?;
+                    b.ins(&Instruction::LocalSet(l));
+                }
                 // `x = @t` after a call that ran in `x`'s storage ([`Fn_::core_back`]).
                 St::Store {
                     place: vyrn_frontend::core::Place::Name(x),
@@ -16549,6 +16564,116 @@ impl<'a, 'p> Fn_<'a, 'p> {
             && self.written_of(n).len() == whole
     }
 
+    /// Whether the join `n` ([`Fn_::core_joins`]) holds the address of the place its branch
+    /// read, and not a copy: every branch stores a name that holds one
+    /// ([`Fn_::core_alias`]), and no row up to the join's last use writes, takes or releases
+    /// what the places lie in, or writes the join. The roots outlive the join
+    /// ([`vyrn_lower::core::extent_ends`]).
+    fn core_picks(&self, n: Name) -> bool {
+        let body = self.body();
+        let info = &body.names[n.index()];
+        let heapless = !info.heap && !self.owns_heap(&info.ty);
+        if !(info.borrow || heapless) || !self.core_joins(n) {
+            return false;
+        }
+        let Some((at, after)) = core_joined(&body.stmts, n) else {
+            return false;
+        };
+        let mut inside = Vec::new();
+        core_lets(at, &mut inside);
+        // What the places lie in: the root each is read out of, up to one bound
+        // before the branch.
+        let mut roots = Vec::new();
+        for (s, _) in at.rows() {
+            let St::Store {
+                place: vyrn_frontend::core::Place::Name(j),
+                value,
+                ..
+            } = s
+            else {
+                continue;
+            };
+            if *j != n {
+                continue;
+            }
+            let Val::Name(x) = value else { return false };
+            let from = &body.names[x.index()].ty;
+            if !self.core_as_is(from, &info.ty) {
+                return false;
+            }
+            let mut on = *x;
+            if self.core_alias(on).is_none() {
+                return false;
+            }
+            for _ in 0..body.names.len() {
+                let Some(Rhs::Read(p)) = self.one_let(on) else {
+                    break;
+                };
+                let Some((root, _)) = vyrn_lower::kernel::root_of(p) else {
+                    // A later call may change module state, which ends a borrow
+                    // of it and not a value read out of it.
+                    if heapless {
+                        return false;
+                    }
+                    break;
+                };
+                roots.push(root);
+                on = root;
+            }
+            if inside.iter().any(|(m, _)| *m == on) {
+                return false;
+            }
+        }
+        // The join is read through itself and through what still points into it.
+        let mut holders = vec![n];
+        let mut lets = Vec::new();
+        after.iter().for_each(|s| core_lets(s, &mut lets));
+        for (m, rhs) in &lets {
+            let of = match rhs {
+                Rhs::Read(p) => vyrn_lower::kernel::root_of(p).map(|(r, _)| r),
+                Rhs::Val(Val::Name(x)) => Some(*x),
+                _ => None,
+            };
+            let ty = &body.names[m.index()].ty;
+            if of.is_some_and(|r| holders.contains(&r))
+                && (self.owns_heap(ty)
+                    || !matches!(self.cx.repr(ty, 0), Ok(Repr::Scalar(_) | Repr::Unit)))
+            {
+                holders.push(*m);
+            }
+        }
+        let last = after.iter().rposition(|s| {
+            let mut ns = Vec::new();
+            vyrn_frontend::core::names_in(s, &mut ns);
+            ns.iter().any(|x| holders.contains(x))
+        });
+        let after = &after[..last.map_or(0, |l| l + 1)];
+        let mut written = Vec::new();
+        (after.iter()).for_each(|s| core_written(&body.names, s, &mut written));
+        // A store ends a borrow, which the kernel checks. A value stands.
+        let changed = |r: Name| {
+            let root = vyrn_lower::kernel::Root::N(r);
+            match heapless {
+                true => {
+                    let state = Default::default();
+                    let stores = |s: &St| {
+                        matches!(s, St::Store { place, .. }
+                            if vyrn_lower::kernel::root_of(place).is_some_and(|(m, _)| m == r))
+                    };
+                    vyrn_lower::kernel::writes(after, root, "", &body.names, None, &state)
+                        || vyrn_frontend::core::rows(after).any(|(s, _)| stores(s))
+                }
+                false => vyrn_lower::kernel::modifies(after, root, &body.names),
+            }
+        };
+        let ended = |r: &Name| {
+            (after.iter()).any(|s| matches!(s, St::Drop(m, ..) if m == r))
+                || written.iter().any(|(m, c)| m == r && c.is_some())
+                || changed(*r)
+        };
+        !written.iter().any(|(m, _)| holders.contains(m)) && !roots.iter().any(ended)
+    }
+
     /// Whether `n` lives in locals ([`Fn_::core_flats`]).
     fn core_flat(&self, n: &Name) -> bool {
         self.core_w.flat.get(n.index()) == Some(&true)
@@ -17769,8 +17894,14 @@ impl<'a, 'p> Fn_<'a, 'p> {
     }
 
     /// Gives the join `n` ([`Fn_::core_joins`]) its slot, at the first row that writes it.
+    /// A join that picks a place ([`Fn_::core_picks`]) takes a local for the address.
     fn core_join_slot(&mut self, b: &mut Frame, n: Name, line: usize) -> Result<(), String> {
         let ty = self.body().names[n.index()].ty.clone();
+        if self.core_picks(n) {
+            let place = self.place_for(b, &Repr::Scalar(ValType::I32), line)?;
+            self.core_bind(b, n, place, ty);
+            return Ok(());
+        }
         let r = self.cx.repr(&ty, line)?;
         let off = self.core_slot(b, n, &r, line)?;
         self.core_bind(b, n, Place::Slot(off), ty);
@@ -19329,6 +19460,21 @@ fn core_after(ss: &[St], n: Name) -> Option<Vec<&St>> {
         after.extend(&ss[i + 1..]);
         Some(after)
     })
+}
+
+/// The branch that stores the join `n`, and the rows of its list after it.
+/// `None` where a branch alone names `n`.
+fn core_joined(ss: &[St], n: Name) -> Option<(&St, &[St])> {
+    let names = |s: &St| {
+        let mut ns = Vec::new();
+        vyrn_frontend::core::names_in(s, &mut ns);
+        ns.contains(&n)
+    };
+    let i = ss.iter().position(names)?;
+    match ss[i + 1..].iter().any(names) {
+        true => Some((&ss[i], &ss[i + 1..])),
+        false => ss[i].lists().find_map(|l| core_joined(l, n)),
+    }
 }
 
 /// The rows of `ss`, or of a list inside it, from the `let` of `n` to the row

@@ -4452,8 +4452,7 @@ impl<'a> Builder<'a> {
                     };
                     let mut arm = Vec::new();
                     let (v, outer) = (value, std::mem::replace(&mut self.frame.in_arm, true));
-                    let r =
-                        self.store_yielded(sid, name, base, leaf, k, s, v, line, col, &mut arm);
+                    let r = self.store_yielded(sid, name, base, leaf, k, s, v, line, col, &mut arm);
                     self.frame.in_arm = outer;
                     r?;
                     self.frame.scope.truncate(scope);
@@ -9458,7 +9457,9 @@ impl<'a> Builder<'a> {
         };
         // The branch runs before the arguments, so none may do work first.
         if args[..k].iter().any(vyrn_frontend::project::calls) {
-            self.body.mistyped.push(Said::line(*line, rule!(PickedAfterCall)));
+            self.body
+                .mistyped
+                .push(Said::line(*line, rule!(PickedAfterCall)));
             return gap("a call before the place an `if` picks", *line);
         }
         let Some((cond, places)) = vyrn_frontend::project::choice(pick) else {
@@ -12277,7 +12278,32 @@ pub fn extent_ends(ss: &[St], occurs: &[u32]) -> Vec<Vec<Name>> {
         .iter()
         .map(|(&n, &(i, k))| (n, (k == occurs[n.index()]).then_some(i)))
         .collect();
+    // A join may hold the address of the place its branch read, so what the
+    // place lies in holds as long as the join.
+    let mut held = Vec::new();
     for s in ss.iter().rev() {
+        if let St::If { .. } | St::Switch { .. } = s {
+            held.clear();
+            held.extend(s.rows().filter_map(|(r, _)| match r {
+                St::Store {
+                    place: Place::Name(n),
+                    value: Val::Name(x),
+                    ..
+                } => Some((*n, *x)),
+                St::Let(n, Rhs::Read(p)) => match root_name(p) {
+                    Some(Val::Name(r)) => Some((*n, r)),
+                    _ => None,
+                },
+                _ => None,
+            }));
+            for (n, x) in held.iter().rev() {
+                // A join named outside `ss` holds no address of a place in it.
+                let to = end.get(n).copied().flatten();
+                if let (Some(Some(e)), Some(to)) = (end.get_mut(x), to) {
+                    *e = to.max(*e);
+                }
+            }
+        }
         if let St::Let(n, Rhs::Read(p)) = s {
             let held = end.get(n).copied().flatten();
             if let Some(Val::Name(r)) = root_name(p) {
