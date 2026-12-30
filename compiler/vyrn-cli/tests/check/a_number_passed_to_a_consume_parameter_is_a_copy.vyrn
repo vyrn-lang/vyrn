@@ -6,5 +6,7 @@ fn main() -> Int64 {
     let on = true
     let xs = keep(n, n)
     let ys = keep(on, on)
-    return n + xs.length + ys.length
+    let v = Simd<Int32, 4>.splat(1)
+    let vs = keep(v, v)
+    return n + vs.length + xs.length + ys.length
 }

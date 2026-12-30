@@ -6327,15 +6327,21 @@ impl<'a> Builder<'a> {
         self.read_val(cond, out)
     }
 
-    /// Whether the argument `a`, read as `v`, is a number or a `Bool`: a copy of one
-    /// is as good as the one it copies, so a `consume` parameter leaves the caller's,
-    /// as an element of a literal does. A written `consume n` gives it up.
+    /// Whether the argument `a`, read as `v`, is a value of a built-in type that owns no
+    /// heap and has no release, such as a number or a vector: a copy of one is as good as
+    /// the one it copies, so a `consume` parameter leaves the caller's, as an element of a
+    /// literal does. A written `consume n` gives it up. A record or a union moves, because
+    /// its declaration may make it a right that is used once.
     fn copied_in(&self, a: &Expr, v: &Val) -> bool {
         let Val::Name(n) = v else { return false };
         let ty = &self.body.names[n.index()].ty;
-        let of = vyrn_frontend::types::represented(ty, self.proto.types());
-        (of.is_numeric() || *of == Type::Bool)
+        let declared = matches!(
+            *vyrn_frontend::types::represented(ty, self.proto.types()),
+            Type::Named(_) | Type::Record(_) | Type::Enum(_) | Type::Union(_)
+        );
+        !declared
             && !matches!(a, Expr::Consume { .. })
+            && !self.proto.owns_heap(ty)
             && self.proto.linear_kind(ty).is_none()
     }
 
