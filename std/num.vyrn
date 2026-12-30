@@ -677,77 +677,11 @@ export fn appendFloat64(out: modify Array<UInt8>, x: Float64) -> Unit {
 /// The shortest decimal that `parseFloat32` reads back as `x`, written as
 /// `f64Str` writes: `Float32(0.1)` is `0.1`, not the digits of its `Float64`.
 export fn f32Str(x: Float32) -> String {
+    let b = UInt64(float32Bits(x))
     let mut out: Array<UInt8> = []
     out.reserve(24)
-    appendFloat32(out, x)
-    return asciiStr(out)
-}
-
-/// Appends the text `f32Str` gives `x` to `out`.
-export fn appendFloat32(out: modify Array<UInt8>, x: Float32) -> Unit {
-    let b = UInt64(float32Bits(x))
     shortest(out, (b >> 31) != 0, b & 8388607, Int64((b >> 23) & 255), 8388608, 150, 255)
-}
-
-/// Appends the decimal digits of `n` to `out`, `-` first if it is negative.
-export fn appendInt64(out: modify Array<UInt8>, n: Int64) -> Unit {
-    appendPlaces(out, n, 0)
-}
-
-/// Appends `n / 10^places` to `out` with exactly `places` digits after the
-/// point, and no point if there are none: `(-5, 2)` is `-0.05`.
-export fn appendPlaces(out: modify Array<UInt8>, n: Int64, places: Int64) -> Unit {
-    if n < 0 {
-        out.push('-')
-        digits(out, 0 - UInt64(n), places)
-    } else {
-        digits(out, UInt64(n), places)
-    }
-}
-
-/// Appends the decimal digits of `n` to `out`.
-export fn appendUInt64(out: modify Array<UInt8>, n: UInt64) -> Unit {
-    digits(out, n, 0)
-}
-
-/// Appends `n / 10^places`, written from its last digit and then reversed.
-fn digits(out: modify Array<UInt8>, n: UInt64, places: Int64) -> Unit {
-    let from = out.length
-    let mut u = n
-    let mut left = places
-    while u > 9 || left > 0 {
-        out.push(UInt8(48 + u % 10))
-        u = u / 10
-        left = left - 1
-        if left == 0 {
-            out.push('.')
-        }
-    }
-    out.push(UInt8(48 + u))
-    turn(out, from)
-}
-
-/// `n / 10^places` as the nearest `Float64`: what `parseFloat64` reads from the
-/// text `appendPlaces` writes.
-export fn placesToFloat64(n: Int64, places: Int64 where value >= 0 && value <= 22) -> Float64 {
-    // Clinger's fast path, as in `toFloat`.
-    if n > 0 - 9007199254740992 && n < 9007199254740992 {
-        return Float64(n) / pow10Exact(places)
-    }
-    return exactInt(n < 0, if n < 0 { 0 - UInt64(n) } else { UInt64(n) }, 0 - places, 53)
-}
-
-/// Reverses `out` from index `from` to its end: digits come lowest first.
-fn turn(out: modify Array<UInt8>, from: Int64 where value >= 0) -> Unit {
-    let mut a = from
-    let mut z = out.length - 1
-    while a < z {
-        let t = out[a]
-        out[a] = out[z]
-        out[z] = t
-        a = a + 1
-        z = z - 1
-    }
+    return asciiStr(out)
 }
 
 /// Appends the text of a float from its fields: the fraction `frac`, the exponent
@@ -926,7 +860,15 @@ fn layout(out: modify Array<UInt8>, neg: Bool, mIn: UInt64, eIn: Int64) -> Unit 
     if neg {
         out.push('-')
     }
-    turn(out, from)
+    let mut a = from
+    let mut z = out.length - 1
+    while a < z {
+        let t = out[a]
+        out[a] = out[z]
+        out[z] = t
+        a = a + 1
+        z = z - 1
+    }
 }
 
 /// `x` with exactly `places` digits after the point, rounded half to even on

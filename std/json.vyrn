@@ -10,7 +10,7 @@
 /// order.
 
 import { panic, assertEq } from "std/assert"
-import { appendFloat32, appendFloat64, appendInt64, appendPlaces, appendUInt64, parseFloat64, parseInt64, placesToFloat64 } from "std/num"
+import { appendFloat64, parseFloat64, parseInt64 } from "std/num"
 import { stringFromBytes } from "std/text"
 
 export type JsonField = { export key: String, export value: Json }
@@ -43,10 +43,7 @@ export type JsonNumber = { form: NumberForm }
 
 /// `digits / 10^places`, written with `places` digits after the point. Most
 /// numbers have this form, which needs no memory of its own.
-type PlacedNumber = { digits: Int64, places: Places }
-
-/// Up to here `10^places` is an exact `Float64`.
-type Places = Int64 where value >= 0 && value <= 22
+type PlacedNumber = { digits: Int64, places: Int64 }
 
 /// The text of any other number: one with an exponent, a negative zero, or too
 /// many digits.
@@ -70,7 +67,7 @@ impl JsonNumber {
     /// number.
     fn parse(text: String) -> Option<JsonNumber> {
         let scan = scanNumber(text, 0)
-        if !isWhole(scan, text) {
+        if scan.fault != "" || scan.end != text.byteLength {
             return None
         }
         return Some(numberOf(text, 0, scan))
@@ -86,8 +83,8 @@ impl JsonNumber {
     /// The nearest `Float64`. Too large is `inf`, as `parseFloat64` reads it.
     fn toFloat64(self) -> Float64 {
         return match self.form {
-            PlacedNumber(digits, places) => placesToFloat64(digits, places),
-            WrittenNumber(text) => parseFloat64(text) ?? panic("json: a JSON number is a float's text"),
+            PlacedNumber(digits, places) => placedFloat(digits, places) ?? textFloat(self.toString()),
+            WrittenNumber(text) => textFloat(text),
         }
     }
 
@@ -102,11 +99,27 @@ impl JsonNumber {
 }
 
 fn isNumber(text: String) -> Bool {
-    return isWhole(scanNumber(text, 0), text)
+    let scan = scanNumber(text, 0)
+    return scan.fault == "" && scan.end == text.byteLength
 }
 
-fn isWhole(scan: NumberScan, text: String) -> Bool {
-    return scan.fault == "" && scan.end == text.byteLength
+/// `digits / 10^places` if both sides are exact as a `Float64`, so the division
+/// rounds once.
+fn placedFloat(digits: Int64, places: Int64) -> Option<Float64> {
+    if digits <= 0 - 9007199254740992 || digits >= 9007199254740992 || places > 22 {
+        return None
+    }
+    let mut power = 1.0
+    let mut i = 0
+    while i < places {
+        power = power * 10.0
+        i = i + 1
+    }
+    return Some(Float64(digits) / power)
+}
+
+fn textFloat(text: String) -> Float64 {
+    return parseFloat64(text) ?? panic("json: a JSON number is a float's text")
 }
 
 /// What `scanNumber` read: the offset after the number, and what is wrong at
@@ -168,7 +181,7 @@ export fn scanNumber(s: String, from: Int64 where value >= 0) -> NumberScan {
             return badNumber(i, "invalid number: expected a digit in the exponent")
         }
     }
-    if places > 22 || (neg && digits == 0) {
+    if neg && digits == 0 {
         placed = false
     }
     return NumberScan { end: i, fault: "", placed: placed, digits: if neg { 0 - digits } else { digits }, places: places }
@@ -180,7 +193,7 @@ fn badNumber(end: Int64, fault: String) -> NumberScan {
 
 /// The number `scanNumber(s, from)` read; traps if it found a fault.
 export fn numberOf(s: String, from: Int64, scan: NumberScan) -> JsonNumber {
-    if scan.placed && scan.places >= 0 && scan.places <= 22 {
+    if scan.placed {
         return JsonNumber { form: PlacedNumber(scan.digits, scan.places) }
     }
     return JsonNumber { form: WrittenNumber(String.slice(s, from, scan.end) ?? panic("json: a number is ASCII")) }
@@ -361,8 +374,43 @@ fn notANumber(raw: String) -> Unit {
 /// Appends `n` as it was written.
 fn writeNumber(out: modify Array<UInt8>, n: JsonNumber) -> Unit {
     match n.form {
-        PlacedNumber(digits, places) => appendPlaces(out, digits, places),
+        PlacedNumber(digits, places) => writePlaced(out, digits, places),
         WrittenNumber(text) => writeRaw(out, text),
+    }
+}
+
+/// Appends `digits / 10^places` with `places` digits after the point.
+fn writePlaced(out: modify Array<UInt8>, digits: Int64, places: Int64) -> Unit {
+    if digits < 0 {
+        out.push('-')
+        writeDigits(out, 0 - UInt64(digits), places)
+    } else {
+        writeDigits(out, UInt64(digits), places)
+    }
+}
+
+/// Appends `n / 10^places`, from its last digit to its first and then turned
+/// round, which is the order division gives the digits in.
+fn writeDigits(out: modify Array<UInt8>, n: UInt64, places: Int64) -> Unit {
+    let mut a = out.length
+    let mut u = n
+    let mut left = places
+    while u > 9 || left > 0 {
+        out.push(UInt8(48 + u % 10))
+        u = u / 10
+        left = left - 1
+        if left == 0 {
+            out.push('.')
+        }
+    }
+    out.push(UInt8(48 + u))
+    let mut z = out.length - 1
+    while a < z {
+        let t = out[a]
+        out[a] = out[z]
+        out[z] = t
+        a = a + 1
+        z = z - 1
     }
 }
 
@@ -487,11 +535,11 @@ export fn writeKey(out: modify Array<UInt8>, key: String) -> Unit {
 }
 
 export fn writeInt64(out: modify Array<UInt8>, n: Int64) -> Unit {
-    appendInt64(out, n)
+    writePlaced(out, n, 0)
 }
 
 export fn writeUInt64(out: modify Array<UInt8>, n: UInt64) -> Unit {
-    appendUInt64(out, n)
+    writeDigits(out, n, 0)
 }
 
 /// Appends `x`; panics if it is `NaN` or infinite, which no JSON number is.
@@ -507,7 +555,7 @@ export fn writeFloat32(out: modify Array<UInt8>, x: Float32) -> Unit {
     if x - x != Float32(0.0) {
         notANumber(x.toString())
     }
-    appendFloat32(out, x)
+    writeRaw(out, x.toString())
 }
 
 /// Writes the encoders `toJson` calls: for each root, the function that renders
