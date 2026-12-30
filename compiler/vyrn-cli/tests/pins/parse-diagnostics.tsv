@@ -1463,6 +1463,7 @@ compiler/vyrn-cli/tests/gpu/lanes.vyrn	0	cbf29ce484222325	20	15	9d63e93077d4f50c
 compiler/vyrn-cli/tests/gpu/maps.vyrn	0	cbf29ce484222325	20	18	2d5e69822e5e7df2
 compiler/vyrn-cli/tests/gpu/records.vyrn	0	cbf29ce484222325	20	19	8db810a0a1e3e2b2
 compiler/vyrn-cli/tests/gpu/rules.vyrn	0	cbf29ce484222325	20	17	098244e54988a3d0
+compiler/vyrn-cli/tests/gpu/shrinks.vyrn	0	cbf29ce484222325	20	18	b69d7ec11de79195
 compiler/vyrn-cli/tests/gpu/speed.vyrn	0	cbf29ce484222325	20	17	3cb7e05f777ff67b
 compiler/vyrn-cli/tests/gpu/sums.vyrn	0	cbf29ce484222325	20	18	43896ed49da1568d
 compiler/vyrn-cli/tests/gpu/totals.vyrn	0	cbf29ce484222325	20	15	c1a0b8921b993395
