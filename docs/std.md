@@ -86,6 +86,7 @@ The compiler injects these declarations into every program, so a file names them
 | `std/int64` | The static `Int64.parse(s) -> Option<Int64>`: an optional `-`, then decimal digits, all consumed. It needs no import. |
 | `std/int32`, `std/uint32`, `std/uint64`, `std/float32`, `std/float64` | The homes of those types: their builtin methods. |
 | `std/simd` | The home of `Simd<T, N>`, `N` numbers computed with at once: `lane`, `replaceLane`, `anyTrue` and `allTrue`. |
+| `std/parse` | `protocol Parse`: `parse(s) -> Option<Self>` reads a whole text, and `expects()` names what it takes in a refusal. Every number type, `Bool`, `String`, `BigInt` and `Decimal` implement it, and a type of your own that does is an option of `std/cli` and a route parameter of `std/ui`. |
 | `std/num` | `parseInt64`, `parseUInt64`, `parseFloat64`, `parseFloat32` (each an `Option`), each with a `Range` form that reads a byte range in place, `f64Str` and `f32Str` (the shortest text that reads back), `toFixed(x, places)`, and the bit views `float32Bits`, `float32FromBits`, `float64Bits` and `float64FromBits`. Parsing is correctly rounded, with no `strtod` underneath. |
 | `std/time` | `now() -> Instant` (UTC milliseconds, before 1970 too) and `monotonic()`, both host effects, so a generator cannot call them. The rest is pure: `dateTime` and `civil` take an instant apart and `instantOf` puts one together, `addDays`, `addMonths`, `weekday`, `daysInMonth` and `dayNumber` compute with dates, `parseIso`, `parseDate`, `parseDateTime` and `parseHttp` read text and give `None` for a date the calendar does not have, and `format`, `formatIso`, `formatDate`, `formatDateTime` and `formatHttp` write it. |
 | `std/zone` | `zone("Europe/Kyiv")` gives the clocks of an IANA time zone: `dateTime(i)` is what they show, `instantOf(t)` the instant they name, `offsetAt(i)` how far they are ahead, and `formatIso(i)` the timestamp with its offset. `zoneNames()` lists the names. The table of zones is in the module, so every machine and the browser give one answer. |
@@ -140,7 +141,7 @@ The compiler injects these declarations into every program, so a file names them
 | Module | Provides |
 |---|---|
 | `std/args` | `cli()`, `cliOf(list)`, `flag`, `opt`, `positionals`, `rest`: four probes over the argument list. No spec, no help text. |
-| `std/cli` | `@cli`, a generator annotation: the record type it sits on gets `parse<Name>(argv) -> Validation<Name>` and `help<Name>()`. Field types decide the flags, `@Opt { short }` names a short flag, and each value is validated by its own type. |
+| `std/cli` | `@cli`, a generator annotation: the record type it sits on gets `parse<Name>(argv) -> Validation<Name>` and `help<Name>()`. A field is a `Bool` switch or any type that implements `Parse` (`std/parse`), `@Opt { short }` names a short flag, and each value is validated by its own type. |
 | `std/bench` | The harness `vyrn bench` links; no program imports it. |
 | `std/assert` | `panic(msg)`, and `assert(c)` and `assertEq(a, b)`, legal only in a `test` block. Each check fails the test with `assertion failed at line N`, the line of its call; `assertEq` adds both sides as `toString` renders them. |
 | `std/io` | `print(x)`: `x` and a newline on standard output. |

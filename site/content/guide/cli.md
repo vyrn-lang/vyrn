@@ -18,7 +18,7 @@ order: 4
 5. `loud: Bool` A switch.
 6. `parseGreet(argv)` The generated parser.
 
-An `Array<String>` field collects the arguments that are not options.
+An `Array` field collects the arguments that are not options.
 
 ```console
 $ vyrn run site/guide/greetcli.vyrn --name Ada -n 2 --loud
@@ -50,6 +50,26 @@ Options:
 ```
 
 [std/cli](/docs/std/cli.html) has the other annotations.
+
+## Options of your own type {#types}
+
+An option can be any number type, a `String`, or your own type if it implements [Parse](/docs/std/parse.html):
+
+```vyrn
+type Level = { rank: Int64 }
+
+impl Parse for Level {
+    fn parse(s: String) -> Option<Level> {
+        return if s == "low" { Some(Level { rank: 1 }) } else if s == "high" { Some(Level { rank: 2 }) } else { None }
+    }
+
+    fn expects() -> String {
+        return "`low` or `high`"
+    }
+}
+```
+
+With a field `level: Level`, `--level mid` answers "option `--level` expects `low` or `high`".
 
 ## Read the arguments yourself {#args}
 

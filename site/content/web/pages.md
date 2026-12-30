@@ -42,6 +42,8 @@ export fn page(p: Params) -> Html {
 
 `/users/seven` is answered with 404, because it does not contain a number.
 
+A parameter can be a number of any size, a `Bool`, a `String`, or your own type if it implements [Parse](/docs/std/parse.html) and `Show`.
+
 ## Data and the title {#data}
 
 A page module can export two more functions:
