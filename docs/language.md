@@ -200,7 +200,7 @@ print("\{w} by \{h} is \{w * h}")
 
 A value renders if it is a number, a `Bool`, a `String`, or its type has an `impl Show`, written or [implied](#implied-impls): `print(p)` writes `Point { x: 1, y: 2 }`, and an array writes `[1, 2]`. Anything else is refused, with a hint to add the impl.
 
-A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(["a ", " b"], [value(x)])`: the literal parts arrive as `Array<String>` and the holes as `Array<Value>`, where `Value = IntVal | StrVal | BoolVal`, each a record of one `value`. A literal with no hole gives one part and no value. A hole is always data and never structure, which is how a `sql` tag builds a parameterized query that no input can inject into.
+A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(["a ", " b"], [x])`: the literal parts arrive as `Array<String>` and the holes as `Array<Value>`, where `Value = IntVal | StrVal | BoolVal`, each a record of one `value`. A literal with no hole gives one part and no value. A hole is always data and never structure, which is how a `sql` tag builds a parameterized query that no input can inject into.
 
 A tag may take its holes as a type of its own. Where its second parameter is an `Array<T>` and the module of `T` declares `hole` in `impl T`, each hole is `T.hole(x)`, so its signature says what a hole holds. `std/sql` takes every type that implements `ToSql`:
 
@@ -799,7 +799,7 @@ elements it reads and writes are integers, `Bool` or, on a `FloatGpu`,
 no GPU:
 
 ```
-error: a GPU cannot run the `parallel` loop of line 7: it has `xs`, an array of `String`, which no kernel holds
+error: a device cannot run the `parallel` loop of line 7: it has `xs`, an array of `String`, which no kernel holds
 ```
 
 If a turn traps, the GPU's results are dropped and the loop runs again in order

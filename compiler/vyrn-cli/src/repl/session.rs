@@ -556,11 +556,12 @@ impl<'p> Session<'p> {
             base: self.end.next_multiple_of(16),
             held,
         };
-        let (bytes, left) =
-            match vyrn_codegen::direct::compile_entry(&program, world.clone(), &link) {
-                Ok(c) => c,
-                Err(e) => return Ok(Answer::Refused(format!("error: {e}"))),
-            };
+        let (bytes, left) = match self.p.translating(ROOT, &program, |t| {
+            vyrn_codegen::direct::compile_entry(&program, world.clone(), &link, t)
+        }) {
+            Ok(c) => c,
+            Err(e) => return Ok(Answer::Refused(format!("error: {e}"))),
+        };
         let ended = self.entries.run(&bytes)?;
         self.end = left.end;
         self.know(&(program, world));

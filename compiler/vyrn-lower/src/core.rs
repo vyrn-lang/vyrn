@@ -9770,7 +9770,7 @@ impl<'a> Builder<'a> {
                     return self.call(&f, fwd, *line, self.produced(e), None, out);
                 }
                 // A render of a type the language does not render calls its
-                // `impl Show`. `print` releases the String after; `value`
+                // `impl Show`. `print` releases the String after; `@value`
                 // takes it.
                 if let Some(f) = self.render_callee(name, args) {
                     let r = self.call(&f, args, *line, Some(Type::string()), None, out)?;
@@ -9779,7 +9779,7 @@ impl<'a> Builder<'a> {
                     }
                     let t = self.temp(Type::string(), *line);
                     out.push(St::Let(t, r));
-                    let cap = if name == "value" {
+                    let cap = if name == vyrn_frontend::ast::TAG_VALUE {
                         Capability::Consume
                     } else {
                         self.frame.after.push(t);
@@ -9827,8 +9827,15 @@ impl<'a> Builder<'a> {
                 );
                 self.body.mistyped.extend(at);
                 let mut r = self.call(name, args, *line, self.produced(e), Some(e), out)?;
+                // A builtin that takes a function reads its instance, as a
+                // declared function's specialization does.
+                let instance = |k: &Callee, t: &[Target]| match k {
+                    Callee::Fn(_) => true,
+                    Callee::Builtin => !t.is_empty(),
+                    _ => false,
+                };
                 if let Rhs::Call {
-                    kind: Callee::Fn(_),
+                    kind,
                     callee,
                     args: passed,
                     solved,
@@ -9836,6 +9843,9 @@ impl<'a> Builder<'a> {
                     ..
                 } = &mut r
                 {
+                    if !instance(kind, targets) {
+                        return Ok(r);
+                    }
                     // A dispatched call solved its impl member's own parameters;
                     // the checker's are the protocol member's.
                     if let Some(s) = self.solved.get(&e.id()).filter(|_| callee == name) {
@@ -10640,9 +10650,9 @@ impl<'a> Builder<'a> {
                 return self.before(&order, args, line, out);
             }
         }
-        // `value(s)` of a String: the box owns its payload (#512), so a String
+        // `@value(s)` of a String: the box owns its payload (#512), so a String
         // read out of a place is copied first.
-        if let ("value", [arg]) = (name, args) {
+        if let (vyrn_frontend::ast::TAG_VALUE, [arg]) = (name, args) {
             let string = self
                 .ty_of(arg)
                 .is_ok_and(|t| vyrn_frontend::types::resolved(&t, self.proto.types()).is_string());
@@ -10878,12 +10888,9 @@ impl<'a> Builder<'a> {
         } else if vyrn_frontend::sums::of_variant(name).is_some() {
             kind = Callee::Ctor;
             vec![Capability::Consume; args.len()]
-        } else if vyrn_frontend::checker::reserved(name)
-            || vyrn_frontend::ast::is_surface_builtin(name)
-        {
-            // A reserved name with no prelude row (`fromJson`, `value`, a
-            // generation-time surface builtin, `ast::SURFACE_BUILTINS`): the
-            // prelude's capability where it has one, `read` elsewhere.
+        } else if vyrn_frontend::checker::reserved(name) || prelude::builtin(name).is_some() {
+            // A type word, or a row that states no signature: the prelude's
+            // capability where it has one, `read` elsewhere.
             (0..args.len())
                 .map(|i| prelude::capability(name, i).unwrap_or(Capability::Read))
                 .collect()

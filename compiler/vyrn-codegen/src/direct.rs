@@ -236,17 +236,21 @@ fn extern_abi_sig(f: &Function) -> (Vec<ValType>, Vec<ValType>) {
 /// in the core. `world` is `program`'s: the load's ([`vyrn_lower::load_warned`]) or a new one
 /// ([`vyrn_lower::analyze`]). Refuses a program the lowering's worklist stopped past the
 /// instantiation limit ([`crate::check_instantiations`]) before it emits a body, because each
-/// instance up to the limit can emit a body as large as its type.
+/// instance up to the limit can emit a body as large as its type. Refuses what `translate` does.
 ///
 /// # Panics
 ///
 /// `world` was judged under an armed judgment memo, which only the editor arms.
-pub fn compile(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec<u8>, String> {
+pub fn compile(
+    program: &Program,
+    world: Arc<vyrn_lower::World>,
+    translate: Translate<'_>,
+) -> Result<Vec<u8>, String> {
     if !program.expansions.is_shared() {
         return Err("a compile needs the load's shared projection expansions".to_string());
     }
     crate::check_instantiations(program, &world)?;
-    let made = compile_inner(program, world, false);
+    let made = compile_inner(program, world, false, translate);
     Ok(made.map_err(|e| program.spellings.unlinked(e))?.0)
 }
 
@@ -258,12 +262,13 @@ pub fn compile(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec<u
 pub fn compile_debug(
     program: &Program,
     world: Arc<vyrn_lower::World>,
+    translate: Translate<'_>,
 ) -> Result<(Vec<u8>, debug::Info), String> {
     if !program.expansions.is_shared() {
         return Err("a compile needs the load's shared projection expansions".to_string());
     }
     crate::check_instantiations(program, &world)?;
-    compile_inner(program, world, true).map_err(|e| program.spellings.unlinked(e))
+    compile_inner(program, world, true, translate).map_err(|e| program.spellings.unlinked(e))
 }
 
 /// Compiles `program` as an entry of a session: a module that runs in the session's memory
@@ -276,17 +281,22 @@ pub fn compile_entry(
     program: &Program,
     world: Arc<vyrn_lower::World>,
     link: &Link,
+    translate: Translate<'_>,
 ) -> Result<(Vec<u8>, Left), String> {
     crate::check_instantiations(program, &world)?;
-    let made = compile_linked(program, world, false, Some(link));
+    let made = compile_linked(program, world, false, Some(link), translate);
     let (bytes, _, left) = made.map_err(|e| program.spellings.unlinked(e))?;
     Ok((bytes, left))
 }
 
 /// Returns the module [`compile`] emits, as WAT (`vyrn emit-wat`), so a test can pin its shape.
 /// Printing stays off `compile`, because `vyrn build` writes bytes only.
-pub fn wat(program: &Program, world: Arc<vyrn_lower::World>) -> Result<String, String> {
-    let bytes = compile(program, world)?;
+pub fn wat(
+    program: &Program,
+    world: Arc<vyrn_lower::World>,
+    translate: Translate<'_>,
+) -> Result<String, String> {
+    let bytes = compile(program, world, translate)?;
     wasmprinter::print_bytes(&bytes).map_err(|e| e.to_string())
 }
 
@@ -332,7 +342,7 @@ pub fn compile_gen_host(program: &Program) -> Result<Vec<u8>, GenError> {
         typed => typed.to_vec(),
     };
     match refused.is_empty() {
-        true => (compile_inner(program, world, false))
+        true => (compile_inner(program, world, false, &no_translator))
             .map(|made| made.0)
             .map_err(GenError::Failed),
         false => Err(GenError::Refused(refused)),
@@ -344,8 +354,9 @@ fn compile_inner(
     program: &Program,
     world: Arc<vyrn_lower::World>,
     debug: bool,
+    translate: Translate<'_>,
 ) -> Result<(Vec<u8>, debug::Info), String> {
-    let (bytes, info, _) = compile_linked(program, world, debug, None)?;
+    let (bytes, info, _) = compile_linked(program, world, debug, None, translate)?;
     Ok((bytes, info))
 }
 
@@ -355,6 +366,7 @@ fn compile_linked(
     world: Arc<vyrn_lower::World>,
     debug: bool,
     link: Option<&Link>,
+    translate: Translate<'_>,
 ) -> Result<(Vec<u8>, debug::Info, Left), String> {
     let _cg = vyrn_frontend::prof::phase("codegen");
     // Imports share the function index space with definitions and take its bottom, so the
@@ -443,9 +455,14 @@ fn compile_linked(
         || reaches(vyrn_frontend::effects::Effect::Net)
         || reaches(vyrn_frontend::effects::Effect::Process);
 
-    let mut m = match link {
+    let module = match link {
         Some(l) => Module::in_memory((session::IMPORTS, "memory"), l.base, imports),
         None => Module::new(imports),
+    };
+    let mut m = Made {
+        module,
+        translate,
+        translated: HashMap::new(),
     };
     // The root dispatcher of a program that waits; its body waits for every other.
     let waits = waits.map(|w| w(m.reserve_func(&[ValType::I32, ValType::I32], &[ValType::I32])));
@@ -1328,7 +1345,7 @@ fn compile_linked(
             })
             .collect(),
     };
-    let (bytes, funcs) = m.finish_debug()?;
+    let (bytes, funcs) = m.module.finish_debug()?;
     Ok((bytes, debug::Info { funcs, state }, left))
 }
 
@@ -1986,6 +2003,11 @@ enum Const {
     Site(SiteKey, bool),
     /// The tag of the stored-closure variant at this position of the view's [`Reg::fnvals`].
     Tag(u32),
+    /// What the translator of this name makes of a checked function: the address of the bytes in
+    /// the data segment.
+    Translated(Arc<(String, crate::fncode::Code)>),
+    /// How many bytes that is.
+    TranslatedSize(Arc<(String, crate::fncode::Code)>),
 }
 
 /// The id of a [`Const`], which a body pushes as [`Frame::hole`].
@@ -2072,7 +2094,7 @@ fn emit(cx: &Cx<'_>, body: impl FnOnce(&mut Log) -> Result<Frame, String>) -> Em
 ///
 /// Returns `None` when an entry added since `e`'s view answers one of its [`Query`]s. The body
 /// may then differ, and the caller emits it again against `cx`, which is never stale.
-fn merge(m: &mut Module, cx: &Cx<'_>, e: Emitted) -> Option<Result<Frame, String>> {
+fn merge(m: &mut Made<'_>, cx: &Cx<'_>, e: Emitted) -> Option<Result<Frame, String>> {
     let mut reg = cx.reg.borrow_mut();
     if (e.queries.iter()).any(|q| reg.answers_since(q, &e.seen)) {
         return None;
@@ -2185,7 +2207,19 @@ fn merge(m: &mut Module, cx: &Cx<'_>, e: Emitted) -> Option<Result<Frame, String
             }) as u32
         })
         .collect();
+    let mut refused = None;
+    let mut made = |m: &mut Made<'_>, of: &(String, crate::fncode::Code)| {
+        m.translation(of).unwrap_or_else(|why| {
+            refused.get_or_insert(why);
+            Arc::default()
+        })
+    };
     let values = (e.log.consts.into_iter()).map(|c| match c {
+        Const::Translated(of) => {
+            let bytes = made(m, &of);
+            Instruction::I32Const(m.data(&bytes, 4) as i32)
+        }
+        Const::TranslatedSize(of) => Instruction::I32Const(made(m, &of).len() as i32),
         Const::Data(bytes, align, plus) => {
             Instruction::I32Const((m.data(&bytes, align) + plus) as i32)
         }
@@ -2206,7 +2240,7 @@ fn merge(m: &mut Module, cx: &Cx<'_>, e: Emitted) -> Option<Result<Frame, String
         Ok(mut f) => {
             f.remap_calls(|c| real(&funcs, c));
             f.fill_holes(values);
-            Ok(f)
+            refused.map_or(Ok(f), Err)
         }
         Err(err) => {
             values.for_each(drop);
@@ -2217,7 +2251,7 @@ fn merge(m: &mut Module, cx: &Cx<'_>, e: Emitted) -> Option<Result<Frame, String
 
 /// Emits one body against `cx` and applies it to `m`.
 fn emit_here<'p>(
-    m: &mut Module,
+    m: &mut Made<'_>,
     cx: &Cx<'p>,
     body: impl FnOnce(&mut Log) -> Result<Frame, String>,
 ) -> Result<Frame, String> {
@@ -2525,7 +2559,75 @@ impl<'a> Cx<'a> {
     }
 }
 
+/// The module being made, with what [`merge`] fills a [`Const::Translated`] from.
+struct Made<'t> {
+    module: Module,
+    translate: Translate<'t>,
+    /// Its answers, by the translator's name and the code.
+    translated: HashMap<(String, String), Arc<Vec<u8>>>,
+}
+
+impl std::ops::Deref for Made<'_> {
+    type Target = Module;
+
+    fn deref(&self) -> &Module {
+        &self.module
+    }
+}
+
+impl std::ops::DerefMut for Made<'_> {
+    fn deref_mut(&mut self) -> &mut Module {
+        &mut self.module
+    }
+}
+
+impl Made<'_> {
+    /// What a translator makes of some code, asked for once.
+    fn translation(
+        &mut self,
+        (with, code): &(String, crate::fncode::Code),
+    ) -> Result<Arc<Vec<u8>>, String> {
+        let lit = code.lit();
+        let key = (with.clone(), format!("{lit:?}"));
+        if let Some(made) = self.translated.get(&key) {
+            return Ok(made.clone());
+        }
+        let made = (self.translate)(with, &lit).map_err(|e| code.refused(e))?;
+        let made = Arc::new(made.bytes);
+        self.translated.insert(key, made.clone());
+        Ok(made)
+    }
+}
+
+/// Runs the translator a program names over the functions of a [`crate::fncode::Code`], while the
+/// program compiles, and returns the bytes it answers ([`vyrn_frontend::gen::translate`]).
+pub type Translate<'a> =
+    &'a dyn Fn(
+        &str,
+        &Expr,
+    ) -> Result<vyrn_frontend::gen::Translated, vyrn_frontend::gen::Untranslated>;
+
+/// The [`Translate`] of a compile that runs no generator.
+///
+/// # Errors
+///
+/// Always.
+pub fn no_translator(
+    with: &str,
+    _: &Expr,
+) -> Result<vyrn_frontend::gen::Translated, vyrn_frontend::gen::Untranslated> {
+    Err(vyrn_frontend::gen::Untranslated::Failed {
+        with: with.to_string(),
+        why: "nothing here runs it".to_string(),
+    })
+}
+
 impl<'a> Cx<'a> {
+    /// Which loops a device's lanes may run.
+    fn devices(&self) -> &vyrn_lower::lanes::Devices {
+        (self.devices).get_or_init(|| vyrn_lower::lanes::Devices::of(&self.world))
+    }
+
     /// The number of the function value [`Reg::fnvals`] holds at `at`.
     fn tag(&self, at: usize) -> i64 {
         self.entry << session::OWNER | at as i64
@@ -12326,8 +12428,8 @@ fn arr_count(b: &mut Frame, h: u32) {
 /// is correctly represented in its carrier, sign-extended when signed and zero-extended when
 /// not. So [`renorm`] is the only place a width is enforced, and signedness picks an opcode
 /// rather than a fixup.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Num {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Num {
     pub bits: u8,
     pub signed: bool,
 }
@@ -14685,10 +14787,14 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(Spec::Traps(_)) => Ok(Type::Never),
                 Some(Spec::HostWait(ret)) => Ok(ret.clone()),
                 Some(Spec::Resumes) => Ok(INT32),
-                Some(Spec::DeviceTurns(_)) => Ok(Type::Int),
+                Some(Spec::DeviceTurns) => Ok(Type::Int),
+                Some(Spec::Translated) => Ok(Type::array(Type::IntN {
+                    bits: 8,
+                    signed: false,
+                })),
                 Some(Spec::Claims) => Ok(Type::Unit),
                 Some(Spec::Joins) => Ok(Type::string()),
-                Some(Spec::Tasks | Spec::Blocks | Spec::Kernels(_) | Spec::Away(_)) => at
+                Some(Spec::Tasks | Spec::Blocks | Spec::Kernels | Spec::Away(_)) => at
                     .clone()
                     .ok_or_else(|| defect("a block the checker did not type", line)),
                 // [`Fn_::lanes`] types a lane builtin as it emits; the row carries the
@@ -15177,16 +15283,62 @@ impl<'a, 'p> Fn_<'a, 'p> {
         })
     }
 
-    /// `std/gpu`'s `runLanes(n, keep, f)`: an `Array` with room for `n` results, filled by a GPU's
-    /// lanes 0 to `n` of `f`, or empty where none ran them or a lane failed a check. With `keep`
-    /// the results stay on the GPU, and the array is away ([`Fn_::away_op`]). `f`'s captures
-    /// follow `keep` in `args`, and it computes `Float32` only where `floats` lets it.
+    /// Leaves what a translator makes of a function's checked code, as an array of its own.
+    fn translated(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        targets: &[Target],
+        solved: &[(String, Bound)],
+    ) -> Result<Type, String> {
+        let [f, Target::Fn(with)] = targets else {
+            return Err("`translated` takes a function and a translator by its name".into());
+        };
+        let cx = self.cx;
+        let Some(returns) = (solved.iter().find(|(p, _)| p == "R")).and_then(|(_, t)| t.ty())
+        else {
+            return Err("`translated` of a function with no known result".into());
+        };
+        let returns = cx.sub(returns).into_owned();
+        let code = crate::fncode::called(cx.program, &cx.world, &cx.erased, f, &returns)?;
+        let of = Arc::new((with.clone(), code));
+        let bytes = Type::array(Type::IntN {
+            bits: 8,
+            signed: false,
+        });
+        let (len, out) = (b.local(ValType::I32), b.local(ValType::I32));
+        b.hole(m.hole(Const::TranslatedSize(of.clone())).0)
+            .ins(&Instruction::LocalTee(len))
+            .ins(&Instruction::I64ExtendI32U)
+            .ins(&Instruction::I64Const(arr_data_at().into()))
+            .ins(&Instruction::I64Add)
+            .ins(&Instruction::Call(cx.rt.malloc))
+            .ins(&Instruction::LocalSet(out));
+        for off in [arr_len(), arr_cap()] {
+            b.ins(&Instruction::LocalGet(out))
+                .ins(&Instruction::LocalGet(len))
+                .ins(&Instruction::I64ExtendI32U)
+                .ins(&Instruction::I64Store(at(off)));
+        }
+        arr_data(b, out);
+        b.hole(m.hole(Const::Translated(of)).0)
+            .ins(&Instruction::LocalGet(len))
+            .ins(&Instruction::MemoryCopy {
+                src_mem: 0,
+                dst_mem: 0,
+            })
+            .ins(&Instruction::LocalGet(out));
+        Ok(bytes)
+    }
+
+    /// `std/gpu`'s `runLanes(n, keep, f, code)`: an `Array` with room for `n` results, filled by a
+    /// GPU's lanes 0 to `n` of the module `code`, or empty where none ran them or a lane failed a
+    /// check. With `keep` the results stay on the GPU, and the array is away
+    /// ([`Fn_::away_op`]). `f`'s captures follow `code` in `args`.
     fn run_lanes(
         &mut self,
         m: &mut Log,
         b: &mut Frame,
-        floats: bool,
-        targets: &[Target],
         args: &[(Val, Capability)],
         ret: Option<&Type>,
         line: usize,
@@ -15212,9 +15364,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .ins(&Instruction::Call(self.cx.rt.malloc))
             .ins(&Instruction::LocalSet(out));
         let cx = self.cx;
-        let code = crate::spirv::called(cx.program, &cx.world, &cx.erased, targets, &of, floats)?;
+        let module = b.local(ValType::I32);
+        self.core_arg(m, b, "a kernel run", args, 2, None, line)?;
+        b.ins(&Instruction::LocalSet(module));
         let mut captures = Vec::new();
-        for (v, _) in args.get(2..).unwrap_or_default() {
+        for (v, _) in args.get(3..).unwrap_or_default() {
             let ty = cx.sub(&self.core_ty(v, &Type::Int)).into_owned();
             for (path, leaf) in vyrn_lower::verdict::leaves(&ty, cx.types) {
                 captures.push((v, path, leaf));
@@ -15224,7 +15378,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
         self.kernel(
             m,
             b,
-            code,
+            &|_, b| {
+                arr_data(b, module);
+                arr_length(b, module);
+                b.ins(&Instruction::I32WrapI64);
+            },
             &types,
             Some((out, size)),
             n,
@@ -15267,7 +15425,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         &mut self,
         m: &mut Log,
         b: &mut Frame,
-        code: Vec<u8>,
+        code: &dyn Fn(&mut Log, &mut Frame),
         types: &[Type],
         results: Option<(u32, u32)>,
         n: u32,
@@ -15275,7 +15433,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         push: &mut dyn FnMut(&mut Self, &mut Log, &mut Frame, usize) -> Result<(), String>,
         how: &dyn Fn(&mut Frame),
     ) -> Result<(), String> {
-        // The host's contract ([`crate::spirv`]): the slots, the results, then each array. The
+        // The host's contract (`gpu.h`): the slots, the results, then each array. The
         // first lane is 0, and no lane has failed.
         let slots = b.alloc(8 * (types.len() as u32 + 3), 8);
         let spans = b.alloc(8 * (types.len() as u32 + 2), 4);
@@ -15292,7 +15450,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let mut bound = 1 + u32::from(results.is_some());
         for (i, t) in types.iter().enumerate() {
             let slot = slots + 8 * i as u32;
-            // The kernel takes every sequence ([`crate::spirv`]), and each keeps its elements
+            // The kernel takes every sequence ([`crate::fncode`]), and each keeps its elements
             // elsewhere.
             if self.cx.resolve(t).is_seq() {
                 push(self, m, b, i)?;
@@ -15347,16 +15505,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let Some(&host) = self.cx.host.get(GPU_HOST[0]) else {
             return internal("a kernel run with no host function declared", line);
         };
-        let len = code.len() as i32;
-        b.hole(m.data(code, 4).0)
-            .ins(&Instruction::I32Const(len))
-            .slot(spans)
+        code(m, b);
+        b.slot(spans)
             .ins(&Instruction::I32Const(bound as i32))
             .ins(&Instruction::LocalGet(n))
-            .ins(&Instruction::I64Const(i64::from(crate::spirv::GROUP) - 1))
-            .ins(&Instruction::I64Add)
-            .ins(&Instruction::I64Const(crate::spirv::GROUP.into()))
-            .ins(&Instruction::I64DivU)
             .ins(&Instruction::I32WrapI64);
         how(b);
         b.ins(&Instruction::Call(host))
@@ -15628,11 +15780,17 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Some(Spec::HostWait(_)) => return self.host_wait(m, b, callee, args, line),
             Some(Spec::Tasks) => return self.task_op(m, b, callee, args, hint, line),
             Some(Spec::Blocks) => return self.block_op(m, b, callee, args, ret, hint, line),
-            Some(Spec::Kernels(floats)) => {
-                return self.run_lanes(m, b, *floats, targets, args, ret, line)
-            }
-            Some(Spec::DeviceTurns(floats)) => {
-                b.ins(&Instruction::I64Const(-1 - i64::from(*floats)));
+            Some(Spec::Translated) => return self.translated(m, b, targets, solved),
+            Some(Spec::Kernels) => return self.run_lanes(m, b, args, ret, line),
+            Some(Spec::DeviceTurns) => {
+                let devices = self.cx.devices();
+                let [Target::Fn(with)] = targets else {
+                    return Err("`laneTurns` takes a translator by its name".into());
+                };
+                let Some(jobs) = devices.jobs(with) else {
+                    return internal("a translator no row names", line);
+                };
+                b.ins(&Instruction::I64Const(jobs));
                 return Ok(Type::Int);
             }
             Some(Spec::Away(op)) => return self.away_op(m, b, *op, args, line),
@@ -17156,7 +17314,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 callee,
                 args,
                 ..
-            } if callee == "value" => match args.as_slice() {
+            } if callee == TAG_VALUE => match args.as_slice() {
                 [(Arg::Val(v), _)] => value_scalar(&self.cx.resolve(&self.core_ty(v, &Type::Int))),
                 _ => None,
             },
@@ -18722,10 +18880,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                 .is_some_and(|t| matches!(self.cx.repr(t, 0), Ok(Repr::Agg(_)))),
                             // `taskTake` and `blockMoved` of a layout copy it into the
                             // destination.
-                            Some(Spec::Tasks | Spec::Blocks | Spec::Kernels(_) | Spec::Away(_)) => {
-                                ret.as_ref()
-                                    .is_some_and(|t| matches!(self.cx.repr(t, 0), Ok(Repr::Agg(_))))
-                            }
+                            Some(Spec::Tasks | Spec::Blocks | Spec::Kernels | Spec::Away(_)) => ret
+                                .as_ref()
+                                .is_some_and(|t| matches!(self.cx.repr(t, 0), Ok(Repr::Agg(_)))),
                             // `x.copy()` of a layout: [`Fn_::copy_stack`] builds
                             // the copy in a slot of its own, as `Builds` does.
                             Some(Spec::OwnType) => {
@@ -19032,8 +19189,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 | Spec::Joins
                 | Spec::Tasks
                 | Spec::Blocks
-                | Spec::Kernels(_)
-                | Spec::DeviceTurns(_)
+                | Spec::Kernels
+                | Spec::DeviceTurns
+                | Spec::Translated
                 | Spec::Away(_)
                 | Spec::Claims
                 | Spec::Traps(_),
@@ -19875,7 +20033,7 @@ mod tests {
                       fn main() -> Int64 { return f(20) }";
         for (what, src) in [("bare", bare), ("in a record", hidden)] {
             let p = linked(src).expect(what);
-            let bytes = compile(&p, vyrn_lower::analyze(&p)).expect(what);
+            let bytes = compile(&p, vyrn_lower::analyze(&p), &no_translator).expect(what);
             assert!(
                 bytes.windows(msg.len()).any(|w| w == msg.as_bytes()),
                 "{what}: no `where` check was emitted"
@@ -19887,9 +20045,9 @@ mod tests {
         let proved = "type Age = Int64 where value >= 18                       fn f(n: Int64) -> Int64 { let a = Age(20) return a }
                       fn main() -> Int64 { return f(20) }";
         let p = linked(proved).unwrap();
-        let small = compile(&p, vyrn_lower::analyze(&p)).unwrap();
+        let small = compile(&p, vyrn_lower::analyze(&p), &no_translator).unwrap();
         let p = linked(bare).unwrap();
-        let big = compile(&p, vyrn_lower::analyze(&p)).unwrap();
+        let big = compile(&p, vyrn_lower::analyze(&p), &no_translator).unwrap();
         assert!(
             big.len() > small.len(),
             "a proven constant emitted a check: {} against {}",
@@ -19911,7 +20069,7 @@ mod tests {
                    fn main() -> Int64 { \
                        return match f(bytes(\"hi\")) { Ok(s) => s.byteLength, Err(e) => 0 - 1 } }";
         let p = linked(src).unwrap();
-        assert!(compile(&p, vyrn_lower::analyze(&p)).is_ok());
+        assert!(compile(&p, vyrn_lower::analyze(&p), &no_translator).is_ok());
     }
 
     /// `.length` in a branch, on every receiver that has one ([`length_ty`]).
@@ -19932,9 +20090,9 @@ mod tests {
             );
             let p = linked(&src).expect(what);
             assert!(
-                compile(&p, vyrn_lower::analyze(&p)).is_ok(),
+                compile(&p, vyrn_lower::analyze(&p), &no_translator).is_ok(),
                 "{what}: {:?}",
-                compile(&p, vyrn_lower::analyze(&p)).unwrap_err()
+                compile(&p, vyrn_lower::analyze(&p), &no_translator).unwrap_err()
             );
         }
     }
@@ -19966,7 +20124,7 @@ mod tests {
         ];
         for (what, src) in cases {
             let p = linked(src).expect(what);
-            let r = compile(&p, vyrn_lower::analyze(&p));
+            let r = compile(&p, vyrn_lower::analyze(&p), &no_translator);
             assert!(r.is_ok(), "{what}: {}", r.unwrap_err());
         }
     }

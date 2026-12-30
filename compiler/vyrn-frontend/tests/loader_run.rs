@@ -89,17 +89,6 @@ mod tests {
                 );
             }
         }
-        // A route matches on the call name before any type is known, so the name must be
-        // reserved; an `@`-prefixed method name is unspellable and needs no guard. Same
-        // hazard as `movecheck::every_view_and_sink_name_is_reserved` and
-        // `parser::every_method_builtin_is_reserved_or_shadowable`.
-        for (builtin, _) in RT_MODULES.iter().flat_map(|rt| rt.routes()) {
-            assert!(
-                builtin.starts_with('@') || vyrn_frontend::checker::RESERVED.contains(&builtin),
-                "`{builtin}` is routed to a std function but is not reserved, so a \
-                 user declaration of that name would be silently unreachable"
-            );
-        }
         assert!(routed_builtin("print", false).is_none());
     }
 

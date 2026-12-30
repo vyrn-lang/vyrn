@@ -563,6 +563,15 @@ class CodeEditor extends (globalThis.HTMLElement ?? Object) {
     return x > (a + b) / 2 ? after(this.#doc.text, low) : low;
   }
 
+  // The hint that the element `el` in the text draws.
+  hintOf(el) {
+    const line = [...this.#view.children].findIndex((row) => row.contains(el));
+    if (line < 0) return undefined;
+    const drawn = [...this.#view.children[line].querySelectorAll(".hint")];
+    const [from, to] = [this.#starts[this.#first + line], (this.#starts[this.#first + line + 1] ?? this.#doc.text.length + 1) - 1];
+    return this.#doc.found.hints.filter((h) => h.at >= from && h.at <= to && !this.#without.has(h.cls.split(" ")[0]))[drawn.indexOf(el)];
+  }
+
   // Scrolls until the main caret is in sight. `middle` puts a line that was out of sight in the middle.
   reveal(middle) {
     if (!this.#view.isConnected) return;
