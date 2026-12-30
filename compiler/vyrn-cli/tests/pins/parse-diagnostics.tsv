@@ -2462,8 +2462,8 @@ examples/waitmembers.vyrn	0	cbf29ce484222325	20	18	3667a5ed4fcee277
 examples/wirekey.vyrn	0	cbf29ce484222325	20	16	b58bd752d569f649
 examples/wordcount.vyrn	0	cbf29ce484222325	20	18	a36392967618e1a3
 site/app/apidoc.vyrn	0	cbf29ce484222325	20	18	ed64d9109b5c9385
-site/app/bench.vyrn	0	cbf29ce484222325	20	17	3e8429a562d8c1f1
-site/app/card.vyrn	0	cbf29ce484222325	20	17	d9429dcb1e9fe5df
+site/app/bench.vyrn	0	cbf29ce484222325	20	18	9384e9efb6829326
+site/app/card.vyrn	0	cbf29ce484222325	20	17	491afe5dba6ac254
 site/app/code.vyrn	0	cbf29ce484222325	20	15	99e63b2f13db9c3a
 site/app/compared.vyrn	0	cbf29ce484222325	20	18	ec44346099687e89
 site/app/crawler.vyrn	0	cbf29ce484222325	20	16	ae0284b66c8246a5
@@ -2499,7 +2499,7 @@ site/app/refusedcode.vyrn	0	cbf29ce484222325	20	18	965e3adeff639b86
 site/app/repo.vyrn	0	cbf29ce484222325	20	18	6312a528bab8210f
 site/app/say.vyrn	0	cbf29ce484222325	20	20	96e6e64c30a71e2d
 site/app/search.vyrn	0	cbf29ce484222325	20	18	22777af5d8b0a6a2
-site/app/shape.vyrn	0	cbf29ce484222325	20	17	178ca7a41e4dd771
+site/app/shape.vyrn	0	cbf29ce484222325	20	19	c725a416a3c27054
 site/app/site.vyrn	0	cbf29ce484222325	20	19	6a6a90cea16c0b16
 site/app/snippets.vyrn	0	cbf29ce484222325	20	18	aabd2e7d9543c5cf
 site/app/stdgraph.vyrn	0	cbf29ce484222325	20	17	3b41cb3e8dbd1d77

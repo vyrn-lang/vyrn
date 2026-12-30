@@ -1,7 +1,7 @@
 /// Cuts the record with `indexOf` instead of parsing it: `std/jsonread` is too slow under the interpreter.
 import { von } from "std/content"
 import { document } from von("../bench.von")
-import { Bar, BenchProgram, Engine, Line, Order } from "./shape"
+import { Bar, BenchGroup, BenchProgram, Engine, Line, Order } from "./shape"
 import { parseFloat64 } from "std/num"
 import { ghBlob, openHref } from "./github"
 import { assert, assertEq, panic } from "std/assert"
@@ -23,7 +23,7 @@ export type Measure = {
 }
 
 /// `about` is the program's row in the data.
-export type Prog = { key: String, name: String, n: String, note: String, game: String, about: BenchProgram }
+export type Prog = { key: String, name: String, n: String, note: String, about: BenchProgram }
 
 /// A named group of a readout's numbers. A row is a label, a value and the lane segment the value belongs to, or "" for none.
 export type NumGroup = { name: String, rows: Array<Array<String>> }
@@ -40,8 +40,11 @@ export type Trace = { key: String, tone: String, points: String, x: String, y: S
 /// Vyrn's p50 for one program in every committed record, one step per record, on one scale from zero. `first` and `last` are Vyrn native's first and latest p50.
 export type Spark = { first: String, last: String, say: String, traces: Array<Trace>, pts: Array<SparkStep> }
 
-/// `lanes` run fastest first; the readout shows the first until a reader points at another.
-export type Panel = { key: String, name: String, n: String, cause: String, label: String, verdict: String, game: String, lanes: Array<Lane>, spark: Spark }
+/// `lanes` run fastest first; the readout shows the first until a reader points at another. `ratio` is Vyrn native's p50 over that of the engine `base`.
+export type Panel = { key: String, name: String, n: String, cause: String, label: String, ratio: String, base: String, verdict: String, page: String, lanes: Array<Lane>, spark: Spark }
+
+/// A section of the page: one group of the data with its programs measured.
+export type Section = { about: BenchGroup, panels: Array<Panel> }
 
 export fn run1File() -> String {
     return document().record
@@ -183,6 +186,16 @@ fn recordText(file: String) -> String {
 // Named in the data, not discovered, so a program missing from a re-run fails a test instead of shrinking the chart.
 let mut progs: Array<Prog> = []
 
+fn listed() -> Array<BenchProgram> {
+    let mut out: Array<BenchProgram> = []
+    for g in document().groups {
+        for p in g.programs {
+            out.push(p.copy())
+        }
+    }
+    return out
+}
+
 export fn programs() -> Array<Prog> {
     if progs.length > 0 {
         return progs.copy()
@@ -190,23 +203,18 @@ export fn programs() -> Array<Prog> {
     let src = recordText(run1File())
     let results = objectAt(src, "  ", "results")
     let mut out: Array<Prog> = []
-    for p in document().programs {
+    for p in listed() {
         let slice = objectAt(results, "    ", p.key)
         out.push(Prog {
             key: p.key.copy(),
             name: p.name.copy(),
             n: grouped(scalarAt(slice, "      ", "n")),
             note: textAt(slice, "      ", "note"),
-            game: gameHref(p.game),
             about: p.copy(),
         })
     }
     progs = out.copy()
     return out
-}
-
-fn gameHref(slug: String) -> String {
-    return "https://benchmarksgame-team.pages.debian.net/benchmarksgame/performance/" + slug + ".html"
 }
 
 let mut cells: Array<Measure> = []
@@ -218,10 +226,14 @@ fn loadCells() {
     let src = recordText(run1File())
     let results = objectAt(src, "  ", "results")
     let boot = objectAt(src, "  ", "startup")
-    for p in document().programs {
+    for p in listed() {
         let box = objectAt(objectAt(results, "    ", p.key), "      ", "contestants")
         for s in document().engines {
             let cell = objectAt(box, "        ", s.key)
+            // An engine that can't run a program has no cell in the record.
+            if cell.byteLength == 0 {
+                continue
+            }
             cells.push(Measure {
                 program: p.key.copy(),
                 contestant: s.key.copy(),
@@ -397,17 +409,25 @@ fn buildOf(us: Int64) -> String {
 export fn lanesFor(program: String) -> Array<Lane> {
     let mut ms: Array<Measure> = []
     for s in document().engines {
-        ms.push(cellOf(program, s.key))
+        let cell = cellOf(program, s.key)
+        if cell.p50Us > 0 {
+            ms.push(cell)
+        }
     }
     return lanesOf(ms, true)
 }
 
-/// Each engine summed over every program: its builds, one startup, one run at p50 and one artifact per program, and the largest of each peak. A sum of p99s is no percentile, so `p99Us` is -1 and the lane has no tail.
+/// The programs the front page adds up: the first group, which every engine runs.
+export fn front() -> BenchGroup {
+    return document().groups[0]
+}
+
+/// Each engine summed over the front page's programs: its builds, one startup, one run at p50 and one artifact per program, and the largest of each peak. A sum of p99s is no percentile, so `p99Us` is -1 and the lane has no tail.
 fn summed() -> Array<Measure> {
     let mut out: Array<Measure> = []
     for s in document().engines {
         let mut sum = Measure { program: "", contestant: s.key.copy(), p50Us: 0, p99Us: 0 - 1, startUs: 0, cpuUs: 0, peakBytes: 0, makeUs: 0, makePeakBytes: 0 - 1, gzBytes: 0, artifactBytes: 0 }
-        for p in document().programs {
+        for p in front().programs {
             let c = cellOf(p.key, s.key)
             sum.p50Us = sum.p50Us + c.p50Us
             sum.startUs = sum.startUs + c.startUs
@@ -427,12 +447,12 @@ fn summed() -> Array<Measure> {
     return out
 }
 
-/// The front page's lanes: every program, built and run once, per engine.
+/// The front page's lanes: its programs, built and run once, per engine.
 export fn frontLanes() -> Array<Lane> {
     return lanesOf(summed(), false)
 }
 
-/// The run time of every program added up, as a bar for each engine that `keys` names.
+/// The run time of the front page's programs added up, as a bar for each engine that `keys` names.
 export fn runBars(keys: Array<Line>) -> Array<Bar> {
     let mut out: Array<Bar> = []
     for c in summed() {
@@ -445,7 +465,7 @@ export fn runBars(keys: Array<Line>) -> Array<Bar> {
 
 /// The least and the greatest of Vyrn native's run times over Rust's, a program at a time.
 export fn rustSpread() -> Array<String> {
-    let ratios = document().programs.map(p -> ratioOf(p.key, "vyrn-native", "rust")).sortBy(r -> r)
+    let ratios = front().programs.map(p -> ratioOf(p.key, "vyrn-native", "rust")).sortBy(r -> r)
     return [ratioText(ratios[0]), ratioText(ratios[ratios.length - 1])]
 }
 
@@ -537,22 +557,71 @@ fn srcHref(program: String, engine: String) -> String {
     return openHref(ghBlob("examples/" + program + ".vyrn"))
 }
 
-export fn nativeVsRust(program: String) -> String {
-    return ratioText(ratioOf(program, "vyrn-native", "rust"))
+/// The engine Vyrn native is held against: Rust, or the fastest engine that is not Vyrn if Rust does not run the program.
+fn baseOf(program: String) -> Engine {
+    if p50Of(program, "rust") > 0 {
+        return seriesOf("rust")
+    }
+    let mut best = 0
+    let mut found = ""
+    for s in document().engines {
+        let us = p50Of(program, s.key)
+        let key: String = s.key.copy()
+        if !key.startsWith("vyrn") && us > 0 && (best == 0 || us < best) {
+            best = us
+            found = key
+        }
+    }
+    return seriesOf(found)
 }
 
-export fn axisPanels() -> Array<Panel> {
+/// What a ratio in hundredths says, with ten per cent as the noise of the machine.
+fn verdictOf(h: Int64) -> String {
+    return if h < 90 {
+        "ahead of the band"
+    } else if h <= 105 {
+        "inside the noise band"
+    } else if h <= 110 {
+        "at the edge of the band"
+    } else {
+        "a deviation"
+    }
+}
+
+export fn sections() -> Array<Section> {
+    let panels = axisPanels()
+    let mut out: Array<Section> = []
+    for g in document().groups {
+        out.push(Section { about: g.copy(), panels: g.programs.map(p -> panelOf(panels, p.key)) })
+    }
+    return out
+}
+
+fn panelOf(panels: Array<Panel>, key: String) -> Panel {
+    for p in panels {
+        if p.key == key {
+            return p.copy()
+        }
+    }
+    return panic("no program `\{key}`")
+}
+
+fn axisPanels() -> Array<Panel> {
     let mut out: Array<Panel> = []
     for p in programs() {
         let lanes = lanesFor(p.key)
+        let base = baseOf(p.key)
+        let ratio = ratioOf(p.key, "vyrn-native", base.key)
         out.push(Panel {
             key: p.key.copy(),
             name: p.name.copy(),
             n: p.n.copy(),
             cause: p.about.cause.copy(),
             label: p.about.label.copy(),
-            verdict: p.about.verdict.copy(),
-            game: p.game.copy(),
+            ratio: ratioText(ratio),
+            base: base.name.copy(),
+            verdict: verdictOf(ratio),
+            page: p.about.page.copy(),
             lanes: lanes,
             spark: sparkOf(p.key),
         })
@@ -637,12 +706,22 @@ fn sparkOf(program: String) -> Spark {
         i = i + 1
     }
     return Spark {
-        first: msOf(usAt(series[0], 0)),
+        first: msOf(firstOf(series[0])),
         last: msOf(usAt(series[0], n - 1)),
         say: "Vyrn's p50 in each of " + n.toString() + " records, oldest first",
         traces: traces,
         pts: pts,
     }
+}
+
+/// The time in the oldest record that has the program.
+fn firstOf(us: Array<Int64>) -> Int64 {
+    for t in us {
+        if t >= 0 {
+            return t
+        }
+    }
+    return 0 - 1
 }
 
 /// The `i`th time of a history list, or -1 where the list has none.
@@ -706,6 +785,9 @@ export fn envRows() -> Array<Array<String>> {
 test "the record still has the shape this reader cuts" {
     loadCells()
     assertEq(cells.length, 70)
+    for p in listed() {
+        assert(p50Of(p.key, "vyrn-native") > 0)
+    }
     for c in cells {
         assert(c.p50Us > 0)
         assert(c.p99Us >= c.p50Us)
@@ -756,15 +838,15 @@ test "a panel is the whole of what is known about one program" {
     let panels = axisPanels()
     assertEq(panels.length, 10)
     for p in panels {
-        assertEq(p.lanes.length, 7)
+        assert(p.lanes.length >= 5)
         assert(p.verdict.byteLength > 0)
     }
     assertEq(panels[0].n, "25,000,000")
     assertEq(msOf(p50Of("nbody", "c")), "847 ms")
     assertEq(msOf(p50Of("nbody", "vyrn-wasm-opt")), "933 ms")
-    assertEq(nativeVsRust("nbody"), "1.53x")
-    assertEq(nativeVsRust("pidigits"), "1.01x")
-    assertEq(nativeVsRust("knucleotide"), "0.52x")
+    assertEq(panelOf(panels, "nbody").ratio, "1.53x")
+    assertEq(panelOf(panels, "pidigits").ratio, "1.01x")
+    assertEq(panelOf(panels, "knucleotide").ratio, "0.52x")
     assertEq(panels[1].verdict, "inside the noise band")
     assertEq(panels[2].verdict, "at the edge of the band")
     assertEq(panels[3].verdict, "ahead of the band")
@@ -786,19 +868,40 @@ test "the caption names the hardware and the toolchain, and never the machine" {
     assert(!envText().contains("\"host\""))
 }
 
-test "every program links to the game's own page for it" {
-    let progs = programs()
-    assertEq(progs.length, 10)
-    for p in progs {
-        assert(p.game.contains("https://benchmarksgame-team.pages.debian.net/benchmarksgame/performance/"))
-        assert(p.game.contains(".html"))
+test "every program links to the page its origin gives it, under its origin's name" {
+    let groups = document().groups
+    assertEq(groups[0].id, "programs")
+    assertEq(groups[0].programs.length, 10)
+    for g in groups {
+        let source: String = g.source.copy()
+        assert(source.startsWith("https://"))
+        assert(g.credit.byteLength > 0)
+        for p in g.programs {
+            let page: String = p.page.copy()
+            assert(page.startsWith(source))
+        }
     }
-    assertEq(progs[2].key, "fannkuch")
-    assertEq(progs[2].name, "fannkuch-redux")
-    assert(progs[2].game.contains("/fannkuchredux.html"))
-    assert(progs[1].game.contains("/spectralnorm.html"))
-    assert(progs[6].game.contains("/knucleotide.html"))
-    assert(progs[5].game.contains("/revcomp.html"))
+    assertEq(groups[0].programs[2].name, "fannkuch-redux")
+    assertEq(groups[0].programs[2].page, groups[0].source + "performance/fannkuchredux.html")
+}
+
+test "a ratio reads as the band it falls in" {
+    assertEq(verdictOf(89), "ahead of the band")
+    assertEq(verdictOf(90), "inside the noise band")
+    assertEq(verdictOf(105), "inside the noise band")
+    assertEq(verdictOf(106), "at the edge of the band")
+    assertEq(verdictOf(110), "at the edge of the band")
+    assertEq(verdictOf(111), "a deviation")
+    assertEq(baseOf("nbody").key, "rust")
+}
+
+test "every section holds the programs of its group" {
+    let mut n = 0
+    for s in sections() {
+        assertEq(s.panels.length, s.about.programs.length)
+        n = n + s.panels.length
+    }
+    assertEq(n, programs().length)
 }
 
 fn numOf(l: Lane, group: String, label: String) -> String {
@@ -842,7 +945,7 @@ test "every lane carries the columns the game prints, its output and its build's
 test "the lanes of a program share one scale and run fastest first" {
     for p in programs() {
         let lanes = lanesFor(p.key)
-        assertEq(lanes.length, 7)
+        assert(lanes.length >= 5)
         let mut full = 0
         let mut last = 0
         for l in lanes {
@@ -886,7 +989,7 @@ test "the front page's lanes sum every program, and claim no p99" {
     assertEq(lanes.length, 7)
     for l in lanes {
         let mut total = 0
-        for p in document().programs {
+        for p in front().programs {
             total = total + totalOf(cellOf(p.key, l.key))
         }
         assertEq(l.total, msOf(total))
@@ -929,7 +1032,7 @@ test "a row with nothing to explain explains nothing" {
     for p in axisPanels() {
         if p.cause.byteLength == 0 {
             assertEq(p.label, "")
-            assertEq(p.verdict, "inside the noise band")
+            assert(p.verdict != "a deviation")
             silent = silent + 1
             continue
         }
@@ -949,7 +1052,7 @@ test "a row with nothing to explain explains nothing" {
 
 test "the page names no design record and no internal symbol" {
     let banned = ["RFC-", "std/", "noalias", "malloc", "sqrt", "()", "Int64", "wasm ", "UTF-8", "V8"]
-    for row in document().programs {
+    for row in listed() {
         for word in banned {
             assert(!row.cause.contains(word))
             assert(!row.label.contains(word))
