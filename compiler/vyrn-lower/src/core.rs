@@ -6490,7 +6490,7 @@ impl<'a> Builder<'a> {
     /// loop walks, so the kernel keeps its alias. A heapless container is a
     /// value, read in place each turn. For module state, a call that stores
     /// into it counts as a write.
-    fn hoist_headers(&mut self, l: &mut [St], line: usize, out: &mut Vec<St>) {
+    fn hoist_headers(&mut self, l: &mut Vec<St>, line: usize, out: &mut Vec<St>) {
         let mut places = Vec::new();
         header_reads(l, None, &mut places);
         // A header an inner loop hoisted is hoisted again here, and the inner
@@ -6579,6 +6579,53 @@ impl<'a> Builder<'a> {
             header_reads(l, Some((&from, h)), &mut Vec::new());
             out.push(St::Let(h, Rhs::Read(from)));
         }
+        self.hoist_tests(l, &bound, out);
+    }
+
+    /// Moves out of the loop `l` each test of a length it holds in a header, such as
+    /// `far.length == 0`, and each `if` on one whose sides pick between such values.
+    /// Neither traps and nothing in the loop moves what they read, so a container that
+    /// keeps its elements in one of two arrays decides which one once.
+    /// `bound` are the names `l` binds.
+    fn hoist_tests(&self, l: &mut Vec<St>, bound: &[Name], out: &mut Vec<St>) {
+        let names = &self.body.names;
+        let mut t = Tests::default();
+        for (s, _) in l.iter().flat_map(St::rows) {
+            if let St::Store {
+                place: Place::Name(n),
+                ..
+            } = s
+            {
+                *t.stores.entry(*n).or_default() += 1;
+            }
+        }
+        for (s, _) in l.iter().flat_map(St::rows) {
+            t.row(s, &|h| {
+                names[h.index()].walked == Some(Walk::While) && !bound.contains(&h)
+            });
+        }
+        if t.moved.is_empty() {
+            return;
+        }
+        take_rows(l, &mut |s| t.takes(s));
+        // An `if` reads the one test; any other row keeps its own name for it.
+        let mut read = HashSet::new();
+        each_row_mut(l, &mut |s| match s {
+            St::If {
+                cond: Val::Name(c), ..
+            } => *c = t.same.get(c).copied().unwrap_or(*c),
+            s => s.operands(&mut |v, _| {
+                if let Val::Name(n) = v {
+                    read.insert(*n);
+                }
+            }),
+        });
+        out.append(&mut t.moved);
+        let mut again: Vec<_> = (t.same.into_iter())
+            .filter(|(n, _)| read.contains(n))
+            .collect();
+        again.sort_unstable();
+        out.extend((again.into_iter()).map(|(n, t)| St::Let(n, Rhs::Val(Val::Name(t)))));
     }
 
     /// The element place a `for` over the user container `it` reads at the
@@ -12696,6 +12743,177 @@ fn header_reads(ss: &mut [St], rebase: Option<(&Place, Name)>, out: &mut Vec<Pla
             place(p, rebase, out);
         }
     });
+}
+
+/// The tests of a loop that every turn answers alike ([`Builder::hoist_tests`]).
+#[derive(Default)]
+struct Tests {
+    /// A header the loop rebinds, by the one it is a borrow of.
+    headers: HashMap<Name, Name>,
+    /// Each length read of a held header, not moved until a test needs it.
+    lengths: HashMap<Name, Rhs>,
+    /// The names whose rows move, and the joins of the `if`s that do.
+    held: HashSet<Name>,
+    /// A test that an earlier one answers, by that one's name.
+    same: HashMap<Name, Name>,
+    /// How many rows of the loop store into each name.
+    stores: HashMap<Name, usize>,
+    /// The rows to put before the loop, in order.
+    moved: Vec<St>,
+}
+
+impl Tests {
+    fn row(&mut self, s: &St, header: &dyn Fn(Name) -> bool) {
+        match s {
+            St::Let(h, Rhs::Read(Place::Name(of))) => {
+                if let Some(of) = self.header(*of, header) {
+                    self.headers.insert(*h, of);
+                }
+            }
+            St::Let(n, Rhs::Read(Place::Field(b, f))) if prelude::is_length(f) => {
+                if let (Place::Name(h), false) = (&**b, self.held.contains(n)) {
+                    if let Some(h) = self.header(*h, header) {
+                        let from = Place::Field(Box::new(Place::Name(h)), f.clone());
+                        self.lengths.insert(*n, Rhs::Read(from));
+                    }
+                }
+            }
+            St::Let(n, Rhs::Prim(op, vs, ty)) if compares(op) => {
+                let named = vs.iter().any(|v| matches!(v, Val::Name(_)));
+                if !named || !vs.iter().all(|v| self.knows(v)) {
+                    return;
+                }
+                let vs: Vec<Val> = vs.iter().map(|v| self.hold(v)).collect();
+                let twin = self.moved.iter().find_map(|m| match m {
+                    St::Let(t, Rhs::Prim(o, ws, _)) if o == op && *ws == vs => Some(*t),
+                    _ => None,
+                });
+                self.held.insert(*n);
+                match twin {
+                    Some(t) => {
+                        self.same.insert(*n, t);
+                    }
+                    None => (self.moved).push(St::Let(*n, Rhs::Prim(op.clone(), vs, ty.clone()))),
+                }
+            }
+            St::Let(n, Rhs::Val(Val::Name(j))) if self.held.contains(j) => {
+                let of = self.same.get(j).copied().unwrap_or(*j);
+                self.held.insert(*n);
+                self.same.insert(*n, of);
+            }
+            St::If {
+                cond: cond @ Val::Name(c),
+                then,
+                els,
+                site,
+            } if self.held.contains(c) => {
+                let (Some((j, a)), Some((k, z))) =
+                    (self.picks(then, header), self.picks(els, header))
+                else {
+                    return;
+                };
+                if j != k || self.stores.get(&j) != Some(&2) {
+                    return;
+                }
+                let cond = self.hold(cond);
+                let mut side = |l: &[St], v: &Val| {
+                    let mut store = l.last().cloned();
+                    if let Some(St::Store { value, .. }) = &mut store {
+                        *value = self.hold(v);
+                    }
+                    store.into_iter().collect()
+                };
+                let (then, els) = (side(then, &a), side(els, &z));
+                self.held.insert(j);
+                self.moved.push(St::If {
+                    cond,
+                    then,
+                    els,
+                    site: *site,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// The join `l` fills and the value it stores there, where the value is a length or
+    /// a test and `l` does nothing else.
+    fn picks(&mut self, l: &[St], header: &dyn Fn(Name) -> bool) -> Option<(Name, Val)> {
+        let (last, reads) = l.split_last()?;
+        for s in reads {
+            self.row(s, header);
+            match s {
+                St::Let(n, _) if self.knows(&Val::Name(*n)) => {}
+                _ => return None,
+            }
+        }
+        match last {
+            St::Store {
+                place: Place::Name(j),
+                value: value @ Val::Name(_),
+                releases: false,
+                ..
+            } if self.knows(value) => Some((*j, value.clone())),
+            _ => None,
+        }
+    }
+
+    fn header(&self, h: Name, header: &dyn Fn(Name) -> bool) -> Option<Name> {
+        (self.headers.get(&h).copied()).or_else(|| header(h).then_some(h))
+    }
+
+    fn knows(&self, v: &Val) -> bool {
+        match v {
+            Val::Lit(_) => true,
+            Val::Name(n) => self.held.contains(n) || self.lengths.contains_key(n),
+        }
+    }
+
+    /// `v` as the rows before the loop name it, with the length it reads moved there.
+    fn hold(&mut self, v: &Val) -> Val {
+        let Val::Name(n) = v else { return v.clone() };
+        if let Some(t) = self.same.get(n) {
+            return Val::Name(*t);
+        }
+        if let Some(rhs) = self.lengths.remove(n) {
+            let twin = self.moved.iter().find_map(|m| match (m, &rhs) {
+                (St::Let(t, Rhs::Read(p)), Rhs::Read(q)) if p == q => Some(*t),
+                _ => None,
+            });
+            self.held.insert(*n);
+            if let Some(t) = twin {
+                self.same.insert(*n, t);
+                return Val::Name(t);
+            }
+            self.moved.push(St::Let(*n, rhs));
+        }
+        v.clone()
+    }
+
+    fn takes(&self, s: &St) -> bool {
+        match s {
+            St::Let(n, _) => self.held.contains(n),
+            St::If { then, .. } => matches!(
+                then.last(),
+                Some(St::Store { place: Place::Name(j), .. }) if self.held.contains(j)
+            ),
+            _ => false,
+        }
+    }
+}
+
+/// Whether `op` compares its operands, which never traps.
+fn compares(op: &Op) -> bool {
+    use BinOp::{Eq, Gt, GtEq, Lt, LtEq, NotEq};
+    matches!(op, Op::Bin(Eq | NotEq | Lt | LtEq | Gt | GtEq))
+}
+
+/// Takes the rows `f` answers out of `l` and the lists under it.
+fn take_rows(l: &mut Vec<St>, f: &mut dyn FnMut(&St) -> bool) {
+    l.retain(|s| !f(s));
+    for s in l {
+        s.lists_mut().for_each(|l| take_rows(l, f));
+    }
 }
 
 /// Whether `p` is a name, module state, or a chain of fields of one: a place

@@ -12810,6 +12810,9 @@ struct Walked {
     /// is walked through ([`vyrn_frontend::core::Walk::While`]): a store into
     /// an element of one reads the borrow's parts.
     over: Vec<(vyrn_frontend::core::Place, Name)>,
+    /// The array each open loop picked before its first turn, by the test and the two
+    /// arrays ([`Fn_::core_pick_once`]).
+    picks: Vec<(Name, [vyrn_frontend::core::Place; 2], Walk)>,
     /// The place a stream's pull wrote its element to, by the pull's name,
     /// until the read at that name binds it ([`Spec::Pulls`]).
     pulled: Vec<Option<(Place, Type)>>,
@@ -13129,6 +13132,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             built: vec![None; core.names.len()],
             bufs: vec![None; core.names.len()],
             over: Vec::new(),
+            picks: Vec::new(),
             pulled: vec![None; core.names.len()],
             checks: Vec::new(),
             flat: Vec::new(),
@@ -14074,9 +14078,14 @@ impl<'a, 'p> Fn_<'a, 'p> {
                             {
                                 self.core_w.over.push((r.clone(), *h))
                             }
+                            // The tests of the headers, which the loop asks once.
+                            St::Let(_, Rhs::Read(_) | Rhs::Prim(..) | Rhs::Val(_))
+                            | St::If { .. } => {}
                             _ => break,
                         }
                     }
+                    let picks = self.core_w.picks.len();
+                    self.core_pick_once(b, inner);
                     let brk = self.depth;
                     b.ins(&Instruction::Block(BlockType::Empty));
                     self.depth += 1;
@@ -14089,6 +14098,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     self.leave(b, scope);
                     self.loops.pop();
                     self.core_w.over.truncate(over);
+                    self.core_w.picks.truncate(picks);
                     r?;
                     let back = self.br_to(cont);
                     b.ins(&Instruction::Br(back));
@@ -16255,12 +16265,16 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 b.ins(&Instruction::End);
                 self.depth -= 1;
             }
-            None => self.core_val(m, b, cond, &Type::Bool, 0)?,
-        }
-        if self.resume.is_none() && self.cx.oracle.is_none() {
-            if let Some(p) = self.core_one_index(ss, i) {
-                self.core_picked_at(m, b, p)?;
-                return Ok(i);
+            None => {
+                let one = match self.cx.oracle.is_none() {
+                    true => self.core_one_index(ss, i),
+                    false => None,
+                };
+                if let Some(p) = one {
+                    self.core_picked_at(m, b, cond, p)?;
+                    return Ok(i);
+                }
+                self.core_val(m, b, cond, &Type::Bool, 0)?
             }
         }
         let mark = self.scope.len();
@@ -16384,44 +16398,28 @@ impl<'a, 'p> Fn_<'a, 'p> {
         })
     }
 
-    /// Emits `p`, whose condition is on the operand stack: the base and the length are
-    /// picked, then one check and one access run. In a loop that changes neither array the
-    /// picks move out of it.
+    /// Emits `p`, which `cond` decides: the base and the length are picked, then one check
+    /// and one access run.
     fn core_picked_at(
         &mut self,
         m: &mut Log,
         b: &mut Frame,
+        cond: &Val,
         p: PickedAt<'a>,
     ) -> Result<(), String> {
-        let cond = b.local(ValType::I32);
-        b.ins(&Instruction::LocalSet(cond));
-        let [near, far] = p.sides;
-        let near = self.core_seq(m, b, near, p.line)?;
-        let far = self.core_seq(m, b, far, p.line)?;
-        for w in [&near, &far] {
-            b.ins(&Instruction::LocalGet(w.data));
-            if w.skip != 0 {
-                b.ins(&Instruction::I32Const(w.skip as i32));
-                b.ins(&Instruction::I32Add);
+        let once = self.core_w.picks.iter().find(|(c, [near, far], _)| {
+            matches!(cond, Val::Name(n) if n == c) && *near == *p.sides[0] && *far == *p.sides[1]
+        });
+        let walk = match once {
+            Some((.., walk)) => walk.clone(),
+            None => {
+                self.core_val(m, b, cond, &Type::Bool, 0)?;
+                let c = b.local(ValType::I32);
+                b.ins(&Instruction::LocalSet(c));
+                let near = self.core_seq(m, b, p.sides[0], p.line)?;
+                let far = self.core_seq(m, b, p.sides[1], p.line)?;
+                pick(b, c, &near, &far, p.check.is_some())
             }
-        }
-        b.ins(&Instruction::LocalGet(cond));
-        b.ins(&Instruction::Select);
-        let data = b.local(ValType::I32);
-        b.ins(&Instruction::LocalSet(data));
-        let len = b.local(ValType::I64);
-        if p.check.is_some() {
-            b.ins(&Instruction::LocalGet(near.len));
-            b.ins(&Instruction::LocalGet(far.len));
-            b.ins(&Instruction::LocalGet(cond));
-            b.ins(&Instruction::Select);
-            b.ins(&Instruction::LocalSet(len));
-        }
-        let walk = Walk {
-            data,
-            skip: 0,
-            len,
-            ..near
         };
         self.core_val(m, b, p.at, &Type::Int, p.line)?;
         let ix = b.local(ValType::I64);
@@ -16449,6 +16447,56 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
         }
         Ok(())
+    }
+
+    /// Picks, before the loop `body` runs, each array that every turn indexes on one side or
+    /// the other of a test made before the loop. The headers are the ones the loop holds.
+    fn core_pick_once(&mut self, b: &mut Frame, body: &'a [St]) {
+        if self.resume.is_some() || self.cx.oracle.is_some() {
+            return;
+        }
+        let mut found = Vec::new();
+        self.core_picks_in(body, &mut found);
+        if found.is_empty() {
+            return;
+        }
+        let mut moves = Vec::new();
+        for (s, _) in body.iter().flat_map(St::rows) {
+            vyrn_lower::core::names_bound(s, &mut moves);
+            let mut written = Vec::new();
+            core_written(&self.body().names, s, &mut written);
+            moves.extend(written.into_iter().map(|(n, _)| n));
+        }
+        for (c, sides) in found {
+            let known = |(d, of, _): &(Name, [_; 2], Walk)| *d == c && *of == sides;
+            if moves.contains(&c) || self.core_w.picks.iter().any(known) {
+                continue;
+            }
+            let Some((Place::Local(l), _)) = self.core_place(c) else {
+                continue;
+            };
+            let [near, far] = [&sides[0], &sides[1]].map(|p| core_header(&self.core_w, p));
+            if let (Some(near), Some(far)) = (near, far) {
+                let walk = pick(b, l, &near, &far, true);
+                self.core_w.picks.push((c, sides, walk));
+            }
+        }
+    }
+
+    /// The test and the two arrays of each [`Fn_::core_one_index`] in `ss` and under it.
+    fn core_picks_in(&self, ss: &'a [St], out: &mut Vec<(Name, [vyrn_frontend::core::Place; 2])>) {
+        for (i, s) in ss.iter().enumerate() {
+            if let St::If {
+                cond: Val::Name(c), ..
+            } = s
+            {
+                if let Some(p) = self.core_one_index(ss, i) {
+                    out.push((*c, p.sides.map(Clone::clone)));
+                    continue;
+                }
+            }
+            s.lists().for_each(|l| self.core_picks_in(l, out));
+        }
     }
 
     /// The Bool join of the `if` at `ss[i]` and whether its decided side is `then`, when
@@ -19367,6 +19415,36 @@ fn core_copy(rhs: &Rhs) -> bool {
 fn each_list(ss: &[St], f: &mut dyn FnMut(&[St])) {
     f(ss);
     ss.iter().flat_map(St::lists).for_each(|l| each_list(l, f));
+}
+
+/// The parts of `near` where the local `c` holds, and of `far` where it does not. The count
+/// is read only where `len` says so.
+fn pick(b: &mut Frame, c: u32, near: &Walk, far: &Walk, len: bool) -> Walk {
+    let one = |b: &mut Frame, ty: ValType| {
+        b.ins(&Instruction::LocalGet(c));
+        b.ins(&Instruction::Select);
+        let l = b.local(ty);
+        b.ins(&Instruction::LocalSet(l));
+        l
+    };
+    let count = len.then(|| {
+        b.ins(&Instruction::LocalGet(near.len));
+        b.ins(&Instruction::LocalGet(far.len));
+        one(b, ValType::I64)
+    });
+    for w in [near, far] {
+        b.ins(&Instruction::LocalGet(w.data));
+        if w.skip != 0 {
+            b.ins(&Instruction::I32Const(w.skip as i32));
+            b.ins(&Instruction::I32Add);
+        }
+    }
+    Walk {
+        data: one(b, ValType::I32),
+        skip: 0,
+        len: count.unwrap_or(near.len),
+        ..near.clone()
+    }
 }
 
 /// The place a discarded read of `p` emits: a key read emits its map's, because a
