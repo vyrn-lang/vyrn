@@ -1,0 +1,162 @@
+// Huffman coding of 1,000,000 bytes and back, from LangArena's
+// Compress::HuffEncode and Compress::HuffDecode. `order` is how many times.
+
+import { print } from "std/io"
+import { Heap } from "std/heap"
+
+let order = 1
+
+type Leaf = { byte: UInt8 }
+
+type Fork = { left: Tree, right: Tree }
+
+type Tree = Leaf | Fork
+
+// The codes of every byte, each in the low `length` bits.
+type Codes = { bits: Array<Int64>, lengths: Array<Int64> }
+
+type Weighted = { count: Int64, first: UInt8, tree: Tree }
+
+impl Ord for Weighted {
+    fn less(self, other: Weighted) -> Bool {
+        return self.count < other.count || self.count == other.count && self.first < other.first
+    }
+}
+
+fn sampleBytes(n: Int64) -> Array<UInt8> {
+    let pattern = "ABRACADABRA"
+    let mut out: Array<UInt8> = []
+    for i in 0..n {
+        out.push(pattern[i % pattern.byteLength])
+    }
+    return out
+}
+
+fn plant(data: Array<UInt8>) -> Tree {
+    let mut counts: Array<Int64> = []
+    for i in 0..256 {
+        counts.push(0)
+    }
+    for b in data {
+        counts[Int64(b)] += 1
+    }
+    let mut heap: Heap<Weighted> = Heap.of([])
+    for i in 0..256 {
+        if counts[i] > 0 {
+            heap.push(Weighted { count: counts[i], first: UInt8(i), tree: Leaf(UInt8(i)) })
+        }
+    }
+    while let Some(a) = heap.pop() {
+        let Some(b) = heap.pop() else {
+            return consume a.tree
+        }
+        let count = a.count + b.count
+        let first = if a.first < b.first { a.first } else { b.first }
+        heap.push(Weighted { count: count, first: first, tree: Fork(consume a.tree, consume b.tree) })
+    }
+    return Leaf(0)
+}
+
+fn fill(codes: modify Codes, t: Tree, bits: Int64, length: Int64) {
+    match t {
+        Leaf(byte) => {
+            codes.bits[Int64(byte)] = bits
+            codes.lengths[Int64(byte)] = length
+        }
+        Fork(left, right) => {
+            fill(codes, left, bits << 1, length + 1)
+            fill(codes, right, bits << 1 | 1, length + 1)
+        }
+    }
+}
+
+fn encode(data: Array<UInt8>, tree: Tree) -> Array<UInt8> {
+    let mut codes = Codes { bits: [], lengths: [] }
+    for i in 0..256 {
+        codes.bits.push(0)
+        codes.lengths.push(0)
+    }
+    fill(codes, tree, 0, 0)
+    let mut out: Array<UInt8> = []
+    let mut current = 0
+    let mut held = 0
+    for b in data {
+        let bits = codes.bits[Int64(b)]
+        let mut i = codes.lengths[Int64(b)]
+        while i > 0 {
+            i -= 1
+            current = current << 1 | bits >> i & 1
+            held += 1
+            if held == 8 {
+                out.push(UInt8(current))
+                current = 0
+                held = 0
+            }
+        }
+    }
+    if held > 0 {
+        out.push(UInt8(current << (8 - held)))
+    }
+    return out
+}
+
+// The places a decoder goes from each fork, by the next bit: another fork, or
+// the byte `b` as `-1 - b`.
+type Step = { zero: Int64, one: Int64 }
+
+fn flatten(t: Tree, steps: modify Array<Step>) -> Int64 {
+    return match t {
+        Leaf(byte) => -1 - Int64(byte),
+        Fork(left, right) => flattenFork(left, right, steps),
+    }
+}
+
+fn flattenFork(left: Tree, right: Tree, steps: modify Array<Step>) -> Int64 {
+    let at = steps.length
+    steps.push(Step { zero: 0, one: 0 })
+    steps[at].zero = flatten(left, steps)
+    steps[at].one = flatten(right, steps)
+    return at
+}
+
+fn decode(data: Array<UInt8>, tree: Tree, count: Int64) -> Array<UInt8> {
+    let mut steps: Array<Step> = []
+    let root = flatten(tree, steps)
+    let mut out: Array<UInt8> = []
+    let mut at = root
+    for b in data {
+        for i in 0..8 {
+            at = if Int64(b) >> (7 - i) & 1 == 0 { steps[at].zero } else { steps[at].one }
+            if at < 0 {
+                out.push(UInt8(-1 - at))
+                if out.length == count {
+                    return out
+                }
+                at = root
+            }
+        }
+    }
+    return out
+}
+
+bench "huffman, 1000000 bytes and back" {
+    let data = sampleBytes(blackBox(1000000))
+    let tree = plant(data)
+    blackBox(decode(encode(data, tree), tree, data.length).length)
+}
+
+fn main() -> Int64 {
+    let data = sampleBytes(1000000)
+    let mut packed = 0
+    let mut restored = 0
+    for r in 0..order {
+        let tree = plant(data)
+        let code = encode(data, tree)
+        packed += code.length
+        if decode(code, tree, data.length) == data {
+            restored += 1
+        }
+    }
+    print("packed \{packed} restored \{restored}")
+    return 0
+}

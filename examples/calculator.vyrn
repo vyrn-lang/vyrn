@@ -1,0 +1,206 @@
+// A parser and an evaluator of arithmetic, from LangArena's Calculator::Ast
+// and Calculator::Interpreter. `order` is how many times it parses and runs
+// the same 11,000 assignments.
+
+import { print } from "std/io"
+
+let order = 1
+
+type Random = { last: Int64 }
+
+impl Random {
+    fn below(modify self, max: Int64) -> Int64 {
+        self.last = (self.last * 3877 + 29573) % 139968
+        return self.last * max / 139968
+    }
+}
+
+fn sampleProgram(lines: Int64) -> String {
+    let mut random = Random { last: 42 }
+    let mut out: Array<String> = ["v0 = 1\n"]
+    for i in 0..10 {
+        out.push("v\{i + 1} = v\{i} + \{i + 1}\n")
+    }
+    for i in 0..lines {
+        let v = i + 10
+        let term = match random.below(10) {
+            0 => "(v\{v - 1} / 3) * 4 - \{i} / (3 + (18 - v\{v - 2})) % v\{v - 3} + 2 * ((9 - v\{v - 6}) * (v\{v - 5} + 7))",
+            1 => "v\{v - 1} + (v\{v - 2} + v\{v - 3}) * v\{v - 4} - (v\{v - 5} / v\{v - 6})",
+            2 => "(3789 - (((v\{v - 7})))) + 1",
+            3 => "4/2 * (1-3) + v\{v - 9}/v\{v - 5}",
+            4 => "1+2+3+4+5+6+v\{v - 1}",
+            5 => "(99999 / v\{v - 3})",
+            6 => "0 + 0 - v\{v - 8}",
+            7 => "((((((((((v\{v - 6})))))))))) * 2",
+            8 => "\{i} * (v\{v - 1}%6)%7",
+            _ => "(1)/(0-v\{v - 5}) + (v\{v - 7})",
+        }
+        out.push("v\{v} = v\{v - 1} + \{term}\n")
+    }
+    return String.join(out)
+}
+
+type Number = { value: Int64 }
+
+type Variable = { name: String }
+
+type Binary = { op: UInt8, left: Expr, right: Expr }
+
+type Assign = { name: String, value: Expr }
+
+type Expr = Number | Variable | Binary | Assign
+
+type Parser = { text: String, at: Int64 }
+
+fn isDigit(b: UInt8) -> Bool {
+    return b >= '0' && b <= '9'
+}
+
+fn isLetter(b: UInt8) -> Bool {
+    return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+impl Parser {
+    // The next byte, or 0 at the end of the text.
+    fn peek(self) -> UInt8 {
+        return if self.at < self.text.byteLength { self.text[self.at] } else { 0 }
+    }
+
+    // The next byte after any space.
+    fn next(modify self) -> UInt8 {
+        while self.peek() == ' ' || self.peek() == '\n' {
+            self.at += 1
+        }
+        return self.peek()
+    }
+
+    fn expression(modify self) -> Expr {
+        let mut e = self.term()
+        while self.next() == '+' || self.next() == '-' {
+            let op = self.peek()
+            self.at += 1
+            e = Binary(op, e, self.term())
+        }
+        return e
+    }
+
+    fn term(modify self) -> Expr {
+        let mut e = self.factor()
+        while self.next() == '*' || self.next() == '/' || self.next() == '%' {
+            let op = self.peek()
+            self.at += 1
+            e = Binary(op, e, self.factor())
+        }
+        return e
+    }
+
+    fn factor(modify self) -> Expr {
+        let b = self.next()
+        if isDigit(b) {
+            return self.number()
+        }
+        if isLetter(b) {
+            return self.variable()
+        }
+        self.at += 1
+        if b != '(' {
+            return Number(0)
+        }
+        let e = self.expression()
+        if self.next() == ')' {
+            self.at += 1
+        }
+        return e
+    }
+
+    fn number(modify self) -> Expr {
+        let mut value = 0
+        while isDigit(self.peek()) {
+            value = value * 10 + Int64(self.peek() - '0')
+            self.at += 1
+        }
+        return Number(value)
+    }
+
+    fn variable(modify self) -> Expr {
+        let start = self.at
+        while isLetter(self.peek()) || isDigit(self.peek()) {
+            self.at += 1
+        }
+        let name = self.text.substring(start, self.at)
+        if self.next() == '=' {
+            self.at += 1
+            return Assign(name, self.expression())
+        }
+        return Variable(name)
+    }
+}
+
+fn parse(text: String) -> Array<Expr> {
+    let mut p = Parser { text: text.copy(), at: 0 }
+    let mut out: Array<Expr> = []
+    while p.next() != 0 {
+        out.push(p.expression())
+    }
+    return out
+}
+
+fn evaluate(e: Expr, vars: modify Map<String, Int64>) -> Int64 {
+    return match e {
+        Number(value) => value,
+        Variable(name) => vars[name] ?? 0,
+        Binary(op, left, right) => apply(op, evaluate(left, vars), evaluate(right, vars)),
+        Assign(name, value) => assign(name, evaluate(value, vars), vars),
+    }
+}
+
+fn assign(name: String, value: Int64, vars: modify Map<String, Int64>) -> Int64 {
+    vars[name.copy()] = value
+    return value
+}
+
+fn apply(op: UInt8, a: Int64, b: Int64) -> Int64 {
+    if op == '+' {
+        return a + b
+    }
+    if op == '-' {
+        return a - b
+    }
+    if op == '*' {
+        return a * b
+    }
+    if b == 0 {
+        return 0
+    }
+    return if op == '/' { a / b } else { a % b }
+}
+
+fn runAll(lines: Array<Expr>) -> Int64 {
+    let mut vars: Map<String, Int64> = [:]
+    let mut last = 0
+    for e in lines {
+        last = evaluate(e, vars)
+    }
+    return last
+}
+
+bench "parse 11000 assignments" {
+    blackBox(parse(sampleProgram(blackBox(11000))).length)
+}
+
+bench "run 11000 assignments" {
+    blackBox(runAll(parse(sampleProgram(blackBox(11000)))))
+}
+
+fn main() -> Int64 {
+    let text = sampleProgram(11000)
+    let mut parsed = 0
+    let mut sum: UInt32 = 0
+    for r in 0..order {
+        let lines = parse(text)
+        parsed += lines.length
+        sum += UInt32(runAll(lines))
+    }
+    print("lines \{parsed} checksum \{sum}")
+    return 0
+}

@@ -219,6 +219,12 @@ examples/boundgenericimpl.vyrn	String.label	yes	no, its effect set is alloc
 examples/boundgenericimpl.vyrn	Option.label	yes	no, its effect set is alloc
 examples/boundgenericimpl.vyrn	called	yes	no, its effect set is alloc, write-output
 examples/boundgenericimpl.vyrn	show	yes	no, its effect set is alloc, write-output
+examples/brainfuck.vyrn	left	yes	no, `t` is Tape, not an integer, Float32, Bool or a read array or record of them
+examples/brainfuck.vyrn	right	yes	no, its effect set is alloc
+examples/brainfuck.vyrn	source	yes	no, its effect set is alloc
+examples/brainfuck.vyrn	compile	no, it keeps an index check	no, its effect set is alloc
+examples/brainfuck.vyrn	run	no, it keeps an index check	no, its effect set is alloc
+examples/brainfuck.vyrn	main	no, it calls `compile`, which is not trap-free	no, its effect set is alloc, write-output, module-state
 examples/branch.vyrn	main	yes	yes, emulated Int64
 examples/branchtypes.vyrn	addOne	yes	yes, emulated Int64
 examples/branchtypes.vyrn	first	yes	no, the value of line 13 is Option<Int64>, not an integer, Float32, Bool or a read array or record of them
@@ -246,6 +252,23 @@ examples/bytesfit.vyrn	byteAt	yes	yes, emulated Int64
 examples/bytesfit.vyrn	sumBytes	yes	yes, emulated Int64
 examples/bytesfit.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/bytesrange.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, trap
+examples/calculator.vyrn	Random.below	yes	no, `self` is Random, not an integer, Float32, Bool or a read array or record of them
+examples/calculator.vyrn	sampleProgram	yes	no, its effect set is alloc
+examples/calculator.vyrn	isDigit	yes	yes, packed UInt8
+examples/calculator.vyrn	isLetter	yes	yes, packed UInt8
+examples/calculator.vyrn	Parser.peek	no, it keeps an index check	no, `self` is Parser, not an integer, Float32, Bool or a read array or record of them
+examples/calculator.vyrn	Parser.next	no, it calls `Parser.peek`, which is not trap-free	no, `self` is Parser, not an integer, Float32, Bool or a read array or record of them
+examples/calculator.vyrn	Parser.expression	no, it calls `Parser.peek`, which is not trap-free	no, its effect set is alloc, trap
+examples/calculator.vyrn	Parser.term	no, it calls `Parser.peek`, which is not trap-free	no, its effect set is alloc, trap
+examples/calculator.vyrn	Parser.factor	no, it calls `Parser.next`, which is not trap-free	no, its effect set is alloc, trap
+examples/calculator.vyrn	Parser.number	no, it calls `Parser.peek`, which is not trap-free	no, its effect set is alloc
+examples/calculator.vyrn	Parser.variable	no, it calls `Parser.peek`, which is not trap-free	no, its effect set is alloc, trap
+examples/calculator.vyrn	parse	no, it calls `Parser.next`, which is not trap-free	no, its effect set is alloc, trap
+examples/calculator.vyrn	evaluate	no, it calls `apply`, which is not trap-free	no, its effect set is alloc
+examples/calculator.vyrn	assign	yes	no, its effect set is alloc
+examples/calculator.vyrn	apply	no, it keeps a division check	yes, emulated Int64
+examples/calculator.vyrn	runAll	no, it calls `evaluate`, which is not trap-free	no, its effect set is alloc
+examples/calculator.vyrn	main	no, it calls `parse`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
 examples/call_parameter_apart_from_the_callers.vyrn	main	no, it calls `g`, which is not trap-free	no, its effect set is write-output
 examples/call_parameter_apart_from_the_callers.vyrn	g	no, it calls `mapOne`, which is not trap-free	no, `h` is fn(Bool) -> Int64, not an integer, Float32, Bool or a read array or record of them
 examples/call_parameter_apart_from_the_callers.vyrn	mapOne	no, it calls a function value	no, it calls a function value
@@ -751,6 +774,14 @@ examples/graphql.vyrn	main	no, it calls `gqlAnswer`, which is not trap-free	no, 
 examples/graphql.vyrn	topSchema	yes	no, its effect set is alloc
 examples/graphql.vyrn	topResolve	yes	no, its effect set is alloc
 examples/graphql.vyrn	reply	no, it calls `graphqlHandle`, which is not trap-free	no, its effect set is alloc, module-state, trap
+examples/graphsearch.vyrn	Random.below	yes	no, `self` is Random, not an integer, Float32, Bool or a read array or record of them
+examples/graphsearch.vyrn	connect	no, it keeps an index check	no, its effect set is alloc
+examples/graphsearch.vyrn	sampleGraph	no, it calls `connect`, which is not trap-free	no, its effect set is alloc
+examples/graphsearch.vyrn	breadthFirst	no, it keeps an index check	no, its effect set is alloc
+examples/graphsearch.vyrn	aStar	no, it keeps an index check	no, its effect set is alloc, module-state
+examples/graphsearch.vyrn	main	no, it calls `breadthFirst`, which is not trap-free	no, its effect set is alloc, write-output, module-state
+examples/graphsearch.vyrn	Candidate.less	yes	yes, emulated Int64
+examples/graphsearch.vyrn	Candidate.eq	yes	yes, emulated Int64
 examples/growable.vyrn	sum	yes	yes, emulated Int64
 examples/growable.vyrn	add	yes	no, its effect set is alloc
 examples/growable.vyrn	bag	yes	no, its effect set is alloc
@@ -791,6 +822,17 @@ examples/htmltree.vyrn	itemRow	yes	no, its effect set is alloc, write-output, tr
 examples/htmltree.vyrn	cartBody	yes	no, its effect set is alloc, write-output, trap
 examples/htmltree.vyrn	declaredCopies	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/htmltree.vyrn	main	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, write-output, trap
+examples/huffman.vyrn	sampleBytes	no, it keeps an index check	no, its effect set is alloc
+examples/huffman.vyrn	plant	no, it keeps an index check	no, its effect set is alloc
+examples/huffman.vyrn	fill	no, it keeps an index check	no, it is recursive
+examples/huffman.vyrn	encode	no, it keeps an index check	no, its effect set is alloc
+examples/huffman.vyrn	flatten	no, it calls `flattenFork`, which is not trap-free	no, its effect set is alloc
+examples/huffman.vyrn	flattenFork	no, it keeps an index check	no, its effect set is alloc
+examples/huffman.vyrn	decode	no, it keeps an index check	no, its effect set is alloc
+examples/huffman.vyrn	main	no, it calls `sampleBytes`, which is not trap-free	no, its effect set is alloc, write-output, module-state
+examples/huffman.vyrn	Weighted.less	yes	no, `self` is Weighted, not an integer, Float32, Bool or a read array or record of them
+examples/huffman.vyrn	Weighted.eq	yes	no, `self` is Weighted, not an integer, Float32, Bool or a read array or record of them
+examples/huffman.vyrn	Tree.eq	yes	no, it is recursive
 examples/i18ndemo.vyrn	lookup	yes	no, its effect set is alloc, module-state
 examples/i18ndemo.vyrn	main	yes	no, its effect set is alloc, write-output, module-state
 examples/i18ndemo.vyrn	where$pNavSection	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
@@ -916,6 +958,13 @@ examples/jsoncodec.vyrn	where$pAge	yes	yes, emulated Int64
 examples/jsoncodec.vyrn	where$cAge	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
 examples/jsoncodec.vyrn	where$pUsername	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 examples/jsoncodec.vyrn	where$cUsername	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+examples/jsoncoords.vyrn	Random.below	yes	no, `self` is Random, not an integer, Float32, Bool or a read array or record of them
+examples/jsoncoords.vyrn	Random.fraction	yes	no, `self` is Random, not an integer, Float32, Bool or a read array or record of them
+examples/jsoncoords.vyrn	round8	yes	no, `x` is Float64, and WGSL has no 64-bit float
+examples/jsoncoords.vyrn	sample	no, it calls `toFixed`, which is not trap-free	no, its effect set is alloc, trap
+examples/jsoncoords.vyrn	number	no, it calls `panic`	no, its effect set is alloc, trap
+examples/jsoncoords.vyrn	average	no, it calls `panic`	no, its effect set is alloc, trap
+examples/jsoncoords.vyrn	main	no, it calls `average`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
 examples/jsondecbytes.vyrn	issue	yes	no, its effect set is alloc
 examples/jsondecbytes.vyrn	issues	yes	no, its effect set is alloc
 examples/jsondecbytes.vyrn	showFam	no, it calls `derive$json$jsonEncoders$tbb46622e4fc16a56`, which is not trap-free	no, its effect set is alloc, trap
@@ -1140,6 +1189,14 @@ examples/looptemp.vyrn	mk	yes	no, its effect set is alloc
 examples/looptemp.vyrn	one	yes	no, its effect set is alloc, write-output
 examples/looptemp.vyrn	two	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/looptemp.vyrn	main	no, it calls `two`, which is not trap-free	no, its effect set is alloc, write-output
+examples/lrucache.vyrn	Random.below	yes	no, `self` is Random, not an integer, Float32, Bool or a read array or record of them
+examples/lrucache.vyrn	Cache.sized	yes	no, its effect set is alloc
+examples/lrucache.vyrn	Cache.unlink	no, it keeps an index check	no, `self` is Cache, not an integer, Float32, Bool or a read array or record of them
+examples/lrucache.vyrn	Cache.linkFirst	no, it keeps an index check	no, `self` is Cache, not an integer, Float32, Bool or a read array or record of them
+examples/lrucache.vyrn	Cache.holds	no, it calls `Cache.unlink`, which is not trap-free	no, `self` is Cache, not an integer, Float32, Bool or a read array or record of them
+examples/lrucache.vyrn	Cache.put	no, it keeps an index check	no, its effect set is alloc
+examples/lrucache.vyrn	simulate	no, it calls `Cache.put`, which is not trap-free	no, its effect set is alloc
+examples/lrucache.vyrn	main	no, it calls `simulate`, which is not trap-free	no, its effect set is alloc, write-output, module-state
 examples/mallocround.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/mandelbrot.vyrn	ascii	yes	no, its effect set is alloc
 examples/mandelbrot.vyrn	main	yes	no, its effect set is alloc, write-output, module-state
@@ -1193,6 +1250,13 @@ examples/matchown.vyrn	byReturn	yes	no, its effect set is alloc
 examples/matchown.vyrn	attrKey	yes	no, its effect set is alloc
 examples/matchown.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/matchown.vyrn	Wrap.release	yes	no, `self` is Empty | Words, not an integer, Float32, Bool or a read array or record of them
+examples/matmul.vyrn	zeros	yes	no, its effect set is alloc
+examples/matmul.vyrn	generate	no, it keeps an index check	no, its effect set is alloc
+examples/matmul.vyrn	transpose	no, it keeps an index check	no, its effect set is alloc
+examples/matmul.vyrn	dot	no, it keeps an index check	no, `a` is Array<Float64>, and WGSL has no 64-bit float
+examples/matmul.vyrn	multiply	no, it keeps an index check	no, its effect set is alloc
+examples/matmul.vyrn	center	no, it keeps an index check	no, its effect set is alloc
+examples/matmul.vyrn	main	no, it calls `center`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
 examples/maxof.vyrn	maxOf	yes	yes, emulated Int64
 examples/maxof.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/membench.vyrn	pad	yes	no, the result is String, not an integer, Float32, Bool or a read array or record of them
@@ -2047,6 +2111,10 @@ examples/smallarray.vyrn	main	no, it keeps an index check	no, its effect set is 
 examples/snocsorted.vyrn	mySorted	yes	yes, emulated Int64
 examples/snocsorted.vyrn	snoc	yes	no, its effect set is alloc
 examples/snocsorted.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/sorting.vyrn	Random.below	yes	no, `self` is Random, not an integer, Float32, Bool or a read array or record of them
+examples/sorting.vyrn	numbers	yes	no, its effect set is alloc
+examples/sorting.vyrn	checksum	no, it keeps an index check	no, its effect set is alloc
+examples/sorting.vyrn	main	no, it calls `checksum`, which is not trap-free	no, its effect set is alloc, write-output, module-state
 examples/sortinplace.vyrn	insertionSort	yes	no, `xs` is Array<Int64>, not an integer, Float32, Bool or a read array or record of them
 examples/sortinplace.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/span.vyrn	firstAbove	yes	no, `at` is Span, not an integer, Float32, Bool or a read array or record of them
@@ -2404,6 +2472,10 @@ examples/waitmembers.vyrn	Known.last	yes	no, its effect set is waits
 examples/waitmembers.vyrn	any Handler.handle	yes	no, its effect set is alloc, waits
 examples/waitmembers.vyrn	any Handler.last	yes	no, its effect set is waits
 examples/wirekey.vyrn	main	no, it calls `derive$json$jsonEncoders$t61b47f29d68a5d7d`, which is not trap-free	no, its effect set is alloc, write-output, trap
+examples/wordcount.vyrn	Random.below	yes	no, `self` is Random, not an integer, Float32, Bool or a read array or record of them
+examples/wordcount.vyrn	sampleText	yes	no, its effect set is alloc
+examples/wordcount.vyrn	countWords	no, it calls `String.splitWhitespace`, which is not trap-free	no, its effect set is alloc, trap
+examples/wordcount.vyrn	main	no, it calls `countWords`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
 site/app/apidoc.vyrn	offsetOf	no, it keeps an index check	no, `t` is Token, not an integer, Float32, Bool or a read array or record of them
 site/app/apidoc.vyrn	sigEnd	no, it keeps an index check	no, `toks` is Array<Token>, not an integer, Float32, Bool or a read array or record of them
 site/app/apidoc.vyrn	trimTail	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
