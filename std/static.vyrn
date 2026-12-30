@@ -21,7 +21,7 @@
 ///         }
 ///         return if problems.length > 0 { 1 } else { 0 }
 ///     }
-import { createDir, readFileBytes, writeFileBytes } from "std/fs"
+import { FileError, createDir, readFileBytes, writeFileBytes } from "std/fs"
 import { hexEncodeBytes, urlDecode } from "std/codecs"
 import { sha256 } from "std/crypto"
 import { Request, Response } from "std/message"
@@ -623,10 +623,10 @@ fn writeFileOf(f: StaticFile, to: String) -> String {
     }
 }
 
-fn failure(done: Result<Bool, String>) -> String {
+fn failure(done: Result<Bool, FileError>) -> String {
     return match done {
         Ok(_) => "",
-        Err(why) => why.copy(),
+        Err(why) => "\{why}",
     }
 }
 

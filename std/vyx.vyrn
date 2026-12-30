@@ -3658,8 +3658,8 @@ type VyxDirRead = { entries: Array<String>, err: String }
 
 gen fn vyxReadDir(dir: String) -> VyxDirRead {
     return match listDir(dir) {
-        Ok(ns) => VyxDirRead { entries: ns, err: "" },
-        Err(err) => VyxDirRead { entries: [], err: err },
+        Ok(all) => VyxDirRead { entries: all.map(e -> e.name.copy()), err: "" },
+        Err(err) => VyxDirRead { entries: [], err: "\{err}" },
     }
 }
 
@@ -3669,7 +3669,7 @@ type VyxFileRead = { src: String, err: String }
 gen fn vyxReadFileOf(path: String) -> VyxFileRead {
     return match readFile(path) {
         Ok(v) => VyxFileRead { src: v, err: "" },
-        Err(e) => VyxFileRead { src: "", err: e },
+        Err(e) => VyxFileRead { src: "", err: "\{e}" },
     }
 }
 

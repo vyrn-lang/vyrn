@@ -278,13 +278,13 @@ fn write_atomic_replaces_and_leaves_no_tmp() {
     let path = temp_path("wa-ok");
     std::fs::write(path.as_str(), "OLD").unwrap();
     let src = format!(
-        "fn writeAtomic(path: String, content: String) -> Result<Bool, String> {{ \
+        "fn writeAtomic(path: String, content: String) -> Result<Bool, FileError> {{ \
                  let tmp = \"\\{{path}}.tmp\" \
                  return match writeFile(tmp, content) {{ \
                      Ok(d) => renameFile(tmp, path), Err(w) => Err(w) }} }} \
              fn main() -> Int64 {{ \
                  return match writeAtomic(\"{path}\", \"BRANDNEW\") {{ \
-                     Ok(b) => 1, Err(e) => 0 }} }} import {{ writeFile, renameFile }} from \"std/fs\""
+                     Ok(b) => 1, Err(e) => 0 }} }} import {{ FileError, writeFile, renameFile }} from \"std/fs\""
     );
     assert_eq!(run(&src).unwrap(), 1);
     assert_eq!(std::fs::read_to_string(path.as_str()).unwrap(), "BRANDNEW");
@@ -302,13 +302,13 @@ fn write_atomic_failed_temp_leaves_target_unchanged() {
     std::fs::write(path.as_str(), "ORIGINAL").unwrap();
     std::fs::create_dir(&tmp).unwrap(); // writeFile("<path>.tmp") now fails
     let src = format!(
-        "fn writeAtomic(path: String, content: String) -> Result<Bool, String> {{ \
+        "fn writeAtomic(path: String, content: String) -> Result<Bool, FileError> {{ \
                  let tmp = \"\\{{path}}.tmp\" \
                  return match writeFile(tmp, content) {{ \
                      Ok(d) => renameFile(tmp, path), Err(w) => Err(w) }} }} \
              fn main() -> Int64 {{ \
                  return match writeAtomic(\"{path}\", \"CLOBBERED\") {{ \
-                     Ok(b) => 1, Err(e) => 0 }} }} import {{ writeFile, renameFile }} from \"std/fs\""
+                     Ok(b) => 1, Err(e) => 0 }} }} import {{ FileError, writeFile, renameFile }} from \"std/fs\""
     );
     // The write reports failure...
     assert_eq!(run(&src).unwrap(), 0);
@@ -351,14 +351,14 @@ fn read_file_rejects_invalid_utf8_canonically_and_keeps_a_nul() {
     std::fs::write(&bad, [0x63u8, 0xE9, 0x21]).unwrap();
     std::fs::write(&nul, [0x61u8, 0x00, 0x62]).unwrap();
     let src = format!(
-        "fn msgOf(r: Result<String, String>) -> String {{ \
-                 return match r {{ Ok(s) => s.byteLength.toString(), Err(e) => e.copy() }} }} \
+        "fn msgOf(r: Result<String, FileError>) -> String {{ \
+                 return match r {{ Ok(s) => s.byteLength.toString(), Err(e) => \"\\{{e}}\" }} }} \
              fn main() -> Int64 {{ \
                  let a = msgOf(readFile(\"{bad}\")) \
                  let b = msgOf(readFile(\"{nul}\")) \
                  if a != \"`{bad}` is not valid UTF-8\" {{ return 1 }} \
                  if b != \"3\" {{ return 2 }} \
-                 return 0 }} import {{ readFile }} from \"std/fs\""
+                 return 0 }} import {{ FileError, readFile }} from \"std/fs\""
     );
     assert_eq!(run(&src).unwrap(), 0);
     let _ = std::fs::remove_file(&bad);

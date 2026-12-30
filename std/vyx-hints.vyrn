@@ -38,7 +38,7 @@ import * as vx from syntax("std/vyx.syntax")
 import { join } from "std/code"
 import { lineAt } from "std/text"
 import { panic, assert, assertEq } from "std/assert"
-import { readFile, listDirKinds } from "std/fs"
+import { DirEntry, readFile, listDir } from "std/fs"
 import { htmlSpec, htmlElement, specFlag, specHas, HtmlSpec } from "std/htmlspec"
 
 /// The config key this library reads. A function, not a `let`: module state
@@ -91,7 +91,7 @@ export gen fn vyxHintsConfigured(dir: String, config: String) -> Code {
 
 /// One `listDir`'s two outcomes, so an unreadable directory is refused rather
 /// than reported clean (the `std/ui` `UiDirRead` shape).
-type VhDirRead = { names: Array<String>, err: String }
+type VhDirRead = { names: Array<DirEntry>, err: String }
 
 /// One `readFile`'s two outcomes, so an unreadable `.vyx` is refused rather than
 /// checked as empty (the `std/ui` `UiFileRead` shape).
@@ -141,25 +141,23 @@ gen fn vhReadAll(spec: HtmlSpec, dir: String, kit: String, set: modify Array<VhT
 /// it. A plain tag there calls a file of `kit` if no sibling answers, unless `kit` is `""`.
 gen fn vhRead(spec: HtmlSpec, dir: String, kit: String, set: modify Array<VhTree>, out: modify Array<Code>) -> Array<String> {
     let mut below: Array<String> = []
-    // A subdirectory's name carries a trailing `/`, so one listing answers both
-    // "what is here" and "what to descend into" without reading OS error text.
-    let listed = match listDirKinds(dir) {
+    let listed = match listDir(dir) {
         Ok(ns) => VhDirRead { names: ns, err: "" },
-        Err(e) => VhDirRead { names: [], err: e.copy() },
+        Err(e) => VhDirRead { names: [], err: "\{e}" },
     }
     if listed.err != "" {
         out.push(reportHere(Error, "vyx-hints: cannot read the directory `\{dir}`: \{listed.err}"))
         return below
     }
-    for name in listed.names {
-        if name.endsWith("/") {
-            let bare = name.slice(0, name.byteLength - 1) ?? panic("vhRead: the cut is at the listing's own ASCII `/`")
-            below.push(dir + "/" + bare)
+    for entry in listed.names {
+        let name = entry.name
+        if entry.isDir {
+            below.push(dir + "/" + name)
         } else if name.endsWith(".vyx") {
             let path = dir + "/" + name
             let got = match readFile(path) {
                 Ok(v) => VhFileRead { src: v, err: "" },
-                Err(e) => VhFileRead { src: "", err: e },
+                Err(e) => VhFileRead { src: "", err: "\{e}" },
             }
             if got.err != "" {
                 out.push(reportHere(Error, "vyx-hints: cannot read the component `\{path}`: \{got.err}"))

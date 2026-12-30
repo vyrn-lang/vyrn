@@ -27,7 +27,7 @@ import { join } from "std/code"
 import { Request, Response } from "std/message"
 import { Symbol, symbol, strField, symbolMapFn } from "std/symbolmap"
 import { panic, assert, assertEq } from "std/assert"
-import { readFile, listDirKinds } from "std/fs"
+import { DirEntry, readFile, listDir } from "std/fs"
 
 /// A page-load failure. The router renders the nearest `error.vyx`, or a
 /// built-in error body, at `status`.
@@ -983,17 +983,16 @@ type UiFileRead = { src: String, err: String }
 gen fn uiReadVyx(path: String) -> UiFileRead {
     return match readFile(path) {
         Ok(v) => UiFileRead { src: v, err: "" },
-        Err(e) => UiFileRead { src: "", err: e },
+        Err(e) => UiFileRead { src: "", err: "\{e}" },
     }
 }
 
-type UiDirRead = { entries: Array<String>, err: String }
+type UiDirRead = { entries: Array<DirEntry>, err: String }
 
 gen fn uiReadDirOf(dir: String) -> UiDirRead {
-    // A subdirectory's name ends in `/`, so one call serves the whole scan.
-    return match listDirKinds(dir) {
+    return match listDir(dir) {
         Ok(ns) => UiDirRead { entries: ns, err: "" },
-        Err(err) => UiDirRead { entries: [], err: err },
+        Err(err) => UiDirRead { entries: [], err: "\{err}" },
     }
 }
 
@@ -1164,10 +1163,10 @@ gen fn uiScanAll(dir: String, prefix: Array<String>) -> UiScan {
     let mut pages: Array<UiPageInfo> = []
     let mut layouts: Array<UiChrome> = []
     let mut errors: Array<UiChrome> = []
-    for name in listed.entries {
-        if name.endsWith("/") {
-            let bare = name.slice(0, name.byteLength - 1) ?? panic("uiScanAll: the cut is at the listing's own ASCII `/`")
-            let kid = uiScanAll(dir + "/" + bare, uiAppendStr(prefix, bare))
+    for entry in listed.entries {
+        let name = entry.name
+        if entry.isDir {
+            let kid = uiScanAll(dir + "/" + name, uiAppendStr(prefix, name))
             for e in kid.errs {
                 scanErrs.push(e.copy())
             }

@@ -888,13 +888,10 @@ export gen fn catalogue(dir: String) -> Code {
 /// The module of the locales under `dir`, or why they do not agree: the functions
 /// alone for a `catalogue`.
 gen fn checkedLocales(dir: String, functionsOnly: Bool) -> Code {
-    let files = match listDir(dir) {
-        Ok(ns) => ns,
-        Err(err) => [],
-    }
     let mut tags: Array<String> = []
     let mut datas: Array<LocaleData> = []
-    for name in files {
+    for entry in listDir(dir) ?? [] {
+        let name = entry.name
         if name.endsWith(".json") {
             let tag = name.substring(0, name.byteLength - 5)
             let src = match readFile(dir + "/" + name) {

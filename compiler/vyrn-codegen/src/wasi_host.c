@@ -64,6 +64,7 @@
 #define E_ISDIR 31
 #define E_NOENT 44
 #define E_NOTDIR 54
+#define E_XDEV 75
 #define E_NOTCAPABLE 76
 #define OFLAGS_CREAT 1
 #define OFLAGS_DIRECTORY 2
@@ -310,7 +311,8 @@ static int wr32(uint32_t at, uint32_t v) {
 static int wasi_errno(int e) {
     switch (e) {
         case ENOENT: return E_NOENT;
-        case EACCES: return E_ACCES;
+        case EACCES: case EPERM: return E_ACCES;
+        case EXDEV: return E_XDEV;
         case EEXIST: return E_EXIST;
         case EISDIR: return E_ISDIR;
         case ENOTDIR: return E_NOTDIR;

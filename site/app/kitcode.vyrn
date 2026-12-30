@@ -2,7 +2,7 @@ import { componentApi, ComponentApi } from "std/vyx"
 import { quotedList, branch, lookup, entriesOf } from "./gensrc"
 import { reportHere, Error } from "std/diag"
 import { join } from "std/code"
-import { readFile, listDirKinds } from "std/fs"
+import { readFile, listDir } from "std/fs"
 
 /// The names of the `.vyx` files of `dir`, without the ending.
 fn vyxStems(dir: String) -> Array<String> {
@@ -20,15 +20,16 @@ fn vyxStems(dir: String) -> Array<String> {
 export gen fn componentParts(root: String) -> Code {
     let mut keys: Array<String> = []
     let mut arms: Array<Code> = []
-    for entry in listDirKinds(root) ?? [] {
-        if entry.endsWith("/") {
-            for stem in vyxStems(root + "/" + entry) {
-                let api = componentApi(root + "/" + entry + stem + ".vyx")
+    for entry in listDir(root) ?? [] {
+        if entry.isDir {
+            let folder = entry.name + "/"
+            for stem in vyxStems(root + "/" + entry.name) {
+                let api = componentApi(root + "/" + folder + stem + ".vyx")
                 if api.why != "" {
-                    return reportHere(Error, "`" + entry + stem + ".vyx`: " + api.why)
+                    return reportHere(Error, "`" + folder + stem + ".vyx`: " + api.why)
                 }
-                keys.push(entry + stem)
-                arms.push(branch("key", entry + stem, vyrn"Some(\{partCode(stem, api)})"))
+                keys.push(folder + stem)
+                arms.push(branch("key", folder + stem, vyrn"Some(\{partCode(stem, api)})"))
             }
         }
     }

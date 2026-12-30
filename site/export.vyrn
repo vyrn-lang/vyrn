@@ -84,15 +84,18 @@ fn siteAssets() -> Array<StaticFile> {
         written("play-examples.json", examplesJson()),
         copied("play-hosts.json", "site/play/hosts.json"),
     ]
-    for name in listDir("site/public") ?? [] {
+    for entry in listDir("site/public") ?? [] {
+        let name = entry.name
         if name.endsWith(".js") {
             out.push(copied(name, "site/public/\{name}"))
         }
     }
-    for name in listDir("site/fonts") ?? [] {
+    for entry in listDir("site/fonts") ?? [] {
+        let name = entry.name
         out.push(copied("fonts/\{name}", "site/fonts/\{name}"))
     }
-    for name in listDir("site/built") ?? [] {
+    for entry in listDir("site/built") ?? [] {
+        let name = entry.name
         out.push(copied(name, "site/built/\{name}"))
     }
     return out

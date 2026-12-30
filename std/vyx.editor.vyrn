@@ -214,11 +214,8 @@ export gen fn vyrnCompleteVyx(root: String, path: String, line: Int64, col: Int6
     if cur.kind == "tag" {
         let pb = bytes(path)
         let own = vyxSlice(pb, vyxFindLast(pb, bytes("/"), 0) + 1, pb.length)
-        let listed = match listDir(dir) {
-            Ok(ns) => ns,
-            Err(e) => [],
-        }
-        for name in listed {
+        for entry in listDir(dir) ?? [] {
+            let name = entry.name
             if name.endsWith(".vyx") && vyxCapitalized(name) && name != own {
                 let nb = bytes(name)
                 items.push(vyxItem(vyxSlice(nb, 0, nb.length - 4), "class", "component", cur.from))

@@ -462,7 +462,6 @@ const STD_IMPORTS: &[(&str, &[&str])] = &[
             "renameFile",
             "fsyncFile",
             "listDir",
-            "listDirKinds",
         ],
     ),
 ];

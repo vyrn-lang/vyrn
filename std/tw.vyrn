@@ -27,7 +27,7 @@ import { parseJson } from "std/jsonread"
 // `reportHere` throughout: the flattened theme has no line to point at.
 import { reportHere, Severity, Error } from "std/diag"
 import { assert, assertEq } from "std/assert"
-import { readFile } from "std/fs"
+import { FileError, readFile } from "std/fs"
 
 /// A class name must be `[a-z][a-z0-9-]*`.
 fn twClassSafe(name: String) -> Bool {
@@ -647,12 +647,12 @@ type TwRead = {
 }
 
 /// [`tw`] with the read handed in, so a test reaches the cannot-read report.
-gen fn twLoaded(theme: String, read: Result<String, String>) -> Code {
+gen fn twLoaded(theme: String, read: Result<String, FileError>) -> Code {
     // A failed read is refused before parsing; the parser would mislabel it
     // as a theme fault.
     let got = match read {
         Ok(v) => TwRead { data: v.copy(), err: "" },
-        Err(e) => TwRead { data: "", err: cannotReadTheme(theme, e) },
+        Err(e) => TwRead { data: "", err: cannotReadTheme(theme, "\{e}") },
     }
     if got.err != "" {
         return reportHere(Error, got.err)

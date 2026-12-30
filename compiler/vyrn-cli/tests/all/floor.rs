@@ -71,7 +71,7 @@ fn the_chain_names_the_entry_once_from_a_relative_path() {
 const CLIENT: &str = "import { read } from \"../server/db\"\n\
      fn main() -> Int64 {\n    print(read())\n    return 0\n}\nimport { print } from \"std/io\"\n";
 const SERVER: &str = "export fn read() -> String {\n    \
-     return match readFile(\"x.txt\") { Ok(s) => s, Err(e) => e, }\n}\nimport { readFile } from \"std/fs\"\n";
+     return match readFile(\"x.txt\") { Ok(s) => s, Err(e) => \"\\{e}\", }\n}\nimport { readFile } from \"std/fs\"\n";
 
 /// The same tree without the `artifacts` map compiles clean.
 #[test]
@@ -336,7 +336,7 @@ fn a_moved_row_refuses_in_the_words_the_pass_used() {
     const ARGS: &str =
         "fn main() -> Int64 {\n    let a = args()\n    print(a[0])\n    return 0\n}\nimport { print } from \"std/io\"\n";
     const READ: &str = "fn main() -> Int64 {\n    \
-         let t = match readFile(\"a.txt\") { Ok(s) => s, Err(e) => e, }\n    \
+         let t = match readFile(\"a.txt\") { Ok(s) => s, Err(e) => \"\\{e}\", }\n    \
          print(t)\n    return 0\n}\nimport { print } from \"std/io\"\nimport { readFile } from \"std/fs\"\n";
     const LIST: &str = "fn main() -> Int64 {\n    \
          let d = match listDir(\".\") { Ok(v) => 1, Err(e) => 0, }\n    \
@@ -434,7 +434,7 @@ fn a_library_function_nothing_calls_is_no_capability() {
         format!(
             "import {{ exists, readFile }} from \"std/fs\"\nimport {{ print }} from \"std/io\"\n\n\
              gen fn title() -> Code {{\n    \
-             let t = match readFile(\"a.txt\") {{ Ok(s) => s, Err(e) => e, }}\n    \
+             let t = match readFile(\"a.txt\") {{ Ok(s) => s, Err(e) => \"\\{{e}}\", }}\n    \
              return vyrn\"x\"\n}}\n\n\
              fn main() -> Int64 {{\n    print({body})\n    return 0\n}}\n"
         )

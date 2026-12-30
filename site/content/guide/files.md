@@ -17,10 +17,12 @@ order: 3
 ```console
 $ vyrn run site/guide/files.vyrn
 3 lines
-error: cannot read `missing.txt`
+error: cannot find `missing.txt`
 ```
 
 `readFileBytes` reads any file as bytes.
+
+The error of every call is a `FileError`. It prints as a sentence, and `match` tells the cases apart: `NotFound`, `Denied`, `NotText`, `AcrossDevices` and `FileFault`.
 
 ## Writes that are interrupted {#atomic}
 
@@ -38,8 +40,7 @@ After a power cut, the rename can be on disk while the content is not. For data 
 | Function | Effect |
 | --- | --- |
 | `createDir` | creates a directory with its missing parents |
-| `listDir` | returns the names in sorted order |
-| `listDirKinds` | the same, with a `/` after the names of directories |
+| `listDir` | returns the entries sorted by name, each with `isDir` |
 | `removeDir`, `removeFile` | `Ok(true)` if something was removed, `Ok(false)` if the path did not exist |
 
 [std/fs](/docs/std/fs.html) lists all functions.
@@ -62,4 +63,4 @@ shop on port 8080
 corrupt: port validation failed for `Config.port`
 ```
 
-`loadFileOr` returns a default for a missing and for a corrupt file. A program that then saves overwrites the corrupt file. If its content matters, handle `Corrupt` separately.
+`Unreadable(why)` means that the file is there and could not be read. `loadFileOr` returns a default for every one of these cases. A program that then saves overwrites the file. If its content matters, use `loadFile`.

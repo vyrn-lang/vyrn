@@ -105,7 +105,7 @@ import {{ readFileBytes }} from "std/fs"
 import {{ panic }} from "std/assert"
 import {{ print }} from "std/io"
 fn main() -> Int64 {{
-    let all = match readFileBytes("bits") {{ Ok(x) => x, Err(e) => panic(e) }}
+    let all = match readFileBytes("bits") {{ Ok(x) => x, Err(e) => panic("\{{e}}") }}
     let mut b: UInt64 = 0
     let mut i = 0
     for byte in all {{

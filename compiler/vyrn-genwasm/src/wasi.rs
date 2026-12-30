@@ -263,6 +263,7 @@ const IO: i32 = 29;
 const ISDIR: i32 = 31;
 const NOENT: i32 = 44;
 const NOTDIR: i32 = 54;
+const XDEV: i32 = 75;
 const NOTCAPABLE: i32 = 76;
 
 // `path_open` bits, from the witx.
@@ -338,6 +339,7 @@ fn errno(e: &std::io::Error) -> i32 {
         AlreadyExists => EXIST,
         IsADirectory => ISDIR,
         NotADirectory => NOTDIR,
+        CrossesDevices => XDEV,
         _ => IO,
     }
 }
