@@ -168,6 +168,7 @@
 .paneltabs .sideact { align-self: center; }
 .idepanel .pane { min-height: 96px; }
 .ide .diags { margin: var(--s1) var(--s2) 0; }
+.ide .out .diags { margin: var(--s1) 0 0; }
 .ide .out { margin: 0; border-left: 0; background: none; min-height: 72px; }
 .idepanel .pane .cap { padding: var(--s1) var(--s2); margin: 0; }
 .idepanel .pane textarea { display: block; width: 100%; border: 0; background: none; color: var(--ink); font: var(--t-code-s)/1.6 var(--mono); padding: var(--s1) var(--s2); min-height: 64px; resize: vertical; }

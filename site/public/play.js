@@ -282,6 +282,7 @@ export function mountPlay(root, opts = {}) {
         if (r.exitCode === undefined) {
           say(outPane, (path === own ? "This program" : path) + " did not compile.", "dim");
           const list = document.createElement("div");
+          list.className = "diags";
           outPane.append(list);
           showDiagnostics(list, from(r.diagnostics, path), goTo);
           // The diagnostics describe the text that ran; a newer edit gets a check of its own.
