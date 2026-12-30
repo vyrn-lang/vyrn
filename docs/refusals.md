@@ -740,6 +740,18 @@ no generator reads `@{name}`: a reflection lists a module's exports, and `{decl}
 
 [Example](../compiler/vyrn-cli/tests/check/a_refinement_alias_needs_a_scalar_base.vyrn)
 
+## AliasLoop
+
+`{name}` names itself, so it is no type: write the type it stands for
+
+[Example](../compiler/vyrn-cli/tests/check/an_alias_may_not_name_itself.vyrn)
+
+## AliasOfRule
+
+`{name}` names `{base}`, which has a `where` of its own: use `{base}`, or write the base of `{base}` and a `where`
+
+[Example](../compiler/vyrn-cli/tests/check/an_alias_may_not_name_itself.vyrn)
+
 ## PredicateCalls
 
 {kind} predicate for `{name}` may call only a `-> Bool` function of its own module, passing its binds
@@ -1526,6 +1538,8 @@ cannot infer the type of `{name}(..)`; add an annotation (e.g. `-> Result<Int64,
 ## InferParam
 
 cannot infer type parameter `{tp}` of `{name}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_function_of_an_applied_type_takes_every_argument.vyrn)
 
 ## NeedsReceiver
 
@@ -3125,7 +3139,7 @@ namespace `{ns}` (module `{target}`) has no exported member `{member}`: namespac
 
 `{ty}.{name}` takes no `self`, so a dot call cannot call it; write `{ty}.{name}(..)`
 
-[Example](../compiler/vyrn-cli/tests/check/a_static_function_called_by_dot_is_refused.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_value_takes_no_type_arguments.vyrn)
 
 ## AmbiguousOwned
 
@@ -3340,7 +3354,7 @@ line {here}: ... and `{s}{path}` is written here, under the hole
 
 `{s}` is {a} `{ty}` and is never disposed
 
-[Example](../compiler/vyrn-cli/tests/refusals/r30_stream_never_disposed.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_stream_under_an_alias_is_still_disposed.vyrn)
 
 ## DisposedTwice
 
