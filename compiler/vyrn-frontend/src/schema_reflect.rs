@@ -825,7 +825,7 @@ impl ArgWalk<'_> {
         self.nodes.push(none());
         self.at.insert(key.clone(), (i, ty.clone()));
         if let Some(decl) = self.refined(ty) {
-            let base = self.node(&decl.base)?;
+            let base = self.node(&crate::types::resolved(ty, self.types))?;
             // A union's value holds where one member's predicate does.
             if !decl.members.is_empty() {
                 let mut ms = Vec::new();
@@ -939,14 +939,8 @@ impl ArgWalk<'_> {
     /// The declaration of `ty` when it names a `where` type, which reflects as
     /// its own node over its base.
     fn refined(&self, ty: &Type) -> Option<TypeDecl> {
-        match ty {
-            Type::Named(n) => self
-                .types
-                .get(n.as_str())
-                .filter(|d| d.predicate.is_some())
-                .cloned(),
-            _ => None,
-        }
+        let decl = crate::types::decl_name(ty).and_then(|n| self.types.get(n));
+        decl.filter(|d| d.predicate.is_some()).cloned()
     }
 }
 

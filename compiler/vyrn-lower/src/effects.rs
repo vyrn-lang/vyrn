@@ -281,9 +281,14 @@ impl Judged<'_> {
     ) -> impl Iterator<Item = (usize, Rule)> + 's {
         let (calls, ks) = (&self.frames[i].calls, &self.resolved[i]);
         let inside = move |f: usize| self.waits_inside(f).filter(|_| foreign[f]);
+        let copies_a_wait = move |line: usize| {
+            let copies = |c: &Call| c.part.as_ref().is_some_and(|p| p.walk == Kind::Copy);
+            let mut all = calls.iter().zip(ks);
+            all.any(|(c, k)| c.line == line && copies(c) && self.waits(*k))
+        };
         (0..calls.len()).filter_map(move |j| {
             let c = &calls[j];
-            let callee = DeclName(&c.callee);
+            let callee = DeclName(crate::core::written_row(&c.callee));
             let waits = self.waits(ks[j]);
             let by_value = self.waits_by_value(c, ks[j]);
             if c.through.is_some() && c.mark == Mark::None && inside(i).is_some() {
@@ -305,7 +310,13 @@ impl Judged<'_> {
                 (true, Waiting::Body, Mark::None) if c.through.is_some() => {
                     rule!(AwaitMissingValue, callee)
                 }
-                (true, Waiting::Body, Mark::None) => rule!(AwaitMissing, callee),
+                (true, Waiting::Body, Mark::None) => match c.part.as_ref().map(|p| p.walk) {
+                    Some(Kind::Release) => rule!(ReleaseWaits, callee),
+                    Some(Kind::Copy) => rule!(CopyWaits, callee),
+                    None => rule!(AwaitMissing, callee),
+                },
+                // The part that waits is refused, and no mark on the copy helps it.
+                (false, _, Mark::Await) if copies_a_wait(c.line) => return None,
                 (false, _, Mark::Await) if by_value => return None,
                 (false, _, Mark::Await) => rule!(AwaitNoWait, callee),
                 (true, Waiting::Body, Mark::Await | Mark::Fork) | (false, _, Mark::None) => {

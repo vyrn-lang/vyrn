@@ -3314,6 +3314,242 @@ import { print } from "std/io"
     assert_eq!(audited_run("copyparts", src), (Some(0), want.to_string()));
 }
 
+// `T: Copy` is met by every type the language copies, with no `impl Copy`.
+#[test]
+fn a_copy_bound_copies_any_type() {
+    let src = r#"type Tree = { kids: Array<Tree>, n: Int64 }
+
+fn twice<T: Copy>(x: T) -> (T, T) { return (x.copy(), x.copy()) }
+
+fn again<T: Copy>(x: T) -> (T, T) { return twice(x) }
+
+fn fill<T: Copy>(x: T, n: Int64) -> Array<T> {
+    let mut out: Array<T> = []
+    for _ in 0..n { out.push(x.copy()) }
+    return out
+}
+
+type Odd = { n: Int64 }
+
+impl Copy for Odd {
+    fn copy(self) -> Odd { return Odd { n: self.n + 1 } }
+}
+
+fn main() -> Int64 {
+    let k = "k\{4}"
+    let t = again(Tree { kids: [Tree { kids: [], n: 2 }], n: 1 })
+    let f = twice(() -> k.byteLength)
+    let g = f.0
+    let o = twice(Some("x\{k}"))
+    let m = twice(["a": 1])
+    let xs = fill((1, "b\{k}"), 3)
+    print("\{t.1.kids[0].n} \{g()} \{o.0 ?? "-"} \{m.1["a"] ?? 0} \{xs[2].1} \{again(7).1}")
+    let q = (Odd { n: 1 }, "q\{k}")::Copy.copy()
+    print("\{q.0.n} \{q.1} \{k::Copy.copy()} \{Odd { n: 5 }::Copy.copy().n}")
+    return 0
+}
+"#;
+    let want = "2 2 xk4 1 bk4 7\n2 qk4 k4 6\n";
+    assert_eq!(audited_run("copybound", src), (Some(0), want.to_string()));
+}
+
+// A generic record's `where` rule is checked wherever a value enters the type or a
+// store changes it: a literal, a field, a `modify` argument, a plain record passed as
+// one, a closure's result, and a copy by a part's own `impl Copy`. A decoder answers an
+// `Issue` for it.
+#[test]
+fn a_generic_record_checks_its_rule() {
+    let head = r#"type Two<T> = { a: T, n: Int64 } where small(n)
+
+type Plain = { a: String, n: Int64 }
+
+type Odd = { n: Int64 }
+
+impl Copy for Odd {
+    fn copy(self) -> Odd { return Odd { n: self.n + 1 } }
+}
+
+type Held<T> = { of: T, n: Int64 } where n <= 3
+
+type Over<T> = { x: Odd, y: T } where x.n <= 3
+
+fn small(n: Int64) -> Bool { return n <= 3 }
+
+fn make<T>(a: consume T, n: Int64) -> Two<T> { return Two { a: a, n: n } }
+
+fn nest<T>(a: consume T, n: Int64) -> Two<Two<T>> { return make(make(a, n), n) }
+
+fn raise(n: modify Int64, by: Int64) { n = n + by }
+
+fn read(t: Two<String>) -> Int64 { return t.n }
+
+fn start() -> Int64 { return "ab".byteLength }
+"#;
+    let fails = [
+        "let t = make(\"a\", start() + 2)",
+        "let t = nest([1], start() + 2)",
+        "let mut t = make([1], start())\n    t.n = start() + 2",
+        "let mut t = make([1], start())\n    raise(t.n, start())",
+        "let p = Plain { a: \"a\", n: start() + 2 }\n    let n = read(p)",
+        "let p = Plain { a: \"a\", n: start() + 2 }\n    let t: Two<String> = p",
+        "let f = (n: Int64) -> Two { a: \"a\", n: n }\n    let n = f(start() + 2).n",
+        "let o = Over { x: Odd { n: start() + 1 }, y: 1 }\n    let c = o.copy()",
+    ];
+    for (k, body) in fails.iter().enumerate() {
+        let src = format!(
+            "{head}\nfn main() -> Int64 {{\n    print(\"runs\")\n    {body}\n    return 0\n}}\n"
+        );
+        let (code, said) = audited_run(&format!("rulefails{k}"), &src);
+        let trapped = said.starts_with("runs\nerror: validation failed: `");
+        assert!(code == Some(1) && trapped, "{body}\n{said}");
+    }
+    let holds = r#"fn main() -> Int64 {
+    let mut t = make("a\{start()}", start())
+    t.n = 9
+    t.a = "b\{start()}"
+    t.n = start() + 1
+    let u = t.copy()
+    let deep = nest([1, 2], start())
+    let h = Held { of: Odd { n: 1 }, n: start() }.copy()
+    let r = fromJson<Two<Int64>>("{\"a\":1,\"n\":2}")
+    let n = match r { Valid(v) => v.n, Invalid(_) => 9 }
+    let w = fromJson<Two<Int64>>("{\"a\":1,\"n\":9}")
+    let m = match w { Valid(_) => 0, Invalid(e) => e.length }
+    print("\{u.a} \{u.n} \{deep.a.a.length} \{h.of.n} \{n} \{m}")
+    return 0
+}
+"#;
+    let ran = audited_run("ruleholds", &format!("{head}\n{holds}"));
+    assert_eq!(ran, (Some(0), "b2 3 2 2 2 1\n".to_string()));
+}
+
+// A union runs the release of the case it holds, once, wherever the union ends,
+// and a pattern takes the value apart only by a written `consume`.
+#[test]
+fn a_union_releases_the_case_it_holds() {
+    let src = r#"type Door = { id: Int64, s: String }
+
+impl Owned for Door {
+    fn release(consume self) { print("door \{self.id}") }
+}
+
+type Tick = {}
+
+impl Owned for Tick {
+    fn release(consume self) { print("tick") }
+}
+
+type Num = { kind: "num", id: Int64 }
+
+impl Owned for Num {
+    fn release(consume self) { print("\{self.kind} \{self.id}") }
+}
+
+type Wide = { at: (Int64, String, Int64), xs: Array<Int64> }
+
+impl Owned for Wide {
+    fn release(consume self) { print("wide \{self.at.1} \{self.xs.length}") }
+}
+
+type Wall = { w: String }
+type Side = Door | Wall | Tick | Num | Wide
+type Two = Door | Wall
+type Nil = {}
+type Cons<T> = { head: T, tail: List<T> }
+type List<T> = Nil | Cons<T>
+
+impl<T> Owned for Cons<T> {
+    fn release(consume self) { print("cons") }
+}
+
+type Room = { side: Side, n: Int64 }
+
+fn door(id: Int64) -> Door { return Door { id: id, s: "s\{id}" } }
+
+fn side(id: Int64) -> Side { return door(id) }
+
+fn keep(s: consume String) { print("keep \{s}") }
+
+fn held() {
+    let a: Side = Num { kind: "num", id: 1 }
+    let b: Side = Tick
+    let c: Side = Wide { at: (1, "t\{1}", 2), xs: [1, 2, 3] }
+    let two: Two = door(2)
+    let wider: Side = two
+    let list: List<String> = Cons { head: "a\{1}", tail: Cons { head: "b\{2}", tail: Nil } }
+    let room = Room { side: side(3), n: 1 }
+    let some = Some(side(4))
+    print("held")
+}
+
+fn stored() {
+    let mut xs: Array<Side> = [side(5), Wall { w: "w\{1}" }]
+    xs[0] = side(6)
+    let mut m: Map<String, Side> = [:]
+    m["k"] = side(7)
+    m["k"] = side(8)
+    let mut x = side(9)
+    x = Tick
+    print("stored")
+    xs.clear()
+    drop m
+}
+
+fn main() -> Int64 {
+    held()
+    stored()
+    patterns()
+    return 0
+}
+
+fn idOf(s: Side) -> Int64 {
+    return match s { Door { id } => id, Num { id } => id, Wall { w } => 0, Tick => 0, Wide { at } => 0 }
+}
+
+fn patterns() {
+    if let Door(id, _) = side(10) { print("read \{id}") }
+    if let Door(_, s) = side(11) { keep(s) }
+    match door(12) { Door(id, _) => print("read \{id}") }
+    let d = door(13)
+    let Door { s } = consume d
+    print("took \{s}")
+    let n = Num { kind: "num", id: 14 }
+    let Num { id } = consume n
+    print("took \{id}")
+    print("id \{idOf(side(15))}")
+}
+"#;
+    let want = [
+        "held",
+        "door 4",
+        "door 3",
+        "cons",
+        "cons",
+        "door 2",
+        "wide t1 3",
+        "tick",
+        "num 1",
+        "door 5",
+        "door 7",
+        "door 9",
+        "stored",
+        "door 6",
+        "door 8",
+        "tick",
+        "read 10",
+        "door 10",
+        "keep s11",
+        "read 12",
+        "door 12",
+        "took s13",
+        "took 14",
+        "door 15",
+        "id 15",
+    ];
+    let out = want.map(|l| format!("{l}\n")).concat();
+    assert_eq!(audited_run("unionrelease", src), (Some(0), out));
+}
+
 // The keys a map hands out, and the one a tally inserts, are copies too.
 #[test]
 fn a_maps_keys_are_copied_by_their_impl() {

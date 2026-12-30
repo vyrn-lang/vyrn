@@ -2397,6 +2397,7 @@ fn load_modules(
                     log_level: DEFAULT_LOG_LEVEL,
                     surface_shadows: std::collections::HashSet::new(),
                     keyed: false,
+                    words: Vec::new(),
                     log_sink: LogSink::Stderr,
                     units: 0,
                     host: Host::default(),

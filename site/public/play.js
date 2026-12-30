@@ -7,6 +7,7 @@ import { encodeSource, sourceFromHash } from "./play-share.js";
 import { mountIde } from "./play-ide.js";
 import { lineCol, squiggle } from "./play-intel.js";
 import { reveal } from "./play-edit.js";
+import { fitText, placeMarks } from "./marks.js";
 import { bindTyping } from "./play-keys.js";
 import { showGoals, showTests, showWhy } from "./play-why.js";
 
@@ -26,6 +27,7 @@ export function mountPlay(root, opts = {}) {
   const editor = $("[data-play-editor]", root);
   const input = $("[data-play-src]", root);
   const layer = $("[data-play-hl]", root);
+  const marks = $(".marks", root);
   const stdin = $("[data-play-stdin]", root);
   const outPane = $("[data-play-out]", root);
   const diagPane = $("[data-play-diags]", root);
@@ -155,7 +157,8 @@ export function mountPlay(root, opts = {}) {
   }
 
   function edited() {
-    editor.classList.toggle("edited", input.value !== original);
+    if (editor.style.getPropertyValue("--cols")) fitText(editor, input.value);
+    if (marks) placeMarks(marks, input.defaultValue, input.value);
     paint();
     scheduleCheck();
   }

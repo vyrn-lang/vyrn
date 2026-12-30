@@ -23,7 +23,7 @@ pub fn of<T: std::borrow::Borrow<TypeDecl>>(found: Option<T>) -> Option<T> {
 }
 
 /// [`of`] at a boundary between two known types, as the backends ask it. The
-/// exactly-same named type is no crossing: it was checked when it was built.
+/// same declaration is no crossing: its rule was checked when it was built.
 /// Neither is a member of a union, or a union of its members, crossing into
 /// it. [`proven`] is the other exemption, which needs the expression.
 pub fn required<'t>(
@@ -31,11 +31,11 @@ pub fn required<'t>(
     to: &Type,
     types: &'t HashMap<String, TypeDecl>,
 ) -> Option<&'t TypeDecl> {
-    let Type::Named(n) = to else { return None };
-    let decl = of(types.get(n.as_str()))?;
+    let n = crate::types::decl_name(to)?;
+    let decl = of(types.get(n))?;
     let member =
         || crate::types::union_of(to, types).is_some() && crate::types::assignable(from, to, types);
-    (from != to && !member()).then_some(decl)
+    (crate::types::decl_name(from) != Some(n) && !member()).then_some(decl)
 }
 
 /// The checker's verdict on a constant crossing into `decl`:
@@ -73,9 +73,11 @@ pub fn proven(
     types: &HashMap<String, TypeDecl>,
     resolve: &dyn Fn(&Expr) -> Option<Type>,
 ) -> bool {
-    let Type::Named(n) = to else { return false };
+    let Some(n) = crate::types::decl_name(to) else {
+        return false;
+    };
     types
-        .get(n.as_str())
+        .get(n)
         .and_then(|d| constant_verdict(e, d))
         .is_some_and(|(holds, _)| holds)
         || crate::finite::string_flow_proven(e, to, types, resolve)

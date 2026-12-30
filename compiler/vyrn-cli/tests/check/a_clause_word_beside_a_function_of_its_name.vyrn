@@ -1,0 +1,26 @@
+// `old` and `decreases` are words of a clause alone, whatever a module declares: this one,
+// the one it imports, and std/order, whose clauses read `old(xs)`.
+import { grow, halved } from "./a_clause_word_beside_a_function_of_its_name_lib"
+import { print } from "std/io"
+import { Asc, sort } from "std/order"
+
+fn old(n: Int64) -> Bool { return n > 65 }
+
+fn decreases(n: Int64) -> Int64 { return n + 1 }
+
+// A type's rule states no word, so it calls the function.
+type Age = Int64 where old(value)
+
+fn take(xs: modify Array<Int64>) -> Unit
+where xs.length == old(xs.length) - 1 || old(xs.length) == 0 && xs.length == 0 {
+    xs.pop()
+}
+
+fn main() -> Int64 {
+    let mut xs = sort<Asc<Int64>>([3, 1])
+    grow(xs, 2)
+    while xs.length > 0 where decreases(xs.length) { take(xs) }
+    let age: Age = 70
+    print("\{old(age)} \{decreases(xs.length)} \{halved(9)}")
+    return 0
+}

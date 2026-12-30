@@ -15,11 +15,15 @@
 //! for a protocol that states theorems, whose proof is asked for by name; and
 //! for an `any P`, whose two values may hold different types.
 //!
+//! `Copy` needs no impl at all, as the language copies a value part by part: a
+//! type has it where `x.copy()` takes the type ([`crate::declared::uncopied`]).
+//!
 //! The checker answers each question by [`Implied::holds`] and records the
 //! impls the answer rests on; [`add`] puts them into the program, which is then
 //! checked with them as if they were written.
 
 use crate::ast::*;
+use crate::prelude::Role;
 use crate::types::{type_key, Decls, Impls};
 use std::borrow::Cow;
 
@@ -188,7 +192,9 @@ impl Implied<'_> {
         if let Type::Param(p) = &*base {
             return (self.bound)(p, protocol);
         }
-        if crate::prelude::built_in(protocol, &base) {
+        // A copy runs through the parts, also of a built-in container.
+        let copies = protocol == Role::Copy.name();
+        if !copies && crate::prelude::built_in(protocol, &base) {
             return true;
         }
         for t in [ty, &*base] {
@@ -196,6 +202,10 @@ impl Implied<'_> {
             if let Some(imp) = self.impls.get(protocol, &key).filter(|i| !i.implied) {
                 return self.fits(imp, t, here, asks);
             }
+        }
+        if copies {
+            let declares = |r: Role, k: &str| self.impls.get(r.name(), k).is_some();
+            return crate::declared::uncopied(ty, self.decls, &declares).is_none();
         }
         if let Some(imp) = written_home(protocol, &base) {
             asks.push((protocol.to_string(), base.clone().into_owned()));
