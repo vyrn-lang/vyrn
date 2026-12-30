@@ -115,6 +115,8 @@
 .idecrumbs { padding: 3px var(--s2); font: var(--t-key)/1.4 var(--mono); color: var(--muted); background: var(--paper); }
 .ide .editor { flex: 1 1 auto; min-height: 0; margin: 0; border: 0; }
 .ide .editor[hidden], .welcome[hidden], .diffpage[hidden] { display: none; }
+/* No ligatures, as in all code of the site. A `font` of a rule would turn them on again. */
+:is(.ide, .intel) * { font-variant-ligatures: none !important; }
 /* A line with lenses has a row above its text for them. */
 :is(.ed-lines, .ed-gutter) > .tall { padding-top: 1lh; }
 .ed-lenses > div { position: absolute; display: flex; height: 1lh; align-items: end; white-space: pre; }
