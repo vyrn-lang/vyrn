@@ -1,0 +1,21 @@
+import { print } from "std/io"
+import { Heap } from "std/heap"
+
+type Job = { name: String, due: Int64 }
+
+impl Ord for Job {
+    fn less(self, other: Job) -> Bool {
+        return self.due < other.due
+    }
+}
+
+fn main() -> Int64 {
+    let mut jobs: Heap<Job> = Heap.of([])
+    jobs.push(Job { name: "paint", due: 9 })
+    jobs.push(Job { name: "clean", due: 2 })
+    jobs.push(Job { name: "repair", due: 5 })
+    while let Some(job) = jobs.pop() {
+        print("day \{job.due}: \{job.name}")
+    }
+    return 0
+}

@@ -61,11 +61,13 @@ There are no lifetimes and no `unsafe`. The largest difference is how values are
 
 Record types are compared by shape, and a value with extra fields is accepted, as in TypeScript.
 
-The habit to change is assignment. `let b = a` moves an array or a record, and `a` cannot be used afterwards.
+The habit to change is assignment. `let b = a` does not make a second name for the same array. It moves the array, and `a` cannot be used afterwards.
+
+A record moves too if it contains a string or an array. Otherwise it is copied.
 
 To have both, write `let b = a.copy()`.
 
-Read [Values](/guide/values.html), then [Ownership](/guide/ownership.html).
+Read [Values](/guide/values.html), then [Ownership](/guide/ownership.html) and [Copies, moves and storage](/guide/copies.html).
 
 ## From Go {#go}
 

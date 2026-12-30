@@ -1,0 +1,11 @@
+import { print } from "std/io"
+import { Deque } from "std/deque"
+
+fn main() -> Int64 {
+    let mut line = Deque.of(["Ana", "Ben"])
+    line.pushBack("Cleo")
+    line.pushFront("Dan")
+    print(line.popFront() ?? "nobody")
+    print("\{line.length} wait, \{line[0]} is next")
+    return 0
+}
