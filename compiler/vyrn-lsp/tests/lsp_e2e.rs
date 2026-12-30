@@ -7965,7 +7965,10 @@ fn a_builtin_jumps_to_its_row_in_the_prelude_document() {
     );
     let (above, copy) = prelude_row(&mut client, &uri, &text, "copy()", 1);
     assert_eq!(copy, "fn @copy", "{copy}");
-    assert!(above.starts_with("/// x.copy() -> T"), "{above}");
+    assert!(
+        above.starts_with("/// A second value equal to this one."),
+        "{above}"
+    );
     let (_, render) = prelude_row(&mut client, &uri, &text, "toString()", 1);
     assert!(render.starts_with("fn @str<T"), "{render}");
 
