@@ -30,8 +30,10 @@ fn changed(size: Int64) {
         html = page(size)
         n += 1
         some = Some(n)
-        list.push(Row { name: "new \{n}", xs: [n] })
-        list[0].name = "first"
+        let mut longer = list.copy()
+        longer.push(Row { name: "new \{n}", xs: [n] })
+        longer[0].name = "first"
+        list = longer
         row = Row { name: "r\{n}", xs: [3, 4] }
     } else {
         html = "too many"
@@ -69,6 +71,20 @@ fn nested(outer: Int64, inner: Int64, size: Int64, after: Int64) {
     print(said)
 }
 
+/// Each side of an `if`, and an inner `else`, reads a text no way there has assigned.
+fn sides(room: Int64, n: Int64) -> String {
+    let mut a = Bump.of(units(100000))
+    let mut text = "text"
+    region in a {
+        if n > 1 { text = text + " big" } else { text = text + " small" }
+    } else { text = "outer full" }
+    region in a {
+        let mut b = Bump.of(units(room))
+        region in b { text = text + page(n) } else { text = text + " and full" }
+    } else { text = "outer full" }
+    return text
+}
+
 /// A plain region inside one with an `else`, and a string of its arena.
 fn plain(n: Int64) -> Int64 {
     let mut a = Bump.of(units(12000))
@@ -91,6 +107,7 @@ fn main() -> Int64 {
     nested(100000, 2000, 200, 10)
     nested(100000, 2000, 10, 3000)
     nested(1000, 2000, 10, 10)
+    print("\{sides(1000, 1)}, \{sides(200, 9)}")
     print("\{plain(5)} \{plain(300)} \{plain(6)}")
     return 0
 }

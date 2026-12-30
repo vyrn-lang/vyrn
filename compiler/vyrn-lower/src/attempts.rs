@@ -28,6 +28,12 @@ pub fn refused(b: &Body) -> Vec<Said> {
     let mut out = Vec::new();
     for f in b.frames() {
         if rows(&f.stmts).any(|(s, _)| opens(s).is_some()) {
+            // The region would copy a value that owns heap, and only `.copy()` does that.
+            for info in f.names.iter().filter(|i| i.releases) {
+                if let Some(name) = vyrn_frontend::attempt::copied(&info.source) {
+                    out.push(Said::line(info.line, rule!(ElseChanges, name)));
+                }
+            }
             lists(f, &f.stmts, &mut out);
         }
     }

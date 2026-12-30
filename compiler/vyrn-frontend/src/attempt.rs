@@ -13,8 +13,9 @@
 //!
 //! So nothing outside changes before the region has ended. The emitter runs the first side, and
 //! where the region's memory runs out it drops that side and runs `other`.
-//! A name that `body` also reads is a copy in the region, under its own name, which `kept`
-//! takes at the end.
+//! A name that `body` changes in place, or reads once it has assigned it, is a copy in the
+//! region, under its own name, which `kept` takes at the end. Only a value that owns no heap
+//! is copied so: the slot of any other says so ([`copied`]), and `vyrn-lower` refuses it.
 
 use crate::ast::{Binder, Block, CallForm, Expr, Id, Mark, Stmt};
 use crate::loader::{PLACES_ATTEMPT, PLACES_UNSET};
@@ -28,32 +29,102 @@ crate::body_scope_descent!(Turn, turn_block, turn_stmt, turn_expr, mut);
 /// The name of the slot that holds what a region gives `x`.
 const KEPT: &str = "@kept.";
 
+/// What the slot's name has after [`KEPT`] where the region works on a copy.
+const COPIED: &str = "@.";
+
 /// Whether `name` is a slot that holds what a region gives a name outside it.
 pub fn is_kept(name: &str) -> bool {
     name.starts_with(KEPT)
 }
 
-/// The names from outside a body that it assigns, each with whether it reads it too.
-#[derive(Default)]
-struct Assigned(BTreeMap<String, (bool, bool)>);
+/// The name from outside that a region works on a copy of, where `slot` is its slot. The slot
+/// is bound at the line that needs the copy.
+pub fn copied(slot: &str) -> Option<&str> {
+    slot.strip_prefix(KEPT)?.strip_prefix(COPIED)
+}
 
-impl See<'_> for Assigned {
-    fn stmt(&mut self, s: &Stmt, locals: &HashSet<String>) {
-        match s {
-            Stmt::Assign { name, .. } if !locals.contains(name) => {
-                self.0.entry(name.clone()).or_default().0 = true
+/// The names from outside a body that it changes, each with the first line that needs a copy:
+/// one that changes the value in place, or reads it where the body may have assigned it.
+#[derive(Default)]
+struct Changed {
+    names: BTreeMap<String, Option<usize>>,
+    /// The names assigned on the way here.
+    assigned: HashSet<String>,
+    /// The reads and assignments so far, for a loop: its next turn reads what this one assigned.
+    met: Vec<(String, Option<usize>)>,
+    loops: Vec<usize>,
+    /// The first statement of each open `else`, and what was assigned before its `if`.
+    sides: Vec<(*const Stmt, HashSet<String>)>,
+}
+
+impl Changed {
+    fn copies(&mut self, name: &str, line: usize) {
+        (self.names.entry(name.to_string()).or_default()).get_or_insert(line);
+    }
+}
+
+impl See<'_> for Changed {
+    fn stmt(&mut self, s: &Stmt, _: &HashSet<String>) {
+        if let Some((at, before)) = self.sides.last_mut() {
+            if std::ptr::eq(*at, s) {
+                std::mem::swap(before, &mut self.assigned);
             }
-            Stmt::Store { name, .. } if !locals.contains(name) => {
-                self.0.insert(name.clone(), (true, true));
+        }
+        match s {
+            Stmt::While { .. } | Stmt::ForIn { .. } => self.loops.push(self.met.len()),
+            Stmt::If {
+                else_block: Some(b),
+                ..
+            } => {
+                let first = b.stmts.first().map_or(std::ptr::null(), |s| s as *const _);
+                self.sides.push((first, self.assigned.clone()));
+            }
+            _ => {}
+        }
+    }
+
+    fn after_stmt(&mut self, s: &Stmt, locals: &HashSet<String>) {
+        match s {
+            Stmt::Assign { name, line, .. } | Stmt::Store { name, line, .. }
+                if !locals.contains(name) =>
+            {
+                self.names.entry(name.clone()).or_default();
+                self.assigned.insert(name.clone());
+                self.met.push((name.clone(), None));
+                if matches!(s, Stmt::Store { .. }) || s.stored_call().is_some() {
+                    self.copies(name, *line);
+                }
+            }
+            Stmt::While { .. } | Stmt::ForIn { .. } => {
+                let from = self.loops.pop().unwrap_or(0);
+                let turn = self.met[from..].to_vec();
+                for (name, read) in &turn {
+                    if let (Some(line), true) = (read, turn.contains(&(name.clone(), None))) {
+                        self.copies(name, *line);
+                    }
+                }
+            }
+            Stmt::If {
+                else_block: Some(_),
+                ..
+            } => {
+                let (_, other) = self
+                    .sides
+                    .pop()
+                    .unwrap_or((std::ptr::null(), HashSet::new()));
+                self.assigned.extend(other);
             }
             _ => {}
         }
     }
 
     fn expr(&mut self, e: &Expr, locals: &HashSet<String>) -> bool {
-        if let Expr::Var { name, .. } = e {
+        if let Expr::Var { name, line, .. } = e {
             if !locals.contains(name) {
-                self.0.entry(name.clone()).or_default().1 = true;
+                self.met.push((name.clone(), Some(*line)));
+                if self.assigned.contains(name) {
+                    self.copies(name, *line);
+                }
             }
         }
         true
@@ -124,16 +195,19 @@ pub fn undone(
     line: usize,
     cases: &mut usize,
 ) -> Stmt {
-    let mut seen = Assigned::default();
+    let mut seen = Changed::default();
     see_block(&body, &mut HashSet::new(), &mut seen);
-    let assigned = seen.0.into_iter().filter(|(_, (assigns, _))| *assigns);
-    let assigned: Vec<(String, bool)> = assigned.map(|(n, (_, reads))| (n, reads)).collect();
-    let slots = assigned.iter().filter(|(_, reads)| !reads);
-    let mut slots = ToSlot(slots.map(|(n, _)| n.clone()).collect());
+    let changed = seen.names;
+    let slot = |n: &str, copy: Option<usize>| match copy {
+        Some(_) => format!("{KEPT}{COPIED}{n}"),
+        None => format!("{KEPT}{n}"),
+    };
+    let straight = changed.iter().filter(|(_, copy)| copy.is_none());
+    let mut slots = ToSlot(straight.map(|(n, _)| n.clone()).collect());
     turn_block(&mut body, &mut HashSet::new(), &mut slots);
 
-    let read: Vec<&String> = assigned.iter().filter(|a| a.1).map(|(n, _)| n).collect();
-    if !read.is_empty() {
+    let copied = || changed.iter().filter(|(_, copy)| copy.is_some());
+    if copied().next().is_some() {
         let copy = |n: &String| Expr::Call {
             name: "@copy".into(),
             args: vec![var(n, line)],
@@ -143,9 +217,8 @@ pub fn undone(
             line,
             id: Id::NEW,
         };
-        let mut within: Vec<Stmt> = read
-            .iter()
-            .map(|n| bind(n.to_string(), copy(n), line))
+        let mut within: Vec<Stmt> = copied()
+            .map(|(n, _)| bind(n.to_string(), copy(n), line))
             .collect();
         // A `let` of the body's own may have the name too, so the body is a block of its own.
         within.push(Stmt::If {
@@ -155,15 +228,14 @@ pub fn undone(
             else_block: None,
             line,
         });
-        let keep = |n: &&String| assign(format!("{KEPT}{n}"), some(var(n, line), line), line);
-        within.extend(read.iter().map(keep));
+        within.extend(copied().map(|(n, c)| assign(slot(n, *c), some(var(n, line), line), line)));
         body = block(within);
     }
 
     let mut first = Vec::new();
-    for (n, _) in &assigned {
+    for (n, copy) in &changed {
         let like = Expr::call(PLACES_UNSET, vec![var(n, line)], line);
-        first.push(bind(format!("{KEPT}{n}"), like, line));
+        first.push(bind(slot(n, *copy), like, copy.unwrap_or(line)));
     }
     first.push(Stmt::Region {
         id: Id::NEW,
@@ -171,7 +243,7 @@ pub fn undone(
         body,
         line,
     });
-    for (n, _) in assigned {
+    for (n, copy) in &changed {
         let v = "@v";
         let took = block(vec![assign(n.clone(), var(v, line), line)]);
         let some = Written::Flat(
@@ -179,7 +251,7 @@ pub fn undone(
             vec![Binder::synthetic(v)],
             Id::NEW,
         );
-        let kept = var(&format!("{KEPT}{n}"), line);
+        let kept = var(&slot(n, *copy), line);
         first.push(if_let(
             some,
             kept,

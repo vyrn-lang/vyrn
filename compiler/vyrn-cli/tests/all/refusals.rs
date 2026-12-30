@@ -1355,8 +1355,8 @@ fn census() -> Vec<Row> {
         ),
         row(
             "r406_a_change_in_place_in_a_region_with_an_else.vyrn",
-            "a region with an `else` changes no outside value in place through a call",
-            "a region with an `else` may not change `names` in place, because the `else` finds it as it was before the region",
+            "a region with an `else` changes no outside value in place",
+            "a region with an `else` may not change `names` in place, or read it after assigning it, because the `else` finds it as it was before the region",
             Kernel::Elsewhere,
         ),
         row(
@@ -1376,6 +1376,12 @@ fn census() -> Vec<Row> {
             "a region with an `else` has no effect that its `else` cannot undo",
             "a `region` with an `else` may only do what the `else` can undo, and this one has `write-output`",
             Kernel::Its,
+        ),
+        row(
+            "r410_a_hidden_copy_in_a_region_with_an_else.vyrn",
+            "a region with an `else` copies no value that owns heap",
+            "a region with an `else` may not change `names` in place, or read it after assigning it, because the `else` finds it as it was before the region",
+            Kernel::Elsewhere,
         ),
     ]
 }

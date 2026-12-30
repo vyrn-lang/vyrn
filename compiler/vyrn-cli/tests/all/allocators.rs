@@ -45,6 +45,7 @@ fn a_full_region_runs_its_else() {
                 10 100.\n\
                 outer full.\n\
                 outer full.\n\
+                text small, text big and full\n\
                 208 -1 248\n";
     let got = run(&program("other.vyrn"));
     assert_eq!(got, (Some(0), want.to_string(), String::new()));

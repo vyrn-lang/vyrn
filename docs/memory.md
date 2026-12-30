@@ -334,9 +334,11 @@ fn main() -> Int64 {
     let mut memory = Bump.of(units(4000))
     let mut names = ["Ada"]
     region in memory {
+        let mut changed = names.copy()
         for i in 0..1000 {
-            names.push("guest \{i}")
+            changed.push("guest \{i}")
         }
+        names = changed
     } else {
         print("too many guests")
     }
@@ -349,16 +351,18 @@ This prints `too many guests` and `1`. If a block does not fit, the region stops
 where it is, its memory is freed, and the `else` runs. The `else` finds every
 variable from outside as it was before the region, so `names` has one name.
 
-To make that possible, the region works on a copy of each outside variable that
-it changes and also reads, and stores the copy back when it ends. Such a region
-can do less than others:
+To make that possible, the outside variable gets its new value only when the
+region ends. Such a region can do less than others:
 
+- It may assign an outside variable, but it may not change one in place, read
+  one after assigning it, pass one to a `modify` parameter or move one. Copy it
+  in the region, change the copy, and assign it at the end, as `changed` above.
+  The copy costs time and memory in proportion to its size, so the compiler
+  never makes it for you. Numbers and other values without heap memory have no
+  such limit.
 - It may not print, write files, use the network, wait, or store to module
   state, because an `else` cannot undo that. It may read files, the clock and
   module state. Do the rest after the region.
-- It may not pass an outside variable to a `modify` parameter or move one. Copy
-  it in the region, change the copy, and assign it at the end:
-  `let mut changed = names.copy()`, then `names = changed`.
 - `return`, `?`, `break` and `continue` may not leave it. Set a variable, and
   leave after the region.
 - Work given to `std/par` and `parallel` runs on one thread inside it.

@@ -866,9 +866,10 @@ The module's shape:
   calls `close` with the word the region opened with. A `return` that releases
   the allocator closes the region first (`Fn_::core_drop`).
 - An `else` of such a region is a rewrite of the source tree
-  (`vyrn-frontend/src/attempt.rs`): the region changes copies of the outside
-  names, and stores them back at its end. `vyrn-lower/src/attempts.rs` and
-  `Judged::row_rules` refuse what the copies do not cover. A full buffer throws
+  (`vyrn-frontend/src/attempt.rs`): what the region assigns to an outside name
+  waits in a slot, which the name takes at the end. A name changed in place is a
+  copy in the region; `vyrn-lower/src/attempts.rs` refuses that for a type that
+  owns heap, and with `Judged::row_rules` whatever else an `else` cannot undo. A full buffer throws
   the one wasm tag; `Fn_::core_attempt` catches it, restores the stack pointer
   and the region word, ends the plain regions opened inside, tells the GPU host
   to forget the arrays in the buffer, and frees the buffer. A module has the tag

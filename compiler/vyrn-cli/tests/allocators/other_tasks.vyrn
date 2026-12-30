@@ -30,17 +30,19 @@ fn nested(room: Int64) -> Int64 {
     let mut n = 0
     let mut kept = ["a"]
     region in outer {
+        let mut longer = kept.copy()
         let mut inner = FreeLists.of(units(100000))
         region in inner {
             for i in 0..200 {
                 let s = row(i % 9)
                 n += s.byteLength
-                kept.push(s)
+                longer.push(s)
             }
         }
         region {
             n += row(300).byteLength
         }
+        kept = longer
     } else {
         n = -1
     }

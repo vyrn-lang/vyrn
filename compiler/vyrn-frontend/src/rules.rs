@@ -1181,8 +1181,8 @@ rules! {
         it ends"
         fix "set a variable in the region, and leave after it";
     ElseChanges { name }
-        "a region with an `else` may not change `{name}` in place, because the `else` finds it as it \
-        was before the region"
+        "a region with an `else` may not change `{name}` in place, or read it after assigning it, \
+        because the `else` finds it as it was before the region"
         fix "change a copy in the region, and assign it: `let mut changed = {name}.copy()`, and at \
         the end `{name} = changed`";
     ElseTakes { name }
