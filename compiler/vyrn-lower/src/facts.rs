@@ -1847,15 +1847,16 @@ impl<'a> Prover<'a> {
             }
             // A rest whose coefficients share a factor takes one premise that many times:
             // `off + 4t` from `off >= 0` and four times `t >= 0`, and `3w - 3x - 3` from
-            // three times `x < w`.
+            // three times `x < w`. No such rest is one over lengths alone, below.
             let by = (d.terms.iter()).fold(0, |by, (_, k)| gcd(by, k.unsigned_abs()));
             if let Some(by) = i64::try_from(by).ok().filter(|b| *b > 1) {
-                let terms: Vec<_> = d.terms.iter().map(|&(t, k)| (t, k / by)).collect();
-                let q = one(&terms, d.c.div_euclid(by));
+                d.terms.iter_mut().for_each(|(_, k)| *k /= by);
+                let q = one(&d.terms, d.c.div_euclid(by));
                 let slack = q.and_then(|q| d.c.checked_sub(q.c().checked_mul(by)?));
                 if let (Some(q), Some(slack)) = (q, slack) {
                     return Some(done(&[(1, p), (by, q)], slack));
                 }
+                continue;
             }
             // A rest over lengths alone, each with coefficient one or minus
             // one, takes one axiom per length: `i <= a - b` gives

@@ -64,6 +64,16 @@ A value that holds a type with a release and no `impl Copy`, such as a
 holds where a copy is made for you: a closure that outlives its call, `m.keys()`
 and `for k in m`.
 
+Write an `impl Copy` that answers a value equal to its receiver. `parMap` and
+the other functions of `std/par` hand each job a copy where they run on workers
+and the value itself where they do not, so a copy that answers another value
+gives the two runs different results.
+
+The end of a value calls `release`, and the copy of a value calls the `copy` of
+its parts, with no call written. So neither may wait there: do what waits in a
+function that takes the value with `consume`, and write `await part.copy()` for
+a part whose copy waits.
+
 Every move diagnostic ends with a menu of `fix:` lines. `vyrn fix <file>`
 applies the one entry that is an edit, `.copy()`. It refuses the others,
 because each is a decision about ownership.
@@ -242,6 +252,16 @@ that takes `x` are allowed, and the block's exit releases the parts left one
 by one, without the declared release. Elsewhere both are refused: take the
 part out through a function of the type's module, or move the release onto the
 part.
+
+A union releases the value of the case it holds, by that case's own release if
+it has one. With `type Conn = Idle | Socket` and an `impl Owned for Socket`, a
+`Conn` that holds a `Socket` closes it wherever the `Conn` ends.
+
+A pattern on a value with its own release, or on a union with such a case,
+reads the value unless `consume` is written: `match open() { Socket(fd) => .. }`
+closes the socket after the `match`. `match consume s` and `let Socket { fd } =
+consume s` take it apart, so its release does not run, and only the module of
+`Socket` may write them.
 
 A release takes `self` apart: `consume self.field` takes a part, and one
 `match consume self` takes a union. Every other move of `self` is refused, and

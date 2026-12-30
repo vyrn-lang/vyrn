@@ -172,7 +172,9 @@ impl<'p> Fn_<'_, 'p> {
             return Ok(false);
         }
         let body = self.body();
-        let device = self.cx.devices.runs(&self.cx.world, body, lanes);
+        let world = &self.cx.world;
+        let devices = (self.cx.devices).get_or_init(|| vyrn_lower::lanes::Devices::of(world));
+        let device = devices.runs(world, body, lanes);
         // The turns run here where a thread cannot run them; a device's have to be a kernel.
         let here = |why: &str| match device {
             Some(_) => Err(format!(

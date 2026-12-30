@@ -79,6 +79,17 @@ pub fn charge(name: &'static str, span: Duration) {
     add(name, span, 1);
 }
 
+/// Runs `f` and charges `name` its span and the steps it says it took, where
+/// phases are timed.
+pub fn steps<T>(name: &'static str, f: impl FnOnce() -> (T, usize)) -> T {
+    let from = phases_on().then(Instant::now);
+    let (out, n) = f();
+    if let Some(from) = from {
+        add(name, from.elapsed(), n as u64);
+    }
+    out
+}
+
 fn add(name: &'static str, span: Duration, count: u64) {
     PHASES.with(|p| {
         let mut p = p.borrow_mut();

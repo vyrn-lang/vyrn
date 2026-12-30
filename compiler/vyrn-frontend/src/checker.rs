@@ -1363,8 +1363,7 @@ fn check_accum_inner(
                 .any(|p| p.name == imp.protocol && !p.theorems.is_empty());
             for required in requires {
                 let mut asks = Vec::new();
-                let held = crate::prelude::built_in(required, &imp.ty)
-                    || program.impls.get(required, &key).is_some()
+                let held = program.impls.get(required, &key).is_some()
                     || implied.holds(required, &imp.ty, &imp.module, &mut asks);
                 if held {
                     // A proof reads the members of what its protocol requires.
@@ -3295,12 +3294,9 @@ impl<'a> Checker<'a> {
     /// runtime check; a string literal into an island type is noted.
     fn prove_coercion(&self, expr: &Expr, to: &Type, line: usize) -> Result<(), Diagnostic> {
         self.note_island(expr, to);
-        let decl = match to {
-            Type::Named(n) => match self.decl(n) {
-                Some(d) if d.predicate.is_some() => d,
-                _ => return Ok(()),
-            },
-            _ => return Ok(()),
+        let decl = crate::types::decl_name(to).and_then(|n| self.decl(n));
+        let Some(decl) = decl.filter(|d| d.predicate.is_some()) else {
+            return Ok(());
         };
         let pred = decl.predicate.as_ref().unwrap();
         match crate::validate::constant_verdict(expr, decl) {
@@ -4117,17 +4113,15 @@ impl<'a> Checker<'a> {
             let name = DeclName(&t.name);
             return Err(cerr!(t.line, GenericRefinement, name, param = tp.name));
         }
-        // A transparent alias to `Option`, `Result`, `Map` or `Array`, so a
-        // codable one can be named for `fromJson`. No `where` clause: the
-        // elements carry their own.
-        let wrapper = match &t.base {
-            Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name),
-            Type::App(Head::Intrinsic(Intrinsic::Map), _) => Some("Map"),
-            Type::App(Head::Intrinsic(Intrinsic::Array), _)
-            | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => Some("Array"),
-            _ => None,
-        };
-        if wrapper.is_some() {
+        // An alias of a sum of the prelude or of a constructor the compiler
+        // supplies: `type Vec4 = Array<Float32, 4>`. No backend lowers the rule
+        // of a `where` over the rest.
+        let ruled = crate::types::is_sum_alias(&t.base)
+            || matches!(
+                t.base.intrinsic(),
+                Some(Intrinsic::Array | Intrinsic::ArrayN | Intrinsic::Map)
+            );
+        if ruled || t.predicate.is_none() && t.base.intrinsic().is_some() {
             self.ensure_type_exists(&t.base, t.line)?;
             if t.predicate.is_some() {
                 let value = std::iter::once(("value".to_string(), t.base.clone()));
@@ -4165,7 +4159,18 @@ impl<'a> Checker<'a> {
         }
         if !t.base.is_scalar() {
             let name = DeclName(&t.name);
-            return Err(cerr!(t.line, ValidatedBaseNotScalar, name));
+            self.ensure_type_exists(&t.base, t.line)?;
+            // `ctor::name_unions` wrote every other alias of an alias out.
+            let base = crate::types::decl_name(&t.base).and_then(|n| self.decl(n));
+            return Err(match base {
+                Some(d) if d.predicate.is_some() && d.members.is_empty() => {
+                    cerr!(t.line, AliasOfRule, name, base = DeclName(&d.name))
+                }
+                Some(d) if crate::types::decl_name(&d.base).is_some() => {
+                    cerr!(t.line, AliasLoop, name)
+                }
+                _ => cerr!(t.line, ValidatedBaseNotScalar, name),
+            });
         }
         // A refinement sees `value` at the base type.
         self.check_predicate(
@@ -4484,7 +4489,7 @@ impl<'a> Checker<'a> {
             _ => {
                 let compares = bound == Role::Hashable.name()
                     && crate::types::key_packs(base, self) != Some(true);
-                crate::prelude::built_in(bound, base)
+                (bound != Role::Copy.name() && crate::prelude::built_in(bound, base))
                     || (self.conforms(ty, base, bound)
                         && (!compares || self.conforms(ty, base, Role::Eq.name())))
             }
@@ -4520,8 +4525,7 @@ impl<'a> Checker<'a> {
                 impls.any(|i| dispatches_on(&i.ty, self.types) && self.is_default(bound, i))
             })
         };
-        let ruled =
-            || matches!(ty, Type::Named(n) if self.decl(n).is_some_and(|d| d.predicate.is_some()));
+        let ruled = || crate::types::ruled(ty, self);
         declares(ty) || (declares(base) && (!ruled() || self.only_reads_self(bound)))
     }
 
@@ -5459,7 +5463,7 @@ impl<'a> Checker<'a> {
                     Step::Field(field, at) => {
                         self.note_member(&bty, *line, *at);
                         self.field_visible(&bty, field, "write", *line)?;
-                        let ruled = matches!(&bty, Type::Named(n) if self.decl(n).is_some_and(|d| d.predicate.is_some()));
+                        let ruled = crate::types::ruled(&bty, self);
                         let Some(fty) = crate::types::record_fields(&bty, self).and_then(|fs| {
                             fs.iter().find(|f| &f.name == field).map(|f| f.ty.clone())
                         }) else {
@@ -5470,8 +5474,7 @@ impl<'a> Checker<'a> {
                             return Ok(());
                         }
                         // A predicated field takes only a value of its own type.
-                        let validated = matches!(&fty, Type::Named(n)
-                    if self.decl(n).is_some_and(|d| d.predicate.is_some()));
+                        let validated = crate::types::ruled(&fty, self);
                         if !(if validated {
                             self.assignable(&vty, &fty)
                         } else {
@@ -10840,15 +10843,9 @@ impl<'a> Checker<'a> {
             Type::App(pn, pargs) if !pargs.is_empty() => {
                 let resolved;
                 let shape = match pn {
-                    Head::Intrinsic(
-                        Intrinsic::Array
-                        | Intrinsic::SmallArray
-                        | Intrinsic::Map
-                        | Intrinsic::Stream
-                        | Intrinsic::Task,
-                    ) => {
-                        resolved = crate::types::resolve(aty, self);
-                        &resolved
+                    Head::Intrinsic(_) => {
+                        resolved = crate::types::resolved(aty, self);
+                        &*resolved
                     }
                     _ => aty,
                 };
@@ -11223,7 +11220,7 @@ pub fn pred_summary(expr: &Expr) -> String {
             let args: Vec<String> = args.iter().map(pred_summary).collect();
             format!("{name}<{}>({})", tys.join(", "), args.join(", "))
         }
-        Expr::Call { name, .. } => format!("{name}(..)"),
+        Expr::Call { name, .. } => format!("{}(..)", crate::core::check::written(name)),
         Expr::Match { .. } => "match { .. }".to_string(),
         Expr::IfExpr { .. } => "if .. { .. } else { .. }".to_string(),
         Expr::Try { expr, .. } => format!("{}?", pred_summary(expr)),

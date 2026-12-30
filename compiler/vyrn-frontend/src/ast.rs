@@ -563,6 +563,9 @@ pub struct Program {
     /// found after the load has read the names a program spells, so the load
     /// reaches what it calls.
     pub keyed: bool,
+    /// Where the clauses write a word ([`crate::core::check::word`]), by `(line, col)`:
+    /// an editor takes none of them for a declared function's name.
+    pub words: Vec<(usize, usize)>,
     /// The logging threshold ordinal; a log call below it is dropped at compile
     /// time. [`DEFAULT_LOG_LEVEL`] without a `logging` block.
     pub log_level: usize,
