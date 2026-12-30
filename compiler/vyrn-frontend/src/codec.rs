@@ -155,7 +155,7 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
         }
         Type::Record(fields) if !crate::ast::positional(&fields) => Ok(Wire::Record(fields)),
         // Everything else has no wire form: a tuple, the vectors, `Ref`, `Task`, `Stream`,
-        // `SmallArray`, `Template`, `Logger`, `Fn`, `Param`, `Unit`, `Never`,
+        // `SmallArray`, `Template`, `Fn`, `Param`, `Unit`, `Never`,
         // `Err`, and an unresolved name. An `Array<T, N>` decodes to none.
         other => match other.as_inline() {
             Some((Intrinsic::ArrayN, inner, n)) if !decode => {
@@ -476,7 +476,6 @@ mod tests {
             Type::map(Type::string(), Type::Int),
             Type::stream(Type::Int),
             Type::task(Type::Int),
-            Type::Logger,
             Type::Fn(vec![Type::Int], b(Type::Unit)),
             Type::Lazy(b(Type::Int)),
             Type::Never,
@@ -747,7 +746,6 @@ fn type_display(ty: &Type) -> String {
         // The two built-in sums, read through their payloads, however the sum was
         // built.
         _ if crate::types::result_payloads(ty).is_some() => crate::sums::result().name.to_string(),
-        Type::Logger => "Logger".to_string(),
         _ if crate::types::option_payload(ty).is_some() => format!(
             "{}<{}>",
             crate::sums::option().name,

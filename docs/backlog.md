@@ -86,7 +86,6 @@ The rule the audit applies (Max, 2026-12-11): no special type, and no rule that 
 - The grammar names the types. `&('Stream' / 'Task' / 'Array' / 'SmallArray' / 'Map' / 'Option' / 'Result' / ... / 'Readonly') Constructor` and the `SmallArray` alternative with `SmallArrayNeedsCapacity` (`compiler/vyrn-syntax/vyrn.syntax`); `RedefinesBuiltinType` names `"Int64" | "Bool" | "Unit"` (`checker.rs`). `Readonly<T>` parses to `T` (`compiler/vyrn-frontend/src/parser.rs`) and goes. The general form is one rule, `TypeName ('<' TypeArg (',' TypeArg)* '>')?`, resolved against declarations.
 - SmallArray is an intrinsic. `Intrinsic::SmallArray`, 56 references outside tests. The general form is a std record over `Array<T, N>` and one primitive for an uninitialized place. Max decided on 2026-12-17 to rewrite the decision in `docs/decisions.md` that keeps it built in: SmallArray becomes a std type over const generics and inline arrays.
 - std/order and its element type are `Type` variants. `Type::Order` and `Type::Elem` (`ast.rs`); `order.rs` is 696 lines. Needs a design: orders as values of a std sum passed as const arguments is the candidate.
-- `Logger` is a `Type` variant. `Type::Logger` (`ast.rs`), 20 references. It becomes an `intrinsic type` in `std/log`, as the same rule of `docs/decisions.md` requires of every supplied type.
 - Two home tables. `prelude::TYPE_HOME_BUILT_FNS` beside `TYPE_HOME_FNS` (`prelude.rs`), and `impl Mappable for Validation<_>` still sits in `std/arrays.vyrn`. One table, and every impl in its type's home.
 - An array literal narrows to the growable Array. `fn growable` (`checker.rs`). The general form is a literal protocol, as `FromString` is for strings.
 - Three impl-key functions. `types::type_key`, `home_key` and `built_in_key` (`compiler/vyrn-frontend/src/types.rs`). Every type's key is its declaration's name.
@@ -111,7 +110,7 @@ Each of the three rewrites above (map keys, SIMD, SmallArray) has a speed or siz
 Slices 1 to 5, 7, 8, 11 and 12 have landed: `ConstInt`, `SmallArrayCapacity` and `SmallArrayCapacityType` are gone; `KindMismatch`, `ConstOutOfRange`, `InlineTooLarge`, the `Ctor*` refusals, `ValueArgNotName` and `ValueWriteBreaks` are rules (`compiler/vyrn-frontend/src/rules.rs`); `Mappable`, `Filterable`, `Zip`, `Chain` and `Traverse` are prelude protocols.
 
 - Slice 9, one home for value types. `core::check::Promise` (`compiler/vyrn-frontend/src/core/check.rs`) still judges a `let` clause apart from value types, and `Promise` has 21 references in 8 files. Delete the Promise path and the parameter-clause carrier, licensed by a byte-equal corpus diff, fnverdicts, whyproofs and canon.
-- Slice 10, the remaining `Type` variants. `Order`, `Elem` and `Logger` are still variants (see the generalize audit above). `SmallArrayNeedsCapacity` stays in the grammar (`vyrn.syntax`); the design replaces it with a kind refusal.
+- Slice 10, the remaining `Type` variants. `Order` and `Elem` are still variants (see the generalize audit above). `SmallArrayNeedsCapacity` stays in the grammar (`vyrn.syntax`); the design replaces it with a kind refusal.
 - Slice 6, the layout-relevant classification and the hidden argument: not checked. Shows open or closed only with a probe of a generic over `N` in wasm2wat.
 
 ## Decouple (`docs/design/decouple.md`)

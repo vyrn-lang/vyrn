@@ -144,7 +144,7 @@ pub fn owner_key(ty: &Type) -> Option<Cow<'static, str>> {
 
 /// The key a type's home is found by ([`crate::prelude::TYPE_HOMES`]): its
 /// [`type_key`], or the name of a vector or mask,
-/// `Logger`, `Stream`, `Array` or `Map`, which no impl keys on.
+/// `Stream`, `Array` or `Map`, which no impl keys on.
 pub fn home_key(ty: &Type) -> Option<std::borrow::Cow<'static, str>> {
     match built_in_key(ty) {
         Some(k) => Some(k.into()),
@@ -178,7 +178,6 @@ pub fn built_in_key(ty: &Type) -> Option<&'static str> {
         Type::Float32 => "Float32",
         Type::App(Head::Intrinsic(Intrinsic::Simd), _) => "Simd",
         Type::App(Head::Intrinsic(k @ (Intrinsic::Int | Intrinsic::UInt)), _) => k.key(),
-        Type::Logger => "Logger",
         Type::App(Head::Intrinsic(Intrinsic::Stream), _) => "Stream",
         Type::App(Head::Intrinsic(Intrinsic::Task), _) => "Task",
         Type::Enum(vs) => return crate::sums::of_variants(vs).map(|s| s.name),
@@ -3698,7 +3697,6 @@ mod struct_key_tests {
             Type::Omit(Box::new(Type::Named("R".into())), vec!["b".into()]),
             Type::Pick(Box::new(Type::Named("R".into())), vec!["a".into()]),
             Type::Partial(Box::new(Type::Named("R".into()))),
-            Type::Logger,
             Type::Never,
             Type::Err,
         ];
@@ -4169,7 +4167,6 @@ pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Bound>) {
         | Type::Named(_)
         | Type::Literal(_)
         | Type::Union(_)
-        | Type::Logger
         | Type::Never
         | Type::Order(_)
         | Type::Err => {}

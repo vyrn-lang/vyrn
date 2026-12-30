@@ -3572,7 +3572,6 @@ impl<'a> Build<'a> {
             "Prop" => Type::PROP,
             "String" => Type::string(),
             "Unit" => Type::Unit,
-            "Logger" => Type::Logger,
             // `Stream<T>`: linear, disposed exactly once; movecheck checks it.
             "Stream" => Type::stream(one(self)),
             "Task" => Type::task(one(self)),

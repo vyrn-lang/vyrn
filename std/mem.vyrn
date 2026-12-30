@@ -83,6 +83,10 @@ export intrinsic fn store64At(base: Int32, part: String, v: UInt64) effects trap
 /// the table's order, the interned text before it and after it, two `Int32`s.
 export intrinsic fn ioTable() -> Int32
 
+/// The descriptor that log lines go to: 1 or 2, or the one opened for the file
+/// a `logging` block names.
+export intrinsic fn logFd() -> Int32
+
 /// The address of the UTF-8 DFA table `utf8Valid` walks.
 export intrinsic fn utf8Table() -> Int32
 

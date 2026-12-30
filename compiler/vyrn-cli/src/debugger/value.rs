@@ -195,7 +195,6 @@ impl View<'_> {
                 Type::Fn(..) | Type::Lazy(_) => out.push_str("<function>"),
                 Type::App(Head::Intrinsic(Intrinsic::Task), _) => out.push_str("<task>"),
                 Type::App(Head::Intrinsic(Intrinsic::Stream), _) => out.push_str("<stream>"),
-                Type::Logger => out.push_str("<logger>"),
                 _ => return Err(Unreadable),
             },
         }

@@ -903,13 +903,6 @@ fn value_boxes_string_and_int_distinctly() {
 }
 
 #[test]
-fn log_level_requires_a_logger() {
-    // Calling a level on a non-Logger is rejected.
-    let src = "fn main() -> Int64 { info(\"notalogger\", \"x\"); return 0; }";
-    assert!(run(src).is_err());
-}
-
-#[test]
 fn invalid_log_level_is_rejected() {
     let src = "logging { level: loud } fn main() -> Int64 { return 0; }";
     assert!(run(src).unwrap_err().contains("log level"));

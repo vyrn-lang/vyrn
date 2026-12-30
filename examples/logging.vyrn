@@ -1,6 +1,7 @@
 // A leveled console logger with a threshold.
 
 import { print } from "std/io"
+import { logger } from "std/log"
 
 logging { level: debug, sink: stderr }
 

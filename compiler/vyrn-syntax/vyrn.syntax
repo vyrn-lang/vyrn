@@ -386,7 +386,7 @@ NamedType = Primitive
 Primitive = 'Int64' / 'Int8' / 'Int16' / 'Int32' / 'UInt8' / 'UInt16' / 'UInt32' / 'UInt64'
           / 'Float64' / 'Float32'
           / 'Prop'
-          / 'Bool' / 'String' / 'Unit' / 'Logger'
+          / 'Bool' / 'String' / 'Unit'
 Constructor = 'Stream' '<' Type Close
             / 'Task' '<' Type Close
             / 'Array' '<' Type (',' TypeArg)? Close

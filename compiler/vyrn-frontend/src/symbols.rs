@@ -4450,7 +4450,7 @@ fn mods_default_lib() -> SemMods {
 }
 
 /// A built-in method or function the checker handles inline, such as
-/// `Array.push` or `Logger.info`: a [`crate::prelude::Builtin`] row with hover
+/// `Array.push`: a [`crate::prelude::Builtin`] row with hover
 /// text, named by its method spelling. It has no definition site.
 #[derive(Clone)]
 struct BuiltinMethod {

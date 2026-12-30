@@ -361,8 +361,8 @@ fn refusal(e: Option<Effect>, name: &str) -> String {
         }
         Some(Effect::Process) => "runs programs or takes signals".to_string(),
         Some(Effect::Extern) => format!("calls the extern `{name}`"),
-        // Name the word the source wrote: `@info` is the sugar's internal spelling of
-        // `log.info(..)`, and no source can lex it.
+        // Name the word the source wrote: `@push` is the sugar's internal spelling of
+        // `xs.push(..)`, and no source can lex it.
         _ => format!("calls `{}`", crate::prelude::method_surface(name)),
     }
 }
@@ -533,14 +533,6 @@ mod tests {
         // One effect, one cell: `writeStdout` is refused with the rest.
         for n in ["writeStdout"] {
             assert_eq!(gen_refusal(n).as_deref(), Some(&*format!("calls `{n}`")));
-        }
-        // A log level is keyed by its call-site spelling, and the reason names the
-        // word the program wrote.
-        for n in ["trace", "error"] {
-            assert_eq!(
-                gen_refusal(&format!("@{n}")).as_deref(),
-                Some(&*format!("calls `{n}`"))
-            );
         }
         // A host-boundary spelling is no atom: its declaration decides.
         assert!(gen_allows("hostRandomSeed"));

@@ -430,7 +430,6 @@ impl<'a> Sigs<'a> {
 pub const RESERVED: &[&str] = &[
     "print",
     "match",
-    "logger",
     "bytes",
     "args",
     "readLine",
@@ -447,8 +446,6 @@ pub const RESERVED: &[&str] = &[
     "appPath",
     "moduleInterface",
     "moduleCode",
-    // The log levels (`info`, ...) are not reserved: the sugar carries `@info`
-    // (see `crate::prelude::Builtin::method`).
     "value",
     "schemaOf",
     "contractOf",

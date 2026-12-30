@@ -1494,7 +1494,7 @@ The declaration is what the program trusts, so it is never exported: one module 
 
 ### Logging
 
-`logger(name)` returns a logger, and `log.trace`, `log.debug`, `log.info`, `log.warn` and `log.error` write `[LEVEL] name: message` to standard error. `log.with("user", id)` is a logger that ends each line with ` user=42`, and a value with a space, a quote or a control character is written in quotes with its escapes, so it cannot forge a field or a line. Fields add up: `let request = log.with("request", n)` serves a whole request. The root module may configure the threshold and the sink:
+`logger(name)` of `std/log` returns a logger, and `log.trace`, `log.debug`, `log.info`, `log.warn` and `log.error` write `[LEVEL] name: message` to standard error. `log.with("user", id)` is a logger that ends each line with ` user=42`, and a value with a space, a quote or a control character is written in quotes with its escapes, so it cannot forge a field or a line. Fields add up: `let request = log.with("request", n)` serves a whole request. The root module may configure the threshold and the sink:
 
 ```vyrn
 logging { level: debug, sink: stderr }

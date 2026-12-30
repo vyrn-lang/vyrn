@@ -1047,17 +1047,6 @@ fn table() -> Vec<Builtin> {
     // A function of `Simd`, which the checker types from the vector's own type.
     let vector = |n| b(n).spec(Spec::Lanes);
     let code = || Type::Named("Code".into());
-    let level = |name| {
-        b(name)
-            .sig(row(
-                name,
-                &[],
-                &[("l", Read, Type::Logger), ("m", Read, str_())],
-                Unit,
-                &[],
-            ))
-            .effect(WriteOutput)
-    };
     let mut rows = vec![
         // The pushed value goes into the array. The receiver is `read` because
         // `push` rebuilds the array rather than mutating it (see [`rebuilds`]).
@@ -1197,9 +1186,6 @@ fn table() -> Vec<Builtin> {
         b("close")
             .sig(row("close", &["T"], &[("s", Consume, stm(t()))], Unit, &[])),
     ];
-    // A seeded row is matched by name, so the unlexable `@info` keeps a user
-    // `fn info(..)` from inheriting the log contract.
-    rows.extend(crate::ast::LOG_LEVELS.iter().map(|&l| level(l)));
     rows.extend([
         // A deep copy of an owned heap value. Completion offers it where the
         // type owns heap by its shape; on a scalar it is the identity.
@@ -1308,9 +1294,6 @@ fn table() -> Vec<Builtin> {
             .indexes(Indexes::Bytes)
             .home("std/strings")
             .hover("stringOf(s, start, end) -> Option<String> \u{2014} the bytes of `s` from `start` to `end` as a String, `None` where either falls on a continuation byte; only `std/strings` may call it, and `s.slice(start, end)` is the one to call"),
-        b("logger")
-            .sig(row("logger", &[], &[("name", Read, str_())], Type::Logger, &[]))
-            .spec(Spec::Logs),
         // The stamped form: the site is a literal the loader wrote, which no
         // user can spell because `@panicAt` does not lex. A desugar writes it
         // with the message alone, for the loader to stamp.
@@ -1984,6 +1967,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             routed("env$env", "runtime$envV", None),
             routed("crypto$randomBytes", "runtime$randomBytesV", None),
             routed("printError", "runtime$printErrorV", None),
+            routed("logText", "runtime$logTextV", None),
             routed("fs$writeFile", "runtime$writeFileV", None),
             routed("fs$writeFileBytes", "runtime$writeFileBytesV", None),
             routed("fs$appendFile", "runtime$appendFileV", None),
@@ -2237,11 +2221,6 @@ pub enum Spec {
     /// call releases it (`close`), or boxes it and answers the box's address
     /// (`boxStream`).
     Effect(Type),
-    /// The logging facade. `logger(name)` hands its String back as the
-    /// `Logger`. A level takes a `Logger` and a message and writes the line,
-    /// or nothing below the build's threshold; both operands are evaluated
-    /// either way.
-    Logs,
     /// The head of a `for` over a stream: advances the receiver in place and
     /// answers whether an element came. A read of the stream at the call's
     /// own name is that element.
@@ -2496,7 +2475,6 @@ mod tests {
         let recv = f.params.first()?;
         Some(match (&recv.ty, recv.capability) {
             (t, _) if crate::vector::of(t).is_some() => Spec::Lanes,
-            (Type::Logger, _) => Spec::Logs,
             (_, Capability::Consume) => Spec::Effect(f.ret.clone()),
             (t, _) if t.is_scalar() && f.params.len() == 1 && f.ret == *t => {
                 Spec::Unary(owners.to_vec())
@@ -2545,7 +2523,6 @@ mod tests {
     fn spec_code(s: &Spec) -> String {
         match s {
             Spec::Lanes => "Spec::Lanes".into(),
-            Spec::Logs => "Spec::Logs".into(),
             Spec::Removes => "Spec::Removes".into(),
             Spec::Rebuilds => "Spec::Rebuilds".into(),
             Spec::Finds => "Spec::Finds".into(),

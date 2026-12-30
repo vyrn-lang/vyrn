@@ -135,7 +135,6 @@ fn sections() -> Vec<Section> {
         sec("fn is_extern", Mapping, Neither),
         sec("fn print_value", Builtin, Neither),
         sec("fn core_mem", Mapping, Neither),
-        sec("fn log_write", Builtin, Neither),
         sec("fn out_ptr", Builtin, Neither),
         sec("fn emit_call_with", Mapping, Core),
         sec("fn length_of", Builtin, Neither),

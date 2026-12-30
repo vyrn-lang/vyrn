@@ -50,7 +50,9 @@ cli	cliValue
 cli	cliIssues
 cli	wantsHelp
 cli	cliMissing
-cli	cliNotNumber
+cli	cliRead
+cli	cliFree
+cli	cliRefusedFree
 cli	cliRefused
 cli	cliUnexpected
 cli	cli
@@ -58,6 +60,8 @@ code	join
 code	arm
 code	ifChain
 code	ifChainOr
+code	isIntegerKind
+code	isFloatKind
 codecs	hexEncode
 codecs	hexEncodeBytes
 codecs	hexDecode
@@ -356,14 +360,8 @@ jsondec	skipMember
 jsondec	tagAt
 jsondec	takeIssues
 jsondec	putIssues
-jsondec	dStr
-jsondec	dBool
-jsondec	dInt64
+jsondec	scalar
 jsondec	dIntKey
-jsondec	dIntRange
-jsondec	dUIntMax
-jsondec	dFloat64
-jsondec	dFloat32
 jsondec	jsonDecoders
 jsonread	jsonReader
 jsonread	jsonRefused
@@ -399,11 +397,9 @@ kernels	reduceRuns
 kernels	reduceEnd
 live	sse
 live	ws
-log	Logger.trace
-log	Logger.debug
-log	Logger.info
-log	Logger.warn
-log	Logger.error
+log	logLevel
+log	logText
+log	logger
 logic	append
 logic	reverse
 map	Map.remove	-> !self.has(k)	-> forall j: K, j != k ==> (self.has(j) == old(self).has(j))
@@ -476,6 +472,7 @@ mem	load64At
 mem	store32At
 mem	store64At
 mem	ioTable
+mem	logFd
 mem	utf8Table
 mem	trap
 mem	fdWrite
@@ -663,6 +660,7 @@ runtime	strOf
 runtime	writeAll
 runtime	printStr
 runtime	printErrorV
+runtime	logTextV
 runtime	envGet
 runtime	exitV
 runtime	exited
@@ -937,6 +935,7 @@ ui	uiErrorPayload
 ui	uiDataResponse
 ui	uiDataMiss
 ui	uiErrorResponseOf
+ui	uiParam
 ui	pagesStatic
 ui	pagesStaticWith
 ui	pages

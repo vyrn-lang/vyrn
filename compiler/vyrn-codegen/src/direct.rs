@@ -3193,6 +3193,15 @@ fn mem_ins(
         "fullRegion" => I::Throw(0),
         "site" if cx.profile => return Some(crate::paths::made(SITE)),
         "site" => return Some((vec![], vec![I::Drop, I::I32Const(0)])),
+        "logLevel" => I::I64Const(cx.log_level as i64),
+        // WASI's stdout (1) or stderr (2), or the descriptor `_start` opened for a file sink.
+        "logFd" => match (cx.log_fd, &cx.log_sink) {
+            (Some(at), _) => {
+                return Some((vec![I::I32Const(at as i32)], vec![I::I32Load(word())]));
+            }
+            (None, LogSink::Stdout) => I::I32Const(1),
+            (None, _) => I::I32Const(2),
+        },
         "ioTable" => I::I32Const(rt.io as i32),
         "utf8Table" => I::I32Const(rt.utf8d as i32),
         // The runtime reads WASI's clock and random calls and honours `VYRN_FIXED_TIME` and
@@ -7058,66 +7067,6 @@ impl<'p> Fn_<'_, 'p> {
             b.ins(i);
         }
         Ok(decl.ret.clone())
-    }
-
-    /// Writes one log line, `[LEVEL] name: message\n`, to the configured descriptor, with
-    /// `name` and `message` on the stack. Only a call whose level clears the threshold gets
-    /// here. Five `write_all`s avoid allocating a joined string.
-    fn log_write(
-        &mut self,
-        m: &mut Log,
-        b: &mut Frame,
-        level: &str,
-        line: usize,
-    ) -> Result<(), String> {
-        let prefix = format!("[{}] ", level.trim_start_matches('@').to_uppercase());
-        let (at, plen) = (m.intern_bytes(&prefix), prefix.len() as i32);
-        let colon = m.intern_bytes(": ");
-        let nl = m.intern_bytes("\n");
-        let (name, msg) = (
-            self.scratch(b, ValType::I32, 7),
-            self.scratch(b, ValType::I32, 8),
-        );
-        b.ins(&Instruction::LocalSet(msg));
-        b.ins(&Instruction::LocalSet(name));
-        let write_all = self.cx.rt.write_all;
-        // WASI's stdout (1) or stderr (2), or the descriptor `_start` opened for a file sink.
-        let fd = |b: &mut Frame| match self.cx.log_fd {
-            Some(at) => {
-                b.ins(&Instruction::I32Const(at as i32));
-                b.ins(&Instruction::I32Load(word()));
-            }
-            None => {
-                b.ins(&Instruction::I32Const(match self.cx.log_sink {
-                    LogSink::Stdout => 1,
-                    _ => 2,
-                }));
-            }
-        };
-        if self.cx.log_fd.is_none() && matches!(self.cx.log_sink, LogSink::File(_)) {
-            return internal("a `file(..)` log sink with no descriptor", line);
-        }
-        let konst = |b: &mut Frame, p: Hole, n: i32| {
-            fd(b);
-            b.hole(p.0)
-                .ins(&Instruction::I32Const(n))
-                .ins(&Instruction::Call(write_all))
-                .ins(&Instruction::Drop);
-        };
-        konst(b, at, plen);
-        let string = |b: &mut Frame, l: u32| {
-            fd(b);
-            b.ins(&Instruction::LocalGet(l));
-            str_bytes(b);
-            b.ins(&Instruction::LocalGet(l));
-            str_len32(b);
-            b.ins(&Instruction::Call(write_all)).ins(&Instruction::Drop);
-        };
-        string(b, name);
-        konst(b, colon, 2);
-        string(b, msg);
-        konst(b, nl, 1);
-        Ok(())
     }
 
     /// Pushes the out-pointer for an aggregate result before the arguments; `None` for a
@@ -11562,36 +11511,6 @@ impl<'p> Fn_<'_, 'p> {
         Ok(Type::Unit)
     }
 
-    /// The builtins [`Spec::Logs`] names.
-    ///
-    /// A `Logger` is its name string, so `logger(name)` is the identity. A level call
-    /// evaluates both operands whatever the threshold, as the interpreter does.
-    /// Below the compile-time threshold it emits no write, so a disabled site costs nothing.
-    fn logs(
-        &mut self,
-        m: &mut Log,
-        b: &mut Frame,
-        name: &str,
-        args: &[(Val, Capability)],
-        line: usize,
-    ) -> Result<Type, String> {
-        if name == "logger" {
-            self.core_arg(m, b, name, args, 0, Some(&Type::string()), line)?;
-            return Ok(Type::Logger);
-        }
-        self.core_arg(m, b, name, args, 0, Some(&Type::Logger), line)?;
-        self.core_arg(m, b, name, args, 1, Some(&Type::string()), line)?;
-        if log_internal(name).unwrap_or(0) < self.cx.log_level {
-            // Below the threshold: the two values are the only thing this
-            // site leaves behind, and `Unit` means nobody consumes them.
-            b.ins(&Instruction::Drop);
-            b.ins(&Instruction::Drop);
-        } else {
-            self.log_write(m, b, name, line)?;
-        }
-        Ok(Type::Unit)
-    }
-
     /// A SIMD builtin: a lane constructor, a lane read or write, a mask reduction, or a load or store of consecutive
     /// array elements. The vector operand's own type chooses the opcode.
     fn lanes(
@@ -14772,8 +14691,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(Spec::Tasks | Spec::Blocks | Spec::Kernels(_) | Spec::Away(_)) => at
                     .clone()
                     .ok_or_else(|| defect("a block the checker did not type", line)),
-                Some(Spec::Logs) if callee == "logger" => Ok(Type::Logger),
-                Some(Spec::Logs) => Ok(Type::Unit),
                 // [`Fn_::lanes`] types a lane builtin as it emits; the row carries the
                 // checker's type for the site.
                 Some(Spec::Lanes) => at
@@ -15705,9 +15622,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     return unsupported(&format!("`{callee}` with {} operands", args.len()), line);
                 }
                 return self.effect(m, b, callee, args, line);
-            }
-            Some(Spec::Logs) => {
-                return self.logs(m, b, callee, args, line);
             }
             // A pull binds two names, and [`Fn_::core_stmts`] emits it.
             Some(Spec::Pulls) => return internal("a pull apart from its loop head", line),
@@ -19122,7 +19036,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 | Spec::DeviceTurns(_)
                 | Spec::Away(_)
                 | Spec::Claims
-                | Spec::Logs
                 | Spec::Traps(_),
             ) => true,
             // A build into a slot is an aggregate call ([`Fn_::core_agg_call`]); one that

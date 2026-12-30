@@ -9,9 +9,10 @@ order: 6
 
 [logging](../../guide/logging.vyrn)
 
-1. `logging {` Sets the lowest level that is written, and where. It belongs in the file that is run or built, and applies to all modules.
-2. `logger("billing")` The name appears in each line.
-3. `log.debug` Below `info`, and removed at compile time.
+1. `import { logger }` The function that names a source of log lines.
+2. `logging {` Sets the lowest level that is written, and where. It belongs in the file that is run or built, and applies to all modules.
+3. `logger("billing")` The name appears in each line.
+4. `log.debug` Below `info`, so nothing is written.
 
 ```console
 $ vyrn run site/guide/logging.vyrn

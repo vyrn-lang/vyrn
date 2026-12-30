@@ -928,20 +928,12 @@ pub fn is_gen_handle(name: &str) -> bool {
     matches!(name, "Code" | "Name")
 }
 
-/// The five log levels, lowest first, in the spelling a call carries: the sugar
-/// turns `log.info(m)` into `@info(log, m)`. The index is the ordinal a
-/// `logging` block compares against. The words are not reserved: a module that
-/// declares or imports `info` gets the word back.
-pub const LOG_LEVELS: [&str; 5] = ["@trace", "@debug", "@info", "@warn", "@error"];
+/// The five words a `logging` block's `level` takes, lowest first. The index is the
+/// number `std/log`'s `logLevel()` gives.
+pub const LOG_LEVELS: [&str; 5] = ["trace", "debug", "info", "warn", "error"];
 
 /// Returns the ordinal of a log-level name, or `None` for an unknown name.
 pub fn log_level_ordinal(name: &str) -> Option<usize> {
-    LOG_LEVELS.iter().position(|l| l[1..] == *name)
-}
-
-/// Returns the ordinal of a log call's internal spelling (`@info` is 2), or
-/// `None` for any other call name.
-pub fn log_internal(name: &str) -> Option<usize> {
     LOG_LEVELS.iter().position(|l| *l == name)
 }
 
@@ -2350,9 +2342,6 @@ pub enum Type {
     /// in the body as `O` is. A substitution that makes `O` an order makes
     /// it the order's element type ([`crate::types::substitute`]).
     Elem(Box<Type>),
-    /// A handle from `logger(name)` that the five level methods are called on.
-    /// Lowers to a `ptr` to its name.
-    Logger,
     /// `fn(T, U) -> R`, a function value type.
     Fn(Vec<Type>, Box<Type>),
     /// A deferred record field, `body: lazy String`, legal in field position
@@ -2961,7 +2950,6 @@ macro_rules! children {
             | Type::Named(_)
             | Type::Literal(_)
             | Type::Param(_)
-            | Type::Logger
             | Type::Never
             | Type::Err => ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [None, None]),
         };
@@ -3234,8 +3222,8 @@ impl Type {
     /// and [`crate::codec`] that every variant has one wire verdict.
     pub const VARIANTS: &'static [&'static str] = &[
         "Int", "IntN", "Float", "Float32", "Bool", "Unit", "Named", "Literal", "Union", "Record",
-        "Omit", "Pick", "Merge", "Partial", "Enum", "Param", "App", "Order", "Elem", "Logger",
-        "Fn", "Lazy", "Never", "Err",
+        "Omit", "Pick", "Merge", "Partial", "Enum", "Param", "App", "Order", "Elem", "Fn",
+        "Lazy", "Never", "Err",
     ];
 
     /// Returns the variant's name. The `match` fails to compile when a variant
@@ -3261,7 +3249,6 @@ impl Type {
             Type::App(..) => "App",
             Type::Order(_) => "Order",
             Type::Elem(_) => "Elem",
-            Type::Logger => "Logger",
             Type::Fn(..) => "Fn",
             Type::Lazy(_) => "Lazy",
             Type::Never => "Never",
@@ -3403,7 +3390,6 @@ impl<'a> std::fmt::Display for Said<'a> {
                 }
                 f.write_str(">")
             }
-            Type::Logger => write!(f, "Logger"),
             Type::Fn(params, ret) => {
                 let ps: Vec<String> = params.iter().map(|p| say(p).to_string()).collect();
                 write!(f, "fn({})", ps.join(", "))?;

@@ -1,37 +1,75 @@
-/// The home of `Logger`, the handle `logger(name)` gives: its levels, which the
-/// machine supplies, and `with`, which adds fields to each line. A level writes
-/// the line, or nothing below the build's threshold; both operands are
-/// evaluated either way.
+/// Log lines with a name and a level: `logger("api").info("ready")` writes
+/// `[INFO] api: ready`, or nothing if the program's `logging` block asks for a
+/// higher level. Both operands are evaluated either way.
 
 import { stringFromBytes } from "std/text"
 
+/// The level of the program's `logging` block, from 0 for trace to 4 for error.
+/// A constant of the build.
+intrinsic fn logLevel() -> Int64
+
+/// Writes `text` to the sink of the program's `logging` block.
+intrinsic fn logText(text: String) effects writeOutput
+
 /// A named source of log lines.
-export intrinsic type Logger
+export type Logger = { name: String }
 
-impl Logger {
-    /// Writes `m` at the trace level.
-    intrinsic fn trace(self, m: String)
-
-    /// Writes `m` at the debug level.
-    intrinsic fn debug(self, m: String)
-
-    /// Writes `m` at the info level.
-    intrinsic fn info(self, m: String)
-
-    /// Writes `m` at the warn level.
-    intrinsic fn warn(self, m: String)
-
-    /// Writes `m` at the error level.
-    intrinsic fn error(self, m: String)
+/// The source of log lines `name` names.
+export fn logger(name: consume String) -> Logger {
+    return Logger { name: name }
 }
 
 impl Logger {
+    /// Writes `m` at the trace level.
+    fn trace(self, m: String) {
+        if logLevel() <= 0 {
+            line("[TRACE] ", self.name, m)
+        }
+    }
+
+    /// Writes `m` at the debug level.
+    fn debug(self, m: String) {
+        if logLevel() <= 1 {
+            line("[DEBUG] ", self.name, m)
+        }
+    }
+
+    /// Writes `m` at the info level.
+    fn info(self, m: String) {
+        if logLevel() <= 2 {
+            line("[INFO] ", self.name, m)
+        }
+    }
+
+    /// Writes `m` at the warn level.
+    fn warn(self, m: String) {
+        if logLevel() <= 3 {
+            line("[WARN] ", self.name, m)
+        }
+    }
+
+    /// Writes `m` at the error level.
+    fn error(self, m: String) {
+        if logLevel() <= 4 {
+            line("[ERROR] ", self.name, m)
+        }
+    }
+
     /// A logger that ends each line with ` key=value`:
     /// `log.with("user", 42).info("signed in")` writes
     /// `[INFO] api: signed in user=42`.
     fn with<V: Show>(self, key: String, value: V) -> FieldLogger {
-        return FieldLogger { to: self, fields: fieldText(key, value.toString()) }
+        return FieldLogger { to: self.copy(), fields: fieldText(key, value.toString()) }
     }
+}
+
+/// One line, in parts: a joined string would be an allocation for each line.
+fn line(level: String, name: String, m: String) {
+    logText(level)
+    logText(name)
+    logText(": ")
+    logText(m)
+    logText("\n")
 }
 
 /// A logger and the fields its lines end with, as logfmt writes them: a value
@@ -42,7 +80,7 @@ export type FieldLogger = { to: Logger, fields: String }
 impl FieldLogger {
     /// This logger with one more field after those it has.
     fn with<V: Show>(self, key: String, value: V) -> FieldLogger {
-        return FieldLogger { to: self.to, fields: self.fields + fieldText(key, value.toString()) }
+        return FieldLogger { to: self.to.copy(), fields: self.fields + fieldText(key, value.toString()) }
     }
 
     fn trace(self, m: String) {

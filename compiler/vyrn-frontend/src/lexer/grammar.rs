@@ -445,7 +445,6 @@ pub const CONTEXTUAL: &[&str] = &[
     "Bool",
     "String",
     "Unit",
-    "Logger",
     "lazy",
     "parallel",
     "await",
