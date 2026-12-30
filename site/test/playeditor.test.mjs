@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { asset } from "./out.mjs";
 import { instantiatePlay } from "../public/play-wasm.js";
 import { EDITS, pairAt, typed } from "../public/play-keys.js";
 import { matchesIn, patternOf, replacements } from "../public/play-find.js";
 import { apply } from "../public/play-text.js";
 
-const play = await instantiatePlay(await readFile(fileURLToPath(new URL("../../out/play.wasm", import.meta.url))));
+const play = await instantiatePlay(await readFile(asset("play.wasm")));
 const language = play.files({ files: { "a.vyrn": "" } }).files["a.vyrn"].editing;
 
 // `|` is the caret, and two of them hold the selection.

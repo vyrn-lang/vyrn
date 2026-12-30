@@ -91,3 +91,11 @@ export function showWhy(pane, why, pick) {
     }
   }
 }
+
+// Brings the rows of `line` in the pane into view and marks them.
+export function showRows(pane, line) {
+  const rows = [...pane.querySelectorAll(".whyrow:not(.head)")];
+  const here = rows.filter((row) => Number(row.firstChild.textContent) === line);
+  for (const row of rows) row.classList.toggle("on", here.includes(row));
+  here[0]?.scrollIntoView({ block: "start" });
+}

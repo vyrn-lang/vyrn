@@ -45,7 +45,7 @@ An address that moved: a reader of `from` is sent to the page `to`.
 ## StaticSite
 
 ```vyrn
-type StaticSite = { route: fn(Request) -> Response, paths: Array<String>, origin: Option<String>, files: Array<StaticFile>, moved: Array<Moved>, stateful: Array<String> }
+type StaticSite = { route: fn(Request) -> Response, paths: Array<String>, origin: Option<String>, files: Array<StaticFile>, assets: Array<StaticFile>, moved: Array<Moved>, stateful: Array<String> }
 ```
 
 What [`writeStatic`](#writestatic) writes.

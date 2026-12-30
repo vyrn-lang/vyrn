@@ -17,7 +17,7 @@ use vyrn_frontend::core::{
 };
 use vyrn_frontend::trap::Rule;
 
-use vyrn_frontend::symbols::{ContractNote, CostItem, CostLine, FnCost};
+use vyrn_frontend::symbols::{CheckProof, ContractNote, CostItem, CostLine, FnCost, Ground};
 
 use crate::elide::Proof;
 use crate::facts::{Premise, Src};
@@ -60,6 +60,8 @@ pub enum Kind {
         refused: bool,
         /// A kept check's reason in source terms; empty when no pass gave one.
         why: String,
+        /// The reason as a hover says it.
+        brief: Brief,
     },
     /// A call into a function outside the root file whose effect set holds
     /// `alloc`. Its blocks count at this line: the callee, and its file.
@@ -84,6 +86,13 @@ pub enum Kind {
     /// A call whose kernel reads an array no device holds ([`crate::sends`]), so each run copies
     /// it there: the array's name.
     Sends(String),
+}
+
+/// Why a check stays, in one line, and the clause that would remove it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Brief {
+    pub why: String,
+    pub fix: Option<String>,
 }
 
 /// What a fact does, in the order a reader asks: what is copied, what is
@@ -218,6 +227,7 @@ pub fn facts(program: &Program, body: &Body, world: &World, erased: &Erased) -> 
 /// with no source line (line 0) costs nothing. `erased` is the program's
 /// [`crate::verdict::erased`].
 pub fn row(s: &St, body: &Body, world: &World, erased: &Erased) -> Option<(u32, Kind)> {
+    let named = |f: FnId| Some(world.fn_rows().get(f.index())?.name.as_str());
     let (line, kind) = match s {
         St::Let(n, rhs) => (
             body.names[n.index()].line,
@@ -249,10 +259,12 @@ pub fn row(s: &St, body: &Body, world: &World, erased: &Erased) -> Option<(u32, 
                 kept: c.runs(),
                 refused: c.runs() && world.proves(body),
                 why: match c.runs() {
-                    true => said(&c.why, body, &|f| {
-                        Some(world.fn_rows().get(f.index())?.name.as_str())
-                    }),
+                    true => said(&c.why, body, &named),
                     false => String::new(),
+                },
+                brief: match c.runs() {
+                    true => brief(&c.why, body, c.site.line, &named),
+                    false => Brief::default(),
                 },
             }),
         ),
@@ -337,11 +349,7 @@ pub(crate) fn guarded(guard: &Guard, rule: Raises) -> &'static str {
 /// function row. Empty for [`Why::Unsaid`].
 pub fn said<'n>(why: &Why, body: &Body, named: &dyn Fn(FnId) -> Option<&'n str>) -> String {
     let temp = |n: Name| body.names[n.index()].source.starts_with('@');
-    // A temporary reads `the value of line N`, which is no code.
-    let code = |n: Name| match temp(n) {
-        true => body.spoken(n).into_owned(),
-        false => format!("`{}`", body.spoken(n)),
-    };
+    let code = |n: Name| code(body, n);
     let needs = |goal: &Option<std::sync::Arc<str>>| match goal {
         Some(g) => format!("it needs {g}, and "),
         None => String::new(),
@@ -403,27 +411,10 @@ pub fn said<'n>(why: &Why, body: &Body, named: &dyn Fn(FnId) -> Option<&'n str>)
         ),
         Why::Unproved(goal) => format!("it needs {goal}, and the compiler cannot show that here"),
         Why::Wraps(n) => {
-            let sum = rows(&body.stmts).find_map(|(s, _)| match s {
-                St::Let(m, Rhs::Prim(Op::Bin(op @ (BinOp::Add | BinOp::Sub)), vs, _))
-                    if m == n && vs.len() == 2 =>
-                {
-                    let side = |v: &Val| match v {
-                        Val::Name(v) => body.names[v.index()]
-                            .path
-                            .clone()
-                            .unwrap_or_else(|| body.spoken(*v).into_owned()),
-                        Val::Lit(Lit::Int(k)) => k.to_string(),
-                        Val::Lit(_) => "a literal".into(),
-                    };
-                    let op = if *op == BinOp::Add { "+" } else { "-" };
-                    Some(format!("`{} {op} {}`", side(&vs[0]), side(&vs[1])))
-                }
-                _ => None,
-            });
             format!(
                 "the sum {} may wrap, and the compiler keeps no fact of a sum it cannot show \
                  stays within 2^62",
-                sum.unwrap_or_else(|| code(*n))
+                sum(*n, body)
             )
         }
         Why::Rule => "the compiler proves only `where` rules that state equal lengths".into(),
@@ -437,6 +428,100 @@ pub fn said<'n>(why: &Why, body: &Body, named: &dyn Fn(FnId) -> Option<&'n str>)
              is no such sum"
                 .into()
         }
+    }
+}
+
+/// `n` as code; a temporary reads `the value of line N`, which is none.
+fn code(body: &Body, n: Name) -> String {
+    match body.names[n.index()].source.starts_with('@') {
+        true => body.spoken(n).into_owned(),
+        false => format!("`{}`", body.spoken(n)),
+    }
+}
+
+/// The sum or difference bound to `n`, as code.
+fn sum(n: Name, body: &Body) -> String {
+    let sum = rows(&body.stmts).find_map(|(s, _)| match s {
+        St::Let(m, Rhs::Prim(Op::Bin(op @ (BinOp::Add | BinOp::Sub)), vs, _))
+            if *m == n && vs.len() == 2 =>
+        {
+            let side = |v: &Val| match v {
+                Val::Name(v) => body.names[v.index()]
+                    .path
+                    .clone()
+                    .unwrap_or_else(|| body.spoken(*v).into_owned()),
+                Val::Lit(Lit::Int(k)) => k.to_string(),
+                Val::Lit(_) => "a literal".into(),
+            };
+            let op = if *op == BinOp::Add { "+" } else { "-" };
+            Some(format!("`{} {op} {}`", side(&vs[0]), side(&vs[1])))
+        }
+        _ => None,
+    });
+    sum.unwrap_or_else(|| code(body, n))
+}
+
+/// `text` with each temporary of `line`, `the value of line N`, as `this
+/// value`: a hover stands at the expression that makes it.
+fn here(text: &str, line: usize) -> String {
+    let temp = format!("the value of line {line}");
+    let mut out = String::new();
+    let mut parts = text.split(&temp).peekable();
+    while let Some(part) = parts.next() {
+        out += part;
+        if let Some(next) = parts.peek() {
+            // `line 4` is no part of `line 44`.
+            out += match next.starts_with(|c: char| c.is_ascii_digit()) {
+                true => &temp,
+                false => "this value",
+            };
+        }
+    }
+    out
+}
+
+/// [`said`] in one line, for a hover on the check at `line`: the goal the
+/// compiler cannot show, or what hides it where the reason has no goal.
+pub fn brief<'n>(
+    why: &Why,
+    body: &Body,
+    line: usize,
+    named: &dyn Fn(FnId) -> Option<&'n str>,
+) -> Brief {
+    let code = |n: Name| code(body, n);
+    let cannot = |goal: &str| format!("Can't prove {goal}");
+    let hidden = |by: String| format!("Can't prove it: {by}");
+    let mut fix = None;
+    let why = match why {
+        Why::Unsaid => String::new(),
+        Why::Callee(_, _, Some(goal)) | Why::Counter(_, Some(goal)) | Why::Unproved(goal) => {
+            cannot(goal)
+        }
+        Why::Caller(n, goal, clause) => {
+            fix = (clause.as_ref()).map(|c| format!("add `where {c}` to {}", code(*n)));
+            cannot(goal)
+        }
+        Why::Input(n) => hidden(format!("{} comes from input", code(*n))),
+        Why::Callee(n, f, None) => match f.and_then(named) {
+            Some(f) => hidden(format!(
+                "`{}` promises nothing about {}",
+                body.spelled(f),
+                code(*n)
+            )),
+            None => hidden(format!("nothing is known about {}", code(*n))),
+        },
+        Why::Counter(n, None) => hidden(format!("the loop changes {}", code(*n))),
+        Why::Resized(n) => hidden(format!("{} may change size in this loop", code(*n))),
+        Why::Place(Some(n)) => hidden(format!("{} is read from a field or an element", code(*n))),
+        Why::Place(None) => hidden("the array is read from a field or an element".into()),
+        Why::Wraps(n) => hidden(format!("{} may overflow", sum(*n, body))),
+        Why::Rule => hidden("only a `where` about equal lengths can be proved".into()),
+        Why::NoProof => hidden("the logic kernel has no proof of this function".into()),
+        Why::Nonlinear => hidden("only sums of names and lengths can be proved".into()),
+    };
+    Brief {
+        why: here(&why, line),
+        fix,
     }
 }
 
@@ -587,19 +672,75 @@ pub fn proof_lines(program: &Program, world: &World, body: &Body, proofs: &[Proo
     out
 }
 
-/// The proof of each check the compiler removes in the root file, by the
-/// check's line: its goal and premises as [`proof_lines`] prints them. It
+/// The proof of each check the compiler removes in the root file. It
 /// walks every root body once more with tags on, so the editor asks for it
 /// only on a hover, never on an edit.
-pub fn root_proofs(program: &Program, world: &World) -> Vec<(usize, String)> {
+pub fn root_proofs(program: &Program, world: &World) -> Vec<CheckProof> {
     let mut out = Vec::new();
     for (_, body) in root_frames(program, world) {
         for p in body.id.map(|f| world.proofs(f)).unwrap_or_default() {
-            let lines = proof_lines(program, world, body, std::slice::from_ref(&p));
-            out.push((p.site.line, lines.join("\n")));
+            let grounds = (p.tree.iter())
+                .filter(|l| l.named && !l.again)
+                .filter_map(|l| {
+                    let (words, line) = ground(program, world, body, l.src)?;
+                    Some(Ground {
+                        fact: match l.src.kind {
+                            Premise::Logic => String::new(),
+                            _ => l.fact.clone(),
+                        },
+                        words,
+                        line,
+                    })
+                });
+            out.push(CheckProof {
+                line: p.site.line,
+                span: p.span,
+                reached: p.goal.is_some(),
+                grounds: grounds.collect(),
+                text: proof_lines(program, world, body, std::slice::from_ref(&p)).join("\n"),
+            });
         }
     }
     out
+}
+
+/// What makes a fact of source `src` true, for a hover, and the line that
+/// says it: `None` for a step the prover derives from other facts, and for an
+/// axiom, which holds of every program.
+fn ground(
+    program: &Program,
+    world: &World,
+    body: &Body,
+    src: Src,
+) -> Option<(String, Option<usize>)> {
+    let code = |n: Name| format!("`{}`", body.spoken(n));
+    let callee = |f: Option<FnId>| match f.and_then(|f| world.fn_rows().get(f.index())) {
+        Some(r) => format!("`{}`", program.spellings.written(&r.name)),
+        None => "the function called".into(),
+    };
+    let (words, at) = match src.kind {
+        Premise::Clause(p) => (format!("the `where` on {}", code(p)), false),
+        Premise::Ensures(f) | Premise::Summary(f) => (format!("what {} returns,", callee(f)), true),
+        Premise::Test(_) => (String::new(), true),
+        Premise::Passed => ("checked on".into(), true),
+        Premise::Invariant => ("always true in this loop".into(), false),
+        Premise::Declared => ("stated by the loop on".into(), true),
+        // A later line may change the name, so the fact is true from that line and not of now.
+        Premise::Let(_) | Premise::Store => ("after".into(), true),
+        Premise::Type(n) => (format!("the type of {}", code(n)), false),
+        Premise::Builtin => ("follows from".into(), true),
+        Premise::Element(a) => (format!("true of every element of {}", code(a)), false),
+        Premise::Entry => ("true at every call of this function".into(), false),
+        Premise::Record(r) => (format!("always true of {}", code(r)), false),
+        Premise::Logic => ("proved from the whole function".into(), false),
+        Premise::Axiom
+        | Premise::Join
+        | Premise::Sum(_)
+        | Premise::Raised
+        | Premise::Moved
+        | Premise::Untraced => return None,
+    };
+    Some((words, at.then_some(src.line as usize)))
 }
 
 /// Where a premise comes from, over the names the body's source spells.
@@ -646,9 +787,17 @@ pub fn source(program: &Program, world: &World, body: &Body, src: Src) -> String
 pub struct CostRow {
     /// The deepest loop nest among the line's facts of this verb.
     pub depth: u32,
-    /// What it does: the noun (a type, a callee, a check's kind), the reason, and the span of
-    /// each time the line states the pair.
-    whats: Vec<(String, String, Vec<Span>)>,
+    whats: Vec<What>,
+}
+
+/// What a row does: the noun (a type, a callee, a check's kind), the reason, and the span of
+/// each time the line states the pair.
+#[derive(Debug, Clone)]
+struct What {
+    noun: String,
+    why: String,
+    brief: Brief,
+    at: Vec<Span>,
 }
 
 impl CostRow {
@@ -656,7 +805,7 @@ impl CostRow {
     /// `String x3`.
     fn nouns(&self, say: impl Fn(&str) -> String) -> Vec<String> {
         let mut counted: Vec<(&str, usize)> = Vec::new();
-        for (noun, _, at) in &self.whats {
+        for What { noun, at, .. } in &self.whats {
             match counted.iter_mut().find(|c| c.0 == noun) {
                 Some(c) => c.1 += at.len(),
                 None => counted.push((noun, at.len())),
@@ -725,20 +874,46 @@ impl CostRow {
             ),
         };
         (self.whats.iter())
-            .map(|(noun, why, at)| CostItem {
-                noun: say(noun),
-                reason: match why.is_empty() {
-                    true => String::new(),
-                    false => format!("{sep}{why}"),
+            .map(
+                |What {
+                     noun,
+                     why,
+                     brief,
+                     at,
+                 }| CostItem {
+                    brief: self.brief(verb, &say(noun), why, &brief.why),
+                    fix: match verb == Verb::Grows && self.depth > 0 {
+                        true => Some("`reserve` the room before the loop".into()),
+                        false => brief.fix.clone(),
+                    },
+                    noun: say(noun),
+                    reason: match why.is_empty() {
+                        true => String::new(),
+                        false => format!("{sep}{why}"),
+                    },
+                    spans: at.clone(),
                 },
-                spans: at.clone(),
-            })
+            )
             .collect()
+    }
+
+    /// A noun of the row as a hover's line under the title of `verb`, with its reason `why`.
+    /// `short` is a kept check's reason in one line.
+    fn brief(&self, verb: Verb, noun: &str, why: &str, short: &str) -> String {
+        match verb {
+            Verb::Proves => String::new(),
+            Verb::Keeps | Verb::Refuses if !short.is_empty() => short.to_string(),
+            Verb::Enters if why.starts_with("generated by") => format!("{noun}, {why}"),
+            Verb::Enters => format!("{noun} from {why}"),
+            Verb::Backtracks => "this pattern's time can grow exponentially".into(),
+            _ if why.is_empty() => noun.to_string(),
+            _ => format!("{noun}: {why}"),
+        }
     }
 
     /// How many facts the row joins.
     pub fn count(&self) -> usize {
-        self.whats.iter().map(|w| w.2.len()).sum()
+        self.whats.iter().map(|w| w.at.len()).sum()
     }
 
     /// The row in full, with code in backticks: what it does and why, for `why --cost`
@@ -818,13 +993,17 @@ pub fn table(
             };
             let row = shown.entry((f.line, verb)).or_default();
             row.depth = row.depth.max(f.depth);
-            match row
-                .whats
-                .iter_mut()
-                .find(|w| (&w.0, &w.1) == (&what.0, &what.1))
-            {
-                Some(w) => w.2.push(f.span),
-                None => row.whats.push((what.0, what.1, vec![f.span])),
+            match (row.whats.iter_mut()).find(|w| (&w.noun, &w.why) == (&what.0, &what.1)) {
+                Some(w) => w.at.push(f.span),
+                None => row.whats.push(What {
+                    noun: what.0,
+                    why: what.1,
+                    brief: match &f.kind {
+                        Kind::Check { brief, .. } => brief.clone(),
+                        _ => Brief::default(),
+                    },
+                    at: vec![f.span],
+                }),
             }
         }
         out.push((id, shown));
@@ -868,24 +1047,28 @@ pub fn fn_costs(program: &Program, world: &World) -> Vec<FnCost> {
 }
 
 /// The inferred contracts of the root file's functions and record types
-/// ([`World::contract_notes`], [`World::invariant_notes`]), each as one note.
+/// ([`World::contract_notes`], [`World::invariant_notes`]), each as the lens above it.
 pub fn contract_notes(program: &Program, world: &World) -> Vec<ContractNote> {
     let fns = (crate::verdict::table(program, world).into_iter()).flat_map(|v| {
         let f = &program.functions[v.id.index()];
-        (world.contract_notes(v.id).into_iter()).map(move |text| ContractNote {
-            name: f.name.to_string(),
-            line: Some(f.line),
-            text,
-        })
+        (world.contract_notes(v.id).into_iter())
+            .filter_map(|n| n.lens())
+            .map(move |text| ContractNote {
+                name: f.name.to_string(),
+                line: Some(f.line),
+                text,
+            })
     });
     let types = (program.type_decls.iter())
         .filter(|d| d.module.is_none())
         .flat_map(|d| {
-            (world.invariant_notes(&d.name).into_iter()).map(|text| ContractNote {
-                name: d.name.clone(),
-                line: None,
-                text,
-            })
+            (world.invariant_notes(&d.name).into_iter())
+                .filter_map(|n| n.lens())
+                .map(|text| ContractNote {
+                    name: d.name.clone(),
+                    line: None,
+                    text,
+                })
         });
     fns.chain(types).collect()
 }
