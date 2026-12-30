@@ -645,8 +645,9 @@ the window, so one constructor serves every width. A division, a call and a
 havoc are a `Forget` of what they write, then a `Suppose` of what is known of
 it. The types' windows, a callee's clause and the laws of the relations a body
 reads are supposed too: `oneWay` and `level` for an order's `before`, which
-never holds both ways and what it does not put after chains, and `inTurn` for
-`Then<A, B>`'s, which is `A`'s and then `B`'s among ties. The trusted part is
+never holds both ways and what it does not put after chains, `inTurn` for
+`Then<A, B>`'s, which is `A`'s and then `B`'s among ties, and `reverseOf` for
+`Desc<A>`'s, which is `A`'s with its operands turned round. The trusted part is
 the `Step`: that it does what the body does, and that each thing it supposes
 holds of every run.
 

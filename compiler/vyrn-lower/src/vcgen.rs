@@ -821,7 +821,8 @@ fn claim_of(
             .collect()
     };
     let long: Vec<_> = lengths.iter().filter_map(|x| rank(*x)).collect();
-    let typed = (wins(&typing.v), wins(&typing.a), &typing.o, &typing.t);
+    let orders = (&typing.o, &typing.t, &typing.d);
+    let typed = (wins(&typing.v), wins(&typing.a), orders);
     match said {
         Some(said) => format!("{:?}", (said, typed, long)),
         None => format!("{:?}", (ss, pre, post, r, typing, lengths)),

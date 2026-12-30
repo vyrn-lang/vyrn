@@ -37,6 +37,7 @@ use vyrn_frontend::core::check::{
 use vyrn_frontend::core::{
     rows, Arg, Body, Callee, Claims, Ctor, HeadTerm, Lit, Name, Op, Place, Rhs, St, Test, Use, Val,
 };
+use vyrn_frontend::order::Order;
 use vyrn_frontend::prelude::{self, is_length, ShapeMap};
 use vyrn_frontend::types::{substitute_bound, Bound};
 pub use vyrn_logic::ExprId;
@@ -449,6 +450,8 @@ pub struct Typing {
     pub o: Vec<usize>,
     /// `(t, (a, b))`: relation `t` is `a`, then `b` among `a`'s ties.
     pub t: Vec<(usize, (usize, usize))>,
+    /// `(t, a)`: relation `t` is `a` with its operands turned round.
+    pub d: Vec<(usize, usize)>,
 }
 
 /// The bounds of a value of any integer type.
@@ -540,6 +543,8 @@ pub struct Slots {
     /// `b` ([`Typing::t`]).
     orders: Vec<usize>,
     thens: Vec<(usize, (usize, usize))>,
+    /// Each `(t, a)` where order `t` is order `a` reversed ([`Typing::d`]).
+    turns: Vec<(usize, usize)>,
     /// How each relation compares two integers ([`compares`]).
     compares: Vec<Option<bool>>,
     /// Each name of a validated integer type, with what the type's rule
@@ -625,6 +630,31 @@ fn called(a: &Arms, sub: &HashMap<String, Bound>, out: &mut Vec<Rel>) {
     a.iter().for_each(|(_, t)| arm(t, sub, out));
 }
 
+/// The order whose `before` relation `r` is, `before` being its linked name.
+fn order_of(before: &str, r: &Rel) -> Option<Order> {
+    match &r.args[..] {
+        [Bound::Type(Type::Order(o))] if r.name == before => Some((**o).clone()),
+        [Bound::Type(Type::Param(p))] if r.name == before => Some(Order::param(p)),
+        _ => None,
+    }
+}
+
+/// Each `(t, a)` where relation `t` is the `before` of the reverse of the
+/// order `a` is of: `before<Desc<O>>(x, y)` is `before<O>(y, x)`. Of the two,
+/// `t` is the one whose first key runs descending.
+fn turns(before: Option<&str>, rels: &[Rel]) -> Vec<(usize, usize)> {
+    let order = |r: &Rel| order_of(before?, r);
+    let mut out = Vec::new();
+    for (t, r) in rels.iter().enumerate() {
+        let Some(o) = order(r).filter(|o| o.keys().first().is_some_and(|k| k.desc)) else {
+            continue;
+        };
+        let back = Some(Order::desc(o));
+        out.extend(rels.iter().position(|a| order(a) == back).map(|a| (t, a)));
+    }
+    out
+}
+
 /// The relations of `rels` that are orders, those of `before`, and each
 /// `(t, (a, b))` where order `t` refines order `a` by the order `b` of the
 /// keys past `a`'s: `before<t>` is `before<a>`, then `before<b>` among the
@@ -633,13 +663,7 @@ fn laws(before: Option<&str>, rels: &mut Vec<Rel>) -> (Vec<usize>, Vec<(usize, (
     let Some(before) = before else {
         return (Vec::new(), Vec::new());
     };
-    let order = |r: &Rel| match &r.args[..] {
-        [Bound::Type(Type::Order(o))] if r.name == before => Some((**o).clone()),
-        [Bound::Type(Type::Param(p))] if r.name == before => {
-            Some(vyrn_frontend::order::Order::param(p))
-        }
-        _ => None,
-    };
+    let order = |r: &Rel| order_of(before, r);
     let orders: Vec<usize> = (rels.iter().enumerate())
         .filter(|(_, r)| r.name == before)
         .map(|(k, _)| k)
@@ -939,6 +963,8 @@ impl Slots {
             })
             .collect();
         orders.retain(|k| compares[*k].is_none());
+        let mut turns = turns(body.before.as_deref(), &rels);
+        turns.retain(|(t, a)| compares[*t].is_none() && compares[*a].is_none());
         let words = body.names.iter().map(|n| decides(&n.ty, types)).collect();
         let elem = |k: &Kind| matches!(k, Kind::Array { elem } if decides(elem, types));
         let elem_words = kinds.iter().map(elem).collect();
@@ -963,6 +989,7 @@ impl Slots {
             ghost,
             orders,
             thens,
+            turns,
             compares,
             rules: Vec::new(),
             r: next,
@@ -1166,6 +1193,7 @@ impl Slots {
         let mut t = Typing {
             o: self.orders.clone(),
             t: self.thens.clone(),
+            d: self.turns.clone(),
             ..Typing::default()
         };
         for x in 0..names.len() {
@@ -1485,6 +1513,18 @@ fn pushes(callee: &str) -> bool {
     prelude::flows(callee).contains(&Flow::Extend { from: 0, elem: 1 })
 }
 
+/// Whether builtin `callee` answers the array it takes as its first
+/// argument, element for element.
+fn holds(callee: &str) -> bool {
+    prelude::flows(callee).contains(&Flow::Copy { from: 0 })
+}
+
+/// Whether builtin `callee` answers its first argument, which it takes, with
+/// at most an element more, so both are one array.
+fn grows(callee: &str) -> bool {
+    pushes(callee) || holds(callee)
+}
+
 /// Whether builtin `callee` drops the last element of its first argument.
 fn pops(callee: &str) -> bool {
     prelude::flows(callee).contains(&Flow::Truncate { arr: 0 })
@@ -1518,12 +1558,10 @@ fn reassigned(body: &Body, slots: &Slots) -> Vec<bool> {
         let St::Let(n, rhs) = s else { continue };
         let from = match rhs {
             Rhs::Read(Place::Name(m)) | Rhs::Val(Val::Name(m)) => Some(*m),
-            Rhs::Call { callee, args, .. } if pushes(callee) || pops(callee) => {
-                match args.first() {
-                    Some((Arg::Val(Val::Name(m)) | Arg::Place(Place::Name(m)), _)) => Some(*m),
-                    _ => None,
-                }
-            }
+            Rhs::Call { callee, args, .. } if grows(callee) || pops(callee) => match args.first() {
+                Some((Arg::Val(Val::Name(m)) | Arg::Place(Place::Name(m)), _)) => Some(*m),
+                _ => None,
+            },
             _ => None,
         };
         if let Some(m) = from.filter(|m| m.index() < n.index() || root[m.index()] != n.index()) {
@@ -3623,7 +3661,7 @@ fn put_back(body: &Body, slots: &Slots, ys: &[usize]) -> Vec<usize> {
                 from[n.index()] = match rhs {
                     Rhs::Take(p) => slot(p),
                     Rhs::Val(Val::Name(m)) | Rhs::Read(Place::Name(m)) => from[m.index()],
-                    Rhs::Call { callee, args, .. } if pushes(callee) => match args.first() {
+                    Rhs::Call { callee, args, .. } if grows(callee) => match args.first() {
                         Some((Arg::Val(Val::Name(m)) | Arg::Place(Place::Name(m)), _)) => {
                             from[m.index()]
                         }
@@ -5637,6 +5675,92 @@ impl Arrays<'_> {
         let a = self.of(p)?;
         let lists = self.slots.lists(a).into_iter();
         Ok(Stmt::Block(lists.map(|(l, _)| Stmt::Pop(l)).collect()))
+    }
+
+    /// The array, the place and, for a store, the value of a builtin that
+    /// answers the element it takes out of an array: it stores another there
+    /// ([`Flow::Write`]) or moves the last one there ([`Flow::SwapOut`]).
+    fn displaces<'b>(
+        &self,
+        callee: &str,
+        args: &'b [Passed],
+    ) -> Option<(Cow<'b, Place>, &'b Val, Option<&'b Val>)> {
+        let value = |k: usize| match &args.get(k)?.0 {
+            Arg::Val(v) => Some(v),
+            Arg::Place(_) => None,
+        };
+        let place = |k: usize| match &args.get(k)?.0 {
+            Arg::Place(p) => Some(Cow::Borrowed(p)),
+            Arg::Val(Val::Name(n)) => Some(Cow::Owned(Place::Name(*n))),
+            Arg::Val(Val::Lit(_)) => None,
+        };
+        prelude::flows(callee).iter().find_map(|f| match *f {
+            Flow::Write { arr, at, elem } => Some((place(arr)?, value(at)?, Some(value(elem)?))),
+            Flow::SwapOut { arr, at } => Some((place(arr)?, value(at)?, None)),
+            _ => None,
+        })
+    }
+
+    /// Name `n` as element `i` of the array `p` names, where `v` then lies, or
+    /// the last element, which its place loses.
+    fn displaced(&mut self, n: Name, p: &Place, i: &Val, v: Option<&Val>) -> Result<Stmt, Unfit> {
+        const PAST: Unfit = "an element taken out that is more than a word";
+        let a = self.of(p)?;
+        // Of an array whose elements no slot holds, only the length moves.
+        let elem = Place::Elem(Box::new(p.clone()), i.clone());
+        if self.unheld(&elem) && !self.slots.elem_word(a) {
+            let any = self.havoc(n, true).ok_or(PAST)?;
+            let pop = v.is_none().then_some(Stmt::Pop(a));
+            return Ok(Stmt::Block(std::iter::once(any).chain(pop).collect()));
+        }
+        let i = self.index(self.val(i)?);
+        let at = Box::new(i.clone());
+        let last = |l| Ex::Get(l, Box::new(Ex::Op(Calc::Sub, vec![Ex::Len(l), Ex::Lit(1)])));
+        let parts: Vec<(usize, usize, Ex)> = match v {
+            _ if self.whole(n) => {
+                let takes = self.by_field(p, n)?.into_iter();
+                let gives = match v {
+                    Some(Val::Name(r)) => self.by_field(p, *r)?,
+                    Some(_) => return Err(PAST),
+                    None => Vec::new(),
+                };
+                (takes.enumerate())
+                    .map(|(k, (l, x))| {
+                        (
+                            l,
+                            x,
+                            gives.get(k).map_or_else(|| last(l), |(_, y)| Ex::Var(*y)),
+                        )
+                    })
+                    .collect()
+            }
+            // An array of arrays holds the length of each.
+            _ if self.slots.list(n.index()) && self.slots.nested(a).is_some() => {
+                let put = match v {
+                    Some(Val::Name(m)) => self.bounded(*m)?,
+                    Some(_) => return Err(PAST),
+                    None => last(a),
+                };
+                self.views[n.index()] = self.slots.nested(a).cloned();
+                vec![(a, n.index(), put)]
+            }
+            _ if !self.slots.array(a) || self.slots.list(n.index()) => return Err(PAST),
+            Some(v) => {
+                let w = match p {
+                    Place::Name(m) => self.slots.elem_window(m.index()),
+                    _ => None,
+                };
+                vec![(a, n.index(), val(v, self.slots, w)?)]
+            }
+            None => vec![(a, n.index(), last(a))],
+        };
+        let mut out = Vec::new();
+        for (l, x, put) in parts {
+            out.push(Stmt::Set(x, Ex::Get(l, at.clone())));
+            out.push(Stmt::Store(l, i.clone(), put));
+            out.extend(v.is_none().then_some(Stmt::Pop(l)));
+        }
+        Ok(Stmt::Block(out))
     }
 
     /// The array of field `f` of the elements of the array of records `p`
@@ -7892,6 +8016,12 @@ impl Arrays<'_> {
                     Stmt::Ite(Ex::Var(test), full, empty),
                 ])
             }
+            St::Let(n, Rhs::Call { callee, args, .. })
+                if self.displaces(callee, args).is_some() =>
+            {
+                let (p, i, v) = self.displaces(callee, args).ok_or("matched above")?;
+                self.displaced(*n, &p, i, v)?
+            }
             // A record in a record, read whole.
             St::Let(n, Rhs::Read(Place::Field(p, f))) if self.slots.record(n.index()) => {
                 let sets = self.sub_fields(p, f, *n)?.into_iter();
@@ -7921,6 +8051,17 @@ impl Arrays<'_> {
             St::Let(n, Rhs::Read(Place::Name(m)) | Rhs::Val(Val::Name(m)))
                 if self.slots.list(n.index()) =>
             {
+                self.root[n.index()] = self.root[m.index()];
+                return Ok(None);
+            }
+            St::Let(n, Rhs::Call { callee, args, .. })
+                if holds(callee)
+                    && self.slots.list(n.index())
+                    && matches!(args.first(), Some((Arg::Val(Val::Name(m)), _)) if self.view(*m).is_none()) =>
+            {
+                let Some((Arg::Val(Val::Name(m)), _)) = args.first() else {
+                    unreachable!("matched above")
+                };
                 self.root[n.index()] = self.root[m.index()];
                 return Ok(None);
             }
