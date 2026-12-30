@@ -1152,6 +1152,26 @@ impl<'b> Kernel<'b> {
         format!("{}{}", self.root_text(&a.root), spell(&a.path))
     }
 
+    /// The place `a` reads as the program can write it. `w.a` names no field where
+    /// `a` is one of a payload of `w`, so such a place is spelled through the
+    /// nearest name on the way: `p.a` after `Box(p, _) =>`.
+    fn source_text(&self, st: &State, a: &Alias) -> String {
+        let up = |v: &Name| st.alias(*v).and_then(|b| b.via);
+        let mut names = std::iter::successors(a.via.filter(|_| a.hole.is_some()), up);
+        let near = names.find_map(|v| {
+            let info = &self.body.names[v.index()];
+            let written = Some(&info.source).filter(|s| !s.starts_with('@'));
+            let from = st.alias(v).map_or("", |b| &b.path);
+            let rest = a.path.strip_prefix(from)?;
+            Some(format!(
+                "{}{}",
+                info.path.as_ref().or(written)?,
+                spell(rest)
+            ))
+        });
+        near.unwrap_or_else(|| self.alias_text(a))
+    }
+
     fn root_text(&self, r: &Root) -> String {
         match r {
             Root::N(m) => self.src(*m).to_string(),
@@ -1239,7 +1259,7 @@ impl<'b> Kernel<'b> {
                 });
                 !copied && written && !chained(st, first, *k)
             })
-            .map(|(k, x)| (k, self.alias_text(x)))
+            .map(|(k, x)| (k, self.source_text(st, x)))
             .collect();
         // Spelled as the reader wrote it: `t.xs[..]`, not `t.xs[][..]`.
         self.bury(st, dead, || match whole {
