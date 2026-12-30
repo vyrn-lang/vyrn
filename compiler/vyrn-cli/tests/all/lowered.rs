@@ -203,6 +203,23 @@ enum InstRule {
     /// (`vyrn_lower::World::runs`), so the emitter lowers no body for it, or
     /// each call of this instance is in such a body.
     Unreached,
+    /// Each `x.length` or `for` states the member's arithmetic in place, so no
+    /// call of it is left ([`read_in_place`]).
+    ReadInPlace,
+}
+
+/// Whether `f` is a `size` or `length` member whose body returns one expression.
+fn read_in_place(f: &vyrn_frontend::ast::Function) -> bool {
+    let member = [("Iterate$", "$size"), ("Length$", "$length")]
+        .iter()
+        .any(|(of, m)| f.name.starts_with(of) && f.name.ends_with(m));
+    let one = |b: &vyrn_frontend::ast::Block| {
+        matches!(
+            &b.stmts[..],
+            [vyrn_frontend::ast::Stmt::Return { value: Some(_), .. }]
+        )
+    };
+    member && f.body.written().is_some_and(one)
 }
 
 /// Which rule, if any, explains `a` against `b`. `None` means the gate fails.
@@ -518,6 +535,9 @@ fn walk(path: &std::path::Path) -> Seen {
         // so a shell that shows up here is a real difference.
         match by_name.get(f) {
             Some(f) if f.is_gen => *s.inst_rules.entry(InstRule::GenFn).or_insert(0) += 1,
+            Some(f) if read_in_place(f) => {
+                *s.inst_rules.entry(InstRule::ReadInPlace).or_insert(0) += 1
+            }
             Some(_) if idle.contains(k.as_str()) => {
                 *s.inst_rules.entry(InstRule::Unreached).or_insert(0) += 1
             }

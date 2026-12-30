@@ -2095,6 +2095,21 @@ struct Operated {
     negate: bool,
 }
 
+/// `Int64` arithmetic over the fields of `self` ([`Builder::plain`]).
+enum Plain {
+    Int(i64),
+    /// The fields from `self` to a scalar or to a sequence's length.
+    Field(Vec<String>),
+    Bin(BinOp, Box<[Plain; 2]>),
+    /// The condition, then the value of each side.
+    If(Box<[Plain; 3]>),
+}
+
+impl Plain {
+    /// The most parts a member read in place has. A call is about as large.
+    const MOST: usize = 12;
+}
+
 struct Builder<'a> {
     program: &'a Program,
     own: &'a Ownership,
@@ -5454,7 +5469,7 @@ impl<'a> Builder<'a> {
                     None
                 } else {
                     let n = self.temp(Type::Int, *line);
-                    let len = self.length_of(it, &ity, *line)?;
+                    let len = self.length_of(it, &ity, *line, out)?;
                     out.push(St::Let(n, len));
                     let i = self.temp(Type::Int, *line);
                     out.push(St::Let(i, Rhs::Val(Val::Lit(Lit::Int(0)))));
@@ -6553,7 +6568,13 @@ impl<'a> Builder<'a> {
 
     /// The length a `for` over `it` walks to: a header read for a built-in
     /// container, the `Iterate` impl's `size` for a user one.
-    fn length_of(&self, it: Name, ity: &Type, line: usize) -> Result<Rhs, Gap> {
+    fn length_of(
+        &mut self,
+        it: Name,
+        ity: &Type,
+        line: usize,
+        out: &mut Vec<St>,
+    ) -> Result<Rhs, Gap> {
         let decls = self.proto.types();
         let field = |f: &str| Rhs::Read(Place::Field(Box::new(Place::Name(it)), f.to_string()));
         Ok(match vyrn_frontend::types::resolve(ity, &decls) {
@@ -6562,7 +6583,10 @@ impl<'a> Builder<'a> {
                 field(prelude::LENGTH)
             }
             _ => match vyrn_frontend::types::iterate_impl(&self.program.impls, ity) {
-                Some((_, size, _)) => self.counted(size, Val::Name(it), ity),
+                Some((_, size, _)) => match self.plain(&size, ity) {
+                    Some(e) => self.state_plain(&e, &Place::Name(it), line, out),
+                    None => self.counted(size, Val::Name(it), ity),
+                },
                 None => return gap("a `for` over a container with no length", line),
             },
         })
@@ -8479,6 +8503,169 @@ impl<'a> Builder<'a> {
         impls.method(length, &*self.ty_of(expr).ok()?, field)
     }
 
+    /// The value of `recv.length` where `recv` is a place and [`Builder::plain`]
+    /// answers for the member.
+    fn stated_length(
+        &mut self,
+        member: &str,
+        recv: &'a Expr,
+        out: &mut Vec<St>,
+    ) -> Result<Option<Rhs>, Gap> {
+        if vyrn_frontend::ast::place_path(recv).is_none() || self.forces(recv) {
+            return Ok(None);
+        }
+        let ty = self.ty_of(recv)?.into_owned();
+        let Some(body) = self.plain(member, &ty) else {
+            return Ok(None);
+        };
+        let place = self.place(recv, out)?;
+        let v = self.state_plain(&body, &place, recv.line(), out);
+        Ok(Some(v))
+    }
+
+    /// The member `f` of a type `ty` as [`Plain`] arithmetic, where it takes `self`
+    /// alone and returns that and nothing else: a length that is a sum of its parts'.
+    /// The site reads it in place, so a loop reads the parts once and a proof
+    /// sees what the length is made of. `None` for any other body, which a call runs.
+    fn plain(&self, f: &str, ty: &Type) -> Option<Plain> {
+        let (_, g) = self.declared(f)?;
+        let ([p], [Stmt::Return { value: Some(e), .. }]) =
+            (&g.params[..], &g.body.written()?.stmts[..])
+        else {
+            return None;
+        };
+        if p.capability != Capability::Read || g.ret != Type::Int || g.ret_clause.is_some() {
+            return None;
+        }
+        let solved = self.impl_args(f, [Some(Cow::Borrowed(ty))], None, &[])?;
+        let mut left = Plain::MOST;
+        let (e, t) = self.plain_expr(e, f, ty, &solved, &mut left)?;
+        (t == Type::Int).then_some(e)
+    }
+
+    /// `e`, in the body of the member `f` of `ty`, with its type; `left` counts down
+    /// the parts it may still have.
+    fn plain_expr(
+        &self,
+        e: &Expr,
+        f: &str,
+        ty: &Type,
+        solved: &[(String, Bound)],
+        left: &mut usize,
+    ) -> Option<(Plain, Type)> {
+        *left = left.checked_sub(1)?;
+        let mut part = |e: &Expr| self.plain_expr(e, f, ty, solved, left);
+        Some(match e {
+            Expr::Int(n, _) => (Plain::Int(*n), Type::Int),
+            Expr::Var { name, .. } => {
+                let (_, b) = solved.iter().find(|(p, _)| p == name)?;
+                let Bound::Const(n) = b else { return None };
+                let n = i64::try_from(n.constant()?).ok()?;
+                (Plain::Int(n), Type::Int)
+            }
+            Expr::Field { .. } => {
+                let (root, path) = vyrn_frontend::ast::place_path(e)?;
+                let path: Vec<String> = path.split('.').skip(1).map(str::to_string).collect();
+                if root != "self" {
+                    return None;
+                }
+                let mut at = ty.clone();
+                for (k, field) in path.iter().enumerate() {
+                    let decls = self.proto.types();
+                    let whole = vyrn_frontend::types::resolve(&at, &decls);
+                    if k + 1 == path.len() && field == prelude::LENGTH && whole.is_seq() {
+                        at = Type::Int;
+                    } else {
+                        at = self.field_ty(&at, field, 0).ok()?;
+                    }
+                }
+                (at == Type::Int).then_some((Plain::Field(path), at))?
+            }
+            Expr::Binary { op, lhs, rhs, .. } => {
+                let ty = match op {
+                    BinOp::Add | BinOp::Sub | BinOp::Mul => Type::Int,
+                    BinOp::Lt
+                    | BinOp::LtEq
+                    | BinOp::Gt
+                    | BinOp::GtEq
+                    | BinOp::Eq
+                    | BinOp::NotEq => Type::Bool,
+                    _ => return None,
+                };
+                let ((a, s), (b, t)) = (part(lhs)?, part(rhs)?);
+                if s != Type::Int || t != Type::Int {
+                    return None;
+                }
+                (Plain::Bin(*op, Box::new([a, b])), ty)
+            }
+            Expr::IfExpr {
+                cond,
+                then_branch,
+                else_branch: Some(els),
+                ..
+            } => {
+                let ((c, k), (a, s), (b, t)) = (part(cond)?, part(then_branch)?, part(els)?);
+                if (k, s, t) != (Type::Bool, Type::Int, Type::Int) {
+                    return None;
+                }
+                (Plain::If(Box::new([c, a, b])), Type::Int)
+            }
+            _ => return None,
+        })
+    }
+
+    /// The value of `e` over `recv`, its rows in `out`.
+    fn state_plain(&mut self, e: &Plain, recv: &Place, line: usize, out: &mut Vec<St>) -> Rhs {
+        let val = |this: &mut Self, e: &Plain, out: &mut Vec<St>| match e {
+            Plain::Int(n) => Val::Lit(Lit::Int(*n)),
+            e => {
+                let ty = match e {
+                    Plain::Bin(op, _) if !matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul) => {
+                        Type::Bool
+                    }
+                    _ => Type::Int,
+                };
+                let rhs = this.state_plain(e, recv, line, out);
+                let t = this.temp(ty, line);
+                out.push(St::Let(t, rhs));
+                Val::Name(t)
+            }
+        };
+        match e {
+            Plain::Int(n) => Rhs::Val(Val::Lit(Lit::Int(*n))),
+            Plain::Field(path) => Rhs::Read(
+                (path.iter()).fold(recv.clone(), |p, f| Place::Field(Box::new(p), f.clone())),
+            ),
+            Plain::Bin(op, ab) => {
+                let args = vec![val(self, &ab[0], out), val(self, &ab[1], out)];
+                let ret = match op {
+                    BinOp::Add | BinOp::Sub | BinOp::Mul => Type::Int,
+                    _ => Type::Bool,
+                };
+                Rhs::Prim(Op::Bin(*op), args, Some(ret))
+            }
+            Plain::If(parts) => {
+                let [c, a, b] = &**parts;
+                let cond = val(self, c, out);
+                let res = self.temp(Type::Int, line);
+                let arm = |this: &mut Self, e: &Plain| {
+                    let mut l = Vec::new();
+                    let v = val(this, e, &mut l);
+                    l.push(stored_in(res, v, line));
+                    l
+                };
+                let (then, els) = (arm(self, a), arm(self, b));
+                out.push(St::If {
+                    cond,
+                    then,
+                    els,
+                    site: NodeId::NONE,
+                });
+                Rhs::Val(Val::Name(res))
+            }
+        }
+    }
+
     /// Whether reading `e` forces a `lazy` field at some step. Such a read
     /// names a part of a fresh value, not a place, though
     /// [`is_place_read`] answers by its spelling.
@@ -9884,6 +10071,9 @@ impl<'a> Builder<'a> {
                     return Ok(self.force(e, inner, out)?);
                 }
                 if let Some(member) = self.length_member(e) {
+                    if let Some(v) = self.stated_length(&member, expr, out)? {
+                        return Ok(v);
+                    }
                     let recv = std::slice::from_ref(&**expr);
                     return self.call(&member, recv, e.line(), Some(Type::Int), None, out);
                 }
@@ -11058,7 +11248,7 @@ impl<'a> Builder<'a> {
                 }
             };
             let receiver = self.minted(&Val::Name(it), made, recv);
-            let read = self.length_of(it, &ty, line)?;
+            let read = self.length_of(it, &ty, line, out)?;
             return Ok(self.read_out(read, Type::Int, receiver, line, out));
         } else if let Some((id, sig)) = match stat {
             Some(f) => self.bounded_member(name, f, None),
