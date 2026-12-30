@@ -121,6 +121,7 @@ JS_RUNTIMES = {"js": "node", "bun": "bun"}
 # would differ from every other contestant's in the last printed digit, and the
 # cross-check would fail for a reason that has nothing to do with speed.
 CFLAGS = ["-O2", "-ffp-contract=off", "-std=c11"]
+CLIBS = [] if os.name == "nt" else ["-lm"]     # after the source, as a linker wants it
 RUSTFLAGS = ["-C", "opt-level=3"]
 
 
@@ -587,7 +588,7 @@ def build_all(progs: list[Program], wanted: list[str]):
         print(f"  build {p.name}", flush=True)
         want = p.legs(wanted)
         if "c" in want:
-            timed_sh((p.name, "c"), ["clang", *CFLAGS, "-o", exe(f"c-{p.name}"), HARNESS / "c" / f"{p.name}.c"])
+            timed_sh((p.name, "c"), ["clang", *CFLAGS, "-o", exe(f"c-{p.name}"), HARNESS / "c" / f"{p.name}.c", *CLIBS])
         if "rust" in want:
             timed_sh(
                 (p.name, "rust"),
