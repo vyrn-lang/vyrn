@@ -10,8 +10,8 @@ use crate::types::{self, Decls};
 pub const BYTES: u32 = 16;
 
 /// The prefix of the internal name of a function of `Simd`: `Simd.splat(x)` is
-/// the call `@simdSplat`.
-pub const CALL: &str = "@simd";
+/// the call `@simd_splat`.
+pub const CALL: &str = "@simd_";
 
 /// Whether `Simd<lane, n>` is a vector: its lanes fill [`BYTES`], and a mask's
 /// are as wide as those of the vector it compares.
@@ -32,14 +32,9 @@ pub fn width(lane: &Type) -> Option<u32> {
     }
 }
 
-/// The operation of an internal name: `@simdSplat` is `splat`.
-pub fn op(name: &str) -> Option<String> {
-    let op = name.strip_prefix(CALL)?;
-    let mut rest = op.chars();
-    let mut said = String::with_capacity(op.len());
-    said.extend(rest.next()?.to_lowercase());
-    said.push_str(rest.as_str());
-    Some(said)
+/// The operation of an internal name: `@simd_splat` is `splat`.
+pub fn op(name: &str) -> Option<&str> {
+    name.strip_prefix(CALL)
 }
 
 /// The operands of the lane-wise operation `op` on lanes of `lane`, or `None`
@@ -93,7 +88,7 @@ pub fn fault(ty: &Type, types: &dyn Decls) -> Option<Rule> {
 /// it has the type of the operand beside it.
 pub fn unsized_call(e: &Expr) -> bool {
     matches!(e, Expr::Call { name, type_args, .. }
-        if type_args.is_empty() && matches!(op(name).as_deref(), Some("splat" | "load")))
+        if type_args.is_empty() && matches!(op(name), Some("splat" | "load")))
 }
 
 /// The internal name of the function `name` of a vector called on `args`.
@@ -102,10 +97,5 @@ pub fn call(args: &mut Vec<Expr>, name: &str) -> String {
     if let ("of", [Expr::ArrayLit { elems, .. }]) = (name, args.as_mut_slice()) {
         *args = std::mem::take(elems);
     }
-    let mut called = String::with_capacity(CALL.len() + name.len());
-    called.push_str(CALL);
-    let mut rest = name.chars();
-    called.extend(rest.next().into_iter().flat_map(char::to_uppercase));
-    called.push_str(rest.as_str());
-    called
+    [CALL, name].concat()
 }

@@ -23,8 +23,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
     Arg, BinOp, Binder, Block, Bound, CallForm, ContractMemberKind, Expr, Function, Head, Id,
-    ImplBlock, Kind, Literal, Name, Norm, Numbering, Param, Pattern, Program, ProtocolDecl, Stmt,
-    Type, TypeDecl, TypeParam, UnOp,
+    ImplBlock, Kind, Literal, Norm, Numbering, Param, Pattern, Program, ProtocolDecl, Stmt, Type,
+    TypeDecl, TypeParam, UnOp,
 };
 use crate::rules::{rule, Hole, Rule};
 use crate::types::Decls;
@@ -474,13 +474,16 @@ fn call_by_alias(program: &mut Program, vectors: &HashMap<String, TypeDecl>) {
             return;
         };
         let Some(d) = vectors.get(head) else { return };
-        let head = Name::from(head.as_str());
-        let ty = match type_args.is_empty() {
-            true => Type::Named(head),
-            false => Type::App(Head::Decl(head), type_args.as_slice().into()),
+        let of = if type_args.is_empty() {
+            d.type_params.is_empty().then(|| d.base.clone())
+        } else {
+            let ty = Type::App(
+                Head::Decl(head.as_str().into()),
+                type_args.as_slice().into(),
+            );
+            let fits = crate::types::fits_kinds(d, &ty, vectors);
+            crate::types::based(&ty, vectors, |_| fits)
         };
-        let fits = crate::types::fits_kinds(d, &ty, vectors);
-        let of = crate::types::based(&ty, vectors, |_| fits);
         if let Some(Type::App(_, of)) = of {
             *form = CallForm::Plain;
             // The parser wrote `sqrt` as the builtin method `@sqrt`.

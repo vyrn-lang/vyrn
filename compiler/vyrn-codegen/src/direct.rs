@@ -11352,7 +11352,7 @@ impl<'p> Fn_<'_, 'p> {
             // Consecutive elements as one 16-byte access behind one bounds check.
             // `elem_addr` scales by the array's element size, so it needs no lane
             // knowledge.
-            "@simdStore" if args.len() == 3 => {
+            "@simd_store" if args.len() == 3 => {
                 let vec = self.core_ty(&args[2].0, &Type::Unit);
                 self.vector_at(m, b, name, args, span?, line)?;
                 self.core_arg(m, b, name, args, 2, Some(&vec), line)?;
@@ -11368,7 +11368,7 @@ impl<'p> Fn_<'_, 'p> {
         match name {
             // The first lane, which the stack may hold already, fills the vector, and each
             // later one replaces its own.
-            "@simdOf" => {
+            "@simd_of" => {
                 for i in 0..args.len() {
                     self.core_arg(m, b, name, args, i, Some(&v.lane), line)?;
                     b.ins(&match i {
@@ -11377,11 +11377,11 @@ impl<'p> Fn_<'_, 'p> {
                     });
                 }
             }
-            "@simdSplat" => {
+            "@simd_splat" => {
                 self.core_arg(m, b, name, args, 0, Some(&v.lane), line)?;
                 b.ins(&v.splat());
             }
-            "@simdLoad" => {
+            "@simd_load" => {
                 self.vector_at(m, b, name, args, span?, line)?;
                 // `align: 0` is a log2 exponent: one byte. Nothing guarantees 16-byte
                 // alignment, and an overstated hint lets the engine assume it.

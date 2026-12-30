@@ -7628,7 +7628,7 @@ impl<'a> Checker<'a> {
                 _ => Err(cerr!(line, RangeEnds, l, r)),
             };
         }
-        let code = Type::Named("Code".into());
+        let code = |t: &Type| matches!(t, Type::Named(n) if n == "Code");
         // A built-in type's `+`, `<` and `==` are its impls in std/builtins.
         let has = |role: Role, t: &Type| crate::prelude::built_in(role.name(), t);
         match op {
@@ -7636,7 +7636,7 @@ impl<'a> Checker<'a> {
             Range if l == r && l.is_integral() => Ok(l),
             Range => Err(cerr!(line, RangeEnds, l, r)),
             // `Code + Code` concatenates fragments.
-            Add if l == code && r == code => Ok(code.clone()),
+            Add if code(&l) && code(&r) => Ok(l),
             Add if l == r && has(Role::Add, &l) => Ok(l),
             // Lane-wise. Not in `numeric`, which also gates comparison: a
             // vector's comparison yields a mask, never a `Bool`.
@@ -7917,7 +7917,7 @@ impl<'a> Checker<'a> {
         // `Simd.of([a, b])` has as many lanes as elements, and `min`, `store` and
         // the rest take a vector.
         if vec.is_none() {
-            let t = match op.as_str() {
+            let t = match op {
                 "of" if !args.is_empty() => Type::simd(operand(0, None)?, args.len()),
                 "splat" | "load" | "of" => return Err(cerr!(line, VectorUnsized, op)),
                 "store" => operand(args.len() - 1, None)?,
@@ -7944,7 +7944,7 @@ impl<'a> Checker<'a> {
                 Err(cerr!(line, VectorOpArity, what, op, want, got))
             }
         };
-        match op.as_str() {
+        match op {
             "of" | "splat" => {
                 let got = args.len();
                 if op == "splat" {
@@ -8009,7 +8009,7 @@ impl<'a> Checker<'a> {
                 Ok(Type::Unit)
             }
             _ => {
-                let Some(want) = vector::lane_wise(&op, lane) else {
+                let Some(want) = vector::lane_wise(op, lane) else {
                     return Err(cerr!(line, VectorNoMethod, ty = what(), m = op));
                 };
                 count(want)?;
