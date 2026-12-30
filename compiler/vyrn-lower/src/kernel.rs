@@ -627,6 +627,8 @@ struct Kernel<'b> {
     /// whose facts differ at a join ([`State::differs`]), so the check covers
     /// every read.
     ended: Vec<bool>,
+    /// The last take of a map's entry: the `Option` it answers, and the hole it leaves.
+    entry: Option<(Name, Name, String)>,
 }
 
 /// What took one name, for the memory report.
@@ -809,6 +811,7 @@ fn run(
         released: std::cell::RefCell::new(vec![None; body.names.len()]),
         read_out: vec![false; body.names.len()],
         ended: vec![false; body.names.len()],
+        entry: None,
     };
     let mut st = State::default();
     for p in &body.params {
@@ -2707,9 +2710,7 @@ impl<'b> Kernel<'b> {
                     Rhs::Read(p @ Place::Global(_)) if self.owned(*n) => {
                         st.set_alias(*n, Some(self.srcs_of(st, p)));
                     }
-                    Rhs::Val(Val::Name(m))
-                        if self.borrowed(*n) && self.borrowed(*m) && !self.gives(st, *m) =>
-                    {
+                    Rhs::Val(Val::Name(m)) if self.borrowed(*n) && self.borrowed(*m) => {
                         self.read(st, &Val::Name(*m))?;
                         st.set_alias(*n, Some(self.srcs_of(st, &Place::Name(*m))));
                         return Ok(());
@@ -2731,6 +2732,9 @@ impl<'b> Kernel<'b> {
                 }
                 self.rhs(st, rhs)?;
                 self.cancel(st, rhs)?;
+                if let Rhs::Take(p @ Place::Key(..)) = rhs {
+                    self.entry = root_of(p).map(|(root, path)| (*n, root, path));
+                }
                 if self.owned(*n) {
                     st.set_own(*n, if is_static { Own::Static } else { Own::Held });
                     st.keep_holes(*n, |_| false);
@@ -2957,6 +2961,7 @@ impl<'b> Kernel<'b> {
                     self.read(st, on)?;
                 }
                 let join = arms.first().map_or(NodeId::NONE, |a| a.site);
+                let entry_of = (self.entry.take()).filter(|(t, ..)| *on == Val::Name(*t));
                 self.branch(st, |k, entry| {
                     let mut outs = Vec::new();
                     for (edge, arm) in (0..).zip(arms) {
@@ -2974,6 +2979,13 @@ impl<'b> Kernel<'b> {
                             ..
                         } = arm;
                         let mut a = entry.arm();
+                        // A take of an entry the map does not hold leaves no hole: the
+                        // arm of the miss reads the map whole. The arms agree again
+                        // where they join, before the store.
+                        let missed = (entry_of.as_ref()).filter(|_| binds.is_empty());
+                        if let Some((_, root, path)) = missed {
+                            a.keep_holes(*root, |h| h != path);
+                        }
                         for b in binds {
                             if k.owned(*b) {
                                 a.set_own(*b, Own::Held);
@@ -3003,6 +3015,11 @@ impl<'b> Kernel<'b> {
                         walked?;
                         if !a.ended {
                             k.scope_end(&mut a, binds, End::Arm(*site, *index))?;
+                        }
+                        if let Some((_, root, path)) = missed {
+                            if !a.ended && !a.holes(*root).contains(path) {
+                                a.add_hole(*root, path.clone());
+                            }
                         }
                         outs.push(a);
                     }

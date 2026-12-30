@@ -1,0 +1,5 @@
+fn main() -> Int64 {
+    let mut seen: Map<String, Int64> = [:]
+    seen["a"] += 1
+    return seen.length
+}
