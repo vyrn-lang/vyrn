@@ -16,7 +16,7 @@
 /// `derived` is whatever `Json` the generator puts there; an empty one is
 /// omitted.
 
-import { Json, JsonField, copyJsonFields, emit, JNum, JStr, JArr, JObj } from "std/json"
+import { Json, JsonField, emit, JNum, JStr, JArr, JObj } from "std/json"
 import { fnv1aStr } from "std/hash"
 import { assert, assertEq } from "std/assert"
 
@@ -55,7 +55,7 @@ export fn mapJson(module: String, symbols: Array<Symbol>) -> String {
             JsonField { key: "origin", value: originJson(s.origin) },
         ]
         if s.derived.length > 0 {
-            fs.push(JsonField { key: "derived", value: JObj(copyJsonFields(s.derived)) })
+            fs.push(JsonField { key: "derived", value: JObj(s.derived.copy()) })
         }
         syms.push(JObj(fs))
     }

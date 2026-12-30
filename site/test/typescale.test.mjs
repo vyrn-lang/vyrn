@@ -31,10 +31,6 @@ const SCALE = {
   "--t-minimap": "2px",
   "--t-svg": "18px",
   "--t-svg-s": "17px",
-  "--t-hero": "clamp(84px, 10vw, 168px)",
-  "--t-hero-lede": "clamp(23px, 2.3vw, 32px)",
-  "--t-scene": "clamp(36px, 3.8vw, 58px)",
-  "--t-scene-lede": "clamp(19px, 1.7vw, 23px)",
 };
 
 const ONE_OFFS = new Set(["1.6rem", "1.25rem", "0.92em", "0.9em", "inherit"]);
@@ -94,7 +90,7 @@ test("only one selector raises the display step, and a leaf page cannot match it
 
 test("the sheet stays inside its byte ceiling, both halves", () => {
   const shipped = bare.replace(/\n[ \t]*(?=\n)/g, "").replace(/\n{2,}/g, "\n");
-  assert.ok(shipped.length <= 103500, `the published style.css is ${shipped.length} bytes, ceiling 103,500`);
+  assert.ok(shipped.length <= 102000, `the published style.css is ${shipped.length} bytes, ceiling 102,000`);
   const gz = gzipSync(Buffer.from(shipped, "utf8"), { level: 9 }).length;
   assert.ok(gz <= 27000, `the published style.css is ${gz} bytes gzipped (${shipped.length} raw), ceiling 27,000`);
 });

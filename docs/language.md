@@ -363,7 +363,6 @@ Limits:
 - A protocol cannot be used where a call would need to know the type: one with an associated type or constant, a projection, a `where` clause, a member with no `self`, or `Self` other than as the receiver or the whole result. So there is no `any Eq`. The refusal names the member.
 - A member that takes `modify self` and waits is refused for a type that enters, because a cancelled wait would leave the value empty. Take `self` or `consume self` and answer what changes.
 - A call may wait where a member of one entering type does, so it is marked `await` as a call through a function value is ([Tasks](#waiting)), and the mark is never refused.
-- `.copy()` of a value that may hold another `any P` is refused as a recursive union's is, until its type has an `impl Copy`.
 
 ### Option and Result
 
@@ -945,7 +944,7 @@ An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares 
 | Protocol | Members | Effect |
 |---|---|---|
 | `Show` | `fn toString(self) -> String` | Renders the type in `print`, `toString()` and interpolation. A scalar renders as the language renders it. |
-| `Copy` | `fn copy(self) -> Self where value == self` | Replaces the structural `x.copy()`. The built-in copy holds the clause, so it holds every fact its receiver holds; an impl is checked against the signature only. |
+| `Copy` | `fn copy(self) -> Self where value == self` | Says what `x.copy()` is, and what a copy of any value that holds one calls for it. The built-in copy holds the clause, so it holds every fact its receiver holds; an impl is checked against the signature only. |
 | `Owned` | `fn release(consume self)` | Runs when a value of the type is released. The end of its body releases the parts it did not take. |
 | `MustUse` | none | A value must be disposed of by name, as a `Stream` must. |
 | `Index` | `fn at(read self, k: Key) -> read Item` | `x[k]` on a user type. Any other projection may sit beside `at`. |

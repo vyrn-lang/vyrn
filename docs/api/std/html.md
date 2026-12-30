@@ -108,15 +108,6 @@ type Html = Empty | Text | Raw | El
 A node in the view tree. `Text` is always escaped; `Raw` is never escaped.
 `Empty` renders as nothing.
 
-## copyHtmlArray
-
-```vyrn
-fn copyHtmlArray(ks: Array<Html>) -> Array<Html>
-```
-
-Exported because `ks.copy()` cannot be written for this element type: a
-declared `Copy` answers for the whole value, not a part of one.
-
 ## el
 
 ```vyrn

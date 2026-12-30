@@ -165,7 +165,7 @@ export gen fn openapi(contract: String) -> Code {
     // and callers ask for it per HTTP request.
     return importBlock(iface, "", []) + vyrn"""
 
-        import { Json, JsonField, copyJsonArray, emitPretty, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
+        import { Json, JsonField, emitPretty, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
         import { parseJson } from "std/jsonread"
 
         fn oaNode(s: String) -> Json {
@@ -189,7 +189,7 @@ export gen fn openapi(contract: String) -> Code {
                 JBool(b) => JBool(b),
                 JNum(n) => JNum(n.copy()),
                 JStr(s) => JStr(s.copy()),
-                JArr(a) => JArr(copyJsonArray(a)),
+                JArr(a) => JArr(a.copy()),
             }
         }
         fn oaSchema(id: String, schema: String) -> Json {

@@ -490,6 +490,35 @@ pub fn loops(body: &Body, seen: &mut std::collections::HashSet<NodeId>) -> Vec<S
     out
 }
 
+/// Every value `body` copies that holds a type with a release and no `impl
+/// Copy`, which both copies would run, as the sentence `vyrn check` gives, one
+/// per line. The checker refuses a written copy of such a type; this reads each
+/// instance of a generic body, and the copies a closure, a map's keys and a
+/// tally make.
+pub fn copies(body: &Body, proto: &vyrn_frontend::declared::Owned) -> Vec<Said> {
+    let mut out: Vec<Said> = Vec::new();
+    if !proto.releases_any() {
+        return out;
+    }
+    for f in body.frames() {
+        for (s, _) in rows(&f.stmts) {
+            crate::core::copied(s, &f.names, &mut |i| {
+                let Some(owned) = proto.uncopied(&i.ty) else {
+                    return;
+                };
+                let line = match s {
+                    St::Let(n, _) => f.names[n.index()].line,
+                    _ => i.line,
+                };
+                if !out.iter().any(|s| s.line == line) {
+                    out.push(Said::line(line, rule!(CopyOwned, owned = &owned)));
+                }
+            });
+        }
+    }
+    out
+}
+
 /// Every name of a run-time body whose type `logic` answers for, as the
 /// sentence `vyrn check` gives at its binder or its value, one per line: a value of a type
 /// of std/logic exists only in proofs. `logic` names the logic-only type a

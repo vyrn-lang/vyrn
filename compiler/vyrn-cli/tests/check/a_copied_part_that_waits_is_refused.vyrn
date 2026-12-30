@@ -1,0 +1,18 @@
+// A copy of a value that holds one is no call that `await` can mark.
+import { sleep } from "std/task"
+
+type Tag = { n: Int64 }
+
+impl Copy for Tag {
+    fn copy(self) -> Tag {
+        await sleep(1)
+        return Tag { n: self.n }
+    }
+}
+
+type Box = { tag: Tag }
+
+fn main() -> Int64 {
+    let b = Box { tag: Tag { n: 1 } }
+    return b.copy().tag.n
+}

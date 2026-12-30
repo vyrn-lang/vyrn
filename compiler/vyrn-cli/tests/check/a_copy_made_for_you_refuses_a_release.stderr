@@ -1,0 +1,10 @@
+a_copy_made_for_you_refuses_a_release.vyrn:16:0: this copies a value of `Door`, which has a release and no `impl Copy`, so both copies would release it
+  fix: copy the parts you need; a type's own module may declare what a copy means with `impl Copy`
+a_copy_made_for_you_refuses_a_release.vyrn:20:0: this copies a value of `Door`, which has a release and no `impl Copy`, so both copies would release it
+  fix: copy the parts you need; a type's own module may declare what a copy means with `impl Copy`
+a_copy_made_for_you_refuses_a_release.vyrn:28:0: this copies a value of `Door`, which has a release and no `impl Copy`, so both copies would release it
+  fix: copy the parts you need; a type's own module may declare what a copy means with `impl Copy`
+a_copy_made_for_you_refuses_a_release.vyrn:29:0: this copies a value of `Door`, which has a release and no `impl Copy`, so both copies would release it
+  fix: copy the parts you need; a type's own module may declare what a copy means with `impl Copy`
+a_copy_made_for_you_refuses_a_release.vyrn:37:0: this copies a value of `Door`, which has a release and no `impl Copy`, so both copies would release it
+  fix: copy the parts you need; a type's own module may declare what a copy means with `impl Copy`
