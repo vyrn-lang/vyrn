@@ -1,0 +1,58 @@
+kind: pr
+number: 618
+title: feat(std): drivers for SQLite, Postgres, MySQL, Redis and S3
+
+std gains typed drivers for SQLite, PostgreSQL, MySQL and MariaDB, Redis and Valkey, and S3, and the compiler checks a long chain of dot calls in linear time.
+
+## What changed
+
+- `std/sql` holds queries and typed rows. A query is a tagged template whose holes are bound values. A second statement and a bare `?` are refused.
+- `std/sqlite` calls the system's SQLite library. `std/postgres` and `std/mysql` speak their server's protocol over `std/net` and `std/tls`, with one shared pool and transactions.
+- `std/redis` sends the commands of many tasks together. `std/s3` signs its requests, follows no redirect and names the bucket's region if the store does.
+- `on` under a C library of `vyrn.json` holds what differs on `linux`, `macos` or `windows`. `std/sqlite` uses it to call `winsqlite3`, the SQLite that Windows ships.
+- `std/permit` limits how many tasks do one thing at the same time.
+- A tag chooses the type of its holes and may have none, so the refusal `TemplateNoHole` is gone. A method call may write type arguments.
+- The receiver's type decides whose member a dot call is. The checker types each link of a chain once. Before, each link doubled the check time.
+- The other compiler fixes each have a witness in their own commit.
+- Tested against PostgreSQL 16, MySQL 8.0.46, MariaDB 10.11.14, Redis 7.0.15 and the system's SQLite. S3 is tested against moto only, not against Amazon. After the last join only Postgres and Redis ran again against a server. On Windows, the C of `std/sqlite` compiles against the header of SDK 10.0.28000 and every function it calls is in `winsqlite3.lib`; no program ran there before CI. A machine without libsqlite3-dev is not tested.
+
+Two faults that CI met on this branch are fixed here too:
+
+- A program that uses the `sql` tag failed under `vyrn why`, in the editor and with the generator cache off. The loader now links what a std generator calls wherever its body is built.
+- Ctrl-C at the moment a `vyrn repl` entry is linked ended the whole session. It answers `stopped` now.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| lines | | +7,947 / -545 in 84 files, 5,039 of them the nine std modules |
+| refusals lost / gained | | `TemplateNoHole` lost |
+| check of 18 chained `.map` calls | 1,608 ms | 15 ms |
+| check of 60 chained calls | over 20 s | 17 ms |
+| allocations, build of site/export.vyrn | 9,888,883 | 9,887,959 |
+| allocations, check of examples/show.vyrn | 7,154 | 7,178 (`Allocs-Budget: 0.4%`) |
+| search index, gzipped | 32,488 bytes | 33,293 bytes |
+| `extern fn` in std | 2 | 25, SQLite's C functions |
+
+Median of five interleaved runs on one machine, in ms. "One" is 5,000 rounds in one task, "ten" is 20,000 rounds in ten tasks.
+
+| | Vyrn | Node drivers |
+|---|---|---|
+| Postgres, one | 233 | postgres.js 304, node-pg 336 |
+| Postgres, ten | 401 | postgres.js 363, node-pg 522 |
+| Redis, one | 373 | ioredis 423, node-redis 432 |
+| Redis, ten | 209 | ioredis 246, node-redis 250 |
+| Redis, 100,000 commands in one batch | 67 | ioredis 298, node-redis 420 |
+
+The Redis runs of Vyrn came right after the Node runs, not between them.
+
+## Gates
+
+- [x] every host on 2f3a6280, before the Windows fix: Linux and arm green; on Windows only std/sqlite failed, for want of `sqlite3.h`
+- [x] on this head: the workspace, 2,398 of 2,398
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`: no compiler warning; cargo names `rustls-ffi` an unused dependency, as on main
+- [x] `cargo nextest run --release --workspace`: 2,397 of 2,397, and again with debug assertions. After that run the `on` key and the Windows library were added: all of vyrn-frontend's tests, the C library, std and pin tests ran again, 900 of 900
+- [x] ignored suites: residue, fixtures, model gate, refusals, parse diagnostics, fuel, scaling and std's proofs; the wasm manifest was written with `VYRN_WASM_MANIFEST=write` and moved no existing row
+- [x] corpus diff against integers-by-size: no root that both sides hold moved; `row_template_no_hole` is removed on purpose
+- [x] editor server 197 tests, site 25 and 141 tests
