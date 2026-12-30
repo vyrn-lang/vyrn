@@ -533,7 +533,7 @@ rules! {
     MapKeyPart { key, part }
         "`{key}` can be a `Map` key once every part of it can, and `{part}` inside it has no `Hashable`";
     MapKeyType { key }
-        "a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or union with `impl Hashable`, found `{key}`";
+        "a `Map` key is `String`, an integer, `Bool`, a parameter bounded by `Hashable`, or a record or union with `impl Hashable`, found `{key}`";
     FnTypeTakesFn {} "a function type may not take another function value";
     DefaultMismatch { where_, vty, ty } "{where_} defaults to {vty}, but is declared `{ty}`";
     FnTypeWhere {} "a function type cannot carry a `where` predicate";

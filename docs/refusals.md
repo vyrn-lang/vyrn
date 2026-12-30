@@ -588,7 +588,7 @@ field `{k}` is not in the transformer's base record
 
 ## MapKeyType
 
-a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or union with `impl Hashable`, found `{key}`
+a `Map` key is `String`, an integer, `Bool`, a parameter bounded by `Hashable`, or a record or union with `impl Hashable`, found `{key}`
 
 ## FnTypeTakesFn
 

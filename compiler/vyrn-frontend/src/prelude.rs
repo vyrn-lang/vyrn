@@ -1978,7 +1978,9 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             ),
             // The built-in `Hashable` impls (`std/builtins`): a call of
             // `hash` by name runs the body a map's lane mixes the key with.
-            routed("Hashable$Int64$hash", "runtime$hashInt64V", None),
+            routed("Hashable$IntN$hash", "runtime$hashInt64V", None),
+            routed("Hashable$UIntN$hash", "runtime$hashInt64V", None),
+            routed("Hashable$Bool$hash", "runtime$hashBoolV", None),
             routed("Hashable$String$hash", "runtime$hashStringV", None),
             routed("env$env", "runtime$envV", None),
             routed("crypto$randomBytes", "runtime$randomBytesV", None),
