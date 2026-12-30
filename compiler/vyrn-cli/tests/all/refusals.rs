@@ -4012,7 +4012,7 @@ fn a_static_member_reads_its_impls_constant() {
     let said = String::from_utf8_lossy(&out.stdout);
     assert_eq!(
         said,
-        "Int8\nInt64\nInt32\n3 of text\n9 of 2 of Int16\n",
+        "Int8\nInt64\nInt32\n3 of text\n9 of 2 of Int16\n7\n",
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );

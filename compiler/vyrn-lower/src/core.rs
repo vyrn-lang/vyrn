@@ -10677,6 +10677,10 @@ impl<'a> Builder<'a> {
             _ => None,
         };
         let named = stat.and_then(|f| self.static_member(f, name));
+        // A bound's member is asked before any function: `T.read(..)` never means
+        // a `fn read` the program declares.
+        let bounded = (stat.filter(|_| named.is_none()))
+            .and_then(|f| self.bounded_member(name, f, None));
         let name = named.as_ref().map_or(name, |(f, _)| f.as_str());
         let decls = self.proto.types();
         let via = match dest {
@@ -10738,7 +10742,11 @@ impl<'a> Builder<'a> {
                 Type::Fn(..)
             )
         });
-        let mut caps: Vec<Capability> = if let Some(n) = bound {
+        let mut caps: Vec<Capability> = if let Some((id, sig)) = bounded {
+            kind = Callee::Method;
+            member = Some(id);
+            sig.caps()
+        } else if let Some(n) = bound {
             // A function value reads every argument: the checker refuses a
             // target that takes one otherwise (`Checker::reads_every_param`).
             kind = Callee::Value(n);
@@ -10858,10 +10866,9 @@ impl<'a> Builder<'a> {
             let receiver = self.minted(&Val::Name(it), made, recv);
             let read = self.length_of(it, &ty, line)?;
             return Ok(self.read_out(read, Type::Int, receiver, line, out));
-        } else if let Some((id, sig)) = match stat {
-            Some(f) => self.bounded_member(name, f, None),
-            None => (args.first()).and_then(|r| self.protocol_member(name, r, via)),
-        } {
+        } else if let Some((id, sig)) =
+            (args.first()).and_then(|r| self.protocol_member(name, r, via))
+        {
             // A protocol member no impl answers, called on a bounded type
             // parameter in a generic read as written: its signature is what
             // a caller reads (`MethodSig::recv`).
