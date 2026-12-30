@@ -61,10 +61,10 @@ test("the hero editor replays a Run press that arrived after hover or focus arme
 
 test("a run's diagnostics paint only over the text that ran", () => {
   const run = body(playJs, "run");
-  if (!run.includes("const src = srcHost().value;") || !run.includes("runInWorker(src,")) {
+  if (!run.includes("const src = srcHost().value;") || !run.includes("const text = path === own ? src : ide.contentOf(path);") || !run.includes("runInWorker(text,")) {
     throw new Error("run does not keep the text it sends, so its answer cannot be matched to it");
   }
-  if (!run.includes("if (srcHost().value === src) showDiags(r.diagnostics);")) {
+  if (!run.includes("if (srcHost().value === src) showDiags(r.diagnostics, path);")) {
     throw new Error("a compile failure paints its diagnostics over an edit made while it ran");
   }
 });

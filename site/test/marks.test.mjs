@@ -14,12 +14,13 @@ const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/cs
 
 // Runs in the page. Answers what is wrong with the marks of its programs, at both ends of a scroll.
 const LOOK = `(() => {
+  const NUMBERS = ".marks .mark, .hint.note";
   const wrong = [];
   let marks = 0;
   for (const block of document.querySelectorAll(".plate.block:has(.marks)")) {
     const name = block.querySelector(".src").textContent;
-    const code = block.querySelector("[data-play-hl]") ?? block.querySelector("pre.code");
-    const view = block.querySelector(".editor") ?? code;
+    const code = block.querySelector(".ed-lines") ?? block.querySelector("[data-play-hl]") ?? block.querySelector("pre.code");
+    const view = block.querySelector("code-editor") ?? block.querySelector(".editor") ?? code;
     const texts = [];
     const walk = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
     while (walk.nextNode()) texts.push(walk.currentNode);
@@ -42,20 +43,20 @@ const LOOK = `(() => {
       view.scrollLeft = end * view.scrollWidth;
       const seen = view.getBoundingClientRect();
       const words = boxes();
-      for (const add of block.querySelectorAll(".marks .add:not([hidden])")) {
+      for (const add of block.querySelectorAll(".marks .add, .ed-marks .added")) {
         const a = add.getBoundingClientRect();
         if (a.left > seen.left + 2 || a.right < seen.right - 2) wrong.push(name + ": an added line is coloured from " + a.left + " to " + a.right + ", scrolled to " + end);
       }
-      for (const mark of block.querySelectorAll(".marks .mark:not([hidden])")) {
+      for (const mark of block.querySelectorAll(NUMBERS)) {
         marks += 1;
         const m = mark.getBoundingClientRect();
         const middle = m.top + m.height / 2;
         const line = words.filter((w) => w.top < middle && w.bottom > middle);
         const right = Math.max(...line.map((w) => w.right));
-        const others = [...mark.parentElement.querySelectorAll(".mark:not([hidden])")].filter((o) => o !== mark && Math.abs(o.getBoundingClientRect().top - m.top) < 2 && o.getBoundingClientRect().left < m.left).length;
+        const others = [...block.querySelectorAll(NUMBERS)].filter((o) => o !== mark && Math.abs(o.getBoundingClientRect().top - m.top) < 2 && o.getBoundingClientRect().left < m.left).length;
         const gap = m.left - right;
-        if (gap < 1 || gap > 14 + 30 * others) wrong.push(name + " " + mark.dataset.n + ": " + gap.toFixed(1) + "px after its line, scrolled to " + end);
-        if (end && m.right > seen.right + 0.5) wrong.push(name + " " + mark.dataset.n + ": cannot be scrolled into sight");
+        if (gap < 1 || gap > 14 + 30 * others) wrong.push(name + " " + (mark.dataset.n ?? mark.dataset.h) + ": " + gap.toFixed(1) + "px after its line, scrolled to " + end);
+        if (end && m.right > seen.right + 0.5) wrong.push(name + " " + (mark.dataset.n ?? mark.dataset.h) + ": cannot be scrolled into sight");
       }
     }
   }
@@ -94,12 +95,11 @@ else {
 
     await goto(`${root}guide/gpu.html`);
     const edit = (change) => run(`(async () => {
-      const block = document.querySelector(".plate.block.play:has(.marks)");
-      const t = block.querySelector("textarea");
-      t.value = (${change})(t.defaultValue);
-      t.dispatchEvent(new Event("input", { bubbles: true }));
+      const editor = document.querySelector("code-editor");
+      window.asCame ??= editor.value;
+      editor.edit([{ from: 0, to: editor.value.length, put: (${change})(asCame) }]);
       await new Promise((done) => setTimeout(done, 400));
-      return [...block.querySelectorAll(".marks .mark")].filter((m) => !m.hidden).map((m) => m.dataset.n);
+      return [...editor.querySelectorAll(".hint.note")].map((m) => m.dataset.h);
     })()`);
     // The first focus loads the script of the editor.
     await run(`new Promise((done) => {

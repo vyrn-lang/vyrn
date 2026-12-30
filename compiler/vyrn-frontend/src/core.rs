@@ -94,6 +94,8 @@ pub struct NameInfo {
     /// For a payload binder read out of its scrutinee ([`Arm::reads`]): what a
     /// `consume` handed the binder leaves in the scrutinee.
     pub payload: Option<Payload>,
+    /// The `match` that lent this payload binder, and its scrutinee.
+    pub lent: Option<(NodeId, Name)>,
     /// For a receiver ([`NameInfo::receiver`]): whether a callee allocated
     /// the block. A callee's block is malloc-side whatever `region` is open
     /// at the call site, so its free stands there; the `@`-spelled producers
@@ -208,6 +210,7 @@ impl NameInfo {
             read_from: ReadFrom::Unstated,
             holes: Vec::new(),
             payload: None,
+            lent: None,
             receiver_malloc: false,
             grows: false,
             path: None,
@@ -1629,6 +1632,10 @@ pub enum Cand {
     /// a literal, a store, a map key or a `return`), not only read: each turn
     /// owns its element and the container's release frees the buffer alone.
     Elem,
+    /// A join of an owned value and a payload the switch at this site lent:
+    /// the join takes the payload, unless something reads the scrutinee after
+    /// the switch.
+    Join(NodeId),
 }
 
 impl Body {

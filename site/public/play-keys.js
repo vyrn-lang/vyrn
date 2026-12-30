@@ -34,7 +34,12 @@ function move({ text, from, to }, by) {
 
 export const EDITS = {
   indent(at) {
-    if (at.from === at.to) return { ...at, put: INDENT, select: [at.from + INDENT.length, at.from + INDENT.length] };
+    if (at.from === at.to) {
+      // To the next column of a level.
+      const column = at.from - at.text.lastIndexOf("\n", at.from - 1) - 1;
+      const put = INDENT.slice(column % INDENT.length);
+      return { from: at.from, to: at.to, put, select: [at.from + put.length, at.from + put.length] };
+    }
     return eachLine(at, (line) => (line ? INDENT + line : line));
   },
   outdent: (at) => eachLine(at, (line) => line.replace(new RegExp(`^ {1,${INDENT.length}}`), "")),
@@ -53,10 +58,14 @@ export const EDITS = {
       return line.slice(0, start) + (rest.startsWith(" ") ? rest.slice(1) : rest);
     });
   },
-  duplicate({ text, from, to }) {
+  copyDown({ text, from, to }) {
     const [a, b] = linesOf(text, from, to);
     const put = "\n" + text.slice(a, b);
     return { from: b, to: b, put, select: [from + put.length, to + put.length] };
+  },
+  copyUp({ text, from, to }) {
+    const [a, b] = linesOf(text, from, to);
+    return { from: a, to: a, put: text.slice(a, b) + "\n", select: [from, to] };
   },
   deleteLines({ text, from, to }) {
     const [a, b] = linesOf(text, from, to);
@@ -100,7 +109,6 @@ export function typed({ text, from, to, language }, key, quoted) {
   return { from, to, put: pair[0] + pair[1], select: [from + 1, from + 1] };
 }
 
-const inside = (runs, at) => runs.some(([start, len, cls]) => (cls === "s" || cls === "c") && at > start && at < start + len);
 const covered = (runs, at) => runs.some(([start, len, cls]) => (cls === "s" || cls === "c") && at >= start && at < start + len);
 
 // The two brackets of the pair beside the caret, as [open, close], or null. A bracket in a string or a comment is text.
@@ -118,42 +126,4 @@ export function pairAt(text, at, brackets, runs) {
     return null;
   }
   return null;
-}
-
-// Applies an edit to `t` as one step of its undo history.
-export function applyEdit(t, edit) {
-  if (!edit) return false;
-  const { from, to, put, select } = edit;
-  if (put || from !== to) {
-    t.setSelectionRange(from, to);
-    if (!document.execCommand || !document.execCommand(put ? "insertText" : "delete", false, put)) {
-      t.setRangeText(put, from, to, "end");
-      t.dispatchEvent(new Event("input", { bubbles: true }));
-    }
-  }
-  t.setSelectionRange(...select);
-  return true;
-}
-
-export const selectionOf = (t, language) => ({ text: t.value, from: t.selectionStart, to: t.selectionEnd, language });
-
-// The keys every editor of the site has. `language()` and `runs()` are the tab's configuration and coloured spans.
-// Escape gives the next Tab back to the browser, so the keyboard can leave the editor.
-export function bindTyping(t, language, runs) {
-  let leaving = false;
-  t.setAttribute("aria-description", "Tab indents. Press Escape, then Tab, to leave the editor.");
-  t.addEventListener("blur", () => (leaving = false));
-  t.addEventListener("keydown", (e) => {
-    if (e.key === "Shift" || (e.key === "Tab" && leaving)) return;
-    leaving = e.key === "Escape" && !e.defaultPrevented;
-    if (e.defaultPrevented || t.readOnly || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
-    const at = selectionOf(t, language());
-    const plain = { Tab: e.shiftKey ? "outdent" : "indent", Enter: "newline", Backspace: "unpair" }[e.key];
-    const edit = plain ? EDITS[plain](at) : e.key.length === 1 ? typed(at, e.key, inside(runs(), at.from)) : null;
-    if (!edit) return;
-    e.preventDefault();
-    applyEdit(t, edit);
-    // The caret now stands after what was typed, which completion and signature help read.
-    if (!plain && edit.put) t.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: e.key }));
-  });
 }

@@ -5,12 +5,16 @@ fn field(r: R) -> Array<Int64> {
     return r.o ?? []
 }
 
-fn parameter(r: Option<Array<Int64>>) -> Int64 {
-    return (r ?? []).length
+fn parameter(r: Option<Array<Int64>>) -> Array<Int64> {
+    return r ?? []
+}
+
+fn taken(xs: consume Array<Int64>) -> Int64 {
+    return xs.length
 }
 
 fn main() -> Int64 {
     let m: Map<String, Array<Int64>> = ["a": [1]]
     let k = "a"
-    return (m[k] ?? []).length
+    return taken(m[k] ?? [])
 }

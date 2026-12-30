@@ -15,10 +15,12 @@ props {
     filter: String = "",
     /// The palette, one of `code.json`'s, or "" for the page's.
     palette: String = "",
+    /// The svg of each file that has an icon of its own, by path.
+    icons: Map<String, String> = [:],
 }
 </script>
 <template>
-<Inks :palette="palette"><nav class="files" :aria-label="label" data-tree><input v-if='filter != ""' type="search" :aria-label="filter" :placeholder="filter" autocomplete="off"/><FileRows :nodes="nodes" :to="to" :current="current"/></nav></Inks>
+<Inks :palette="palette"><nav class="files" :aria-label="label" data-tree><input v-if='filter != ""' type="search" :aria-label="filter" :placeholder="filter" autocomplete="off"/><FileRows :nodes="nodes" :to="to" :current="current" :icons="icons"/></nav></Inks>
 </template>
 <style>
 .files { font: 0.8125rem/1.4 ui-sans-serif, system-ui, sans-serif; }

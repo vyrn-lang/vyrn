@@ -163,6 +163,20 @@ impl NodeId {
         Self::EXPANDED | self.unit
     }
 
+    /// The unit bit of the ids [`NodeId::made`] answers, below the expansion range
+    /// and above every program's own units.
+    const MADE: u32 = 1 << 30;
+
+    /// The key of the value the core makes beside this node, which no node has.
+    pub fn made(self) -> NodeId {
+        self.in_unit(self.unit | Self::MADE)
+    }
+
+    /// Whether [`NodeId::made`] answered this key.
+    pub fn is_made(self) -> bool {
+        self.unit & Self::MADE != 0
+    }
+
     /// The unit the node was numbered in ([`Numbering::unit`]).
     pub fn unit(self) -> u32 {
         self.unit

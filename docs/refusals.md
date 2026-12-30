@@ -3484,7 +3484,7 @@ a `{ty}` a call returns must fill a position that takes it: a `let`, a `consume`
 
 `{s}` may not be returned: it is {what}, and a return is owned
 
-[Example](../compiler/vyrn-cli/tests/refusals/r18_return_a_read_parameter.vyrn)
+[Example](../compiler/vyrn-cli/tests/refusals/r39_join_of_a_borrowed_then_an_owned_match_arm.vyrn)
 
 ## TakenBorrow
 

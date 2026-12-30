@@ -170,6 +170,9 @@ struct Alias {
     /// are any.
     hole: Option<String>,
     via: Option<Name>,
+    /// Whether the root is a slot no source names (`Builder::lends_owned`), so
+    /// a refusal is worded by another place the alias may read.
+    unnamed: bool,
 }
 
 impl Alias {
@@ -186,6 +189,7 @@ impl Alias {
             path: longer(&self.path),
             hole: self.hole.as_ref().map(longer),
             via: Some(via),
+            unnamed: self.unnamed,
         }
     }
 }
@@ -1115,6 +1119,7 @@ impl<'b> Kernel<'b> {
                 path,
                 hole: None,
                 via,
+                unnamed: via.is_some_and(|n| self.slot(n)),
             })
         };
         let n = match root {
@@ -1128,6 +1133,11 @@ impl<'b> Kernel<'b> {
             first: reads.first.under(&path, n),
             more: reads.more.iter().map(|a| a.under(&path, n)).collect(),
         }
+    }
+
+    /// Whether `n` is a slot `Builder::lends_owned` made.
+    fn slot(&self, n: Name) -> bool {
+        (self.body.names[n.index()].binding).is_some_and(NodeId::is_made)
     }
 
     /// The source of an alias, spelled for a refusal: `h.meta`, `xs[..]`.
@@ -1208,6 +1218,7 @@ impl<'b> Kernel<'b> {
                     root: Root::N(*n),
                     path: String::new(),
                     hole: None,
+                    unnamed: false,
                     via: None,
                 };
                 (Sources::one(a), Some(*n))
@@ -1264,6 +1275,17 @@ impl<'b> Kernel<'b> {
         let runs = &self.body.names[m.name.index()].runs;
         let gs = release_state(runs.iter().map(String::as_str), self.body.id, self.state);
         self.end(st, Write::State(gs));
+        // The value is gone after the row, as after a `St::Drop`. Where its own
+        // scope ends, only a name bound before it is read again.
+        let outlives = |k: Name| match m.kind {
+            MissingKind::Edge { .. } => true,
+            MissingKind::Exit if matches!(m.exit, Exit::Return | Exit::Try) => false,
+            MissingKind::Exit | MissingKind::ArmBinder { .. } => k.index() < m.name.index(),
+            MissingKind::EdgePlace { .. } | MissingKind::Store | MissingKind::Drop => false,
+        };
+        if (st.aliases()).any(|(k, a)| a.root == Root::N(m.name) && outlives(k)) {
+            self.end(st, Write::Release(m.name));
+        }
         self.missing.push(m);
     }
 
@@ -2627,7 +2649,8 @@ impl<'b> Kernel<'b> {
                 // allocate, and treating them as static leaks them.
                 // A value made from no parts (`None`, `[]`) holds no
                 // must-use part, so an owing name bound to one is `Static`
-                // and a store over it displaces nothing.
+                // and a store over it displaces nothing. So is the slot of
+                // `Builder::lends_owned`, which an exit before its store reaches.
                 let empty = match rhs {
                     Rhs::Make(_, parts) => parts.is_empty(),
                     Rhs::Call { kind, args, .. } => kind.ctor() && args.is_empty(),
@@ -2635,7 +2658,7 @@ impl<'b> Kernel<'b> {
                 };
                 let is_static = self.releases(*n)
                     && (matches!(rhs, Rhs::Val(Val::Lit(_)))
-                        || empty && self.body.owes(*n).is_some());
+                        || empty && (self.body.owes(*n).is_some() || self.slot(*n)));
                 // A closure that outlives its call may not hold a borrow.
                 // The core marks which closures escape
                 // ([`NameInfo::closure_escapes`]).
