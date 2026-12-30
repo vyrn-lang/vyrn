@@ -656,6 +656,7 @@ fn clause_guards(
     let Rhs::Call {
         kind: Callee::Fn(g),
         args,
+        solved,
         ..
     } = rhs
     else {
@@ -667,7 +668,12 @@ fn clause_guards(
     if f.params.iter().all(|p| p.clause.is_none()) {
         return none;
     }
-    let clauses = vyrn_frontend::core::check::clauses(f, tys.decls, tys.orders).unwrap_or_default();
+    let mut clauses =
+        vyrn_frontend::core::check::clauses(f, tys.decls, tys.orders).unwrap_or_default();
+    if !solved.is_empty() {
+        let subst = solved.iter().cloned().collect();
+        (clauses.iter_mut().flat_map(|(_, atoms)| atoms)).for_each(|a| a.instance(&subst));
+    }
     let mut reads: Vec<St> = Vec::new();
     let mut guards = Vec::with_capacity(clauses.len());
     for (k, atoms) in clauses {

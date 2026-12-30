@@ -147,8 +147,19 @@ Every number type states its width. There is no unsized `Int`.
 |---|---|
 | `Int8`, `Int16`, `Int32`, `Int64` | Signed two's complement. |
 | `UInt8`, `UInt16`, `UInt32`, `UInt64` | Unsigned. |
+| `Int<N>`, `UInt<N>` | The integer of `N` bits, where `N` is 8, 16, 32 or 64. `Int<64>` is `Int64`: one type with two spellings, and every message says `Int64`. |
 | `Float32`, `Float64` | IEEE-754. `Float32` rounds to single precision at every step. |
 | `Bool` | `true`, `false`. |
+
+A function takes an integer of any size with the size as its parameter (`examples/intsizes.vyrn`):
+
+```vyrn
+fn highBit<N: UInt32>(x: UInt<N>) -> Bool {
+    return x >> UInt<N>(N - 1) == 1
+}
+```
+
+`UInt<N>(x)` converts as `UInt8(x)` does. An `impl` for `UInt<N>` serves all four unsigned types. A literal of the type `UInt<N>` must fit 8 bits, the smallest size; `UInt<N>(300)` keeps the low bits.
 
 - Integer arithmetic wraps at the type's width, `Int64` included: `Int64` max plus one is `Int64` min.
 - A literal must fit its type, its sign included: `let x: Int8 = -128` is accepted, and `let b: UInt8 = -1` is refused.
@@ -156,7 +167,7 @@ Every number type states its width. There is no unsized `Int`.
 - Operands of `+ - * / %`, comparisons and bitwise operators share one type. Nothing widens by itself: `Int32 + Int64` is refused.
 - A conversion is a call named after the target type: `Int64(x)` widens or sign-extends, `UInt8(300)` wraps to `44`, `Int64(2.9)` truncates to `2`, `Float64(n)` converts.
 - Bitwise operators are `& | ^ ~ << >>` on integers. `>>` is arithmetic on a signed operand and logical on an unsigned one. `~` stays within the width. A shift amount outside `0` to width minus one traps, and a constant one is refused.
-- `x.clz()`, `x.ctz()` and `x.popcount()` count leading zeros, trailing zeros and set bits of an `Int32`, `UInt32`, `Int64` or `UInt64`, at the operand's type. Each is one wasm instruction. On zero, `clz` and `ctz` answer the width.
+- `x.clz()`, `x.ctz()` and `x.popcount()` count leading zeros, trailing zeros and set bits of an integer of any size, at the operand's type. Each is one wasm instruction at 32 and 64 bits, and two to four at 8 and 16. On zero, `clz` and `ctz` answer the width.
 - `x.sqrt()` is the correctly rounded square root of a `Float64` or `Float32`, one wasm instruction. [std/math](std.md#numbers) holds the other float functions.
 - `std/num`'s `float32Bits(x)` and `float64Bits(x)` give a float's IEEE-754 bits as the `UInt32` or `UInt64` of its width, and `float32FromBits(b)` and `float64FromBits(b)` read them back. Each is one wasm instruction and keeps every bit: a NaN's sign and payload, `-0.0` and the subnormals. `Float64(x)` of a `Float32` NaN gives a NaN whose payload is the engine's.
 - `print` and interpolation write the shortest text that reads back as the same float of its width: `0.1 + 0.2` prints `0.30000000000000004`, `1.0` prints `1.0`. From 10^16 up and below 10^-4 the text has an exponent, `1.0e-9`. `std/num`'s `toFixed(x, 2)` writes a chosen number of decimals.

@@ -2228,6 +2228,11 @@ impl Literal {
     pub fn is_of(&self, base: &Type) -> bool {
         match (self, base) {
             (Literal::Int(n), Type::Int) => i64::try_from(*n).is_ok(),
+            // Every size holds what 8 bits do.
+            (Literal::Int(n), t) if let Some(signed) = t.open_int() => match signed {
+                true => i8::try_from(*n).is_ok(),
+                false => u8::try_from(*n).is_ok(),
+            },
             (Literal::Int(n), Type::IntN { bits, signed }) => {
                 let half = 1i128 << (bits - 1);
                 match signed {
@@ -2387,6 +2392,12 @@ pub enum Intrinsic {
     /// reassociation happens. A comparison gives a `Simd<Bool, N>`, whose lanes
     /// are all-ones or all-zeros and as wide as the operands'.
     Simd,
+    /// `Int<N>`, a signed integer of `N` bits, where `N` is a parameter. At a
+    /// size the machine has it is [`Type::Int`] or a [`Type::IntN`]
+    /// ([`Type::sized`]).
+    Int,
+    /// `UInt<N>`, the unsigned [`Intrinsic::Int`].
+    UInt,
     /// `Prop`: the type of a claim, the logic's sort of propositions. A
     /// function returning one is a logic function, whose body is a claim;
     /// no run-time value has it, as no run-time value has a std/logic type.
@@ -2810,6 +2821,7 @@ impl Intrinsic {
             Intrinsic::Array | Intrinsic::Stream | Intrinsic::Task => {
                 return &Self::array_params()[..1]
             }
+            Intrinsic::Int | Intrinsic::UInt => return &Self::array_params()[1..],
             Intrinsic::Map => {
                 static KV: std::sync::LazyLock<[TypeParam; 2]> =
                     std::sync::LazyLock::new(|| [TypeParam::ty("K"), TypeParam::ty("V")]);
@@ -2842,10 +2854,13 @@ impl Intrinsic {
 
 impl Intrinsic {
     /// The owner key of the members its `impl` block declares: `Array<T, N>`
-    /// keeps `Array`'s spelling and needs a key of its own.
+    /// keeps `Array`'s spelling and needs a key of its own, and `Int` is a type
+    /// of std/arith.
     pub fn key(self) -> &'static str {
         match self {
             Intrinsic::ArrayN => "ArrayN",
+            Intrinsic::Int => "IntN",
+            Intrinsic::UInt => "UIntN",
             k => k.name(),
         }
     }
@@ -2862,6 +2877,8 @@ impl Intrinsic {
             Intrinsic::Stream => "Stream",
             Intrinsic::Task => "Task",
             Intrinsic::Simd => "Simd",
+            Intrinsic::Int => "Int",
+            Intrinsic::UInt => "UInt",
             Intrinsic::Prop => "Prop",
         }
     }
@@ -3021,9 +3038,50 @@ impl Type {
         self.elem().is_some()
     }
 
-    /// `Int64` or a sized integer.
+    /// An integer of a size the machine has, or of a parameter's
+    /// ([`Type::open_int`]).
     pub fn is_integral(&self) -> bool {
-        matches!(self, Type::Int | Type::IntN { .. })
+        matches!(self, Type::Int | Type::IntN { .. }) || self.open_int().is_some()
+    }
+
+    /// `Int<n>` or `UInt<n>`. `Int<64>` is `Int64`, so a type has one form and
+    /// one name.
+    pub fn sized(signed: bool, n: Norm) -> Type {
+        match n.size() {
+            Some(64) if signed => Type::Int,
+            Some(bits @ (8 | 16 | 32 | 64)) => Type::IntN {
+                bits: bits as u8,
+                signed,
+            },
+            _ => {
+                let k = match signed {
+                    true => Intrinsic::Int,
+                    false => Intrinsic::UInt,
+                };
+                Type::App(Head::Intrinsic(k), [Arg::Const(n)].into())
+            }
+        }
+    }
+
+    /// Whether `Int<N>` or `UInt<N>` is signed, where no instance has fixed `N`.
+    pub fn open_int(&self) -> Option<bool> {
+        match self {
+            Type::App(Head::Intrinsic(Intrinsic::Int), _) => Some(true),
+            Type::App(Head::Intrinsic(Intrinsic::UInt), _) => Some(false),
+            _ => None,
+        }
+    }
+
+    /// Whether an integer is signed, and its bits.
+    pub fn int_size(&self) -> Option<(bool, Norm)> {
+        match self {
+            Type::Int => Some((true, Norm::lit(64))),
+            Type::IntN { bits, signed } => Some((*signed, Norm::lit(i128::from(*bits)))),
+            Type::App(Head::Intrinsic(k @ (Intrinsic::Int | Intrinsic::UInt)), args) => {
+                Some((*k == Intrinsic::Int, args.first()?.norm()?.clone()))
+            }
+            _ => None,
+        }
     }
 
     /// An integer or a float.

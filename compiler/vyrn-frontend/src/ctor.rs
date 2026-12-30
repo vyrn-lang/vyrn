@@ -2489,7 +2489,10 @@ impl Kinds {
             .impls
             .iter()
             .chain(crate::prelude::built_in_impls_of(&p.name)))
-        .find(|i| i.protocol == p.name && crate::types::home_key(&i.ty) == Some(key.clone()))?;
+        .find(|i| {
+            let serves = crate::types::serves(&i.ty, &key);
+            i.protocol == p.name && (serves || crate::types::home_key(&i.ty).as_ref() == Some(&key))
+        })?;
         let generic = |t: &Type| {
             let mut t = t.clone();
             crate::types::walk_type_mut(&mut t, &mut |x| match x {
