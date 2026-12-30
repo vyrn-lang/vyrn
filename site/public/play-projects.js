@@ -45,6 +45,9 @@ export function changesOf(before, after) {
   });
 }
 
+// The first commit of a project: its files as they came, or those of `names`.
+export const begin = (p, names = [...p.files.keys()]) => commit(p, "Initial commit", names);
+
 // Commits the texts that the files `names` have, over the tree of the commit before. Answers the commit.
 export function commit(project, message, names, time = Date.now()) {
   const files = new Map(project.commits.at(-1)?.files);
@@ -103,7 +106,7 @@ export class Store {
     if (files.length) {
       const bases = new Map(this.#read(OLD.bases) ?? []);
       const p = projectOf("My files", files.map((f) => [f.name, bases.get(f.name) || f.text]), { folders: new Set(this.#read(OLD.folders) ?? []), session: this.#read(OLD.session) });
-      commit(p, "The files as they were opened", files.filter((f) => bases.get(f.name) !== "").map((f) => f.name));
+      begin(p, files.filter((f) => bases.get(f.name) !== "").map((f) => f.name));
       p.files = new Map(files.map((f) => [f.name, f.text]));
       if (!this.save(p)) return;
       this.open(p.id);

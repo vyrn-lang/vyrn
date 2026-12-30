@@ -11,7 +11,7 @@ import { bindPalette, commandsIn, matches } from "./play-commands.js";
 import { bindFind } from "./play-find.js";
 import { bindChanges, bindTree, openParts } from "./play-parts.js";
 import { bindGit, bindSearch, drawOutline } from "./play-views.js";
-import { changesOf, commit, projectOf as newProjectOf, Store, treeOf, uncommit } from "./play-projects.js";
+import { begin, changesOf, commit, projectOf as newProjectOf, Store, treeOf, uncommit } from "./play-projects.js";
 
 const KEY_LAYOUT = "vyrn.play.layout.v1";
 // A tab that is no file: the start page, a file's changes, or a commit.
@@ -201,11 +201,13 @@ export function mountIde(root, core) {
   const isLibrary = (name) => !project.files.has(name) && library.has(name);
   const groups = () => (gB ? [gA, gB] : [gA]);
 
-  const crumbsOf = (name) => (!name || isPage(name) ? labelOf(name ?? WELCOME) : [project.name, ...name.split("/")].join(" \u203a "));
+  // The way to a file, of its changes too. The start page and a commit have only the name on their tab.
+  const crumbsOf = (name) => (isPage(fileOf(name)) ? [] : [project.name, ...fileOf(name).split("/")]);
+  const fileOf = (name) => (name.startsWith(DIFF) ? name.slice(DIFF.length) : name);
   function labelOf(name) {
     if (name === WELCOME) return "Welcome";
     if (name.startsWith(DIFF)) return labelOf(name.slice(DIFF.length)) + " (changes)";
-    if (name.startsWith(COMMIT)) return commitOf(name)?.message ?? "Commit";
+    if (name.startsWith(COMMIT)) return commitOf(name) ? `${commitOf(name).id} ${commitOf(name).message}` : "Commit";
     return name.slice(name.lastIndexOf("/") + 1);
   }
   const commitOf = (page) => project.commits.find((c) => COMMIT + c.id === page);
@@ -850,7 +852,9 @@ export function mountIde(root, core) {
   // The icon stands before the file's own name, which is last.
   function drawCrumbs(el, name) {
     if (!el) return;
-    const path = crumbsOf(name).split(" \u203a ");
+    const path = crumbsOf(name ?? WELCOME);
+    el.hidden = !path.length;
+    if (el.hidden) return;
     const last = document.createElement("span");
     named(last, name, path.pop());
     el.replaceChildren(path.map((dir) => dir + " \u203a ").join(""), last);
@@ -866,7 +870,7 @@ export function mountIde(root, core) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "tname";
-      const file = name.startsWith(DIFF) ? name.slice(DIFF.length) : name;
+      const file = fileOf(name);
       btn.dataset.ico = name === WELCOME ? "home" : isPage(file) ? "git" : "file";
       if (!isPage(file)) fileIcon(btn, file);
       btn.append(document.createTextNode(labelOf(name)));
@@ -1131,7 +1135,7 @@ export function mountIde(root, core) {
     const e = await exampleOf(id).catch(() => null);
     if (!e) return say("The examples did not load.");
     const p = newProjectOf(e.title, e.files.map((f) => [f.name, f.text]), { from: id, stdin: e.stdin });
-    commit(p, "The example as it came", [...p.files.keys()]);
+    begin(p);
     openProject(p, false);
     history.replaceState(null, "", "#example=" + id);
   }
@@ -1332,7 +1336,7 @@ export function mountIde(root, core) {
     const example = /^#example=([\w-]+)$/.exec(location.hash)?.[1];
     const given = linked ? newProjectOf(linked.name || "Shared project", linked.files) : location.hash.startsWith("#c=") && input.value ? newProjectOf("Shared program", [[withExt("shared"), input.value]]) : null;
     if (given) {
-      commit(given, "The project as it was shared", [...given.files.keys()]);
+      begin(given);
       return openProject(given, false, linked?.open);
     }
     const last = store.list.current && store.load(store.list.current);
