@@ -62,6 +62,10 @@ type Json = JNull | JBool | JNum | JStr | JArr | JObj
 A JSON value. `JNum` holds a [`JsonNumber`](#jsonnumber), never a float, so emit ->
 parse -> emit is byte-stable.
 
+`toJson` writes a field of this type as the union it is, tags included, and
+not as the JSON it holds. For that, build the whole document as a `Json` and
+call `emit`.
+
 ## JsonNumber
 
 ```vyrn

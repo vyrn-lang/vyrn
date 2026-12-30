@@ -29,6 +29,10 @@ export type JObj = { export value: Array<JsonField> }
 
 /// A JSON value. `JNum` holds a [`JsonNumber`], never a float, so emit ->
 /// parse -> emit is byte-stable.
+///
+/// `toJson` writes a field of this type as the union it is, tags included, and
+/// not as the JSON it holds. For that, build the whole document as a `Json` and
+/// call `emit`.
 export type Json = JNull | JBool | JNum | JStr | JArr | JObj
 
 /// A JSON number, exactly as written: `1.50` stays `1.50`, and an integer of
@@ -43,10 +47,10 @@ export type JsonNumber = { form: NumberForm }
 
 /// `digits / 10^places`, written with `places` digits after the point. Most
 /// numbers have this form, which needs no memory of its own.
-type PlacedNumber = { digits: Int64, places: Int64 }
+type PlacedNumber = { digits: Int64, places: UInt8 }
 
-/// The text of any other number: one with an exponent, a negative zero, or too
-/// many digits.
+/// The text of any other number: one with an exponent, a negative zero, too
+/// many digits or more than 255 places.
 type WrittenNumber = { text: NumberText }
 
 type NumberText = String where isNumber(value)
@@ -83,7 +87,7 @@ impl JsonNumber {
     /// The nearest `Float64`. Too large is `inf`, as `parseFloat64` reads it.
     fn toFloat64(self) -> Float64 {
         return match self.form {
-            PlacedNumber(digits, places) => placedFloat(digits, places) ?? textFloat(self.toString()),
+            PlacedNumber(digits, places) => placedFloat(digits, Int64(places)) ?? textFloat(self.toString()),
             WrittenNumber(text) => textFloat(text),
         }
     }
@@ -181,7 +185,7 @@ export fn scanNumber(s: String, from: Int64 where value >= 0) -> NumberScan {
             return badNumber(i, "invalid number: expected a digit in the exponent")
         }
     }
-    if neg && digits == 0 {
+    if places > 255 || (neg && digits == 0) {
         placed = false
     }
     return NumberScan { end: i, fault: "", placed: placed, digits: if neg { 0 - digits } else { digits }, places: places }
@@ -194,7 +198,7 @@ fn badNumber(end: Int64, fault: String) -> NumberScan {
 /// The number `scanNumber(s, from)` read; traps if it found a fault.
 export fn numberOf(s: String, from: Int64, scan: NumberScan) -> JsonNumber {
     if scan.placed {
-        return JsonNumber { form: PlacedNumber(scan.digits, scan.places) }
+        return JsonNumber { form: PlacedNumber(scan.digits, UInt8(scan.places)) }
     }
     return JsonNumber { form: WrittenNumber(String.slice(s, from, scan.end) ?? panic("json: a number is ASCII")) }
 }
@@ -374,7 +378,7 @@ fn notANumber(raw: String) -> Unit {
 /// Appends `n` as it was written.
 fn writeNumber(out: modify Array<UInt8>, n: JsonNumber) -> Unit {
     match n.form {
-        PlacedNumber(digits, places) => writePlaced(out, digits, places),
+        PlacedNumber(digits, places) => writePlaced(out, digits, Int64(places)),
         WrittenNumber(text) => writeRaw(out, text),
     }
 }
@@ -818,6 +822,13 @@ test "a number keeps the text it was written with" {
         "0.0000000000000000000001", "0.00000000000000000000001",
     ]
     for text in texts {
+        let n = JsonNumber.parse(text) ?? panic("`\{text}` is a number")
+        assertEq(n.toString(), text)
+        assertEq(n.toFloat64().toString(), (parseFloat64(text) ?? 0.5).toString())
+    }
+    // A place count is a byte, so the text holds a number past 255 places.
+    for zeros in [21, 22, 254, 255, 300] {
+        let text = "0.\{"0".repeat(zeros)}7"
         let n = JsonNumber.parse(text) ?? panic("`\{text}` is a number")
         assertEq(n.toString(), text)
         assertEq(n.toFloat64().toString(), (parseFloat64(text) ?? 0.5).toString())
