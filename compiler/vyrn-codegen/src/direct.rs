@@ -12137,6 +12137,48 @@ impl<'p> Fn_<'_, 'p> {
         Ok(())
     }
 
+    /// `bounded(v)`: the elements of the inline array `v`, moved into the slots of the
+    /// `BoundedArray` `ret`, in `hint`'s storage where there is one.
+    fn bounded(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        v: &Val,
+        ret: Option<&Type>,
+        hint: Option<(Dest, Type)>,
+        line: usize,
+    ) -> Result<Type, String> {
+        let from = self.core_ty(v, &Type::Int);
+        let Some(ty) = ret.map(|t| self.cx.resolve(t)) else {
+            return internal("a bounded array the checker did not type", line);
+        };
+        let of = self.cx.resolve(&from);
+        let (Some((_, inner, len)), Some((_, _, room))) = (of.as_inline(), ty.as_inline()) else {
+            return unsupported(&format!("`bounded` of `{from}`"), line);
+        };
+        let l = self.cx.layout(&ty, line)?;
+        let used = hint.is_some();
+        let dest = match hint {
+            Some((d, _)) => d,
+            None => Dest::Slot(b.alloc(l.size, l.align)),
+        };
+        bounded_len(b, dest, &l, len.min(room));
+        if len > room {
+            // The first element past the room is the push that traps.
+            dest.addr(b, l.fields[bounded_array::LEN]);
+            b.ins(&Instruction::I64Const(room as i64));
+            b.ins(&Instruction::Call(self.cx.rt.bounded_push));
+            b.ins(&Instruction::Drop);
+        } else if len > 0 {
+            dest.addr(b, l.fields[bounded_array::INLINE]);
+            self.core_val(m, b, v, &from, line)?;
+            b.copy(self.extent(inner, len, line)?);
+        }
+        dest.addr(b, 0);
+        self.dest_used = used;
+        Ok(ty)
+    }
+
     /// A `BoundedArray` literal from a core row, at `dest`.
     #[allow(clippy::too_many_arguments)]
     fn bounded_into(
@@ -15552,6 +15594,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     ("bytes", _) => self.bytes_of(m, b, range, args, line),
                     ("text$stringFromBytes", _) => self.string_from_bytes(m, b, args, line),
                     ("concat", [(x, _), (y, _)]) => self.concat(m, b, x, y, line),
+                    ("bounded", [(v, _)]) => self.bounded(m, b, v, ret, hint, line),
                     ("stringOf", _) => self.string_of(m, b, range, args, line),
                     ("fromArray", [(v, _)]) => {
                         let aty = self.core_ty(v, &Type::Int);

@@ -1949,6 +1949,8 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             // `std/inline`'s `concat`: the elements of both operands, moved
             // bitwise into the result's slot. Neither operand is released.
             op("concat", Spec::Builds),
+            // Its `bounded`: the elements of an inline array, moved the same way.
+            op("bounded", Spec::Builds),
             op("panic", Spec::Traps(None)),
             op("exit", Spec::Traps(Some("runtime$exitV"))),
             op("task$hostSleep", Spec::HostWait(Unit)),

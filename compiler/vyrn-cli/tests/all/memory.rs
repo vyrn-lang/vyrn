@@ -4120,6 +4120,164 @@ fn main() -> Int64 {
         "error: push: the BoundedArray is full\n".to_string(),
     );
     assert_eq!(audited_run("full", full), refused);
+    let many = r#"import { bounded } from "std/inline"
+fn held<N: UInt32>(xs: consume Array<String, 3>) -> BoundedArray<String, N> { return bounded(xs) }
+fn main() -> Int64 {
+    let xs = held<4>(["a\{1}", "b", "c"])
+    if xs[0] != "a1" || xs.length != 3 { return 9 }
+    let ys = held<2>(["a", "b", "c"])
+    return ys.length
+}
+"#;
+    assert_eq!(audited_run("many", many), refused);
+}
+
+/// A result built in the caller's storage from its `let` on never meets the storage of
+/// what it is built from: the name it replaces, module state, an element, a `modify`
+/// argument, and itself by recursion.
+#[test]
+fn a_result_built_in_the_callers_storage_reads_the_old_value_whole() {
+    let src = r#"import { print } from "std/io"
+type P = { a: String, b: String, n: Int64, m: Int64 }
+let mut state = P { a: "a\{1}", b: "b\{1}", n: 1, m: 2 }
+fn turned(p: P) -> P {
+    let mut out = P { a: "", b: "", n: 0, m: 0 }
+    out.a = p.b.copy()
+    out.b = p.a.copy()
+    out.n = p.m
+    out.m = p.n
+    return out
+}
+fn fromState() -> P {
+    let mut out = P { a: "", b: "", n: 0, m: 0 }
+    out.n = state.m
+    out.m = state.n
+    out.a = state.b.copy()
+    out.b = state.a.copy()
+    return out
+}
+fn taking(p: modify P) -> P {
+    let mut out = P { a: "x\{p.n}", b: "", n: p.n, m: 9 }
+    p.n = 7
+    out.b = p.a.copy()
+    out.m = p.n
+    return out
+}
+fn deep(n: Int64) -> P {
+    let mut out = P { a: "d\{n}", b: "", n: n, m: 0 }
+    if n > 0 {
+        let under = deep(n - 1)
+        out.b = "\{under.a}\{under.b}"
+        out.m = under.n + under.m
+    }
+    return out
+}
+fn early(n: Int64) -> P {
+    let mut out = P { a: "e\{n}", b: "", n: n, m: 0 }
+    for i in 0..n {
+        out.m += i
+        if i == 3 { return out }
+    }
+    out.b = "end"
+    return out
+}
+fn text(p: P) -> String { return "\{p.a} \{p.b} \{p.n} \{p.m}" }
+fn main() -> Int64 {
+    let mut p = P { a: "p\{1}", b: "q\{1}", n: 3, m: 4 }
+    p = turned(p)
+    print(text(p))
+    state = fromState()
+    state = turned(state)
+    state = fromState()
+    print(text(state))
+    let mut xs = [P { a: "r\{1}", b: "s\{1}", n: 5, m: 6 }]
+    xs[0] = turned(xs[0])
+    print(text(xs[0]))
+    let t = taking(p)
+    print("\{text(t)} | \{text(p)}")
+    p = taking(p)
+    print(text(p))
+    print("\{text(deep(2))} \{text(early(2))} \{text(early(9))}")
+    return 0
+}
+"#;
+    let want = "q1 p1 4 3\nb1 a1 2 1\ns1 r1 6 5\nx4 q1 4 7 | q1 p1 7 3\nx7 q1 7 7\n\
+                d2 d1d0 2 1 e2 end 2 1 e9  9 6\n";
+    assert_eq!(audited_run("home", src), (Some(0), want.to_string()));
+}
+
+/// A loop asks once which of two arrays holds the elements only where nothing in it can
+/// change the answer. A push in the loop moves the elements, a store moves none, and an
+/// inner loop and a `break` see the same pick.
+#[test]
+fn a_loop_picks_an_array_again_after_a_write_to_either() {
+    let src = r#"import { SmallArray } from "std/smallarray"
+import { print } from "std/io"
+type Held = { xs: SmallArray<String, 2>, n: Int64 }
+fn grows(n: Int64) -> String {
+    let mut xs: SmallArray<String, 2> = ["a\{n}"]
+    let mut out = ""
+    let mut i = 0
+    while i < xs.length {
+        out += xs[i]
+        if i < n { xs.push("p\{i}") }
+        i += 1
+    }
+    return out
+}
+fn shrinks(xs: modify SmallArray<String, 2>) -> String {
+    let mut out = ""
+    while xs.length > 0 {
+        out += xs[0]
+        let last = xs.pop()
+    }
+    return out
+}
+fn stores(xs: modify SmallArray<String, 2>) {
+    for r in 0..2 {
+        let mut i = 0
+        while i < xs.length {
+            xs[i] = "\{xs[i]}\{r}"
+            i += 1
+        }
+    }
+}
+fn nested(a: SmallArray<String, 2>, b: SmallArray<String, 2>) -> Int64 {
+    let mut n = 0
+    for x in a {
+        for i in 0..b.length {
+            if b[i] == x { n += 1 }
+            if n == 9 { break }
+        }
+    }
+    return n
+}
+fn swapped(h: modify Held) -> String {
+    let mut out = ""
+    for i in 0..3 {
+        out += h.xs[0]
+        if i == 1 { h.xs = ["w", "x", "y\{h.n}"] }
+        h.n += h.xs.length
+    }
+    return out
+}
+fn main() -> Int64 {
+    print("\{grows(0)} \{grows(1)} \{grows(4)}")
+    let mut a: SmallArray<String, 2> = ["a\{1}", "b"]
+    let mut b: SmallArray<String, 2> = ["a\{1}", "b", "c", "b"]
+    print("\{nested(a, b)} \{nested(b, a)} \{nested(b, b)}")
+    stores(a)
+    stores(b)
+    print("\{a} \{b}")
+    print("\{shrinks(a)} \{shrinks(b)} \{a.length}")
+    let mut h = Held { xs: ["v\{1}"], n: 0 }
+    print("\{swapped(h)} \{h.n} \{h.xs}")
+    return 0
+}
+"#;
+    let want = "a0 a1p0 a4p0p1p2p3\n3 3 6\n[a101, b01] [a101, b01, c01, b01]\n\
+                a101a101 a101a101a101a101 0\nv1v1w 7 [w, x, y1]\n";
+    assert_eq!(audited_run("repick", src), (Some(0), want.to_string()));
 }
 
 /// `t = t + a` over a type with `impl Add` builds a new value from reads of

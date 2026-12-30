@@ -3,6 +3,7 @@
 /// that mostly holds a few elements allocates nothing for them.
 
 import { assert, assertEq } from "std/assert"
+import { bounded } from "std/inline"
 
 /// `N` is how many elements the value holds before it uses the heap. The
 /// elements are all in `near` or all in `far`, and `far` is empty while they
@@ -14,11 +15,7 @@ impl<T, N: UInt32> FromItems for SmallArray<T, N> {
     type Item = T
     fn fromItems<M: UInt32>(items: consume Array<T, M>) -> SmallArray<T, N> {
         if M <= N {
-            let mut near: BoundedArray<T, N> = []
-            for x in consume items {
-                near.push(x)
-            }
-            return SmallArray { near: near, far: [] }
+            return SmallArray { near: bounded(items), far: [] }
         }
         let mut far: Array<T> = []
         far.reserve(M)

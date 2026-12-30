@@ -309,6 +309,7 @@ icons	iconAttrs
 imports	procImports
 imports	importBlock
 inline	concat
+inline	bounded
 inline	append
 int32	Int32.clz
 int32	Int32.ctz
