@@ -1,0 +1,37 @@
+kind: pr
+number: 610
+title: fix(core): a part of a payload read after its match is not freed by it
+
+On main, a text taken out of a `match` could be read after it was freed:
+
+```
+let r = match w { Box(p, s) => p.a, Nope(z) => "lit" }
+```
+
+With no later use of `w`, `r` printed the bytes of a later value, or nothing. A nested `match` could crash.
+
+## What changed
+
+- `fix(core)`: a part of a payload that is read after the `match` counts as a read of the matched value, so the function releases that value after the last read. The kernel ends the borrows of a name whose release it places, so it can no longer accept such a read.
+- `feat(core)`: an `if`, a `match` or a `??` may read a place on one side and make a value on the other: `(m[k] ?? []).length`, `for x in m[k] ?? []`, `if c { p } else { make() }`. The result is a borrow. The function owns the made value and releases it with its block, or as soon as the expression is done if its result owns no memory. Taking such a result is still refused, and the message names the place it reads.
+
+- `fix(kernel)`: the hint of a write under such a borrow names a place the program can write, `p.a.copy()`, where it named a field of a value with cases.
+
+This contains #609 (and #608), so that the pins are written once.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| allocations of the compiler, the memory fix alone, largest rise | | +0.034% |
+| allocations, `check site/export.vyrn`, from the sources of #608 and #609 | 1,981,664 | 1,986,877 (+0.263%, budget 0.3%) |
+
+Eight corpus roots move, each named in a `Corpus-Moves` trailer: four refusals now return the join, since the join itself is accepted, one message names `??`, and three hints name the binder.
+
+## Gates
+
+- On the branch before the join: workspace 945 and 1,414, 27 ignored suites, residue 2, the editor server 196, std's proofs with the lock unchanged, fuel, and 2,242 tests with debug assertions.
+- On this head: the pin and record suites (145), `docs/api`, and `vyrn test site/export.vyrn`.
+- Fifteen more programs under the leak check: early returns, loops with `continue` and `break`, nested `match`, `?` past a kept value, and writes to the place while the result is read, which are refused. Six of them give the same output as native builds.
+
+Not run: spirv, compiler_scaling, Windows, macOS.
