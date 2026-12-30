@@ -146,6 +146,14 @@ projection `{name}` does not match protocol `{protocol}`: it declares `{want}`, 
 
 [Example](../compiler/vyrn-cli/tests/check/an_impl_admits_no_less_than_its_protocol.vyrn)
 
+## ImplStatesMore
+
+`{head}` states effects of `{member}` that `{protocol}.{member}` rules out for its callers: {more}
+
+- Fix: take them out of the clause, or leave the clause out to have the protocol's
+
+[Example](../compiler/vyrn-cli/tests/refusals/r412_an_impl_that_states_more_effects.vyrn)
+
 ## ImplMethodUndeclared
 
 `{head}` provides `{sig}`, which protocol `{protocol}` does not declare: dispatch knows only a protocol's own method names, so this one is reachable from nowhere; {fix}
@@ -2193,6 +2201,38 @@ the turns of this `parallel` loop run at once, so their effects are at most {mos
 
 [Example](../compiler/vyrn-cli/tests/refusals/r399_a_turn_that_prints.vyrn)
 
+## ElseLeaves
+
+`{what}` may not leave a region with an `else`: what the region changed is kept only where it ends
+
+- Fix: set a variable in the region, and leave after it
+
+[Example](../compiler/vyrn-cli/tests/refusals/r408_a_way_out_of_a_region_with_an_else.vyrn)
+
+## ElseChanges
+
+a region with an `else` may not change `{name}` in place, or read it after assigning it, because the `else` finds it as it was before the region
+
+- Fix: change a copy in the region, and assign it: `let mut changed = {name}.copy()`, and at the end `{name} = changed`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r410_a_hidden_copy_in_a_region_with_an_else.vyrn)
+
+## ElseTakes
+
+a region with an `else` may not take `{name}` from outside it, because the `else` finds it as it was before the region
+
+- Fix: take `{name}.copy()`, or move `{name}` after the region
+
+[Example](../compiler/vyrn-cli/tests/refusals/r407_an_outside_value_taken_in_a_region_with_an_else.vyrn)
+
+## ElseEffects
+
+a `region` with an `else` may only do what the `else` can undo, and this one has {over}{why}
+
+- Fix: do that work before or after the region
+
+[Example](../compiler/vyrn-cli/tests/refusals/r409_an_effect_of_a_region_with_an_else.vyrn)
+
 ## EffectsOverClause
 
 `{name}` states effects of at most {most}, and its body also has {over}{why}
@@ -2200,6 +2240,14 @@ the turns of this `parallel` loop run at once, so their effects are at most {mos
 - Fix: move that work out of `{name}`, or add the missing effects to its clause
 
 [Example](../compiler/vyrn-cli/tests/check/a_function_with_more_effects_than_it_states_is_refused.vyrn)
+
+## EffectsOverMember
+
+`{protocol}.{member}` has effects of at most {most} in every impl, and `{name}` also has {over}{why}
+
+- Fix: move that work out of `{name}`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r411_an_allocator_that_prints.vyrn)
 
 ## EffectsOfNoFn
 

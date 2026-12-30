@@ -467,6 +467,7 @@ mem	fill
 mem	memorySize
 mem	grow
 mem	heapBase
+mem	fullRegion
 mem	regionWord
 mem	site
 mem	addr
@@ -581,6 +582,7 @@ par	sendImage
 par	waitFor
 par	landing
 par	workers
+par	hands
 par	parRuns
 par	parMap
 par	parFilter
@@ -595,6 +597,10 @@ perm	perm
 places	units
 places	moveInto
 places	open
+places	openElse
+places	attempt
+places	unset
+places	abandon
 places	close
 places	allocate
 places	release

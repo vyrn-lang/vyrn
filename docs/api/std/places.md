@@ -14,7 +14,7 @@ size and one unit more, rounded up.
 ## Places
 
 ```vyrn
-protocol Places { fn room(self) -> Int64; fn place(modify self, units: Int64) -> Option<Int64>; fn free(modify self, at: Int64, units: Int64) -> Unit; fn reset(modify self) -> Unit }
+protocol Places { fn room(self) -> Int64 effects alloc + trap + unbounded; fn place(modify self, units: Int64) -> Option<Int64> effects alloc + trap + unbounded; fn free(modify self, at: Int64, units: Int64) -> Unit effects alloc + trap + unbounded; fn reset(modify self) -> Unit effects alloc + trap + unbounded }
 ```
 
 An allocator. It chooses where each block lies in a buffer of `room()`
@@ -23,20 +23,20 @@ units and never sees the memory itself.
 The runtime checks each choice before it uses it, so a wrong allocator ends
 the program with a message and never breaks another value.
 
-### `fn room(self) -> Int64`
+### `fn room(self) -> Int64 effects alloc + trap + unbounded`
 
 The size of the buffer, in units. A region reads it once, as it opens.
 
-### `fn place(modify self, units: Int64) -> Option<Int64>`
+### `fn place(modify self, units: Int64) -> Option<Int64> effects alloc + trap + unbounded`
 
 The first unit of `units` units in a row that no block holds, or `None`
 where there is no room.
 
-### `fn free(modify self, at: Int64, units: Int64) -> Unit`
+### `fn free(modify self, at: Int64, units: Int64) -> Unit effects alloc + trap + unbounded`
 
 The block of `units` units at `at` is no longer in use.
 
-### `fn reset(modify self) -> Unit`
+### `fn reset(modify self) -> Unit effects alloc + trap + unbounded`
 
 Every unit is free. A region calls it as it opens.
 
@@ -83,6 +83,41 @@ fn open<A>(a: modify A) -> Unit
 ```
 
 Opens a region over `a`, which stays where it is until [`close`](#close).
+
+## openElse
+
+```vyrn
+fn openElse<A>(a: modify A) -> Unit
+```
+
+Opens a region with an `else` over `a`.
+
+## attempt
+
+```vyrn
+fn attempt() -> Bool
+```
+
+Whether a region with an `else` ends with room to spare. Nobody knows before it
+has run, so the compiler proves both sides. The emitter runs the first, and the
+second where [`allocate`](#allocate) finds no room.
+
+## unset
+
+```vyrn
+fn unset<T>(like: T) -> Option<T>
+```
+
+The empty `Option` for a value like `like`.
+
+## abandon
+
+```vyrn
+fn abandon(r: Int32) -> Unit
+```
+
+Ends the region of the buffer `r` and every one inside it, with all that was
+allocated in it: nothing outside has any of it yet.
 
 ## close
 
