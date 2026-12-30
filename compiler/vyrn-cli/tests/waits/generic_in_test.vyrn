@@ -1,0 +1,19 @@
+// A generic function that only a test calls waits there as it does anywhere.
+import { assertEq } from "std/assert"
+import { join, sleep } from "std/task"
+
+fn later<T>(x: consume T) -> T {
+    await sleep(1)
+    return x
+}
+
+fn plain(n: Int64) -> Int64 {
+    await sleep(1)
+    return n
+}
+
+test "a test waits for a generic function" {
+    let t = fork plain(1)
+    assertEq(await join(t), 1)
+    assertEq(await later("a"), "a")
+}

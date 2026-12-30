@@ -1,0 +1,8 @@
+let mut n = 0
+type M = { a: Int64 }
+impl M { fn held(self) -> Int64 { n = n + 1
+    return self.a } }
+export gen fn g(s: String) -> Code { let m = M { a: 1 }
+    let k = m.held()
+    return vyrn"x" }
+fn main() -> Int64 { return 0 }

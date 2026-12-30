@@ -405,7 +405,11 @@ fn walk(path: &std::path::Path) -> Seen {
     observe::start();
     let world = vyrn_lower::analyze(&program);
     let runs = |f: &str| world.runs(f);
-    let wasm = vyrn_codegen::direct::compile(&program, world.clone());
+    let wasm = vyrn_codegen::direct::compile(
+        &program,
+        world.clone(),
+        &vyrn_codegen::direct::no_translator,
+    );
     observe::stop();
     let insts = observe::take_insts();
     let crossings = observe::take_crossings();
@@ -682,7 +686,11 @@ note: the lowering is the worklist now. A body only a              backend knows
 fn a_program_past_the_instantiation_limit_emits_no_body() {
     let program = load(&repo_root().join("examples/polyrecursion.vyrn")).expect("it loads");
     observe::start();
-    let wasm = vyrn_codegen::direct::compile(&program, vyrn_lower::analyze(&program));
+    let wasm = vyrn_codegen::direct::compile(
+        &program,
+        vyrn_lower::analyze(&program),
+        &vyrn_codegen::direct::no_translator,
+    );
     observe::stop();
     let e = wasm.expect_err("past the limit");
     assert!(e.contains(vyrn_codegen::MONO_LIMIT_NEEDLE), "{e}");

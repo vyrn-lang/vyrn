@@ -1,7 +1,7 @@
 #!/bin/sh
-# Each kernel of compiler/vyrn-cli/tests/spirv/kernels.vyrn, built with
-# `vyrn build --target spirv`, accepted by spirv-val and run on every Vulkan
-# device of the host against `vyrn run`. A CI runner has no GPU: Mesa's
+# The programs of compiler/vyrn-cli/tests/gpu, the shared kernels of
+# std/kerneltests among them, on every Vulkan device of the host against the CPU,
+# and each module they build against spirv-val. A CI runner has no GPU: Mesa's
 # lavapipe runs the shaders on the CPU. Run from the repository root.
 set -eu
 if ! command -v spirv-val > /dev/null || ! ls /usr/share/vulkan/icd.d/lvp_icd* > /dev/null 2>&1; then
@@ -12,4 +12,4 @@ fi
 # may mask one: on a Xeon with no avx512_fp16, lavapipe emitted `vmovsh`.
 export GALLIUM_OVERRIDE_CPU_CAPS=avx
 cd compiler
-VYRN_REQUIRE_TOOLS=1 cargo test --quiet --release -p vyrn-cli --test spirv -- --ignored --nocapture
+VYRN_REQUIRE_TOOLS=1 cargo test --quiet --release -p vyrn-cli --test gpu -- --ignored --nocapture

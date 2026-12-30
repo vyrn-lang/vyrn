@@ -218,7 +218,8 @@ fn a_build_in_one_process_writes_what_a_fresh_process_writes() {
             vyrn_lower::load_warned(&src, root, &opts, &resolver, Some(&*engine))
                 .0
                 .expect("the program loads");
-        vyrn_codegen::direct::compile(&program, world).expect("the program compiles")
+        vyrn_codegen::direct::compile(&program, world, &vyrn_codegen::direct::no_translator)
+            .expect("the program compiles")
     };
     let dir = scratch("one-process-build");
     let fresh = |root: &str| -> Vec<u8> {
