@@ -2,7 +2,7 @@
 title: "Streams"
 description: "Sequences whose elements are computed when a loop asks for them."
 group: "The memory model"
-order: 3
+order: 4
 ---
 
 ## Elements on demand {#streams}

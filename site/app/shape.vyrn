@@ -58,6 +58,30 @@ export type Capability = { export id: Line, export word: Line, export means: Lin
 
 export type NonGoal = { export what: Line, export why: Line }
 
+/// `site/home.von`: the main page. `opening` is the program beside its heading, and
+/// `engines` names those of `site/bench.von` that its chart compares.
+export type HomePage = { export opening: Shown, export points: Array<Point>, export engines: Array<Line>, export racks: Array<Rack>, export doors: Array<Door> }
+
+/// A section with a program. `text` is Markdown.
+export type Point = { export id: Line, export heading: Line, export text: Line, export code: Shown, export more: Door }
+
+/// A program with what the compiler prints for it, or a program of the book.
+export type Shown = Refused | Booked
+
+/// `tests/check/main_page_<refused>.vyrn` of the compiler's tests, with the `.stderr`
+/// beside it.
+export type Refused = { export refused: Line }
+
+/// `site/guide/<booked>.vyrn`.
+export type Booked = { export booked: Line }
+
+/// A named list of links.
+export type Rack = { export heading: Line, export items: Array<Door> }
+
+/// A link to `path`, a page of the site, with `#` before a part of it. `text` is
+/// Markdown, or empty.
+export type Door = { export label: Line, export text: String, export path: Path }
+
 /// `site/bench.von`: the record the page reads, the file of every record, the engines
 /// and the programs.
 export type BenchPage = { export record: Line, export history: Line, export engines: Array<Engine>, export programs: Array<BenchProgram> }
@@ -74,8 +98,9 @@ export type Pictures = { export all: Array<Picture> }
 
 export type Picture = { export id: Line, export shape: Shape }
 
-/// What a picture draws: measured times, how long values live, or what follows what.
-export type Shape = Bars | Lives | Flow
+/// What a picture draws: measured times, how long values live, what follows what, or
+/// where values are stored.
+export type Shape = Bars | Lives | Flow | Stores
 
 /// Measured times. Each set has a scale of its own.
 export type Bars = { export sets: Array<BarSet> }
@@ -101,3 +126,12 @@ export type Stage = { export by: String, export boxes: Array<Box> }
 
 /// `name` and `text` are Markdown. `text` can be empty.
 export type Box = { export name: Line, export text: String }
+
+/// Variables, and the heap blocks each one owns.
+export type Stores = { export rows: Array<Store> }
+
+/// `cells` are the parts inside the variable. A part of `blocks` is reached from the block
+/// before it, and the first from the variable. Every cell is Markdown.
+export type Store = { export name: Line, export cells: Array<Line>, export blocks: Array<HeapBlock> }
+
+export type HeapBlock = { export cells: Array<Line> }

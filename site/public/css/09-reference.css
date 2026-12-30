@@ -11,7 +11,6 @@
   line-height: 1.45; margin-top: 3px;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
 }
-.modgrid li[hidden] { display: none; }
 .modgrid.chapters a { font: 560 var(--t-note)/1.4 var(--sans); letter-spacing: 0; }
 .modgrid .hits { grid-column: 1 / -1; }
 
@@ -39,22 +38,24 @@
 .prose ul { padding-left: var(--s3); }
 .prose ul li { margin-top: var(--s1); line-height: 1.65; }
 
-.plate.block { margin-top: var(--s4); }
+.plate.block { --code-end: var(--s2); margin-top: var(--s4); }
 .plate.block .plate-head { min-height: 32px; padding: 6px var(--s2); }
 .plate.block .plate-head .btn { min-height: 26px; padding: 3px 10px; }
-.plate.block .plate-head .src { color: var(--muted); text-decoration: none; }
+.plate.block .plate-head .src { color: var(--muted); text-transform: none; letter-spacing: 0; text-decoration: none; }
 .plate.block .plate-head .src:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
-.plate.block pre.code { padding: 12px var(--s2); font-size: var(--t-code-s); line-height: 1.5; }
+.plate.block pre.code { padding: 12px var(--code-end) 12px var(--s2); font-size: var(--t-code-s); line-height: 1.5; }
 .plate.block .out { margin: 0; padding: 8px var(--s2); border-left: 0; border-top: 1px solid var(--hair); min-height: 2.4em; max-height: 16em; overflow: auto; scrollbar-width: none; }
 .plate.block .out::-webkit-scrollbar { display: none; }
 .plate.block .cap a { color: inherit; }
-/* Three classes: .play .editor textarea in 10-play.css comes later. */
-.plate.block.play .editor { margin: 0; }
-.plate.block.play .editor pre.hl { background: none; padding: 12px var(--s2); font-size: var(--t-code-s); line-height: 1.5; }
-/* `rows` alone adds the height of a scroll bar that is not drawn. */
-.play.plate.block .editor textarea { height: calc(var(--rows) * 1.5em + 26px); min-height: 0; resize: none; padding: 12px var(--s2); font-size: var(--t-code-s); line-height: 1.5; }
-.plate.block.play .editor pre, .plate.block.play .editor textarea { scrollbar-width: none; border: 1px solid transparent; }
-.plate.block.play .editor pre::-webkit-scrollbar, .plate.block.play .editor textarea::-webkit-scrollbar { display: none; }
+/* The box scrolls, and the text and its coloured copy are both as wide as the longest line. So nothing drawn over the
+   code can come apart from it. Three classes: .play .editor textarea in 10-play.css comes later. */
+.plate.block.play .editor { margin: 0; overflow-x: auto; scrollbar-width: none; }
+.plate.block.play .editor::-webkit-scrollbar { display: none; }
+.plate.block.play .editor pre.hl { inset: 0 auto 0 0; background: none; padding: 12px var(--code-end) 12px var(--s2); font-size: var(--t-code-s); line-height: 1.5; }
+.play.plate.block .editor textarea { height: calc(var(--rows) * 1.5em + 26px); min-height: 0; resize: none; padding: 12px var(--code-end) 12px var(--s2); font-size: var(--t-code-s); line-height: 1.5; }
+.plate.block.play .editor pre, .plate.block.play .editor textarea { width: max(100%, calc(var(--cols) * 1ch + var(--s2) + var(--code-end) + 2px)); overflow: hidden; border: 1px solid transparent; }
+.play.plate.block .editor textarea:focus { outline: 0; }
+.plate.block.play .editor:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
 .plate-head .btn { text-decoration: none; }
 
 .pager {

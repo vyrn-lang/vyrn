@@ -33,6 +33,7 @@ pre.code::-webkit-scrollbar { display: none; }
   padding: var(--s2);
   border-left: 2px solid color-mix(in oklab, var(--accent) 45%, transparent);
   font: var(--t-code-s)/1.5 var(--mono);
+  font-variant-ligatures: none;
   color: var(--muted);
   white-space: pre-wrap;
   overflow-x: auto;
