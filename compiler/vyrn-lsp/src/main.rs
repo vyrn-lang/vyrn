@@ -901,6 +901,7 @@ fn handle_request(connection: &Connection, server: &mut Server, req: Request) ->
         "vyrn/isDevEntry" => {
             Response::new_ok(req.id, Some(handle_is_dev_entry(server, req.params)))
         }
+        "vyrn/runLenses" => Response::new_ok(req.id, Some(handle_run_lenses(server, req.params))),
         "vyrn/costLenses" => Response::new_ok(req.id, Some(handle_cost_lenses(server, req.params))),
         "vyrn/costRows" => Response::new_ok(req.id, Some(handle_cost_rows(server, req.params))),
         "vyrn/theoremLenses" => {
@@ -941,6 +942,23 @@ fn handle_is_dev_entry(server: &Server, params: serde_json::Value) -> bool {
     let opts = (is_vyrn_uri(&uri).then(|| uri_path(&uri)).flatten())
         .and_then(|path| input_load_options(server, &path));
     opts.is_some_and(|opts| companion_lists(server, &opts, &uri, "vyrnDevServer"))
+}
+
+/// `vyrn/runLenses`: one `{ line, act, name }` per block of the document a command runs
+/// ([`vyrn_frontend::runs::runs`]), `line` 0-based, `act` its verb and `name` its name.
+fn handle_run_lenses(server: &Server, params: serde_json::Value) -> Vec<serde_json::Value> {
+    let uri = (params.pointer("/textDocument/uri"))
+        .and_then(|v| v.as_str())
+        .and_then(|u| Url::parse(u).ok())
+        .filter(is_vyrn_uri);
+    let src = uri.and_then(|u| doc_text(server, &u)).unwrap_or_default();
+    (vyrn_frontend::runs::runs(&src).iter())
+        .map(|r| {
+            serde_json::json!({
+                "line": r.line.saturating_sub(1), "act": r.act.verb(), "name": r.name
+            })
+        })
+        .collect()
 }
 
 /// `vyrn/costLenses`: one `{ line, title }` per function that allocates, copies, grows a

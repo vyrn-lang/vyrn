@@ -53,6 +53,7 @@ pub mod recognizer;
 pub mod regex;
 pub mod rename;
 pub mod rules;
+pub mod runs;
 pub mod schema;
 pub mod schema_reflect;
 pub mod session;

@@ -8234,6 +8234,29 @@ fn a_case_arm_shows_its_goal() {
     assert!(hover.contains("|- "), "{hover}");
 }
 
+/// `vyrn/runLenses` names each block a command runs, from the parse: not one a comment
+/// spells, and a test by the name `--name` takes.
+#[test]
+fn a_run_lens_stands_over_each_block_the_parser_reads() {
+    let mut client = spawn_client();
+    let uri = "file:///lenses/run.vyrn";
+    let src = "// fn main() { }\nfn main() -> Int64 {\n    return 0\n}\n\n\
+               test \"a \\\"b\\\"\" {\n}\n\nbench \"c\" {\n}\n";
+    did_open(&mut client, uri, "vyrn", src);
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": 97, "method": "vyrn/runLenses",
+        "params": { "textDocument": { "uri": uri } }
+    }));
+    assert_eq!(
+        client.read_response(&serde_json::json!(97))["result"],
+        serde_json::json!([
+            { "line": 1, "act": "run", "name": "main" },
+            { "line": 5, "act": "test", "name": "a \"b\"" },
+            { "line": 8, "act": "bench", "name": "c" },
+        ])
+    );
+}
+
 /// `vyrn/theoremLenses` of `uri`, each as its line, title and name.
 fn theorem_lenses(client: &mut LspClient, uri: &str) -> Vec<(u64, String, String)> {
     client.send(&serde_json::json!({
