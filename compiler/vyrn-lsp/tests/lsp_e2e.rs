@@ -8371,6 +8371,45 @@ fn main() -> Int64 { return Square { side: 2 }.twice() }\n";
     let _ = client.child.kill();
 }
 
+/// A clause's `old` and `decreases` are its words, so a rename of a function of that
+/// name leaves them, and a cursor on one finds nothing.
+#[test]
+fn renaming_a_function_leaves_a_clauses_word_of_its_name() {
+    let main = "fn old(n: Int64) -> Int64 { return n }
+fn decreases(n: Int64) -> Int64 { return old(n) }
+fn add(xs: modify Array<Int64>) -> Unit where xs.length == old(xs.length) + 1 { xs.push(old(1)) }
+fn down(n: Int64 where value >= 0) -> Int64 {
+    let mut k = n
+    while k > 0 where k >= 0 && decreases(k) { k = k / 2 }
+    return decreases(k)
+}
+fn main() -> Int64 { return down(4) }
+";
+    let dir = project_of(&[("main.vyrn", main)]);
+    let mut client = spawn_client();
+    let uri = file_uri(&dir.join("main.vyrn"));
+    did_open(&mut client, &uri, "vyrn", main);
+    let (changes, err) = rename_at(&mut client, &uri, 0, 4, "was");
+    assert!(err.is_none(), "{err:?}");
+    assert_eq!(
+        edits_for(&changes, "main.vyrn"),
+        ["0:3=was", "1:41=was", "2:88=was"]
+    );
+    let (changes, err) = rename_at(&mut client, &uri, 1, 4, "falls");
+    assert!(err.is_none(), "{err:?}");
+    assert_eq!(
+        edits_for(&changes, "main.vyrn"),
+        ["1:3=falls", "6:11=falls"]
+    );
+    for at in [(2, 60), (5, 33)] {
+        let found = references_at(&mut client, &uri, at, true).unwrap();
+        assert!(found.is_empty(), "{at:?}: {found:?}");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = client.child.kill();
+}
+
 /// A file that names the declaration and does not load gives what it can, and a
 /// warning names it. A rename refuses, because it would leave that file behind.
 #[test]

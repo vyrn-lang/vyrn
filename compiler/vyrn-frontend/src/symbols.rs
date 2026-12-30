@@ -96,6 +96,8 @@ pub struct Analysis {
     /// The record and the field each name of a record literal or pattern
     /// stands for beside its binding (`n` of `Line { n }`), by position.
     pub short_fields: HashMap<(usize, usize), (String, String)>,
+    /// [`crate::ast::Program::words`].
+    pub words: Vec<(usize, usize)>,
     /// Sorted top-level declaration lines (functions, types, protocols, impls),
     /// which bound a function's line range when finding the enclosing function.
     pub decl_lines: Vec<usize>,
@@ -996,6 +998,7 @@ fn analyze_inner(
         members,
         aliased,
         short_fields,
+        words: program.words,
         decl_lines,
         fn_lines,
         impl_members,
@@ -1132,6 +1135,7 @@ fn empty_analysis(diagnostics: Vec<Diagnostic>) -> Analysis {
         members: Default::default(),
         aliased: HashMap::new(),
         short_fields: HashMap::new(),
+        words: Vec::new(),
         impl_members: Vec::new(),
         protocol_members: Vec::new(),
         protocols_read: Vec::new(),
@@ -1273,6 +1277,9 @@ fn resolve_token<'a, M>(
     tok: &TokenInfo,
     member: impl FnOnce() -> Option<M>,
 ) -> Option<Named<'a, M>> {
+    if analysis.words.contains(&(tok.line, tok.col)) {
+        return None;
+    }
     if !is_member_position(analysis, tok) {
         // `n` in `Line { n: n }` labels the field, whatever local has the name.
         let at = (tok.line, tok.col);
