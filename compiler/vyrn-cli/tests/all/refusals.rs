@@ -1383,6 +1383,18 @@ fn census() -> Vec<Row> {
             "a region with an `else` may not change `names` in place, or read it after assigning it, because the `else` finds it as it was before the region",
             Kernel::Elsewhere,
         ),
+        row(
+            "r411_an_allocator_that_prints.vyrn",
+            "an impl's member does at most what the clause of its protocol's member allows",
+            "`Places.place` has effects of at most `alloc`, `trap`, `unbounded` in every impl, and `Loud.place` also has `write-output`; `Loud.place` writes output at line 15 via `print`",
+            Kernel::Its,
+        ),
+        row(
+            "r412_an_impl_that_states_more_effects.vyrn",
+            "an impl states no effect that its protocol's member rules out",
+            "`impl Score for Player` states effects of `score` that `Score.score` rules out for its callers: `trap`",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

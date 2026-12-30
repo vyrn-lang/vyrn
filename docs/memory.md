@@ -427,6 +427,7 @@ holds all of that memory.
   the region may use it.
 - The region may not hold an `await`.
 - The allocator's functions may not print, read files or have any other effect.
+  The error is at the function that does.
 - What an allocator allocates for itself comes from outside its own region. If
   regions stand inside each other, that is the next region out, whose allocator
   is asked too. If every `place` allocates, each region you add at least doubles

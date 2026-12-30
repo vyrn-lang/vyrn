@@ -860,7 +860,8 @@ The words are the ones a `fn` parameter's bound uses ([Function types](#function
 - A call of a `fn` parameter with no bound of its own counts what every function of that type in the program does. So `fn f(g: fn(Int64) -> Int64, n: Int64) -> Int64 effects trap { return g(n) }` is accepted in one program and refused in another. A bound on `g`, `g: fn(Int64) -> Int64 effects trap`, makes the clause hold in every program, and each call of `f` is then checked against it. A library should state the bound.
 - A generic function is checked at each type the program uses it with, and the first type that does more is reported.
 - A failed check, such as an index out of bounds, is no effect. `unbounded` is the effect of a loop with no bound and of recursion.
-- A method and an `export extern fn` take the clause too. A protocol's member and an `extern fn` do not.
+- A method, an `export extern fn` and a protocol's member take the clause too. An `extern fn` does not.
+- A protocol's member with the clause, `fn score(self) -> Int64 effects pure`, limits the member of every impl. An impl needs no clause of its own, and one it writes may allow less, never more. An impl that does more is refused at its own function: `` `Places.place` has effects of at most `alloc`, `trap`, `unbounded` in every impl, and `Loud.place` also has `write-output` ``.
 - A default argument runs at the call, so its effects are the caller's.
 - The clause is a limit on the body, not a promise a caller reads: a call, and a function value made from the function, have the effects the body has, also where the clause allows more.
 

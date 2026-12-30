@@ -19,17 +19,17 @@ export fn units(bytes: Int64) -> Int64 {
 /// the program with a message and never breaks another value.
 export protocol Places {
     /// The size of the buffer, in units. A region reads it once, as it opens.
-    fn room(self) -> Int64
+    fn room(self) -> Int64 effects alloc + trap + unbounded
 
     /// The first unit of `units` units in a row that no block holds, or `None`
     /// where there is no room.
-    fn place(modify self, units: Int64) -> Option<Int64>
+    fn place(modify self, units: Int64) -> Option<Int64> effects alloc + trap + unbounded
 
     /// The block of `units` units at `at` is no longer in use.
-    fn free(modify self, at: Int64, units: Int64)
+    fn free(modify self, at: Int64, units: Int64) effects alloc + trap + unbounded
 
     /// Every unit is free. A region calls it as it opens.
-    fn reset(modify self)
+    fn reset(modify self) effects alloc + trap + unbounded
 }
 
 /// Places each block after the one before it, and reuses none until the region

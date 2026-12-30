@@ -1783,6 +1783,7 @@ impl Recognizer<'_> {
                     && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
                 || { me.back(p0); false }
             }); true })
+                && ({ let _ = me._effects()?; true })
                 && ({ let _ = me.eat(&Tok::Semi); true }))
             || { me.back(p0); false }
         });

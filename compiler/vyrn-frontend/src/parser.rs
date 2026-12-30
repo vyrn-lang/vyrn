@@ -1741,6 +1741,7 @@ impl<'a> Build<'a> {
                 Type::Unit
             };
             let clause = self.eat(&Tok::Where).then(|| self.expr());
+            let effects = self.effects().unwrap_or_default();
             self.eat_semi();
             self.consts.close(mark);
             let mut sig = MethodSig {
@@ -1756,6 +1757,7 @@ impl<'a> Build<'a> {
                 ret,
                 result_cap,
                 clause,
+                effects,
                 line: mline,
             };
             // `Self<A>` applies the constructor an impl names.

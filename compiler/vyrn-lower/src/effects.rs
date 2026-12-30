@@ -452,10 +452,28 @@ impl Judged<'_> {
     }
 
     /// What frame `i`, the body of `name`, does beyond `most`, the bound of the
-    /// function's own `effects` clause.
-    pub fn clause_rule(&self, i: usize, name: &str, most: Effects, src: &Sources) -> Option<Rule> {
+    /// function's own `effects` clause, or of the one of `member`, a protocol and its member.
+    pub fn clause_rule(
+        &self,
+        i: usize,
+        name: &str,
+        most: Effects,
+        member: Option<(&str, &str)>,
+        src: &Sources,
+    ) -> Option<Rule> {
         let over = self.effects[i].minus(most);
         (!over.is_pure()).then(|| {
+            if let Some((protocol, member)) = member {
+                return rule!(
+                    EffectsOverMember,
+                    name = DeclName(name),
+                    protocol = DeclName(protocol),
+                    member,
+                    most = most.quoted(),
+                    over = over.quoted(),
+                    why = self.whys(over, i, src, |_| vec![i]),
+                );
+            }
             rule!(
                 EffectsOverClause,
                 name = DeclName(name),

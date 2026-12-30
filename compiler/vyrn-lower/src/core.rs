@@ -13014,6 +13014,17 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             // Each function that states its own effects, at its declaration: a generic
             // one once, by its first instance that does more.
             let mut told: HashSet<&str> = HashSet::new();
+            // The protocol's member whose clause `f` has.
+            let member = |f: &Function| {
+                program.impls.iter().find_map(|i| {
+                    let decl = program.protocols.iter().rfind(|d| d.name == i.protocol)?;
+                    let of = |m: &&vyrn_frontend::ast::MethodSig| {
+                        m.effects == f.effects && i.member(&m.name).is_some_and(|n| n == f.name)
+                    };
+                    let sig = decl.methods.iter().find(of)?;
+                    Some((decl.name.as_str(), sig.name.as_str()))
+                })
+            };
             let built = (states.iter().filter(|s| s.built().is_some())).zip(top);
             let served = (states.iter().filter(|s| s.answered().is_some())).zip(served_at);
             for (s, at) in built.chain(served) {
@@ -13023,7 +13034,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     continue;
                 }
                 let most = vyrn_frontend::effects::clause(&f.effects);
-                if let Some(rule) = judged.clause_rule(*at, &f.name, most, &sources) {
+                if let Some(rule) = judged.clause_rule(*at, &f.name, most, member(f), &sources) {
                     told.insert(&f.name);
                     say(&mut bounds, file(&f.module, &f.name), f.line, rule);
                 }

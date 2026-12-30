@@ -2057,8 +2057,9 @@ pub fn load_with_origins(
     }
 }
 
-/// Gives each parameter of an impl member that states no `effects` clause its
-/// protocol member's, so a call of either holds a function to it.
+/// Gives an impl member, and each parameter of one, that states no `effects` clause its
+/// protocol member's. So its body is held to the member's, and a call of either holds a
+/// function to the parameter's.
 fn member_effects(p: &mut Program) {
     let mut bounds: HashMap<String, &MethodSig> = HashMap::new();
     for imp in &p.impls {
@@ -2066,7 +2067,7 @@ fn member_effects(p: &mut Program) {
             continue;
         };
         for sig in &decl.methods {
-            if sig.param_effects.iter().any(Option::is_some) {
+            if !sig.effects.is_empty() || sig.param_effects.iter().any(Option::is_some) {
                 bounds.extend(imp.member(&sig.name).map(|n| (n, sig)));
             }
         }
@@ -2078,6 +2079,9 @@ fn member_effects(p: &mut Program) {
         let own = f.params.iter_mut().skip(usize::from(sig.recv.is_some()));
         for (p, most) in own.zip(&sig.param_effects) {
             p.effects = p.effects.take().or_else(|| most.clone());
+        }
+        if f.effects.is_empty() {
+            f.effects.clone_from(&sig.effects);
         }
     }
 }
@@ -8327,7 +8331,7 @@ fn link(
             }
         }
         for sig in m.program.protocols.iter().flat_map(|p| &p.methods) {
-            for words in sig.param_effects.iter().flatten() {
+            for words in sig.param_effects.iter().flatten().chain([&sig.effects]) {
                 if let Some(word) = crate::effects::unknown_word(words) {
                     let rule = rule!(UnknownEffect, name = sig.name, word);
                     errors.push(load_error(&m.key, root_key, sig.line, rule));

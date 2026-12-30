@@ -1236,6 +1236,21 @@ fn check_accum_inner(
                         member = f.name
                     ));
                 }
+                if !sig.effects.is_empty() {
+                    let most = crate::effects::clause(&sig.effects);
+                    let more = crate::effects::clause(&f.effects).minus(most);
+                    if !more.is_pure() {
+                        out.push(cerr_at!(
+                            f.line,
+                            f.name_span(&program.spellings),
+                            ImplStatesMore,
+                            head = render_impl_head(imp),
+                            protocol = imp.protocol,
+                            member = sig.name,
+                            more = more.quoted()
+                        ));
+                    }
+                }
                 let (_, own) = self_split(f);
                 for (p, most) in own.iter().zip(&sig.param_effects) {
                     let promised = most.as_deref().map(crate::effects::clause);
