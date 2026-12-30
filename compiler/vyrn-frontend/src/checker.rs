@@ -4132,7 +4132,18 @@ impl<'a> Checker<'a> {
         }
         if !t.base.is_scalar() {
             let name = DeclName(&t.name);
-            return Err(cerr!(t.line, ValidatedBaseNotScalar, name));
+            self.ensure_type_exists(&t.base, t.line)?;
+            // `ctor::name_unions` wrote every other alias of an alias out.
+            let base = crate::types::decl_name(&t.base).and_then(|n| self.decl(n));
+            return Err(match base {
+                Some(d) if d.predicate.is_some() && d.members.is_empty() => {
+                    cerr!(t.line, AliasOfRule, name, base = DeclName(&d.name))
+                }
+                Some(d) if crate::types::decl_name(&d.base).is_some() => {
+                    cerr!(t.line, AliasLoop, name)
+                }
+                _ => cerr!(t.line, ValidatedBaseNotScalar, name),
+            });
         }
         // A refinement sees `value` at the base type.
         self.check_predicate(

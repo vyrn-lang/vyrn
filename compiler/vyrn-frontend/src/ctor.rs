@@ -405,6 +405,46 @@ pub fn record_forms(program: &mut Program, at: usize) {
     program.units += 1;
 }
 
+/// Writes out what an alias of an alias names and each alias with arguments:
+/// after `type A = Array<Int64>`, `type B = A` is `Array<Int64>`, and `Cb<Int64>`
+/// of `type Cb<T> = fn(T) -> T` is `fn(Int64) -> Int64`. An alias on a cycle
+/// keeps its name: a recursive type needs it, and the checker refuses one that
+/// names only itself.
+fn write_aliases_out(program: &mut Program) {
+    use crate::types::{based, chained, decl_index, decl_name, fits_kinds, names, names_type};
+    let decls = &program.type_decls;
+    let generic = |d: &TypeDecl| !d.type_params.is_empty() && d.type_bounds.is_empty();
+    if !(decls.iter()).any(|d| decl_name(&d.base).is_some() || generic(d) && names(d)) {
+        return;
+    }
+    let types = decl_index(decls);
+    let chains: Vec<(usize, Type)> = (decls.iter().enumerate())
+        .filter_map(|(i, d)| Some((i, chained(&d.base, &types)?)))
+        .collect();
+    for (i, base) in chains {
+        program.type_decls[i].base = base;
+    }
+    let types = decl_index(&program.type_decls);
+    let whole: HashMap<String, TypeDecl> = (program.type_decls.iter())
+        .filter(|d| generic(d) && names(d) && !names_type(d, &d.name, &types))
+        .map(|d| (d.name.clone(), d.clone()))
+        .collect();
+    if whole.is_empty() {
+        return;
+    }
+    let written = |t: &Type| {
+        let d = whole
+            .get(decl_name(t)?)
+            .filter(|d| fits_kinds(d, t, &whole))?;
+        based(t, &whole, |b| *b == d.base)
+    };
+    each_written_type(program, &mut |t, _| {
+        while let Some(base) = written(t) {
+            *t = base;
+        }
+    });
+}
+
 /// Makes each literal type and each union `program` writes a validated type
 /// before the checker runs, so every pass checks it as one: `"GET"` becomes
 /// the name of a declaration [`literal_decl`] writes and `Port | Age` of one
@@ -416,6 +456,7 @@ pub fn record_forms(program: &mut Program, at: usize) {
 /// checker to refuse.
 /// Running it again names only what the last run did not.
 pub fn name_unions(program: &mut Program) {
+    write_aliases_out(program);
     let decls = &program.type_decls;
     let named = |d: &TypeDecl| {
         let mut of = (crate::types::decl_name(&d.base)).filter(|_| d.predicate.is_none());
