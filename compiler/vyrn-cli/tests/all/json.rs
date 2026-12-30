@@ -18,40 +18,33 @@ fn vyrn() -> Command {
     Command::new(env!("CARGO_BIN_EXE_vyrn"))
 }
 
-/// `JNum` is a public, unvalidated `String` constructor and `emit` copies it
-/// verbatim, so the writer checks it where it escapes a value. That `numberOk`
-/// accepts exactly the JSON grammar is pinned by `std/jsonread`'s round trip.
+/// JSON has no `NaN` and no infinity, so `toJson` panics rather than write one. That
+/// a `JsonNumber` holds nothing else is a test of `std/json`.
 #[test]
-fn emit_refuses_a_jnum_that_is_not_a_json_number() {
+fn to_json_refuses_a_float_that_is_no_json_number() {
     let dir = common::scratch("json-badnum");
-    for (name, raw) in [
-        ("hex", "0x1f"),
-        ("leading-zero", "007"),
-        ("plus", "+1"),
-        ("bare-word", "NaN"),
-        ("trailing-dot", "1."),
-        ("empty", ""),
-        ("punctuation", "1,2"),
+    for (name, ty, value, word) in [
+        ("nan", "Float64", "0.0 / 0.0", "NaN"),
+        ("inf", "Float64", "1.0 / 0.0", "inf"),
+        ("minus-inf", "Float32", "Float32(-1.0 / 0.0)", "-inf"),
     ] {
         let file = dir.join(format!("{name}.vyrn"));
         std::fs::write(
             &file,
             format!(
-                "import {{ emit, JNum }} from \"std/json\"\n\
-                 fn main() -> Int64 {{\n    print(emit(JNum(\"{raw}\")))\n    return 0\n}}\nimport {{ print }} from \"std/io\"\n"
+                "import {{ print }} from \"std/io\"\n\
+                 type R = {{ x: {ty} }}\n\
+                 fn main() -> Int64 {{\n    print(toJson(R {{ x: {value} }}))\n    return 0\n}}\n"
             ),
         )
         .unwrap();
         let out = vyrn().arg("run").arg(&file).output().expect("vyrn run");
         let text = String::from_utf8_lossy(&out.stdout).to_string()
             + &String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "`{value}` was written:\n{text}");
         assert!(
-            !out.status.success(),
-            "`JNum(\"{raw}\")` emitted a document:\n{text}"
-        );
-        assert!(
-            text.contains(&format!("json: `{raw}` is not a usable number")),
-            "`JNum(\"{raw}\")`: unexpected failure:\n{text}"
+            text.contains(&format!("json: `{word}` is not a number JSON can hold")),
+            "`{value}`: unexpected failure:\n{text}"
         );
     }
 }

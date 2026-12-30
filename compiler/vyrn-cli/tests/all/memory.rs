@@ -4019,10 +4019,10 @@ fn an_array_of_a_generic_owned_type_releases_each_element() {
 /// engine and, where clang, wabt and simde are found, on the wasm2c route.
 #[test]
 fn drop_releases_a_value_whose_release_the_compiler_writes() {
-    let src = "import { Json, emit, JNum, JStr, JArr } from \"std/json\"\n\
+    let src = "import { Json, emit, JsonNumber, JNum, JStr, JArr } from \"std/json\"\n\
                type Pair = { name: String, tags: Array<String> }\n\
                fn main() -> Int64 {\n\
-               let v: Json = JArr([JStr(\"a\" + \"b\"), JNum(\"1\".copy())])\n\
+               let v: Json = JArr([JStr(\"a\" + \"b\"), JNum(JsonNumber.parse(\"1e\" + \"2\") ?? JsonNumber.of(1))])\n\
                print(emit(v.copy()))\n\
                drop v\n\
                let p = Pair { name: \"n\" + \"m\", tags: [\"x\" + \"y\"] }\n\
@@ -4030,7 +4030,7 @@ fn drop_releases_a_value_whose_release_the_compiler_writes() {
                drop p\n\
                return 0\n\
                }\nimport { print } from \"std/io\"\n";
-    let want = (Some(0), "[\"ab\",1]\nnm\n".to_string());
+    let want = (Some(0), "[\"ab\",1e2]\nnm\n".to_string());
     assert_eq!(audited_run("dropowned", src), want);
     let root = repo("");
     let wasm2c = vyrn_codegen::toolchain::wasm2c_from(&root).ok().flatten();

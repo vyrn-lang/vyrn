@@ -3,7 +3,7 @@
 /// a `run` or `build`.
 
 import { monotonic } from "std/time"
-import { Json, JsonField, emit, JNum, JStr, JArr, JObj } from "std/json"
+import { Json, JsonField, emit, JsonNumber, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 import { print } from "std/io"
 import { assert, assertEq } from "std/assert"
@@ -181,11 +181,11 @@ export fn benchJson(results: Array<BenchResult>, backend: String, opt: String) -
     for r in results {
         let entry: Array<JsonField> = [
             JsonField { key: "name", value: JStr(r.name.copy()) },
-            JsonField { key: "minNs", value: JNum("\{r.minNs}") },
-            JsonField { key: "medianNs", value: JNum("\{r.medianNs}") },
-            JsonField { key: "meanNs", value: JNum("\{r.meanNs}") },
-            JsonField { key: "samples", value: JNum("\{r.samples}") },
-            JsonField { key: "iters", value: JNum("\{r.iters}") },
+            JsonField { key: "minNs", value: JNum(JsonNumber.of(r.minNs)) },
+            JsonField { key: "medianNs", value: JNum(JsonNumber.of(r.medianNs)) },
+            JsonField { key: "meanNs", value: JNum(JsonNumber.of(r.meanNs)) },
+            JsonField { key: "samples", value: JNum(JsonNumber.of(r.samples)) },
+            JsonField { key: "iters", value: JNum(JsonNumber.of(r.iters)) },
         ]
         benches.push(JObj(entry))
     }

@@ -102,6 +102,15 @@ The text always has a point, so it reads as a float: `1.0`. From 10^16 up
 and below 10^-4 it takes an exponent: `1.0e16`, `2.5e-7`. Every text of a
 finite float is a Vyrn literal and a JSON number.
 
+## appendFloat64
+
+```vyrn
+fn appendFloat64(out: modify Array<UInt8>, x: Float64) -> Unit
+```
+
+Appends the text `f64Str` gives `x` to `out`. A writer of many numbers
+calls it to build no `String` for each.
+
 ## f32Str
 
 ```vyrn
@@ -110,6 +119,48 @@ fn f32Str(x: Float32) -> String
 
 The shortest decimal that `parseFloat32` reads back as `x`, written as
 `f64Str` writes: `Float32(0.1)` is `0.1`, not the digits of its `Float64`.
+
+## appendFloat32
+
+```vyrn
+fn appendFloat32(out: modify Array<UInt8>, x: Float32) -> Unit
+```
+
+Appends the text `f32Str` gives `x` to `out`.
+
+## appendInt64
+
+```vyrn
+fn appendInt64(out: modify Array<UInt8>, n: Int64) -> Unit
+```
+
+Appends the decimal digits of `n` to `out`, `-` first if it is negative.
+
+## appendPlaces
+
+```vyrn
+fn appendPlaces(out: modify Array<UInt8>, n: Int64, places: Int64) -> Unit
+```
+
+Appends `n / 10^places` to `out` with exactly `places` digits after the
+point, and no point if there are none: `(-5, 2)` is `-0.05`.
+
+## appendUInt64
+
+```vyrn
+fn appendUInt64(out: modify Array<UInt8>, n: UInt64) -> Unit
+```
+
+Appends the decimal digits of `n` to `out`.
+
+## placesToFloat64
+
+```vyrn
+fn placesToFloat64(n: Int64, places: Int64 where value >= 0 && value <= 22) -> Float64
+```
+
+`n / 10^places` as the nearest `Float64`: what `parseFloat64` reads from the
+text `appendPlaces` writes.
 
 ## toFixed
 

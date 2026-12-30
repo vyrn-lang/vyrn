@@ -20,7 +20,7 @@
 /// `GET(pattern, proc)` could not do that: a type parameter cannot name a type to
 /// `fromJson`.
 
-import { Json, JsonField, emit, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
+import { Json, JsonField, emit, JNull, JBool, JsonNumber, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldsOf, hasField } from "std/jsondec"
 import { fnv1a } from "std/hash"
@@ -794,7 +794,7 @@ fn httpScalar(body: String, key: String) -> String {
 fn httpText(v: Json) -> String {
     return match v {
         JStr(s) => s.copy(),
-        JNum(n) => n.copy(),
+        JNum(n) => n.toString(),
         JBool(b) => b.toString(),
         JNull => "",
         JArr(xs) => "",
@@ -1053,7 +1053,7 @@ export to "./http" fn httpInput(ps: Map<String, String>, sent: Array<UInt8>, num
 fn httpValue(raw: String, isNumber: Bool) -> Json {
     if isNumber {
         return match Int64.parse(raw) {
-            Some(n) => JNum(n.toString()),
+            Some(n) => JNum(JsonNumber.of(n)),
             None => JStr(raw.copy()),
         }
     }
