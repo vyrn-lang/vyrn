@@ -1965,6 +1965,16 @@ impl<'a> Build<'a> {
     ) {
         let (line, col) = (self.line(), self.col());
         self.at += 1;
+        // An imported module's block of intrinsic members is skipped, its head too.
+        let head = self.events[self.at..].iter().position(|e| match *e {
+            Event::Token(t) => matches!(self.toks()[t as usize].tok, Tok::LBrace | Tok::For),
+            Event::Skipped(_) => true,
+            _ => false,
+        });
+        if let Some(n) = head.filter(|n| matches!(self.events[self.at + n], Event::Skipped(_))) {
+            self.at += n + 1;
+            return;
+        }
         let (type_params, type_bounds) = self.type_param_binder(false);
         let mark = self.scope(&type_params);
         self.impl_members(
@@ -1990,11 +2000,6 @@ impl<'a> Build<'a> {
     ) {
         if !matches!(self.peek_next(), Tok::For) {
             let ty = self.type_();
-            // An imported module's block of intrinsic members, skipped unread.
-            if let Event::Skipped(_) = self.event() {
-                self.at += 1;
-                return;
-            }
             let key = crate::types::owner_key(&ty)
                 .map_or_else(|| ty.to_string(), std::borrow::Cow::into_owned);
             let head = Some(((line, col), (self.line(), self.col())));
