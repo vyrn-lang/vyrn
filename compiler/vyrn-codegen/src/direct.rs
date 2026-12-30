@@ -5749,7 +5749,7 @@ impl<'p> Fn_<'_, 'p> {
                 };
                 // The predicate reads the base's representation. The recursion ends because a
                 // base is one step nearer a builtin than the name it backs.
-                self.coerce(m, b, from, &ftypes::resolved(to, &self.cx.types).into_owned(), line)?;
+                self.coerce(m, b, from, &self.cx.resolve(to), line)?;
                 self.emit_validation(m, b, &decl, to, line)
             }
             // Widening reads the source's signedness; narrowing renormalizes into the target's.
