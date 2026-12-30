@@ -417,7 +417,8 @@ rules! {
         computes a new value is an ordinary `fn` returning `-> T`";
     OptionalProjectionSugarName { name }
         "`{name}` is dispatched by sugar that consumes a place unconditionally: \
-        an optional projection needs a name of its own";
+        an optional projection needs a name of its own. An index that may miss \
+        returns the entry of a map it holds: `return self.m[k]`";
     OptionalProjectionReadSelf { name }
         "optional projection `{name}` must take `read self`: the hit is a \
         borrow the `if let` arm reads, and nothing writes through a miss";
@@ -735,6 +736,10 @@ rules! {
     ArithOperands { l, r }
         "arithmetic needs matching numeric operands, \
         found {l} and {r}";
+    ArithMissing { l, r }
+        "arithmetic needs matching numeric operands, \
+        found {l} and {r}"
+        fix "give a value to use in place of `None`: `(a ?? 0) + b`, or `(m[k] ?? 0) += b` for an entry of a map";
     RangeEnds { l, r } "`a..b` counts between two integers of one type, found {l} and {r}";
     FloatRemainder { f } "no `%` on {f}; integer remainder only";
     RemainderOperands { l, r } "`%` needs matching integer operands, found {l} and {r}";
@@ -842,6 +847,9 @@ rules! {
     UnaryOperand { what, admits, t } "`{what}` needs {admits}, found {t}";
     BytesOffsets { n } "`bytes` needs Int64 offsets, found {n}";
     PushReceiver { other } "`push` needs an Array as its first argument, found {other}";
+    PushMissing { place, other }
+        "`push` needs an Array, and `{place}[..]` is {other}, because the key may be missing"
+        fix "`({place}[..] ?? []).push(..)` adds the key with an empty array if it is missing";
     ArrayOpValue { op, v, elem } "`{op}` value is {v} but the array holds {elem}";
     MapKeyMismatch { key, k } "the map is keyed by {key}, but the key here is {k}";
     IndexReceiver { other } "indexing needs an Array or String, found {other}";
@@ -1465,7 +1473,8 @@ rules! {
         would silently do nothing. Its receiver must be an \
         assignable place: a variable (`xs.push(v)`), or a \
         record field or an array element of one (`r.xs.push(v)`, \
-        `a[i].xs.push(v)`), not a temporary.";
+        `a[i].xs.push(v)`), not a temporary. \
+        An entry of a map takes a default: `(m[k] ?? []).push(v)`.";
     TemplateNoHole { name }
         "a tagged template `{name}\"..\"` needs at least one `\\{{ }}` \
         interpolation; use a plain string otherwise";

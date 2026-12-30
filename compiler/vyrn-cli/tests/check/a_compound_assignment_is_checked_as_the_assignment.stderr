@@ -3,3 +3,4 @@ a_compound_assignment_is_checked_as_the_assignment.vyrn:6:5: arithmetic needs ma
 a_compound_assignment_is_checked_as_the_assignment.vyrn:8:5: `+` concatenates two Strings, found Int64 and String
 a_compound_assignment_is_checked_as_the_assignment.vyrn:10:5: no `%` on Float64; integer remainder only
 a_compound_assignment_is_checked_as_the_assignment.vyrn:12:5: arithmetic needs matching numeric operands, found Option<Int64> and Int64
+  fix: give a value to use in place of `None`: `(a ?? 0) + b`, or `(m[k] ?? 0) += b` for an entry of a map

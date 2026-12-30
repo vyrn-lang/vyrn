@@ -258,7 +258,7 @@ projection `{name}` returns a value, not a place: a `read`/`modify` result must 
 
 ## OptionalProjectionSugarName
 
-`{name}` is dispatched by sugar that consumes a place unconditionally: an optional projection needs a name of its own
+`{name}` is dispatched by sugar that consumes a place unconditionally: an optional projection needs a name of its own. An index that may miss returns the entry of a map it holds: `return self.m[k]`
 
 [Example](../compiler/vyrn-cli/tests/check/the_sugar_names_cannot_be_optional.vyrn)
 
@@ -1131,6 +1131,14 @@ arithmetic needs matching numeric operands, found {l} and {r}
 
 [Example](../compiler/vyrn-cli/tests/check/a_vector_does_not_mix_with_a_scalar_2.vyrn)
 
+## ArithMissing
+
+arithmetic needs matching numeric operands, found {l} and {r}
+
+- Fix: give a value to use in place of `None`: `(a ?? 0) + b`, or `(m[k] ?? 0) += b` for an entry of a map
+
+[Example](../compiler/vyrn-cli/tests/check/arithmetic_on_an_entry_that_may_be_missing_names_the_default.vyrn)
+
 ## RangeEnds
 
 `a..b` counts between two integers of one type, found {l} and {r}
@@ -1434,6 +1442,14 @@ a hole glued to a word writes part of a name, so it takes a `Name`, found {t}
 ## PushReceiver
 
 `push` needs an Array as its first argument, found {other}
+
+## PushMissing
+
+`push` needs an Array, and `{place}[..]` is {other}, because the key may be missing
+
+- Fix: `({place}[..] ?? []).push(..)` adds the key with an empty array if it is missing
+
+[Example](../compiler/vyrn-cli/tests/check/a_push_into_an_entry_that_may_be_missing_names_the_default.vyrn)
 
 ## ArrayOpValue
 
@@ -2867,7 +2883,7 @@ the left side of `[i].field = ..` must be an array variable, a record field, or 
 
 ## PushNoPlace
 
-this `push` has no place to write back to, so it would silently do nothing. Its receiver must be an assignable place: a variable (`xs.push(v)`), or a record field or an array element of one (`r.xs.push(v)`, `a[i].xs.push(v)`), not a temporary.
+this `push` has no place to write back to, so it would silently do nothing. Its receiver must be an assignable place: a variable (`xs.push(v)`), or a record field or an array element of one (`r.xs.push(v)`, `a[i].xs.push(v)`), not a temporary. An entry of a map takes a default: `(m[k] ?? []).push(v)`.
 
 [Example](../compiler/vyrn-cli/tests/check/push_on_a_temporary_is_rejected_not_silently_dropped.vyrn)
 

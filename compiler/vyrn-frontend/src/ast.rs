@@ -4252,6 +4252,31 @@ impl Expr {
         }
     }
 
+    /// The left side of a parsed `a ?? b`: a `match` whose success arm answers its
+    /// own binder, which only the parser's desugar names [`Expr::KEPT`].
+    pub fn as_or_default(&self) -> Option<&Expr> {
+        match self {
+            Expr::Match {
+                scrutinee, arms, ..
+            } if matches!(&arms[..], [MatchArm { pattern: Pattern::Success(b), .. }, _] if b.name == Self::KEPT) => {
+                Some(scrutinee)
+            }
+            _ => None,
+        }
+    }
+
+    /// [`Expr::as_or_default`], to write.
+    pub fn as_or_default_mut(&mut self) -> Option<&mut Expr> {
+        self.as_or_default()?;
+        match self {
+            Expr::Match { scrutinee, .. } => Some(scrutinee),
+            _ => None,
+        }
+    }
+
+    /// The binder of the value `a ?? b` keeps of `a`.
+    pub const KEPT: &'static str = "@v";
+
     /// The pattern, scrutinee and two blocks of a parsed `if let`: a statement
     /// `match` whose last arm is [`Pattern::Other`], which no source writes.
     pub fn as_if_let(&self) -> Option<(&Pattern, &Expr, &Block, &Block)> {

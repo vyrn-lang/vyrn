@@ -11433,7 +11433,9 @@ impl<'p> Fn_<'_, 'p> {
         Ok((k, l, mk))
     }
 
-    /// `m[k]`: an `Option<V>`, never a trap. The map's address is on the stack.
+    /// `m[k]`: an `Option<V>`, never a trap. The map's address is on the stack. Where the
+    /// row `takes` the entry, its owner frees the box of a value wider than a word, so
+    /// the box is one of its own.
     fn map_at(
         &mut self,
         m: &mut Log,
@@ -11441,6 +11443,7 @@ impl<'p> Fn_<'_, 'p> {
         mty: &Type,
         val: &Type,
         key: &Val,
+        takes: bool,
         line: usize,
     ) -> Result<Type, String> {
         let esz = self.stride(val, line)? as i32;
@@ -11481,7 +11484,17 @@ impl<'p> Fn_<'_, 'p> {
             Word::Boxed => {
                 b.ins(&Instruction::LocalGet(b.base()));
                 self.map_val_addr(b, hdr, &l, idx, esz);
-                b.ins(&Instruction::I64ExtendI32U);
+                match takes {
+                    true => {
+                        if !matches!(self.cx.repr(val, line)?, Repr::Agg(_)) {
+                            b.ins(&self.cx.load(val, 0));
+                        }
+                        self.box_value(b, val, line)?;
+                    }
+                    false => {
+                        b.ins(&Instruction::I64ExtendI32U);
+                    }
+                }
                 b.ins(&Instruction::I64Store(at(off + ol.fields[1])));
             }
             _ => {
@@ -13889,7 +13902,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     n,
                     rhs @ (Rhs::Call { .. }
                     | Rhs::Prim(..)
-                    | Rhs::Read(vyrn_frontend::core::Place::Key(..))),
+                    | Rhs::Read(vyrn_frontend::core::Place::Key(..))
+                    | Rhs::Take(vyrn_frontend::core::Place::Key(..))),
                 ) if self.core_agg_call(rhs) => {
                     let line = body.names[n.index()].line;
                     if self.core_flat(n) {
@@ -13959,7 +13973,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                 line,
                             )?;
                         }
-                        Rhs::Read(vyrn_frontend::core::Place::Key(base, k)) => {
+                        Rhs::Read(vyrn_frontend::core::Place::Key(base, k))
+                        | Rhs::Take(vyrn_frontend::core::Place::Key(base, k)) => {
                             let (mty, off) = self.core_addr(m, b, base, line)?;
                             self.core_step(b, off);
                             let mty = self.cx.resolve(&mty);
@@ -13967,7 +13982,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                 return internal("a key read of no map", line);
                             };
                             let val = val.clone();
-                            self.map_at(m, b, &mty, &val, k, line)?;
+                            let takes = matches!(rhs, Rhs::Take(_));
+                            self.map_at(m, b, &mty, &val, k, takes, line)?;
                         }
                         Rhs::Prim(op, vs, _) => _ = self.core_prim(m, b, op, vs, line)?,
                         _ => return internal("an aggregate row that is no call", line),
@@ -16309,7 +16325,15 @@ impl<'a, 'p> Fn_<'a, 'p> {
             || self.lets_of(*x).iter().any(|(_, r)| made(r)))
             && (info.source.starts_with('@') || info.borrow)
             && unwritten(n);
-        ((joins || param || (!info.borrow && self.owns_heap(&info.ty) && !from.borrow))
+        // So is a second name for a payload binder, or for a borrow of a place, which
+        // holds the address of what it reads.
+        let borrow = info.borrow
+            && from.borrow
+            && unwritten(n)
+            && (from.lent.is_some()
+                || self.core_alias(*x).is_some()
+                || self.core_renames(*x).is_some());
+        ((joins || param || borrow || (!info.borrow && self.owns_heap(&info.ty) && !from.borrow))
             && self.core_as_is(&from.ty, &info.ty)
             && (joins || unwritten(*x)))
         .then_some(*x)
@@ -18670,7 +18694,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                 s.params.len() == args.len() && s.ret.layout().is_some()
                             }))
             }
-            Rhs::Read(vyrn_frontend::core::Place::Key(base, k)) => {
+            Rhs::Read(vyrn_frontend::core::Place::Key(base, k))
+            | Rhs::Take(vyrn_frontend::core::Place::Key(base, k)) => {
                 (self.core_val_readable(k) || self.core_layout_name(k))
                     && matches!(
                         self.core_place_ty(base).map(|t| self.cx.resolve(&t)),

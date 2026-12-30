@@ -675,10 +675,16 @@ fn settle(e: &mut Expr, once: bool, later: bool, tag: &str, line: usize, out: &m
     }
 }
 
-/// Whether a projection member declares an `Option<T>` result, the optional
-/// kind. The checker enforces the body shape.
+/// Whether a projection member is the optional kind: it declares an `Option<T>`
+/// result, and its body tests for a miss. The checker enforces the shape. A body
+/// whose one `return` names a place that holds the `Option` (`return self.m[k]`)
+/// is a projection like any other.
 pub fn is_optional(f: &Function) -> bool {
     crate::types::option_payload(&f.ret).is_some()
+        && f.body.written().is_none_or(|b| {
+            b.stmts.iter().any(is_miss_return)
+                || !matches!(b.stmts.last(), Some(Stmt::Return { value: Some(v), .. }) if place_root(v).is_some())
+        })
 }
 
 /// [`inline`] for an optional projection: splits the body into the prologue,
@@ -892,31 +898,55 @@ fn subst_block(b: &mut Block, map: &HashMap<String, Expr>) {
         }
     };
     walk_block(b, &mut f);
-    subst_stores(b, map);
-}
+    crate::body_scope_descent!(StoreVisit, into_block, into_stmt, into_expr, mut);
 
-/// Points each store into a name of `map` at the place it stands for.
-fn subst_stores(b: &mut Block, map: &HashMap<String, Expr>) {
-    crate::body_scope_descent!(StoreVisit, store_block, store_stmt, store_expr, mut);
+    /// A store's root is a name of the statement, not an expression.
+    struct Into<'a>(&'a HashMap<String, Expr>);
 
-    struct Stores<'a>(&'a HashMap<String, Expr>);
-
-    impl StoreVisit for Stores<'_> {
+    impl StoreVisit for Into<'_> {
         const SCOPED: bool = false;
-
         fn stmt(&mut self, s: &mut Stmt, _: &std::collections::HashSet<String>) {
-            let Stmt::Store { name, base, .. } = s else {
-                return;
-            };
-            let place = self.0.get(name.as_str());
-            if let Some((_, root, path)) = place.and_then(crate::parser::place_steps) {
-                *name = root.to_string();
-                base.splice(0..0, path.into_iter().map(At::to_step));
+            if let Stmt::Assign { name, .. } | Stmt::Store { name, .. } = s {
+                if let Some((_, root, steps)) =
+                    (self.0.get(name)).and_then(crate::parser::place_steps)
+                {
+                    reroot(s, root, steps.into_iter().map(At::to_step));
+                }
             }
         }
     }
 
-    store_block(b, &mut std::collections::HashSet::new(), &mut Stores(map));
+    into_block(b, &mut std::collections::HashSet::new(), &mut Into(map));
+}
+
+/// Makes the store `s` write below the place `steps` name from `root`.
+fn reroot(s: &mut Stmt, root: &str, steps: impl Iterator<Item = Step>) {
+    match s {
+        Stmt::Store { name, base, .. } => {
+            *name = root.to_string();
+            base.splice(..0, steps);
+        }
+        Stmt::Assign { name, .. } => {
+            *name = root.to_string();
+            let mut base: Vec<Step> = steps.collect();
+            let Some(leaf) = base.pop() else { return };
+            let Stmt::Assign {
+                name, value, line, ..
+            } = std::mem::replace(s, Stmt::expr(Expr::int(0)))
+            else {
+                unreachable!("matched just above")
+            };
+            *s = Stmt::Store {
+                id: Id::NEW,
+                name,
+                base,
+                leaf,
+                value,
+                line,
+            };
+        }
+        _ => {}
+    }
 }
 
 /// Applies `f` to every expression in `b`, each after its children, so a
@@ -1100,7 +1130,7 @@ pub fn element_container(path: &str) -> &str {
 /// `vyrn fix` refuses rather than guessing.
 fn index_text(e: Option<&Expr>) -> String {
     match e {
-        Some(Expr::Var { name, .. }) => name.clone(),
+        Some(Expr::Var { name, .. }) if !name.starts_with('@') => name.clone(),
         Some(Expr::Int(n, _)) => n.to_string(),
         _ => "..".to_string(),
     }
