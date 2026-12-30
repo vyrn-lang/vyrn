@@ -118,20 +118,22 @@ pub fn proofs(
     let mut out = Vec::new();
     walk(&mut b, decls, sums.into(), Some(&mut out));
     // A check the body's proof covers rests on the proof alone.
-    for (site, rule, guard) in crate::vcgen::mark(&mut b, covered) {
+    for c in crate::vcgen::mark(&mut b, covered) {
         out.push(Proof {
-            site,
-            rule,
-            guard,
+            site: c.site,
+            rule: c.rule,
+            guard: c.guard,
+            span: c.span,
             goal: Some("it holds by the body's proof".into()),
             tree: vec![Line {
                 depth: 0,
                 fact: format!("`{}` proved", body.spelled(&body.name)),
                 src: Src {
                     kind: Premise::Logic,
-                    line: site.line as u32,
+                    line: c.site.line as u32,
                 },
                 again: false,
+                named: true,
             }],
         });
     }
@@ -168,6 +170,8 @@ pub struct Proof {
     pub site: Site,
     pub rule: Raises,
     pub guard: Guard,
+    /// The expression the check guards ([`Check::span`]).
+    pub span: vyrn_frontend::core::Span,
     /// `None` where no path reaches the check.
     pub goal: Option<Arc<str>>,
     pub tree: Vec<Line>,
@@ -181,6 +185,8 @@ pub struct Line {
     pub fact: String,
     pub src: Src,
     pub again: bool,
+    /// Whether the source names every value `fact` is over.
+    pub named: bool,
 }
 
 fn walk(
@@ -4634,6 +4640,7 @@ impl<'a> Walk<'a> {
                 site: c.site,
                 rule: c.rule,
                 guard: c.guard.clone(),
+                span: c.span,
                 goal,
                 tree: self.tree(&nodes, &roots),
             });
@@ -4655,6 +4662,7 @@ impl<'a> Walk<'a> {
             site: c.site,
             rule: c.rule,
             guard: c.guard.clone(),
+            span: c.span,
             goal: None,
             tree: self.tree(nodes, roots),
         }
@@ -4677,12 +4685,26 @@ impl<'a> Walk<'a> {
                 fact: self.said(&n.said),
                 src: n.src,
                 again,
+                named: self.named(&n.said),
             });
             if !again {
                 stack.extend(n.parents.iter().rev().map(|p| (*p, depth + 1)));
             }
         }
         out
+    }
+
+    /// Whether the source names every value `s` is over: a temporary has no
+    /// name, and a ghost is no value of the program.
+    fn named(&self, s: &Said) -> bool {
+        let named = |t: &Term| {
+            (t.name()).is_some_and(|n| !self.body.names[n.index()].source.starts_with('@'))
+        };
+        match s {
+            Said::Ge(l) | Said::Ne(l) => l.terms.iter().all(|(t, _)| named(t)),
+            Said::Def(t, v) => named(t) && v.terms.iter().all(|(t, _)| named(t)),
+            Said::Dead => false,
+        }
     }
 
     /// What a node states, in source form.

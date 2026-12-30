@@ -2,17 +2,12 @@
 // edited too, a press says what it acts on, and the line under it is where a click there puts the caret.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { mayLackChrome, withPage } from "../../scripts/chrome.mjs";
+import { ASSETS, serveOut } from "./out.mjs";
 
-const OUT = fileURLToPath(new URL("../../out/", import.meta.url));
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json" };
 
 const LOOK = `(async () => {
-  await import("/play-editor.js");
+  await import("/${ASSETS}play-editor.js");
   const ed = document.createElement("code-editor");
   const ide = document.createElement("div");
   ide.className = "ide";
@@ -54,14 +49,9 @@ const LOOK = `(async () => {
 const skip = mayLackChrome();
 if (skip) test("the lenses in Chrome", { skip });
 else {
-  const server = createServer(async (req, res) => {
-    const name = new URL(req.url, "http://x").pathname;
-    const body = await readFile(path.join(OUT, name)).catch(() => null);
-    res.writeHead(body ? 200 : 404, { "content-type": TYPES[path.extname(name)] ?? "application/octet-stream" }).end(body);
-  });
-  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const { server, root } = await serveOut();
   await withPage(async ({ goto, run }) => {
-    await goto(`http://127.0.0.1:${server.address().port}/play.html`);
+    await goto(`${root}play.html`);
     const seen = await run(LOOK);
     test("a lens is right above its line, moves with it, and says what a press acts on", () => {
       const near = ["a line 3", "b line 3", "c line 4"];

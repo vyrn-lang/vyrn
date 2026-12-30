@@ -907,6 +907,7 @@ fn handle_request(connection: &Connection, server: &mut Server, req: Request) ->
             Response::new_ok(req.id, Some(handle_theorem_lenses(server, req.params)))
         }
         "vyrn/goals" => Response::new_ok(req.id, handle_goals(server, req.params)),
+        "vyrn/whyLine" => Response::new_ok(req.id, handle_why_line(server, req.params)),
         "vyrn/generatedSource" => {
             Response::new_ok(req.id, handle_generated_source(server, req.params))
         }
@@ -979,7 +980,7 @@ fn handle_theorem_lenses(server: &Server, params: serde_json::Value) -> Vec<serd
 
 /// `vyrn/costRows`: the cost rows of the document `uri` ([`cost::rows`]), each
 /// `{ line, glyph, count, spans, hover }`, `line` 0-based and `spans` LSP ranges, `hover`
-/// ending with the report's link. Empty when the client turned cost hints off, and for a
+/// ending with its link ([`cost::link`]). Empty when the client turned cost hints off, and for a
 /// document that does not check. The hints and the expression hover read the same rows.
 fn handle_cost_rows(server: &Server, params: serde_json::Value) -> Vec<serde_json::Value> {
     let uri = (params.get("uri"))
@@ -999,8 +1000,8 @@ fn handle_cost_rows(server: &Server, params: serde_json::Value) -> Vec<serde_jso
                 "line": r.line - 1,
                 "glyph": r.glyph,
                 "count": r.count,
-                "spans": r.spans,
-                "hover": format!("{}\n\n{}", r.hover, cost::WHY_COST),
+                "spans": r.spans.iter().map(|s| cost::range(&src, s)).collect::<Vec<_>>(),
+                "hover": format!("{}\n\n{}", r.hover, cost::link(r.more, uri.as_str(), r.line)),
             })
         })
         .collect()
@@ -1186,7 +1187,7 @@ fn handle_hover(server: &Server, params: serde_json::Value) -> Option<Hover> {
 }
 
 /// The cost hover of the innermost fact expression that holds `pos` in the Vyrn document
-/// `uri`: the hover of the hint after it ([`cost::groups`]), and that expression's range.
+/// `uri`: the hover of the hint after it ([`cost::linked`]), and that expression's range.
 /// `None` without cost hints.
 fn cost_hover(server: &Server, uri: &Url, text: &str, pos: Position) -> Option<(String, Range)> {
     if !is_vyrn_uri(uri) || !cost_hints() {
@@ -1204,11 +1205,14 @@ fn cost_hover(server: &Server, uri: &Url, text: &str, pos: Position) -> Option<(
             r.end.character.abs_diff(r.start.character),
         )
     };
-    let r = (rows.iter().flat_map(|row| row.spans.iter().copied()))
-        .filter(|r| key(r.start) <= key(pos) && key(pos) < key(r.end))
-        .min_by_key(width)?;
-    let g = (cost::groups(&rows, text).into_iter()).find(|g| g.at == r.end)?;
-    Some((format!("{}\n\n{}", g.hover, cost::WHY_COST), r))
+    let r = (rows
+        .iter()
+        .flat_map(|row| row.spans.iter().map(|s| cost::range(text, s))))
+    .filter(|r| key(r.start) <= key(pos) && key(pos) < key(r.end))
+    .min_by_key(width)?;
+    let g = (cost::linked(&rows, uri.as_str(), text, &[]).into_iter())
+        .find(|g| cost::position(text, g.at) == r.end)?;
+    Some((g.hover, r))
 }
 
 fn handle_definition(server: &Server, params: serde_json::Value) -> Option<GotoDefinitionResponse> {
@@ -2485,23 +2489,38 @@ fn handle_inlay_hint(server: &Server, params: serde_json::Value) -> Option<Vec<I
     Some(hints)
 }
 
-/// A proof glyph's hint with the proofs of its line ([`cost::resolve`]). It analyzes the
-/// document once more with the proofs traced ([`vyrn_lower::JUDGE_PROOFS`]): a hover asks for
+/// The text of the document `uri` and its analysis with the proofs traced
+/// ([`vyrn_lower::JUDGE_PROOFS`]), which costs one more analysis: a hover or a click asks for
 /// it, never an edit.
+fn traced(server: &Server, uri: &Url) -> Option<(String, Analysis)> {
+    let text = doc_text(server, uri)?;
+    let judge = &vyrn_lower::JUDGE_PROOFS;
+    let analysis = analyze_doc_with(&server.session, uri, &text, &overlays_of(server), judge);
+    Some((text, analysis))
+}
+
+/// `vyrn/whyLine`: all `vyrn why` says of the 1-based `line` of the document `uri`
+/// ([`vyrn_frontend::glyphs::in_full`]), as `{ uri, line }` asks. `null` for a line it says
+/// nothing of.
+fn handle_why_line(server: &Server, params: serde_json::Value) -> Option<String> {
+    let uri = Url::parse(params.get("uri")?.as_str()?).ok()?;
+    let line = usize::try_from(params.get("line")?.as_u64()?).ok()?;
+    let (_, analysis) = traced(server, &uri)?;
+    vyrn_frontend::glyphs::in_full(&analysis, line)
+}
+
+/// A proof glyph's hint with the facts its proofs rest on ([`cost::resolve`]). Another hint
+/// answers as it came: the protocol has no empty answer here.
 fn handle_inlay_resolve(server: &Server, params: serde_json::Value) -> Option<InlayHint> {
     let hint: InlayHint = serde_json::from_value(params).ok()?;
-    let data = hint.data.as_ref()?;
-    let uri = Url::parse(data.get("uri")?.as_str()?).ok()?;
-    let line = usize::try_from(data.get("line")?.as_u64()?).ok()?;
-    let text = doc_text(server, &uri)?;
-    let analysis = analyze_doc_with(
-        &server.session,
-        &uri,
-        &text,
-        &overlays_of(server),
-        &vyrn_lower::JUDGE_PROOFS,
-    );
-    Some(cost::resolve(hint, line, &analysis.proofs))
+    let proofs = || {
+        let data = hint.data.as_ref()?;
+        let uri = Url::parse(data.get("uri")?.as_str()?).ok()?;
+        let at = serde_json::from_value(data.get("at")?.clone()).ok()?;
+        let (text, analysis) = traced(server, &uri)?;
+        Some(cost::resolve(hint.clone(), at, &analysis, &uri, &text))
+    };
+    proofs().or(Some(hint))
 }
 
 /// A `: Type` label after the name of every binding in lines `from..=to` whose

@@ -1,6 +1,5 @@
-import { $, $$ } from "./dom.js";
+import { $, $$, ROOT } from "./dom.js";
 
-const SITE = new URL(".", import.meta.url);
 const SECTIONS = ["Docs", "Reference", "Packages", "Releases"];
 
 export function bindFind() {
@@ -20,7 +19,7 @@ export function bindFind() {
   function load() {
     if (index) return Promise.resolve();
     if (loading) return loading;
-    loading = fetch(new URL("search.json", SITE))
+    loading = fetch(new URL("search.json", import.meta.url))
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status))))
       .then((rows) => {
         index = rows;
@@ -82,7 +81,7 @@ export function bindFind() {
       }
       const a = document.createElement("a");
       a.className = "hit";
-      a.href = new URL(r.u.slice(1) + anchorOf(r), SITE).href;
+      a.href = new URL(r.u.slice(1) + anchorOf(r), ROOT).href;
       a.setAttribute("role", "option");
       a.setAttribute("aria-selected", "false");
       a.textContent = r.t;
