@@ -317,7 +317,7 @@ DBinders = '(' Ident (',' Ident)* ')'
 POperator = &('operator' (ident / '-' / '~')) 'operator' Expr '=>' Expr ';'?
 // An associated constant: each impl binds it with a value.
 PLet = 'let' Ident ':' Type ';'?
-PMethod = 'fn' PName TypeBinder? '(' MParams ')' ('->' RCap? Type)? ('where' Expr)? ';'?
+PMethod = 'fn' PName TypeBinder? '(' MParams ')' ('->' RCap? Type)? ('where' Expr)? Effects? ';'?
 // A member's name, which the host reads as a method spelling of the module. Its binder's
 // names are in scope until the member closes.
 PName = DeclName
@@ -433,7 +433,7 @@ For = 'for' Binding 'in' (&('consume' ident) 'consume' +nostruct(Expr) / +nostru
 Parallel = &('parallel' ident 'in') 'parallel' Ident 'in' +nostruct(Expr) Block
 // A name, or the parts of a tuple or a record by name.
 Binding = &('(' / ident ('.' ident)* '{') PatAtom / Ident
-Region = 'region' ('in' +nostruct(Expr))? Block
+Region = 'region' ('in' +nostruct(Expr) Block ('else' Block)? / Block)
 Drop = 'drop' Ident ';'?
 Assign = &((ident / 'self') Store) (Ident / 'self') Store Expr ';'?
 Store = '=' / '+=' / '-=' / '*=' / '/=' / '%=' / '&=' / '|=' / '^=' / '<<=' / '>>='

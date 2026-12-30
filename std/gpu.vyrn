@@ -22,8 +22,8 @@ intrinsic fn hostSend(at: Int32, size: Int32) -> Int32
 /// it could not.
 intrinsic fn hostHome(at: Int32, size: Int32) -> Int32
 
-/// Forgets what the GPU holds of the bytes at `at`, if anything.
-intrinsic fn hostDrop(at: Int32) -> Int32
+/// Forgets each array the GPU holds whose bytes begin at `at` or above, and below `end`.
+intrinsic fn hostDrop(at: Int32, end: Int32) -> Int32
 
 /// `f(0)` to `f(n - 1)`, computed by a GPU, or an empty array if none ran it
 /// or a lane failed a check. `n` is above 0, and `f` computes no `Float32`. With

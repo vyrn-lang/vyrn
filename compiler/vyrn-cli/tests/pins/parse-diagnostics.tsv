@@ -2,6 +2,9 @@ root	said	hash	mutants	refused	hash
 compiler/vyrn-cli/tests/allocators/a_trap_leaves_a_region.vyrn	0	cbf29ce484222325	20	16	03ca728b334789f5
 compiler/vyrn-cli/tests/allocators/down.vyrn	0	cbf29ce484222325	20	16	fab9c6b240bd3b7f
 compiler/vyrn-cli/tests/allocators/kernels.vyrn	0	cbf29ce484222325	20	19	3d3e67b1051408a5
+compiler/vyrn-cli/tests/allocators/other.vyrn	0	cbf29ce484222325	20	19	670d1ace39f4b4e4
+compiler/vyrn-cli/tests/allocators/other_tasks.vyrn	0	cbf29ce484222325	20	17	be9114a407726060
+compiler/vyrn-cli/tests/allocators/other_threads.vyrn	0	cbf29ce484222325	20	19	08fef904eb32414c
 compiler/vyrn-cli/tests/allocators/ways_out.vyrn	0	cbf29ce484222325	20	13	0377463070f465ce
 compiler/vyrn-cli/tests/boundaries/array-index.vyrn	0	cbf29ce484222325	20	18	6cd5ea0420dd91c5
 compiler/vyrn-cli/tests/boundaries/char-boundary.vyrn	0	cbf29ce484222325	20	15	edf537660beb2f94
@@ -117,6 +120,7 @@ compiler/vyrn-cli/tests/check/a_copy_answers_its_receivers_type.vyrn	0	cbf29ce48
 compiler/vyrn-cli/tests/check/a_copy_bound_refuses_a_release.vyrn	0	cbf29ce484222325	20	18	9e19f69f236c4d89
 compiler/vyrn-cli/tests/check/a_copy_made_for_you_refuses_a_release.vyrn	0	cbf29ce484222325	20	17	1d72cdfc9c8e120f
 compiler/vyrn-cli/tests/check/a_copy_of_a_sorted_array_is_sorted.vyrn	0	cbf29ce484222325	20	18	692d32d9d912f373
+compiler/vyrn-cli/tests/check/a_copy_of_an_array_literal_grows.vyrn	0	cbf29ce484222325	20	13	4408db8861ce000d
 compiler/vyrn-cli/tests/check/a_copy_of_an_inner_array_keeps_its_length_after_a_store.vyrn	0	cbf29ce484222325	20	20	edd600ad62e2702d
 compiler/vyrn-cli/tests/check/a_copyable_type_meets_a_copy_bound.vyrn	0	cbf29ce484222325	20	15	2e73936614220470
 compiler/vyrn-cli/tests/check/a_data_annotation_needs_a_reader.vyrn	0	cbf29ce484222325	20	18	8d92ef1c6d1037f3
@@ -480,7 +484,7 @@ compiler/vyrn-cli/tests/check/a_protocol_signature_names_types_that_exist_1.vyrn
 compiler/vyrn-cli/tests/check/a_protocol_signature_names_types_that_exist_2.vyrn	0	cbf29ce484222325	19	17	67691a02e2bd9b14
 compiler/vyrn-cli/tests/check/a_protocol_states_a_theorem_each_impl_proves.vyrn	0	cbf29ce484222325	20	19	d5cc79992a8f212b
 compiler/vyrn-cli/tests/check/a_protocol_static_member_is_called_on_its_type_1.vyrn	0	cbf29ce484222325	20	18	4d4de9a5c42ed831
-compiler/vyrn-cli/tests/check/a_protocols_effects_clause_names_an_effect.vyrn	0	cbf29ce484222325	20	17	bb3848c73023fa66
+compiler/vyrn-cli/tests/check/a_protocols_effects_clause_names_an_effect.vyrn	0	cbf29ce484222325	20	17	45a9a18c0046c74b
 compiler/vyrn-cli/tests/check/a_public_clause_names_no_private_field.vyrn	0	cbf29ce484222325	20	14	7ef0fa2f8dd5453e
 compiler/vyrn-cli/tests/check/a_push_a_later_pop_takes_back_keeps_a_predicate_invariant.vyrn	0	cbf29ce484222325	20	18	52e918f6dba19823
 compiler/vyrn-cli/tests/check/a_push_into_an_entry_that_may_be_missing_names_the_default.vyrn	0	cbf29ce484222325	20	14	b9fa94e028ae5592
@@ -1468,6 +1472,7 @@ compiler/vyrn-cli/tests/gpu/lanes.vyrn	0	cbf29ce484222325	20	15	9d63e93077d4f50c
 compiler/vyrn-cli/tests/gpu/maps.vyrn	0	cbf29ce484222325	20	18	2d5e69822e5e7df2
 compiler/vyrn-cli/tests/gpu/records.vyrn	0	cbf29ce484222325	20	19	8db810a0a1e3e2b2
 compiler/vyrn-cli/tests/gpu/rules.vyrn	0	cbf29ce484222325	20	17	098244e54988a3d0
+compiler/vyrn-cli/tests/gpu/shrinks.vyrn	0	cbf29ce484222325	20	18	b69d7ec11de79195
 compiler/vyrn-cli/tests/gpu/speed.vyrn	0	cbf29ce484222325	20	17	3cb7e05f777ff67b
 compiler/vyrn-cli/tests/gpu/sums.vyrn	0	cbf29ce484222325	20	18	43896ed49da1568d
 compiler/vyrn-cli/tests/gpu/totals.vyrn	0	cbf29ce484222325	20	15	c1a0b8921b993395
@@ -1650,7 +1655,16 @@ compiler/vyrn-cli/tests/refusals/r402_a_float_total.vyrn	0	cbf29ce484222325	20	1
 compiler/vyrn-cli/tests/refusals/r403_a_total_a_turn_reads.vyrn	0	cbf29ce484222325	20	19	e0b7faa8a03b96e3
 compiler/vyrn-cli/tests/refusals/r404_a_total_of_two_operators.vyrn	0	cbf29ce484222325	20	14	b0de92ae4959270b
 compiler/vyrn-cli/tests/refusals/r405_an_element_named_before_turns_that_write_it.vyrn	0	cbf29ce484222325	20	20	2cb59aad568049f7
+compiler/vyrn-cli/tests/refusals/r406_a_change_in_place_in_a_region_with_an_else.vyrn	0	cbf29ce484222325	20	16	e06a744ff070f6a0
+compiler/vyrn-cli/tests/refusals/r407_an_outside_value_taken_in_a_region_with_an_else.vyrn	0	cbf29ce484222325	20	17	399366c07a1415b1
+compiler/vyrn-cli/tests/refusals/r408_a_way_out_of_a_region_with_an_else.vyrn	0	cbf29ce484222325	20	17	ae8ea11175fc8a1c
+compiler/vyrn-cli/tests/refusals/r409_an_effect_of_a_region_with_an_else.vyrn	0	cbf29ce484222325	20	18	1e0e45f74c5ec55c
 compiler/vyrn-cli/tests/refusals/r40_join_of_an_owned_then_a_borrowed_match_arm.vyrn	0	cbf29ce484222325	20	18	a99d7220a0676e47
+compiler/vyrn-cli/tests/refusals/r410_a_hidden_copy_in_a_region_with_an_else.vyrn	0	cbf29ce484222325	20	18	3b6da1d13bc4cd2c
+compiler/vyrn-cli/tests/refusals/r411_an_allocator_that_prints.vyrn	0	cbf29ce484222325	20	19	36c7e0c0e9943a11
+compiler/vyrn-cli/tests/refusals/r412_an_impl_that_states_more_effects.vyrn	0	cbf29ce484222325	20	20	cc538d3253e56fa6
+compiler/vyrn-cli/tests/refusals/r413_an_outside_value_renamed_in_a_region_with_an_else.vyrn	0	cbf29ce484222325	20	19	ec1e8fbe00af78fd
+compiler/vyrn-cli/tests/refusals/r414_an_outside_payload_taken_in_a_region_with_an_else.vyrn	0	cbf29ce484222325	20	14	6a59ad1a71bee066
 compiler/vyrn-cli/tests/refusals/r41_read_parameter_of_a_type_parameter_into_consume_self.vyrn	0	cbf29ce484222325	20	19	9e4b26b12773ebce
 compiler/vyrn-cli/tests/refusals/r42_fn_value_used_after_a_move_into_a_literal.vyrn	0	cbf29ce484222325	20	19	76ebb4ef257ae405
 compiler/vyrn-cli/tests/refusals/r43_function_value_of_a_consume_parameter.vyrn	0	cbf29ce484222325	20	18	33744cd5caad91e3
@@ -2002,6 +2016,7 @@ examples/consume_handover.vyrn	0	cbf29ce484222325	20	18	10c98aa965719e38
 examples/consume_hole_break.vyrn	0	cbf29ce484222325	20	17	17e50f0b96e31b88
 examples/consume_hole_for_break.vyrn	0	cbf29ce484222325	20	19	9789b2d74059a6ef
 examples/consume_payload_kept.vyrn	0	cbf29ce484222325	20	16	be5f4187017747bf
+examples/consumeinline.vyrn	0	cbf29ce484222325	20	17	d586b2af4d2a193c
 examples/consumeloop.vyrn	0	cbf29ce484222325	20	17	c619b99b67f7e806
 examples/container.vyrn	0	cbf29ce484222325	20	19	be506535672ebac6
 examples/content_type_line_fail.vyrn	0	cbf29ce484222325	20	12	d63a7f47c4622b05
@@ -2629,7 +2644,7 @@ std/float32.vyrn	0	cbf29ce484222325	20	15	41acdaf63955738c
 std/float64.vyrn	0	cbf29ce484222325	20	15	8dd91d2ac335f46d
 std/forms.vyrn	0	cbf29ce484222325	20	15	19ef3d573ed046a7
 std/fs.vyrn	0	cbf29ce484222325	20	20	0de837a3d4042724
-std/gpu.vyrn	0	cbf29ce484222325	20	20	2164600fbeff6e61
+std/gpu.vyrn	0	cbf29ce484222325	20	18	bed969a23a4a33e7
 std/grammar.editor.vyrn	0	cbf29ce484222325	20	15	1fc7cdbde72cbae8
 std/grammar.vyrn	0	cbf29ce484222325	20	17	0b6f35d745873db9
 std/graphql.vyrn	0	cbf29ce484222325	20	18	fd09b5c56067708f
@@ -2668,7 +2683,7 @@ std/map.vyrn	0	cbf29ce484222325	20	19	cb8c56767d2e548c
 std/mapmodel.vyrn	0	cbf29ce484222325	20	18	632280a25dceed0b
 std/markdown.vyrn	0	cbf29ce484222325	20	17	2bb00ea619bde657
 std/math.vyrn	0	cbf29ce484222325	20	17	2c5833a24fd1fa88
-std/mem.vyrn	0	cbf29ce484222325	20	18	b91f3f39a553110e
+std/mem.vyrn	0	cbf29ce484222325	20	17	d09ecdd8122bb41c
 std/message.vyrn	0	cbf29ce484222325	20	16	97704911d3e0e674
 std/metrics.vyrn	0	cbf29ce484222325	20	18	51c6c6148ef294e9
 std/narrow.vyrn	0	cbf29ce484222325	20	19	b6e2559e7de324f4
@@ -2678,10 +2693,10 @@ std/openapi.vyrn	0	cbf29ce484222325	20	18	c38ddba68db3e531
 std/option.vyrn	0	cbf29ce484222325	20	17	7b5293f9a9a7ae63
 std/order.vyrn	0	cbf29ce484222325	20	18	14626df48e6d4341
 std/packed.vyrn	0	cbf29ce484222325	20	17	9364fbe7ccead96e
-std/par.vyrn	0	cbf29ce484222325	20	16	1c5a9746317b4835
+std/par.vyrn	0	cbf29ce484222325	20	18	e06b0e753a02e935
 std/password.vyrn	0	cbf29ce484222325	20	16	8af7946ae1dd1ca5
 std/perm.vyrn	0	cbf29ce484222325	20	19	fefa4e1fd833e74f
-std/places.vyrn	0	cbf29ce484222325	20	19	f8c3cb8854e35585
+std/places.vyrn	0	cbf29ce484222325	20	17	4238a5e65b68e0bb
 std/process.vyrn	0	cbf29ce484222325	20	17	a7f4445559d3d261
 std/random.vyrn	0	cbf29ce484222325	20	18	3f706e66329bb964
 std/regex.vyrn	0	cbf29ce484222325	20	18	46c1addfa6cda363

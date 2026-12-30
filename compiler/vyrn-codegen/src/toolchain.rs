@@ -158,13 +158,14 @@ pub fn wasm_opt_from(start: &Path) -> Result<Option<(PathBuf, &'static str)>, St
 
 /// The features `wasm-opt` validates the module against: the ones the emitter
 /// uses. Binaryen's default set is the MVP, which refuses every module.
-pub const WASM_OPT_FEATURES: [&str; 6] = [
+pub const WASM_OPT_FEATURES: [&str; 7] = [
     "--enable-bulk-memory",
     "--enable-sign-ext",
     "--enable-mutable-globals",
     "--enable-nontrapping-float-to-int",
     "--enable-simd",
     "--enable-multivalue",
+    "--enable-exception-handling",
 ];
 
 /// `wasm2c` from a wabt release, with the wasm-rt headers and runtime sources
@@ -278,6 +279,12 @@ pub const GPU_C: &str = concat!(
 /// `vyrn_gpu`, so its host defines `VYRN_GPU` and links [`GPU_C`].
 pub fn runs_kernels(w2c_header: &str) -> bool {
     w2c_header.contains("w2c_vyrn__gpu_host")
+}
+
+/// Whether the module whose wasm2c header is `w2c_header` throws: it holds a region with an
+/// `else`, and its program links wabt's `wasm-rt-exceptions-impl.c`.
+pub fn throws(w2c_header: &str) -> bool {
+    w2c_header.contains("wasm-rt-exceptions.h")
 }
 
 /// The sockets, which a module that imports `vyrn_wait.socket` links beside the host:

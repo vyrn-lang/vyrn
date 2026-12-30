@@ -133,7 +133,22 @@ those of the RTX runs:
 | `reduce` of `a + b` | 64,000 | 1,099 | 1,042 | 374 | 5 |
 | `reduce` of `a + b` | 4,000,000 | 21,726 | 23,098 | 12,686 | 476 |
 
-A small `fill` takes the T4 1 to 2 ms and the RTX 0.5 to 0.8 ms, so either wins
+A kernel takes over a buffer that an earlier one released, and makes one only if
+none fits. The host keeps at most 32 released buffers and 256 MB. The same
+program with and without this on a Tesla T4 (driver 580, Vulkan) on 2026-12-30,
+best of 31 in the first of three alternating runs, in microseconds:
+
+| Kernels | Elements | New buffers | Reused buffers |
+|---|---|---|---|
+| `fill` of `i * 3 + k` | 1,000 | 896 | 54 |
+| `fill` of `i * 3 + k` | 65,536 | 1,071 | 124 |
+| `fill` of `i * 3 + k` | 1,000,000 | 3,839 | 1,308 |
+| `fill` of `i * 3 + k` | 4,000,000 | 16,560 | 8,280 |
+| four `keep` and a `reduceKept` | 1,000 | 4,100 | 468 |
+| four `keep` and a `reduceKept` | 4,000,000 | 7,657 | 1,721 |
+
+The other tables on this page were measured with new buffers for each kernel.
+There, a small `fill` takes the T4 1 to 2 ms and the RTX 0.5 to 0.8 ms, so either wins
 where the threads need more than about 2 ms. The Radeon loses `collatz` to the
 threads at every size. A `fill` of a few operations is fastest on one thread,
 because the array has to cross to the GPU or to a thread; of the three GPUs only

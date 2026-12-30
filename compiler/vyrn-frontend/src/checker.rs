@@ -559,6 +559,17 @@ fn is_literal(e: &Expr) -> bool {
     matches!(e, Expr::ArrayLit { .. })
 }
 
+/// The name `e` copies, where it is `x.copy()`.
+fn copied_name(e: &Expr) -> Option<&str> {
+    match e {
+        Expr::Call { name, args, .. } if name == "@copy" => match &args[..] {
+            [Expr::Var { name, .. }] => Some(name),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Whether a `let` in `b` binds an array literal and states no type.
 fn binds_literal(b: &Block) -> bool {
     b.stmts.iter().any(|s| match s {
@@ -1218,6 +1229,21 @@ fn check_accum_inner(
                         protocol = imp.protocol,
                         member = f.name
                     ));
+                }
+                if !sig.effects.is_empty() {
+                    let most = crate::effects::clause(&sig.effects);
+                    let more = crate::effects::clause(&f.effects).minus(most);
+                    if !more.is_pure() {
+                        out.push(cerr_at!(
+                            f.line,
+                            f.name_span(&program.spellings),
+                            ImplStatesMore,
+                            head = render_impl_head(imp),
+                            protocol = imp.protocol,
+                            member = sig.name,
+                            more = more.quoted()
+                        ));
+                    }
                 }
                 let (_, own) = self_split(f);
                 for (p, most) in own.iter().zip(&sig.param_effects) {
@@ -2366,6 +2392,10 @@ struct Checker<'a> {
     /// The body's `let`s that bind an array literal and state no type
     /// ([`Checker::grow`]).
     array_lets: RefCell<Vec<ArrayLet>>,
+    /// Per name and place of a `let` that copies one of those names, the place of the `let`
+    /// that binds the literal: `let ys = xs.copy()` has the type of `xs`, so what grows `ys`
+    /// grows `xs`.
+    array_copies: RefCell<HashMap<(String, (usize, usize)), (usize, usize)>>,
     /// Module state, filled in declaration order before any body is checked.
     /// [`Scope`] reads it when its frames run out
     /// ([`Checker::resolve_global`]).
@@ -2718,6 +2748,7 @@ impl<'a> Checker<'a> {
             acc: RefCell::new(Typed::empty(recording)),
             errors: Default::default(),
             array_lets: Default::default(),
+            array_copies: Default::default(),
             globals: Default::default(),
             in_test: Default::default(),
             in_bench: Default::default(),
@@ -5008,6 +5039,7 @@ impl<'a> Checker<'a> {
             by_rules(f, rules, body)?;
         }
         self.array_lets.borrow_mut().clear();
+        self.array_copies.borrow_mut().clear();
         if !binds_literal(body) || !may_grow(body) {
             return self.typed_body(f, body);
         }
@@ -5077,11 +5109,18 @@ impl<'a> Checker<'a> {
             let (line, want) = (*self.stmt_line.borrow(), Type::array(elem.clone()));
             return Err(cerr!(line, StateLiteralInline, name, found, want));
         }
+        let at = self.literal_at(name, b.at);
         let mut lets = self.array_lets.borrow_mut();
-        if let Some(l) = lets.iter_mut().find(|l| l.at == b.at) {
+        if let Some(l) = lets.iter_mut().find(|l| l.at == at) {
             l.grown.get_or_insert_with(|| Type::array(elem.clone()));
         }
         Ok(())
+    }
+
+    /// The place of the `let` that binds the literal the name bound at `at` holds or copies.
+    fn literal_at(&self, name: &str, at: (usize, usize)) -> (usize, usize) {
+        let copies = self.array_copies.borrow();
+        copies.get(&(name.to_string(), at)).copied().unwrap_or(at)
     }
 
     /// The type a use gave the `let` at `at` that binds the literal `value`:
@@ -5341,6 +5380,16 @@ impl<'a> Checker<'a> {
                 let at = (*line, *col);
                 let literal = ty.is_none() && clause.is_none() && is_literal(value);
                 let grown = literal.then(|| self.array_let(at, value)).flatten();
+                if ty.is_none() && !self.array_lets.borrow().is_empty() {
+                    if let Some(b) =
+                        copied_name(value).and_then(|n| Some((n, self.lookup(scope, n)?)))
+                    {
+                        let from = self.literal_at(b.0, b.1.at);
+                        self.array_copies
+                            .borrow_mut()
+                            .insert((name.clone(), at), from);
+                    }
+                }
                 let vty = match typed {
                     Some(t) => t,
                     None => self.expr(value, scope, ty.as_ref().or(grown.as_ref()), Some(ret))?,

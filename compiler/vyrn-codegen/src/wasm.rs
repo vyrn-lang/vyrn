@@ -17,11 +17,11 @@ use vyrn_frontend::ast::Type;
 
 use crate::paths;
 use vyrn_frontend::layout::Leaf;
-pub use wasm_encoder::{BlockType, Instruction, MemArg, ValType};
+pub use wasm_encoder::{BlockType, Catch, Instruction, MemArg, ValType};
 use wasm_encoder::{
     CodeSection, ConstExpr, CustomSection, DataSection, EntityType, ExportKind, ExportSection,
     Function, FunctionSection, GlobalSection, GlobalType, ImportSection, MemorySection, MemoryType,
-    NameMap, NameSection, TypeSection,
+    NameMap, NameSection, TagKind, TagSection, TagType, TypeSection,
 };
 
 /// Shadow stack bytes: 126 wasm pages of address space, of which only the
@@ -685,6 +685,23 @@ impl Module {
             ));
         }
 
+        // A region with an `else` catches what `fullRegion` throws. With none in the module
+        // nothing throws, so the module needs no exceptions of its host.
+        let bodies = || self.bodies.iter().filter_map(|d| d.body.as_ref());
+        let catches =
+            bodies().any(|f| (f.body.iter()).any(|i| matches!(i, Instruction::TryTable(..))));
+        if !catches {
+            for f in self.bodies.iter_mut().filter_map(|d| d.body.as_mut()) {
+                for i in f
+                    .body
+                    .iter_mut()
+                    .filter(|i| matches!(i, Instruction::Throw(_)))
+                {
+                    *i = Instruction::Unreachable;
+                }
+            }
+        }
+
         // Types are interned after the sweep, so a pruned function's signature
         // costs nothing.
         let mut types = TypeSection::new();
@@ -713,6 +730,13 @@ impl Module {
         let enter = self.next_func();
         if self.paths {
             funcs.function(ty(&[ValType::I32], &[ValType::I32]));
+        }
+        let mut tags = TagSection::new();
+        if catches {
+            tags.tag(TagType {
+                kind: TagKind::Exception,
+                func_type_idx: ty(&[ValType::I32], &[]),
+            });
         }
         drop(ty);
 
@@ -884,6 +908,9 @@ impl Module {
         if !memories.is_empty() {
             m.section(&memories);
         }
+        if catches {
+            m.section(&tags);
+        }
         m.section(&globals);
         m.section(&exports);
         m.section(&code);
@@ -932,6 +959,8 @@ fn fuel(i: &Instruction) -> u64 {
 
 /// What the control stack of [`count`] keeps of an open block.
 struct Open {
+    /// Whether a `throw` lands at the block's end.
+    caught: bool,
     /// Whether the code was reachable where the block began.
     outer: bool,
     /// Whether a live branch targets the block's end.
@@ -998,6 +1027,8 @@ fn count(f: &mut Frame, c: Counter) -> Vec<Instruction<'static>> {
                     | I::BrTable(..)
                     | I::If(_)
                     | I::Loop(_)
+                    | I::TryTable(..)
+                    | I::Throw(_)
                     | I::Else
                     | I::End
             ) {
@@ -1031,8 +1062,10 @@ fn count(f: &mut Frame, c: Counter) -> Vec<Instruction<'static>> {
                 open[at].branched = true;
             }
         };
+        let mut landed = false;
         match &ins {
-            I::Block(_) | I::Loop(_) | I::If(_) => open.push(Open {
+            I::Block(_) | I::Loop(_) | I::If(_) | I::TryTable(..) => open.push(Open {
+                caught: false,
                 outer: live,
                 branched: false,
                 then: false,
@@ -1047,6 +1080,7 @@ fn count(f: &mut Frame, c: Counter) -> Vec<Instruction<'static>> {
             }
             I::End => {
                 let o = open.pop().expect("the body's own end is not in the body");
+                landed = o.caught;
                 live = o.outer
                     && match (o.is_if, o.is_loop) {
                         (true, _) if !o.has_else => true,
@@ -1066,10 +1100,19 @@ fn count(f: &mut Frame, c: Counter) -> Vec<Instruction<'static>> {
                 }
                 live = false;
             }
-            I::Return | I::Unreachable => live = false,
+            I::Return | I::Unreachable | I::Throw(_) => live = false,
             _ => {}
         }
-        let called = matches!(ins, I::Call(_));
+        // A `throw` comes out of a call.
+        if let I::TryTable(_, catches) = &ins {
+            for c in catches.iter() {
+                if let Catch::One { label, .. } = c {
+                    let at = open.len() - 2 - *label as usize;
+                    (open[at].branched, open[at].caught) = (live, true);
+                }
+            }
+        }
+        let called = matches!(ins, I::Call(_)) || landed;
         out.push(ins);
         if called {
             out.extend([I::LocalGet(record), I::GlobalSet(c.path)]);

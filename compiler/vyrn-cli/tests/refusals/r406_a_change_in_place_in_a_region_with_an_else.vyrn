@@ -1,0 +1,19 @@
+// A call changes an outside value in place, and the `else` finds it as it was before the region.
+
+import { Bump, units } from "std/places"
+
+fn grow(names: modify Array<String>) {
+    names.push("Grace")
+}
+
+fn main() -> Int64 {
+    let mut memory = Bump.of(units(1000))
+    let mut names = ["Ada"]
+    let mut n = 0
+    region in memory {
+        grow(names)
+    } else {
+        n = 1
+    }
+    return n + names.length
+}

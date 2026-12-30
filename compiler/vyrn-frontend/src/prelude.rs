@@ -284,6 +284,7 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
                 ret: m.ret.ty(),
                 result_cap: m.result_cap,
                 clause: None,
+                effects: Vec::new(),
                 line: m.line,
             })
             .collect();

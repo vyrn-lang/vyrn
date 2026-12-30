@@ -470,7 +470,7 @@ pub(crate) fn stored_op(tok: &Tok) -> Option<BinOp> {
 /// _ => { B } }`, which [`Expr::as_if_let`] reads back.
 /// `then` and `els` come with the cases each holds, and `cases` is
 /// the count [`patterns::Arms::finish`] adds to.
-fn if_let(
+pub(crate) fn if_let(
     pat: Written,
     scrutinee: Expr,
     (then, in_then): (Block, usize),
@@ -1811,6 +1811,7 @@ impl<'a> Build<'a> {
                 Type::Unit
             };
             let clause = self.eat(&Tok::Where).then(|| self.condition());
+            let effects = self.effects().unwrap_or_default();
             self.eat_semi();
             self.consts.close(mark);
             let mut sig = MethodSig {
@@ -1826,6 +1827,7 @@ impl<'a> Build<'a> {
                 ret,
                 result_cap,
                 clause,
+                effects,
                 line: mline,
             };
             // `Self<A>` applies the constructor an impl names.
@@ -3967,16 +3969,22 @@ impl<'a> Build<'a> {
             }
             Tok::Region => {
                 self.at += 1;
-                let open = self.eat(&Tok::In).then(|| {
-                    let call = Expr::call(crate::loader::PLACES_OPEN, vec![self.expr()], line);
-                    Box::new(Stmt::Expr(call, Id::NEW))
-                });
+                let from = self.eat(&Tok::In).then(|| self.expr());
                 let body = self.block();
-                Stmt::Region {
-                    id: Id::NEW,
-                    open,
-                    body,
-                    line,
+                let opens = |f: &str, a: Expr| {
+                    Some(Box::new(Stmt::Expr(Expr::call(f, vec![a], line), Id::NEW)))
+                };
+                match from {
+                    Some(a) if self.eat(&Tok::Else) => {
+                        let open = opens(crate::loader::PLACES_OPEN_ELSE, a);
+                        crate::attempt::undone(open, body, self.block(), line, &mut self.cases)
+                    }
+                    from => Stmt::Region {
+                        id: Id::NEW,
+                        open: from.and_then(|a| opens(crate::loader::PLACES_OPEN, a)),
+                        body,
+                        line,
+                    },
                 }
             }
             // `drop name`: reclaim a heap value explicitly. It consumes `name`.

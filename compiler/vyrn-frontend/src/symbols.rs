@@ -1280,14 +1280,22 @@ fn pin_diagnostics(
             }
             // A path is not a token. The kernel words its refusals about places
             // and calls (`f(..)`), and the checker about applied types
-            // (`F<_>`), so the pin is the root, which is a token on the line.
+            // (`F<_>`), so the pin is the root, which is a token on the line. At the
+            // declaration of `P.member` the line has only the member.
             let root = &target[..target.find(['.', '[', '(', '<']).unwrap_or(target.len())];
-            if root != target && !root.is_empty() {
-                if let Some(t) = tok_info.iter().find(|t| t.line == d.line && t.text == root) {
+            let member = target.rsplit_once('.').map_or("", |(_, m)| m);
+            for part in [root, member].iter().filter(|p| **p != target) {
+                if let Some(t) = tok_info
+                    .iter()
+                    .find(|t| t.line == d.line && t.text == *part)
+                {
                     d.col = t.col;
                     d.end_col = t.end_col;
                     break;
                 }
+            }
+            if d.col != 0 {
+                break;
             }
         }
     }
@@ -3570,10 +3578,11 @@ fn method_sig(m: &MethodSig, say: &Speech) -> String {
         format!("{name}{}", cap(held, format!("{}{most}", say.ty(t))))
     }));
     format!(
-        "fn {}({}) -> {}",
+        "fn {}({}) -> {}{}",
         m.name,
         ps.join(", "),
-        say.ty(&m.ret).to_string()
+        say.ty(&m.ret).to_string(),
+        effects_clause(&m.effects)
     )
 }
 

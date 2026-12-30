@@ -1393,6 +1393,8 @@ pub struct MethodSig {
     /// ([`crate::prelude::flows`]); a program protocol's becomes each impl
     /// member's result clause ([`crate::loader`]'s `member_clauses`).
     pub clause: Option<Expr>,
+    /// The words of the `effects` clause: the most an impl's member may do. Empty without one.
+    pub effects: Vec<String>,
     pub line: usize,
 }
 
