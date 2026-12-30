@@ -3041,6 +3041,7 @@ impl<'a> Builder<'a> {
         key: NodeId,
         out: &mut Vec<St>,
     ) {
+        self.lifts_kept(at, out);
         if !yields.iter().any(|v| self.borrows(v)) {
             return;
         }
@@ -3071,7 +3072,11 @@ impl<'a> Builder<'a> {
             _ => None,
         });
         self.named_as(res, first);
-        // A value an inner join keeps outlives this one's arms.
+    }
+
+    /// Moves each value that a join inside an arm of the construct `out[at]` keeps
+    /// out of the arm, because its slot is the frame's: the arms join with it.
+    fn lifts_kept(&mut self, at: usize, out: &mut Vec<St>) {
         if !self.frame.kept.is_empty() {
             let mut kept = Vec::new();
             for s in &mut out[at..] {

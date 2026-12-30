@@ -492,6 +492,37 @@ fn main() -> Int64 {
     assert_eq!(leak_free("k7", src).join(" | "), want);
 }
 
+/// A value a join keeps inside an arm of another construct, whose arms join after it.
+#[test]
+fn a_default_kept_inside_an_arm_outlives_the_arm() {
+    let src = r#"import { print } from "std/io"
+type Shape = Ring | Tag
+type Ring = { n: Int64 }
+type Tag = { text: String }
+fn none() -> Array<String> { return [] }
+fn f(s: Shape, m: Map<String, Array<String>>) -> Array<String> {
+    return match s {
+        Ring(_) => (m["a"] ?? []).copy(),
+        Tag(t) => if t == "x" { (m["q"] ?? ["made".copy()]).copy() } else { [t.copy()] },
+    }
+}
+fn main() -> Int64 {
+    let m: Map<String, Array<String>> = ["a": ["one".copy()]]
+    print("\{f(Ring { n: 1 }, m)[0]} \{f(Tag { text: "x".copy() }, m)[0]} \{f(Tag { text: "y".copy() }, m)[0]}")
+    let o: Option<Array<String>> = None
+    print((consume o ?? (m["a"] ?? []).copy()).length)
+    print(m.length > 0 && (m["z"] ?? ["one".copy()]).copy() == (m["a"] ?? []).copy())
+    for j in 0..3 {
+        let r = match j { 0 => (m["z"] ?? ["zz".copy()]).copy(), 1 => (m["a"] ?? []).copy(), _ => none() }
+        print(r.length)
+    }
+    return 0
+}
+"#;
+    let want = "one made y | 1 | true | 1 | 1 | 0";
+    assert_eq!(leak_free("arms", src).join(" | "), want);
+}
+
 /// A join that borrows is refused where a value is taken or its place written.
 #[test]
 fn a_default_that_reads_an_entry_is_not_taken() {
