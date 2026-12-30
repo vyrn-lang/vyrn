@@ -5432,16 +5432,11 @@ impl<'a> Builder<'a> {
                             && (self.seed.contains(&ekey)
                                 || *consuming && self.proto.must_use(&ety)));
                 // Where every element left through the variable, the
-                // container's release frees the buffer alone (field 0 of a
-                // growable array's triple; other containers have no such
-                // buffer). A wrong answer here frees somebody else's storage.
+                // container's release frees the buffer alone, and nothing
+                // where the elements lie in the value itself (`Array<T, N>`).
+                // A wrong answer here frees somebody else's storage.
                 let mut unreached = None;
-                if owned
-                    && matches!(
-                        &*vyrn_frontend::types::resolved(&ity, self.proto.types()),
-                        Type::App(Head::Intrinsic(Intrinsic::Array), _)
-                    )
-                {
+                if owned && !streaming {
                     self.body.loop_buffers.push(sid);
                     let words = self.proto.must_use(&ety).then(|| {
                         let of =

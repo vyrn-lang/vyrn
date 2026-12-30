@@ -1,0 +1,50 @@
+// `for x in consume xs` over a container that holds its elements in place takes
+// each element out once, and a loop that ends early releases the rest.
+import { print } from "std/io"
+
+type Named = { name: String, n: Int64 }
+
+fn grown<T, N: UInt32>(items: consume Array<T, N>) -> Array<T> {
+    let mut out: Array<T> = []
+    for x in consume items { out.push(x) }
+    return out
+}
+
+fn firstTwo<N: UInt32>(items: consume SmallArray<String, N>) -> Array<String> {
+    let mut out: Array<String> = []
+    for x in consume items {
+        if out.length == 2 { break }
+        out.push(x)
+    }
+    return out
+}
+
+fn upTo(items: consume Array<Named, 3>, stop: Int64) -> String {
+    let mut out: Array<Named> = []
+    for x in consume items {
+        if x.n == stop { return "stopped at \{x.name} after \{out.length}" }
+        out.push(x)
+    }
+    return "all \{out.length}"
+}
+
+fn main() -> Int64 {
+    let two = grown(["a\{1}", "b\{2}"])
+    print("\{two[0]} \{two[1]}")
+    print(grown([[1, 2], [3, 4]]).length)
+    let few: SmallArray<String, 4> = ["c\{1}", "d\{2}", "e\{3}"]
+    print(firstTwo(few)[1])
+    let many: SmallArray<String, 1> = ["f\{1}"]
+    let mut spilled = many
+    spilled.push("g\{2}")
+    spilled.push("h\{3}")
+    print(firstTwo(spilled)[1])
+    let named: Array<Named, 3> = [
+        Named { name: "x\{1}", n: 1 },
+        Named { name: "y\{2}", n: 2 },
+        Named { name: "z\{3}", n: 3 },
+    ]
+    print(upTo(named.copy(), 2))
+    print(upTo(named, 9))
+    return 0
+}
