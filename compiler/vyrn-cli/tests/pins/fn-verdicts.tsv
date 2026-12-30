@@ -2370,8 +2370,10 @@ site/app/bench.vyrn	buildOf	yes	no, its effect set is alloc
 site/app/bench.vyrn	lanesFor	no, it calls `lanesOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	summed	no, it calls `cellOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	frontLanes	no, it calls `lanesOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/bench.vyrn	runBars	no, it calls `panic`	no, its effect set is alloc, fs-read, module-state, trap
+site/app/bench.vyrn	rustSpread	no, it keeps an index check	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	seriesOf	no, it calls `panic`	no, its effect set is alloc, trap
-site/app/bench.vyrn	lanesOf	no, it keeps an index check	no, its effect set is alloc, trap
+site/app/bench.vyrn	lanesOf	no, it keeps an index check	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	fullGroups	no, it calls `memOf`, which is not trap-free	no, its effect set is alloc, trap
 site/app/bench.vyrn	frontGroups	no, it calls `memOf`, which is not trap-free	no, its effect set is alloc, trap
 site/app/bench.vyrn	srcHref	yes	no, its effect set is alloc
@@ -2598,6 +2600,21 @@ site/app/hl.vyrn	lineStarts	yes	no, its effect set is alloc
 site/app/hl.vyrn	highlightSrc	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 site/app/hl.vyrn	highlightRows	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 site/app/hl.vyrn	vyrnCode	no, it calls `highlightRows`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+site/app/home.vyrn	home	yes	no, its effect set is alloc
+site/app/home.vyrn	panelOf	no, it calls `terminalHtml`, which is not trap-free	no, its effect set is alloc, trap
+site/app/home.vyrn	doorHref	no, it keeps an index check	no, its effect set is alloc, trap
+site/app/home.vyrn	speedBars	no, it calls `runBars`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/home.vyrn	speedSpread	no, it calls `rustSpread`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/home.vyrn	where$p"added"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+site/app/home.vyrn	where$c"added"	no, it calls `panic`	no, its effect set is trap
+site/app/home.vyrn	where$p"deleted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+site/app/home.vyrn	where$c"deleted"	no, it calls `panic`	no, its effect set is trap
+site/app/home.vyrn	where$p"modified"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+site/app/home.vyrn	where$c"modified"	no, it calls `panic`	no, its effect set is trap
+site/app/home.vyrn	where$p"renamed"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+site/app/home.vyrn	where$c"renamed"	no, it calls `panic`	no, its effect set is trap
+site/app/home.vyrn	where$p"same"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+site/app/home.vyrn	where$c"same"	no, it calls `panic`	no, its effect set is trap
 site/app/icons.vyrn	Icon	no, it calls `iconProvider`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 site/app/kit.vyrn	componentKeys	yes	no, its effect set is alloc
 site/app/kit.vyrn	demoNames	yes	no, its effect set is alloc
@@ -2731,7 +2748,9 @@ site/app/pictures.vyrn	pictureHtml	no, it calls `shapeOf`, which is not trap-fre
 site/app/pictures.vyrn	pictureMarkdown	no, it calls `shapeOf`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pictures.vyrn	millis	no, it calls `toFixed`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pictures.vyrn	longest	yes	no, `bars` is Array<Bar>, not an integer, Float32, Bool or a read array of one
-site/app/pictures.vyrn	barsHtml	no, it calls `toFixed`, which is not trap-free	no, its effect set is alloc, module-state, trap
+site/app/pictures.vyrn	barsHtml	no, it calls `barList`, which is not trap-free	no, its effect set is alloc, module-state, trap
+site/app/pictures.vyrn	barsOf	no, it calls `barList`, which is not trap-free	no, its effect set is alloc, trap
+site/app/pictures.vyrn	barList	no, it calls `toFixed`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pictures.vyrn	barsText	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pictures.vyrn	livesHtml	no, it calls `livesText`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/pictures.vyrn	livesText	no, it keeps an index check	no, its effect set is alloc
@@ -2744,6 +2763,7 @@ site/app/play.vyrn	playExamples	no, it calls `rows`, which is not trap-free	no, 
 site/app/play.vyrn	rows	no, it calls `derive$jsondec$jsonDecoders$t235f7421ef232ecb`, which is not trap-free	no, its effect set is alloc, fs-read
 site/app/play.vyrn	namesIn	yes	no, its effect set is alloc, fs-list
 site/app/play.vyrn	textOf	yes	no, its effect set is alloc, fs-read
+site/app/refusedcode.vyrn	refusedCode	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 site/app/repo.vyrn	exampleCount	yes	yes, emulated Int64
 site/app/repo.vyrn	stdCount	yes	yes, emulated Int64
 site/app/repo.vyrn	stdModules	yes	no, its effect set is alloc
@@ -2799,7 +2819,6 @@ site/app/site.vyrn	moved	yes	no, its effect set is alloc
 site/app/site.vyrn	covers	yes	no, its effect set is alloc
 site/app/site.vyrn	areaOf	yes	no, its effect set is alloc
 site/app/snippets.vyrn	vyrnHtml	yes	no, its effect set is alloc
-site/app/snippets.vyrn	vyrnLine	no, it keeps an index check	no, its effect set is alloc
 site/app/snippets.vyrn	vyrnSource	yes	no, `id` is String, not an integer, Float32, Bool or a read array of one
 site/app/stdgraph.vyrn	searchRows	no, it calls `stripTags`, which is not trap-free	no, its effect set is alloc, trap
 site/app/stdgraph.vyrn	searchGroups	no, it calls `searchRows`, which is not trap-free	no, its effect set is alloc, trap

@@ -1865,7 +1865,7 @@ this {write} drops `{clause}`, which {need} on line {line} needs
 
 `{callee}` needs `{word}<{order}>` of {arg}, and the {write} on line {at} may break it
 
-[Example](../compiler/vyrn-cli/tests/check/a_push_that_breaks_a_needed_order_is_named.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/main_page_ages.vyrn)
 
 ## ResultFactMissing
 
