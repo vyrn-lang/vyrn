@@ -4121,6 +4121,14 @@ missing field `{field}` for `{name}`
 
 [Example](../compiler/vyrn-cli/tests/check/call_args.vyrn)
 
+## RecordTypeArgs
+
+a record built from its values takes no type arguments, and `{name}` has some
+
+- Fix: write the type where the value goes: `let x: {name}<..> = {name}(..)`
+
+[Example](../compiler/vyrn-cli/tests/check/a_record_built_from_values_takes_no_type_arguments.vyrn)
+
 ## DefaultBeforeRequired
 
 `{name}` has a default and `{later}` after it has none: a call leaves out its last arguments, so a parameter after one with a default has a default too
