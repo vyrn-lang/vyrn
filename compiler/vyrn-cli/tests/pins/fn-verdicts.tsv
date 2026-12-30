@@ -80,7 +80,7 @@ examples/arrayliterals.vyrn	Stack.fromItems	yes	no, its effect set is alloc
 examples/arrayliterals.vyrn	count	yes	no, `s` is Stack<String>, not an integer, Float32, Bool or a read array or record of them
 examples/arrayliterals.vyrn	pair	yes	no, its effect set is alloc
 examples/arrays.vyrn	weekdayLetters	yes	no, its effect set is alloc
-examples/arrays.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/arrays.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/assoctype.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/assoctype.vyrn	Reading.present	yes	no, `self` is Reading, not an integer, Float32, Bool or a read array or record of them
 examples/assoctype.vyrn	Reading.valueOr	yes	no, `self` is Reading, not an integer, Float32, Bool or a read array or record of them
@@ -1026,7 +1026,7 @@ examples/knucleotide.vyrn	countKmers	no, it calls `panic`	no, its effect set is 
 examples/knucleotide.vyrn	unpack	no, it keeps an index check	no, its effect set is alloc
 examples/knucleotide.vyrn	pack	yes	no, its effect set is alloc
 examples/knucleotide.vyrn	fixed3	yes	no, its effect set is alloc
-examples/knucleotide.vyrn	ranked	no, it calls `sort`, which is not trap-free	no, its effect set is alloc
+examples/knucleotide.vyrn	ranked	yes	no, its effect set is alloc
 examples/knucleotide.vyrn	report	no, it calls `countKmers`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
 examples/knucleotide.vyrn	countOf	no, it calls `countKmers`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/knucleotide.vyrn	syntheticSequence	yes	no, its effect set is alloc
@@ -1555,7 +1555,7 @@ examples/pickedplaces.vyrn	halves	yes	no, its effect set is alloc
 examples/pidigits.vyrn	piDigits	no, it keeps an index check	no, its effect set is alloc, module-state
 examples/pidigits.vyrn	run	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
 examples/pidigits.vyrn	main	no, it calls `run`, which is not trap-free	no, its effect set is alloc, write-output, module-state
-examples/placeclauses.vyrn	leave	no, it calls `Array.removeAt`, which is not trap-free	no, `line` is Array<Int64>, not an integer, Float32, Bool or a read array or record of them
+examples/placeclauses.vyrn	leave	yes	no, `line` is Array<Int64>, not an integer, Float32, Bool or a read array or record of them
 examples/placeclauses.vyrn	skip	yes	yes, emulated Int64
 examples/placeclauses.vyrn	main	no, it keeps a where clause check	no, its effect set is alloc, write-output, module-state
 examples/placeorder.vyrn	f	yes	no, its effect set is write-output
@@ -3175,7 +3175,7 @@ site/guide/howgraph.vyrn	shown	yes	no, its effect set is alloc
 site/guide/howgraph.vyrn	main	yes	no, its effect set is alloc, write-output
 site/guide/howlinked.vyrn	main	no, it calls `get`, which is not trap-free	no, its effect set is alloc, write-output, module-state
 site/guide/howsort.vyrn	totals	yes	no, its effect set is alloc
-site/guide/howsort.vyrn	main	no, it calls `sort`, which is not trap-free	no, its effect set is alloc, write-output
+site/guide/howsort.vyrn	main	yes	no, its effect set is alloc, write-output
 site/guide/howtext.vyrn	slug	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/guide/howtext.vyrn	main	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, write-output, trap
 site/guide/howwalk.vyrn	walk	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, fs-list, fs-info, trap

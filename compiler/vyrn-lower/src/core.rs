@@ -1921,6 +1921,9 @@ fn seeded<'a>(
                     None => Some(f.ret.clone()),
                     Some(k) => Some(f.params.get(k % f.params.len().max(1))?.ty.clone()),
                 });
+                let atoms = b.body.implied.iter_mut();
+                let atoms = atoms.flat_map(|i| i.when.iter_mut().chain(&mut i.then));
+                atoms.for_each(|a| a.instance(&subst));
             }
             if !f.proof.is_empty() || b.body.bounded {
                 let decls = b.proto.types();
@@ -1931,6 +1934,7 @@ fn seeded<'a>(
                     .filter_map(|(k, s)| k.map(|_| s))
                     .chain(facts)
                     .collect();
+                b.body.needs.iter_mut().for_each(|a| a.instance(&subst));
             }
             b.body.laws = laws(program, b.proto.types(), &b.body);
             if !f.proof.is_empty() {
@@ -3798,11 +3802,15 @@ impl<'a> Builder<'a> {
     /// Gives each call of the quantifiers `qs` the type arguments of the
     /// instance the body is.
     fn instance(&self, qs: &mut [vyrn_frontend::core::check::Bounded]) {
-        let Some(subst) = self.statics.filter(|s| !s.is_empty() && !qs.is_empty()) else {
-            return;
-        };
-        let subst = subst.iter().map(|(p, b)| (p.clone(), b.clone())).collect();
-        qs.iter_mut().for_each(|q| q.instance(&subst));
+        if let Some(subst) = (!qs.is_empty()).then(|| self.subst()).flatten() {
+            qs.iter_mut().for_each(|q| q.instance(&subst));
+        }
+    }
+
+    /// The type arguments of the instance the body is, where it is one.
+    fn subst(&self) -> Option<HashMap<String, Bound>> {
+        let given = self.statics.filter(|s| !s.is_empty())?;
+        Some(given.iter().map(|(p, b)| (p.clone(), b.clone())).collect())
     }
 
     /// The invariant `e` of the `while` on `line` with body `body`, over the
@@ -3853,6 +3861,9 @@ impl<'a> Builder<'a> {
         (inv.bounded.iter_mut()).for_each(|q| q.solve(&callee, &ty));
         solve_atoms(self.program, inv.opaque.iter_mut(), &ty);
         self.instance(&mut inv.bounded);
+        if let Some(subst) = (!inv.opaque.is_empty()).then(|| self.subst()).flatten() {
+            inv.opaque.iter_mut().for_each(|a| a.instance(&subst));
+        }
         self.body.bounded |= !inv.bounded.is_empty();
         Some(inv)
     }

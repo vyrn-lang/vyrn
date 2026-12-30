@@ -114,6 +114,30 @@ impl Skimmed {
         Some(((open.line, open.col), (close.line, close.col)))
     }
 
+    /// The line and column of the last `}` of `f`'s declaration: of its proof
+    /// block where one follows its body, otherwise of its body. `None` when
+    /// the parse did not skim the body.
+    pub fn end(&self, f: &Function) -> Option<(usize, usize)> {
+        let (_, _, body, _) = self.body(f)?;
+        let after = &self.tokens[body.end..];
+        let proof = matches!(after, [w, b, ..] if b.tok == Tok::LBrace
+            && matches!(&w.tok, Tok::Ident(w) if w == "proof"));
+        let mut depth = 0usize;
+        let close = after.iter().skip(1).find(|t| {
+            match t.tok {
+                Tok::LBrace => depth += 1,
+                Tok::RBrace => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            depth == 0
+        });
+        let last = match proof {
+            true => close?,
+            false => self.tokens[body.clone()].last()?,
+        };
+        Some((last.line, last.col))
+    }
+
     /// The line and column of the first token of `f`'s declaration, its first
     /// doc line or its `export` included, or `None` when the parse did not
     /// skim its body.

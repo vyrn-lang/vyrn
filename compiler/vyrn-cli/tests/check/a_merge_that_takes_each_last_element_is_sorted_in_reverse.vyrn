@@ -1,0 +1,48 @@
+// `swapRemove` at the last place takes the last element, and `Desc<O>` puts
+// before what `O` puts after.
+import { Order, Desc, Asc, Elem, before, sorted } from "std/order"
+
+fn mergeDown<O: Order>(
+    a: consume Array<Elem<O>> where sorted<O>(value),
+    b: consume Array<Elem<O>> where sorted<O>(value),
+) -> Array<Elem<O>> where sorted<Desc<O>>(value) {
+    let mut xs = a
+    let mut ys = b
+    let mut down: Array<Elem<O>> = []
+    down.reserve(xs.length)
+    while xs.length > 0 && ys.length > 0
+    where all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1])) && all(k in 1..ys.length, !before<O>(ys[k], ys[k - 1])) && all(k in 1..down.length, !before<O>(down[k - 1], down[k]))
+    && (xs.length >= 1 && down.length >= 1 ==> all(k in down.length - 1..down.length, !before<O>(down[k], xs[xs.length - 1])))
+    && (ys.length >= 1 && down.length >= 1 ==> all(k in down.length - 1..down.length, !before<O>(down[k], ys[ys.length - 1]))) {
+        if before<O>(ys[ys.length - 1], xs[xs.length - 1]) {
+            down.push(xs.swapRemove(xs.length - 1))
+        } else {
+            down.push(ys.swapRemove(ys.length - 1))
+        }
+    }
+    if xs.length > 0 {
+        while xs.length > 0
+        where all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1])) && all(k in 1..down.length, !before<O>(down[k - 1], down[k]))
+        && (xs.length >= 1 && down.length >= 1 ==> all(k in down.length - 1..down.length, !before<O>(down[k], xs[xs.length - 1]))) {
+            down.push(xs.swapRemove(xs.length - 1))
+        }
+    } else {
+        while ys.length > 0
+        where all(k in 1..ys.length, !before<O>(ys[k], ys[k - 1])) && all(k in 1..down.length, !before<O>(down[k - 1], down[k]))
+        && (ys.length >= 1 && down.length >= 1 ==> all(k in down.length - 1..down.length, !before<O>(down[k], ys[ys.length - 1]))) {
+            down.push(ys.swapRemove(ys.length - 1))
+        }
+    }
+    return down
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    let one: Array<Int64> = [1]
+    let two: Array<Int64> = [2]
+    if sorted<Asc<Int64>>(one) && sorted<Asc<Int64>>(two) {
+        return mergeDown<Asc<Int64>>(one, two).length
+    }
+    return 0
+}

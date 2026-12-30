@@ -645,8 +645,9 @@ the window, so one constructor serves every width. A division, a call and a
 havoc are a `Forget` of what they write, then a `Suppose` of what is known of
 it. The types' windows, a callee's clause and the laws of the relations a body
 reads are supposed too: `oneWay` and `level` for an order's `before`, which
-never holds both ways and what it does not put after chains, and `inTurn` for
-`Then<A, B>`'s, which is `A`'s and then `B`'s among ties. The trusted part is
+never holds both ways and what it does not put after chains, `inTurn` for
+`Then<A, B>`'s, which is `A`'s and then `B`'s among ties, and `reverseOf` for
+`Desc<A>`'s, which is `A`'s with its operands turned round. The trusted part is
 the `Step`: that it does what the body does, and that each thing it supposes
 holds of every run.
 
@@ -693,7 +694,9 @@ the whole body without it. `World::keep_unproved` asks `vcgen::removed` for one
 proof of every removed row, each kept row assumed. A row no search shows is a
 kept one from there on, so that proof names each row it leaves out and shows
 the rest. Where a goal of no row stays open, or the proof runs past its limit,
-it asks for each half with the rest run, down to a row alone. A row no proof
+it asks for each half with the rest run, down to a row alone. The proof asks
+nothing of the result clause, which the function's own proof shows, and leaves
+out a loop's quantifier the model does not read at the instance's types. A row no proof
 shows is kept (`check::Why::NoProof`). What the walk assumed of callers, callees and
 types is a `Contracts` each body proves, a greatest fixpoint
 (`World::contracts`). An analysis that feeds no emitter, an editor's, shows

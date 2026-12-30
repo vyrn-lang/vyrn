@@ -1998,6 +1998,12 @@ impl Function {
         (self.body.written_mut()).unwrap_or_else(|| panic!("`{name}` is given and emitted"))
     }
 
+    /// Whether it has the form of a law: a proof, and a body of one step or
+    /// none, which a load keeps with the module's declarations.
+    pub fn is_law(&self) -> bool {
+        !self.proof.is_empty() && (self.body.written()).is_some_and(|b| b.stmts.len() <= 1)
+    }
+
     /// Whether [`short_name`] names the function, which no source declares.
     pub fn is_short(&self) -> bool {
         full_name(&self.name).is_some()
