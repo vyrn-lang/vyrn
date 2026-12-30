@@ -1,4 +1,4 @@
-fn capacity<T, N: UInt32>(xs: SmallArray<T, N>) -> Int64 {
+fn capacity<T, N: UInt32>(xs: BoundedArray<T, N>) -> Int64 {
     let k = N
     let mut s = 0
     let mut i = 0
@@ -16,6 +16,6 @@ fn shadowed<N: UInt32>() -> Int64 {
 }
 
 fn main() -> Int64 {
-    let a: SmallArray<Int64, 8> = []
+    let a: BoundedArray<Int64, 8> = []
     return capacity(a) + shadowed<2>()
 }

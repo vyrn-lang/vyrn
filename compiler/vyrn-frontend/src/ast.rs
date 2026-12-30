@@ -1214,6 +1214,7 @@ impl TypeDecl {
 #[derive(Debug, Clone, PartialEq)]
 pub struct IntrinsicType {
     pub name: String,
+    pub type_params: Vec<TypeParam>,
     pub exported: bool,
     pub doc: Option<String>,
     pub line: usize,
@@ -2001,6 +2002,12 @@ impl Function {
         (self.body.written_mut()).unwrap_or_else(|| panic!("`{name}` is given and emitted"))
     }
 
+    /// Whether it has the form of a law: a proof, and a body of one step or
+    /// none, which a load keeps with the module's declarations.
+    pub fn is_law(&self) -> bool {
+        !self.proof.is_empty() && (self.body.written()).is_some_and(|b| b.stmts.len() <= 1)
+    }
+
     /// Whether [`short_name`] names the function, which no source declares.
     pub fn is_short(&self) -> bool {
         full_name(&self.name).is_some()
@@ -2340,7 +2347,7 @@ pub enum Type {
     /// A type parameter: opaque in the body, substituted at each call site.
     Param(Name),
     /// A constructor applied to arguments, such as `Box<Int64>` or
-    /// `SmallArray<Int64, 8>`. The parser builds an intrinsic head with its
+    /// `BoundedArray<Int64, 8>`. The parser builds an intrinsic head with its
     /// arguments' kinds; the checker refuses a const argument to a declaration.
     App(Head, Args),
     /// An order of `std/order` in its normal form (`crate::order::name`). A
@@ -2390,10 +2397,9 @@ pub enum Head {
 pub enum Intrinsic {
     /// `Array<T, N>`: the value aggregate `[N x T]`, with no heap.
     ArrayN,
-    /// `SmallArray<T, N>`: the API of `Array<T>`, with the first `N` elements
-    /// inline. Lowers to `{ i64 len, i64 cap, ptr data, [N x T] inline }`;
-    /// `cap == N` means inline, `cap > N` spilled.
-    SmallArray,
+    /// `BoundedArray<T, N>`: up to `N` elements in the value itself, with no
+    /// heap. Lowers to `{ i64 len, [N x T] inline }`.
+    BoundedArray,
     /// `Array<T>`: a growable heap array, `{ ptr data, i64 len, i64 cap }`.
     Array,
     /// `Map<K, V>`: an insertion-ordered dictionary of key and value types.
@@ -2428,7 +2434,7 @@ pub enum Intrinsic {
 }
 
 /// An argument of a [`Type::App`]: a type, an integer constant such as the
-/// `8` in `SmallArray<Int64, 8>`, or a `Bool` or variant constant. Only an
+/// `8` in `BoundedArray<Int64, 8>`, or a `Bool` or variant constant. Only an
 /// integer is arithmetic, so only it is a [`Norm`]; a parameter of any const
 /// kind is referred to as `Const(Norm::param(..))`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -2840,7 +2846,7 @@ impl Intrinsic {
     /// result type.
     pub fn params(self) -> &'static [TypeParam] {
         match self {
-            Intrinsic::ArrayN | Intrinsic::SmallArray | Intrinsic::Simd => {}
+            Intrinsic::ArrayN | Intrinsic::BoundedArray | Intrinsic::Simd => {}
             Intrinsic::Array | Intrinsic::Stream | Intrinsic::Task => {
                 return &Self::array_params()[..1]
             }
@@ -2894,7 +2900,7 @@ impl Intrinsic {
     pub fn name(self) -> &'static str {
         match self {
             Intrinsic::ArrayN => "Array",
-            Intrinsic::SmallArray => "SmallArray",
+            Intrinsic::BoundedArray => "BoundedArray",
             Intrinsic::Array => "Array",
             Intrinsic::Map => "Map",
             Intrinsic::Stream => "Stream",
@@ -2911,7 +2917,7 @@ impl Intrinsic {
     /// `Map`, a `Stream` or a `Task`, or an inline array under its own name.
     pub fn keys_impls(self) -> bool {
         use Intrinsic::*;
-        matches!(self, Array | ArrayN | SmallArray | Map | Stream | Task)
+        matches!(self, Array | ArrayN | BoundedArray | Map | Stream | Task)
     }
 }
 
@@ -3000,7 +3006,7 @@ impl Type {
         crate::sums::result().of([ok, err])
     }
 
-    /// Returns the element type of an `Array`, `Array<T, N>` or `SmallArray`,
+    /// Returns the element type of an `Array`, `Array<T, N>` or `BoundedArray`,
     /// the sequences an index reads. A `Stream` is pulled, never indexed, so
     /// it answers `None`; a pass that iterates one names it beside this.
     pub fn elem(&self) -> Option<&Type> {
@@ -3028,7 +3034,7 @@ impl Type {
         Type::inline(Intrinsic::Simd, lane, n)
     }
 
-    /// Returns `Array<T, N>`, `SmallArray<T, N>` or `Simd<T, N>`.
+    /// Returns `Array<T, N>`, `BoundedArray<T, N>` or `Simd<T, N>`.
     pub fn inline(k: Intrinsic, elem: Type, n: usize) -> Type {
         Type::App(
             Head::Intrinsic(k),
@@ -3045,7 +3051,7 @@ impl Type {
     }
 
     /// Returns the constructor, element and length of `Array<T, N>` or
-    /// `SmallArray<T, N>`, the length a literal or a const parameter.
+    /// `BoundedArray<T, N>`, the length a literal or a const parameter.
     pub fn as_intrinsic(&self) -> Option<(Intrinsic, &Type, &Norm)> {
         match self {
             Type::App(Head::Intrinsic(k), args) => match args.as_slice() {

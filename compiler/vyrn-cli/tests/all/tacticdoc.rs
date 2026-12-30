@@ -19,6 +19,10 @@ goal. [language.md](language.md) states the rules of a theorem.
 (the `tacticdoc` test), so change the table, not the page.
 ";
 
+/// Where an example opens in the playground, whose proof tab shows its goals.
+const OPEN: &str = "https://vyrn-lang.github.io/play.html\
+                    #open=github.com/vyrn-lang/vyrn/blob/main/examples/";
+
 /// The word of each tactic in `script`, an arm's own among them.
 fn words(script: &[TacticAt], out: &mut Vec<&'static str>) {
     for t in script {
@@ -60,7 +64,7 @@ fn the_tactic_page_holds_every_tactic_and_its_examples() {
         let used = uses.remove(row.word);
         let used = used.unwrap_or_else(|| panic!("no example uses `{}`", row.word));
         let links: Vec<String> = (used.iter().take(3))
-            .map(|n| format!("[{n}](../examples/{n})"))
+            .map(|n| format!("[{n}]({OPEN}{n})"))
             .collect();
         page.push_str(&format!(
             "\n## {}\n\n```\n{}\n```\n\n{}\n\nUsed in {}.\n",

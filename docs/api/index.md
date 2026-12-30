@@ -108,6 +108,7 @@
 - [std/set](std/set.md) — `Set<K>`, a collection that holds each value once and keeps the order in
 - [std/simd](std/simd.md) — `Simd<T, N>`, `N` numbers of type `T` that one instruction computes with,
 - [std/slots](std/slots.md) — A generational slab over `Array`, in Vyrn.
+- [std/smallarray](std/smallarray.md) — `SmallArray<T, N>`, an array that keeps its first `N` elements in the value
 - [std/snapshot](std/snapshot.md) — Compares a test's text with the one a file keeps, and shows what changed.
 - [std/spirv](std/spirv.md) — A translator to SPIR-V, the form a Vulkan device takes a kernel in.
 - [std/sql](std/sql.md) — SQL queries whose values never become SQL text, and typed rows from what

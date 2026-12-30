@@ -56,9 +56,6 @@ pub enum DropKind {
     /// Frees the one block of an array of scalars or a String, which is an
     /// `Array<UInt8>` block at run time.
     FreeArr,
-    /// Frees the `data` buffer, which is null while inline, so the site is the
-    /// same whether it spilled or not.
-    FreeSmallArr,
     /// Frees both backing buffers (keys and values).
     FreeMap,
     /// One call to `@__vyrn_stream_close`, which branches on the runtime
@@ -80,7 +77,6 @@ impl DropKind {
     pub fn words(&self, sp: &crate::ast::Speech) -> String {
         match self {
             DropKind::FreeArr => "freeing the array buffer".into(),
-            DropKind::FreeSmallArr => "freeing the spilled buffer, if it spilled".into(),
             DropKind::FreeMap => "freeing both map buffers".into(),
             DropKind::CloseStream => "closing the stream".into(),
             DropKind::Deep(ty) => format!("releasing what the {} holds", sp.ty(ty)),

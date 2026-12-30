@@ -1,0 +1,1 @@
+a_call_before_a_picked_place_is_bound_first.vyrn:24:0: this call changes an element that an `if` picks, and an argument before it makes a call: bind that argument to a name first

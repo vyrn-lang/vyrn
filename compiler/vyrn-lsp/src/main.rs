@@ -258,17 +258,10 @@ impl vyrn_frontend::loader::ModuleResolver for EditorResolver {
             .manifest_dir
             .as_deref()
             .ok_or_else(|| "remote import outside a vyrn.json project".to_string())?;
-        let (_, sha) = Lock::in_project(dir)?
-            .entries
-            .get(resolved)
-            .cloned()
-            .ok_or_else(|| {
-                format!(
-                    "`{resolved}` is not pinned in vyrn.lock \u{2014} run `vyrn check` once to fetch it"
-                )
-            })?;
+        let lock = Lock::in_project(dir)?;
+        let (_, sha) = lock.pin(resolved)?;
         // Vendor, then the user cache, hash-verified as the build reads it.
-        pinned_blob(Some(dir), &sha).unwrap_or_else(|| {
+        pinned_blob(Some(dir), sha).unwrap_or_else(|| {
             Err(format!(
                 "`{resolved}` is pinned but not cached \u{2014} run `vyrn check` once to fetch it"
             ))

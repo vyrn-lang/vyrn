@@ -17,8 +17,9 @@
 // checker reads one as the declaration an `impl` of that name conforms to
 // when the program declares none (`prelude::protocols`).
 //
-// A comment here is `//` and never `///`: a `///` is a declaration's doc, and
-// these declarations carry none - a doc would change what hover says.
+// A comment on a type here is `//` and never `///`: a `///` is a declaration's
+// doc, and a doc would change what hover says. A `///` on a protocol's member is
+// what the editor says of the member on a type the compiler supplies.
 
 // The built-in `Value` union: the closed set of types a tagged
 // template can interpolate. Injected so every program can name `Array<Value>`
@@ -269,6 +270,7 @@ protocol MustUse {}
 protocol Scoped {}
 
 protocol Show {
+    /// The value as text, as `print` writes it.
     fn toString(self) -> String
     // As the source writes the value: `Point { x: 1, y: 2 }`, and a type
     // with no field by its name.
@@ -299,12 +301,16 @@ protocol Fallible {
 }
 
 protocol Copy {
+    /// A second value equal to this one. A later change of one does not change
+    /// the other.
     fn copy(self) -> Self where value == self
 }
 
 protocol Index {
     type Key
     type Item
+    /// An element of an array by its index, or a value of a map by its key. `xs[i]`
+    /// is the same call.
     fn at(read self, k: Key) -> read Item
 }
 
@@ -321,6 +327,7 @@ protocol Iterate {
 }
 
 protocol Length {
+    /// How many elements there are. For a map it is how many entries.
     fn length(self) -> Int64
 }
 
@@ -372,6 +379,8 @@ protocol FromString {
 
 protocol Bytes {
     fn bytes(self) -> Array<UInt8> where value.length == self.byteLength
+    /// How many bytes the text takes as UTF-8. A letter such as `é` takes more than
+    /// one byte. `charCount()` counts the characters.
     fn byteLength(self) -> Int64
 }
 
@@ -381,12 +390,18 @@ protocol FromNat {
 
 protocol Contains {
     type Key
+    /// Whether the map has an entry for the key.
     fn has(self, k: Key) -> Bool
 }
 
 protocol Lanes {
     fn turns(self) -> Int64 where value <= 2147483648
     fn jobs(self) -> Int64
+}
+
+protocol FromItems {
+    type Item
+    fn fromItems<N: UInt32>(items: consume Array<Item, N>) -> Self
 }
 
 protocol Div {

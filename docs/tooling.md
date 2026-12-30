@@ -1280,10 +1280,16 @@ same kind of API is a row there:
 | `commit` | Where the host names the commit of `{ref}`, and the key that holds it. Without it, `list.commit` is that key |
 | `list` | Where the paths are, the key of the `rows`, and the key and value of a row that is a `file`. A list in pages has the `size` of one and the `most` pages to read. Otherwise `cut` is the key that says a list is not whole |
 | `text` | Where the text of a file is |
+| `raw` | The origins whose addresses are texts another site can read, as a `vyrn.lock` may pin them |
 | `reset` | The header with the time at which a host answers again after its limit |
 
 `{name}` stands for a value with every sign encoded, `{+name}` for one that keeps its
 slashes. The browser asks the host itself, so a host must allow requests from other sites.
+
+The playground reads the `dependencies` of the nearest `vyrn.json`. A remote module needs
+a pin in the `vyrn.lock` beside it, as in the editor: the vendored copy serves first, then
+the pinned URL, if a host of `hosts.json` has it. A text whose sha256 is not the pinned one
+is refused, and only a build writes a pin.
 
 The page lists a repository once, at one commit, and loads a text when it is needed. It
 sends the paths it has no text for as `absent`, and a call that reads one answers

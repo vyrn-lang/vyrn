@@ -572,7 +572,7 @@ fn main() -> Int64 {
     let mut site = [Site { byTag: [:], n: 0 }]
     for i in 0..5 { (site[i - i].byTag["t\{i % 2}"] ?? []).push(Page { path: "p\{i}", tags: ["z".copy()] }) }
     print("\{(site[0].byTag["t0"] ?? []).length} \{(site[0].byTag["t1"] ?? []).length}")
-    let mut wide: Map<Int64, SmallArray<String, 2>> = [:]
+    let mut wide: Map<Int64, BoundedArray<String, 4>> = [:]
     for i in 0..7 { (wide[i % 2] ?? []).push("\{i}") }
     print("\{(wide[0] ?? []).length} \{(wide[1] ?? []).length}")
     let mut keyed: Map<Key, Array<Int64>> = [:]

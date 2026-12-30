@@ -7907,7 +7907,7 @@ fn prelude_row(
 
 /// A builtin call or method jumps to its row's declaration in the prelude document, a std
 /// function, `Int64.parse` or `readFile`, to its declaration in its std file, and `Int64`
-/// to its `intrinsic type` declaration, which its hover shows.
+/// to its `intrinsic type` declaration, whose doc its hover shows.
 #[test]
 fn a_builtin_jumps_to_its_row_in_the_prelude_document() {
     let (text, uri, mut client) = open_calc_editor("builtindef");
@@ -7945,7 +7945,10 @@ fn a_builtin_jumps_to_its_row_in_the_prelude_document() {
         .find_map(|(i, l)| l.find("Int64.parse(x.amount").map(|c| (i as u32, c as u32)))
         .unwrap();
     let hover = hover_value(&mut client, &uri, line, col + 1).unwrap_or_default();
-    assert!(hover.contains("intrinsic type Int64"), "{hover}");
+    assert!(
+        hover.starts_with("```vyrn\ntype Int64\n```\n\nA whole number from "),
+        "{hover}"
+    );
     let read = definition_at(&mut client, &uri, &text, "readFile(path)", 1);
     let fs = std::fs::read_to_string(std.join("fs.vyrn")).unwrap();
     let declared = fs.lines().position(|l| l.contains("fn readFile(")).unwrap();
@@ -7962,7 +7965,10 @@ fn a_builtin_jumps_to_its_row_in_the_prelude_document() {
     );
     let (above, copy) = prelude_row(&mut client, &uri, &text, "copy()", 1);
     assert_eq!(copy, "fn @copy", "{copy}");
-    assert!(above.starts_with("/// x.copy() -> T"), "{above}");
+    assert!(
+        above.starts_with("/// A second value equal to this one."),
+        "{above}"
+    );
     let (_, render) = prelude_row(&mut client, &uri, &text, "toString()", 1);
     assert!(render.starts_with("fn @str<T"), "{render}");
 

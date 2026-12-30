@@ -1,0 +1,16 @@
+// Each arm of the `if` a projection returns is a place its access site owns.
+
+type Halves = { first: Array<String>, second: Array<String> }
+
+let spare: Array<String> = []
+
+impl Index for Halves {
+    fn at(read self, i: Int64) -> read String {
+        return if i < 1 { self.first[i] } else { spare[i] }
+    }
+    fn made(read self, i: Int64) -> read String {
+        return if i < 1 { self.first[i] } else { "none".copy() }
+    }
+}
+
+fn main() -> Int64 { return 0 }
