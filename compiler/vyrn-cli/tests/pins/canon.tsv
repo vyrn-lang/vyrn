@@ -1,90 +1,90 @@
 census	count
-roots	805
-roots that do not check	39
-members BoolLambda	33
-members Condition	6499
+roots	817
+roots that do not check	40
+members BoolLambda	37
+members Condition	6891
 members KeyBlockLambda	7
-members KeyLambda	180
-members MoreStatements	35
-members OneReturn	128
-unfit Bool functions Effect	18
-unfit Bool functions Loop	125
-unfit Bool functions Switch	53
-unfit Bool functions Writes	21
+members KeyLambda	194
+members MoreStatements	37
+members OneReturn	133
+unfit Bool functions Effect	20
+unfit Bool functions Loop	130
+unfit Bool functions Switch	59
+unfit Bool functions Writes	22
 unfit lambdas Effect	3
-unfit lambdas Switch	1
-predicates as 4.5 counts them, across the corpus: members	161
-predicates as 4.5 counts them, across the corpus: L0 identities	146
-predicates as 4.5 counts them, across the corpus: L0 pairs	20
+unfit lambdas Switch	4
+predicates as 4.5 counts them, across the corpus: members	170
+predicates as 4.5 counts them, across the corpus: L0 identities	154
+predicates as 4.5 counts them, across the corpus: L0 pairs	22
 predicates as 4.5 counts them, across the corpus: L0 complement pairs	0
-predicates as 4.5 counts them, across the corpus: L1 identities	144
-predicates as 4.5 counts them, across the corpus: L1 pairs	25
+predicates as 4.5 counts them, across the corpus: L1 identities	152
+predicates as 4.5 counts them, across the corpus: L1 pairs	27
 predicates as 4.5 counts them, across the corpus: L1 complement pairs	1
-predicates as 4.5 counts them, across the corpus: L2 identities	144
-predicates as 4.5 counts them, across the corpus: L2 pairs	25
+predicates as 4.5 counts them, across the corpus: L2 identities	152
+predicates as 4.5 counts them, across the corpus: L2 pairs	27
 predicates as 4.5 counts them, across the corpus: L2 complement pairs	1
 predicates as 4.5 counts them, across the corpus: most atoms at L2	9
-predicates as 4.5 counts them, across the corpus: most diagram nodes at L2	26
-predicates as 4.5 counts them, across the corpus: decided at L2 by step Whole	161
-predicates as 4.5 counts them, within one file: members	161
-predicates as 4.5 counts them, within one file: L0 identities	159
+predicates as 4.5 counts them, across the corpus: most diagram nodes at L2	28
+predicates as 4.5 counts them, across the corpus: decided at L2 by step Whole	170
+predicates as 4.5 counts them, within one file: members	170
+predicates as 4.5 counts them, within one file: L0 identities	168
 predicates as 4.5 counts them, within one file: L0 pairs	2
 predicates as 4.5 counts them, within one file: L0 complement pairs	0
-predicates as 4.5 counts them, within one file: L1 identities	159
+predicates as 4.5 counts them, within one file: L1 identities	168
 predicates as 4.5 counts them, within one file: L1 pairs	2
 predicates as 4.5 counts them, within one file: L1 complement pairs	0
-predicates as 4.5 counts them, within one file: L2 identities	159
+predicates as 4.5 counts them, within one file: L2 identities	168
 predicates as 4.5 counts them, within one file: L2 pairs	2
 predicates as 4.5 counts them, within one file: L2 complement pairs	0
 predicates as 4.5 counts them, within one file: most atoms at L2	9
-predicates as 4.5 counts them, within one file: most diagram nodes at L2	26
-predicates as 4.5 counts them, within one file: decided at L2 by step Whole	161
-every predicate, across the corpus: members	196
-every predicate, across the corpus: L0 identities	181
-every predicate, across the corpus: L0 pairs	20
+predicates as 4.5 counts them, within one file: most diagram nodes at L2	28
+predicates as 4.5 counts them, within one file: decided at L2 by step Whole	170
+every predicate, across the corpus: members	207
+every predicate, across the corpus: L0 identities	191
+every predicate, across the corpus: L0 pairs	22
 every predicate, across the corpus: L0 complement pairs	0
-every predicate, across the corpus: L1 identities	179
-every predicate, across the corpus: L1 pairs	25
+every predicate, across the corpus: L1 identities	189
+every predicate, across the corpus: L1 pairs	27
 every predicate, across the corpus: L1 complement pairs	1
-every predicate, across the corpus: L2 identities	179
-every predicate, across the corpus: L2 pairs	25
+every predicate, across the corpus: L2 identities	189
+every predicate, across the corpus: L2 pairs	27
 every predicate, across the corpus: L2 complement pairs	1
 every predicate, across the corpus: most atoms at L2	15
 every predicate, across the corpus: most diagram nodes at L2	296
-every predicate, across the corpus: decided at L2 by step Whole	196
-every predicate, within one file: members	196
-every predicate, within one file: L0 identities	194
+every predicate, across the corpus: decided at L2 by step Whole	207
+every predicate, within one file: members	207
+every predicate, within one file: L0 identities	205
 every predicate, within one file: L0 pairs	2
 every predicate, within one file: L0 complement pairs	0
-every predicate, within one file: L1 identities	194
+every predicate, within one file: L1 identities	205
 every predicate, within one file: L1 pairs	2
 every predicate, within one file: L1 complement pairs	0
-every predicate, within one file: L2 identities	194
+every predicate, within one file: L2 identities	205
 every predicate, within one file: L2 pairs	2
 every predicate, within one file: L2 complement pairs	0
 every predicate, within one file: most atoms at L2	15
 every predicate, within one file: most diagram nodes at L2	296
-every predicate, within one file: decided at L2 by step Whole	196
-key and other lambdas, across the corpus: members	187
-key and other lambdas, across the corpus: L0 identities	141
+every predicate, within one file: decided at L2 by step Whole	207
+key and other lambdas, across the corpus: members	201
+key and other lambdas, across the corpus: L0 identities	155
 key and other lambdas, across the corpus: L0 pairs	119
-key and other lambdas, across the corpus: L1 identities	141
+key and other lambdas, across the corpus: L1 identities	155
 key and other lambdas, across the corpus: L1 pairs	119
-key and other lambdas, across the corpus: L2 identities	140
+key and other lambdas, across the corpus: L2 identities	154
 key and other lambdas, across the corpus: L2 pairs	120
 key and other lambdas, across the corpus: most atoms at L2	0
 key and other lambdas, across the corpus: most diagram nodes at L2	0
-key and other lambdas, across the corpus: decided at L2 by step Whole	187
-conditions, within one function: members	6499
-conditions, within one function: L0 identities	6263
-conditions, within one function: L0 pairs	329
+key and other lambdas, across the corpus: decided at L2 by step Whole	201
+conditions, within one function: members	6891
+conditions, within one function: L0 identities	6639
+conditions, within one function: L0 pairs	349
 conditions, within one function: L0 complement pairs	7
-conditions, within one function: L1 identities	6262
-conditions, within one function: L1 pairs	330
+conditions, within one function: L1 identities	6638
+conditions, within one function: L1 pairs	350
 conditions, within one function: L1 complement pairs	33
-conditions, within one function: L2 identities	6261
-conditions, within one function: L2 pairs	331
+conditions, within one function: L2 identities	6637
+conditions, within one function: L2 pairs	351
 conditions, within one function: L2 complement pairs	51
 conditions, within one function: most atoms at L2	14
 conditions, within one function: most diagram nodes at L2	40
-conditions, within one function: decided at L2 by step Whole	6499
+conditions, within one function: decided at L2 by step Whole	6891

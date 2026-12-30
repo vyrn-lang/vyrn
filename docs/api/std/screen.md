@@ -4,13 +4,13 @@ Tests of a view without a browser: show it, find its elements, click and type, a
 read what it shows then.
 
 ```vyrn
-import { clickOn, countOf, showView, textOf, typeInto } from "std/screen"
+import { clickOn, countAll, showView, textOf, typeInto } from "std/screen"
 
 test "a new task joins the list" {
     showView(() -> taskList())
     typeInto("input[name=title]", "Milk")
     clickOn("button.add")
-    assertEq(countOf("li"), 1)
+    assertEq(countAll("li"), 1)
     assertEq(textOf("li"), "Milk")
 }
 ```
@@ -76,10 +76,10 @@ fn findOne(selector: String, callerLine: Int64) -> Element
 
 The one element `selector` finds.
 
-## countOf
+## countAll
 
 ```vyrn
-fn countOf(selector: String) -> Int64
+fn countAll(selector: String) -> Int64
 ```
 
 How many elements `selector` finds.

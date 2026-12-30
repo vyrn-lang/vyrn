@@ -1,5 +1,5 @@
 keyword	token	lexer	parser	fmt	all
-fn	Tok::Fn	1	3	2	6
+fn	Tok::Fn	1	4	2	7
 let	Tok::Let	1	7	0	8
 mut	Tok::Mut	1	3	0	4
 if	Tok::If	1	4	0	5
@@ -16,10 +16,10 @@ self	Tok::Vself	1	8	3	12
 return	Tok::Return	1	1	0	2
 true	Tok::True	1	9	1	11
 false	Tok::False	1	6	1	8
-type	Tok::Type	1	8	0	9
+type	Tok::Type	1	9	0	10
 where	Tok::Where	1	9	0	10
 match	Tok::Match	1	1	0	2
 region	Tok::Region	1	1	0	2
 break	Tok::Break	1	1	0	2
 continue	Tok::Continue	1	1	0	2
-all		23	82	8	113
+all		23	84	8	115

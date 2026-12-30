@@ -121,7 +121,7 @@ The most milliseconds of real time a run may take; 0 sets no limit.
 ## TestMark
 
 ```vyrn
-protocol TestMark { fn mark(self, modify TestPlan) -> Unit }
+protocol TestMark { fn mark(self, plan: modify TestPlan) -> Unit }
 ```
 
 A value that changes how the `test` block it marks runs.
