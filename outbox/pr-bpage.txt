@@ -1,0 +1,23 @@
+kind: pr
+head: benchmarks-page-in-groups
+base: main
+title: refactor(site): the benchmarks page shows programs in groups
+
+It is on top of PR 624 (`playground-loads-dependencies`).
+
+## What changed
+
+The page held one list of ten programs. The data has groups now, each with a heading, a credit and a link of its own, so programs from another collection don't stand under the Benchmarks Game's name.
+
+- A program's verdict ("a deviation", "inside the noise band") was written by hand in the data and would have gone stale with the next record. It is computed from the record.
+- A program that an engine can't run has one lane less. It is held against Rust, or against the fastest other engine if Rust has none.
+- The front page adds up the first group, so its numbers stay.
+
+## Numbers
+
+- The verdicts of all ten programs read as they did.
+- Pins: only the rows of `site/app/bench.vyrn` and the totals of `canon.tsv` move.
+
+## Gates
+
+On the join with PR 624's head: every test of `site/app` and `site/export`, the 162 node tests of `site/test`, the markup rules, the formatter and 37 pin tests. The page was looked at in a browser at 1280 and 390 pixels, and a Vyrn row still opens its program in the playground. The workspace suite and the corpus diff are this PR's CI.
